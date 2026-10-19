@@ -36,14 +36,7 @@ type Found = (String, u32, String);
 /// rule of the language that fills their hole, or of the kernel. The test
 /// asserts that this is exactly the set of cases that do not check, so a case
 /// that starts or stops checking is seen here.
-const WAITS_OK: &[(&str, &str)] = &[("a_const_in_runtime_code", A_LITERAL_TYPED_LATER)];
-
-/// What a case waits for when it binds `const { 4000 + 96 }` with no type,
-/// and a later statement of the same definition fixes the integer type: an
-/// unknown waits until the definition ends (`lang.md` 2.3), and the checker
-/// answers LUS2002 at the literal.
-const A_LITERAL_TYPED_LATER: &str =
-    "a literal to take an integer type that a later statement fixes: the checker answers LUS2002";
+const WAITS_OK: &[(&str, &str)] = &[];
 
 /// The cases of `fail/` whose markers no build meets yet, each with what it
 /// waits for. The test asserts that this is exactly the set of cases that

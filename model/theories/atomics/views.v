@@ -68,11 +68,88 @@ Section views.
   Lemma at_objective P V `{!Objective P} : @{V} P ⊣⊢ P.
   Proof. by apply view_at_objective_iff. Qed.
 
+  (** A function value is proved from what its lambda captures, [H]. Where
+      [H] is objective, so is what is proved of the function, at every view:
+      any thread may call it. So a function type is objective ([lang.md]
+      3.8) when no lambda captures a fact that is not ([lang.md] 2.5). *)
+  Lemma objective_capture (H S : vProp) `{!Objective H} : (H ⊢ S) → H ⊢ <obj> S.
+  Proof.
+    intros HS. rewrite {1}(objective_objectively H).
+    by apply monPred_objectively_mono.
+  Qed.
+
+  (** What a thread has seen is objective only where it has seen nothing:
+      a lambda that captured an [In] would carry the view of its thread to
+      any thread that calls it. *)
+  Lemma in_capture_not_objective V :
+    (⊒V ⊢@{vPropI Σ} <obj> ⊒V) → ⊢@{vPropI Σ} ⊒V.
+  Proof.
+    intros [HS]. constructor=> V0. iIntros "_".
+    iPoseProof (HS V with "[]") as "H"; [by rewrite monPred_at_in|].
+    rewrite monPred_at_objectively. iApply "H".
+  Qed.
+
   (** A tracked function that captures nothing is run under a stamp. *)
   Lemma at_step P Q V : (P ⊢ |==> Q) → @{V} P ⊢ |==> @{V} Q.
   Proof.
     intros HPQ. iIntros "H". iApply view_at_bupd.
     by iApply (view_at_mono with "H").
+  Qed.
+
+  (** A tracked function that captures [C] is run under a stamp where [C]
+      is objective, as every capture is ([lang.md] 2.5): [C] holds at the
+      view of the stamp as it holds at the view of the caller. *)
+  Lemma at_step_capture C P Q V `{!Objective C} :
+    (C ∗ P ⊢ |==> Q) → C ∗ @{V} P ⊢ |==> @{V} Q.
+  Proof.
+    intros HPQ. iIntros "[HC HP]".
+    iAssert (@{V} C)%I with "[HC]" as "HC"; [by rewrite at_objective|].
+    iApply (at_step (C ∗ P) Q V HPQ). rewrite at_sep. iFrame.
+  Qed.
+
+  (** ** A function value *)
+
+  (** The value of a tracked function type from [P] to [Q]: a closure. A
+      lambda captures erased variables only, each a fact that is
+      objective ([lang.md] 2.5, 3.8), so what it captures is a [C] that is
+      persistent and objective, and its body is an update from [C] and
+      [P]. A lambda that captures nothing has [C] true. *)
+  Definition tracked_fn P Q : vProp :=
+    ∃ C : vProp, ⌜Objective C ∧ Persistent C ∧ (C ∗ P ⊢ |==> Q)⌝ ∗ C.
+
+  Global Instance tracked_fn_persistent P Q : Persistent (tracked_fn P Q).
+  Proof.
+    rewrite /Persistent /tracked_fn. iIntros "(%C & %HC & HC)".
+    destruct HC as (? & ? & ?). iDestruct "HC" as "#HC". iModIntro.
+    iExists C. iFrame "HC". by iPureIntro.
+  Qed.
+
+  (** A lambda, from what it captures. *)
+  Lemma tracked_fn_capture C P Q `{!Objective C, !Persistent C} :
+    (C ∗ P ⊢ |==> Q) → C ⊢ tracked_fn P Q.
+  Proof. iIntros (HPQ) "HC". iExists C. by iFrame. Qed.
+
+  Lemma tracked_fn_intro P Q : (P ⊢ |==> Q) → ⊢ tracked_fn P Q.
+  Proof.
+    intros HPQ. iExists True%I. iSplit; [|done]. iPureIntro.
+    split_and!; [apply _|apply _|]. by rewrite left_id.
+  Qed.
+
+  (** A function value is objective: it goes to another thread as it is
+      ([lang.md] 3.8). *)
+  Global Instance tracked_fn_objective P Q : Objective (tracked_fn P Q).
+  Proof.
+    intros i j. rewrite /tracked_fn !monPred_at_exist.
+    iIntros "[%C H]". iExists C. rewrite !monPred_at_sep !monPred_at_pure.
+    iDestruct "H" as "[%HC H]". iSplit; [done|]. destruct HC as [? _].
+    by iApply (objective_at with "H").
+  Qed.
+
+  (** [at_step], with [step] a function value. *)
+  Lemma at_step_fn P Q V : tracked_fn P Q ∗ @{V} P ⊢ |==> @{V} Q.
+  Proof.
+    iIntros "[(%C & %HC & HC) HP]". destruct HC as (? & _ & HPQ).
+    iApply (at_step_capture C P Q V HPQ with "[$HC $HP]").
   Qed.
 
   (** ** [Pending] *)

@@ -1029,6 +1029,38 @@ fn build_units(
         if is_unit {
             let value = Value::Ctor(ctor, Vec::new().into());
             ctx.unify(origin, &value, meta)?;
+        } else if !crate::equal_types::is_known(ctx, &ty)? {
+            // The type waits for an unknown, as the sign of an operation
+            // on literals does: it may be `Unit` once the definition fixed
+            // it.
+            ctx.note_pending_unit(meta.clone(), ty, origin);
+        }
+    }
+    Ok(())
+}
+
+/// The binders left out whose type waited: each that is `Unit` now is
+/// `.Unit` (`lang.md` 2.3).
+pub fn settle_units(ctx: &mut Ctx) -> Elab<()> {
+    let Some(unit) = ctx.cx().signature().builtins().unit else {
+        return Ok(());
+    };
+    let only = ctx
+        .cx()
+        .signature()
+        .type_con(unit)
+        .map(|decl| decl.ctors.clone());
+    let Some(&[ctor]) = only.as_deref() else {
+        return Ok(());
+    };
+    for (meta, ty, origin) in ctx.take_pending_units() {
+        if !matches!(ctx.force(&meta)?, Value::Flex(..)) {
+            continue;
+        }
+        if matches!(ctx.force(&ty)?, Value::TypeCon(id, ref args) if id == unit && args.is_empty())
+        {
+            let value = Value::Ctor(ctor, Vec::new().into());
+            ctx.unify(origin, &value, &meta)?;
         }
     }
     Ok(())

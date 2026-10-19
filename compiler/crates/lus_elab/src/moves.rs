@@ -4533,17 +4533,14 @@ fn under_update(
             false,
         )]);
     let family = ctx.add(Term::Lam(telescope, body), origin);
-    let terms = vec![
-        list_term,
-        list_term,
-        family,
-        ctx.quote(from)?,
-        ctx.quote(to)?,
-        proof,
-    ];
-    let head = ctx.add(Term::Global(cong), origin);
-    let range = ctx.cx_mut().store_mut().add_terms(&terms);
-    Ok(ctx.add(Term::App(head, range), origin))
+    let from = ctx.quote(from)?;
+    let to = ctx.quote(to)?;
+    crate::bundled::cong_call(
+        ctx,
+        cong,
+        [list_term, list_term, family, from, to, proof],
+        origin,
+    )
 }
 
 /// `trans` of the prelude between two proofs over lists of contents:
@@ -4804,13 +4801,15 @@ fn same_cell(
             false,
         )]);
     let family = ctx.add(Term::Lam(telescope, body), origin);
-    let mut terms = vec![nat_term, ctx.quote(ref_ty)?, family];
-    terms.push(ctx.quote(index)?);
-    terms.push(ctx.quote(asked)?);
-    terms.push(numbers);
-    let head = ctx.add(Term::Global(cong), origin);
-    let range = ctx.cx_mut().store_mut().add_terms(&terms);
-    Ok(Some(ctx.add(Term::App(head, range), origin)))
+    let ref_ty = ctx.quote(ref_ty)?;
+    let index = ctx.quote(index)?;
+    let asked = ctx.quote(asked)?;
+    Ok(Some(crate::bundled::cong_call(
+        ctx,
+        cong,
+        [nat_term, ref_ty, family, index, asked, numbers],
+        origin,
+    )?))
 }
 
 // ---- a cell and its bytes --------------------------------------------------------
@@ -5557,17 +5556,15 @@ fn value_of_its_bytes(
             false,
         )]);
     let family = ctx.add(Term::Lam(telescope, body), origin);
-    let terms = vec![
-        cell_term,
-        ctx.quote(&held_ty)?,
-        family,
-        ctx.quote(from)?,
-        ctx.quote(item)?,
-        law.0,
-    ];
-    let head = ctx.add(Term::Global(cong), origin);
-    let range = ctx.cx_mut().store_mut().add_terms(&terms);
-    let proof = ctx.add(Term::App(head, range), origin);
+    let held_ty_term = ctx.quote(&held_ty)?;
+    let from_term = ctx.quote(from)?;
+    let item_term = ctx.quote(item)?;
+    let proof = crate::bundled::cong_call(
+        ctx,
+        cong,
+        [cell_term, held_ty_term, family, from_term, item_term, law.0],
+        origin,
+    )?;
     let to = Value::Ctor(init, std::rc::Rc::from(vec![cell.clone(), item.clone()]));
     Ok(Some((to, proof)))
 }

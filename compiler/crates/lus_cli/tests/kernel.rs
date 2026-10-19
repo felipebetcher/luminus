@@ -131,14 +131,7 @@ fn ladder_step(step: &Path) -> Run {
 /// The cases of `holes/ok` the checker does not accept yet, each with what
 /// it waits for. The test asserts that the checker still refuses each, so a
 /// case that starts checking is seen here.
-const WAITS: &[(&str, &str)] = &[("a_const_in_runtime_code", A_LITERAL_TYPED_LATER)];
-
-/// What a case waits for when it binds `const { 4000 + 96 }` with no type,
-/// and a later statement of the same definition fixes the integer type: an
-/// unknown waits until the definition ends (`lang.md` 2.3), and the checker
-/// answers LUS2002 at the literal.
-const A_LITERAL_TYPED_LATER: &str =
-    "a literal to take an integer type that a later statement fixes: the checker answers LUS2002";
+const WAITS: &[(&str, &str)] = &[];
 
 /// Every run of the corpus: the library with the examples, then each program
 /// on its own, each with whether it waits (an entry of [`WAITS`]).

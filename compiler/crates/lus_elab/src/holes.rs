@@ -658,8 +658,9 @@ struct Scope {
     names: Vec<Name>,
     /// The mark each one carries, in the same order.
     marks: Vec<Mark>,
-    /// Whether each one is a variable of the program where the hole stands:
-    /// its value is one the program has in hand (`lang.md` 2.10).
+    /// Whether each one is held in the program where the hole stands, a
+    /// key among them: its value is one the program has in hand
+    /// (`lang.md` 2.10).
     program: Vec<bool>,
     /// The type of each one, at its own level.
     types: Vec<Value>,
@@ -916,15 +917,16 @@ impl Decide<'_> {
         let arity = Lvl(u32::try_from(parts.names.len()).unwrap_or(u32::MAX));
         let under = fresh_env(arity);
         let written = eval_at(cx, &under, parts.result, 0)?;
-        // Which binders of the metavariable are variables of the program, by
-        // the locals they were where the hole stands.
+        // Which binders of the metavariable are in hand, by the locals they
+        // were where the hole stands: a variable of the program, or a key
+        // (`lang.md` 2.10).
         let program = (0..parts.names.len())
             .map(|at| {
                 site.and_then(|site| {
                     let level = site.binders.get(at)?;
                     site.locals.iter().find(|local| local.level == *level)
                 })
-                .is_some_and(|local| local.in_program)
+                .is_some_and(|local| local.in_hand)
             })
             .collect();
         let mut scope = Scope {
@@ -5418,6 +5420,7 @@ fn decided_closed(
     }
     let binders = scope_binders(cx, scope, scope.arity)?;
     let telescope = cx.store_mut().add_telescope(&binders);
+    let body = closed_under(cx, telescope, body);
     let function = cx
         .store_mut()
         .add(Term::Lam(telescope, body), Origin::CHECKER);
@@ -5516,6 +5519,10 @@ fn decided_term(
 
 /// Writes one decided hole into the store.
 fn add_decided(cx: &mut Cx, goal: TermId, hypotheses: &[TermId], evidence: Evidence) -> DecidedId {
+    let evidence = match evidence {
+        Evidence::Term(proof) => Evidence::Term(closed_evidence(cx, goal, proof)),
+        other => other,
+    };
     let certificate = cx.store_mut().add_evidence(evidence);
     let hypotheses = cx.store_mut().add_terms(hypotheses);
     cx.store_mut().add_decided(DecidedData {
@@ -5523,6 +5530,26 @@ fn add_decided(cx: &mut Cx, goal: TermId, hypotheses: &[TermId], evidence: Evide
         hypotheses,
         certificate: Some(certificate),
     })
+}
+
+/// A proof of a goal, with each `cong` and `cast` of its chain closed over
+/// what its function would capture of the binders of the goal
+/// (`lang.md` 2.5 and 3.4). A proof that cannot be read so stays as it was.
+fn closed_evidence(cx: &mut Cx, goal: TermId, proof: TermId) -> TermId {
+    match cx.store().term(goal) {
+        Some(Term::Pi(telescope, _, _)) => closed_under(cx, telescope, proof),
+        _ => proof,
+    }
+}
+
+/// A proof under the binders of `telescope`, closed as [`closed_evidence`]
+/// says.
+fn closed_under(cx: &mut Cx, telescope: lus_core::ids::TelescopeId, proof: TermId) -> TermId {
+    let Ok(scope) = lus_decide::closed::Scope::of_telescope(cx, telescope, NO_NAME) else {
+        return proof;
+    };
+    let mut levels = LevelGraph::new();
+    lus_decide::closed::closed_proof(cx, &mut levels, &scope, proof).unwrap_or(proof)
 }
 
 /// True when a site and a metavariable stand in one scope, so that what the
@@ -6688,9 +6715,11 @@ fn no_branch(
 /// lambda over them.
 fn under_the_binders(cx: &mut Cx, parts: &Parts, term: TermId) -> Result<Value, CoreError> {
     let term = match parts.telescope {
-        Some(telescope) if !parts.names.is_empty() => cx
-            .store_mut()
-            .add(Term::Lam(telescope, term), Origin::CHECKER),
+        Some(telescope) if !parts.names.is_empty() => {
+            let term = closed_under(cx, telescope, term);
+            cx.store_mut()
+                .add(Term::Lam(telescope, term), Origin::CHECKER)
+        }
         _ => term,
     };
     eval_at(cx, &Env::empty(), term, 0)
