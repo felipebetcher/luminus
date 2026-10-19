@@ -1591,6 +1591,16 @@ fn read_closed(kernel: &mut Kernel, value: &Value) -> Result<Option<BigUint>, Re
                 }
                 unfolded
             }
+            // A loop or a local function called on closed arguments is read
+            // by what it computes to (`lang.md` 1.3, 2.14). One `whnf`
+            // leaves no call of a `Fix` that could still turn.
+            ValueKind::Fix(..) => {
+                let unfolded = whnf(kernel, &at)?;
+                if matches!(unfolded.kind(), ValueKind::Fix(..)) {
+                    return Ok(None);
+                }
+                unfolded
+            }
             _ => return Ok(None),
         };
         at = next;

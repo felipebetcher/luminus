@@ -1125,3 +1125,24 @@ fn a_read_of_a_cell_whose_content_is_a_match_is_accepted() {
         Vec::new(),
     );
 }
+
+#[test]
+fn a_closed_loop_in_a_type_computes_its_length() {
+    // `lang.md` 1.3, 2.14: a closed loop computes in a type as any term
+    // does. Here it is the length of an array, which the layout of the cell
+    // and the facts of its access read as the number it computes to.
+    assert_eq!(
+        kernel_says_over_the_library(
+            "(Ref, Access) = std.memory;\n\
+             four = function (at: Ref(Array(u64, loop (k: Nat = 2, acc: Nat = .Zero) {\n\
+             \x20       match k { .Zero { acc } .Succ(j) { self(k = j, acc = .Succ(acc)) } } })),\n\
+             \x20   held: 0 Array(u64, 2), a: Access(at, held)) -> (a) { (a) };\n\
+             five = function (n: u64) -> u64 {\n\
+             \x20   zero: Array(u64, loop (k: Nat = 3, acc: Nat = .Zero) {\n\
+             \x20       match k { .Zero { acc } .Succ(j) { self(k = j, acc = .Succ(acc)) } } }) = [0, 0, 0];\n\
+             \x20   n\n\
+             };\n",
+        ),
+        Vec::new(),
+    );
+}

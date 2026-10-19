@@ -506,6 +506,11 @@ fn names_a_variable(
         return Ok(true);
     };
     let ty = whnf(kernel, ty)?;
+    // A closed loop or call computes to what names nothing, though the
+    // scope it was written in is held beside it (`lang.md` 1.3, 2.14).
+    if ty.reach().mentions_none() {
+        return Ok(false);
+    }
     let parts: Vec<Value> = match ty.kind() {
         ValueKind::Var(lvl, spine) => {
             return Ok(!(spine.is_empty() && (FIELDS..above.0).contains(&lvl.0)));
