@@ -22,7 +22,7 @@
 use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::open_telescope;
-use crate::eval::{Cx, apply_spine, close_body, eval_at, force_at};
+use crate::eval::{Cx, apply_spine, close_body, eval_at};
 use crate::ids::{FixId, Ix, LetId, Lvl, MatchId, Origin, TelescopeId, TermId};
 use crate::term::{Binder, BranchData, FixData, Form, LetData, MatchData, Term};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine};
@@ -56,7 +56,7 @@ pub fn quote_at(
     let next = rec.saturating_add(1);
     let forced;
     let value = if mode == QuoteMode::Unfolded {
-        forced = force_at(cx, value.clone(), rec)?;
+        forced = crate::eval::force_keeping_lengths(cx, value.clone(), rec)?;
         &forced
     } else {
         value
@@ -177,6 +177,10 @@ fn quote_form(
         FormValue::Frozen(id) => Form::Frozen(*id),
         FormValue::ConstantRef(id) => Form::ConstantRef(*id),
         FormValue::ConstantFrozen(id) => Form::ConstantFrozen(*id),
+        FormValue::Sized(list, proof) => Form::Sized(
+            quote_at(cx, depth, list, mode, rec)?,
+            quote_at(cx, depth, proof, mode, rec)?,
+        ),
     };
     let id = cx.store_mut().add_form(form);
     Ok(add(cx, Term::Form(id)))

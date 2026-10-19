@@ -97,7 +97,10 @@ fn compared(count: usize) -> String {
 
 /// The most calls each statement of [`compared`] may take, at twenty, forty,
 /// one hundred and sixty and three hundred and twenty statements. They take
-/// about 1,150, 1,170, 1,290 and 1,450.
+/// about 1,750, 1,310, 1,430 and 1,590. At twenty the most work is no more
+/// that of `main`: a definition of the library it imports takes about
+/// 35,000 calls, with the proofs of the lengths of the lists it gives for
+/// arrays (`lang.md` 2.10).
 ///
 /// Each statement asks for the token of `host` again, and for the access to
 /// its literal. What is read of a local is kept with the local: the tokens
@@ -111,7 +114,7 @@ fn compared(count: usize) -> String {
 /// for an access that no candidate answers: where the address of each
 /// stands in its array is read again.
 const CALLS_PER_COMPARISON: [(usize, u64); 4] =
-    [(20, 1_400), (40, 1_400), (160, 1_550), (320, 1_750)];
+    [(20, 1_850), (40, 1_400), (160, 1_550), (320, 1_750)];
 
 /// Statements that each end in a `match` are checked one after the other,
 /// and not once for each path through the ones before: a check that read
@@ -257,9 +260,10 @@ pub grow = function (
 };
 "#;
 
-/// The most calls `grow` may take. It takes about 1,800,000, and LUS9002
-/// stops a definition at 10,000,000.
-const GROW_WORK: u64 = 2_500_000;
+/// The most calls `grow` may take. It takes about 2,900,000, with the proofs
+/// of the lengths of the lists it gives for arrays (`lang.md` 2.10), and
+/// LUS9002 stops a definition at 10,000,000.
+const GROW_WORK: u64 = 3_300_000;
 
 /// Every request of `grow` for an access is answered in the scope of some
 /// thirty facts, under branches that defined names. What a goal reads of

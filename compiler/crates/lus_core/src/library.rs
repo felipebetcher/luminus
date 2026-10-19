@@ -265,6 +265,7 @@ table! {
     MemorySetAt: "memory" "set_at" Global => set_at;
     MemoryAtCell: "memory" "at_cell" Global => at_cell;
     MemoryAtOffset: "memory" "at_offset" Global => at_offset;
+    MemoryRetype: "memory" "retype" Global => retype;
     MemoryIndex: "memory" "index" Global => index;
     MemorySlice: "memory" "slice" Global => slice;
     MemoryAlloca: "memory" "alloca" Global => alloca;

@@ -109,10 +109,10 @@
 //! compares the numbers of two addresses.
 //!
 //! **Bytes** (`lang.md` 2.10 and 5). `number` and `value` of `bytes.lus`
-//! go between a `u8` and a `Byte`, and are nothing on the machine. `bytes_of`
-//! and `value_at` give the address they are given, at another type: a read
-//! or a write through it is a load or a store of the same bytes at that
-//! type. `copy_bytes` is `memcpy`, which copies a byte that nothing defined
+//! go between a `u8` and a `Byte`, and are nothing on the machine. `retype`
+//! of `memory.lus`, which `bytes_of` and `value_at` are, gives the address
+//! it is given, at another type: a read or a write through it is a load or a
+//! store of the same bytes at that type. `copy_bytes` is `memcpy`, which copies a byte that nothing defined
 //! and a piece of an address as they are. `freeze_bytes` is a loop over its
 //! `count` bytes: a load, a `Freeze` and a store of each.
 //!
@@ -256,8 +256,7 @@ pub enum Row {
     ByteNumber,
     /// `value(b)` of `bytes.lus`: `NumberOf`.
     ByteValue,
-    /// `bytes_of(T, at)` and `value_at(T, raw)` of `bytes.lus`: the address
-    /// given.
+    /// `retype(T, U, at)` of `memory.lus`: the address given.
     Same,
     /// `pack(T, item)` and `unpack(T, item)` of `bytes.lus`: `item`, leaf by
     /// leaf.
@@ -452,7 +451,7 @@ enum IntegerShape {
 }
 
 /// Each extern of the library that is not of the integers, and its row.
-const FIXED: [(Known, Row); 49] = [
+const FIXED: [(Known, Row); 48] = [
     (Known::MemoryAllocFunction, Row::Alloc),
     (Known::MemoryAllocArray, Row::AllocArray),
     (Known::MemoryResizeArray, Row::Resize),
@@ -492,10 +491,9 @@ const FIXED: [(Known, Row); 49] = [
     (Known::MemoryExpose, Row::Expose),
     (Known::MemoryFromExposed, Row::FromExposed),
     (Known::MemoryEqRef, Row::EqRef),
+    (Known::MemoryRetype, Row::Same),
     (Known::BytesNumber, Row::ByteNumber),
     (Known::BytesValue, Row::ByteValue),
-    (Known::BytesBytesOf, Row::Same),
-    (Known::BytesValueAt, Row::Same),
     (Known::BytesPack, Row::Whole),
     (Known::BytesUnpack, Row::Whole),
     (Known::BytesCopyBytes, Row::CopyBytes),

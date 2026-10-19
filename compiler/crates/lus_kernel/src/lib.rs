@@ -326,10 +326,6 @@ pub struct Kernel<'a> {
     /// sort (`lang.md` 1.3, rule 2). An entry stands while its `match` is
     /// checked.
     pub sorts_asked: BTreeMap<MatchId, SortClass>,
-    /// The equations about the length of a list that the library was asked
-    /// for so far, each with whether it states it (`lang.md` 2.10). It reads
-    /// the signature only, so it holds for the whole run.
-    pub laws: BTreeMap<cells::Law, bool>,
     /// True of the name of the value among the fields of a some-type, `self`
     /// (`lang.md` 2.3, 2.13). The core carries a name as a number, and what
     /// made the terms knows its text.
@@ -348,6 +344,13 @@ pub struct Kernel<'a> {
     /// evidence is walked, and no certificate is run: what [`arith::read`]
     /// fills a hand-built evidence with.
     pub(crate) readings: Option<Vec<Option<lus_core::arith::problem::Problem>>>,
+    /// The decided holes whose evidence was checked, each once, over the
+    /// binders of its own goal (`lang.md` 3): a hole stands applied to many
+    /// arguments, and each instance proves its goal by substitution.
+    pub(crate) decided: BTreeSet<lus_core::ids::DecidedId>,
+    /// The decided holes whose goal was found a type once, over its own
+    /// binders (`lang.md` 3): a goal that is one there is one at every site.
+    pub(crate) goals: BTreeSet<lus_core::ids::DecidedId>,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -380,11 +383,12 @@ impl<'a> Kernel<'a> {
             given: BTreeMap::new(),
             action_loops: BTreeSet::new(),
             sorts_asked: BTreeMap::new(),
-            laws: BTreeMap::new(),
             some_value: &no_name,
             mains: &[],
             sizing: Vec::new(),
             readings: None,
+            decided: BTreeSet::new(),
+            goals: BTreeSet::new(),
         }
     }
 

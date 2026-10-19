@@ -1,0 +1,7 @@
+error[LUS4018]: there is no access here: `one` asks `at` whole, and a field of it is not here: `at.y` went to `as_bytes` at line 22
+  --> compiler/tests/check/fail/an_empty_record_made_over_the_bytes_of_its_field_is_not_the_record/main.lus:24:5
+   |
+24 |     twice(at);   //~ ERROR LUS4018
+   |     ^^^^^^^^^
+   = binder: one
+1 error

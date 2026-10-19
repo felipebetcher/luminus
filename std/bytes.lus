@@ -27,7 +27,7 @@
 // target, what LLVM says of `load`, `store`, `memcpy` and `freeze`, and
 // IEEE-754.
 
-(Ref, Part, Access, size, align, Aligned, address) = std.memory;
+(Ref, Part, Access, size, align, Aligned, address, retype, retype_same, retype_retype, address_retype) = std.memory;
 
 // ---- A byte ----------------------------------------------------------------
 // One byte of memory, a declared type of the backend's table, as u8 is. It is
@@ -103,24 +103,46 @@ pub extern from_to_bytes: function (T: Type, item: T, filled: Filled(item), vali
 // ---- The address of the bytes of a cell ------------------------------------
 // bytes_of(at) is the address of the bytes of the cell at `at`, and
 // value_at(raw) is the address of a cell of T over the bytes at `raw`. Each is
-// the same address, at another type: neither takes a token, so each is a
-// function of its argument, and each gives the word it was given. Nothing
-// fixes the `T` of value_at but the type that is expected, or the call:
-// `value_at(raw, T = u64)`.
+// the same address at another type, `retype` of memory.lus: neither takes a
+// token, so each is a function of its argument, and each gives the word it was
+// given. Nothing fixes the `T` of value_at but the type that is expected, or
+// the call: `value_at(raw, T = u64)`.
 
-pub extern bytes_of: function (T: Type, at: Ref(T)) -> Ref(Array(Byte, size(T)));
-pub extern value_at: function (T: Type, raw: Ref(Array(Byte, size(T)))) -> Ref(T);
+// The bytes of a cell are as large as the cell, and the other way (lang.md
+// 3.1). Each proof is a lemma of its own and no hole in a body: a hole is read
+// at its site, and a call of bytes_of or value_at is unfolded at many.
+bytes_fit = function (T: Type) -> Le(size(Array(Byte, size(T))), size(T)) {
+    _
+};
 
-pub extern value_at_bytes_of: function (T: Type, at: Ref(T))
-    -> Eq(value_at(raw = bytes_of(at), T = T), at);
+fits_bytes = function (T: Type) -> Le(size(T), size(Array(Byte, size(T)))) {
+    _
+};
 
-pub extern bytes_of_value_at: function (T: Type, raw: Ref(Array(Byte, size(T))))
-    -> Eq(bytes_of(at = value_at(raw, T = T)), raw);
+pub bytes_of = function (T: Type, at: Ref(T)) -> Ref(Array(Byte, size(T))) {
+    retype(at, U = Array(Byte, size(T)), fits = bytes_fit(T))
+};
+
+pub value_at = function (T: Type, raw: Ref(Array(Byte, size(T)))) -> Ref(T) {
+    retype(at = raw, U = T, fits = fits_bytes(T))
+};
+
+pub value_at_bytes_of = function (T: Type, at: Ref(T))
+    -> Eq(value_at(raw = bytes_of(at), T = T), at) {
+    trans(retype_retype(Array(Byte, size(T)), T, at, bytes_fit(T), fits_bytes(T), _), retype_same(_, at = at))
+};
+
+pub bytes_of_value_at = function (T: Type, raw: Ref(Array(Byte, size(T))))
+    -> Eq(bytes_of(at = value_at(raw, T = T)), raw) {
+    trans(retype_retype(T, Array(Byte, size(T)), raw, fits_bytes(T), bytes_fit(T), _), retype_same(_, at = raw))
+};
 
 // The bytes of a cell are at the address of the cell: the two addresses have
 // one number.
-pub extern bytes_of_address: function (T: Type, at: Ref(T))
-    -> Eq(address(at = bytes_of(at)), address(at));
+pub bytes_of_address = function (T: Type, at: Ref(T))
+    -> Eq(address(at = bytes_of(at)), address(at)) {
+    address_retype(Array(Byte, size(T)), at, bytes_fit(T))
+};
 
 // So they are aligned for its type where the cell is. `placed` of memory.lus
 // gives the fact of the address of an access, and the checker states this one

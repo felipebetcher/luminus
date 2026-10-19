@@ -652,6 +652,20 @@ impl Sig {
                 ),
             ),
             (
+                "length_take_any",
+                vec![t.clone(), ("items", listt(V("T"))), ("count", natt())],
+                eqn(
+                    len(V("T"), G(take, vec![V("T"), V("count"), V("items")])),
+                    G(
+                        sub,
+                        vec![
+                            len(V("T"), V("items")),
+                            G(sub, vec![len(V("T"), V("items")), V("count")]),
+                        ],
+                    ),
+                ),
+            ),
+            (
                 "length_drop",
                 vec![t.clone(), ("items", listt(V("T"))), ("count", natt())],
                 eqn(
@@ -726,7 +740,7 @@ impl Sig {
             ids.push(self.declare(name, pi(&binders, result)));
         }
         let builtins = self.b.signature.builtins_mut();
-        let slots: [&mut Option<GlobalId>; 16] = [
+        let slots: [&mut Option<GlobalId>; 17] = [
             &mut builtins.content_at_update_same,
             &mut builtins.content_at_update_other,
             &mut builtins.content_at_append_left,
@@ -738,6 +752,7 @@ impl Sig {
             &mut builtins.length_update,
             &mut builtins.length_append,
             &mut builtins.length_take,
+            &mut builtins.length_take_any,
             &mut builtins.length_drop,
             &mut builtins.length_contents,
             &mut builtins.length_replicate,
@@ -1121,9 +1136,11 @@ fn every_name_of_the_steps_is_read_from_the_signature() {
     assert_eq!(fx.names.uninit, w.uninit);
     assert_eq!(fx.names.list, w.list);
     assert_eq!(fx.names.eq_nat, w.eq_nat);
-    for lemma in Lemma::ALL {
+    for lemma in Lemma::ALL.into_iter().chain([Lemma::LengthTakeAny]) {
         let id = fx.names.lemma(lemma);
-        let decl = fx.cx.signature().global(id).map(|decl| decl.name);
+        let decl = id
+            .and_then(|id| fx.cx.signature().global(id))
+            .map(|decl| decl.name);
         let name = decl.map(|name| fx.s.b.text(name));
         assert_eq!(name.as_deref(), Some(lemma.name()));
     }

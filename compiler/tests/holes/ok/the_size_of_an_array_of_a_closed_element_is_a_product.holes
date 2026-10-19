@@ -1,0 +1,6 @@
+hole compiler/tests/holes/ok/the_size_of_an_array_of_a_closed_element_is_a_product/main.lus:9:5
+  goal Eq(size(Array(Byte, size(T))), size(T))
+  decided
+hole compiler/tests/holes/ok/the_size_of_an_array_of_a_closed_element_is_a_product/main.lus:13:5
+  goal Eq(size(Array(u64, n)), mul(8, n))
+  decided

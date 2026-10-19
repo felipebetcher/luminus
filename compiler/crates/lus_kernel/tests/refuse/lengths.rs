@@ -1,7 +1,7 @@
 //! A list given where an erased `Array(T, n)` is expected owes its length
-//! (`lang.md` 2.10): the kernel reads the length of the list, through the
-//! list functions of the prelude by the equations the library declares of
-//! them, and decides it equal to `n` by conversion and the arithmetic of 3.1.
+//! (`lang.md` 2.10). The kernel reads no length off a list: the list is as
+//! long as the array by conversion or by the facts in scope, or it carries
+//! the proof of its length, a `Sized` form, which is typed as the array.
 //!
 //! Each case is one program, built with the length the array asks and with
 //! another:
@@ -11,12 +11,12 @@
 //! f = function (<binders>) -> Unit { hold(<length>, <list>) };
 //! ```
 //!
-//! The list functions and their equations are declared with no body: the
-//! kernel reads an equation where a declaration states it.
+//! The list functions and their equations are declared with no body, so the
+//! length of a call of one computes to nothing.
 
 use lus_core::ids::{CtorId, GlobalId, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{PiClass, Written};
+use lus_core::term::{Form, PiClass, Written};
 use lus_kernel::Why;
 
 use crate::cells::Mem;
@@ -58,6 +58,8 @@ enum X {
     Type(TypeConId, Vec<X>),
     /// The field of that number of a record.
     Field(Box<X>, u32),
+    /// The list with the proof of its length.
+    Sized(Box<X>, Box<X>),
 }
 
 fn v(level: u32) -> X {
@@ -85,46 +87,8 @@ fn le(left: X, right: X) -> X {
     X::Le(Box::new(left), Box::new(right))
 }
 
-/// What the library states of the length of a list function.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Stated {
-    /// The equation of the prelude.
-    Right,
-    /// Another equation, under the name of that one.
-    Other,
-    /// Nothing.
-    Nothing,
-}
-
-/// Which equations the library of a case declares, beside the ones every
-/// case has.
-#[derive(Clone, Copy, Debug)]
-struct Library {
-    append: Stated,
-    update: Stated,
-    take: Stated,
-    take_any: Stated,
-}
-
-impl Library {
-    /// The prelude as the kernel is told it where the signature names no
-    /// `length_take_any`.
-    fn usual() -> Library {
-        Library {
-            append: Stated::Right,
-            update: Stated::Right,
-            take: Stated::Right,
-            take_any: Stated::Nothing,
-        }
-    }
-
-    /// The prelude, with `length_take_any` told to the kernel.
-    fn with_take_any() -> Library {
-        Library {
-            take_any: Stated::Right,
-            ..Library::usual()
-        }
-    }
+fn sized(list: &X, proof: X) -> X {
+    X::Sized(Box::new(list.clone()), Box::new(proof))
 }
 
 /// The fixture with `length`, the list functions of the prelude, `add` and
@@ -141,22 +105,22 @@ struct Lists {
     update: GlobalId,
     set_nth: GlobalId,
     contents: GlobalId,
-    replicate: GlobalId,
+    update_law: GlobalId,
     hold: GlobalId,
+    run: GlobalId,
 }
 
 impl Lists {
-    fn new(library: Library) -> Lists {
+    fn new() -> Lists {
         let m = Mem::new();
         let builtins = *m.fx.b.signature.builtins();
-        let (Some(cons), Some(replicate)) = (builtins.cons, builtins.replicate) else {
-            panic!("the fixture has List and replicate");
+        let Some(cons) = builtins.cons else {
+            panic!("the fixture has List");
         };
         let none = GlobalId::new(0);
         let mut l = Lists {
             m,
             cons,
-            replicate,
             length: none,
             add: none,
             sub: none,
@@ -166,7 +130,9 @@ impl Lists {
             update: none,
             set_nth: none,
             contents: none,
+            update_law: none,
             hold: none,
+            run: none,
         };
         let items = || list(v(0));
         let cells = || list(X::Content(Box::new(v(0))));
@@ -196,20 +162,27 @@ impl Lists {
             builtins.set_nth = Some(l.set_nth);
             builtins.contents = Some(l.contents);
         }
-        l.laws(library);
-        // hold: function (n: 0 Nat, a: 0 Array(u64, n)) -> Unit
-        let nat = l.m.nat();
-        let n = l.m.fx.erased("n", nat);
-        let word = l.m.word();
-        let len = l.m.fx.var(0);
-        let array = l.m.fx.b.array(word, len);
-        let a = l.m.fx.erased("a", array);
-        let unit = l.m.unit();
-        let hold_ty = l.m.fx.b.pi(&[n, a], unit);
-        l.hold =
-            l.m.fx
-                .declare("hold", hold_ty, None, GlobalKind::Extern, false);
+        l.laws();
+        l.hold = l.taker("hold", true);
+        l.run = l.taker("run", false);
         l
+    }
+
+    /// `extern name: function (n: 0 Nat, a: Array(u64, n)) -> Unit`, with
+    /// `a` erased or held in the program.
+    fn taker(&mut self, name: &str, erased: bool) -> GlobalId {
+        let nat = self.m.nat();
+        let n = self.m.fx.erased("n", nat);
+        let word = self.m.word();
+        let len = self.m.fx.var(0);
+        let array = self.m.fx.b.array(word, len);
+        let a = match erased {
+            true => self.m.fx.erased("a", array),
+            false => self.m.fx.many("a", array),
+        };
+        let unit = self.m.unit();
+        let ty = self.m.fx.b.pi(&[n, a], unit);
+        self.m.fx.declare(name, ty, None, GlobalKind::Extern, false)
     }
 
     /// `length(T, items)`.
@@ -217,121 +190,20 @@ impl Lists {
         X::Call(self.length, vec![of, items])
     }
 
-    /// The equations, each over `T` at level 0 and its other binders after
-    /// it.
-    fn laws(&mut self, library: Library) {
+    /// `length_update` of the prelude, over `T` at level 0 and its other
+    /// binders after it: `length(update(c, i, value)) = length(c)`.
+    fn laws(&mut self) {
         let t = || v(0);
-        let items = || list(v(0));
         let cells = || list(X::Content(Box::new(v(0))));
-        let call = |id: GlobalId, args: Vec<X>| X::Call(id, args);
-
-        // length(replicate(count, item)) = count
-        let made = call(self.replicate, vec![t(), v(1), v(2)]);
-        let law = self.declare(
-            "length_replicate",
-            &[X::Sort, X::Nat, t()],
-            eq(self.len(t(), made), v(1)),
+        let content = || X::Content(Box::new(v(0)));
+        let changed = X::Call(self.update, vec![t(), v(1), v(2), v(3)]);
+        let long = self.len(content(), v(1));
+        self.update_law = self.declare(
+            "length_update",
+            &[X::Sort, cells(), X::Nat, content()],
+            eq(self.len(content(), changed), long),
             true,
         );
-        self.m.fx.b.signature.builtins_mut().length_replicate = Some(law);
-
-        // length(append(left, right)) = add(length(left), length(right))
-        if library.append != Stated::Nothing {
-            let joined = call(self.append, vec![t(), v(1), v(2)]);
-            let both = call(self.add, vec![self.len(t(), v(1)), self.len(t(), v(2))]);
-            let name = "length_append";
-            let law = self.declare(
-                name,
-                &[X::Sort, items(), items()],
-                eq(self.len(t(), joined), both),
-                true,
-            );
-            self.m.fx.b.signature.builtins_mut().length_append = Some(law);
-        }
-
-        // length(take(count, items)) = count, given Le(count, length(items))
-        let take = self.take;
-        let taken = || call(take, vec![t(), v(2), v(1)]);
-        if library.take != Stated::Nothing {
-            let fits = le(v(2), self.len(t(), v(1)));
-            let law = self.declare(
-                "length_take",
-                &[X::Sort, items(), X::Nat, fits],
-                eq(self.len(t(), taken()), v(2)),
-                true,
-            );
-            self.m.fx.b.signature.builtins_mut().length_take = Some(law);
-        }
-
-        // length(take(count, items)) = sub(length(items), sub(length(items), count))
-        if library.take_any != Stated::Nothing {
-            let whole = || self.len(t(), v(1));
-            let left = call(self.sub, vec![whole(), v(2)]);
-            let long = match library.take_any {
-                Stated::Right => call(self.sub, vec![whole(), left]),
-                // Another equation: a `take` is as long as its count.
-                _ => v(2),
-            };
-            let law = self.declare(
-                "length_take_any",
-                &[X::Sort, items(), X::Nat],
-                eq(self.len(t(), taken()), long),
-                true,
-            );
-            self.m.fx.b.signature.builtins_mut().length_take_any = Some(law);
-        }
-
-        // length(drop(count, items)) = sub(length(items), count)
-        let dropped = call(self.drop, vec![t(), v(2), v(1)]);
-        let left = call(self.sub, vec![self.len(t(), v(1)), v(2)]);
-        let law = self.declare(
-            "length_drop",
-            &[X::Sort, items(), X::Nat],
-            eq(self.len(t(), dropped), left),
-            true,
-        );
-        self.m.fx.b.signature.builtins_mut().length_drop = Some(law);
-
-        // length(update(c, i, value)) = length(c)
-        if library.update != Stated::Nothing {
-            let content = || X::Content(Box::new(v(0)));
-            let changed = call(self.update, vec![t(), v(1), v(2), v(3)]);
-            let long = match library.update {
-                Stated::Right => self.len(content(), v(1)),
-                // Another equation: an update is one longer than its list.
-                _ => succ(self.len(content(), v(1))),
-            };
-            let law = self.declare(
-                "length_update",
-                &[X::Sort, cells(), X::Nat, content()],
-                eq(self.len(content(), changed), long),
-                true,
-            );
-            self.m.fx.b.signature.builtins_mut().length_update = Some(law);
-        }
-
-        // length(set_nth(items, i, value)) = length(items)
-        let changed = call(self.set_nth, vec![t(), v(1), v(2), v(3)]);
-        let law = self.declare(
-            "length_set_nth",
-            &[X::Sort, items(), X::Nat, t()],
-            eq(self.len(t(), changed), self.len(t(), v(1))),
-            true,
-        );
-        self.m.fx.b.signature.builtins_mut().length_set_nth = Some(law);
-
-        // length(contents(items)) = length(items)
-        let read = call(self.contents, vec![t(), v(1)]);
-        let law = self.declare(
-            "length_contents",
-            &[X::Sort, items()],
-            eq(
-                self.len(X::Content(Box::new(v(0))), read),
-                self.len(t(), v(1)),
-            ),
-            true,
-        );
-        self.m.fx.b.signature.builtins_mut().length_contents = Some(law);
     }
 
     /// The term `x` under `depth` binders.
@@ -400,6 +272,11 @@ impl Lists {
                 let of = self.term(of, depth);
                 self.m.fx.b.proj(of, *field, "field")
             }
+            X::Sized(list, proof) => {
+                let list = self.term(list, depth);
+                let proof = self.term(proof, depth);
+                self.m.fx.b.form(Form::Sized(list, proof))
+            }
         }
     }
 
@@ -427,12 +304,24 @@ impl Lists {
 
     /// `f = function (binders) -> Unit { hold(length, given) }`, with the
     /// list at `HERE`.
-    fn holds(mut self, binders: &[X], length: &X, given: &X) -> Case {
+    fn holds(self, binders: &[X], length: &X, given: &X) -> Case {
+        let hold = self.hold;
+        self.given_to(hold, binders, length, given)
+    }
+
+    /// As [`Lists::holds`], with the list given to `run`, which holds it in
+    /// the program.
+    fn runs(self, binders: &[X], length: &X, given: &X) -> Case {
+        let run = self.run;
+        self.given_to(run, binders, length, given)
+    }
+
+    fn given_to(mut self, taker: GlobalId, binders: &[X], length: &X, given: &X) -> Case {
         let (binders, depth) = self.binders(binders);
         let length = self.term(length, depth);
         let given = self.term(given, depth);
         let given = self.m.fx.here(given);
-        let body = self.m.fx.call(self.hold, &[length, given]);
+        let body = self.m.fx.call(taker, &[length, given]);
         let unit = self.m.unit();
         let f = self.m.func("f", &binders, unit, body, false);
         self.m.case(f)
@@ -500,10 +389,10 @@ fn wrong(l: Lists, binders: &[X], length: &X, given: &X) {
 
 #[test]
 fn a_list_whose_length_a_fact_in_scope_states_is_the_content_of_an_array() {
-    let l = Lists::new(Library::usual());
+    let l = Lists::new();
     let binders = over_cells(&l, vec![]);
     right(l, &binders, &v(N), &v(CELLS));
-    let l = Lists::new(Library::usual());
+    let l = Lists::new();
     let binders = over_cells(&l, vec![]);
     wrong(l, &binders, &succ(v(N)), &v(CELLS));
 }
@@ -514,7 +403,7 @@ fn an_erased_field_of_a_tuple_in_scope_states_the_length_of_a_list() {
     // The fact is a field of `pair`, and the list is the field before it
     // (`lang.md` 3.1).
     let case = || {
-        let l = Lists::new(Library::usual());
+        let l = Lists::new();
         let pair = X::Tuple(vec![list(cell()), eq(l.len(cell(), v(1)), v(0))]);
         (l, vec![X::Nat, pair])
     };
@@ -525,7 +414,7 @@ fn an_erased_field_of_a_tuple_in_scope_states_the_length_of_a_list() {
     let (l, binders) = case();
     wrong(l, &binders, &succ(v(0)), &given);
     // A tuple with no such field states nothing of its list.
-    let l = Lists::new(Library::usual());
+    let l = Lists::new();
     let binders = vec![X::Nat, X::Tuple(vec![list(cell()), X::Nat])];
     wrong(l, &binders, &v(0), &given);
 }
@@ -536,7 +425,7 @@ fn an_erased_field_of_a_record_with_a_parameter_left_out_states_a_length() {
     // `held: (n: Nat, self: Holder(n))`: the path to the fact goes through
     // the value of the some-type (`lang.md` 2.10).
     let case = |stated: bool| {
-        let mut l = Lists::new(Library::usual());
+        let mut l = Lists::new();
         let nat = l.m.nat();
         let n = l.m.fx.erased("n", nat);
         let holder = l.m.fx.b.declare_type_of("Holder", &[n], &[], None);
@@ -563,290 +452,124 @@ fn an_erased_field_of_a_record_with_a_parameter_left_out_states_a_length() {
     wrong(l, &binders, &length, &given);
 }
 
-#[test]
-fn a_list_written_out_onto_a_list_is_one_longer_for_each_item() {
-    // `two_more` is no function the kernel knows: its call unfolds to the
-    // list it writes, and `length` computes through `.Cons`.
-    let two_more = |l: &mut Lists| {
-        let (binders, depth) = l.binders(&[list(cell())]);
-        let body = l.term(&X::Cons(Box::new(X::Cons(Box::new(v(0))))), depth);
-        let result = l.term(&list(cell()), depth);
-        l.m.func("two_more", &binders, result, body, true)
+/// One list given for an array of `length`, under the binders of
+/// [`over_cells`] and `more`, as `build` makes the three on a fresh fixture.
+/// Bare it is refused, since the kernel reads no length off it. With a proof
+/// of `Eq(length(list), length)`, a binder after `more`, it is accepted;
+/// and refused at another length, or with the proof of the length of another
+/// list, `whole`.
+#[track_caller]
+fn carried(build: fn(&mut Lists) -> (Vec<X>, X, X)) {
+    let made = || {
+        let mut l = Lists::new();
+        let (more, given, length) = build(&mut l);
+        let bare = over_cells(&l, more);
+        let long = u32::try_from(bare.len()).unwrap_or(u32::MAX);
+        let mut proved = bare.clone();
+        proved.push(eq(l.len(cell(), given.clone()), length.clone()));
+        (l, bare, proved, given, length, long)
     };
-    for (length, holds) in [(succ(succ(v(N))), true), (succ(v(N)), false)] {
-        let mut l = Lists::new(Library::usual());
-        let longer = X::Call(two_more(&mut l), vec![v(CELLS)]);
-        let binders = over_cells(&l, vec![]);
-        if holds {
-            right(l, &binders, &length, &longer);
-        } else {
-            wrong(l, &binders, &length, &longer);
-        }
-    }
+    let (l, bare, _, given, length, _) = made();
+    wrong(l, &bare, &length, &given);
+    let (l, _, proved, given, length, long) = made();
+    right(l, &proved, &length, &sized(&given, v(long)));
+    let (l, _, proved, given, length, long) = made();
+    wrong(l, &proved, &succ(length), &sized(&given, v(long)));
+    let (l, _, proved, given, length, _) = made();
+    wrong(l, &proved, &length, &sized(&given, v(2)));
 }
 
 #[test]
-fn an_append_is_as_long_as_its_two_lists() {
+fn an_append_carries_the_proof_of_its_length() {
     // `m: Nat`, `more: List(Content(u64))`, `other: Eq(length(more), m)`.
-    let case = |length: fn(&Lists) -> X| {
-        let l = Lists::new(Library::usual());
-        let binders = over_cells(
-            &l,
-            vec![X::Nat, list(cell()), eq(l.len(cell(), v(B)), v(A))],
-        );
+    carried(|l| {
+        let more = vec![X::Nat, list(cell()), eq(l.len(cell(), v(B)), v(A))];
         let given = X::Call(l.append, vec![cell(), v(CELLS), v(B)]);
-        let length = length(&l);
-        (l, binders, length, given)
-    };
-    let (l, binders, length, given) = case(|l| X::Call(l.add, vec![v(A), v(N)]));
-    right(l, &binders, &length, &given);
-    let (l, binders, length, given) = case(|l| X::Call(l.add, vec![v(N), v(N)]));
-    wrong(l, &binders, &length, &given);
+        (more, given, X::Call(l.add, vec![v(A), v(N)]))
+    });
 }
 
 #[test]
-fn a_repeat_is_as_long_as_its_count() {
+fn a_repeat_carries_the_proof_of_its_length() {
+    // `replicate` is declared here with no body, so the length of
+    // `[.Uninit; n]` computes to nothing.
+    carried(|_| (vec![], X::Repeat(Box::new(v(N))), v(N)));
+}
+
+#[test]
+fn a_take_carries_the_proof_of_its_length() {
+    // `k: Nat`, `fits: Le(k, n)`.
+    carried(|l| {
+        let given = X::Call(l.take, vec![cell(), v(A), v(CELLS)]);
+        (vec![X::Nat, le(v(A), v(N))], given, v(A))
+    });
+}
+
+#[test]
+fn a_drop_carries_the_proof_of_its_length() {
     // `k: Nat`.
-    let l = Lists::new(Library::usual());
-    let binders = over_cells(&l, vec![X::Nat]);
-    let repeat = X::Repeat(Box::new(v(A)));
-    let given = X::Call(l.append, vec![cell(), v(CELLS), repeat.clone()]);
-    let length = X::Call(l.add, vec![v(N), v(A)]);
-    right(l, &binders, &length, &given);
-    let l = Lists::new(Library::usual());
-    let binders = over_cells(&l, vec![X::Nat]);
-    wrong(l, &binders, &v(N), &repeat);
-}
-
-/// `take(k, cells)` for an array of `length`, under `k: Nat` and, with
-/// `fits`, `Le(k, n)`.
-fn a_take(library: Library, fits: bool, length: fn(&Lists) -> X) -> Case {
-    let l = Lists::new(library);
-    let mut more = vec![X::Nat];
-    if fits {
-        more.push(le(v(A), v(N)));
-    }
-    let binders = over_cells(&l, more);
-    let given = X::Call(l.take, vec![cell(), v(A), v(CELLS)]);
-    let length = length(&l);
-    l.holds(&binders, &length, &given)
-}
-
-/// `sub(n, sub(n, k))`: the smaller of `n` and `k`.
-fn smaller(l: &Lists) -> X {
-    let left = X::Call(l.sub, vec![v(N), v(A)]);
-    X::Call(l.sub, vec![v(N), left])
+    carried(|l| {
+        let given = X::Call(l.drop, vec![cell(), v(A), v(CELLS)]);
+        (vec![X::Nat], given, X::Call(l.sub, vec![v(N), v(A)]))
+    });
 }
 
 #[test]
-fn a_take_that_fits_is_as_long_as_its_count() {
-    // The prelude proves the length of a `take` whose count is at most the
-    // length it takes from, so the count has to be decided so.
-    a_take(Library::usual(), true, |_| v(A)).accepted();
-    a_take(Library::usual(), false, |_| v(A)).refused(Why::Mismatch);
+fn the_contents_of_a_list_with_one_item_set_carry_the_proof_of_their_length() {
+    // `items: List(u64)`, `i: Nat`, `value: u64`.
+    carried(|l| {
+        let items = X::Call(l.set_nth, vec![X::Word, v(A), v(B), v(C)]);
+        let given = X::Call(l.contents, vec![X::Word, items]);
+        (vec![list(X::Word), X::Nat, X::Word], given, v(N))
+    });
 }
 
 #[test]
-fn a_take_nothing_decides_to_fit_is_as_long_as_the_smaller_of_its_count_and_its_list() {
-    // `length_take_any` has no premise: the length is the list less what
-    // the count leaves of it.
-    a_take(Library::with_take_any(), false, smaller).accepted();
-    // The count alone is not that length: it may be past the end.
-    a_take(Library::with_take_any(), false, |_| v(A)).refused(Why::Mismatch);
-    a_take(Library::with_take_any(), false, |_| v(N)).refused(Why::Mismatch);
-    // With the order, either equation gives the count.
-    a_take(Library::with_take_any(), true, |_| v(A)).accepted();
-    a_take(Library::with_take_any(), true, smaller).accepted();
-    let alone = Library {
-        take: Stated::Nothing,
-        ..Library::with_take_any()
-    };
-    a_take(alone, true, |_| v(A)).accepted();
-    a_take(alone, false, |_| v(A)).refused(Why::Mismatch);
-}
-
-#[test]
-fn a_take_is_read_by_the_equation_with_no_premise_only_where_the_library_states_it() {
-    // A library that states nothing of a `take` that does not fit.
-    a_take(Library::usual(), false, smaller).refused(Why::Mismatch);
-    // One whose `length_take_any` says that a `take` is as long as its
-    // count. It is declared, and it is not the equation the kernel reads
-    // by: no `take` is read by it.
-    let other = Library {
-        take_any: Stated::Other,
-        ..Library::usual()
-    };
-    a_take(other, false, smaller).refused(Why::Mismatch);
-    a_take(other, false, |_| v(A)).refused(Why::Mismatch);
-}
-
-#[test]
-fn a_drop_is_as_long_as_what_is_left_and_truncates() {
-    // `k: Nat`.
-    let l = Lists::new(Library::usual());
-    let binders = over_cells(&l, vec![X::Nat]);
-    let given = X::Call(l.drop, vec![cell(), v(A), v(CELLS)]);
-    let length = X::Call(l.sub, vec![v(N), v(A)]);
-    right(l, &binders, &length, &given);
-    // With `k` at most `n`, what is left and `k` make `n`: `r: Nat`,
-    // `fits: Le(k, n)`, `sum: Eq(add(r, k), n)`.
-    let l = Lists::new(Library::usual());
-    let sum = eq(X::Call(l.add, vec![v(B), v(A)]), v(N));
-    let binders = over_cells(&l, vec![X::Nat, X::Nat, le(v(A), v(N)), sum]);
-    let given = X::Call(l.drop, vec![cell(), v(A), v(CELLS)]);
-    right(l, &binders, &v(B), &given);
-    // Past the end nothing is left.
-    let l = Lists::new(Library::usual());
-    let binders = over_cells(&l, vec![X::Nat]);
-    let given = X::Call(l.drop, vec![cell(), v(A), v(CELLS)]);
-    wrong(l, &binders, &v(N), &given);
-}
-
-/// `update(cells, i, .Uninit)` for an array of `length`, under `i: Nat`.
-fn an_update(library: Library, length: &X) -> Case {
-    let l = Lists::new(library);
-    let binders = over_cells(&l, vec![X::Nat]);
-    let given = X::Call(l.update, vec![X::Word, v(CELLS), v(A), X::Uninit]);
-    l.holds(&binders, length, &given)
-}
-
-#[test]
-fn an_update_is_as_long_as_the_list_it_changes() {
-    an_update(Library::usual(), &v(N)).accepted();
-    an_update(Library::usual(), &succ(v(N))).refused(Why::Mismatch);
-}
-
-#[test]
-fn the_contents_of_a_list_with_one_item_set_are_as_long_as_the_list() {
-    // `n: Nat`, `items: List(u64)`, `whole: Eq(length(items), n)`, `i: Nat`,
-    // `value: u64`.
-    for (length, holds) in [(v(N), true), (succ(v(N)), false)] {
-        let l = Lists::new(Library::usual());
-        let binders = vec![
-            X::Nat,
-            list(X::Word),
-            eq(l.len(X::Word, v(1)), v(N)),
-            X::Nat,
-            X::Word,
-        ];
-        let set = X::Call(l.set_nth, vec![X::Word, v(1), v(A), v(B)]);
-        let given = X::Call(l.contents, vec![X::Word, set]);
-        if holds {
-            right(l, &binders, &length, &given);
-        } else {
-            wrong(l, &binders, &length, &given);
-        }
-    }
-}
-
-#[test]
-fn a_range_of_an_array_is_a_take_of_a_drop() {
-    // The content of the range of `count` cells from `from` (`lang.md`
-    // 2.10): what is left after `from` holds `count` cells, by the order.
-    for fits in [true, false] {
-        let l = Lists::new(Library::usual());
-        let mut more = vec![X::Nat, X::Nat];
-        if fits {
-            more.push(le(X::Call(l.add, vec![v(A), v(B)]), v(N)));
-        }
-        let binders = over_cells(&l, more);
-        let left = X::Call(l.drop, vec![cell(), v(A), v(CELLS)]);
-        let given = X::Call(l.take, vec![cell(), v(B), left]);
-        if fits {
-            right(l, &binders, &v(B), &given);
-        } else {
-            wrong(l, &binders, &v(B), &given);
-        }
-    }
-}
-
-#[test]
-fn an_array_mended_with_a_range_changed_keeps_its_length() {
-    // `append(take(from, cells), append(range, drop(add(from, count),
-    // cells)))` (`lang.md` 2.10): `from`, `count` and what is left make `n`.
-    // `from: Nat`, `count: Nat`, `range: List(Content(u64))`,
-    // `other: Eq(length(range), count)`, `fits: Le(add(from, count), n)`.
-    for holds in [true, false] {
-        let l = Lists::new(Library::usual());
-        let end = || X::Call(l.add, vec![v(A), v(B)]);
-        let binders = over_cells(
-            &l,
-            vec![
-                X::Nat,
-                X::Nat,
-                list(cell()),
-                eq(l.len(cell(), v(C)), v(B)),
-                le(end(), v(N)),
-            ],
-        );
-        let before = X::Call(l.take, vec![cell(), v(A), v(CELLS)]);
-        let after = X::Call(l.drop, vec![cell(), end(), v(CELLS)]);
-        let tail = X::Call(l.append, vec![cell(), v(C), after]);
-        let given = X::Call(l.append, vec![cell(), before, tail]);
-        if holds {
-            right(l, &binders, &v(N), &given);
-        } else {
-            let length = X::Call(l.add, vec![v(N), v(B)]);
-            wrong(l, &binders, &length, &given);
-        }
-    }
-}
-
-#[test]
-fn a_list_a_function_the_kernel_does_not_know_gives_has_no_length_but_by_a_fact() {
+fn a_list_a_function_the_kernel_does_not_know_gives_carries_the_proof_of_its_length() {
     // `extern shuffle: function (T: Type, items: List(T)) -> List(T);`
-    for stated in [false, true] {
-        let mut l = Lists::new(Library::usual());
+    carried(|l| {
         let shuffle = l.declare("shuffle", &[X::Sort, list(v(0))], list(v(0)), true);
-        let given = X::Call(shuffle, vec![cell(), v(CELLS)]);
-        let mut more = Vec::new();
-        if stated {
-            more.push(eq(l.len(cell(), given.clone()), v(N)));
-        }
-        let binders = over_cells(&l, more);
-        if stated {
-            right(l, &binders, &v(N), &given);
-        } else {
-            wrong(l, &binders, &v(N), &given);
-        }
-    }
+        (vec![], X::Call(shuffle, vec![cell(), v(CELLS)]), v(N))
+    });
 }
 
 #[test]
-fn a_length_is_read_by_an_equation_only_where_the_library_states_it() {
-    // A library that declares no `length_append` states no law of an
-    // `append`, and the list is then one of a length nothing decides.
-    for stated in [Stated::Right, Stated::Nothing] {
-        let l = Lists::new(Library {
-            append: stated,
-            ..Library::usual()
-        });
-        let binders = over_cells(
-            &l,
-            vec![X::Nat, list(cell()), eq(l.len(cell(), v(B)), v(A))],
-        );
-        let given = X::Call(l.append, vec![cell(), v(CELLS), v(B)]);
-        let length = X::Call(l.add, vec![v(N), v(A)]);
-        if stated == Stated::Right {
-            right(l, &binders, &length, &given);
-        } else {
-            wrong(l, &binders, &length, &given);
-        }
-    }
+fn a_list_written_out_onto_a_list_carries_the_proof_of_its_length() {
+    // `length` is declared here with no body, so it does not compute
+    // through `.Cons`.
+    carried(|_| {
+        (
+            vec![],
+            X::Cons(Box::new(X::Cons(Box::new(v(CELLS))))),
+            succ(succ(v(N))),
+        )
+    });
 }
 
 #[test]
-fn a_declaration_that_states_another_equation_is_no_law_of_a_length() {
-    // `length_update` here says that an update is one longer than its list.
-    // It is declared, and it is not the equation the reading of a length
-    // uses: the kernel reads no `update` by it.
-    let other = Library {
-        update: Stated::Other,
-        ..Library::usual()
+fn the_proof_a_list_carries_is_any_term_of_its_length() {
+    // `update(cells, i, .Uninit)` with `length_update` for its proof: an
+    // array of `length(cells)` cells, and of no other length.
+    let case = |length: fn(&Lists) -> X| {
+        let l = Lists::new();
+        let binders = over_cells(&l, vec![X::Nat]);
+        let given = X::Call(l.update, vec![X::Word, v(CELLS), v(A), X::Uninit]);
+        let proof = X::Call(l.update_law, vec![X::Word, v(CELLS), v(A), X::Uninit]);
+        let length = length(&l);
+        l.holds(&binders, &length, &sized(&given, proof))
     };
-    an_update(other, &v(N)).refused(Why::Mismatch);
-    // Nor is the false equation used: no array is one longer by it.
-    an_update(other, &succ(v(N))).refused(Why::Mismatch);
+    case(|l| l.len(cell(), v(CELLS))).accepted();
+    case(|l| succ(l.len(cell(), v(CELLS)))).refused(Why::Mismatch);
+}
+
+#[test]
+fn a_list_with_the_proof_of_its_length_is_no_value_in_hand() {
+    // The proof is erased with the list: where the array runs, the pair is
+    // no term of it.
+    let l = Lists::new();
+    let binders = over_cells(&l, vec![]);
+    l.runs(&binders, &v(N), &sized(&v(CELLS), v(2)))
+        .refused(Why::ErasedUse);
 }
 
 #[test]
@@ -854,21 +577,12 @@ fn the_body_of_an_erased_function_that_gives_an_array_owes_its_length() {
     // `f = 0 function (n, cells, whole) -> Array(u64, n) { cells }`: the
     // body stands where the array is expected, and `whole` states its
     // length.
-    let l = Lists::new(Library::usual());
+    let l = Lists::new();
     let binders = over_cells(&l, vec![]);
     l.gives(&binders, &v(N), None, &v(CELLS)).accepted();
-    let l = Lists::new(Library::usual());
+    let l = Lists::new();
     let binders = over_cells(&l, vec![]);
     l.gives(&binders, &succ(v(N)), None, &v(CELLS))
-        .refused(Why::Mismatch);
-    // `[.Uninit; n]` is `n` cells long, and no array of one more.
-    let l = Lists::new(Library::usual());
-    let binders = over_cells(&l, vec![]);
-    let empty = X::Repeat(Box::new(v(N)));
-    l.gives(&binders, &v(N), None, &empty).accepted();
-    let l = Lists::new(Library::usual());
-    let binders = over_cells(&l, vec![]);
-    l.gives(&binders, &succ(v(N)), None, &empty)
         .refused(Why::Mismatch);
 }
 
@@ -881,7 +595,7 @@ fn a_list_at_the_end_of_a_block_owes_its_length_under_the_bindings_of_the_block(
     //     fact = long(n, cells); shuffle(cells) }`
     // The length of `shuffle(cells)` is an atom, and only `fact` states it.
     for (stated, asked) in [(true, v(N)), (true, succ(v(N))), (false, v(N))] {
-        let mut l = Lists::new(Library::usual());
+        let mut l = Lists::new();
         let shuffle = l.declare("shuffle", &[X::Sort, list(v(0))], list(v(0)), true);
         let shuffled = |items: X| X::Call(shuffle, vec![cell(), items]);
         let states = eq(l.len(cell(), shuffled(v(1))), v(0));

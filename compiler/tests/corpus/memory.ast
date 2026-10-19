@@ -7,6 +7,184 @@
       (result
         (mark *
           (type))))))
+(extern (pub) size
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (result
+        (name Nat)))))
+(extern (pub) align
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (result
+        (name Nat)))))
+(extern (pub) retype
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder U
+        (type
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (binder fits
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name U))))
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name T)))))))
+      (result
+        (call
+          (name Ref)
+          (arg
+            (name U)))))))
+(extern (pub) retype_same
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (binder fits
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name T))))
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name T)))))))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name retype)
+              (arg
+                (name at))
+              (arg U
+                (name T))
+              (arg fits
+                (name fits))))
+          (arg
+            (name at)))))))
+(extern (pub) retype_retype
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder U
+        (type
+          (type)))
+      (binder V
+        (type
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (binder first
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name U))))
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name T)))))))
+      (binder second
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name V))))
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name U)))))))
+      (binder both
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name V))))
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name T)))))))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name retype)
+              (arg at
+                (call
+                  (name retype)
+                  (arg
+                    (name at))
+                  (arg U
+                    (name U))
+                  (arg fits
+                    (name first))))
+              (arg U
+                (name V))
+              (arg fits
+                (name second))))
+          (arg
+            (call
+              (name retype)
+              (arg
+                (name at))
+              (arg U
+                (name V))
+              (arg fits
+                (name both)))))))))
 (def (pub) Above
   (mark 0
     (type_def
@@ -1221,36 +1399,6 @@
                           (name i))))
                     (arg
                       (name value))))))))))))
-(extern (pub) at_cell
-  (type
-    (mark 0
-      (function
-        (binder T
-          (type
-            (mark 1
-              (type))))
-        (binder n
-          (type
-            (name Nat)))
-        (binder at
-          (type
-            (call
-              (name Ref)
-              (arg
-                (call
-                  (name Array)
-                  (arg
-                    (name T))
-                  (arg
-                    (name n)))))))
-        (binder i
-          (type
-            (name Nat)))
-        (result
-          (call
-            (name Ref)
-            (arg
-              (name T))))))))
 (extern (pub) at_offset
   (type
     (mark 0
@@ -1289,6 +1437,84 @@
                   (name T))
                 (arg
                   (name count))))))))))
+(def cell_fits
+  (function
+    (binder T
+      (type
+        (mark 1
+          (type))))
+    (result
+      (call
+        (name Le)
+        (arg
+          (call
+            (name size)
+            (arg
+              (name T))))
+        (arg
+          (call
+            (name size)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name T))
+                (arg
+                  (number 1))))))))
+    (body
+      (block
+        (tail
+          (hole))))))
+(def (pub) at_cell
+  (mark 0
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder n
+        (type
+          (name Nat)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name T))
+                (arg
+                  (name n)))))))
+      (binder i
+        (type
+          (name Nat)))
+      (result
+        (call
+          (name Ref)
+          (arg
+            (name T))))
+      (body
+        (block
+          (tail
+            (call
+              (name retype)
+              (arg at
+                (call
+                  (name at_offset)
+                  (arg
+                    (name at))
+                  (arg
+                    (name i))
+                  (arg count
+                    (number 1))))
+              (arg U
+                (name T))
+              (arg fits
+                (call
+                  (name cell_fits)
+                  (arg
+                    (name T)))))))))))
 (extern (pub) index
   (type
     (function
@@ -1497,65 +1723,100 @@
                     (name j))))
               (arg count
                 (name k)))))))))
-(extern (pub) cell_of_offset
-  (type
-    (function
-      (binder T
-        (type
-          (mark 1
-            (type))))
-      (binder n
-        (type
-          (name Nat)))
-      (binder at
-        (type
+(def (pub) cell_of_offset
+  (function
+    (binder T
+      (type
+        (mark 1
+          (type))))
+    (binder n
+      (type
+        (name Nat)))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name T))
+              (arg
+                (name n)))))))
+    (binder i
+      (type
+        (name Nat)))
+    (binder m
+      (type
+        (name Nat)))
+    (binder j
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Eq)
+        (arg
           (call
-            (name Ref)
+            (name at_cell)
             (arg
               (call
-                (name Array)
+                (name at_offset)
                 (arg
-                  (name T))
+                  (name at))
                 (arg
-                  (name n)))))))
-      (binder i
-        (type
-          (name Nat)))
-      (binder m
-        (type
-          (name Nat)))
-      (binder j
-        (type
-          (name Nat)))
-      (result
-        (call
-          (name Eq)
-          (arg
-            (call
-              (name at_cell)
-              (arg
-                (call
-                  (name at_offset)
-                  (arg
-                    (name at))
-                  (arg
-                    (name i))
-                  (arg count
-                    (name m))))
-              (arg
-                (name j))))
-          (arg
-            (call
-              (name at_cell)
-              (arg
-                (name at))
-              (arg
-                (call
-                  (name add)
-                  (arg
-                    (name i))
-                  (arg
-                    (name j)))))))))))
+                  (name i))
+                (arg count
+                  (name m))))
+            (arg
+              (name j))))
+        (arg
+          (call
+            (name at_cell)
+            (arg
+              (name at))
+            (arg
+              (call
+                (name add)
+                (arg
+                  (name i))
+                (arg
+                  (name j))))))))
+    (body
+      (block
+        (tail
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name range))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name retype)
+                        (arg at
+                          (name range))
+                        (arg U
+                          (name T))
+                        (arg fits
+                          (call
+                            (name cell_fits)
+                            (arg
+                              (name T))))))))))
+            (arg
+              (call
+                (name offset_of_offset)
+                (arg
+                  (name at))
+                (arg
+                  (name i))
+                (arg
+                  (name m))
+                (arg
+                  (name j))
+                (arg
+                  (number 1))))))))))
 (extern (pub) offset_whole
   (type
     (function
@@ -1605,6 +1866,55 @@
               (name T)))))
       (result
         (name u64)))))
+(extern (pub) address_retype
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder U
+        (type
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (binder fits
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name U))))
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name T)))))))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name address)
+              (arg at
+                (call
+                  (name retype)
+                  (arg
+                    (name at))
+                  (arg U
+                    (name U))
+                  (arg fits
+                    (name fits))))))
+          (arg
+            (call
+              (name address)
+              (arg
+                (name at)))))))))
 (extern (pub) eq_ref
   (type
     (function
@@ -1639,22 +1949,6 @@
                   (name address)
                   (arg at
                     (name b)))))))))))
-(extern (pub) size
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (result
-        (name Nat)))))
-(extern (pub) align
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (result
-        (name Nat)))))
 (extern (pub) with_address
   (type
     (function
