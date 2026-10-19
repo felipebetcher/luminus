@@ -10,7 +10,12 @@ use crate::ids::TypeConId;
 use crate::ids::{Class, CtorId, DecidedId, GlobalId, LevelId, Name, TelescopeId, TermId};
 use crate::integer::Operation;
 use crate::library::{Found, Known, fill};
-use crate::term::{Range, Unfold};
+use crate::store::TermStore;
+use crate::term::{Range, Term, Unfold};
+
+/// How many globals deep a height is read before a deeper one counts as
+/// `0`: a bound on the walk, which only orders what conversion unfolds.
+const HEIGHT_DEPTH: usize = 256;
 
 /// What kind of top-level thing a global is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -901,6 +906,9 @@ pub struct Signature {
     /// whether it is a term. Computed the first time a call asks, and
     /// emptied with the class formulas, which it reads.
     code_binders: Vec<OnceLock<Vec<bool>>>,
+    /// The definitional height of each global, computed the first time a
+    /// conversion asks for it, and forgotten with the class formulas.
+    heights: Vec<OnceLock<u32>>,
 }
 
 impl Signature {
@@ -916,7 +924,66 @@ impl Signature {
         let id = GlobalId::new(count(self.globals.len()));
         self.globals.push(decl);
         self.code_binders.push(OnceLock::new());
+        self.heights.push(OnceLock::new());
         id
+    }
+
+    /// The definitional height of a global: `0` for one that does not unfold,
+    /// an `extern` or an opaque definition, and one more than the highest
+    /// global its body names for any other. A global met again while its
+    /// own height is asked counts as `0`. Conversion unfolds the higher of two
+    /// calls first, so that the two meet at one head before either unfolds
+    /// past it.
+    pub fn height(&self, store: &TermStore, id: GlobalId) -> u32 {
+        let mut asking = Vec::new();
+        self.height_asking(store, id, &mut asking)
+    }
+
+    /// The same, with the globals whose height is being asked.
+    fn height_asking(&self, store: &TermStore, id: GlobalId, asking: &mut Vec<GlobalId>) -> u32 {
+        if let Some(known) = self
+            .heights
+            .get(id.index() as usize)
+            .and_then(OnceLock::get)
+        {
+            return *known;
+        }
+        let Some(decl) = self.global(id) else {
+            return 0;
+        };
+        let body = match (decl.body, decl.unfold) {
+            (Some(body), Unfold::Transparent) => body,
+            _ => return 0,
+        };
+        if asking.contains(&id) || asking.len() >= HEIGHT_DEPTH {
+            return 0;
+        }
+        asking.push(id);
+        let mut highest = 0;
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![body];
+        while let Some(term) = stack.pop() {
+            if !seen.insert(term) {
+                continue;
+            }
+            let Some(node) = store.term(term) else {
+                continue;
+            };
+            if let Term::Global(named) = node
+                && named != id
+            {
+                highest = highest.max(self.height_asking(store, named, asking));
+            }
+            if let Ok(parts) = crate::children::children(store, self, node) {
+                stack.extend(parts.into_iter().map(|part| part.term));
+            }
+        }
+        asking.pop();
+        let height = highest.saturating_add(1);
+        if let Some(cell) = self.heights.get(id.index() as usize) {
+            let _ = cell.set(height);
+        }
+        height
     }
 
     /// What is known about a global, or `None` when there is no such global.
@@ -1341,6 +1408,9 @@ impl Signature {
         self.code_binders.clear();
         self.code_binders
             .resize_with(self.globals.len(), OnceLock::new);
+        // A height reads the bodies of the globals.
+        self.heights.clear();
+        self.heights.resize_with(self.globals.len(), OnceLock::new);
     }
 
     // ---- builtins ----------------------------------------------------------
