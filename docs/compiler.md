@@ -604,7 +604,7 @@ a rule of the language.
 | Moves written for one statement | 64 | `lus_elab::moves` | the request is the error it would be with no move, with a note that says the limit was met; a fact of two tokens left unstated is LUS9006. Freeing a block of more than about 40 full cells meets LUS9002 first |
 | Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
 | Types nested by value | 256 | `lus_backend::lower::leaves` | LUS9002 |
-| Leaves of one struct, and elements of an array value outside a cell | 4,096 | `lus_backend::rir` | refused |
+| Leaves of one struct, and elements of an array value outside a cell | 4,096 | `lus_backend::rir` | LUS9002 |
 | Steps and depth in the kernel | section 3.5 | `lus_kernel` | LUS7001 |
 
 **What is LUS9001 today.** In the elaborator:

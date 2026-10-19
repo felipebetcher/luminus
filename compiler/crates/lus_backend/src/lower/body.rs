@@ -2028,7 +2028,7 @@ impl<'a> Lowering<'a> {
             _ if self.scope.tracked(level) => Ok(Vec::new()),
             // `[e; n]` of more leaves than a value holds is written into a
             // cell, and is read nowhere else.
-            _ if w.repeats.contains_key(&level.0) => Err(LowerError::TooDeep { origin }),
+            _ if w.repeats.contains_key(&level.0) => Err(LowerError::TooLarge { origin }),
             _ => Err(internal(origin, "a variable whose leaves are not known")),
         }
     }
@@ -4037,6 +4037,7 @@ impl<'a> Lowering<'a> {
                 }
             }
             LeafError::TooDeep => LowerError::TooDeep { origin },
+            LeafError::TooMany => LowerError::TooLarge { origin },
             LeafError::Core(_) => internal(origin, "the core refused a type the lowering asked"),
             LeafError::Build(_) => internal(origin, "the runtime IR refused the layout of a type"),
             LeafError::Internal(what) => internal(origin, what),
