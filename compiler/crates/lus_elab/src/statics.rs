@@ -64,6 +64,9 @@ pub fn define(ctx: &mut Ctx, item: ItemRef, name: Name, term: TermId, ty: &Value
     let part = whole_part(ctx, access)?;
     let held_value = ctx.eval_in(&Env::empty(), held)?;
     let content = ctx.eval_in(&Env::empty(), value)?;
+    // A literal is named in a type as the list of its full cells
+    // (`lang.md` 2.10).
+    let content = crate::content::as_named(ctx, &held_value, content)?;
     let content = Value::Ctor(init, std::rc::Rc::from(vec![held_value.clone(), content]));
     let at = ctx.add(Term::Global(global), origin);
     let at = ctx.eval_in(&Env::empty(), at)?;

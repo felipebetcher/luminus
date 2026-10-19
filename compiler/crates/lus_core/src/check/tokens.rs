@@ -1312,10 +1312,32 @@ impl At<'_> {
         }
         let builtins = *self.cx.signature().builtins();
         let frozen = builtins.frozen.ok_or(CoreError::BadId)?;
+        // A literal, and a constant whose value is one, is the list of its
+        // full cells; a key is a name of an array, which is a list of
+        // contents already (`lang.md` 2.10).
         let held = match forced {
             Value::Array(parts) => {
-                let contents = builtins.contents.ok_or(CoreError::BadId)?;
-                applied(self.cx, contents, vec![parts.0.clone(), value], self.rec)?
+                let items = force_at(self.cx, value.clone(), self.rec)?;
+                let of = match &items {
+                    Value::Ctor(id, args)
+                        if Some(*id) == builtins.cons || Some(*id) == builtins.nil =>
+                    {
+                        args.first().cloned()
+                    }
+                    _ => None,
+                };
+                let of_contents = match of.map(|of| force_at(self.cx, of, self.rec)).transpose()? {
+                    Some(Value::TypeCon(id, _)) => Some(id) == builtins.content,
+                    Some(_) => false,
+                    None => true,
+                };
+                match of_contents {
+                    true => value,
+                    false => {
+                        let contents = builtins.contents.ok_or(CoreError::BadId)?;
+                        applied(self.cx, contents, vec![parts.0.clone(), items], self.rec)?
+                    }
+                }
             }
             _ => value,
         };

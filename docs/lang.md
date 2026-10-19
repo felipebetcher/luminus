@@ -2688,9 +2688,17 @@ A type names a value in hand by its name, and the name stands for the list of
 the contents of its cells, every one full. So a value in hand is `Filled`
 (section 3.1) and its bytes are full (section 3.5), and a write of `xs` leaves
 the content `.Init(xs)`, which `Full` holds of. A literal is the one value
-that is written as values, so where a type names it, at a write as at any
-call, it is `contents` of that list: `[a, b, c]` is `contents([a, b, c])` and
-`[e; n]` is `contents([e; n])`, every cell full.
+that is written as values, so where a type names it, at a binding, a write,
+any other call, and the start of a cell of static memory, it is the list of
+its cells, every one full: `[a, b, c]` is `contents([a, b, c])` and `[e; n]`
+is `[.Init(e); n]`, the one spelling an erased `[e; n]` has too. A constant
+is its value form there (section 2.15). The rule reaches into a value
+written out, at any depth: each field of a record or of a tuple, and each
+element of a literal, is named so at its type. So `copy: Pair = .Pair(first
+= 1, rest = [2, 3, 4]);` names `.Pair(1, contents([2, 3, 4]))`, and
+`copy.rest[1]` reads a full cell, as `copy = pair;` does with `pair` a
+constant of that value. A list of the contents of cells, and a name in
+hand, stand as they are.
 
 A value in hand given to a binder held at `0`, `cells: 0 Array(T, n)`, is a
 list of contents there, as any erased array is. The function that takes it
