@@ -1,0 +1,4 @@
+hole compiler/tests/holes/ok/a_list_literal_whose_length_a_hypothesis_decides_is_cast_to_the_array/main.lus:8:28
+  goal Eq(2, n)
+  hypothesis same: Eq(n, 2)
+  decided
