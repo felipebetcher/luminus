@@ -1356,7 +1356,7 @@ fn mended_content(
         Err(_) => return Err(made.error()),
     };
     Ok(
-        match as_they_are(ctx, made, (cell, ctor), &cells, (place, params))? {
+        match as_they_are(ctx, made, (cell, ctor), &cells, (place, params), Some(held))? {
             Built::Empty => Ok((empty, Vec::new())),
             Built::Full(content, tokens) => Ok((content, tokens)),
             Built::Before(first) => Err(first),
@@ -1551,6 +1551,7 @@ fn as_they_are(
     (cell, ctor): (&Value, Option<CtorId>),
     cells: &[CutPiece],
     (place, params): (&str, &[Option<Value>]),
+    held: Option<&Value>,
 ) -> Elab<Built> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(shell)) = (builtins.access, builtins.shell) else {
@@ -1639,7 +1640,18 @@ fn as_they_are(
         .iter()
         .map(|(name, term, ty)| (name.as_str(), Entry::Term(*term, ty.clone())))
         .collect();
-    let (value, tokens) = constructed(ctx, (cell, ctor), &entries, origin, (place, params))?;
+    let kept = match held {
+        Some(held) => held_value(ctx, held)?,
+        None => None,
+    };
+    let (value, tokens) = constructed(
+        ctx,
+        (cell, ctor),
+        &entries,
+        origin,
+        (place, params),
+        kept.as_ref(),
+    )?;
     let init = builtins.init.ok_or(ElabError::Core(CoreError::BadId))?;
     let content = Value::Ctor(init, std::rc::Rc::from(vec![cell.clone(), value]));
     Ok(Built::Full(content, tokens))
@@ -1655,6 +1667,7 @@ fn constructed(
     entries: &[(&str, Entry)],
     origin: Origin,
     (place, params): (&str, &[Option<Value>]),
+    kept: Option<&Value>,
 ) -> Elab<(Value, Vec<(u32, TermId)>)> {
     let what = format!("the mend of `{place}`");
     let tokens_of = |ctx: &Ctx, given: &crate::call::Given| -> Vec<(u32, TermId)> {
@@ -1738,7 +1751,21 @@ fn constructed(
                 values.push(value);
             }
             let inner = ctx.eval_in(&env, last.ty)?;
-            let (value, tokens) = constructed(ctx, (&inner, ctor), entries, origin, (place, &[]))?;
+            let (value, tokens) =
+                constructed(ctx, (&inner, ctor), entries, origin, (place, &[]), None)?;
+            // A parameter that neither the request nor the fields fix is the
+            // one the shell holds: what was cut is put back where it was
+            // (`lang.md` 2.10).
+            if let Some(kept) = kept {
+                for (at, (binder, left)) in left.iter().zip(&values).enumerate() {
+                    if !matches!(ctx.force(left)?, Value::Flex(..)) {
+                        continue;
+                    }
+                    let number = u32::try_from(at).unwrap_or(u32::MAX);
+                    let was = lus_core::eval::project(ctx.cx(), kept.clone(), number, binder.name)?;
+                    ctx.unify(origin, left, &was)?;
+                }
+            }
             values.push(value);
             let ty = Lazy::ready(cell.clone());
             let _: &Closure = &closure;
