@@ -1,0 +1,6 @@
+// An erased array may hold empty cells: `[.Uninit; 4]` is one. Its bytes are
+// not known to be full, so they are no `u32` (lang.md 3.5).
+
+bytes = std.bytes;
+
+wide = function (cells: 0 Array(u8, 4)) -> bytes.Valid(u32, bytes.to_bytes(cells)) { _ };   //~ ERROR LUS3005

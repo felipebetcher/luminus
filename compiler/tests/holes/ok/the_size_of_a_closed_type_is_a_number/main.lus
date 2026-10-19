@@ -18,8 +18,10 @@ pub Shape = type {
     Wide(low: u64, high: u64),
 };
 
-// A tag alone.
-pub Colour = type { Red, Green, Blue };
+// A tag alone, where the tag runs. With no `*` the type is of class `0`,
+// and has no byte.
+pub Colour = * type { Red, Green, Blue };
+pub Hue = type { Red, Green, Blue };
 
 // The one-word shape: an address, or zero.
 pub Link = type { End, Next(at: Ref(u64)) };
@@ -38,6 +40,7 @@ pub shape_size: Eq(size(Shape), 24) = _;
 pub shape_align: Eq(align(Shape), 8) = _;
 pub colour_size: Eq(size(Colour), 8) = _;
 pub colour_align: Eq(align(Colour), 8) = _;
+pub hue_size: Eq(size(Hue), 0) = _;
 pub link_size: Eq(size(Link), 8) = _;
 pub link_align: Eq(align(Link), 8) = _;
 pub nested_size: Eq(size(Nested), 72) = _;
@@ -49,3 +52,19 @@ pub unaligned_size: Eq(size(Unaligned(Shape)), 24) = _;
 // A closed type is read the same under the binders of a function.
 pub inside = function (count: Nat, fits: Eq(count, size((low: u8, high: u64)))) -> Eq(count, 16) { _ };
 pub cells = function (count: Nat, some: Lt(0, count)) -> Le(add(size(Shape), 24), mul(size(Shape), 2)) { _ };
+
+// Indices that leave one constructor at each instance need no tag: each
+// constructor is a record at offset 0, and the size is one number at every
+// index (lang.md 3.3, section 5).
+pub Pick = type (wide: Bool) {
+    Wide(low: u64, high: u64): Self(.Yes),
+    Narrow(small: u32): Self(.No),
+};
+pub pick_wide: Eq(size(Pick(.Yes)), 16) = _;
+pub pick_narrow: Eq(size(Pick(.No)), 16) = _;
+pub pick_any = function (wide: Bool) -> Eq(size(Pick(wide)), 16) { _ };
+pub pick_align = function (wide: Bool) -> Eq(align(Pick(wide)), 8) { _ };
+
+// A function that runs is a code address, and a thread one word.
+pub code_size: Eq(size(function (x: u64) -> u64), 8) = _;
+pub address_any = function (T: Type) -> Eq(size(Ref(T)), 8) { _ };

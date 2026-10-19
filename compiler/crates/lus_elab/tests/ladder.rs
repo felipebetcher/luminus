@@ -36,7 +36,7 @@ const LADDER: &[(&str, &str)] = &[
     ("step7_lex", "Lex, lex_acc, wf_lex"),
     (
         "step8_list",
-        "List and its lemmas, the contents and the arrays",
+        "List and its lemmas, the layouts, the contents and the arrays",
     ),
 ];
 

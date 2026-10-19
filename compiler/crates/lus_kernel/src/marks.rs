@@ -926,22 +926,6 @@ impl<'k, 'a> Walk<'k, 'a> {
         Err(self.refuse(at, Why::ErasedUse))
     }
 
-    /// The size judgment in a scope, with the hypotheses about sizes among its
-    /// locals as what is known.
-    fn no_size_in(&mut self, scope: &Scope, ty: &Value) -> Result<bool, Refusal> {
-        let mut known = Vec::new();
-        for level in 0..scope.depth().0 {
-            let Some(local) = scope.typing.at_level(Lvl(level)) else {
-                continue;
-            };
-            let local_ty = local.ty.clone();
-            if size::is_hypothesis(self.kernel, &local_ty)? {
-                known.push(local_ty);
-            }
-        }
-        size::no_size(self.kernel, &scope.typing, ty, &known)
-    }
-
     // ---- terms ------------------------------------------------------------
 
     /// The uses in `term` at the scale `scale`. An erased position is not
@@ -1635,13 +1619,21 @@ impl<'k, 'a> Walk<'k, 'a> {
 
         // Rule 5 of `lang.md` 1.3: a value that is not in the program is
         // looked at only when there is nothing to look at, and a value of a
-        // type with no size has no tag to tell two constructors apart. A
-        // tracked function runs nothing, and admits any `match`.
+        // type whose layout has no byte, or of several constructors that need
+        // no tag, has no tag to tell two constructors apart. A tracked function runs
+        // nothing, and admits any `match`.
         let allowed = match whole {
             _ if self.kind == Kind::Tracked => true,
-            Class::Zero => subsingleton || (fitting.len() <= 1 && self.no_size_in(scope, &ty)?),
+            Class::Zero => {
+                subsingleton
+                    || (fitting.len() <= 1 && size::no_byte(self.kernel, &scope.typing, &ty)?)
+            }
             Class::Tracked => fitting.len() <= 1,
-            Class::One | Class::Many => fitting.len() <= 1 || !self.no_size_in(scope, &ty)?,
+            Class::One | Class::Many => {
+                fitting.len() <= 1
+                    || !(size::no_byte(self.kernel, &scope.typing, &ty)?
+                        || size::untagged(self.kernel, scope.depth(), &ty)?)
+            }
         };
         if !allowed {
             return Err(self.refuse(at, Why::ErasedMatch));

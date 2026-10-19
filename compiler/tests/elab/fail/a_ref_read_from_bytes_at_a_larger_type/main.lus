@@ -15,9 +15,9 @@ Pair = type {
 };
 
 main = function (host: Host) -> (host) {
-    byte: bytes.Byte = bytes.number(n = 0);
+    byte: Byte = bytes.number(n = 0);
     (to = high) = memory.with_address(at = byte.ref, a = 18446744073709551608);
-    slot: Ref(bytes.Byte) = high;
+    slot: Ref(Byte) = high;
     raw = bytes.bytes_of(at = slot.ref);
     (number = seen) = memory.expose(at = raw);
     other = bytes.value_at(raw, T = Ref(Pair));

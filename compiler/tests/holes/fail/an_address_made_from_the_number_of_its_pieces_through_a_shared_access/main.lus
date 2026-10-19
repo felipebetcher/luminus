@@ -13,7 +13,6 @@
 memory = std.memory;
 bytes = std.bytes;
 (Ref, Access, Part, Aligned) = std.memory;
-(Byte) = std.bytes;
 
 forge = function (
     at: Ref(Ref(u64)),

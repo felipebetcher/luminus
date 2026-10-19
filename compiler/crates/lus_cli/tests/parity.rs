@@ -35,7 +35,9 @@ use lus_backend::lower::names::rewrite;
 use lus_testkit::{repo_root, snapshot};
 
 /// The qualified name of the Luminus function, as the source writes it.
-const FUNCTION: &str = "binary_search.binary_search";
+/// The search is generic in its order, so what is built is its one instance,
+/// at `ord.of_u64`, numbered `1` (`lang.md` section 5).
+const FUNCTION: &str = "examples.binary_search.binary_search.1";
 
 /// The name of the C function.
 const C_FUNCTION: &str = "bsearch";
@@ -45,10 +47,15 @@ const PROGRAM: &str = "binary_search";
 
 /// The programs of `compiler/tests/parity/` skipped until the compiler builds
 /// what they need, by the name of their folder, under what they wait for.
-const LATER: &[&str] = &[
-    // waits for the corpus
-    "binary_search",
-];
+const LATER: &[&str] = &[];
+
+/// The targets whose verdict waits, each with what its loop does that the C
+/// loop does not. Its goldens are still recorded and compared.
+const LATER_TARGETS: &[(&str, &str)] = &[(
+    "x86_64-linux",
+    "the loop sets the tag of the `Option` it gives back on every turn \
+     (`sete`), and `clang` rotates it into two backward branches",
+)];
 
 #[test]
 fn every_later_entry_names_a_case() {
@@ -56,6 +63,17 @@ fn every_later_entry_names_a_case() {
         assert!(
             parity_dir().join(entry).join("main.lus").is_file(),
             "{entry} is in LATER and is no program"
+        );
+    }
+}
+
+#[test]
+fn every_later_target_is_a_target() {
+    let targets = [Target::Arm64Apple, Target::X8664Linux].map(target_name);
+    for (entry, _) in LATER_TARGETS {
+        assert!(
+            targets.contains(entry),
+            "{entry} is in LATER_TARGETS and is no target"
         );
     }
 }
@@ -778,6 +796,17 @@ fn parity_on(target: Target) {
     let name = golden_name(target);
     snapshot(&dir.join(format!("binary_search.{name}.s")), &luminus);
     snapshot(&dir.join(format!("bsearch.{name}.s")), &c);
+    if LATER_TARGETS
+        .iter()
+        .any(|(later, _)| *later == target_name(target))
+    {
+        assert!(
+            verdict(&luminus, &c).is_err(),
+            "the loop on {} holds the verdict now: take it out of LATER_TARGETS",
+            target_name(target)
+        );
+        return;
+    }
     match verdict(&luminus, &c) {
         // Shown with `--nocapture`, for a reader who wants the numbers.
         Ok((ours, theirs)) => println!(

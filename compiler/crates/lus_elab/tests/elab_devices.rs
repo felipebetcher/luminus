@@ -441,7 +441,7 @@ fn a_function_that_is_not_main_does_not_leave_the_device_of_a_field() {
 /// of those. The checker fills `plain`, and the kernel decides it again.
 #[test]
 fn a_register_is_read_at_a_type_every_number_is_a_value_of() {
-    let out = run("(Byte, Unaligned) = std.bytes;\n\
+    let out = run("(Unaligned) = std.bytes;\n\
          pub Frame = type { Frame(kind: u8, length: Unaligned(u32), body: Array(u16, 3)) };\n\
          pub extern FRAME: Ref(Frame);\n\
          pub extern PAIR: Ref((low: u8, high: u64));\n\

@@ -37,8 +37,6 @@ roles Maybe(P positional)
 Maybe = function (P: 0 Type) { Maybe(P); }
 Bool erased : Type
 Bool = Bool
-extern NoSize : function (T: Type) -> 0 Type
-roles NoSize(T positional)
 extern Splits : function (T: Type) -> 0 Type
 roles Splits(T positional)
 extern Objective : function (P: Type) -> 0 Type

@@ -473,13 +473,50 @@ pub struct Builtins {
     pub splits: Option<GlobalId>,
     /// `size` of `memory.lus`, the size of a type in bytes.
     pub size: Option<GlobalId>,
+    /// `layout` of the prelude, the layout of a type as data: declared with
+    /// no body, and computed by the checker (`lang.md` 2.10, section 5).
+    pub layout: Option<GlobalId>,
+    /// `Layout` of the prelude, the type of its result.
+    pub layout_type: Option<TypeConId>,
+    /// Its constructors `.Scalar`, `.Array`, `.Unaligned`, `.Record`,
+    /// `.Field`, `.Erased`, `.End`, `.Tagged`, `.Untagged`, `.Choice`,
+    /// `.Last` and `.OneWord`, in that order.
+    pub layouts: [Option<CtorId>; 12],
+    /// The constructors of `Scalar` of the prelude: `.Number`, `.Byte`,
+    /// `.Address` and `.Code`, in that order.
+    pub scalars: [Option<CtorId>; 4],
+    /// `rep` of the prelude, a value seen through the layout of its type:
+    /// declared with no body, and computed by the checker (`lang.md` 2.10).
+    pub rep: Option<GlobalId>,
+    /// `Rep` of the prelude, the type of a value seen through a layout.
+    pub rep_type: Option<GlobalId>,
+    /// `rep_cells` of the prelude, the cells of an array seen so.
+    pub rep_cells: Option<GlobalId>,
+    /// `held` of the prelude: a value the program has in hand is filled
+    /// (`lang.md` 2.10). The kernel takes it of such a value alone.
+    pub held: Option<GlobalId>,
+    /// The lemmas of the prelude a proof of `Filled` is written with:
+    /// `filled_no_array`, `solid_no_array`, `filled_cons`, `filled_append`,
+    /// `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`,
+    /// `filled_update` and `has_array`, in that order (`lang.md` 3.1).
+    pub filled_steps: [Option<GlobalId>; 10],
+    /// `.Unit` of the prelude, the value of a record with no field seen so.
+    pub unit_value: Option<CtorId>,
+    /// `.None` and `.Some` of `Option` of the prelude.
+    pub options: [Option<CtorId>; 2],
+    /// `.Ok` and `.Error` of `Result` of the prelude.
+    pub results: [Option<CtorId>; 2],
+    /// `.Yes` of `Bool` of the prelude.
+    pub yes: Option<CtorId>,
+    /// `.No` of `Bool`.
+    pub no: Option<CtorId>,
     /// `address` of `memory.lus`, the number of an address (`lang.md`
     /// 2.10).
     pub address: Option<GlobalId>,
     /// `align` of `memory.lus`, the alignment of a type in bytes
     /// (`lang.md` 2.10).
     pub align: Option<GlobalId>,
-    /// `Byte` of `bytes.lus`, one byte (`lang.md` 2.10).
+    /// `Byte` of the prelude, one byte (`lang.md` 2.10).
     pub byte: Option<GlobalId>,
     /// `Unaligned` of `bytes.lus`: a type at alignment 1 (`lang.md`
     /// section 5).
@@ -611,9 +648,25 @@ pub struct Builtins {
     /// `aligned_bytes` of `bytes.lus`, the lemma that the bytes of a cell
     /// are aligned for its type where the cell is.
     pub aligned_bytes: Option<GlobalId>,
-    /// `Valid` of `bytes.lus`, a declared type former: bytes that are a
-    /// value of a type (`lang.md` 3.5).
-    pub valid: Option<GlobalId>,
+    /// `Valid` of `bytes.lus`: bytes that are a value of a type, a type of
+    /// one constructor (`lang.md` 3.5).
+    pub valid: Option<TypeConId>,
+    /// Its constructor, of the value and the proofs.
+    pub valid_ctor: Option<CtorId>,
+    /// `address_rep` of `bytes.lus`, what `rep` gives of an address.
+    pub address_rep: Option<GlobalId>,
+    /// `low_byte` of `bytes.lus`, the lowest byte of a number, which
+    /// computes on a literal.
+    pub low_byte: Option<GlobalId>,
+    /// `held_bounded` of `bytes.lus`: a value in hand has every address
+    /// bounded.
+    pub held_bounded: Option<GlobalId>,
+    /// What a proof of `Valid` is written with (`lang.md` 3.5):
+    /// `from_numbers`, `address_as`, `read_numbers`, `read_numbers_at`,
+    /// `read_address`, `bounded_as`, `bounded_smaller`, `Bounded`,
+    /// `BoundedScalar`, `bytes_len`, `reads_to_bytes`, `number_at` and
+    /// `read_number_at` of `bytes.lus`.
+    pub valid_steps: [Option<GlobalId>; 13],
     /// `Kept` of `bytes.lus`, a declared type former: bytes that an access
     /// at a part may become a cell of a type over (`lang.md` 3.5).
     pub kept: Option<GlobalId>,
@@ -621,10 +674,15 @@ pub struct Builtins {
     pub numbers: Option<GlobalId>,
     /// `to_bytes` of `bytes.lus`, the bytes that a value is.
     pub to_bytes: Option<GlobalId>,
+    /// `content_bytes` of `bytes.lus`, the bytes of the content of a cell.
+    pub content_bytes: Option<GlobalId>,
     /// `number` of `bytes.lus`, the byte that is a number.
     pub byte_number: Option<GlobalId>,
     /// `piece` of `bytes.lus`, one byte of an address.
     pub byte_piece: Option<GlobalId>,
+    /// `integer_bytes` of `bytes.lus`, the bytes of an integer: what `rep`
+    /// gives of one.
+    pub integer_bytes: Option<GlobalId>,
     /// `as_bytes` of `bytes.lus`, the move from the access to a cell to the
     /// access to its bytes (`lang.md` 4.6).
     pub as_bytes: Option<GlobalId>,

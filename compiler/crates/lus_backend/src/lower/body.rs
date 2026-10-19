@@ -280,6 +280,7 @@ pub fn lower_program(
         ),
         None => None,
     };
+    let laid = leaves.laid();
     let (_, mut builder) = leaves.into_parts();
     for found in exported {
         builder
@@ -298,6 +299,7 @@ pub fn lower_program(
             program,
             sized,
             data,
+            laid,
         })
         .map_err(|_| vec![internal(origin, "a function of the program has no body")])
 }
@@ -311,6 +313,9 @@ pub struct Lowered {
     /// The constant in static data of each definition the caller named, in
     /// order.
     pub data: Vec<DataId>,
+    /// Every type laid out: its term under the one binder of the
+    /// placeholder of the keys, and what a place of it holds.
+    pub laid: Vec<(TermId, Lay)>,
 }
 
 /// A definition C calls: the function its entry calls, and its C prototype.
@@ -4040,6 +4045,7 @@ impl<'a> Lowering<'a> {
             LeafError::Core(_) => internal(origin, "the core refused a type the lowering asked"),
             LeafError::Build(_) => internal(origin, "the runtime IR refused the layout of a type"),
             LeafError::Internal(what) => internal(origin, what),
+            LeafError::NotBuilt(what) => LowerError::NotBuilt { origin, what },
         }
     }
 

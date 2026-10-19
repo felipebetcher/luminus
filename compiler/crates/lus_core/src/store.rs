@@ -22,7 +22,7 @@ use crate::term::{
 /// A goal of linear arithmetic leaves a certificate, which the checker of
 /// `arith::certificate` reads again (3.1). A `Lex` goal is one of its two
 /// cases and leaves the certificate of each goal that case owes (2.8). A
-/// `NoSize` goal leaves nothing: the judgment of 3.3 is a walk over the type
+/// `Splits` goal leaves nothing: the judgment of 3.7 is a walk over the type
 /// and writes down no proof, so the type itself is the evidence.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Evidence {
@@ -30,10 +30,8 @@ pub enum Evidence {
     /// problem the certificate was found for (`lang.md` 3.1, "The reading
     /// is compared"). The checker writes this one.
     Refuted(Box<Refutation>),
-    /// A `NoSize` goal, decided by reading the type.
-    NoSize,
     /// A `Splits` goal, decided by reading the type (`lang.md` 3.7). It
-    /// leaves nothing, as a `NoSize` goal does.
+    /// leaves nothing.
     Splits,
     /// An `Objective` goal, decided by reading the type (`lang.md` 3.8).
     /// The hypotheses of the decision are the facts `Objective` in scope,
@@ -51,18 +49,16 @@ pub enum Evidence {
     /// alone when it reaches none. A part of `P` that nothing computes
     /// reaches `depth` of itself, an atom of 3.1.
     Depth(Vec<Evidence>),
-    /// A `Valid` goal, decided by reading the type and the bytes (`lang.md`
-    /// 3.5). It leaves nothing: the type and the bytes of the goal are the
-    /// evidence, and it is checked again by reading them. A hypothesis it
-    /// holds is a fact in scope that is the goal itself.
-    Valid,
     /// A `Kept` goal, decided by reading the type, the bytes and the part
-    /// (`lang.md` 3.5). It leaves nothing, as a `Valid` goal does.
+    /// (`lang.md` 3.5). It leaves nothing: the goal is the evidence, and it
+    /// is checked again by reading it. A hypothesis it holds is a fact in
+    /// scope that is the goal itself.
     Kept,
-    /// A `Filled` goal, decided by reading the type and the value
-    /// (`lang.md` 3.1, "`Full`"). It leaves nothing: it is checked again by
-    /// reading them, under the facts `Filled` in scope it holds.
-    Filled,
+    /// A term that proves the goal, under the binders of the goal: a chain
+    /// of lemmas over the goal's own terms, and computation where the data
+    /// is closed (`lang.md` section 3). Whoever checks it types the term
+    /// against the goal.
+    Term(TermId),
 }
 
 /// A certificate with the problem it refutes, as the one who found it read

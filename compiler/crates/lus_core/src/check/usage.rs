@@ -64,7 +64,6 @@ use super::atomic::{self, Binder, Call, Function, Runs, Seen, Taken, is_opened};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
 use super::ends::{global_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
 use super::erased::is_zero_function;
-use super::nosize::{is_hypothesis, no_size_at};
 use super::tokens::{form_type, is_frame};
 use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
 use super::typing::{type_of_at, typed_against};
@@ -126,10 +125,11 @@ const DEFINITION: &str = "definition";
 const NO_ADDRESS: &str = "a `0 function` produces no code, so it has no address to be a value \
      at runtime";
 
-/// What LUS4003 says of an owned value of a type with no size (`lang.md` 1.3
+/// What LUS4003 says of an owned value of a type with no tag (`lang.md` 1.3
 /// rule 5).
-const NO_TAG: &str = "a value of a type with no size has no tag to tell its constructors \
-     apart: runtime code may take it apart only where one constructor fits its type";
+const NO_TAG: &str = "a value of a type with no size, or of a type whose indices leave one \
+     constructor at each instance, has no tag to tell its constructors apart: runtime code \
+     may take it apart only where one constructor fits its type";
 
 /// What LUS4001 says of a token standing where a value has to exist (rule 1
 /// of `lang.md` 1.3).
@@ -2945,23 +2945,38 @@ impl<'a> Walk<'a> {
         Ok((delta, flow))
     }
 
-    /// Whether the scrutinee of a `match` has a type with no size (`lang.md`
-    /// 3.3), with every hypothesis in scope counted, so that nothing at
-    /// runtime tells its constructors apart.
+    /// Whether the scrutinee of a `match` has a type with no tag: one whose
+    /// layout has no byte (`lang.md` 3.3), or one of several constructors
+    /// that needs no tag. Nothing at runtime tells its constructors apart.
     fn no_tag(&mut self, data: &MatchData, rec: u32) -> Result<bool, CoreError> {
         let ty = type_of_at(self.cx, self.levels, &mut self.locals, data.scrutinee, rec)?;
-        let mut known = Vec::new();
-        for at in 0..self.locals.len() {
-            let Some(bound) = self.locals.ty(Lvl(count(at))).cloned() else {
-                continue;
-            };
-            let bound = force_at(self.cx, bound, rec)?;
-            if is_hypothesis(self.cx, &bound, rec)? {
-                known.push(bound);
+        let depth = self.locals.depth();
+        {
+            let lookup = |level: Lvl| self.locals.ty(level).cloned();
+            let seen = crate::class::Locals::Lookup(depth, &lookup);
+            // A value of a type that is not in the program is erased, and its
+            // mention is the error (`lang.md` 1.2), not its tag.
+            let class = crate::class::class_of(self.cx, seen, &ty)?;
+            if matches!(class, crate::class::Class4::Zero) {
+                return Ok(false);
+            }
+            if crate::layout::no_byte(self.cx, seen, &ty)? {
+                return Ok(true);
             }
         }
-        let depth = self.locals.depth();
-        Ok(no_size_at(self.cx, self.levels, depth, &ty, &[], &known, rec)?.is_yes())
+        // A type of several constructors that needs no tag is its fields
+        // alone, at offset 0 (`lang.md` 3.3, section 5).
+        let Value::TypeCon(id, args) = force_at(self.cx, ty, rec)? else {
+            return Ok(false);
+        };
+        let several = self
+            .cx
+            .signature()
+            .type_con(id)
+            .is_some_and(|decl| decl.ctors.len() > 1);
+        let lookup = |level: Lvl| self.locals.ty(level).cloned();
+        let seen = crate::class::Locals::Lookup(depth, &lookup);
+        Ok(several && !crate::class::needs_tag(self.cx, seen, id, &args)?)
     }
 
     /// The name of each field of a branch: the one the pattern wrote, or the

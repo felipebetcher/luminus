@@ -110,7 +110,7 @@ pub struct Cx {
     /// The declared types whose `size` or `align` is being computed. One
     /// that is asked again inside its own layout holds itself, and has no
     /// layout (`lang.md` section 5).
-    sizing: RefCell<Vec<TypeConId>>,
+    pub(crate) sizing: RefCell<Vec<TypeConId>>,
 }
 
 impl Cx {
@@ -1074,31 +1074,6 @@ fn numbers_now(
     Ok(Some((value, rest.to_vec())))
 }
 
-/// `size(T)` or `align(T)` of a closed type: the number its layout gives
-/// (`lang.md` 2.10). A type that names a local, and one whose layout is not
-/// known, leave the call stuck.
-///
-/// The layout of a declared type reads the types of its fields, and one of
-/// them may ask the size of the type itself. Such a type holds itself and
-/// has no layout, so the call asked inside its own layout is stuck.
-fn layout_number(cx: &Cx, of: &Value, size: bool, depth: u32) -> Result<Option<Value>, CoreError> {
-    let former = match force_at(cx, of.clone(), depth)? {
-        Value::TypeCon(id, _) => Some(id),
-        _ => None,
-    };
-    if let Some(id) = former {
-        if cx.sizing.borrow().contains(&id) {
-            return Ok(None);
-        }
-        cx.sizing.borrow_mut().push(id);
-    }
-    let found = crate::arith::layout::number(cx, cx.signature.builtins(), of, size);
-    if former.is_some() {
-        cx.sizing.borrow_mut().pop();
-    }
-    Ok(found?.map(Value::Nat))
-}
-
 /// The value of a call of a global the checker knows, when a rule of
 /// `lang.md` 2.11 or an equation of 2.15 fires on these arguments. The strict
 /// evaluator of `const` asks this before it looks at a body.
@@ -1126,11 +1101,17 @@ fn builtin_call(
     depth: u32,
 ) -> Result<Option<Value>, CoreError> {
     let builtins = cx.signature.builtins();
-    if builtins.size == Some(id) || builtins.align == Some(id) {
+    if builtins.layout == Some(id) {
         let [of] = args else {
             return Ok(None);
         };
-        return layout_number(cx, of, builtins.size == Some(id), depth);
+        return crate::layout::value(cx, of, depth);
+    }
+    if builtins.rep == Some(id) {
+        let [of, value] = args else {
+            return Ok(None);
+        };
+        return crate::layout::rep(cx, of, value, depth);
     }
     let two = |cx: &Cx| -> Result<Option<(BigUint, BigUint)>, CoreError> {
         let [left, right] = args else {
@@ -1177,6 +1158,39 @@ fn builtin_call(
     // `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as
     // an `Int` (`lang.md` 2.11). The literal is the last argument: the keys
     // of its type come before it, and it carries them itself.
+    // The lowest byte of a closed number is the `u8` of it modulo 256
+    // (`lang.md` 3.5).
+    if builtins.low_byte == Some(id) {
+        let [of] = args else {
+            return Ok(None);
+        };
+        // The number is read through every call: the place of a
+        // constructor, `choice(..)`, is a `.Succ` of a call (`lang.md` 3.5).
+        let mut layers = BigUint::ZERO;
+        let mut current = of.clone();
+        let number = loop {
+            match force_at(cx, current, depth)? {
+                Value::Nat(number) => break nat::add(&number, &layers),
+                Value::Ctor(id, args) if builtins.zero == Some(id) && args.is_empty() => {
+                    break layers;
+                }
+                Value::Ctor(id, args) if builtins.succ == Some(id) && args.len() == 1 => {
+                    layers = nat::add(&layers, &BigUint::from(1u32));
+                    current = args[0].clone();
+                }
+                _ => return Ok(None),
+            }
+        };
+        let low = (number % BigUint::from(256u32))
+            .iter_u64_digits()
+            .next()
+            .unwrap_or(0);
+        let ty = crate::integer::IntegerType {
+            sign: crate::integer::Sign::Unsigned,
+            width: crate::integer::Width::W8,
+        };
+        return Ok(Some(Value::Integer(ty, low)));
+    }
     if builtins.nat_of_u64 == Some(id) || builtins.int_of == Some(id) {
         let Some(last) = args.last() else {
             return Ok(None);
@@ -1931,8 +1945,12 @@ pub enum Unfolding {
     /// Stop at a glued call: see through solved metas and defined variables
     /// only.
     No,
-    /// Unfold whatever stands in the way of the head normal form.
+    /// Unfold whatever stands in the way of the head normal form, but a call
+    /// of `to_bytes`: the checker reads it as it is written (`lang.md` 3.5).
     Yes,
+    /// Unfold every glued call, `to_bytes` too: what conversion does with a
+    /// call that the other side does not share.
+    All,
 }
 
 /// The value forced as far as it is written: a glued call stays the call,
@@ -2032,7 +2050,10 @@ fn force_loop(
                     UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, &spine),
                     UnfoldHead::Global(_) => false,
                 };
-                if waiting || unfolding == Unfolding::No {
+                let written = unfolding == Unfolding::Yes
+                    && matches!(&head, UnfoldHead::Global(id)
+                        if cx.signature().builtins().to_bytes == Some(*id));
+                if waiting || written || unfolding == Unfolding::No {
                     return Ok(Value::Unfold(head, spine, work));
                 }
                 // A value that was unfolded once keeps its answer, so only the

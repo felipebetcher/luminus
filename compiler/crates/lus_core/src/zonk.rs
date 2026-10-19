@@ -238,13 +238,25 @@ fn zonk_decided(cx: &mut Cx, id: DecidedId, rec: u32) -> Result<DecidedId, CoreE
     // may have been written before an unknown in it was solved.
     let under = decided_binders(cx, data.goal, data.hypotheses);
     let hypotheses = zonk_terms_at(cx, under, data.hypotheses, rec)?;
-    if goal == data.goal && hypotheses == data.hypotheses {
+    // So is a proof the checker wrote: it stands under the binders of the
+    // goal, the locals and then the parameters.
+    let mut certificate = data.certificate;
+    if let Some(at) = data.certificate
+        && let Some(crate::store::Evidence::Term(proof)) = cx.store().evidence(at).cloned()
+    {
+        let zonked = zonk_at(cx, proof_binders(cx, data.goal), proof, rec)?;
+        if zonked != proof {
+            let evidence = crate::store::Evidence::Term(zonked);
+            certificate = Some(cx.store_mut().add_evidence(evidence));
+        }
+    }
+    if goal == data.goal && hypotheses == data.hypotheses && certificate == data.certificate {
         return Ok(id);
     }
     Ok(cx.store_mut().add_decided(DecidedData {
         goal,
         hypotheses,
-        certificate: data.certificate,
+        certificate,
     }))
 }
 
@@ -306,6 +318,18 @@ fn decided_binders(cx: &Cx, goal: TermId, hypotheses: Range<TermId>) -> Lvl {
         Some(Term::Pi(telescope, _, _)) => Lvl(cx.store().telescope_len(telescope)),
         _ => Lvl(0),
     }
+}
+
+/// How many binders a proof of a decided hole may stand under: every binder
+/// of the goal, the locals and the parameters of a goal of function type.
+fn proof_binders(cx: &Cx, goal: TermId) -> Lvl {
+    let mut count = 0u32;
+    let mut at = goal;
+    while let Some(Term::Pi(telescope, body, _)) = cx.store().term(at) {
+        count = count.saturating_add(cx.store().telescope_len(telescope));
+        at = body;
+    }
+    Lvl(count)
 }
 
 /// The same for a list of terms that all stand under `depth` variables: the
@@ -552,8 +576,13 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         // unknown left in it is a hole nothing settled.
         Term::Decided(id) => {
             let data = cx.store().decided(id)?;
+            let proof = match data.certificate.and_then(|id| cx.store().evidence(id)) {
+                Some(crate::store::Evidence::Term(proof)) => Some(*proof),
+                _ => None,
+            };
             unsolved_in_term(cx, data.goal, next)
                 .or_else(|| unsolved_in_terms(cx, cx.store().terms(data.hypotheses), next))
+                .or_else(|| proof.and_then(|proof| unsolved_in_term(cx, proof, next)))
         }
         // The proof a list carries of its length is erased, and is decided
         // with the holes of the definition: what is open is the list.

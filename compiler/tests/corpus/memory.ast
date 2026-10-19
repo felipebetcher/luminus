@@ -7,22 +7,40 @@
       (result
         (mark *
           (type))))))
-(extern (pub) size
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (result
-        (name Nat)))))
-(extern (pub) align
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (result
-        (name Nat)))))
+(def (pub) size
+  (function
+    (binder T
+      (type
+        (type)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (call
+            (name size_of)
+            (arg
+              (call
+                (name layout)
+                (arg
+                  (name T))))))))))
+(def (pub) align
+  (function
+    (binder T
+      (type
+        (type)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (call
+            (name align_of)
+            (arg
+              (call
+                (name layout)
+                (arg
+                  (name T))))))))))
 (extern (pub) retype
   (type
     (function

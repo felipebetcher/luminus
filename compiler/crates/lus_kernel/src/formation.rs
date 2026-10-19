@@ -72,6 +72,8 @@ pub(crate) struct Walk<'f> {
     /// What is being read, the outermost first: each former at the
     /// parameters that make `Self`, and each `match` that does not reduce.
     reading: Vec<(Head, Value)>,
+    /// True once a reach met the limit of 3.6: it does not end.
+    endless: bool,
 }
 
 impl<'f> Walk<'f> {
@@ -80,6 +82,7 @@ impl<'f> Walk<'f> {
             judgment,
             bounds: Vec::new(),
             reading: Vec::new(),
+            endless: false,
         }
     }
 
@@ -228,6 +231,7 @@ impl<'f> Walk<'f> {
             open += 1;
         }
         if open >= MAX_OPEN {
+            self.endless = true;
             return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
         }
         self.reading.push((head, key));
@@ -739,8 +743,15 @@ pub(crate) fn check_former_stored(kernel: &mut Kernel, id: TypeConId) -> Result<
         let mut values = Vec::with_capacity(list.len());
         for binder in &list {
             let ty = binder_type(kernel, &telescope, binder, &values)?;
-            if !Walk::new(Judgment::Stored).read(kernel, &inner, &ty)? {
-                return Err(kernel.refuse_at(binder.ty, Why::Stored));
+            let mut walk = Walk::new(Judgment::Stored);
+            match walk.read(kernel, &inner, &ty) {
+                Ok(true) => {}
+                Ok(false) => return Err(kernel.refuse_at(binder.ty, Why::Stored)),
+                // A field of a family that calls itself on other terms for
+                // ever stores no mask the walk meets: what it stores is asked
+                // of each instance where it is given (`lang.md` 4.8).
+                Err(_) if walk.endless => {}
+                Err(refusal) => return Err(refusal),
             }
             values.push(Value::var(inner.depth()));
             inner = inner.push(Local {

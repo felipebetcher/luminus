@@ -6,7 +6,6 @@
 
 bytes = std.bytes;
 (Ref, Access, Part, Aligned) = std.memory;
-(Byte) = std.bytes;
 
 Padded = type {
     Padded(low: u8, high: u64),

@@ -10,9 +10,6 @@
 //! one the binding declares: there the two say what each form gives.
 //!
 //! Each test says what `lang.md` asks of its program, and asks it of both.
-//! A test whose name ends in `is_where_the_checkers_differ` is one the two
-//! answer differently: it is not run, and what is written beside it is the
-//! rule the two read differently.
 //!
 //! The certificate of a hole is not read by the passes of the checker: it
 //! is checked where the hole is decided, against the problem the checker
@@ -293,9 +290,9 @@ fn an_access_used_by_two_reads_is_refused() {
 }
 
 #[test]
-fn a_read_of_an_empty_cell_is_where_the_checkers_differ() {
+fn a_read_of_an_empty_cell_is_refused_by_both() {
     // The proof given to the read is `.Full(7)`, of `Full(.Init(7))`, where
-    // the cell holds `.Uninit`. The kernel refuses it.
+    // the cell holds `.Uninit` (`lang.md` 2.10, 3.1).
     both_refuse(forms::local(Local::ReadEmpty), Why::Mismatch);
 }
 
@@ -404,10 +401,9 @@ fn a_mend_at_part_1_takes_a_content_with_a_proof_in_an_erased_field() {
 }
 
 #[test]
-fn a_mend_to_a_content_with_a_wrong_proof_is_where_the_checkers_differ() {
+fn a_mend_to_a_content_with_a_wrong_proof_is_refused_by_both() {
     // The erased field of `.Tagged(5, proof)` is `.Refl` at 6, of
-    // `Eq(6, 6)`, where the field has the type `Eq(5, 5)`. The kernel
-    // refuses it.
+    // `Eq(6, 6)`, where the field has the type `Eq(5, 5)` (`lang.md` 2.10).
     both_refuse(forms::tagged(6), Why::Mismatch);
 }
 
@@ -1056,9 +1052,9 @@ fn a_tuple_of_erased_fields_and_then_a_record_is_cut_alike_by_both_checkers() {
 }
 
 #[test]
-fn a_tuple_of_an_erased_field_and_a_word_is_where_the_checkers_differ() {
+fn a_tuple_of_an_erased_field_and_a_word_is_cut_alike_by_both_checkers() {
     // `(k: 0 u64, v: u64)` in a cell is cut to the shell and the cell of
-    // `v`. The kernel gives them. The checker refuses the cut as malformed.
+    // `v` (`lang.md` 2.10).
     both_accept(tuple_cell(Shape::GhostThenWord));
 }
 
@@ -1265,7 +1261,7 @@ fn the_cell_type_of_a_dependent_field_is_a_some_type() {
 }
 
 #[test]
-fn the_name_of_the_value_of_a_dependent_cell_is_where_the_checkers_differ() {
+fn the_name_of_the_value_of_a_dependent_cell_is_read_alike_by_both_checkers() {
     both_refuse(dependent_cell(Mentions::ThroughNamed), Why::Mismatch);
 }
 

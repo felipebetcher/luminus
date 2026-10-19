@@ -1,7 +1,7 @@
-error[LUS3005]: `Valid` or `Kept` fails: these bytes are not the bytes of the value of `u64` they make, and the cell keeps them: byte 0 is a piece of an address, and an integer read from it has bytes that are numbers
-  --> compiler/tests/holes/fail/an_address_made_from_the_number_of_its_pieces_through_a_shared_access/main.lus:40:19
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `u64`: byte 0 is a piece of an address, and an integer read from it has bytes that are numbers
+  --> compiler/tests/holes/fail/an_address_made_from_the_number_of_its_pieces_through_a_shared_access/main.lus:39:19
    |
-40 |     (cell = lc) = bytes.as_value(   //~ ERROR LUS3005
+39 |     (cell = lc) = bytes.as_value(   //~ ERROR LUS3005
    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = type: u64
    = bytes: content_bytes(r)

@@ -1,0 +1,9 @@
+// Bytes fix a value only where it has no empty cell: `[.Uninit]` and
+// `[.Init([.Uninit])]` are both one byte `.Uninit`. So the bytes of a value
+// are a value of its type only where it is filled (lang.md 3.5).
+
+bytes = std.bytes;
+
+Rows = Array(Array(u8, 1), 1);
+
+holed = function () -> bytes.Valid(Rows, bytes.to_bytes([.Init([.Uninit])], T = Rows)) { _ };   //~ ERROR LUS3005

@@ -1,0 +1,8 @@
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `Array(u8, 16)`: `item` computes to no constructor, and the bytes of a value whose type has a tag are read only where it does
+  --> compiler/tests/holes/fail/a_value_of_no_known_constructor_read_at_another_type/main.lus:12:86
+   |
+12 | numbers = function (item: Two) -> bytes.Valid(Array(u8, 16), bytes.to_bytes(item)) { _ };   //~ ERROR LUS3005
+   |                                                                                      ^
+   = type: Array(u8, 16)
+   = bytes: to_bytes(item)
+1 error

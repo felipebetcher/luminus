@@ -12,6 +12,7 @@ mod args;
 mod build;
 mod dump;
 mod files;
+mod layouts;
 mod lowering;
 mod output;
 

@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::Signature;
-use lus_core::store::TermStore;
+use lus_core::store::{Evidence, TermStore};
 use lus_core::term::{FixKind, Term, Unfold};
 
 use crate::eval::Depth;
@@ -270,6 +270,16 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
                 under,
                 edge: Edge::Closed,
             }));
+            // A proof term stands under the same binders, and what it calls
+            // is called (`lang.md` section 3).
+            if let Some(Evidence::Term(proof)) = data.certificate.and_then(|id| store.evidence(id))
+            {
+                out.push(Part {
+                    term: *proof,
+                    under,
+                    edge: Edge::Closed,
+                });
+            }
         }
     }
     Some(out)

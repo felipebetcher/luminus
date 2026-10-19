@@ -1181,7 +1181,7 @@ pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
             unfoldable(kernel, *id)
                 || (builtin(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
                 || (machine(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
-                || (layout_function(kernel, *id) && matches!(spine.first(), Some(Elim::App(_))))
+                || (layout_primitive(kernel, *id) && matches!(spine.first(), Some(Elim::App(_))))
         }
         ValueKind::Fix(id, _, spine) => {
             kernel
@@ -1343,6 +1343,7 @@ enum Builtin {
     IntDiff,
     Nat,
     Int,
+    LowByte,
 }
 
 /// The widest number `pow2` builds, in bits. A closed width past it is a
@@ -1350,45 +1351,39 @@ enum Builtin {
 /// kernel.
 pub const MAX_POW2: u32 = 1 << 16;
 
-/// True of `size` and `align` of `memory.lus`.
-fn layout_function(kernel: &Kernel, id: GlobalId) -> bool {
-    let builtins = kernel.signature.builtins();
-    builtins.size == Some(id) || builtins.align == Some(id)
-}
-
-/// `size(T)` or `align(T)` of a closed type, as the number the layout of
-/// section 5 gives it (`lang.md` 2.10), with the rest of the spine run on
-/// the result. `None` when the global is neither, or the type is not closed
-/// or has no layout: the call is then stuck, since each is declared with no
-/// body.
+/// `layout(T)` of the prelude, as the value of `Layout` that section 5 gives
+/// `T`, and `rep(T, value)`, the value seen through that layout (`lang.md`
+/// 2.10), with the rest of the spine run on the result. `None` when the
+/// global is neither, or the call is stuck: both are declared with no body.
 fn layout_rule(
     kernel: &mut Kernel,
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
-    if !layout_function(kernel, id) {
+    if !layout_primitive(kernel, id) {
         return Ok(None);
     }
     let Some((Elim::App(args), rest)) = spine.split_first() else {
         return Ok(None);
     };
-    let [of] = args.as_slice() else {
-        return Ok(None);
+    let computed = match args.as_slice() {
+        [of] if kernel.signature.builtins().layout == Some(id) => {
+            crate::size::layout_value(kernel, of)?
+        }
+        [of, value] => crate::size::rep_value(kernel, of, value)?,
+        _ => None,
     };
-    let Some(layout) = crate::size::closed_layout(kernel, of)? else {
-        return Ok(None);
-    };
-    let number = match kernel.signature.builtins().size == Some(id) {
-        true => layout.size,
-        false => layout.align,
-    };
-    replay(
-        kernel,
-        Value::new(ValueKind::Nat(number)),
-        rest,
-        Origin::CHECKER,
-    )
-    .map(Some)
+    match computed {
+        Some(computed) => replay(kernel, computed, rest, Origin::CHECKER).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// True for `layout` and `rep`, which compute by the rules of `lang.md`
+/// 2.10 and have no body.
+fn layout_primitive(kernel: &Kernel, id: GlobalId) -> bool {
+    let builtins = kernel.signature.builtins();
+    builtins.layout == Some(id) || builtins.rep == Some(id)
 }
 
 /// Which literal rule computes a call of this global, if one does.
@@ -1406,6 +1401,7 @@ fn builtin(kernel: &Kernel, id: GlobalId) -> Option<Builtin> {
         (builtins.int_diff, Builtin::IntDiff),
         (builtins.nat_of_u64, Builtin::Nat),
         (builtins.int_of, Builtin::Int),
+        (builtins.low_byte, Builtin::LowByte),
     ];
     known
         .iter()
@@ -1454,6 +1450,19 @@ fn compute(kernel: &mut Kernel, which: Builtin, args: &[Value]) -> Result<Option
             None => None,
         },
         (Builtin::Half, [of]) => closed_number(kernel, of)?.and_then(|n| number(n >> 1u32)),
+        // The lowest byte of a closed number is the `u8` of it modulo 256
+        // (`lang.md` 3.5).
+        (Builtin::LowByte, [of]) => closed_number(kernel, of)?.map(|n| {
+            let low = (n % BigUint::from(256u32))
+                .iter_u64_digits()
+                .next()
+                .unwrap_or(0);
+            let ty = lus_core::integer::IntegerType {
+                sign: Sign::Unsigned,
+                width: lus_core::integer::Width::W8,
+            };
+            Value::new(ValueKind::Integer(ty, low))
+        }),
         (Builtin::Pow2, [width]) => match closed_number(kernel, width)? {
             Some(width) => match u32::try_from(&width) {
                 Ok(width) if width <= MAX_POW2 => number(BigUint::from(1u32) << width),
@@ -1589,10 +1598,11 @@ fn read_closed(kernel: &mut Kernel, value: &Value) -> Result<Option<BigUint>, Re
                 }
                 unfolded
             }
-            // A loop or a local function called on closed arguments is read
-            // by what it computes to (`lang.md` 1.3, 2.14). One `whnf`
-            // leaves no call of a `Fix` that could still turn.
-            ValueKind::Fix(..) => {
+            // A loop or a local function called on closed arguments, `self`
+            // of a definition among them, is read by what it computes to
+            // (`lang.md` 1.3, 2.14). One `whnf` leaves no call of a `Fix`
+            // that could still turn.
+            ValueKind::Fix(..) if reducible(kernel, &at) => {
                 let unfolded = whnf(kernel, &at)?;
                 if matches!(unfolded.kind(), ValueKind::Fix(..)) {
                     return Ok(None);

@@ -23,7 +23,6 @@ pub mod conv;
 pub mod depth;
 pub mod ending;
 pub mod eval;
-pub mod filled;
 pub mod formation;
 pub mod forms;
 pub mod held;
@@ -38,7 +37,6 @@ pub mod reading;
 pub mod size;
 pub mod statics;
 pub mod strict;
-pub mod table;
 pub mod typing;
 pub mod valid;
 pub mod value;
@@ -351,6 +349,10 @@ pub struct Kernel<'a> {
     /// that is asked again inside its own layout holds itself, and has no
     /// layout (`lang.md` section 5).
     pub sizing: Vec<TypeConId>,
+    /// How many readings of `layout` in conversion are under way: a type of
+    /// several constructors is laid out there only where its parameters
+    /// name no variable (`lang.md` 2.10).
+    pub laying: u32,
     /// When set, the problem read for each certificate, in the order the
     /// evidence is walked, and no certificate is run: what [`arith::read`]
     /// fills a hand-built evidence with.
@@ -398,6 +400,7 @@ impl<'a> Kernel<'a> {
             some_value: &no_name,
             mains: &[],
             sizing: Vec::new(),
+            laying: 0,
             readings: None,
             decided: BTreeSet::new(),
             goals: BTreeSet::new(),
@@ -509,6 +512,30 @@ pub fn check_program(
     Err(refusals)
 }
 
+/// The layout of each type of `types`, as `layout` computes it whole
+/// (`lang.md` 2.10): what the backend compares its own layouts with
+/// (section 5). Each type is a term under one binder, which stands for a
+/// variable; `None` where `layout` is stuck at the type, or the kernel
+/// refused to read it.
+pub fn layouts(
+    store: &TermStore,
+    signature: &Signature,
+    info: &CheckInfo,
+    types: &[TermId],
+) -> Vec<Option<size::Laid>> {
+    let mut kernel = Kernel::new(store, signature, info);
+    let under = value::Env::new().extend(&[value::Value::var(Lvl(0))]);
+    types
+        .iter()
+        .map(|&ty| {
+            eval::eval(&mut kernel, &under, ty)
+                .and_then(|ty| size::closed_laid(&mut kernel, &ty))
+                .ok()
+                .flatten()
+        })
+        .collect()
+}
+
 /// The cycles of the globals, found once. A global whose body the store does
 /// not hold is refused here and left out, so that the others are still
 /// checked.
@@ -567,7 +594,7 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
     kernel.cache.clear();
     ended?;
     ending::check_declared(kernel, id)?;
-    table::check_table(kernel, id)?;
+    size::check_table(kernel, id)?;
     if let Some(type_con) = bound_type_con(kernel, id) {
         ending::check_former_ending(kernel, type_con)?;
         formation::check_former_stored(kernel, type_con)?;
