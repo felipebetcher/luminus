@@ -453,7 +453,7 @@ pub fn global_exists(
         return Ok(false);
     };
     match decl.kind {
-        GlobalKind::Def => Ok(definition_runs(info, id)),
+        GlobalKind::Def => definition_runs(info, id, origin_of(cx, decl.ty)),
         GlobalKind::Extern => {
             let origin = origin_of(cx, decl.ty);
             let fail = |error| core_error(origin, error);
@@ -473,12 +473,15 @@ pub fn global_exists(
 
 /// Whether a definition runs: the checker found it neither erased nor
 /// tracked (`lang.md` 1.2). Only one that runs has a symbol and a body, and
-/// a call of any other is nothing (`lang.md` 5). A definition the checker
-/// said nothing of runs.
-pub fn definition_runs(info: &CheckInfo, id: GlobalId) -> bool {
+/// a call of any other is nothing (`lang.md` 5). The checker gives the kind
+/// of every definition it checked, so one it said nothing of was never
+/// checked, and lowering it as code could run a ghost: that is a defect,
+/// and `origin` is where it is told.
+pub fn definition_runs(info: &CheckInfo, id: GlobalId, origin: Origin) -> Result<bool, LowerError> {
     match info.erased.get(id.index() as usize) {
-        Some(Kind::Erased | Kind::Tracked) => false,
-        Some(Kind::Runs) | None => true,
+        Some(Kind::Erased | Kind::Tracked) => Ok(false),
+        Some(Kind::Runs) => Ok(true),
+        None => Err(internal(origin, "a definition the checker gave no kind")),
     }
 }
 

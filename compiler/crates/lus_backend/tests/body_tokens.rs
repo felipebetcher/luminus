@@ -36,7 +36,7 @@ use lus_core::check::action::fill_actions;
 use lus_core::check::erased::check_group;
 use lus_core::check::nosize::SizeReason;
 use lus_core::check::typing::{Locals, type_of};
-use lus_core::check::{CheckError, CheckInfo};
+use lus_core::check::{CheckError, CheckInfo, Kind};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
@@ -3441,7 +3441,11 @@ fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
         let lowered = {
             let mut levels = w.c.b.level_graph();
             let mut cx = w.c.b.take_cx();
-            let info = CheckInfo::default();
+            // `main` runs by its type, which is what the checker gives.
+            let info = CheckInfo {
+                erased: vec![Kind::Runs; main.index() as usize + 1],
+                ..CheckInfo::default()
+            };
             lower_entries(
                 &mut cx,
                 &mut levels,
