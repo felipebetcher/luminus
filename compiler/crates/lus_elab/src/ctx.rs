@@ -794,9 +794,6 @@ pub struct Ctx<'s> {
     /// The requests being built, outermost first, as an error about one of
     /// their fields names them.
     building: Vec<String>,
-    /// How many tokens calls asked so far. A call that asks one is named by
-    /// its text where a binding with no name holds what it gives.
-    asked_tokens: u32,
     /// Where the requests of the block being elaborated start: the ones
     /// before it belong to the statement around the block.
     request_floor: usize,
@@ -939,7 +936,6 @@ impl<'s> Ctx<'s> {
             requests: Vec::new(),
             builds: 0,
             building: Vec::new(),
-            asked_tokens: 0,
             request_floor: 0,
             branch_uses: Vec::new(),
             read_facts: Vec::new(),
@@ -1913,16 +1909,6 @@ impl<'s> Ctx<'s> {
                 request.after = Some(from);
             }
         }
-    }
-
-    /// Counts one more token that a call asked.
-    pub fn count_asked_token(&mut self) {
-        self.asked_tokens = self.asked_tokens.saturating_add(1);
-    }
-
-    /// How many tokens calls asked so far.
-    pub fn asked_tokens(&self) -> u32 {
-        self.asked_tokens
     }
 
     /// How many requests wait: where a statement or a block starts making

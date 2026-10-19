@@ -1917,6 +1917,13 @@ So an action may be an argument, the head of a path or the scrutinee of a
 mut cell.deref = 7;
 ```
 
+That name, and the name of what a call used as a statement leaves with no
+name, is the call as the source writes it: its tokens with no comment, one
+space between two where the source has any, none after `(` or `[` and none
+before `)`, `]` or `,`, and no `,` before a closing one. An error and a dump
+of the core print it so: the result above is `memory.alloc(T = u64)`
+however the call is laid out.
+
 **A block, a `match` or a `loop` inside an expression** that changes a local
 from outside it, uses a token from outside it, or gives a new value is bound
 in front of its statement the same way, in the order the statement runs, as

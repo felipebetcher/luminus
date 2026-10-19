@@ -3,4 +3,4 @@ roles keep(x named, token found)
 keep = function (x: u64, token: Token) { (x, token); }
 whole : function (x: u64) -> u64
 roles whole(x named)
-whole = function (x: u64) { { tokens.make(): (token: Token) = make(); match tokens.make() as _ return u64 { (made) with (_: 0 Eq((token: Token), tokens.make(), (made))) => { keep(x, token = made): (got: u64, token: Token) = keep(x, made); match keep(x, token = made) as _'1 return u64 { (y, kept) with (_'1: 0 Eq((got: u64, token: Token), keep(x, token = made), (y, kept))) => { _'2: Unit = take(kept); y; }, }; }, }; }; }
+whole = function (x: u64) { { make(): (token: Token) = make(); match make() as _ return u64 { (made) with (_: 0 Eq((token: Token), make(), (made))) => { keep(x, token = made): (got: u64, token: Token) = keep(x, made); match keep(x, token = made) as _'1 return u64 { (y, kept) with (_'1: 0 Eq((got: u64, token: Token), keep(x, token = made), (y, kept))) => { _'2: Unit = take(kept); y; }, }; }, }; }; }
