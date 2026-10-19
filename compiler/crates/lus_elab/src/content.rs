@@ -66,6 +66,10 @@ pub fn contents(ctx: &mut Ctx, elem: Value, items: Value) -> Elab<Value> {
 /// as it is: a name of an array the program has in hand is the list of the
 /// contents of its cells, every one full.
 pub fn as_named(ctx: &mut Ctx, ty: &Value, value: Value) -> Elab<Value> {
+    // A library with no `contents` names no content of a cell.
+    if ctx.cx().signature().builtins().contents.is_none() {
+        return Ok(value);
+    }
     Ok(named(ctx, ty, &value, 0)?.unwrap_or(value))
 }
 
