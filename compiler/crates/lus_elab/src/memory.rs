@@ -3423,8 +3423,12 @@ pub fn gives_back(by: Option<&str>) -> bool {
                     "forget_at",
                     crate::moves::CUT_RANGE,
                     crate::moves::MEND_RANGE,
-                    "as_cell",
-                    "as_array",
+                    crate::moves::AS_CELL,
+                    crate::moves::AS_ARRAY,
+                    crate::moves::CUT_DEVICE,
+                    crate::moves::MEND_DEVICE,
+                    crate::moves::AS_CELL_DEVICE,
+                    crate::moves::AS_ARRAY_DEVICE,
                     // What the checker states of a token takes it and gives
                     // it back as it was (`lang.md` 4.6).
                     "placed",
@@ -3865,9 +3869,10 @@ pub fn forget(
 
 /// Looks at a request for an `Access` or a `Device` that no candidate
 /// answers, and says which move of the checker answers it: a cut or a mend
-/// by field; for an `Access` also by range or by cell, or a read through a
-/// `Frozen` (`lang.md` 4.6). `held` are the tokens in scope that were not
-/// used, and `otherwise` the error of the request where no move answers it.
+/// by field, by range or by cell; for an `Access` also a move between a
+/// cell and its bytes, or a read through a `Frozen` (`lang.md` 4.6). `held`
+/// are the tokens in scope that were not used, and `otherwise` the error of
+/// the request where no move answers it.
 pub fn pieces(
     ctx: &mut Ctx,
     request: &Request,
@@ -3958,6 +3963,15 @@ pub fn pieces(
                 });
             }
         }
+        // The record is a cell or a range of an array: an address is one
+        // path, so the token that covers the cell is cut first, by range
+        // and by cell, and the cut by field comes after it (`lang.md` 2.10
+        // and 4.6).
+        if crate::moves::written_inside(ctx, &outer)?.is_some()
+            && let Some(kind) = crate::moves::array_move(ctx, taken, &outer, held, request.origin)?
+        {
+            return stop(kind);
+        }
         // The bytes of the record are held: they are the record first.
         if taken == crate::moves::Taken::Access
             && let Some(kind) = crate::moves::bytes_move(ctx, &outer, held, false, request.origin)?
@@ -3966,8 +3980,14 @@ pub fn pieces(
         }
         base = field_base(&outer);
     }
-    // A `Device` is cut and mended by field only.
+    // A request at a cell or at a range of an array cuts the token that
+    // covers it, and a request at the array mends its pieces. A `Device` is
+    // cut and mended as an access is, and has no bytes to go through and no
+    // `Frozen` to read (`lang.md` 4.2 and 4.6).
     let Some(content) = &record.content else {
+        if let Some(kind) = crate::moves::array_move(ctx, taken, &at, held, request.origin)? {
+            return stop(kind);
+        }
         return Ok(());
     };
     let ends = request
@@ -3985,13 +4005,13 @@ pub fn pieces(
     // A request at a cell over a range of bytes cuts the access that
     // covers the range first, as a request at the range does.
     if let Some(raw) = crate::moves::bytes_under(ctx, &at)?
-        && let Some(kind) = crate::moves::array_move(ctx, &raw, held, request.origin)?
+        && let Some(kind) = crate::moves::array_move(ctx, taken, &raw, held, request.origin)?
     {
         return stop(kind);
     }
     // A request at a cell or at a range of an array cuts the access that
     // covers it, and a request at the array mends its pieces.
-    if let Some(kind) = crate::moves::array_move(ctx, &at, held, request.origin)? {
+    if let Some(kind) = crate::moves::array_move(ctx, taken, &at, held, request.origin)? {
         return stop(kind);
     }
     // A request that only reads is answered by a `Frozen` at its address:

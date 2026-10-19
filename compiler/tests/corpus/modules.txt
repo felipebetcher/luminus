@@ -412,12 +412,18 @@ module std.device
   bound Ref = memory.Ref
   bound Part = memory.Part
   bound part_sum = memory.part_sum
+  bound at_offset = memory.at_offset
+  bound at_cell = memory.at_cell
   bound Plain = bytes.Plain
   item pub Device extern after 2
   item pub read extern after 3
   item pub write extern after 4
   item pub split_device extern after 5
   item pub join_device extern after 6
+  item pub cut_device extern after 7
+  item pub mend_device extern after 8
+  item pub as_cell_device extern after 9
+  item pub as_array_device extern after 10
 module std.dlist
   path std/dlist.lus
   state ok

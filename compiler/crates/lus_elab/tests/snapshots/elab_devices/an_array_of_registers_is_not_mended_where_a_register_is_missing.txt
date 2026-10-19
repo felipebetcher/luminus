@@ -1,0 +1,8 @@
+error[LUS4018]: there is no access here: no `device.Device(REGS)` is in scope for `held`: `held` went to `cut_device` at line 10
+ --> main.lus:9:48
+  |
+9 | lose = function (held: Device(REGS)) -> (held) {
+  |                                                ^
+  = binder: held
+  = request: device.Device(REGS)
+  = went: `held` went to `cut_device` at line 10

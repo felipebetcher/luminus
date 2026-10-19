@@ -616,3 +616,49 @@ fn a_read_whose_side_of_a_split_is_not_full_shows_that_side() {
         out.text
     );
 }
+
+/// The address of an element of a local array, then a read through it
+/// (`lang.md` 2.10): the access to the array is cut around the cell, the
+/// read is answered by the access to the cell, and the array is mended at
+/// the end of its cell. Each index reads its own cell.
+#[test]
+fn a_read_through_the_address_of_an_element_of_a_local_array() {
+    for (index, value) in [(0, 5), (1, 32)] {
+        let name = format!("a_read_through_the_address_of_element_{index}_of_a_local_array");
+        let out = passes(
+            &name,
+            &format!(
+                "pub element = function () -> (got: u64, same: Eq(got, {value})) {{\n\
+                 \x20   cells: Array(u64, 2) = [5, 32];\n\
+                 \x20   p = cells[{index}].ref;\n\
+                 \x20   x = p.deref;\n\
+                 \x20   (got = x, same = .Refl)\n\
+                 }};\n"
+            ),
+            &[],
+        );
+        assert!(out.dump.contains("as_cell(u64,"), "{}", out.dump);
+        assert!(out.dump.contains("as_array(u64,"), "{}", out.dump);
+    }
+}
+
+/// The address of a field of an element of a local array is one path, a
+/// cell and then a field (`lang.md` 2.10): the access to the array is cut
+/// at the cell, the access to the cell by field, and at the end of the cell
+/// of the array the record is mended first and then the array.
+#[test]
+fn a_read_through_the_address_of_a_field_of_an_element() {
+    let out = passes(
+        "a_read_through_the_address_of_a_field_of_an_element",
+        "Pair = type { Pair(x: u64, y: u64) };\n\
+         pub second = function () -> (got: u64, same: Eq(got, 4)) {\n\
+         \x20   pairs: Array(Pair, 2) = [.Pair(x = 1, y = 2), .Pair(x = 3, y = 4)];\n\
+         \x20   p = pairs[1].y.ref;\n\
+         \x20   v = p.deref;\n\
+         \x20   (got = v, same = .Refl)\n\
+         };\n",
+        &[],
+    );
+    assert!(out.dump.contains("as_cell(Pair,"), "{}", out.dump);
+    assert!(out.dump.contains("as_array(Pair,"), "{}", out.dump);
+}
