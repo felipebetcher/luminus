@@ -664,12 +664,16 @@ pub struct Builtins {
     /// What a proof of `Valid` is written with (`lang.md` 3.5):
     /// `from_numbers`, `address_as`, `read_numbers`, `read_numbers_at`,
     /// `read_address`, `bounded_as`, `bounded_smaller`, `Bounded`,
-    /// `BoundedScalar`, `bytes_len`, `reads_to_bytes`, `number_at` and
-    /// `read_number_at` of `bytes.lus`.
-    pub valid_steps: [Option<GlobalId>; 13],
-    /// `Kept` of `bytes.lus`, a declared type former: bytes that an access
-    /// at a part may become a cell of a type over (`lang.md` 3.5).
-    pub kept: Option<GlobalId>,
+    /// `BoundedScalar`, `bytes_len`, `reads_to_bytes`, `number_at`,
+    /// `read_number_at` and `exact_to_bytes` of `bytes.lus`.
+    pub valid_steps: [Option<GlobalId>; 14],
+    /// `Kept` of `bytes.lus`: bytes that an access at a part may become a
+    /// cell of a type over, a type of two constructors (`lang.md` 3.5).
+    pub kept: Option<TypeConId>,
+    /// Its constructor at part 1.
+    pub kept_alone: Option<CtorId>,
+    /// Its constructor of a filled value whose bytes they are.
+    pub kept_exact: Option<CtorId>,
     /// `numbers` of `bytes.lus`, the bytes that a list of `u8` is.
     pub numbers: Option<GlobalId>,
     /// `to_bytes` of `bytes.lus`, the bytes that a value is.

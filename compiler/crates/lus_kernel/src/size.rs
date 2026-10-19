@@ -695,20 +695,6 @@ pub fn laid(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<Laid
     lay(kernel, cx, ty, LAYOUT_DEPTH, &mut left)
 }
 
-/// The size and the alignment of the type `ty` under the locals of `cx`, as
-/// `layout` reads it, with no look at the locals it mentions: a type written
-/// under locals holds them even where no field of it reads one, and a part
-/// that does read one has no layout by the rules themselves. It is what
-/// `Valid` reads a type with (`lang.md` 3.5).
-pub(crate) fn layout_as_written(
-    kernel: &mut Kernel,
-    cx: &Context,
-    ty: &Value,
-) -> Result<Option<Layout>, Refusal> {
-    let mut left = LAYOUT_TYPES;
-    Ok(lay(kernel, cx, ty, LAYOUT_DEPTH, &mut left)?.map(|laid| laid.numbers()))
-}
-
 /// The layout of the type `ty` under the locals of `cx`, by the rules of
 /// `lang.md` section 5. `None` where it has none, or where a number of it is
 /// not known.
@@ -889,45 +875,6 @@ pub(crate) fn ctor_types(
         types.push(eval(kernel, &env.extend(before), binder.ty)?);
     }
     Ok((list, types))
-}
-
-/// How a `type` of several constructors that has a tag is laid out
-/// (`lang.md` section 5), as `Valid` reads its bytes.
-pub(crate) struct Several {
-    pub layout: Layout,
-    /// The place in the declaration of the constructor that holds the
-    /// address, when the type is one word: the address, and zero for the
-    /// other constructor. `None` when the type has a tag.
-    pub word: Option<usize>,
-    /// The offset where the fields of every constructor start, in a type
-    /// with a tag.
-    pub fields_at: BigUint,
-}
-
-/// The layout of a type of several constructors at the parameters `params`,
-/// where it has a tag or is one word. `None` where it has another layout:
-/// one that needs no tag has none.
-pub(crate) fn tagged(
-    kernel: &mut Kernel,
-    cx: &Context,
-    params: &[Value],
-    ctors: &[CtorId],
-    depth: u32,
-    left: &mut u32,
-) -> Result<Option<Several>, Refusal> {
-    Ok(match several(kernel, cx, params, ctors, depth, left)? {
-        Some(Laid::OneWord { full, .. }) => Some(Several {
-            layout: Layout::of(WORD, WORD),
-            word: Some(full),
-            fields_at: BigUint::ZERO,
-        }),
-        Some(Laid::Tagged(_, start, layout)) => Some(Several {
-            layout,
-            word: None,
-            fields_at: start,
-        }),
-        _ => None,
-    })
 }
 
 /// What a constructor holds in the program, as far as the one-word shape

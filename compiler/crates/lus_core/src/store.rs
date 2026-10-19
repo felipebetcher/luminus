@@ -49,11 +49,6 @@ pub enum Evidence {
     /// alone when it reaches none. A part of `P` that nothing computes
     /// reaches `depth` of itself, an atom of 3.1.
     Depth(Vec<Evidence>),
-    /// A `Kept` goal, decided by reading the type, the bytes and the part
-    /// (`lang.md` 3.5). It leaves nothing: the goal is the evidence, and it
-    /// is checked again by reading it. A hypothesis it holds is a fact in
-    /// scope that is the goal itself.
-    Kept,
     /// A term that proves the goal, under the binders of the goal: a chain
     /// of lemmas over the goal's own terms, and computation where the data
     /// is closed (`lang.md` section 3). Whoever checks it types the term

@@ -374,7 +374,10 @@ table! {
     BytesReadsToBytes: "bytes" "reads_to_bytes" Global => valid_steps[10];
     BytesNumberAt: "bytes" "number_at" Global => valid_steps[11];
     BytesReadNumberAt: "bytes" "read_number_at" Global => valid_steps[12];
-    BytesKept: "bytes" "Kept" Global => kept;
+    BytesExactToBytes: "bytes" "exact_to_bytes" Global => valid_steps[13];
+    BytesKept: "bytes" "Kept" Type => kept;
+    BytesKeptAlone: "bytes" "Alone" Ctor(BytesKept) => kept_alone;
+    BytesKeptExact: "bytes" "Exact" Ctor(BytesKept) => kept_exact;
     BytesNumbers: "bytes" "numbers" Global => numbers;
     BytesToBytes: "bytes" "to_bytes" Global => to_bytes;
     BytesContentBytes: "bytes" "content_bytes" Global => content_bytes;

@@ -44,8 +44,8 @@ memory and of proof that are built into it:
   (2.10);
 - the two sorts of decided arithmetic, with the checker of their
   certificates (3.1);
-- `Kept`, `depth`, `Splits`, `Objective` and `NoMask`, judgments on a
-  type (3.5, 3.6, 3.7, 3.8, 4.8).
+- `depth`, `Splits`, `Objective` and `NoMask`, judgments on a type (3.6,
+  3.7, 3.8, 4.8).
 
 Everything else about memory is an `extern`. What is trusted of bytes is
 `layout` of the prelude, the layout of a type as data, which the checker
@@ -5543,27 +5543,45 @@ other.
 **`Kept`.** `Kept(T, bytes, part)` of `bytes.lus` is what `as_value` owes
 beside `Valid` (section 4.6): an access at `part` to `bytes` may become the
 access to a cell of `T`. The move writes no byte: the cell keeps the bytes it
-had, and they are to be the bytes of the value the cell then holds,
-`to_bytes(from_bytes(valid))`. At part 1 they may hold more than the value
-has: a full byte where the value has `.Uninit` is a byte forgotten, as
-`forget` forgets a cell. Below part 1 another holder may keep `bytes`, and
-`agree` makes the two contents one, so they are the value's bytes exactly. A
-hole of that type is decided by looking at `T`, the bytes and the part, as
-`Valid` is (LUS3005 when it fails):
+had, and they are to be the bytes of the value the cell then holds. At part 1
+they may hold more than the value has: a full byte where the value has
+`.Uninit` is a byte forgotten, as `forget` forgets a cell. Below part 1
+another holder may keep `bytes`, and `agree` makes the two contents one, so
+they are the bytes of the value exactly. It is a definition, a type of two
+constructors:
 
-- where `bytes` is `to_bytes(value)` with `value: T` and `Filled(value)`
-  (section 3.1), it holds: `from_bytes` of them is `value`;
-- otherwise the bytes are read at the layout of `T`, as `Valid` reads them,
-  and one rule more holds at each byte. A byte of an integer type is a
-  `bytes.number`: a piece of an address is not, nor a full byte not known to
-  be a number, at any part. An integer read from a piece is the number of the
-  address, whose bytes are numbers, and the cell would keep the piece. Below
-  part 1, a byte that the type leaves free is `.Uninit` too: the padding of a
-  record or a tuple, the padding after a tag, and what a constructor leaves of
-  the bytes of the largest one. The value has no byte there. A part is below
-  1 unless it is `1` by conversion: a part that is a variable is below. A
-  `Byte` takes any full byte, and an address, a tag and the word of a type of
-  one word ask what `Valid` asks, which is their bytes again.
+```
+pub Kept = 0 type (T: Type, bytes: List(Content(Byte)), part: Part) {
+    pub Alone(whole: Eq(whole(layout(T)), .Yes), alone: Eq(part, 1)),
+    pub Exact(value: T, whole: Eq(whole(layout(T)), .Yes), filled: Filled(value),
+        same: Eq(to_bytes(value), bytes)),
+};
+```
+
+Either way the layout of `T` is whole (above): the bytes of a type that keeps
+a part no byte holds are not the bytes of one value. A hole of that type is
+filled by the checker as a hole of `Valid` is (LUS3005 when it fails). Where
+the part is `1` by conversion it writes `.Alone`; a part that is a variable is
+below 1. Otherwise it writes `.Exact` of the value the bytes are read as, by
+the rules of `Valid`. `same` holds by computation where the bytes are
+`to_bytes(value)`, and otherwise by a lemma:
+
+```
+pub Pads = function (layout: Layout, value: Rep(layout), bytes: List(Content(Byte)), at: Nat) -> 0 Type { .. };
+pub exact_to_bytes = function (T: Type, item: T, bytes: List(Content(Byte)),
+    whole: Eq(whole(layout(T)), .Yes), long: Eq(length(bytes), size(T)),
+    read: Reads(layout(T), rep(item), bytes, 0), pads: Pads(layout(T), rep(item), bytes, 0))
+    -> Eq(to_bytes(item), bytes) { .. };
+```
+
+`Pads` says that every byte the layout leaves free for the value is
+`.Uninit`: the padding of a record or a tuple, the padding after a tag, what a
+constructor leaves of the bytes of the largest one, and the bytes of an empty
+cell. It computes on bytes written out, as `Reads` does, and
+`exact_to_bytes` is proved from `exact_reads`, by induction on the layout,
+and `layout_apart`. So below part 1 a full byte where the type has padding is
+refused, and at every part a piece of an address is no byte of an integer,
+since `Valid` reads an integer from numbers only.
 
 A program that wants the number of an address held as bytes reads the `Ref`
 and takes `address` of it, or reads each `Byte` and takes `bytes.value`:
@@ -5586,12 +5604,9 @@ target the compiler has (section 0). `freeze_bytes` leaves that number where
 it was given a piece: the byte it leaves there is `bytes.number` of it
 (section 2.10). The equation exposes nothing, as `address` does not.
 
-The bytes of `numbers(values)` are numbers, and the bytes of an integer in
-`to_bytes(value)` are numbers. Past a stretch whose count is no number no
-byte has a place: the hole holds there only where every byte where the type
-asks an integer is a number and, below part 1, the type leaves no byte
-free. The bound of an
-address is not asked: `Valid` asks it.
+Below part 1, the numbers of a list that ends the bytes past a stretch whose
+count is no number are read as `Valid` reads them, and `same` holds only
+where the type leaves no byte free there.
 
 **`Plain`.** `Plain(T)` of `bytes.lus` says that every list of `size(T)`
 numbers is a value of `T`:
@@ -8875,7 +8890,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
-| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
+| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`, `split_device`, `join_device` (section 4.2) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |
