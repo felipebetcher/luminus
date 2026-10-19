@@ -255,3 +255,80 @@ address = leak();
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].starts_with("LUS2035"), "{errors:?}");
 }
+
+#[test]
+fn the_address_of_a_field_reads_and_writes_that_field() {
+    let (errors, computed) = own("(Ref) = std.memory;
+Point = type { Point(x: u64, y: u64) };
+
+sum = function () -> const u64 {
+    p: Point = .Point(x = 1, y = 2);
+    at = p.ref;
+    mut at.x = 5;
+    first = at.x;
+    second = at.y;
+    first ^ second
+};
+
+s = sum();
+");
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "sum()"), "7");
+}
+
+#[test]
+fn an_address_inside_a_cell_of_the_checker_does_not_leave_it() {
+    for leak in ["cells[1].ref", "point.y.ref"] {
+        let errors = own(&format!(
+            "(Ref) = std.memory;
+Point = type {{ Point(x: u64, y: u64) }};
+
+leak = function () -> const Ref(u64) {{
+    cells: Array(u64, 2) = [1, 2];
+    point: Point = .Point(x = 1, y = 2);
+    {leak}
+}};
+
+address = leak();
+"
+        ))
+        .0;
+        assert_eq!(errors.len(), 1, "{leak}: {errors:?}");
+        assert!(errors[0].starts_with("LUS2035"), "{leak}: {errors:?}");
+    }
+}
+
+#[test]
+fn the_address_index_gives_reads_and_writes_that_element() {
+    let (errors, computed) = own("(Ref) = std.memory;
+
+pick = function () -> const u64 {
+    cells: Array(u64, 4) = [1, 2, 3, 4];
+    at = cells[2].ref;
+    mut at.deref = 9;
+    cells[2] ^ cells[1]
+};
+
+s = pick();
+");
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "pick()"), "11");
+}
+
+#[test]
+fn the_address_slice_gives_is_a_range_of_the_array() {
+    let (errors, computed) = own("(Ref) = std.memory;
+memory = std.memory;
+
+pick = function () -> const u64 {
+    cells: Array(u64, 4) = [1, 2, 3, 4];
+    (piece) = memory.slice(at = cells.ref, from = 1, count = 2);
+    mut piece[0] = 8;
+    piece[1] ^ cells[1]
+};
+
+s = pick();
+");
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "pick()"), "11");
+}

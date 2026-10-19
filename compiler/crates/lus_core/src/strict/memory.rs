@@ -1,32 +1,37 @@
 //! The checker's memory (`lang.md` 2.15): the cells a strict evaluation
-//! makes, and the functions of a read and a write of `memory.lus`, which
-//! have their equations here.
+//! makes, and the functions of `memory.lus` that have their equations here:
+//! the reads and the writes, and `index` and `slice`.
 //!
-//! **An address is a symbol.** The address of a cell the run made is a
-//! variable that no scope binds, one for each cell. Nothing is known of it
-//! but what its type says, which is what `lang.md` 2.10 says of the address
-//! of a new cell, and it has no number: a term that asks for one is stuck.
-//! No term writes it, so a value that holds one is no value form and cannot
-//! leave the run.
+//! **An address is a symbol and a path.** The address of a cell the run made
+//! is a variable that no scope binds, one for each cell. Nothing is known of
+//! it but what its type says, which is what `lang.md` 2.10 says of the
+//! address of a new cell, and it has no number: a term that asks for one is
+//! stuck. An address inside a cell is the term that names it in types: the
+//! address of a field is the built-in form, `index` gives `at_cell(at, i)`
+//! and `slice` gives `at_offset(at, from, count)`. So the steps from the cell
+//! to the place are read off the address. No term writes a symbol, so a
+//! value that holds one is no value form and cannot leave the run.
 //!
 //! **A token is a symbol too.** The body that runs was counted where it was
 //! checked, so the run does not count again: an access is passed and given
 //! back as a name, and the cell is found by its address alone. What makes or
 //! moves tokens only, a tracked function, runs nothing.
 //!
-//! **A cell holds a value.** It is empty, or it holds one value, or, once an
-//! element of it was read or written, one value for each element. A read or
-//! a write at an address inside a cell, of a field or of one element taken
-//! with `index`, is not read here yet.
+//! **A cell holds a value, not bytes.** It is empty, or it holds one value,
+//! or, once a place inside it was read or written, a content for each field
+//! or for each element. `retype` and the views of a value as bytes have no
+//! equation here, and a `const` that reaches one is stuck at it.
 
 use std::collections::BTreeMap;
 
+use num_bigint::BigUint;
+
 use super::{Next, Run, Slot, Stop, Stuck};
-use crate::error::CoreError;
-use crate::eval;
-use crate::ids::{GlobalId, Lvl, TermId};
+use crate::error::{CoreError, MAX_DEPTH};
+use crate::eval::{self, force};
+use crate::ids::{CtorId, GlobalId, Lvl, TermId};
 use crate::integer::IntegerType;
-use crate::value::{Args, Env, Head, Lazy, Value};
+use crate::value::{Args, Elim, Env, FormValue, Head, Lazy, UnfoldHead, Value};
 
 /// The level of the first symbol. No scope is that deep.
 pub(super) const SYMBOL_BASE: u32 = 1 << 30;
@@ -35,16 +40,34 @@ pub(super) const SYMBOL_BASE: u32 = 1 << 30;
 /// run is cut short, as it is past its steps.
 const CELL_LIMIT: u64 = 1 << 24;
 
-/// What a cell holds.
+/// What a cell, or a place inside one, holds.
+#[derive(Clone)]
 enum Content {
     /// Nothing: `.Uninit`.
     Empty,
     /// One value.
     Whole(Value),
     /// An array, element by element: the type of the elements, as the list
-    /// that was written names it, and each element, `None` when it is
-    /// `.Uninit`.
-    Cells(Value, Vec<Option<Value>>),
+    /// that was written names it, and the content of each element.
+    Cells(Value, Vec<Content>),
+    /// A record, field by field: how it is built again, and the content of
+    /// each field.
+    Fields(Record, Vec<Content>),
+}
+
+/// How a record taken apart field by field is built again.
+#[derive(Clone)]
+enum Record {
+    /// A constructor, with the parameters of its type.
+    Ctor(CtorId, Vec<Value>),
+    /// A tuple, with its type.
+    Tuple(Lazy<Value>),
+}
+
+/// One cell: the type of what it holds, and what it holds.
+struct Cell {
+    ty: Value,
+    content: Content,
 }
 
 /// The cells of one run.
@@ -52,9 +75,9 @@ enum Content {
 pub(super) struct Memory {
     /// How many symbols the run made.
     symbols: u32,
-    /// What each cell holds, by the number of its address.
-    cells: BTreeMap<u32, Content>,
-    /// How many values the cells hold, counted against the limit.
+    /// Each cell alive, by the number of its address.
+    cells: BTreeMap<u32, Cell>,
+    /// How many contents the cells hold, counted against the limit.
     held: u64,
 }
 
@@ -69,28 +92,173 @@ pub(super) enum Op {
     MoveOutAt,
     WriteAt,
     SetAt,
+    Index,
+    Slice,
 }
 
 impl Op {
-    /// Where the address, the index and the value written stand among the
-    /// arguments, and how many arguments there are.
-    fn places(self) -> (usize, Option<usize>, Option<usize>, usize) {
+    /// How many arguments it takes.
+    fn arity(self) -> usize {
         match self {
-            Op::Read => (1, None, None, 6),
-            Op::MoveOut => (1, None, None, 5),
-            Op::Write => (1, None, Some(3), 4),
-            Op::Set => (1, None, Some(4), 5),
-            Op::ReadAt => (2, Some(5), None, 9),
-            Op::MoveOutAt => (2, Some(4), None, 8),
-            Op::WriteAt => (2, Some(4), Some(8), 9),
-            Op::SetAt => (2, Some(4), Some(7), 8),
+            Op::Read => 6,
+            Op::MoveOut => 5,
+            Op::Write => 4,
+            Op::Set => 5,
+            Op::ReadAt | Op::WriteAt => 9,
+            Op::MoveOutAt | Op::SetAt => 8,
+            Op::Index => 5,
+            Op::Slice => 6,
         }
     }
+
+    /// Where the address, the index and the value written stand among the
+    /// arguments of a read or a write.
+    fn places(self) -> Option<(usize, Option<usize>, Option<usize>)> {
+        match self {
+            Op::Read | Op::MoveOut => Some((1, None, None)),
+            Op::Write => Some((1, None, Some(3))),
+            Op::Set => Some((1, None, Some(4))),
+            Op::ReadAt => Some((2, Some(5), None)),
+            Op::MoveOutAt => Some((2, Some(4), None)),
+            Op::WriteAt => Some((2, Some(4), Some(8))),
+            Op::SetAt => Some((2, Some(4), Some(7))),
+            _ => None,
+        }
+    }
+
+    /// Whether a read leaves the place empty.
+    fn moves(self) -> bool {
+        matches!(self, Op::MoveOut | Op::MoveOutAt)
+    }
+}
+
+/// One step from a place to a place inside it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Step {
+    /// A field of the record the place holds, by its number.
+    Field(u32),
+    /// An element of the array the place holds.
+    Element(usize),
+    /// A range of the array the place holds: its first element and its
+    /// length.
+    Range(usize, usize),
+}
+
+/// A place inside a cell, opened: the number of each child from the root to
+/// it, the range of the array there when the address is a range, and the
+/// type of what the place holds.
+struct Opened {
+    path: Vec<usize>,
+    range: Option<(usize, usize)>,
+    ty: Value,
 }
 
 /// True for a value that is a symbol of the checker's memory.
 pub(super) fn is_symbol(level: Lvl) -> bool {
     level.0 >= SYMBOL_BASE && level.0 != u32::MAX
+}
+
+/// The number of a symbol.
+fn number_of_symbol(value: &Value) -> Option<u32> {
+    match value {
+        Value::Rigid(Head::Var(level), spine) if spine.is_empty() && is_symbol(*level) => {
+            Some(level.0.saturating_sub(SYMBOL_BASE))
+        }
+        _ => None,
+    }
+}
+
+/// The global a value calls and every argument it gives it, when it is a
+/// call: glued, or stuck at a global with no body.
+fn call_of(value: &Value) -> Option<(GlobalId, Vec<Value>)> {
+    let (id, spine) = match value {
+        Value::Rigid(Head::Global(id), spine) => (*id, spine),
+        Value::Unfold(UnfoldHead::Global(id), spine, _) => (*id, spine),
+        _ => return None,
+    };
+    let mut args = Vec::new();
+    for elim in spine {
+        match elim {
+            Elim::App(more) => args.extend(more.iter().cloned()),
+            _ => return None,
+        }
+    }
+    Some((id, args))
+}
+
+/// The steps of a path from the cell outward, with a range followed by an
+/// element or a range read as one step of the array.
+fn normalized(steps: impl IntoIterator<Item = Step>) -> Vec<Step> {
+    let mut out: Vec<Step> = Vec::new();
+    for step in steps {
+        match (out.last().copied(), step) {
+            (Some(Step::Range(from, _)), Step::Element(at)) => {
+                out.pop();
+                out.push(Step::Element(from.saturating_add(at)));
+            }
+            (Some(Step::Range(from, _)), Step::Range(at, count)) => {
+                out.pop();
+                out.push(Step::Range(from.saturating_add(at), count));
+            }
+            _ => out.push(step),
+        }
+    }
+    out
+}
+
+/// How many contents a content counts against the limit: an empty or a whole
+/// one is one, and an array or a record taken apart is the sum of its parts.
+fn leaves(content: &Content) -> u64 {
+    let mut count = 0u64;
+    let mut todo = vec![content];
+    while let Some(next) = todo.pop() {
+        match next {
+            Content::Empty | Content::Whole(_) => count = count.saturating_add(1),
+            Content::Cells(_, items) | Content::Fields(_, items) => todo.extend(items.iter()),
+        }
+    }
+    count
+}
+
+/// The content at a path of child numbers.
+fn node_at<'c>(content: &'c mut Content, path: &[usize]) -> Result<&'c mut Content, Stop> {
+    let mut node = content;
+    for &child in path {
+        node = match node {
+            Content::Cells(_, items) | Content::Fields(_, items) => {
+                items.get_mut(child).ok_or(CoreError::Malformed)?
+            }
+            _ => return Err(Stop::Core(CoreError::Malformed)),
+        };
+    }
+    Ok(node)
+}
+
+/// The same, to read.
+fn node_in<'c>(memory: &'c Memory, cell: u32, path: &[usize]) -> Result<&'c Content, Stop> {
+    let mut node = &memory
+        .cells
+        .get(&cell)
+        .ok_or(Stop::Core(CoreError::Malformed))?
+        .content;
+    for &child in path {
+        node = match node {
+            Content::Cells(_, items) | Content::Fields(_, items) => {
+                items.get(child).ok_or(CoreError::Malformed)?
+            }
+            _ => return Err(Stop::Core(CoreError::Malformed)),
+        };
+    }
+    Ok(node)
+}
+
+/// What a value of a content stands for in the type of a later field: its
+/// value when it is whole, and nothing that is read otherwise.
+fn standing(content: &Content) -> Value {
+    match content {
+        Content::Whole(value) => value.clone(),
+        _ => super::unread(),
+    }
 }
 
 impl Run<'_, '_> {
@@ -105,15 +273,22 @@ impl Run<'_, '_> {
         Ok((number, Value::var(Lvl(level))))
     }
 
-    /// The cell of a local (`lang.md` 2.10): its address, the access to it,
-    /// empty, and its frame mark. `ty` is the type of the three, a term read
-    /// in `env`.
-    pub(super) fn new_cell(&mut self, env: Env, ty: TermId) -> Result<Value, Stop> {
-        self.step()?;
+    /// A new cell that holds `content`, of the type `ty`, and its address.
+    fn make_cell(&mut self, ty: Value, content: Content) -> Result<(u32, Value), Stop> {
         let (number, at) = self.symbol()?;
+        self.hold(leaves(&content))?;
+        self.memory.cells.insert(number, Cell { ty, content });
+        Ok((number, at))
+    }
+
+    /// The cell of a local (`lang.md` 2.10): its address, the access to it,
+    /// empty, and its frame mark. `cell` is the type of what it holds and
+    /// `ty` the type of the three, a term read in `env`.
+    pub(super) fn new_cell(&mut self, env: Env, cell: Value, ty: TermId) -> Result<Value, Stop> {
+        self.step()?;
+        let (_, at) = self.make_cell(cell, Content::Empty)?;
         let (_, access) = self.symbol()?;
         let (_, frame) = self.symbol()?;
-        self.memory.cells.insert(number, Content::Empty);
         let ty = Lazy::new(move |cx, depth| eval::eval_at(cx, &env, ty, depth));
         Ok(Value::Tuple(ty, Args::from(vec![at, access, frame])))
     }
@@ -139,7 +314,8 @@ impl Run<'_, '_> {
         Ok(Some(Value::Ctor(ctor, Args::from(Vec::new()))))
     }
 
-    /// The function of a read or a write a global is, if it is one.
+    /// The function with an equation in the checker's memory a global is, if
+    /// it is one.
     pub(super) fn memory_op(&self, id: GlobalId) -> Option<Op> {
         let b = self.cx.signature().builtins();
         let found = [
@@ -151,6 +327,8 @@ impl Run<'_, '_> {
             (b.move_out_at, Op::MoveOutAt),
             (b.write_at, Op::WriteAt),
             (b.set_at, Op::SetAt),
+            (b.index, Op::Index),
+            (b.slice, Op::Slice),
         ]
         .into_iter()
         .find(|(global, _)| *global == Some(id))?;
@@ -173,105 +351,684 @@ impl Run<'_, '_> {
         }
     }
 
-    /// The number of the cell an address names. An address the run did not
-    /// make, or one inside a cell, is stuck at the function that asked.
-    fn cell_of(&mut self, id: GlobalId, at: &Value) -> Result<u32, Stop> {
-        match at {
-            Value::Rigid(Head::Var(level), spine) if spine.is_empty() && is_symbol(*level) => {
-                let number = level.0.saturating_sub(SYMBOL_BASE);
-                if self.memory.cells.contains_key(&number) {
-                    Ok(number)
-                } else {
-                    Err(Stop::Core(CoreError::Malformed))
-                }
+    /// True for an address inside the checker's memory: a symbol, or a place
+    /// inside the cell of one. It has no value form (`lang.md` 2.15).
+    pub(super) fn inside_memory(&self, value: &Value) -> bool {
+        let builtins = self.cx.signature().builtins();
+        let mut current = value.clone();
+        for _ in 0..MAX_DEPTH {
+            if number_of_symbol(&current).is_some() {
+                return true;
             }
-            Value::Rigid(Head::Var(level), _) if !is_symbol(*level) => {
-                Err(Stop::Stuck(Stuck::Var(*level)))
+            current = match &current {
+                Value::Rigid(Head::Form(form), _) => match &**form {
+                    FormValue::Field(base, ..) => base.clone(),
+                    _ => return false,
+                },
+                other => match call_of(other) {
+                    Some((id, args))
+                        if (Some(id) == builtins.at_cell && args.len() == 4)
+                            || (Some(id) == builtins.at_offset && args.len() == 5) =>
+                    {
+                        args[2].clone()
+                    }
+                    _ => return false,
+                },
+            };
+        }
+        false
+    }
+
+    /// A number the run gives an index, a count or a position.
+    fn count_of(&mut self, id: GlobalId, value: Value) -> Result<usize, Stop> {
+        match self.whnf(value)? {
+            Value::Integer(IntegerType::U64, number) => {
+                usize::try_from(number).map_err(|_| Stop::CutShort)
             }
-            _ => Err(Stop::Stuck(Stuck::Extern(id))),
+            Value::Rigid(Head::Var(level), _) if !is_symbol(level) => {
+                Err(Stop::Stuck(Stuck::Var(level)))
+            }
+            other => match eval::number_of(self.cx, other, 0)? {
+                Some(number) => usize::try_from(number).map_err(|_| Stop::CutShort),
+                None => Err(Stop::Stuck(Stuck::Extern(id))),
+            },
         }
     }
 
-    /// A call of a function of a read or a write: what it does to the cell,
-    /// a step, and the tuple it gives.
+    /// The cell an address names, and the steps from it to the place, from
+    /// the cell outward. An address the run did not make is stuck at the
+    /// function that asked.
+    fn place_of(&mut self, id: GlobalId, at: &Value) -> Result<(u32, Vec<Step>), Stop> {
+        let builtins = *self.cx.signature().builtins();
+        let mut steps = Vec::new();
+        let mut current = at.clone();
+        for _ in 0..MAX_DEPTH {
+            if let Some(number) = number_of_symbol(&current) {
+                if !self.memory.cells.contains_key(&number) {
+                    return Err(Stop::Core(CoreError::Malformed));
+                }
+                return Ok((number, normalized(steps.into_iter().rev())));
+            }
+            match &current {
+                Value::Rigid(Head::Var(level), _) if !is_symbol(*level) => {
+                    return Err(Stop::Stuck(Stuck::Var(*level)));
+                }
+                Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
+                    FormValue::Field(base, field, _) => {
+                        steps.push(Step::Field(*field));
+                        current = base.clone();
+                        continue;
+                    }
+                    _ => return Err(Stop::Stuck(Stuck::Extern(id))),
+                },
+                _ => {}
+            }
+            if let Some((head, args)) = call_of(&current) {
+                if Some(head) == builtins.at_cell && args.len() == 4 {
+                    let at = self.count_of(id, args[3].clone())?;
+                    steps.push(Step::Element(at));
+                    current = args[2].clone();
+                    continue;
+                }
+                if Some(head) == builtins.at_offset && args.len() == 5 {
+                    let from = self.count_of(id, args[3].clone())?;
+                    let count = self.count_of(id, args[4].clone())?;
+                    steps.push(Step::Range(from, count));
+                    current = args[2].clone();
+                    continue;
+                }
+            }
+            match current {
+                Value::Unfold(..) | Value::Flex(..) => current = self.whnf(current)?,
+                _ => return Err(Stop::Stuck(Stuck::Extern(id))),
+            }
+        }
+        Err(Stop::CutShort)
+    }
+
+    /// The tuple type, and its binders, of a some-type: a tuple type whose
+    /// last field is `self` (`lang.md` 2.3, 2.10).
+    fn some_type(&self, ty: &Value) -> Result<Option<crate::value::Closure>, Stop> {
+        let Value::TupleTy(closure, _) = force(self.cx, ty.clone())? else {
+            return Ok(None);
+        };
+        let Some(self_name) = self.cx.signature().builtins().some_value else {
+            return Ok(None);
+        };
+        let binders = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?;
+        match binders.last() {
+            Some(last) if last.name == self_name => Ok(Some(closure)),
+            _ => Ok(None),
+        }
+    }
+
+    /// How a record of the type `ty` is built, and how many fields it has:
+    /// the one constructor of its type, or its tuple type.
+    fn shape(&self, ty: &Value) -> Result<(Record, usize), Stop> {
+        let forced = force(self.cx, ty.clone())?;
+        match &forced {
+            Value::TypeCon(id, args) => {
+                let decl = self.cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
+                let [only] = decl.ctors.as_slice() else {
+                    return Err(Stop::Core(CoreError::Malformed));
+                };
+                let ctor = self.cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
+                let fields = self.cx.store().telescope_len(ctor.fields) as usize;
+                Ok((Record::Ctor(*only, args.to_vec()), fields))
+            }
+            Value::TupleTy(closure, _) => {
+                let fields = self.cx.store().telescope_len(closure.telescope) as usize;
+                Ok((Record::Tuple(Lazy::ready(forced.clone())), fields))
+            }
+            _ => Err(Stop::Core(CoreError::Malformed)),
+        }
+    }
+
+    /// The type of field `field` of a record built as `record`, under the
+    /// fields before it as they are held.
+    fn field_type(&self, record: &Record, items: &[Content], field: usize) -> Result<Value, Stop> {
+        let (mut env, telescope) = match record {
+            Record::Ctor(id, params) => {
+                let decl = self.cx.signature().ctor(*id).ok_or(CoreError::BadId)?;
+                (Env::empty().extend(params.iter().cloned()), decl.fields)
+            }
+            Record::Tuple(ty) => match force(self.cx, ty.get(self.cx, 0)?)? {
+                Value::TupleTy(closure, _) => (closure.env.clone(), closure.telescope),
+                _ => return Err(Stop::Core(CoreError::Malformed)),
+            },
+        };
+        let binders = self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let binder = binders.get(field).ok_or(CoreError::Malformed)?;
+        for item in items.iter().take(field) {
+            env = env.push(standing(item));
+        }
+        Ok(eval::eval(self.cx, &env, binder.ty)?)
+    }
+
+    /// A record value taken apart: how it is built again, and its fields.
+    fn record_parts(&mut self, value: Value) -> Result<(Record, Vec<Content>), Stop> {
+        match self.whnf(value)? {
+            Value::Ctor(id, args) => {
+                let (params, fields) = self.ctor_arity(id)?;
+                if args.len() != params.saturating_add(fields) {
+                    return Err(Stop::Core(CoreError::Malformed));
+                }
+                let record = Record::Ctor(id, args.iter().take(params).cloned().collect());
+                let items = args
+                    .iter()
+                    .skip(params)
+                    .cloned()
+                    .map(Content::Whole)
+                    .collect();
+                Ok((record, items))
+            }
+            Value::Tuple(ty, fields) => Ok((
+                Record::Tuple(ty),
+                fields.iter().cloned().map(Content::Whole).collect(),
+            )),
+            other => Err(Stop::Stuck(self.stuck_at(&other)?)),
+        }
+    }
+
+    /// A list value taken apart: the type of its elements and each element.
+    fn list_parts(&mut self, value: Value) -> Result<(Value, Vec<Content>), Stop> {
+        let builtins = *self.cx.signature().builtins();
+        let mut rest = value;
+        let mut items = Vec::new();
+        loop {
+            match self.whnf(rest)? {
+                Value::Ctor(id, args) if Some(id) == builtins.cons && args.len() == 3 => {
+                    items.push(Content::Whole(
+                        args.get(1).cloned().ok_or(CoreError::Malformed)?,
+                    ));
+                    rest = args.get(2).cloned().ok_or(CoreError::Malformed)?;
+                }
+                Value::Ctor(id, args) if Some(id) == builtins.nil && args.len() == 1 => {
+                    let elem = args.first().cloned().ok_or(CoreError::Malformed)?;
+                    return Ok((elem, items));
+                }
+                other => return Err(Stop::Stuck(self.stuck_at(&other)?)),
+            }
+        }
+    }
+
+    /// Replaces the content at `path` of a cell by `content`, counting the
+    /// change against the limit.
+    fn put(&mut self, cell: u32, path: &[usize], content: Content) -> Result<(), Stop> {
+        let added = leaves(&content);
+        let root = &mut self
+            .memory
+            .cells
+            .get_mut(&cell)
+            .ok_or(Stop::Core(CoreError::Malformed))?
+            .content;
+        let node = node_at(root, path)?;
+        let removed = leaves(node);
+        *node = content;
+        self.release(removed);
+        self.hold(added)
+    }
+
+    /// The content at `path` of a cell.
+    fn node(&mut self, cell: u32, path: &[usize]) -> Result<&mut Content, Stop> {
+        let root = &mut self
+            .memory
+            .cells
+            .get_mut(&cell)
+            .ok_or(Stop::Core(CoreError::Malformed))?
+            .content;
+        node_at(root, path)
+    }
+
+    /// Opens the place `steps` names inside a cell: each whole value on the
+    /// way is taken apart once, and an empty record is taken apart into
+    /// empty fields (`lang.md` 2.10). The cut of a some-type goes through to
+    /// the fields of its value.
+    fn open(&mut self, cell: u32, steps: &[Step]) -> Result<Opened, Stop> {
+        let mut ty = self
+            .memory
+            .cells
+            .get(&cell)
+            .ok_or(Stop::Core(CoreError::Malformed))?
+            .ty
+            .clone();
+        let mut path = Vec::new();
+        let mut at = 0;
+        let mut turns = 0u32;
+        while let Some(&step) = steps.get(at) {
+            turns = turns.saturating_add(1);
+            if turns > MAX_DEPTH.saturating_mul(4) {
+                return Err(Stop::CutShort);
+            }
+            // What is taken apart is cloned; what is only walked through is
+            // read in place, so a step into a large array costs no copy.
+            let split = match (node_in(&self.memory, cell, &path)?, step) {
+                (Content::Whole(value), _) => Some(Some(value.clone())),
+                (Content::Empty, Step::Field(_)) => Some(None),
+                (Content::Fields(record, items), Step::Field(field)) => {
+                    let through = match record {
+                        Record::Tuple(tuple) => self.some_type(&tuple.get(self.cx, 0)?)?.is_some(),
+                        Record::Ctor(..) => false,
+                    };
+                    let child = if through {
+                        items.len().checked_sub(1).ok_or(CoreError::Malformed)?
+                    } else {
+                        field as usize
+                    };
+                    if child >= items.len() {
+                        return Err(Stop::Core(CoreError::Malformed));
+                    }
+                    ty = self.field_type(record, items, child)?;
+                    path.push(child);
+                    if !through {
+                        at = at.saturating_add(1);
+                    }
+                    None
+                }
+                (Content::Cells(elem, items), Step::Element(element)) => {
+                    if element >= items.len() {
+                        return Err(Stop::Core(CoreError::Malformed));
+                    }
+                    ty = elem.clone();
+                    path.push(element);
+                    at = at.saturating_add(1);
+                    None
+                }
+                (Content::Cells(elem, items), Step::Range(from, count))
+                    if at.saturating_add(1) == steps.len() =>
+                {
+                    if from.saturating_add(count) > items.len() {
+                        return Err(Stop::Core(CoreError::Malformed));
+                    }
+                    return Ok(Opened {
+                        path,
+                        range: Some((from, count)),
+                        ty: elem.clone(),
+                    });
+                }
+                // The checker proved the place full where its read or write
+                // was checked, or an array taken apart by element.
+                _ => return Err(Stop::Core(CoreError::Malformed)),
+            };
+            match (split, step) {
+                (None, _) => {}
+                (Some(Some(value)), Step::Field(_)) => {
+                    let (record, items) = self.record_parts(value)?;
+                    self.put(cell, &path, Content::Fields(record, items))?;
+                }
+                (Some(Some(value)), Step::Element(_) | Step::Range(..)) => {
+                    let (elem, items) = self.list_parts(value)?;
+                    self.put(cell, &path, Content::Cells(elem, items))?;
+                }
+                (Some(None), _) => {
+                    let (record, fields) = self.shape(&ty)?;
+                    self.put(
+                        cell,
+                        &path,
+                        Content::Fields(record, vec![Content::Empty; fields]),
+                    )?;
+                }
+            }
+        }
+        Ok(Opened {
+            path,
+            range: None,
+            ty,
+        })
+    }
+
+    /// The value a content holds, built again from its parts. An erased
+    /// field that the record was built without is a name: nothing that runs
+    /// reads it.
+    fn rebuild(&mut self, content: Content, rec: u32) -> Result<Value, Stop> {
+        if rec >= MAX_DEPTH {
+            return Err(Stop::CutShort);
+        }
+        match content {
+            Content::Empty => Err(Stop::Core(CoreError::Malformed)),
+            Content::Whole(value) => Ok(value),
+            Content::Cells(elem, items) => {
+                let mut values = Vec::with_capacity(items.len());
+                for item in items {
+                    values.push(self.rebuild(item, rec.saturating_add(1))?);
+                }
+                self.list_of(elem, values)
+            }
+            Content::Fields(record, items) => {
+                let mut values = Vec::with_capacity(items.len());
+                for item in items {
+                    values.push(match item {
+                        Content::Empty => self.symbol()?.1,
+                        other => self.rebuild(other, rec.saturating_add(1))?,
+                    });
+                }
+                Ok(match record {
+                    Record::Ctor(id, mut params) => {
+                        params.extend(values);
+                        Value::Ctor(id, Args::from(params))
+                    }
+                    Record::Tuple(ty) => Value::Tuple(ty, Args::from(values)),
+                })
+            }
+        }
+    }
+
+    /// Reads the place `steps` names in a cell, and leaves it empty when the
+    /// read moves.
+    fn read_place(&mut self, cell: u32, steps: &[Step], moves: bool) -> Result<Value, Stop> {
+        let opened = self.open(cell, steps)?;
+        match opened.range {
+            None => {
+                let content = self.node(cell, &opened.path)?.clone();
+                if moves {
+                    self.put(cell, &opened.path, Content::Empty)?;
+                }
+                self.rebuild(content, 0)
+            }
+            Some((from, count)) => {
+                let mut values = Vec::with_capacity(count);
+                for offset in 0..count {
+                    let mut path = opened.path.clone();
+                    path.push(from.saturating_add(offset));
+                    let content = self.node(cell, &path)?.clone();
+                    if moves {
+                        self.put(cell, &path, Content::Empty)?;
+                    }
+                    values.push(self.rebuild(content, 0)?);
+                }
+                self.list_of(opened.ty, values)
+            }
+        }
+    }
+
+    /// Writes `value` at the place `steps` names in a cell.
+    fn write_place(&mut self, cell: u32, steps: &[Step], value: Value) -> Result<(), Stop> {
+        let opened = self.open(cell, steps)?;
+        match opened.range {
+            None => self.put(cell, &opened.path, Content::Whole(value)),
+            Some((from, count)) => {
+                let (_, items) = self.list_parts(value)?;
+                if items.len() != count {
+                    return Err(Stop::Core(CoreError::Malformed));
+                }
+                for (offset, item) in items.into_iter().enumerate() {
+                    let mut path = opened.path.clone();
+                    path.push(from.saturating_add(offset));
+                    self.put(cell, &path, item)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The value read at a field whose cell is a some-type that leaves other
+    /// fields out (`lang.md` 2.10): the tuple of those fields, as the record
+    /// holds them, and of the value of the field. `None` when the place is
+    /// not such a field.
+    fn wrapped(
+        &mut self,
+        cell: u32,
+        steps: &[Step],
+        asked: &Value,
+        value: &Value,
+    ) -> Result<Option<Value>, Stop> {
+        if !matches!(steps.last(), Some(Step::Field(_))) {
+            return Ok(None);
+        }
+        let Some(closure) = self.some_type(asked)? else {
+            return Ok(None);
+        };
+        let opened = self.open(cell, steps)?;
+        if self.some_type(&opened.ty)?.is_some() {
+            return Ok(None);
+        }
+        let Some((_, parent)) = opened.path.split_last() else {
+            return Ok(None);
+        };
+        let names = self.field_names(cell, parent)?;
+        let binders = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let mut fields = Vec::with_capacity(binders.len());
+        for binder in binders.iter().take(binders.len().saturating_sub(1)) {
+            let held = match names.iter().position(|name| *name == binder.name) {
+                Some(at) => {
+                    let mut path = parent.to_vec();
+                    path.push(at);
+                    match self.node(cell, &path)? {
+                        Content::Whole(found) => Some(found.clone()),
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
+            fields.push(match held {
+                Some(found) => found,
+                None => self.symbol()?.1,
+            });
+        }
+        fields.push(value.clone());
+        let ty = Lazy::ready(asked.clone());
+        Ok(Some(Value::Tuple(ty, Args::from(fields))))
+    }
+
+    /// The names of the fields of the record at `path` of a cell.
+    fn field_names(&mut self, cell: u32, path: &[usize]) -> Result<Vec<crate::ids::Name>, Stop> {
+        let telescope = match self.node(cell, path)? {
+            Content::Fields(Record::Ctor(id, _), _) => {
+                let id = *id;
+                self.cx.signature().ctor(id).ok_or(CoreError::BadId)?.fields
+            }
+            Content::Fields(Record::Tuple(ty), _) => {
+                let ty = ty.clone();
+                match force(self.cx, ty.get(self.cx, 0)?)? {
+                    Value::TupleTy(closure, _) => closure.telescope,
+                    _ => return Err(Stop::Core(CoreError::Malformed)),
+                }
+            }
+            _ => return Ok(Vec::new()),
+        };
+        Ok(self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?
+            .iter()
+            .map(|binder| binder.name)
+            .collect())
+    }
+
+    /// The value a write of a some-type puts in the cell of a field that
+    /// leaves other fields out: the value of the tuple.
+    fn unwrapped(
+        &mut self,
+        cell: u32,
+        steps: &[Step],
+        asked: &Value,
+        value: Value,
+    ) -> Result<Value, Stop> {
+        if !matches!(steps.last(), Some(Step::Field(_))) || self.some_type(asked)?.is_none() {
+            return Ok(value);
+        }
+        let opened = self.open(cell, steps)?;
+        if self.some_type(&opened.ty)?.is_some() {
+            return Ok(value);
+        }
+        match self.whnf(value)? {
+            Value::Tuple(_, fields) => Ok(fields.last().cloned().ok_or(CoreError::Malformed)?),
+            other => Ok(other),
+        }
+    }
+
+    /// A call of a function with an equation in the checker's memory: what
+    /// it does to the memory, a step, and the tuple it gives.
     pub(super) fn run_memory(
         &mut self,
         op: Op,
         id: GlobalId,
         args: Vec<Slot>,
     ) -> Result<Next, Stop> {
-        let (at, index, written, count) = op.places();
-        if args.len() != count {
+        if args.len() != op.arity() {
             return Err(Stop::Core(CoreError::Arity));
         }
-        let ready = |place: usize| match args.get(place) {
+        if let Some(places) = op.places() {
+            return self.read_or_write(op, id, &args, places);
+        }
+        let fields = match op {
+            Op::Index => self.index(id, &args)?,
+            Op::Slice => self.slice(id, &args)?,
+            _ => return Err(Stop::Core(CoreError::Malformed)),
+        };
+        self.result(id, &args, fields)
+    }
+
+    /// The argument at `place`, which runs, so it is ready.
+    fn ready(args: &[Slot], place: usize) -> Result<Value, Stop> {
+        match args.get(place) {
             Some(Slot::Ready(value)) => Ok(value.clone()),
             _ => Err(Stop::Core(CoreError::Malformed)),
-        };
-        let cell = self.cell_of(id, &ready(at)?)?;
-        let index = match index {
-            None => None,
-            Some(place) => match self.whnf(ready(place)?)? {
-                Value::Integer(IntegerType::U64, index) => {
-                    Some(usize::try_from(index).map_err(|_| Stop::CutShort)?)
-                }
-                Value::Rigid(Head::Var(level), _) if !is_symbol(level) => {
-                    return Err(Stop::Stuck(Stuck::Var(level)));
-                }
-                _ => return Err(Stop::Stuck(Stuck::Extern(id))),
-            },
-        };
-        let written = match written {
-            None => None,
-            Some(place) => Some(ready(place)?),
-        };
-        self.step()?;
-        let got = match (index, written) {
-            (None, None) => Some(self.read_whole(cell, op == Op::MoveOut)?),
-            (None, Some(value)) => {
-                self.write_whole(cell, value)?;
-                None
-            }
-            (Some(index), None) => Some(self.read_element(cell, index, op == Op::MoveOutAt)?),
-            (Some(index), Some(value)) => {
-                self.write_element(cell, index, value)?;
-                None
-            }
-        };
-        // The type of the result is read under every argument, so the
-        // erased ones are made for it. Its erased fields and its tokens are
-        // names.
-        let values = self.values(&args)?;
+        }
+    }
+
+    /// The argument at `place`, made when it is erased.
+    fn argument(&mut self, args: &[Slot], place: usize) -> Result<Value, Stop> {
+        match args.get(place) {
+            Some(Slot::Ready(value)) => Ok(value.clone()),
+            Some(Slot::Delayed(delayed)) => self.made(delayed),
+            None => Err(Stop::Core(CoreError::Arity)),
+        }
+    }
+
+    /// The type of the result of a call of `id`, under its arguments. Its
+    /// erased fields and its tokens are names.
+    fn result_type(&mut self, id: GlobalId, args: &[Slot]) -> Result<Lazy<Value>, Stop> {
+        let values = self.values(args)?;
         let Value::Pi(closure, _) = self.global_type(id)? else {
             return Err(Stop::Core(CoreError::Malformed));
         };
         let env = closure.env.extend(values.iter().cloned());
         let body = closure.body;
-        let ty = Lazy::new(move |cx, depth| eval::eval_at(cx, &env, body, depth));
-        let mut fields = Vec::new();
-        if let Some(got) = got {
-            fields.push(got);
-            fields.push(self.symbol()?.1);
-        }
-        fields.push(self.symbol()?.1);
+        Ok(Lazy::new(move |cx, depth| {
+            eval::eval_at(cx, &env, body, depth)
+        }))
+    }
+
+    /// The tuple a call gives, of these fields.
+    fn result(&mut self, id: GlobalId, args: &[Slot], fields: Vec<Value>) -> Result<Next, Stop> {
+        let ty = self.result_type(id, args)?;
         Ok(Next::Done(Value::Tuple(ty, Args::from(fields))))
     }
 
-    fn content(&mut self, cell: u32) -> Result<&mut Content, Stop> {
-        self.memory
-            .cells
-            .get_mut(&cell)
-            .ok_or(Stop::Core(CoreError::Malformed))
+    /// A read or a write, whole or at an index.
+    fn read_or_write(
+        &mut self,
+        op: Op,
+        id: GlobalId,
+        args: &[Slot],
+        places: (usize, Option<usize>, Option<usize>),
+    ) -> Result<Next, Stop> {
+        let (at, index, written) = places;
+        let address = Self::ready(args, at)?;
+        let (cell, mut steps) = self.place_of(id, &address)?;
+        if let Some(place) = index {
+            let element = self.count_of(id, Self::ready(args, place)?)?;
+            steps = normalized(steps.into_iter().chain([Step::Element(element)]));
+        }
+        let asked = self.argument(args, 0)?;
+        let written = match written {
+            None => None,
+            Some(place) => Some(Self::ready(args, place)?),
+        };
+        self.step()?;
+        let mut fields = Vec::new();
+        match written {
+            None => {
+                let got = self.read_place(cell, &steps, op.moves())?;
+                let got = match self.wrapped(cell, &steps, &asked, &got)? {
+                    Some(wrapped) => wrapped,
+                    None => got,
+                };
+                fields.push(got);
+                fields.push(self.symbol()?.1);
+            }
+            Some(value) => {
+                let value = self.unwrapped(cell, &steps, &asked, value)?;
+                self.write_place(cell, &steps, value)?;
+            }
+        }
+        fields.push(self.symbol()?.1);
+        self.result(id, args, fields)
     }
 
-    /// Counts `more` values held against the limit of the memory.
-    fn hold(&mut self, more: usize) -> Result<(), Stop> {
-        let more = u64::try_from(more).map_err(|_| Stop::CutShort)?;
+    /// `index(at, i)`: the address of the cell, `at_cell(at, i)` itself, and
+    /// the equation, a name.
+    fn index(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
+        let at = Self::ready(args, 2)?;
+        let element = self.count_of(id, Self::ready(args, 3)?)?;
+        let at_cell = self
+            .cx
+            .signature()
+            .builtins()
+            .at_cell
+            .ok_or(CoreError::Malformed)?;
+        let (elem, count) = (self.argument(args, 0)?, self.argument(args, 1)?);
+        let head = eval::global_value(self.cx, at_cell)?;
+        let element = Value::Nat(BigUint::from(element));
+        let cell = eval::apply(self.cx, head, Args::from(vec![elem, count, at, element]))?;
+        self.step()?;
+        Ok(vec![cell, self.symbol()?.1])
+    }
+
+    /// `slice(at, from, count)`: the address of the range, `at_offset(at,
+    /// from, count)` itself, and the equation, a name.
+    fn slice(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
+        let at = Self::ready(args, 2)?;
+        let from = self.count_of(id, Self::ready(args, 3)?)?;
+        let count = self.count_of(id, Self::ready(args, 4)?)?;
+        let at_offset = self
+            .cx
+            .signature()
+            .builtins()
+            .at_offset
+            .ok_or(CoreError::Malformed)?;
+        let (elem, length) = (self.argument(args, 0)?, self.argument(args, 1)?);
+        let head = eval::global_value(self.cx, at_offset)?;
+        let parts = vec![
+            elem,
+            length,
+            at,
+            Value::Nat(BigUint::from(from)),
+            Value::Nat(BigUint::from(count)),
+        ];
+        let piece = eval::apply(self.cx, head, Args::from(parts))?;
+        self.step()?;
+        Ok(vec![piece, self.symbol()?.1])
+    }
+
+    /// Counts `more` contents held against the limit of the memory.
+    fn hold(&mut self, more: u64) -> Result<(), Stop> {
         self.memory.held = self.memory.held.saturating_add(more);
         if self.memory.held > CELL_LIMIT {
             return Err(Stop::CutShort);
         }
         Ok(())
+    }
+
+    /// Counts `less` contents no longer held.
+    fn release(&mut self, less: u64) {
+        self.memory.held = self.memory.held.saturating_sub(less);
     }
 
     /// The list of `items`, whose elements are of the type `elem`: what an
@@ -296,80 +1053,7 @@ impl Run<'_, '_> {
         item: Value,
         count: usize,
     ) -> Result<Value, Stop> {
-        self.hold(count)?;
+        self.hold(u64::try_from(count).map_err(|_| Stop::CutShort)?)?;
         self.list_of(elem, vec![item; count])
-    }
-
-    fn write_whole(&mut self, cell: u32, value: Value) -> Result<(), Stop> {
-        self.hold(1)?;
-        *self.content(cell)? = Content::Whole(value);
-        Ok(())
-    }
-
-    fn read_whole(&mut self, cell: u32, moves: bool) -> Result<Value, Stop> {
-        let content = self.content(cell)?;
-        let (value, items) = match content {
-            // The checker proved the cell full where the read was checked.
-            Content::Empty => return Err(Stop::Core(CoreError::Malformed)),
-            Content::Whole(value) => (Some(value.clone()), None),
-            Content::Cells(elem, items) => (None, Some((elem.clone(), items.clone()))),
-        };
-        if moves {
-            *content = Content::Empty;
-        }
-        match (value, items) {
-            (Some(value), _) => Ok(value),
-            (None, Some((elem, items))) => {
-                let items: Option<Vec<Value>> = items.into_iter().collect();
-                self.list_of(elem, items.ok_or(CoreError::Malformed)?)
-            }
-            (None, None) => Err(Stop::Core(CoreError::Malformed)),
-        }
-    }
-
-    /// Makes the content of a cell one value for each element: the list a
-    /// whole write left is taken apart once.
-    fn elements(&mut self, cell: u32) -> Result<(), Stop> {
-        let mut rest = match self.content(cell)? {
-            Content::Whole(list) => list.clone(),
-            Content::Cells(..) => return Ok(()),
-            Content::Empty => return Err(Stop::Core(CoreError::Malformed)),
-        };
-        let builtins = *self.cx.signature().builtins();
-        let mut items = Vec::new();
-        let elem = loop {
-            match self.whnf(rest)? {
-                Value::Ctor(id, args) if Some(id) == builtins.cons && args.len() == 3 => {
-                    items.push(args.get(1).cloned());
-                    rest = args.get(2).cloned().ok_or(CoreError::Malformed)?;
-                }
-                Value::Ctor(id, args) if Some(id) == builtins.nil && args.len() == 1 => {
-                    break args.first().cloned().ok_or(CoreError::Malformed)?;
-                }
-                other => return Err(Stop::Stuck(self.stuck_at(&other)?)),
-            }
-        };
-        self.hold(items.len())?;
-        *self.content(cell)? = Content::Cells(elem, items);
-        Ok(())
-    }
-
-    fn read_element(&mut self, cell: u32, index: usize, moves: bool) -> Result<Value, Stop> {
-        self.elements(cell)?;
-        let Content::Cells(_, items) = self.content(cell)? else {
-            return Err(Stop::Core(CoreError::Malformed));
-        };
-        let slot = items.get_mut(index).ok_or(CoreError::Malformed)?;
-        let value = if moves { slot.take() } else { slot.clone() };
-        Ok(value.ok_or(CoreError::Malformed)?)
-    }
-
-    fn write_element(&mut self, cell: u32, index: usize, value: Value) -> Result<(), Stop> {
-        self.elements(cell)?;
-        let Content::Cells(_, items) = self.content(cell)? else {
-            return Err(Stop::Core(CoreError::Malformed));
-        };
-        *items.get_mut(index).ok_or(CoreError::Malformed)? = Some(value);
-        Ok(())
     }
 }
