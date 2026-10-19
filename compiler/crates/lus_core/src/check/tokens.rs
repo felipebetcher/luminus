@@ -49,9 +49,9 @@
 //!   leaves out, as `v` has it, and of `v.i`;
 //! - for a field held `tracked`, when the content is `.Init(v)`, the token
 //!   it is: at part 1 a value of the type of the field at `v`, and at any
-//!   other part an `Access` or an `Alloc` at its own part scaled,
-//!   `part_of(part, q)`. A token of any other type has no part, and the
-//!   content is not cut.
+//!   other part an `Access`, an `Alloc`, a `Device`, a `Stake` or a `Seen`
+//!   at its own part scaled, `part_of(part, q)`. A token of any other type
+//!   has no part, and the content is not cut.
 //!
 //! A content that is neither `.Uninit` nor `.Init(v)` is not cut. A field
 //! of `v` is a projection, which computes on a constructor and is stuck on
@@ -793,21 +793,30 @@ impl At<'_> {
         Ok(Ok(pieces))
     }
 
-    /// A token with a part, an `Access` or an `Alloc`, at its part scaled
-    /// by the part of the cell that holds it. `None` for a token of any
-    /// other type: it has no part.
+    /// A token with a part, an `Access`, an `Alloc`, a `Device`, a `Stake`
+    /// or a `Seen`, at its part scaled by the part of the cell that holds it
+    /// (`lang.md` 2.10). `None` for a token of any other type: it has no
+    /// part.
     fn scaled(&mut self, ty: &Value, outer: &Value) -> Result<Option<Value>, CoreError> {
         let builtins = *self.cx.signature().builtins();
         let part_of = builtins.part_of.ok_or(CoreError::BadId)?;
-        for former in [Some(self.names.access), builtins.alloc]
-            .into_iter()
-            .flatten()
-        {
-            let Some(args) = arguments(self.cx, ty, former, 4, self.rec)? else {
+        // Each former with the number of its arguments.
+        let parted = [
+            (Some(self.names.access), 4),
+            (builtins.alloc, 4),
+            (builtins.device, 3),
+            (builtins.stake, 2),
+            (builtins.seen, 3),
+        ];
+        for (former, arity) in parted {
+            let Some(former) = former else {
+                continue;
+            };
+            let Some(args) = arguments(self.cx, ty, former, arity, self.rec)? else {
                 continue;
             };
             let mut args = args.to_vec();
-            // The part is the last argument of both.
+            // The part is the last argument of each.
             let Some(inner) = args.pop() else {
                 continue;
             };

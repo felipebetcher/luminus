@@ -1151,7 +1151,19 @@ impl<'k, 'a> Walk<'k, 'a> {
                 // binding (`lang.md` 1.2).
                 self.check_binder(&inner, &mut body, lvl, Limit::of(class), at)?;
                 self.leaves_root = outer;
-                let value = self.count(scope, data.value, times(scale, runs))?;
+                // A value built where a binder held `tracked` takes it is a
+                // value held `tracked`: its fields are held as 2.4 says, and
+                // one declared `*` is only mentioned (`lang.md` 2.4).
+                let built = matches!(store.term(data.value), Some(Term::Tuple(..)))
+                    || matches!(
+                        store.term(data.value),
+                        Some(Term::App(head, _)) if matches!(store.term(head), Some(Term::Ctor(_)))
+                    );
+                let value_scale = match class == Class::Tracked && built {
+                    true => times(scale, Class::Tracked),
+                    false => times(scale, runs),
+                };
+                let value = self.count(scope, data.value, value_scale)?;
                 Ok(value.then(body))
             }
             Term::Tuple(ty, fields) => {

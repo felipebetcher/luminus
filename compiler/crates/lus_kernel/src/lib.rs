@@ -218,6 +218,10 @@ pub enum Why {
     /// A field of a `type` has a type that mentions a `Mask`, a `RootMask`,
     /// an `Above` or an `Opened`: one is stored (`lang.md` 4.8, LUS4025).
     Stored,
+    /// A lambda or a local function mentions a variable of the scope around
+    /// it whose type is of class `0` or of a class not known, and is not
+    /// objective (`lang.md` 2.5, 3.8, LUS4028).
+    Subjective,
 }
 
 impl fmt::Display for Why {
@@ -271,6 +275,7 @@ impl fmt::Display for Why {
             }
             Why::Table => "a declared type of class `*` or `1` is not in the backend's table",
             Why::Stored => "a field of a type holds a mask or an open invariant",
+            Why::Subjective => "a lambda captures a fact that is not objective",
         };
         out.write_str(text)
     }
@@ -319,6 +324,12 @@ pub struct Kernel<'a> {
     /// value used once, calls an action or binds a local with an address
     /// never unfolds (rule 6 of 1.3). Evaluation reads it.
     pub action_loops: BTreeSet<FixId>,
+    /// How many terms of the checker's evidence are being typed around the
+    /// term at hand: the proof of the length of a list given for an array,
+    /// and the hypotheses a decided hole holds. A lambda in one is the
+    /// checker's, and mentions what the goal it decides mentions: it is no
+    /// capture of the program (`lang.md` 2.5, 2.10, 3).
+    pub in_evidence: u32,
     /// The `match`es being checked where a sort with a class is expected,
     /// each with that class: every branch of one is checked against the
     /// sort (`lang.md` 1.3, rule 2). An entry stands while its `match` is
@@ -384,6 +395,7 @@ impl<'a> Kernel<'a> {
             code_bindings: BTreeSet::new(),
             given: BTreeMap::new(),
             action_loops: BTreeSet::new(),
+            in_evidence: 0,
             sorts_asked: BTreeMap::new(),
             some_value: &no_name,
             mains: &[],
@@ -851,6 +863,7 @@ mod tests {
             Why::Device,
             Why::Table,
             Why::Stored,
+            Why::Subjective,
         ];
         let mut counted = 0;
         for why in &all {
@@ -893,10 +906,11 @@ mod tests {
                 | Why::Static
                 | Why::Device
                 | Why::Table
-                | Why::Stored => 1,
+                | Why::Stored
+                | Why::Subjective => 1,
             };
         }
-        assert_eq!(counted, 39);
+        assert_eq!(counted, 40);
         all
     }
 

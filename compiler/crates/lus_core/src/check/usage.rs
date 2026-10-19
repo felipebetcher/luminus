@@ -68,7 +68,7 @@ use super::tokens::{form_type, is_frame};
 use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
 use super::typing::{type_of_at, typed_against};
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
-use crate::class::{self, Class4, class_of};
+use crate::class::{self, Class4, class_of, known_class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope, project_at};
 use crate::ids::{Class, FixId, FormId, GlobalId, LetId, Lvl, Mark, MatchId, Name, Origin};
@@ -207,6 +207,27 @@ pub fn check_global(
         Some(body) => check_typed(cx, levels, info, body, Some(decl.ty)),
         None => Ok(Vec::new()),
     }
+}
+
+/// LUS4028 in the body of an erased definition. Nothing of it is counted,
+/// but a lambda in it is a function value, and a lemma may give one: it
+/// captures no fact that is not objective there either (`lang.md` 2.5).
+pub fn captures_in_erased(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    info: &mut CheckInfo,
+    id: GlobalId,
+) -> Result<Vec<UsageError>, CoreError> {
+    let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
+    let Some(body) = decl.body else {
+        return Ok(Vec::new());
+    };
+    let mut walk = Walk::new(cx, levels, info);
+    let walked = walk.facts_in(body, 0);
+    let errors = walk.errors;
+    cx.leave_program(Lvl(0));
+    walked?;
+    Ok(errors)
 }
 
 /// The count of a body under its declared type, when one is known.
@@ -837,10 +858,7 @@ impl<'a> Walk<'a> {
         }
         // An erased lambda captures no fact that is not objective either
         // (`lang.md` 2.5).
-        let here = self.locals.len();
-        for (telescope, body, past, origin) in lambdas_in(self.cx, term)? {
-            self.facts_captured((telescope, body), (here, past), origin, rec)?;
-        }
+        self.facts_in(term, rec)?;
         // A call that is no term stands in code only (rule 6 of `lang.md`
         // 1.3). What the checker computes is code it runs, so such a call
         // stands there (`lang.md` 2.15).
@@ -2089,7 +2107,20 @@ impl<'a> Walk<'a> {
             let found = {
                 let lookup = |level: Lvl| self.locals.ty(level).cloned();
                 let seen = class::Locals::Lookup(self.locals.depth(), &lookup);
-                if class_of(self.cx, seen, &ty)? != Class4::Zero {
+                // Only a type that may be of class `0` is read (`lang.md`
+                // 2.5): one of class `0`, or one whose class rests on a
+                // variable of sort `Type`, `tracked Type` or `0 Type` and
+                // is `0` with what it rests on left out. A call may give
+                // such a variable an `In`. `1 Type` and `* Type` hold no
+                // type of class `0`.
+                let may_be_zero = match class_of(self.cx, seen, &ty)? {
+                    Class4::Zero => true,
+                    Class4::Unknown | Class4::Tracked => {
+                        known_class_of(self.cx, seen, &ty)? == Class::Zero
+                    }
+                    Class4::One | Class4::Many => false,
+                };
+                if !may_be_zero {
                     continue;
                 }
                 objective(self.cx, self.levels, seen, &ty, &known)?
@@ -2127,6 +2158,171 @@ impl<'a> Walk<'a> {
                 error = error.at(origin, CAPTURED_BY);
             }
             self.push_error(UsageError { error, kind: None });
+        }
+        Ok(())
+    }
+
+    /// LUS4028 for each lambda and local function in a term that nothing
+    /// counts: an erased position, or the body of an erased definition
+    /// (`lang.md` 2.5). The walk goes under every binder with its type, so a
+    /// variable that a binding, a branch or a lambda inside binds is read as
+    /// one outside does. The scope is left as it was found.
+    fn facts_in(&mut self, term: TermId, rec: u32) -> Result<(), CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let here = self.locals.len();
+        let walked = self.facts_under(term, next);
+        self.shrink(here);
+        walked
+    }
+
+    /// The walk of [`Walk::facts_in`], which may leave binders in scope.
+    fn facts_under(&mut self, term: TermId, rec: u32) -> Result<(), CoreError> {
+        let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
+        let origin = self.origin_of(term);
+        match node {
+            Term::Var(_)
+            | Term::Global(_)
+            | Term::TypeCon(_)
+            | Term::Ctor(_)
+            | Term::Meta(_)
+            | Term::Sort(..)
+            | Term::Nat(_)
+            | Term::Integer(..)
+            | Term::Str(_)
+            | Term::Decided(_) => Ok(()),
+            Term::App(fun, args) => {
+                self.facts_in(fun, rec)?;
+                for arg in self.cx.store().terms(args).to_vec() {
+                    self.facts_in(arg, rec)?;
+                }
+                Ok(())
+            }
+            Term::Tuple(ty, fields) => {
+                self.facts_in(ty, rec)?;
+                for field in self.cx.store().terms(fields).to_vec() {
+                    self.facts_in(field, rec)?;
+                }
+                Ok(())
+            }
+            Term::Proj(base, _, _) => self.facts_in(base, rec),
+            Term::Lam(telescope, body) => {
+                let here = self.locals.len();
+                self.facts_captured((telescope, body), (here, 0), origin, rec)?;
+                self.open_types(telescope, origin, rec)?;
+                self.facts_in(body, rec)
+            }
+            Term::Fix(id) => {
+                let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
+                let here = self.locals.len();
+                if data.kind == FixKind::Function {
+                    let under = self.cx.store().telescope_len(data.telescope);
+                    let body = (under.saturating_add(1), data.body);
+                    self.facts_mentioned(body, (here, 0), origin, rec)?;
+                }
+                let self_ty = self.self_type(&data, rec)?;
+                self.open_types(data.telescope, origin, rec)?;
+                self.facts_in(data.result, rec)?;
+                let level = self.push_binder(self_ty, (Class::Zero, data.name, origin));
+                if let Some(slot) = self.slots.get_mut(level.0 as usize) {
+                    slot.code = true;
+                }
+                self.facts_in(data.body, rec)
+            }
+            Term::Let(id) => {
+                let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
+                self.facts_in(data.ty, rec)?;
+                self.facts_in(data.value, rec)?;
+                let env = self.locals.env().clone();
+                let ty = eval_at(self.cx, &env, data.ty, rec)?;
+                let value = eval_at(self.cx, &env, data.value, rec)?;
+                self.push_binding((ty, value), (Class::Zero, data.name, origin));
+                self.facts_in(data.body, rec)
+            }
+            Term::Match(id) => {
+                let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
+                self.facts_in(data.scrutinee, rec)?;
+                for branch in self.cx.store().branches(data.branches).to_vec() {
+                    let width = self.slots.len();
+                    let mut names = self.branch_names(&branch)?;
+                    let hypotheses = self.cx.store().telescope(branch.hypotheses);
+                    let hypotheses = hypotheses.ok_or(CoreError::BadId)?;
+                    names.extend(hypotheses.iter().map(|binder| binder.name));
+                    let entered =
+                        enter_branch_at(self.cx, self.levels, &mut self.locals, data, branch, rec);
+                    let entered = match entered {
+                        Ok(entered) => entered,
+                        // The body of an erased definition is not typed by
+                        // this pass, so a branch whose binders typing does not
+                        // open is read with them left out.
+                        Err(CoreError::Malformed) => {
+                            let here = self.locals.len();
+                            let past = u32::try_from(names.len()).unwrap_or(u32::MAX);
+                            for (telescope, body, inner, at) in lambdas_in(self.cx, branch.body)? {
+                                let past = past.saturating_add(inner);
+                                self.facts_captured((telescope, body), (here, past), at, rec)?;
+                            }
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    // Every binder the branch brought in has a slot, the fields
+                    // by their names and the hypotheses after them.
+                    let mut more = names.into_iter();
+                    while self.slots.len() < self.locals.len() {
+                        self.slots.push(Slot {
+                            tree: Tree::new(),
+                            class: Class::Zero,
+                            name: more.next().unwrap_or(Name(0)),
+                            origin,
+                            code: false,
+                            cell: false,
+                        });
+                    }
+                    let walked = self.facts_in(branch.body, rec);
+                    self.slots.truncate(width);
+                    leave_branch(self.cx, &mut self.locals, entered);
+                    walked?;
+                }
+                match data.default {
+                    Some(default) => self.facts_in(default, rec),
+                    None => Ok(()),
+                }
+            }
+            // A type, the motive of a `match` and the forms of memory bind
+            // what the walk does not open: a lambda in them is read with the
+            // binders it stands under left out.
+            _ => {
+                let here = self.locals.len();
+                for (telescope, body, past, origin) in lambdas_in(self.cx, term)? {
+                    self.facts_captured((telescope, body), (here, past), origin, rec)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Brings the binders of a telescope into scope with their types, each
+    /// held at `0`, for a walk that counts nothing.
+    fn open_types(
+        &mut self,
+        telescope: TelescopeId,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let binders = self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        for binder in &binders {
+            self.facts_in(binder.ty, rec)?;
+            let env = self.locals.env().clone();
+            let ty = eval_at(self.cx, &env, binder.ty, rec)?;
+            self.push_binder(ty, (Class::Zero, binder.name, origin));
         }
         Ok(())
     }
@@ -2326,6 +2522,18 @@ impl<'a> Walk<'a> {
                     && found.error.origin == stands
             });
             if !seen {
+                // A variable of a class not known is in the program and may
+                // hold a fact (`lang.md` 2.5): where it runs in the lambda,
+                // the capture of a variable of the program is the one error.
+                self.errors.retain(|found| {
+                    let fact = found.error.code == CheckCode::CapturesAFact
+                        && found.error.origin == stands;
+                    !fact
+                        || !found
+                            .error
+                            .data
+                            .contains(&("variable", Datum::Name(slot.name)))
+                });
                 let mut error = CheckError::new(stands, CheckCode::CapturesARuntimeVariable)
                     .with("variable", Datum::Path(slot.name, names));
                 if !origin.is_checker() {

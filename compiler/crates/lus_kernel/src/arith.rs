@@ -177,8 +177,13 @@ fn opened_scope(
     // it is under the parameters opened after them: that is the weakening
     // past the parameters of a hole of function type (`lang.md` section 3).
     let mut hypotheses = Vec::new();
+    // A hypothesis term is the checker's: a lambda in it captures nothing
+    // of the program (`lang.md` 2.5).
     for &term in hypothesis_terms {
-        hypotheses.push(typing::type_of(kernel, &opened.locals, term)?);
+        kernel.in_evidence = kernel.in_evidence.saturating_add(1);
+        let typed = typing::type_of(kernel, &opened.locals, term);
+        kernel.in_evidence = kernel.in_evidence.saturating_sub(1);
+        hypotheses.push(typed?);
     }
     // The facts a `NoSize` goal may read: the hypotheses, and the erased
     // locals of the goal (`lang.md` 3.3).
