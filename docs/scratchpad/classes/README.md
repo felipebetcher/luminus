@@ -22,8 +22,9 @@ Beside this file: `proposal.md` is the proposal of the owner, translated;
 - `compiler/check.sh` passes, with no ignored test and no entry in a `LATER`
   list.
 - `lus check --root std=std --root examples=examples std examples` reports
-  nothing, the kernel included. Its time is the next round's: this one
-  writes nothing for speed but what deletes code (owner, 2026-10-19).
+  nothing, the kernel included, in under a second in release, reached by
+  the right algorithms and data structures, the ones established projects
+  use, and never by a fast path for chosen cases (owner, 2026-10-19).
 - Every program of `examples/` and `compiler/tests/build/` builds and prints
   its `.expected`, with and without attributes. The differential test and
   the mutants pass: no mutant that must be refused is accepted.
