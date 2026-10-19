@@ -1056,10 +1056,15 @@ impl<'k, 'a> Walk<'k, 'a> {
                 }
                 self.count(scope, item, scale)
             }
-            // The checker computes the term of a `const` and it never runs:
-            // it counts `0`, and what runs is the value form (`lang.md`
-            // 2.15).
-            Term::Const(_, form) => self.count(scope, form, scale),
+            // The checker runs the term of a `const` as code, and its tokens
+            // move and are counted there (`lang.md` 2.15). It is closed, so
+            // it uses nothing of the scope, and what runs is the value form.
+            Term::Const(written, form) => {
+                if scale != Class::Zero {
+                    self.count(scope, written, Class::One)?;
+                }
+                self.count(scope, form, scale)
+            }
             Term::Var(_) | Term::Proj(..) => match self.root(scope, term, at)? {
                 Root::Path(lvl, path) => {
                     let counts = self.use_path(scope, lvl, &path, Count::at(scale), at)?;

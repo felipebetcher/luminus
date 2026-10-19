@@ -1075,3 +1075,21 @@ fn a_function_that_runs_erases_a_result_of_class_0() {
         Vec::new(),
     );
 }
+
+#[test]
+fn a_const_opens_the_heap_of_the_checker_and_closes_it() {
+    // `lang.md` 2.15: `checker_heap` gives the `Heap` of the checker's
+    // memory and `close_checker_heap` takes it back. The term of a `const`
+    // runs as code there, and its tokens are counted.
+    assert_eq!(
+        kernel_says_over_the_library(
+            "memory = std.memory;\n\
+             closes: u64 = const {\n\
+             \x20   heap = memory.checker_heap();\n\
+             \x20   memory.close_checker_heap(heap = heap);\n\
+             \x20   7\n\
+             };\n",
+        ),
+        Vec::new(),
+    );
+}

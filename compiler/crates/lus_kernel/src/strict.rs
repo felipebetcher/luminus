@@ -1242,6 +1242,25 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         if let Some(next) = self.memory_call(id, &args, at)? {
             return Ok(next);
         }
+        // `checker_heap` gives the `Heap` of the checker's memory, a token
+        // of its own, and `close_checker_heap` takes it back and gives the
+        // one value of `Unit` (`lang.md` 2.15).
+        let builtins = *self.kernel.signature.builtins();
+        if Some(id) == builtins.checker_heap && args.is_empty() {
+            self.tick()?;
+            let heap = eval::new_value(self.kernel, at)?;
+            return Ok(Next::Go(Control::Return(heap)));
+        }
+        if Some(id) == builtins.close_checker_heap && args.len() == 1 {
+            let signature = self.kernel.signature;
+            let only = builtins.unit.and_then(|unit| signature.type_con(unit));
+            let Some(&[unit]) = only.map(|decl| decl.ctors.as_slice()) else {
+                return Err(self.malformed(at));
+            };
+            self.tick()?;
+            let unit = Value::new(ValueKind::Ctor(unit, Vec::new()));
+            return Ok(Next::Go(Control::Return(unit)));
+        }
         let kernel = &*self.kernel;
         if let Some(which) = eval::machine(kernel, id) {
             let computed = apart(self.kernel, |kernel| {
