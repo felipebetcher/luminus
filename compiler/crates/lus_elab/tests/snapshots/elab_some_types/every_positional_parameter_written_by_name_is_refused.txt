@@ -1,0 +1,7 @@
+error[LUS2020]: an entry is not written as the callee asks: `Wrap` takes its arguments by position: write the value of `T` in its place
+ --> main.lus:4:35
+  |
+4 | pub inside = function (wrap: Wrap(T = u64, n = .Zero)) -> u64 {
+  |                                   ^
+  = entry: T
+  = rule: by position

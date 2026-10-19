@@ -17,7 +17,7 @@ use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Ast, Binder as AstBinder, Expr, ExprId};
 use lus_syntax::ast::{FunctionData, FunctionId};
-use lus_syntax::ast::{Mark as AstMark, NodeId, Stmt};
+use lus_syntax::ast::{Mark as AstMark, NodeId};
 use lus_syntax::intern::Symbol;
 
 use crate::ctx::{Ctx, InFront, Position, SelfFunction};
@@ -168,7 +168,7 @@ pub fn infer_function_of_class(
         return crate::loops::function_with_fuel(ctx, expr, id, local, written);
     }
     if recursive && self_as == SelfAs::Local {
-        return fix::infer_fix(ctx, expr, id);
+        return fix::infer_fix(ctx, expr, id, written);
     }
     let origin = ctx.origin_of_expr(expr);
     let signature = signature_of_class(ctx, expr, id, written)?;
@@ -300,13 +300,9 @@ fn under_first_root(
 /// Elaborates the binders and the result of a `function`, and leaves the
 /// binders in scope. Every type is elaborated in an erased position, and each
 /// one is a type at a level of its own, at most the level of the whole
-/// (`lang.md` 1.4).
-pub fn signature(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<FunctionSignature> {
-    signature_of_class(ctx, expr, id, PiClass::Computed)
-}
-
-/// The same, with the class written before `function`. The roles of the
-/// binders follow the class of the function type (`lang.md` 2.3 and 2.5).
+/// (`lang.md` 1.4). `written` is the class written before `function`, and
+/// the roles of the binders follow the class of the function type
+/// (`lang.md` 2.3 and 2.5).
 pub fn signature_of_class(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -917,9 +913,8 @@ pub fn bare_entry_out_of_place(ctx: &Ctx, expr: ExprId) -> ElabError {
 /// elaborated with it.
 ///
 /// `const T` at the head is the type of a computed `T` (`lang.md` 2.15): the
-/// binding has the type `T`, and its value is one the checker computes. Here
-/// that is a value written `const e` or a value form as it is written; a
-/// closed term of another shape is not built.
+/// binding has the type `T`, and its value is one the checker computes
+/// ([`binds_a_constant`]).
 pub fn binding_type(ctx: &mut Ctx, declared: ExprId) -> Elab<(TermId, Written)> {
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
@@ -937,17 +932,6 @@ pub fn binding_type(ctx: &mut Ctx, declared: ExprId) -> Elab<(TermId, Written)> 
         },
     };
     if let Some(inner) = under_const(ast, prefix.ty) {
-        let computed = matches!(ast.expr(inner), Expr::Type)
-            || value_of_binding(ast, declared).is_some_and(|value| {
-                matches!(ast.expr(value), Expr::Const(_))
-                    || crate::expr::written_value_form(ctx, value)
-            });
-        if !computed {
-            return Err(ElabError::not_built_yet(
-                ctx.expr_loc(prefix.ty),
-                "a binding of type `const T` whose value is neither written `const e` nor a value form",
-            ));
-        }
         prefix.ty = inner;
     }
     before_the_type(ctx, &prefix)?;
@@ -965,34 +949,15 @@ pub fn binding_type(ctx: &mut Ctx, declared: ExprId) -> Elab<(TermId, Written)> 
     Ok((ty, written))
 }
 
-/// The value of the binding whose declared type is this expression, when it
-/// has one: the tree keeps no way up from a type to its statement, so the
-/// statements are walked.
-fn value_of_binding(ast: &Ast, declared: ExprId) -> Option<ExprId> {
-    let mut todo: Vec<NodeId> = ast
-        .stmt_list(ast.top)
-        .iter()
-        .map(|stmt| NodeId::Stmt(*stmt))
-        .collect();
-    while let Some(node) = todo.pop() {
-        if let NodeId::Stmt(stmt) = node {
-            match *ast.stmt(stmt) {
-                Stmt::Let {
-                    ty: Some(ty),
-                    value,
-                    ..
-                } if ty == declared => return Some(value),
-                Stmt::Def {
-                    ty: Some(ty),
-                    value,
-                    ..
-                } if ty == declared => return value,
-                _ => {}
-            }
-        }
-        todo.extend(ast.children(node));
-    }
-    None
+/// True when a binding declared with this type binds a constant: `const T`
+/// stands at the head, under a mark or none, and `T` is no `Type`, which
+/// `const` leaves as it is (`lang.md` 2.15).
+pub fn binds_a_constant(ast: &Ast, declared: ExprId) -> bool {
+    let ty = match *ast.expr(declared) {
+        Expr::Marked { mark, inner } if !is_class_form(ast, mark, inner) => inner,
+        _ => declared,
+    };
+    under_const(ast, ty).is_some_and(|inner| !matches!(ast.expr(inner), Expr::Type))
 }
 
 /// The errors of the prefixes that the type itself has no part in

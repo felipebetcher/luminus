@@ -1657,6 +1657,33 @@ fn a_field_used_by_itself_and_through_the_name_of_as_is_used_twice() {
     assert_eq!(elab_lib::field(&passes[0], "path"), vec!["value"]);
 }
 
+/// A path on the name of `as` is the field of the value it names: the
+/// variable the pattern bound for it, or the path on the scrutinee for a
+/// field the pattern left out (`lang.md` 2.6).
+#[test]
+fn a_path_on_the_name_of_as_is_the_field_of_its_value() {
+    let out = checked(
+        "f = function (p: Pair) -> Heap {\n\
+         \x20   .Pair(n = m) as whole = p;\n\
+         \x20   whole.h\n\
+         };\n\
+         g = function (p: Pair) -> Heap {\n\
+         \x20   match p {\n\
+         \x20       .Pair(h = k) as whole { whole.h }\n\
+         \x20   }\n\
+         };\n",
+    );
+    assert_eq!(
+        all_codes(&out),
+        Vec::<String>::new(),
+        "{:?} {:?}",
+        out.messages(),
+        out.passes
+    );
+    assert!(out.dump.contains("=> p.h"), "{}", out.dump);
+    assert!(out.dump.contains("=> k"), "{}", out.dump);
+}
+
 #[test]
 fn a_field_left_out_of_a_pattern_on_a_path_is_reached_by_the_path() {
     let out = checked(

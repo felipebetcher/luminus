@@ -11,18 +11,24 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::TermId;
-use lus_core::term::{FixData, FixKind, Term, Unfold};
+use lus_core::term::{FixData, FixKind, PiClass, Term, Unfold};
 use lus_core::value::Value;
 use lus_syntax::ast::{ExprId, FunctionId};
 
 use crate::ctx::{Ctx, SelfFunction};
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
-use crate::function::{open_signature, signature};
+use crate::function::{open_signature, signature_of_class};
 
 /// `function [label] (binders) -> T { body }` inside a definition, whose body
-/// calls itself: a `Fix`.
-pub fn infer_fix(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<(TermId, Value)> {
+/// calls itself: a `Fix`. `written` is the class written before `function`,
+/// which the roles of the binders follow (`lang.md` 2.3 and 2.5).
+pub fn infer_fix(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    id: FunctionId,
+    written: PiClass,
+) -> Elab<(TermId, Value)> {
     let Some(data) = ctx.function(id) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -31,7 +37,7 @@ pub fn infer_fix(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<(TermId, V
         return Err(ElabError::Core(CoreError::BadId));
     };
     let origin = ctx.origin_of_expr(expr);
-    let signature = signature(ctx, expr, id)?;
+    let signature = signature_of_class(ctx, expr, id, written)?;
     let outer = signature.outer;
     // The function type stands outside the binders, so they go away while it
     // is read.

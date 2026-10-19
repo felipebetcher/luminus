@@ -67,6 +67,18 @@ written at once.
 
 ### Where it stands
 
+Since befd4b4: merged and green (check.sh, clang 21) are the elaborator's
+E1, M1, M3, M5, E4, most of E2 and E3; S2 step 0 but 0d and 0f (`Part`,
+`View`, `Write`, `Region`, `Heap` are data, `Lex` is a term); `NoMask` and
+part of C, K and L; the backend's M6 for `[e; n]` written into a cell and
+the library items of "Not language"; the model at 168 of 170 assumed
+externs with a lemma of the same statement, `prophecy.new` and
+`freeze_bytes` among them. Open, each with its session: S2 steps 1 to 6
+(the pilot on `Filled` said go: kernel +1.1%, all +1.4%, kernel -675/+319
+lines), 0d and 0f, M4, the rest of C, K, X, E, and `as_value` and
+`as_uninit` in the model. Each group's own list below is older than this
+paragraph where they disagree.
+
 Since 60fd45b: S3, the batch of the backend (B but for the layout with
 no tag, the backend's lines of S4 and of "Not settled", the generator
 and the differential test over it) and 170 of 174 assumed externs proved

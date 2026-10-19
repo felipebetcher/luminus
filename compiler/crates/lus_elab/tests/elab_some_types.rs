@@ -677,6 +677,37 @@ fn a_parameter_that_is_a_type_is_not_left_out() {
     assert!(out.text.contains("expected `Type`"), "{}", out.text);
 }
 
+/// The parameter that is a type written by name leaves the others out:
+/// `Wrap(T = u64)` is a `Wrap` of `u64` of some `n`, a `Wrap(u64, n)` is
+/// packed into it, and its `n` is reached by its name. With every positional
+/// parameter written by name nothing is left out, and a positional
+/// parameter is written by position (`lang.md` 2.3).
+#[test]
+fn a_parameter_that_is_a_type_written_by_name_leaves_the_others_out() {
+    accepted(
+        "a_parameter_that_is_a_type_written_by_name_leaves_the_others_out",
+        "pub inside = function (wrap: Wrap(T = u64)) -> u64 {\n\
+         \x20   wrap.inside\n\
+         };\n\
+         pub which = function (wrap: 0 Wrap(T = u64)) -> Nat { wrap.n };\n\
+         pub packed = function (n: Nat, wrap: Wrap(u64, n)) -> u64 {\n\
+         \x20   inside(wrap)\n\
+         };\n",
+    );
+    let out = refused(
+        "every_positional_parameter_written_by_name_is_refused",
+        "LUS2020",
+        "pub inside = function (wrap: Wrap(T = u64, n = .Zero)) -> u64 {\n\
+         \x20   wrap.inside\n\
+         };\n",
+    );
+    assert!(
+        out.text.contains("takes its arguments by position"),
+        "{}",
+        out.text
+    );
+}
+
 /// A value of another type is not packed: the mismatch writes the
 /// some-type as the source writes it.
 #[test]

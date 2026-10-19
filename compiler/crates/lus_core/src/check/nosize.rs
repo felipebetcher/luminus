@@ -344,11 +344,27 @@ pub fn covers(
     ty: &Value,
     rec: u32,
 ) -> Result<bool, CoreError> {
+    let former = cx.signature().builtins().no_size;
+    covers_with(cx, levels, depth, former, (hypothesis, ty), rec)
+}
+
+/// The same for the judgment `former` of one parameter read off a type:
+/// `NoSize`, `Splits`, `Objective` or `NoMask`. A fact of its form is
+/// `former(X)`, or a function type that ends in one, read at the instance
+/// matching finds (`lang.md` section 3).
+pub fn covers_with(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    former: Option<GlobalId>,
+    (hypothesis, ty): (&Value, &Value),
+    rec: u32,
+) -> Result<bool, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let rec = rec.saturating_add(1);
-    let Some(opened) = open_hypothesis(cx, depth, hypothesis, rec)? else {
+    let Some(opened) = open_hypothesis(cx, depth, former, hypothesis, rec)? else {
         return Ok(false);
     };
     let unknowns = opened
@@ -383,7 +399,7 @@ pub fn covers(
     };
     // The matcher only proposes. What is believed is that the hypothesis at
     // those arguments gives the type, by conversion.
-    let Some(instance) = instance(cx, hypothesis, &opened.arities, &solutions, rec)? else {
+    let Some(instance) = instance(cx, former, hypothesis, &opened.arities, &solutions, rec)? else {
         return Ok(false);
     };
     equal(cx, levels, depth, ty, &instance, rec)
@@ -392,9 +408,21 @@ pub fn covers(
 /// Whether a type is a hypothesis about sizes: `NoSize(X)`, or a function
 /// type whose result is one, through any number of parameter lists.
 pub fn is_hypothesis(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    is_fact_of(cx, cx.signature().builtins().no_size, ty, rec)
+}
+
+/// Whether a type is a fact of the form of the judgment `former`: `former(X)`,
+/// or a function type whose result is one, through any number of parameter
+/// lists (`lang.md` section 3).
+pub fn is_fact_of(
+    cx: &Cx,
+    former: Option<GlobalId>,
+    ty: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
     // A closed type is read inside a branch too: its binders are opened
     // past every local a branch defined (`lang.md` 2.6).
-    Ok(open_hypothesis(cx, cx.past_defs(), ty, rec)?.is_some())
+    Ok(open_hypothesis(cx, cx.past_defs(), former, ty, rec)?.is_some())
 }
 
 /// A hypothesis with its parameters opened: the level of the first unknown,
@@ -416,6 +444,7 @@ struct OpenHypothesis {
 fn open_hypothesis(
     cx: &Cx,
     depth: Lvl,
+    former: Option<GlobalId>,
     hypothesis: &Value,
     rec: u32,
 ) -> Result<Option<OpenHypothesis>, CoreError> {
@@ -447,7 +476,7 @@ fn open_hypothesis(
                 next = Lvl(next.0.saturating_add(arity));
             }
             other => {
-                let subject = argument_of(cx, cx.signature().builtins().no_size, &other, at)?;
+                let subject = argument_of(cx, former, &other, at)?;
                 return Ok(subject.map(|subject| OpenHypothesis {
                     base: base.unwrap_or(depth),
                     arities,
@@ -463,6 +492,7 @@ fn open_hypothesis(
 /// closed with its share of them, down to the type its `NoSize` names.
 fn instance(
     cx: &Cx,
+    former: Option<GlobalId>,
     hypothesis: &Value,
     arities: &[u32],
     solutions: &[Value],
@@ -484,7 +514,7 @@ fn instance(
         value = close_body(cx, &closure, now, rec)?;
         rest = later;
     }
-    argument_of(cx, cx.signature().builtins().no_size, &value, rec)
+    argument_of(cx, former, &value, rec)
 }
 
 /// Whether two values are the same by conversion, with nothing solved.
@@ -902,16 +932,15 @@ pub fn splits(
     ty: &Value,
     known: &[Value],
 ) -> Result<Splits, CoreError> {
-    let former = cx.signature().builtins().splits;
-    let mut said = Vec::new();
-    for hypothesis in known {
-        said.extend(argument_of(cx, former, hypothesis, 0)?);
-    }
-    let mut walk = Walk::new(cx, levels, locals, Parts { known: said });
+    let rules = Parts {
+        known: known.to_vec(),
+    };
+    let mut walk = Walk::new(cx, levels, locals, rules);
     walk.judge(ty.clone(), 0)
 }
 
-/// The rules of `Splits`: the `X` of each hypothesis `Splits(X)` in scope.
+/// The rules of `Splits`: the type of each fact `Splits(X)` in scope, or of
+/// a family of them.
 struct Parts {
     known: Vec<Value>,
 }
@@ -931,15 +960,9 @@ impl Rules for Parts {
 
     /// A hypothesis in scope settles the type it speaks of.
     fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-        for at in 0..walk.rules.known.len() {
-            let Some(said) = walk.rules.known.get(at).cloned() else {
-                break;
-            };
-            if walk.same(ty, &said, rec)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let former = walk.cx.signature().builtins().splits;
+        let known = walk.rules.known.clone();
+        walk.said(former, &known, ty, rec)
     }
 
     fn declared(
