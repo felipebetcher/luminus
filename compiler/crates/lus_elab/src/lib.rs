@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 pub mod block;
+pub mod bundled;
 pub mod call;
 pub mod cases;
 pub mod changes;

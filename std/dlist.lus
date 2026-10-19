@@ -209,6 +209,17 @@ chain_unsnoc = function (
 // ---- Moves of the list of entries ------------------------------------------
 // Tracked functions: each takes tokens and gives tokens, and none is code.
 
+// Two equal lists stay equal with the same entry at the end. `cong` over
+// `function (list) { snoc(list, last) }` says it too, but that lambda
+// captures `last`, which holds an `Access` (lang.md 2.5). Here `last` is a
+// binder, so nothing is captured.
+snoc_same = function (id: Region, a: List(Entry(id)), b: List(Entry(id)), last: 0 Entry(id), same: Eq(a, b))
+    -> Eq(snoc(a, last), snoc(b, last)) {
+    match same {
+        .Refl { .Refl }
+    }
+};
+
 // An entry goes at the end.
 add_last = tracked function (id: Region, init: tracked List(Entry(id)), last: Entry(id))
     -> (nodes: tracked List(Entry(id)), same: Eq(nodes, snoc(init, last))) {
@@ -549,7 +560,7 @@ pub push_back = function (
             new_entry: tracked Entry(id) = .Entry(at = p);
             (same = one) = add_last(last = old_entry);
             (same = two) = add_last(last = new_entry);
-            joined = trans(cong(function (list) { snoc(list, new_entry) }, sym(one)), sym(two));
+            joined = trans(snoc_same(new_entry, sym(one)), sym(two));
             // The chain: the old last node points on to the new one, which
             // points back to it.
             old_link = chain_snoc(

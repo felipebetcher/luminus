@@ -1581,7 +1581,7 @@ fn replace(
 
 fn cong(
     cx: &mut Cx,
-    scope: &Scope<'_>,
+    scope: &mut Scope<'_>,
     types: (&Value, &Value),
     family: TermId,
     sides: (&Value, &Value),
@@ -1596,7 +1596,10 @@ fn cong(
         quote(cx, scope, sides.1)?,
         eq,
     ];
-    Ok(app(cx, Term::Global(cong), &args))
+    // The function is closed over what it would capture of the binders the
+    // content stands under (`lang.md` 2.5).
+    let closing = crate::closed::Scope::of_locals(scope.locals, Name(0));
+    crate::closed::cong(cx, scope.levels, &closing, cong, args, Origin::CHECKER)
 }
 
 fn trans(

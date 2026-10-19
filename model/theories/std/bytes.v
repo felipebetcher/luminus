@@ -250,10 +250,17 @@ Section bytes.
   Definition from_bytes {T bs} (valid : valid_bytes T bs) : ty_car T :=
     layout.valid_value (valid_layout _ _ valid).
 
-  (** [Kept(T, bytes, part)]: the part is whole, or the bytes are the bytes
-      of the value they make, [.Uninit] where it leaves a byte free. *)
-  Definition kept_bytes T (bs : list (option byte)) (q : Qp) : Prop :=
-    q = 1%Qp ∨ ∀ valid : valid_bytes T bs, ty_bytes T (from_bytes valid) = bs.
+  (** [Kept(T, bytes, part)], the type of the library ([lang.md] 3.5): [T]
+      keeps every part of a value, and the access is whole ([.Alone]), or
+      the bytes are [to_bytes] of a filled value ([.Exact]). That value is a
+      value of [T], well formed, as in [Valid]. *)
+  Inductive kept_bytes T (bs : list (option byte)) (q : Qp) : Prop :=
+    | Alone :
+        layout.whole (ty_layout T) = true → q = 1%Qp → kept_bytes T bs q
+    | Exact (v : ty_car T) :
+        ty_wf T v → layout.whole (ty_layout T) = true →
+        layout.Filled (ty_layout T) (ty_view T) v →
+        layout.to_bytes (ty_layout T) (ty_view T) v = bs → kept_bytes T bs q.
 
   (** The words of a run of bytes hold its bytes. *)
   Lemma byte_contents_held obs q ws :
@@ -269,10 +276,26 @@ Section bytes.
       iPureIntro. constructor; [|done]. by intros ? [=].
   Qed.
 
+  (** [from_to_bytes]: the bytes of a filled value give that value. The
+      value is well formed, as every value of its type is. [Valid] gives
+      [whole], so [T] keeps no erased level and is fixed where it takes no
+      cell, and each byte that [from_bytes] defines is a byte of [item]:
+      the two are one value ([ty_bytes_known]). *)
+  Lemma from_to_bytes T (item : ty_car T)
+      (valid : valid_bytes T (layout.to_bytes (ty_layout T) (ty_view T) item)) :
+    ty_wf T item → ty_filled T item → from_bytes valid = item.
+  Proof.
+    intros Wi Fi. destruct valid as [valid Wv]. rewrite /from_bytes /=.
+    destruct (valid_reads T _ valid Wv) as (Fv & Hb & Hh & Hfx & _).
+    set (v := layout.valid_value valid) in *. clearbody v.
+    rewrite ty_to_bytes // in Hb. by apply (ty_bytes_known T).
+  Qed.
+
   (** [as_value]: the access to bytes that are a value of [T] is the access
       to a cell of [T] that holds that value, at the same part. At part 1
-      the marks of the cells change: an update. Below it [kept] says that
-      they are already the marks of the value. [aligned] gives the
+      the marks of the cells change: an update. Below it [kept] is
+      [.Exact]: the bytes are those of a filled value, which [from_to_bytes]
+      makes the value of [valid], so they are already its marks. [aligned] gives the
       alignment of [T] to the address of the cell. [Valid] gives [whole],
       so [T] keeps no erased level and the words of the bytes are the
       words of the value ([valid_reads]). *)
@@ -283,7 +306,9 @@ Section bytes.
   Proof.
     intros Hkept Hal.
     have Hk : q = 1%Qp ∨ ty_bytes T (from_bytes valid) = bs.
-    { destruct Hkept as [?|Hk]; [by left|right; apply Hk]. }
+    { destruct Hkept as [_ ?|v' Wv' _ Fv' Hbs]; [by left|right].
+      subst bs. rewrite (from_to_bytes T v' valid Wv' (ty_filled_view T v' Wv' Fv')).
+      by rewrite ty_to_bytes. }
     clear Hkept. rewrite /from_bytes in Hk |- *.
     destruct valid as [valid Wv]; simpl in *.
     destruct (valid_reads T bs valid Wv) as (Fv & Hb & Hh & _ & Hrep).
@@ -300,21 +325,6 @@ Section bytes.
     destruct Hk as [->|Hk].
     - iApply (fills_update with "Hf"). by rewrite array_fill_length Hn Hfl.
     - rewrite -Hk array_fill_bytes -(ty_filled_fill T v Fv). done.
-  Qed.
-
-  (** [from_to_bytes]: the bytes of a filled value give that value. The
-      value is well formed, as every value of its type is. [Valid] gives
-      [whole], so [T] keeps no erased level and is fixed where it takes no
-      cell, and each byte that [from_bytes] defines is a byte of [item]:
-      the two are one value ([ty_bytes_known]). *)
-  Lemma from_to_bytes T (item : ty_car T)
-      (valid : valid_bytes T (layout.to_bytes (ty_layout T) (ty_view T) item)) :
-    ty_wf T item → ty_filled T item → from_bytes valid = item.
-  Proof.
-    intros Wi Fi. destruct valid as [valid Wv]. rewrite /from_bytes /=.
-    destruct (valid_reads T _ valid Wv) as (Fv & Hb & Hh & Hfx & _).
-    set (v := layout.valid_value valid) in *. clearbody v.
-    rewrite ty_to_bytes // in Hb. by apply (ty_bytes_known T).
   Qed.
 
   (** [content_bytes(content)]: the bytes of a content, [.Uninit] where it

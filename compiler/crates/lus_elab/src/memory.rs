@@ -1094,6 +1094,9 @@ fn probe(ctx: &mut Ctx, expr: ExprId, rec: u32) -> Elab<Probe> {
         Expr::Index { base, .. } => match probe(ctx, base, next)? {
             Probe::Cell => Probe::Cell,
             Probe::Value(Some((_, ty))) if pointee(ctx, &ty)?.is_some() => Probe::Cell,
+            // An element of a constant is a cell of its value in static
+            // data, read in place through its `Frozen` (`lang.md` 2.15).
+            _ if ctx.position() != Position::Erased && in_any_constant(ctx, expr) => Probe::Cell,
             _ => Probe::Value(None),
         },
         Expr::Path { base, field } => {
@@ -2020,6 +2023,9 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             return ctx.unify(origin, &proof, &unknown);
         }
     }
+    if let Some(proof) = full_in_hand(ctx, &goal, origin)? {
+        return ctx.unify(origin, &proof, &unknown);
+    }
     if let Some(pairs) = limit {
         return Err(split_too_often(ctx, &goal, &pairs, origin));
     }
@@ -2075,6 +2081,92 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             .with_data("content", Data::str(side.content));
     }
     Err(ElabError::of(diagnostic))
+}
+
+/// The proof that a cell of a filled array is full, where the steps of the
+/// contents give no constructor: an array in hand at an index that is not
+/// known (`lang.md` 2.10, 3.1). Every cell of a value in hand is full, so
+/// `filled_at` of the prelude takes the proof of `Filled` of the array,
+/// `held` of it among others, and the bound of the index. `None` where the
+/// content is no cell of a list whose type is an array, or where either
+/// premise is not decided.
+fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<Option<Value>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (
+        Some(full),
+        Some(filled_at),
+        Some(content_at),
+        Some(content_type),
+        Some(filled),
+        Some(lt),
+        Some(length),
+    ) = (
+        builtins.full,
+        builtins.filled_at,
+        builtins.content_at,
+        builtins.content,
+        builtins.filled,
+        builtins.lt,
+        builtins.length,
+    )
+    else {
+        return Ok(None);
+    };
+    let Value::TypeCon(id, args) = ctx.force(goal)? else {
+        return Ok(None);
+    };
+    let [_, content] = args.as_ref() else {
+        return Ok(None);
+    };
+    if id != full {
+        return Ok(None);
+    }
+    // `content_at` is a definition, so the content is read as it is written.
+    let folded =
+        lus_core::eval::force_at_with(ctx.cx(), content.clone(), 0, lus_core::eval::Unfolding::No)?;
+    let (head, spine) = match &folded {
+        Value::Rigid(Head::Global(head), spine)
+        | Value::Unfold(lus_core::value::UnfoldHead::Global(head), spine, _) => (*head, spine),
+        _ => return Ok(None),
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let [elem, cells, at] = args.as_ref() else {
+        return Ok(None);
+    };
+    if head != content_at {
+        return Ok(None);
+    }
+    // A list given for an array carries the proof of its length, and is the
+    // list wherever it is read (`lang.md` 2.10): the steps of 3.1 read the
+    // list. `Filled` is asked at the type of the array, which `held` names.
+    let cells = &ctx.force(cells)?;
+    let Some(array) = type_of_value(ctx, cells) else {
+        return Ok(None);
+    };
+    if !matches!(ctx.force(&array)?, Value::Array(_)) {
+        return Ok(None);
+    }
+    let all_goal = applied(ctx, filled, vec![array, cells.clone()])?;
+    let Asked::Proved(all) = ctx.ask(&all_goal, origin)? else {
+        return Ok(None);
+    };
+    let cell = Value::TypeCon(content_type, Rc::from(vec![elem.clone()]));
+    let count = applied(ctx, length, vec![cell, cells.clone()])?;
+    let inside_goal = applied(ctx, lt, vec![at.clone(), count])?;
+    let Asked::Proved(inside) = ctx.ask(&inside_goal, origin)? else {
+        return Ok(None);
+    };
+    let mut terms = Vec::with_capacity(5);
+    for part in [elem, cells, at] {
+        terms.push(ctx.quote(part)?);
+    }
+    terms.extend([all, inside]);
+    let head = ctx.add(Term::Global(filled_at), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    let proof = ctx.add(Term::App(head, range), origin);
+    Ok(Some(ctx.eval(proof)?))
 }
 
 /// A case of a split by case where a content is not full.
@@ -2593,7 +2685,6 @@ fn names_constant_address(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
 /// local holds its value (`lang.md` 2.10). `expected` is the type of what
 /// follows.
 pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> Elab<TermId> {
-    let origin = ctx.origin_of_expr(expr);
     match ctx.expr(expr) {
         Expr::Str(_) => frozen_literal(ctx, expr, expected, rest),
         Expr::Name(_) | Expr::Path { .. }
@@ -2625,48 +2716,79 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
             &mut |ctx| bind_address(ctx, expr, inner, expected, &mut *rest),
         ),
         Expr::AddressOf(inner) => bind_address(ctx, expr, inner, expected, rest),
-        _ => with_place(ctx, expr, Some(expected), &mut |ctx, place| {
-            let text = place.text.clone();
-            with_read(
-                ctx,
-                place,
-                origin,
-                Some(expected),
-                &mut |ctx, (level, ty)| {
-                    // A local read by its name is the value its cell holds:
-                    // where the type of the cell leaves parameters out, the
-                    // value of that some-type (`lang.md` 2.10).
-                    let unpacked = match cell_of_name(ctx, expr) {
-                        Some(_) => crate::some::inner(ctx, &ty, &Value::var(level))?,
-                        None => None,
-                    };
-                    let Some(inner) = unpacked else {
-                        ctx.set_in_front(expr, Some(InFront::Part(level, ty)));
-                        return rest(ctx);
-                    };
-                    let got = var(ctx, level, origin)?;
-                    let value = ctx.add(Term::Proj(got, inner.number, inner.name), origin);
-                    let ty_term = ctx.quote(&inner.ty)?;
-                    let here = ctx.locals_len();
-                    let name = ctx.made_name(&text);
-                    let held = ctx.eval(value)?;
-                    let bound = ctx.push_defined(None, name, inner.ty.clone(), held);
-                    ctx.set_in_front(expr, Some(InFront::Part(bound, inner.ty.clone())));
-                    let body = rest(ctx);
-                    ctx.truncate_locals(here);
-                    Ok(binding(
-                        ctx,
-                        name,
-                        ty_term,
-                        Written::None,
-                        value,
-                        body?,
-                        origin,
-                    ))
-                },
-            )
-        }),
+        // A cell inside a constant is read through the `Frozen` of the
+        // constant, which holds where the read is (`lang.md` 2.15).
+        _ if let Some(form) = constant_frozen(ctx, expr)? => {
+            frozen_fact(ctx, expr, form, expected, &mut |ctx| {
+                read_place(ctx, expr, expected, &mut *rest)
+            })
+        }
+        _ => read_place(ctx, expr, expected, rest),
     }
+}
+
+/// The `Frozen` of the constant a path of field and index steps starts at:
+/// a top-level one, a key or a local constant (`lang.md` 2.15).
+fn constant_frozen(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<Form>> {
+    if let Some(global) = in_constant(ctx, expr) {
+        return Ok(Some(Form::ConstantFrozen(global)));
+    }
+    match in_local_constant(ctx, expr) {
+        Some(root) => Ok(Some(Form::ValueFrozen(local_constant_value(ctx, root)?))),
+        None => Ok(None),
+    }
+}
+
+/// Whether a path of field and index steps starts at a constant.
+fn in_any_constant(ctx: &mut Ctx, expr: ExprId) -> bool {
+    in_constant(ctx, expr).is_some() || in_local_constant(ctx, expr).is_some()
+}
+
+/// Reads the cell a path names, and binds what it gives in front of what
+/// `rest` makes.
+fn read_place(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> Elab<TermId> {
+    let origin = ctx.origin_of_expr(expr);
+    with_place(ctx, expr, Some(expected), &mut |ctx, place| {
+        let text = place.text.clone();
+        with_read(
+            ctx,
+            place,
+            origin,
+            Some(expected),
+            &mut |ctx, (level, ty)| {
+                // A local read by its name is the value its cell holds:
+                // where the type of the cell leaves parameters out, the
+                // value of that some-type (`lang.md` 2.10).
+                let unpacked = match cell_of_name(ctx, expr) {
+                    Some(_) => crate::some::inner(ctx, &ty, &Value::var(level))?,
+                    None => None,
+                };
+                let Some(inner) = unpacked else {
+                    ctx.set_in_front(expr, Some(InFront::Part(level, ty)));
+                    return rest(ctx);
+                };
+                let got = var(ctx, level, origin)?;
+                let value = ctx.add(Term::Proj(got, inner.number, inner.name), origin);
+                let ty_term = ctx.quote(&inner.ty)?;
+                let here = ctx.locals_len();
+                let name = ctx.made_name(&text);
+                let held = ctx.eval(value)?;
+                let bound = ctx.push_defined(None, name, inner.ty.clone(), held);
+                ctx.set_in_front(expr, Some(InFront::Part(bound, inner.ty.clone())));
+                let body = rest(ctx);
+                ctx.truncate_locals(here);
+                Ok(binding(
+                    ctx,
+                    name,
+                    ty_term,
+                    Written::None,
+                    value,
+                    body?,
+                    origin,
+                ))
+            },
+        )
+    })
 }
 
 /// A string literal has `Frozen(literal, bytes)` (`lang.md` 2.11): the fact

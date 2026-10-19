@@ -181,3 +181,19 @@ Proof.
   iApply (thread_wp_root_vlwp 0 with "[Hh] Hroot"). iIntros (th Hth) "Hroot".
   by iApply (Hwp Σ Hm Ha Hc Hl HA th Hth with "Hh Hroot").
 Qed.
+
+(** [soundness_threads] for a program with ghost state of its own, whose
+    cameras are [G]: [soundness_program] with the thread named. *)
+Theorem soundness_threads_program (A : Type) (G : gFunctors) (e : expr)
+    (φ : val → Prop) :
+  (∀ Σ (Hm : memG Σ) (Ha : atomicG Σ) (Hc : cellG Σ) (Hl : levGS Σ code),
+    subG G Σ → @mem_atom Σ Hm = A →
+    ∀ first, thread_key first = 0 →
+      heap -∗ RootMask first -∗ thread_wp first ⊤ e (λ v, ⌜φ v⌝)) →
+  safe e φ.
+Proof.
+  intros Hwp. apply (soundness_program A G).
+  iIntros (Σ Hm Ha Hc Hl HG HA tid) "Hh Hroot".
+  iApply (thread_wp_root_vlwp 0 with "[Hh] Hroot"). iIntros (th Hth) "Hroot".
+  by iApply (Hwp Σ Hm Ha Hc Hl HG HA th Hth with "Hh Hroot").
+Qed.

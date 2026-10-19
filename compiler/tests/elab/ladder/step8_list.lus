@@ -91,6 +91,40 @@ pub cast = function (
     }
 };
 
+// The same two under a function and a family that take a value as their
+// first binder: what they would capture of the scope around them is given
+// to them (lang.md 2.5). The checker writes these where a family it builds
+// would name what a lambda does not capture (lang.md 3.4).
+pub cong_with = function (
+    H: Type,
+    A: function (held: H) -> Type,
+    B: function (held: H) -> Type,
+    f: 0 function (held: H, x: A(held)) -> B(held),
+    held: 0 H,
+    a: A(held),
+    b: A(held),
+    eq: Eq(a, b),
+) -> Eq(f(held, a), f(held, b)) {
+    match eq {
+        .Refl { .Refl }
+    }
+};
+
+pub cast_with = function (
+    H: Type,
+    T: function (held: H) -> Type,
+    Family: function (held: H, x: T(held)) -> Type,
+    held: 0 H,
+    from: 0 T(held),
+    to: 0 T(held),
+    value: Family(held, from),
+    eq: Eq(from, to),
+) -> Family(held, to) {
+    match eq {
+        .Refl { value }
+    }
+};
+
 // ---- Option and decisions --------------------------------------------------
 // Option and Result have the class of what they hold: Option(u64) is copied,
 // Option(Lt(a, b)) is erased, and an Option of a token is used once and is in
@@ -1780,6 +1814,31 @@ pub filled_update = function (
                     match at {
                         .Zero { (here, all.tail) }
                         .Succ(at1) { (all.head, self(rest, at1, value, all.tail, here)) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// A cell of full cells, at an index inside them, is full: what a read at an
+// index that is not known owes of an array in hand (lang.md 3.1).
+pub filled_at = function (
+    T: Type,
+    cells: List(Content(T)),
+    at: Nat,
+    all: FilledCells(cells),
+    inside: Lt(at, length(cells)),
+) -> Full(content_at(cells, at)) {
+    match cells {
+        .Nil { match inside { } }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit { match all { } }
+                .Init(_) {
+                    match at {
+                        .Zero { .Full(all.head) }
+                        .Succ(at1) { self(rest, at1, all.tail, lt_pred(_, _, inside)) }
                     }
                 }
             }

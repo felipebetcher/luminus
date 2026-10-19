@@ -131,23 +131,7 @@ fn ladder_step(step: &Path) -> Run {
 /// The cases of `holes/ok` the checker does not accept yet, each with what
 /// it waits for. The test asserts that the checker still refuses each, so a
 /// case that starts checking is seen here.
-const WAITS: &[(&str, &str)] = &[
-    (
-        "a_binding_of_a_runtime_value_is_no_constant",
-        A_CONST_OF_TWO_LITERALS,
-    ),
-    (
-        "a_call_into_a_cycle_that_reaches_an_extern",
-        A_CONST_OF_TWO_LITERALS,
-    ),
-    ("a_const_in_runtime_code", A_CONST_OF_TWO_LITERALS),
-    ("const_scan", A_CONST_OF_TWO_LITERALS),
-];
-
-/// What a case that writes `const { 4000 + 96 }` waits for (`lang.md` 2.11
-/// and 2.15).
-const A_CONST_OF_TWO_LITERALS: &str = "an operator on two literals to take an integer type: the \
-     checker answers LUS2002";
+const WAITS: &[(&str, &str)] = &[];
 
 /// Every run of the corpus: the library with the examples, then each program
 /// on its own, each with whether it waits (an entry of [`WAITS`]).
