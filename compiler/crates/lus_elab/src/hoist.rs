@@ -40,7 +40,7 @@ use std::collections::BTreeMap;
 
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{Lvl, Mark, Name, Origin, TermId};
+use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::integer::{Operation, keys_at};
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
 use lus_core::value::{Closure, Lazy, Value};
@@ -76,7 +76,20 @@ pub fn point(
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
-    point_of(ctx, roots, names, None, expected, body)
+    point_of(ctx, roots, (names, Root::Expected), None, expected, body)
+}
+
+/// What gives the type of the value of a point, which an arithmetic operator
+/// that is that value, or an operand of one that is, is expected to have
+/// (`lang.md` 2.12).
+#[derive(Clone, Copy)]
+pub enum Root {
+    /// The type the point is checked against.
+    Expected,
+    /// The type a binding declares, written here.
+    Declared(ExprId),
+    /// Nothing: the point is a statement whose value has no type of its own.
+    None,
 }
 
 /// The same for a statement. `own` is the value the statement binds itself,
@@ -85,7 +98,7 @@ pub fn point(
 pub fn point_of(
     ctx: &mut Ctx,
     roots: &[ExprId],
-    names: Option<(ExprId, Ident)>,
+    (names, root): (Option<(ExprId, Ident)>, Root),
     own: Option<ExprId>,
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
@@ -106,65 +119,25 @@ pub fn point_of(
     for root in roots {
         operators(ctx, ast, *root, Walk::Calls, &mut calls);
     }
-    calls.retain(|expr| is_a_call(ast, *expr));
+    calls.retain(|expr| is_a_call(ast, *expr) || is_nested(ast, *expr));
     if calls.is_empty() {
-        return once(ctx, ast, roots, names, own, expected, body);
+        return once(ctx, ast, roots, (names, root), own, expected, body);
     }
-    ctx.enter_point(calls);
-    let made = with_calls_bound(ctx, ast, roots, names, own, expected, body);
+    ctx.enter_point(calls, roots);
+    let made = once(ctx, ast, roots, (names, root), own, expected, body);
+    // A part this point binds is bound by the retry of its statement, which
+    // elaborates the statement again with it in front (`lang.md` 2.7).
+    let made = match made {
+        Err(ElabError::Bind(mut unbound))
+            if !ctx.binds_first(unbound.call) && ctx.point_binds(unbound.call) =>
+        {
+            unbound.owned = true;
+            Err(ElabError::Bind(unbound))
+        }
+        other => other,
+    };
     ctx.leave_point();
     made
-}
-
-/// Elaborates a point, and elaborates it again each time a call under it
-/// turns out to be no term where it stands: a call through a function value
-/// that is not known, or one that is given a code address that is not closed
-/// (rule 6 of `lang.md` 1.3). What the first reading made is undone, and the
-/// call is bound in front of the point with the others, in the order they
-/// are written (`lang.md` 2.7).
-fn with_calls_bound(
-    ctx: &mut Ctx,
-    ast: &Ast,
-    roots: &[ExprId],
-    names: Option<(ExprId, Ident)>,
-    own: Option<ExprId>,
-    expected: Option<&Value>,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
-    loop {
-        let checkpoint = ctx.checkpoint();
-        let changes = ctx.changes_mark();
-        // A request that waits from the statement before is answered inside
-        // the point: its node is written again each time the point is.
-        let waiting: Vec<(TermId, Option<Term>, Origin)> = ctx
-            .waiting_requests()
-            .iter()
-            .map(|request| {
-                (
-                    request.node,
-                    ctx.cx().store().term(request.node),
-                    request.origin,
-                )
-            })
-            .collect();
-        let unbound = match once(ctx, ast, roots, names, own, expected, body) {
-            Err(ElabError::Bind(unbound)) => unbound,
-            other => return other,
-        };
-        // A call of a point around this one is bound there, and a call that
-        // is bound already and still stands nowhere is its own error.
-        if ctx.binds_first(unbound.call) || !ctx.point_binds(unbound.call) {
-            return Err(ElabError::Bind(unbound));
-        }
-        ctx.rewind(checkpoint);
-        ctx.changes_back(changes);
-        for (node, term, origin) in waiting {
-            if let Some(term) = term {
-                ctx.cx_mut().store_mut().overwrite(node, term, origin);
-            }
-        }
-        ctx.bind_first(unbound.call);
-    }
 }
 
 /// One reading of a point: the operators and the calls known to be no term
@@ -173,7 +146,7 @@ fn once(
     ctx: &mut Ctx,
     ast: &Ast,
     roots: &[ExprId],
-    names: Option<(ExprId, Ident)>,
+    (names, root): (Option<(ExprId, Ident)>, Root),
     own: Option<ExprId>,
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
@@ -187,11 +160,40 @@ fn once(
     found.retain(|expr| {
         !matches!(
             ctx.in_front(*expr),
-            Some(InFront::Operator(_) | InFront::Part(..))
+            Some(InFront::Operator(_) | InFront::Part(..) | InFront::Block(..))
         )
     });
+    // A name or a call that runs before a block, a `match` or a loop bound
+    // in front is bound in front before it, so that it reads what was there
+    // before the construct ran (`lang.md` 2.7). Any other is read where it
+    // stands.
+    let mut later = false;
+    let mut kept: Vec<ExprId> = Vec::with_capacity(found.len());
+    for expr in found.into_iter().rev() {
+        if is_nested(ast, expr) {
+            later = true;
+        } else if is_read(ctx, ast, expr) && !later {
+            continue;
+        }
+        kept.push(expr);
+    }
+    kept.reverse();
+    let mut found = kept;
     // The call the statement binds itself is in code where it stands.
     let own = own.filter(|own| is_a_call(ast, *own));
+    // The value of a top-level definition is the checker's and nothing of it
+    // runs (`lang.md` 2.2), so a call that is no term has no code to stand
+    // in there. A `const` says what is stuck in it itself (`lang.md` 2.15).
+    if ctx.at_top_level() && ctx.inside_const() == 0 {
+        let action = found
+            .iter()
+            .chain(own.iter())
+            .copied()
+            .find(|expr| runs_as_code(ctx, ast, *expr));
+        if let Some(call) = action {
+            return Err(crate::call::action_at_top_level(ctx, call));
+        }
+    }
     found.retain(|expr| Some(*expr) != own);
     if let Some(own) = own {
         ctx.stand_in_code(own);
@@ -210,7 +212,20 @@ fn once(
     let here = ctx.locals_len();
     // What a binding of the point defines its fields to be leaves with them.
     let defs = ctx.cx().def_count();
-    let made = bindings(ctx, (ast, roots), &found, names, expected, body);
+    // A move that what follows the bindings asks is written after them,
+    // where the tokens they gave back are in scope (`lang.md` 4.6).
+    let mut after = |ctx: &mut Ctx| match expected {
+        Some(expected) => crate::moves::retried(ctx, expected, &mut *body),
+        None => body(ctx),
+    };
+    let made = bindings(
+        ctx,
+        (ast, roots),
+        &found,
+        (names, root),
+        expected,
+        &mut after,
+    );
     ctx.truncate_locals(here);
     ctx.cx_mut().truncate_defs(defs);
     ctx.swap_in_front(outer);
@@ -252,25 +267,8 @@ fn calls_an_action(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> bool {
     let Expr::Call { head, .. } = *ast.expr(call) else {
         return false;
     };
-    let resolved = match *ast.expr(head) {
-        Expr::Name(name) => crate::names::resolve(ctx, name).ok(),
-        Expr::SelfFn => ctx.lookup_self().map(Resolved::Local),
-        Expr::Path { base, field } => match crate::names::module_of(ctx, base) {
-            Ok(Some(module)) => crate::names::member(ctx, module, field).ok(),
-            _ => None,
-        },
-        _ => None,
-    };
-    let global = match resolved {
-        Some(Resolved::Global(global)) => Some(global),
-        Some(Resolved::Local(at)) => match ctx.local(at).map(|local| &local.kind) {
-            Some(LocalKind::SelfFunction(SelfFunction::Definition(global))) => Some(*global),
-            _ => None,
-        },
-        None => None,
-    };
     // A definition called by its name is an action when the table says so.
-    if let Some(global) = global {
+    if let Some(global) = callee_global(ctx, ast, call) {
         return ctx.cx().signature().is_action(global);
     }
     // A call through a variable, or through a field of one, is read by the
@@ -282,6 +280,83 @@ fn calls_an_action(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> bool {
         return false;
     };
     acts_by_type(ctx, &ty)
+}
+
+/// Whether a call stands in code only: it names an action, or it was found
+/// to be no term where it stood, and it is no call of a function whose
+/// result is `const`, which the checker runs (`lang.md` 2.15).
+fn runs_as_code(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> bool {
+    if !is_a_call(ast, call) {
+        return false;
+    }
+    if callee_global(ctx, ast, call)
+        .is_some_and(|global| ctx.cx().signature().runs_in_checker(global))
+    {
+        return false;
+    }
+    ctx.binds_first(call) || calls_an_action(ctx, ast, call)
+}
+
+/// The definition a call names as its callee: by a name or a path, or as the
+/// self name of one.
+fn callee_global(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Option<GlobalId> {
+    let Expr::Call { head, .. } = *ast.expr(call) else {
+        return None;
+    };
+    let resolved = match *ast.expr(head) {
+        Expr::Name(name) => crate::names::resolve(ctx, name).ok(),
+        Expr::SelfFn => ctx.lookup_self().map(Resolved::Local),
+        Expr::Path { base, field } => match crate::names::module_of(ctx, base) {
+            Ok(Some(module)) => crate::names::member(ctx, module, field).ok(),
+            _ => None,
+        },
+        _ => None,
+    };
+    match resolved {
+        Some(Resolved::Global(global)) => Some(global),
+        Some(Resolved::Local(at)) => match ctx.local(at).map(|local| &local.kind) {
+            Some(LocalKind::SelfFunction(SelfFunction::Definition(global))) => Some(*global),
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+/// The names of the keys of the definition a call names by its callee, and
+/// of its binders written `0`, bare or through a module (`lang.md` 1.2 and
+/// 2.15), each with whether it is a key. A callee of any other form has
+/// none here.
+fn key_names(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Vec<(String, bool)> {
+    let Expr::Call { head, .. } = *ast.expr(call) else {
+        return Vec::new();
+    };
+    let checkpoint = ctx.checkpoint();
+    let resolved = match *ast.expr(head) {
+        Expr::Name(name) => crate::names::resolve(ctx, name).ok(),
+        Expr::Path { base, field } => match crate::names::module_of(ctx, base) {
+            Ok(Some(module)) => crate::names::member(ctx, module, field).ok(),
+            _ => None,
+        },
+        _ => None,
+    };
+    ctx.rewind(checkpoint);
+    let Some(Resolved::Global(global)) = resolved else {
+        return Vec::new();
+    };
+    let Some(ty) = ctx.cx().signature().global(global).map(|decl| decl.ty) else {
+        return Vec::new();
+    };
+    let store = ctx.cx().store();
+    let Some(Term::Pi(telescope, _, _)) = store.term(ty) else {
+        return Vec::new();
+    };
+    store
+        .telescope(telescope)
+        .unwrap_or_default()
+        .iter()
+        .filter(|binder| binder.key || binder.written == lus_core::term::Written::Ghost)
+        .map(|binder| (ctx.text_of(binder.name), binder.key))
+        .collect()
 }
 
 /// The value and the type of a callee that is a variable in scope, a
@@ -373,14 +448,39 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut 
             operators(ctx, ast, rhs, actions, found);
             found.push(expr);
         }
+        // A name read where the statement runs, which a construct after it
+        // may change.
+        Expr::Name(_) if actions == Walk::Actions && runs_here(ctx, ast, expr) => {
+            found.push(expr);
+        }
         Expr::Call { head, args } => {
             operators(ctx, ast, head, actions, found);
+            let keys = key_names(ctx, ast, expr);
             for arg in ast.args(args) {
+                // The argument of a key is computed by the checker, and is a
+                // point of its own, as a `const` is (`lang.md` 2.15). The
+                // argument of a binder written `0` is only mentioned, and
+                // nothing in it runs (`lang.md` 1.2, 2.12): no call and no
+                // read through an access. A bare name there is still read
+                // where the statement runs, before a cell ends in front of a
+                // tail.
+                let skipped = arg.name.and_then(|name| {
+                    keys.iter()
+                        .find(|(key, _)| key == ctx.text(name.sym))
+                        .map(|(_, is_key)| *is_key)
+                });
+                match skipped {
+                    Some(true) => continue,
+                    Some(false) if !matches!(ast.expr(arg.value), Expr::Name(_)) => continue,
+                    _ => {}
+                }
                 operators(ctx, ast, arg.value, actions, found);
             }
             let binds = match actions {
                 Walk::Operators => false,
-                Walk::Actions => ctx.binds_first(expr) || calls_an_action(ctx, ast, expr),
+                // A constructor builds a value of what it is given, and reads
+                // nothing of its own.
+                Walk::Actions => !matches!(ast.expr(head), Expr::Ctor(_)),
                 Walk::Calls => true,
             };
             if binds {
@@ -397,7 +497,10 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut 
             stmts,
             tail: Some(tail),
         } if stmts.is_empty() => operators(ctx, ast, tail, actions, found),
-        Expr::Match { scrutinee, .. } => operators(ctx, ast, scrutinee, actions, found),
+        Expr::Match { scrutinee, .. } => {
+            operators(ctx, ast, scrutinee, actions, found);
+            nested_part(ctx, expr, actions, found);
+        }
         Expr::Loop(id) => {
             // The first values of the state stand outside the loop, so they
             // belong to the statement the loop stands in (`lang.md` 2.14).
@@ -408,9 +511,64 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut 
                     }
                 }
             }
+            nested_part(ctx, expr, actions, found);
         }
+        Expr::Block { .. } => nested_part(ctx, expr, actions, found),
         _ => {}
     }
+}
+
+/// A block with statements, a `match` or a loop, which a point binds in
+/// front of its statement once it is found to need it (`lang.md` 2.7): every
+/// one is the point's own, and one found so is bound.
+fn nested_part(ctx: &Ctx, expr: ExprId, actions: Walk, found: &mut Vec<ExprId>) {
+    let listed = match actions {
+        Walk::Operators => false,
+        Walk::Actions => ctx.binds_first(expr),
+        Walk::Calls => true,
+    };
+    if listed {
+        found.push(expr);
+    }
+}
+
+/// A block with statements, a `match` or a loop.
+pub(crate) fn is_nested(ast: &Ast, expr: ExprId) -> bool {
+    match ast.expr(expr) {
+        Expr::Block { stmts, .. } => !stmts.is_empty(),
+        Expr::Match { .. } | Expr::Loop(_) => true,
+        _ => false,
+    }
+}
+
+/// Whether a part of a point only reads: a name, or a call that the point
+/// does not have to bind. It is bound in front only before a construct that
+/// is.
+fn is_read(ctx: &mut Ctx, ast: &Ast, expr: ExprId) -> bool {
+    // A read through an address takes the access to the cell, and is bound
+    // as an operator is.
+    if crate::memory::binds(ctx, expr) {
+        return false;
+    }
+    match *ast.expr(expr) {
+        Expr::Name(_) => true,
+        Expr::Call { .. } => !ctx.binds_first(expr) && !calls_an_action(ctx, ast, expr),
+        _ => false,
+    }
+}
+
+/// Whether a name is a local of the program in scope: a read of it runs.
+fn runs_here(ctx: &Ctx, ast: &Ast, expr: ExprId) -> bool {
+    let Expr::Name(name) = *ast.expr(expr) else {
+        return false;
+    };
+    ctx.lookup_local(name.sym)
+        .and_then(|at| ctx.local(at))
+        .is_some_and(|local| {
+            local.kind.binds()
+                && local.in_program
+                && local.mark != Some(lus_core::ids::Mark::Erased)
+        })
 }
 
 /// What a path that names a cell in memory runs before the cell is reached:
@@ -437,7 +595,7 @@ fn bindings(
     ctx: &mut Ctx,
     at: (&Ast, &[ExprId]),
     found: &[ExprId],
-    names: Option<(ExprId, Ident)>,
+    (names, root): (Option<(ExprId, Ident)>, Root),
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
@@ -455,12 +613,29 @@ fn bindings(
         return crate::memory::bind(ctx, first, &whole, &mut |ctx| {
             let floor = ctx.request_floor();
             crate::tokens::settle_statement(ctx, floor)?;
-            bindings(ctx, at, rest, names, expected, body)
+            bindings(ctx, at, rest, (names, root), expected, body)
+        });
+    }
+    // A construct bound in front gives its value, and binds what it changed
+    // and the tokens it leaves after it (`lang.md` 2.7).
+    if is_nested(at.0, first) {
+        return crate::block::bound_in_front(ctx, first, &mut |ctx| {
+            let floor = ctx.request_floor();
+            crate::tokens::settle_statement(ctx, floor)?;
+            bindings(ctx, at, rest, (names, root), expected, body)
+        });
+    }
+    if is_read(ctx, at.0, first) {
+        return crate::block::read_in_front(ctx, first, &mut |ctx| {
+            bindings(ctx, at, rest, (names, root), expected, body)
         });
     }
     let bound = names.filter(|(expr, _)| *expr == first).map(|(_, it)| it);
     let binding = match ctx.expr(first) {
-        Expr::Binary { .. } => one_operator(ctx, first, bound, expected)?,
+        Expr::Binary { .. } => {
+            let asked = (at.0, at.1, root);
+            one_operator(ctx, first, bound, expected, asked)?
+        }
         _ => one_call(ctx, first)?,
     };
     // The binding in front is a statement of its own, and the tokens its
@@ -480,10 +655,10 @@ fn bindings(
     };
     let inner = match whole {
         Some(whole) => crate::facts::stated(ctx, binding.origin, &whole, &mut |ctx| {
-            bindings(ctx, at, rest, names, expected, body)
+            bindings(ctx, at, rest, (names, root), expected, body)
         })?,
         // An operator gives a number and its equation, and no token.
-        None => bindings(ctx, at, rest, names, expected, body)?,
+        None => bindings(ctx, at, rest, (names, root), expected, body)?,
     };
     wrap(ctx, &binding, inner)
 }
@@ -653,12 +828,27 @@ fn one_operator(
     expr: ExprId,
     bound: Option<Ident>,
     expected: Option<&Value>,
+    (ast, roots, root): (&Ast, &[ExprId], Root),
 ) -> Elab<Binding> {
     let Expr::Binary { op, lhs, rhs } = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let origin = ctx.origin_of_expr(expr);
-    let applied = operation_call(ctx, expr, operation_of(op), (lhs, rhs), None)?;
+    // Two literals take their type from what is expected of the operator:
+    // the type of the value of the point, through every arithmetic operator
+    // between it and the point (`lang.md` 2.12).
+    let asked = match is_literal(ctx, lhs) && is_literal(ctx, rhs) && reached(ast, roots, expr) {
+        false => None,
+        true => match root {
+            Root::Expected => expected.cloned(),
+            Root::Declared(declared) => {
+                let (ty, _) = crate::function::binding_type(ctx, declared)?;
+                Some(ctx.eval(ty)?)
+            }
+            Root::None => None,
+        },
+    };
+    let applied = operation_call(ctx, expr, operation_of(op), (lhs, rhs), asked.as_ref())?;
     let ty = ctx.quote(&applied.result)?;
     let how = match op {
         BinOp::Lt | BinOp::EqEq => one_value(ctx, expr, &applied.result, applied.term)?,
@@ -674,6 +864,28 @@ fn one_operator(
         ty,
         how,
     })
+}
+
+/// True when the operator is the value of one of the roots, or an operand of
+/// an arithmetic operator that is, through blocks that only group.
+fn reached(ast: &Ast, roots: &[ExprId], operator: ExprId) -> bool {
+    let mut todo: Vec<ExprId> = roots.to_vec();
+    while let Some(expr) = todo.pop() {
+        if expr == operator {
+            return true;
+        }
+        match *ast.expr(expr) {
+            Expr::Block {
+                stmts,
+                tail: Some(tail),
+            } if stmts.is_empty() => todo.push(tail),
+            Expr::Binary { op, lhs, rhs } if !matches!(op, BinOp::Lt | BinOp::EqEq) => {
+                todo.extend([lhs, rhs]);
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// `t = lt(a, b);`: the value is a transparent binding, as `x = e;` in a

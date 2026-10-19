@@ -25,7 +25,7 @@ use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written}
 use lus_core::value::{Args, Closure, Elim, Env, Value};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, Expr, ExprId, FunctionData, FunctionId};
-use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId};
+use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId, TypeDefId};
 use lus_syntax::intern::Symbol;
 
 use crate::equal_types::Settle;
@@ -82,6 +82,8 @@ pub enum ErasedAs {
     Binding,
     /// An argument for a binder held at `0`.
     Argument,
+    /// An argument for a key, which the checker computes (`lang.md` 2.15).
+    Key,
 }
 
 impl ErasedAs {
@@ -91,6 +93,7 @@ impl ErasedAs {
             ErasedAs::Type => "a type",
             ErasedAs::Binding => "a binding written `0`",
             ErasedAs::Argument => "an argument for a binder held at `0`",
+            ErasedAs::Key => "the argument of a key",
         }
     }
 }
@@ -115,8 +118,11 @@ pub enum SelfFunction {
     /// which is what a `Fix` binds (`fix.rs`).
     Local,
     /// The `type` being defined, which `Self` and its label stand for: the
-    /// name is that global, as for a top-level definition.
-    Type(GlobalId),
+    /// name is that global, as for a top-level definition. A `type` that
+    /// takes names of its scope as parameters gives them first, from the
+    /// level of the first, how many there are, so the name is the global
+    /// applied to those parameters (`lang.md` 2.4).
+    Type(GlobalId, Lvl, u32),
 }
 
 /// What a name in scope is bound to.
@@ -270,6 +276,9 @@ pub struct Local {
     /// True for a parameter that is a key (`lang.md` 2.15): closed, though
     /// it is a variable.
     pub key: bool,
+    /// True for a local of type `const T` (`lang.md` 2.15): a constant,
+    /// which a write gives a new value in the checker.
+    pub constant: bool,
     /// True for a variable of the program: a binder held at `1` or `*` and
     /// no key (`lang.md` 2.15). Evaluation is told of each, since a function
     /// value stuck on one is not closed (rule 6 of `lang.md` 1.3).
@@ -382,9 +391,21 @@ pub struct ConstSite {
     pub node: TermId,
     /// The type of `e`.
     pub ty: Value,
-    /// True for a call of a function the checker runs, which writes no
-    /// `const`.
-    pub call: bool,
+    /// What wrote the computation.
+    pub kind: ConstKind,
+}
+
+/// What asks the checker to compute a term (`lang.md` 2.15).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ConstKind {
+    /// `const e`.
+    Written,
+    /// A call of a function the checker runs, which writes no `const`.
+    Call,
+    /// The value of a binding of type `const T`, named so, that is no value
+    /// form as it is written: the checker computes it as it computes a
+    /// `const`, and it is closed or LUS2030.
+    Binding(String),
 }
 
 /// An argument given to a key at a call (`lang.md` 2.15): it has to be
@@ -616,6 +637,7 @@ pub struct Checkpoint {
     /// are kept whole.
     requests: Vec<crate::tokens::Request>,
     /// The locals with an address go with the locals.
+    pending_full: usize,
     memory: crate::memory::State,
 }
 
@@ -747,6 +769,13 @@ pub struct Ctx<'s> {
     /// starts: a function captures no token, so the search looks at the
     /// locals after these (`lang.md` 2.5).
     body_first: usize,
+    /// True inside the body of a function, a loop or a lambda. Outside every
+    /// one the term is the value of a top-level definition, which is the
+    /// checker's: nothing runs there (`lang.md` 2.2).
+    in_body: bool,
+    /// The name of the binding of a block whose value is a `type`, by that
+    /// `type`: its former is named after it (`lang.md` 2.4).
+    type_names: BTreeMap<TypeDefId, Symbol>,
     /// Where each token in scope that was used went (`lang.md` 4.6).
     token_uses: Vec<TokenUse>,
     /// The requests for a token that wait for the end of their statement
@@ -793,9 +822,20 @@ pub struct Ctx<'s> {
     /// of its statement when the statement is elaborated again (`lang.md`
     /// 2.7).
     bind_first: BTreeSet<ExprId>,
+    /// The block in front of its statement whose body is a branch of its own
+    /// (`lang.md` 2.7), until its elaboration starts.
+    own_path: Option<ExprId>,
+    /// The type each construct found to be bound in front is checked
+    /// against there, as it stood where it was found (`lang.md` 2.7).
+    bind_types: BTreeMap<ExprId, Value>,
+    /// The calls of the source whose `Full` proof is left out, decided once
+    /// the tokens the call asks are found (`lang.md` 3.1).
+    pending_full: Vec<(crate::call::Applied, Origin)>,
     /// The hoist points being elaborated, innermost last: the calls each
     /// one can bind in front of it.
     points: Vec<Vec<ExprId>>,
+    /// The expressions each point of `points` is made of.
+    point_roots: Vec<Vec<ExprId>>,
     /// The blocks being elaborated whose changes leave them in a tuple
     /// beside their value, innermost last.
     tuple_frames: Vec<crate::block::TupleFrame>,
@@ -885,6 +925,8 @@ impl<'s> Ctx<'s> {
             body_runs: true,
             body_tracked: false,
             body_first: 0,
+            in_body: false,
+            type_names: BTreeMap::new(),
             token_uses: Vec::new(),
             requests: Vec::new(),
             builds: 0,
@@ -900,7 +942,11 @@ impl<'s> Ctx<'s> {
             wanted: BTreeMap::new(),
             in_code: BTreeSet::new(),
             bind_first: BTreeSet::new(),
+            own_path: None,
+            bind_types: BTreeMap::new(),
+            pending_full: Vec::new(),
             points: Vec::new(),
+            point_roots: Vec::new(),
             tuple_frames: Vec::new(),
             exit_frames: Vec::new(),
             meets: Vec::new(),
@@ -1108,6 +1154,13 @@ impl<'s> Ctx<'s> {
         Name(0)
     }
 
+    /// Marks the innermost local as a constant (`lang.md` 2.15).
+    pub fn mark_constant(&mut self) {
+        if let Some(local) = self.locals.last_mut() {
+            local.constant = true;
+        }
+    }
+
     /// The text of a name, or `_` for a name of another run.
     pub fn text_of(&self, name: Name) -> String {
         self.texts
@@ -1290,6 +1343,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::Bound,
             anonymous: None,
             key: false,
+            constant: false,
             in_program,
             tracked,
             once,
@@ -1400,6 +1454,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::Defined(value),
             anonymous: None,
             key: false,
+            constant: false,
             in_program: false,
             tracked,
             once,
@@ -1428,6 +1483,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::SelfFunction(what),
             anonymous: None,
             key: false,
+            constant: false,
             in_program: false,
             tracked: false,
             once: false,
@@ -1458,6 +1514,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::SelfLoop(data),
             anonymous: None,
             key: false,
+            constant: false,
             in_program: false,
             tracked: false,
             once: false,
@@ -1481,6 +1538,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::FromModule(target),
             anonymous: None,
             key: false,
+            constant: false,
             in_program: false,
             tracked: false,
             once: false,
@@ -1721,17 +1779,38 @@ impl<'s> Ctx<'s> {
     /// tracked function, and that its binders start after the locals in
     /// scope here. It gives what was said before, which the caller puts
     /// back with [`Ctx::leave_body`].
-    pub fn enter_body(&mut self, tracked: bool) -> (bool, usize) {
-        let was = (self.body_tracked, self.body_first);
+    pub fn enter_body(&mut self, tracked: bool) -> (bool, usize, bool) {
+        let was = (self.body_tracked, self.body_first, self.in_body);
         self.body_tracked = tracked;
         self.body_first = self.locals.len();
+        self.in_body = true;
         was
     }
 
     /// Puts back what [`Ctx::enter_body`] gave.
-    pub fn leave_body(&mut self, (tracked, first): (bool, usize)) {
+    pub fn leave_body(&mut self, (tracked, first, in_body): (bool, usize, bool)) {
         self.body_tracked = tracked;
         self.body_first = first;
+        self.in_body = in_body;
+    }
+
+    /// Says that the binding of a block named `name` has the `type` `id` as
+    /// its value.
+    pub fn name_type_def(&mut self, id: TypeDefId, name: Symbol) {
+        self.type_names.insert(id, name);
+    }
+
+    /// The name of the binding whose value is the `type` `id`, when it is
+    /// one.
+    pub fn type_def_name(&self, id: TypeDefId) -> Option<Symbol> {
+        self.type_names.get(&id).copied()
+    }
+
+    /// Whether the term being elaborated stands outside every function, loop
+    /// and lambda: in the value of a top-level definition, where nothing runs
+    /// (`lang.md` 2.2).
+    pub fn at_top_level(&self) -> bool {
+        !self.in_body
     }
 
     /// How many locals were in scope where the innermost function body
@@ -2036,19 +2115,62 @@ impl<'s> Ctx<'s> {
         self.bind_first.insert(call);
     }
 
+    /// Notes a call whose `Full` proof is left out.
+    pub fn note_pending_full(&mut self, made: crate::call::Applied, origin: Origin) {
+        self.pending_full.push((made, origin));
+    }
+
+    /// Takes the calls whose `Full` proof waits.
+    pub fn take_pending_full(&mut self) -> Vec<(crate::call::Applied, Origin)> {
+        std::mem::take(&mut self.pending_full)
+    }
+
+    /// Notes the type a construct found to be bound in front is checked
+    /// against there.
+    pub fn note_bind_type(&mut self, expr: ExprId, ty: Value) {
+        self.bind_types.insert(expr, ty);
+    }
+
+    /// The type [`Ctx::note_bind_type`] noted.
+    pub fn bind_type(&self, expr: ExprId) -> Option<Value> {
+        self.bind_types.get(&expr).cloned()
+    }
+
+    /// Says which block is about to be elaborated as the branch of its own
+    /// `match`, and gives what was said before.
+    pub fn set_own_path(&mut self, block: Option<ExprId>) -> Option<ExprId> {
+        std::mem::replace(&mut self.own_path, block)
+    }
+
+    /// The block [`Ctx::set_own_path`] named, if its elaboration has not
+    /// started.
+    pub fn own_path(&self) -> Option<ExprId> {
+        self.own_path
+    }
+
     /// Whether a call was found to be no term inside an expression.
     pub fn binds_first(&self, call: ExprId) -> bool {
         self.bind_first.contains(&call)
     }
 
     /// Starts a hoist point that can bind these calls in front of it.
-    pub fn enter_point(&mut self, calls: Vec<ExprId>) {
+    pub fn enter_point(&mut self, calls: Vec<ExprId>, roots: &[ExprId]) {
         self.points.push(calls);
+        self.point_roots.push(roots.to_vec());
+    }
+
+    /// Whether an expression is the whole of the point started last: what
+    /// it is, the point binds around it, and nothing binds it in front.
+    pub fn is_point_root(&self, expr: ExprId) -> bool {
+        self.point_roots
+            .last()
+            .is_some_and(|roots| roots.contains(&expr))
     }
 
     /// Ends the hoist point started last.
     pub fn leave_point(&mut self) {
         self.points.pop();
+        self.point_roots.pop();
     }
 
     /// Whether the hoist point started last is the one that binds a call:
@@ -2144,9 +2266,9 @@ impl<'s> Ctx<'s> {
     /// The local `Self` stands for: the innermost `type` in scope, whatever
     /// its label (`lang.md` 2.1).
     pub fn lookup_self_type(&self) -> Option<usize> {
-        self.locals
-            .iter()
-            .rposition(|local| matches!(local.kind, LocalKind::SelfFunction(SelfFunction::Type(_))))
+        self.locals.iter().rposition(|local| {
+            matches!(local.kind, LocalKind::SelfFunction(SelfFunction::Type(..)))
+        })
     }
 
     /// The term and the value of a use of a local. A binder is a variable, and
@@ -2156,10 +2278,25 @@ impl<'s> Ctx<'s> {
             return Err(ElabError::Core(CoreError::BadId));
         };
         if let LocalKind::SelfFunction(
-            SelfFunction::Definition(global) | SelfFunction::Type(global),
+            SelfFunction::Definition(global) | SelfFunction::Type(global, _, 0),
         ) = local.kind
         {
             let term = self.add(Term::Global(global), origin);
+            let value = self.eval(term)?;
+            return Ok((term, value));
+        }
+        if let LocalKind::SelfFunction(SelfFunction::Type(global, first, count)) = local.kind {
+            let head = self.add(Term::Global(global), origin);
+            let mut args = Vec::with_capacity(count as usize);
+            for at in 0..count {
+                let level = Lvl(first.0.saturating_add(at));
+                let Some(ix) = level.to_index(self.depth) else {
+                    return Err(ElabError::Core(CoreError::BadId));
+                };
+                args.push(self.add(Term::Var(ix), origin));
+            }
+            let range = self.cx.store_mut().add_terms(&args);
+            let term = self.add(Term::App(head, range), origin);
             let value = self.eval(term)?;
             return Ok((term, value));
         }
@@ -2339,6 +2476,9 @@ impl<'s> Ctx<'s> {
         asked_by: Option<AskedBy>,
     ) -> Elab<(TermId, Value)> {
         let decides = self.proves_a_proposition(ty);
+        if decides && let Some(made) = self.hole_under_parameters(ty, origin, asked_by)? {
+            return Ok(made);
+        }
         if decides {
             // A problem that names two tokens reads the fact of the pair
             // (`lang.md` 4.6).
@@ -2362,8 +2502,76 @@ impl<'s> Ctx<'s> {
     /// Makes an unknown a call made for a binder it left out a hole of the
     /// checker, once the other entries told that its type is a goal form
     /// (`lang.md` 2.3). The scope is the one the unknown was made in.
-    pub fn hole_for_left_out(&mut self, value: &Value, ty: &Value, origin: Origin) {
+    pub fn hole_for_left_out(&mut self, value: &Value, ty: &Value, origin: Origin) -> Elab<()> {
+        if let Some((_, made)) = self.hole_under_parameters(ty, origin, None)? {
+            return self.unify(origin, value, &made);
+        }
         self.note_hole_site(value, Some(ty), origin, None, true);
+        Ok(())
+    }
+
+    /// A hole whose type is a function type to a proposition, and no goal
+    /// form as it is written, is the lambda of that type whose body is a
+    /// hole: its parameters are names in scope at the hole, as they are in
+    /// `function (a, b) { _ }` (`lang.md` 3.1). `None` for any other type.
+    fn hole_under_parameters(
+        &mut self,
+        ty: &Value,
+        origin: Origin,
+        asked_by: Option<AskedBy>,
+    ) -> Elab<Option<(TermId, Value)>> {
+        if crate::holes::goal_kind(&self.cx, ty, 0).is_some() {
+            return Ok(None);
+        }
+        let Value::Pi(closure, _) = self.force(ty)? else {
+            return Ok(None);
+        };
+        let list = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let here = self.locals_len();
+        let mut values: Vec<Value> = Vec::with_capacity(list.len());
+        let mut binders: Vec<Binder> = Vec::with_capacity(list.len());
+        for binder in &list {
+            let env = closure.env.extend(values.iter().cloned());
+            let at = self.eval_in(&env, binder.ty)?;
+            let written = self.quote(&at)?;
+            let default = match binder.default {
+                Some(default) => {
+                    let value = self.eval_in(&env, default)?;
+                    Some(self.quote(&value)?)
+                }
+                None => None,
+            };
+            binders.push(binder.with_ty(written).with_default(default));
+            let level = self.push_bound(None, binder.name, at, Some(binder.mark_shim()));
+            values.push(Value::var(level));
+        }
+        let env = closure.env.extend(values.iter().cloned());
+        let result = match self.eval_in(&env, closure.body) {
+            Ok(result) => result,
+            Err(error) => {
+                self.truncate_locals(here);
+                return Err(error);
+            }
+        };
+        // A function type to `Empty` is a `Not`, written or under a name:
+        // its `P` is read where the goal stands (`lang.md` 3.1).
+        let empty = self.cx.signature().builtins().empty;
+        if matches!(self.force(&result)?, Value::TypeCon(id, _) if Some(id) == empty) {
+            self.truncate_locals(here);
+            return Ok(None);
+        }
+        let made = self.hole_asked_by(&result, origin, asked_by);
+        self.truncate_locals(here);
+        let (body, _) = made?;
+        let telescope = self.cx.store_mut().add_telescope(&binders);
+        let term = self.add(Term::Lam(telescope, body), origin);
+        let value = self.eval(term)?;
+        Ok(Some((term, value)))
     }
 
     fn note_hole_site(
@@ -3332,6 +3540,7 @@ impl<'s> Ctx<'s> {
             absent: self.absent.clone(),
             replaced: self.replaced.len(),
             requests: self.requests.clone(),
+            pending_full: self.pending_full.len(),
             memory: self.memory.clone(),
         }
     }
@@ -3375,9 +3584,11 @@ impl<'s> Ctx<'s> {
             absent,
             replaced,
             requests,
+            pending_full,
             memory,
         } = checkpoint;
         self.requests = requests;
+        self.pending_full.truncate(pending_full);
         self.memory = memory;
         // A term or an unknown that what is kept names is handed out again.
         self.hole_reads.clear();
@@ -3526,12 +3737,16 @@ impl<'s> Ctx<'s> {
         self.limit_work();
         self.position = Position::Runtime;
         self.body_runs = true;
+        self.in_body = false;
         self.checker_body = false;
         self.branches_on_input = 0;
         self.parameters = None;
         self.in_code.clear();
         self.bind_first.clear();
+        self.bind_types.clear();
+        self.pending_full.clear();
         self.points.clear();
+        self.point_roots.clear();
         self.memory = crate::memory::State::default();
         // The unknowns of a definition are one range of ids, and a reader
         // counts them from its first: an edit somewhere else in the run then

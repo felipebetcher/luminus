@@ -252,20 +252,21 @@ main = function (n: u64, m: u64, h: Eq(Option.Some(value = n), Option.Some(value
     ));
 }
 
-/// A parameter of a goal that is a function type is read as it stands: its
-/// constructors add no fact, and the goal is refused by the checker.
+/// A hole of a function type stands under its parameters, so a parameter is
+/// a hypothesis like any other and its constructors are read (`lang.md` 3,
+/// 3.1).
 #[test]
-fn a_parameter_of_the_goal_is_not_read_by_its_constructors() {
+fn a_parameter_of_the_goal_is_read_by_its_constructors() {
     let out = with(
         "\
 main = function (n: u64, m: u64) -> Unit {
-    step: 0 function (h: Eq(Option.Some(value = n), Option.Some(value = m)))
+    step: function (h: Eq(Option.Some(value = n), Option.Some(value = m)))
         -> Le(nat(n), nat(m)) = _;
     .Unit
 };
 ",
     );
-    refused(&out, "LUS3001", "");
+    accepted(&out);
 }
 
 /// `Int` is read by 3.1: a quotient by a literal owes `NotZero(2)`, whose

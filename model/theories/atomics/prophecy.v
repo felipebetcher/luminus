@@ -16,7 +16,7 @@ From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.gpfsl.logic Require Import lifting proofmode new_delete.
 From luminus.atomics Require Export shared.
-From luminus Require Import builtin.
+From luminus Require Import builtin wide.
 From luminus.threads Require Import soundness.
 From luminus.invariants Require Import world.
 From luminus.std Require Import bytes.
@@ -31,6 +31,8 @@ Lemma cas_instr (l : loc) (e d : Z) orf or ow :
   atomic_instr (CAS #l #e #d orf or ow).
 Proof. rewrite /=. eauto. Qed.
 Lemma rmw_instr op (l : loc) (k : Z) or ow : atomic_instr (Rmw op #l #k or ow).
+Proof. rewrite /=. eauto. Qed.
+Lemma load_instr o (l : loc) : atomic_instr (LoadN 8 o #l).
 Proof. rewrite /=. eauto. Qed.
 
 (** An instruction of memory under a [Resolve] is one step. *)
@@ -250,26 +252,27 @@ Section prophecy.
   (** It makes a prophecy, and resolves it with the value a load gives. The
       proof holds, before the load, the value the load will give. *)
   Definition foresee : expr :=
-    let: "c" := new [ #1] in
-    "c" <- #7;;
+    let: "c" := new_at 8 [ #8] in
+    store_word ["c"; #8; #7];;
     let: "p" := NewProph in
-    Resolve (!ʳˡˣ"c") "p" #☠.
+    Resolve (LoadN 8 Relaxed "c") "p" #☠.
 
   Lemma foresee_spec tid : ⊢ vlwp tid ⊤ foresee (λ v, ⌜v = #7⌝).
   Proof.
     rewrite /foresee.
-    vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin int with "[//]"); [done|]. iIntros (c) "[Hc _]".
+    vlwp_bind (new_at _ _). iApply vlwp_base; [done|].
+    wp_apply (local_begin u64 with "[//]"); [done|]. iIntros (c) "[Hc _]".
     vlwp_let.
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ 7%Z #7 with "[$Hc]"); [done..|].
+    vlwp_bind (store_word _). iApply vlwp_base; [done|].
+    wp_apply (write_integer false 8 is_align_8 _ _ _ _ 7%Z with "Hc");
+      [done|apply in_width_u64, u64_byte; lia|].
     iIntros "Hc". vlwp_seq.
     vlwp_bind NewProph. iApply prophecy_new; [done|]. iIntros (p pvs) "Hp".
     vlwp_let.
     iMod (cell_make c (λ _, Final) 7 True%I with "[//] Hc")
       as (γ t V) "(Hcell & Hsh & #HV & _ & _ & _)".
     iApply (prophecy_resolve _ _ _ _ _ (LitV LitPoison) with "Hp");
-      [by apply read_instr|done|done|].
+      [by apply load_instr|done|done|].
     iApply (cell_load with "[$Hcell $Hsh $HV]"); [done..|].
     iIntros "!>" (z' t' V' V'') "(Hcell & _ & _ & _ & #Hw' & _)".
     iDestruct (cell_wrote with "Hcell Hw'") as %(_ & Heq & Hfin).

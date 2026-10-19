@@ -9,7 +9,7 @@
     (field_pat
       (name Variable))
     (field_pat
-      (name Fits)))
+      (name Admits)))
   (path
     (name std)
     ghost))
@@ -1345,7 +1345,7 @@
     (binder fits
       (type
         (call
-          (name Fits)
+          (name Admits)
           (arg
             (name counts))
           (arg
@@ -1380,7 +1380,7 @@
     (body
       (block
         (let
-          (ctor Fits
+          (ctor Admits
             (fields
               (field_pat
                 (name rest))

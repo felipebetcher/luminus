@@ -1,0 +1,15 @@
+// `grow(20000)` unfolds to twenty thousand `.Succ` nested in one another, and
+// `.Refl` asks the checker to hold that against the literal. The comparison
+// goes one `.Succ` deeper at each step, and the checker stops at a depth of
+// 10,000 and never overflows its stack: it is a limit of the compiler, and not
+// an error of the program (lang.md section 8). The error is at the name of the
+// definition the limit was met in.
+
+grow = function (n: Nat) -> Nat {
+    match n {
+        .Zero { .Zero }
+        .Succ(m) { .Succ(self(m)) }
+    }
+};
+
+p: Eq(grow(20000), 20000) = .Refl;   //~ ERROR LUS9002

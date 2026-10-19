@@ -1,4 +1,4 @@
-error[LUS2030]: a key given a term that is not closed: `k` is a key: give it an instance, `k = one`; it mentions `x`, which runs
+error[LUS2030]: a key or a constant given a term that is not closed: `k` is a key: give it an instance, `k = one`; it mentions `x`, which runs
   --> compiler/tests/check/fail/a_key_given_a_runtime_term_names_the_instances_of_its_type/main.lus:15:35
    |
 15 | wrap = function (x: u64) -> u64 { take(x, k = .B(v = x)) };   //~ ERROR LUS2030

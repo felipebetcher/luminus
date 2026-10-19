@@ -19,10 +19,11 @@
 //! - any other type reaches nothing.
 //!
 //! The same walk says whether a type mentions a `Mask`, a `RootMask`, an
-//! `Above` or an `Opened`, which are never stored (`lang.md` 4.8). There it
-//! reads no function type, whose binders and result are where those four
-//! stand, and no `Trade`, which is one; and a part that nothing computes
-//! mentions nothing that is known.
+//! `Above` or an `Opened`, which are never stored (`lang.md` 4.8), and so
+//! decides `NoMask`. There it reads no function type, whose binders and
+//! result are where those four stand, and neither the `Give` nor the `Get`
+//! of a `Trade`, which are the binder and the result of its step. A part that
+//! nothing computes is not decided: a fact `NoMask` of it in scope answers.
 
 use std::rc::Rc;
 
@@ -31,6 +32,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, force_at};
 use crate::ids::{GlobalId, Name};
 use crate::level::LevelGraph;
+use crate::objective::Part;
 use crate::value::{Args, Elim, Head, Value};
 use crate::walk::{Rules, SelfAt, Walk, argument_of};
 
@@ -73,16 +75,18 @@ pub fn reaches(
 
 /// The first `Mask`, `RootMask`, `Above` or `Opened` that the type `ty`
 /// mentions (`lang.md` 4.8), with the fields it stands under: `ty` of the
-/// answer is the mention. A family of types is read under its binders.
+/// answer is the mention. A family of types is read under its binders. A
+/// part that nothing computes is not a mention: it is asked of where the
+/// type is given.
 pub fn stored(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: Locals<'_>,
     ty: &Value,
 ) -> Result<Option<Reach>, CoreError> {
-    let rules = Depth {
-        stored: true,
-        found: Vec::new(),
+    let rules = Mentions {
+        known: &[],
+        open: false,
     };
     let mut walk = Walk::new(cx, levels, locals, rules);
     let mut ty = ty.clone();
@@ -102,8 +106,68 @@ pub fn stored(
             .collect();
         ty = close_body(walk.cx, &closure, &fresh, rec)?;
     }
-    walk.judge(ty, 0)?;
-    Ok(walk.rules.found.into_iter().next())
+    // A reach that does not end, a family that calls itself on other terms
+    // for ever, is no mention the walk found: it is the limit of 3.6, and
+    // what is stored at an instance is asked again there.
+    let answer = match walk.judge(ty, 0) {
+        Err(CoreError::TooDeep) => return Ok(None),
+        answer => answer?,
+    };
+    Ok(match answer {
+        NoMask::No(part) => Some(Reach {
+            bound: part.ty.clone(),
+            ty: part.ty,
+            computed: true,
+            under: part.under,
+            path: part.path,
+        }),
+        NoMask::Yes | NoMask::Open(_) => None,
+    })
+}
+
+/// What `NoMask` says of a type (`lang.md` 4.8).
+#[derive(Clone, Debug)]
+pub enum NoMask {
+    /// The type mentions no `Mask`, `RootMask`, `Above` or `Opened`.
+    Yes,
+    /// It mentions this one.
+    No(Part),
+    /// It is not decided: this part of it is a type variable, an
+    /// application of a variable or a call that does not reduce, and the
+    /// fact `NoMask` of that part decides it.
+    Open(Part),
+}
+
+impl NoMask {
+    /// Whether the type mentions none.
+    pub fn is_yes(&self) -> bool {
+        matches!(self, NoMask::Yes)
+    }
+}
+
+/// Whether the type `ty`, which stands under `locals`, mentions no `Mask`,
+/// `RootMask`, `Above` or `Opened` (`lang.md` 4.8).
+///
+/// `known` holds the type of each fact of the form `NoMask(S)` in scope, or
+/// of a function type that ends in one: a part that the rules do not decide
+/// mentions none when one of them says so at an instance (`lang.md`
+/// section 3).
+/// `levels` takes the edges that comparing two types records.
+pub fn no_mask(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: Locals<'_>,
+    ty: &Value,
+    known: &[Value],
+) -> Result<NoMask, CoreError> {
+    let rules = Mentions { known, open: true };
+    let mut walk = Walk::new(cx, levels, locals, rules);
+    walk.judge(ty.clone(), 0)
+}
+
+/// The `S` of a type that is `NoMask(S)`.
+pub fn no_mask_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+    argument_of(cx, cx.signature().builtins().no_mask, ty, rec)
 }
 
 /// The `P` of a value that is `depth(P)`.
@@ -111,12 +175,9 @@ pub fn depth_of(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Value>, CoreE
     argument_of(cx, cx.signature().builtins().depth, value, rec)
 }
 
-/// The rules of `depth`, and of what a type mentions.
+/// The rules of `depth`.
 #[derive(Default)]
 struct Depth {
-    /// True for the walk that looks for what is never stored
-    /// (`lang.md` 4.8), and not for bounds.
-    stored: bool,
     /// What was reached so far.
     found: Vec<Reach>,
 }
@@ -133,12 +194,8 @@ fn reach(walk: &mut Walk<'_, Depth>, bound: Value, ty: Value, computed: bool) {
     });
 }
 
-/// A part that nothing computes reaches `depth` of itself. It mentions
-/// nothing that is known.
+/// A part that nothing computes reaches `depth` of itself.
 fn atom(walk: &mut Walk<'_, Depth>, ty: Value) -> Result<(), CoreError> {
-    if walk.rules.stored {
-        return Ok(());
-    }
     let depth = walk.cx.signature().builtins().depth;
     let depth = depth.ok_or(CoreError::Malformed)?;
     let args: Args = Rc::from(vec![ty.clone()]);
@@ -154,9 +211,9 @@ impl Rules for Depth {
 
     fn neutral() {}
 
-    /// Every bound is collected; the first mention is enough.
-    fn goes_on(walk: &Walk<'_, Depth>, _: &()) -> bool {
-        !walk.rules.stored || walk.rules.found.is_empty()
+    /// Every bound is collected.
+    fn goes_on(_: &Walk<'_, Depth>, _: &()) -> bool {
+        true
     }
 
     fn declared(
@@ -183,23 +240,6 @@ impl Rules for Depth {
         if builtins.invariant == Some(id) {
             return Ok(());
         }
-        if walk.rules.stored {
-            let never = [
-                builtins.mask,
-                builtins.root_mask,
-                builtins.above,
-                builtins.opened,
-            ];
-            if never.contains(&Some(id)) {
-                reach(walk, whole.clone(), whole, true);
-                return Ok(());
-            }
-            // A `Trade` is used as a function is called: `Give` is what its
-            // use takes and `Get` what it gives.
-            if builtins.trade == Some(id) {
-                return Ok(());
-            }
-        }
         if builtins.mask == Some(id) {
             if let [_, bound] = args {
                 reach(walk, bound.clone(), whole, true);
@@ -216,15 +256,13 @@ impl Rules for Depth {
     }
 
     /// A function type of class `0`, erased or tracked, is read. One that
-    /// runs holds a code address and no token. What a type mentions reads
-    /// none: its binders and its result are where a mask stands
-    /// (`lang.md` 4.8).
+    /// runs holds a code address and no token.
     fn function(
         walk: &mut Walk<'_, Depth>,
         whole: &Value,
         _: u32,
     ) -> Result<Option<()>, CoreError> {
-        if walk.rules.stored || walk.class(whole)? != Class4::Zero {
+        if walk.class(whole)? != Class4::Zero {
             return Ok(Some(()));
         }
         Ok(None)
@@ -237,5 +275,103 @@ impl Rules for Depth {
             Value::Rigid(Head::Var(_) | Head::Global(_), _) => atom(walk, whole),
             _ => Ok(()),
         }
+    }
+}
+
+/// The rules of what a type mentions (`lang.md` 4.8).
+struct Mentions<'k> {
+    /// The type of each fact of the form `NoMask(S)` in scope.
+    known: &'k [Value],
+    /// Whether a part that nothing computes is not decided. When it is not,
+    /// it mentions nothing that is known.
+    open: bool,
+}
+
+/// A part of the type where the walk stands.
+fn part(walk: &Walk<'_, Mentions<'_>>, ty: Value) -> Part {
+    Part {
+        ty,
+        under: walk.under(),
+        path: walk.path(),
+    }
+}
+
+/// A part that nothing computes.
+fn unread(walk: &Walk<'_, Mentions<'_>>, ty: Value) -> NoMask {
+    match walk.rules.open {
+        true => NoMask::Open(part(walk, ty)),
+        false => NoMask::Yes,
+    }
+}
+
+impl Rules for Mentions<'_> {
+    type Answer = NoMask;
+
+    const SELF_AT: SelfAt = SelfAt::All;
+
+    fn neutral() -> NoMask {
+        NoMask::Yes
+    }
+
+    fn goes_on(_: &Walk<'_, Self>, answer: &NoMask) -> bool {
+        answer.is_yes()
+    }
+
+    /// A fact in scope says it of the whole type, whatever it is made of.
+    fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+        let former = walk.cx.signature().builtins().no_mask;
+        let known = walk.rules.known;
+        walk.said(former, known, ty, rec)
+    }
+
+    fn declared(
+        walk: &mut Walk<'_, Self>,
+        id: GlobalId,
+        args: &[Value],
+        whole: Value,
+        rec: u32,
+    ) -> Result<NoMask, CoreError> {
+        let builtins = *walk.cx.signature().builtins();
+        if walk
+            .cx
+            .signature()
+            .global(id)
+            .ok_or(CoreError::BadId)?
+            .body
+            .is_some()
+        {
+            return Ok(unread(walk, whole));
+        }
+        let never = [
+            builtins.mask,
+            builtins.root_mask,
+            builtins.above,
+            builtins.opened,
+        ];
+        if never.contains(&Some(id)) {
+            return Ok(NoMask::No(part(walk, whole)));
+        }
+        // A `Trade` is used as a function is called: `Give` is what its use
+        // takes and `Get` what it gives. An `Invariant` is a fact, and its
+        // content is behind its level.
+        if builtins.trade == Some(id) || builtins.invariant == Some(id) {
+            return Ok(NoMask::Yes);
+        }
+        Ok(walk.parameters(id, args, rec)?.unwrap_or(NoMask::Yes))
+    }
+
+    /// The binders and the result of a function type are where the four
+    /// stand.
+    fn function(_: &mut Walk<'_, Self>, _: &Value, _: u32) -> Result<Option<NoMask>, CoreError> {
+        Ok(Some(NoMask::Yes))
+    }
+
+    /// A type variable, an application of a variable, and a field of a
+    /// declared value are not read. Any other type mentions nothing.
+    fn leaf(walk: &mut Walk<'_, Self>, whole: Value, _: u32) -> Result<NoMask, CoreError> {
+        Ok(match whole {
+            Value::Rigid(Head::Var(_) | Head::Global(_), _) => unread(walk, whole),
+            _ => NoMask::Yes,
+        })
     }
 }

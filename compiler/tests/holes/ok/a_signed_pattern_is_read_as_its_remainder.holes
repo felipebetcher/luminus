@@ -1,0 +1,12 @@
+hole compiler/tests/holes/ok/a_signed_pattern_is_read_as_its_remainder/main.lus:12:16
+  goal Fits(Mul, x0, 158)
+  hypothesis the `same` that `(to = v1)` leaves out at line 9: Eq(pattern(v1), int_mod(int(x0), 65536))
+  hypothesis the hypothesis of the branch `(to = v1)` at line 9: Eq(convert_wrap(x = x0), (v1))
+  hypothesis the `same` that `(diff = v2)` leaves out at line 10: Eq(pattern(v2), rem(add(pattern(v1), sub(65536, pattern(v1))), 65536))
+  hypothesis the hypothesis of the branch `(diff = v2)` at line 10: Eq(sub_wrap(a = v1, b = v1), (v2))
+  hypothesis the `proof` that `.Yes` leaves out at line 12: Less(x0, 174)
+  hypothesis the hypothesis of the branch `.Yes` at line 12: Eq(lt(a = x0, b = 174), Yes)
+  decided
+hole compiler/tests/holes/ok/a_signed_pattern_is_read_as_its_remainder/main.lus:18:5
+  goal Lt(pattern(x), 65536)
+  decided

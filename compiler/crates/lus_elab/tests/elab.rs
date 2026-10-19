@@ -1137,7 +1137,6 @@ fn an_implicit_is_fixed_by_a_later_positional_argument() {
 }
 
 #[test]
-#[ignore = "waits for LUS2002 to list the equation of each side of an `Eq` (lang.md 2.3)"]
 fn an_equation_that_only_waits_is_cannot_infer_with_that_equation() {
     // `Eq` is a `type`, so an equation between two of its instances is one
     // equation for each argument; a declared function would not be taken

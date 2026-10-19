@@ -1,0 +1,35 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "one cell"
+string s1 = "two cells"
+
+function examples_dsame__cell_dmain() -> () total {
+b0():
+    v0 = const 3
+    v1 = slot i64
+    store v1, v0
+    v2 = const 4
+    v3 = slot i64
+    store v3, v2
+    call examples_dsame__cell_dreport(v1, v1)
+    call examples_dsame__cell_dreport(v1, v3)
+    return
+}
+
+function examples_dsame__cell_dreport(v0: ptr nonnull, v1: ptr nonnull) -> () total {
+b0(v0: ptr, v1: ptr):
+    v2 = equal v0, v1 : Dec
+    switch v2 { Yes => b1, No => b2 }
+b1():
+    v3 = string s0
+    v4 = callsymbol puts(v3)
+    jump b3()
+b2():
+    v5 = string s1
+    v6 = callsymbol puts(v5)
+    jump b3()
+b3():
+    return
+}
+
+main = examples_dsame__cell_dmain

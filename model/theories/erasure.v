@@ -23,6 +23,7 @@ From iris.program_logic Require Import language ectx_language ectxi_language.
 From luminus.gpfsl.lang Require Import notation.
 From luminus Require Import memory_map adequacy.
 From luminus.threads Require Import soundness.
+From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 
 (* The lemmas below compute substitutions. *)
@@ -55,6 +56,7 @@ Fixpoint erase_expr (e : expr) : expr :=
   | Alloc a e => Alloc a (erase_expr e)
   | Free e1 e2 => Free (erase_expr e1) (erase_expr e2)
   | RmwAt w op e1 e2 or ow => RmwAt w op (erase_expr e1) (erase_expr e2) or ow
+  | Wide k w e0 e1 e2 => Wide k w (erase_expr e0) (erase_expr e1) (erase_expr e2)
   | NewProph => Skip
   | Resolve e0 _ _ => erase_expr e0
   end.
@@ -63,7 +65,8 @@ Lemma erase_expr_closed X e : is_closed X e → is_closed X (erase_expr e).
 Proof.
   revert e X. fix FIX 1.
   intros [x|f xl e|e el|l|op e|op e1 e2| |e el|e|o e|o e1 e2|e0 e1 e2 orf or ow
-         | | | |a e|e1 e2|w op e1 e2 or ow| |e0 e1 e2] X; simpl; rewrite ?andb_True.
+         | | | |a e|e1 e2|w op e1 e2 or ow|k w e0 e1 e2| |e0 e1 e2] X; simpl;
+    rewrite ?andb_True.
   - done.
   - apply FIX.
   - intros [He Hel]. split; [by apply FIX|]. clear He.
@@ -86,6 +89,7 @@ Proof.
   - apply FIX.
   - intros [??]. split; by apply FIX.
   - intros [??]. split; by apply FIX.
+  - intros [[??]?]. split_and!; by apply FIX.
   - done.
   - intros [[??]?]. by apply FIX.
 Qed.
@@ -124,7 +128,7 @@ Lemma erase_subst x es e :
 Proof.
   revert e. fix FIX 1.
   intros [y|f xl e|e el|l|op e|op e1 e2| |e el|e|o e|o e1 e2|e0 e1 e2 orf or ow
-         | | | |a e|e1 e2|w op e1 e2 or ow| |e0 e1 e2]; simpl.
+         | | | |a e|e1 e2|w op e1 e2 or ow|k w e0 e1 e2| |e0 e1 e2]; simpl.
   - by repeat case_bool_decide.
   - case_bool_decide; by rewrite ?FIX.
   - rewrite FIX. f_equal. induction el as [|e' el IH]; [done|]. simpl. by rewrite FIX IH.
@@ -141,6 +145,7 @@ Proof.
   - done.
   - done.
   - by rewrite FIX.
+  - by rewrite !FIX.
   - by rewrite !FIX.
   - by rewrite !FIX.
   - by repeat case_bool_decide.
@@ -198,6 +203,10 @@ Proof.
 Qed.
 
 (** ** Literals *)
+
+(** A word is a byte where its erasure is: a name is a byte as poison is. *)
+Lemma is_byte_val_erase v : is_byte_val (erase_val v) ↔ is_byte_val v.
+Proof. by destruct v as [[]|]. Qed.
 
 Lemma erase_lit_inv l l' : erase_lit l = l' → l' ≠ LitPoison → l = l'.
 Proof. destruct l; naive_solver. Qed.
@@ -343,10 +352,10 @@ Lemma base_step_erase M 𝓥 e evo e2 efs :
     (map_event erase_val <$> evo) (erase_expr e2) (erase_expr <$> efs).
 Proof.
   destruct 1 as [f xl e e' el Hel Hc Hs|op l l' Hop|op l1 l2 l' Hop|z|i el e Hi Hl|e
-    |a n l Ha Hn Hfits|a n Ha Hn|n l Hn|l v vr o Hrel|l e v o Hv
+    |a n l Ha Hn Hfits|a n Ha Hn|n l Hn|l v vr o Hrel|l e v o Hv Hb
     |l e1 lit1 e2 v2 lito orf or ow Horf Hor How Hv1 Hv2 Hneq Hread
-    |l e1 lit1 e2 v2 lito orf or ow Horf Hor How Hv1 Hv2 Heq Hread
-    |l w op e2 z2 zo zn or ow Hor How Hv2 Hzn Hread| | |]; simpl.
+    |l e1 lit1 e2 v2 lito orf or ow Horf Hor How Hv1 Hv2 Hb Heq Hread
+    |l w op e2 z2 zo zn or ow Hor How Hv2 Hzn Hb Hread| | |]; simpl.
   - apply BetaS.
     + rewrite list_map_fmap. apply Forall_fmap. eapply Forall_impl; [exact Hel|].
       intros ei [v Hv]. eexists. by apply erase_to_val.
@@ -363,18 +372,19 @@ Proof.
   - by constructor.
   - by constructor.
   - rewrite erase_of_val. constructor. destruct Hrel; constructor.
-  - constructor. by apply erase_to_val.
+  - constructor; [by apply erase_to_val|by apply is_byte_val_erase].
   - destruct (lit_neq_erase _ _ Hneq) as [E1 E2].
     eapply (CasFailS _ _ l _ (erase_lit lit1)); [done..| |by apply erase_to_val| | ].
     + by rewrite (erase_to_val _ _ Hv1).
     + by rewrite E1 E2.
     + exact (proj1 (readable_comparable_erase _ _ _ _) Hread).
   - destruct (lit_eq_erase _ _ _ Heq) as [E1 E2].
-    eapply (CasSucS _ _ l _ (erase_lit lit1)); [done..| |by apply erase_to_val| | ].
+    eapply (CasSucS _ _ l _ (erase_lit lit1)); [done..| |by apply erase_to_val
+      |by apply is_byte_val_erase| | ].
     + by rewrite (erase_to_val _ _ Hv1).
     + rewrite E1 E2. by apply lit_eq_map.
     + exact (proj1 (readable_comparable_erase _ _ _ _) Hread).
-  - eapply RmwS; [done|done| |done|].
+  - eapply RmwS; [done|done| |done|done|].
     + by rewrite (erase_to_val _ _ Hv2).
     + exact (proj1 (readable_ints_erase _ _ _ _) Hread).
   - constructor.
@@ -513,10 +523,11 @@ Proof.
       apply erase_val_lit in H as (lr & -> & <-) end.
     rewrite (Hw vw eq_refl) in P' |- *.
     eexists _, (Lit lr), [], 𝑚s, M'. split_and!; [..|exact P']; [done| |done..].
-    eapply CasSucS; [done..| |].
-    + apply lit_eq_unerase. by eapply lit_eq_map.
-    + match goal with H : ∀ t m, _ → _ → ∃ v, _ |- _ =>
-        exact (proj2 (readable_comparable_erase _ _ _ _) H) end.
+    eapply CasSucS; first
+      [ done | by apply is_byte_val_erase
+      | apply lit_eq_unerase; by eapply lit_eq_map
+      | match goal with H : ∀ t m, _ → _ → ∃ v, _ |- _ =>
+          exact (proj2 (readable_comparable_erase _ _ _ _) H) end ].
   - (* The two, of one that succeeds. *)
     repeat match goal with
     | H1 : to_val ?e = Some ?v, H2 : to_val (erase_expr ?e) = Some ?v' |- _ =>
@@ -547,10 +558,11 @@ Proof.
       apply erase_val_lit in H as (lr & -> & <-) end.
     rewrite (Hw vw eq_refl) in P' |- *.
     eexists _, (Lit lr), [], 𝑚s, M'. split_and!; [..|exact P']; [done| |done..].
-    eapply CasSucS; [done..| |].
-    + apply lit_eq_unerase. by eapply lit_eq_map.
-    + match goal with H : ∀ t m, _ → _ → ∃ v, _ |- _ =>
-        exact (proj2 (readable_comparable_erase _ _ _ _) H) end.
+    eapply CasSucS; first
+      [ done | by apply is_byte_val_erase
+      | apply lit_eq_unerase; by eapply lit_eq_map
+      | match goal with H : ∀ t m, _ → _ → ∃ v, _ |- _ =>
+          exact (proj2 (readable_comparable_erase _ _ _ _) H) end ].
   - (* An update in place. *)
     repeat match goal with
     | H1 : to_val ?e = Some ?v, H2 : to_val (erase_expr ?e) = Some ?v' |- _ =>
@@ -616,6 +628,282 @@ Proof.
   simpl in H1. subst. simpl. f_equal. by apply IH.
 Qed.
 
+(** * An access of several cells
+
+    Its bytes are numbers or the pieces of an address, never a name: it
+    has no step on poison, and so none on a name, which the erasure makes
+    poison. What it writes is bytes of that kind, its own erasure. *)
+
+Lemma bytes_number_shape bs z :
+  bytes_number bs = Some z → Forall (λ b, ∃ n, b = LitInt n) bs.
+Proof.
+  revert z. induction bs as [|b bs IH]; intros z; [constructor|].
+  destruct b; simpl; try (intros ?; discriminate).
+  case_decide; [|intros ?; discriminate].
+  destruct (bytes_number bs) eqn:E; [|intros ?; discriminate].
+  intros _. constructor; [by eexists|]. by eapply IH.
+Qed.
+
+(** The bytes a load joins into a word, and the word, are their own
+    erasure, and none is poison. *)
+Lemma bytes_word_shape bs w :
+  bytes_word bs = Some w →
+  Forall (λ b, b ≠ LitPoison ∧ erase_lit b = b) bs ∧ erase_lit w = w.
+Proof.
+  rewrite /bytes_word. destruct (bytes_number bs) as [z|] eqn:E.
+  - intros [= <-]. split; [|done].
+    eapply Forall_impl; [by eapply bytes_number_shape|]. by intros b [n ->].
+  - destruct bs as [|[] bs]; try (intros ?; discriminate).
+    case_decide as H; [|intros ?; discriminate]. intros [= <-]. split; [|done].
+    rewrite H. repeat constructor; discriminate.
+Qed.
+
+Lemma bytes_erase_id bs :
+  Forall (λ b, b ≠ LitPoison ∧ erase_lit b = b) (erase_lit <$> bs) →
+  erase_lit <$> bs = bs.
+Proof.
+  induction bs as [|b bs IH]; [done|]. intros [[Hb _] Hbs]%Forall_cons.
+  rewrite fmap_cons IH //. f_equal. symmetry. by eapply erase_lit_inv.
+Qed.
+
+Lemma lits_erase_id bs : Forall (λ b, erase_lit b = b) bs → erase_lit <$> bs = bs.
+Proof. induction 1; simpl; by f_equal. Qed.
+
+Lemma word_bytes_shape k w ds :
+  word_bytes k w = Some ds → Forall (λ d, erase_lit d = d) ds ∧ erase_lit w = w.
+Proof.
+  destruct w; simpl; try (intros ?; discriminate).
+  - case_decide; [|intros ?; discriminate]. intros [= <-]. subst. repeat constructor.
+  - intros [= <-]. split; [|done]. apply Forall_fmap, Forall_true. done.
+Qed.
+
+Lemma word_bytes_length k w ds : word_bytes k w = Some ds → length ds = k.
+Proof.
+  destruct w; simpl; try case_decide; intros; simplify_eq; subst;
+    [done|by rewrite length_fmap length_seq].
+Qed.
+
+(** The erasure of no step of an expression is an access of several cells:
+    such an access has no step but its own, and a [Resolve] has none. *)
+Lemma erase_wide_no_step M 𝓥 e k w e0 e1 e2 evo e' efs :
+  erase_expr e = Wide k w e0 e1 e2 → base.base_step M 𝓥 e evo e' efs → False.
+Proof. destruct e; simpl; intros Ee S; try discriminate; inversion S. Qed.
+
+Lemma read_events_erase l o bs :
+  map_event erase_val <$> read_events l o bs = read_events l o (erase_lit <$> bs).
+Proof. revert l. induction bs as [|b bs IH]; intros l; [done|].
+  cbn [read_events write_events]. by rewrite fmap_cons IH.
+Qed.
+
+Lemma write_events_erase l o ds :
+  map_event erase_val <$> write_events l o ds = write_events l o (erase_lit <$> ds).
+Proof. revert l. induction ds as [|d ds IH]; intros l; [done|].
+  cbn [read_events write_events]. by rewrite fmap_cons IH.
+Qed.
+
+Lemma update_events_erase l or ow bs ds :
+  map_event erase_val <$> update_events l or ow bs ds =
+  update_events l or ow (erase_lit <$> bs) (erase_lit <$> ds).
+Proof.
+  revert l ds. induction bs as [|b bs IH]; intros l [|d ds]; [done..|].
+  cbn [update_events fmap list_fmap]. by rewrite -IH.
+Qed.
+
+Lemma read_events_unerase evts l o bs' :
+  map_event erase_val <$> evts = read_events l o bs' →
+  ∃ bs, evts = read_events l o bs ∧ erase_lit <$> bs = bs'.
+Proof.
+  revert evts l. induction bs' as [|b' bs' IH]; intros evts l.
+  { intros ->%fmap_nil_inv. by exists []. }
+  destruct evts as [|evt evts]; [done|]. intros H. rewrite fmap_cons in H.
+  cbn [read_events] in H. injection H as He Hs.
+  destruct evt as [| | |l1 mv o1| | | |]; simplify_eq/=.
+  destruct mv as [| |v]; simplify_eq/=.
+  match goal with He : erase_val _ = _ |- _ =>
+    apply erase_val_lit in He as (b & -> & <-) end.
+  destruct (IH _ _ Hs) as (bs & -> & <-). by exists (b :: bs).
+Qed.
+
+Lemma write_events_unerase evts l o ds :
+  map_event erase_val <$> evts = write_events l o ds →
+  Forall2 (λ e e', written e = written e') evts (write_events l o ds) →
+  evts = write_events l o ds.
+Proof.
+  revert evts l. induction ds as [|d ds IH]; intros evts l.
+  { by intros ->%fmap_nil_inv. }
+  destruct evts as [|evt evts]; [done|]. intros H. rewrite fmap_cons in H.
+  cbn [write_events] in H |- *. injection H as He Hs. intros [Hw Hws]%Forall2_cons.
+  destruct evt as [| | | |l1 v o1| | |]; simplify_eq/=. f_equal. by apply IH.
+Qed.
+
+Lemma update_events_unerase evts l or ow bs' ds :
+  length bs' = length ds →
+  map_event erase_val <$> evts = update_events l or ow bs' ds →
+  Forall2 (λ e e', written e = written e') evts (update_events l or ow bs' ds) →
+  ∃ bs, evts = update_events l or ow bs ds ∧ erase_lit <$> bs = bs'.
+Proof.
+  revert evts l ds. induction bs' as [|b' bs' IH]; intros evts l [|d ds] Hl;
+    simplify_eq/=.
+  { intros ->%fmap_nil_inv. by exists []. }
+  destruct evts as [|evt evts]; [done|]. intros H. rewrite fmap_cons in H.
+  cbn [update_events] in H |- *. injection H as He Hs. intros [Hw Hws]%Forall2_cons.
+  destruct evt as [| | | | |l1 vr vw or1 ow1| |]; simplify_eq/=.
+  match goal with He : erase_val _ = _ |- _ =>
+    apply erase_val_lit in He as (b & -> & <-) end.
+  destruct (IH _ _ _ Hl Hs Hws) as (bs & -> & <-). by exists (b :: bs).
+Qed.
+
+Lemma written_reads l o bs :
+  Forall (λ e', ∀ v', written e' = Some v' → erase_val v' = v') (read_events l o bs).
+Proof. revert l. induction bs; intros l; constructor; [done|apply IHbs]. Qed.
+
+Lemma written_writes l o ds :
+  Forall (λ d, erase_lit d = d) ds →
+  Forall (λ e', ∀ v', written e' = Some v' → erase_val v' = v') (write_events l o ds).
+Proof.
+  revert l. induction ds as [|d ds IH]; intros l; [constructor|].
+  intros [Hd Hds]%Forall_cons. constructor; [|by apply IH].
+  intros v' [= <-]. by rewrite /= Hd.
+Qed.
+
+Lemma written_updates l or ow bs ds :
+  Forall (λ d, erase_lit d = d) ds →
+  Forall (λ e', ∀ v', written e' = Some v' → erase_val v' = v')
+    (update_events l or ow bs ds).
+Proof.
+  revert l ds. induction bs as [|b bs IH]; intros l [|d ds]; [intros; constructor..|].
+  intros [Hd Hds]%Forall_cons. constructor; [|by apply IH].
+  intros v' [= <-]. by rewrite /= Hd.
+Qed.
+
+Lemma written_eq_refl evts : Forall2 (λ e e', written e = written e') evts evts.
+Proof. induction evts; by constructor. Qed.
+
+(** An access of several cells, erased, is a step of the erasure. *)
+Lemma wide_step_erase σ 𝓥 k w l0 l1 l2 v σ' 𝓥' :
+  wide_step σ 𝓥 k w l0 l1 l2 v σ' 𝓥' →
+  wide_step (erase_global σ) 𝓥 k w (erase_lit l0) (erase_lit l1) (erase_lit l2)
+    (erase_lit v) (erase_global σ') 𝓥'.
+Proof.
+  destruct 1 as [k o l bs w tms r ts σ' 𝓥' Hk Ho Hl Hag Hs Hts Hw
+    |k o l w bs tms r ts σ' 𝓥' Hk Ho Hb Hag Hs Hts
+    |k orf or ow l e d bs ds w tms r ts σ' 𝓥' Hk Hf Hr Hw' Hl Hd Hdrf Hag Hs Hts Hw Hne
+    |k orf or ow l e d bs ds w tms r ts σ' 𝓥' Hk Hf Hr Hw' Hl Hd Hag Hs Hts Hw Heq
+    |k op or ow l z2 bs ds zo zn tms r ts σ' 𝓥' Hk Hr Hw' Hl Hz Hop Hd Hag Hs Hts];
+    simpl.
+  - destruct (bytes_word_shape _ _ Hw) as [Hbs Ew].
+    eapply (WideLoadS _ _ _ _ _ bs); [done..|by apply (cells_agree_map erase_val)| |done|].
+    + apply (mem_steps_map erase_val) in Hs. rewrite read_events_erase in Hs.
+      rewrite lits_erase_id in Hs; [done|].
+      eapply Forall_impl; [exact Hbs|]. by intros b [_ ?].
+    + by rewrite Ew.
+  - destruct (word_bytes_shape _ _ _ Hb) as [Hds Ew]. rewrite Ew.
+    eapply WideStoreS; [done|done|exact Hb|by apply (cells_agree_map erase_val)| |done].
+    apply (mem_steps_map erase_val) in Hs. rewrite write_events_erase in Hs.
+    by rewrite lits_erase_id in Hs.
+  - destruct (bytes_word_shape _ _ Hw) as [Hbs Ew].
+    destruct (word_bytes_shape _ _ _ Hd) as [Hds Ed].
+    destruct (lit_neq_erase _ _ Hne) as [Ee _]. rewrite Ee Ed Ew.
+    eapply (WideCasFailS _ _ _ _ _ _ _ _ _ bs ds); [done..| | | |done|done|done].
+    + intros i Hi. by apply (drf_pre_write_map erase_val), Hdrf.
+    + by apply (cells_agree_map erase_val).
+    + apply (mem_steps_map erase_val) in Hs. rewrite read_events_erase in Hs.
+      rewrite lits_erase_id in Hs; [done|].
+      eapply Forall_impl; [exact Hbs|]. by intros b [_ ?].
+  - destruct (bytes_word_shape _ _ Hw) as [Hbs Ew].
+    destruct (word_bytes_shape _ _ _ Hd) as [Hds Ed].
+    destruct (lit_eq_erase _ _ _ Heq) as [Ee _]. rewrite Ee Ed Ew.
+    eapply (WideCasSucS _ _ _ _ _ _ _ _ _ bs ds); [done..|by apply (cells_agree_map erase_val)| |done|done|].
+    + apply (mem_steps_map erase_val) in Hs. rewrite update_events_erase in Hs.
+      rewrite (lits_erase_id ds) // lits_erase_id in Hs; [done|].
+      eapply Forall_impl; [exact Hbs|]. by intros b [_ ?].
+    + by apply (lit_eq_map erase_val).
+  - destruct (word_bytes_shape _ _ _ Hd) as [Hds _].
+    have Hbs := bytes_number_shape _ _ Hz.
+    eapply (WideRmwS _ _ _ _ _ _ _ _ bs ds); [done..|by apply (cells_agree_map erase_val)| |done].
+    apply (mem_steps_map erase_val) in Hs. rewrite update_events_erase in Hs.
+    rewrite (lits_erase_id ds) // lits_erase_id in Hs; [done|].
+    eapply Forall_impl; [exact Hbs|]. by intros b [n ->].
+Qed.
+
+(** Back: an access of several cells of the erasure, where the original
+    has one, is the erasure of an access of the original. The original fixes
+    the operands, which are their own erasure. *)
+Lemma wide_step_unerase σ 𝓥 k w l0 l1 l2 v0 σ0 𝓥0 v' σ2' 𝓥2 :
+  wide_step σ 𝓥 k w l0 l1 l2 v0 σ0 𝓥0 →
+  wide_step (erase_global σ) 𝓥 k w (erase_lit l0) (erase_lit l1) (erase_lit l2)
+    v' σ2' 𝓥2 →
+  ∃ v σ2, wide_step σ 𝓥 k w l0 l1 l2 v σ2 𝓥2 ∧ erase_lit v = v' ∧
+    erase_global σ2 = σ2'.
+Proof.
+  intros W S.
+  (* The operands of the original are their own erasure. *)
+  have [E0 [E1 E2]] : erase_lit l0 = l0 ∧ erase_lit l1 = l1 ∧ erase_lit l2 = l2.
+  { destruct W.
+    all: repeat match goal with
+      | H : word_bytes _ _ = Some _ |- _ =>
+          destruct (word_bytes_shape _ _ _ H) as [_ ?]; clear H
+      | H : lit_neq _ _ |- _ => destruct (lit_neq_erase _ _ H) as [? _]; clear H
+      | H : lit_eq _ _ _ |- _ => destruct (lit_eq_erase _ _ _ H) as [? _]; clear H
+      end.
+    all: by split_and!. }
+  rewrite E0 E1 E2 in S. clear W.
+  destruct S as [k o l bs' w' tms r ts σ' 𝓥' Hk Ho Hl Hag Hs Hts Hw
+    |k o l w' ds tms r ts σ' 𝓥' Hk Ho Hb Hag Hs Hts
+    |k orf or ow l e d bs' ds w' tms r ts σ' 𝓥' Hk Hf Hr Hw' Hl Hd Hdrf Hag Hs Hts Hw Hne
+    |k orf or ow l e d bs' ds w' tms r ts σ' 𝓥' Hk Hf Hr Hw' Hl Hd Hag Hs Hts Hw Heq
+    |k op or ow l z2 bs' ds zo zn tms r ts σ' 𝓥' Hk Hr Hw' Hl Hz Hop Hd Hag Hs Hts].
+  - destruct (mem_steps_unmap erase_val _ _ _ _ _ _ _ Hs (written_reads _ _ _))
+      as (evts & σ2 & Hev & _ & <- & Hs').
+    destruct (read_events_unerase _ _ _ _ Hev) as (bs & -> & <-).
+    destruct (bytes_word_shape _ _ Hw) as [Hbs Ew].
+    have Ebs := bytes_erase_id bs Hbs. rewrite Ebs in Hw Hl.
+    exists w', σ2. split_and!; [|done|done].
+    eapply WideLoadS; [done|done|exact Hl|by apply (cells_agree_map erase_val)
+      |exact Hs'|done|done].
+  - destruct (word_bytes_shape _ _ _ Hb) as [Hds _].
+    destruct (mem_steps_unmap erase_val _ _ _ _ _ _ _ Hs (written_writes _ _ _ Hds))
+      as (evts & σ2 & Hev & Hws & <- & Hs').
+    rewrite (write_events_unerase _ _ _ _ Hev Hws) in Hs'.
+    exists LitPoison, σ2. split_and!; [|done|done].
+    eapply WideStoreS; [done|done|exact Hb|by apply (cells_agree_map erase_val)|exact Hs'|done].
+  - destruct (mem_steps_unmap erase_val _ _ _ _ _ _ _ Hs (written_reads _ _ _))
+      as (evts & σ2 & Hev & _ & <- & Hs').
+    destruct (read_events_unerase _ _ _ _ Hev) as (bs & -> & <-).
+    destruct (bytes_word_shape _ _ Hw) as [Hbs Ew].
+    have Ebs := bytes_erase_id bs Hbs. rewrite Ebs in Hw Hl.
+    exists w', σ2. split_and!; [|done|done].
+    eapply WideCasFailS; [done..|exact Hl|exact Hd| | |exact Hs'
+      |done|done|done].
+    + intros i Hi. by apply (drf_pre_write_map erase_val), Hdrf.
+    + by apply (cells_agree_map erase_val).
+  - destruct (word_bytes_shape _ _ _ Hd) as [Hds _].
+    destruct (mem_steps_unmap erase_val _ _ _ _ _ _ _ Hs (written_updates _ _ _ _ _ Hds))
+      as (evts & σ2 & Hev & Hws & <- & Hs').
+    have Hlen : length bs' = length ds.
+    { apply word_bytes_length in Hd. lia. }
+    destruct (update_events_unerase _ _ _ _ _ _ Hlen Hev Hws) as (bs & -> & <-).
+    destruct (bytes_word_shape _ _ Hw) as [Hbs Ew].
+    have Ebs := bytes_erase_id bs Hbs. rewrite Ebs in Hw Hl.
+    exists w', σ2. split_and!; [|done|done].
+    eapply WideCasSucS; [done..|exact Hl|exact Hd
+      |by apply (cells_agree_map erase_val)|exact Hs'|done|done|].
+    by apply (lit_eq_map erase_val).
+  - destruct (word_bytes_shape _ _ _ Hd) as [Hds _].
+    destruct (mem_steps_unmap erase_val _ _ _ _ _ _ _ Hs (written_updates _ _ _ _ _ Hds))
+      as (evts & σ2 & Hev & Hws & <- & Hs').
+    have Hlen : length bs' = length ds.
+    { apply word_bytes_length in Hd. lia. }
+    destruct (update_events_unerase _ _ _ _ _ _ Hlen Hev Hws) as (bs & -> & <-).
+    have Ebs : erase_lit <$> bs = bs.
+    { apply bytes_erase_id. eapply Forall_impl; [by eapply bytes_number_shape|].
+      by intros b [n ->]. }
+    rewrite Ebs in Hz Hl.
+    exists (LitInt zo), σ2. split_and!; [|done|done].
+    eapply WideRmwS; [done|done|done|exact Hl|exact Hz|exact Hop|exact Hd
+      |by apply (cells_agree_map erase_val)|exact Hs'|done].
+Qed.
+
 (** A step of memory of a thread, erased, is a step of its erasure. *)
 Lemma nopro_step_erase e1 σ κ e2 σ2 efs :
   nopro_lang.base_step e1 σ κ e2 σ2 efs →
@@ -623,7 +911,8 @@ Lemma nopro_step_erase e1 σ κ e2 σ2 efs :
     (erase_global σ2) (erase_thread <$> efs).
 Proof.
   destruct 1 as [σ 𝓥 e e' efs BaseStep ForkViews
-    |σ 𝓥 𝓝' 𝓥' M' 𝓢' ot 𝑚s e evt e' efs NoFork ExprStep PStep SCPre DRFPost DRFPre].
+    |σ 𝓥 𝓝' 𝓥' M' 𝓢' ot 𝑚s e evt e' efs NoFork ExprStep PStep SCPre DRFPost DRFPre
+    |σ 𝓥 k w l0 l1 l2 v σ' 𝓥' WideStep].
   - apply base_step_erase in BaseStep. simpl in BaseStep.
     apply nopro_lang.pure_step.
     + rewrite -list_fmap_compose. rewrite -list_fmap_compose in BaseStep.
@@ -643,6 +932,7 @@ Proof.
       apply drf_pre_map. eapply (DRFPre evt2 e2 ((λ e, mkExpr e 𝓥) <$> efs2));
         [|exact P2o].
       by rewrite expr_exprs_mk.
+  - apply nopro_lang.wide_base_step. by apply wide_step_erase.
 Qed.
 
 (** A step of memory of the erasure of a thread that has a step of memory
@@ -654,11 +944,29 @@ Lemma nopro_step_unerase e1 σ κ0 e20 σ20 efs0 κ' e2' σ2' efs' :
     erase_thread e2 = e2' ∧ erase_global σ2 = σ2' ∧ erase_thread <$> efs = efs'.
 Proof.
   intros W S. destruct e1 as [e 𝓥].
-  have [evo0 [e20' [efs0' W']]] : ∃ evo e2 efs, base.base_step σ.(mem) 𝓥 e evo e2 efs.
-  { inversion W; subst; eauto. }
+  assert ((∃ evo e2 efs, base.base_step σ.(mem) 𝓥 e evo e2 efs) ∨
+    (∃ k w l0 l1 l2, e = Wide k w (Lit l0) (Lit l1) (Lit l2) ∧
+      ∃ v σ0 𝓥0, wide_step σ 𝓥 k w l0 l1 l2 v σ0 𝓥0))
+    as [(evo0 & e20' & efs0' & W')|(k & w & l0 & l1 & l2 & -> & v0 & σ0 & 𝓥0 & WS)].
+  { inversion W; subst; [(left; eauto)..|right; eauto 10]. }
+  2:{ simpl in S.
+    inversion S as [????? BaseStep|????????????? ExprStep
+      |σ' 𝓥' k' w' l0' l1' l2' v' σ'' 𝓥'' WS']; subst.
+    - inversion BaseStep.
+    - inversion ExprStep.
+    - destruct (wide_step_unerase _ _ _ _ _ _ _ _ _ _ _ _ _ WS WS')
+        as (v & σ2 & WS2 & <- & <-).
+      exists (mkExpr (Lit v) 𝓥''), σ2, [].
+      split_and!; [by apply nopro_lang.wide_base_step|done|done|done]. }
   inversion S as [σ' 𝓥' e' e'' efs'' BaseStep ForkViews
     |σ' 𝓥' 𝓝' 𝓥'' M'' 𝓢' ot 𝑚s' e' evt' e'' efs'' NoFork ExprStep PStep SCPre
-      DRFPost DRFPre]; subst.
+      DRFPost DRFPre
+    |σ' 𝓥' k w l0 l1 l2 v σ'' 𝓥'' WS']; subst.
+  3:{ exfalso. match goal with
+      | H : erase_expr e = _ |- _ => exact (erase_wide_no_step _ _ _ _ _ _ _ _ _ _ _ H W')
+      | H : _ = erase_expr e |- _ =>
+          exact (erase_wide_no_step _ _ _ _ _ _ _ _ _ _ _ (eq_sym H) W')
+      end. }
   - destruct (base_step_unerase_pure _ _ _ _ _ _ _ _ W' BaseStep)
       as (e2 & efs & Sb & <- & Hefs).
     exists (mkExpr e2 𝓥), σ, ((λ e, mkExpr e (nopro_lang.forkView 𝓥)) <$> efs).
@@ -744,7 +1052,7 @@ Proof.
       as (e2 & σ2 & efs & S' & <- & <- & <-).
     exists [], e2, (mkPState σ2 ps), efs. split; [|done]. by apply (nopro_lang.mem_step _ _ [] _ _ _ ps S').
   - apply (MEM NewProph) in S as (σ2' & -> & S).
-    inversion S as [????? BaseStep ForkViews|????????????? ExprStep]; subst.
+    inversion S as [????? BaseStep ForkViews|????????????? ExprStep|]; subst.
     + inversion BaseStep; subst. simplify_eq/=.
       destruct efs'; [|done].
       exists [], (mkExpr (Lit (LitProph p)) 𝓥), (mkPState σ ({[p]} ∪ ps)), [].
@@ -754,7 +1062,10 @@ Proof.
     destruct (nopro_step_unerase _ _ _ _ _ _ _ _ _ _ MemStep S)
       as ([e2 𝓥2] & σ2 & efs2 & S' & <- & <- & <-).
     have [v2 Hv2] : is_Some (to_val e2).
-    { inversion MemStep; inversion S'; subst; by eapply base_step_val. }
+    { inversion S'; subst; [| |by eexists]; inversion MemStep; subst;
+        try by eapply base_step_val.
+      all: match goal with H : base.base_step _ _ (Wide _ _ _ _ _) _ _ _ |- _ =>
+        inversion H end. }
     apply of_to_val in Hv2 as <-.
     exists [(p, (v2, w))], (mkExpr (of_val v2) 𝓥2), (mkPState σ2 ps), efs2.
     split; [by apply (nopro_lang.resolve_step _ _ _ _ _ _ _ _ [])|done].

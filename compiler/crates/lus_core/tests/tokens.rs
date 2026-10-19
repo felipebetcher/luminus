@@ -311,12 +311,13 @@ impl World {
         self.c.b.app(head, &[cap, data])
     }
 
-    /// `(cap: 0 u64, data: Block(cap))`, the type of the cell of `data`.
+    /// `(cap: 0 u64, self: Block(cap))`, the type of the cell of `data`: a
+    /// some-type, with the field as its value.
     fn data_cell(&mut self) -> TermId {
         let cap = self.c.b.written(Written::Ghost, "cap", self.c.u64_ty);
         let under_cap = self.c.b.var(0);
         let data_ty = self.c.call(self.block, &[under_cap]);
-        let data = self.c.b.written(Written::None, "data", data_ty);
+        let data = self.c.b.written(Written::None, "self", data_ty);
         self.c.b.tuple_ty(&[cap, data])
     }
 
@@ -326,7 +327,7 @@ impl World {
         self.c.b.tuple(ty, &[cap, data])
     }
 
-    /// `(n: 0 u64, value: Buffer(n))`: a buffer with its parameter left
+    /// `(n: 0 u64, self: Buffer(n))`: a buffer with its parameter left
     /// out, which is what a cell of a buffer holds.
     fn some_buffer(&mut self) -> TermId {
         let n = self.c.b.written(Written::Ghost, "n", self.c.u64_ty);
@@ -2208,6 +2209,9 @@ fn a_type_splits_when_every_token_it_holds_has_a_part() {
     let access = w.c.access_of(u64_ty, at, empty, one);
     let (at, heap, one) = (w.c.b.var(0), w.c.b.global(w.c.heap), w.c.b.whole());
     let alloc = w.c.call(w.c.alloc, &[u64_ty, at, heap, one]);
+    // A shell has a part and holds no token (`lang.md` 3.7).
+    let (at, empty, half) = (w.c.b.var(0), w.c.uninit_of(u64_ty), w.c.b.part(1, 2));
+    let shell = w.c.shell_of(u64_ty, at, empty, half);
     let address = w.c.ref_of(u64_ty);
     let x = w.c.b.written(Written::None, "x", u64_ty);
     let function = w.c.b.pi(&[x], token);
@@ -2226,6 +2230,7 @@ fn a_type_splits_when_every_token_it_holds_has_a_part() {
         (address, address, Splits::Yes),
         (access, address, Splits::Yes),
         (alloc, address, Splits::Yes),
+        (shell, address, Splits::Yes),
         (owner, address, Splits::Yes),
         (function, address, Splits::Yes),
         (token, address, no_part.clone()),
@@ -2279,5 +2284,49 @@ fn a_type_variable_splits_by_its_sort_or_by_a_hypothesis() {
         let (store, signature, _) = cx.into_parts();
         w.c.b.store = store;
         w.c.b.signature = signature;
+    }
+}
+
+/// A family of facts is a fact of the form of the judgment (`lang.md`
+/// section 3): `each: function (n: u64) -> Splits(F(n))` says it of `F(x)`
+/// for any `x`, read at the instance matching finds. It says nothing of a
+/// type that is no instance of `F`.
+#[test]
+fn a_family_of_facts_splits_each_instance_it_names() {
+    let mut w = World::new();
+    let u64_ty = w.c.u64_ty;
+    // Under [F: function (n: u64) -> tracked Type, x: u64].
+    let n = w.c.b.written(Written::None, "n", u64_ty);
+    let tracked = w.c.b.sort_of(SortClass::Tracked);
+    let family = w.c.b.pi(&[n], tracked);
+    // `function (n: u64) -> Splits(F(n))` under [F, x]: `F` is index 2 under
+    // `n`.
+    let n = w.c.b.written(Written::None, "n", u64_ty);
+    let (f, bound) = (w.c.b.var(2), w.c.b.var(0));
+    let at_n = w.c.b.app(f, &[bound]);
+    let says = w.c.call(w.c.splits, &[at_n]);
+    let each = w.c.b.pi(&[n], says);
+    // `F(x)`, and `(first: F(x))`, under [F, x].
+    let (f, x) = (w.c.b.var(1), w.c.b.var(0));
+    let at_x = w.c.b.app(f, &[x]);
+    let first = w.c.b.written(Written::None, "first", at_x);
+    let pair = w.c.b.tuple_ty(&[first]);
+    let mut levels = w.c.b.level_graph();
+    let mut cx = w.c.b.take_cx();
+    let env = Env::empty()
+        .push(Value::var(Lvl(0)))
+        .push(Value::var(Lvl(1)));
+    let types = [
+        ok(eval(&cx, &Env::empty(), family)),
+        ok(eval(&cx, &Env::empty(), u64_ty)),
+    ];
+    let locals = class::Locals::Types(&types);
+    let known = [ok(eval(&cx, &env, each))];
+    for ty in [at_x, pair] {
+        let value = ok(eval(&cx, &env, ty));
+        let found = ok(splits(&mut cx, &mut levels, locals, &value, &[]));
+        assert_eq!(found, Splits::No(NoPart::Unknown));
+        let found = ok(splits(&mut cx, &mut levels, locals, &value, &known));
+        assert_eq!(found, Splits::Yes);
     }
 }

@@ -193,6 +193,27 @@ Print Assumptions base_lifting.pure_eq_piece.
 Print Assumptions base_lifting.iwp_rmw_at_sc.
 Print Assumptions base_lifting.iwp_rmw_byte_sc.
 
+(** A cell holds a byte: the steps of a write ask one, so a cell of the
+    logic and every word of a value is one. *)
+From luminus Require wide.
+From luminus.invariants Require tokens.
+Print Assumptions lang.write_base_step.
+Print Assumptions lang.update_base_step.
+Print Assumptions base_lifting.iwp_write_sc.
+Print Assumptions base_lifting.iwp_cas_sc.
+Print Assumptions base_lifting.iwp_rmw_sc.
+Print Assumptions machine.cell_byte.
+Print Assumptions machine.cells_bytes.
+Print Assumptions machine.cells_vec_acc.
+Print Assumptions machine.store_spec.
+Print Assumptions machine.copy_spec.
+Print Assumptions wide.mem_int_bytes.
+Print Assumptions wide.mem_loc_bytes.
+Print Assumptions types.owned_proper_bytes.
+Print Assumptions instructions.store_one.
+Print Assumptions instructions.read_u64.
+Print Assumptions tokens.access_u8_own.
+
 (** The integers of every width, and the operations of [machine.lus]. *)
 From luminus Require widths.
 Print Assumptions widths.int_nat.

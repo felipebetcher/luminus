@@ -227,6 +227,25 @@ fn a_token_found_fixes_a_binder_before_its_default() {
     );
 }
 
+/// Of an erased callee too: the expected type fixes `k`, and its default is
+/// not put in. Where nothing fixes it, the call gets the default.
+#[test]
+fn the_expected_type_fixes_a_binder_of_an_erased_callee_before_its_default() {
+    let key = "Key = type (k: Nat) { Key };\n\
+               make = function (k: Nat = .Zero) -> Key(k) { .Key };\n";
+    passes(&format!(
+        "{key}one = function () -> Key(.Succ(.Zero)) {{\n\
+         \x20   make()\n\
+         }};\n"
+    ));
+    passes(&format!(
+        "{key}zero = function () -> Key(.Zero) {{\n\
+         \x20   made = make();\n\
+         \x20   made\n\
+         }};\n"
+    ));
+}
+
 /// Where nothing fixes the binder the call gets the default: `free()` gives
 /// a `Mask(.Zero)`.
 #[test]

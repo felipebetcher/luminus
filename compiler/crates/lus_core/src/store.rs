@@ -40,6 +40,11 @@ pub enum Evidence {
     /// which answer for the parts the rules do not decide. It is checked
     /// again by running the judgment under those facts.
     Objective,
+    /// A `NoMask` goal, decided by reading the type with the walk of what a
+    /// type mentions (`lang.md` 4.8). The hypotheses of the decision are the
+    /// facts `NoMask` in scope, which answer for the parts the rules do not
+    /// decide. It is checked again by running the judgment under those facts.
+    NoMask,
     /// A goal `Lt(depth(P), level)`, decided by reading `P` (`lang.md`
     /// 3.6): the evidence of `Lt(bound, level)` for each bound that `P`
     /// reaches, in the order the judgment gives them, and of `Lt(0, level)`

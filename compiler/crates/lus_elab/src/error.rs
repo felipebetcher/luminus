@@ -59,12 +59,20 @@ pub enum ElabError {
     Bind(Box<Unbound>),
 }
 
-/// A call that is no term and that no binding holds yet.
+/// A part of a statement that has to be bound in front of it and that no
+/// binding holds yet: a call that is no term, or a block, a `match` or a
+/// loop inside an expression (`lang.md` 2.7).
 pub struct Unbound {
-    /// The call.
+    /// The call or the construct.
     pub call: lus_syntax::ast::ExprId,
-    /// The error where nothing can bind the call in front.
+    /// The error where nothing can bind it in front.
     pub otherwise: Diagnostic,
+    /// The error the construct gave where it stood, which is the error
+    /// where nothing can bind it in front.
+    pub failed: Option<Box<ElabError>>,
+    /// Whether the point it stands in binds it: the retry of the statement
+    /// then elaborates the statement again with it in front.
+    pub owned: bool,
 }
 
 /// A cast of `lang.md` 3.4 whose equation did not hold: the mismatch the value
@@ -172,7 +180,10 @@ impl Ctx<'_> {
             ElabError::Core(error) => Some(core_error(error, at)),
             ElabError::NotChecked(_) => None,
             ElabError::Move(made) => Some(made.otherwise.clone()),
-            ElabError::Bind(unbound) => Some(unbound.otherwise.clone()),
+            ElabError::Bind(unbound) => match &unbound.failed {
+                Some(failed) => self.made(failed, at),
+                None => Some(unbound.otherwise.clone()),
+            },
         }
     }
 

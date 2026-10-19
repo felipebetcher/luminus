@@ -49,10 +49,11 @@ use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{
     Kind, NotInFragment, Translated, int_order, is_int, is_part, translate, translate_empty,
 };
+use lus_core::check::nosize::is_fact_of;
 use lus_core::check::nosize::{NoSize, SizeReason, covers, is_hypothesis, no_size};
 use lus_core::check::typing::{Locals, field_type, type_of};
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert, full_cells};
-use lus_core::depth::{Reach, depth_of, reaches};
+use lus_core::depth::{NoMask, Reach, depth_of, no_mask, no_mask_of, reaches};
 use lus_core::error::CoreError;
 use lus_core::eval::{
     Cx, SavedDefs, Unfolding, close_body, eval_at, force, force_at_with, open_telescope, project,
@@ -107,6 +108,8 @@ pub enum GoalKind {
     Depth,
     /// `Splits`: LUS4019.
     Parts,
+    /// `NoMask`: LUS4025.
+    Masks,
     /// `Valid`: LUS3005.
     Bytes,
     /// `Filled`: LUS4005.
@@ -123,6 +126,7 @@ impl GoalKind {
             GoalKind::Objective => codes::OBJECTIVE_FAILS,
             GoalKind::Depth => codes::DEPTH_NOT_BELOW_A_LEVEL,
             GoalKind::Parts => codes::ACCESS_NOT_WHOLE,
+            GoalKind::Masks => codes::MASK_OR_OPEN_INVARIANT_STORED,
             GoalKind::Bytes => codes::VALID_FAILS,
             GoalKind::Cells => codes::CELL_NOT_FULL,
         }
@@ -829,6 +833,7 @@ impl Decide<'_> {
             Some(Shape::Splits(ty)) => self.splits_hole(cx, levels, &scope, &ty, closed)?,
             Some(Shape::Lex(args)) => self.lex_hole(cx, levels, &scope, &args)?,
             Some(Shape::Objective(ty)) => self.objective_hole(cx, levels, &scope, &ty, closed)?,
+            Some(Shape::NoMask(ty)) => self.no_mask_hole(cx, levels, &scope, &ty, closed)?,
             Some(Shape::Depth { of, level }) => {
                 self.depth_hole(cx, levels, &scope, (&of, &level), closed)?
             }
@@ -2305,10 +2310,11 @@ impl Decide<'_> {
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
         let mut facts = Vec::new();
         let mut known = Vec::new();
+        let former = cx.signature().builtins().objective;
         for fact in &scope.facts {
-            if let Some(of) = objective_of(cx, &fact.ty, 0)? {
+            if is_fact_of(cx, former, &fact.ty, 0)? {
                 facts.push(fact.term);
-                known.push(of);
+                known.push(fact.ty.clone());
             }
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
@@ -2356,6 +2362,69 @@ impl Decide<'_> {
         })))
     }
 
+    /// A goal `NoMask(S)` (`lang.md` 4.8), decided by looking at `S` with the
+    /// walk of what a type mentions. A fact `NoMask` in scope answers for the
+    /// part the rules do not decide, so every one of them is stored with the
+    /// decision.
+    fn no_mask_hole(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        ty: &Value,
+        closed: TermId,
+    ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
+        let mut facts = Vec::new();
+        let mut known = Vec::new();
+        let former = cx.signature().builtins().no_mask;
+        for fact in &scope.facts {
+            if is_fact_of(cx, former, &fact.ty, 0)? {
+                facts.push(fact.term);
+                known.push(fact.ty.clone());
+            }
+        }
+        let locals = lus_core::class::Locals::Types(&scope.types);
+        let (decided, part) = match no_mask(cx, levels, locals, ty, &known)? {
+            NoMask::Yes => {
+                return Ok(Ok(decided_meta(
+                    cx,
+                    scope,
+                    closed,
+                    &facts,
+                    Evidence::NoMask,
+                )?));
+            }
+            NoMask::No(part) => (true, part),
+            NoMask::Open(part) => (false, part),
+        };
+        let shown = self.show(cx, scope, ty)?;
+        let (held, stands) = self.shown_part(cx, scope, &part)?;
+        let message = match decided {
+            true if held == shown => format!(
+                "`{shown}` is a mask or an open invariant, which is a binder or a result of a \
+                 function, and nothing else"
+            ),
+            true => format!(
+                "`{shown}` mentions `{held}`{stands}: a mask or an open invariant is a binder \
+                 or a result of a function, and nothing else"
+            ),
+            false => format!(
+                "nothing says that `{held}`{stands} mentions no mask: a fact `NoMask({held})` \
+                 in scope decides it"
+            ),
+        };
+        let mut data = vec![("type", Data::str(shown)), ("mention", Data::str(held))];
+        if !part.path.is_empty() {
+            data.push(("path", Data::str(self.path_text(&part.path))));
+        }
+        Ok(Err(Box::new(HoleError {
+            code: codes::MASK_OR_OPEN_INVARIANT_STORED,
+            message,
+            data,
+            notes: Vec::new(),
+        })))
+    }
+
     /// A part of a type as LUS3007 shows it: the part, under the names of
     /// the fields before it, and where it stands.
     fn shown_part(
@@ -2396,8 +2465,7 @@ impl Decide<'_> {
         let mut facts = Vec::new();
         let mut known = Vec::new();
         for fact in &scope.facts {
-            let forced = force_at_with(cx, fact.ty.clone(), 0, Unfolding::No)?;
-            if matches!(forced, Value::Rigid(Head::Global(id), _) if Some(id) == splits) {
+            if is_fact_of(cx, splits, &fact.ty, 0)? {
                 facts.push(fact.term);
                 known.push(fact.ty.clone());
             }
@@ -2685,7 +2753,7 @@ impl Decide<'_> {
         let hint = if refuting {
             Vec::new()
         } else {
-            goal_facts(translated)
+            translated.goal.clone()
         };
         match decide_within(&translated.problem, &hint, self.budget) {
             Decision::Proved(certificate) => {
@@ -3482,7 +3550,10 @@ impl Decide<'_> {
             let parameter = at.checked_sub(held)?;
             scope.facts.get(scope.held.checked_add(parameter)?)
         };
-        let goal: Vec<u32> = goal_facts(translated);
+        // The report reads every fact that names no hypothesis, those that
+        // say what a head means included, so it names more than the goal's
+        // component.
+        let goal: Vec<u32> = unnamed_facts(translated);
         let mut wanted: Vec<lus_core::arith::linear::Unknown> = Vec::new();
         for at in &goal {
             let Some(fact) = translated.problem.facts.get(*at as usize) else {
@@ -4124,13 +4195,9 @@ fn refining_env(cx: &Cx, depth: Lvl) -> Env {
     env
 }
 
-/// Which facts of a problem the negated goal left, which is the component the
-/// search reads first (`lang.md` 3.1).
-///
-/// A fact that only says what an interpreted head means carries no hypothesis
-/// either, so it is named here as well: it can only make the component the
-/// goal sits in larger, never smaller.
-fn goal_facts(translated: &Translated) -> Vec<u32> {
+/// The facts of a problem that name no hypothesis: those the negated goal
+/// left, and those that say what an interpreted head means.
+fn unnamed_facts(translated: &Translated) -> Vec<u32> {
     translated
         .facts
         .iter()
@@ -5385,6 +5452,8 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         }
         // `Splits` is declared the same way (`lang.md` 3.7).
         Value::Rigid(Head::Global(id), _) if builtins.splits == Some(id) => Some(GoalKind::Parts),
+        // And so is `NoMask` (`lang.md` 4.8).
+        Value::Rigid(Head::Global(id), _) if builtins.no_mask == Some(id) => Some(GoalKind::Masks),
         // And so is `Valid` (`lang.md` 3.5).
         Value::Rigid(Head::Global(id), _) if builtins.valid == Some(id) => Some(GoalKind::Bytes),
         // And `Kept`, its premise below part 1.
@@ -5464,6 +5533,8 @@ enum Shape {
     Lex(Box<[Value; 6]>),
     /// `Objective(P)`.
     Objective(Value),
+    /// `NoMask(S)`.
+    NoMask(Value),
     /// `Lt(depth(P), level)`.
     Depth { of: Value, level: Value },
     /// `Valid(T, bytes)`.
@@ -5487,6 +5558,18 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
                 return Ok(None);
             };
             let inner = inner.clone();
+            // `Not(P)` of a `P` that is no comparison, a `Not` or `Empty`, is
+            // a goal of function type: `P` is a hypothesis and the goal is
+            // `Empty` (`lang.md` 3.1).
+            let inner_folded = force_at_with(cx, inner.clone(), 0, Unfolding::No)?;
+            let negation = matches!(
+                global_call(&inner_folded),
+                Some((id, _)) if builtins.not == Some(id)
+            );
+            let inner_forced = force_at_with(cx, inner.clone(), 0, Unfolding::Yes)?;
+            if negation || is_empty_type(cx, &inner_forced) {
+                return Ok(None);
+            }
             return Ok(match shape_of(cx, &inner, rec.saturating_add(1))? {
                 // `Not(Le(a, b))` and `Not(Eq(Nat, a, b))` are read as
                 // inequalities (`lang.md` 3.1).
@@ -5564,6 +5647,9 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
         ref forced @ Value::Rigid(Head::Global(id), _) if builtins.objective == Some(id) => {
             Ok(objective_of(cx, forced, 0)?.map(Shape::Objective))
         }
+        ref forced @ Value::Rigid(Head::Global(id), _) if builtins.no_mask == Some(id) => {
+            Ok(no_mask_of(cx, forced, 0)?.map(Shape::NoMask))
+        }
         ref forced @ Value::Rigid(Head::Global(id), _) if builtins.valid == Some(id) => {
             Ok(valid_of(cx, forced, 0)?.map(|(ty, bytes)| Shape::Valid(ty, bytes)))
         }
@@ -5586,6 +5672,7 @@ fn kind_of(shape: &Shape) -> GoalKind {
         Shape::Objective(_) => GoalKind::Objective,
         Shape::Depth { .. } => GoalKind::Depth,
         Shape::Splits(_) => GoalKind::Parts,
+        Shape::NoMask(_) => GoalKind::Masks,
         Shape::Valid(..) | Shape::Kept(..) => GoalKind::Bytes,
         Shape::Filled(..) => GoalKind::Cells,
     }

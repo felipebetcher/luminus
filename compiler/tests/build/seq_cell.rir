@@ -1,0 +1,51 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+symbol exit(int)
+string s0 = "5 is swapped for 9"
+string s1 = "9 is not 5, and stays"
+
+function examples_dseq__cell_dmain() -> () {
+b0():
+    v0 = const 0
+    v1 = slot i64
+    store v1, v0
+    v2 = const 5
+    atomicstore seqcst v1, v2
+    v3 = const 5
+    v4 = const 9
+    v5, v6 = atomicexchange seqcst seqcst v1, v3, v4 : Dec
+    switch v6 { Yes => b1, No => b2 }
+b1():
+    v7 = string s0
+    v8 = callsymbol puts(v7)
+    jump b3()
+b2():
+    unreachable
+b3():
+    v9 = const 5
+    v10 = const 1
+    v11, v12 = atomicexchange seqcst seqcst v1, v9, v10 : Dec
+    switch v12 { Yes => b4, No => b5 }
+b4():
+    unreachable
+b5():
+    v13 = string s1
+    v14 = callsymbol puts(v13)
+    jump b6()
+b6():
+    v15 = call examples_dseq__cell_dsettle(v1)
+    callsymbol exit(v15)
+    unreachable
+}
+
+function examples_dseq__cell_dsettle(v0: ptr nonnull) -> (i64) total {
+b0(v0: ptr):
+    v1 = const 3
+    v2 = atomicadd seqcst v0, v1
+    v3 = const 2
+    v4 = atomicsub seqcst v0, v3
+    v5 = atomicload seqcst v0
+    return v5
+}
+
+main = examples_dseq__cell_dmain

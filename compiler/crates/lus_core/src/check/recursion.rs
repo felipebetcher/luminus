@@ -567,6 +567,14 @@ fn first_failure(group: &Group, tables: &[Vec<Vec<Call>>], choice: &[usize]) -> 
             if let Some(&(argument, _)) = call.args.get(position) {
                 error = error.with("argument", Datum::Term(argument));
             }
+            // No measure is inferred across a cycle of two or more
+            // functions, so the note says how each writes its fuel
+            // (`lang.md` 2.14).
+            if group.members.len() > 1 {
+                return Some(error.note(
+                    "a cycle of forward declarations writes its fuel: `fuel: Acc(Lt, m) = wf_nat()` on each function, and `fuel = fuel.below(_)` at each call inside the cycle",
+                ));
+            }
             return Some(error.note("write a `fuel` or a `loop`"));
         }
     }

@@ -632,7 +632,8 @@ fn ctor_value(cx: &Cx, id: CtorId, args: Args, depth: u32) -> Result<Value, Core
 ///
 /// It sees through what costs nothing to see through: a solved meta, a local
 /// definition, a constant such as `pow2_64`, a `succ` layer, and a call of
-/// `add`, `sub`, `half` or `nat` whose arguments are numbers. Any other call
+/// `add`, `sub`, `mul`, `div`, `rem`, `half`, `pow2` or `nat` whose
+/// arguments are numbers. Any other call
 /// is not run. Running it would be counting in unary: the body of `add`
 /// gives `succ` of a call of `add`, one layer for each unit of the first
 /// argument.
@@ -1146,21 +1147,18 @@ fn builtin_call(
     if builtins.sub == Some(id) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::sub(&left, &right))));
     }
-    // The product, the quotient and the remainder of closed numbers, as
-    // their definitions give them: `div(a, 0)` is 0 and `rem(a, 0)` is `a`.
+    // `mul`, `div` and `rem` compute in binary on closed numbers as well
+    // (`lang.md` 2.11). Their bodies count in unary: `rem(13389, 65536)`
+    // would run one call for each unit of `13389`. Both divisions are
+    // total, `div(a, 0)` is `0` and `rem(a, 0)` is `a`.
     if builtins.mul == Some(id) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(left * right)));
     }
-    if builtins.div == Some(id) || builtins.rem == Some(id) {
-        let quotient = builtins.div == Some(id);
-        return Ok(two(cx)?.map(|(left, right)| {
-            Value::Nat(match (right == BigUint::ZERO, quotient) {
-                (true, true) => BigUint::ZERO,
-                (true, false) => left,
-                (false, true) => left / right,
-                (false, false) => left % right,
-            })
-        }));
+    if builtins.div == Some(id) {
+        return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::div(&left, &right))));
+    }
+    if builtins.rem == Some(id) {
+        return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::rem(&left, &right))));
     }
     if builtins.half == Some(id) {
         let [only] = args else {

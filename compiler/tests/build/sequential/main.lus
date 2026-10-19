@@ -23,7 +23,7 @@ atomic = std.atomic;
 threads = std.threads;
 invariant = std.invariant;
 ghost = std.ghost;
-(Name, Variable, Fits) = std.ghost;
+(Name, Variable, Admits) = std.ghost;
 (Ref, Access) = std.memory;
 (Host, exit, abort) = std.effects;
 (ThreadId, RootMask, Mask, Kind, Invariant, Stake) = std.invariant;
@@ -80,8 +80,8 @@ mark_new = tracked function () -> (name: Name, mark: Mark(name)) {
 };
 
 // Two pieces that both hold the mark fit no sound state.
-never_two = function (fits: Fits(marks, .Clash)) -> Empty {
-    .Fits(rest, holds) = fits;
+never_two = function (fits: Admits(marks, .Clash)) -> Empty {
+    .Admits(rest, holds) = fits;
     match holds { }
 };
 

@@ -1,0 +1,5 @@
+hole compiler/tests/holes/ok/a_not_of_a_not_is_a_goal_of_function_type/main.lus:6:5
+  goal Not(Not(Le(a, 3)))
+  hypothesis h: Le(a, 3)
+  hypothesis proof: Not(Le(a, 3))
+  decided

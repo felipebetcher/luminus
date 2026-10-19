@@ -154,6 +154,12 @@ pub extern Splits: function (T: Type) -> 0 Type;
 // what has no bytes is asked.
 pub extern Objective: function (P: tracked Type) -> 0 Type;
 
+// NoMask(S) says that S mentions no Mask, RootMask, Above or Opened, which are
+// never stored (lang.md 4.8). It is what the state given to a thread, the
+// content of an invariant and the kept part of a trade have to be. A hole fills
+// it by looking at S, as it fills Splits.
+pub extern NoMask: function (S: Type) -> 0 Type;
+
 // ---- Natural numbers -------------------------------------------------------
 // Nat is the number the checker reasons with. It is of class `0`: it only ever
 // appears in erased positions. Machine integers live in machine.lus. It is

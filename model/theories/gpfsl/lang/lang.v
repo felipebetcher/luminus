@@ -82,13 +82,14 @@ Inductive lit :=
 Global Instance lit_inhabited : Inhabited lit := populate LitPoison.
 
 (** A byte: a number below 256, a piece of an address, or poison, the byte
-    that nothing defined. *)
+    that nothing defined. The name of a prophecy is a byte as poison is:
+    every step treats it as poison, so that the name erases to poison. *)
 Definition is_byte (b : lit) : Prop :=
   match b with
-  | LitPoison => True
+  | LitPoison | LitProph _ => True
   | LitInt n => 0 ≤ n < 256
   | LitPiece _ k => (k < 8)%nat
-  | LitLoc _ | LitPart _ _ | LitProph _ => False
+  | LitLoc _ | LitPart _ _ => False
   end.
 
 Global Instance is_byte_dec b : Decision (is_byte b).
@@ -155,6 +156,13 @@ Inductive rmw_form := RmwWord | RmwByte.
 Global Instance rmw_form_dec_eq : EqDecision rmw_form.
 Proof. solve_decision. Defined.
 
+(* The four atomic accesses of several cells at once. *)
+Inductive wide_op :=
+  | WideLoad (o : memOrder)
+  | WideStore (o : memOrder)
+  | WideCas (orf or ow : memOrder)
+  | WideRmw (op : bin_op) (or ow : memOrder).
+
 Module base.
   (** Base expression language without views *)
   #[warning="-register-all"]
@@ -184,6 +192,11 @@ Module base.
      it read and [e2], and gives what it read.
      [Rmw] is the form on a word, and [RmwB] the form on a byte. *)
   | RmwAt (w : rmw_form) (op : bin_op) (e1 e2 : expr) (or ow : memOrder)
+  (* An atomic access of [k] cells at once from the address [e0]: a load, a
+     store of [e1], a compare-and-exchange of [e1] for [e2], or an update in
+     place by [e1]. Its operands are values: it is not evaluated in a
+     context. *)
+  | Wide (k : nat) (w : wide_op) (e0 e1 e2 : expr)
   (* Prophecies. [NewProph] gives the name of a new prophecy. [Resolve e0 e1
      e2] runs the one step of the instruction [e0], and resolves the prophecy
      whose name is [e1] with the value [e0] gives and with [e2]. *)
@@ -192,6 +205,10 @@ Module base.
 
   Notation Rmw := (RmwAt RmwWord).
   Notation RmwB := (RmwAt RmwByte).
+  Notation LoadN k o e := (Wide k (WideLoad o) e (Lit LitPoison) (Lit LitPoison)).
+  Notation StoreN k o e1 e2 := (Wide k (WideStore o) e1 e2 (Lit LitPoison)).
+  Notation CasN k e0 e1 e2 orf or ow := (Wide k (WideCas orf or ow) e0 e1 e2).
+  Notation RmwN k op e1 e2 or ow := (Wide k (WideRmw op or ow) e1 e2 (Lit LitPoison)).
 
   Bind Scope expr_scope with expr.
   Delimit Scope expr_scope with E.
@@ -208,6 +225,7 @@ Module base.
   #[global] Arguments Alloc _%_Z _%_E.
   #[global] Arguments Free _%_E _%_E.
   #[global] Arguments RmwAt _ _ _%_E _%_E _ _.
+  #[global] Arguments Wide _ _ _%_E _%_E _%_E.
   #[global] Arguments Resolve _%_E _%_E _%_E.
 
   Fixpoint is_closed (X : list string) (e : expr) : bool :=
@@ -219,7 +237,7 @@ Module base.
       is_closed X e1 && is_closed X e2
     | App e el | Case e el => is_closed X e && forallb (is_closed X) el
     | UnOp _ e | Read _ e | Fork e | Alloc _ e => is_closed X e
-    | CAS e0 e1 e2 _ _ _ | Resolve e0 e1 e2 =>
+    | CAS e0 e1 e2 _ _ _ | Resolve e0 e1 e2 | Wide _ _ e0 e1 e2 =>
       is_closed X e0 && is_closed X e1 && is_closed X e2
     end.
 
@@ -235,6 +253,10 @@ Module base.
 
   Bind Scope val_scope with val.
   Delimit Scope val_scope with V.
+
+  (* A value that a cell holds: a byte. *)
+  Definition is_byte_val (v : val) : Prop :=
+    match v with LitV b => is_byte b | RecV _ _ _ => False end.
 
   Definition of_val (v : val) : expr :=
     match v with
@@ -317,6 +339,7 @@ Module base.
     | Alloc a e => Alloc a (subst x es e)
     | Free e1 e2 => Free (subst x es e1) (subst x es e2)
     | RmwAt w op e1 e2 or ow => RmwAt w op (subst x es e1) (subst x es e2) or ow
+    | Wide k w e0 e1 e2 => Wide k w (subst x es e0) (subst x es e1) (subst x es e2)
     | NewProph => NewProph
     | Resolve e0 e1 e2 => Resolve (subst x es e0) (subst x es e1) (subst x es e2)
     | FenceAcq => FenceAcq
@@ -529,9 +552,10 @@ Module base.
     end.
 
   (* What the form of an update reads, and what it writes. On a word it
-     reads any number and writes the result. On a byte it reads a number
-     below 256 and writes the result modulo 256: it has no step on a piece
-     or on poison, as it has none on an address. *)
+     reads any number and writes the result, and has a step only where the
+     result is a byte. On a byte it reads a number below 256 and writes the
+     result modulo 256: it has no step on a piece or on poison, as it has
+     none on an address. *)
   Definition rmw_reads (w : rmw_form) (z : Z) : Prop :=
     match w with RmwWord => True | RmwByte => 0 ≤ z < 256 end.
 
@@ -622,8 +646,10 @@ Module base.
                   (Some $ event.Read l v o)
                   (of_val vr)
                   []
+  (* A cell holds a byte: a store, a compare-and-exchange and an update in
+     place have a step only where what they write is one. *)
   | WriteS (l : loc) e v o :
-      to_val e = Some v →
+      to_val e = Some v → is_byte_val v →
       base_step M 𝓥 (Write o (Lit $ LitLoc l) e)
                   (Some $ event.Write l v o)
                   (Lit LitPoison)
@@ -649,7 +675,7 @@ Module base.
                   []
   | CasSucS (l : loc) e1 lit1 e2 v2 lito orf or ow:
       Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
-      to_val e1 = Some $ LitV lit1 → to_val e2 = Some v2 →
+      to_val e1 = Some $ LitV lit1 → to_val e2 = Some v2 → is_byte_val v2 →
       lit_eq M lit1 lito →
       (* all readable values must be comparable *)
       (∀ t m, M !! (l,t) = Some m → 𝓥.(cur) !!w l ⊑ Some t
@@ -661,7 +687,7 @@ Module base.
   | RmwS (l : loc) w op e2 (z2 zo zn : Z) or ow :
       Relaxed ⊑ or → Relaxed ⊑ ow →
       to_val e2 = Some $ LitV $ LitInt z2 →
-      rmw_at_eval w op zo z2 = Some zn →
+      rmw_at_eval w op zo z2 = Some zn → is_byte (LitInt zn) →
       (* all readable values must be integers, of the form of the update *)
       (∀ t m, M !! (l,t) = Some m → 𝓥.(cur) !!w l ⊑ Some t
           → ∃ z : Z, memval_val_rel m.(mval) (LitV $ LitInt z) ∧ rmw_reads w z) →
@@ -824,6 +850,8 @@ Module base.
                     16 => XorOp | 17 => ShlOp | _ => ShrOp end) _);
     by intros [].
   Qed.
+  Global Instance wide_op_dec_eq : EqDecision wide_op.
+  Proof. solve_decision. Defined.
   Global Instance un_op_dec_eq : EqDecision un_op.
   Proof. solve_decision. Defined.
   Global Instance un_op_countable : Countable un_op.
@@ -891,6 +919,9 @@ Module base.
     | RmwAt w op e1 e2 or ow, RmwAt w' op' e1' e2' or' ow' =>
       bool_decide (w = w') && bool_decide (op = op') && bool_decide (or = or') && bool_decide (ow = ow') &&
       expr_beq e1 e1' && expr_beq e2 e2'
+    | Wide k w e0 e1 e2, Wide k' w' e0' e1' e2' =>
+      bool_decide (k = k') && bool_decide (w = w') &&
+      expr_beq e0 e0' && expr_beq e1 e1' && expr_beq e2 e2'
     | NewProph, NewProph => true
     | Resolve e0 e1 e2, Resolve e0' e1' e2' =>
       expr_beq e0 e0' && expr_beq e1 e1' && expr_beq e2 e2'
@@ -901,8 +932,8 @@ Module base.
   Lemma expr_beq_correct (e1 e2 : expr) : expr_beq e1 e2 ↔ e1 = e2.
   Proof.
     revert e1 e2; fix FIX 1;
-      intros  [| |? el1| | | | |? el1| | | | | | | | | | | |]
-              [| |? el2| | | | |? el2| | | | | | | | | | | |]; simpl; try done;
+      intros  [| |? el1| | | | |? el1| | | | | | | | | | | | |]
+              [| |? el2| | | | |? el2| | | | | | | | | | | | |]; simpl; try done;
     rewrite ?andb_True ?bool_decide_spec ?FIX;
     try (split; intro; [destruct_and?|split_and?]; congruence).
     - match goal with |- context [?F el1 el2] => assert (F el1 el2 ↔ el1 = el2) end.
@@ -952,6 +983,20 @@ Module base.
                      GenLeaf $ inr $ inr or; GenLeaf $ inr $ inr ow]
        | NewProph => GenNode 18 []
        | Resolve e0 e1 e2 => GenNode 19 [go e0; go e1; go e2]
+       | Wide k (WideLoad o) e0 e1 e2 =>
+         GenNode 21 [GenLeaf $ inl $ inr $ inr (LitInt (Z.of_nat k));
+                     GenLeaf $ inr $ inr o; go e0; go e1; go e2]
+       | Wide k (WideStore o) e0 e1 e2 =>
+         GenNode 22 [GenLeaf $ inl $ inr $ inr (LitInt (Z.of_nat k));
+                     GenLeaf $ inr $ inr o; go e0; go e1; go e2]
+       | Wide k (WideCas orf or ow) e0 e1 e2 =>
+         GenNode 23 [GenLeaf $ inl $ inr $ inr (LitInt (Z.of_nat k));
+                     GenLeaf $ inr $ inr orf; GenLeaf $ inr $ inr or;
+                     GenLeaf $ inr $ inr ow; go e0; go e1; go e2]
+       | Wide k (WideRmw op or ow) e0 e1 e2 =>
+         GenNode 24 [GenLeaf $ inl $ inr $ inr (LitInt (Z.of_nat k));
+                     GenLeaf $ inr $ inl $ inr op; GenLeaf $ inr $ inr or;
+                     GenLeaf $ inr $ inr ow; go e0; go e1; go e2]
        end)
       (fix go t := match t with
        | GenNode 0 [GenLeaf (inl (inl (inl x)))] => Var x
@@ -982,10 +1027,23 @@ Module base.
          RmwB op (go e1) (go e2) or ow
        | GenNode 18 [] => NewProph
        | GenNode 19 [e0; e1; e2] => Resolve (go e0) (go e1) (go e2)
+       | GenNode 21 [GenLeaf (inl (inr (inr (LitInt k)))); GenLeaf (inr (inr o));
+                     e0; e1; e2] =>
+         Wide (Z.to_nat k) (WideLoad o) (go e0) (go e1) (go e2)
+       | GenNode 22 [GenLeaf (inl (inr (inr (LitInt k)))); GenLeaf (inr (inr o));
+                     e0; e1; e2] =>
+         Wide (Z.to_nat k) (WideStore o) (go e0) (go e1) (go e2)
+       | GenNode 23 [GenLeaf (inl (inr (inr (LitInt k)))); GenLeaf (inr (inr orf));
+                     GenLeaf (inr (inr or)); GenLeaf (inr (inr ow)); e0; e1; e2] =>
+         Wide (Z.to_nat k) (WideCas orf or ow) (go e0) (go e1) (go e2)
+       | GenNode 24 [GenLeaf (inl (inr (inr (LitInt k)))); GenLeaf (inr (inl (inr op)));
+                     GenLeaf (inr (inr or)); GenLeaf (inr (inr ow)); e0; e1; e2] =>
+         Wide (Z.to_nat k) (WideRmw op or ow) (go e0) (go e1) (go e2)
        | _ => Lit LitPoison
        end) _).
     fix FIX 1. intros []; try (rename select rmw_form into w; destruct w);
-      f_equal=>//; revert select (list expr); clear -FIX.
+      try (rename select wide_op into w; destruct w);
+      f_equal=>//; try apply Nat2Z.id; revert select (list expr); clear -FIX.
     - fix FIX_INNER 1. intros []; [done|]. by f_equal/=.
     - fix FIX_INNER 1. intros []; [done|]. by f_equal/=.
   Qed.
@@ -1023,7 +1081,7 @@ Module base.
     | Read _ e | Alloc _ e => is_Some (to_val e)
     | Write _ e1 e2 | Free e1 e2 | RmwAt _ _ e1 e2 _ _ =>
       is_Some (to_val e1) ∧ is_Some (to_val e2)
-    | CAS e0 e1 e2 _ _ _ =>
+    | CAS e0 e1 e2 _ _ _ | Wide _ _ e0 e1 e2 =>
       is_Some (to_val e0) ∧ is_Some (to_val e1) ∧ is_Some (to_val e2)
     | Fork _ | FenceRel | FenceAcq | FenceSC => True
     (* A step that touches neither the memory nor a view: the step that a
@@ -1197,6 +1255,205 @@ Proof.
   - apply total_not_strict, Pos.lt_nle. lia.
 Qed.
 
+(** Atomic accesses of several cells. An access of [k] cells at once is one
+    step of the machine made of [k] steps of ORC11, one for each cell, from
+    the lowest. Their writes go together: in each cell the access reads or
+    writes the write that is the same number of stamps from the last write of
+    the cell. A non-atomic store of [k] bytes leaves [k] stamps that need not
+    be equal, so the stamps are counted from the last write of each cell and
+    not from zero. Between the write read and the last write the cells agree:
+    where they do not, they were written at another width, and the access has
+    no step. *)
+
+(* The [k] bytes that a store of [k] cells writes of a word, lowest first:
+   the [k] low bytes of a number, or the eight pieces of an address. *)
+Definition word_bytes (k : nat) (w : lit) : option (list lit) :=
+  match w with
+  | LitInt z => Some ((λ j, LitInt (byte_of z j)) <$> seq 0 k)
+  | LitLoc l => if decide (k = 8%nat) then Some (LitPiece l <$> seq 0 8) else None
+  | _ => None
+  end.
+
+(* The number that bytes are, lowest first, where each is a number below
+   256. *)
+Fixpoint bytes_number (bs : list lit) : option Z :=
+  match bs with
+  | [] => Some 0
+  | LitInt n :: bs =>
+      if decide (0 ≤ n < 256) then (λ m, n + 256 * m) <$> bytes_number bs
+      else None
+  | _ => None
+  end.
+
+(* The word that a load of several cells gives of their bytes: the number
+   they are, or the address they are the eight pieces of, in order. On any
+   other bytes, poison among them, it has no step. *)
+Definition bytes_word (bs : list lit) : option lit :=
+  match bytes_number bs with
+  | Some z => Some (LitInt z)
+  | None =>
+      match bs with
+      | LitPiece l _ :: _ =>
+          if decide (bs = LitPiece l <$> seq 0 8) then Some (LitLoc l) else None
+      | _ => None
+      end
+  end.
+
+(* [t] is the stamp of the last write of the cell [C]. *)
+Definition last_stamp (C : cell) (t : time) : Prop :=
+  is_Some (C !! t) ∧ ∀ t', is_Some (C !! t') → (t' ≤ t)%positive.
+
+(* The cell [C] has a write at the stamp [z]. *)
+Definition has_write (C : cell) (z : Z) : Prop :=
+  ∃ t, Z.pos t = z ∧ is_Some (C !! t).
+
+(* The cells from [l], whose last writes are at the stamps [tms], agree from
+   [r] stamps after their last writes up to them: each has a write where the
+   first one has. *)
+Definition cells_agree (M : memory) (l : loc) (tms : list time) (r : Z) : Prop :=
+  ∀ i tm, tms !! i = Some tm →
+    last_stamp (M !!c (l >> i)) tm ∧
+    ∀ tm0 d, tms !! 0%nat = Some tm0 → r ≤ d ≤ 0 →
+      has_write (M !!c l) (Z.pos tm0 + d) ↔ has_write (M !!c (l >> i)) (Z.pos tm + d).
+
+(* One step of ORC11 for the event [evt], with what the step of the language
+   asks of an access: the view of all the threads at [SeqCst], and the
+   detection of races. *)
+Inductive mem_event_step (σ : state) (𝓥 : threadView) (evt : event) :
+    state → threadView → Prop :=
+  | MemEventStep ot 𝑚s 𝓥' M' 𝓢' 𝓝'
+      (PStep : lbl_machine_step 𝓥 σ.(mem) σ.(sc) evt ot 𝑚s 𝓥' M' 𝓢')
+      (SCPre : sc_pre 𝓢' evt 𝓥' 𝑚s)
+      (DRFPost : drf_post σ.(na) evt ot 𝑚s 𝓝')
+      (DRFPre : drf_pre σ.(na) 𝓥 σ.(mem) evt)
+    : mem_event_step σ 𝓥 evt (mkGB (sc_post 𝓢' evt 𝑚s) 𝓝' M') 𝓥'.
+
+(* The steps of the events [evts] one after the other. Event [i] is an access
+   to the cell [l >> i], and [ts !! i] is the stamp of the write it reads or
+   writes there, which the thread has seen after it. *)
+Inductive mem_steps : loc → state → threadView → list event → list time →
+    state → threadView → Prop :=
+  | MemStepsNil l σ 𝓥 : mem_steps l σ 𝓥 [] [] σ 𝓥
+  | MemStepsCons l σ 𝓥 evt evts t ts σ1 𝓥1 σ2 𝓥2 :
+      mem_event_step σ 𝓥 evt σ1 𝓥1 →
+      𝓥1.(cur) !!w l = Some t →
+      mem_steps (l >> 1) σ1 𝓥1 evts ts σ2 𝓥2 →
+      mem_steps l σ 𝓥 (evt :: evts) (t :: ts) σ2 𝓥2.
+
+Fixpoint read_events (l : loc) (o : memOrder) (bs : list lit) : list event :=
+  match bs with
+  | [] => []
+  | b :: bs => event.Read l (VVal (LitV b)) o :: read_events (l >> 1) o bs
+  end.
+Fixpoint write_events (l : loc) (o : memOrder) (bs : list lit) : list event :=
+  match bs with
+  | [] => []
+  | b :: bs => event.Write l (LitV b) o :: write_events (l >> 1) o bs
+  end.
+Fixpoint update_events (l : loc) (or ow : memOrder) (bs ds : list lit) :
+    list event :=
+  match bs, ds with
+  | b :: bs, d :: ds =>
+      event.Update l (LitV b) (LitV d) or ow :: update_events (l >> 1) or ow bs ds
+  | _, _ => []
+  end.
+
+(* The step of an access of [k] cells, from the cell [l] on, in the state
+   [σ]. It reads or writes at [r] stamps from the last write of each cell,
+   whose stamps are [tms], and an update writes right after what it read. A
+   compare-and-exchange joins the bytes it read and compares them as one
+   word. Where it fails, it races as its write would. *)
+Inductive wide_step (σ : state) (𝓥 : threadView) :
+    nat → wide_op → lit → lit → lit → lit → state → threadView → Prop :=
+  | WideLoadS k o l bs w tms r ts σ' 𝓥' :
+      (0 < k)%nat → Relaxed ⊑ o → length bs = k →
+      cells_agree σ.(mem) l tms r →
+      mem_steps l σ 𝓥 (read_events l o bs) ts σ' 𝓥' →
+      Forall2 (λ tm t, Z.pos t = Z.pos tm + r) tms ts →
+      bytes_word bs = Some w →
+      wide_step σ 𝓥 k (WideLoad o) (LitLoc l) LitPoison LitPoison w σ' 𝓥'
+  | WideStoreS k o l w bs tms r ts σ' 𝓥' :
+      (0 < k)%nat → Relaxed ⊑ o → word_bytes k w = Some bs →
+      cells_agree σ.(mem) l tms r →
+      mem_steps l σ 𝓥 (write_events l o bs) ts σ' 𝓥' →
+      Forall2 (λ tm t, Z.pos t = Z.pos tm + r) tms ts →
+      wide_step σ 𝓥 k (WideStore o) (LitLoc l) w LitPoison LitPoison σ' 𝓥'
+  | WideCasFailS k orf or ow l e d bs ds w tms r ts σ' 𝓥' :
+      (0 < k)%nat → Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
+      length bs = k → word_bytes k d = Some ds →
+      (∀ i, (i < k)%nat → drf_pre_write (l >> i) σ.(na) 𝓥 σ.(mem) ow) →
+      cells_agree σ.(mem) l tms r →
+      mem_steps l σ 𝓥 (read_events l orf bs) ts σ' 𝓥' →
+      Forall2 (λ tm t, Z.pos t = Z.pos tm + r) tms ts →
+      bytes_word bs = Some w → lit_neq e w →
+      wide_step σ 𝓥 k (WideCas orf or ow) (LitLoc l) e d w σ' 𝓥'
+  | WideCasSucS k orf or ow l e d bs ds w tms r ts σ' 𝓥' :
+      (0 < k)%nat → Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
+      length bs = k → word_bytes k d = Some ds →
+      cells_agree σ.(mem) l tms r →
+      mem_steps l σ 𝓥 (update_events l or ow bs ds) ts σ' 𝓥' →
+      Forall2 (λ tm t, Z.pos t = Z.pos tm + r + 1) tms ts →
+      bytes_word bs = Some w → lit_eq σ.(mem) e w →
+      wide_step σ 𝓥 k (WideCas orf or ow) (LitLoc l) e d w σ' 𝓥'
+  | WideRmwS k op or ow l z2 bs ds zo zn tms r ts σ' 𝓥' :
+      (0 < k)%nat → Relaxed ⊑ or → Relaxed ⊑ ow → length bs = k →
+      bytes_number bs = Some zo → rmw_eval op zo z2 = Some zn →
+      word_bytes k (LitInt zn) = Some ds →
+      cells_agree σ.(mem) l tms r →
+      mem_steps l σ 𝓥 (update_events l or ow bs ds) ts σ' 𝓥' →
+      Forall2 (λ tm t, Z.pos t = Z.pos tm + r + 1) tms ts →
+      wide_step σ 𝓥 k (WideRmw op or ow) (LitLoc l) (LitInt z2) LitPoison
+                (LitInt zo) σ' 𝓥'.
+
+Lemma mem_steps_tview_sqsubseteq l σ 𝓥 evts ts σ' 𝓥' :
+  mem_steps l σ 𝓥 evts ts σ' 𝓥' → 𝓥 ⊑ 𝓥'.
+Proof.
+  induction 1 as [|??????????? STEP _ _ IH]; [done|]. etrans; [|exact IH].
+  destruct STEP. by eapply machine_step_tview_sqsubseteq.
+Qed.
+
+Lemma wide_step_tview_sqsubseteq σ 𝓥 k w l0 l1 l2 v σ' 𝓥' :
+  wide_step σ 𝓥 k w l0 l1 l2 v σ' 𝓥' → 𝓥 ⊑ 𝓥'.
+Proof. destruct 1; by eapply mem_steps_tview_sqsubseteq. Qed.
+
+(* A step of an event keeps the state well formed and the view of the thread
+   closed in the memory. *)
+Lemma mem_event_step_wf σ 𝓥 evt σ' 𝓥' :
+  mem_event_step σ 𝓥 evt σ' 𝓥' → Wf σ → 𝓥 ∈ σ.(mem) →
+  Wf σ' ∧ 𝓥' ∈ σ'.(mem).
+Proof.
+  destruct 1 as [ot 𝑚s 𝓥' M' 𝓢' 𝓝' PStep SCPre DRFPost DRFPre]. intros WF IN.
+  have WF' := machine_step_global_wf 𝓥 σ evt ot 𝑚s 𝓥' (mkGB 𝓢' 𝓝' M')
+                PStep DRFPre DRFPost WF IN.
+  have IN' := machine_step_closed_tview _ _ _ _ _ _ _ _ _ PStep
+                (global_wf_mem _ WF) IN (global_wf_sc _ WF).
+  split; [|done]. destruct WF' as [WFM AINV DNA SC NA]. simpl in *.
+  constructor; simpl; [done..| |done].
+  have WR : ∀ (𝑚 : message) o, Some 𝑚.(mto) ⊑ 𝓥'.(cur) !!w 𝑚.(mloc) →
+    (if decide (o = SeqCst) then sc_write_view 𝑚.(mloc) [𝑚] 𝓢' else 𝓢') ∈ M'.
+  { intros 𝑚 o LE. case_decide; [|done].
+    apply (sc_write_view_closed _ 𝓥'.(cur)); [done|apply IN'|done]. }
+  inversion PStep; subst; rewrite /sc_post; try done.
+  - apply WR. rename select (write_step _ _ _ _ _ _ _) into WRITE.
+    destruct WRITE as [_ WH]. by rewrite (write_helper_cur_write _ _ _ _ _ _ _ WH).
+  - rename select (mloc _ = mloc _) into SAME. rewrite SAME. apply WR.
+    rename select (write_step _ _ _ _ _ _ _) into WRITE.
+    destruct WRITE as [_ WH]. by rewrite (write_helper_cur_write _ _ _ _ _ _ _ WH).
+Qed.
+
+Lemma mem_steps_wf l σ 𝓥 evts ts σ' 𝓥' :
+  mem_steps l σ 𝓥 evts ts σ' 𝓥' → Wf σ → 𝓥 ∈ σ.(mem) →
+  Wf σ' ∧ 𝓥' ∈ σ'.(mem).
+Proof.
+  induction 1 as [|??????????? STEP _ _ IH]; [done|]. intros WF IN.
+  destruct (mem_event_step_wf _ _ _ _ _ STEP WF IN). by apply IH.
+Qed.
+
+Lemma wide_step_wf σ 𝓥 k w l0 l1 l2 v σ' 𝓥' :
+  wide_step σ 𝓥 k w l0 l1 l2 v σ' 𝓥' → Wf σ → 𝓥 ∈ σ.(mem) →
+  Wf σ' ∧ 𝓥' ∈ σ'.(mem).
+Proof. destruct 1; by eapply mem_steps_wf. Qed.
+
 Module nopro_lang.
     (** The actual language has views *)
   Record expr : Type :=
@@ -1239,14 +1496,21 @@ Module nopro_lang.
           lbl_machine_step 𝓥 σ.(mem) σ.(sc) evt2 ot2 𝑚s2 𝓥2 M2 𝓢2 →
           drf_pre σ.(na) 𝓥 σ.(mem) evt2)
     : base_step (mkExpr e 𝓥) σ [] (mkExpr e' 𝓥')
-                (mkGB (sc_post 𝓢' evt 𝑚s) 𝓝' M') efs.
+                (mkGB (sc_post 𝓢' evt 𝑚s) 𝓝' M') efs
+  (* An access of several cells: several steps of ORC11 in one. *)
+  | wide_base_step σ 𝓥 k w l0 l1 l2 v σ' 𝓥'
+      (WideStep : wide_step σ 𝓥 k w l0 l1 l2 v σ' 𝓥')
+    : base_step (mkExpr (Wide k w (Lit l0) (Lit l1) (Lit l2)) 𝓥) σ []
+                (mkExpr (Lit v) 𝓥') σ' [].
   Arguments base_step _%_E _ _ _%_E _ _%_E.
 
   Lemma base_step_tview_sqsubseteq e 𝓥 σ κs e' 𝓥' σ' ef
     (STEP: base_step (mkExpr e 𝓥) σ κs (mkExpr e' 𝓥') σ' ef) :
     𝓥 ⊑ 𝓥'.
   Proof.
-    inversion STEP ; first done. subst. by eapply machine_step_tview_sqsubseteq.
+    inversion STEP; [done| |].
+    - subst. by eapply machine_step_tview_sqsubseteq.
+    - subst. by eapply wide_step_tview_sqsubseteq.
   Qed.
 
   (* Some properties of the language *)
@@ -1289,16 +1553,15 @@ Module nopro_lang.
   Lemma val_stuck σ1 e1 κs σ2 e2 ef :
     base_step e1 σ1 κs e2 σ2 ef → to_val e1 = None.
   Proof.
-    inversion 1; subst;
-      last destruct select (base.base_step _ _ _ _ _ _);
-      first (cbv -[base.to_val]; by erewrite val_stuck; last eassumption);
-      reflexivity.
+    inversion 1; subst; [| |reflexivity];
+      cbv -[base.to_val]; by erewrite val_stuck; last eassumption.
   Qed.
 
   Lemma base_ctx_step_val Ki e σ κs e2 σ2 ef :
     base_step (fill_item Ki e) σ κs e2 σ2 ef → is_Some (to_val e).
   Proof.
-    inversion 1; subst; apply fmap_is_Some; exact: base_ctx_step_val.
+    inversion 1; subst; [..|by destruct Ki];
+      apply fmap_is_Some; exact: base_ctx_step_val.
   Qed.
 
   Lemma fill_item_no_val_inj Ki1 Ki2 e1 e2 :
@@ -1416,7 +1679,7 @@ Proof.
   intros He STEP.
   destruct e=>//=; repeat (case_match; try done);
   inversion STEP;
-    lazymatch goal with [ X : base_step _ _ _ _ _ _ |- _] => inversion X end;
+    try lazymatch goal with [ X : base_step _ _ _ _ _ _ |- _] => inversion X end;
     rewrite ?to_of_val; eauto.
 Qed.
 
@@ -1600,11 +1863,49 @@ Proof.
     left. destruct WSTEP as [W _]. by eapply WRITE.
 Qed.
 
+(* The steps of an access of several cells allocate nothing, so a cell live
+   after them was live before. *)
+Lemma mem_steps_live l0 σ 𝓥 evts ts σ' 𝓥' l :
+  mem_steps l0 σ 𝓥 evts ts σ' 𝓥' →
+  (∀ evt l1 n, evt ∈ evts → evt ≠ event.Alloc l1 n) →
+  live σ'.(mem) l → live σ.(mem) l.
+Proof.
+  induction 1 as [|l1 σ0 𝓥0 evt evts t ts σ1 𝓥1 σ2 𝓥2 STEP _ _ IH];
+    intros NA LIVE; [done|].
+  have LIVE1 : live σ1.(mem) l.
+  { apply IH; [|done]. intros ??? In. apply NA. rewrite elem_of_cons. by right. }
+  destruct STEP as [?????? PStep]. simpl in *.
+  destruct (machine_step_live _ _ _ _ _ _ _ _ _ _ PStep LIVE1)
+    as [?|(? & ? & ? & -> & _)]; [done|].
+  exfalso. eapply NA; [|done]. rewrite elem_of_cons. by left.
+Qed.
+
+Lemma wide_step_live σ 𝓥 k w l0 l1 l2 v σ' 𝓥' l :
+  wide_step σ 𝓥 k w l0 l1 l2 v σ' 𝓥' → live σ'.(mem) l → live σ.(mem) l.
+Proof.
+  have RD : ∀ la o bs evt l1 n, evt ∈ read_events la o bs → evt ≠ event.Alloc l1 n.
+  { intros la o bs. revert la. induction bs as [|b bs IH]; intros ????; simpl;
+      [by intros ?%elem_of_nil|].
+    intros [->|?]%elem_of_cons; [done|by eapply IH]. }
+  have WR : ∀ la o bs evt l1 n, evt ∈ write_events la o bs → evt ≠ event.Alloc l1 n.
+  { intros la o bs. revert la. induction bs as [|b bs IH]; intros ????; simpl;
+      [by intros ?%elem_of_nil|].
+    intros [->|?]%elem_of_cons; [done|by eapply IH]. }
+  have UP : ∀ la or ow bs ds evt l1 n,
+    evt ∈ update_events la or ow bs ds → evt ≠ event.Alloc l1 n.
+  { intros la or ow bs. revert la. induction bs as [|b bs IH]; intros ? [|d ds] ???;
+      simpl; try by intros ?%elem_of_nil.
+    intros [->|?]%elem_of_cons; [done|by eapply IH]. }
+  destruct 1; eapply mem_steps_live; eauto.
+Qed.
+
 Lemma base_step_numbers_inv e σ κ e' σ' efs :
   nopro_lang.base_step e σ κ e' σ' efs →
   numbers_inv σ.(mem) → numbers_inv σ'.(mem).
 Proof.
-  intros STEP INV. inversion STEP; subst; [done|]. simpl.
+  intros STEP INV. inversion STEP; subst; [done| |]; last first.
+  { intros la lb La Lb EqA. apply INV; [by eapply wide_step_live..|done]. }
+  simpl.
   have OLD := machine_step_live _ _ _ _ _ _ _ _ _ _ PStep.
   have LEN : ∀ n : Z, 0 < n → Pos.to_nat (Z.to_pos n) = Z.to_nat n.
   { intros n ?. by rewrite -Z2Nat.inj_pos Z2Pos.id. }
@@ -1785,7 +2086,7 @@ Section Progress.
     (AINV: alloc_inv σ.(mem))
     (ALLOC: allocated l σ.(mem))
     (NEMP: ∃ t, is_Some (σ.(mem) !! (l,t)))
-    (TOVAL: to_val e = Some v) :
+    (TOVAL: to_val e = Some v) (BYTE: is_byte_val v) :
     let ot :=  𝓥.(cur) in
     σ.(na) !!nr l ⊑ ot !!nr l →
     (* basic na safe *)
@@ -1829,7 +2130,7 @@ Section Progress.
     (AINV: alloc_inv σ.(mem))
     (ALLOC: allocated l σ.(mem)) (NE: σ.(mem) !!c l ≠ ∅)
     (TVR: to_val er = Some $ LitV vr)
-    (TVW: to_val ew = Some $ vw)
+    (TVW: to_val ew = Some $ vw) (BYTE: is_byte_val vw)
     (RLXR: Relaxed ⊑ orf) (RLXR2: Relaxed ⊑ or)
     (RLXW: Relaxed ⊑ ow) :
     (* basic na safe *)
@@ -1925,6 +2226,8 @@ Section Progress.
     (ALLOC: allocated l σ.(mem)) (NE: σ.(mem) !!c l ≠ ∅)
     (TVW: to_val ew = Some $ LitV $ LitInt zw)
     (OP: ∀ z, is_Some (rmw_eval op z zw))
+    (BYTE: ∀ zo zn, rmw_reads w zo → rmw_at_eval w op zo zw = Some zn →
+       is_byte (LitInt zn))
     (RLXR: Relaxed ⊑ or) (RLXW: Relaxed ⊑ ow) :
     σ.(na) !!nr l ⊑ 𝓥.(cur) !!nr l →
     let ot :=  𝓥.(cur) in
@@ -1947,7 +2250,7 @@ Section Progress.
     have IN: 𝑚 ∈ σ.(mem) by inversion RS as [READ]; inversion READ.
     have PLN: ot !!w l ⊑ Some 𝑚.(mto).
     { destruct RS as [[PLN] _]. by rewrite -EQL. }
-    destruct (NUB 𝑚.(mto) 𝑚.(mbase)) as [zo [REL _]]; [by rewrite -EQL|done|].
+    destruct (NUB 𝑚.(mto) 𝑚.(mbase)) as [zo [REL RD]]; [by rewrite -EQL|done|].
     have Eqvm: 𝑚.(mbase).(mval) = VVal (LitV (LitInt zo)) by inversion REL.
     have [zn Eqzn] : is_Some (rmw_at_eval w op zo zw).
     { destruct (OP zo) as [z Eqz]. rewrite /rmw_at_eval Eqz. by destruct w. }
