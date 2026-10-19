@@ -7,14 +7,14 @@
     size of a type does. An allocation is made at the alignment of its
     type, so an access is at an aligned address.
 
-    An address keeps its block when it is made from a number: the
-    instruction that makes it takes the address it means as an operand,
-    which a compiled program does not have. So nothing here depends on
-    which addresses were exposed.
-
     An allocation gives cells whose numbers no live cell has. So two live
     cells have two numbers, and the machine keeps that beside its state
-    ([numbers_apart]). *)
+    ([numbers_apart]).
+
+    The machine keeps the addresses it exposed. [expose:] adds one, and
+    [fromexposed:] gives, of a number, the exposed address that is live and
+    has that number. The compiled program has the same two instructions:
+    [ptrtoint] and [inttoptr]. *)
 
 From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
@@ -59,37 +59,51 @@ Section numbers.
     with_address (with_address l a) b = with_address l b.
   Proof. apply with_address_twice. Qed.
 
-  (** [Exposed(at)]: the number of the address [l] was given out. On this
-      machine an address made from a number keeps its block, so nothing
-      depends on what was exposed, and the token says nothing. *)
-  Definition exposed l : vProp := True.
+  (** [Exposed(T, at)]: the address [l] of a cell of [T], which has a size,
+      was exposed. The machine keeps the addresses it exposed, and this is
+      the part of that set that holds [l]. It is ghost state, so it holds
+      at every view. *)
+  Definition exposed T l : vProp := ⌜(0 < ty_size T)%nat⌝ ∗ ⎡ exposed_own l ⎤.
 
-  Global Instance exposed_persistent l : Persistent (exposed l).
+  Global Instance exposed_persistent T l : Persistent (exposed T l).
   Proof. apply _. Qed.
-  Global Instance exposed_timeless l : Timeless (exposed l).
+  Global Instance exposed_timeless T l : Timeless (exposed T l).
   Proof. apply _. Qed.
-  Global Instance exposed_objective l : Objective (exposed l).
+  Global Instance exposed_objective T l : Objective (exposed T l).
   Proof. apply _. Qed.
 
-  (** [expose]: the number of the address of an access, of any part. The
-      access comes back, and the address is exposed. *)
+  (** [expose]: the number of the address of an access, of any part, of a
+      type that has a size. The access comes back, and the address is
+      exposed. *)
   Lemma expose_spec T tid E l (c : content T) q Φ :
+    ↑histN ⊆ E → (0 < ty_size T)%nat →
     access T l c q -∗
-    ▷ (access T l c q -∗ exposed l -∗ Φ #(addr l)) -∗
-    vlwp tid E (numberof: #l) Φ.
+    ▷ (access T l c q -∗ exposed T l -∗ Φ #(addr l)) -∗
+    vlwp tid E (expose: #l) Φ.
   Proof.
-    iIntros "H Post". iApply address_spec. iNext. by iApply ("Post" with "H").
+    iIntros (? Hsize) "H Post". iApply vlwp_base; [done|].
+    iApply (wp_expose _ _ _ q
+      (access T l c q ∗ ▷ (access T l c q -∗ exposed T l -∗ Φ #(addr l)))%I
+      with "[$H $Post]"); [done|..].
+    - iIntros "(H & _)". by iApply (access_live with "H").
+    - iIntros "(H & Post) !> #He". iApply ("Post" with "H"). by iSplit.
   Qed.
 
-  (** [from_exposed]: the address that a number means. The address is
-      erased in the program and is an operand here; its number is the one
-      the program gives. *)
-  Lemma from_exposed_spec tid E l a Φ :
-    a = addr l →
-    exposed l -∗ ▷ Φ #l -∗ vlwp tid E (#a ataddress: #l) Φ.
+  (** [from_exposed]: the address that a number means. It is the exposed
+      address of that number whose cell is there, and the access says that
+      the cell of [l] is there: two live cells have two numbers. The
+      access comes back. *)
+  Lemma from_exposed_spec T tid E l (c : content T) q a Φ :
+    ↑histN ⊆ E → a = addr l →
+    exposed T l -∗ access T l c q -∗ ▷ (access T l c q -∗ Φ #l) -∗
+    vlwp tid E (fromexposed: #a) Φ.
   Proof.
-    iIntros (->) "_ H".
-    vlwp_op. by iApply (vlwp_value _ _ _ (LitV _)).
+    iIntros (? ->) "[%Hsize #He] H Post". iApply vlwp_base; [done|].
+    iApply (wp_from_exposed _ _ _ q
+      (access T l c q ∗ ▷ (access T l c q -∗ Φ #l))%I with "[$He $H $Post]");
+      [done|..].
+    - iIntros "(H & _)". by iApply (access_live with "H").
+    - iIntros "(H & Post) !>". by iApply ("Post" with "H").
   Qed.
 
   (** [==] on two addresses compares their numbers. It does not say that
@@ -148,13 +162,13 @@ Section numbers.
 
   (** ** A program *)
 
-  (** It allocates a cell, takes the number of its address, makes the
-      address again from the number, writes through it and reads back, and
-      compares the address with itself. *)
+  (** It allocates a cell, exposes its address, makes the address again from
+      the number, writes through it and reads back, and compares the address
+      with itself. *)
   Definition renumber : expr :=
     let: "c" := new_at 8 [ #8] in
-    let: "a" := numberof: "c" in
-    let: "d" := "a" ataddress: "c" in
+    let: "a" := expose: "c" in
+    let: "d" := fromexposed: "a" in
     store_word ["d"; #8; #7];;
     let: "x" := load_int ["d"; #8; #0] in
     let: "e" := "c" =ₙ "d" in
@@ -166,10 +180,10 @@ Section numbers.
     vlwp_bind (new_at _ _). iApply vlwp_base; [done|].
     wp_apply (local_begin u64 with "[//]"); [done|]. iIntros (c) "[Hc _]".
     vlwp_let.
-    vlwp_bind (UnOp _ _). iApply (expose_spec with "Hc").
+    vlwp_bind (UnOp _ _). iApply (expose_spec with "Hc"); [done|simpl; lia|].
     iIntros "!> Hc #He". vlwp_let.
-    vlwp_bind (BinOp _ _ _). iApply (from_exposed_spec with "He"); [done|].
-    iNext. vlwp_let.
+    vlwp_bind (UnOp _ _). iApply (from_exposed_spec with "He Hc"); [done..|].
+    iIntros "!> Hc". vlwp_let.
     vlwp_bind (store_word _). iApply vlwp_base; [done|].
     wp_apply (write_integer false 8 is_align_8 _ _ _ _ 7%Z with "Hc");
       [done|by apply in_width_u64, u64_byte|].

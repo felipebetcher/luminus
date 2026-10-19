@@ -114,7 +114,7 @@ Print Assumptions two_fields_safe.
     the lemmas of [address], [with_address], [expose], [from_exposed], [==]
     and [placed]. *)
 From luminus.gpfsl.lang Require lang.
-From luminus.gpfsl.base_logic Require base_lifting weakestpre.
+From luminus.gpfsl.base_logic Require history base_lifting weakestpre.
 From luminus.gpfsl.logic Require lifting new_delete.
 From luminus Require machine numbers.
 Print Assumptions lang.place_pos.
@@ -131,7 +131,6 @@ Print Assumptions lang.alloc_fail_base_step.
 Print Assumptions lang.alloc_prim_step.
 Print Assumptions base_lifting.pure_addr.
 Print Assumptions base_lifting.pure_with_addr.
-Print Assumptions base_lifting.pure_at_addr.
 Print Assumptions base_lifting.pure_eq_addr.
 Print Assumptions new_delete.wp_new_at_offset.
 Print Assumptions lifting.wp_freeze_poison.
@@ -142,6 +141,13 @@ Print Assumptions numbers.address_spec.
 Print Assumptions numbers.with_address_spec.
 Print Assumptions numbers.with_address_address.
 Print Assumptions numbers.with_address_with_address.
+Print Assumptions lang.nopro_lang.base_step_mem_expr.
+Print Assumptions lang.expose_proph_step.
+Print Assumptions lang.from_exposed_proph_step.
+Print Assumptions history.exposed_own_elem_of.
+Print Assumptions history.exposed_interp_add.
+Print Assumptions lifting.wp_expose.
+Print Assumptions lifting.wp_from_exposed.
 Print Assumptions numbers.expose_spec.
 Print Assumptions numbers.from_exposed_spec.
 Print Assumptions numbers.eq_ref_spec.

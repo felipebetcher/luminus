@@ -104,10 +104,13 @@ Definition erase_val (v : val) : val :=
 Definition erase_thread (e : nopro_lang.expr) : nopro_lang.expr :=
   mkExpr (erase_expr e.(nopro_lang.expr_expr)) e.(nopro_lang.expr_view).
 
-(** The memory with each word of a message erased, and no name of a
-    prophecy: the erasure makes none. *)
+(** The memory with each word of a message erased, no name of a prophecy:
+    the erasure makes none, and the addresses exposed as they are. The two
+    operators on them are their own erasure, and read and write them alike
+    in both programs. *)
 Definition erase_global (σ : state) : state := map_global erase_val σ.
-Definition erase_pstate (ρ : pstate) : pstate := mkPState (erase_global ρ) ∅.
+Definition erase_pstate (ρ : pstate) : pstate :=
+  mkPState (erase_global ρ) ∅ ρ.(exposed).
 
 (** ** The erasure commutes with the syntax *)
 
@@ -1002,21 +1005,26 @@ Lemma proph_step_erase e1 ρ κ e2 ρ2 efs :
   nopro_lang.proph_step (erase_thread e1) (erase_pstate ρ) [] (erase_thread e2)
     (erase_pstate ρ2) (erase_thread <$> efs).
 Proof.
-  destruct 1 as [e σ κ e' σ' efs ps MemStep|𝓥 σ ps p Fresh
-    |e0 p w v 𝓥 𝓥' σ σ' κ ps efs MemStep].
+  destruct 1 as [e σ κ e' σ' efs ps xs MemStep|𝓥 σ ps xs p Fresh
+    |e0 p w v 𝓥 𝓥' σ σ' κ ps xs efs MemStep|𝓥 σ ps xs l InDom
+    |𝓥 σ ps xs l Exp Live].
   - apply (nopro_lang.mem_step _ _ []). by apply nopro_step_erase in MemStep.
   - (* [Skip] steps to poison. *)
     apply (nopro_lang.mem_step _ _ []). apply nopro_lang.pure_step; [|done].
     eapply BetaS; [by repeat constructor; eexists|done|done].
   - apply (nopro_lang.mem_step _ _ []). apply nopro_step_erase in MemStep.
     rewrite /erase_thread /= in MemStep |- *. by rewrite erase_of_val in MemStep |- *.
+  - rewrite /erase_thread /erase_pstate /=. apply nopro_lang.expose_step.
+    by rewrite /erase_global /map_global /= map_mem_elem_of_dom.
+  - rewrite /erase_thread /erase_pstate /=. apply nopro_lang.from_exposed_step;
+      [done|by rewrite /erase_global /map_global /= live_map].
 Qed.
 
-Lemma erase_expr_not_proph e :
-  match erase_expr e with NewProph | Resolve _ _ _ => False | _ => True end.
-Proof.
-  revert e. fix FIX 1. intros []; simpl; try done. apply FIX.
-Qed.
+(* The erasure keeps the head of an expression whose steps are steps of
+   memory. *)
+Lemma erase_mem_expr e 𝓥 𝓥' :
+  nopro_lang.MemExpr (mkExpr e 𝓥) → nopro_lang.MemExpr (mkExpr (erase_expr e) 𝓥').
+Proof. rewrite /nopro_lang.MemExpr /=. intros H. destruct e; simpl in *; tauto. Qed.
 
 (** A step of the machine of the erasure of a thread that has a step is the
     erasure of a step of the thread. *)
@@ -1026,39 +1034,34 @@ Lemma proph_step_unerase e1 ρ κ0 e20 ρ20 efs0 κ' e2' ρ2' efs' :
   ∃ κ e2 ρ2 efs, nopro_lang.proph_step e1 ρ κ e2 ρ2 efs ∧
     erase_thread e2 = e2' ∧ erase_pstate ρ2 = ρ2' ∧ erase_thread <$> efs = efs'.
 Proof.
-  (* The erasure is no new prophecy and no [Resolve]: its step is one of
-     memory. *)
-  have MEM : ∀ e 𝓥 σ κ' e2' ρ2' efs',
-    nopro_lang.proph_step (mkExpr (erase_expr e) 𝓥) (mkPState σ ∅) κ' e2' ρ2' efs' →
-    ∃ σ2', ρ2' = mkPState σ2' ∅ ∧
+  (* Where the thread steps by memory, so does its erasure. *)
+  have MEM : ∀ e 𝓥 σ xs κ' e2' ρ2' efs',
+    nopro_lang.MemExpr (mkExpr (erase_expr e) 𝓥) →
+    nopro_lang.proph_step (mkExpr (erase_expr e) 𝓥) (mkPState σ ∅ xs) κ' e2' ρ2' efs' →
+    ∃ σ2', ρ2' = mkPState σ2' ∅ xs ∧
       nopro_lang.base_step (mkExpr (erase_expr e) 𝓥) σ [] e2' σ2' efs'.
-  { intros e 𝓥 σ κ'' e2'' ρ2'' efs'' S.
-    have NP := erase_expr_not_proph e.
-    inversion S as [?? κ1 ?? ?? MemStep| |]; subst.
-    - eexists. split; [done|]. by destruct κ1.
-    - match goal with
-      | H : _ = erase_expr e |- _ => by rewrite -H in NP
-      | H : erase_expr e = _ |- _ => by rewrite H in NP
-      end.
-    - match goal with
-      | H : _ = erase_expr e |- _ => by rewrite -H in NP
-      | H : erase_expr e = _ |- _ => by rewrite H in NP
-      end. }
-  intros W S. destruct ρ as [σ ps].
-  inversion W as [e σ0 κ e' σ' efs ps0 MemStep|𝓥 σ0 ps0 p Fresh
-    |e0 p w v 𝓥 𝓥' σ0 σ' κ ps0 efs MemStep]; subst.
-  - destruct e1 as [e 𝓥]. apply MEM in S as (σ2' & -> & S).
+  { intros e 𝓥 σ xs κ'' e2'' [σ2'' ps2 xs2] efs'' ME S.
+    apply nopro_lang.mem_expr_step in S as (_ & Hu & Hx & S); [|done].
+    simpl in *. subst. by eexists. }
+  intros W S. destruct ρ as [σ ps xs].
+  inversion W as [e σ0 κ e' σ' efs ps0 xs0 MemStep|𝓥 σ0 ps0 xs0 p Fresh
+    |e0 p w v 𝓥 𝓥' σ0 σ' κ ps0 xs0 efs MemStep|𝓥 σ0 ps0 xs0 l InDom
+    |𝓥 σ0 ps0 xs0 l Exp Live]; subst.
+  - destruct e1 as [e 𝓥]. apply MEM in S as (σ2' & -> & S);
+      [|by eapply erase_mem_expr, nopro_lang.base_step_mem_expr].
     destruct (nopro_step_unerase _ _ _ _ _ _ _ _ _ _ MemStep S)
       as (e2 & σ2 & efs & S' & <- & <- & <-).
-    exists [], e2, (mkPState σ2 ps), efs. split; [|done]. by apply (nopro_lang.mem_step _ _ [] _ _ _ ps S').
-  - apply (MEM NewProph) in S as (σ2' & -> & S).
+    exists [], e2, (mkPState σ2 ps xs), efs. split; [|done].
+    by apply (nopro_lang.mem_step _ _ [] _ _ _ ps xs S').
+  - apply (MEM NewProph) in S as (σ2' & -> & S); [|done].
     inversion S as [????? BaseStep ForkViews|????????????? ExprStep|]; subst.
     + inversion BaseStep; subst. simplify_eq/=.
       destruct efs'; [|done].
-      exists [], (mkExpr (Lit (LitProph p)) 𝓥), (mkPState σ ({[p]} ∪ ps)), [].
+      exists [], (mkExpr (Lit (LitProph p)) 𝓥), (mkPState σ ({[p]} ∪ ps) xs), [].
       split; [by constructor|done].
     + inversion ExprStep.
-  - apply (MEM e0) in S as (σ2' & -> & S).
+  - apply (MEM e0) in S as (σ2' & -> & S);
+      [|by eapply erase_mem_expr, nopro_lang.base_step_mem_expr].
     destruct (nopro_step_unerase _ _ _ _ _ _ _ _ _ _ MemStep S)
       as ([e2 𝓥2] & σ2 & efs2 & S' & <- & <- & <-).
     have [v2 Hv2] : is_Some (to_val e2).
@@ -1067,8 +1070,22 @@ Proof.
       all: match goal with H : base.base_step _ _ (Wide _ _ _ _ _) _ _ _ |- _ =>
         inversion H end. }
     apply of_to_val in Hv2 as <-.
-    exists [(p, (v2, w))], (mkExpr (of_val v2) 𝓥2), (mkPState σ2 ps), efs2.
+    exists [(p, (v2, w))], (mkExpr (of_val v2) 𝓥2), (mkPState σ2 ps xs), efs2.
     split; [by apply (nopro_lang.resolve_step _ _ _ _ _ _ _ _ [])|done].
+  - (* The erasure exposes the same address. *)
+    rewrite /erase_thread /erase_pstate /= in S.
+    inversion S as [???????? MemStep| | | |]; subst.
+    + exfalso. exact (nopro_lang.base_step_mem_expr _ _ _ _ _ _ MemStep).
+    + exists [], (mkExpr (Lit (LitInt (addr l))) 𝓥), (mkPState σ ps ({[l]} ∪ xs)), [].
+      split; [by constructor|done].
+  - (* The erasure gives an address that is exposed and live in the erased
+       memory, so in the memory. *)
+    rewrite /erase_thread /erase_pstate /= in S.
+    inversion S as [???????? MemStep| | | |???? l' Exp' Live']; subst.
+    + exfalso. exact (nopro_lang.base_step_mem_expr _ _ _ _ _ _ MemStep).
+    + exists [], (mkExpr (Lit (LitLoc l')) 𝓥), (mkPState σ ps xs), [].
+      split; [|done]. apply nopro_lang.from_exposed_step; [done|].
+      by rewrite /erase_global /map_global /= live_map in Live'.
 Qed.
 
 (** * A run of the program *)
