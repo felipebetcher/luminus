@@ -191,6 +191,69 @@ pub fn translate_empty(
     run.finish()
 }
 
+/// The hypotheses in scope as a problem, with terms read after them: each
+/// term is given as the proposition `Eq(T, t, t)` at its own type of numbers,
+/// and what comes back is how `t` reads, which is how a goal that names `t`
+/// reads it. The problem holds the hypotheses, what the heads of the terms
+/// mean and the bound of each atom, and no fact of the terms themselves.
+///
+/// A model of that problem gives each term a number. A goal `Eq(T, a, b)`
+/// over two of the terms, read under the same hypotheses, is a problem whose
+/// every fact but the negated goal is one of this one, so where the model
+/// gives `a` and `b` two numbers, that model satisfies the negated goal too,
+/// and the goal is not proved.
+///
+/// `None` when one of them is no such proposition.
+pub fn translate_terms(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    hypotheses: &[(TermId, Value)],
+    terms: &[Value],
+) -> Result<Option<(Translated, Vec<Reading>)>, CoreError> {
+    let mut run = Translation::new(cx, levels, depth);
+    run.read_hypotheses(cx, hypotheses)?;
+    let mut readings = Vec::with_capacity(terms.len());
+    for prop in terms {
+        let Some(read) = run.read_prop(cx, prop)? else {
+            return Ok(None);
+        };
+        let reading = match (&read.prop, read.negated) {
+            (Prop::Eq(term, _), false) => Mix::of(&run.term(cx, term)?),
+            (Prop::IntEq(term, _), false) => Mix::of(&run.int_term(cx, term)?),
+            (Prop::PartEq(term, _), false) => run.part_term(cx, term)?,
+            _ => return Ok(None),
+        };
+        readings.push(Reading(reading));
+    }
+    run.state_built_in()?;
+    Ok(Some((run.finish()?, readings)))
+}
+
+/// How a term of a type of numbers reads: a constant and a coefficient for
+/// each unknown, as fractions.
+#[derive(Clone, Debug)]
+pub struct Reading(Mix);
+
+impl Reading {
+    /// The number the term is under an assignment, or `None` when the
+    /// assignment gives one of its unknowns none.
+    pub fn at(&self, values: &[Rational]) -> Option<Rational> {
+        let mut total = self.0.constant.clone();
+        for (Unknown(unknown), coefficient) in &self.0.terms {
+            let value = values.get(*unknown as usize)?;
+            total = total.add(&value.times(coefficient));
+        }
+        Some(total)
+    }
+
+    /// `self - other` with whole coefficients: a difference of the problem
+    /// says the two terms are not one number.
+    pub fn minus(&self, other: &Reading) -> Linear {
+        self.0.minus(&other.0).whole()
+    }
+}
+
 // ---- propositions -----------------------------------------------------------
 
 /// What a proposition of the fragment compares, and whether a `Not` stands in
@@ -1374,6 +1437,18 @@ struct Mix {
 }
 
 impl Mix {
+    /// A linear term, which has whole coefficients.
+    fn of(term: &Linear) -> Mix {
+        Mix {
+            constant: Rational::from(term.constant.clone()),
+            terms: term
+                .terms
+                .iter()
+                .map(|(unknown, coefficient)| (*unknown, Rational::from(coefficient.clone())))
+                .collect(),
+        }
+    }
+
     /// A number.
     fn constant(constant: Rational) -> Mix {
         Mix {
