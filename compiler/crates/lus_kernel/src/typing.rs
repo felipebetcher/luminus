@@ -1159,7 +1159,8 @@ const FACT_DEPTH: u32 = 4;
 
 /// Refuses a lambda or a local function, the node `node` in `cx`, that
 /// mentions a variable of `cx` whose type is not objective, whatever its
-/// class (`lang.md` 2.5, 3.8). What `Objective` does not decide by looking
+/// class (`lang.md` 2.5, 3.8). What is captured is held at `0`, so a token
+/// in it counts as objective. What `Objective` does not decide by looking
 /// is read from the facts in scope: the variables of type `Objective(X)`,
 /// and the fields of that type of the variables in scope.
 fn objective_captures(
@@ -1185,7 +1186,7 @@ fn objective_captures(
             Some(facts) => facts,
             None => facts.insert(facts_in_scope(kernel, cx)?),
         };
-        if !crate::objective::objective(kernel, cx, &ty, facts)? {
+        if !crate::objective::captured(kernel, cx, &ty, facts)? {
             return Err(kernel.refuse(at, Why::Subjective));
         }
     }

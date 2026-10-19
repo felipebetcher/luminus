@@ -7,6 +7,9 @@
 //! it accepts, with one change made to its terms as a checker that was
 //! wrong would give them: the fact the capture needs is taken away. The
 //! judgment on a type that holds a fact in a field is asked directly.
+//!
+//! What a lambda captures is held at `0`, so a token in it is no resource
+//! and gives no fact: it counts as objective there, and only there.
 
 use lus_core::ids::{GlobalId, Ix, Origin, TermId};
 use lus_core::signature::Signature;
@@ -15,11 +18,14 @@ use lus_core::term::{Binder, DecidedData, Term};
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::eval::{eval, whnf};
 use lus_kernel::typing::Context;
-use lus_kernel::value::{Env, ValueKind};
-use lus_kernel::{Kernel, Why, class, objective};
+use lus_kernel::value::{Env, Value, ValueKind};
+use lus_kernel::{Kernel, Refusal, Why, class, objective};
 
 /// The global of the program with that name.
 type Find<'a> = &'a dyn Fn(&str) -> GlobalId;
+
+/// A judgment on a type under locals, with the facts in scope.
+type Judge = fn(&mut Kernel, &Context, &Value, &[Value]) -> Result<bool, Refusal>;
 
 /// One change to the terms of the program.
 type Change<'a> = &'a (dyn Fn(&mut TermStore, &mut Signature, Find) + Sync);
@@ -176,14 +182,89 @@ pub Tok = 1 type { pub Tok };
 counted = function (v: View) -> Type { (n: u64, seen: In(v)) };
 owned = function (v: View) -> Type { (t: Tok, x: In(v)) };
 ";
-    assert_eq!(judged(text, &["counted", "owned"]), vec![false, false]);
+    assert_eq!(
+        judged(text, &["counted", "owned"], objective::objective),
+        vec![false, false]
+    );
+    assert_eq!(
+        judged(text, &["counted", "owned"], objective::captured),
+        vec![false, false]
+    );
 }
 
-/// `Objective` of the type each of the functions `names` of `text` gives,
-/// under its binders.
-fn judged(text: &str, names: &[&str]) -> Vec<bool> {
+#[test]
+fn a_declared_token_held_at_zero_counts_as_objective_in_a_capture_only() {
+    // `lang.md` 2.5: a `Host` captured is held at `0`, no resource and no
+    // fact. A hole of `Objective` (3.8) keeps refusing it, and an `In`
+    // beside it is a fact all the same.
+    let text = "\
+(View, In) = std.atomic;
+(Host) = std.effects;
+counted = function () -> Type { (n: u64, host: Host) };
+seen = function (v: View) -> Type { (host: Host, seen: In(v)) };
+";
+    let names = ["counted", "seen"];
+    assert_eq!(judged(text, &names, objective::captured), vec![true, false]);
+    assert_eq!(
+        judged(text, &names, objective::objective),
+        vec![false, false]
+    );
+}
+
+/// `rec`, a record of a number and of a declared token, held at `0`, is
+/// captured in the type of the binder of a lambda. With `Fact(v)` in the
+/// place of the number, the record is `(host: Host, seen: Fact(v))`.
+const TOKENED: &str = "\
+(View, In) = std.atomic;
+(Host) = std.effects;
+Fact = function (v: View) -> 0 Type { Eq(v, v) };
+Real = function (v: View) -> 0 Type { In(v) };
+kept = function (rec: 0 (n: u64, host: Host))
+    -> Eq(function (y: Eq(rec, rec)) -> u64 { 0 }, function (y: Eq(rec, rec)) -> u64 { 0 }) {
+    .Refl
+};
+faced = function (v: View, rec: 0 (host: Host, seen: Fact(v)))
+    -> Eq(function (y: Eq(rec, rec)) -> u64 { 0 }, function (y: Eq(rec, rec)) -> u64 { 0 }) {
+    .Refl
+};
+";
+
+/// Makes the body of the definition `from` the body of `to`.
+fn same_body(store: &mut TermStore, signature: &Signature, from: GlobalId, to: GlobalId) {
+    let body = |id: GlobalId| {
+        signature
+            .global(id)
+            .and_then(|decl| decl.body)
+            .expect("the definition has a body")
+    };
+    let given = store.term(body(to)).expect("the body");
+    assert!(store.overwrite(body(from), given, Origin::CHECKER));
+}
+
+#[test]
+fn a_record_of_a_token_is_captured_and_one_with_a_fact_is_not() {
+    // `lang.md` 2.5: the `Host` held at `0` counts as objective, and the
+    // record is read through its fields: an `In` there is a fact.
+    let names = ["kept", "faced"];
+    assert_eq!(
+        kernel_says("tokened", TOKENED, &names, &|_, _, _| {}),
+        Vec::new()
+    );
+    let faced = kernel_says("faced", TOKENED, &names, &|store, signature, find| {
+        same_body(store, signature, find("Fact"), find("Real"));
+    });
+    assert_eq!(faced, vec![("faced".to_string(), Why::Subjective)]);
+}
+
+/// The judgment `judge`, `Objective` or that of a capture, of the type each
+/// of the functions `names` of `text` gives, under its binders.
+fn judged(text: &str, names: &[&str], judge: Judge) -> Vec<bool> {
     let repo = lus_testkit::repo_root();
-    let dir = std::env::temp_dir().join(format!("lus-captures-judged-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "lus-captures-judged-{}-{}",
+        names.join("-"),
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory");
     std::fs::write(dir.join("main.lus"), text).expect("the program");
@@ -228,7 +309,7 @@ fn judged(text: &str, names: &[&str]) -> Vec<bool> {
                 let fun = eval(&mut kernel, &Env::new(), body).expect("a value");
                 let given = lus_kernel::eval::apply(&mut kernel, &fun, vars, Origin::CHECKER)
                     .expect("applied");
-                objective::objective(&mut kernel, &locals, &given, &[]).expect("an answer")
+                judge(&mut kernel, &locals, &given, &[]).expect("an answer")
             })
             .collect()
     });

@@ -1492,16 +1492,16 @@ fn a_tracked_function_given_as_an_argument_counts_its_tokens() {
 
 #[test]
 fn a_tracked_function_given_as_an_argument_takes_no_token_from_outside() {
-    // A `Heap` is a fact of its thread, so the lambda that mentions `heap`
-    // is refused for that first (`lang.md` 2.5). With the token objective,
-    // as an `Invariant` is (3.8), the lambda still takes no token from
-    // outside.
-    let (tk, g) = tracked_lambda(Given::Captures);
-    tk.refused_for(g, Why::Subjective);
-    let (mut tk, g) = tracked_lambda(Given::Captures);
-    let Some(Term::Global(heap)) = tk.t.b.store.term(tk.t.heap_ty) else {
-        panic!("the fixture declares `Heap`");
-    };
-    tk.t.b.signature.set_objective(heap, true);
-    tk.refused(g, Why::Capture);
+    // What a lambda captures is held at `0`, so a `Heap` there is no fact
+    // of its thread (`lang.md` 2.5): whether or not the token is objective
+    // (3.8), the lambda that mentions `heap` is refused for the token it
+    // takes from outside.
+    for objective in [false, true] {
+        let (mut tk, g) = tracked_lambda(Given::Captures);
+        let Some(Term::Global(heap)) = tk.t.b.store.term(tk.t.heap_ty) else {
+            panic!("the fixture declares `Heap`");
+        };
+        tk.t.b.signature.set_objective(heap, objective);
+        tk.refused(g, Why::Capture);
+    }
 }

@@ -167,13 +167,13 @@ fn a_cast_along_an_equation_of_parts_that_no_hypothesis_gives_is_refused() {
 }
 
 #[test]
-fn a_cast_whose_family_mentions_a_value_that_is_not_objective_is_refused() {
-    // `lang.md` 2.5, 3.8: with the token of a `Keeper` a fact of its thread,
-    // `old` is not objective, and the family `function (x) { Access(p,
-    // old, x) }` captures it.
-    let (mut fm, id) = forms::whole_by_proof(Proof::Right);
+fn a_cast_whose_family_mentions_a_value_that_holds_a_token_is_accepted() {
+    // `lang.md` 2.5, 3.8: the family `function (x) { Access(p, old, x) }`
+    // captures `old`, held at `0`. The token of a `Keeper` is not objective,
+    // but held at `0` it is no resource and gives no fact.
+    let (mut fm, _) = forms::whole_by_proof(Proof::Right);
     fm.c.b.signature.set_objective(fm.heap_token, false);
-    fm.refused_for(id, Why::Subjective);
+    fm.accepted();
 }
 
 // ---- the address of a field ---------------------------------------------------

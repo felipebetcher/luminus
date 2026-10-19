@@ -50,8 +50,9 @@ enum Head {
 /// A judgment that looks at a type.
 #[derive(Clone, Copy)]
 pub(crate) enum Judgment<'f> {
-    /// `Objective` (3.8), with the facts the hole reads.
-    Objective(&'f [Value]),
+    /// `Objective` (3.8), with the facts the hole reads and how what it
+    /// reads is held.
+    Objective(&'f [Value], Held),
     /// `Splits` (3.7), with the facts the hole reads.
     Splits(&'f [Value]),
     /// That a value of the type holds no code address (2.5, rule 6 of 1.3).
@@ -63,6 +64,16 @@ pub(crate) enum Judgment<'f> {
     /// That a field of a `type` stores no mask (4.8, LUS4025): the walk of
     /// `NoMask`, where a part the rules do not decide mentions none.
     Stored,
+}
+
+/// How the value of a type that `Objective` reads is held.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// As its type says: a content, a hole of `Objective(P)`.
+    AsIs,
+    /// At `0`, as what a lambda captures (`lang.md` 2.5). A token held at
+    /// `0` is no resource and gives no fact, so it counts as objective.
+    AtZero,
 }
 
 /// One walk: the judgment, and the bounds `depth` met.
@@ -249,7 +260,7 @@ impl<'f> Walk<'f> {
             // Every field, the erased ones included: a fact held in a
             // content is part of it (3.8).
             // `NoMask` reads what the walk of 3.6 reads (4.8).
-            Judgment::Objective(_) | Judgment::Depth | Judgment::NoMask(_) | Judgment::Stored => {
+            Judgment::Objective(..) | Judgment::Depth | Judgment::NoMask(_) | Judgment::Stored => {
                 true
             }
             // A field written `0` is only mentioned, and holds no token.
@@ -279,8 +290,13 @@ impl<'f> Walk<'f> {
         };
         let by_class: fn(Class4) -> Option<bool> = match self.judgment {
             // `At` is objective whatever it holds, a type the list names as
-            // the list says, and any other by its class.
-            Judgment::Objective(_) => {
+            // the list says, and any other by its class. Held at `0`, a
+            // declared type of class `tracked` is objective whatever the list
+            // says of it (2.5).
+            Judgment::Objective(_, held) => {
+                if held == Held::AtZero && class::class_of(kernel, cx, normal)? == Class4::Tracked {
+                    return Ok(Some(true));
+                }
                 if Some(id) == builtins.at {
                     return Ok(Some(true));
                 }
@@ -451,7 +467,7 @@ impl<'f> Walk<'f> {
         match self.judgment {
             // A function type holds no token, and its binders and its result
             // are where a mask stands (4.8).
-            Judgment::Objective(_)
+            Judgment::Objective(..)
             | Judgment::Splits(_)
             | Judgment::NoMask(_)
             | Judgment::Stored => Ok(true),
@@ -485,7 +501,7 @@ impl<'f> Walk<'f> {
         normal: &Value,
     ) -> Result<bool, Refusal> {
         let (known, said): (&[Value], Said) = match self.judgment {
-            Judgment::Objective(known) => (known, objective::objective_of),
+            Judgment::Objective(known, _) => (known, objective::objective_of),
             Judgment::NoMask(known) => (known, no_mask_of),
             // What the walk does not read is not read for a field: a type
             // variable there is checked where the type is applied (4.8).
