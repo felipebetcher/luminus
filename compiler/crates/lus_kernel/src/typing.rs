@@ -374,15 +374,30 @@ pub(crate) fn self_type(
     let Some(data) = kernel.store.fix_data(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let env = cx.env().clone();
-    Ok(Value::new(ValueKind::Pi(
-        Telescope::of_term(env.clone(), data.telescope),
-        Closure::Term {
-            env,
-            term: data.result,
-        },
+    Ok(self_name_type(
+        cx.env(),
+        data.telescope,
+        data.result,
         PiClass::Computed,
-    )))
+    ))
+}
+
+/// The type of the name a `Fix` calls itself by, under `env`, the scope it
+/// stands in: its binders and its result, of the kind `class` says.
+pub(crate) fn self_name_type(
+    env: &Env,
+    telescope: TelescopeId,
+    result: TermId,
+    class: PiClass,
+) -> Value {
+    Value::new(ValueKind::Pi(
+        Telescope::of_term(env.clone(), telescope),
+        Closure::Term {
+            env: env.clone(),
+            term: result,
+        },
+        class,
+    ))
 }
 
 /// The type of a term in `cx` that typing checked already, for a walk over
@@ -823,14 +838,7 @@ fn class_fits_step(
                 let Some(data) = store.fix_data(id) else {
                     return Err(kernel.refuse(at, Why::Malformed));
                 };
-                let itself = Value::new(ValueKind::Pi(
-                    own.clone(),
-                    Closure::Term {
-                        env: cx.env().clone(),
-                        term: data.result,
-                    },
-                    PiClass::Computed,
-                ));
+                let itself = self_name_type(cx.env(), telescope, data.result, PiClass::Computed);
                 inner = inner.push(Local {
                     ty: itself,
                     definition: None,
@@ -2141,14 +2149,7 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
         Kind::Tracked => PiClass::Tracked,
         Kind::Runs | Kind::Erased => PiClass::Computed,
     };
-    let pi = Value::new(ValueKind::Pi(
-        Telescope::of_term(cx.env().clone(), data.telescope),
-        Closure::Term {
-            env: cx.env().clone(),
-            term: data.result,
-        },
-        pi_class,
-    ));
+    let pi = self_name_type(cx.env(), data.telescope, data.result, pi_class);
     let result = eval(kernel, inner.env(), data.result)?;
     // A local function captures no runtime variable (`lang.md` 2.5), so its
     // name is a code address; a loop's name stands for the loop running.
