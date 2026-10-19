@@ -7,12 +7,17 @@
     of cells, what the content says of their words, which are full, and the
     erased part of the content. *)
 
+From luminus Require Import layout.
 From iris.bi Require Import fractional.
 From iris.proofmode Require Import proofmode.
 From luminus.gpfsl.logic Require Import lifting proofmode.
 From luminus Require Export machine.
 From luminus Require Import wide.
 From iris.prelude Require Import options.
+(** A byte and the pieces of an address are those of [layout.v]. The rest of
+    [layout.v] is imported where it is read: its names are the library's,
+    and some are names of stdpp and of the model too. *)
+Export layout(byte(..), pieces).
 
 (** * Lists *)
 
@@ -57,9 +62,6 @@ Proof.
 Qed.
 
 (** * Bytes *)
-
-(** A byte of memory: a number below 256, or byte [k] of an address. *)
-Inductive byte := Num (n : Z) | Piece (l : loc) (k : nat).
 
 Definition byte_lit (b : byte) : lit :=
   match b with Num n => LitInt n | Piece l k => LitPiece l k end.
@@ -117,6 +119,41 @@ Proof.
   revert bs2. induction bs1 as [|b1 bs1 IH]; intros [|b2 bs2] H;
     inversion H as [|?? ?? Hb Hbs]; subst; [done|].
   specialize (Hb b1 eq_refl). simplify_eq. f_equal. by apply IH.
+Qed.
+
+(** The bytes [bs] hold each byte that [obs] defines, at its index: what
+    [Reads] of [layout.v] says of the bytes of a value. A byte that [obs]
+    leaves free is any content. *)
+Definition bytes_read (obs bs : list (option byte)) : Prop :=
+  ∀ (i : nat) b, obs !! i = Some (Some b) → bs !! i = Some (Some b).
+
+Lemma bytes_read_app obs1 obs2 bs :
+  bytes_read obs1 bs → bytes_read obs2 (drop (length obs1) bs) →
+  bytes_read (obs1 ++ obs2) bs.
+Proof.
+  intros H1 H2 i b Hi. destruct (decide (i < length obs1)%nat).
+  - rewrite lookup_app_l in Hi; [|done]. by apply H1.
+  - rewrite lookup_app_r in Hi; [|lia]. apply H2 in Hi.
+    rewrite lookup_drop in Hi. rewrite -Hi. f_equal. lia.
+Qed.
+
+Lemma bytes_read_none (n : nat) bs : bytes_read (replicate n None) bs.
+Proof. intros i b Hi. by apply lookup_replicate in Hi as [? _]. Qed.
+
+Lemma bytes_read_nil bs : bytes_read [] bs.
+Proof. by intros ??. Qed.
+
+Lemma bytes_read_take (n : nat) obs bs : take n bs = obs → bytes_read obs bs.
+Proof. intros <- i b Hi. by apply lookup_take_Some in Hi as [? _]. Qed.
+
+(** The words that hold the bytes of a run of bytes are those bytes. *)
+Lemma bytes_held_some_inv (bs : list byte) ws :
+  bytes_held (Some <$> bs) ws → ws = (λ b, LitV (byte_lit b)) <$> bs.
+Proof.
+  revert ws. induction bs as [|b bs IH]; intros ws H.
+  - by apply Forall2_nil_inv_l in H.
+  - apply Forall2_cons_inv_l in H as (w & ws' & Hw & Hws & ->).
+    destruct (Hw b eq_refl) as [-> _]. by rewrite fmap_cons (IH ws' Hws).
 Qed.
 
 Lemma bytes_below_app obs1 obs2 obs1' obs2' :
@@ -328,7 +365,22 @@ Section types.
       type that keeps no erased level, and that is fixed where it takes no
       cell, is known from the bytes it defines. Every word of a value is a
       byte, as every cell holds one: the stores of a value write its
-      words. *)
+      words.
+
+      [ty_layout] is [layout(T)] of the prelude, the layout the checker
+      computes for the type ([lang.md] 2.10, section 5), and [ty_view v] is
+      [rep(v)], the value seen through it. [ty_erased] says that the type
+      has no bits: it is held at [0] or tracked, as a field held at [0], a
+      token and a fact are. A field of such a type is [Erased] in the
+      layout of its record. The model needs the flag to tell these from a
+      type in the program that takes no cell, such as an empty record, whose
+      field is a [Field].
+
+      The laws of the layout say that the definitions of [layout.v] over
+      [ty_layout] and [ty_view] agree with what the model has: the size,
+      the alignment, [Filled], [Bounded], the bytes of a value, and, where
+      the layout is [whole], what reading a value off bytes needs. A value
+      the laws speak of is well formed: it is a value of the type. *)
   Record type := Ty {
     ty_car : Type;
     ty_size : nat;
@@ -344,6 +396,9 @@ Section types.
     ty_fixed : bool;
     ty_wf : ty_car → Prop;
     ty_decode : list val → option ty_car;
+    ty_layout : Layout;
+    ty_view : ty_car → Rep ty_layout;
+    ty_erased : bool;
     ty_rep_size v q ws : ty_rep v q ws ⊢ ⌜length ws = ty_size⌝;
     ty_fill_size v q ws : ty_rep v q ws ⊢ ⌜length (ty_fill v) = ty_size⌝;
     ty_empty_size : length ty_empty = ty_size;
@@ -378,6 +433,24 @@ Section types.
       ty_heights = replicate ty_size 0%nat → (ty_size = O → ty_fixed = true) →
       bytes_below (ty_bytes v1) (ty_bytes v2) → v1 = v2;
     ty_rep_byte v q ws : ty_rep v q ws ⊢ ⌜Forall is_byte_val ws⌝;
+    ty_layout_size : size_of ty_layout = ty_size;
+    ty_layout_align : align_of ty_layout = ty_align;
+    ty_layout_sized : sized ty_layout = true;
+    ty_erased_none : ty_erased = true → ty_size = O ∧ ty_align = 1%nat;
+    ty_view_filled v : ty_wf v → ty_filled v → FilledRep ty_layout (ty_view v);
+    ty_view_filled_whole v :
+      ty_wf v → whole ty_layout = true → FilledRep ty_layout (ty_view v) → ty_filled v;
+    ty_view_bounded v : ty_wf v → BoundedRep ty_layout (ty_view v);
+    ty_view_bytes v : ty_wf v → fit ty_size (serialize ty_layout (ty_view v) 0) = ty_bytes v;
+    ty_view_apart v :
+      ty_wf v → whole ty_layout = true → laid_apart ty_layout (ty_view v) = true;
+    ty_view_reads v bs (at' : nat) :
+      ty_wf v → Reads ty_layout (ty_view v) bs at' → bytes_read (ty_bytes v) (drop at' bs);
+    ty_whole_heights : whole ty_layout = true → ty_heights = replicate ty_size 0%nat;
+    ty_whole_fixed : whole ty_layout = true → ty_erased = false → ty_fixed = true;
+    ty_whole_rep v q ws :
+      whole ty_layout = true → ty_erased = false → ty_wf v → ty_filled v →
+      bytes_held (ty_bytes v) ws → Forall is_byte_val ws → ⊢ ty_rep v q ws;
     ty_rep_timeless v q ws : Timeless (ty_rep v q ws);
   }.
   Global Existing Instance ty_rep_timeless.
@@ -389,6 +462,49 @@ Section types.
   Proof.
     iIntros "H". iDestruct (ty_rep_wf with "H") as %Hv. iPureIntro.
     by apply ty_wf_bytes.
+  Qed.
+
+  (** The bytes of a value seen through its layout, uncut: a layout of a
+      type has a size of its own, so they are as many as its size. *)
+  Lemma ty_view_serialize T v :
+    ty_wf T v → serialize (ty_layout T) (ty_view T v) 0 = ty_bytes T v.
+  Proof.
+    intros Hv. rewrite -(ty_view_bytes T v Hv) fit_exact //.
+    rewrite serialize_len ?ty_layout_size //. apply ty_layout_sized.
+  Qed.
+
+  (** [Filled] of a value of a whole type is [ty_filled]. *)
+  Lemma ty_view_filled_iff T v :
+    ty_wf T v → whole (ty_layout T) = true →
+    FilledRep (ty_layout T) (ty_view T v) ↔ ty_filled T v.
+  Proof.
+    intros Hv Hw. split; [by apply ty_view_filled_whole|by apply ty_view_filled].
+  Qed.
+
+  (** What [Valid(T, bytes)] of the library gives of the value it holds,
+      where that value is well formed, a value of [T], and [T] has bits:
+      the value is filled, each byte it defines is the byte at its index in
+      [bytes], [T] keeps no erased level and is fixed where it takes no
+      cell, and the words that hold the bytes it defines are its words.
+      This is what [valid_of] of [std/bytes.v] asks, with the words of the
+      padding bytes. *)
+  Lemma valid_reads T bs (valid : layout.Valid (ty_layout T) (ty_view T) bs) :
+    ty_wf T (valid_value valid) → ty_erased T = false →
+    ty_filled T (valid_value valid) ∧
+    Forall2 (λ ob c, ∀ b, ob = Some b → c = Some b) (ty_bytes T (valid_value valid)) bs ∧
+    ty_heights T = replicate (ty_size T) 0%nat ∧
+    (ty_size T = O → ty_fixed T = true) ∧
+    (∀ q ws, bytes_held (ty_bytes T (valid_value valid)) ws → Forall is_byte_val ws →
+       ⊢ ty_rep T (valid_value valid) q ws).
+  Proof.
+    destruct valid as [v Hw Hl Hf Hb Hr]; simpl. intros Wv He.
+    have Fv := ty_view_filled_whole T v Wv Hw Hf.
+    split_and!; [done| |by apply ty_whole_heights|by intros; apply ty_whole_fixed|].
+    - have Hread := ty_view_reads T v bs 0 Wv Hr. rewrite drop_0 in Hread.
+      apply Forall2_same_length_lookup. split.
+      + rewrite ty_wf_bytes // Hl /layout.size ty_layout_size //.
+      + intros i ob c Hob Hc b ->. specialize (Hread i b Hob). congruence.
+    - intros q ws Hbs Hbyte. by apply ty_whole_rep.
   Qed.
 
   (** A type of class [*]: a value holds no token, so its relation is a
@@ -662,7 +778,12 @@ Section types.
   (** * Words *)
 
   (** A type of one cell whose value is its word, which is a byte. A value
-      fills its cell, and it has no erased part. *)
+      fills its cell, and it has no erased part. The model knows no byte of
+      it, and no type of the language is a word, so the checker gives it no
+      layout. Its layout is one byte that holds nothing, [Array(Byte, 1)]
+      with its cell empty: it has the size and the alignment of the word,
+      defines no byte, and is not filled, as [ty_bytes] and [ty_filled]
+      say. *)
   Local Obligation Tactic := idtac.
 
   Program Definition word (A : Type) (f : A → val) `{!Inj (=) (=) f} : type := {|
@@ -680,6 +801,9 @@ Section types.
     ty_fixed := true;
     ty_wf _ := True;
     ty_decode _ := None;
+    ty_layout := Array (Scalar' Byte 1 1) 1;
+    ty_view _ := [None];
+    ty_erased := false;
   |}.
   Next Obligation. by iIntros (A f ? a q ws [-> _]). Qed.
   Next Obligation. by iIntros (A f ? a q ws [-> _]). Qed.
@@ -706,6 +830,19 @@ Section types.
   Qed.
   Next Obligation. by intros A f ? a1 a2 _ _ []. Qed.
   Next Obligation. iIntros (A f ? a q ws [-> ?]) "!%". by apply Forall_singleton. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. by intros. Qed.
+  Next Obligation. by intros A f ? a _ []. Qed.
+  Next Obligation. by intros A f ? a _ _ []. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. intros. apply (bytes_read_none 1). Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. by iIntros (A f ? a q ws _ _ _ []). Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance word_copy A f `{!Inj (=) (=) f} : Copy (word A f).
@@ -732,16 +869,36 @@ Section types.
       by rewrite /= IH.
   Qed.
 
+  (** What the layout of a run of [k] bytes at the alignment [a] owes, with
+      the view [view] of its values: its size and alignment are [k] and
+      [a], every value is filled and bounded, its bytes are those of [f],
+      its parts lie apart where it is whole, and bytes that read as it hold
+      the bytes of [f]. *)
+  Record run_layout {A} (P : A → Prop) (k a : nat) (f : A → list byte)
+      (L : Layout) (view : A → Rep L) : Prop := {
+    run_size : size_of L = k;
+    run_align : align_of L = a;
+    run_sized : sized L = true;
+    run_filled x : P x → FilledRep L (view x);
+    run_bounded x : P x → BoundedRep L (view x);
+    run_bytes x : P x → fit k (serialize L (view x) 0) = Some <$> f x;
+    run_apart x : P x → whole L = true → laid_apart L (view x) = true;
+    run_reads x bs (at' : nat) :
+      P x → Reads L (view x) bs at' → bytes_read (Some <$> f x) (drop at' bs);
+  }.
+
   (** A type whose value is a run of [k] bytes in its cells, at the
       alignment [a]. [f x] are the bytes of [x], and [P] says which values
       the type has. Two values of the type have two runs of bytes. The cells
       of a value are full, and it has no erased part. A value holds no
-      array, so it is filled. *)
+      array, so it is filled. [L] is its layout and [view] the view of a
+      value through it. A run has bits. *)
   Program Definition run (A : Type) (P : A → Prop) (k a : nat)
       (f : A → list byte) (Hf : ∀ x y, P x → P y → f x = f y → x = y)
       (Hk : ∀ x, length (f x) = k) (Ha : is_align a) (Hak : (a | k)%nat)
       (Hok : ∀ x, P x → Forall byte_ok (f x))
-      (g : list byte → option A) (Hg : ∀ x, P x → g (f x) = Some x) :
+      (g : list byte → option A) (Hg : ∀ x, P x → g (f x) = Some x)
+      (L : Layout) (view : A → Rep L) (HL : run_layout P k a f L view) :
       type := {|
     ty_car := A;
     ty_size := k;
@@ -757,65 +914,103 @@ Section types.
     ty_fixed := true;
     ty_wf := P;
     ty_decode ws := vals_to_bytes ws ≫= g;
+    ty_layout := L;
+    ty_view := view;
+    ty_erased := false;
   |}.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws [_ ->]).
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg L view HL x q ws [_ ->]).
     by rewrite length_fmap Hk.
   Qed.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws) "_". by rewrite length_replicate.
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg L view HL x q ws) "_". by rewrite length_replicate.
   Qed.
   Next Obligation. intros. by rewrite length_replicate. Qed.
   Next Obligation. intros. by rewrite length_replicate. Qed.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws) "_". by rewrite fmap_replicate.
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg L view HL x q ws) "_". by rewrite fmap_replicate.
   Qed.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws) "_". iPureIntro. intros ? j.
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg L view HL x q ws) "_". iPureIntro. intros ? j.
     rewrite fmap_replicate. destruct k as [|k]; [lia|]. simpl.
     intros [= ?]. lia.
   Qed.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x1 x2 q1 q2 ws [H1 ->] [H2 Heq]).
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg L view HL x1 x2 q1 q2 ws [H1 ->] [H2 Heq]).
     iPureIntro. intros _ _ _. apply Hf; [done..|].
     by apply (inj (fmap (λ b, LitV (byte_lit b)))).
   Qed.
-  Next Obligation. by iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x p q ws) "$ _". Qed.
+  Next Obligation. by iIntros (A P k a f Hf Hk Ha Hak Hok g Hg L view HL x p q ws) "$ _". Qed.
   Next Obligation. intros. done. Qed.
   Next Obligation. intros. done. Qed.
   Next Obligation.
-    intros A P k a f Hf Hk Ha Hak Hok g Hg x _. by rewrite length_fmap Hk.
+    intros A P k a f Hf Hk Ha Hak Hok g Hg L view HL x _. by rewrite length_fmap Hk.
   Qed.
-  Next Obligation. by iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws [Hx _]). Qed.
+  Next Obligation. by iIntros (A P k a f Hf Hk Ha Hak Hok g Hg L view HL x q ws [Hx _]). Qed.
   Next Obligation.
-    intros A P k a f Hf Hk Ha Hak Hok g Hg x _. by rewrite byte_mark_some Hk.
+    intros A P k a f Hf Hk Ha Hak Hok g Hg L view HL x _. by rewrite byte_mark_some Hk.
   Qed.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws [Hx ->]) "!%". intros _.
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg L view HL x q ws [Hx ->]) "!%". intros _.
     by apply bytes_held_some, Hok.
   Qed.
-  Next Obligation. by iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x1 x2 q1 q2 ws1 ws2) "_ _ !%". Qed.
+  Next Obligation. by iIntros (A P k a f Hf Hk Ha Hak Hok g Hg L view HL x1 x2 q1 q2 ws1 ws2) "_ _ !%". Qed.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws [Hx ->]) "!%". intros _ _ _.
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg L view HL x q ws [Hx ->]) "!%". intros _ _ _.
     rewrite /= vals_bytes. by apply Hg.
   Qed.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws [Hx ->]) "!%".
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg L view HL x q ws [Hx ->]) "!%".
     by apply bytes_held_some, Hok.
   Qed.
   Next Obligation.
-    intros A P k a f Hf Hk Ha Hak Hok g Hg x y Hx Hy _ _ _ _ Hb.
+    intros A P k a f Hf Hk Ha Hak Hok g Hg L view HL x y Hx Hy _ _ _ _ Hb.
     by apply Hf, bytes_below_some.
   Qed.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws [Hx ->]) "!%".
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg L view HL x q ws [Hx ->]) "!%".
     apply Forall_fmap. eapply Forall_impl; [by apply Hok|]. apply byte_ok_byte.
+  Qed.
+  Next Obligation. intros. destruct HL. eauto. Qed.
+  Next Obligation. intros. destruct HL. eauto. Qed.
+  Next Obligation. intros. destruct HL. eauto. Qed.
+  Next Obligation. by intros. Qed.
+  Next Obligation. intros. destruct HL. eauto. Qed.
+  Next Obligation. by intros. Qed.
+  Next Obligation. intros. destruct HL. eauto. Qed.
+  Next Obligation. intros. destruct HL. eauto. Qed.
+  Next Obligation. intros. destruct HL. eauto. Qed.
+  Next Obligation. intros. destruct HL. eauto. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation.
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg L view HL x q ws _ _ Hx _ Hb _) "!%".
+    split; [done|]. by apply bytes_held_some_inv.
   Qed.
   Solve All Obligations with (intros; apply _).
 
-  Global Instance run_copy A P k a f Hf Hk Ha Hak Hok g Hg :
-    Copy (run A P k a f Hf Hk Ha Hak Hok g Hg).
+  Global Instance run_copy A P k a f Hf Hk Ha Hak Hok g Hg L view HL :
+    Copy (run A P k a f Hf Hk Ha Hak Hok g Hg L view HL).
   Proof. split; [apply _|done]. Qed.
+
+  (** The layout of a scalar of [k] bytes at the alignment [k], whose word
+      is the run of bytes [f] ([lang.md] section 5). *)
+  Lemma scalar_layout {A} (P : A → Prop) kind (k : nat) (f : A → list byte)
+      (view : A → ScalarRep kind) :
+    (∀ x, scalar_word kind (view x) = f x) → (∀ x, length (f x) = k) →
+    (∀ x, P x → BoundedScalar kind (view x)) →
+    run_layout P k k f (Scalar' kind k k) view.
+  Proof.
+    intros Hw Hk Hb. split; try done.
+    - intros x _. cbn [serialize]. rewrite Hw contents_fmap.
+      rewrite fit_exact; [|apply fit_len]. apply fit_exact.
+      by rewrite length_fmap Hk.
+    - intros x _ _. rewrite /laid_apart. cbn [apart_in size_of].
+      apply both_true. split; [done|]. apply both_true.
+      split; [by apply at_most_le|]. apply equal_eq. by rewrite Hw Hk.
+    - intros x bs at' _. cbn [Reads]. rewrite Hw contents_fmap.
+      apply bytes_read_take.
+  Qed.
 
   (** ** Integers *)
 
@@ -890,12 +1085,24 @@ Section types.
     - by rewrite Z.mod_small.
   Qed.
 
+  (** An integer is a scalar of its width, seen as [integer_bytes] of its
+      pattern, which are the bytes the machine stores. *)
+  Lemma integer_layout (signed : bool) (k : nat) :
+    run_layout (in_width signed k) k k (λ z, num_bytes z k)
+      (Scalar' (Number signed) k k) (integer_bytes (8 * k)%nat).
+  Proof.
+    apply scalar_layout; [|intros z; apply num_bytes_length|done].
+    intros z. apply integer_bytes_byte_of.
+  Qed.
+
   (** [Integer(sign, width)]: [k] bytes, at the alignment [k]. *)
+
   Definition integer (signed : bool) (k : nat) (Hk : is_align k) : type :=
     run Z (in_width signed k) k k (λ z, num_bytes z k)
       (num_bytes_inj signed k) (λ z, num_bytes_length z k) Hk
       (Nat.divide_refl k) (λ z _, num_bytes_ok z k)
-      (num_decode signed k) (num_decode_bytes signed k).
+      (num_decode signed k) (num_decode_bytes signed k)
+      (Scalar' (Number signed) k k) (integer_bytes (8 * k)%nat) (integer_layout signed k).
 
   Definition u8 : type := integer false 1 is_align_1.
   Definition u64 : type := integer false 8 is_align_8.
@@ -911,18 +1118,21 @@ Section types.
     match bs with [b] => Some b | _ => None end.
 
   (** [Byte]: one byte, at the alignment 1. *)
+  Lemma byte_layout :
+    run_layout byte_ok 1 1 (λ b, [b]) (Scalar' Byte 1 1) (λ b, [b]).
+  Proof. by apply scalar_layout. Qed.
+
   Definition byte_ty : type :=
     run byte byte_ok 1 1 (λ b, [b]) byte_single_inj (λ _, eq_refl) is_align_1
       (Nat.divide_refl 1) (λ b Hb, proj2 (Forall_singleton _ b) Hb)
-      byte_decode (λ _ _, eq_refl).
+      byte_decode (λ _ _, eq_refl) (Scalar' Byte 1 1) (λ b, [b]) byte_layout.
 
   (** ** Addresses *)
 
-  (** The eight pieces of an address, in order. *)
-  Definition pieces (l : loc) : list byte := Piece l <$> seq 0 8.
-
+  (** [pieces l] of [layout.v] are the eight pieces of an address, in
+      order. *)
   Lemma pieces_lit l : byte_lit <$> pieces l = mem_loc l 8.
-  Proof. by rewrite /pieces /mem_loc -list_fmap_compose. Qed.
+  Proof. done. Qed.
 
   Lemma pieces_length l : length (pieces l) = 8%nat.
   Proof. done. Qed.
@@ -932,9 +1142,7 @@ Section types.
   Proof. by intros _ _ [= ->]. Qed.
 
   Lemma pieces_ok l : Forall byte_ok (pieces l).
-  Proof.
-    apply Forall_fmap, Forall_forall. intros k Hk%elem_of_seq. simpl. lia.
-  Qed.
+  Proof. rewrite /pieces. repeat (constructor; [simpl; lia|]). constructor. Qed.
 
   (** The address whose eight pieces bytes are. *)
   Definition pieces_decode (bs : list byte) : option loc :=
@@ -946,12 +1154,29 @@ Section types.
   Lemma pieces_decode_pieces l : pieces_decode (pieces l) = Some l.
   Proof. by rewrite /pieces_decode /= decide_True. Qed.
 
+  (** The bound of a [Ref(T)] is [Bounded] of its address: its number is
+      not zero, and a cell of [T] there ends below [2^64]. *)
+  Lemma fits_at_bounded T l :
+    fits_at (ty_size T) l → BoundedScalar Address (address_rep (ty_layout T) l).
+  Proof.
+    rewrite /fits_at /address_rep /layout.size ty_layout_size /=. intros [H0 H64].
+    split; [lia|]. apply Nat2Z.inj_lt. rewrite Nat2Z.inj_add pow2_Z Z2Nat.id; lia.
+  Qed.
+
+  (** An address is a scalar of one word, seen as [address_rep]: its
+      number, the size of [T], and its pieces. *)
+  Lemma ref_layout T :
+    run_layout (fits_at (ty_size T)) 8 8 pieces (Scalar' Address 8 8)
+      (address_rep (ty_layout T)).
+  Proof. apply scalar_layout; [done|done|apply fits_at_bounded]. Qed.
+
   (** [Ref(T)]: the eight pieces of an address, at the alignment 8. Its
       number has the bound of [T]. *)
   Definition ref (T : type) : type :=
     run loc (fits_at (ty_size T)) 8 8 pieces (pieces_inj _) pieces_length
       is_align_8 (Nat.divide_refl 8) (λ l _, pieces_ok l)
-      pieces_decode (λ l _, pieces_decode_pieces l).
+      pieces_decode (λ l _, pieces_decode_pieces l)
+      (Scalar' Address 8 8) (address_rep (ty_layout T)) (ref_layout T).
 
   (** The one-word shape, [Option(Ref(T))]: the pieces of the address, or
       eight zeros for [.None]. *)
@@ -985,10 +1210,40 @@ Section types.
     - by case_decide.
   Qed.
 
+  (** The layout of [Option(Ref(T))] is the one-word shape ([lang.md] 3.3,
+      section 5): [.None] holds no leaf and [.Some] one address, so the
+      record of [.Some], one field of one word at offset 0, is held in the
+      word, and [.None] is zero. *)
+  Definition option_ref_layout : Layout :=
+    OneWord 0 1 (Record' (Field 0 (Scalar' Address 8 8) End') 8 8).
+
+  Definition option_ref_view (T : type) (o : option loc) : Rep option_ref_layout :=
+    match o with
+    | None => None
+    | Some l => Some (address_rep (ty_layout T) l, ())
+    end.
+
+  Lemma option_ref_run T :
+    run_layout (opt_ok (ty_size T)) 8 8 opt_bytes option_ref_layout
+      (option_ref_view T).
+  Proof.
+    split; try done.
+    - intros [l|] _; simpl; tauto.
+    - intros [l|] Hl; simpl; [|done]. split; [by apply fits_at_bounded|done].
+    - by intros [l|] _.
+    - by intros [l|] _ _.
+    - intros [l|] bs at' _ Hr; cbn [Reads OnOption option_ref_view fst snd] in Hr.
+      + destruct Hr as [Hr _]. cbn [Reads fst scalar_word] in Hr.
+        rewrite Nat.add_0_r contents_fmap in Hr.
+        by apply bytes_read_take in Hr.
+      + by apply bytes_read_take in Hr.
+  Qed.
+
   Definition option_ref (T : type) : type :=
     run (option loc) (opt_ok (ty_size T)) 8 8 opt_bytes
       (opt_bytes_inj _) opt_bytes_length is_align_8 (Nat.divide_refl 8)
-      (λ o _, opt_bytes_ok o) opt_decode (λ o _, opt_decode_bytes o).
+      (λ o _, opt_bytes_ok o) opt_decode (λ o _, opt_decode_bytes o)
+      option_ref_layout (option_ref_view T) (option_ref_run T).
 
   (** ** [Unaligned(T)] *)
 
@@ -1008,6 +1263,9 @@ Section types.
     ty_fixed := ty_fixed T;
     ty_wf := ty_wf T;
     ty_decode := ty_decode T;
+    ty_layout := Unaligned (ty_layout T);
+    ty_view := ty_view T;
+    ty_erased := ty_erased T;
   |}.
   Next Obligation. intros T. apply ty_rep_size. Qed.
   Next Obligation. intros T. apply ty_fill_size. Qed.
@@ -1028,10 +1286,36 @@ Section types.
   Next Obligation. intros T. apply ty_rep_bytes. Qed.
   Next Obligation. intros T. apply ty_bytes_known. Qed.
   Next Obligation. intros T. apply ty_rep_byte. Qed.
+  Next Obligation. intros T. apply ty_layout_size. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. intros T H. split; [by apply ty_erased_none|done]. Qed.
+  Next Obligation. intros T. apply ty_view_filled. Qed.
+  Next Obligation. intros T. apply ty_view_filled_whole. Qed.
+  Next Obligation. intros T. apply ty_view_bounded. Qed.
+  Next Obligation.
+    intros T v Hv. cbn [serialize]. rewrite ty_layout_size fit_fit; [|done].
+    by apply ty_view_bytes.
+  Qed.
+  Next Obligation.
+    intros T v Hv Hw. rewrite /laid_apart. cbn [apart_in size_of].
+    apply both_true. split; [done|]. apply both_true.
+    split; [by apply at_most_le|]. by apply ty_view_apart.
+  Qed.
+  Next Obligation. intros T. apply ty_view_reads. Qed.
+  Next Obligation. intros T. apply ty_whole_heights. Qed.
+  Next Obligation. intros T. apply ty_whole_fixed. Qed.
+  Next Obligation. intros T. apply ty_whole_rep. Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance unaligned_copy T : Copy T → Copy (unaligned T).
   Proof. intros [??]. split; [apply _|done]. Qed.
+
+  (** The layout of a type that has no bits, held at [0] or tracked: the
+      checker gives it a record of no field, of size 0 at the alignment 1
+      ([lang.md] 3.3, section 5). It is [whole]: no field of it is erased,
+      since it has none. *)
+  Definition no_bits : Layout := Record' End' 0 1.
 
   (** An erased field: a value the content names and no cell holds. [f]
       says which erased value it is. *)
@@ -1051,6 +1335,9 @@ Section types.
     ty_fixed := false;
     ty_wf _ := True;
     ty_decode _ := None;
+    ty_layout := no_bits;
+    ty_view _ := ();
+    ty_erased := true;
   |}.
   Next Obligation. by iIntros (A f ? a q ws ->). Qed.
   Next Obligation. by iIntros (A f ? a q ws ->). Qed.
@@ -1076,6 +1363,7 @@ Section types.
   Next Obligation. iIntros (A f ? a q ws ->) "!%". by constructor. Qed.
   Next Obligation. intros A f ? a1 a2 _ _ _ _ _ Hfx. by specialize (Hfx eq_refl). Qed.
   Next Obligation. iIntros (A f ? a q ws ->) "!%". by constructor. Qed.
+  Solve Obligations with (intros; first [done|apply bytes_read_nil|congruence]).
   Solve All Obligations with (intros; apply _).
 
   Global Instance erased_copy A f `{!Inj (=) (=) f} : Copy (erased A f).
@@ -1108,6 +1396,9 @@ Section types.
     ty_fixed := true;
     ty_wf _ := True;
     ty_decode _ := Some ();
+    ty_layout := no_bits;
+    ty_view _ := ();
+    ty_erased := true;
   |}.
   Next Obligation. by iIntros (P ?? p [] q ws) "[-> _]". Qed.
   Next Obligation. by iIntros (P ?? p [] q ws) "_". Qed.
@@ -1131,6 +1422,7 @@ Section types.
   Next Obligation. iIntros (P ?? p [] q ws) "[-> _] !%". by constructor. Qed.
   Next Obligation. by intros P ?? p [] []. Qed.
   Next Obligation. iIntros (P ?? p [] q ws) "[-> _] !%". by constructor. Qed.
+  Solve Obligations with (intros; first [done|apply bytes_read_nil|congruence]).
   Solve All Obligations with (intros; apply _).
 
   Global Instance token_splits P `{!∀ q, Timeless (P q)} `{!Joins P} p :
@@ -1158,6 +1450,9 @@ Section types.
     ty_fixed := true;
     ty_wf _ := True;
     ty_decode _ := Some ();
+    ty_layout := no_bits;
+    ty_view _ := ();
+    ty_erased := true;
   |}.
   Next Obligation. by iIntros (P ? [] q ws) "[-> _]". Qed.
   Next Obligation. by iIntros (P ? [] q ws) "_". Qed.
@@ -1181,6 +1476,7 @@ Section types.
   Next Obligation. iIntros (P ? [] q ws) "[-> _] !%". by constructor. Qed.
   Next Obligation. by intros P ? [] []. Qed.
   Next Obligation. iIntros (P ? [] q ws) "[-> _] !%". by constructor. Qed.
+  Solve Obligations with (intros; first [done|apply bytes_read_nil|congruence]).
   Solve All Obligations with (intros; apply _).
 
   (** * A record *)
@@ -1683,6 +1979,216 @@ Section types.
     - rewrite fmap_cons in Hh. by apply Forall_cons in Hh as [? _].
   Qed.
 
+  (** ** The layout of a record *)
+
+  (** The chain of the fields of a record from the offset [o], as section
+      5 of [lang.md] lays it out: each field at the next offset its
+      alignment divides, with its layout, or [Erased] where its type has no
+      bits. A field of no bits takes no byte and moves no offset. *)
+  Fixpoint fields_layout (o : nat) (Ts : list type) : Layout :=
+    match Ts with
+    | [] => End'
+    | T :: Ts =>
+        if ty_erased T then Erased (fields_layout o Ts)
+        else Field (round_up o (ty_align T)) (ty_layout T) (fields_layout (next o T) Ts)
+    end.
+
+  (** The fields seen through that chain. An erased field is not in it. *)
+  Fixpoint fields_view (o : nat) (Ts : list type) :
+      fields Ts → Rep (fields_layout o Ts) :=
+    match Ts return fields Ts → Rep (fields_layout o Ts) with
+    | [] => λ _, ()
+    | T :: Ts => λ vs,
+        match ty_erased T as e return
+          Rep (if e then Erased (fields_layout o Ts)
+               else Field (round_up o (ty_align T)) (ty_layout T)
+                      (fields_layout (next o T) Ts))
+        with
+        | true => fields_view o Ts vs.2
+        | false => (ty_view T vs.1, fields_view (next o T) Ts vs.2)
+        end
+    end.
+
+  (** The chain of the fields at the offsets [os]. *)
+  Fixpoint fields_chain (Ts : list type) (os : list nat) : Layout :=
+    match Ts, os with
+    | T :: Ts, o :: os =>
+        if ty_erased T then Erased (fields_chain Ts os)
+        else Field o (ty_layout T) (fields_chain Ts os)
+    | _, _ => End'
+    end.
+
+  Lemma pad_1 o : pad o 1 = 0%nat.
+  Proof. by rewrite /pad !Nat.mod_1_r. Qed.
+
+  (** A field of no bits ends where it starts. *)
+  Lemma next_erased o T : ty_erased T = true → next o T = o.
+  Proof.
+    intros [Hs Ha]%ty_erased_none. rewrite /next Hs Ha round_up_aligned; [lia|].
+    apply Nat.divide_1_l.
+  Qed.
+
+  (** The offsets of the fields in the chain are [record_offsets]. *)
+  Lemma fields_layout_offsets Ts :
+    fields_layout 0 Ts = fields_chain Ts (record_offsets Ts).
+  Proof.
+    rewrite /record_offsets. generalize 0%nat as o.
+    induction Ts as [|T Ts IH]; intros o; [done|].
+    rewrite /layout fmap_cons -/(layout Ts).
+    cbn [fields_layout struct_offsets fields_chain].
+    destruct (ty_erased T) eqn:He; [|by rewrite IH].
+    have Hn : (round_up o (ty_align T) + ty_size T)%nat = o by apply next_erased.
+    by rewrite Hn IH.
+  Qed.
+
+  Lemma round_up_ge o a : (o ≤ round_up o a)%nat.
+  Proof. rewrite /round_up. lia. Qed.
+
+  Lemma struct_end_ge o fs : (o ≤ struct_end o fs)%nat.
+  Proof.
+    revert o. induction fs as [|[s a] fs IH]; intros o; simpl; [lia|].
+    etrans; [|apply IH]. pose proof (round_up_ge o a). lia.
+  Qed.
+
+  Lemma fields_view_filled o Ts vs :
+    fields_wf Ts vs → fields_filled Ts vs →
+    FilledRep (fields_layout o Ts) (fields_view o Ts vs).
+  Proof.
+    revert o. induction Ts as [|T Ts IH]; intros o; [done|].
+    destruct vs as [v vs]. intros [Wv Wvs] [Fv Fvs]. cbn [fields_layout fields_view].
+    destruct (ty_erased T); cbn [FilledRep fst snd]; [by apply IH|].
+    split; [by apply ty_view_filled|by apply IH].
+  Qed.
+
+  Lemma fields_view_filled_whole o Ts vs :
+    fields_wf Ts vs → whole (fields_layout o Ts) = true →
+    FilledRep (fields_layout o Ts) (fields_view o Ts vs) → fields_filled Ts vs.
+  Proof.
+    revert o. induction Ts as [|T Ts IH]; intros o; [done|].
+    destruct vs as [v vs]. intros [Wv Wvs]. cbn [fields_layout fields_view].
+    destruct (ty_erased T); cbn [FilledRep whole fst snd]; [intros [=]|].
+    intros [Hw1 Hw2]%both_true [F1 F2].
+    split; [by eapply ty_view_filled_whole|by eapply IH].
+  Qed.
+
+  Lemma fields_view_bounded o Ts vs :
+    fields_wf Ts vs → BoundedRep (fields_layout o Ts) (fields_view o Ts vs).
+  Proof.
+    revert o. induction Ts as [|T Ts IH]; intros o; [done|].
+    destruct vs as [v vs]. intros [Wv Wvs]. cbn [fields_layout fields_view].
+    destruct (ty_erased T); cbn [BoundedRep fst snd]; [by apply IH|].
+    split; [by apply ty_view_bounded|by apply IH].
+  Qed.
+
+  (** The bytes of the fields from [o] are those the chain gives from [o],
+      then the padding after the last field. *)
+  Lemma fields_view_bytes A o Ts vs :
+    fields_wf Ts vs →
+    fields_bytes A o Ts vs =
+      serialize (fields_layout o Ts) (fields_view o Ts vs) o ++
+      replicate (pad (struct_end o (layout Ts)) A) None.
+  Proof.
+    revert o. induction Ts as [|T Ts IH]; intros o; [done|].
+    destruct vs as [v vs]. intros [Wv Wvs]. cbn [fields_layout fields_view fields_bytes].
+    rewrite /layout fmap_cons -/(layout Ts). cbn [struct_end fst snd].
+    destruct (ty_erased T) eqn:He; cbn [serialize fst snd].
+    - have [Hs Ha] := ty_erased_none T He.
+      have Hn : (round_up o (ty_align T) + ty_size T)%nat = o by apply next_erased.
+      rewrite Hn (next_erased o T He) Ha pad_1 IH //.
+      rewrite (nil_length_inv (ty_bytes T v)); [done|]. by rewrite ty_wf_bytes.
+    - rewrite ty_view_serialize // ty_layout_size IH //.
+      have -> : (round_up o (ty_align T) - o = pad o (ty_align T))%nat
+        by rewrite /round_up; lia.
+      by rewrite -!app_assoc.
+  Qed.
+
+  Lemma fields_view_apart o Ts vs (room : nat) :
+    fields_wf Ts vs → whole (fields_layout o Ts) = true →
+    (struct_end o (layout Ts) ≤ room)%nat →
+    apart_in (fields_layout o Ts) (fields_view o Ts vs) o room = true.
+  Proof.
+    revert o. induction Ts as [|T Ts IH]; intros o; [done|].
+    destruct vs as [v vs]. intros [Wv Wvs]. cbn [fields_layout fields_view].
+    rewrite /layout fmap_cons -/(layout Ts). cbn [struct_end].
+    destruct (ty_erased T); cbn [whole]; [intros [=]|].
+    intros [Hw1 Hw2]%both_true Hroom. cbn [apart_in fst snd].
+    have Hend := struct_end_ge (round_up o (ty_align T) + ty_size T) (layout Ts).
+    rewrite ty_layout_size. apply both_true. split.
+    { apply at_most_le, round_up_ge. }
+    apply both_true. split; [apply at_most_le; lia|].
+    apply both_true. split; [apply ty_layout_sized|].
+    apply both_true. split.
+    - rewrite -ty_layout_size. by apply ty_view_apart.
+    - by apply IH.
+  Qed.
+
+  Lemma fields_view_reads A o Ts vs bs (at' : nat) :
+    fields_wf Ts vs → Reads (fields_layout o Ts) (fields_view o Ts vs) bs at' →
+    bytes_read (fields_bytes A o Ts vs) (drop (at' + o) bs).
+  Proof.
+    revert o. induction Ts as [|T Ts IH]; intros o; [intros; apply bytes_read_none|].
+    destruct vs as [v vs]. intros [Wv Wvs]. cbn [fields_layout fields_view fields_bytes].
+    destruct (ty_erased T) eqn:He; cbn [Reads fst snd].
+    - intros Hr. have [Hs Ha] := ty_erased_none T He.
+      rewrite (next_erased o T He) Ha pad_1.
+      rewrite (nil_length_inv (ty_bytes T v)); [by apply IH|]. by rewrite ty_wf_bytes.
+    - intros [Hr1 Hr2]. apply bytes_read_app; [apply bytes_read_none|].
+      rewrite length_replicate drop_drop. apply bytes_read_app.
+      + have := ty_view_reads T v bs _ Wv Hr1. by rewrite /round_up Nat.add_assoc.
+      + rewrite drop_drop (ty_wf_bytes T v Wv).
+        have -> : (at' + o + pad o (ty_align T) + ty_size T = at' + next o T)%nat
+          by rewrite /next /round_up; lia.
+        by apply IH.
+  Qed.
+
+  (** A whole chain has no erased field, and each of its fields is whole. *)
+  Lemma fields_whole o Ts :
+    whole (fields_layout o Ts) = true →
+    Forall (λ T, ty_erased T = false ∧ whole (ty_layout T) = true) Ts.
+  Proof.
+    revert o. induction Ts as [|T Ts IH]; intros o; cbn [fields_layout]; [constructor|].
+    destruct (ty_erased T) eqn:He; cbn [whole]; [intros [=]|].
+    intros [Hw1 Hw2]%both_true. constructor; [done|]. by eapply IH.
+  Qed.
+
+  Lemma fields_whole_fixed o Ts :
+    whole (fields_layout o Ts) = true → record_fixed Ts = true.
+  Proof.
+    intros Hw%fields_whole. rewrite /record_fixed.
+    induction Hw as [|T Ts [He HwT] _ IH]; [done|].
+    by rewrite /= (ty_whole_fixed T HwT He) IH.
+  Qed.
+
+  Lemma fields_heights_whole A o Ts :
+    Forall (λ T, ty_heights T = replicate (ty_size T) 0%nat) Ts →
+    fields_heights A o Ts = replicate (fields_size A o Ts) 0%nat.
+  Proof.
+    intros HTs. revert o. induction HTs as [|T Ts HT _ IH]; intros o; [done|].
+    rewrite /= HT IH -!replicate_add. f_equal. lia.
+  Qed.
+
+  (** The words that hold the bytes of filled fields of whole types are
+      the words of the fields. *)
+  Lemma fields_whole_rep A o Ts vs q ws :
+    Forall (λ T, ty_erased T = false ∧ whole (ty_layout T) = true) Ts →
+    fields_wf Ts vs → fields_filled Ts vs →
+    bytes_held (fields_bytes A o Ts vs) ws → Forall is_byte_val ws →
+    ⊢ fields_rep A o Ts vs q ws.
+  Proof.
+    intros HTs. revert o vs ws.
+    induction HTs as [|T Ts [He Hw] _ IH]; intros o vs ws Wvs Fvs Hb Hbyte; simpl.
+    - apply Forall2_length in Hb. rewrite length_replicate in Hb. by iPureIntro.
+    - destruct vs as [v vs], Wvs as [Wv Wvs], Fvs as [Fv Fvs]. simpl in Hb.
+      apply Forall2_app_inv_l in Hb as (wp & ws' & Hp & Hb & ->).
+      apply Forall2_app_inv_l in Hb as (ws1 & ws2 & H1 & H2 & ->).
+      apply Forall_app in Hbyte as [_ Hbyte]. apply Forall_app in Hbyte as [Hb1 Hb2].
+      iExists wp, ws1, ws2. iSplit.
+      + iPureIntro. split; [done|].
+        apply Forall2_length in Hp. by rewrite length_replicate in Hp.
+      + iSplitR; [iApply (ty_whole_rep T v q ws1 Hw He Wv Fv H1 Hb1)|].
+        by iApply IH.
+  Qed.
+
   (** The words of a record are bytes, its padding too. *)
   Program Definition record (Ts : list type) : type := {|
     ty_car := fields Ts;
@@ -1700,6 +2206,10 @@ Section types.
     ty_fixed := record_fixed Ts;
     ty_wf := fields_wf Ts;
     ty_decode := fields_decode (record_align Ts) 0 Ts;
+    ty_layout :=
+      Record' (fields_layout 0 Ts) (fields_size (record_align Ts) 0 Ts) (record_align Ts);
+    ty_view := fields_view 0 Ts;
+    ty_erased := false;
   |}.
   Next Obligation.
     iIntros (Ts vs q ws) "[H _]". iApply (fields_rep_size with "H").
@@ -1775,6 +2285,42 @@ Section types.
     destruct (fields_heights _ _ Ts); simplify_eq/=; lia.
   Qed.
   Next Obligation. by iIntros (Ts vs q ws) "[_ %H] !%". Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. by intros Ts [=]. Qed.
+  Next Obligation. intros Ts vs. apply fields_view_filled. Qed.
+  Next Obligation. intros Ts vs. apply fields_view_filled_whole. Qed.
+  Next Obligation. intros Ts vs. apply fields_view_bounded. Qed.
+  Next Obligation.
+    intros Ts vs Wvs. cbn [serialize]. rewrite fit_fit; [|done].
+    pose proof (fields_wf_bytes (record_align Ts) 0 Ts vs Wvs) as Hlen.
+    rewrite (fields_view_bytes (record_align Ts) 0 Ts vs Wvs) length_app
+      length_replicate in Hlen.
+    rewrite (fields_view_bytes (record_align Ts) 0 Ts vs Wvs).
+    rewrite fit_pad; [|lia]. f_equal. f_equal. lia.
+  Qed.
+  Next Obligation.
+    intros Ts vs Wvs Hw. rewrite /laid_apart. cbn [apart_in size_of whole] in *.
+    apply both_true. split; [done|]. apply both_true.
+    split; [by apply at_most_le|]. apply fields_view_apart; [done..|].
+    pose proof (fields_size_end (record_align Ts) 0 Ts) as Hend.
+    pose proof (round_up_ge (struct_end 0 (layout Ts)) (record_align Ts)). lia.
+  Qed.
+  Next Obligation.
+    intros Ts vs bs at' Wvs Hr. rewrite -(Nat.add_0_r at').
+    by apply fields_view_reads.
+  Qed.
+  Next Obligation.
+    intros Ts Hw. cbn [whole] in Hw. rewrite /record_heights (fields_whole_fixed _ _ Hw).
+    apply fields_heights_whole. apply fields_whole in Hw.
+    eapply Forall_impl; [exact Hw|]. intros T [_ HwT]. by apply ty_whole_heights.
+  Qed.
+  Next Obligation. intros Ts Hw _. by eapply fields_whole_fixed. Qed.
+  Next Obligation.
+    iIntros (Ts vs q ws Hw _ Wvs Fvs Hb Hbyte). cbn [whole] in Hw. iSplit; [|done].
+    iApply fields_whole_rep; [by eapply fields_whole|done..].
+  Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance record_copy Ts : TCForall Copy Ts → Copy (record Ts).
@@ -2152,6 +2698,121 @@ Section types.
     f_equal; [|by apply IH]. f_equal. by apply (ty_bytes_known T).
   Qed.
 
+  (** ** The layout of an array *)
+
+  (** A content as [layout.v] has it: [.Uninit] is [None]. *)
+  Definition content_option {T} (c : content T) : option (ty_car T) :=
+    match c with Uninit => None | Init v => Some v end.
+
+  (** The cells of an array seen through the layout of the element:
+      [rep_cells] of the prelude. *)
+  Definition array_view (T : type) (cs : list (content T)) :
+      list (option (Rep (ty_layout T))) :=
+    rep_cells (ty_layout T) (ty_view T) (content_option <$> cs).
+
+  Lemma array_view_cons T c cs :
+    array_view T (c :: cs) =
+      (match c with Uninit => None | Init v => Some (ty_view T v) end) :: array_view T cs.
+  Proof. by destruct c. Qed.
+
+  Lemma array_view_length T cs : length (array_view T cs) = length cs.
+  Proof.
+    induction cs as [|c cs IH]; [done|]. by rewrite array_view_cons /= IH.
+  Qed.
+
+  Lemma array_view_filled T cs :
+    Forall (content_wf T) cs → array_filled T cs →
+    AllFull (λ cell, FilledRep (ty_layout T) cell) (array_view T cs).
+  Proof.
+    intros Wcs. induction 1 as [|c cs (v & -> & Fv) _ IH]; [done|].
+    apply Forall_cons in Wcs as [Wv Wcs]. rewrite array_view_cons /=.
+    split; [by apply ty_view_filled|by apply IH].
+  Qed.
+
+  Lemma array_view_filled_whole T cs :
+    Forall (content_wf T) cs → whole (ty_layout T) = true →
+    AllFull (λ cell, FilledRep (ty_layout T) cell) (array_view T cs) →
+    array_filled T cs.
+  Proof.
+    intros Wcs Hw. induction Wcs as [|c cs Wc _ IH]; [constructor|].
+    rewrite array_view_cons. destruct c as [|v]; [done|]. intros [F1 F2].
+    constructor; [|by apply IH]. exists v. split; [done|].
+    by apply ty_view_filled_whole.
+  Qed.
+
+  Lemma array_view_bounded T cs :
+    Forall (content_wf T) cs →
+    OnCells (λ cell, BoundedRep (ty_layout T) cell) (array_view T cs).
+  Proof.
+    induction 1 as [|c cs Wc _ IH]; [done|].
+    rewrite array_view_cons. destruct c as [|v]; [done|].
+    split; [by apply ty_view_bounded|done].
+  Qed.
+
+  Lemma array_view_bytes T cs :
+    Forall (content_wf T) cs →
+    layout.cells_bytes (λ item, serialize (ty_layout T) item 0) (size_of (ty_layout T))
+      (array_view T cs) = array_bytes T cs.
+  Proof.
+    induction 1 as [|c cs Wc _ IH]; [done|].
+    rewrite array_view_cons.
+    destruct c as [|v]; cbn [layout.cells_bytes array_bytes content_bytes].
+    - by rewrite IH ty_layout_size.
+    - by rewrite IH ty_view_serialize.
+  Qed.
+
+  Lemma array_view_apart T cs :
+    Forall (content_wf T) cs → whole (ty_layout T) = true →
+    all_cells (λ cell, apart_in (ty_layout T) cell 0 (size_of (ty_layout T)))
+      (array_view T cs) = true.
+  Proof.
+    intros Wcs Hw. induction Wcs as [|c cs Wc _ IH]; [done|].
+    rewrite array_view_cons. destruct c as [|v]; [done|]. cbn [all_cells].
+    apply both_true. split; [by apply ty_view_apart|done].
+  Qed.
+
+  Lemma array_view_reads T cs bs (at' : nat) :
+    Forall (content_wf T) cs →
+    ReadCells (λ cell from, Reads (ty_layout T) cell bs from) (size_of (ty_layout T))
+      (array_view T cs) at' →
+    bytes_read (array_bytes T cs) (drop at' bs).
+  Proof.
+    intros Wcs. revert at'. induction Wcs as [|c cs Wc _ IH]; intros at'.
+    { intros _. apply bytes_read_nil. }
+    rewrite array_view_cons ty_layout_size. destruct c as [|v]; cbn [ReadCells array_bytes content_bytes].
+    - intros Hr. apply bytes_read_app; [apply bytes_read_none|].
+      rewrite length_replicate drop_drop. apply IH. by rewrite ty_layout_size.
+    - intros [H1 H2]. apply bytes_read_app; [by apply ty_view_reads|].
+      rewrite drop_drop (ty_wf_bytes T v Wc). apply IH. by rewrite ty_layout_size.
+  Qed.
+
+  Lemma array_heights_whole T n :
+    ty_heights T = replicate (ty_size T) 0%nat →
+    array_heights T n = replicate (n * ty_size T) 0%nat.
+  Proof.
+    intros Hh. induction n as [|n IH]; [done|]. by rewrite /= Hh IH replicate_add.
+  Qed.
+
+  (** The layout of an array is whole only where its element is. *)
+  Lemma array_whole L n : whole (Array L n) = true → whole L = true.
+  Proof. cbn [whole]. destruct n; [done|]. by destruct (size_of L). Qed.
+
+  Lemma array_whole_rep T cs q ws :
+    ty_erased T = false → whole (ty_layout T) = true →
+    Forall (content_wf T) cs → array_filled T cs →
+    bytes_held (array_bytes T cs) ws → Forall is_byte_val ws → ⊢ array_rep T cs q ws.
+  Proof.
+    intros He Hw Wcs Fcs. revert ws.
+    induction Fcs as [|c cs (v & -> & Fv) _ IH]; intros ws Hb Hbyte; simpl in *.
+    - apply Forall2_nil_inv_l in Hb as ->. by iPureIntro.
+    - apply Forall_cons in Wcs as [Wv Wcs].
+      apply Forall2_app_inv_l in Hb as (ws1 & ws2 & H1 & H2 & ->).
+      apply Forall_app in Hbyte as [Hb1 Hb2].
+      iExists ws1, ws2. iSplit; [done|]. iSplitR.
+      + iApply (ty_whole_rep T v q ws1 Hw He Wv Fv H1 Hb1).
+      + by iApply IH.
+  Qed.
+
   (** [Array(T, n)]: [n] times [T], with nothing between two elements. *)
   Program Definition array (T : type) (n : nat) : type := {|
     ty_car := list (content T);
@@ -2169,6 +2830,9 @@ Section types.
     ty_fixed := bool_decide (n = 0 ∨ ty_size T ≠ 0)%nat;
     ty_wf cs := length cs = n ∧ Forall (content_wf T) cs;
     ty_decode := array_decode T n;
+    ty_layout := Array (ty_layout T) n;
+    ty_view := array_view T;
+    ty_erased := ty_erased T;
   |}.
   Next Obligation.
     iIntros (T n cs q ws) "(<- & H & _)". iApply (array_rep_size with "H").
@@ -2229,6 +2893,42 @@ Section types.
     by rewrite ty_heights_size length_replicate.
   Qed.
   Next Obligation. by iIntros (T n cs q ws) "(_ & _ & %H) !%". Qed.
+  Next Obligation. intros T n. by rewrite /= ty_layout_size. Qed.
+  Next Obligation. intros T n. apply ty_layout_align. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation.
+    intros T n He. destruct (ty_erased_none T He) as [-> ->]. split; [lia|done].
+  Qed.
+  Next Obligation. intros T n cs [_ Wcs] Fcs. by apply array_view_filled. Qed.
+  Next Obligation.
+    intros T n cs [_ Wcs] Hw. apply array_view_filled_whole; [done|by eapply array_whole].
+  Qed.
+  Next Obligation. intros T n cs [_ Wcs]. by apply array_view_bounded. Qed.
+  Next Obligation.
+    intros T n cs [Hl Wcs]. cbn [serialize].
+    rewrite array_view_bytes // ty_layout_size fit_fit // fit_exact //.
+    by rewrite array_wf_bytes // Hl.
+  Qed.
+  Next Obligation.
+    intros T n cs [Hl Wcs] Hw. rewrite /laid_apart. cbn [apart_in size_of].
+    apply both_true. split; [done|].
+    apply both_true. split; [by apply at_most_le|].
+    apply both_true. split; [by apply equal_eq; rewrite array_view_length|].
+    apply both_true. split; [apply ty_layout_sized|].
+    apply array_view_apart; [done|by eapply array_whole].
+  Qed.
+  Next Obligation. intros T n cs bs at' [Hl Wcs] [_ Hr]. by apply array_view_reads. Qed.
+  Next Obligation.
+    intros T n Hw. apply array_heights_whole, ty_whole_heights. by eapply array_whole.
+  Qed.
+  Next Obligation.
+    intros T n Hw _. apply bool_decide_eq_true. destruct n as [|n]; [by left|right].
+    cbn [whole] in Hw. rewrite -ty_layout_size. by destruct (size_of (ty_layout T)).
+  Qed.
+  Next Obligation.
+    iIntros (T n cs q ws Hw He [Hl Wcs] Fcs Hb Hbyte). iSplit; [done|]. iSplit; [|done].
+    iApply array_whole_rep; [done|by eapply array_whole|done..].
+  Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance array_splits T n : Splits T → Splits (array T n).
