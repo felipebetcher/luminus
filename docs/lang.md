@@ -1553,7 +1553,10 @@ class `0`, or of a class not known, and is not objective (section 3.8): an
 `head: Content(T)` is such a variable unless `Objective(T)` is in scope: a
 call may give `T` an `In`. A mention of such a variable of the
 enclosing scope inside a lambda is an error, in a lambda that runs, in one
-for a tracked function type and in an erased one. The lambda takes the fact
+for a tracked function type and in an erased one, in a function that runs
+and in an erased function alike: a lemma may give a function value. The
+variables that a binding, a branch or a lambda binds inside count as the
+binders of the function do. The lambda takes the fact
 as a binder, and its caller gives it. Where `Objective` is not decided for
 the type of the variable, a type variable of any sort, an application of a
 variable or a call that does not reduce (section 3.8), the capture needs the
