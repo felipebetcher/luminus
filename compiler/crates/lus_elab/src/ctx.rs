@@ -481,10 +481,6 @@ pub struct ClassCheck {
     pub types: Vec<Value>,
     /// Their names, for the message.
     pub names: Vec<Name>,
-    /// Where the argument is kept, when it is a type given to `spawn`, to
-    /// `create` or to `trade.make`: it is then checked to mention no mask
-    /// and no open invariant (`lang.md` 4.8), and not by class.
-    pub kept: Option<&'static str>,
     /// The binder written `1` whose type at a call this is, when the check
     /// is of that type and not of an argument (`lang.md` 1.2).
     pub marked: Option<String>,
