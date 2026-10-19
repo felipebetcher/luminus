@@ -952,17 +952,52 @@ impl<'k, 'a> Walk<'k, 'a> {
         }
         let at = self.origin(term);
         enter(self.kernel, at)?;
-        let flow = self.count_term(scope, term, scale, at);
+        let flow = self.count_term(scope, term, scale, at, false);
         leave(self.kernel);
         flow
     }
 
+    /// [`count`] of the value a body ends in, where the result of its
+    /// function is of class `0` (`lang.md` 1.2): through bindings and
+    /// branches the statements are counted, and the value they end in is
+    /// erased. What is no value, a loop or a call, runs and is counted.
+    fn count_tail(&mut self, scope: &Scope, term: TermId, scale: Class) -> Result<Flow, Refusal> {
+        let store = self.kernel.store;
+        let value = match store.term(term) {
+            Some(Term::Let(_) | Term::Match(_)) => false,
+            Some(
+                Term::Var(_)
+                | Term::Proj(..)
+                | Term::Global(_)
+                | Term::Tuple(..)
+                | Term::Decided(_)
+                | Term::Ctor(_)
+                | Term::Nat(_)
+                | Term::Integer(..)
+                | Term::Str(_),
+            ) => true,
+            Some(Term::App(head, _)) if matches!(store.term(head), Some(Term::Ctor(_))) => true,
+            _ => return self.count(scope, term, scale),
+        };
+        if scale == Class::Zero || value {
+            return Ok(Flow::empty());
+        }
+        let at = self.origin(term);
+        enter(self.kernel, at)?;
+        let flow = self.count_term(scope, term, scale, at, true);
+        leave(self.kernel);
+        flow
+    }
+
+    /// The counts of `term`; `tail` when it is the value a body ends in and
+    /// that value is erased.
     fn count_term(
         &mut self,
         scope: &Scope,
         term: TermId,
         scale: Class,
         at: Origin,
+        tail: bool,
     ) -> Result<Flow, Refusal> {
         let store = self.kernel.store;
         let Some(node) = store.term(term) else {
@@ -1021,10 +1056,15 @@ impl<'k, 'a> Walk<'k, 'a> {
                 }
                 self.count(scope, item, scale)
             }
-            // The checker computes the term of a `const` and it never runs:
-            // it counts `0`, and what runs is the value form (`lang.md`
-            // 2.15).
-            Term::Const(_, form) => self.count(scope, form, scale),
+            // The checker runs the term of a `const` as code, and its tokens
+            // move and are counted there (`lang.md` 2.15). It is closed, so
+            // it uses nothing of the scope, and what runs is the value form.
+            Term::Const(written, form) => {
+                if scale != Class::Zero {
+                    self.count(scope, written, Class::One)?;
+                }
+                self.count(scope, form, scale)
+            }
             Term::Var(_) | Term::Proj(..) => match self.root(scope, term, at)? {
                 Root::Path(lvl, path) => {
                     let counts = self.use_path(scope, lvl, &path, Count::at(scale), at)?;
@@ -1119,7 +1159,10 @@ impl<'k, 'a> Walk<'k, 'a> {
                     }
                     self.leaves_root = true;
                 }
-                let mut body = self.count(&inner, data.body, scale)?;
+                let mut body = match tail {
+                    true => self.count_tail(&inner, data.body, scale)?,
+                    false => self.count(&inner, data.body, scale)?,
+                };
                 // An owned binding that nothing uses is refused at the
                 // binding (`lang.md` 1.2).
                 self.check_binder(&inner, &mut body, lvl, Limit::of(class), at)?;
@@ -1143,7 +1186,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 }
                 Ok(flow)
             }
-            Term::Match(id) => self.count_match(scope, id, scale, at),
+            Term::Match(id) => self.count_match(scope, id, scale, at, tail),
             Term::Fix(id) => {
                 let Some(data) = store.fix_data(id) else {
                     return Err(self.refuse(at, Why::Malformed));
@@ -1400,7 +1443,14 @@ impl<'k, 'a> Walk<'k, 'a> {
         // function written in it gives back what it took or made
         // (`lang.md` 4.2).
         let leaves = std::mem::replace(&mut self.leaves_root, false);
-        let mut flow = self.count(&inner, body, self.body_scale())?;
+        // A result of class `0` is erased: the value the body ends in is
+        // not counted, and its statements are (`lang.md` 1.2).
+        let result = typing::checked_type(self.kernel, &inner.typing, body)?;
+        let erased = class::class_of(self.kernel, &inner.typing, &result)? == class::Class4::Zero;
+        let mut flow = match erased {
+            true => self.count_tail(&inner, body, self.body_scale())?,
+            false => self.count(&inner, body, self.body_scale())?,
+        };
         let mut recursive = false;
         if let Some(lvl) = itself {
             let (returns, never) = flow.take(lvl);
@@ -1457,9 +1507,18 @@ impl<'k, 'a> Walk<'k, 'a> {
         let ty = typing::self_type(self.kernel, &scope.typing, id, at)?;
         let itself = inner.depth();
         inner = inner.push(ty, None, Bound::Loop);
-        let mut flow = self.count(&inner, data.body, self.body_scale())?;
-        flow.take(itself);
-        self.check_binders(&inner, &mut flow, base, &classes, at)?;
+        // What the body binds, its state included, ends where the loop
+        // exits or turns, and that is no `}` of `main`: a `RootMask` left
+        // there is not left by `main` (`lang.md` 4.2).
+        let leaves = std::mem::replace(&mut self.leaves_root, false);
+        let counted = self.count(&inner, data.body, self.body_scale());
+        let checked = counted.and_then(|mut flow| {
+            flow.take(itself);
+            self.check_binders(&inner, &mut flow, base, &classes, at)?;
+            Ok(flow)
+        });
+        self.leaves_root = leaves;
+        let flow = checked?;
         let mut out = flow.captured().times(Class::Many).times(scale);
         let state = Telescope::of_term(scope.typing.env().clone(), data.telescope);
         let holder = Holder::Function(self.kind);
@@ -1484,6 +1543,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         id: MatchId,
         scale: Class,
         at: Origin,
+        tail: bool,
     ) -> Result<Flow, Refusal> {
         let store = self.kernel.store;
         let signature = self.kernel.signature;
@@ -1589,7 +1649,10 @@ impl<'k, 'a> Walk<'k, 'a> {
             };
             let base = scope.depth();
             let inner = self.open_hypotheses(&inner, branch.hypotheses, &mut classes)?;
-            let mut flow = self.count(&inner, branch.body, scale)?;
+            let mut flow = match tail {
+                true => self.count_tail(&inner, branch.body, scale)?,
+                false => self.count(&inner, branch.body, scale)?,
+            };
             self.check_binders(&inner, &mut flow, base, &classes, at)?;
             self.leave_branch(scope, &mut flow, self.origin(branch.body))?;
             if takes_apart && let Root::Path(lvl, path) = &root {

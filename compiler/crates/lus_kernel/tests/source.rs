@@ -1268,3 +1268,123 @@ fn a_hole_of_no_mask_is_decided_by_looking_at_the_type() {
         Vec::new(),
     );
 }
+
+#[test]
+fn a_family_of_facts_is_read_at_the_instance_its_result_matches() {
+    // `lang.md` 3, "The `decided` term": `each` says `Splits(F(k))` for
+    // every `k`, and the part asked is `F(.Succ(k))`.
+    assert_eq!(
+        kernel_says_over_the_library(
+            "g = function (F: function (n: Nat) -> Type, each: function (n: Nat) -> Splits(F(n)),\n\
+             \x20   k: Nat) -> Splits((a: u64, x: F(.Succ(k)))) { _ };\n\
+             h = function (F: function (n: Nat) -> tracked Type,\n\
+             \x20   each: function (n: Nat) -> Objective(F(n)), k: Nat)\n\
+             \x20   -> Objective((a: 0 u64, x: F(k))) { _ };\n\
+             m = function (F: function (n: Nat) -> Type, each: function (n: Nat) -> NoMask(F(n)),\n\
+             \x20   k: Nat) -> NoMask((a: u64, x: F(k))) { _ };\n",
+        ),
+        Vec::new(),
+    );
+}
+
+#[test]
+fn a_shell_splits() {
+    // `lang.md` 3.7: a `Shell` has a part and holds no token.
+    assert_eq!(
+        kernel_says_over_the_library(
+            "(Ref, Shell) = std.memory;\n\
+             (Host) = std.effects;\n\
+             s = function (at: Ref(u64), c: Content(u64)) -> Splits((a: u64, s: Shell(at, c))) { _ };\n",
+        ),
+        Vec::new(),
+    );
+}
+
+#[test]
+fn a_function_that_runs_erases_a_result_of_class_0() {
+    // `lang.md` 1.2: `pin` runs, since it takes a token, and its result is
+    // a fact. The value its body ends in is erased, and the call that
+    // takes the token is counted.
+    assert_eq!(
+        kernel_says_over_the_library(
+            "(Ref, Access, Frozen) = std.memory;\n\
+             memory = std.memory;\n\
+             pin = function (at: Ref(u64), c: Content(u64), t: Access(at, c)) -> Frozen(at, c) {\n\
+             \x20   pinned = memory.freeze(at, access = t);\n\
+             \x20   pinned\n\
+             };\n",
+        ),
+        Vec::new(),
+    );
+}
+
+#[test]
+fn a_const_opens_the_heap_of_the_checker_and_closes_it() {
+    // `lang.md` 2.15: `checker_heap` gives the `Heap` of the checker's
+    // memory and `close_checker_heap` takes it back. The term of a `const`
+    // runs as code there, and its tokens are counted.
+    assert_eq!(
+        kernel_says_over_the_library(
+            "memory = std.memory;\n\
+             closes: u64 = const {\n\
+             \x20   heap = memory.checker_heap();\n\
+             \x20   memory.close_checker_heap(heap = heap);\n\
+             \x20   7\n\
+             };\n",
+        ),
+        Vec::new(),
+    );
+}
+
+#[test]
+fn a_read_of_a_cell_whose_content_is_a_match_is_accepted() {
+    // The example of `lang.md` 4.6: the access found under each case holds
+    // `.Init` of the `match` of the two contents, and the read solves the
+    // value read with it. The `match` names `x` and `y` only, so it does
+    // not mention the value read.
+    assert_eq!(
+        kernel_says_over_the_library(
+            "(Ref, Access) = std.memory;\n\
+             pick = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,\n\
+             \x20   left: Access(first, x, part = _), right: Access(second, y, part = _),\n\
+             \x20   is_second: Dec(Lt(nat(x), nat(y))))\n\
+             \x20   -> (larger: Ref(u64),\n\
+             \x20       same: Eq(larger, match is_second { .Yes { second } .No { first } }),\n\
+             \x20       left, right) {\n\
+             \x20   match is_second {\n\
+             \x20       .Yes { (larger = second, same = .Refl) }\n\
+             \x20       .No { (larger = first, same = .Refl) }\n\
+             \x20   }\n\
+             };\n\
+             use_it = function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64,\n\
+             \x20   left: Access(a, x), right: Access(b, y), is_second: Dec(Lt(nat(x), nat(y))))\n\
+             \x20   -> (value: u64, left, right) {\n\
+             \x20   (larger) = pick(first = a, second = b, is_second);\n\
+             \x20   value = larger.deref;\n\
+             \x20   (value)\n\
+             };\n",
+        ),
+        Vec::new(),
+    );
+}
+
+#[test]
+fn a_closed_loop_in_a_type_computes_its_length() {
+    // `lang.md` 1.3, 2.14: a closed loop computes in a type as any term
+    // does. Here it is the length of an array, which the layout of the cell
+    // and the facts of its access read as the number it computes to.
+    assert_eq!(
+        kernel_says_over_the_library(
+            "(Ref, Access) = std.memory;\n\
+             four = function (at: Ref(Array(u64, loop (k: Nat = 2, acc: Nat = .Zero) {\n\
+             \x20       match k { .Zero { acc } .Succ(j) { self(k = j, acc = .Succ(acc)) } } })),\n\
+             \x20   held: 0 Array(u64, 2), a: Access(at, held)) -> (a) { (a) };\n\
+             five = function (n: u64) -> u64 {\n\
+             \x20   zero: Array(u64, loop (k: Nat = 3, acc: Nat = .Zero) {\n\
+             \x20       match k { .Zero { acc } .Succ(j) { self(k = j, acc = .Succ(acc)) } } }) = [0, 0, 0];\n\
+             \x20   n\n\
+             };\n",
+        ),
+        Vec::new(),
+    );
+}

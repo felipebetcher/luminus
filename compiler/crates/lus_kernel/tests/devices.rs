@@ -7,7 +7,7 @@
 //! one bound by a second function, and one that is the `Device` of another
 //! address than its type says.
 
-use lus_core::ids::{GlobalId, Origin, TermId};
+use lus_core::ids::{GlobalId, Ix, Origin, TermId};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::{Form, LetData, Term};
@@ -463,4 +463,47 @@ pub main = function (host: Host) -> (host) {
         assert!(store.overwrite(first, Term::Let(outer), Origin::CHECKER));
     });
     assert_eq!(refused, Vec::new());
+}
+
+/// No field of a `type` stores a `Mask` (`lang.md` 4.8, LUS4025): the field
+/// of `Keep`, written `Unit`, is rewritten to `Mask(thread, bound)` as a
+/// checker that was wrong would give it.
+#[test]
+fn a_mask_stored_in_a_field_is_refused() {
+    let text = "\
+(Host) = std.effects;
+(ThreadId) = std.invariant;
+Keep = tracked type (thread: ThreadId, bound: Nat) {
+    Keep(m: Unit, t: Eq(thread, thread), b: Eq(bound, bound)),
+};
+pub main = function (host: Host) -> (host) {
+};
+";
+    assert_eq!(kernel_says_of(text, &|_, _, _| {}), Vec::new());
+    let refused = kernel_says_of(text, &|store, signature, find| {
+        let body = signature
+            .global(find("Keep"))
+            .and_then(|decl| decl.body)
+            .expect("the former has a body");
+        let former = match store.term(body) {
+            Some(Term::Lam(_, inner)) => match store.term(inner) {
+                Some(Term::App(head, _)) => head,
+                _ => panic!("the former is applied to its parameters"),
+            },
+            _ => body,
+        };
+        let Some(Term::TypeCon(former)) = store.term(former) else {
+            panic!("the global is no former");
+        };
+        let ctor = signature.type_con(former).expect("the former").ctors[0];
+        let fields = signature.ctor(ctor).expect("the constructor").fields;
+        let field = store.telescope(fields).expect("the fields")[0].ty;
+        let mask = signature.builtins().mask.expect("`Mask` is declared");
+        let head = store.add(Term::Global(mask), Origin::CHECKER);
+        let thread = store.add(Term::Var(Ix(1)), Origin::CHECKER);
+        let bound = store.add(Term::Var(Ix(0)), Origin::CHECKER);
+        let args = store.add_terms(&[thread, bound]);
+        assert!(store.overwrite(field, Term::App(head, args), Origin::CHECKER));
+    });
+    assert_eq!(refused, vec![("Keep".to_string(), Why::Stored)]);
 }

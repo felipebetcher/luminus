@@ -350,3 +350,35 @@ fn a_function_written_in_main_does_not_leave_a_root() {
     let main = m.main(body);
     m.tk.refused(main, Why::Marks);
 }
+
+#[test]
+fn a_root_left_at_the_exit_of_a_loop_in_main_is_refused() {
+    // `main = function (host: Host) -> (host) {
+    //     n: u64 = loop (r: RootMask(first) = root) { 3 };
+    //     (host)
+    // };`
+    // The loop takes the `RootMask` as its state and drops it where it
+    // exits: that is no `}` of `main`, where alone it may be left
+    // (`lang.md` 4.2).
+    let mut m = Masks::new();
+    let root_ty = m.root_ty();
+    let state = m.tk.plain("r", root_ty);
+    let word = m.tk.t.u64_ty;
+    let three = m.tk.lit(3);
+    let fix = m.tk.t.b.fix_of_kind(
+        "again",
+        lus_core::term::FixKind::Loop,
+        &[state],
+        word,
+        three,
+        lus_core::term::Unfold::Transparent,
+    );
+    let fix = m.tk.here(fix);
+    let root = m.tk.var(0);
+    let run = m.tk.t.b.app(fix, &[root]);
+    // host, root, n
+    let end = m.result(2);
+    let body = m.tk.binding(Written::None, "n", word, run, end);
+    let main = m.main(body);
+    m.tk.refused(main, Why::Marks);
+}

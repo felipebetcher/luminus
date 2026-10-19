@@ -471,34 +471,34 @@ fn a_loop_is_refused_and_one_after_the_close_passes() {
     kept.accepted();
 }
 
-/// The rule is checked at every statement, and not where the invariant is
-/// closed: a function that gives the `Opened` back is refused at its second
-/// instruction.
+/// A function that runs neither takes nor gives an `Opened` that follows
+/// the rule: one that gives one back is refused where it is declared,
+/// whatever its body (`lang.md` 4.8).
 #[test]
-fn code_that_gives_the_opened_back_is_refused_at_its_second_instruction() {
+fn a_function_that_runs_and_gives_the_opened_back_is_refused() {
     let shape = Shape {
         gives: Some((K::Atomic, "key")),
         ..Shape::default()
     };
     let open = Stmt::Open(K::Atomic, "key");
     let broken = At::new().program(shape, &[open, Stmt::Load, Stmt::Store], Some(2));
-    broken.refused(Why::Atomic);
+    broken.refused_for(Why::Atomic);
     let kept = At::new().program(shape, &[open, Stmt::Load], None);
-    kept.accepted();
+    kept.refused_for(Why::Atomic);
 }
 
-/// A function holds an `Opened` among its binders from its first statement.
+/// And one that takes one among its binders is refused there too.
 #[test]
-fn an_opened_among_the_binders_is_held_from_the_first_statement() {
+fn a_function_that_runs_and_takes_an_opened_is_refused() {
     let shape = Shape {
         key: Some(K::Atomic),
         ..Shape::default()
     };
     let close = Stmt::Close(K::Atomic, "key");
     let broken = At::new().program(shape, &[Stmt::Load, Stmt::Store, close], Some(1));
-    broken.refused(Why::Atomic);
+    broken.refused_for(Why::Atomic);
     let kept = At::new().program(shape, &[Stmt::Load, close, Stmt::Store], None);
-    kept.accepted();
+    kept.refused_for(Why::Atomic);
 }
 
 /// An `Opened` whose kind is a parameter may be one of an `.Atomic`

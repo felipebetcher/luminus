@@ -5,7 +5,7 @@
 //! parameters is read again there, and is `Self` only at all the same
 //! parameters.
 
-use lus_core::ids::Origin;
+use lus_core::ids::{Lvl, Origin};
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::class::{holds_code, open_binders};
 use lus_kernel::eval::{apply, eval, whnf};
@@ -123,6 +123,17 @@ fn objective(name: &str, text: &str) -> Result<bool, Why> {
 fn splits(name: &str, text: &str) -> Result<bool, Why> {
     probing(name, text, |kernel, cx, ty| {
         forms::splits(kernel, cx, ty, &[]).map_err(|refusal| refusal.why)
+    })
+}
+
+/// The answer of `Splits` on the type `probe` gives in `text`, with the
+/// types of its parameters as the facts the hole reads.
+fn splits_by_facts(name: &str, text: &str) -> Result<bool, Why> {
+    probing(name, text, |kernel, cx, ty| {
+        let facts: Vec<Value> = (0..cx.depth().0)
+            .filter_map(|lvl| cx.at_level(Lvl(lvl)).map(|local| local.ty.clone()))
+            .collect();
+        forms::splits(kernel, cx, ty, &facts).map_err(|refusal| refusal.why)
     })
 }
 
@@ -311,4 +322,24 @@ fn no_mask_reads_no_function_type_no_side_of_a_trade_and_no_invariant() {
     ] {
         assert_eq!(no_mask(name, &masked(ty)), Ok(true), "{ty}");
     }
+}
+
+/// `probe` over a family `F`, a family `G` and the fact `each` of `F`,
+/// giving `ty`.
+fn family(ty: &str) -> String {
+    format!(
+        "\
+probe = function (F: function (n: Nat) -> Type, G: function (n: Nat) -> Type,
+    each: function (n: Nat) -> Splits(F(n)), k: Nat) -> Type {{ {ty} }};
+"
+    )
+}
+
+#[test]
+fn a_family_of_facts_says_its_judgment_only_of_its_own_instances() {
+    // `lang.md` 3: the result of `each` matched against the part finds `n`.
+    let found = splits_by_facts("family-own", &family("(a: u64, x: F(.Succ(k)))"));
+    assert_eq!(found, Ok(true));
+    let found = splits_by_facts("family-other", &family("(a: u64, x: G(k))"));
+    assert_eq!(found, Ok(false));
 }
