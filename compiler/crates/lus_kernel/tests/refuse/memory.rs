@@ -853,3 +853,78 @@ fn a_call_of_an_action_in_the_goal_of_a_hole_is_no_term() {
     let (fm, id) = hole_over_a_scope(true);
     fm.refused_for(id, Why::Action);
 }
+
+// ---- the cell of a local while an invariant is open ------------------------------
+
+/// ```text
+/// framed = function () -> u64 {
+///     key = open(0);          // gives an `Opened` of an `.Atomic` invariant
+///     x = cell(u64);
+///     done = end(x.frame, x.access);
+///     shut = close(key);
+///     0
+/// };
+/// ```
+/// With `under`, the cell is made and ended while `key` is held, and the
+/// cell is at `HERE`; without, after the close.
+fn framed(under: bool) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let kind =
+        fm.c.b
+            .declare_type_of("Kind", &[], &[], Some(lus_core::ids::Class::Zero));
+    let atomic = fm.c.b.declare_ctor(kind, "Atomic", &[], &[]);
+    let u = fm.u64();
+    let tracked = E::Closed(fm.c.b.sort_of(lus_core::term::SortClass::Tracked));
+    let opened = fm.declare(
+        "Opened",
+        &[ghost("name", u.clone()), ghost("kind", E::Con(kind))],
+        tracked,
+        PiClass::Computed,
+    );
+    fm.set_kind(opened, lus_core::check::Kind::Erased);
+    let key_ty = call(E::Global(opened), &[lit(0), E::Ctor(atomic)]);
+    let open = fm.declare(
+        "open",
+        &[ghost("n", u.clone())],
+        key_ty.clone(),
+        PiClass::Tracked,
+    );
+    let close = fm.declare(
+        "close",
+        &[plain("key", key_ty.clone())],
+        fm.unit(),
+        PiClass::Tracked,
+    );
+    fm.action(open);
+    fm.action(close);
+    let builtins = fm.c.b.signature.builtins_mut();
+    builtins.opened = Some(opened);
+    builtins.kind = Some(kind);
+    builtins.kind_atomic = Some(atomic);
+    let made = if under {
+        here(cell(u.clone()))
+    } else {
+        cell(u.clone())
+    };
+    let key = ("key", key_ty, call(E::Global(open), &[lit(0)]));
+    let local = ("x", fm.cell_ty(u.clone()), made);
+    let ended = ("done", fm.unit(), end(of("x", 2), of("x", 1)));
+    let shut = ("shut", fm.unit(), call(E::Global(close), &[v("key")]));
+    let bindings = if under {
+        [key, local, ended, shut]
+    } else {
+        [key, shut, local, ended]
+    };
+    let body = block(&bindings, lit(0));
+    let id = fm.acting("framed", &[], u, body);
+    (fm, id)
+}
+
+#[test]
+fn the_frame_of_a_local_cell_is_refused_while_an_atomic_invariant_is_open() {
+    // `lang.md` 4.8, LUS4024: the cell of a local is made in the frame and
+    // ended there, which runs.
+    let (fm, id) = framed(true);
+    fm.refused(id, Why::Atomic);
+    framed(false).0.accepted();
+}

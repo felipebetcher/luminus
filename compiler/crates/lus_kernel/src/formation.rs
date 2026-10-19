@@ -16,8 +16,9 @@
 //! conversion. There it adds nothing, as 3.6 and 3.7 say. At other
 //! parameters it is read again where the field stands. A `match` that does
 //! not reduce, met again, is read by the same rule: what it gives depends on
-//! what it takes apart. A reach that does not end stops at `MAX_OPEN`, a
-//! limit of the compiler (3.6), which is a refusal.
+//! what it takes apart. A reach that does not end stops at `MAX_OPEN`, or
+//! at `MAX_READS` where it grows wider at each step, a limit of the compiler
+//! (3.6), which is a refusal.
 
 use std::collections::BTreeMap;
 
@@ -39,6 +40,12 @@ use crate::{Kernel, Refusal, Why, forms, objective};
 /// `Self`, and 3.6 lets the compiler stop it. Every instance met is compared
 /// with each open one of its head, so the limit also bounds that work.
 const MAX_OPEN: usize = 64;
+
+/// How many types one walk reads in all. A reach that grows its argument
+/// at each step may grow it wider too, as `Self((a: T, b: T))` does, and
+/// then each instance is read in more steps than the one before it: the
+/// walk stops here, at the same limit as `MAX_OPEN`.
+const MAX_READS: u32 = 1 << 16;
 
 /// The head of an instance the walk holds open.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -85,6 +92,8 @@ pub(crate) struct Walk<'f> {
     reading: Vec<(Head, Value)>,
     /// True once a reach met the limit of 3.6: it does not end.
     endless: bool,
+    /// How many types the walk has read.
+    reads: u32,
 }
 
 impl<'f> Walk<'f> {
@@ -94,6 +103,7 @@ impl<'f> Walk<'f> {
             bounds: Vec::new(),
             reading: Vec::new(),
             endless: false,
+            reads: 0,
         }
     }
 
@@ -105,6 +115,11 @@ impl<'f> Walk<'f> {
         cx: &Context,
         ty: &Value,
     ) -> Result<bool, Refusal> {
+        self.reads = self.reads.saturating_add(1);
+        if self.reads > MAX_READS {
+            self.endless = true;
+            return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+        }
         enter(kernel, Origin::CHECKER)?;
         let found = self.read_type(kernel, cx, ty);
         leave(kernel);
