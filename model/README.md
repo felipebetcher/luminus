@@ -2536,10 +2536,10 @@ part, as a field of the kept code for `make`.
 
 ### A cell with one state
 
-`lang.md` 4.10 keeps an atomic cell in the content of an invariant as
-`Access(at, state)`: the cell has one state. On this machine that is true
-of a cell whose writes follow a rule, and false otherwise. `cell.v` gives
-the rule and the tokens.
+`lang.md` 4.10 gives an atomic cell one state, the value of its last
+write, under a rule. On this machine that is true of a cell whose writes
+follow a rule, and false otherwise, which is why the library asks the
+rule. `cell.v` gives the rule and the tokens.
 
 - `Cell(at, id, rule, value, w)` is `acell l γ rule z t V`: the cell at
   `at` is atomic, its last write is `w`, of stamp `t` and view `V`, and
@@ -2974,35 +2974,16 @@ Peterson's lock is not proved. It is Dekker's argument with a third cell.
 
 ### Where a statement differs from `lang.md`
 
-- **The cell in a content is a `Cell`, not an `Access`.** An atomic cell is
-  made from the access by `share`, and gives it back by `unshare`. A `Cell`
-  is objective, and an `Access` is not.
-- **One state needs a rule.** `Cell(at, id, rule, value, w)` has a state
-  because its writes follow `rule`. A store asks the `Turn`. A
-  compare-and-exchange expects an `.Open` value.
-- **What a state guards is at the view of its write**:
-  `At(R(state), view(w))`, and not `R(state)`. A read with `.Acquire`
-  gives the `In` that takes it out.
-- **Every instruction takes a part of the `Seen`.** It is the token that
-  says the thread has seen the cell. It is not a fact: the whole of it
-  ends the cell.
-- **A `Stake` is objective**, and so is an `Alloc`. They are ghost state
-  and the token of a block, so `.Relaxed` moves them. What `.Relaxed`
-  does not move is what depends on what a thread has seen: an `Access`,
-  a `Frozen`, an `In`, a `Seen`, a `Turn`.
-- **`unlock` asks the guard.** With one state, the store of `unlock` is by
-  the thread that locked.
-- **`cancel` gives the content, and the content is stamped.** The thread
-  takes it out with the whole `Seen`, which has seen the last write.
-- **The fence of `Arc` is owed by `unshare` and `free`, not by `cancel`.**
-  With no `fence(.Acquire)` the last handle still holds the whole stake.
-  What it lacks is the whole `Seen` and the whole access.
-- **`create` gives the name to the content.** `Arc` and `join` keep parts
-  of the stake of an invariant in its own content.
-- **`fetch_add` asks a rule with no `.Held` value.**
-- **`.Sequential` is stronger than `seq_cst` of C11 in one case**, which
-  the backend owes: the section "The machine" says which.
-- **`fence(.Acquire)` takes one `Pending`.** Several are paired first.
+`lang.md` 4.10 and `std/atomic.lus` state the atomic cell as `cell.v` has
+it: a `Cell` made from the access by `share` and given back by `unshare`,
+one state under a rule of `.Open`, `.Held` and `.Final` values, a `Turn`
+for the one that stores, a part of the `Seen` taken by every instruction,
+what a state guards at the view of its write, and `fetch_add` at a rule
+with no `.Held` value. So each extern of `atomic.lus` is read one for one,
+and its row is "same". One difference stays, and it is the backend's:
+`.Sequential` of the model is stronger than `seq_cst` of C11 in one case,
+which the section "The machine" names, and the backend owes a barrier
+there.
 
 ### What it does not have
 
