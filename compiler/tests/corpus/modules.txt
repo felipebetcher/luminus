@@ -125,8 +125,9 @@ module std.prelude
   item pub mend_range def after 119
   item pub mend_cell def after 120
   item pub mend_update def after 121
-  item pub update_same def after 122
-  item pub array_eq def after 123
+  item pub mend_update_after def after 122
+  item pub update_same def after 123
+  item pub array_eq def after 124
 module std.machine
   path std/machine.lus
   state ok

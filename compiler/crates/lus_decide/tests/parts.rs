@@ -314,10 +314,11 @@ impl Given {
             Part::Half(inner) => self.part(inner).times(&ratio(1, 2)),
             Part::Of(outer, inner) => match (&**outer, &**inner) {
                 // A product of two parts is not multiplied: it is what the
-                // counterexample says it is.
+                // counterexample says it is, in either order (`lang.md` 3.1).
                 (Part::Name(outer), Part::Name(inner)) => self
                     .products
                     .get(&(*outer, *inner))
+                    .or_else(|| self.products.get(&(*inner, *outer)))
                     .cloned()
                     .unwrap_or_else(Rational::one),
                 _ => self.part(outer).times(&self.part(inner)),
@@ -549,8 +550,8 @@ fn a_product_of_two_parts_is_one_unknown_wherever_it_is_met() {
     // the product is above zero, and it is the same unknown in both.
     let hypotheses = [Prop::Le(of(name(P), name(Q)), name(R))];
     proved(Prop::Lt(half(of(name(P), name(Q))), name(R)), &hypotheses);
-    // The product the other way around is another unknown.
-    fails(Prop::Lt(half(of(name(Q), name(P))), name(R)), &hypotheses);
+    // The product the other way around is the same unknown.
+    proved(Prop::Lt(half(of(name(Q), name(P))), name(R)), &hypotheses);
     // That a product of two parts at most 1 is at most each of them is true
     // of numbers and is not decided: the problem says nothing of what the
     // unknown is a product of.
