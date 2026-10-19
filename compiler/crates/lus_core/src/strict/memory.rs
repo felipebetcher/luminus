@@ -226,6 +226,9 @@ impl Run<'_, '_> {
             Some(place) => Some(ready(place)?),
         };
         self.step()?;
+        if index.is_some() {
+            self.empty_elements(id, cell, &args)?;
+        }
         let got = match (index, written) {
             (None, None) => Some(self.read_whole(cell, op == Op::MoveOut)?),
             (None, Some(value)) => {
@@ -325,6 +328,30 @@ impl Run<'_, '_> {
             }
             (None, None) => Err(Stop::Core(CoreError::Malformed)),
         }
+    }
+
+    /// An array cell that is `.Uninit` is `[.Uninit; n]` to a function at an
+    /// index (`lang.md` 2.10): its elements, each empty, of the element type
+    /// and the length the call names. A length that is no number is stuck at
+    /// the function.
+    fn empty_elements(&mut self, id: GlobalId, cell: u32, args: &[Slot]) -> Result<(), Stop> {
+        if !matches!(self.content(cell)?, Content::Empty) {
+            return Ok(());
+        }
+        let (Some(elem), Some(count)) = (args.first(), args.get(1)) else {
+            return Err(Stop::Core(CoreError::Arity));
+        };
+        let values = self.values(&[elem.clone(), count.clone()])?;
+        let (Some(elem), Some(count)) = (values.first().cloned(), values.get(1).cloned()) else {
+            return Err(Stop::Core(CoreError::Malformed));
+        };
+        let Some(count) = eval::number_of(self.cx, count, 0)? else {
+            return Err(Stop::Stuck(Stuck::Extern(id)));
+        };
+        let count = usize::try_from(count).map_err(|_| Stop::CutShort)?;
+        self.hold(count)?;
+        *self.content(cell)? = Content::Cells(elem, vec![None; count]);
+        Ok(())
     }
 
     /// Makes the content of a cell one value for each element: the list a
