@@ -388,6 +388,48 @@ fn a_capture_of_a_variable_of_a_type_known_to_run_needs_no_fact() {
     );
 }
 
+/// `tracked Type` holds the types of class `0` too, so a variable of
+/// `T: tracked Type` may be a fact (`lang.md` 2.5): its capture needs
+/// `Objective(T)` in scope.
+#[test]
+fn a_capture_of_a_variable_of_a_tracked_sort_needs_the_fact_in_scope() {
+    let text = fails(
+        "LUS4028",
+        "open = tracked function (T: tracked Type, head: 0 T, v: View, w: View,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+    assert!(text.contains("variable: head"), "{text}");
+    passes(
+        "closed = tracked function (T: tracked Type, objective: Objective(T), head: 0 T,\n\
+         \x20   v: View, w: View, stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+}
+
+/// `1 Type` holds no type of class `0`: a variable of `T: 1 Type` is
+/// captured with no fact in scope.
+#[test]
+fn a_capture_of_a_variable_of_a_sort_in_the_program_needs_no_fact() {
+    passes(
+        "held = tracked function (T: 1 Type, head: 0 T, v: View, w: View,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+}
+
 // ---- a lambda in an erased function ---------------------------------------------
 
 /// An erased function may give a function value, so a lambda in it captures
