@@ -3931,12 +3931,16 @@ high: u64 = 20;
 bounds: Array(Ref(u64), 2) = [low.ref, high.ref];
 
 // The entry of `bounds` at `i`, and the `Frozen` its `.ref` made.
-bound_frozen = 0 function (i: Nat, below: Lt(i, 2)) -> (
-    at: Ref(u64),
-    same: Eq(.Init(at), content_at(contents([low.ref, high.ref]), i)),
-    value: u64,
-    frozen: Frozen(at, .Init(value)),
-) {
+Bound = function (i: Nat) -> Type {
+    (
+        at: Ref(u64),
+        same: Eq(.Init(at), content_at(contents([low.ref, high.ref]), i)),
+        value: u64,
+        frozen: Frozen(at, .Init(value)),
+    )
+};
+
+bound_frozen = 0 function (i: Nat, below: Lt(i, 2)) -> Bound(i) {
     match i {
         .Zero { (at = low.ref, value = low) }
         .Succ(j) {
@@ -3951,7 +3955,7 @@ bound_frozen = 0 function (i: Nat, below: Lt(i, 2)) -> (
 bound = function (index: u64, inside: Lt(nat(index), 2)) -> u64 {
     entry = bounds.ref;
     at = entry[index];                                       // a load from static data
-    found = bound_frozen(nat(index), inside);                // erased: `found.frozen` is in scope
+    found: 0 Bound(nat(index)) = bound_frozen(nat(index), inside);  // erased: `found.frozen` is in scope
     at.deref                                                 // a load through that `Frozen`
 };
 ```
@@ -8761,7 +8765,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2039 | a part written with a zero | The literal: in `m/n` neither number is zero (section 2.11). |
 | LUS2040 | a write to a top-level definition | The name: "`limit` is a top-level definition, and nothing writes it: bind a local, `limit_now = limit;`" (section 2.7). |
 | LUS2041 | a mention of `main` | Where `main` is named: a call of it, `self` inside it, or its name as a value or in a type. Nothing names `main` but its definition (section 4.2). |
-| LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. |
+| LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found (section 4.6). |
 | LUS3003 | `NoSize` fails | The field that has a size, or the two constructors whose results unify or may unify. |
 | LUS3004 | retired | Was "cannot infer the measure". A recursion that no rule proves to end is LUS5005. |
@@ -8811,7 +8815,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `* Type` or `1 Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `0 Type`, held behind a `Ref` (section 2.2). Every run reports it, whether or not the program holds a value of the type. |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
-| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. The lowering stops at types nested 256 deep by value. |
+| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: a record, a tuple or an array passed or kept by value, or an `[e; n]` that no cell holds (section 5). A cell holds any number of them. |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data. It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
 | LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit: 10,000,000 steps, 2,000 calls nested that are not in tail position, or 2^24 cells and elements in the checker's memory. |

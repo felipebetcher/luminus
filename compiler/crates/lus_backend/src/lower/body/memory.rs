@@ -554,12 +554,16 @@ impl Lowering<'_> {
                         });
                     }
                 };
-                if times > MOST_LEAVES || self.is_uninit(item) {
+                if self.is_uninit(item) {
                     return Err(LowerError::NotBuilt {
                         origin,
-                        what: "an array of empty cells or of more leaves than a value holds, \
-                               outside a cell",
+                        what: "an array of empty cells outside a cell",
                     });
+                }
+                // More elements than a value holds is a limit of the
+                // compiler (`lang.md` 8, LUS9002); a cell holds any number.
+                if times > MOST_LEAVES {
+                    return Err(LowerError::TooLarge { origin });
                 }
                 let leaves = self.lower(w, item, Tail::No, rec)?;
                 if !w.live {
@@ -640,7 +644,7 @@ fn paths_into(
     match lay {
         Lay::Leaf(ty) => {
             if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MOST_LEAVES {
-                return Err(LowerError::TooDeep { origin });
+                return Err(LowerError::TooLarge { origin });
             }
             out.push((prefix.clone(), *ty));
         }

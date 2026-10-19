@@ -1400,6 +1400,9 @@ impl Ask<'_, '_> {
             LeafError::TooDeep => LowerError::TooDeep {
                 origin: self.call.origin,
             },
+            LeafError::TooMany => LowerError::TooLarge {
+                origin: self.call.origin,
+            },
         }
     }
 

@@ -506,16 +506,28 @@ fn result_type(
 pub fn open_signature(ctx: &mut Ctx, signature: &FunctionSignature) {
     // A key is closed inside the body (`lang.md` 2.15), so the local keeps
     // what the binder says.
-    let keys: Vec<bool> = ctx
+    let binders: Vec<(bool, Origin)> = ctx
         .cx()
         .store()
         .telescope(signature.telescope)
-        .map(|binders| binders.iter().map(|binder| binder.key).collect())
-        .unwrap_or_default();
+        .map(|binders| binders.to_vec())
+        .unwrap_or_default()
+        .iter()
+        .map(|binder| {
+            let at = ctx.cx().store().origin(binder.ty).unwrap_or_default();
+            (binder.key, at)
+        })
+        .collect();
     for (at, local) in signature.locals.iter().enumerate() {
         let level = ctx.push_bound(local.sym, local.name, local.ty.clone(), Some(local.mark));
-        if keys.get(at).copied().unwrap_or(false) {
+        let Some((key, written_at)) = binders.get(at).copied() else {
+            continue;
+        };
+        if key {
             ctx.set_key(level);
+        }
+        if !written_at.is_checker() {
+            ctx.set_written_at(level, written_at);
         }
     }
 }

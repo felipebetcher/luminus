@@ -1,8 +1,8 @@
 error[LUS4001]: usage of `name` does not match its type: `access` is used 0 times, and its binder says `tracked`
- --> main.lus:5:68
+ --> main.lus:5:44
   |
 5 | pub drop = function (value: 0 u64, access: Access(counter, value)) {
-  |                                                                    ^
+  |                                            ^^^^^^^^^^^^^^^^^^^^^^
   = path: access
   = mark: tracked
   = count: 0 times

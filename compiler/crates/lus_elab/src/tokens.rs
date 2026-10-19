@@ -1114,7 +1114,13 @@ pub fn at_path(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let mut term = ctx.add(Term::Var(ix), origin);
-    let mut value = Value::var(root);
+    // A binding is transparent (`lang.md` 2.7): the types of the fields of
+    // a local that a binding defines are read off its value, which names
+    // only what the scope of an unknown holds.
+    let mut value = match &local.kind {
+        crate::ctx::LocalKind::Defined(defined) if !steps.is_empty() => defined.clone(),
+        _ => Value::var(root),
+    };
     let mut ty = local.ty.clone();
     for (number, name) in steps {
         let forced = ctx.force(&ty)?;
@@ -1977,6 +1983,7 @@ fn same_argument(
     last: bool,
     fit: &mut Fit,
 ) -> Elab<Answer> {
+    let written = asked.clone();
     let asked = ctx.force(asked)?;
     if let Value::Flex(meta, _) = &asked {
         return Ok(match last || request.own.contains(meta) {
@@ -2006,6 +2013,16 @@ fn same_argument(
     };
     if crate::memory::pointee(ctx, &ty)?.is_none() {
         return Ok(Answer::No);
+    }
+    // An address loaded from a table computes to a `match` on the index,
+    // and the equations in scope speak of it as it was written: 3.2 reads
+    // it so first (`lang.md` 2.15).
+    if let crate::memory::Same::Proved(proof) =
+        crate::memory::same_address(ctx, &written, held, &ty, request.origin)?
+    {
+        fit.casts
+            .push((place, written, crate::memory::Along::Argument(proof)));
+        return Ok(Answer::Yes);
     }
     Ok(
         match crate::memory::same_address(ctx, &asked, held, &ty, request.origin)? {

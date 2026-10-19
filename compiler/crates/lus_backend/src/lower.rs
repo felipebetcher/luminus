@@ -220,6 +220,14 @@ pub enum LowerError {
         /// The term or definition where the limit was reached.
         origin: Origin,
     },
+    /// LUS9002: a value holds more leaves than the runtime IR lists, outside
+    /// a cell: a record, a tuple or an array passed or kept by value, or an
+    /// array value `[e; n]` that no cell holds. It is a limit of the
+    /// compiler, not a fault of the program.
+    TooLarge {
+        /// The term or definition where the limit was reached.
+        origin: Origin,
+    },
     /// LUS9003: the lowering found the checked core in a shape a checked
     /// program cannot have. It is a defect of the compiler.
     Internal {
@@ -240,7 +248,7 @@ impl LowerError {
             LowerError::SymbolHasTwoTypes { .. } => 6006,
             LowerError::ErasedAtInstance { .. } => 6008,
             LowerError::NotBuilt { .. } => 9001,
-            LowerError::TooDeep { .. } => 9002,
+            LowerError::TooDeep { .. } | LowerError::TooLarge { .. } => 9002,
             LowerError::ErasedBinder { .. } | LowerError::Internal { .. } => 9003,
         }
     }
@@ -397,6 +405,7 @@ mod tests {
             asked_text: String::new(),
         };
         let deep = LowerError::TooDeep { origin: Origin(1) };
+        assert_eq!(LowerError::TooLarge { origin: Origin(1) }.code(), 9002);
         let main = LowerError::WrongMain {
             origin: Origin(1),
             found: term,

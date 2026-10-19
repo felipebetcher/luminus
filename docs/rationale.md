@@ -1327,11 +1327,15 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The kernel runs only on a run with no other error.** To report more, callers of a failed declaration are checked against the type it claims. That reads a refused declaration as if it held. The kernel has no notion of a failed declaration, and must not have one, since reading the declaration as written is exactly what it refuses. So it would add one LUS7001 per caller, beside the one error to repair. Rejected: giving the kernel only the definitions that reach no failed declaration, a walk to report a compiler bug in a run that must be repaired first anyway.
 
+**A failed goal of a function type is shown as it was asked.** `a / b` owes `NotZero(b)`, which computes to `Not(Eq(nat(b), 0))`, a function to `Empty`. The hole is decided under its parameter, and what is left is `Empty` with `Eq(nat(b), 0)` in scope: a writer told that `Empty` failed learns nothing of what to prove. Rejected: the goal left under the parameters, which is how the procedure reads it and not what the program owes.
+
 **A failed `type` keeps the type its parameters give.** The parameters are read before the constructors, so the type of the former is known before a constructor fails. Kept with no constructor, a mention of the type is still checked, and a constructor of it is an unknown constructor. Rejected: listing every mention as not checked, which hides the errors of the rest of the file behind one error in a field.
 
 **Codes that start with 9 are limits of the compiler.** A model that reads LUS2001 repairs its program. One that reads "too deep" or "not built yet" must not: nothing in it is wrong, and a repair would make it worse.
 
 **What the checker evaluates for one definition has a limit too, under LUS9002.** A type or a goal may call a function that ends and takes `2^64` steps, such as a power written with two calls of itself, and a depth does not catch it: the calls are side by side. So the calls are counted, and past the count the definition is refused as a limit of the compiler. Rejected: a code of its own, since the repair is the same as for a depth, a lemma or a closed number in place of the call; and no limit, which is a checker that does not end.
+
+**A value of more leaves than the lowering lists is LUS9002.** A value outside a cell is its leaves, each a value of the runtime IR, and the lowering lists at most 4,096 of them, so an `Array(u64, 5000)` passed by value is past it. Nothing in the program is wrong, and the way around it is the one of a limit: keep the array in a cell and pass its address. Rejected: LUS9001, which says that a form is not built yet, while every form here is built and only the count is past the bound. Rejected too: a code of its own, since the reader acts on it as on a depth.
 
 **The evaluation of a `const` has a limit, LUS9005.** A proof of termination says nothing of time: `const build(2^40)` ends in years. So the checker stops after a fixed number of steps and names the `const`, as a limit of the compiler. Zig cuts at a branch quota; Lean's kernel has no cut.
 

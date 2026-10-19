@@ -302,6 +302,10 @@ pub struct Local {
     /// before the read does not have it, so going back to that copy forgets
     /// it.
     kept: crate::tokens::Kept,
+    /// Where the source wrote the type of a parameter of the function whose
+    /// body this is. A token the checker takes and gives back under the
+    /// same name stands there still.
+    pub written_at: Option<Origin>,
 }
 
 impl Local {
@@ -750,6 +754,10 @@ pub struct Ctx<'s> {
     inside_const: u32,
     /// True in the body of a function the checker runs (`lang.md` 2.15).
     checker_body: bool,
+    /// How many values made in a walk that is then undone were kept past
+    /// it: each stands on terms of the store made in the walk. It is no part
+    /// of a checkpoint.
+    kept_terms: u64,
     /// How many branches of a `match` on a value of the program the
     /// expression being elaborated stands in (`lang.md` 2.15).
     branches_on_input: u32,
@@ -919,6 +927,7 @@ impl<'s> Ctx<'s> {
             key_sites: Vec::new(),
             inside_const: 0,
             checker_body: false,
+            kept_terms: 0,
             branches_on_input: 0,
             static_site: None,
             erased_as: ErasedAs::Type,
@@ -1350,6 +1359,7 @@ impl<'s> Ctx<'s> {
             env_before: self.env.clone(),
             pushed: 0,
             kept: crate::tokens::Kept::default(),
+            written_at: None,
         });
         level
     }
@@ -1461,6 +1471,7 @@ impl<'s> Ctx<'s> {
             env_before: self.env.clone(),
             pushed: 0,
             kept: crate::tokens::Kept::default(),
+            written_at: None,
         });
         level
     }
@@ -1490,6 +1501,7 @@ impl<'s> Ctx<'s> {
             env_before: self.env.clone(),
             pushed: 0,
             kept: crate::tokens::Kept::default(),
+            written_at: None,
         });
         level
     }
@@ -1521,6 +1533,7 @@ impl<'s> Ctx<'s> {
             env_before: self.env.clone(),
             pushed: 0,
             kept: crate::tokens::Kept::default(),
+            written_at: None,
         });
         level
     }
@@ -1545,6 +1558,7 @@ impl<'s> Ctx<'s> {
             env_before: self.env.clone(),
             pushed: 0,
             kept: crate::tokens::Kept::default(),
+            written_at: None,
         });
     }
 
@@ -3211,6 +3225,18 @@ impl<'s> Ctx<'s> {
         self.checker_body
     }
 
+    /// Says where the source wrote the type of the parameter at that level.
+    pub fn set_written_at(&mut self, level: Lvl, origin: Origin) {
+        if let Some(local) = self
+            .locals
+            .iter_mut()
+            .rev()
+            .find(|local| local.level == level)
+        {
+            local.written_at = Some(origin);
+        }
+    }
+
     /// Marks the local at that level as a key.
     pub fn set_key(&mut self, level: Lvl) {
         if let Some(local) = self
@@ -3543,6 +3569,26 @@ impl<'s> Ctx<'s> {
             pending_full: self.pending_full.len(),
             memory: self.memory.clone(),
         }
+    }
+
+    /// Says that a value made since the last checkpoint is kept past its
+    /// rewind, so the terms it stands on stay.
+    pub fn note_kept_terms(&mut self) {
+        self.kept_terms = self.kept_terms.saturating_add(1);
+    }
+
+    /// How many values were kept past a rewind so far.
+    pub fn kept_terms(&self) -> u64 {
+        self.kept_terms
+    }
+
+    /// [`Ctx::rewind`], except that every term made since stays in the store:
+    /// a value found in the walk that is undone, and kept past it, stands on
+    /// them. Those terms name no metavariable, so nothing reads what the
+    /// rewind takes back through them.
+    pub fn rewind_keeping_terms(&mut self, mut checkpoint: Checkpoint) {
+        checkpoint.store = self.cx.store().mark();
+        self.rewind(checkpoint);
     }
 
     /// Takes the context back to a checkpoint: every term, metavariable,

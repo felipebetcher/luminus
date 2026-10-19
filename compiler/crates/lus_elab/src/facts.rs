@@ -250,12 +250,19 @@ fn stated_but(
     };
     let name = ctx.made_name(&format!("{callee}({place})"));
     let labels = vec![place];
+    // The token given back is the one that was taken, so a count of it
+    // that does not match stands where that one came from: the binder of a
+    // parameter (`lang.md` 1.1).
+    let taken_apart_at = ctx
+        .local_at(pending.root)
+        .and_then(|local| local.written_at)
+        .unwrap_or(origin);
     quiet(ctx);
     with_tuple(
         ctx,
         (called.term, called.result.clone()),
         name,
-        origin,
+        taken_apart_at,
         expected,
         Some(&labels),
         &mut |ctx, levels| {

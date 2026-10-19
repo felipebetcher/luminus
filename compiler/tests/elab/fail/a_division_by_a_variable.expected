@@ -1,9 +1,9 @@
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Empty`, and these numbers satisfy every hypothesis
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `NotZero(b)`, and these numbers break it
  --> compiler/tests/elab/fail/a_division_by_a_variable/main.lus:7:5
   |
 7 |     a / b   //~ ERROR LUS3001
   |     ^^^^^
-  = goal: Empty
-  = hypotheses: proof
+  = goal: NotZero(b)
+  = hypotheses: 
   = counterexample: nat(b) = 0
 1 error

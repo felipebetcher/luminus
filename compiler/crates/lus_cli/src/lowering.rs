@@ -287,6 +287,15 @@ pub(crate) fn diagnostic(
             at(*origin),
             "this definition is deeper than the compiler goes to lower it",
         ),
+        LowerError::TooLarge { origin } => Diagnostic::new(
+            code,
+            at(*origin),
+            format!(
+                "this value holds more than {} leaves outside a cell, more than the compiler \
+                 lowers: keep it in a cell and pass its address",
+                lus_backend::rir::MOST_LEAVES
+            ),
+        ),
         LowerError::Internal { origin, what } => internal(at(*origin), what),
         LowerError::ErasedBinder { origin, used } => internal(at(*origin), used.what()),
     }

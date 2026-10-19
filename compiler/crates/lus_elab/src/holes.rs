@@ -2724,7 +2724,7 @@ impl Decide<'_> {
         if scope.unexplained.get() {
             return Ok(Box::new(unexplained()));
         }
-        let shown = self.show(cx, scope, goal)?;
+        let (shown, _) = self.shown_goal(cx, scope, goal)?;
         Ok(Box::new(HoleError {
             code: codes::ARITHMETIC_HOLE_FAILS,
             message: format!(
@@ -3459,7 +3459,7 @@ impl Decide<'_> {
         values: &[Rational],
     ) -> Result<Box<HoleError>, CoreError> {
         let (translated, held) = read;
-        let shown = self.show(cx, scope, goal)?;
+        let (shown, as_written) = self.shown_goal(cx, scope, goal)?;
         let mut lines = Vec::new();
         for (at, value) in translated.unknowns.iter().enumerate() {
             // A `sub` or a `half` is an unknown the reading made, and not an
@@ -3476,6 +3476,24 @@ impl Decide<'_> {
         // them all (`lang.md` 3.1).
         let refuting = is_empty_type(cx, &force(cx, goal.clone())?);
         let shared = self.shared_with_the_goal(cx, scope, (translated, held), refuting)?;
+        // The parameters of a goal written as a function type are in what
+        // the goal shows, and the goal is no `Empty` as it is written.
+        let (shared, refuting) = match as_written {
+            true => {
+                let parameters: Vec<&str> = scope
+                    .facts
+                    .iter()
+                    .skip(scope.held)
+                    .map(|fact| fact.text.as_str())
+                    .collect();
+                let shared = shared
+                    .into_iter()
+                    .filter(|name| !parameters.contains(&name.as_str()))
+                    .collect();
+                (shared, false)
+            }
+            false => (shared, refuting),
+        };
         let mut data = vec![
             ("goal", Data::str(shown.clone())),
             (
@@ -3660,6 +3678,29 @@ impl Decide<'_> {
             found.push(format!("{text}: {shown}"));
         }
         Ok(found)
+    }
+
+    /// The goal as an error shows it, and whether that is the goal as the
+    /// hole was written. A `_` of a function type to a proposition, as
+    /// `NotZero(b)` is once it computes, is decided under its parameters,
+    /// and what is left is often `Empty`, which says nothing of what was
+    /// asked: the error shows what was written (`lang.md` 8, LUS3001).
+    fn shown_goal(
+        &self,
+        cx: &mut Cx,
+        scope: &Scope,
+        goal: &Value,
+    ) -> Result<(String, bool), CoreError> {
+        let shown = self.show(cx, scope, goal)?;
+        if scope.depth == scope.arity || self.show(cx, scope, &scope.goal)? != shown {
+            return Ok((shown, false));
+        }
+        let names = scope
+            .names
+            .get(..scope.arity.0 as usize)
+            .unwrap_or(&scope.names);
+        let written = self.show_at(cx, scope.arity, names, &scope.written)?;
+        Ok((written, true))
     }
 
     /// A value as a hole writes it: in normal form, under the names of the
