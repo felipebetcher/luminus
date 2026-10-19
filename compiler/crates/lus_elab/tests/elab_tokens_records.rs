@@ -482,6 +482,38 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_stake_scales_the_stake() {
     assert!(out.dump.contains("Stake(name, 1/4)"), "{}", out.dump);
 }
 
+/// A `Device` and a `Seen` have a part too (`lang.md` 2.10 and 3.7): each
+/// comes out of a cut below part 1 at its part scaled by the part of the
+/// cell.
+#[test]
+fn a_cut_below_part_one_of_a_content_that_holds_a_device_or_a_seen_scales_it() {
+    let out = passes(
+        "a_cut_below_part_one_of_a_content_that_holds_a_device_scales_the_device",
+        "(Device) = std.device;\n\
+         pub Keeper = type (reg: Ref(u64)) { Keeper(count: u64, device: Device(reg, 1/2)) };\n\
+         pub get = function (reg: Ref(u64), k: Ref(Keeper(reg)), old: 0 Keeper(reg),\n\
+         \x20   read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
+         \x20   value = k.count;\n\
+         \x20   (got = value)\n\
+         };\n",
+    );
+    assert!(out.dump.contains("cut("), "{}", out.dump);
+    assert!(out.dump.contains("Device(u64, reg, 1/4)"), "{}", out.dump);
+    let out = passes(
+        "a_cut_below_part_one_of_a_content_that_holds_a_seen_scales_the_seen",
+        "(Name) = std.ghost;\n\
+         (Seen) = std.atomic;\n\
+         pub Keeper = type (at: Ref(u64), id: Name) { Keeper(count: u64, seen: Seen(at, id, 1/2)) };\n\
+         pub get = function (at: Ref(u64), id: Name, k: Ref(Keeper(at, id)), old: 0 Keeper(at, id),\n\
+         \x20   read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
+         \x20   value = k.count;\n\
+         \x20   (got = value)\n\
+         };\n",
+    );
+    assert!(out.dump.contains("cut("), "{}", out.dump);
+    assert!(out.dump.contains("Seen(at, id, 1/4)"), "{}", out.dump);
+}
+
 /// A record whose field was written while another stays empty is no record
 /// yet: the whole asked there names the field that is empty (LUS4005).
 #[test]
