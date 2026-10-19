@@ -1926,14 +1926,98 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             .find(|(moved, _)| *moved == level)
             .map(|(_, at)| crate::hypotheses::line_of(ctx, *at))
     });
-    let message = match (empty, since) {
-        (_, Some(line)) => format!("`{text}` is uninit since line {line}, where it was moved"),
-        (true, None) => format!("`{text}` is uninit: nothing was written to it"),
-        (false, None) => format!("`{text}` is not known to be full"),
+    let side = match ctx.force(&goal)? {
+        Value::TypeCon(_, args) => match args.as_ref() {
+            [_, content] => side_not_full_by_case(ctx, content)?,
+            _ => None,
+        },
+        _ => None,
     };
-    Err(ElabError::of(
-        Diagnostic::new(codes::CELL_NOT_FULL, loc, message).with_data("path", Data::str(text)),
-    ))
+    let message = match (empty, since, &side) {
+        (_, Some(line), _) => format!("`{text}` is uninit since line {line}, where it was moved"),
+        (_, None, Some(side)) => format!(
+            "`{text}` is not known to be full where `{}` is `{}`: the content there is `{}`",
+            side.scrutinee, side.case, side.content
+        ),
+        (true, None, None) => format!("`{text}` is uninit: nothing was written to it"),
+        (false, None, None) => format!("`{text}` is not known to be full"),
+    };
+    let mut diagnostic =
+        Diagnostic::new(codes::CELL_NOT_FULL, loc, message).with_data("path", Data::str(text));
+    if let Some(side) = side {
+        diagnostic = diagnostic
+            .with_data("stuck_on", Data::str(side.scrutinee))
+            .with_data("case", Data::str(side.case))
+            .with_data("content", Data::str(side.content));
+    }
+    Err(ElabError::of(diagnostic))
+}
+
+/// A case of a split by case where a content is not full.
+struct SideNotFull {
+    /// The local the content is stuck on.
+    scrutinee: String,
+    /// The constructor of that case, as a pattern writes it.
+    case: String,
+    /// The content there.
+    content: String,
+}
+
+/// Where a content is a `match` on a local, as the content a split by case
+/// leaves is (`lang.md` 4.6), the first case whose content is no `.Init`.
+/// The read asks `Full` of the content under each case, and that case is
+/// where the goal fails: LUS4005 says what the content is stuck on
+/// (`lang.md` 8).
+fn side_not_full_by_case(ctx: &mut Ctx, content: &Value) -> Elab<Option<SideNotFull>> {
+    let Some(init) = ctx.cx().signature().builtins().init else {
+        return Ok(None);
+    };
+    let Value::Rigid(Head::Var(level), spine) = ctx.force(content)? else {
+        return Ok(None);
+    };
+    let [Elim::Match(id, env)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let data = ctx.cx().store().match_data(*id).ok_or(CoreError::BadId)?;
+    let branches = ctx.cx().store().branches(data.branches).to_vec();
+    let names = ctx.names();
+    let depth = ctx.depth().0;
+    for branch in branches {
+        let Some(ctor) = branch.ctor else {
+            return Ok(None);
+        };
+        let fields =
+            lus_core::children::branch_fields(ctx.cx().store(), ctx.cx().signature(), &branch)?;
+        let hypotheses = ctx.cx().store().telescope_len(branch.hypotheses);
+        let mut under = env.clone();
+        for at in 0..fields.saturating_add(hypotheses) {
+            under = under.push(Value::var(Lvl(depth.saturating_add(at))));
+        }
+        let there = ctx.eval_in(&under, branch.body)?;
+        if matches!(ctx.force(&there)?, Value::Ctor(found, _) if found == init) {
+            continue;
+        }
+        // A field of the case is no local here: the content that names one
+        // is not shown.
+        let shown = match crate::block::settled(ctx, &there, ctx.depth(), 0)? {
+            _ if is_uninit(ctx, &there)? => ".Uninit".to_string(),
+            Some(_) => ctx.show(&there, &names),
+            None => "not known".to_string(),
+        };
+        let scrutinee = ctx.show(&Value::var(level), &names);
+        let case = ctx
+            .cx()
+            .signature()
+            .ctor(ctor)
+            .map(|decl| format!(".{}", ctx.text_of(decl.name)))
+            .unwrap_or_default();
+        return Ok(Some(SideNotFull {
+            scrutinee,
+            case,
+            content: shown,
+        }));
+    }
+    Ok(None)
 }
 
 /// LUS4008: a read that split on two indices, and a side of the split
