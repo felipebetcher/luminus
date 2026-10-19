@@ -1405,14 +1405,13 @@ fn kernel_says_of_own(text: &str, names: &[&str]) -> Vec<(String, Why)> {
 }
 
 #[test]
-fn a_lambda_captures_no_value_of_a_class_not_known_that_is_not_objective() {
-    // `lang.md` 2.5: `x: T` with `T: Type` may be an `In` at a call, so a
-    // lambda that mentions it needs `Objective(T)` in scope: as a variable,
-    // or as a field of a variable in scope, as `law.plain` of `ghost.lus`.
+fn a_lambda_captures_a_value_of_a_class_not_known_where_a_fact_says_it_is_objective() {
+    // `lang.md` 2.5: `x: T` with `T: tracked Type` may be an `In` at a call,
+    // so a lambda that mentions it needs `Objective(T)` in scope: as a
+    // variable, or as a field of a variable in scope, as `law.plain` of
+    // `ghost.lus`. With neither, the checker refuses it first (LUS4028).
     let text = "\
 Keeps = 0 type (T: tracked Type) { pub Keeps(plain: Objective(T)) };
-bare = function (T: tracked Type, x: 0 T)
-    -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
 known = function (T: tracked Type, x: 0 T, plain: Objective(T))
     -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
 field = function (T: tracked Type, x: 0 T, keeps: Keeps(T))
@@ -1421,11 +1420,10 @@ copied = function (T: 1 Type, item: 0 T)
     -> Eq(function (y: u64) -> T { item }, function (y: u64) -> T { item }) { .Refl };
 ";
     // `T: 1 Type` holds no type of class `0`, so `item: T` is no fact and
-    // the rule does not read it; `T: tracked Type` may be of class `0` at
-    // an instance.
+    // the rule does not read it.
     assert_eq!(
-        kernel_says_of_own(text, &["bare", "known", "field", "copied"]),
-        vec![("bare".to_string(), Why::Subjective)],
+        kernel_says_of_own(text, &["known", "field", "copied"]),
+        Vec::new()
     );
 }
 
