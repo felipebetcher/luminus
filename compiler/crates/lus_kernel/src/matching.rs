@@ -1412,7 +1412,11 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                     | ValueKind::Ctor(_, args) => {
                         stack.extend(args.iter().cloned().map(Item::Value));
                     }
-                    ValueKind::Array(..) | ValueKind::Frame(_) | ValueKind::FieldAt(..) => {
+                    ValueKind::Array(..)
+                    | ValueKind::Frame(_)
+                    | ValueKind::FieldAt(..)
+                    | ValueKind::ValueAt(_)
+                    | ValueKind::FrozenValue(_) => {
                         stack.extend(value.memory_parts().into_iter().map(Item::Value));
                     }
                     ValueKind::Fix(_, env, spine) => {

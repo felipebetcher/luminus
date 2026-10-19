@@ -193,6 +193,8 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
                     Form::Field(zonk_at(cx, depth, at, next)?, field, name)
                 }
                 Form::Cut(access) => Form::Cut(zonk_at(cx, depth, access, next)?),
+                Form::ValueRef(value) => Form::ValueRef(zonk_at(cx, depth, value, next)?),
+                Form::ValueFrozen(value) => Form::ValueFrozen(zonk_at(cx, depth, value, next)?),
                 Form::Mend(content, parts) => Form::Mend(
                     zonk_at(cx, depth, content, next)?,
                     zonk_terms_at(cx, depth, parts, next)?,

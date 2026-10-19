@@ -183,6 +183,8 @@ fn quote_form(
         FormValue::Frozen(id) => Form::Frozen(*id),
         FormValue::ConstantRef(id) => Form::ConstantRef(*id),
         FormValue::ConstantFrozen(id) => Form::ConstantFrozen(*id),
+        FormValue::ValueRef(value) => Form::ValueRef(quote_at(cx, depth, value, mode, rec)?),
+        FormValue::ValueFrozen(value) => Form::ValueFrozen(quote_at(cx, depth, value, mode, rec)?),
     };
     let id = cx.store_mut().add_form(form);
     Ok(add(cx, Term::Form(id)))

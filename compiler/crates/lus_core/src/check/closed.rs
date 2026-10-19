@@ -287,7 +287,9 @@ pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
                 });
             }
             Some(Term::Form(form)) => match store.form(form) {
-                Some(crate::term::Form::ConstantRef(_)) => return true,
+                Some(crate::term::Form::ConstantRef(_) | crate::term::Form::ValueRef(_)) => {
+                    return true;
+                }
                 Some(crate::term::Form::Field(base, ..)) => at = base,
                 _ => return false,
             },
@@ -326,7 +328,7 @@ pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool,
                 }));
             }
             Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
-                FormValue::ConstantRef(_) => return Ok(true),
+                FormValue::ConstantRef(_) | FormValue::ValueRef(_) => return Ok(true),
                 FormValue::Field(base, ..) => base.clone(),
                 _ => return Ok(false),
             },

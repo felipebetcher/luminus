@@ -645,7 +645,11 @@ impl<'a> Walk<'a> {
             | Form::Frozen(_)
             | Form::ConstantRef(_)
             | Form::ConstantFrozen(_) => return Ok(()),
-            Form::Frame(_) => return self.erased_position(term, rec),
+            // The value of a key or of a local constant is chosen in each
+            // copy: it is mentioned, and nothing of it runs (`lang.md` 2.15).
+            Form::Frame(_) | Form::ValueRef(_) | Form::ValueFrozen(_) => {
+                return self.erased_position(term, rec);
+            }
             // The cell of a local is the value of a binding, which
             // [`Walk::binding`] reads; anywhere else what it gives would
             // have no scope to end in.

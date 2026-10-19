@@ -1,0 +1,52 @@
+layout tuple = struct { i64, i64 }
+symbol exit(int)
+data d0: i64 = { 2 }
+data d1: i64 = { 3 }
+data d2: i64 = { 40 }
+data d3: tuple = { 1, 9 }
+
+function main_dmain() -> () {
+b0():
+    v0 = call main_dread_d1()
+    v1 = call main_dread_d2()
+    v2 = const 1
+    v3 = call main_dlocal(v2)
+    v4 = call main_dright_d4()
+    v5 = int addnuw i64 v0, v1
+    v6 = int addnuw i64 v5, v3
+    v7 = int addnuw i64 v6, v4
+    callsymbol exit(v7)
+    unreachable
+}
+
+function main_dread_d1() -> (i64) total {
+b0():
+    v0 = data d0
+    v1 = load v0 : i64
+    return v1
+}
+
+function main_dread_d2() -> (i64) total {
+b0():
+    v0 = data d1
+    v1 = load v0 : i64
+    return v1
+}
+
+function main_dlocal(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 40
+    v2 = data d2
+    v3 = load v2 : i64
+    return v3
+}
+
+function main_dright_d4() -> (i64) total {
+b0():
+    v0 = data d3
+    v1 = fieldaddr v0, tuple, 1
+    v2 = load v1 : i64
+    return v2
+}
+
+main = main_dmain

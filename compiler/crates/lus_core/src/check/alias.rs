@@ -643,7 +643,9 @@ impl Walk<'_> {
             | Form::Bytes(_)
             | Form::Frozen(_)
             | Form::ConstantRef(_)
-            | Form::ConstantFrozen(_) => Abs::Clean,
+            | Form::ConstantFrozen(_)
+            | Form::ValueRef(_)
+            | Form::ValueFrozen(_) => Abs::Clean,
             Form::End(frame, access) => {
                 let frame = self.abs(frame, rec);
                 let access = self.abs(access, rec);

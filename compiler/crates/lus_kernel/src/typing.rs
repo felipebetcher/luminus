@@ -1828,7 +1828,10 @@ pub fn is_value_form(
             // 2.11), and `.ref` of a constant is an address the linker
             // resolves (2.15).
             Term::Form(id)
-                if matches!(store.form(id), Some(Form::Part(..) | Form::ConstantRef(_))) => {}
+                if matches!(
+                    store.form(id),
+                    Some(Form::Part(..) | Form::ConstantRef(_) | Form::ValueRef(_))
+                ) => {}
             // An array literal of value forms is the value form of an array
             // (`lang.md` 2.15).
             Term::List(_, items) => {

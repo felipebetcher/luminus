@@ -882,6 +882,8 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
                 | Form::ConstantFrozen(_) => return term,
                 Form::Cell(ty) => Form::Cell(shift_from(b, ty, by, cutoff)),
                 Form::Frame(at) => Form::Frame(shift_from(b, at, by, cutoff)),
+                Form::ValueRef(value) => Form::ValueRef(shift_from(b, value, by, cutoff)),
+                Form::ValueFrozen(value) => Form::ValueFrozen(shift_from(b, value, by, cutoff)),
                 Form::End(frame, access) => Form::End(
                     shift_from(b, frame, by, cutoff),
                     shift_from(b, access, by, cutoff),

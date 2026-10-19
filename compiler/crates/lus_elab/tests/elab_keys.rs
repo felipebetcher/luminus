@@ -76,3 +76,40 @@ fn a_literal_at_a_sign_that_is_no_key_cannot_be_typed() {
     );
     assert_eq!(out.codes, vec!["LUS2002".to_string()], "{}", out.text);
 }
+
+/// `.ref` of a key is the address of its value in read-only static data,
+/// read through its `Frozen` (`lang.md` 2.15). Two of one key are one
+/// address.
+#[test]
+fn the_address_of_a_key_holds_its_value() {
+    accepted(
+        "(Ref) = std.memory;\n\
+         pub read = function (n: const u64) -> (got: u64, same: Eq(got, n)) {\n\
+         \x20   p = n.ref;\n\
+         \x20   (got = p.deref)\n\
+         };\n\
+         pub twice = function (n: const u64) -> u64 {\n\
+         \x20   p = n.ref;\n\
+         \x20   q = n.ref;\n\
+         \x20   one: Eq(p, q) = .Refl;\n\
+         \x20   p.deref\n\
+         };\n",
+    );
+}
+
+/// A local constant is a constant too, and so is a field of a key.
+#[test]
+fn the_address_of_a_local_constant_and_of_a_field_of_a_key() {
+    accepted(
+        "(Ref) = std.memory;\n\
+         pub local = function (a: u64) -> (got: u64, same: Eq(got, 40)) {\n\
+         \x20   k: const u64 = 40;\n\
+         \x20   q = k.ref;\n\
+         \x20   (got = q.deref)\n\
+         };\n\
+         pub right = function (pair: const (left: u64, right: u64)) -> (got: u64, same: Eq(got, pair.right)) {\n\
+         \x20   q = pair.right.ref;\n\
+         \x20   (got = q.deref)\n\
+         };\n",
+    );
+}

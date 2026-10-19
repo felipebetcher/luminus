@@ -217,6 +217,12 @@ pub enum Form {
     /// The fact `Frozen` that holds of the address of a constant: its value
     /// is read through it, and nobody writes or frees it (`lang.md` 4.6).
     ConstantFrozen(GlobalId),
+    /// `.ref` of a key or of a local constant: the address of that closed
+    /// value in read-only static data, which each copy of the body holds
+    /// (`lang.md` 2.15). Two of one value are one address.
+    ValueRef(TermId),
+    /// The fact `Frozen` that holds of the address of such a value.
+    ValueFrozen(TermId),
 }
 
 /// The name of the value among the fields of a some-type, the tuple type of

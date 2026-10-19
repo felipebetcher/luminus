@@ -192,6 +192,11 @@ impl Lowering<'_> {
             }
             // The fact that holds of that address has no bytes.
             Form::ConstantFrozen(_) => Vec::new(),
+            Form::ValueRef(value) => {
+                let data = self.value_data(w.leaves, value, origin, rec)?;
+                w.one(Op::ConstData(data), origin)?
+            }
+            Form::ValueFrozen(_) => Vec::new(),
             // Every part of these is a token, and so is what they give.
             Form::End(..) | Form::Cut(_) | Form::Mend(..) => Vec::new(),
             // A part, the type of a frame mark, the bytes of a literal in an

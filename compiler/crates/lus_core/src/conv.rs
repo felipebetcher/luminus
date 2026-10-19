@@ -959,7 +959,11 @@ impl Conversion<'_> {
             | (FormValue::Frame(_), FormValue::Frame(_))
             | (FormValue::End(..), FormValue::End(..))
             | (FormValue::Cut(_), FormValue::Cut(_))
-            | (FormValue::Mend(..), FormValue::Mend(..)) => true,
+            | (FormValue::Mend(..), FormValue::Mend(..))
+            // The address of a closed value is one address for one value
+            // (`lang.md` 2.15).
+            | (FormValue::ValueRef(_), FormValue::ValueRef(_))
+            | (FormValue::ValueFrozen(_), FormValue::ValueFrozen(_)) => true,
             _ => false,
         };
         let (mine, theirs) = (left.values(), right.values());

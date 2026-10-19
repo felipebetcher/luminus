@@ -667,6 +667,15 @@ impl<'a> Printer<'a> {
                 self.global_name(id);
                 self.out.push_str(".ref)");
             }
+            Form::ValueRef(value) => {
+                self.term(value, Place::Head, depth);
+                self.out.push_str(".ref");
+            }
+            Form::ValueFrozen(value) => {
+                self.out.push_str("Frozen(");
+                self.term(value, Place::Head, depth);
+                self.out.push_str(".ref)");
+            }
             Form::Cell(part) => self.form_call("cell", &[part], depth),
             Form::Frame(part) => self.form_call("Frame", &[part], depth),
             Form::End(frame, access) => self.form_call("end", &[frame, access], depth),

@@ -341,9 +341,12 @@ impl TermStore {
             | Form::Frozen(_)
             | Form::ConstantRef(_)
             | Form::ConstantFrozen(_) => Vec::new(),
-            Form::Cell(part) | Form::Frame(part) | Form::Field(part, ..) | Form::Cut(part) => {
-                vec![part]
-            }
+            Form::Cell(part)
+            | Form::Frame(part)
+            | Form::Field(part, ..)
+            | Form::Cut(part)
+            | Form::ValueRef(part)
+            | Form::ValueFrozen(part) => vec![part],
             Form::End(frame, access) => vec![frame, access],
             Form::Mend(content, parts) => {
                 let mut found = vec![content];
@@ -372,6 +375,8 @@ impl TermStore {
             (Form::Frame(_), [part]) => Form::Frame(*part),
             (Form::Field(_, field, name), [part]) => Form::Field(*part, field, name),
             (Form::Cut(_), [part]) => Form::Cut(*part),
+            (Form::ValueRef(_), [part]) => Form::ValueRef(*part),
+            (Form::ValueFrozen(_), [part]) => Form::ValueFrozen(*part),
             (Form::End(..), [frame, access]) => Form::End(*frame, *access),
             (Form::Mend(_, before), [content, rest @ ..])
                 if rest.len() == before.len() as usize =>
@@ -392,6 +397,9 @@ impl TermStore {
             | Form::Frozen(_)
             | Form::ConstantRef(_)
             | Form::ConstantFrozen(_)
+            // The value is chosen in each copy, and is no code there.
+            | Form::ValueRef(_)
+            | Form::ValueFrozen(_)
             | Form::Cell(_)
             | Form::Frame(_) => Vec::new(),
             Form::Field(part, ..) | Form::Cut(part) => vec![part],

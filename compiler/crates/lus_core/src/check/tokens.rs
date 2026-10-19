@@ -1274,6 +1274,40 @@ impl At<'_> {
         let content = self.content(&ty, Some(&held));
         applied(self.cx, frozen, vec![ty, at, content], self.rec).map(Ok)
     }
+
+    /// `.ref` of a key or of a local constant, and its `Frozen` (`lang.md`
+    /// 2.15): the value is of class `1` or `*` and no function, as the value
+    /// of a top-level constant is, and its address holds it, read-only.
+    fn closed_value(&mut self, form: Form, term: TermId) -> Result<Judged, CoreError> {
+        let ty = self.type_of(term)?;
+        let forced = force_at(self.cx, ty.clone(), self.rec)?;
+        if matches!(forced, Value::Pi(..)) {
+            return Err(CoreError::Malformed);
+        }
+        if !matches!(self.class(&ty)?, Class4::One | Class4::Many) {
+            return Err(CoreError::Malformed);
+        }
+        let value = self.value(term)?;
+        let at = form_value(FormValue::ValueRef(value.clone()));
+        match form {
+            Form::ValueRef(_) => {
+                return applied(self.cx, self.names.ref_type, vec![ty], self.rec).map(Ok);
+            }
+            Form::ValueFrozen(_) => {}
+            _ => return Err(CoreError::Malformed),
+        }
+        let builtins = *self.cx.signature().builtins();
+        let frozen = builtins.frozen.ok_or(CoreError::BadId)?;
+        let held = match forced {
+            Value::Array(parts) => {
+                let contents = builtins.contents.ok_or(CoreError::BadId)?;
+                applied(self.cx, contents, vec![parts.0.clone(), value], self.rec)?
+            }
+            _ => value,
+        };
+        let content = self.content(&ty, Some(&held));
+        applied(self.cx, frozen, vec![ty, at, content], self.rec).map(Ok)
+    }
 }
 
 /// The type of a built-in form of memory under the binders of `locals`, or
@@ -1336,6 +1370,7 @@ pub fn form_type_owing(
         }
         Form::Part(..) | Form::Bytes(_) | Form::Frozen(_) => at.literal(form),
         Form::ConstantRef(global) | Form::ConstantFrozen(global) => at.constant(form, global),
+        Form::ValueRef(value) | Form::ValueFrozen(value) => at.closed_value(form, value),
     }?;
     let owed = at.owed.take();
     Ok(judged.map_err(|refused| (refused, owed)))

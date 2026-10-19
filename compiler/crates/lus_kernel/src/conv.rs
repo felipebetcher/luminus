@@ -358,6 +358,11 @@ fn structural(
         // (`lang.md` 2.15).
         (V::ConstantAt(one), V::ConstantAt(other))
         | (V::FrozenConstant(one), V::FrozenConstant(other)) => Ok(Answer::of(one == other)),
+        // Two addresses of closed values are one where the values are
+        // (`lang.md` 2.15).
+        (V::ValueAt(one), V::ValueAt(other)) | (V::FrozenValue(one), V::FrozenValue(other)) => {
+            compare(kernel, depth, one, other, mode)
+        }
         // A tuple against anything but a tuple is not equal: there is no eta
         // for tuples (`lang.md` 2.10).
         _ => Ok(Answer::Different),
