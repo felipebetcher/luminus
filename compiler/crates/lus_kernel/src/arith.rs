@@ -30,7 +30,7 @@ use crate::eval::{self, binder_type, binders, closed_number, enter, eval, fresh,
 use crate::eval::{whnf, whnf_to};
 use crate::typing::{self, Context, Local};
 use crate::value::{Elim, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, depth, forms, integers, objective, size, valid};
+use crate::{Kernel, Refusal, Why, depth, formation, forms, integers, objective, size, valid};
 
 /// Checks the evidence of the decided hole `id` against its goal, closed:
 /// none is `Why::Unproved`, and evidence that does not prove the goal is
@@ -553,9 +553,18 @@ fn prove_goal(
                 Err(refused)
             }
         }
-        // `NoMask` (`lang.md` 4.8) is not checked here yet, so its evidence
-        // proves nothing.
-        Evidence::NoMask => Err(refused),
+        // The facts a `NoMask` goal reads are the stored hypotheses
+        // (`lang.md` 4.8).
+        Evidence::NoMask => {
+            let Some(of) = formation::no_mask_of(kernel, goal)? else {
+                return Err(refused);
+            };
+            if formation::no_mask(kernel, &scope.cx, &of, &scope.hypotheses)? {
+                Ok(())
+            } else {
+                Err(refused)
+            }
+        }
         Evidence::Depth(cases) => prove_depth(kernel, scope, goal, cases),
         // A `Kept` goal is its own evidence too: the part, the type and the
         // bytes are read again (`lang.md` 3.5).
