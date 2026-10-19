@@ -1,7 +1,7 @@
 extern Thread : function (R: Type) -> 1 Type
 roles Thread(R positional)
-extern spawn : function (S: Type, R: function (state: S) -> Type, state: S, run: function (state'1: S, thread: ThreadId, host: Host, root: RootMask(thread)) -> (host'1: Host, root'1: RootMask(thread), result: R(state'1))) -> Result(Thread(R(state)), (back: S, same: Eq(S, back, state)))
-roles spawn(S implicit, R implicit, state named, run named)
+extern spawn : function (S: Type, R: function (state: S) -> Type, state: S, plain: NoMask(S), run: function (state'1: S, thread: ThreadId, host: Host, root: RootMask(thread)) -> (host'1: Host, root'1: RootMask(thread), result: R(state'1))) -> Result(Thread(R(state)), (back: S, same: Eq(S, back, state)))
+roles spawn(S implicit, R implicit, state named, plain implicit, run named)
 extern join : function (R: Type, thread: Thread(R)) -> R
 roles join(R implicit, thread named)
 Running erased : function (R: Type) -> Type

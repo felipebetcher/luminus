@@ -52,6 +52,12 @@
                   (ctor Succ)
                   (arg
                     (name bound)))))))
+        (binder plain
+          (type
+            (call
+              (name NoMask)
+              (arg
+                (name Kept)))))
         (binder kept
           (type
             (name Kept)))

@@ -937,10 +937,6 @@ fn check_classes(ctx: &mut Ctx) -> Elab<()> {
         let env = Env::empty().extend((0..depth.0).map(|level| Value::var(Lvl(level))));
         let term = zonk(ctx.cx_mut(), depth, check.arg)?;
         let arg = ctx.eval_in(&env, term)?;
-        if let Some(kept) = check.kept {
-            never_stored(ctx, (&check.types, &check.names), &arg, check.loc, kept)?;
-            continue;
-        }
         // A `match` that does not reduce is checked branch by branch, and
         // the branch the sort does not hold is what is shown (rule 2 of
         // `lang.md` 1.3).

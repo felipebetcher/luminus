@@ -36,7 +36,8 @@ pub extern Thread: function (R: Type) -> 1 Type;
 // The result type is a family over the state, `R(state)`, so a token that
 // comes back speaks of the address that went in: an access in the result is
 // `Access(state.values, ...)`. The type of the state mentions no Mask, no
-// RootMask and no Opened (invariant.lus).
+// RootMask, no Above and no Opened: `plain` says it, and the checker decides
+// it by looking at `S` (lang.md 4.8). A generic caller takes it as a parameter.
 //
 //   .Ok(value = worker) = threads.spawn(state = (values = left), run = count_half) else {
 //       .Error(reason = (back, same = same)) { ... }
@@ -45,6 +46,7 @@ pub extern spawn: function (
     S: Type,
     R: function (state: S) -> Type,
     state: S,
+    plain: NoMask(S),
     run: function (state: S, thread: ThreadId, host: Host, root: RootMask(thread))
         -> (host, root, result: R(state)),
 ) -> Result(Thread(R(state)), (back: S, same: Eq(back, state)));
