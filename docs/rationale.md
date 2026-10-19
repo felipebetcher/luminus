@@ -1051,6 +1051,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A fixed part takes exactly that, and an open part takes all that is held.** A function that only reads asks any part and gives it back, so its caller has after the call what it had before. A function that keeps a part says how much, and the rest stays with the caller, who still reads.
 
+**Several requests of an open part in one call halve what is left.** Each split is `part_half`, which the checker computes on a literal and which every part has, so the parts are found with no division and no count of the requests made first. A function that asks an open part gives it back, so how the parts are cut changes nothing after the call. Rejected: `1/n` each, which needs the count before the first split and a part of a form that `part_half` does not give.
+
 **Cutting, mending, opening and closing are the checker's.** In VeriFast programs written by language models, 46% of the errors are `open` and `close`. Research on what models write did not measure length: their errors are in proofs, in invariants and in what is particular to a verifier. So what is worth doing for the writer is opening, closing and the frame of a loop (2.14), and a shorter signature gains little. Rejected: a cut by range written by hand.
 
 **A token inside a content is taken out only where the constructor is visible.** The module that sees the constructor owes the proof when the value is whole again. So a client cannot write through an address into the buffer of a `Vec`; it asks `lend`, which gives a `Trade` (4.9).

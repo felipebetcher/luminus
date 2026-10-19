@@ -2557,7 +2557,10 @@ checker does both, where a field or the whole is asked (section 4.6):
 - The cell of a field whose type mentions other fields has the type of the
   field with those fields left out, a some-type (section 2.3): the fields
   left out are its erased fields, and the value of the field is its `self`.
-  In a `Vec`,
+  Its fields are what the field mentions, each under its own name: the
+  parameters left out of the type of the record first, then the fields of
+  the record, each in the order of the declaration, and the field last, as
+  `self`. In a `Vec`,
   `buf: Ref(Array(T, nat(cap)))` mentions `cap`, so the cell of `buf` takes a
   `Ref(Array(T, nat(c)))` at any `c`, and `mut vector.buf = to;` is accepted
   whatever the cell of `cap` holds then. The mend checks the fields against
@@ -6507,8 +6510,10 @@ taken first, and the others are asked again after them.
 - A request whose part is open takes all that is held. The part is open when
   it is `part = _`, or a binder that only the token found fixes, as `part`
   of `read` is (section 2.10).
-- Two requests of an open part that one access answers, in one call, take a
-  half of what is held each.
+- Requests of an open part that one access answers, in one call, take a
+  half of what is left each, in the order of the call, and the last takes
+  what is left: two take a half each, and three take `1/2`, `1/4` and
+  `1/4`.
 - Parts of one address in scope are joined when more is asked than one of
   them has.
 - An access is split by part only when every token that its content holds
