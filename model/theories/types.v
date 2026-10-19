@@ -753,7 +753,7 @@ Section types.
     ty_code _ := blank;
     ty_align := a;
     ty_bytes x := Some <$> f x;
-    ty_filled x := P x;
+    ty_filled _ := True;
     ty_fixed := true;
     ty_wf := P;
     ty_decode ws := vals_to_bytes ws ≫= g;
