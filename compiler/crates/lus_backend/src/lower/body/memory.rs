@@ -202,6 +202,9 @@ impl Lowering<'_> {
             // A part, the type of a frame mark, the bytes of a literal in an
             // erased position and the fact that holds of it have no bytes.
             Form::Frame(_) | Form::Bytes(_) | Form::Frozen(_) => Vec::new(),
+            // A list with the proof of its length stands in an erased
+            // position only (`lang.md` 2.10), and has no bytes.
+            Form::Sized(..) => Vec::new(),
         };
         self.finish_value(w, tail, leaves, origin)
     }

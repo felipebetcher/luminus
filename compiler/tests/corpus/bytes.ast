@@ -13,7 +13,15 @@
     (field_pat
       (name Aligned))
     (field_pat
-      (name address)))
+      (name address))
+    (field_pat
+      (name retype))
+    (field_pat
+      (name retype_same))
+    (field_pat
+      (name retype_retype))
+    (field_pat
+      (name address_retype)))
   (path
     (name std)
     memory))
@@ -271,19 +279,119 @@
                 (name valid))))
           (arg
             (name item)))))))
-(extern (pub) bytes_of
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (binder at
-        (type
+(def bytes_fit
+  (function
+    (binder T
+      (type
+        (type)))
+    (result
+      (call
+        (name Le)
+        (arg
           (call
-            (name Ref)
+            (name size)
             (arg
-              (name T)))))
-      (result
+              (call
+                (name Array)
+                (arg
+                  (name Byte))
+                (arg
+                  (call
+                    (name size)
+                    (arg
+                      (name T))))))))
+        (arg
+          (call
+            (name size)
+            (arg
+              (name T))))))
+    (body
+      (block
+        (tail
+          (hole))))))
+(def fits_bytes
+  (function
+    (binder T
+      (type
+        (type)))
+    (result
+      (call
+        (name Le)
+        (arg
+          (call
+            (name size)
+            (arg
+              (name T))))
+        (arg
+          (call
+            (name size)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name Byte))
+                (arg
+                  (call
+                    (name size)
+                    (arg
+                      (name T))))))))))
+    (body
+      (block
+        (tail
+          (hole))))))
+(def (pub) bytes_of
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name T)))))
+    (result
+      (call
+        (name Ref)
+        (arg
+          (call
+            (name Array)
+            (arg
+              (name Byte))
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name T))))))))
+    (body
+      (block
+        (tail
+          (call
+            (name retype)
+            (arg
+              (name at))
+            (arg U
+              (call
+                (name Array)
+                (arg
+                  (name Byte))
+                (arg
+                  (call
+                    (name size)
+                    (arg
+                      (name T))))))
+            (arg fits
+              (call
+                (name bytes_fit)
+                (arg
+                  (name T))))))))))
+(def (pub) value_at
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder raw
+      (type
         (call
           (name Ref)
           (arg
@@ -295,69 +403,200 @@
                 (call
                   (name size)
                   (arg
-                    (name T)))))))))))
-(extern (pub) value_at
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (binder raw
-        (type
+                    (name T)))))))))
+    (result
+      (call
+        (name Ref)
+        (arg
+          (name T))))
+    (body
+      (block
+        (tail
           (call
-            (name Ref)
-            (arg
+            (name retype)
+            (arg at
+              (name raw))
+            (arg U
+              (name T))
+            (arg fits
               (call
-                (name Array)
+                (name fits_bytes)
                 (arg
-                  (name Byte))
-                (arg
-                  (call
-                    (name size)
-                    (arg
-                      (name T)))))))))
-      (result
+                  (name T))))))))))
+(def (pub) value_at_bytes_of
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder at
+      (type
         (call
           (name Ref)
           (arg
-            (name T)))))))
-(extern (pub) value_at_bytes_of
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (binder at
-        (type
+            (name T)))))
+    (result
+      (call
+        (name Eq)
+        (arg
           (call
-            (name Ref)
+            (name value_at)
+            (arg raw
+              (call
+                (name bytes_of)
+                (arg
+                  (name at))))
+            (arg T
+              (name T))))
+        (arg
+          (name at))))
+    (body
+      (block
+        (tail
+          (call
+            (name trans)
             (arg
-              (name T)))))
-      (result
+              (call
+                (name retype_retype)
+                (arg
+                  (call
+                    (name Array)
+                    (arg
+                      (name Byte))
+                    (arg
+                      (call
+                        (name size)
+                        (arg
+                          (name T))))))
+                (arg
+                  (name T))
+                (arg
+                  (name at))
+                (arg
+                  (call
+                    (name bytes_fit)
+                    (arg
+                      (name T))))
+                (arg
+                  (call
+                    (name fits_bytes)
+                    (arg
+                      (name T))))
+                (arg
+                  (hole))))
+            (arg
+              (call
+                (name retype_same)
+                (arg
+                  (hole))
+                (arg at
+                  (name at))))))))))
+(def (pub) bytes_of_value_at
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder raw
+      (type
         (call
-          (name Eq)
+          (name Ref)
           (arg
             (call
-              (name value_at)
-              (arg raw
+              (name Array)
+              (arg
+                (name Byte))
+              (arg
                 (call
-                  (name bytes_of)
+                  (name size)
                   (arg
-                    (name at))))
-              (arg T
-                (name T))))
-          (arg
-            (name at)))))))
-(extern (pub) bytes_of_value_at
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (binder raw
-        (type
+                    (name T)))))))))
+    (result
+      (call
+        (name Eq)
+        (arg
           (call
-            (name Ref)
+            (name bytes_of)
+            (arg at
+              (call
+                (name value_at)
+                (arg
+                  (name raw))
+                (arg T
+                  (name T))))))
+        (arg
+          (name raw))))
+    (body
+      (block
+        (tail
+          (call
+            (name trans)
+            (arg
+              (call
+                (name retype_retype)
+                (arg
+                  (name T))
+                (arg
+                  (call
+                    (name Array)
+                    (arg
+                      (name Byte))
+                    (arg
+                      (call
+                        (name size)
+                        (arg
+                          (name T))))))
+                (arg
+                  (name raw))
+                (arg
+                  (call
+                    (name fits_bytes)
+                    (arg
+                      (name T))))
+                (arg
+                  (call
+                    (name bytes_fit)
+                    (arg
+                      (name T))))
+                (arg
+                  (hole))))
+            (arg
+              (call
+                (name retype_same)
+                (arg
+                  (hole))
+                (arg at
+                  (name raw))))))))))
+(def (pub) bytes_of_address
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name T)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name address)
+            (arg at
+              (call
+                (name bytes_of)
+                (arg
+                  (name at))))))
+        (arg
+          (call
+            (name address)
+            (arg
+              (name at))))))
+    (body
+      (block
+        (tail
+          (call
+            (name address_retype)
             (arg
               (call
                 (name Array)
@@ -367,50 +606,14 @@
                   (call
                     (name size)
                     (arg
-                      (name T)))))))))
-      (result
-        (call
-          (name Eq)
-          (arg
-            (call
-              (name bytes_of)
-              (arg at
-                (call
-                  (name value_at)
-                  (arg
-                    (name raw))
-                  (arg T
-                    (name T))))))
-          (arg
-            (name raw)))))))
-(extern (pub) bytes_of_address
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (binder at
-        (type
-          (call
-            (name Ref)
+                      (name T))))))
             (arg
-              (name T)))))
-      (result
-        (call
-          (name Eq)
-          (arg
-            (call
-              (name address)
-              (arg at
-                (call
-                  (name bytes_of)
-                  (arg
-                    (name at))))))
-          (arg
-            (call
-              (name address)
-              (arg
-                (name at)))))))))
+              (name at))
+            (arg
+              (call
+                (name bytes_fit)
+                (arg
+                  (name T))))))))))
 (def (pub) aligned_bytes
   (function
     (binder T

@@ -287,6 +287,7 @@ impl Rename {
             FormValue::Cut(_) => Form::Cut(TermId::new(0)),
             FormValue::ValueRef(_) => Form::ValueRef(TermId::new(0)),
             FormValue::ValueFrozen(_) => Form::ValueFrozen(TermId::new(0)),
+            FormValue::Sized(..) => Form::Sized(TermId::new(0), TermId::new(0)),
             FormValue::Mend(_, parts) => {
                 let holes = vec![TermId::new(0); parts.len()];
                 Form::Mend(TermId::new(0), cx.store_mut().add_terms(&holes))

@@ -29,7 +29,7 @@ use crate::check::typing::{
 use crate::children::push_children;
 use crate::class::{Locals as ClassLocals, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, eval_at, force_at, open_telescope};
+use crate::eval::{Cx, Unfolding, eval_at, force_at, force_at_with, open_telescope};
 use crate::ids::{Class, GlobalId, Origin, TermId};
 use crate::level::LevelGraph;
 use crate::signature::GlobalKind;
@@ -329,8 +329,19 @@ pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
 /// computed it. A declared value or the name of a cell is a global with
 /// nothing applied, which is a value form already.
 pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
-    use crate::value::{Elim, FormValue, Head};
-    let mut at = force_at(cx, value.clone(), rec)?;
+    use crate::value::{Elim, FormValue, Head, UnfoldHead};
+    let at_cell = cx.signature().builtins().at_cell;
+    // Each address is forced, but a call of `at_cell` is kept as it is
+    // written: its index says which element.
+    let forced = |value: Value| -> Result<Value, CoreError> {
+        match force_at_with(cx, value, rec, Unfolding::No)? {
+            Value::Unfold(UnfoldHead::Global(id), spine, work) if Some(id) == at_cell => {
+                Ok(Value::Unfold(UnfoldHead::Global(id), spine, work))
+            }
+            other => force_at(cx, other, rec),
+        }
+    };
+    let mut at = forced(value.clone())?;
     for _ in 0..MAX_DEPTH {
         let outer = match &at {
             Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
@@ -346,7 +357,8 @@ pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool,
                 _ => return Ok(false),
             },
             Value::Rigid(Head::Global(id), spine)
-                if Some(*id) == cx.signature().builtins().at_cell =>
+            | Value::Unfold(UnfoldHead::Global(id), spine, _)
+                if Some(*id) == at_cell =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);
@@ -361,7 +373,7 @@ pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool,
             }
             _ => return Ok(false),
         };
-        at = force_at(cx, outer, rec)?;
+        at = forced(outer)?;
     }
     Ok(false)
 }

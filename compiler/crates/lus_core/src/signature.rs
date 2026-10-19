@@ -491,6 +491,9 @@ pub struct Builtins {
     pub at_cell: Option<GlobalId>,
     /// `at_offset` of `memory.lus`, the address of a range of an array.
     pub at_offset: Option<GlobalId>,
+    /// `retype` of `memory.lus`, the same address at another type
+    /// (`lang.md` 2.10).
+    pub retype: Option<GlobalId>,
     /// `read` of `memory.lus`, a read at a type of class `*`: what `p.deref`
     /// stands for where a value is expected (`lang.md` 2.10).
     pub read: Option<GlobalId>,

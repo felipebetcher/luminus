@@ -664,6 +664,9 @@ impl<'a> Printer<'a> {
                 self.term(value, Place::Head, depth);
                 self.out.push_str(".ref)");
             }
+            // The proof of the length is erased, and the list is what the
+            // source wrote.
+            Form::Sized(list, _) => self.term(list, Place::Head, depth),
             Form::Cell(part) => self.form_call("cell", &[part], depth),
             Form::Frame(part) => self.form_call("Frame", &[part], depth),
             Form::End(frame, access) => self.form_call("end", &[frame, access], depth),

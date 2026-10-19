@@ -138,6 +138,11 @@ pub struct TermStore {
     /// id and conversion can compare strings by id. It is never iterated, so
     /// no output of the compiler depends on the order of a hash map.
     string_ids: HashMap<Box<[u8]>, StrId>,
+    /// What each decided hole was zonked to, with the count of changes of
+    /// the solutions it was zonked under. A hole is closed, so it zonks to
+    /// the same hole wherever it stands, and a hole held in the hypotheses
+    /// of many others is zonked once.
+    zonked: HashMap<DecidedId, (u64, DecidedId)>,
 }
 
 impl TermStore {
@@ -329,7 +334,7 @@ impl TermStore {
             | Form::Cut(part)
             | Form::ValueRef(part)
             | Form::ValueFrozen(part) => vec![part],
-            Form::End(frame, access) => vec![frame, access],
+            Form::End(frame, access) | Form::Sized(frame, access) => vec![frame, access],
             Form::Mend(content, parts) => {
                 let mut found = vec![content];
                 found.extend_from_slice(self.terms(parts));
@@ -356,6 +361,7 @@ impl TermStore {
             (Form::ValueRef(_), [part]) => Form::ValueRef(*part),
             (Form::ValueFrozen(_), [part]) => Form::ValueFrozen(*part),
             (Form::End(..), [frame, access]) => Form::End(*frame, *access),
+            (Form::Sized(..), [list, proof]) => Form::Sized(*list, *proof),
             (Form::Mend(_, before), [content, rest @ ..])
                 if rest.len() == before.len() as usize =>
             {
@@ -378,7 +384,8 @@ impl TermStore {
             | Form::ValueRef(_)
             | Form::ValueFrozen(_)
             | Form::Cell(_)
-            | Form::Frame(_) => Vec::new(),
+            | Form::Frame(_)
+            | Form::Sized(..) => Vec::new(),
             Form::Field(part, ..) | Form::Cut(part) => vec![part],
             Form::End(frame, access) => vec![frame, access],
             Form::Mend(_, parts) => self.terms(parts).to_vec(),
@@ -437,6 +444,21 @@ impl TermStore {
         self.strings.get(id.index() as usize).map(|bytes| &**bytes)
     }
 
+    /// What a decided hole was zonked to under the solutions as they stand
+    /// at `changes` (see [`crate::meta::MetaStore::changes`]).
+    pub fn zonked(&self, id: DecidedId, changes: u64) -> Option<DecidedId> {
+        match self.zonked.get(&id) {
+            Some(&(at, made)) if at == changes => Some(made),
+            _ => None,
+        }
+    }
+
+    /// Keeps what a decided hole was zonked to under the solutions as they
+    /// stand at `changes`.
+    pub fn note_zonked(&mut self, id: DecidedId, changes: u64, made: DecidedId) {
+        self.zonked.insert(id, (changes, made));
+    }
+
     // ---- going back --------------------------------------------------------
 
     /// The point the store stands at now, for [`TermStore::rewind`].
@@ -463,6 +485,7 @@ impl TermStore {
     /// cutting each one back to its length at the mark is the store as it was
     /// there, and the ids handed out since are handed out again.
     pub fn rewind(&mut self, mark: StoreMark) {
+        self.zonked.clear();
         self.terms.truncate(mark.terms);
         self.origins.truncate(mark.terms);
         self.binders.truncate(mark.binders);

@@ -22,16 +22,27 @@ extern Kept : function (T: Type, bytes: List(Content(Byte)), part: Part) -> 0 Ty
 roles Kept(T positional, bytes positional, part positional)
 extern from_to_bytes erased : function (T: Type, item: T, filled: Filled(T, item), valid: Valid(T, to_bytes(T, item))) -> Eq(T, from_bytes(T, to_bytes(T, item), valid), item)
 roles from_to_bytes(T implicit, item implicit, filled positional, valid positional)
-extern bytes_of : function (T: Type, at: Ref(T)) -> Ref(Array(Byte, size(T)))
+bytes_fit erased : function (T: Type) -> Le(size(Array(Byte, size(T))), size(T))
+roles bytes_fit(T positional)
+bytes_fit = function (T: Type) { _; }
+fits_bytes erased : function (T: Type) -> Le(size(T), size(Array(Byte, size(T))))
+roles fits_bytes(T positional)
+fits_bytes = function (T: Type) { _; }
+bytes_of : function (T: Type, at: Ref(T)) -> Ref(Array(Byte, size(T)))
 roles bytes_of(T implicit, at named)
-extern value_at : function (T: Type, raw: Ref(Array(Byte, size(T)))) -> Ref(T)
+bytes_of = function (T: Type, at: Ref(T)) { retype(T, Array(Byte, size(T)), at, bytes_fit(T)); }
+value_at : function (T: Type, raw: Ref(Array(Byte, size(T)))) -> Ref(T)
 roles value_at(T implicit, raw named)
-extern value_at_bytes_of erased : function (T: Type, at: Ref(T)) -> Eq(Ref(T), value_at(T, bytes_of(T, at)), at)
+value_at = function (T: Type, raw: Ref(Array(Byte, size(T)))) { retype(Array(Byte, size(T)), T, raw, fits_bytes(T)); }
+value_at_bytes_of erased : function (T: Type, at: Ref(T)) -> Eq(Ref(T), value_at(T, bytes_of(T, at)), at)
 roles value_at_bytes_of(T implicit, at implicit)
-extern bytes_of_value_at erased : function (T: Type, raw: Ref(Array(Byte, size(T)))) -> Eq(Ref(Array(Byte, size(T))), bytes_of(T, value_at(T, raw)), raw)
+value_at_bytes_of = function (T: Type, at: Ref(T)) { trans(Ref(T), value_at(T, bytes_of(T, at)), retype(T, T, at, _), at, retype_retype(T, Array(Byte, size(T)), T, at, bytes_fit(T), fits_bytes(T), _), retype_same(T, at, _)); }
+bytes_of_value_at erased : function (T: Type, raw: Ref(Array(Byte, size(T)))) -> Eq(Ref(Array(Byte, size(T))), bytes_of(T, value_at(T, raw)), raw)
 roles bytes_of_value_at(T positional, raw implicit)
-extern bytes_of_address erased : function (T: Type, at: Ref(T)) -> Eq(u64, address(Array(Byte, size(T)), bytes_of(T, at)), address(T, at))
+bytes_of_value_at = function (T: Type, raw: Ref(Array(Byte, size(T)))) { trans(Ref(Array(Byte, size(T))), bytes_of(T, value_at(T, raw)), retype(Array(Byte, size(T)), Array(Byte, size(T)), raw, _), raw, retype_retype(Array(Byte, size(T)), T, Array(Byte, size(T)), raw, fits_bytes(T), bytes_fit(T), _), retype_same(Array(Byte, size(T)), raw, _)); }
+bytes_of_address erased : function (T: Type, at: Ref(T)) -> Eq(u64, address(Array(Byte, size(T)), bytes_of(T, at)), address(T, at))
 roles bytes_of_address(T implicit, at positional)
+bytes_of_address = function (T: Type, at: Ref(T)) { address_retype(T, Array(Byte, size(T)), at, bytes_fit(T)); }
 aligned_bytes erased : function (T: Type, at: Ref(T), aligned: Aligned(T, T, at)) -> Aligned(T, Array(Byte, size(T)), bytes_of(T, at))
 roles aligned_bytes(T implicit, at positional, aligned positional)
 aligned_bytes = function (T: Type, at: Ref(T), aligned: Aligned(T, T, at)) { cast(u64, address(T, at), address(Array(Byte, size(T)), bytes_of(T, at)), function (x: u64) { Eq(Nat, rem(nat(W64, x), align(T)), 0); }, aligned, sym(u64, address(Array(Byte, size(T)), bytes_of(T, at)), address(T, at), bytes_of_address(T, at))); }

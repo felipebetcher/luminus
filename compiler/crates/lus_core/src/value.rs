@@ -133,6 +133,9 @@ pub enum FormValue {
     ValueRef(Value),
     /// The fact `Frozen` of the address of a closed value.
     ValueFrozen(Value),
+    /// A list given for an array, with the proof of its length. Forcing it
+    /// gives the list.
+    Sized(Value, Value),
 }
 
 impl FormValue {
@@ -150,6 +153,7 @@ impl FormValue {
             | FormValue::Field(part, ..)
             | FormValue::Cut(part) => vec![part.clone()],
             FormValue::End(frame, access) => vec![frame.clone(), access.clone()],
+            FormValue::Sized(list, proof) => vec![list.clone(), proof.clone()],
             FormValue::Mend(content, parts) => {
                 let mut found = vec![content.clone()];
                 found.extend(parts.iter().cloned());

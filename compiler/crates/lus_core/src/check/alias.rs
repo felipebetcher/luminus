@@ -328,8 +328,8 @@ fn token_address(store: &TermStore, builtins: &Builtins, ty: TermId) -> Option<(
 }
 
 /// True when a term is an address made from the variable of that index, as
-/// it is written: the variable, a field of such an address, or a cell or a
-/// range of one.
+/// it is written: the variable, a field of such an address, a cell or a
+/// range of one, or one at another type.
 fn made_from(store: &TermStore, builtins: &Builtins, term: TermId, ix: u32, rec: u32) -> bool {
     if rec >= MAX_DEPTH {
         return false;
@@ -345,7 +345,10 @@ fn made_from(store: &TermStore, builtins: &Builtins, term: TermId, ix: u32, rec:
             let Some(Term::Global(id)) = store.term(head) else {
                 return false;
             };
-            if builtins.at_cell != Some(id) && builtins.at_offset != Some(id) {
+            if builtins.at_cell != Some(id)
+                && builtins.at_offset != Some(id)
+                && builtins.retype != Some(id)
+            {
                 return false;
             }
             store
@@ -496,7 +499,7 @@ impl Walk<'_> {
             access(2, 6, Some(7), true)
         } else if is(b.index) || is(b.slice) {
             Some(Memory::Address(2))
-        } else if is(b.at_cell) || is(b.at_offset) {
+        } else if is(b.at_cell) || is(b.at_offset) || is(b.retype) {
             Some(Memory::Named(2))
         } else if [
             b.spread,
@@ -644,7 +647,8 @@ impl Walk<'_> {
             | Form::ConstantRef(_)
             | Form::ConstantFrozen(_)
             | Form::ValueRef(_)
-            | Form::ValueFrozen(_) => Abs::Clean,
+            | Form::ValueFrozen(_)
+            | Form::Sized(..) => Abs::Clean,
             Form::End(frame, access) => {
                 let frame = self.abs(frame, rec);
                 let access = self.abs(access, rec);

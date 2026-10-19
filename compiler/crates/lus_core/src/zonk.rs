@@ -27,12 +27,12 @@
 use crate::children::{self, children};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
-use crate::ids::{CtorId, FixId, Lvl, MatchId, MetaId, TelescopeId, TermId, TypeConId};
+use crate::ids::{CtorId, DecidedId, FixId, Lvl, MatchId, MetaId, TelescopeId, TermId, TypeConId};
 use crate::quote::{QuoteMode, quote_at};
 use crate::term::{
     Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Range, Term,
 };
-use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 /// A copy of `term`, which stands under `depth` variables, with every solved
 /// metavariable replaced by its solution and nothing else changed.
@@ -194,6 +194,10 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
                 Form::Cut(access) => Form::Cut(zonk_at(cx, depth, access, next)?),
                 Form::ValueRef(value) => Form::ValueRef(zonk_at(cx, depth, value, next)?),
                 Form::ValueFrozen(value) => Form::ValueFrozen(zonk_at(cx, depth, value, next)?),
+                Form::Sized(list, proof) => Form::Sized(
+                    zonk_at(cx, depth, list, next)?,
+                    zonk_at(cx, depth, proof, next)?,
+                ),
                 Form::Mend(content, parts) => Form::Mend(
                     zonk_at(cx, depth, content, next)?,
                     zonk_terms_at(cx, depth, parts, next)?,
@@ -210,23 +214,40 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
         // The goal of a decided hole is closed, so it is zonked under no
         // binder whatever depth the hole itself stands at.
         Term::Decided(id) => {
-            let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
-            let goal = zonk_at(cx, Lvl(0), data.goal, next)?;
-            // The hypotheses are part of what the term holds, as the goal is:
-            // one may have been written before an unknown in it was solved.
-            let under = decided_binders(cx, data.goal, data.hypotheses);
-            let hypotheses = zonk_terms_at(cx, under, data.hypotheses, next)?;
-            if goal == data.goal && hypotheses == data.hypotheses {
+            let changes = cx.metas().changes();
+            let made = match cx.store().zonked(id, changes) {
+                Some(made) => made,
+                None => {
+                    let made = zonk_decided(cx, id, next)?;
+                    cx.store_mut().note_zonked(id, changes, made);
+                    made
+                }
+            };
+            if made == id {
                 return Ok(term);
             }
-            let made = cx.store_mut().add_decided(DecidedData {
-                goal,
-                hypotheses,
-                certificate: data.certificate,
-            });
             add_like(cx, term, Term::Decided(made))
         }
     }
+}
+
+/// The decided hole `id` with its goal and its hypotheses zonked, or `id`
+/// itself when neither changes.
+fn zonk_decided(cx: &mut Cx, id: DecidedId, rec: u32) -> Result<DecidedId, CoreError> {
+    let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
+    let goal = zonk_at(cx, Lvl(0), data.goal, rec)?;
+    // The hypotheses are part of what the term holds, as the goal is: one
+    // may have been written before an unknown in it was solved.
+    let under = decided_binders(cx, data.goal, data.hypotheses);
+    let hypotheses = zonk_terms_at(cx, under, data.hypotheses, rec)?;
+    if goal == data.goal && hypotheses == data.hypotheses {
+        return Ok(id);
+    }
+    Ok(cx.store_mut().add_decided(DecidedData {
+        goal,
+        hypotheses,
+        certificate: data.certificate,
+    }))
 }
 
 /// The same for a telescope that stands under `depth` variables: the type of
@@ -536,6 +557,11 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
             unsolved_in_term(cx, data.goal, next)
                 .or_else(|| unsolved_in_terms(cx, cx.store().terms(data.hypotheses), next))
         }
+        // The proof a list carries of its length is erased, and is decided
+        // with the holes of the definition: what is open is the list.
+        Term::Form(id) if let Some(Form::Sized(list, _)) = cx.store().form(id) => {
+            unsolved_in_term(cx, list, next)
+        }
         _ => children(cx.store(), cx.signature(), node)
             .ok()?
             .iter()
@@ -594,7 +620,10 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
                     unsolved_in_term(cx, data.goal, next)
                         .or_else(|| unsolved_in_terms(cx, cx.store().terms(data.hypotheses), next))
                 }),
-                Head::Form(form) => unsolved_in_values(cx, &form.values(), next),
+                Head::Form(form) => match &**form {
+                    FormValue::Sized(list, _) => unsolved_in_value(cx, list, next),
+                    _ => unsolved_in_values(cx, &form.values(), next),
+                },
             };
             inside.or_else(|| unsolved_in_spine(cx, spine, next))
         }

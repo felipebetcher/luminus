@@ -1,0 +1,10 @@
+// A list literal given for a local array whose length is a variable. The
+// length of `[a, a]` is 2, and `same` decides it equal to `n`, so the checker
+// casts the literal along that equation to `Array(u64, n)` (lang.md 3.4). The
+// family of the cast names the array type by `Array` of the prelude, which is
+// the one array type (lang.md 2.10).
+
+g = function (n: Nat, same: Eq(n, 2), a: u64) -> u64 {
+    cells: Array(u64, n) = [a, a];
+    a
+};

@@ -1,4 +1,14 @@
 hole compiler/tests/holes/ok/a_signed_product_wrapped_into_a_sum/main.lus:18:37
+  goal Eq(length(items), n)
+  hypothesis long: Eq(length(items), n)
+  hypothesis inside: Lt(nat(i), n)
+  hypothesis the `same` that `(product = s)` leaves out at line 17: Eq(pattern(s), rem(mul(pattern(x), pattern(3)), 256))
+  hypothesis the hypothesis of the branch `(product = s)` at line 17: Eq(mul_wrap(a = x, b = 3), (s))
+  hypothesis placed(read).aligned: Aligned(Array(i8, n), values)
+  hypothesis placed(read).not_null: Not(Eq(nat(address(at = values)), 0))
+  hypothesis placed(read).inside: Lt(add(nat(address(at = values)), size(Array(i8, n))), 18446744073709551616)
+  decided
+hole compiler/tests/holes/ok/a_signed_product_wrapped_into_a_sum/main.lus:18:37
   goal Lt(nat(i), n)
   hypothesis long: Eq(length(items), n)
   hypothesis inside: Lt(nat(i), n)

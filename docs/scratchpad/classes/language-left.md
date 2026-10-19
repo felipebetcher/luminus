@@ -73,9 +73,14 @@ E1, M1, M3, M5, E4, most of E2 and E3; S2 step 0 but 0d and 0f (`Part`,
 part of C, K and L; the backend's M6 for `[e; n]` written into a cell and
 the library items of "Not language"; the model at 168 of 170 assumed
 externs with a lemma of the same statement, `prophecy.new` and
-`freeze_bytes` among them. Open, each with its session: S2 steps 1 to 6
-(the pilot on `Filled` said go: kernel +1.1%, all +1.4%, kernel -675/+319
-lines), 0d and 0f, M4, the rest of C, K, X, E, and `as_value` and
+`freeze_bytes` among them. Since d534847 also S2 step 0 whole: `retype`
+(0d) with `Le(size(U), size(T))`; a list given for an array carries its
+length proof, the erased form `Sized` (0f), and the kernel reads no length;
+a decided hole is checked once over its own binders (lang.md 3); about 970
+kernel lines and 31 externs went; `start` of `threads.lus` owes `NoMask`.
+Open, each with its session: S2 steps 1 to 6 (steps 1 to 4 are written and
+wait for their merge; the pilot on `Filled` said go: kernel +1.1%, all
++1.4%, kernel -675/+319 lines), M4, the rest of C, K, X, E, and `as_value` and
 `as_uninit` in the model. Each group's own list below is older than this
 paragraph where they disagree.
 

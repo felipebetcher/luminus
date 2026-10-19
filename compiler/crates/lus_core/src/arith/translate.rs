@@ -1769,13 +1769,17 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
         {
             return Ok(Some(Shape::IntMod(folded.clone(), of.clone(), by)));
         }
-        // The size of an array that is not closed is an atom that two
-        // guarded facts speak of (`lang.md` 3.1). The size of any other type
-        // is an atom and no more.
+        // The size of an array whose element has a closed size is that size
+        // times the length (section 5). The size of any other array that is
+        // not closed is an atom that two guarded facts speak of (`lang.md`
+        // 3.1). The size of any other type is an atom and no more.
         if builtins.size == Some(id)
             && let [ty] = args.as_ref()
             && let Some((elem, length)) = array_parts(cx, builtins, ty)?
         {
+            if let Some(each) = crate::arith::layout::number(cx, builtins, &elem, true)? {
+                return Ok(Some(Shape::Scaled(each, length)));
+            }
             return Ok(Some(Shape::Sized(folded.clone(), elem, length)));
         }
     }

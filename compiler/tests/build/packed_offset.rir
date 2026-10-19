@@ -6,30 +6,42 @@ b0():
     v0 = const 0
     v1 = slot i64
     store v1, v0
-    v2 = const 1
-    v3 = const 4
-    v4 = elemaddr inbounds v1, byte, v2
-    v5 = const 4
-    v7 = const 0
-    jump b1(v7)
-b1(v6: i64):
-    v8 = compare ult i64 v6, v5 : ptr_test
-    switch v8 { equal => b2, differ => b3 }
+    v2 = call std_dbytes_dbytes__of_d1(v1)
+    v3 = const 1
+    v4 = const 4
+    v5 = elemaddr inbounds v2, byte, v3
+    v6 = const 4
+    v8 = const 0
+    jump b1(v8)
+b1(v7: i64):
+    v9 = compare ult i64 v7, v6 : ptr_test
+    switch v9 { equal => b2, differ => b3 }
 b2():
-    v9 = elemaddr inbounds v4, byte, v6
-    v10 = load v9 : byte
-    v11 = freeze v10
-    store v9, v11
-    v12 = const 1
-    v13 = int addnuw i64 v6, v12
-    jump b1(v13)
+    v10 = elemaddr inbounds v5, byte, v7
+    v11 = load v10 : byte
+    v12 = freeze v11
+    store v10, v12
+    v13 = const 1
+    v14 = int addnuw i64 v7, v13
+    jump b1(v14)
 b3():
-    v14 = const i32 30
-    store unaligned v4, v14
-    v15 = load unaligned v4 : i32
-    v16 = convert i32 to i64 v15
-    callsymbol exit(v16)
+    v15 = call std_dbytes_dvalue__at_d2(v5)
+    v16 = const i32 30
+    store unaligned v15, v16
+    v17 = load unaligned v15 : i32
+    v18 = convert i32 to i64 v17
+    callsymbol exit(v18)
     unreachable
+}
+
+function std_dbytes_dbytes__of_d1(v0: ptr nonnull) -> (ptr nonnull) total {
+b0(v0: ptr):
+    return v0
+}
+
+function std_dbytes_dvalue__at_d2(v0: ptr nonnull) -> (ptr nonnull) total {
+b0(v0: ptr):
+    return v0
 }
 
 main = main_dmain
