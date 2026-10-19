@@ -374,17 +374,16 @@ fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>,
             None => None,
         },
         (Some(Declared::Byte), []) => Some(list(vec![value.clone()])),
-        (Some(Declared::Ref), [of]) => match builtins.byte_piece {
-            Some(piece) => Some(list(
+        (Some(Declared::Ref), [of]) => builtins.byte_piece.map(|piece| {
+            list(
                 (0..WORD)
                     .map(|k| {
                         let k = Value::Nat(BigUint::from(k));
                         Reps::global(piece, vec![of.clone(), value.clone(), k])
                     })
                     .collect(),
-            )),
-            None => None,
-        },
+            )
+        }),
         _ => None,
     })
 }
