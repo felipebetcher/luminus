@@ -1204,45 +1204,46 @@ fn captured_paths(
     seen: &mut BTreeSet<(TermId, u32)>,
 ) -> Result<(), Refusal> {
     let store = kernel.store;
-    if let Term::Var(ix) = node {
-        if let Some(outer) = ix.0.checked_sub(under) {
-            out.insert((outer, Vec::new()));
+    if let Some((ix, path)) = path_of(kernel, node)? {
+        if let Some(outer) = ix.checked_sub(under) {
+            out.insert((outer, path));
         }
         return Ok(());
     }
-    if let Term::Proj(..) = node {
-        let mut path = Vec::new();
-        let mut at = node;
-        while let Term::Proj(base, field, _) = at {
-            path.push(field);
-            match store.term(base) {
-                Some(next) => at = next,
-                None => return Err(kernel.refuse(Origin::CHECKER, Why::Malformed)),
-            }
-        }
-        if let Term::Var(ix) = at {
-            if let Some(outer) = ix.0.checked_sub(under) {
-                path.reverse();
-                out.insert((outer, path));
-            }
-            return Ok(());
-        }
-    }
     // A decided hole mentions what its goal and the hypotheses it holds
     // mention, and nothing else of the scope (`lang.md` 2.5): an argument
-    // for a local of the hole that neither names is no mention.
+    // for a local of the hole that neither names is no mention, and one
+    // whose fields alone they name is a mention of those fields.
     if let Term::App(head, args) = node
         && let Some(Term::Decided(id)) = store.term(head)
     {
         let args = store.terms(args).to_vec();
-        let held = held_locals(kernel, id, args.len())?;
+        let held = held_paths(kernel, id, args.len())?;
         for (number, arg) in args.into_iter().enumerate() {
-            if !held.contains(&number) || !seen.insert((arg, under)) {
-                continue;
-            }
             let Some(term) = store.term(arg) else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
             };
+            let paths = match &held {
+                Some(held) => match held.get(&number) {
+                    Some(paths) => Some(paths),
+                    None => continue,
+                },
+                None => None,
+            };
+            let given = path_of(kernel, term)?;
+            if let (Some(paths), Some((ix, base))) = (paths, given)
+                && !paths.contains(&Vec::new())
+            {
+                if let Some(outer) = ix.checked_sub(under) {
+                    for path in paths {
+                        out.insert((outer, base.iter().chain(path).copied().collect()));
+                    }
+                }
+                continue;
+            }
+            if !seen.insert((arg, under)) {
+                continue;
+            }
             enter(kernel, Origin::CHECKER)?;
             let walked = captured_paths(kernel, term, under, out, seen);
             leave(kernel);
@@ -1269,56 +1270,82 @@ fn captured_paths(
     Ok(())
 }
 
-/// The locals of the decided hole `id`, applied to `count` arguments, that
-/// its goal or a hypothesis it holds names, each by its number: the ones
-/// the conclusion and the hypotheses name, and those the types of these
-/// name in turn. Every local, where the goal is no `Pi` over `count` of
-/// them.
-fn held_locals(
-    kernel: &mut Kernel,
-    id: DecidedId,
-    count: usize,
-) -> Result<BTreeSet<usize>, Refusal> {
+/// The variable the node `node` is, or reads fields of, by its de Bruijn
+/// index, with the fields read off it in order.
+fn path_of(kernel: &mut Kernel, node: Term) -> Result<Option<(u32, Vec<u32>)>, Refusal> {
     let store = kernel.store;
-    let every = || (0..count).collect::<BTreeSet<usize>>();
+    let mut path = Vec::new();
+    let mut at = node;
+    while let Term::Proj(base, field, _) = at {
+        path.push(field);
+        match store.term(base) {
+            Some(next) => at = next,
+            None => return Err(kernel.refuse(Origin::CHECKER, Why::Malformed)),
+        }
+    }
+    let Term::Var(ix) = at else {
+        return Ok(None);
+    };
+    path.reverse();
+    Ok(Some((ix.0, path)))
+}
+
+/// The paths a decided hole names of each of its locals, by the number of
+/// the local.
+type Held = BTreeMap<usize, BTreeSet<Vec<u32>>>;
+
+/// What a decided hole `id`, applied to `count` arguments, names of each of
+/// its locals, by the number of the local: the paths its conclusion and
+/// its hypotheses name, the empty one for the whole local, and what the
+/// type of a local named names in turn. `None` where the goal is no `Pi`
+/// over `count` locals, and every argument is read whole.
+fn held_paths(kernel: &mut Kernel, id: DecidedId, count: usize) -> Result<Option<Held>, Refusal> {
+    let store = kernel.store;
     let Some(data) = store.decided(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     let Some(Term::Pi(telescope, result, _)) = store.term(data.goal) else {
-        return Ok(every());
+        return Ok(None);
     };
     let Some(binders) = store.telescope(telescope) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     if binders.len() != count {
-        return Ok(every());
+        return Ok(None);
     }
     let types: Vec<TermId> = binders.iter().map(|binder| binder.ty).collect();
-    let mut memo = BTreeMap::new();
-    let mut named = |kernel: &mut Kernel, term: TermId, under: usize| {
+    // The paths `term`, under the first `under` locals, names of them.
+    let named = |kernel: &mut Kernel, term: TermId, under: usize| {
         let Some(node) = store.term(term) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
-        let free = crate::forms::free_indices(kernel, node, &mut memo)?;
-        Ok(free
+        let mut found = BTreeSet::new();
+        captured_paths(kernel, node, 0, &mut found, &mut BTreeSet::new())?;
+        Ok(found
             .into_iter()
-            .filter_map(|ix| under.checked_sub(1)?.checked_sub(usize::try_from(ix).ok()?))
-            .collect::<Vec<usize>>())
+            .filter_map(|(ix, path)| {
+                let number = under
+                    .checked_sub(1)?
+                    .checked_sub(usize::try_from(ix).ok()?)?;
+                Some((number, path))
+            })
+            .collect::<Vec<(usize, Vec<u32>)>>())
     };
-    let mut held = BTreeSet::new();
+    let mut held = Held::new();
     let mut waiting = named(kernel, result, count)?;
     for &hypothesis in store.terms(data.hypotheses) {
         waiting.extend(named(kernel, hypothesis, count)?);
     }
-    while let Some(number) = waiting.pop() {
-        if !held.insert(number) {
-            continue;
-        }
-        if let Some(&ty) = types.get(number) {
+    let mut typed = BTreeSet::new();
+    while let Some((number, path)) = waiting.pop() {
+        held.entry(number).or_default().insert(path);
+        if typed.insert(number)
+            && let Some(&ty) = types.get(number)
+        {
             waiting.extend(named(kernel, ty, number)?);
         }
     }
-    Ok(held)
+    Ok(Some(held))
 }
 
 /// The type of the path `path` of the local at `lvl` in `cx`: the type of

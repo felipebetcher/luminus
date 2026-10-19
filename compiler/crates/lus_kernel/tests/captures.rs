@@ -330,3 +330,22 @@ fn a_hole_in_a_lambda_mentions_what_its_goal_and_its_hypotheses_mention() {
     });
     assert_eq!(holding, vec![("holed".to_string(), Why::Subjective)]);
 }
+
+#[test]
+fn a_hole_in_a_lambda_that_names_a_field_of_a_local_mentions_that_field() {
+    // `lang.md` 2.5, 2.10: the goal of the hole names `pair.n`, a number,
+    // and not `pair`, which holds an `In`.
+    let text = "\
+(View, In) = std.atomic;
+Below = function (n: u64) -> Type { function (y: u64) -> Lt(nat(n), 5) };
+fielded = function (v: View, pair: (n: u64, seen: In(v)), small: Lt(nat(pair.n), 4))
+    -> Below(pair.n) {
+    function (y) { _ }
+};
+";
+    let names = ["fielded"];
+    assert_eq!(
+        kernel_says("fielded", text, &names, &|_, _, _| {}),
+        Vec::new()
+    );
+}
