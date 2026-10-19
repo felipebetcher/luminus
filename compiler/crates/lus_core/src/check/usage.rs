@@ -2279,6 +2279,7 @@ impl<'a> Walk<'a> {
                             origin,
                             code: false,
                             cell: false,
+                            key: false,
                         });
                     }
                     let walked = self.facts_in(branch.body, rec);

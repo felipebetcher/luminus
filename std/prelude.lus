@@ -1991,10 +1991,7 @@ pub mend_update_after = function (
             match i {
                 .Zero { .Refl }
                 .Succ(i1) {
-                    cong(
-                        function (after) { .Cons(head, after) },
-                        self(tail, i1, value, rest, m, later, lt_pred(_, _, inside)),
-                    )
+                    cons_same(self(tail, i1, value, rest, m, later, lt_pred(_, _, inside)), head = head)
                 }
             }
         }

@@ -1378,7 +1378,7 @@ pub take_add = function (T: Type, k: Nat, m: Nat, items: List(T))
                         .Succ(_) { .Refl }
                     }
                 }
-                .Cons(head, tail) { cong(function (rest) { .Cons(head, rest) }, self(k1, m, tail)) }
+                .Cons(head, tail) { cons_same(self(k1, m, tail), head = head) }
             }
         }
     }
