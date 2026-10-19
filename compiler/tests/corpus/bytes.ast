@@ -10163,20 +10163,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name rest))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (ctor Cons)
-                                        (arg
-                                          (name head))
-                                        (arg
-                                          (name rest))))))))
+                            (name cons_same)
                             (arg
                               (call
                                 (self_fn)
@@ -10185,7 +10172,9 @@
                                 (arg
                                   (name m))
                                 (arg
-                                  (name tail))))))))))))))))))
+                                  (name tail))))
+                            (arg head
+                              (name head))))))))))))))))
 (def (pub) exact_join
   (function
     (binder bytes
