@@ -1438,3 +1438,22 @@ pub extern glue: function (T: 1 Type, n: Nat, k: Nat, within: Le(k, n), front: 0
 ";
     assert_eq!(kernel_says_of_own(text, &["glue"]), Vec::new());
 }
+
+#[test]
+fn a_hypothesis_a_decided_hole_holds_captures_nothing() {
+    // `lang.md` 3, 2.5: the length of `append(contents(items), ...)` is
+    // stated by the checker in front of the hole of `take_past`, and the
+    // hole holds it. A lambda in that statement is the checker's, over
+    // `items`, which the goal mentions: no capture of the program.
+    let text = "\
+pub fits = function (T: Type, items: List(T), len: u64, cap: u64, bigger: u64,
+                     len_ok: Eq(nat(len), length(items)), cap_ok: Le(nat(len), nat(cap)),
+                     more: Lt(nat(cap), nat(bigger)))
+    -> (kept: Eq(take(nat(bigger), append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+                 append(contents(items), [.Uninit; sub(nat(cap), nat(len))]))) {
+    (kept = take_past(_, list = append(contents(items), [.Uninit; sub(nat(cap), nat(len))]),
+        n = nat(bigger)))
+};
+";
+    assert_eq!(kernel_says_of_own(text, &["fits"]), Vec::new());
+}

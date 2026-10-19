@@ -83,9 +83,9 @@ fn sized_type(
     // The proof is the checker's decision of a goal of 3.1 (`lang.md`
     // 2.10): it mentions what that goal mentions, and a lambda in it is no
     // capture of the program (2.5).
-    kernel.in_length_proof = kernel.in_length_proof.saturating_add(1);
+    kernel.in_evidence = kernel.in_evidence.saturating_add(1);
     let proven = type_of(kernel, cx, proof);
-    kernel.in_length_proof = kernel.in_length_proof.saturating_sub(1);
+    kernel.in_evidence = kernel.in_evidence.saturating_sub(1);
     let proven = whnf(kernel, &proven?)?;
     let (long, count) = match proven.kind() {
         ValueKind::TypeCon(id, args) if *id == eq => match args.as_slice() {

@@ -1175,7 +1175,7 @@ fn objective_captures(
     node: Term,
     at: Origin,
 ) -> Result<(), Refusal> {
-    if kernel.in_length_proof > 0 {
+    if kernel.in_evidence > 0 {
         return Ok(());
     }
     let mut memo = BTreeMap::new();

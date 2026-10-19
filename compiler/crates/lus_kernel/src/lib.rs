@@ -326,11 +326,12 @@ pub struct Kernel<'a> {
     /// value used once, calls an action or binds a local with an address
     /// never unfolds (rule 6 of 1.3). Evaluation reads it.
     pub action_loops: BTreeSet<FixId>,
-    /// How many proofs the checker carries with a list given for an array,
-    /// `Sized` forms, are being typed around the term at hand. A lambda in
-    /// one is the checker's proof of a length (`lang.md` 2.10), and no
-    /// capture of the program (2.5).
-    pub in_length_proof: u32,
+    /// How many terms of the checker's evidence are being typed around the
+    /// term at hand: the proof of the length of a list given for an array,
+    /// and the hypotheses a decided hole holds. A lambda in one is the
+    /// checker's, and mentions what the goal it decides mentions: it is no
+    /// capture of the program (`lang.md` 2.5, 2.10, 3).
+    pub in_evidence: u32,
     /// The `match`es being checked where a sort with a class is expected,
     /// each with that class: every branch of one is checked against the
     /// sort (`lang.md` 1.3, rule 2). An entry stands while its `match` is
@@ -392,7 +393,7 @@ impl<'a> Kernel<'a> {
             code_bindings: BTreeSet::new(),
             given: BTreeMap::new(),
             action_loops: BTreeSet::new(),
-            in_length_proof: 0,
+            in_evidence: 0,
             sorts_asked: BTreeMap::new(),
             some_value: &no_name,
             mains: &[],
