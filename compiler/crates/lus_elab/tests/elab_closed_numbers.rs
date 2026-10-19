@@ -37,16 +37,14 @@ fn a_wrong_product_past_a_word_is_refused() {
 /// `u64` computes each, and both checkers agree on the value.
 #[test]
 fn a_const_of_large_operands_computes() {
-    let out = run(
-        "big: u64 = 4294967295;\n\
+    let out = run("big: u64 = 4294967295;\n\
          top: u64 = 18446744073709551615;\n\
          product: u64 = const { big * 4294967295 };\n\
          quotient: u64 = const { top / big };\n\
          remainder: u64 = const { top % 1000000007 };\n\
          product_is: Eq(nat(product), 18446744065119617025) = .Refl;\n\
          quotient_is: Eq(nat(quotient), 4294967297) = .Refl;\n\
-         remainder_is: Eq(nat(remainder), 582344007) = .Refl;\n",
-    );
+         remainder_is: Eq(nat(remainder), 582344007) = .Refl;\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
