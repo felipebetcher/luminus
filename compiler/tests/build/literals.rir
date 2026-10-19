@@ -1,0 +1,292 @@
+variant Dec { Yes; No; }
+variant ptr_test { equal; differ; }
+layout Pair = struct { i64, [i64; 3] }
+symbol puts(const ptr) -> int
+symbol exit(int)
+symbol memset(ptr, int, i64) -> ptr
+string s0 = "the constant is copied"
+string s1 = "the constant is wrong"
+string s2 = "the local is read"
+string s3 = "the local is wrong"
+string s4 = "the copy is read"
+string s5 = "the copy is wrong"
+string s6 = "the records are read"
+string s7 = "the records are wrong"
+string s8 = "ten thousand cells are written"
+string s9 = "the big array is wrong"
+string s10 = "the static cells are read"
+string s11 = "the static cells are wrong"
+cell d0: [i32; 3] = { i32 10, i32 20, i32 30 }
+cell d1: [i64; 100] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+
+function main_dmain() -> () {
+b0():
+    v0 = const 1
+    v1 = const 2
+    v2 = slot [i64; 2]
+    v3 = const 0
+    v4 = elemaddr inbounds v2, i64, v3
+    store v4, v0
+    v5 = const 1
+    v6 = elemaddr inbounds v2, i64, v5
+    store v6, v1
+    v7 = const 0
+    v8 = elemaddr inbounds v2, i64, v7
+    v9 = load v8 : i64
+    v10 = const 1
+    v11 = elemaddr inbounds v2, i64, v10
+    v12 = load v11 : i64
+    v13 = call main_dfrom__constant(v12)
+    v14 = const 3
+    v15 = compare eq i64 v13, v14 : Dec
+    switch v15 { Yes => b1, No => b2 }
+b1():
+    v16 = string s0
+    v17 = callsymbol puts(v16)
+    jump b3()
+b2():
+    v18 = string s1
+    v19 = callsymbol puts(v18)
+    jump b3()
+b3():
+    v20 = call main_dfrom__local(v12)
+    v21 = const 4
+    v22 = compare eq i64 v20, v21 : Dec
+    switch v22 { Yes => b4, No => b5 }
+b4():
+    v23 = string s2
+    v24 = callsymbol puts(v23)
+    jump b6()
+b5():
+    v25 = string s3
+    v26 = callsymbol puts(v25)
+    jump b6()
+b6():
+    v27 = call main_dfrom__copy(v12)
+    v28 = const 5
+    v29 = compare eq i64 v27, v28 : Dec
+    switch v29 { Yes => b7, No => b8 }
+b7():
+    v30 = string s4
+    v31 = callsymbol puts(v30)
+    jump b9()
+b8():
+    v32 = string s5
+    v33 = callsymbol puts(v32)
+    jump b9()
+b9():
+    v34 = call main_dfrom__record(v9)
+    v35 = const 6
+    v36 = compare eq i64 v34, v35 : Dec
+    switch v36 { Yes => b10, No => b11 }
+b10():
+    v37 = string s6
+    v38 = callsymbol puts(v37)
+    jump b12()
+b11():
+    v39 = string s7
+    v40 = callsymbol puts(v39)
+    jump b12()
+b12():
+    v41 = call main_dbig(v12)
+    v42 = const 7
+    v43 = compare eq i64 v41, v42 : Dec
+    switch v43 { Yes => b13, No => b14 }
+b13():
+    v44 = string s8
+    v45 = callsymbol puts(v44)
+    jump b15()
+b14():
+    v46 = string s9
+    v47 = callsymbol puts(v46)
+    jump b15()
+b15():
+    v48 = data d0
+    v49 = elemaddr inbounds v48, i32, v9
+    v50 = load v49 : i32
+    v51 = const i32 20
+    v52 = compare eq i32 v50, v51 : Dec
+    switch v52 { Yes => b16, No => b17 }
+b16():
+    v53 = string s10
+    v54 = callsymbol puts(v53)
+    jump b18()
+b17():
+    v55 = string s11
+    v56 = callsymbol puts(v55)
+    jump b18()
+b18():
+    v57 = data d1
+    v58 = const 99
+    v59 = elemaddr inbounds v57, i64, v58
+    v60 = load v59 : i64
+    v61 = call main_dkeyed_d6(v9)
+    v62 = call main_dkeyed_d7(v12)
+    v63 = int add i64 v61, v62
+    v64 = int add i64 v63, v60
+    callsymbol exit(v64)
+    unreachable
+}
+
+function main_dfrom__constant(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 1
+    v2 = const 2
+    v3 = const 3
+    v4 = slot [i64; 3]
+    v5 = const 0
+    v6 = elemaddr inbounds v4, i64, v5
+    store v6, v1
+    v7 = const 1
+    v8 = elemaddr inbounds v4, i64, v7
+    store v8, v2
+    v9 = const 2
+    v10 = elemaddr inbounds v4, i64, v9
+    store v10, v3
+    v11 = elemaddr inbounds v4, i64, v0
+    v12 = load v11 : i64
+    return v12
+}
+
+function main_dfrom__local(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 2
+    v2 = const 3
+    v3 = const 4
+    v4 = slot [i64; 3]
+    v5 = const 0
+    v6 = elemaddr inbounds v4, i64, v5
+    store v6, v1
+    v7 = const 1
+    v8 = elemaddr inbounds v4, i64, v7
+    store v8, v2
+    v9 = const 2
+    v10 = elemaddr inbounds v4, i64, v9
+    store v10, v3
+    v11 = elemaddr inbounds v4, i64, v0
+    v12 = load v11 : i64
+    return v12
+}
+
+function main_dfrom__copy(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 5
+    v2 = slot [i64; 4]
+    v3 = const 0
+    v4 = elemaddr inbounds v2, i64, v3
+    store v4, v1
+    v5 = const 1
+    v6 = elemaddr inbounds v2, i64, v5
+    store v6, v1
+    v7 = const 2
+    v8 = elemaddr inbounds v2, i64, v7
+    store v8, v1
+    v9 = const 3
+    v10 = elemaddr inbounds v2, i64, v9
+    store v10, v1
+    v11 = const 0
+    v12 = elemaddr inbounds v2, i64, v11
+    v13 = load v12 : i64
+    v14 = const 1
+    v15 = elemaddr inbounds v2, i64, v14
+    v16 = load v15 : i64
+    v17 = const 2
+    v18 = elemaddr inbounds v2, i64, v17
+    v19 = load v18 : i64
+    v20 = const 3
+    v21 = elemaddr inbounds v2, i64, v20
+    v22 = load v21 : i64
+    v23 = slot [i64; 4]
+    v24 = const 0
+    v25 = elemaddr inbounds v23, i64, v24
+    store v25, v13
+    v26 = const 1
+    v27 = elemaddr inbounds v23, i64, v26
+    store v27, v16
+    v28 = const 2
+    v29 = elemaddr inbounds v23, i64, v28
+    store v29, v19
+    v30 = const 3
+    v31 = elemaddr inbounds v23, i64, v30
+    store v31, v22
+    v32 = elemaddr inbounds v23, i64, v0
+    v33 = load v32 : i64
+    return v33
+}
+
+function main_dfrom__record(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 1
+    v2 = const 2
+    v3 = const 3
+    v4 = const 4
+    v5 = slot Pair
+    v6 = fieldaddr v5, Pair, 0
+    store v6, v1
+    v7 = fieldaddr v5, Pair, 1
+    v8 = const 0
+    v9 = elemaddr inbounds v7, i64, v8
+    store v9, v2
+    v10 = fieldaddr v5, Pair, 1
+    v11 = const 1
+    v12 = elemaddr inbounds v10, i64, v11
+    store v12, v3
+    v13 = fieldaddr v5, Pair, 1
+    v14 = const 2
+    v15 = elemaddr inbounds v13, i64, v14
+    store v15, v4
+    v16 = const 1
+    v17 = const 2
+    v18 = const 3
+    v19 = const 4
+    v20 = slot Pair
+    v21 = fieldaddr v20, Pair, 0
+    store v21, v16
+    v22 = fieldaddr v20, Pair, 1
+    v23 = const 0
+    v24 = elemaddr inbounds v22, i64, v23
+    store v24, v17
+    v25 = fieldaddr v20, Pair, 1
+    v26 = const 1
+    v27 = elemaddr inbounds v25, i64, v26
+    store v27, v18
+    v28 = fieldaddr v20, Pair, 1
+    v29 = const 2
+    v30 = elemaddr inbounds v28, i64, v29
+    store v30, v19
+    v31 = fieldaddr v5, Pair, 1
+    v32 = elemaddr inbounds v31, i64, v0
+    v33 = load v32 : i64
+    v34 = fieldaddr v20, Pair, 1
+    v35 = elemaddr inbounds v34, i64, v0
+    v36 = load v35 : i64
+    v37 = int add i64 v33, v36
+    return v37
+}
+
+function main_dbig(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 0
+    v2 = slot [i64; 10000]
+    v3 = sizeof [i64; 10000]
+    v4 = const 0
+    v5 = callsymbol memset(v2, v4, v3)
+    v6 = const 7
+    v7 = elemaddr inbounds v2, i64, v0
+    store v7, v6
+    v8 = elemaddr inbounds v2, i64, v0
+    v9 = load v8 : i64
+    return v9
+}
+
+function main_dkeyed_d6(v0: i64) -> (i64) total {
+b0(v0: i64):
+    return v0
+}
+
+function main_dkeyed_d7(v0: i64) -> (i64) total {
+b0(v0: i64):
+    return v0
+}
+
+main = main_dmain

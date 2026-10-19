@@ -1749,6 +1749,9 @@ fn one_statement(
             let text = ctx.name(bound.sym);
             let ty = ctx.quote(&scrutinee_ty)?;
             let made = ctx.eval(scrutinee)?;
+            // A binding is its value, and a literal where a type names it
+            // is the list of its full cells (`lang.md` 2.10).
+            let made = crate::content::as_named(ctx, &scrutinee_ty, made)?;
             bring(ctx, Some(bound.sym), text, scrutinee_ty, scrutinee, made)?;
             // A constant has no cell in code that runs: each mention is its
             // value (`lang.md` 2.15).

@@ -2695,9 +2695,17 @@ A type names a value in hand by its name, and the name stands for the list of
 the contents of its cells, every one full. So a value in hand is `Filled`
 (section 3.1) and its bytes are full (section 3.5), and a write of `xs` leaves
 the content `.Init(xs)`, which `Full` holds of. A literal is the one value
-that is written as values, so where a type names it, at a write as at any
-call, it is `contents` of that list: `[a, b, c]` is `contents([a, b, c])` and
-`[e; n]` is `contents([e; n])`, every cell full.
+that is written as values, so where a type names it, at a binding, a write,
+any other call, and the start of a cell of static memory, it is the list of
+its cells, every one full: `[a, b, c]` is `contents([a, b, c])` and `[e; n]`
+is `[.Init(e); n]`, the one spelling an erased `[e; n]` has too. A constant
+is its value form there (section 2.15). The rule reaches into a value
+written out, at any depth: each field of a record or of a tuple, and each
+element of a literal, is named so at its type. So `copy: Pair = .Pair(first
+= 1, rest = [2, 3, 4]);` names `.Pair(1, contents([2, 3, 4]))`, and
+`copy.rest[1]` reads a full cell, as `copy = pair;` does with `pair` a
+constant of that value. A list of the contents of cells, and a name in
+hand, stand as they are.
 
 A value in hand given to a binder held at `0`, `cells: 0 Array(T, n)`, is a
 list of contents there, as any erased array is. The function that takes it
@@ -8939,7 +8947,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `* Type` or `1 Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `0 Type`, held behind a `Ref` (section 2.2). Every run reports it, whether or not the program holds a value of the type. |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
-| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: a record, a tuple or an array passed or kept by value, or an `[e; n]` that no cell holds (section 5). A cell holds any number of them. |
+| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: a record, a tuple or an array passed or kept by value, or an `[e; n]` that no cell holds (section 5). A cell holds any number of them. |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data. It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
 | LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit: 10,000,000 steps, 2,000 calls nested that are not in tail position, or 2^24 cells and elements in the checker's memory. |

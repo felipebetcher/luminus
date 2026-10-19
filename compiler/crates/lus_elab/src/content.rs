@@ -6,10 +6,13 @@
 //! a `List(Content(T))` is asked is `contents` of it: [`coercion`] says
 //! which, and the two terms are built here.
 
+use std::rc::Rc;
+
 use lus_core::error::CoreError;
+use lus_core::eval::Unfolding;
 use lus_core::ids::{GlobalId, Name, Origin, TermId};
-use lus_core::term::Term;
-use lus_core::value::{Args, Head, UnfoldHead, Value};
+use lus_core::term::{Binder, Term};
+use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
@@ -52,33 +55,229 @@ pub fn contents(ctx: &mut Ctx, elem: Value, items: Value) -> Elab<Value> {
     apply(ctx, id, &[elem, items])
 }
 
-/// The value given to a binder as the types after it name it (`lang.md`
-/// 2.10). An `Array(T, n)` in a type is the list of the contents of its
-/// cells. An array written out where the program runs, `[a, b]` or `[e;
-/// n]`, is a list of values: in a type it is `contents` of it, every cell
-/// full. Any other value is that list already, and stands as it is: a name
-/// of an array the program has in hand is the list of the contents of its
-/// cells, every one full. `running` says that the argument stands in a
-/// position that runs.
-pub fn as_named(ctx: &mut Ctx, ty: &Value, value: Value, running: bool) -> Elab<Value> {
-    if !running {
-        return Ok(value);
+/// The value given to a binder, or bound to a name, as the types after it
+/// name it (`lang.md` 2.10). An `Array(T, n)` in a type is the list of the
+/// contents of its cells. A value of it that is a list of values of `T`, an
+/// array written out, `[a, b]` or `[e; n]`, or a constant whose value is
+/// one, is a literal there: `[a, b]` is `contents([a, b])` and `[e; n]` is
+/// `[.Init(e); n]`, every cell full. The rule reaches into the fields of a
+/// record and of a tuple written out, and into the elements of a literal,
+/// at any depth. Any other value is a list of contents already, and stands
+/// as it is: a name of an array the program has in hand is the list of the
+/// contents of its cells, every one full.
+pub fn as_named(ctx: &mut Ctx, ty: &Value, value: Value) -> Elab<Value> {
+    Ok(named(ctx, ty, &value, 0)?.unwrap_or(value))
+}
+
+/// [`as_named`], or `None` when the value stands as it is.
+fn named(ctx: &mut Ctx, ty: &Value, value: &Value, depth: u32) -> Elab<Option<Value>> {
+    if depth >= lus_core::error::MAX_DEPTH {
+        return Err(ElabError::Core(CoreError::TooDeep));
     }
-    let Value::Array(parts) = ctx.force(ty)? else {
-        return Ok(value);
-    };
-    let builtins = *ctx.cx().signature().builtins();
-    let written = match ctx.force(&value)? {
-        Value::Ctor(id, _) => builtins.cons == Some(id) || builtins.nil == Some(id),
-        Value::Rigid(Head::Global(id), _) | Value::Unfold(UnfoldHead::Global(id), _, _) => {
-            builtins.replicate == Some(id)
+    let deeper = depth.saturating_add(1);
+    let forced = ctx.force(ty)?;
+    // Only a value written out has fields to name, and a value of a type
+    // of class `0` is no value the program has: a list there is no array.
+    if matches!(forced, Value::TypeCon(..) | Value::TupleTy(..)) {
+        if !matches!(written(ctx, value)?, Value::Ctor(..) | Value::Tuple(..)) {
+            return Ok(None);
         }
-        _ => false,
-    };
-    if !written {
-        return Ok(value);
+        if crate::roles::class_here(ctx, &forced)? == lus_core::class::Class4::Zero {
+            return Ok(None);
+        }
     }
-    contents(ctx, parts.0.clone(), value)
+    match forced {
+        Value::Array(parts) => named_cells(ctx, &parts.0, value, deeper),
+        Value::TypeCon(former, args) => named_record(ctx, former, &args, value, deeper),
+        Value::TupleTy(closure, _) => {
+            let Value::Tuple(stated, fields) = written(ctx, value)? else {
+                return Ok(None);
+            };
+            let binders = ctx.cx().store().telescope(closure.telescope);
+            let binders = binders.ok_or(CoreError::BadId)?.to_vec();
+            if binders.len() != fields.len() {
+                return Ok(None);
+            }
+            let fields = named_fields(ctx, &binders, closure.env.clone(), &fields, deeper)?;
+            Ok(fields.map(|fields| Value::Tuple(stated, Rc::from(fields))))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// A value as it is written, a constant read as its value: a call is not
+/// computed to look for a value written out in what it gives.
+fn written(ctx: &mut Ctx, value: &Value) -> Elab<Value> {
+    Ok(lus_core::eval::force_written(ctx.cx(), value.clone(), 0)?)
+}
+
+/// A value of `Array(elem, n)` where a type names it.
+fn named_cells(ctx: &mut Ctx, elem: &Value, value: &Value, depth: u32) -> Elab<Option<Value>> {
+    let builtins = *ctx.cx().signature().builtins();
+    // A repeat is read as it is written, before it unfolds.
+    let seen = lus_core::eval::force_at_with(ctx.cx(), value.clone(), 0, Unfolding::No)?;
+    if let Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) =
+        &seen
+        && builtins.replicate == Some(*id)
+        && let [Elim::App(args)] = spine.as_slice()
+        && let [of, count, item] = args.as_ref()
+    {
+        if !of_values(ctx, of, elem)? {
+            return Ok(None);
+        }
+        let content = builtin(builtins.content)?;
+        let init = builtin(builtins.init)?;
+        let replicate = builtin(builtins.replicate)?;
+        let item = named(ctx, elem, item, depth)?.unwrap_or_else(|| item.clone());
+        let cell = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
+        let full = Value::Ctor(init, Rc::from(vec![elem.clone(), item]));
+        let args = [cell, count.clone(), full];
+        let list = apply(ctx, replicate, &args)?;
+        // A count that is no number leaves the length to a proof, which the
+        // list carries where it stands for the array (`lang.md` 2.10).
+        if matches!(ctx.force(count)?, Value::Nat(_)) {
+            return Ok(Some(list));
+        }
+        let length = builtin(builtins.length_replicate)?;
+        let proof = apply(ctx, length, &args)?;
+        return Ok(Some(lus_core::eval::form_value(
+            lus_core::value::FormValue::Sized(list, proof),
+        )));
+    }
+    // The list as it computes: a constant whose value is a literal is that
+    // literal, and its name is no list of values (`lang.md` 2.10).
+    let list = ctx.force(value)?;
+    let of = match &list {
+        Value::Ctor(id, args) if builtins.cons == Some(*id) || builtins.nil == Some(*id) => {
+            args.first().cloned()
+        }
+        _ => None,
+    };
+    let Some(of) = of else {
+        return Ok(None);
+    };
+    if !of_values(ctx, &of, elem)? {
+        return Ok(None);
+    }
+    let items = match may_hold_literals(ctx, elem)? {
+        true => named_items(ctx, elem, &list, depth)?,
+        false => list,
+    };
+    Ok(Some(contents(ctx, elem.clone(), items)?))
+}
+
+/// True when a list whose elements are of `of` is a list of values of
+/// `elem`, and no list of contents of it.
+fn of_values(ctx: &mut Ctx, of: &Value, elem: &Value) -> Elab<bool> {
+    crate::call::converts_as_is(ctx, of, elem)
+}
+
+/// True when a value of `ty` may hold an array that a literal writes out:
+/// an array, a record or a tuple.
+fn may_hold_literals(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+    Ok(matches!(
+        ctx.force(ty)?,
+        Value::Array(_) | Value::TypeCon(..) | Value::TupleTy(..)
+    ))
+}
+
+/// The list of values `list`, each named at `elem`.
+fn named_items(ctx: &mut Ctx, elem: &Value, list: &Value, depth: u32) -> Elab<Value> {
+    let builtins = *ctx.cx().signature().builtins();
+    let mut heads = Vec::new();
+    let mut rest = list.clone();
+    let end = loop {
+        match ctx.force(&rest)? {
+            Value::Ctor(id, args) if builtins.cons == Some(id) => {
+                let [of, head, tail] = args.as_ref() else {
+                    return Ok(list.clone());
+                };
+                let head = named(ctx, elem, head, depth)?.unwrap_or_else(|| head.clone());
+                heads.push((of.clone(), head));
+                rest = tail.clone();
+            }
+            other => break other,
+        }
+        if heads.len() > MAX_ITEMS {
+            return Err(ElabError::Core(CoreError::TooDeep));
+        }
+    };
+    let cons = builtin(builtins.cons)?;
+    Ok(heads.into_iter().rev().fold(end, |tail, (of, head)| {
+        Value::Ctor(cons, Rc::from(vec![of, head, tail]))
+    }))
+}
+
+/// The most elements of a literal whose elements are named one by one.
+const MAX_ITEMS: usize = 1 << 16;
+
+/// A value of the `type` `former` at `args` where a type names it: a
+/// constructor applied to its fields, each named at its type.
+fn named_record(
+    ctx: &mut Ctx,
+    former: lus_core::ids::TypeConId,
+    args: &[Value],
+    value: &Value,
+    depth: u32,
+) -> Elab<Option<Value>> {
+    let Value::Ctor(ctor, values) = written(ctx, value)? else {
+        return Ok(None);
+    };
+    let Some(decl) = ctx.cx().signature().type_con(former) else {
+        return Ok(None);
+    };
+    let params = ctx.cx().store().telescope_len(decl.params) as usize;
+    let fields = ctx
+        .cx()
+        .signature()
+        .ctor(ctor)
+        .and_then(|decl| ctx.cx().store().telescope(decl.fields))
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let (Some(given), Some(written), Some(head)) = (
+        args.get(..params),
+        values.get(params..),
+        values.get(..params),
+    ) else {
+        return Ok(None);
+    };
+    if written.len() != fields.len() {
+        return Ok(None);
+    }
+    let env = Env::empty().extend(given.iter().cloned());
+    let Some(named) = named_fields(ctx, &fields, env, written, depth)? else {
+        return Ok(None);
+    };
+    let mut all = head.to_vec();
+    all.extend(named);
+    Ok(Some(Value::Ctor(ctor, Rc::from(all))))
+}
+
+/// The fields of a value written out, each named at its type, or `None`
+/// when every one stands as it is. A field's type sees the earlier fields
+/// as named.
+fn named_fields(
+    ctx: &mut Ctx,
+    binders: &[Binder],
+    mut env: Env,
+    values: &[Value],
+    depth: u32,
+) -> Elab<Option<Vec<Value>>> {
+    let mut changed = false;
+    let mut fields = Vec::with_capacity(values.len());
+    for (binder, value) in binders.iter().zip(values) {
+        let ty = ctx.eval_in(&env, binder.ty)?;
+        let field = match named(ctx, &ty, value, depth)? {
+            Some(field) => {
+                changed = true;
+                field
+            }
+            None => value.clone(),
+        };
+        env = env.push(field.clone());
+        fields.push(field);
+    }
+    Ok(changed.then_some(fields))
 }
 
 /// `T` when a type is `Content(T)`.

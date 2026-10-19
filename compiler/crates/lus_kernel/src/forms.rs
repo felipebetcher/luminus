@@ -1150,14 +1150,9 @@ pub(crate) fn type_of_form(
             let ty = closed_value_type(kernel, cx, value, at)?;
             let frozen = named(kernel, builtins.frozen, at)?;
             let held_value = eval(kernel, cx.env(), value)?;
-            let normal = whnf(kernel, &ty)?;
-            let held = match normal.kind() {
-                ValueKind::Array(elem, _) => {
-                    let contents = named(kernel, builtins.contents, at)?;
-                    applied_to(contents, vec![elem.clone(), held_value.clone()])
-                }
-                _ => held_value.clone(),
-            };
+            // A literal is the list of its full cells, and a key is a name
+            // of an array, a list of contents already (`lang.md` 2.10).
+            let held = crate::cells::named(kernel, cx, &held_value, &ty)?;
             let content = init(kernel, &ty, held, at)?;
             let address = Value::new(ValueKind::ValueAt(held_value));
             Ok(applied_to(frozen, vec![ty, address, content]))

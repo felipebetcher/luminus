@@ -659,7 +659,10 @@ fn match_with(
             false => position_of(ctx, *binder, &ty, call)?,
         };
         // An erased array is a list that carries its length (`lang.md` 2.10).
-        let made = match ctx.stands_erased() {
+        // A key is erased at the call, and still takes a value form, the
+        // array's values (2.15).
+        let key = position_is_key(ctx);
+        let made = match ctx.stands_erased() && !key {
             true => match crate::memory::sized_meta(ctx, &ty, origin) {
                 Ok(Some(made)) => Ok(made),
                 Ok(None) => ctx.fresh_meta(&ty, origin),
@@ -678,7 +681,7 @@ fn match_with(
         metas.push(value.clone());
         // An array written out where the program runs is named in the types
         // after it as the list of the contents of its cells (`lang.md` 2.10).
-        let named = crate::content::as_named(ctx, &ty, value, running)?;
+        let named = crate::content::as_named(ctx, &ty, value)?;
         values.push(named);
         running_at.push(running);
     }
@@ -959,7 +962,7 @@ fn match_with(
         let Some(given) = metas.get(at).cloned() else {
             continue;
         };
-        let named = crate::content::as_named(ctx, &ty, given, true)?;
+        let named = crate::content::as_named(ctx, &ty, given)?;
         if let Some(slot) = values.get_mut(at) {
             *slot = named;
         }
@@ -1290,7 +1293,7 @@ pub fn apply_binders(
         terms.push(Some(term));
         // An array written out where the program runs is named in the types
         // after it as the list of the contents of its cells (`lang.md` 2.10).
-        let named = crate::content::as_named(ctx, &ty, value.clone(), running)?;
+        let named = crate::content::as_named(ctx, &ty, value.clone())?;
         values.push(named);
         given_values.push(value);
         types.push(ty);
@@ -1352,7 +1355,7 @@ pub fn apply_binders(
         else {
             continue;
         };
-        let named = crate::content::as_named(ctx, &ty, given, true)?;
+        let named = crate::content::as_named(ctx, &ty, given)?;
         if let Some(slot) = values.get_mut(at) {
             *slot = named;
         }
@@ -2329,6 +2332,11 @@ fn position_of(ctx: &mut Ctx, binder: Binder, ty: &Value, call: &Call) -> Elab<P
     } else {
         ctx.position()
     })
+}
+
+/// True when the term being elaborated is the argument of a key.
+fn position_is_key(ctx: &Ctx) -> bool {
+    ctx.position() == Position::Erased && ctx.erased_as() == ErasedAs::Key
 }
 
 /// LUS2010: what is called is no function.
