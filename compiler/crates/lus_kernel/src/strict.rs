@@ -27,8 +27,9 @@
 //! A call that is no term runs here, in the order of its block (`lang.md`
 //! 2.15, rule 6 of 1.3): a binding whose value is one is never erased. The
 //! machine has memory of its own for it (`memory`): the cell of a local with
-//! an address, an array in it, and the reads and writes of `memory.lus`,
-//! whole and at an index. An address and a token are symbols: variables of
+//! an address, an array in it, the cells the allocators of `memory.lus` make
+//! on the `Heap` of `checker_heap` (`heap`), and the reads and writes of
+//! `memory.lus`, whole and at an index. An address and a token are symbols: variables of
 //! the kernel's own, which no value form holds. A function that is tracked
 //! emits no code, so a call of one gives tokens and runs nothing. A read or
 //! a write at an address that is no cell of this memory is stuck at its
@@ -60,6 +61,7 @@ use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, Telescope, Value, Valu
 use crate::{Kernel, Refusal, Why};
 
 mod cells;
+mod heap;
 
 /// How many steps one strict evaluation may take (`lang.md` 2.15). A `const`
 /// cut short there is refused with `Why::Limit`: a limit of the compiler, not
@@ -1240,6 +1242,9 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         at: Origin,
     ) -> Result<Next, Refusal> {
         if let Some(next) = self.memory_call(id, &args, at)? {
+            return Ok(next);
+        }
+        if let Some(next) = self.heap_call(id, &args, at)? {
             return Ok(next);
         }
         // `checker_heap` gives the `Heap` of the checker's memory, a token

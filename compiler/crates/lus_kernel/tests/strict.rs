@@ -1806,3 +1806,151 @@ pub pick = function (x: u64) -> u64 {
 ";
     assert_eq!(through_the_checker("ord-max", text), Ok(()));
 }
+
+// ---- the checker's heap ---------------------------------------------------------
+
+/// `Heap`, `checker_heap`, `Option`, and `alloc` and `free` of `memory.lus`
+/// with every token a `Heap`: what a run reads of them is their names and
+/// the shape of what they give.
+struct Heaps {
+    heap: TermId,
+    option: TypeConId,
+    none: CtorId,
+    some: CtorId,
+    checker_heap: GlobalId,
+    alloc: GlobalId,
+    free: GlobalId,
+}
+
+fn heaps(fx: &mut Fx) -> Heaps {
+    use lus_core::library::{Found, Known};
+    let b = &mut fx.b;
+    let tracked = b.sort_of(SortClass::Tracked);
+    let heap_id = b.declare("Heap", tracked);
+    let heap = b.global(heap_id);
+    // Option = type (T: Type) { none, some(value: T) };
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let option = b.declare_type("Option", &[t], &[]);
+    let none = b.declare_ctor(option, "none", &[], &[]);
+    let t_var = b.var(0);
+    let value = b.binder(Mark::Many, "value", t_var);
+    let some = b.declare_ctor(option, "some", &[value], &[]);
+    // extern checker_heap: function () -> Heap;
+    let ty = b.pi(&[], heap);
+    let checker_heap = b.declare("checker_heap", ty);
+    // extern alloc: function (T: Type, state: Heap)
+    //     -> (state: Heap, made: Option((at: Heap, access: Heap, alloc: Heap)));
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let state = b.tracked("state", heap);
+    let parts = ["at", "access", "alloc"].map(|name| b.tracked(name, heap));
+    let made_ty = b.tuple_ty(&parts);
+    let option_head = b.type_con(option);
+    let made_ty = b.app(option_head, &[made_ty]);
+    let given_state = b.tracked("state", heap);
+    let made = b.binder(Mark::Many, "made", made_ty);
+    let result = b.tuple_ty(&[given_state, made]);
+    let ty = b.pi(&[t, state], result);
+    let alloc = b.declare("alloc", ty);
+    // extern free: function (T: Type, state: Heap, at: Heap, access: Heap,
+    //     alloc: Heap) -> (state: Heap);
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let binders = ["state", "at", "access", "alloc"].map(|name| b.tracked(name, heap));
+    let given_state = b.tracked("state", heap);
+    let result = b.tuple_ty(&[given_state]);
+    let all = [t, binders[0], binders[1], binders[2], binders[3]];
+    let ty = b.pi(&all, result);
+    let free = b.declare("free", ty);
+    b.signature.builtins_mut().checker_heap = Some(checker_heap);
+    b.signature
+        .set_known(Known::MemoryAllocFunction, Found::Global(alloc));
+    b.signature
+        .set_known(Known::MemoryFree, Found::Global(free));
+    Heaps {
+        heap,
+        option,
+        none,
+        some,
+        checker_heap,
+        alloc,
+        free,
+    }
+}
+
+/// `{ h = checker_heap(); r = alloc(u64, h); match r.made { none { 0 }
+/// some(value) { free(u64, r.state, value.at, value.access, value.alloc);
+/// 7 } } }`, with `free` called `frees` times.
+fn allocating(fx: &mut Fx, heaps: &Heaps, frees: usize) -> TermId {
+    let word = fx.word();
+    let seven = fx.lit(7);
+    let zero = fx.lit(0);
+    let b = &mut fx.b;
+    // Under `h`, `r` and `value`.
+    let mut body = seven;
+    // The innermost call is built first, under the bindings of the calls
+    // before it.
+    for done in 0..frees {
+        let above = u32::try_from(frees - 1 - done).unwrap_or(u32::MAX);
+        let value = b.var(above);
+        let r = b.var(above + 1);
+        let state = b.proj(r, 0, "state");
+        let at = b.proj(value, 0, "at");
+        let value = b.var(above);
+        let access = b.proj(value, 1, "access");
+        let value = b.var(above);
+        let alloc_token = b.proj(value, 2, "alloc");
+        let head = b.global(heaps.free);
+        let call = b.app(head, &[word, state, at, access, alloc_token]);
+        let given_state = b.tracked("state", heaps.heap);
+        let given = b.tuple_ty(&[given_state]);
+        body = b.let_in("freed", given, call, body);
+    }
+    let r = b.var(0);
+    let made = b.proj(r, 1, "made");
+    let motive = word;
+    let found = b.match_on(
+        made,
+        heaps.option,
+        motive,
+        &[(heaps.none, zero), (heaps.some, body)],
+    );
+    let h = b.var(0);
+    let head = b.global(heaps.alloc);
+    let alloc_call = b.app(head, &[word, h]);
+    let alloc_ty = b
+        .signature
+        .global(heaps.alloc)
+        .map(|decl| decl.ty)
+        .expect("alloc is declared");
+    let Some(Term::Pi(_, result, _)) = b.store.term(alloc_ty) else {
+        panic!("alloc has a function type");
+    };
+    let with_r = b.let_in("r", result, alloc_call, found);
+    let head = b.global(heaps.checker_heap);
+    let opened = b.app(head, &[]);
+    b.let_in("h", heaps.heap, opened, with_r)
+}
+
+#[test]
+fn an_allocation_in_the_checkers_memory_is_made_and_freed() {
+    // `lang.md` 2.15: the allocators run in the checker's memory, and the
+    // `Alloc` they give ends the cell that `free` takes back.
+    let mut fx = Fx::new();
+    let heaps = heaps(&mut fx);
+    let once = allocating(&mut fx, &heaps, 1);
+    let twice = allocating(&mut fx, &heaps, 2);
+    let info = CheckInfo::default();
+    let mut kernel = kernel(&fx.b, &info);
+    let ty = fx.word_value();
+    let outcome = strict::normalize(&mut kernel, &Context::new(), once, &ty);
+    assert!(
+        matches!(&outcome, Ok(Outcome::Value(v)) if word_of(v) == Some(7)),
+        "{outcome:?}"
+    );
+    // A cell freed twice is no cell of this memory the second time: the
+    // run is stuck at that call, as a read of no cell is.
+    let outcome = strict::normalize(&mut kernel, &Context::new(), twice, &ty);
+    assert!(matches!(outcome, Ok(Outcome::Stuck(_))), "{outcome:?}");
+}
