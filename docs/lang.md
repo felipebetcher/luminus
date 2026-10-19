@@ -4315,7 +4315,11 @@ entry = table.ref;                      // the address of the table in static da
 ```
 
 `const e` still calls any function in the checker, once, where the program
-asks. A function with a `const` result is one that only the checker runs. A
+asks. A function with a `const` result is one that only the checker runs.
+A local function written with a `const` result is one too: each call of it
+runs in the checker, by the rules above, and its binding is no action,
+whatever its body does, since the body runs only there. A variable of the
+program that it captures stops the call there (LUS2029). A
 function whose result is a type is the checker's already (section 2.5), and its
 body may use the checker's memory the same way.
 

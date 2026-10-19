@@ -190,6 +190,15 @@ fn call(
             return Err(static_is_stuck(ctx, expr, callee));
         }
     }
+    // So does a local function whose result is `const U`, found by its
+    // type: its binders are those of the function written in the block.
+    if ctx.is_checker_function(closure.telescope) && crate::checker_call::stands_alone(ctx) {
+        let name = callee_name(ctx, callee).unwrap_or_default();
+        let expected = expected.cloned();
+        return crate::checker_call::stand(ctx, expr, &name, &mut |ctx| {
+            call(ctx, expr, callee, args, expected.as_ref())
+        });
+    }
     let written = ctx.args(args);
     let mut binders = Binders::of_function(&closure);
     let forced = ctx.force(&fun_ty)?;

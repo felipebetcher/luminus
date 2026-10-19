@@ -529,3 +529,63 @@ s = view();
     .0;
     assert_eq!(errors, vec![stuck.to_string()]);
 }
+
+#[test]
+fn a_local_function_whose_result_is_const_runs_in_the_checker() {
+    let (errors, computed) = own("(Ref) = std.memory;
+
+pub run = function (x: u64) -> u64 {
+    total = function () -> const u64 {
+        cells: Array(u64, 2) = [1, 2];
+        mut cells[0] = 5;
+        cells[0] ^ cells[1]
+    };
+    k = total();
+    x ^ k
+};
+");
+    assert_eq!(errors, Vec::<String>::new());
+    // The printer names the local by its level: the one call is computed.
+    let values: Vec<&str> = computed.iter().map(|(_, value)| value.as_str()).collect();
+    assert_eq!(values, vec!["7"]);
+}
+
+#[test]
+fn a_local_function_the_checker_runs_is_stuck_at_a_variable_it_captures() {
+    let errors = own("pub run = function (x: u64) -> u64 {
+    mix = function (n: const u64) -> const u64 { x ^ n };
+    mix(n = 1)
+};
+")
+    .0;
+    assert_eq!(
+        errors,
+        vec![
+            "LUS2029: this call runs in the checker, and it is stuck at `x`, a parameter"
+                .to_string()
+        ]
+    );
+}
+
+#[test]
+fn a_call_of_a_local_function_the_checker_runs_in_a_loop_that_runs_is_refused() {
+    let errors = own("pub run = function (count: u64) -> u64 {
+    half = function (n: const u64) -> const u64 { n / 2 };
+    loop (i: u64 = 0, total: u64 = 0) {
+        .Yes = i < count else {
+            .No { total }
+        };
+        step = half(n = 12);
+        self(i = i + 1, total = total ^ step)
+    }
+};
+")
+    .0;
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with(
+            "LUS2034: `half` runs in the checker, and this call stands in the body of a loop that runs"
+        ),
+        "{errors:?}"
+    );
+}
