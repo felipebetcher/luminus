@@ -53,4 +53,4 @@ passed_on = function (opt: Option(u64)) -> Option(u64) {
     pass(x = other)
 };
 
-limit = const { 4000 + 96 };
+limit: u64 = const { 4000 + 96 };
