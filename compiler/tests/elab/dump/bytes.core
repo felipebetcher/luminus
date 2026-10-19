@@ -323,6 +323,9 @@ extern unpack_pack erased : function (T: * Type, item: T) -> Eq(T, unpack(T, pac
 roles unpack_pack(T implicit, item implicit)
 extern pack_unpack erased : function (T: * Type, item: Unaligned(T)) -> Eq(Unaligned(T), pack(T, unpack(T, item)), item)
 roles pack_unpack(T implicit, item implicit)
+to_bytes_pack erased : function (T: * Type, item: T) -> Eq(List(Content(Byte)), to_bytes(Unaligned(T), pack(T, item)), to_bytes(T, item))
+roles to_bytes_pack(T implicit, item positional)
+to_bytes_pack = function (T: * Type, item: T) { fit_fit(size(T), size(T), serialize(layout(T), rep(T, item), 0), _); }
 unaligned_at erased : function (T: * Type, U: Type, raw: Ref(U)) -> Aligned(Unaligned(T), U, raw)
 roles unaligned_at(T positional, U implicit, raw positional)
 unaligned_at = function (T: * Type, U: Type, raw: Ref(U)) { { whole: Eq(Nat, rem(nat(W64, address(U, raw)), 1), 0) = _; cast(Nat, 1, align(Unaligned(T)), function (x: Nat) { Eq(Nat, rem(nat(W64, address(U, raw)), x), 0); }, whole, sym(Nat, align(Unaligned(T)), 1, unaligned_align(T))); }; }

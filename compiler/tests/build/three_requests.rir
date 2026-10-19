@@ -1,0 +1,84 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+symbol exit(int)
+string s0 = "the first read found 1"
+string s1 = "the first read found another number"
+string s2 = "the second read found 2"
+string s3 = "the second read found another number"
+string s4 = "the third read found 1"
+string s5 = "the third read found another number"
+
+function main_dmain() -> () {
+b0():
+    v0 = const 1
+    v1 = const 2
+    v2 = slot [i64; 2]
+    v3 = const 0
+    v4 = elemaddr inbounds v2, i64, v3
+    store v4, v0
+    v5 = const 1
+    v6 = elemaddr inbounds v2, i64, v5
+    store v6, v1
+    v7, v8, v9 = call main_dthree(v2, v2, v2)
+    v10 = const 1
+    v11 = compare eq i64 v7, v10 : Dec
+    switch v11 { Yes => b1, No => b2 }
+b1():
+    v12 = string s0
+    v13 = callsymbol puts(v12)
+    jump b3()
+b2():
+    v14 = string s1
+    v15 = callsymbol puts(v14)
+    jump b3()
+b3():
+    v16 = const 2
+    v17 = compare eq i64 v8, v16 : Dec
+    switch v17 { Yes => b4, No => b5 }
+b4():
+    v18 = string s2
+    v19 = callsymbol puts(v18)
+    jump b6()
+b5():
+    v20 = string s3
+    v21 = callsymbol puts(v20)
+    jump b6()
+b6():
+    v22 = const 1
+    v23 = compare eq i64 v9, v22 : Dec
+    switch v23 { Yes => b7, No => b8 }
+b7():
+    v24 = string s4
+    v25 = callsymbol puts(v24)
+    jump b9()
+b8():
+    v26 = string s5
+    v27 = callsymbol puts(v26)
+    jump b9()
+b9():
+    v28 = const 1
+    v29 = const 4
+    v30 = elemaddr inbounds v2, i64, v28
+    store v30, v29
+    v31 = const 1
+    v32 = elemaddr inbounds v2, i64, v31
+    v33 = load v32 : i64
+    callsymbol exit(v33)
+    unreachable
+}
+
+function main_dthree(v0: ptr noalias readonly nonnull deref 16, v1: ptr noalias readonly nonnull deref 16, v2: ptr noalias readonly nonnull deref 16) -> (i64, i64, i64) total {
+b0(v0: ptr, v1: ptr, v2: ptr):
+    v3 = const 0
+    v4 = elemaddr inbounds v0, i64, v3
+    v5 = load v4 : i64
+    v6 = const 1
+    v7 = elemaddr inbounds v1, i64, v6
+    v8 = load v7 : i64
+    v9 = const 0
+    v10 = elemaddr inbounds v2, i64, v9
+    v11 = load v10 : i64
+    return v5, v8, v11
+}
+
+main = main_dmain

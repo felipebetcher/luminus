@@ -493,7 +493,8 @@ module std.bytes
   item pub unpack extern after 114
   item pub unpack_pack extern after 115
   item pub pack_unpack extern after 116
-  item pub unaligned_at def after 117
+  item pub to_bytes_pack def after 117
+  item pub unaligned_at def after 118
 module std.chain
   path std/chain.lus
   state ok
