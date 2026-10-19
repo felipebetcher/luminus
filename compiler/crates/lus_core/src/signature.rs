@@ -586,6 +586,19 @@ pub struct Builtins {
     pub slice: Option<GlobalId>,
     /// `alloca` of `memory.lus`, an array in the frame whose length runs.
     pub alloca: Option<GlobalId>,
+    /// `alloc` of `memory.lus`, which gives a new cell of the heap: it has
+    /// an equation in the checker's memory (`lang.md` 2.15).
+    pub allocate: Option<GlobalId>,
+    /// `alloc_array` of `memory.lus`, which gives a new array of the heap.
+    pub allocate_array: Option<GlobalId>,
+    /// `resize_array` of `memory.lus`, `realloc`.
+    pub resize_array: Option<GlobalId>,
+    /// `free` of `memory.lus`, which ends a cell of the heap.
+    pub free: Option<GlobalId>,
+    /// `free_array` of `memory.lus`, which ends an array of the heap.
+    pub free_array: Option<GlobalId>,
+    /// `move_array` of `memory.lus`, `memmove` into an empty array.
+    pub move_array: Option<GlobalId>,
     /// `offset_of_offset` of `memory.lus`, a law of addresses: a range of a
     /// range is a range of the array.
     pub offset_of_offset: Option<GlobalId>,

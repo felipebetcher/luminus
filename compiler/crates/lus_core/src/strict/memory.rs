@@ -1,6 +1,7 @@
 //! The checker's memory (`lang.md` 2.15): the cells a strict evaluation
 //! makes, and the functions of `memory.lus` that have their equations here:
-//! the reads and the writes, and `index` and `slice`.
+//! the reads and the writes, `index` and `slice`, the allocators,
+//! `move_array` and `alloca`.
 //!
 //! **An address is a symbol and a path.** The address of a cell the run made
 //! is a variable that no scope binds, one for each cell. Nothing is known of
@@ -19,7 +20,8 @@
 //!
 //! **A cell holds a value, not bytes.** It is empty, or it holds one value,
 //! or, once a place inside it was read or written, a content for each field
-//! or for each element. `retype` and the views of a value as bytes have no
+//! or for each element. `free` and `free_array` take a cell out of the
+//! memory. `retype` and the views of a value as bytes have no
 //! equation here, and a `const` that reaches one is stuck at it.
 
 use std::collections::BTreeMap;
@@ -94,6 +96,13 @@ pub(super) enum Op {
     SetAt,
     Index,
     Slice,
+    Alloc,
+    AllocArray,
+    ResizeArray,
+    Free,
+    FreeArray,
+    MoveArray,
+    Alloca,
 }
 
 impl Op {
@@ -104,10 +113,12 @@ impl Op {
             Op::MoveOut => 5,
             Op::Write => 4,
             Op::Set => 5,
-            Op::ReadAt | Op::WriteAt => 9,
+            Op::ReadAt | Op::WriteAt | Op::ResizeArray | Op::MoveArray => 9,
             Op::MoveOutAt | Op::SetAt => 8,
-            Op::Index => 5,
-            Op::Slice => 6,
+            Op::Index | Op::Free => 5,
+            Op::Slice | Op::FreeArray => 6,
+            Op::Alloc | Op::Alloca => 2,
+            Op::AllocArray => 3,
         }
     }
 
@@ -281,6 +292,17 @@ impl Run<'_, '_> {
         Ok((number, at))
     }
 
+    /// Takes a cell out of the memory: what it held no longer counts.
+    fn end_cell(&mut self, number: u32) -> Result<(), Stop> {
+        let cell = self
+            .memory
+            .cells
+            .remove(&number)
+            .ok_or(Stop::Core(CoreError::Malformed))?;
+        self.release(leaves(&cell.content));
+        Ok(())
+    }
+
     /// The cell of a local (`lang.md` 2.10): its address, the access to it,
     /// empty, and its frame mark. `cell` is the type of what it holds and
     /// `ty` the type of the three, a term read in `env`.
@@ -329,6 +351,13 @@ impl Run<'_, '_> {
             (b.set_at, Op::SetAt),
             (b.index, Op::Index),
             (b.slice, Op::Slice),
+            (b.allocate, Op::Alloc),
+            (b.allocate_array, Op::AllocArray),
+            (b.resize_array, Op::ResizeArray),
+            (b.free, Op::Free),
+            (b.free_array, Op::FreeArray),
+            (b.move_array, Op::MoveArray),
+            (b.alloca, Op::Alloca),
         ]
         .into_iter()
         .find(|(global, _)| *global == Some(id))?;
@@ -889,6 +918,13 @@ impl Run<'_, '_> {
         let fields = match op {
             Op::Index => self.index(id, &args)?,
             Op::Slice => self.slice(id, &args)?,
+            Op::Alloc => self.alloc(id, &args)?,
+            Op::AllocArray => self.alloc_array(id, &args)?,
+            Op::ResizeArray => self.resize_array(id, &args)?,
+            Op::Free => self.free_cell(id, &args, 2)?,
+            Op::FreeArray => self.free_cell(id, &args, 3)?,
+            Op::MoveArray => self.move_array(id, &args)?,
+            Op::Alloca => self.alloca(id, &args)?,
             _ => return Err(Stop::Core(CoreError::Malformed)),
         };
         self.result(id, &args, fields)
@@ -929,6 +965,62 @@ impl Run<'_, '_> {
     fn result(&mut self, id: GlobalId, args: &[Slot], fields: Vec<Value>) -> Result<Next, Stop> {
         let ty = self.result_type(id, args)?;
         Ok(Next::Done(Value::Tuple(ty, Args::from(fields))))
+    }
+
+    /// The type of the field `field` of the result of a call of `id`, under
+    /// the fields before it.
+    fn result_field_type(
+        &mut self,
+        id: GlobalId,
+        args: &[Slot],
+        before: &[Value],
+        field: usize,
+    ) -> Result<Value, Stop> {
+        let ty = self.result_type(id, args)?.get(self.cx, 0)?;
+        let Value::TupleTy(closure, _) = force(self.cx, ty)? else {
+            return Err(Stop::Core(CoreError::Malformed));
+        };
+        let binders = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let binder = binders.get(field).ok_or(CoreError::Malformed)?;
+        let env = closure.env.extend(before.iter().cloned());
+        Ok(force(self.cx, eval::eval(self.cx, &env, binder.ty)?)?)
+    }
+
+    /// `ctor` of the type `ty`, an `Option` or a `Result`, given the tuple
+    /// of the made cell, which is the type of its first parameter.
+    fn made_of(
+        &mut self,
+        ty: Value,
+        ctor: Option<CtorId>,
+        cell: Vec<Value>,
+    ) -> Result<Value, Stop> {
+        let ctor = ctor.ok_or(CoreError::Malformed)?;
+        let Value::TypeCon(_, params) = ty else {
+            return Err(Stop::Core(CoreError::Malformed));
+        };
+        let inner = params.first().cloned().ok_or(CoreError::Malformed)?;
+        let tuple = Value::Tuple(Lazy::ready(inner), Args::from(cell));
+        let mut args = params.to_vec();
+        args.push(tuple);
+        Ok(Value::Ctor(ctor, Args::from(args)))
+    }
+
+    /// `Array(elem, count)`.
+    fn array_type(&self, elem: Value, count: usize) -> Result<Value, Stop> {
+        let array = self
+            .cx
+            .signature()
+            .builtins()
+            .array
+            .ok_or(CoreError::Malformed)?;
+        let head = eval::global_value(self.cx, array)?;
+        let count = Value::Nat(BigUint::from(count));
+        Ok(eval::apply(self.cx, head, Args::from(vec![elem, count]))?)
     }
 
     /// A read or a write, whole or at an index.
@@ -1015,6 +1107,114 @@ impl Run<'_, '_> {
         let piece = eval::apply(self.cx, head, Args::from(parts))?;
         self.step()?;
         Ok(vec![piece, self.symbol()?.1])
+    }
+
+    /// `alloc(T)`: a new empty cell, with its access and its `Alloc`. The
+    /// checker's memory never gives `.None`: past its bound the run is cut
+    /// short.
+    fn alloc(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
+        let ty = self.argument(args, 0)?;
+        self.step()?;
+        let (_, at) = self.make_cell(ty, Content::Empty)?;
+        let state = self.symbol()?.1;
+        let made = self.result_field_type(id, args, std::slice::from_ref(&state), 1)?;
+        let cell = vec![at, self.symbol()?.1, self.symbol()?.1];
+        let some = self.cx.signature().builtins().options[1];
+        Ok(vec![state, self.made_of(made, some, cell)?])
+    }
+
+    /// A new array of `count` empty cells.
+    fn new_array(&mut self, elem: Value, count: usize) -> Result<Value, Stop> {
+        let ty = self.array_type(elem.clone(), count)?;
+        let (_, at) = self.make_cell(ty, Content::Cells(elem, vec![Content::Empty; count]))?;
+        Ok(at)
+    }
+
+    /// `alloc_array(T, count)`.
+    fn alloc_array(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
+        let elem = self.argument(args, 0)?;
+        let count = self.count_of(id, Self::ready(args, 2)?)?;
+        self.step()?;
+        let at = self.new_array(elem, count)?;
+        let state = self.symbol()?.1;
+        let made = self.result_field_type(id, args, std::slice::from_ref(&state), 1)?;
+        let cell = vec![at, self.symbol()?.1, self.symbol()?.1];
+        let some = self.cx.signature().builtins().options[1];
+        Ok(vec![state, self.made_of(made, some, cell)?])
+    }
+
+    /// `alloca(T, count)`: the cell of a local, of `count` empty cells, and
+    /// its access (`lang.md` 4.2).
+    fn alloca(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
+        let elem = self.argument(args, 0)?;
+        let count = self.count_of(id, Self::ready(args, 1)?)?;
+        self.step()?;
+        let at = self.new_array(elem, count)?;
+        Ok(vec![at, self.symbol()?.1])
+    }
+
+    /// The cell a whole allocation is at: an address inside one is no
+    /// allocation, and the checker proved it is one.
+    fn allocation(&mut self, id: GlobalId, at: &Value) -> Result<u32, Stop> {
+        let (cell, steps) = self.place_of(id, at)?;
+        if !steps.is_empty() {
+            return Err(Stop::Core(CoreError::Malformed));
+        }
+        Ok(cell)
+    }
+
+    /// `resize_array(at, count)`: a new array that holds the cells that were
+    /// kept, then empty cells, and the old one ends. The checker's memory
+    /// never fails to: past its bound the run is cut short.
+    fn resize_array(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
+        let elem = self.argument(args, 0)?;
+        let old = self.allocation(id, &Self::ready(args, 3)?)?;
+        let count = self.count_of(id, Self::ready(args, 5)?)?;
+        self.step()?;
+        // The block was allocated element by element, or written whole.
+        let mut items = match self.node(old, &[])?.clone() {
+            Content::Cells(_, items) => items,
+            Content::Whole(list) => self.list_parts(list)?.1,
+            _ => return Err(Stop::Core(CoreError::Malformed)),
+        };
+        items.resize(count, Content::Empty);
+        self.end_cell(old)?;
+        let ty = self.array_type(elem.clone(), count)?;
+        let (_, to) = self.make_cell(ty, Content::Cells(elem, items))?;
+        let state = self.symbol()?.1;
+        let made = self.result_field_type(id, args, std::slice::from_ref(&state), 1)?;
+        let cell = vec![to, self.symbol()?.1, self.symbol()?.1];
+        let ok = self.cx.signature().builtins().results[0];
+        Ok(vec![state, self.made_of(made, ok, cell)?])
+    }
+
+    /// `free(at)` and `free_array(at)`: the allocation at `at`, the argument
+    /// at `place`, ends.
+    fn free_cell(&mut self, id: GlobalId, args: &[Slot], place: usize) -> Result<Vec<Value>, Stop> {
+        let cell = self.allocation(id, &Self::ready(args, place)?)?;
+        self.step()?;
+        self.end_cell(cell)?;
+        Ok(vec![self.symbol()?.1])
+    }
+
+    /// `move_array(count, source, target)`: each of the `count` cells of the
+    /// source moves to the cell of the target at the same index, and the
+    /// source is left empty.
+    fn move_array(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
+        let count = self.count_of(id, Self::ready(args, 2)?)?;
+        let (from, from_steps) = self.place_of(id, &Self::ready(args, 5)?)?;
+        let (to, to_steps) = self.place_of(id, &Self::ready(args, 6)?)?;
+        self.step()?;
+        let mut moved = Vec::with_capacity(count);
+        for element in 0..count {
+            let steps = normalized(from_steps.iter().copied().chain([Step::Element(element)]));
+            moved.push(self.read_place(from, &steps, true)?);
+        }
+        for (element, value) in moved.into_iter().enumerate() {
+            let steps = normalized(to_steps.iter().copied().chain([Step::Element(element)]));
+            self.write_place(to, &steps, value)?;
+        }
+        Ok(vec![self.symbol()?.1, self.symbol()?.1])
     }
 
     /// Counts `more` contents held against the limit of the memory.

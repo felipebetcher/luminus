@@ -277,6 +277,32 @@ s = sum();
 }
 
 #[test]
+fn a_record_is_built_field_by_field_in_a_cell_of_the_checker() {
+    // The cell is empty, so its access is cut into empty fields, and the
+    // record is whole once both are written (`lang.md` 2.10).
+    let (errors, computed) = own("memory = std.memory;
+Header = type { Header(length: u64, kind: u64) };
+
+build = function () -> const u64 {
+    heap = memory.checker_heap();
+    .Some(value = (at)) = memory.alloc(T = Header).made else {
+        .None { memory.close_checker_heap(); 0 }
+    };
+    mut at.length = 4;
+    mut at.kind = 3;
+    header = at.deref;
+    memory.free(at);
+    memory.close_checker_heap();
+    header.length ^ header.kind
+};
+
+s = build();
+");
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "build()"), "7");
+}
+
+#[test]
 fn an_address_inside_a_cell_of_the_checker_does_not_leave_it() {
     for leak in ["cells[1].ref", "point.y.ref"] {
         let errors = own(&format!(
@@ -331,4 +357,116 @@ s = pick();
 ");
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "pick()"), "11");
+}
+
+#[test]
+fn a_cell_of_the_heap_is_allocated_and_freed_in_the_checker() {
+    let (errors, computed) = own("memory = std.memory;
+
+boxed = function () -> const u64 {
+    heap = memory.checker_heap();
+    .Some(value = (at)) = memory.alloc(T = u64).made else {
+        .None { memory.close_checker_heap(); 0 }
+    };
+    mut at.deref = 7;
+    got = at.deref;
+    memory.free(at);
+    memory.close_checker_heap();
+    got
+};
+
+s = boxed();
+");
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "boxed()"), "7");
+}
+
+#[test]
+fn move_array_moves_the_cells_of_one_array_of_the_heap_into_another() {
+    let (errors, computed) = own("(Ref) = std.memory;
+memory = std.memory;
+
+moved = function () -> const u64 {
+    heap = memory.checker_heap();
+    .Some(value = (at = from)) = memory.alloc_array(count = 2, T = u64).made else {
+        .None { memory.close_checker_heap(); 0 }
+    };
+    .Some(value = (at = to)) = memory.alloc_array(count = 2, T = u64).made else {
+        .None { memory.free_array(at = from); memory.close_checker_heap(); 0 }
+    };
+    mut from[0] = 5;
+    mut from[1] = 6;
+    memory.move_array(count = 2, source = from, target = to);
+    first = to[0];
+    second = to[1];
+    memory.free_array(at = from);
+    memory.free_array(at = to);
+    memory.close_checker_heap();
+    first ^ second
+};
+
+s = moved();
+");
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "moved()"), "3");
+}
+
+#[test]
+fn a_vec_grows_and_is_read_in_the_checker() {
+    // The second `grow` finds the block full and resizes it.
+    let (errors, computed) = own("memory = std.memory;
+vec = std.vec;
+
+sum = function () -> const u64 {
+    heap = memory.checker_heap();
+    .Some(value = numbers) = vec.new(cap = 1, T = u64).made else {
+        .None { memory.close_checker_heap(); 0 }
+    };
+    .Yes = vec.grow(vector = numbers.ref).room else {
+        .No { vec.free(vector = numbers); memory.close_checker_heap(); 0 }
+    };
+    vec.push(vector = numbers.ref, item = 7);
+    .Yes = vec.grow(vector = numbers.ref).room else {
+        .No {
+            vec.clear(vector = numbers.ref);
+            vec.free(vector = numbers);
+            memory.close_checker_heap();
+            0
+        }
+    };
+    vec.push(vector = numbers.ref, item = 8);
+    (got = first) = vec.get(vector = numbers.ref, index = 0);
+    (got = second) = vec.get(vector = numbers.ref, index = 1);
+    vec.clear(vector = numbers.ref);
+    vec.free(vector = numbers);
+    memory.close_checker_heap();
+    first ^ second
+};
+
+s = sum();
+");
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "sum()"), "15");
+}
+
+#[test]
+fn alloca_is_computed_in_the_checker() {
+    // The checker reads the `}` of an `alloca` apart from its run: what is
+    // asked here is that the call is computed, and not stuck at `alloca`.
+    let (errors, computed) = own("(Ref) = std.memory;
+memory = std.memory;
+
+stack = function () -> const u64 {
+    (at) = memory.alloca(count = 4, T = u64);
+    mut at[0] = 3;
+    at[0]
+};
+
+s = stack();
+");
+    assert!(
+        errors.iter().all(|error| !error.starts_with("LUS2029")),
+        "{errors:?}"
+    );
+    assert_eq!(value_of(&computed, "stack()"), "3");
 }
