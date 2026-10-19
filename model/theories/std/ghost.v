@@ -14,7 +14,9 @@
 
     [Own] is objective: it is ghost state, and does not depend on what a
     thread has seen. The lemmas are stated for a signature that has the
-    camera of the algebra, [inG Σ (carrierR A)]. *)
+    camera of the algebra, [inG Σ (carrierR A)], which [algebraΣ] gives,
+    and [soundness_threads_program] of [std/invariant.v] is the soundness
+    of a program over such a signature. *)
 
 From iris.algebra Require Import cmra updates.
 From iris.bi Require Import monpred.
@@ -89,6 +91,17 @@ Section camera.
     intros f. apply Hf.
   Qed.
 End camera.
+
+(** The camera of an algebra in a signature. A program that makes ghost
+    state of the algebras [A1], ..., [An] is proved in every signature
+    that has [algebraΣ] of each, beside the model: the [G] of
+    [soundness_threads_program]. *)
+Definition algebraΣ {M : Type} (A : algebra M) : gFunctors :=
+  #[GFunctor (carrierR A)].
+
+Global Instance subG_algebraΣ {M : Type} (A : algebra M) Σ :
+  subG (algebraΣ A) Σ → inG Σ (carrierR A).
+Proof. solve_inG. Qed.
 
 Section ghost.
   Context {M : Type} (A : algebra M).

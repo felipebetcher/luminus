@@ -81,6 +81,10 @@ Print Assumptions moves.cancel.
 Print Assumptions moves.make_permanent.
 Print Assumptions opened_not_lent.
 Print Assumptions one_mask_twice.
+Print Assumptions lend_bind.
+Print Assumptions lend_instr.
+Print Assumptions lend_tracked.
+Print Assumptions soundness_threads_program.
 
 (** Ghost state over any algebra. *)
 Print Assumptions ghost.carrier_ra_mixin.
@@ -92,6 +96,7 @@ Print Assumptions ghost.valid.
 Print Assumptions ghost.update.
 Print Assumptions ghost.forget.
 Print Assumptions ghost.valid_both.
+Print Assumptions ghost.subG_algebraΣ.
 
 (** A trade. *)
 Print Assumptions trade.make.
@@ -113,6 +118,13 @@ Print Assumptions device.as_array_device.
 (** The effects of [std/effects.lus]. *)
 Print Assumptions effects.puts_spec.
 Print Assumptions effects.exit_spec.
+Print Assumptions effects.str_access_split.
+Print Assumptions effects.str_access_agree.
+Print Assumptions effects.str_access_bounded.
+Print Assumptions effects.str_freeze.
+Print Assumptions effects.str_thaw.
+Print Assumptions effects.str_below_frozen.
+Print Assumptions effects.literal_spec.
 
 (** The same address at another type, of [std/memory.lus]. *)
 Print Assumptions luminus.std.memory.retype_spec.
