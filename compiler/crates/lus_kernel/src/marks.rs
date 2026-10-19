@@ -1507,9 +1507,18 @@ impl<'k, 'a> Walk<'k, 'a> {
         let ty = typing::self_type(self.kernel, &scope.typing, id, at)?;
         let itself = inner.depth();
         inner = inner.push(ty, None, Bound::Loop);
-        let mut flow = self.count(&inner, data.body, self.body_scale())?;
-        flow.take(itself);
-        self.check_binders(&inner, &mut flow, base, &classes, at)?;
+        // What the body binds, its state included, ends where the loop
+        // exits or turns, and that is no `}` of `main`: a `RootMask` left
+        // there is not left by `main` (`lang.md` 4.2).
+        let leaves = std::mem::replace(&mut self.leaves_root, false);
+        let counted = self.count(&inner, data.body, self.body_scale());
+        let checked = counted.and_then(|mut flow| {
+            flow.take(itself);
+            self.check_binders(&inner, &mut flow, base, &classes, at)?;
+            Ok(flow)
+        });
+        self.leaves_root = leaves;
+        let flow = checked?;
         let mut out = flow.captured().times(Class::Many).times(scale);
         let state = Telescope::of_term(scope.typing.env().clone(), data.telescope);
         let holder = Holder::Function(self.kind);
