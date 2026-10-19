@@ -593,7 +593,7 @@ fn occurring_in(
 /// The de Bruijn indices that the node `term` names past its own binders,
 /// each counted from the scope the node stands in. `memo` holds what is
 /// known of the terms met.
-fn free_indices(
+pub(crate) fn free_indices(
     kernel: &mut Kernel,
     term: Term,
     memo: &mut BTreeMap<TermId, BTreeSet<u32>>,

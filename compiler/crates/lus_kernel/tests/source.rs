@@ -1388,3 +1388,32 @@ fn a_closed_loop_in_a_type_computes_its_length() {
         Vec::new(),
     );
 }
+
+/// What the kernel refuses of the definitions named in `names`, of the
+/// program `text` over the library of the repository.
+fn kernel_says_of_own(text: &str, names: &[&str]) -> Vec<(String, Why)> {
+    kernel_says_over_the_library(text)
+        .into_iter()
+        .filter(|(name, _)| names.contains(&name.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_lambda_captures_no_value_of_a_class_not_known_that_is_not_objective() {
+    // `lang.md` 2.5: `x: T` with `T: Type` may be an `In` at a call, so a
+    // lambda that mentions it needs `Objective(T)` in scope: as a variable,
+    // or as a field of a variable in scope, as `law.plain` of `ghost.lus`.
+    let text = "\
+Keeps = 0 type (T: tracked Type) { pub Keeps(plain: Objective(T)) };
+bare = function (T: tracked Type, x: 0 T)
+    -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
+known = function (T: tracked Type, x: 0 T, plain: Objective(T))
+    -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
+field = function (T: tracked Type, x: 0 T, keeps: Keeps(T))
+    -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
+";
+    assert_eq!(
+        kernel_says_of_own(text, &["bare", "known", "field"]),
+        vec![("bare".to_string(), Why::Subjective)],
+    );
+}
