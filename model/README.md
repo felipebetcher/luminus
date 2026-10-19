@@ -12,6 +12,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `ground.v` | One small lemma against each thing the model stands on. If it builds, the toolchain is whole. |
 | `machine.v` | The machine: a cell, a run of cells, a load, a store, an allocation, a free, and the ghost state of a cell. |
 | `wide.v` | A load and a store of an integer and of an address over several cells of one byte, as programs over loads and stores of one byte. |
+| `layout.v` | A byte, `Layout`, and the definitions of `prelude.lus`, `bytes.lus` and `memory.lus` over it: the size, `Rep`, `Filled`, the bytes of a value, `Bounded`, `whole`, `Reads`, `Valid` and `laid_apart`, over `nat`, line against line. |
 | `types.v` | The reading of a type, of a content, of `Access`, `Alloc` and `Heap`. |
 | `access.v` | The tracked moves and the tracked facts of an access. |
 | `instructions.v` | The reads and the writes, and the addresses inside an array. |
@@ -1258,6 +1259,9 @@ ty_align   : nat                            the alignment, a power of two below 
 ty_bytes   : ty_car → list (option byte)    the bytes of a value, none for padding
 ty_filled  : ty_car → Prop                  Filled(value): no empty cell at any depth
 ty_fixed   : bool                           a value of no cell is known from its type
+ty_layout  : Layout                         layout(T), as the checker computes it
+ty_view    : ty_car → Rep ty_layout         rep(value): a value seen through it
+ty_erased  : bool                           the type has no bits: held at 0 or tracked
 ```
 
 `ty_align` divides `ty_size`. `ty_bytes v` has `ty_size` entries: it is
@@ -1376,6 +1380,87 @@ an array the model fixes what the language states: element `i` is at
 `i * ty_size T`, and the array takes `n * ty_size T` cells, at the
 alignment of `T`. `ty_size` counts bytes. The words of every value are
 bytes (`ty_rep_byte`), so a store of a value is a store of bytes.
+
+**The layout as data.** `layout(T)` and `rep(value)` of the prelude are
+externs, which the checker computes one former at a time. The model reads
+them as `ty_layout T` and `ty_view T v`. `layout.v` transcribes the
+definitions of the library over them, over `nat` and `byte`, with the
+names of the library: `size_of`, `align_of`, `Rep`, `FilledRep`,
+`serialize`, `BoundedRep`, `whole`, `Reads`, `apart_in`, `laid_apart`,
+`Valid` and the rest. A `Content(T)` there is an `option`: `.Uninit` is
+`None`, so `Content(Byte)` is the `option byte` of `ty_bytes`. A
+definition that names a type takes its layout and its view in place of
+`layout(T)` and `rep`. Each former has the layout the checker gives it:
+
+| Former | `ty_layout` | `ty_view` | `ty_erased` |
+|---|---|---|---|
+| `integer signed k` | `Scalar'(Number(signed), k, k)` | `integer_bytes`: the `k` low bytes of the pattern, which are `num_bytes z k` | no |
+| `byte_ty` | `Scalar'(Byte, 1, 1)` | `[b]` | no |
+| `ref T` | `Scalar'(Address, 8, 8)` | `address_rep`: the number of `l`, `size_of(ty_layout T)`, which is `ty_size T`, and `pieces l` | no |
+| `option_ref T` | the one-word shape, `OneWord(0, 1, Record'(Field(0, Scalar'(Address, 8, 8), End'), 8, 8))` | `None`, or the record of `.Some` | no |
+| `unaligned T` | `Unaligned(ty_layout T)` | that of `T` | that of `T` |
+| `array T n` | `Array(ty_layout T, n)` | `rep_cells` of the cells | that of `T` |
+| `record Ts` | `Record'(fields_layout 0 Ts, size, alignment)` | each field with bits, through its layout | no |
+| `erased`, `token`, `whole_token` | `no_bits`, `Record'(End', 0, 1)` | `()` | yes |
+| `word` | `Array(Scalar'(Byte, 1, 1), 1)` | `[None]` | no |
+
+The checker lays out a type of class `0` or `tracked` as a record of no
+field, so the three types with no bits have that layout. A field of such a
+type is `Erased` in its record, and moves no offset. Any other field is a
+`Field` at the next offset its alignment divides, an empty record and an
+array of no cell too: `ty_erased` tells the two apart, which the size
+cannot. The offsets of the fields are `record_offsets`
+(`fields_layout_offsets`). A word is no type of the language, and the
+checker gives it no layout. It is one byte the model does not know, so its
+layout is one byte with its cell empty: one cell, no byte defined, never
+filled, as `ty_bytes` and `ty_filled` of the word say.
+
+The laws of the layout, which every `type` proves:
+
+- `ty_layout_size`, `ty_layout_align`: `size_of ty_layout = ty_size` and
+  `align_of ty_layout = ty_align`. `ty_layout_sized`: the layout is no link
+  of a chain. `ty_erased_none`: a type with no bits has the size 0 and the
+  alignment 1.
+- `ty_view_filled`: a well formed value that is filled is `FilledRep`.
+  `ty_view_filled_whole`: at a whole layout, the other way too
+  (`ty_view_filled_iff`).
+- `ty_view_bounded`: a well formed value is `BoundedRep`.
+- `ty_view_bytes`: `fit ty_size (serialize ty_layout (ty_view v) 0)` is
+  `ty_bytes v`, for a well formed value. So `to_bytes` is `ty_bytes`.
+- `ty_view_apart`: the parts of a well formed value of a whole layout lie
+  apart. It is `layout_apart` of `bytes.lus`.
+- `ty_view_reads`: where `Reads ty_layout (ty_view v) bs at` holds of a well
+  formed value, each byte that `ty_bytes v` defines is the byte at its index
+  in `bs` from `at` (`bytes_read`).
+- `ty_whole_heights` and `ty_whole_fixed`: a whole layout keeps no erased
+  level, and a whole type with bits is fixed.
+- `ty_whole_rep`: at a whole type with bits, the words that hold the bytes
+  of a filled, well formed value are its words, where each word is a byte.
+
+`valid_reads` puts them together: a proof of `Valid` whose value is well
+formed, at a type with bits, gives what `valid_of` of `std/bytes.v` asks,
+with the words of the padding bytes.
+
+Where the laws say less than the library reads:
+
+- A value they speak of is well formed. An integer of the model is any `Z`,
+  and the bytes of `256` at `u8` are those of `0`: `Reads` gives no
+  `ty_wf`. An array value of the wrong length does not lie apart. A value
+  of the library is a value of its type, as `bytes_len` reads it.
+- `FilledRep` gives `ty_filled` at a whole layout only. The layout of
+  `record [array erased_atom 1]` is `Record'(Erased(End'), 0, 1)`, which
+  sees nothing of the erased field, so `([Uninit], ())` is `Filled` there,
+  and it is not filled in the model.
+- `ty_whole_fixed` and `ty_whole_rep` ask a type with bits. The layout of a
+  type with no bits is whole, so `Valid(T, [])` of the library holds of
+  every value of such a type. At `T = Layout`, `from_to_bytes` with
+  `item = .End` and the proof of `Valid` that holds `.Erased(.End)` gives
+  `Eq(.Erased(.End), .End)`. In the model `erased` is not fixed, and a
+  token is no bytes.
+- `valid_of` asks every run of words that holds the bytes to be the words
+  of the value, padding too. A word of padding that is no byte is no word
+  of a record, so `ty_whole_rep` asks each word to be a byte, as each word
+  of a cell is.
 
 ## The form of a statement
 
