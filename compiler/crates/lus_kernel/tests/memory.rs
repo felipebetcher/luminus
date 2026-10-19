@@ -220,3 +220,34 @@ fn splits_of_a_type_variable_holds_by_a_fact_in_scope() {
     fm.lemma("generic", &locals, goal, call(hole, &[v("T"), v("known")]));
     fm.accepted();
 }
+
+// ---- what `const` computes of memory ----------------------------------------------
+
+/// What the strict evaluator of `const` gives for a call of the function
+/// `id` of no binder, which gives a `u64` (`lang.md` 2.15).
+fn computed(fm: &mut Fm, id: lus_core::ids::GlobalId) -> Result<Option<u64>, lus_kernel::Why> {
+    use lus_kernel::strict::{self, Outcome};
+    use lus_kernel::value::{Env, ValueKind};
+    let mut scope = lus_core::testing::Scope::new();
+    let term = fm.term(&mut scope, &call(E::Global(id), &[]));
+    let ty = fm.term(&mut scope, &fm.u64());
+    let info = fm.info();
+    let mut kernel = lus_kernel::Kernel::new(&fm.c.b.store, &fm.c.b.signature, &info);
+    let ty = lus_kernel::eval::eval(&mut kernel, &Env::new(), ty).map_err(|refusal| refusal.why)?;
+    let context = lus_kernel::typing::Context::new();
+    match strict::normalize(&mut kernel, &context, term, &ty).map_err(|refusal| refusal.why)? {
+        Outcome::Value(value) => match value.kind() {
+            ValueKind::Integer(_, number) => Ok(Some(*number)),
+            other => panic!("no number: {other:?}"),
+        },
+        Outcome::Stuck(_) => Ok(None),
+    }
+}
+
+#[test]
+fn a_local_cell_written_and_read_is_computed_by_const() {
+    // `lang.md` 2.15: the checker runs code as the program would, with
+    // memory of its own: the cell of a local among it.
+    let (mut fm, id) = forms::local(Local::Kept);
+    assert_eq!(computed(&mut fm, id), Ok(Some(7)));
+}
