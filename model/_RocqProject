@@ -71,6 +71,7 @@ theories/atomics/cell.v
 theories/invariants/tokens.v
 theories/threads/soundness.v
 theories/atomics/views.v
+theories/atomics/view_data.v
 theories/atomics/shared.v
 theories/threads/mutex.v
 theories/threads/local.v
