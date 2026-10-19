@@ -479,6 +479,12 @@ and the calling conventions.
 - **A variant with fields is a list of SSA scalars**, its tag and then its
   slots, and never an `alloca`: the address of one's own `alloca` must not
   reach a `musttail` callee.
+- **The tag beside fields is an `i64`**, as in memory, also for two
+  constructors. LLVM reads an `i1` tag as a condition: where each
+  constructor is made on one side of a compare, it takes the compare for the
+  tag, and a loop that gives such a value sets it on every turn. A word is
+  set once, where the value is made, as rustc does by widening its tags. A
+  variant of two constructors and no field stays an `i1`.
 - **A variant moves to and from memory with no branch** when no constructor
   holds a variant with fields and no payload offset holds two LLVM types.
   Every payload load is frozen, and so is a tag that is read.
@@ -704,10 +710,13 @@ A missing `clang` fails a test and never skips it.
 **Parity with C.** `parity.rs` compares the hot loop of
 `examples/binary_search.lus` with the one of `examples/binary_search.c`, in
 the assembly `clang -O2` makes of each, on both targets. The hot loop is the
-label a backward branch goes to, up to that branch. The Luminus loop passes
-when it has no call and no trap, no instruction of a class the C loop has
-none of, the same number of loads, and at most as many instructions. The
-cut loops are kept beside the test.
+label a backward branch goes to, up to that branch; where `clang` rotates a
+loop so that two branches go back, it is the one to the loop's header, for
+both functions alike. The Luminus loop passes when its function has no more
+backward branches than the C function, and the loop has no call and no
+trap, no instruction of a class the C loop has none of, the same number of
+loads, and at most as many instructions. The cut loops are kept beside the
+test.
 
 ## 8. References
 
