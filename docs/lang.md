@@ -5740,12 +5740,17 @@ pub extern spawn: function (
     S: Type,
     R: function (state: S) -> Type,
     state: S,
+    plain: NoMask(S),
     run: function (state: S, thread: ThreadId, host: Host, root: RootMask(thread))
         -> (host, root, result: R(state)),
 ) -> Result(Thread(R(state)), (back: S, same: Eq(back, state)));
 
 pub extern join: function (R: Type, thread: Thread(R)) -> R;
 ```
+
+- `plain` says that the state mentions no `Mask`, `RootMask`, `Above` or
+  `Opened` (section 4.8). A hole decides it at a type it looks at; generic
+  code takes it as a parameter.
 
 - `spawn` takes the state by move, tokens included, and the function to run
   on it. `run` is a plain function value (section 2.5): what it needs of the
@@ -6752,7 +6757,8 @@ pub extern create: tracked function (
     P: function (name: Name) -> tracked Type, Left: function (name: Name) -> tracked Type,
     Kept: tracked Type,
     kind: Kind, level: Nat, thread: ThreadId, bound: Nat,
-    deep: function (name: Name) -> Lt(depth(P(name)), level), above: Lt(level, bound),
+    deep: function (name: Name) -> Lt(depth(P(name)), level),
+    plain: function (name: Name) -> NoMask(P(name)), above: Lt(level, bound),
     runs: Runs(kind, thread),
     objective: Owed(kind, function (name: Name) -> Objective(P(name))),
     kept: Kept,
@@ -6799,7 +6805,9 @@ pub extern make_permanent: tracked function (name: Name, stake: Stake(name, 1)) 
 - `create` takes a `Mask` whose bound is above the level, which it gives
   back: the content goes into the part of the world that the mask owns. It
   owes `deep`, that the level is above the depth of the content at every
-  name. It gives a new name, the fact and `left`.
+  name, and `plain`, that the content mentions no `Mask`, `RootMask`,
+  `Above` or `Opened` at any name (section 4.8). It gives a new name, the
+  fact and `left`.
 - `create` and `close` owe `objective`, of the type `Owed(kind, Q)`: what is
   owed of a content, by the kind of the invariant. Where the kind is
   `.Atomic` or `.Sequential` it is `Q`, the fact `Objective(P)`, which the
@@ -7238,7 +7246,7 @@ pub extern Trade: function (Give: tracked Type, Get: tracked Type, bound: Nat = 
 
 pub extern make: tracked function (Give: tracked Type, Get: tracked Type, bound: Nat = 0,
                                    Kept: tracked Type, shallow: Lt(depth(Kept), .Succ(bound)),
-                                   kept: Kept,
+                                   plain: NoMask(Kept), kept: Kept,
                                    step: tracked function (kept: Kept, give: Give) -> (get: Get))
     -> (trade: Trade(Give, Get, bound));
 
@@ -7251,7 +7259,9 @@ pub extern use: tracked function (Give: tracked Type, Get: tracked Type, bound: 
   most `bound`, and a tracked function from the kept part and a `Give` to a
   `Get`. It gives the `Trade`. `shallow`, `Lt(depth(Kept), .Succ(bound))`,
   is how "at most `bound`" is written, and the checker decides it by
-  looking at `Kept` (section 3.6). `bound` has the default 0: a call that
+  looking at `Kept` (section 3.6). `plain`, `NoMask(Kept)`, says that the
+  kept part mentions no `Mask`, `RootMask`, `Above` or `Opened`, decided the
+  same way (section 4.8). `bound` has the default 0: a call that
   leaves it out makes a `Trade(Give, Get)`. A call writes `Give`, `Get` and
   `Kept`, which nothing else fixes, and `step`, a lambda (section 2.5). The
   kept part is found: where `Kept` is a tuple type, the search builds it
@@ -7288,6 +7298,7 @@ pub lend = function (
     index: u64,
     in_bounds: Lt(nat(index), length(held.items)),
     flat: Lt(depth(T), 1),
+    plain: NoMask(T),
 ) -> (
     element: Ref(T),
     same: Eq(element, at_cell(held.buf, nat(index))),
@@ -7301,8 +7312,9 @@ trade.use();                                             // `back` and `piece` g
 ```
 
 `flat` says that `T` reaches no `Mask`: the kept part holds cells of `T`, and
-`make` owes its depth (section 3.6). A call writes nothing for it, and it is
-decided at the `T` of the call.
+`make` owes its depth (section 3.6). `plain` says that `T` mentions none, which
+`make` owes of the kept part too (section 4.8). A call writes nothing for
+either, and each is decided at the `T` of the call.
 
 What `back` keeps is the access to the `Vec`, cut: the cells of its three
 fields and its shell, the block before the element and the block after it,
@@ -8667,7 +8679,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6). |
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, a binding with a pattern that one constructor fits, a list literal, `x.ref` of a local and the address of a field are not refused. A machine operation in an argument of the instruction is a call that runs (section 4.8). |
-| LUS4025 | a mask or an open invariant is stored | The type that mentions a `Mask`, a `RootMask`, an `Above` or an `Opened`, and where it stands: a field of a `type`, the state given to `spawn`, the content of an invariant, the kept part of a `Trade`. A hole of `NoMask(S)` that fails: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
+| LUS4025 | a mask or an open invariant is stored | The type of a field of a `type` that mentions a `Mask`, a `RootMask`, an `Above` or an `Opened`. A hole of `NoMask(S)` that fails, as the one `spawn` owes of its state, `invariant.create` of its content and `trade.make` of its kept part: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
 | LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A variable whose type is of class `0` and is not objective is an `In`, an `Acquires`, a `Releases`, or a type that holds one: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
 | LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add` or `seq_fetch_sub` at an address that `cells` lists (section 4.8). |
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |

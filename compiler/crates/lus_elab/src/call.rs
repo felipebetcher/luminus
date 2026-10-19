@@ -252,7 +252,6 @@ fn call(
         }
         None => match_entries(ctx, &binders, &written, origin, "this call", &call, None)?,
     };
-    never_stored(ctx, fun, binders.telescope, &matched, origin);
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
     let mut term = match array_parts(ctx, fun, &matched) {
         Some((elem, len)) => ctx.add(Term::Array(elem, len), origin),
@@ -1881,7 +1880,6 @@ fn note_class_checks(
             sort,
             types,
             names,
-            kept: None,
         });
     }
     Ok(())
@@ -1901,61 +1899,6 @@ fn array_parts(ctx: &mut Ctx, fun: TermId, matched: &Matched) -> Option<(TermId,
         [elem, len] => Some((*elem, *len)),
         _ => None,
     }
-}
-
-/// The state given to `spawn`, the content given to `create` and the kept
-/// part given to `trade.make` mention no `Mask`, no `RootMask`, no `Above`
-/// and no `Opened` (`lang.md` 4.8). The type may still be an unknown here,
-/// so the check waits for the end of the definition with the rest.
-fn never_stored(
-    ctx: &mut Ctx,
-    fun: TermId,
-    telescope: TelescopeId,
-    matched: &Matched,
-    origin: Origin,
-) {
-    let builtins = *ctx.cx().signature().builtins();
-    // The head is read through what it stands for.
-    let head = ctx.eval(fun).and_then(|head| ctx.force(&head)).ok();
-    let Some(Value::Rigid(Head::Global(id), spine)) = head else {
-        return;
-    };
-    if !spine.is_empty() {
-        return;
-    }
-    let (binder, kept) = if Some(id) == builtins.spawn {
-        ("S", "the state given to `spawn`")
-    } else if Some(id) == builtins.create {
-        ("P", "the content of an invariant")
-    } else if Some(id) == builtins.trade_make {
-        ("Kept", "the kept part of a `Trade`")
-    } else {
-        return;
-    };
-    let names: Vec<lus_core::ids::Name> = match ctx.cx().store().telescope(telescope) {
-        Some(binders) => binders.iter().map(|binder| binder.name).collect(),
-        None => return,
-    };
-    let Some(at) = names.iter().position(|name| ctx.text_of(*name) == binder) else {
-        return;
-    };
-    let Some(arg) = matched.terms.get(at).copied() else {
-        return;
-    };
-    let loc = match matched.given.get(at).copied().flatten() {
-        Some(expr) => ctx.expr_loc(expr),
-        None => ctx.loc(origin),
-    };
-    let types = scope_types(ctx);
-    let names = ctx.names().to_vec();
-    ctx.note_class_check(ClassCheck {
-        loc,
-        arg,
-        sort: lus_core::term::SortClass::Any,
-        types,
-        names,
-        kept: Some(kept),
-    });
 }
 
 /// The types of the variables in scope, by level, as the class of a type

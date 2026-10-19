@@ -76,7 +76,9 @@ pub Guard = tracked type (flag: Ref(u64), id: Name) {
 // what it protects. It gives the name of the flag, the fact of the invariant,
 // its whole Stake and the whole Seen of the flag: the threads that use the
 // mutex take parts of the two. `deep` says that the level is above what `P`
-// reaches. Nothing fixes `P` but the call, so it writes it.
+// reaches, and `plain` that `P` mentions no Mask, as the content of an
+// invariant owes (lang.md 4.8). Nothing fixes `P` but the call, so it writes
+// it.
 
 pub make = tracked function (
     P: tracked Type,
@@ -85,6 +87,7 @@ pub make = tracked function (
     thread: ThreadId,
     bound: Nat,
     deep: Lt(depth(P), level),
+    plain: NoMask(P),
     above: Lt(level, bound),
     access: Access(flag, 0),
     inner: P,
