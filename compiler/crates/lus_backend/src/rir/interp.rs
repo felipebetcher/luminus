@@ -122,6 +122,7 @@ pub const MOST_FRAMES: usize = 1_000_000;
 /// `threadcreate` past it makes nothing and gives `EAGAIN`, as
 /// `pthread_create` does when the system has no room for one more, so the
 /// path of a program where no thread is made runs here too (`lang.md` 5).
+/// [`run_with_threads`] runs a program under another bound, 0 among them.
 pub const MOST_THREADS: usize = 64;
 
 /// What `threadcreate` gives when no thread was made: `EAGAIN` of Linux.
@@ -433,8 +434,21 @@ pub fn run_with(
     limit: Steps,
     strict: Strict,
 ) -> Result<Outcome, InterpError> {
+    run_with_threads(program, target, limit, strict, MOST_THREADS)
+}
+
+/// Runs the `main` of a program as [`run_with`] does, with at most `most`
+/// threads made and not joined at once. With 0, every `threadcreate` makes
+/// nothing, and the program runs the path it has for that.
+pub fn run_with_threads(
+    program: &Program,
+    target: Target,
+    limit: Steps,
+    strict: Strict,
+    most: usize,
+) -> Result<Outcome, InterpError> {
     let main = program.main.ok_or(InterpError::NoMain)?;
-    let (_, outcome) = run_function(program, target, main, &[], limit, strict)?;
+    let (_, outcome) = run_on(program, target, (main, &[]), (limit, most), strict)?;
     Ok(outcome)
 }
 
@@ -448,6 +462,17 @@ pub fn run_function(
     func: FuncId,
     args: &[Value],
     limit: Steps,
+    strict: Strict,
+) -> Result<(Vec<Value>, Outcome), InterpError> {
+    run_on(program, target, (func, args), (limit, MOST_THREADS), strict)
+}
+
+/// [`run_function`] with a bound on the threads.
+fn run_on(
+    program: &Program,
+    target: Target,
+    (func, args): (FuncId, &[Value]),
+    (limit, most): (Steps, usize),
     strict: Strict,
 ) -> Result<(Vec<Value>, Outcome), InterpError> {
     verify(program).map_err(InterpError::Invalid)?;
@@ -467,6 +492,7 @@ pub fn run_function(
         });
     }
     let mut machine = Machine::new(program, layouts, limit, strict)?;
+    machine.most_threads = most;
     machine.push(func, args.to_vec())?;
     match machine.run()? {
         Ended::Returned(results) => Ok((results, machine.outcome(0))),
@@ -943,6 +969,8 @@ struct Machine<'a> {
     threads: u64,
     /// The handles of the threads that ended and were not joined yet.
     ended: Vec<u64>,
+    /// How many of those may stand at once.
+    most_threads: usize,
     steps: u64,
     limit: u64,
     strict: Strict,
@@ -1001,6 +1029,7 @@ impl<'a> Machine<'a> {
             values: Vec::new(),
             threads: 0,
             ended: Vec::new(),
+            most_threads: MOST_THREADS,
             steps: 0,
             limit: limit.0,
             strict,
@@ -1561,7 +1590,7 @@ impl<'a> Machine<'a> {
             ),
             Op::FromExposed { number } => Value::Ptr(self.word(base, *number)?),
             Op::ThreadCreate { handle, entry, arg } => {
-                if self.ended.len() >= MOST_THREADS {
+                if self.ended.len() >= self.most_threads {
                     return self.results(base, inst, vec![Value::I64(NO_ROOM)]);
                 }
                 let at = self.address(base, *handle)?;

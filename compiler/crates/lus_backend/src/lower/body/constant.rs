@@ -46,9 +46,10 @@ impl Lowering<'_> {
             .global(global)
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
         let ty = self.eval_closed(decl.ty, origin)?;
+        let runs = decl.kind == GlobalKind::Def && self.runs(global, origin)?;
         let value = match (decl.kind, &ty, decl.body) {
             (GlobalKind::Def, Value::Pi(..), _) => None,
-            (GlobalKind::Def, _, Some(body)) if self.runs(global) => Some(body),
+            (GlobalKind::Def, _, Some(body)) if runs => Some(body),
             _ => None,
         };
         let Some(value) = value else {

@@ -944,7 +944,11 @@ impl<'a> Lowering<'a> {
             .body
             .and_then(|body| self.cx.store().term(body))
             .is_some_and(|body| matches!(body, Term::Lam(..)));
-        if Some(global) == main || decl.kind != GlobalKind::Def || !lambda || !self.runs(global) {
+        if Some(global) == main
+            || decl.kind != GlobalKind::Def
+            || !lambda
+            || !self.runs(global, origin)?
+        {
             return Ok(None);
         }
         let (Some(pi), ty) = self.global_pi(global, origin)? else {
@@ -2080,7 +2084,7 @@ impl<'a> Lowering<'a> {
                     .map_err(|error| core_error(origin, error))?,
                 Class4::Zero | Class4::Tracked
             );
-        if nothing || (decl.kind == GlobalKind::Def && !self.runs(global)) {
+        if nothing || (decl.kind == GlobalKind::Def && !self.runs(global, origin)?) {
             return self.finish_value(w, tail, Vec::new(), origin);
         }
         let body = decl
@@ -2290,6 +2294,7 @@ impl<'a> Lowering<'a> {
             Some(Term::App(head, _)) => Some(head),
             _ => None,
         };
+        let runs = kind == GlobalKind::Def && self.runs(global, origin)?;
         match (kind, head) {
             // Nothing of the program goes into a tracked function, so no
             // argument of the call is lowered either (`lang.md` 2.5).
@@ -2300,9 +2305,7 @@ impl<'a> Lowering<'a> {
                 self.call_nothing(w, global, args, origin, tail, rec)
             }
             (GlobalKind::Extern, _) => self.call_extern(w, global, args, origin, tail, rec),
-            (GlobalKind::Def, _) if !self.runs(global) => {
-                self.finish_value(w, tail, Vec::new(), origin)
-            }
+            (GlobalKind::Def, _) if !runs => self.finish_value(w, tail, Vec::new(), origin),
             (GlobalKind::Def, Some(head)) if !lambda => {
                 self.call_code(w, term, head, args, tail, rec)
             }
@@ -4101,8 +4104,8 @@ impl<'a> Lowering<'a> {
 
     /// True when the checker found that the definition runs: an erased one
     /// and a tracked one have no code (`lang.md` 1.2).
-    fn runs(&self, global: GlobalId) -> bool {
-        definition_runs(self.info, global)
+    fn runs(&self, global: GlobalId, origin: Origin) -> Result<bool, LowerError> {
+        definition_runs(self.info, global, origin)
     }
 
     /// True when the type of a global is written `tracked function`

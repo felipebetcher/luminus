@@ -31,7 +31,7 @@ lists the pairs and says where a lemma states less than its `extern`.
 
 The checker is trusted too, and it is more than the rules of section 1. Its
 trusted parts are named here: closed `Nat` values computed in binary
-(section 2.11), the equations of the externs of `machine.lus` on literals
+and a repeat of a closed count read by its count (section 2.11), the equations of the externs of `machine.lus` on literals
 (2.15), the backend's table of instructions (section 5), and five forms of
 memory and of proof that are built into it:
 
@@ -2557,7 +2557,10 @@ checker does both, where a field or the whole is asked (section 4.6):
 - The cell of a field whose type mentions other fields has the type of the
   field with those fields left out, a some-type (section 2.3): the fields
   left out are its erased fields, and the value of the field is its `self`.
-  In a `Vec`,
+  Its fields are what the field mentions, each under its own name: the
+  parameters left out of the type of the record first, then the fields of
+  the record, each in the order of the declaration, and the field last, as
+  `self`. In a `Vec`,
   `buf: Ref(Array(T, nat(cap)))` mentions `cap`, so the cell of `buf` takes a
   `Ref(Array(T, nat(c)))` at any `c`, and `mut vector.buf = to;` is accepted
   whatever the cell of `cap` holds then. The mend checks the fields against
@@ -3274,7 +3277,8 @@ byte of an address.
   `pack(item)`, with `item: T`, is that value as an `Unaligned(T)`, and
   `unpack(item)` gives it back as a `T`. Each runs, and is no instruction
   (section 5). The laws `unpack_pack` and `pack_unpack` say that each undoes
-  the other. So a packed record is written and read by its fields, as any
+  the other, and the lemma `to_bytes_pack` that `pack(item)` has the bytes
+  of `item`. So a packed record is written and read by its fields, as any
   record is: `mut at.length = pack(item = n);` is a store at alignment 1, and
   `unpack(item = at.length)` a load at alignment 1.
 - A union is a cell of bytes, read with `from_bytes` and written with
@@ -3488,6 +3492,15 @@ access.
 expected type the error is "cannot infer the type of `[1, 2]`". `[a, ..rest]`
 is not a pattern: the error says to write `.Cons(a, rest)`.
 
+The checker keeps `replicate(n, e)` with a closed `n` as that call, `n` copies
+of `e`, as it keeps a closed `Nat` in binary, and never makes its `n` cells. A
+`match` on it sees `.Nil` where `n` is `0`, and `.Cons(e, replicate(n - 1,
+e))` otherwise, one copy at a time. `length` of it is `n`, and `content_at` of
+it at a closed index is `e` below `n` and `.Uninit` from `n` on, each in one
+step. Two of them are equal where their counts are the same and their copies
+are equal, which is read off the calls before either is unfolded. So a local
+`[0; 100000]` costs the checker what `[0; 4]` does.
+
 **`.Uninit`** is the content of an empty cell (section 2.10): a constructor of
 `Content(T)`, found by the expected type. It is written in types and in
 `[.Uninit; n]`, never as a value in the program, so `x = .Uninit;` is an error,
@@ -3531,7 +3544,7 @@ kept in binary too. Its functions are definitions of the prelude:
 The names the checker treats specially are the definitions of `prelude.lus`,
 `machine.lus` and `memory.lus` themselves: `Nat`, `add`, `sub`, `half`, `pow2`,
 `mul`, `div`, `rem`, `Int` with its functions and orders, `nat`, `int`, `Eq`,
-`Le`, `Lt`, `Not`, `List`, `length`, `Acc`, `wf_nat`, `Full`, `Part` with its
+`Le`, `Lt`, `Not`, `List`, `length`, `replicate`, `content_at`, `Acc`, `wf_nat`, `Full`, `Part` with its
 functions and orders, `size`, `align`, and the externs of `machine.lus` that
 compute. A local definition with one of those names is just another function,
 and an atom.
@@ -6538,8 +6551,10 @@ taken first, and the others are asked again after them.
 - A request whose part is open takes all that is held. The part is open when
   it is `part = _`, or a binder that only the token found fixes, as `part`
   of `read` is (section 2.10).
-- Two requests of an open part that one access answers, in one call, take a
-  half of what is held each.
+- Requests of an open part that one access answers, in one call, take a
+  half of what is left each, in the order of the call, and the last takes
+  what is left: two take a half each, and three take `1/2`, `1/4` and
+  `1/4`.
 - Parts of one address in scope are joined when more is asked than one of
   them has.
 - An access is split by part only when every token that its content holds
@@ -8998,7 +9013,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
-| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
+| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `to_bytes_pack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`; the moves of the checker `split_device`, `join_device`, `cut_device`, `mend_device`, `as_cell_device` and `as_array_device` (sections 4.2 and 4.6) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |

@@ -43,7 +43,7 @@ use lus_backend::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Function, IntOp, Lay, Op, Order,
     Program, Ty, ValueId, VariantId, Wrap,
 };
-use lus_core::check::CheckInfo;
+use lus_core::check::{CheckInfo, Kind};
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
@@ -352,7 +352,11 @@ impl Hand {
     fn lower(mut self, roots: &[GlobalId]) -> Program {
         let mut levels = self.b.level_graph();
         let mut cx = self.b.take_cx();
-        let info = CheckInfo::default();
+        // Every definition written here runs, as the checker would find.
+        let info = CheckInfo {
+            erased: vec![Kind::Runs; cx.signature().global_count() as usize],
+            ..CheckInfo::default()
+        };
         let b = &self.b;
         let names = |name: Name| b.text(name);
         let qualified = self.names.clone();
