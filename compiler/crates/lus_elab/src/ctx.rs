@@ -283,6 +283,10 @@ pub struct Local {
     /// no key (`lang.md` 2.15). Evaluation is told of each, since a function
     /// value stuck on one is not closed (rule 6 of `lang.md` 1.3).
     pub in_program: bool,
+    /// True for a name the program has in hand (`lang.md` 2.10): a
+    /// variable of the program, or a key held at `1` or `*`, which is held
+    /// in the program though it is closed.
+    pub in_hand: bool,
     /// True for a value held `tracked`: a token, which the search of
     /// `lang.md` 4.6 finds by its type. One with no name says where it came
     /// from by its `anonymous` origin, or by its name, which is then the
@@ -1380,6 +1384,7 @@ impl<'s> Ctx<'s> {
             key: false,
             constant: false,
             in_program,
+            in_hand: in_program,
             tracked,
             once,
             env_before: self.env.clone(),
@@ -1492,6 +1497,7 @@ impl<'s> Ctx<'s> {
             key: false,
             constant: false,
             in_program: false,
+            in_hand: false,
             tracked,
             once,
             env_before: self.env.clone(),
@@ -1522,6 +1528,7 @@ impl<'s> Ctx<'s> {
             key: false,
             constant: false,
             in_program: false,
+            in_hand: false,
             tracked: false,
             once: false,
             env_before: self.env.clone(),
@@ -1554,6 +1561,7 @@ impl<'s> Ctx<'s> {
             key: false,
             constant: false,
             in_program: false,
+            in_hand: false,
             tracked: false,
             once: false,
             env_before: self.env.clone(),
@@ -1579,6 +1587,7 @@ impl<'s> Ctx<'s> {
             key: false,
             constant: false,
             in_program: false,
+            in_hand: false,
             tracked: false,
             once: false,
             env_before: self.env.clone(),
@@ -3287,7 +3296,8 @@ impl<'s> Ctx<'s> {
             .find(|local| local.level == level)
         {
             local.key = true;
-            // A key is closed, though it is a variable (`lang.md` 2.15).
+            // A key is closed, though it is a variable (`lang.md` 2.15). It
+            // is still in hand (`lang.md` 2.10).
             local.in_program = false;
             self.tell_program();
         }

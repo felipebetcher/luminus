@@ -9234,6 +9234,123 @@
                                             tail))
                                         (arg
                                           (name here))))))))))))))))))))))
+(def (pub) filled_at
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder cells
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name T)))))))
+    (binder at
+      (type
+        (name Nat)))
+    (binder all
+      (type
+        (call
+          (name FilledCells)
+          (arg
+            (name cells)))))
+    (binder inside
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name at))
+          (arg
+            (call
+              (name length)
+              (arg
+                (name cells)))))))
+    (result
+      (call
+        (name Full)
+        (arg
+          (call
+            (name content_at)
+            (arg
+              (name cells))
+            (arg
+              (name at))))))
+    (body
+      (block
+        (tail
+          (match
+            (name cells)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (match
+                    (name inside)))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name cell))
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (match
+                    (name cell)
+                    (branch
+                      (ctor Uninit)
+                      (block
+                        (tail
+                          (match
+                            (name all)))))
+                    (branch
+                      (ctor Init
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (match
+                            (name at)
+                            (branch
+                              (ctor Zero)
+                              (block
+                                (tail
+                                  (call
+                                    (ctor Full)
+                                    (arg
+                                      (path
+                                        (name all)
+                                        head))))))
+                            (branch
+                              (ctor Succ
+                                (fields
+                                  (field_pat
+                                    (name at1))))
+                              (block
+                                (tail
+                                  (call
+                                    (self_fn)
+                                    (arg
+                                      (name rest))
+                                    (arg
+                                      (name at1))
+                                    (arg
+                                      (path
+                                        (name all)
+                                        tail))
+                                    (arg
+                                      (call
+                                        (name lt_pred)
+                                        (arg
+                                          (hole))
+                                        (arg
+                                          (hole))
+                                        (arg
+                                          (name inside))))))))))))))))))))))
 (def (pub) take_take
   (function
     (binder T
