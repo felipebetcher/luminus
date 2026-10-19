@@ -65,11 +65,13 @@ pub Running = type (R: Type) {
 // made, runs it here, on the thread that asks, with its own identity, Host and
 // RootMask: the work is done either way. `spawn` gives the state back with
 // the fact that it is the one given, so what the work gives here is what a
-// thread on that state would give.
+// thread on that state would give. `plain` is the premise of `spawn`, and a
+// call decides it at its `S`.
 pub start = function (
     S: Type,
     R: function (state: S) -> Type,
     state: S,
+    plain: NoMask(S),
     run: function (state: S, thread: ThreadId, host: Host, root: RootMask(thread))
         -> (host, root, result: R(state)),
     thread: ThreadId,
