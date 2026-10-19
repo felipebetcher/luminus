@@ -11,7 +11,7 @@ use lus_kernel::class::{holds_code, open_binders};
 use lus_kernel::eval::{apply, eval, whnf};
 use lus_kernel::typing::Context;
 use lus_kernel::value::{Env, Value, ValueKind};
-use lus_kernel::{Kernel, Refusal, Why, depth, forms, objective};
+use lus_kernel::{Kernel, Refusal, Why, depth, formation, forms, objective};
 
 /// Elaborates `text` over the library of the repository, which the
 /// elaborator and the passes over the core accept, and gives `ask` a kernel
@@ -123,6 +123,13 @@ fn objective(name: &str, text: &str) -> Result<bool, Why> {
 fn splits(name: &str, text: &str) -> Result<bool, Why> {
     probing(name, text, |kernel, cx, ty| {
         forms::splits(kernel, cx, ty, &[]).map_err(|refusal| refusal.why)
+    })
+}
+
+/// The answer of `NoMask` on the type `probe` gives in `text`.
+fn no_mask(name: &str, text: &str) -> Result<bool, Why> {
+    probing(name, text, |kernel, cx, ty| {
+        formation::no_mask(kernel, cx, ty, &[]).map_err(|refusal| refusal.why)
     })
 }
 
@@ -266,4 +273,42 @@ fn a_reach_that_does_not_end_stops_at_the_limit_of_the_kernel() {
     // `Far(3)` holds `Far(4)`, which holds `Far(5)`, and no two are the
     // same: the walk is refused, never taken as done (`lang.md` 3.6).
     assert_eq!(reached("far-on", &far(".Succ(n)")), Err(Why::Limit));
+}
+
+/// `probe` over `t: ThreadId` and `n: Name`, giving `ty`.
+fn masked(ty: &str) -> String {
+    format!(
+        "\
+(ThreadId, Mask, RootMask, Above, Invariant) = std.invariant;
+(Trade) = std.trade;
+(Name) = std.ghost;
+(Host) = std.effects;
+probe = function (t: ThreadId, n: Name) -> Type {{ {ty} }};
+"
+    )
+}
+
+#[test]
+fn no_mask_meets_a_mask_a_root_mask_and_an_above_at_any_depth() {
+    // `lang.md` 4.8: the walk of 3.6, every field read, erased ones too.
+    for (name, ty) in [
+        ("mask", "(m: Mask(t, 1))"),
+        ("root", "(a: u64, r: RootMask(t))"),
+        ("above", "(a: u64, inner: (h: Host, m: 0 Above(t, 2)))"),
+        ("array", "Array((a: u64, m: 0 Mask(t, 1)), 4)"),
+    ] {
+        assert_eq!(no_mask(name, &masked(ty)), Ok(false), "{ty}");
+    }
+}
+
+#[test]
+fn no_mask_reads_no_function_type_no_side_of_a_trade_and_no_invariant() {
+    for (name, ty) in [
+        ("plain", "(a: u64, h: Host)"),
+        ("function", "(f: tracked function (m: Mask(t, 1)) -> (m))"),
+        ("trade", "(k: Trade(Mask(t, 1), Above(t, 1), 1))"),
+        ("invariant", "(i: Invariant(n, Mask(t, 1), .Atomic, 1))"),
+    ] {
+        assert_eq!(no_mask(name, &masked(ty)), Ok(true), "{ty}");
+    }
 }

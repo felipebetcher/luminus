@@ -48,7 +48,10 @@ use std::fmt;
 
 use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with};
+use crate::eval::{
+    Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with,
+    force_keeping_lengths_with,
+};
 use crate::eval::{OpenBinder, open_telescope};
 use crate::ids::{
     CtorId, DecidedId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId,
@@ -331,11 +334,18 @@ impl Conversion<'_> {
         if same_variable(left, right) {
             return Ok(Conv::Equal);
         }
-        let left = force_at_with(self.cx, left.clone(), at.rec, Unfolding::No)?;
-        let right = force_at_with(self.cx, right.clone(), at.rec, Unfolding::No)?;
+        let left = force_keeping_lengths_with(self.cx, left.clone(), at.rec, Unfolding::No)?;
+        let right = force_keeping_lengths_with(self.cx, right.clone(), at.rec, Unfolding::No)?;
 
         // A meta is asked about before anything is unfolded, so that a handler
-        // solves it with the call as it was written and not with its value.
+        // solves it with the call as it was written and not with its value:
+        // a list given for an array with the proof of its length, which the
+        // types that name the meta name too (`lang.md` 2.10).
+        if matches!(left, Value::Flex(..)) || matches!(right, Value::Flex(..)) {
+            return self.flex_values(at, &left, &right);
+        }
+        let left = force_at_with(self.cx, left, at.rec, Unfolding::No)?;
+        let right = force_at_with(self.cx, right, at.rec, Unfolding::No)?;
         if matches!(left, Value::Flex(..)) || matches!(right, Value::Flex(..)) {
             return self.flex_values(at, &left, &right);
         }

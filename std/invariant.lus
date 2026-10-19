@@ -171,9 +171,11 @@ pub Runs = function (kind: Kind, thread: ThreadId) -> 0 Type {
 // The content goes into the part of the world that the mask owns: `create`
 // takes a Mask whose bound is above the level, and gives it back. `deep` says
 // that the level is above the depth of the content at every name, and the
-// checker decides it by looking at `P` (lang.md 3.6). `objective` says that a
-// content that any thread opens does not depend on what a thread has seen
-// (lang.md 3.8); where the kind is .Local nothing is owed.
+// checker decides it by looking at `P` (lang.md 3.6). `plain` says that the
+// content mentions no Mask, RootMask, Above or Opened at any name, decided the
+// same way (lang.md 4.8). `objective` says that a content that any thread
+// opens does not depend on what a thread has seen (lang.md 3.8); where the
+// kind is .Local nothing is owed.
 pub extern create: tracked function (
     P: function (name: Name) -> tracked Type,
     Left: function (name: Name) -> tracked Type,
@@ -183,6 +185,7 @@ pub extern create: tracked function (
     thread: ThreadId,
     bound: Nat,
     deep: function (name: Name) -> Lt(depth(P(name)), level),
+    plain: function (name: Name) -> NoMask(P(name)),
     above: Lt(level, bound),
     runs: Runs(kind, thread),
     objective: Owed(kind, function (name: Name) -> Objective(P(name))),

@@ -1609,6 +1609,12 @@
                 (path
                   (name held)
                   items)))))))
+    (binder plain
+      (type
+        (call
+          (name NoMask)
+          (arg
+            (name T)))))
     (result
       (tuple_type
         (binder element

@@ -40,6 +40,63 @@ fn named(kernel: &Kernel, id: Option<GlobalId>, at: Origin) -> Result<GlobalId, 
     id.ok_or_else(|| kernel.refuse(at, Why::Malformed))
 }
 
+/// A list given for an array with the proof of its length (`lang.md`
+/// 2.10). It stands in an erased position only. The list is a
+/// `List(Content(T))` and the proof proves `Eq(length(list), n)`, and the
+/// form is then an `Array(T, n)`.
+fn sized_type(
+    kernel: &mut Kernel,
+    cx: &Context,
+    list: TermId,
+    proof: TermId,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    if cx.position() != Position::Erased {
+        return Err(kernel.refuse(at, Why::ErasedUse));
+    }
+    let builtins = *kernel.signature.builtins();
+    let (Some(list_id), Some(content), Some(eq)) = (builtins.list, builtins.content, builtins.eq)
+    else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let length = named(kernel, builtins.length, at)?;
+    // An array in an erased position is the list of the contents of its
+    // cells, so it is such a list here too.
+    let listed = type_of(kernel, cx, list)?;
+    let listed = whnf(kernel, &listed)?;
+    let cell = match listed.kind() {
+        ValueKind::TypeCon(id, args) if *id == list_id => match args.as_slice() {
+            [cell] => cell.clone(),
+            _ => return Err(kernel.refuse(at, Why::Mismatch)),
+        },
+        ValueKind::Array(elem, _) => Value::new(ValueKind::TypeCon(content, vec![elem.clone()])),
+        _ => return Err(kernel.refuse(at, Why::Mismatch)),
+    };
+    let held = whnf(kernel, &cell)?;
+    let elem = match held.kind() {
+        ValueKind::TypeCon(id, args) if *id == content => match args.as_slice() {
+            [elem] => elem.clone(),
+            _ => return Err(kernel.refuse(at, Why::Mismatch)),
+        },
+        _ => return Err(kernel.refuse(at, Why::Mismatch)),
+    };
+    let proven = type_of(kernel, cx, proof)?;
+    let proven = whnf(kernel, &proven)?;
+    let (long, count) = match proven.kind() {
+        ValueKind::TypeCon(id, args) if *id == eq => match args.as_slice() {
+            [_, long, count] => (long.clone(), count.clone()),
+            _ => return Err(kernel.refuse(at, Why::Mismatch)),
+        },
+        _ => return Err(kernel.refuse(at, Why::Mismatch)),
+    };
+    let items = crate::action::value_of(kernel, cx, list)?;
+    let measured = applied_to(length, vec![cell, items]);
+    if !conv(kernel, cx.depth(), &measured, &long)? {
+        return Err(kernel.refuse(at, Why::Mismatch));
+    }
+    Ok(Value::new(ValueKind::Array(elem, count)))
+}
+
 /// A declared former applied to every argument.
 fn applied_to(id: GlobalId, args: Vec<Value>) -> Value {
     Value::new(ValueKind::Global(id, vec![Elim::App(args)]))
@@ -1029,6 +1086,7 @@ pub(crate) fn type_of_form(
         Form::End(frame, access) => end_type(kernel, cx, frame, access, at),
         Form::Field(record, field, _) => field_type(kernel, cx, record, field, None, at),
         Form::Mend(content, parts) => mend_type(kernel, cx, content, parts, at),
+        Form::Sized(list, proof) => sized_type(kernel, cx, list, proof, at),
         // The literal is its bytes in an erased position only: in code it
         // is the address of them (`lang.md` 2.11).
         Form::Bytes(_) => {

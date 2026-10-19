@@ -1076,15 +1076,23 @@ fn the_size_and_the_alignment_of_a_type_that_does_not_compute_are_atoms() {
         assert_eq!(problem.unknowns, 0);
         assert!(matches!(decide(&problem, &[]), Decision::Proved(_)));
     }
-    // The size of an array of a length that is not closed is one unknown
-    // over the size of its element, a number: with `n` above zero the array
-    // is at least one element long.
+    // The size of an array of a closed element and a length that is not
+    // closed is the size of the element times the length (`lang.md` 3.1):
+    // the one unknown is `n`, and no guarded fact is needed.
     let word = m.unsigned(3);
     let n = m.fx.var(0);
     let counted = m.fx.b.array(word, n);
     let measured = m.fx.call(m.size, &[counted]);
     let problem = m.reads(&scope, measured, 8);
-    assert_eq!(problem.unknowns, 2);
+    assert_eq!(problem.unknowns, 1);
+    assert!(problem.guarded.is_empty());
+    // Of an element whose size is not closed it is one unknown over the size
+    // of the element: with `n` above zero the array is at least one element
+    // long.
+    let counted = m.fx.b.array(t, n);
+    let measured = m.fx.call(m.size, &[counted]);
+    let problem = m.reads(&scope, measured, 8);
+    assert_eq!(problem.unknowns, 3);
     assert_eq!(problem.guarded.len(), 2);
 }
 

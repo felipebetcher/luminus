@@ -2,7 +2,7 @@
     global context": no axiom, and nothing admitted. *)
 
 From luminus.atomics Require Import cell views shared masks mutex arc counter.
-From luminus.atomics Require Import window prophecy sequential.
+From luminus.atomics Require Import window prophecy sequential view_data.
 From luminus Require Import erasure.
 From luminus.threads Require Import spawn.
 From luminus.invariants Require Import world.
@@ -65,6 +65,37 @@ Print Assumptions vlwp_rel_revert_view_at.
 Print Assumptions fence_acquire.
 Print Assumptions fence_release.
 Print Assumptions fence_sequential.
+
+(** The views of the library, which are data, read as the views of ORC11:
+    the encoding, [none], [join] and the order, and the moves over the
+    readings of [In], [At], [Acquires], [Releases] and a [Write]. *)
+Print Assumptions time_at_join.
+Print Assumptions decode_encode.
+Print Assumptions canonical_encode.
+Print Assumptions decode_none.
+Print Assumptions canonical_none.
+Print Assumptions decode_join.
+Print Assumptions canonical_join.
+Print Assumptions view_le_decode.
+Print Assumptions view_le_encode.
+Print Assumptions view_le_encode_mono.
+Print Assumptions canonical_le.
+Print Assumptions write_of_inj.
+Print Assumptions in_none_data.
+Print Assumptions in_mono_data.
+Print Assumptions in_join_data.
+Print Assumptions at_intro_data.
+Print Assumptions at_elim_data.
+Print Assumptions at_mono_data.
+Print Assumptions pending_at_data.
+Print Assumptions released_none_data.
+Print Assumptions released_at_data.
+Print Assumptions in_after.
+Print Assumptions releases_after.
+Print Assumptions wrote_last_data.
+Print Assumptions turn_last_data.
+Print Assumptions cell_turn_data.
+Print Assumptions above_data.
 
 (** A cell in an invariant, with what its state guards. *)
 Print Assumptions shared_create.

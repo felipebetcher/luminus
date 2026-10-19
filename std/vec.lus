@@ -382,6 +382,8 @@ Rest = function (
 // One load and one addition. The trade is nothing at runtime. The kept part
 // holds cells of `T`, so it reaches what `T` reaches: the trade is bounded by
 // `depth(T)`, which `make` owes (lang.md 3.6), and a `T` of any depth is lent.
+// `plain` says that `T` mentions no Mask, which `make` owes of the kept
+// part (lang.md 4.8); a call decides it at its `T`.
 pub lend = function (
     T: 1 Type,
     id: Region,
@@ -391,6 +393,7 @@ pub lend = function (
     access: Access(vector, held),
     index: u64,
     in_bounds: Lt(nat(index), length(held.items)),
+    plain: NoMask(T),
 ) -> (
     element: Ref(T),
     same: Eq(element, at_cell(held.buf, nat(index))),

@@ -67,7 +67,6 @@ pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
             sort,
             types,
             names,
-            kept: None,
         });
     }
     Ok(term)
@@ -326,6 +325,14 @@ fn array_of_length(
     }
     match crate::memory::has_the_length(ctx, term, cells, len, origin)? {
         Length::Held => Ok(term),
+        // The list carries the proof of its length (`lang.md` 2.10).
+        Length::Proved(proof) => {
+            let form = ctx
+                .cx_mut()
+                .store_mut()
+                .add_form(lus_core::term::Form::Sized(term, proof));
+            Ok(ctx.add(Term::Form(form), origin))
+        }
         // The length that is owed, and how it fails (`lang.md` 2.10 and 3.1).
         Length::Owed(read, error) => {
             let names = ctx.names();

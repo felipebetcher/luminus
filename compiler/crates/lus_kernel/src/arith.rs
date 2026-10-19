@@ -29,7 +29,7 @@ use crate::eval::{self, binder_type, binders, closed_number, enter, eval, fresh,
 use crate::eval::{whnf, whnf_to};
 use crate::typing::{self, Context, Local};
 use crate::value::{Elim, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, depth, forms, integers, objective, size, valid};
+use crate::{Kernel, Refusal, Why, depth, formation, forms, integers, objective, size, valid};
 
 /// Checks the evidence of the decided hole `id` against its goal, closed:
 /// none is `Why::Unproved`, and evidence that does not prove the goal is
@@ -39,6 +39,33 @@ use crate::{Kernel, Refusal, Why, depth, forms, integers, objective, size, valid
 /// are terms under the locals; `G` is what the evidence proves.
 pub fn check_evidence(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<(), Refusal> {
     check_evidence_at(kernel, &Context::new(), id, &[], at)
+}
+
+/// Checks the evidence of the decided hole `id` against its closed goal,
+/// once: the hole is checked over the binders of its own goal, and wherever
+/// it stands applied, to the locals of its site or to the arguments a
+/// substitution gave them, it proves its goal at those (`lang.md` 3, "Who
+/// checks it").
+pub fn check_once(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<(), Refusal> {
+    if kernel.decided.contains(&id) {
+        return Ok(());
+    }
+    check_evidence(kernel, id, at)?;
+    kernel.decided.insert(id);
+    Ok(())
+}
+
+/// Whether the evidence of the decided hole `id` is a certificate of 3.1,
+/// which is checked once over the binders of its goal ([`check_once`]). A
+/// judgment read off the goal, of a type or of a value in hand, is decided
+/// again where the hole stands, at its arguments (`lang.md` 3).
+pub fn is_certificate(kernel: &Kernel, id: DecidedId) -> bool {
+    let store = kernel.store;
+    store
+        .decided(id)
+        .and_then(|data| data.certificate)
+        .and_then(|certificate| store.evidence(certificate))
+        .is_some_and(|evidence| matches!(evidence, Evidence::Refuted(_)))
 }
 
 /// Checks the evidence of the decided hole `id` where it stands: applied to
@@ -543,9 +570,18 @@ fn prove_goal(
                 Err(refused)
             }
         }
-        // `NoMask` (`lang.md` 4.8) is not checked here yet, so its evidence
-        // proves nothing.
-        Evidence::NoMask => Err(refused),
+        // The facts a `NoMask` goal reads are the stored hypotheses
+        // (`lang.md` 4.8).
+        Evidence::NoMask => {
+            let Some(of) = formation::no_mask_of(kernel, goal)? else {
+                return Err(refused);
+            };
+            if formation::no_mask(kernel, &scope.cx, &of, &scope.hypotheses)? {
+                Ok(())
+            } else {
+                Err(refused)
+            }
+        }
         Evidence::Depth(cases) => prove_depth(kernel, scope, goal, cases),
         // A `Kept` goal is its own evidence too: the part, the type and the
         // bytes are read again (`lang.md` 3.5).
@@ -2244,9 +2280,10 @@ impl Translation {
         }
     }
 
-    /// `size(of)`, written as `value`: the number it computes to, where the
-    /// layout of `of` computes, and an atom otherwise (`lang.md` 2.10, 3.1).
-    /// The size of an array is
+    /// `size(of)`, written as `value`: the size the layout of section 5
+    /// gives a closed type, a closed number, and an atom for any other type
+    /// (`lang.md` 2.10, 3.1). The size of an array whose element has a closed
+    /// size `k` is `k` times its length. The size of any other array is
     /// above zero exactly when its length and the size of its element are
     /// (`lang.md` 2.10, 3.1). So with `e` the term of `size(T)`, the unknown
     /// `s` of `size(Array(T, n))` has two guarded facts: `s - 1 >= 0` gives
@@ -2275,6 +2312,12 @@ impl Translation {
             },
             _ => return self.atom(kernel, value),
         };
+        // An element of a closed size `k` makes the size of the array `k`
+        // times its length (section 5).
+        if let Some(laid) = size::closed_laid(kernel, &elem)? {
+            let n = self.term(kernel, &len)?;
+            return Ok(n.times(&BigInt::from(laid.numbers().size)));
+        }
         let of_elem = Value::new(ValueKind::Global(size, vec![Elim::App(vec![elem])]));
         let e = self.term(kernel, &of_elem)?;
         let n = self.term(kernel, &len)?;

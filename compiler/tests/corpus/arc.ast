@@ -3177,6 +3177,12 @@
                   (name T))))
             (arg
               (number 1)))))
+      (binder plain
+        (type
+          (call
+            (name NoMask)
+            (arg
+              (name T)))))
       (binder above
         (type
           (call
@@ -3454,6 +3460,12 @@
                 (name T))))
           (arg
             (number 1)))))
+    (binder plain
+      (type
+        (call
+          (name NoMask)
+          (arg
+            (name T)))))
     (binder above
       (type
         (call

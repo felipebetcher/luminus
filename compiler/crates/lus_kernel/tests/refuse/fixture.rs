@@ -901,6 +901,10 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
                     let content = shift_from(b, content, by, cutoff);
                     Form::Mend(content, shift_list(b, parts, by, cutoff))
                 }
+                Form::Sized(list, proof) => Form::Sized(
+                    shift_from(b, list, by, cutoff),
+                    shift_from(b, proof, by, cutoff),
+                ),
             };
             Term::Form(b.store.add_form(form))
         }

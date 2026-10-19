@@ -1240,13 +1240,15 @@ fn every_hole_of_the_binary_search_loop_is_decided() {
         .map(|hole| &hole.goal)
         .collect();
     assert!(open.is_empty(), "these holes are not decided: {open:?}");
-    // The loop owes eleven: the bound of the vector at the entry; what the
-    // `-`, the `/` and the `+` of the midpoint owe; the index and that its
-    // cell is filled (`lang.md` 2.10); on the left the bound of the new
-    // `upper` and the decrease of the call; on the right what `mid + 1`
-    // owes, the bound and the decrease (`lang.md` 2.14 and 3.1).
+    // The loop owes twelve: the bound of the vector at the entry; what the
+    // `-`, the `/` and the `+` of the midpoint owe; the length of the
+    // content `contents(items)` given for the array of `length(items)`
+    // cells, which the printer writes `items` (`lang.md` 2.10); the index
+    // and that its cell is filled; on the left the bound of the new `upper`
+    // and the decrease of the call; on the right what `mid + 1` owes, the
+    // bound and the decrease (`lang.md` 2.14 and 3.1).
     let goals: Vec<&String> = out.iter().map(|hole| &hole.goal).collect();
-    assert_eq!(out.len(), 11, "{goals:?}");
+    assert_eq!(out.len(), 12, "{goals:?}");
 }
 
 // ---- what a decided hole stores ---------------------------------------------

@@ -1028,6 +1028,46 @@ fn a_hole_applied_in_a_branch_is_checked_with_the_refinements_of_the_branch() {
     closed.refused(lemma, Why::Evidence);
 }
 
+/// `function (n: Nat) -> Le(n, succ(n))`, refuted over its own binder:
+/// negated it is `n - (n + 1) - 1 >= 0`, a negative constant over one
+/// unknown.
+fn below_its_successor(ar: &mut Arith) -> TermId {
+    let fx = &mut ar.fx;
+    let nat = fx.nat_ty();
+    let n = fx.erased("n", nat);
+    let n_in_goal = fx.var(0);
+    let succ_n = fx.succ_of(n_in_goal);
+    let conclusion = fx.le_of(n_in_goal, succ_n);
+    let goal = fx.b.pi(&[n], conclusion);
+    let evidence = fx.read(goal, &[], unread(ends_at(0)));
+    fx.decided(goal, &[], Some(evidence))
+}
+
+#[test]
+fn a_hole_is_checked_over_its_own_binders_and_holds_at_any_arguments() {
+    // `function () -> Nat { proof: Le(3, succ(3)) = hole(3); zero }`. The
+    // certificate was found over `n`; at `3` the goal reads as a problem of
+    // no unknown, and the hole still proves it, by substitution (`lang.md`
+    // 3, "Who checks it"): a hole in a signature is used so at a call with
+    // numbers.
+    let mut ar = arith();
+    let hole = below_its_successor(&mut ar);
+    let fx = &mut ar.fx;
+    let three = fx.lit(3);
+    let proof = fx.b.app(hole, &[three]);
+    let three_again = fx.lit(3);
+    let four = fx.succ_of(three_again);
+    let three_there = fx.lit(3);
+    let proof_ty = fx.le_of(three_there, four);
+    let rest = fx.ctor(fx.zero);
+    let body = fx.b.let_in("proof", proof_ty, proof, rest);
+    let result = fx.nat_ty();
+    let ty = fx.b.pi(&[], result);
+    let value = fx.b.lam(&[], body);
+    let global = fx.define("at_three", ty, value, false);
+    ar.accepted(global);
+}
+
 // ---- the goal `Empty` ------------------------------------------------------------
 
 /// `f: function (x: Nat) -> Nat` with no body, `Two = type Two(i: Nat, j:

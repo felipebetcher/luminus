@@ -44,6 +44,10 @@ pub struct MetaStore {
     /// what is read after by this count. It goes up, and back to what it was
     /// at a mark the store is taken back to.
     taken_back: u64,
+    /// How many times a solution was given, taken back or put back. It only
+    /// goes up, so what was read of the solutions stays true while it stays
+    /// the same.
+    changes: u64,
 }
 
 /// A point in the history of a [`MetaStore`], which the store can be taken
@@ -87,6 +91,7 @@ impl MetaStore {
             return Err(CoreError::AlreadySolved);
         }
         entry.solution = Some(solution);
+        self.changes = self.changes.saturating_add(1);
         if meta.index() < self.watch {
             self.undo.push((meta, None));
         }
@@ -104,6 +109,7 @@ impl MetaStore {
         let was = entry.solution.take();
         if was.is_some() {
             self.taken_back = self.taken_back.saturating_add(1);
+            self.changes = self.changes.saturating_add(1);
         }
         if meta.index() < self.watch && was.is_some() {
             self.undo.push((meta, was));
@@ -116,6 +122,12 @@ impl MetaStore {
     /// the store is not taken back to a mark.
     pub fn taken_back(&self) -> u64 {
         self.taken_back
+    }
+
+    /// How many times a solution changed: given, taken back, or put back by
+    /// a rewind. It only goes up.
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
     /// The point the store stands at now, for [`MetaStore::rewind`]. From here
@@ -135,6 +147,7 @@ impl MetaStore {
     /// meta was given or lost since, the newest first. A mark newer than the
     /// store, which only a mark of another store can be, changes nothing.
     pub fn rewind(&mut self, mark: MetaMark) {
+        self.changes = self.changes.saturating_add(1);
         while self.undo.len() > mark.undo {
             let Some((meta, was)) = self.undo.pop() else {
                 break;
