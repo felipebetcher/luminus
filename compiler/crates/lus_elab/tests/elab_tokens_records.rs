@@ -437,6 +437,27 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused(
     );
 }
 
+/// A `Stake` has a part (`lang.md` 2.10 and 3.7): a content that holds one
+/// is cut below part 1, and the stake comes out at its part scaled by the
+/// part of the cell. A reader that holds a half reads a field and gives the
+/// half back.
+#[test]
+fn a_cut_below_part_one_of_a_content_that_holds_a_stake_scales_the_stake() {
+    let out = passes(
+        "a_cut_below_part_one_of_a_content_that_holds_a_stake_scales_the_stake",
+        "(Name) = std.ghost;\n\
+         (Stake) = std.invariant;\n\
+         pub Keeper = type (name: Name) { Keeper(count: u64, stake: Stake(name, 1/2)) };\n\
+         pub get = function (name: Name, k: Ref(Keeper(name)), old: 0 Keeper(name),\n\
+         \x20   read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
+         \x20   value = k.count;\n\
+         \x20   (got = value)\n\
+         };\n",
+    );
+    assert!(out.dump.contains("cut("), "{}", out.dump);
+    assert!(out.dump.contains("Stake(name, 1/4)"), "{}", out.dump);
+}
+
 /// A record whose field was written while another stays empty is no record
 /// yet: the whole asked there names the field that is empty (LUS4005).
 #[test]

@@ -74,6 +74,7 @@ std/prelude.lus
   set_nth: erased
   nth: erased
   nth_same: erased
+  cons_same: erased
   append_nil: erased
   append_assoc: erased
   length_append: erased

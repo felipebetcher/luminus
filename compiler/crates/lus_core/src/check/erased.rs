@@ -39,7 +39,7 @@ use super::ends::global_may_not_end;
 use super::function_type::{Reading, Step};
 use super::nosize::{SizeReason, is_hypothesis};
 use super::typing::Locals;
-use super::usage::{UsageError, check_global};
+use super::usage::{UsageError, captures_in_erased, check_global};
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
 use crate::class::{self, Class4, class_of, known_class_of};
 use crate::error::{CoreError, MAX_DEPTH};
@@ -232,6 +232,10 @@ pub fn check_group(
             Some(_) if !erased_global(info, member.id) => {
                 check_global(cx, levels, info, member.id)?
             }
+            // Nothing of an erased definition is counted, but a lambda in it
+            // is a function value all the same, and captures no fact that is
+            // not objective (`lang.md` 2.5).
+            _ if erased_global(info, member.id) => captures_in_erased(cx, levels, info, member.id)?,
             _ => Vec::new(),
         });
     }
@@ -239,9 +243,13 @@ pub fn check_group(
     for (at, member) in members.iter().enumerate() {
         // The errors of a definition that turned out erased are dropped
         // (`lang.md` 1.2). A call that is no term in its body is not one of
-        // them: it stands in code only (rule 6 of `lang.md` 1.3).
+        // them: it stands in code only (rule 6 of `lang.md` 1.3). Nor is a
+        // capture of a fact that is not objective.
         if erased_global(info, member.id) {
             let mut own = member.own.clone();
+            for one in refused.get(at).ok_or(CoreError::BadId)? {
+                own.push(one.error.clone());
+            }
             own.extend(action_in_erased(cx, member.id)?);
             reported.push((member.id, own));
             continue;
