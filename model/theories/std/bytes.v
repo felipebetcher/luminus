@@ -1,7 +1,8 @@
-(** The externs of [std/bytes.lus]: a byte and its number, the length of
-    the bytes of a value, the address of the bytes of a cell, [Unaligned],
-    and the moves between the access to a cell and the access to its bytes,
-    with the readings of [Valid], [from_bytes] and [Kept].
+(** The externs of [std/bytes.lus]: a byte and its number, an address at
+    another type, [Unaligned], and the moves between the access to a cell
+    and the access to its bytes, with the readings of [Valid], [from_bytes]
+    and [Kept]. The bytes of an integer, [low_byte] and [from_numbers], are
+    in [widths.v], with the integers.
 
     A value held by the program is its words with [ty_rep v 1], as in
     [instructions.v]. A [Byte] in a register is its byte: a number, or a
@@ -23,9 +24,15 @@ From iris.prelude Require Import options.
 Definition value_of (b : byte) : Z :=
   match b with Num n => n | Piece l k => byte_of (addr l) k end.
 
-(** [bytes_of(at)] and [value_at(raw)]: the same address, at another type. *)
+(** [bytes_of(at)] and [value_at(raw)]: the same address, at another type.
+    The library defines each as [retype] of its address, which is the same
+    location ([std/memory.v]). *)
 Definition bytes_of (l : loc) : loc := l.
 Definition value_at (l : loc) : loc := l.
+
+(** [address_as(of)]: the same location. A location has no type, and its
+    pieces name no type either. *)
+Definition address_as (l : loc) : loc := l.
 
 (** [pack(item)] and [unpack(item)]: the same value, at another type. *)
 Definition pack {A} (v : A) : A := v.
@@ -71,37 +78,11 @@ Section bytes.
   Lemma value_number n : value_of (Num n) = n.
   Proof. done. Qed.
 
-  (** [bytes_len]: the bytes of a value are as many as the size of its
-      type. The value is any value of the type, an erased one too: a value
-      of a type is well formed. *)
-  Lemma bytes_len T (v : ty_car T) : ty_wf T v → length (ty_bytes T v) = ty_size T.
-  Proof. apply ty_wf_bytes. Qed.
-
-  (** [bytes_of]: a [Ref(T)] is a [Ref(Array(Byte, size(T)))] of the same
-      number, and the bound of [T] is the bound of its bytes. *)
-  Lemma bytes_of_spec T l q ws :
-    ty_rep (ref T) l q ws ⊢
-    ty_rep (ref (array byte_ty (ty_size T))) (bytes_of l) q ws.
-  Proof. by rewrite /= Nat.mul_1_r. Qed.
-
-  (** [value_at]: the other way. *)
-  Lemma value_at_spec T l q ws :
-    ty_rep (ref (array byte_ty (ty_size T))) l q ws ⊢
-    ty_rep (ref T) (value_at l) q ws.
-  Proof. by rewrite /= Nat.mul_1_r. Qed.
-
-  (** [value_at_bytes_of], [bytes_of_value_at] and [bytes_of_address]. *)
-  Lemma value_at_bytes_of l : value_at (bytes_of l) = l.
+  (** [address_as_number] and [address_as_pieces]: the address at another
+      type has the number and the pieces of the address. *)
+  Lemma address_as_number l : addr (address_as l) = addr l.
   Proof. done. Qed.
-  Lemma bytes_of_value_at l : bytes_of (value_at l) = l.
-  Proof. done. Qed.
-  Lemma bytes_of_address l : addr (bytes_of l) = addr l.
-  Proof. done. Qed.
-
-  (** [unaligned_size] and [unaligned_align]. *)
-  Lemma unaligned_size T : ty_size (unaligned T) = ty_size T.
-  Proof. done. Qed.
-  Lemma unaligned_align T : ty_align (unaligned T) = 1%nat.
+  Lemma address_as_pieces l : pieces (address_as l) = pieces l.
   Proof. done. Qed.
 
   Local Typeclasses Transparent access owned.

@@ -262,3 +262,10 @@ Print Assumptions widths.shr_checked_spec.
 Print Assumptions widths.convert_spec.
 Print Assumptions widths.convert_checked_spec.
 Print Assumptions widths.convert_wrap_spec.
+
+(** The bytes of an integer, of [std/bytes.lus]. *)
+Print Assumptions widths.nat_low_byte.
+Print Assumptions widths.bytes_from_numbers.
+Print Assumptions widths.pattern_from_numbers.
+Print Assumptions widths.integer_bytes_num_bytes.
+Print Assumptions widths.from_numbers_decode.
