@@ -71,10 +71,10 @@ fn a_cell_that_each_branch_fills_is_full_after_the_match() {
 /// inner `match` leaves names only its scrutinee, which is in scope around
 /// the outer one, so it leaves the outer branch, and after the outer `match`
 /// the content is the `match` of its scrutinee over what each branch left
-/// (`lang.md` 2.6). The kernel refuses the read as above.
+/// (`lang.md` 2.6).
 #[test]
 fn a_cell_that_each_branch_of_a_nested_match_fills_is_full_after_the_outer_one() {
-    refused_by_the_kernel(
+    accepted(
         "pub filled = function (buf: Ref(u64), access: Access(buf, .Uninit), p: Option(u64),\n    \
          q: Option(u64)) -> (x: u64, access: Access(buf, .Uninit)) {\n    \
          match q {\n        \
@@ -89,7 +89,7 @@ fn a_cell_that_each_branch_of_a_nested_match_fills_is_full_after_the_outer_one()
 /// The same with the cell from `alloc`, freed after the read.
 #[test]
 fn a_cell_from_alloc_that_each_branch_of_a_nested_match_fills_is_full_after_it() {
-    refused_by_the_kernel(
+    accepted(
         "pub filled = function (state: Heap, p: Option(u64), q: Option(u64)) -> (x: u64, state) {\n    \
          .Some(value = (at = buf)) = memory.alloc(T = u64).made else { .None { (x = 0) } };\n    \
          match q {\n        \
