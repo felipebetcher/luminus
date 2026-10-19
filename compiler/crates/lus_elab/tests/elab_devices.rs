@@ -599,3 +599,163 @@ fn a_generic_read_takes_the_premise_and_passes_it_on() {
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
+
+// ---- a `Device` cut and mended by range and by cell (`lang.md` 4.6) -------------
+
+/// An array of four registers behind one declared value.
+const ARRAY: &str = "pub extern REGS: Ref(Array(u64, 4));\n";
+
+/// A register of an array is written at its own address: the `Device` of
+/// the array is cut at the index around the register, as an access is, and
+/// the `Device` of the range of one register is that of the register.
+/// `main` may leave the pieces.
+#[test]
+fn a_register_of_an_array_is_written_at_its_index() {
+    let text = format!(
+        "{ARRAY}\
+         pub main = function (host: Host) -> (host) {{\n\
+         \x20   device.write(at = REGS[2].ref, value = 7);\n\
+         }};\n"
+    );
+    let out = passes("a_register_of_an_array_is_written_at_its_index", &text);
+    assert!(
+        out.dump.contains("cut_device(u64, 4, REGS,"),
+        "{}",
+        out.dump
+    );
+    assert!(out.dump.contains("as_cell_device(u64,"), "{}", out.dump);
+    assert!(
+        out.dump
+            .contains("Device(u64, at_cell(u64, 4, REGS, 2), 1)"),
+        "{}",
+        out.dump
+    );
+    // A `Device` has no content: nothing is spelled.
+    assert!(!out.dump.contains("take_one("), "{}", out.dump);
+    assert!(!out.dump.contains("array_len("), "{}", out.dump);
+}
+
+/// A register is read at an index the program proves below the length,
+/// and a request for the whole array after it mends the `Device` from its
+/// pieces: the `Device` of `REGS` is whole again at the `}` of `main`.
+#[test]
+fn a_register_read_at_a_proved_index_is_mended_into_the_array() {
+    let text = format!(
+        "{ARRAY}\
+         reset = function (held: Device(REGS)) -> (held) {{\n\
+         \x20   device.write(at = REGS[0].ref, value = 0);\n\
+         }};\n\
+         peek = function (i: u64, below: Lt(nat(i), 4), held: Device(REGS)) -> (got: u64, held) {{\n\
+         \x20   seen = device.read(at = REGS[i].ref).got;\n\
+         \x20   (got = seen)\n\
+         }};\n\
+         pub main = function (host: Host) -> (host) {{\n\
+         \x20   device.write(at = REGS[2].ref, value = 7);\n\
+         \x20   i: u64 = 3;\n\
+         \x20   got = device.read(at = REGS[i].ref).got;\n\
+         \x20   last = peek(i = 1).got;\n\
+         \x20   reset();\n\
+         }};\n"
+    );
+    let out = passes(
+        "a_register_read_at_a_proved_index_is_mended_into_the_array",
+        &text,
+    );
+    assert!(
+        out.dump.contains("mend_device(u64, 4, REGS,"),
+        "{}",
+        out.dump
+    );
+    assert!(out.dump.contains("as_array_device(u64,"), "{}", out.dump);
+}
+
+/// A function takes the `Device` of a range of an array of registers and
+/// writes one register of it: the `Device` of the range is cut as the
+/// `Device` of the array is, and mended where the function gives it back.
+/// `main` cuts the range out of the `Device` of the array.
+#[test]
+fn a_function_writes_a_register_of_a_range_it_takes() {
+    let text = format!(
+        "{ARRAY}\
+         poke = function (at: Ref(Array(u64, 2)), held: Device(at)) -> (held) {{\n\
+         \x20   device.write(at = at[1].ref, value = 9);\n\
+         }};\n\
+         pub main = function (host: Host) -> (host) {{\n\
+         \x20   (piece) = memory.slice(at = REGS, from = 1, count = 2);\n\
+         \x20   poke(at = piece);\n\
+         }};\n"
+    );
+    let out = passes("a_function_writes_a_register_of_a_range_it_takes", &text);
+    assert!(out.dump.contains("cut_device(u64, 2, at,"), "{}", out.dump);
+    assert!(out.dump.contains("mend_device(u64, 2, at,"), "{}", out.dump);
+    assert!(
+        out.dump.contains("cut_device(u64, 4, REGS,"),
+        "{}",
+        out.dump
+    );
+}
+
+/// The `Device` of one register of an array does not answer for another.
+#[test]
+fn the_device_of_one_register_of_an_array_does_not_answer_for_another() {
+    let text = format!(
+        "{ARRAY}\
+         poke = function (held: Device(REGS[1].ref)) -> (held) {{\n\
+         \x20   device.write(at = REGS[2].ref, value = 0);\n\
+         }};\n"
+    );
+    fails(
+        "the_device_of_one_register_of_an_array_does_not_answer_for_another",
+        "LUS4018",
+        &text,
+    );
+}
+
+/// The array is mended from every piece: one that went elsewhere is said.
+#[test]
+fn an_array_of_registers_is_not_mended_where_a_register_is_missing() {
+    let text = format!(
+        "{ARRAY}\
+         extern keep: function (held: Device(REGS[3].ref)) -> Unit;\n\
+         lose = function (held: Device(REGS)) -> (held) {{\n\
+         \x20   keep();\n\
+         }};\n"
+    );
+    fails(
+        "an_array_of_registers_is_not_mended_where_a_register_is_missing",
+        "LUS4018",
+        &text,
+    );
+}
+
+/// A register of a block that is a cell of an array is one path, a cell
+/// and then a field: the `Device` of the array is cut at the cell, the
+/// `Device` of the cell by field, and a request for the whole array mends
+/// the block first and then the array.
+#[test]
+fn a_field_of_a_block_in_an_array_of_registers_is_cut_and_mended() {
+    let text = "pub Block = type { Block(status: u64, data: u64) };\n\
+         pub extern BANK: Ref(Array(Block, 2));\n\
+         reset = function (held: Device(BANK)) -> (held) {\n\
+         \x20   device.write(at = BANK[0].status.ref, value = 0);\n\
+         };\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   device.write(at = BANK[1].data.ref, value = 3);\n\
+         \x20   reset();\n\
+         };\n";
+    let out = passes(
+        "a_field_of_a_block_in_an_array_of_registers_is_cut_and_mended",
+        text,
+    );
+    assert!(
+        out.dump.contains("cut_device(Block, 2, BANK,"),
+        "{}",
+        out.dump
+    );
+    assert!(out.dump.contains("as_array_device(Block,"), "{}", out.dump);
+    assert!(
+        out.dump.contains("mend_device(Block, 2, BANK,"),
+        "{}",
+        out.dump
+    );
+}

@@ -641,3 +641,24 @@ fn a_read_through_the_address_of_an_element_of_a_local_array() {
         assert!(out.dump.contains("as_array(u64,"), "{}", out.dump);
     }
 }
+
+/// The address of a field of an element of a local array is one path, a
+/// cell and then a field (`lang.md` 2.10): the access to the array is cut
+/// at the cell, the access to the cell by field, and at the end of the cell
+/// of the array the record is mended first and then the array.
+#[test]
+fn a_read_through_the_address_of_a_field_of_an_element() {
+    let out = passes(
+        "a_read_through_the_address_of_a_field_of_an_element",
+        "Pair = type { Pair(x: u64, y: u64) };\n\
+         pub second = function () -> (got: u64, same: Eq(got, 4)) {\n\
+         \x20   pairs: Array(Pair, 2) = [.Pair(x = 1, y = 2), .Pair(x = 3, y = 4)];\n\
+         \x20   p = pairs[1].y.ref;\n\
+         \x20   v = p.deref;\n\
+         \x20   (got = v, same = .Refl)\n\
+         };\n",
+        &[],
+    );
+    assert!(out.dump.contains("as_cell(Pair,"), "{}", out.dump);
+    assert!(out.dump.contains("as_array(Pair,"), "{}", out.dump);
+}
