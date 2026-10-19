@@ -663,7 +663,10 @@ fn a_literal_waits_for_the_type_the_rest_of_its_definition_fixes() {
                   match x < limit { .Yes { x } .No { limit } }\n};\n";
     let errors = own_errors(narrow);
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].starts_with("LUS2015") && errors[0].contains("`u8`"), "{errors:?}");
+    assert!(
+        errors[0].starts_with("LUS2015") && errors[0].contains("`u8`"),
+        "{errors:?}"
+    );
     let unused = "pub unused = function (x: u64) -> u64 {\n    y = 5;\n    x\n};\n";
     let errors = own_errors(unused);
     assert_eq!(errors.len(), 1, "{errors:?}");
