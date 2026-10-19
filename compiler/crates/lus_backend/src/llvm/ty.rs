@@ -326,8 +326,14 @@ pub fn direct_parameter(program: &Program, ctype: CType) -> Result<String, EmitE
 
 /// The tag of a variant, as LLVM holds it. It is the one scalar of a variant
 /// with no field, and the first of one with fields.
+///
+/// Beside fields the tag is a word, as it is in memory (`lang.md` 5), even
+/// for two constructors. An `i1` there is a condition to LLVM: where each
+/// constructor is made on one side of a compare, LLVM takes the compare for
+/// the tag, and a loop that gives such a value computes it on every turn.
+/// A word tag is set once, where the value is made.
 pub fn tag_text(def: &VariantDef) -> &'static str {
-    if def.ctors.len() == 2 { BIT } else { WORD }
+    if variant_kind(def) == VariantKind::Bit { BIT } else { WORD }
 }
 
 #[cfg(test)]
@@ -392,7 +398,7 @@ mod tests {
         let program = program();
         assert_eq!(
             scalar_types(&program, Ty::Variant(VariantId::new(2))),
-            Ok(vec!["i1", "i64"])
+            Ok(vec!["i64", "i64"])
         );
         assert_eq!(scalars_of(&program, Ty::Variant(VariantId::new(2))), Ok(2));
         assert!(matches!(
@@ -477,13 +483,13 @@ mod tests {
         assert_eq!(returns_through_memory(&program, &one), Ok(false));
         assert_eq!(
             results_text(&program, &one.results).as_deref(),
-            Ok("{ i1, i64 }")
+            Ok("{ i64, i64 }")
         );
         let two = cycle(vec![option, option]);
         assert_eq!(returns_through_memory(&program, &two), Ok(true));
         assert_eq!(
             results_text(&program, &two.results).as_deref(),
-            Ok("{ i1, i64, i1, i64 }")
+            Ok("{ i64, i64, i64, i64 }")
         );
     }
 

@@ -44,7 +44,7 @@ use crate::llvm::ty::{
     no_code_across_c, result_types, results_text, returns_through_memory, scalar_types, scalars_of,
     symbol_crossings, variant_def, variant_kind,
 };
-use crate::llvm::variant::{BYTE, defined, fields_of, integer_kind, make_operands, slots_of};
+use crate::llvm::variant::{BYTE, WORD, defined, fields_of, integer_kind, make_operands, slots_of};
 use crate::llvm::{Dialect, EmitError, EmitOptions};
 use crate::rir::build::is_name;
 use crate::rir::int::{number, range};
@@ -968,7 +968,10 @@ impl<'a> Func<'a> {
         let kind = self.integer(ty, "checked")?;
         self.wants(a, ty, "checked")?;
         self.wants(b, ty, "checked")?;
-        let (tag, slot) = self.option_names(inst, option, ty)?;
+        let (word, slot) = self.option_names(inst, option, ty)?;
+        // The bit that says the operation has no result. The tag is that bit
+        // as a word, written where each path below ends.
+        let tag = self.names.take();
         let (left, right) = (self.operand(a)?, self.operand(b)?);
         let arith = match op {
             CheckedOp::Add => Some(Checked::Add),
@@ -990,6 +993,7 @@ impl<'a> Func<'a> {
                 (&left, &right),
                 (&slot, &tag),
             );
+            widen_tag(out, &tag, &word);
             return Ok(());
         }
         let bits = ty.bits().unwrap_or(64);
@@ -1004,6 +1008,7 @@ impl<'a> Func<'a> {
                 (_, false) => "lshr",
             };
             let _ = writeln!(out, "  {slot} = {name} {kind} {left}, {safe}");
+            widen_tag(out, &tag, &word);
             return Ok(());
         }
         let zero = self.names.take();
@@ -1029,6 +1034,7 @@ impl<'a> Func<'a> {
             (_, false) => "urem",
         };
         let _ = writeln!(out, "  {slot} = {name} {kind} {left}, {safe}");
+        widen_tag(out, &tag, &word);
         Ok(())
     }
 
@@ -1068,7 +1074,8 @@ impl<'a> Func<'a> {
     ) -> Result<(), EmitError> {
         let kind = self.integer(from, "convert checked")?;
         self.wants(a, from, "convert checked")?;
-        let (tag, slot) = self.option_names(inst, option, to)?;
+        let (word, slot) = self.option_names(inst, option, to)?;
+        let tag = self.names.take();
         let operand = self.operand(a)?;
         let (source_low, source_high) = range(from, from_signed);
         let (target_low, target_high) = range(to, to_signed);
@@ -1096,6 +1103,7 @@ impl<'a> Func<'a> {
         let first = outside.first().map_or("false", String::as_str);
         let second = outside.get(1).map_or("false", String::as_str);
         let _ = writeln!(out, "  {tag} = or i1 {first}, {second}");
+        widen_tag(out, &tag, &word);
         let line = self.conversion(from, from_signed, to, &operand)?;
         let _ = writeln!(out, "  {slot} = {line}");
         Ok(())
@@ -1698,9 +1706,10 @@ impl<'a> Func<'a> {
         }
     }
 
-    /// A `switch` on a variant. A variant of two constructors is an `i1` and a
-    /// `br`; one of more is an `i64` and a `switch`. An arm whose constructor
-    /// holds fields goes through an edge block of its own, which carries them.
+    /// A `switch` on a variant. A variant of two constructors and no field is
+    /// an `i1` and a `br`; any other is an `i64` and a `switch`. An arm whose
+    /// constructor holds fields goes through an edge block of its own, which
+    /// carries them.
     /// A constructor a proof ruled out has no arm and goes to a block that
     /// cannot be reached.
     fn switch(
@@ -2950,4 +2959,10 @@ fn ends(
         found.push(label);
     }
     found
+}
+
+/// The tag of a variant with fields, which is a word, from the bit that picks
+/// its constructor: 0 for constructor 0 and 1 for constructor 1.
+fn widen_tag(out: &mut String, bit: &str, tag: &str) {
+    let _ = writeln!(out, "  {tag} = zext i1 {bit} to {WORD}");
 }

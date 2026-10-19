@@ -9,8 +9,9 @@
 //! The slots follow one rule: go through the constructors in order and through
 //! the scalars of each in order; a scalar takes the first slot of its LLVM type
 //! that this constructor has not taken yet, and a new slot at the end when
-//! there is none. So `Option` of `i64` is `i1, i64`, and `A(i64) | B(ptr)` is
-//! `i1, i64, ptr`.
+//! there is none. The tag beside fields is a word
+//! ([`crate::llvm::ty::tag_text`]). So
+//! `Option` of `i64` is `i64, i64`, and `A(i64) | B(ptr)` is `i64, i64, ptr`.
 //!
 //! A niche variant ([`crate::rir::VariantDef::niche`]) has no tag and no slot:
 //! it is its one address, and null is the constructor that holds nothing.
@@ -18,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::llvm::EmitError;
-use crate::llvm::ty::variant_def;
+use crate::llvm::ty::{tag_text, variant_def};
 use crate::rir::{Program, Ty, VariantDef, VariantId};
 
 /// The LLVM type of a machine word.
@@ -27,7 +28,7 @@ pub const WORD: &str = "i64";
 /// The LLVM type of an address.
 pub const ADDRESS: &str = "ptr";
 
-/// The LLVM type of a tag of two constructors.
+/// The LLVM type of a tag of two constructors and no field.
 pub const BIT: &str = "i1";
 
 /// The LLVM type of a number of eight bits.
@@ -97,8 +98,8 @@ pub struct Slots {
 }
 
 impl Slots {
-    /// The LLVM type of the tag: an `i1` for two constructors, an `i64` for
-    /// more.
+    /// The LLVM type of the tag: an `i1` for two constructors and no field,
+    /// an `i64` otherwise.
     pub fn tag(&self) -> &'static str {
         self.tag
     }
@@ -276,7 +277,7 @@ fn assign(def: &VariantDef, done: &BTreeMap<u32, Slots>) -> Result<Slots, EmitEr
             niche: Some(niche),
         });
     }
-    let tag = if def.ctors.len() == 2 { BIT } else { WORD };
+    let tag = tag_text(def);
     let mut slots: Vec<&'static str> = Vec::new();
     // The slots of each LLVM type, in the order they were made.
     let mut of_kind: [Vec<usize>; KINDS.len()] = Default::default();
@@ -485,7 +486,7 @@ mod tests {
             ],
         }];
         let slots = slots_of(&program, VariantId::new(0)).expect("the slots");
-        assert_eq!(slots.scalar_types(), vec![BIT, OCTET, WORD, BYTE]);
+        assert_eq!(slots.scalar_types(), vec![WORD, OCTET, WORD, BYTE]);
         // A slot a constructor leaves alone holds a zero of its type.
         assert_eq!(zero_of(OCTET), "0");
         assert_eq!(zero_of(BYTE), "zeroinitializer");
@@ -567,13 +568,14 @@ mod tests {
     }
 
     #[test]
-    fn an_option_of_a_word_is_a_bit_and_a_word() {
-        assert_eq!(scalars(1), vec!["i1", "i64"]);
+    fn an_option_of_a_word_is_two_words() {
+        // The tag is a word beside a field, even of two constructors.
+        assert_eq!(scalars(1), vec!["i64", "i64"]);
     }
 
     #[test]
     fn two_constructors_of_two_types_take_a_slot_each() {
-        assert_eq!(scalars(2), vec!["i1", "i64", "ptr"]);
+        assert_eq!(scalars(2), vec!["i64", "i64", "ptr"]);
     }
 
     #[test]
@@ -595,7 +597,7 @@ mod tests {
 
     #[test]
     fn two_fields_of_one_type_take_two_slots() {
-        assert_eq!(scalars(4), vec!["i1", "i64", "i64"]);
+        assert_eq!(scalars(4), vec!["i64", "i64", "i64"]);
         let slots = slots_of(&program(), VariantId::new(4)).expect("the slots");
         assert_eq!(
             slots.ctor(0).map(<[Vec<usize>]>::to_vec),
@@ -605,7 +607,7 @@ mod tests {
 
     #[test]
     fn a_field_that_is_a_variant_is_the_scalars_of_that_variant() {
-        assert_eq!(scalars(5), vec!["i1", "i1", "i64"]);
+        assert_eq!(scalars(5), vec!["i64", "i64", "i64"]);
         let slots = slots_of(&program(), VariantId::new(5)).expect("the slots");
         // The one field of `outer` takes both scalars of the OptionI64.
         assert_eq!(
@@ -616,7 +618,7 @@ mod tests {
 
     #[test]
     fn a_code_address_is_a_slot_like_any_other_address() {
-        assert_eq!(scalars(6), vec!["i1", "ptr"]);
+        assert_eq!(scalars(6), vec!["i64", "ptr"]);
     }
 
     #[test]
@@ -757,20 +759,20 @@ mod tests {
     fn a_make_puts_its_fields_in_its_slots_and_a_zero_everywhere_else() {
         let program = program();
         let some = make_operands(&program, VariantId::new(1), 0, &[vec!["%v0".to_string()]]);
-        assert_eq!(some, Ok(vec!["false".to_string(), "%v0".to_string()]));
+        assert_eq!(some, Ok(vec!["0".to_string(), "%v0".to_string()]));
         let none = make_operands(&program, VariantId::new(1), 1, &[]);
-        assert_eq!(none, Ok(vec!["true".to_string(), "0".to_string()]));
+        assert_eq!(none, Ok(vec!["1".to_string(), "0".to_string()]));
         // The `ptr` slot of `Either` is null where `a` stands.
         let left = make_operands(&program, VariantId::new(2), 0, &[vec!["7".to_string()]]);
         assert_eq!(
             left,
             Ok(vec![
-                "false".to_string(),
+                "0".to_string(),
                 "7".to_string(),
                 "null".to_string()
             ])
         );
-        // Three constructors: the tag is the number.
+        // Three constructors: the tag is the number, as it is for two.
         let two = make_operands(
             &program,
             VariantId::new(3),
