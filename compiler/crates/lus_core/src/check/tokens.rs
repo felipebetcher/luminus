@@ -124,6 +124,9 @@ pub enum Refused {
     /// A mend with a token for that field of another type than the content
     /// of the mend gives it.
     AnotherToken(u32),
+    /// A cut or a mend of a record whose constructor the definition does not
+    /// see (`lang.md` 2.9 and 2.10).
+    NotVisible,
 }
 
 impl Refused {
@@ -137,6 +140,7 @@ impl Refused {
             Refused::CannotDie => CheckCode::CellCannotDie,
             Refused::ContentNotKnown => CheckCode::CellNotFull,
             Refused::AnotherContent(_) | Refused::AnotherToken(_) => CheckCode::ContentDiffers,
+            Refused::NotVisible => CheckCode::OpenedOutsideItsModule,
         }
     }
 
@@ -169,6 +173,10 @@ impl Refused {
             }
             Refused::AnotherToken(_) => {
                 "the token is not of the type the content of the record gives its field"
+            }
+            Refused::NotVisible => {
+                "the constructor of the record is not visible here, so its access is not cut \
+                 into its fields, nor mended from them"
             }
         }
     }
@@ -428,6 +436,43 @@ pub fn leaves_out(binders: &[Binder]) -> bool {
         }
         None => false,
     }
+}
+
+/// The one constructor of the record a cell of this type holds, read
+/// through a some-type, or `None` when it holds no record.
+pub fn record_ctor(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<CtorId>, CoreError> {
+    let mut current = ty.clone();
+    for _ in 0..MAX_DEPTH {
+        match force_at(cx, current, rec)? {
+            Value::TupleTy(closure, _) => {
+                let binders = cx
+                    .store()
+                    .telescope(closure.telescope)
+                    .ok_or(CoreError::BadId)?
+                    .to_vec();
+                if !is_some_type(cx, &binders) {
+                    return Ok(None);
+                }
+                // Which record the value is does not depend on what is left
+                // out: a variable no scope holds stands for each.
+                let (last, left) = binders.split_last().ok_or(CoreError::Malformed)?;
+                let mut env = closure.env.clone();
+                for _ in left {
+                    env = env.push(Value::var(Lvl(u32::MAX)));
+                }
+                current = eval_at(cx, &env, last.ty, rec)?;
+            }
+            Value::TypeCon(id, _) => {
+                let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+                return Ok(match decl.ctors.as_slice() {
+                    [only] => Some(*only),
+                    _ => None,
+                });
+            }
+            _ => return Ok(None),
+        }
+    }
+    Err(CoreError::TooDeep)
 }
 
 /// The record a cell of this type holds, or `None` when it holds none.
@@ -1002,15 +1047,31 @@ impl At<'_> {
         ref_of(self.cx, cell.ty, self.rec).map(Ok)
     }
 
+    /// Whether the definition being checked sees the constructor of the
+    /// record a cell of this type holds (`lang.md` 2.9): a cell of no record
+    /// has nothing to see.
+    fn sees_record(&self, ty: &Value) -> Result<bool, CoreError> {
+        Ok(match record_ctor(self.cx, ty, self.rec)? {
+            Some(ctor) => self.cx.sees(ctor),
+            None => true,
+        })
+    }
+
     /// `Cut(access)`: the shell, and what the access gives for each field.
     fn cut(&mut self, access: TermId) -> Result<Judged, CoreError> {
         let found = self.type_of(access)?;
         if let Some((ty, at, part)) = self.device(&found)? {
+            if !self.sees_record(&ty)? {
+                return Ok(Err(Refused::NotVisible));
+            }
             let fields = self.device_pieces(&ty, &at, &part)?;
             let fields = fields.into_iter().map(|(_, name, ty)| (name, ty)).collect();
             return self.tokens(fields).map(Ok);
         }
         let whole = token(self.cx, &found, self.names.access, self.rec)?;
+        if !self.sees_record(&whole.ty)? {
+            return Ok(Err(Refused::NotVisible));
+        }
         let pieces = match self.pieces(&whole)? {
             Ok(pieces) => pieces,
             Err(refused) => return Ok(Err(refused)),
@@ -1031,6 +1092,9 @@ impl At<'_> {
         // the mend of an access is given a content.
         let first = self.type_of(content)?;
         if let Some(ty) = pointee(self.cx, &first, self.rec)? {
+            if !self.sees_record(&ty)? {
+                return Ok(Err(Refused::NotVisible));
+            }
             return self.mend_device(content, &ty, parts);
         }
         let [shell, fields @ ..] = parts else {
@@ -1038,6 +1102,9 @@ impl At<'_> {
         };
         let found = self.type_of(*shell)?;
         let shell = token(self.cx, &found, self.names.shell, self.rec)?;
+        if !self.sees_record(&shell.ty)? {
+            return Ok(Err(Refused::NotVisible));
+        }
         // The content is one of the cell the shell is of.
         let found = self.type_of(content)?;
         let held = Value::TypeCon(self.names.content, Rc::from(vec![shell.ty.clone()]));

@@ -28,6 +28,7 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::signature::Visible;
 use lus_core::term::{Binder, CELL_ACCESS, CELL_AT, CELL_FRAME, PiClass, SortClass, Term, Written};
 use lus_core::testing::{Cells, Scope};
 use lus_core::value::{Env, Head, Value};
@@ -1126,6 +1127,13 @@ fn a_record_is_cut_one_field_is_written_and_it_is_mended_to_the_new_constructor(
 /// A point is cut and mended with nothing written, at that part: the mend
 /// gives back the content of the shell.
 fn cut_and_mended_as_it_was(part: fn(&mut World) -> TermId) {
+    let (w, peek) = peek_x(part);
+    w.check().accepts(peek);
+}
+
+/// `peek_x`, which cuts the access to a `Point`, reads `p.x` and mends the
+/// access as it was, in a world of its own.
+fn peek_x(part: fn(&mut World) -> TermId) -> (World, GlobalId) {
     let mut w = World::new();
     let (u64_ty, point) = (w.c.u64_ty, w.ty(w.point));
     let mut body = Body::default();
@@ -1168,6 +1176,37 @@ fn cut_and_mended_as_it_was(part: fn(&mut World) -> TermId) {
     let given = w.holds(point, p, old, at_part);
     let value = w.gives("access", given, whole);
     let peek = w.define("peek_x", body, result, value);
+    (w, peek)
+}
+
+/// A record is cut and mended only where its constructor is visible
+/// (`lang.md` 2.9 and 2.10): `peek_x` of module 1 does not see the
+/// constructor of a `Point` that only module 0 sees, so neither its cut nor
+/// its mend stands, and module 0 does.
+#[test]
+fn a_record_whose_constructor_is_not_visible_is_not_cut() {
+    let (mut w, peek) = peek_x(|w| w.c.b.whole());
+    let point_of = w.point_of;
+    ok(w.c
+        .b
+        .signature
+        .set_ctor_visible(point_of, Visible::Module(0)));
+    ok(w.c.b.signature.set_module(peek, 1));
+    // The cut and the mend are each refused.
+    let checked = w.check();
+    let errors = checked.errors_of(peek);
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+    for error in errors {
+        assert_eq!(error.code, Refused::NotVisible.code());
+        assert_eq!(error.notes, vec![Refused::NotVisible.text()]);
+    }
+    let (mut w, peek) = peek_x(|w| w.c.b.whole());
+    let point_of = w.point_of;
+    ok(w.c
+        .b
+        .signature
+        .set_ctor_visible(point_of, Visible::Module(0)));
+    ok(w.c.b.signature.set_module(peek, 0));
     w.check().accepts(peek);
 }
 

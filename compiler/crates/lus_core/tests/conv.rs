@@ -881,10 +881,11 @@ fn two_calls_with_convertible_arguments_are_decided_without_unfolding() {
 }
 
 #[test]
-fn two_calls_with_other_arguments_are_decided_by_the_second_attempt() {
+fn two_calls_of_one_constant_compare_their_arguments_as_far_as_each_takes() {
     let mut p = Prelude::new(true);
     // add(add(zero, a), b) against add(a, b): the arguments are not the same
-    // until the inner call is unfolded.
+    // until the inner call is unfolded, which the comparison of the
+    // arguments does, with the two outer calls left as they are.
     let zero = p.b.ctor(p.zero);
     let a = p.b.var(1);
     let inner = p.call(p.add, &[zero, a]);
@@ -896,12 +897,7 @@ fn two_calls_with_other_arguments_are_decided_by_the_second_attempt() {
 
     let mut run = Run::of(p);
     let (left, right) = (run.value(left, 2), run.value(right, 2));
-    let before = run.cx.forces();
     assert_eq!(run.both_ways(2, &left, &right), "equal");
-    assert!(
-        run.cx.forces() > before,
-        "the second attempt should have unfolded"
-    );
 }
 
 #[test]
@@ -2375,4 +2371,61 @@ mod machine {
             self.p.b.proj(term, 0, "value")
         }
     }
+}
+
+// ---- lazy unfolding ---------------------------------------------------------
+
+/// `twice(n) = add(n, n)` and `same(n) = n`, and the two values `twice`
+/// nested `depth` times around `a` and around `same(a)`.
+fn nested_twice(depth: u32) -> (Run, Value, Value, GlobalId) {
+    let mut p = Prelude::new(true);
+    let nat = p.nat_ty;
+    let n = p.b.binder(Mark::Many, "n", nat);
+    let (a, b) = (p.b.var(0), p.b.var(0));
+    let body = p.call(p.add, &[a, b]);
+    let lam = p.b.lam(&[n], body);
+    let n = p.b.binder(Mark::Many, "n", nat);
+    let ty = p.b.pi(&[n], nat);
+    let twice =
+        p.b.declare_global("twice", ty, Some(lam), Unfold::Transparent, GlobalKind::Def);
+    let n = p.b.binder(Mark::Many, "n", nat);
+    let body = p.b.var(0);
+    let lam = p.b.lam(&[n], body);
+    let n = p.b.binder(Mark::Many, "n", nat);
+    let ty = p.b.pi(&[n], nat);
+    let same =
+        p.b.declare_global("same", ty, Some(lam), Unfold::Transparent, GlobalKind::Def);
+    let mut left = p.b.var(0);
+    let a = p.b.var(0);
+    let mut right = p.call(same, &[a]);
+    for _ in 0..depth {
+        left = p.call(twice, &[left]);
+        right = p.call(twice, &[right]);
+    }
+    let mut run = Run::of(p);
+    let (left, right) = (run.value(left, 1), run.value(right, 1));
+    (run, left, right, twice)
+}
+
+/// Two calls of one constant are compared by their arguments before either
+/// unfolds, each argument as far as it takes, so a body that names its
+/// argument twice does not double the work at each call: sixteen calls deep,
+/// a budget of ten thousand calls decides them. Compared by their unfolded
+/// bodies, the work doubled at each call.
+#[test]
+fn nested_calls_that_differ_by_unfolding_are_decided_by_their_arguments() {
+    let (mut run, left, right, _) = nested_twice(16);
+    run.cx.set_work(10_000);
+    assert_eq!(kind(&run.convert(1, &left, &right)), "equal");
+    assert_eq!(kind(&run.convert(1, &right, &left)), "equal");
+}
+
+/// Of two calls of two constants the higher unfolds first: `twice(a)`
+/// against `add(a, a)` unfolds `twice`, and meets `add` as it is.
+#[test]
+fn the_higher_of_two_constants_unfolds_first() {
+    let (run, _, _, twice) = nested_twice(0);
+    let store = run.cx.store();
+    let signature = run.cx.signature();
+    assert!(signature.height(store, twice) > signature.height(store, run.p.add));
 }

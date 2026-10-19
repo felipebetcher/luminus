@@ -124,6 +124,9 @@ pub enum CheckCode {
     /// LUS4021: a call that is no term stands where no code is: in a type,
     /// in an erased position, in an erased function.
     ActionNotInCode,
+    /// LUS4022: the access to a record is cut or mended, or a fact read
+    /// through its field, where its constructor is not visible.
+    OpenedOutsideItsModule,
     /// LUS4024: something that runs, past one atomic instruction, while an
     /// `.Atomic` or a `.Sequential` invariant is open.
     MoreThanOneInstruction,
@@ -159,6 +162,7 @@ impl CheckCode {
             CheckCode::CellCannotDie => 4006,
             CheckCode::AccessNotWhole => 4019,
             CheckCode::ActionNotInCode => 4021,
+            CheckCode::OpenedOutsideItsModule => 4022,
             CheckCode::MoreThanOneInstruction => 4024,
             CheckCode::CapturesAFact => 4028,
             CheckCode::NotOfSequentialInvariant => 4029,

@@ -738,6 +738,7 @@ impl<'c, 's> Run<'c, 's> {
                 }
                 Term::Let(id) => {
                     let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
+                    self.end_of_let(&vars, data.value)?;
                     let slot = if let Some(cell) = self.cell_of_let(&vars, data.value, data.ty)? {
                         cell
                     } else if self.waits(data.written, data.ty, &vars)? {
@@ -841,11 +842,28 @@ impl<'c, 's> Run<'c, 's> {
         let Some(Term::Form(form)) = self.cx.store().term(value) else {
             return Ok(None);
         };
-        if !matches!(self.cx.store().form(form), Some(crate::term::Form::Cell(_))) {
+        let Some(crate::term::Form::Cell(cell)) = self.cx.store().form(form) else {
             return Ok(None);
-        }
+        };
+        let cell = self.lazy(vars, cell)?;
         let env = self.env_for(vars, ty)?;
-        Ok(Some(Slot::Ready(self.new_cell(env, ty)?)))
+        Ok(Some(Slot::Ready(self.new_cell(env, cell, ty)?)))
+    }
+
+    /// The end of the cell of a local, when the value of a binding is one:
+    /// the cell leaves the checker's memory (`lang.md` 2.10 and 2.15). The
+    /// binding itself is taken as any other.
+    #[inline(never)]
+    fn end_of_let(&mut self, vars: &Vars, value: TermId) -> Result<(), Stop> {
+        let Some(Term::Form(form)) = self.cx.store().term(value) else {
+            return Ok(());
+        };
+        let Some(crate::term::Form::End(frame, _)) = self.cx.store().form(form) else {
+            return Ok(());
+        };
+        let frame = self.eval(vars, frame)?;
+        let frame = self.whnf(frame)?;
+        self.end_frame(&frame)
     }
 
     /// `[a, b]` that runs: the list of its elements, each one run.
@@ -1187,7 +1205,11 @@ impl<'c, 's> Run<'c, 's> {
                 // a machine operation, and it is the better name for it.
                 for arg in &args {
                     match arg {
-                        Slot::Ready(Value::Rigid(Head::Var(level), _)) => {
+                        // A symbol of the checker's memory is no variable
+                        // of the scope: the function is what has no equation.
+                        Slot::Ready(Value::Rigid(Head::Var(level), _))
+                            if !memory::is_symbol(*level) =>
+                        {
                             return Err(Stop::Stuck(Stuck::Var(*level)));
                         }
                         // A declared value is a symbol whose value only the
@@ -1527,6 +1549,8 @@ impl<'c, 's> Run<'c, 's> {
     /// The head a stuck value stopped at.
     fn stuck_at(&self, value: &Value) -> Result<Stuck, Stop> {
         match value {
+            // An address inside a cell of the checker's memory.
+            _ if self.inside_memory(value) => Ok(Stuck::Memory),
             Value::Rigid(Head::Var(level), _) if memory::is_symbol(*level) => Ok(Stuck::Memory),
             Value::Rigid(Head::Var(level), _) => Ok(Stuck::Var(*level)),
             Value::Rigid(Head::Global(id), _) => {
@@ -1592,6 +1616,9 @@ impl<'c, 's> Run<'c, 's> {
                 Ok(())
             }
             other => {
+                if self.inside_memory(&other) {
+                    return Err(Stop::Stuck(Stuck::Memory));
+                }
                 // An address inside static memory is a symbol and a constant
                 // offset (`lang.md` 2.15): `at_cell` is read as it is
                 // written, before it unfolds.
@@ -1619,9 +1646,7 @@ impl<'c, 's> Run<'c, 's> {
     /// is erased and captured freely.
     fn captured(&mut self, value: Value, todo: &mut Vec<Look>) -> Result<(), Stop> {
         match value {
-            Value::Rigid(Head::Var(level), _) if memory::is_symbol(level) => {
-                Err(Stop::Stuck(Stuck::Memory))
-            }
+            ref other if self.inside_memory(other) => Err(Stop::Stuck(Stuck::Memory)),
             Value::Rigid(Head::Var(level), _) => {
                 if self.runs(level)? {
                     return Err(Stop::Stuck(Stuck::Var(level)));

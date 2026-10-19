@@ -4295,9 +4295,18 @@ the checker runs code as the program would: a call that is no term (rule 6 of
 1.3) is run there, in the order of its block, and still stands in no type. For
 that the checker has memory of its own: cells, addresses and their tokens, with
 the layouts of the target (section 5). The allocators of `memory.lus`, `alloc`,
-`alloc_array`, `resize_array`, `free` and `free_array`, and the functions of a
-read and a write, have equations there, as the externs of `machine.lus` have on
-literals, so `Vec`, and an allocator written in Luminus, run there unchanged.
+`alloc_array`, `resize_array`, `free` and `free_array`, the functions of a
+read and a write, `move_array`, `index`, `slice` and `alloca` have equations
+there, as the externs of `machine.lus` have on literals, so `Vec`, and an
+allocator written in Luminus, run there unchanged. The address of a field,
+and the address `index` or `slice` gives, is a place inside a cell of the
+checker's memory, and a read or a write through it reaches that place. An
+allocation there never fails: one past the bound of the memory cuts the
+evaluation short (LUS9005). A cell ends where the program ends it, the cell of
+a local at the `}` of its scope and an allocation at its `free`, and what it
+held no longer counts against the bound. A cell there holds a value, not
+bytes: `retype`, and every view of a cell as its bytes, which is one, have no
+equation there, and a `const` that reaches one is stuck at it.
 `memory.checker_heap` is a function the checker runs that gives the `Heap` of
 the checker's `malloc`, and `memory.close_checker_heap` takes it back
 (section 4.2). Tokens
@@ -4330,7 +4339,11 @@ entry = table.ref;                      // the address of the table in static da
 ```
 
 `const e` still calls any function in the checker, once, where the program
-asks. A function with a `const` result is one that only the checker runs. A
+asks. A function with a `const` result is one that only the checker runs.
+A local function written with a `const` result is one too: each call of it
+runs in the checker, by the rules above, and its binding is no action,
+whatever its body does, since the body runs only there. A variable of the
+program that it captures stops the call there (LUS2029). A
 function whose result is a type is the checker's already (section 2.5), and its
 body may use the checker's memory the same way.
 
@@ -4361,8 +4374,8 @@ section with no variable of the program in scope, and section 2.2 states them.
   treats specially (section 2.11). Equality changes with them: the `nat` of a sum of two
   literals and the literal of the sum are equal by computation, not by the
   equation of the call.
-- The allocators and the functions of a read and a write run in the checker's
-  memory, as above.
+- The allocators, the functions of a read and a write, `move_array`, `index`,
+  `slice` and `alloca` run in the checker's memory, as above.
 - Any other declared function has no equation and never reduces. A `const` that
   reaches it is stuck at it, and a closed call of it in code that runs runs.
   Whether a call reduces is read off signatures and never off a body.

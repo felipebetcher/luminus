@@ -203,10 +203,15 @@ pub fn check_global(
     id: GlobalId,
 ) -> Result<Vec<UsageError>, CoreError> {
     let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
-    match decl.body {
+    // The body sees the constructors of its own module and the exported
+    // ones (`lang.md` 2.9).
+    let before = cx.set_here(cx.signature().module(id));
+    let checked = match decl.body {
         Some(body) => check_typed(cx, levels, info, body, Some(decl.ty)),
         None => Ok(Vec::new()),
-    }
+    };
+    cx.set_here(before);
+    checked
 }
 
 /// LUS4028 in the body of an erased definition. Nothing of it is counted,
@@ -222,10 +227,12 @@ pub fn captures_in_erased(
     let Some(body) = decl.body else {
         return Ok(Vec::new());
     };
+    let before = cx.set_here(cx.signature().module(id));
     let mut walk = Walk::new(cx, levels, info);
     let walked = walk.facts_in(body, 0);
     let errors = walk.errors;
     cx.leave_program(Lvl(0));
+    cx.set_here(before);
     walked?;
     Ok(errors)
 }
@@ -2409,9 +2416,10 @@ impl<'a> Walk<'a> {
                 let Some(given) = args.get(..params) else {
                     return Ok(());
                 };
-                // A constructor that refines an index takes no path
-                // (`lang.md` 2.10).
-                if !ctor.result_indices.is_empty() {
+                // A constructor that refines an index takes no path, and
+                // nor does one the definition does not see (`lang.md` 2.10
+                // and 2.9).
+                if !ctor.result_indices.is_empty() || !self.cx.sees(*only) {
                     return Ok(());
                 }
                 (Env::empty().extend(given.iter().cloned()), ctor.fields)

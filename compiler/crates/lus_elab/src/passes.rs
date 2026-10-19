@@ -528,6 +528,7 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::CellNotFull => codes::CELL_NOT_FULL,
         CheckCode::CellCannotDie => codes::CELL_CANNOT_DIE,
         CheckCode::ActionNotInCode => codes::ACTION_WHERE_NOTHING_IS_COUNTED,
+        CheckCode::OpenedOutsideItsModule => codes::OPENED_OUTSIDE_ITS_MODULE,
         CheckCode::MoreThanOneInstruction => {
             codes::MORE_THAN_ONE_INSTRUCTION_UNDER_AN_ATOMIC_INVARIANT
         }
