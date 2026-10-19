@@ -377,6 +377,7 @@ table! {
     BytesKept: "bytes" "Kept" Global => kept;
     BytesNumbers: "bytes" "numbers" Global => numbers;
     BytesToBytes: "bytes" "to_bytes" Global => to_bytes;
+    BytesContentBytes: "bytes" "content_bytes" Global => content_bytes;
     BytesNumber: "bytes" "number" Global => byte_number;
     BytesPiece: "bytes" "piece" Global => byte_piece;
     BytesIntegerBytes: "bytes" "integer_bytes" Global => integer_bytes;

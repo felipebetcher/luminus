@@ -1598,8 +1598,10 @@ fn read_closed(kernel: &mut Kernel, value: &Value) -> Result<Option<BigUint>, Re
                 }
                 unfolded
             }
-            // A local function called, `self` of a definition among them, is
-            // read by what it computes to.
+            // A loop or a local function called on closed arguments, `self`
+            // of a definition among them, is read by what it computes to
+            // (`lang.md` 1.3, 2.14). One `whnf` leaves no call of a `Fix`
+            // that could still turn.
             ValueKind::Fix(..) if reducible(kernel, &at) => {
                 let unfolded = whnf(kernel, &at)?;
                 if matches!(unfolded.kind(), ValueKind::Fix(..)) {

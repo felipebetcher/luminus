@@ -755,6 +755,20 @@ impl Case {
     pub fn accepted(&self) {
         assert_eq!(self.fx.run(&self.info), Ok(()));
     }
+
+    /// The kernel refuses the case's global for that reason, at whatever
+    /// place.
+    pub fn refused_for(&self, why: Why) {
+        match self.fx.run(&self.info) {
+            Ok(()) => panic!("the kernel said yes, and should refuse with {why:?}"),
+            Err(refusals) => assert!(
+                refusals
+                    .iter()
+                    .any(|refusal| refusal.global == self.global && refusal.why == why),
+                "the kernel should refuse with {why:?}, and said {refusals:?}"
+            ),
+        }
+    }
 }
 
 // ---- a count that runs -----------------------------------------------------

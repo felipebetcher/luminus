@@ -20,22 +20,6 @@ fn accepted(text: &str) -> Out {
     out
 }
 
-/// A program the checker accepts and the kernel refuses, as it refuses a
-/// read of a cell whose content is a `match`.
-fn refused_by_the_kernel(text: &str) -> Out {
-    let out = run(text);
-    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
-    assert_eq!(
-        out.kernel,
-        vec![READ_OF_A_MATCH.to_string()],
-        "{}",
-        out.dump
-    );
-    out
-}
-
-const READ_OF_A_MATCH: &str = "Mismatch at ``";
-
 const EXIT: &str = "(exit, abort) = std.effects;\n";
 
 #[test]
@@ -70,11 +54,11 @@ fn a_block_inside_an_expression_writes_a_local_read_beside_it() {
 }
 
 /// The content after the `match` is `.Init` of the `match` of the scrutinee
-/// over what each branch wrote. The kernel refuses a read of a cell whose
-/// content holds a `match` (`lang.md` 4.6 says it reads it).
+/// over what each branch wrote, and a read of the cell reads it (`lang.md`
+/// 4.6).
 #[test]
 fn a_cell_that_each_branch_fills_is_full_after_the_match() {
-    refused_by_the_kernel(
+    accepted(
         "pub filled = function (buf: Ref(u64), access: Access(buf, .Uninit), p: Option(u64))\n    \
          -> (x: u64, access: Access(buf, .Uninit)) {\n    \
          match p { .Some { mut buf.deref = 1; } .None { mut buf.deref = 3; } };\n    \

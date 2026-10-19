@@ -20,6 +20,7 @@ pub Eq = type (T: Type, left: T, right: T) {
 };
 pub Flag = * type { pub Yes, pub No };
 pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };
+pub extern Array: function (T: 1 Type, n: Nat) -> 1 Type;
 ";
 
 /// The machine: the integer types as `machine.lus` declares them, and a
@@ -246,16 +247,19 @@ fn both_refuse(name: &str, text: &str) {
     assert_eq!(judged(text), expected, "{text}");
 }
 
-/// The kernel refuses `name`, and nothing else, for a call that runs and
-/// takes or gives an `Opened`. The checker gives LUS4024 there, and once
-/// more for each of `leave` and `finish`, which run with an `Opened` in the
-/// result or among the binders: it refuses such a function where it is
-/// declared (`lang.md` 4.8), and the kernel only where it is called.
+/// Both refuse `name` for a call that runs and takes or gives an
+/// `Opened`, and each of `leave` and `finish`, which run with an `Opened`
+/// in the result or among the binders: such a function is refused where it
+/// is declared too (`lang.md` 4.8).
 #[track_caller]
 fn both_refuse_the_call(name: &str, text: &str) {
     let expected = (
         vec!["LUS4024".to_string(); 3],
-        vec![(name.to_string(), Why::Atomic)],
+        vec![
+            ("leave".to_string(), Why::Atomic),
+            ("finish".to_string(), Why::Atomic),
+            (name.to_string(), Why::Atomic),
+        ],
     );
     assert_eq!(judged(text), expected, "{text}");
 }
@@ -617,4 +621,15 @@ fn a_call_that_runs_and_takes_an_opened_is_refused() {
             binders(".Atomic")
         ),
     );
+}
+
+/// A list literal is no instruction and stands while the invariant is open
+/// (`lang.md` 4.8).
+#[test]
+fn a_list_literal_stands_while_an_invariant_is_open() {
+    both_accept(&around(
+        ".Atomic",
+        "\x20   pair: Array(u64, .Succ(.Succ(.Zero))) = [cell, cell];\n\
+         \x20   (value = found, inside = after) = load(at = cell, inside = held);\n",
+    ));
 }

@@ -674,6 +674,8 @@ pub struct Builtins {
     pub numbers: Option<GlobalId>,
     /// `to_bytes` of `bytes.lus`, the bytes that a value is.
     pub to_bytes: Option<GlobalId>,
+    /// `content_bytes` of `bytes.lus`, the bytes of the content of a cell.
+    pub content_bytes: Option<GlobalId>,
     /// `number` of `bytes.lus`, the byte that is a number.
     pub byte_number: Option<GlobalId>,
     /// `piece` of `bytes.lus`, one byte of an address.
