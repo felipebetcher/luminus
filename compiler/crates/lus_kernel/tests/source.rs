@@ -764,7 +764,10 @@ fn accepted(text: &str) {
 // ---- an action is not a term ----------------------------------------------------
 
 #[test]
-fn an_instance_listed_as_an_action_is_where_the_checkers_differ() {
+fn the_kernel_lists_no_instance_as_an_action() {
+    // An instance is a constructor applied to the names of functions: it
+    // calls nothing, so it is no action (rule 6 of `lang.md` 1.3), and both
+    // checkers accept the library.
     assert_eq!(kernel_says(""), Vec::new());
 }
 
@@ -798,7 +801,9 @@ fn a_type_applied_to_an_instance_that_holds_actions_stands_in_a_type() {
 }
 
 #[test]
-fn an_erased_function_given_an_instance_is_where_the_checkers_differ() {
+fn an_erased_function_is_given_an_instance_that_holds_actions() {
+    // The instance is a term (rule 6 of `lang.md` 1.3), so it stands where
+    // nothing runs.
     accepted(
         "pub Kept = function (id: Region, K: Keeper(id)) -> 0 Type { Eq(K, K) };\n\
          pub kept = function (same: Kept(odd)) -> Nat { .Zero };\n",
@@ -806,7 +811,9 @@ fn an_erased_function_given_an_instance_is_where_the_checkers_differ() {
 }
 
 #[test]
-fn the_state_of_an_instance_is_where_the_checkers_differ() {
+fn the_state_of_an_instance_is_the_type_it_was_given() {
+    // A field of an instance computes to what the constructor was given
+    // (`lang.md` 2.4).
     assert_eq!(
         kernel_says("pub same: Eq(memory.malloc.State, memory.Heap) = .Refl;\n"),
         Vec::new()

@@ -18,22 +18,33 @@ struct Refused {
     definition: String,
 }
 
-/// Runs `lus check --format json` with the library and the examples as the
-/// roots, as the programs that are built are checked, and gives the refusals
-/// of the kernel it reports.
-fn refusals(paths: &[PathBuf]) -> Vec<Refused> {
+/// One run of `lus check`: the directory that is the root `std`, and the
+/// files given.
+struct Run {
+    std: PathBuf,
+    inputs: Vec<PathBuf>,
+}
+
+/// Runs `lus check --format json` with `std` and the examples as the roots,
+/// as the programs that are built are checked, and gives the refusals of the
+/// kernel it reports, or the other errors when the checker reports any: a
+/// program the checker refuses is not one the kernel is asked about.
+fn refusals(run: &Run) -> Result<Vec<Refused>, Vec<String>> {
     let repo = lus_testkit::repo_root();
-    let std = repo.join("std");
     let mut args = vec![
         "check".to_string(),
         "--root".to_string(),
-        format!("std={}", std.to_string_lossy()),
+        format!("std={}", run.std.to_string_lossy()),
         "--root".to_string(),
         format!("examples={}", repo.join("examples").to_string_lossy()),
         "--format".to_string(),
         "json".to_string(),
     ];
-    args.extend(paths.iter().map(|path| path.to_string_lossy().into_owned()));
+    args.extend(
+        run.inputs
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned()),
+    );
     let mut out = Vec::new();
     let mut err = Vec::new();
     let status = lus_cli::run(&args, &mut out, &mut err);
@@ -60,14 +71,15 @@ fn refusals(paths: &[PathBuf]) -> Vec<Refused> {
             definition: definition.to_string(),
         });
     }
-    // Any other error means the file is not one the checker accepts, and so
-    // not one the kernel is asked about.
-    let others: Vec<&str> = out
+    let others: Vec<String> = out
         .lines()
         .filter(|line| line.contains("\"code\"") && !line.contains("LUS7001"))
+        .map(str::to_string)
         .collect();
-    assert!(others.is_empty(), "{args:?}:\n{}", others.join("\n"));
-    found
+    match others.is_empty() {
+        true => Ok(found),
+        false => Err(others),
+    }
 }
 
 /// The files of `dir` whose name is `name`, one level down, in order.
@@ -94,42 +106,114 @@ fn sources(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// A step of the ladder as the prelude it is a prefix of: the file
+/// `prelude.lus` of a directory that is the root `std`, so that it is the
+/// module `std.prelude` and imports nothing, as `lus_elab/tests/ladder.rs`
+/// reads it.
+fn ladder_step(step: &Path) -> Run {
+    let name = step
+        .file_stem()
+        .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+    let std = std::env::temp_dir()
+        .join(format!("lus-kernel-ladder-{}-{name}", std::process::id()))
+        .join("std");
+    std::fs::create_dir_all(&std)
+        .unwrap_or_else(|error| panic!("cannot make {}: {error}", std.display()));
+    let prelude = std.join("prelude.lus");
+    std::fs::copy(step, &prelude)
+        .unwrap_or_else(|error| panic!("cannot copy {}: {error}", step.display()));
+    Run {
+        std,
+        inputs: vec![prelude],
+    }
+}
+
+/// The cases of `holes/ok` the checker does not accept yet, each with what
+/// it waits for. The test asserts that the checker still refuses each, so a
+/// case that starts checking is seen here.
+const WAITS: &[(&str, &str)] = &[
+    (
+        "a_binding_of_a_runtime_value_is_no_constant",
+        A_CONST_OF_TWO_LITERALS,
+    ),
+    (
+        "a_call_into_a_cycle_that_reaches_an_extern",
+        A_CONST_OF_TWO_LITERALS,
+    ),
+    ("a_const_in_runtime_code", A_CONST_OF_TWO_LITERALS),
+    ("const_scan", A_CONST_OF_TWO_LITERALS),
+];
+
+/// What a case that writes `const { 4000 + 96 }` waits for (`lang.md` 2.11
+/// and 2.15).
+const A_CONST_OF_TWO_LITERALS: &str = "an operator on two literals to take an integer type: the \
+     checker answers LUS2002";
+
 /// Every run of the corpus: the library with the examples, then each program
-/// on its own.
-fn corpus() -> Vec<Vec<PathBuf>> {
+/// on its own, each with whether it waits (an entry of [`WAITS`]).
+fn corpus() -> Vec<(Run, bool)> {
     let repo = lus_testkit::repo_root();
     let tests = repo.join("compiler").join("tests");
-    let mut runs = vec![vec![repo.join("std"), repo.join("examples")]];
+    let std = repo.join("std");
+    let alone = |path: PathBuf| Run {
+        std: std.clone(),
+        inputs: vec![path],
+    };
+    let mut runs = vec![(
+        Run {
+            std: std.clone(),
+            inputs: vec![repo.join("std"), repo.join("examples")],
+        },
+        false,
+    )];
     runs.extend(
         each(&tests.join("build"), "main.lus")
             .into_iter()
-            .map(|path| vec![path]),
+            .map(|path| (alone(path), false)),
     );
-    runs.extend(
-        each(&tests.join("holes").join("ok"), "main.lus")
-            .into_iter()
-            .map(|path| vec![path]),
-    );
+    for path in each(&tests.join("holes").join("ok"), "main.lus") {
+        let case = path
+            .parent()
+            .and_then(Path::file_name)
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let waits = WAITS.iter().any(|(name, _)| *name == case);
+        runs.push((alone(path), waits));
+    }
     runs.extend(
         sources(&tests.join("elab").join("ladder"))
-            .into_iter()
-            .map(|path| vec![path]),
+            .iter()
+            .map(|step| (ladder_step(step), false)),
     );
     runs
 }
 
 #[test]
-#[ignore = "waits for the checker to accept the whole corpus: `const { 4000 + 96 }` in four \
-            cases of `holes/ok` gives the operands no type (lang.md 2.2, 2.15), and the steps \
-            of the ladder write a literal where a `Nat` is due (lang.md 2.11)"]
 fn the_kernel_refuses_nothing_the_checker_accepts() {
     let runs = corpus();
     assert!(runs.len() > 60, "the corpus is {} runs", runs.len());
-    let mut all: Vec<Refused> =
-        lus_testkit::with_big_stack(|| runs.iter().flat_map(|paths| refusals(paths)).collect());
+    let mut all: Vec<Refused> = Vec::new();
+    lus_testkit::with_big_stack(|| {
+        for (run, waits) in &runs {
+            match (refusals(run), waits) {
+                (Ok(found), false) => all.extend(found),
+                (Err(_), true) => {}
+                (Ok(_), true) => panic!("{:?} checks now: take it out of WAITS", run.inputs),
+                (Err(errors), false) => panic!("{:?}:\n{}", run.inputs, errors.join("\n")),
+            }
+        }
+    });
     all.sort();
     all.dedup();
     assert!(all.is_empty(), "the kernel refuses {all:?}");
+}
+
+#[test]
+fn every_case_that_waits_is_a_case_of_holes_ok() {
+    let tests = lus_testkit::repo_root().join("compiler").join("tests");
+    for (case, _) in WAITS {
+        let path = tests.join("holes").join("ok").join(case).join("main.lus");
+        assert!(path.is_file(), "{case} is in WAITS and is no case");
+    }
 }
 
 /// The milliseconds of one lap of `--timings`.

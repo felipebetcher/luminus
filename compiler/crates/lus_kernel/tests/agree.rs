@@ -20,7 +20,7 @@ use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConI
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{FixKind, PiClass, SOME_VALUE, SortClass, Term, Unfold};
+use lus_core::term::{FixKind, PiClass, SOME_VALUE, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Builder, Prelude};
 use lus_core::value::{Env as CoreEnv, Value as CoreValue};
 use lus_kernel::conv::conv;
@@ -994,24 +994,49 @@ fn one_function(
     (p, f, globals)
 }
 
-/// The checker's usage pass over the bodies of `globals` that run: true when
-/// it refuses one. An erased body is not counted at runtime (`lang.md` 1.2).
+/// `Coin = tracked type { Coin }` and `join: function (a: Coin, b: Coin)
+/// -> Coin`, an extern that takes two tokens and so is an action by its type
+/// (rule 6 of `lang.md` 1.3).
+fn coins(p: &mut Prelude) -> (TypeConId, GlobalId) {
+    let coin = p.b.declare_type_of("Coin", &[], &[], Some(Class::Tracked));
+    p.b.declare_ctor(coin, "Coin", &[], &[]);
+    let coin_ty = p.b.type_con(coin);
+    let a = p.b.written(Written::None, "a", coin_ty);
+    let b = p.b.written(Written::None, "b", coin_ty);
+    let ty = p.b.pi(&[a, b], coin_ty);
+    let join =
+        p.b.declare_global("join", ty, None, Unfold::Transparent, GlobalKind::Extern);
+    (coin, join)
+}
+
+/// [`answers`] with the table of actions the checker fills over `globals`.
+fn acting(cx: &mut Cx, add: GlobalId, globals: &[GlobalId]) -> CheckInfo {
+    let mut info = answers(cx, add);
+    info.action = vec![false; cx.signature().global_count() as usize];
+    for id in globals {
+        lus_core::check::action::fill_actions(cx, &[*id], &mut info)
+            .unwrap_or_else(|error| panic!("{error}"));
+    }
+    info
+}
+
+/// The checker's usage pass over the bodies of `globals` that run, each
+/// under its declared type, which says at which class its result is held:
+/// true when it refuses one. An erased body is not counted at runtime
+/// (`lang.md` 1.2).
 fn usage_refuses(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
     globals: &[GlobalId],
 ) -> bool {
-    use lus_core::check::usage::check_body;
+    use lus_core::check::usage::check_global;
     let mut refuses = false;
     for id in globals {
         if info.erased.get(id.index() as usize) == Some(&lus_core::check::Kind::Erased) {
             continue;
         }
-        let Some(body) = cx.signature().global(*id).and_then(|decl| decl.body) else {
-            continue;
-        };
-        let errors = check_body(cx, levels, info, body).unwrap_or_else(|error| panic!("{error}"));
+        let errors = check_global(cx, levels, info, *id).unwrap_or_else(|error| panic!("{error}"));
         refuses |= !errors.is_empty();
     }
     refuses
@@ -1113,6 +1138,87 @@ fn passes(findings: &mut Findings) {
         };
         let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &[f]);
         refused_by_both(findings, case, &cx, &info, &[add, e, f], core_refuses, &p.b);
+    }
+
+    // Tokens: `Coin = tracked type { Coin }`, `join: function (a: Coin, b:
+    // Coin) -> Coin`, and `f = function (c: Coin) -> Coin` that gives `c`
+    // once, or joins it with itself. A binder of a type of class `tracked`
+    // is used once, and writes no mark (`lang.md` 1.1, 1.2).
+    for (case, twice) in [
+        ("a_tracked_token_used_twice", true),
+        ("a_tracked_token_used_once", false),
+    ] {
+        let mut p = Prelude::new(true);
+        let (coin, join) = coins(&mut p);
+        let coin_ty = p.b.type_con(coin);
+        let c = p.b.written(Written::None, "c", coin_ty);
+        let ty = p.b.pi(&[c], coin_ty);
+        let body = match twice {
+            true => {
+                let (a, b) = (p.b.var(0), p.b.var(0));
+                p.call(join, &[a, b])
+            }
+            false => p.b.var(0),
+        };
+        let value = p.b.lam(&[c], body);
+        let f = p.b.define("f", ty, value);
+        let globals = [p.add, join, f];
+        let add = p.add;
+        let mut levels = p.b.level_graph();
+        let mut cx = p.b.take_cx();
+        let mut info = acting(&mut cx, add, &globals);
+        let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &globals);
+        refused_by_both(findings, case, &cx, &info, &globals, core_refuses, &p.b);
+    }
+
+    // Actions in a type: `join` takes tokens, so a call of it is no term
+    // (rule 6 of `lang.md` 1.3). With `extern Holds: function (c: 0 Coin)
+    // -> 0 Type`, `same = function (c: 0 Coin) -> 0 Type { Holds(<it>) }`
+    // is erased, and a call of `join` there is refused, where `c` itself is
+    // a term.
+    for (case, calls) in [
+        ("a_call_of_an_action_in_a_type", true),
+        ("a_variable_in_the_same_type", false),
+    ] {
+        let mut p = Prelude::new(true);
+        let (coin, join) = coins(&mut p);
+        let coin_ty = p.b.type_con(coin);
+        let c = p.b.binder(Mark::Erased, "c", coin_ty);
+        let sort = p.b.sort_of(SortClass::Zero);
+        let ty = p.b.pi(&[c], sort);
+        let left = match calls {
+            true => {
+                let (a, b) = (p.b.var(0), p.b.var(0));
+                p.call(join, &[a, b])
+            }
+            false => p.b.var(0),
+        };
+        let held = p.b.binder(Mark::Erased, "c", coin_ty);
+        let sort = p.b.sort_of(SortClass::Zero);
+        let holds_ty = p.b.pi(&[held], sort);
+        let holds = p.b.declare_global(
+            "Holds",
+            holds_ty,
+            None,
+            Unfold::Transparent,
+            GlobalKind::Extern,
+        );
+        let body = p.call(holds, &[left]);
+        let value = p.b.lam(&[c], body);
+        let same = p.b.define("same", ty, value);
+        let globals = [p.add, join, holds, same];
+        let add = p.add;
+        let mut cx = p.b.take_cx();
+        let mut info = acting(&mut cx, add, &globals);
+        for id in [holds, same] {
+            if let Some(entry) = info.erased.get_mut(id.index() as usize) {
+                *entry = lus_core::check::Kind::Erased;
+            }
+        }
+        let core_refuses = lus_core::check::action::call_in_erased(&cx, &Locals::new(), value, 0)
+            .unwrap_or_else(|error| panic!("{error}"))
+            .is_some();
+        refused_by_both(findings, case, &cx, &info, &globals, core_refuses, &p.b);
     }
 
     // Recursion: `f(x) = f(x)` is not structural, `f(x) = match x { zero =>
