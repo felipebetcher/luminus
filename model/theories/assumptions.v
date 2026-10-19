@@ -237,6 +237,8 @@ Print Assumptions types.fields_layout_offsets.
 Print Assumptions types.ty_view_serialize.
 Print Assumptions types.ty_view_filled_iff.
 Print Assumptions types.valid_reads.
+Print Assumptions types.ty_to_bytes.
+Print Assumptions types.bytes_held_below.
 
 (** The integers of every width, and the operations of [machine.lus]. *)
 From luminus Require widths.

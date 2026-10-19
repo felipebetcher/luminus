@@ -128,12 +128,15 @@ Print Assumptions luminus.std.bytes.pack_spec.
 Print Assumptions luminus.std.bytes.unpack_spec.
 Print Assumptions luminus.std.bytes.unpack_pack.
 Print Assumptions luminus.std.bytes.pack_unpack.
+Print Assumptions luminus.std.bytes.held.
+Print Assumptions luminus.std.bytes.held_bounded.
+Print Assumptions luminus.std.bytes.layout_apart.
+Print Assumptions luminus.std.bytes.byte_contents_held.
 Print Assumptions luminus.std.bytes.as_full_bytes.
 Print Assumptions luminus.std.bytes.as_value.
 Print Assumptions luminus.std.bytes.from_to_bytes.
 Print Assumptions luminus.std.bytes.as_bytes.
 Print Assumptions luminus.std.bytes.as_uninit.
-Print Assumptions luminus.std.bytes.as_uninit_false.
 Print Assumptions luminus.std.bytes.copy_bytes.
 Print Assumptions luminus.std.bytes.freeze_cells_spec.
 Print Assumptions luminus.std.bytes.freeze_bytes.

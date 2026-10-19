@@ -1334,10 +1334,12 @@ pub extern as_value: tracked function (
 ) -> (cell: Access(value_at(raw, T = T), valid.value, part));
 
 // Bytes that nothing defined are an empty cell again, and owe no Valid. The
-// access is whole.
+// access is whole. The bytes give all of an empty cell where the layout of T
+// is whole: no part of it is erased, which bytes do not keep (lang.md 3.5).
 pub extern as_uninit: tracked function (
     T: Type,
     raw: Ref(Array(Byte, size(T))),
+    whole: Eq(whole(layout(T)), .Yes),
     aligned: Aligned(T, raw),
     access: Access(raw, [.Uninit; size(T)]),
 ) -> (cell: Access(value_at(raw, T = T), .Uninit));

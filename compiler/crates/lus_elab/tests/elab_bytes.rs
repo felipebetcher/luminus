@@ -169,7 +169,8 @@ fn an_address_not_aligned_for_the_type_is_no_cell() {
 }
 
 /// Bytes that nothing defined are an empty cell again: `as_uninit` owes no
-/// `Valid`.
+/// `Valid`. It owes that the layout of the type is whole, which computes at
+/// a closed type.
 #[test]
 fn bytes_that_nothing_defined_are_an_empty_cell() {
     let out = passes(
@@ -182,6 +183,22 @@ fn bytes_that_nothing_defined_are_an_empty_cell() {
         &[],
     );
     assert!(out.dump.contains("as_uninit("), "{}", out.dump);
+}
+
+/// Bytes keep no erased field, so bytes that nothing defined are no empty
+/// cell of a type that has one: its layout is not whole (`lang.md` 3.5).
+#[test]
+fn bytes_that_nothing_defined_are_no_empty_cell_of_a_type_with_an_erased_field() {
+    fails(
+        "bytes_that_nothing_defined_are_no_empty_cell_of_a_type_with_an_erased_field",
+        "LUS3002",
+        "pub Counted = type { Counted(count: Nat, low: u8) };\n\
+         pub empty = function (raw: Ref(Array(Byte, size(Counted))), aligned: Aligned(Counted, raw),\n\
+         \x20                     access: Access(raw, [.Uninit; size(Counted)]))\n\
+         \x20   -> (at: Ref(Counted), access: Access(at, .Uninit)) {\n\
+         \x20   (at = bytes.value_at(raw, T = Counted))\n\
+         };\n",
+    );
 }
 
 /// There and back: the cell is asked again after its bytes were written,
