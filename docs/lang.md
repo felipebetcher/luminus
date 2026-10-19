@@ -2257,7 +2257,7 @@ end, and the end is below `2^64`.
 | `retype`, and `bytes_of` and `value_at`, which are it | The same number, and `retype` owes `Le(size(U), size(T))`: the cell at the new type is no larger |
 | a cast between equal types (section 3.4) | The same number, and equal types have one size: a cast goes between `Ref(A)` and `Ref(B)` only with a proof that `A` is `B` |
 | a read of a cell that holds a `Ref(T)` | The word is a `Ref(T)` that was made before |
-| `from_exposed` | It gives back `at: Ref(T)`, the address of an access that `expose` took, and `placed` holds of that address at `T` |
+| `from_exposed` | It gives back `at: Ref(T)`, the address of an access it takes, and `placed` holds of that address at `T` |
 | `from_bytes`, and a read of a cell whose access came from an access to bytes by `as_value`: a `Ref` in a union, in a buffer, in a record copied by its bytes | `Valid` at `Ref(T)` owes the bound: the pieces are those of a `Ref(U)`, the address is not null, and a cell of `T` there ends below `2^64` (section 3.5) |
 | `with_address` | It owes both: `not_null` and `fits` (below) |
 
@@ -3112,12 +3112,14 @@ pub extern with_address: function (T: Type, at: Ref(T), a: u64,
 pub extern Exposed: function (T: Type, at: Ref(T)) -> 0 Type;
 
 pub extern expose: function (T: Type, at: Ref(T), content: Content(T), part: Part,
-                             access: Access(at, content, part))
+                             sized: Lt(0, size(T)), access: Access(at, content, part))
     -> (number: u64, same: Eq(number, address(at)), exposed: Exposed(at), access);
 
-pub extern from_exposed: function (T: Type, a: u64, at: 0 Ref(T), exposed: Exposed(at),
-                                   same: Eq(nat(a), nat(address(at))))
-    -> (back: Ref(T), is: Eq(back, at));
+pub extern from_exposed: function (T: Type, a: u64, at: 0 Ref(T), content: Content(T),
+                                   part: Part, exposed: Exposed(at),
+                                   same: Eq(nat(a), nat(address(at))),
+                                   access: Access(at, content, part))
+    -> (back: Ref(T), is: Eq(back, at), access);
 ```
 
 - `address(at)` is the number of an address. It is a function of its argument
@@ -3132,12 +3134,17 @@ pub extern from_exposed: function (T: Type, a: u64, at: 0 Ref(T), exposed: Expos
   (below).
 - `expose` takes any part of the access to the cell and gives it back, with the
   number and the fact `Exposed(at)`. It takes a token because it is no function
-  of its argument (rule 6 of 1.3).
-- `from_exposed` takes a number, an erased `at`, its `Exposed` and the proof
-  that the number is that of `at`, and gives `at` back. It is the only way from
-  a number to an address. It owes nothing of the number: `Exposed(at)` is given
-  by `expose` only, which took an access at `at`, so `at` is the address of a
-  cell, and `placed` holds of it whether the cell is still there or not.
+  of its argument (rule 6 of 1.3). It owes `sized: Lt(0, size(T))`: only a cell
+  that has a size is exposed. A hole computes it on a closed type, and at a
+  type that is not closed it is a premise of the function.
+- `from_exposed` takes a number, an erased `at`, its `Exposed`, the proof that
+  the number is that of `at`, and any part of the access to the cell, and gives
+  `at` back with the access. It is the only way from a number to an address.
+  The access says that the cell is still there: two cells that are there, each
+  with a size, are at two numbers, so the number names that one cell. The
+  number of a cell that ended may be the number of a cell allocated since, and
+  names no one address. It owes nothing more of the number: the access gives
+  `placed` of `at`.
 
 `==` on two addresses compares their numbers (section 2.12).
 

@@ -975,7 +975,9 @@ pub enum Op {
         /// The address.
         of: ValueId,
     },
-    /// The address a number is, which an `Expose` gave.
+    /// The address a number is: one that an `Expose` gave, whose cell is
+    /// still there. Two such cells have two numbers, so it is one address.
+    /// Where there is none the program has no meaning (`lang.md` 2.10).
     FromExposed {
         /// The number, an `i64`.
         number: ValueId,
