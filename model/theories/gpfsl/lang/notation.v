@@ -96,14 +96,17 @@ Notation "e1 +ₗ e2" := (BinOp OffsetOp e1%E e2%E)
   (at level 50, left associativity) : expr_scope.
 (* The number of an address. [numberof: e] is the number of the address [e].
    [e1 withnumber: e2] is the address of the block of [e1] whose number is
-   [e2]. [e1 ataddress: e2] is the address [e2], whose number is [e1].
+   [e2]. [expose: e] is the number of the address [e], which it exposes, and
+   [fromexposed: e] the exposed address whose number is [e].
    [e1 =ₙ e2] compares the numbers of two addresses. *)
 Notation "'numberof:' e" := (UnOp AddrOp e%E)
   (at level 35, e at level 9) : expr_scope.
 Notation "e1 'withnumber:' e2" := (BinOp WithAddrOp e1%E e2%E)
   (at level 50, left associativity) : expr_scope.
-Notation "e1 'ataddress:' e2" := (BinOp AtAddrOp e1%E e2%E)
-  (at level 50, left associativity) : expr_scope.
+Notation "'expose:' e" := (UnOp ExposeOp e%E)
+  (at level 35, e at level 9) : expr_scope.
+Notation "'fromexposed:' e" := (UnOp FromExposedOp e%E)
+  (at level 35, e at level 9) : expr_scope.
 Notation "e1 =ₙ e2" := (BinOp EqAddrOp e1%E e2%E)
   (at level 70) : expr_scope.
 Notation NdBool := (#(LitInt 0) ≤ NdInt)%E.

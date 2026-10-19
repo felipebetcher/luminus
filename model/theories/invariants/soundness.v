@@ -9,7 +9,7 @@
     gpfsl, set up as gpfsl sets it up for its own soundness, and the empty
     world beside it. The first thread has the key [0]. *)
 
-From iris.algebra Require Import auth excl lib.excl_auth.
+From iris.algebra Require Import auth excl gset lib.excl_auth.
 From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From iris.base_logic.lib Require Import gen_heap.
@@ -29,7 +29,7 @@ Local Existing Instances
   noprolG_ownpG
   noprolGpreS_ownPG noprolGpreS_histG noprolGpreS_freeable noprolGpreS_read
   noprolGpreS_na_view noprolGpreS_at_write noprolGpreS_tview noprolGpreS_time
-  noprolGpreS_proph noprolGpreS_state_inG noprolG_state_inG.
+  noprolGpreS_proph noprolGpreS_exposed noprolGpreS_state_inG noprolG_state_inG.
 
 Local Transparent iris_invGS.
 Local Typeclasses Transparent vlwp.
@@ -38,14 +38,14 @@ Local Typeclasses Transparent vlwp.
     of the registry is there. *)
 Theorem vlwp_adequacy Σ code `{!noprolGpreS Σ, !levGpreS Σ code}
     (U : ∀ `{!noprolG Σ, !levGS Σ code}, Universe (vPropI Σ) code)
-    e (σ : state) ps 𝓥 (φ : val → Prop) :
+    e (σ : state) ps xs 𝓥 (φ : val → Prop) :
   Wf σ →
   𝓥 ∈ σ.(mem) →
   numbers_inv σ.(mem) →
   (∀ `{!noprolG Σ, !levGS Σ code} tid,
      ⎡time_ctx⎤ -∗ closed (Thread 0) -∗
      vlwp (Universe0:=U) tid ⊤ e (λ v, ⌜φ v⌝)) →
-  adequate NotStuck (e at 𝓥) (mkPState σ ps) (λ v _, φ v).
+  adequate NotStuck (e at 𝓥) (mkPState σ ps xs) (λ v _, φ v).
 Proof.
   intros WFσ H𝓥 NUM Hwp. apply (lwp_adequacy Σ nopro_lang _ _ _ (λ n, n)).
   intros Hinv κs.
@@ -68,13 +68,15 @@ Proof.
   { by apply excl_auth_valid. }
   iMod (time_init ⊤) as (TIMEG) "[#TIME Htime]"; [done|].
   iMod (proph_map_init κs ps) as (PROPHG) "[Hproph _]".
+  iMod (own_alloc (● xs)) as (exposed_name) "Hexp".
+  { by apply auth_auth_valid. }
   set HISTPREG := {| histGpreS_hist := HEAPG |}.
   set HISTG := HistGS Σ _ hist_freeable_name
                       hist_atwrite_name hist_atread_name hist_naread_name
                       hist_sc_name hist_gtime_name.
   set OWNPG := OwnPGS nopro_mem_lang _ _ _ hist_phys_name.
-  set NOPROLG := NoProLG _ _ _ _ PROPHG.
-  iAssert (hist_ctx σ) with "[- hV2 HAσ HNσ TIME Htime Hproph]" as "CTX".
+  set NOPROLG := NoProLG _ _ _ _ PROPHG (ExposedGS _ _ exposed_name).
+  iAssert (hist_ctx σ) with "[- hV2 HAσ HNσ TIME Htime Hproph Hexp]" as "CTX".
   { iExists _, _,_. iFrame. iPureIntro.
     split; [done|split; [done|split;[apply H𝓥|done]]]. }
   iMod (own_alloc (● to_latT 𝓥)) as (tid) "tid".
@@ -87,8 +89,8 @@ Proof.
   iModIntro.
   iExists (@noprolG_irisG Σ NOPROLG), (weak_at_rest (Universe0:=U NOPROLG LEVG)).
   do 2 (iSplit; [done|]).
-  iSplitL "HAσ Htime Hproph".
-  { rewrite /= /hist_interp /=. by iFrame "HAσ Htime HInv Hproph". }
+  iSplitL "HAσ Htime Hproph Hexp".
+  { rewrite /= /hist_interp /=. by iFrame "HAσ Htime HInv Hproph Hexp". }
   iSplitL "Hr Hp".
   { iSplitL "Hr"; [|by iExists _]. iExists 𝓥.(cur).
     iApply (monPred_in_entails with "[Hr]"); [apply reg_rest_closed|].
@@ -105,20 +107,20 @@ Qed.
 (** No thread of a program proved in this logic is ever stuck. *)
 Corollary vlwp_safe Σ code `{!noprolGpreS Σ, !levGpreS Σ code}
     (U : ∀ `{!noprolG Σ, !levGS Σ code}, Universe (vPropI Σ) code)
-    e (σ : state) ps 𝓥 t2 σ2 e2 :
+    e (σ : state) ps xs 𝓥 t2 σ2 e2 :
   Wf σ →
   𝓥 ∈ σ.(mem) →
   numbers_inv σ.(mem) →
   (∀ `{!noprolG Σ, !levGS Σ code} tid,
      ⎡time_ctx⎤ -∗ closed (Thread 0) -∗
      vlwp (Universe0:=U) tid ⊤ e (λ _, True)) →
-  rtc erased_step ([(e at 𝓥)%E], mkPState σ ps) (t2, σ2) →
+  rtc erased_step ([(e at 𝓥)%E], mkPState σ ps xs) (t2, σ2) →
   e2 ∈ t2 → not_stuck e2 σ2.
 Proof.
   intros ??? Hwp Hsteps He2.
-  eapply (adequate_not_stuck NotStuck (e at 𝓥)%E (mkPState σ ps) (λ _ _, True));
+  eapply (adequate_not_stuck NotStuck (e at 𝓥)%E (mkPState σ ps xs) (λ _ _, True));
     [|done..].
-  apply (vlwp_adequacy Σ code U e σ ps 𝓥 (λ _, True)); [done..|].
+  apply (vlwp_adequacy Σ code U e σ ps xs 𝓥 (λ _, True)); [done..|].
   iIntros (??? ) "T R". iApply (vlwp_wand with "[T R]"); [by iApply (Hwp with "T R")|].
   by iIntros (?) "_".
 Qed.
@@ -140,10 +142,10 @@ Corollary vlwp_adequacy_start Σ code `{!noprolGpreS Σ, !levGpreS Σ code}
   (∀ `{!noprolG Σ, !levGS Σ code} tid,
      ⎡time_ctx⎤ -∗ closed (Thread 0) -∗
      vlwp (Universe0:=U) tid ⊤ e (λ v, ⌜φ v⌝)) →
-  adequate NotStuck (e at init_tview) (mkPState (mkGB ∅ ∅ ∅) ∅) (λ v _, φ v).
+  adequate NotStuck (e at init_tview) (mkPState (mkGB ∅ ∅ ∅) ∅ ∅) (λ v _, φ v).
 Proof.
   intros Hwp. destruct start_wf.
-  by apply (vlwp_adequacy Σ code U e _ _ _ φ); [..|apply numbers_inv_empty|].
+  by apply (vlwp_adequacy Σ code U e _ _ _ _ φ); [..|apply numbers_inv_empty|].
 Qed.
 
 Corollary vlwp_safe_start Σ code `{!noprolGpreS Σ, !levGpreS Σ code}
@@ -152,7 +154,7 @@ Corollary vlwp_safe_start Σ code `{!noprolGpreS Σ, !levGpreS Σ code}
   (∀ `{!noprolG Σ, !levGS Σ code} tid,
      ⎡time_ctx⎤ -∗ closed (Thread 0) -∗
      vlwp (Universe0:=U) tid ⊤ e (λ _, True)) →
-  rtc erased_step ([(e at init_tview)%E], mkPState (mkGB ∅ ∅ ∅) ∅) (t2, σ2) →
+  rtc erased_step ([(e at init_tview)%E], mkPState (mkGB ∅ ∅ ∅) ∅ ∅) (t2, σ2) →
   e2 ∈ t2 → not_stuck e2 σ2.
 Proof.
   intros Hwp. destruct start_wf.

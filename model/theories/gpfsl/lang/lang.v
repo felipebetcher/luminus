@@ -128,16 +128,20 @@ Qed.
 
 (** Expressions and values. *)
 
-(* [AddrOp] gives the number of an address. [NumOp] gives the number of a
-   byte. [HighOp] starts the making of an address from its bytes, with the
-   highest: of piece 7 of an address it gives the part from 7 down to 7, and
-   of the number zero it gives zero. [FreezeOp] gives a number for any byte,
-   poison too. *)
-Inductive un_op := | NegOp | MinusUnOp | AddrOp | NumOp | HighOp | FreezeOp.
+(* [AddrOp] gives the number of an address, and exposes nothing. [NumOp]
+   gives the number of a byte. [HighOp] starts the making of an address from
+   its bytes, with the highest: of piece 7 of an address it gives the part
+   from 7 down to 7, and of the number zero it gives zero. [FreezeOp] gives a
+   number for any byte, poison too. [ExposeOp] gives the number of an address
+   and exposes it, and [FromExposedOp] gives the exposed address of a number:
+   the two read and write the addresses exposed, which the machine keeps
+   beside the memory, so their steps are steps of the machine and not of
+   memory ([proph_step]). *)
+Inductive un_op :=
+  | NegOp | MinusUnOp | AddrOp | NumOp | HighOp | FreezeOp
+  | ExposeOp | FromExposedOp.
 
 (* [WithAddrOp] gives the address of the same block that has a given number.
-   [AtAddrOp] takes a number and the address it means, and gives the address;
-   it has no step where the number is not the number of the address.
    [EqAddrOp] compares the numbers of two addresses.
    [ByteOp] gives byte [k] of a word: of a number, or of an address.
    [JoinIntOp] puts the number of one byte more under a number: it makes a
@@ -147,7 +151,7 @@ Inductive un_op := | NegOp | MinusUnOp | AddrOp | NumOp | HighOp | FreezeOp.
    addresses, on a piece out of its place, or on a number that is not zero. *)
 Inductive bin_op :=
   | PlusOp | MinusOp | MultOp | ModOp | LeOp | LtOp | EqOp | OffsetOp
-  | WithAddrOp | AtAddrOp | EqAddrOp
+  | WithAddrOp | EqAddrOp
   | ByteOp | JoinIntOp | JoinRefOp
   | AndOp | OrOp | XorOp | ShlOp | ShrOp.
 
@@ -489,10 +493,6 @@ Module base.
       bin_op_eval M OffsetOp (LitLoc l) (LitInt z) (LitLoc $ l >> Z.to_nat z)
   | BinOpWithAddr l a :
       bin_op_eval M WithAddrOp (LitLoc l) (LitInt a) (LitLoc $ with_address l a)
-  (* The number is an operand of the program. The address it means is an
-     operand that a compiled program does not have. *)
-  | BinOpAtAddr l :
-      bin_op_eval M AtAddrOp (LitInt (addr l)) (LitLoc l) (LitLoc l)
   (* The comparison of two addresses is that of their numbers. It does not
      read the memory. *)
   | BinOpEqAddr l1 l2 :
@@ -838,16 +838,16 @@ Module base.
     refine (inj_countable'
       (λ o, match o with PlusOp => 0 | MinusOp => 1 | MultOp => 2 |
                     LeOp => 3 | LtOp => 4 | EqOp => 5 | OffsetOp => 6 |
-                    ModOp => 7 | WithAddrOp => 8 | AtAddrOp => 9 |
-                    EqAddrOp => 10 | ByteOp => 11 | JoinIntOp => 12 |
-                    JoinRefOp => 13 | AndOp => 14 | OrOp => 15 |
-                    XorOp => 16 | ShlOp => 17 | ShrOp => 18 end)
+                    ModOp => 7 | WithAddrOp => 8 |
+                    EqAddrOp => 9 | ByteOp => 10 | JoinIntOp => 11 |
+                    JoinRefOp => 12 | AndOp => 13 | OrOp => 14 |
+                    XorOp => 15 | ShlOp => 16 | ShrOp => 17 end)
       (λ x, match x with 0 => PlusOp | 1 => MinusOp | 2 => MultOp |
                     3 => LeOp | 4 => LtOp | 5 => EqOp | 6 => OffsetOp |
-                    7 => ModOp | 8 => WithAddrOp | 9 => AtAddrOp |
-                    10 => EqAddrOp | 11 => ByteOp | 12 => JoinIntOp |
-                    13 => JoinRefOp | 14 => AndOp | 15 => OrOp |
-                    16 => XorOp | 17 => ShlOp | _ => ShrOp end) _);
+                    7 => ModOp | 8 => WithAddrOp |
+                    9 => EqAddrOp | 10 => ByteOp | 11 => JoinIntOp |
+                    12 => JoinRefOp | 13 => AndOp | 14 => OrOp |
+                    15 => XorOp | 16 => ShlOp | _ => ShrOp end) _);
     by intros [].
   Qed.
   Global Instance wide_op_dec_eq : EqDecision wide_op.
@@ -858,9 +858,11 @@ Module base.
   Proof.
     refine (inj_countable'
       (λ o, match o with NegOp => 0 | MinusUnOp => 1 | AddrOp => 2 |
-                    NumOp => 3 | HighOp => 4 | FreezeOp => 5 end)
+                    NumOp => 3 | HighOp => 4 | FreezeOp => 5 |
+                    ExposeOp => 6 | FromExposedOp => 7 end)
       (λ x, match x with 0 => NegOp | 1 => MinusUnOp | 2 => AddrOp |
-                    3 => NumOp | 4 => HighOp | _ => FreezeOp end) _);
+                    3 => NumOp | 4 => HighOp | 5 => FreezeOp |
+                    6 => ExposeOp | _ => FromExposedOp end) _);
     by intros [].
   Qed.
 
@@ -1090,11 +1092,12 @@ Module base.
     | _ => False
     end.
 
-  (* One step: an instruction of memory, a new prophecy, or an instruction
-     of memory under a [Resolve]. *)
+  (* One step: an instruction of memory, a new prophecy, an instruction of
+     memory under a [Resolve], or an operator on the addresses exposed. *)
   Class Atomic (e : expr) := atomic :
     match e with
     | NewProph => True
+    | UnOp ExposeOp e | UnOp FromExposedOp e => is_Some (to_val e)
     | Resolve e0 e1 e2 =>
       atomic_instr e0 ∧ is_Some (to_val e1) ∧ is_Some (to_val e2)
     | _ => atomic_instr e
@@ -1136,10 +1139,13 @@ Definition state := @global loc lblock_loc val.
     gave. *)
 Definition observation : Type := proph_id * (val * val).
 (* The coercion goes to the record of ORC11 and not to its name [state]: a
-   coercion is found by the head of the type that is expected. *)
+   coercion is found by the head of the type that is expected. The machine
+   also keeps the addresses it exposed: [ExposeOp] adds one, and
+   [FromExposedOp] reads them. *)
 Record pstate := mkPState {
   pst :> @global loc lblock_loc val;
-  used_proph : gset proph_id
+  used_proph : gset proph_id;
+  exposed : gset loc
 }.
 
 Implicit Type (σ : state) (M: memory) (C: cell).
@@ -1147,9 +1153,15 @@ Implicit Type (σ : state) (M: memory) (C: cell).
 Global Instance state_Inhabited : Inhabited state.
 Proof. do 2!econstructor; exact: inhabitant. Qed.
 Global Instance pstate_Inhabited : Inhabited pstate.
-Proof. econstructor. exact (mkPState inhabitant ∅). Qed.
+Proof. econstructor. exact (mkPState inhabitant ∅ ∅). Qed.
 
 Canonical Structure stateO := leibnizO state.
+
+(** A cell is live where it was allocated and not freed. A freed cell stays
+    in the memory, and its number may be given again to a later
+    allocation. *)
+Definition live (M : memory) (l : loc) : Prop :=
+  M !!c l ≠ ∅ ∧ ¬ cell_deallocated (M !!c l).
 
 (** Accesses at [SeqCst]. The memory keeps one view for all the threads,
     [sc]. A store or an update whose write is at [SeqCst] puts the stamp of
@@ -1582,28 +1594,46 @@ Module nopro_lang.
   Qed.
 
   (** The step of the machine: a step of memory, which no one sees from
-      outside, a new prophecy, or a step of memory under a [Resolve]. *)
+      outside, a new prophecy, a step of memory under a [Resolve], or one of
+      the two steps that read and write the addresses exposed. *)
   Inductive proph_step :
     expr → pstate → list observation → expr → pstate → list expr → Prop :=
-  | mem_step e σ κ e' σ' efs ps
+  | mem_step e σ κ e' σ' efs ps xs
       (MemStep : base_step e σ κ e' σ' efs)
-    : proph_step e (mkPState σ ps) [] e' (mkPState σ' ps) efs
-  | new_proph_step 𝓥 σ ps (p : proph_id)
+    : proph_step e (mkPState σ ps xs) [] e' (mkPState σ' ps xs) efs
+  | new_proph_step 𝓥 σ ps xs (p : proph_id)
       (Fresh : p ∉ ps)
-    : proph_step (mkExpr NewProph 𝓥) (mkPState σ ps) []
-                 (mkExpr (Lit $ LitProph p) 𝓥) (mkPState σ ({[p]} ∪ ps)) []
-  | resolve_step e0 (p : proph_id) w v 𝓥 𝓥' σ σ' κ ps efs
+    : proph_step (mkExpr NewProph 𝓥) (mkPState σ ps xs) []
+                 (mkExpr (Lit $ LitProph p) 𝓥) (mkPState σ ({[p]} ∪ ps) xs) []
+  | resolve_step e0 (p : proph_id) w v 𝓥 𝓥' σ σ' κ ps xs efs
       (MemStep : base_step (mkExpr e0 𝓥) σ κ (mkExpr (base.of_val v) 𝓥') σ' efs)
     : proph_step
         (mkExpr (Resolve e0 (Lit $ LitProph p) (base.of_val w)) 𝓥)
-        (mkPState σ ps) [(p, (v, w))]
-        (mkExpr (base.of_val v) 𝓥') (mkPState σ' ps) efs.
+        (mkPState σ ps xs) [(p, (v, w))]
+        (mkExpr (base.of_val v) 𝓥') (mkPState σ' ps xs) efs
+  (* [ExposeOp] gives the number of an address of the memory, and adds the
+     address to those exposed. It reads no cell and no view: it is
+     [ptrtoint]. *)
+  | expose_step 𝓥 σ ps xs (l : loc)
+      (InDom : l ∈ dom σ.(mem))
+    : proph_step (mkExpr (UnOp ExposeOp (Lit $ LitLoc l)) 𝓥) (mkPState σ ps xs) []
+                 (mkExpr (Lit $ LitInt (addr l)) 𝓥) (mkPState σ ps ({[l]} ∪ xs)) []
+  (* [FromExposedOp] gives, of a number, an address that was exposed, is
+     live, and has that number: it is [inttoptr]. Two live cells have two
+     numbers ([numbers_inv]), so there is one such address. Where there is
+     none, the step does not exist: a freed cell may share its number with
+     a later one, and its number names no address. *)
+  | from_exposed_step 𝓥 σ ps xs (l : loc)
+      (Exposed : l ∈ xs) (Live : live σ.(mem) l)
+    : proph_step (mkExpr (UnOp FromExposedOp (Lit $ LitInt (addr l))) 𝓥)
+                 (mkPState σ ps xs) []
+                 (mkExpr (Lit $ LitLoc l) 𝓥) (mkPState σ ps xs) [].
 
   Lemma proph_step_tview_sqsubseteq e 𝓥 (σ : pstate) κs e' 𝓥' (σ' : pstate) ef
     (STEP: proph_step (mkExpr e 𝓥) σ κs (mkExpr e' 𝓥') σ' ef) :
     𝓥 ⊑ 𝓥'.
   Proof.
-    inversion STEP; subst; [|done|];
+    inversion STEP; subst; [|done| |done|done];
       by eapply base_step_tview_sqsubseteq.
   Qed.
 
@@ -1615,10 +1645,12 @@ Module nopro_lang.
     proph_step (fill_item Ki e) σ κs e2 σ2 ef → is_Some (to_val e).
   Proof.
     destruct e as [e 𝓥e].
-    inversion 1 as [| |e0 p w v 𝓥 𝓥' ????? MemStep EqE]; subst.
+    inversion 1 as [| |e0 p w v 𝓥 𝓥' ?????? MemStep EqE| |]; subst.
     - by eapply (base_ctx_step_val Ki (mkExpr e 𝓥e)).
     - destruct Ki; done.
     - destruct Ki; done.
+    - destruct Ki; simplify_eq/=. by eexists.
+    - destruct Ki; simplify_eq/=. by eexists.
   Qed.
 
   Lemma nopro_ectxi_lang_mixin :
@@ -1632,25 +1664,42 @@ Module nopro_lang.
   Definition mem_reducible (e : expr) (σ : state) : Prop :=
     ∃ κ e' σ' efs, base_step e σ κ e' σ' efs.
 
-  (** An expression that is neither a new prophecy nor a [Resolve]: its
-      steps are steps of memory. *)
+  (** An expression that is neither a new prophecy, a [Resolve], nor an
+      operator on the addresses exposed: its steps are steps of memory. *)
+  Definition mem_un_op (op : un_op) : Prop :=
+    match op with ExposeOp | FromExposedOp => False | _ => True end.
   Class MemExpr (e : expr) := mem_expr :
-    match expr_expr e with NewProph | Resolve _ _ _ => False | _ => True end.
+    match expr_expr e with
+    | NewProph | Resolve _ _ _ => False
+    | UnOp op _ => mem_un_op op
+    | _ => True
+    end.
 
-  Lemma mem_reducible_reducible e σ ps :
+  Lemma mem_reducible_reducible e σ ps xs :
     mem_reducible e σ →
-    ∃ κ e' (ρ : pstate) efs, proph_step e (mkPState σ ps) κ e' ρ efs.
+    ∃ κ e' (ρ : pstate) efs, proph_step e (mkPState σ ps xs) κ e' ρ efs.
   Proof.
-    intros (κ & e' & σ' & efs & STEP). exists [], e', (mkPState σ' ps), efs.
+    intros (κ & e' & σ' & efs & STEP). exists [], e', (mkPState σ' ps xs), efs.
     by econstructor.
   Qed.
 
   Lemma mem_expr_step e `{!MemExpr e} (σ : pstate) κ e' (σ' : pstate) efs :
     proph_step e σ κ e' σ' efs →
-    κ = [] ∧ used_proph σ' = used_proph σ ∧ base_step e σ [] e' σ' efs.
+    κ = [] ∧ used_proph σ' = used_proph σ ∧ exposed σ' = exposed σ ∧
+    base_step e σ [] e' σ' efs.
   Proof.
-    inversion 1 as [?? κ0| |]; subst; [|done..].
+    inversion 1 as [?? κ0| | | |]; subst; [|done..].
     by destruct κ0 as [|[]].
+  Qed.
+
+  (* An expression that has a step of memory is none of the others. *)
+  Lemma base_step_mem_expr e σ κ e' σ' efs :
+    base_step e σ κ e' σ' efs → MemExpr e.
+  Proof.
+    have UN : ∀ op l l', un_op_eval op l l' → mem_un_op op by destruct 1.
+    rewrite /MemExpr. inversion 1; subst; simpl; [..|done];
+      lazymatch goal with H : base.base_step _ _ _ _ _ _ |- _ => inversion H end;
+      subst; try done; by eapply UN.
   Qed.
 End nopro_lang.
 
@@ -1690,12 +1739,17 @@ Proof.
   - intros σ κs [e' 𝓥'] σ' ef. cbn. move => STEP. apply/fmap_is_Some.
     inversion STEP; subst.
     + assert (atomic_instr e) as Hi.
-      { destruct e; try exact He; exfalso; inversion MemStep;
+      { have ME := nopro_lang.base_step_mem_expr _ _ _ _ _ _ MemStep.
+        rewrite /nopro_lang.MemExpr /= in ME.
+        destruct e; try exact He;
+          try (destruct op; first [exact He|destruct ME]); exfalso; inversion MemStep;
           lazymatch goal with [ X : base_step _ _ _ _ _ _ |- _] =>
             inversion X end. }
       exact (atomic_instr_mem_step _ _ _ _ _ _ _ _ Hi MemStep).
     + by eexists.
     + by rewrite to_of_val.
+    + by eexists.
+    + by eexists.
   - apply ectxi_language_sub_redexes_are_values=> /= Ki [e' ?] Hfill.
     apply/fmap_is_Some. revert He. inversion Hfill as [Hfill']; subst; clear Hfill.
     destruct Ki, e'=>//=; try case_match; naive_solver.
@@ -1719,13 +1773,15 @@ Qed.
 Lemma atomic_instr_proph_step e 𝓥 (ρ : pstate) κ e2 (ρ2 : pstate) efs :
   atomic_instr e →
   nopro_lang.proph_step (mkExpr e 𝓥) ρ κ e2 ρ2 efs →
-  ∃ σ σ' ps v 𝓥' κ0, ρ = mkPState σ ps ∧ ρ2 = mkPState σ' ps ∧ κ = [] ∧
+  ∃ σ σ' ps xs v 𝓥' κ0, ρ = mkPState σ ps xs ∧ ρ2 = mkPState σ' ps xs ∧ κ = [] ∧
     e2 = mkExpr (of_val v) 𝓥' ∧
     nopro_lang.base_step (mkExpr e 𝓥) σ κ0 (mkExpr (of_val v) 𝓥') σ' efs.
 Proof.
-  intros He STEP. inversion STEP as [?? κ0 [e' 𝓥'] ??? MemStep| |]; subst.
+  intros He STEP. inversion STEP as [?? κ0 [e' 𝓥'] ???? MemStep| | | |]; subst.
   - destruct (atomic_instr_mem_step _ _ _ _ _ _ _ _ He MemStep) as [v Hv].
-    apply of_to_val in Hv as <-. by eexists _, _, _, v, 𝓥', κ0.
+    apply of_to_val in Hv as <-. by eexists _, _, _, _, v, 𝓥', κ0.
+  - done.
+  - done.
   - done.
   - done.
 Qed.
@@ -1741,8 +1797,8 @@ Proof.
     [|by apply atomic_instr_sub_redexes].
   destruct Hred as (κ & e2 & ρ2 & efs & STEP).
   apply atomic_instr_proph_step in STEP
-    as (σ & σ' & ps & v & 𝓥' & κ0 & -> & -> & -> & -> & MemStep); [|done].
-  eexists [(p, (v, w))], (mkExpr (of_val v) 𝓥'), (mkPState σ' ps), efs.
+    as (σ & σ' & ps & xs & v & 𝓥' & κ0 & -> & -> & -> & -> & MemStep); [|done].
+  eexists [(p, (v, w))], (mkExpr (of_val v) 𝓥'), (mkPState σ' ps xs), efs.
   apply (base_prim_step
     (mkExpr (Resolve e (Lit $ LitProph p) (of_val w)) 𝓥)).
   by econstructor.
@@ -1763,7 +1819,7 @@ Proof.
       by destruct Ki.
     - by eapply (val_base_stuck e1'). }
   simpl in *. subst e1' e2.
-  inversion STEP as [?? κ0 ???? MemStep| |???? 𝓥0 𝓥' ????? MemStep]; subst.
+  inversion STEP as [?? κ0 ????? MemStep| |???? 𝓥0 𝓥' ?????? MemStep| |]; subst.
   - exfalso. inversion MemStep;
       lazymatch goal with [ X : base_step _ _ _ _ _ _ |- _] => inversion X end.
   - repeat match goal with
@@ -1788,7 +1844,7 @@ Proof.
       [by eexists|done|].
     by eapply (val_base_stuck e1'). }
   simpl in *. subst e1' e2.
-  inversion STEP as [?? κ0 ???? MemStep| |]; subst.
+  inversion STEP as [?? κ0 ????? MemStep| | | |]; subst.
   inversion MemStep; subst;
     lazymatch goal with [ X : base_step _ _ _ _ _ _ |- _] => inversion X end;
     subst.
@@ -1797,11 +1853,32 @@ Proof.
     eexists. right. by eexists.
 Qed.
 
-(** Two live cells have two numbers. A cell is live where it was allocated
-    and not freed. An allocation adds the cells it gives and no other step
-    adds a cell, so every step keeps this. *)
-Definition live (M : memory) (l : loc) : Prop :=
-  M !!c l ≠ ∅ ∧ ¬ cell_deallocated (M !!c l).
+(** The step of [ExposeOp] on an address: it gives the number, and adds the
+    address to those exposed. *)
+Lemma expose_proph_step l 𝓥 (ρ : pstate) κ e2 (ρ2 : pstate) efs :
+  nopro_lang.proph_step (mkExpr (UnOp ExposeOp (Lit (LitLoc l))) 𝓥) ρ κ e2 ρ2 efs →
+  κ = [] ∧ efs = [] ∧ e2 = mkExpr (Lit (LitInt (addr l))) 𝓥 ∧
+  ρ2 = mkPState ρ.(pst) ρ.(used_proph) ({[l]} ∪ ρ.(exposed)).
+Proof.
+  inversion 1 as [???????? MemStep| | | |]; subst.
+  - exfalso. exact (nopro_lang.base_step_mem_expr _ _ _ _ _ _ MemStep).
+  - done.
+Qed.
+
+(** A step of [FromExposedOp] on a number gives an address that is exposed,
+    live, and has that number. *)
+Lemma from_exposed_proph_step a 𝓥 (ρ : pstate) κ e2 (ρ2 : pstate) efs :
+  nopro_lang.proph_step (mkExpr (UnOp FromExposedOp (Lit (LitInt a))) 𝓥) ρ κ e2 ρ2 efs →
+  ∃ l, κ = [] ∧ efs = [] ∧ e2 = mkExpr (Lit (LitLoc l)) 𝓥 ∧ ρ2 = ρ ∧
+    addr l = a ∧ l ∈ ρ.(exposed) ∧ live ρ.(pst).(mem) l.
+Proof.
+  inversion 1 as [???????? MemStep| | | |]; subst.
+  - exfalso. exact (nopro_lang.base_step_mem_expr _ _ _ _ _ _ MemStep).
+  - by eexists.
+Qed.
+
+(** Two live cells have two numbers. An allocation adds the cells it gives
+    and no other step adds a cell, so every step keeps this. *)
 Definition numbers_inv (M : memory) : Prop :=
   ∀ l1 l2, live M l1 → live M l2 → addr l1 = addr l2 → l1 = l2.
 
