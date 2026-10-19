@@ -2083,3 +2083,49 @@ fn a_branch_that_uses_the_record_beside_one_that_leaves_it_is_refused() {
     let (tk, settle) = settle(Settles::Skips);
     tk.refused(settle, Why::Marks);
 }
+
+#[test]
+fn a_copyable_field_of_a_value_built_into_a_tracked_binding_is_only_mentioned() {
+    // Mixed = type { mixed(n: u64, t: Token) };
+    // make = function (k: 1 u64, t: Token) -> (k: 1 u64, p: tracked Mixed) {
+    //     p: tracked Mixed = .mixed(n = k, t);
+    //     (k, p)
+    // };
+    // The value is built where a binder held `tracked` takes it, so its
+    // field `n`, declared `*`, is held at `0` there (`lang.md` 2.4): `k` is
+    // used once, by the result.
+    let mut fx = Fx::new();
+    let mixed = fx.b.declare_type("Mixed", &[], &[]);
+    let n_ty = fx.u64_ty();
+    let n = fx.plain("n", n_ty);
+    let t_ty = fx.token_ty();
+    let t_field = fx.plain("t", t_ty);
+    let mixed_of = fx.b.declare_ctor(mixed, "mixed", &[n, t_field], &[]);
+    let k_ty = fx.u64_ty();
+    let k = fx.once("k", k_ty);
+    let t_ty = fx.token_ty();
+    let t = fx.plain("t", t_ty);
+    // Under k, t.
+    let head = fx.b.ctor(mixed_of);
+    let (k_here, t_here) = (fx.var(1), fx.var(0));
+    let built = fx.b.app(head, &[k_here, t_here]);
+    let mixed_ty = fx.b.type_con(mixed);
+    // Under k, t, p.
+    let given_k_ty = fx.u64_ty();
+    let given_k = fx.once("k", given_k_ty);
+    let given_p_ty = fx.b.type_con(mixed);
+    let given_p = fx.b.written(Written::Tracked, "p", given_p_ty);
+    let result = fx.b.tuple_ty(&[given_k, given_p]);
+    let (k_back, p_back) = (fx.var(2), fx.var(0));
+    let given = fx.b.tuple(result, &[k_back, p_back]);
+    let body = fx.binding(Written::Tracked, mixed_ty, built, given);
+    let result_ty = {
+        let given_k_ty = fx.u64_ty();
+        let given_k = fx.once("k", given_k_ty);
+        let given_p_ty = fx.b.type_con(mixed);
+        let given_p = fx.b.written(Written::Tracked, "p", given_p_ty);
+        fx.b.tuple_ty(&[given_k, given_p])
+    };
+    let id = fx.function("make", &[k, t], result_ty, body);
+    assert_eq!(fx.check(id), Ok(()));
+}
