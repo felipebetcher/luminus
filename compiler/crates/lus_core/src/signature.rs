@@ -304,6 +304,12 @@ pub struct Builtins {
     /// `cast` of the prelude, which transports a value along an equality
     /// (`lang.md` 3.4).
     pub cast: Option<GlobalId>,
+    /// `cong_with` of the prelude: `cong` over a function that takes what
+    /// it would capture as its first binder (`lang.md` 2.5).
+    pub cong_with: Option<GlobalId>,
+    /// `cast_with` of the prelude: `cast` under a family that takes what it
+    /// would capture as its first binder (`lang.md` 2.5).
+    pub cast_with: Option<GlobalId>,
     /// `nat_inj` of `machine.lus`, which reads an equality of two `u64` from
     /// the equality of their numbers: what `Not(Eq(u64, a, b))` means to
     /// decided arithmetic (`lang.md` 3.1).

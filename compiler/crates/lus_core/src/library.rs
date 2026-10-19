@@ -118,6 +118,8 @@ table! {
     PreludeTrans: "prelude" "trans" Global => trans;
     PreludeCong: "prelude" "cong" Global => cong;
     PreludeCast: "prelude" "cast" Global => cast;
+    PreludeCongWith: "prelude" "cong_with" Global => cong_with;
+    PreludeCastWith: "prelude" "cast_with" Global => cast_with;
     PreludeNot: "prelude" "Not" Global => not;
     PreludeEmpty: "prelude" "Empty" Type => empty;
     PreludeLex: "prelude" "Lex" Type => lex;

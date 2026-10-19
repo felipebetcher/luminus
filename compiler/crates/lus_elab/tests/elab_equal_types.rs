@@ -596,3 +596,85 @@ pub probe = function (a: Nat, b: Box(.Succ(a), Nat)) -> u64 {
     );
     assert!(out.goals().is_empty(), "{:?}", out.goals());
 }
+
+// ---- a family closed over what it would capture ------------------------------
+
+/// A type that names a value of any type, and a call that wants it at an
+/// index that differs by arithmetic.
+const TAG: &str = "\
+pub Tag = type (T: Type, item: T, n: Nat) { Tag(width: u64) };
+
+pub width_of_tag = function (T: Type, item: 0 T, n: Nat, t: Tag(item, n)) -> u64 {
+    t.width
+};
+";
+
+#[test]
+fn a_family_that_names_a_value_of_a_type_variable_takes_it_as_a_binder() {
+    // `item: T` with no `Objective(T)` is no capture (`lang.md` 2.5), so the
+    // family takes it from a tuple and the cast is `cast_with` (3.4).
+    let out = run(&format!(
+        "{TAG}
+pub probe = function (T: Type, item: 0 T, a: Nat, b: Nat, t: Tag(item, add(a, b))) -> u64 {{
+    width_of_tag(t, item = item, n = add(b, a))
+}};
+"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let body = out.body("probe");
+    assert!(body.contains("cast_with((item'1: T)"), "{body}");
+    assert!(body.contains("Tag(T, held.item, n)"), "{body}");
+    assert!(!body.contains("cast(Nat"), "{body}");
+}
+
+#[test]
+fn a_family_whose_values_are_objective_stays_as_it_is() {
+    // A `Nat` holds no fact of a thread, so the family may name `item`.
+    let out = run(&format!(
+        "{TAG}
+pub probe = function (item: Nat, a: Nat, b: Nat, t: Tag(item, add(a, b))) -> u64 {{
+    width_of_tag(t, item = item, n = add(b, a))
+}};
+"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let body = out.body("probe");
+    assert!(body.contains("cast(Nat, add(a, b), add(b, a)"), "{body}");
+    assert!(!body.contains("cast_with("), "{body}");
+}
+
+#[test]
+fn a_family_takes_the_field_it_names_and_not_the_whole_variable() {
+    // `pair.item` is taken alone: the tuple holds the field, and `pair`,
+    // which holds a value of `T` too, is named nowhere in the family.
+    let out = run(&format!(
+        "{TAG}
+pub probe = function (
+    T: Type, pair: (n: u64, item: T), a: Nat, b: Nat, t: Tag(pair.item, add(a, b)),
+) -> u64 {{
+    width_of_tag(t, item = pair.item, n = add(b, a))
+}};
+"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let body = out.body("probe");
+    assert!(body.contains("cast_with((item: T)"), "{body}");
+    assert!(body.contains("(pair.item)"), "{body}");
+}
+
+/// The closed family through the kernel: the tuple is typed, the family is
+/// typed where the tuple stands for its values, and `cast_with` gives it the
+/// tuple.
+#[test]
+fn a_family_closed_over_a_value_checks_in_the_kernel() {
+    let out = std_lib::run_main(&format!(
+        "{TAG}
+pub probe = function (T: Type, item: 0 T, a: Nat, b: Nat, t: Tag(item, add(a, b))) -> u64 {{
+    width_of_tag(t, item = item, n = add(b, a))
+}};
+"
+    ));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    assert!(out.dump.contains("cast_with("), "{}", out.dump);
+}
