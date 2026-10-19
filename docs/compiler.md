@@ -32,7 +32,7 @@ Each crate is in `compiler/crates/`. The dependencies say who may know what.
 |---|---|---|
 | `lus_diag` | Spans, the source map, the diagnostic, its text and JSON forms, the table of error codes | nothing |
 | `lus_syntax` | The interner, the lexer, the AST and its printer, the parser | `lus_diag` |
-| `lus_core` | The core: terms, the store, the signature, values, evaluation, conversion, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, and the passes over the core (`check/`) | `num-bigint` |
+| `lus_core` | The core: terms, the store, the signature, values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, and the passes over the core (`check/`) | `num-bigint` |
 | `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`cells`, `full`) | `lus_core`, `num-bigint` |
 | `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker | `lus_core`, `lus_decide`, `lus_diag`, `lus_syntax` |
 | `lus_kernel` | The second checker over the core | `lus_core`, `lus_decide`, `num-bigint` |
