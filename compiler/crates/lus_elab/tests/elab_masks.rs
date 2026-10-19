@@ -1,7 +1,8 @@
 //! The two rules of masks (`lang.md` 4.8), from source. A `Mask`, a
 //! `RootMask`, an `Above` and an `Opened` are never stored: LUS4025 stands
-//! at a field of a `type`, at the state given to `spawn`, at the content of
-//! an invariant and at the kept part of a `Trade`. The `RootMask` of the
+//! at a field of a `type`, and at a hole of `NoMask` that fails, which is
+//! how the state given to `spawn`, the content of an invariant and the kept
+//! part of a `Trade` are held. The `RootMask` of the
 //! first thread is in scope in `main` from its first statement, with no
 //! name, and `main` may leave it (`lang.md` 4.2).
 
@@ -22,7 +23,8 @@ const MACHINE: &str = crate::machine!();
 const EFFECTS: &str = "pub extern Host: tracked Type;\n";
 
 /// The threads, the masks and `create`, as the library declares them. The
-/// content of `create` is a family over the name of the invariant.
+/// content of `create` is a family over the name of the invariant, and so is
+/// the fact that it mentions no mask.
 const INVARIANT: &str = "pub extern ThreadId: 0 Type;\n\
      pub extern first: ThreadId;\n\
      pub extern Name: 0 Type;\n\
@@ -43,19 +45,21 @@ const INVARIANT: &str = "pub extern ThreadId: 0 Type;\n\
      ) -> (root: RootMask(thread));\n\
      pub extern create: tracked function (\n\
      \x20   P: function (name: Name) -> tracked Type,\n\
+     \x20   plain: function (name: Name) -> NoMask(P(name)),\n\
      \x20   token: Token,\n\
      ) -> (token: Token);\n";
 
 /// `spawn`, which keeps a state.
 const THREADS: &str = "(u64) = std.machine;\n\
-     pub extern spawn: function (S: Type, state: S) -> u64;\n";
+     pub extern spawn: function (S: Type, state: S, plain: NoMask(S)) -> u64;\n";
 
 /// `Trade`, and `make`, which keeps a part of the tokens in scope.
 const TRADE: &str = "(Nat) = std.prelude;\n\
      (Token) = std.invariant;\n\
      pub extern Trade: function (Give: tracked Type, Get: tracked Type, bound: Nat = .Zero)\n\
      \x20   -> tracked Type;\n\
-     pub extern make: tracked function (Kept: tracked Type, token: Token) -> (token: Token);\n";
+     pub extern make: tracked function (Kept: tracked Type, plain: NoMask(Kept), token: Token)\n\
+     \x20   -> (token: Token);\n";
 
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Nat, Unit, NoMask) = std.prelude;\n\
@@ -221,7 +225,6 @@ fn a_state_with_a_mask_is_refused_at_spawn() {
          \x20   spawn(state)\n\
          };\n",
     );
-    assert!(shown.contains("the state given to `spawn`"), "{shown}");
     assert!(shown.contains("Mask(thread, 0)"), "{shown}");
 }
 
@@ -232,7 +235,7 @@ fn a_state_with_a_root_mask_is_refused_at_spawn() {
          \x20   spawn(state)\n\
          };\n",
     );
-    assert!(shown.contains("RootMask(invariant.first)"), "{shown}");
+    assert!(shown.contains("RootMask(first)"), "{shown}");
 }
 
 #[test]
@@ -253,7 +256,6 @@ fn a_content_with_an_opened_is_refused_at_create() {
          \x20   create(P = function (name) { (open: Opened(name, .Atomic, thread, .Zero)) });\n\
          };\n",
     );
-    assert!(shown.contains("the content of an invariant"), "{shown}");
     assert!(shown.contains("Opened(name, Atomic, thread, 0)"), "{shown}");
 }
 
@@ -285,7 +287,6 @@ fn a_kept_part_with_an_above_is_refused_at_make() {
          \x20   trade.make(Kept = (token: Token, above: Above(thread, .Zero)));\n\
          };\n",
     );
-    assert!(shown.contains("the kept part of a `Trade`"), "{shown}");
     assert!(shown.contains("Above(thread, 0)"), "{shown}");
 }
 

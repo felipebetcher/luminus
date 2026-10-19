@@ -331,7 +331,7 @@ table! {
     DeviceRead: "device" "read" Global;
     DeviceWrite: "device" "write" Global;
     // `threads.lus`
-    ThreadsSpawn: "threads" "spawn" Global => spawn;
+    ThreadsSpawn: "threads" "spawn" Global;
     ThreadsThread: "threads" "Thread" Global => thread;
     ThreadsJoin: "threads" "join" Global;
     // `invariant.lus`
@@ -339,7 +339,7 @@ table! {
     InvariantRootMask: "invariant" "RootMask" Global => root_mask;
     InvariantAbove: "invariant" "Above" Global => above;
     InvariantFirst: "invariant" "first" Global => first;
-    InvariantCreate: "invariant" "create" Global => create;
+    InvariantCreate: "invariant" "create" Global;
     InvariantInvariant: "invariant" "Invariant" Global => invariant;
     InvariantOpened: "invariant" "Opened" Global => opened;
     InvariantKind: "invariant" "Kind" Type => kind;
@@ -375,7 +375,7 @@ table! {
     AtomicAcquires: "atomic" "Acquires" Global;
     AtomicReleases: "atomic" "Releases" Global;
     // `trade.lus`
-    TradeMake: "trade" "make" Global => trade_make;
+    TradeMake: "trade" "make" Global;
     TradeTrade: "trade" "Trade" Global => trade;
     // `prophecy.lus`
     ProphecyResolve: "prophecy" "resolve" Global => resolve;
