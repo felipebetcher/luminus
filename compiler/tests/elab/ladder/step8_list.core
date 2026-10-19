@@ -23,6 +23,12 @@ cong = function (A: Type, B: Type, f: 0 function (x: A) -> B, a: A, b: A, eq: Eq
 cast : function (T: Type, from: 0 T, to: 0 T, Family: function (x: T) -> Type, value: Family(from), eq: Eq(T, from, to)) -> Family(to)
 roles cast(T implicit, from implicit, to implicit, Family implicit, value named, eq implicit)
 cast = function (T: Type, from: 0 T, to: 0 T, Family: function (x: T) -> Type, value: Family(from), eq: Eq(T, from, to)) { match eq as _ return Family(to) { Refl with (_: 0 Eq(Eq(T, from, to), eq, Refl(T, from))) => value, }; }
+cong_with erased : function (H: Type, A: function (held: H) -> Type, B: function (held: H) -> Type, f: 0 function (held: H, x: A(held)) -> B(held), held: 0 H, a: A(held), b: A(held), eq: Eq(A(held), a, b)) -> Eq(B(held), f(held, a), f(held, b))
+roles cong_with(H implicit, A positional, B positional, f positional, held positional, a implicit, b implicit, eq positional)
+cong_with = function (H: Type, A: function (held: H) -> Type, B: function (held: H) -> Type, f: 0 function (held: H, x: A(held)) -> B(held), held: 0 H, a: A(held), b: A(held), eq: Eq(A(held), a, b)) { match eq as _ return Eq(B(held), f(held, a), f(held, b)) { Refl with (_: 0 Eq(Eq(A(held), a, b), eq, Refl(A(held), a))) => Refl(B(held), f(held, a)), }; }
+cast_with : function (H: Type, T: function (held: H) -> Type, Family: function (held: H, x: T(held)) -> Type, held: 0 H, from: 0 T(held), to: 0 T(held), value: Family(held, from), eq: Eq(T(held), from, to)) -> Family(held, to)
+roles cast_with(H implicit, T implicit, Family implicit, held implicit, from implicit, to implicit, value named, eq implicit)
+cast_with = function (H: Type, T: function (held: H) -> Type, Family: function (held: H, x: T(held)) -> Type, held: 0 H, from: 0 T(held), to: 0 T(held), value: Family(held, from), eq: Eq(T(held), from, to)) { match eq as _ return Family(held, to) { Refl with (_: 0 Eq(Eq(T(held), from, to), eq, Refl(T(held), from))) => value, }; }
 Option erased : function (T: Type) -> Type
 roles Option(T positional)
 Option = function (T: Type) { Option(T); }

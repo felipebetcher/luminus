@@ -8,6 +8,8 @@ std/prelude.lus
   trans: erased
   cong: erased
   cast: not erased
+  cong_with: erased
+  cast_with: not erased
   Option: erased
   Result: erased
   Dec: erased
