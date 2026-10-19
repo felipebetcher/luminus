@@ -390,6 +390,9 @@ pub struct Builtins {
     /// `mend_update` of the prelude: mended with the cell changed, they
     /// are the list with that cell written.
     pub mend_update: Option<GlobalId>,
+    /// `mend_update_after` of the prelude: mended with a cell after the one
+    /// taken changed too, that change comes out of the mend.
+    pub mend_update_after: Option<GlobalId>,
     /// `array_eq` of the prelude: an equation between two lists is one
     /// between the arrays they are.
     pub array_eq: Option<GlobalId>,
@@ -598,6 +601,17 @@ pub struct Builtins {
     pub split_device: Option<GlobalId>,
     /// `join_device` of `device.lus`, the join of two parts of a `Device`.
     pub join_device: Option<GlobalId>,
+    /// `cut_device` of `device.lus`, the cut of the `Device` of an array at
+    /// an index (`lang.md` 4.6).
+    pub cut_device: Option<GlobalId>,
+    /// `mend_device` of `device.lus`, the mend of the `Device`s of two
+    /// ranges.
+    pub mend_device: Option<GlobalId>,
+    /// `as_cell_device` of `device.lus`, the `Device` of an array of one
+    /// register as the `Device` of that register.
+    pub as_cell_device: Option<GlobalId>,
+    /// `as_array_device` of `device.lus`, the other way.
+    pub as_array_device: Option<GlobalId>,
     /// `Stake` of `invariant.lus`, the right to cancel an invariant, a
     /// token with a part (`lang.md` 4.8).
     pub stake: Option<GlobalId>,
@@ -664,12 +678,16 @@ pub struct Builtins {
     /// What a proof of `Valid` is written with (`lang.md` 3.5):
     /// `from_numbers`, `address_as`, `read_numbers`, `read_numbers_at`,
     /// `read_address`, `bounded_as`, `bounded_smaller`, `Bounded`,
-    /// `BoundedScalar`, `bytes_len`, `reads_to_bytes`, `number_at` and
-    /// `read_number_at` of `bytes.lus`.
-    pub valid_steps: [Option<GlobalId>; 13],
-    /// `Kept` of `bytes.lus`, a declared type former: bytes that an access
-    /// at a part may become a cell of a type over (`lang.md` 3.5).
-    pub kept: Option<GlobalId>,
+    /// `BoundedScalar`, `bytes_len`, `reads_to_bytes`, `number_at`,
+    /// `read_number_at` and `exact_to_bytes` of `bytes.lus`.
+    pub valid_steps: [Option<GlobalId>; 14],
+    /// `Kept` of `bytes.lus`: bytes that an access at a part may become a
+    /// cell of a type over, a type of two constructors (`lang.md` 3.5).
+    pub kept: Option<TypeConId>,
+    /// Its constructor at part 1.
+    pub kept_alone: Option<CtorId>,
+    /// Its constructor of a filled value whose bytes they are.
+    pub kept_exact: Option<CtorId>,
     /// `numbers` of `bytes.lus`, the bytes that a list of `u8` is.
     pub numbers: Option<GlobalId>,
     /// `to_bytes` of `bytes.lus`, the bytes that a value is.

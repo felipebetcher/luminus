@@ -546,6 +546,33 @@ fn an_erased_definition_is_no_constant_with_an_address() {
     fm.refused(id, Why::Class);
 }
 
+/// A value that runs has no place in static data: only a value form in each
+/// copy of the body does (`lang.md` 2.15).
+#[test]
+fn the_address_of_a_runtime_value_is_no_closed_value() {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let id = fm.function(
+        "address",
+        &[plain("x", u.clone())],
+        fm.ref_of(u),
+        here(E::ValueRef(Box::new(v("x")))),
+    );
+    fm.refused(id, Why::Const);
+}
+
+/// The fact of the address of a closed value says what that value is.
+#[test]
+fn the_fact_of_a_closed_value_says_what_it_holds() {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let content = fm.init(u.clone(), lit(21));
+    let address = E::ValueRef(Box::new(lit(20)));
+    let goal = call(E::Global(fm.c.frozen), &[u, address, content]);
+    let id = fm.fact("content", goal, here(E::ValueFrozen(Box::new(lit(20)))));
+    fm.refused(id, Why::Mismatch);
+}
+
 #[test]
 fn the_bytes_of_a_string_literal_are_no_address() {
     let mut fm = Fm::new();

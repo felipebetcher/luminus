@@ -384,9 +384,11 @@ impl Walker<'_, '_> {
                 let goal = store.decided(*id).ok_or(malformed)?.goal;
                 Ok(self.occurs_term(&Env::new(), 0, goal)? || self.occurs_spine(spine)?)
             }
-            ValueKind::Array(..) | ValueKind::Frame(_) | ValueKind::FieldAt(..) => {
-                self.occurs_values(&value.memory_parts())
-            }
+            ValueKind::Array(..)
+            | ValueKind::Frame(_)
+            | ValueKind::FieldAt(..)
+            | ValueKind::ValueAt(_)
+            | ValueKind::FrozenValue(_) => self.occurs_values(&value.memory_parts()),
         }
     }
 

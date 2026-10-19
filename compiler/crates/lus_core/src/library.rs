@@ -166,6 +166,7 @@ table! {
     PreludeAppendTakeDrop: "prelude" "append_take_drop" Global => append_take_drop;
     PreludeMendCell: "prelude" "mend_cell" Global => mend_cell;
     PreludeMendUpdate: "prelude" "mend_update" Global => mend_update;
+    PreludeMendUpdateAfter: "prelude" "mend_update_after" Global => mend_update_after;
     PreludeArrayEq: "prelude" "array_eq" Global => array_eq;
     PreludeDropDrop: "prelude" "drop_drop" Global => drop_drop;
     PreludeMendRange: "prelude" "mend_range" Global => pieces_of_range;
@@ -374,7 +375,10 @@ table! {
     BytesReadsToBytes: "bytes" "reads_to_bytes" Global => valid_steps[10];
     BytesNumberAt: "bytes" "number_at" Global => valid_steps[11];
     BytesReadNumberAt: "bytes" "read_number_at" Global => valid_steps[12];
-    BytesKept: "bytes" "Kept" Global => kept;
+    BytesExactToBytes: "bytes" "exact_to_bytes" Global => valid_steps[13];
+    BytesKept: "bytes" "Kept" Type => kept;
+    BytesKeptAlone: "bytes" "Alone" Ctor(BytesKept) => kept_alone;
+    BytesKeptExact: "bytes" "Exact" Ctor(BytesKept) => kept_exact;
     BytesNumbers: "bytes" "numbers" Global => numbers;
     BytesToBytes: "bytes" "to_bytes" Global => to_bytes;
     BytesContentBytes: "bytes" "content_bytes" Global => content_bytes;
@@ -398,6 +402,10 @@ table! {
     DeviceDevice: "device" "Device" Global => device;
     DeviceSplitDevice: "device" "split_device" Global => split_device;
     DeviceJoinDevice: "device" "join_device" Global => join_device;
+    DeviceCutDevice: "device" "cut_device" Global => cut_device;
+    DeviceMendDevice: "device" "mend_device" Global => mend_device;
+    DeviceAsCellDevice: "device" "as_cell_device" Global => as_cell_device;
+    DeviceAsArrayDevice: "device" "as_array_device" Global => as_array_device;
     DeviceRead: "device" "read" Global;
     DeviceWrite: "device" "write" Global;
     // `threads.lus`

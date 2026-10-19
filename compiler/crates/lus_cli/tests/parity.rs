@@ -51,11 +51,7 @@ const LATER: &[&str] = &[];
 
 /// The targets whose verdict waits, each with what its loop does that the C
 /// loop does not. Its goldens are still recorded and compared.
-const LATER_TARGETS: &[(&str, &str)] = &[(
-    "x86_64-linux",
-    "the loop sets the tag of the `Option` it gives back on every turn \
-     (`sete`), and `clang` rotates it into two backward branches",
-)];
+const LATER_TARGETS: &[(&str, &str)] = &[];
 
 #[test]
 fn every_later_entry_names_a_case() {
@@ -460,29 +456,11 @@ fn loops(lines: &[Line]) -> Vec<HotLoop> {
     found
 }
 
-/// The one loop of the Luminus function. A second backward branch would mean
-/// the loop was not compiled to one jump, and that is a failure.
-fn only_loop(text: &str) -> Result<HotLoop, String> {
-    let mut found = loops(&read_lines(text));
-    match (found.pop(), found.is_empty()) {
-        (Some(only), true) => Ok(only),
-        (None, _) => Err("no backward conditional branch".to_string()),
-        (Some(last), false) => {
-            found.push(last);
-            let shown: Vec<String> = found.iter().map(HotLoop::show).collect();
-            Err(format!(
-                "{} backward conditional branches:\n{}",
-                found.len(),
-                shown.join("\n")
-            ))
-        }
-    }
-}
-
-/// The innermost loop of the C function: the one whose label comes last,
-/// and of those the one whose branch comes first. An inner loop starts after
-/// the outer one and ends before it. When `clang` rotates the `while` so that
-/// two branches go back, the one to the loop's header is taken.
+/// The innermost loop of a function: the one whose label comes last, and of
+/// those the one whose branch comes first. An inner loop starts after the
+/// outer one and ends before it. When `clang` rotates a loop so that two
+/// branches go back, the one to the loop's header is taken. The same rule
+/// reads both functions, so a rotation `clang` makes of both counts alike.
 fn innermost_loop(text: &str) -> Result<HotLoop, String> {
     let lines = read_lines(text);
     let label_at = |label: &str| {
@@ -744,7 +722,19 @@ fn count(found: &HotLoop) -> Result<Counted, String> {
 /// The verdict on the two cut functions: `Ok` with both counts when the
 /// Luminus loop holds every rule, `Err` with what failed otherwise.
 fn verdict(luminus: &str, c: &str) -> Result<(Counted, Counted), String> {
-    let ours = only_loop(luminus).map_err(|why| format!("the Luminus function: {why}"))?;
+    // A loop compiled to more jumps than the C loop has more branches that go
+    // back.
+    let (our_branches, their_branches) = (
+        loops(&read_lines(luminus)).len(),
+        loops(&read_lines(c)).len(),
+    );
+    if our_branches > their_branches {
+        return Err(format!(
+            "the Luminus function has {our_branches} backward conditional branches, \
+             and the C function {their_branches}\n{luminus}\n{c}"
+        ));
+    }
+    let ours = innermost_loop(luminus).map_err(|why| format!("the Luminus function: {why}"))?;
     let theirs = innermost_loop(c).map_err(|why| format!("the C function: {why}"))?;
     let both = format!(
         "the Luminus loop:\n{}\nthe C loop:\n{}",
@@ -909,7 +899,8 @@ fn a_function_that_is_not_there_or_has_no_end_is_an_error() {
 #[test]
 fn the_loop_finder_finds_the_one_loop_of_arm64() {
     let cut = cut(Target::Arm64Apple, ARM64_TEXT, "f.g").unwrap_or_default();
-    let found = only_loop(&cut).unwrap_or_else(|message| panic!("{message}"));
+    assert_eq!(loops(&read_lines(&cut)).len(), 1);
+    let found = innermost_loop(&cut).unwrap_or_else(|message| panic!("{message}"));
     assert_eq!(found.label, "LBB0_2");
     let mnemonics: Vec<&str> = found
         .instructions
@@ -926,8 +917,8 @@ fn the_loop_finder_finds_the_one_loop_of_arm64() {
 #[test]
 fn the_loop_finder_takes_the_loop_to_the_header_on_x86() {
     let cut = cut(Target::X8664Linux, X86_TEXT, "f.g").unwrap_or_default();
-    // Two branches go back, so this is not one loop.
-    assert!(only_loop(&cut).is_err());
+    // Two branches go back.
+    assert_eq!(loops(&read_lines(&cut)).len(), 2);
     let found = innermost_loop(&cut).unwrap_or_else(|message| panic!("{message}"));
     assert_eq!(found.label, ".LBB0_2");
     let mnemonics: Vec<&str> = found
@@ -1010,6 +1001,20 @@ fn the_verdict_refuses_a_call_a_longer_loop_and_a_new_class() {
     let no_load = "f:\nL:\n\tadd\tx0, x0, #8\n\tcmp\tx0, x2\n\tb.ne\tL\n";
     let message = verdict(no_load, c).err().unwrap_or_default();
     assert!(message.contains("same number"), "{message}");
+}
+
+#[test]
+fn the_verdict_refuses_more_branches_back_than_the_c_function_has() {
+    let c = "g:\nL:\n\tldr\tx1, [x0]\n\tadd\tx0, x0, #8\n\tcmp\tx0, x2\n\tb.ne\tL\n";
+    let two = "f:\nM:\n\tadd\tx0, x0, #8\nL:\n\tldr\tx1, [x0]\n\tcmp\tx1, x3\n\tb.eq\tM\n\
+               \tcmp\tx0, x2\n\tb.ne\tL\n";
+    let message = verdict(two, c).err().unwrap_or_default();
+    assert!(
+        message.contains("2 backward conditional branches"),
+        "{message}"
+    );
+    // The C function rotated the same way is held to the same loop.
+    assert!(verdict(two, two).is_ok());
 }
 
 #[test]

@@ -1,0 +1,52 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the first cell holds 5"
+string s1 = "the first cell holds something else"
+string s2 = "the second cell holds 32"
+string s3 = "the second cell holds something else"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 5
+    v1 = const 32
+    v2 = slot [i64; 2]
+    v3 = const 0
+    v4 = elemaddr inbounds v2, i64, v3
+    store v4, v0
+    v5 = const 1
+    v6 = elemaddr inbounds v2, i64, v5
+    store v6, v1
+    v7 = const 0
+    v8 = elemaddr inbounds v2, i64, v7
+    v9 = const 1
+    v10 = elemaddr inbounds v2, i64, v9
+    v11 = load v8 : i64
+    v12 = load v10 : i64
+    v13 = const 5
+    v14 = compare eq i64 v11, v13 : Dec
+    switch v14 { Yes => b1, No => b2 }
+b1():
+    v15 = string s0
+    v16 = callsymbol puts(v15)
+    jump b3()
+b2():
+    v17 = string s1
+    v18 = callsymbol puts(v17)
+    jump b3()
+b3():
+    v19 = const 32
+    v20 = compare eq i64 v12, v19 : Dec
+    switch v20 { Yes => b4, No => b5 }
+b4():
+    v21 = string s2
+    v22 = callsymbol puts(v21)
+    jump b6()
+b5():
+    v23 = string s3
+    v24 = callsymbol puts(v23)
+    jump b6()
+b6():
+    return
+}
+
+main = main_dmain

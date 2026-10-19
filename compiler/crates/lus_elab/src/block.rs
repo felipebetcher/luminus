@@ -682,6 +682,7 @@ fn match_walk(
     let marks = ctx.changes_mark();
     let depth = ctx.depth();
     let tokens = ctx.tokens_made();
+    let kept = ctx.kept_terms();
     if probes {
         crate::meets::start_probe(ctx, bodies.to_vec())?;
     }
@@ -699,7 +700,13 @@ fn match_walk(
         Err(_) => Ok(Vec::new()),
     };
     let brought = ctx.tokens_made() != tokens;
-    ctx.rewind(checkpoint);
+    // A content the branches leave may be a `match` that a `match` inside
+    // a branch left (`lang.md` 2.6): what the walk found of it outlives
+    // the walk.
+    match found.is_some() && ctx.kept_terms() != kept {
+        true => ctx.rewind_keeping_terms(checkpoint),
+        false => ctx.rewind(checkpoint),
+    }
     ctx.changes_back(marks);
     // A walk that failed says nothing: the `match` is elaborated where it
     // stands, and gives its error there.
@@ -818,6 +825,9 @@ pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<O
             if !below {
                 return Ok(None);
             }
+            if spine.iter().any(|elim| matches!(elim, Elim::Match(..))) {
+                return settled_match(ctx, &forced, depth);
+            }
             let mut made = Vec::with_capacity(spine.len());
             for elim in spine {
                 let list = match elim {
@@ -845,6 +855,35 @@ pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<O
         }
         _ => None,
     })
+}
+
+/// A `match` stuck on a local below `depth`, as the content a `match`
+/// leaves by branch is (`lang.md` 2.6), when every unknown in it is solved
+/// and it names locals below `depth` only.
+///
+/// It is made again from its quoted term, which holds the solutions and no
+/// unknown, so that nothing in it reads a metavariable the walk that found
+/// it made. Its terms are in the store, and [`Ctx::rewind_keeping_terms`]
+/// keeps them when that walk is undone: [`Ctx::kept_terms`] counts each
+/// such value.
+fn settled_match(ctx: &mut Ctx, value: &Value, depth: Lvl) -> Elab<Option<Value>> {
+    let here = ctx.depth();
+    let term = ctx.quote(value)?;
+    if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some() {
+        return Ok(None);
+    }
+    for ix in lus_core::strict::variables_named(ctx.cx(), term)? {
+        let below = here
+            .0
+            .checked_sub(ix.saturating_add(1))
+            .is_some_and(|level| level < depth.0);
+        if !below {
+            return Ok(None);
+        }
+    }
+    let made = ctx.eval(term)?;
+    ctx.note_kept_terms();
+    Ok(Some(made))
 }
 
 /// [`settled`] of each value of a list, or `None` when one is not.
@@ -1710,6 +1749,9 @@ fn one_statement(
             let text = ctx.name(bound.sym);
             let ty = ctx.quote(&scrutinee_ty)?;
             let made = ctx.eval(scrutinee)?;
+            // A binding is its value, and a literal where a type names it
+            // is the list of its full cells (`lang.md` 2.10).
+            let made = crate::content::as_named(ctx, &scrutinee_ty, made)?;
             bring(ctx, Some(bound.sym), text, scrutinee_ty, scrutinee, made)?;
             // A constant has no cell in code that runs: each mention is its
             // value (`lang.md` 2.15).
@@ -1734,13 +1776,12 @@ fn one_statement(
         // A statement is never the value of its block: that is the tail
         // (`lang.md` 2.1).
         Stmt::Expr(value) => {
-            let asked = ctx.asked_tokens();
             let (term, ty) = infer(ctx, value)?;
             // What a call gives and nothing names stays in scope
             // (`lang.md` 2.7). A result that holds a token is written as
             // the call that gave it, which is how an error names the token.
             let name = match crate::tokens::gives_tokens(ctx, &ty)? {
-                true => crate::tokens::name_of_call(ctx, value, term, asked),
+                true => crate::tokens::name_of_call(ctx, value, term),
                 false => ctx.no_name(),
             };
             fact_of_statement(ctx, (value, term, ty), (origin, name), &mut |ctx| {

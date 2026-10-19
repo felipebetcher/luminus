@@ -1151,7 +1151,19 @@ impl<'k, 'a> Walk<'k, 'a> {
                 // binding (`lang.md` 1.2).
                 self.check_binder(&inner, &mut body, lvl, Limit::of(class), at)?;
                 self.leaves_root = outer;
-                let value = self.count(scope, data.value, times(scale, runs))?;
+                // A value built where a binder held `tracked` takes it is a
+                // value held `tracked`: its fields are held as 2.4 says, and
+                // one declared `*` is only mentioned (`lang.md` 2.4).
+                let built = matches!(store.term(data.value), Some(Term::Tuple(..)))
+                    || matches!(
+                        store.term(data.value),
+                        Some(Term::App(head, _)) if matches!(store.term(head), Some(Term::Ctor(_)))
+                    );
+                let value_scale = match class == Class::Tracked && built {
+                    true => times(scale, Class::Tracked),
+                    false => times(scale, runs),
+                };
+                let value = self.count(scope, data.value, value_scale)?;
                 Ok(value.then(body))
             }
             Term::Tuple(ty, fields) => {
@@ -1609,9 +1621,14 @@ impl<'k, 'a> Walk<'k, 'a> {
         // looked at only when there is nothing to look at, and a value of a
         // type whose layout has no byte, or of several constructors that need
         // no tag, has no tag to tell two constructors apart. A tracked function runs
-        // nothing, and admits any `match`.
+        // nothing, and admits any `match`. A key is a closed value in each copy
+        // of the body, so a `match` on it, or on a path on it, is decided there
+        // and compiles to the branch taken (`lang.md` 2.15).
+        let on_key = matches!(root, Root::Path(lvl, _)
+            if matches!(scope.typing.closedness(lvl), Closedness::Key));
         let allowed = match whole {
             _ if self.kind == Kind::Tracked => true,
+            Class::Zero if on_key => true,
             Class::Zero => {
                 subsingleton
                     || (fitting.len() <= 1 && size::no_byte(self.kernel, &scope.typing, &ty)?)

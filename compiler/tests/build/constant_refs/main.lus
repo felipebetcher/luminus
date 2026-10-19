@@ -1,0 +1,29 @@
+// `.ref` of a key, of a local constant and of a field of a key: each is the
+// address of that value in read-only static data, one place per value
+// (lang.md 2.15).
+
+(Host, exit) = std.effects;
+
+read = function (n: const u64) -> (got: u64, same: Eq(got, n)) {
+    p = n.ref;
+    (got = p.deref)
+};
+
+local = function (a: u64) -> (got: u64, same: Eq(got, 40)) {
+    k: const u64 = 40;
+    q = k.ref;
+    (got = q.deref)
+};
+
+right = function (pair: const (left: u64, right: u64)) -> (got: u64, same: Eq(got, pair.right)) {
+    q = pair.right.ref;
+    (got = q.deref)
+};
+
+main = function (host: Host) -> (host) {
+    x = read(n = 2).got;
+    y = read(n = 3).got;
+    z = local(a = 1).got;
+    w = right(pair = (left = 1, right = 9)).got;
+    exit(status = x + y + z + w);
+};

@@ -22,7 +22,7 @@ use lus_core::level::LevelGraph;
 use lus_core::nat::BigUint;
 use lus_core::term::Unfold;
 use lus_core::testing::Prelude;
-use lus_core::value::{Args, Env, Value};
+use lus_core::value::{Args, Elim, Env, Head, Value};
 
 // ---- the fixture ------------------------------------------------------------
 
@@ -1155,14 +1155,16 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
 #[test]
 fn a_term_deeper_than_the_checker_allows_is_an_error() {
     let mut f = Fixture::new();
-    let succ = f.p.succ;
+    let add = f.p.add;
     let le_con = f.le_con;
     let (mut cx, mut levels) = f.take_cx();
-    // A chain of `succ` built as a value, so that nothing evaluates it on the
-    // way in. What is tested is that the reading stops and says so.
+    // A chain of `add` built as a value, so that nothing evaluates it on the
+    // way in. What is tested is that the reading stops and says so. A chain
+    // of `succ` is one number added, read in a loop, and is no depth.
     let mut deep = Value::var(Lvl(0));
     for _ in 0..(MAX_DEPTH + 16) {
-        deep = Value::Ctor(succ, Args::from(vec![deep]));
+        let args = Args::from(vec![Value::var(Lvl(0)), deep]);
+        deep = Value::Rigid(Head::Global(add), vec![Elim::App(args)]);
     }
     let goal = Value::TypeCon(le_con, Args::from(vec![deep, Value::Nat(BigUint::ZERO)]));
     let answer = translate(&mut cx, &mut levels, Lvl(1), &goal, &[]);
@@ -1174,6 +1176,28 @@ fn a_term_deeper_than_the_checker_allows_is_an_error() {
 #[test]
 fn an_empty_problem_is_a_problem() {
     assert_eq!(Problem::new().check(), Ok(()));
+}
+
+/// A chain of `succ` longer than the depth the checker allows is one number
+/// added: the closed length of a long list is such a chain.
+#[test]
+fn a_long_chain_of_succ_is_one_number_added() {
+    let mut f = Fixture::new();
+    let succ = f.p.succ;
+    let le_con = f.le_con;
+    let (mut cx, mut levels) = f.take_cx();
+    let links = MAX_DEPTH + 16;
+    let mut long = Value::var(Lvl(0));
+    for _ in 0..links {
+        long = Value::Ctor(succ, Args::from(vec![long]));
+    }
+    let goal = Value::TypeCon(le_con, Args::from(vec![long, Value::Nat(BigUint::ZERO)]));
+    let answer = translate(&mut cx, &mut levels, Lvl(1), &goal, &[]);
+    let Ok(Ok(read)) = answer else {
+        panic!("the chain is not read: {answer:?}");
+    };
+    // The negated goal is `x + links >= 1`.
+    assert_eq!(only_fact(&read), &lin(i64::from(links) - 1, &[(0, 1)]));
 }
 
 #[test]

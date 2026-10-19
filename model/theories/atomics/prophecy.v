@@ -226,20 +226,21 @@ Section prophecy.
   Qed.
 
   (** [prophecy.resolve], with the premises of the library: [filled] is
-      [Filled(value)], and [valid] is [Valid(V, to_bytes(value))], whose
-      reading says that the type keeps no erased level and is fixed where it
-      has no cell. *)
+      [Filled(value)], and [valid] is [Valid(V, to_bytes(value))]. [Valid]
+      gives [whole], so the type keeps no erased level and is fixed where
+      it has no cell. *)
   Lemma resolve_valid T tid E Φ p vs v ws
-      (valid : valid_bytes T (byte_contents (ty_bytes T v))) :
+      (valid : valid_bytes T (layout.to_bytes (ty_layout T) (ty_view T) v)) :
     ↑histN ⊆ E → ty_filled T v →
     Prophecy T p vs -∗ ty_rep T v 1 ws -∗
     (∀ rest, ⌜vs = v :: rest⌝ -∗ Prophecy T p rest -∗ ty_rep T v 1 ws -∗ Φ #☠) -∗
     vlwp tid E (resolve p ws) Φ.
   Proof.
-    destruct valid as [v' (_ & _ & _ & _ & Hh & Hfx)].
+    have Hw := layout.valid_whole (valid_layout _ _ valid).
     iIntros (? Hf) "Hp Hv HΦ".
-    iApply (resolve_spec with "Hp Hv HΦ"); [done|done| |done].
-    rewrite Hh. by apply Forall_replicate.
+    iApply (resolve_spec with "Hp Hv HΦ"); [done|done| |].
+    - rewrite ty_whole_heights //. by apply Forall_replicate.
+    - intros _. by apply ty_whole_fixed.
   Qed.
 
   (** [prophecy.end]: a prophecy may be dropped, whatever its list still

@@ -48,10 +48,13 @@ b0:
 ; function start
 define internal fastcc void @f.start() nounwind {
 b0:
-  %t.0 = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 3, i64 4)
-  %v2.1 = extractvalue { i64, i1 } %t.0, 0
-  %v2.0 = extractvalue { i64, i1 } %t.0, 1
-  br i1 %v2.0, label %b0.missing, label %b0.arm0
+  %t.1 = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 3, i64 4)
+  %v2.1 = extractvalue { i64, i1 } %t.1, 0
+  %t.0 = extractvalue { i64, i1 } %t.1, 1
+  %v2.0 = zext i1 %t.0 to i64
+  switch i64 %v2.0, label %b0.missing [
+    i64 0, label %b0.arm0
+  ]
 b0.arm0:
   br label %b1
 b0.missing:
@@ -59,8 +62,8 @@ b0.missing:
 b1:
   %v3 = phi i64 [ %v2.1, %b0.arm0 ]
   call fastcc void @f.print_line(i64 noundef %v3)
-  %t.1 = trunc i64 3 to i32
-  call void @exit(i32 noundef %t.1)
+  %t.2 = trunc i64 3 to i32
+  call void @exit(i32 noundef %t.2)
   unreachable
 }
 

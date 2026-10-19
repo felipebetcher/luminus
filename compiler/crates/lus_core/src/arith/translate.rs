@@ -828,8 +828,17 @@ impl<'a> Translation<'a> {
             match job {
                 Job::Read(value) => match shape_of(cx, &self.builtins, &value)? {
                     Shape::Number(number) => done.push(Linear::constant(BigInt::from(number))),
+                    // A chain of `.Succ` is one constant added, read in a
+                    // loop: a closed length of a long list is a chain as
+                    // long as the list.
                     Shape::Succ(inner) => {
-                        jobs.push(Job::Succ);
+                        let mut count = 1u64;
+                        let mut inner = inner;
+                        while let Shape::Succ(next) = shape_of(cx, &self.builtins, &inner)? {
+                            count = count.saturating_add(1);
+                            inner = next;
+                        }
+                        jobs.push(Job::Succ(count));
                         jobs.push(Job::Read(inner));
                     }
                     Shape::Add(left, right) => {
@@ -886,7 +895,7 @@ impl<'a> Translation<'a> {
                     IntShape::Neg(pred) => {
                         // `.Neg(pred)` is `-(pred + 1)` (`lang.md` 2.11).
                         jobs.push(Job::Scale(BigInt::from(-1)));
-                        jobs.push(Job::Succ);
+                        jobs.push(Job::Succ(1));
                         jobs.push(Job::Read(pred));
                     }
                     IntShape::Diff(left, right) => {
@@ -984,9 +993,9 @@ impl<'a> Translation<'a> {
                     }
                     done.push(Linear::unknown(unknown));
                 }
-                Job::Succ => {
+                Job::Succ(count) => {
                     let inner = done.pop().ok_or(CoreError::Malformed)?;
-                    done.push(shifted(&inner, 1));
+                    done.push(inner.add(&Linear::constant(BigInt::from(count))));
                 }
                 Job::Add => {
                     let right = done.pop().ok_or(CoreError::Malformed)?;
@@ -1134,6 +1143,21 @@ impl<'a> Translation<'a> {
         self.given_fact(shifted(&minus(&twice, inner), 1));
     }
 
+    /// Whether two lists of arguments are convertible place by place.
+    fn all_convertible(
+        &mut self,
+        cx: &mut Cx,
+        ours: &[Value],
+        theirs: &[Value],
+    ) -> Result<bool, CoreError> {
+        for (one, other) in ours.iter().zip(theirs.iter()) {
+            if !self.convertible(cx, one, other)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// The unknown for this value, and whether it is a new one. An atom, a
     /// `sub` or a `half` whose arguments are convertible to those of one
     /// already named is that same unknown (`lang.md` 3.1).
@@ -1151,13 +1175,14 @@ impl<'a> Translation<'a> {
             if named.kind != kind || named.args.len() != args.len() {
                 continue;
             }
-            let theirs = named.args.clone();
-            let mut same = true;
-            for (ours, theirs) in args.iter().zip(theirs.iter()) {
-                if !self.convertible(cx, ours, theirs)? {
-                    same = false;
-                    break;
-                }
+            let mut theirs = named.args.clone();
+            let mut same = self.all_convertible(cx, args, &theirs)?;
+            // A product does not depend on the order of its two parts:
+            // `part_of(p, q)` and `part_of(q, p)` are one unknown
+            // (`lang.md` 3.1).
+            if !same && kind == Kind::Product {
+                theirs.reverse();
+                same = self.all_convertible(cx, args, &theirs)?;
             }
             if same {
                 let bounded = match kind {
@@ -1343,8 +1368,8 @@ enum Job {
     /// The same for an `int_div` or an `int_rem` call, by a literal that is
     /// not zero.
     Towards(Value, Vec<Value>, BigInt, Which),
-    /// Take one term and add one.
-    Succ,
+    /// Take one term and add this many ones.
+    Succ(u64),
     /// Take two terms and add them.
     Add,
     /// Take the two arguments of this `sub` call and name its result.

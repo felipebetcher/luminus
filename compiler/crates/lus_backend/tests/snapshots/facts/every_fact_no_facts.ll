@@ -38,13 +38,13 @@ b0:
   %v3 = icmp ne i64 %v1, 0
   br i1 %v3, label %b2, label %b1
 b1:
-  %t.0 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %ret, i32 0, i32 0
-  store i1 false, ptr %t.0, align 1
-  %t.1 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %ret, i32 0, i32 1
+  %t.0 = getelementptr inbounds { i64, i64, ptr, i64 }, ptr %ret, i32 0, i32 0
+  store i64 0, ptr %t.0, align 8
+  %t.1 = getelementptr inbounds { i64, i64, ptr, i64 }, ptr %ret, i32 0, i32 1
   store i64 %v1, ptr %t.1, align 8
-  %t.2 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %ret, i32 0, i32 2
+  %t.2 = getelementptr inbounds { i64, i64, ptr, i64 }, ptr %ret, i32 0, i32 2
   store ptr %v0, ptr %t.2, align 8
-  %t.3 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %ret, i32 0, i32 3
+  %t.3 = getelementptr inbounds { i64, i64, ptr, i64 }, ptr %ret, i32 0, i32 3
   store i64 %v1, ptr %t.3, align 8
   ret void
 b2:
@@ -61,9 +61,11 @@ b0:
 }
 
 ; function only_full
-define internal fastcc noundef i64 @f.only_full(i1 noundef %v0.0, i64 noundef %v0.1, ptr noundef %v0.2, i64 noundef %v0.3) nounwind {
+define internal fastcc noundef i64 @f.only_full(i64 noundef %v0.0, i64 noundef %v0.1, ptr noundef %v0.2, i64 noundef %v0.3) nounwind {
 b0:
-  br i1 %v0.0, label %b0.missing, label %b0.arm0
+  switch i64 %v0.0, label %b0.missing [
+    i64 0, label %b0.arm0
+  ]
 b0.arm0:
   br label %b1
 b0.missing:
@@ -86,7 +88,7 @@ b0:
 ; function start
 define internal fastcc void @f.start() nounwind {
 b0:
-  %t.0 = alloca { i1, i64, ptr, i64 }
+  %t.0 = alloca { i64, i64, ptr, i64 }
   %t.1 = call ptr @malloc(i64 noundef 16)
   %v1 = freeze ptr %t.1
   %v3 = icmp ne ptr %v1, null
@@ -98,15 +100,15 @@ b1:
   unreachable
 b2:
   call tailcc void @f.walk(ptr noundef %t.0, ptr noundef %v1, i64 noundef 0)
-  %t.3 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %t.0, i32 0, i32 0
-  %v6.0 = load i1, ptr %t.3, align 1
-  %t.4 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %t.0, i32 0, i32 1
+  %t.3 = getelementptr inbounds { i64, i64, ptr, i64 }, ptr %t.0, i32 0, i32 0
+  %v6.0 = load i64, ptr %t.3, align 8
+  %t.4 = getelementptr inbounds { i64, i64, ptr, i64 }, ptr %t.0, i32 0, i32 1
   %v6.1 = load i64, ptr %t.4, align 8
-  %t.5 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %t.0, i32 0, i32 2
+  %t.5 = getelementptr inbounds { i64, i64, ptr, i64 }, ptr %t.0, i32 0, i32 2
   %v6.2 = load ptr, ptr %t.5, align 8
-  %t.6 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %t.0, i32 0, i32 3
+  %t.6 = getelementptr inbounds { i64, i64, ptr, i64 }, ptr %t.0, i32 0, i32 3
   %v6.3 = load i64, ptr %t.6, align 8
-  %v7 = call fastcc noundef i64 @f.only_full(i1 noundef %v6.0, i64 noundef %v6.1, ptr noundef %v6.2, i64 noundef %v6.3)
+  %v7 = call fastcc noundef i64 @f.only_full(i64 noundef %v6.0, i64 noundef %v6.1, ptr noundef %v6.2, i64 noundef %v6.3)
   %v8 = call fastcc noundef ptr @f.same(ptr noundef %v1)
   ret void
 }

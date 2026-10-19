@@ -1114,7 +1114,13 @@ pub fn at_path(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let mut term = ctx.add(Term::Var(ix), origin);
-    let mut value = Value::var(root);
+    // A binding is transparent (`lang.md` 2.7): the types of the fields of
+    // a local that a binding defines are read off its value, which names
+    // only what the scope of an unknown holds.
+    let mut value = match &local.kind {
+        crate::ctx::LocalKind::Defined(defined) if !steps.is_empty() => defined.clone(),
+        _ => Value::var(root),
+    };
     let mut ty = local.ty.clone();
     for (number, name) in steps {
         let forced = ctx.force(&ty)?;
@@ -1400,27 +1406,63 @@ fn walk(ctx: &mut Ctx, node: Candidate, held: Option<Held>, out: &mut Scan, rec:
 }
 
 /// The name of the binding that holds what a call gives, where the program
-/// wrote none: the call as the core writes it, which no program can write
-/// as a name (`lang.md` 2.7). A call that asked a token since `asked` is
-/// named by its text in the source: the core writes the token it found,
-/// which is itself named by the call before it, and so on down the body.
-pub fn name_of_call(
-    ctx: &mut Ctx,
-    expr: lus_syntax::ast::ExprId,
-    term: TermId,
-    asked: u32,
-) -> Name {
-    if ctx.asked_tokens() != asked {
-        let loc = ctx.expr_loc(expr);
-        let text = ctx.session().sources.text(loc.file);
-        if let Some(found) = text.get(loc.span.start as usize..loc.span.end as usize) {
-            let words: Vec<&str> = found.split_whitespace().collect();
-            return ctx.made_name(&words.join(" "));
-        }
+/// wrote none: the call as the source writes it, which no program can
+/// write as a name (`lang.md` 2.7). The core term of the call is no name: it
+/// writes the unknowns it solved, the arguments the callee finds, and each
+/// token the call found by the name of the call that gave it, so it grows
+/// with the body before it. Where the text is not to be had, as in a call
+/// the checker writes, the core term is printed.
+pub fn name_of_call(ctx: &mut Ctx, expr: lus_syntax::ast::ExprId, term: TermId) -> Name {
+    let loc = ctx.expr_loc(expr);
+    let text = ctx.session().sources.text(loc.file);
+    let written = text
+        .get(loc.span.start as usize..loc.span.end as usize)
+        .and_then(|text| written_once(loc.file, text));
+    if let Some(written) = written {
+        return ctx.made_name(&written);
     }
     let names = ctx.names();
     let text = ctx.print(term, &names);
     ctx.made_name(&text)
+}
+
+/// The text of an expression in one form, whatever its layout: its tokens
+/// with no comment, one space where the source had any, none inside the
+/// parentheses and brackets, and no comma before a closing one. `None` for
+/// text with no token or one that does not lex.
+fn written_once(file: lus_diag::span::FileId, text: &str) -> Option<String> {
+    use lus_syntax::token::TokenKind;
+    let (tokens, errors) = lus_syntax::lexer::lex(file, text);
+    if !errors.is_empty() {
+        return None;
+    }
+    let tokens: Vec<_> = tokens
+        .into_iter()
+        .filter(|token| token.kind != TokenKind::Eof)
+        .collect();
+    let mut out = String::new();
+    let mut before: Option<(TokenKind, u32)> = None;
+    for (at, token) in tokens.iter().enumerate() {
+        let closes = |kind: TokenKind| matches!(kind, TokenKind::RParen | TokenKind::RBracket);
+        let next = tokens.get(at.saturating_add(1)).map(|next| next.kind);
+        if token.kind == TokenKind::Comma && next.is_some_and(closes) {
+            continue;
+        }
+        if let Some((kind, end)) = before {
+            let gap = token.span.start > end;
+            let opens = matches!(kind, TokenKind::LParen | TokenKind::LBracket);
+            let tight = opens || closes(token.kind) || token.kind == TokenKind::Comma;
+            if (gap && !tight) || (kind == TokenKind::Comma && !closes(token.kind)) {
+                out.push(' ');
+            }
+        }
+        out.push_str(text.get(token.span.start as usize..token.span.end as usize)?);
+        before = Some((token.kind, token.span.end));
+    }
+    if out.is_empty() {
+        return None;
+    }
+    Some(out)
 }
 
 /// Whether a value of this type holds a token where it stands in the
@@ -1977,6 +2019,7 @@ fn same_argument(
     last: bool,
     fit: &mut Fit,
 ) -> Elab<Answer> {
+    let written = asked.clone();
     let asked = ctx.force(asked)?;
     if let Value::Flex(meta, _) = &asked {
         return Ok(match last || request.own.contains(meta) {
@@ -2006,6 +2049,24 @@ fn same_argument(
     };
     if crate::memory::pointee(ctx, &ty)?.is_none() {
         return Ok(Answer::No);
+    }
+    // An address loaded from a table computes to a `match` on the index,
+    // and the equations in scope speak of it as it was written: 3.2 reads
+    // it so first (`lang.md` 2.15). Only a name that computes to something
+    // else is written apart from what it computes to.
+    let computes = match &written {
+        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
+            !matches!(&asked, Value::Rigid(Head::Var(other), rest) if other == level && rest.is_empty())
+        }
+        _ => false,
+    };
+    if computes
+        && let crate::memory::Same::Proved(proof) =
+            crate::memory::same_address(ctx, &written, held, &ty, request.origin)?
+    {
+        fit.casts
+            .push((place, written, crate::memory::Along::Argument(proof)));
+        return Ok(Answer::Yes);
     }
     Ok(
         match crate::memory::same_address(ctx, &asked, held, &ty, request.origin)? {

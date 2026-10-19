@@ -286,6 +286,57 @@ fn a_cell_written_by_a_call_is_mended_into_the_array_updated() {
     assert!(out.dump.contains("mend_update("), "{}", out.dump);
 }
 
+/// A cell at the first or the last index, or of an array of one cell, is
+/// cut with a range of no cell beside it, which names no cut of the range
+/// that holds the cell: the pieces are mended all the same (`lang.md`
+/// 2.10).
+#[test]
+fn a_cell_at_an_end_of_its_array_is_mended_into_the_array() {
+    passes(
+        "a_cell_at_an_end_of_its_array_is_mended_into_the_array",
+        &format!(
+            "{SEVEN}pub one = function (buf: Ref(Array(u64, 1)), c: Content(u64), access: Access(buf, [c]))\n\
+             \x20   -> (access: Access(buf, [7])) {{\n\
+             \x20   seven(at = buf[0].ref);\n\
+             }};\n\
+             pub first = function (buf: Ref(Array(u64, 2)), cells: 0 Array(u64, 2), access: Access(buf, cells))\n\
+             \x20   -> (access: Access(buf, update(cells, 0, 7))) {{\n\
+             \x20   seven(at = buf[0].ref);\n\
+             }};\n\
+             pub last = function (buf: Ref(Array(u64, 2)), c: Content(u64), d: Content(u64), access: Access(buf, [c, d]))\n\
+             \x20   -> (access: Access(buf, [c, 7])) {{\n\
+             \x20   seven(at = buf[1].ref);\n\
+             }};\n\
+             pub only = function (buf: Ref(Array(u64, 1)), cells: 0 Array(u64, 1), access: Access(buf, cells),\n\
+             \x20                    i: u64, inside: Lt(nat(i), 1))\n\
+             \x20   -> (access: Access(buf, update(cells, nat(i), 7))) {{\n\
+             \x20   seven(at = buf[i].ref);\n\
+             }};\n"
+        ),
+        &[],
+    );
+}
+
+/// Two cells written one after the other, the second after the first: the
+/// change after the cell comes out of the mend, by `mend_update_after`, and
+/// the whole is `update` of `update` (`lang.md` 2.10).
+#[test]
+fn two_cells_written_one_by_one_are_mended_into_the_whole() {
+    let out = passes(
+        "two_cells_written_one_by_one_are_mended_into_the_whole",
+        &format!(
+            "{SEVEN}pub two = function (n: Nat, buf: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(buf, cells),\n\
+             \x20                   i: u64, j: u64, inside: Lt(nat(j), n), apart: Lt(nat(i), nat(j)))\n\
+             \x20   -> (access: Access(buf, update(update(cells, nat(i), 7), nat(j), 7))) {{\n\
+             \x20   seven(at = buf[i].ref);\n\
+             \x20   seven(at = buf[j].ref);\n\
+             }};\n"
+        ),
+        &[],
+    );
+    assert!(out.dump.contains("mend_update_after("), "{}", out.dump);
+}
+
 /// The same, with a read at that index after the call (`lang.md` 2.10):
 /// the read asks the access to the array, which is mended first, and the
 /// content at the index is what the call wrote, by `content_at_update_same`.
@@ -564,4 +615,50 @@ fn a_read_whose_side_of_a_split_is_not_full_shows_that_side() {
         "{}",
         out.text
     );
+}
+
+/// The address of an element of a local array, then a read through it
+/// (`lang.md` 2.10): the access to the array is cut around the cell, the
+/// read is answered by the access to the cell, and the array is mended at
+/// the end of its cell. Each index reads its own cell.
+#[test]
+fn a_read_through_the_address_of_an_element_of_a_local_array() {
+    for (index, value) in [(0, 5), (1, 32)] {
+        let name = format!("a_read_through_the_address_of_element_{index}_of_a_local_array");
+        let out = passes(
+            &name,
+            &format!(
+                "pub element = function () -> (got: u64, same: Eq(got, {value})) {{\n\
+                 \x20   cells: Array(u64, 2) = [5, 32];\n\
+                 \x20   p = cells[{index}].ref;\n\
+                 \x20   x = p.deref;\n\
+                 \x20   (got = x, same = .Refl)\n\
+                 }};\n"
+            ),
+            &[],
+        );
+        assert!(out.dump.contains("as_cell(u64,"), "{}", out.dump);
+        assert!(out.dump.contains("as_array(u64,"), "{}", out.dump);
+    }
+}
+
+/// The address of a field of an element of a local array is one path, a
+/// cell and then a field (`lang.md` 2.10): the access to the array is cut
+/// at the cell, the access to the cell by field, and at the end of the cell
+/// of the array the record is mended first and then the array.
+#[test]
+fn a_read_through_the_address_of_a_field_of_an_element() {
+    let out = passes(
+        "a_read_through_the_address_of_a_field_of_an_element",
+        "Pair = type { Pair(x: u64, y: u64) };\n\
+         pub second = function () -> (got: u64, same: Eq(got, 4)) {\n\
+         \x20   pairs: Array(Pair, 2) = [.Pair(x = 1, y = 2), .Pair(x = 3, y = 4)];\n\
+         \x20   p = pairs[1].y.ref;\n\
+         \x20   v = p.deref;\n\
+         \x20   (got = v, same = .Refl)\n\
+         };\n",
+        &[],
+    );
+    assert!(out.dump.contains("as_cell(Pair,"), "{}", out.dump);
+    assert!(out.dump.contains("as_array(Pair,"), "{}", out.dump);
 }

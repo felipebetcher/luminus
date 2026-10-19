@@ -160,6 +160,32 @@ fn an_address_stuck_on_two_locals_is_split_on_each() {
     assert!(out.dump.contains("match inner"), "{}", out.dump);
 }
 
+/// The read asks `Full` under each case, and under `.Yes` the access found
+/// is the one of `second`, which is `.Uninit`. The goal that fails there is
+/// the read's own, LUS4005 (`lang.md` 3.1 and 8), and the error says what
+/// the content is stuck on and the case where it is not full.
+#[test]
+fn a_read_whose_case_is_not_full_shows_that_case() {
+    let out = fails(
+        "a_read_whose_case_is_not_full_shows_that_case",
+        "LUS4005",
+        "pub larger = function (first: Ref(u64), second: Ref(u64), x: 0 u64,\n\
+         \x20                     left: Access(first, x), right: Access(second, .Uninit),\n\
+         \x20                     is_second: Dec(Lt(nat(x), 5)))\n\
+         \x20   -> (value: u64, left, right) {\n\
+         \x20   at = match is_second { .Yes { second } .No { first } };\n\
+         \x20   got = at.deref;\n\
+         \x20   (value = got)\n\
+         };\n",
+    );
+    assert!(
+        out.text
+            .contains("where `is_second` is `.Yes`: the content there is `.Uninit`"),
+        "{}",
+        out.text
+    );
+}
+
 /// A scrutinee that is a call, which a branch learns nothing of, is not
 /// split on (LUS9001): the program writes the `match` around the statement.
 #[test]

@@ -1,0 +1,7 @@
+the constant is copied
+the local is read
+the copy is read
+the records are read
+ten thousand cells are written
+the static cells are read
+exit 3

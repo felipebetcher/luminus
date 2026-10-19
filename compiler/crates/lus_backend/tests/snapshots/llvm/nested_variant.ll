@@ -49,11 +49,16 @@ b0:
 }
 
 ; function show_option
-define internal fastcc void @f.show_option(i1 noundef %v0.0, i64 noundef %v0.1) nounwind {
+define internal fastcc void @f.show_option(i64 noundef %v0.0, i64 noundef %v0.1) nounwind {
 b0:
-  br i1 %v0.0, label %b2, label %b0.arm0
+  switch i64 %v0.0, label %b0.missing [
+    i64 0, label %b0.arm0
+    i64 1, label %b2
+  ]
 b0.arm0:
   br label %b1
+b0.missing:
+  unreachable
 b1:
   %v1 = phi i64 [ %v0.1, %b0.arm0 ]
   call fastcc void @f.print_line(i64 noundef %v1)
@@ -66,15 +71,20 @@ b2:
 }
 
 ; function show_nested
-define internal fastcc void @f.show_nested(i1 noundef %v0.0, i1 noundef %v0.1, i64 noundef %v0.2) nounwind {
+define internal fastcc void @f.show_nested(i64 noundef %v0.0, i64 noundef %v0.1, i64 noundef %v0.2) nounwind {
 b0:
-  br i1 %v0.0, label %b2, label %b0.arm0
+  switch i64 %v0.0, label %b0.missing [
+    i64 0, label %b0.arm0
+    i64 1, label %b2
+  ]
 b0.arm0:
   br label %b1
+b0.missing:
+  unreachable
 b1:
-  %v1.0 = phi i1 [ %v0.1, %b0.arm0 ]
+  %v1.0 = phi i64 [ %v0.1, %b0.arm0 ]
   %v1.1 = phi i64 [ %v0.2, %b0.arm0 ]
-  call fastcc void @f.show_option(i1 noundef %v1.0, i64 noundef %v1.1)
+  call fastcc void @f.show_option(i64 noundef %v1.0, i64 noundef %v1.1)
   ret void
 b2:
   %t.0 = call i32 @puts(ptr noundef @s.1)
@@ -86,27 +96,25 @@ b2:
 ; function start
 define internal fastcc void @f.start() nounwind {
 b0:
-  call fastcc void @f.show_nested(i1 noundef false, i1 noundef false, i64 noundef 7)
-  call fastcc void @f.show_nested(i1 noundef false, i1 noundef true, i64 noundef 0)
-  call fastcc void @f.show_nested(i1 noundef true, i1 noundef false, i64 noundef 0)
+  call fastcc void @f.show_nested(i64 noundef 0, i64 noundef 0, i64 noundef 7)
+  call fastcc void @f.show_nested(i64 noundef 0, i64 noundef 1, i64 noundef 0)
+  call fastcc void @f.show_nested(i64 noundef 1, i64 noundef 0, i64 noundef 0)
   %t.0 = call ptr @malloc(i64 noundef 24)
   %v7 = freeze ptr %t.0
   %v8 = getelementptr inbounds i8, ptr %v7, i64 0
   store i64 5, ptr %v8, align 8
   %v10 = getelementptr inbounds i8, ptr %v7, i64 8
-  %t.1 = zext i1 false to i64
-  store i64 %t.1, ptr %v10, align 8
-  %t.2 = getelementptr i8, ptr %v10, i64 8
-  store i64 7, ptr %t.2, align 8
+  store i64 0, ptr %v10, align 8
+  %t.1 = getelementptr i8, ptr %v10, i64 8
+  store i64 7, ptr %t.1, align 8
   %v11 = load i64, ptr %v8, align 8
   call fastcc void @f.print_line(i64 noundef %v11)
-  %t.3 = load i64, ptr %v10, align 8
-  %t.4 = freeze i64 %t.3
-  %v12.0 = trunc i64 %t.4 to i1
-  %t.5 = getelementptr i8, ptr %v10, i64 8
-  %t.6 = load i64, ptr %t.5, align 8
-  %v12.1 = freeze i64 %t.6
-  call fastcc void @f.show_option(i1 noundef %v12.0, i64 noundef %v12.1)
+  %t.2 = load i64, ptr %v10, align 8
+  %v12.0 = freeze i64 %t.2
+  %t.3 = getelementptr i8, ptr %v10, i64 8
+  %t.4 = load i64, ptr %t.3, align 8
+  %v12.1 = freeze i64 %t.4
+  call fastcc void @f.show_option(i64 noundef %v12.0, i64 noundef %v12.1)
   call void @free(ptr noundef %v7)
   ret void
 }

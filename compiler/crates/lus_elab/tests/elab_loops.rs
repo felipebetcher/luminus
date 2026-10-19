@@ -888,6 +888,64 @@ bad = function (x: u64) -> u64 { loop (i: u64 = x) { self(i) } };
 p: Eq(bad(x = 3), 3) = .Refl;
 ";
 
+/// A write in the body to a local from outside with no address, whole or a
+/// field of it, is a rebinding that the next turn would not see
+/// (`lang.md` 2.14 "Writes"): LUS4023, which says to carry it as a state.
+const REBOUND_IN_THE_BODY: &str = "\
+pub last = function (x: u64) -> u64 {
+    y = x;
+    loop (i: u64 = 0) {
+        .Yes = i < 3 else { .No { y } };
+        mut y = i;
+        self(i = i + 1)
+    }
+};
+
+pub Pair = type { pub Pair(left: u64, right: u64) };
+
+pub field = function (x: u64) -> u64 {
+    p = Pair.Pair(left = x, right = x);
+    loop (i: u64 = 0) {
+        .Yes = i < 3 else { .No { p.left } };
+        mut p.left = i;
+        self(i = i + 1)
+    }
+};
+";
+
+#[test]
+fn a_local_from_outside_rebound_in_the_body_is_refused() {
+    let out = run(REBOUND_IN_THE_BODY);
+    assert_eq!(
+        out.codes(),
+        vec!["LUS4023", "LUS4023"],
+        "{:#?}",
+        out.shown()
+    );
+    for message in out.shown() {
+        assert!(
+            message.contains("with no address") && message.contains("carry it as a state"),
+            "{message}"
+        );
+    }
+}
+
+/// The same value carried as a state is what the next turn sees.
+const CARRIED_AS_A_STATE: &str = "\
+pub last = function (x: u64) -> u64 {
+    loop (i: u64 = 0, y: u64 = x) {
+        .Yes = i < 3 else { .No { y } };
+        self(i = i + 1, y = i)
+    }
+};
+";
+
+#[test]
+fn a_value_that_changes_from_turn_to_turn_is_a_state() {
+    let out = run(CARRIED_AS_A_STATE);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+}
+
 #[test]
 fn a_definition_that_cannot_be_proved_to_end_is_never_unfolded() {
     let out = run(MENTIONS_ONE_THAT_FAILED);

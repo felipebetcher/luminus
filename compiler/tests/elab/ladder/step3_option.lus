@@ -143,7 +143,8 @@ pub extern Splits: function (T: Type) -> 0 Type;
 // one thread holds of it, any other thread holds as it is (lang.md 3.8). It is
 // what the content of an invariant that any thread opens has to be, and what
 // moves between two threads with no memory order (invariant.lus, atomic.lus).
-// A hole fills it by looking at P, as it fills Splits. `P: tracked Type`: only
-// what has no bytes is asked.
-pub extern Objective: function (P: tracked Type) -> 0 Type;
+// A hole fills it by looking at P, as it fills Splits. `P: Type`: a lambda
+// that captures a variable whose type may be of class `0` asks it of that type
+// too (lang.md 2.5).
+pub extern Objective: function (P: Type) -> 0 Type;
 

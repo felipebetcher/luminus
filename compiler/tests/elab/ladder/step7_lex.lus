@@ -143,9 +143,10 @@ pub extern Splits: function (T: Type) -> 0 Type;
 // one thread holds of it, any other thread holds as it is (lang.md 3.8). It is
 // what the content of an invariant that any thread opens has to be, and what
 // moves between two threads with no memory order (invariant.lus, atomic.lus).
-// A hole fills it by looking at P, as it fills Splits. `P: tracked Type`: only
-// what has no bytes is asked.
-pub extern Objective: function (P: tracked Type) -> 0 Type;
+// A hole fills it by looking at P, as it fills Splits. `P: Type`: a lambda
+// that captures a variable whose type may be of class `0` asks it of that type
+// too (lang.md 2.5).
+pub extern Objective: function (P: Type) -> 0 Type;
 
 // NoMask(S) says that S mentions no Mask, RootMask, Above or Opened, which are
 // never stored (lang.md 4.8). It is what the state given to a thread, the
@@ -645,7 +646,10 @@ pub Lex = 0 type (
 // first part, and inside it on the fuel of the second. When the first part
 // goes down the second starts again from anywhere, which is why `all_b` covers
 // every b and not just the one at hand. `inner` calls the outer function, so
-// the outer one keeps its label.
+// the outer one keeps its label. The fuel that `.Acc` builds is a lambda whose
+// body speaks of the pair above: `objective_a` and `objective_b` say that
+// neither part holds a fact of a thread, which a lambda does not capture
+// (lang.md 2.5). A call writes `_` for each, and the checker decides them.
 pub lex_acc = function lex_acc(
     A: Type,
     B: Type,
@@ -656,6 +660,8 @@ pub lex_acc = function lex_acc(
     fuel_a: Acc(less_a, a),
     b: B,
     fuel_b: Acc(less_b, b),
+    objective_a: Objective(A),
+    objective_b: Objective(B),
 ) -> Acc(
     function (small, big) { Lex(less_a, less_b, small, big) },
     (first = a, second = b),
@@ -672,7 +678,7 @@ pub lex_acc = function lex_acc(
             (first, second) = pair;
             match smaller {
                 .LexFirst(down) {
-                    lex_acc(all_b, fuel_a.below(down), all_b(b = second), a = first, b = second)
+                    lex_acc(all_b, fuel_a.below(down), all_b(b = second), _, _, a = first, b = second)
                 }
                 .LexSecond(same, down) {
                     .Refl = same;
@@ -684,7 +690,8 @@ pub lex_acc = function lex_acc(
     inner(fuel_b)
 };
 
-// What starts a fuel over two measures: wf_lex(wf_nat, wf_nat).
+// What starts a fuel over two measures: wf_lex(wf_nat, wf_nat, _, _). The
+// checker decides `objective_a` and `objective_b` at the type of each measure.
 pub wf_lex = function (
     A: Type,
     B: Type,
@@ -692,10 +699,12 @@ pub wf_lex = function (
     less_b: function (small: B, big: B) -> 0 Type,
     all_a: function (a: A) -> Acc(less_a, a),
     all_b: function (b: B) -> Acc(less_b, b),
+    objective_a: Objective(A),
+    objective_b: Objective(B),
     pair: (first: A, second: B),
 ) -> Acc(function (small, big) { Lex(less_a, less_b, small, big) }, pair) {
     (first, second) = pair;
-    lex_acc(all_b, all_a(a = first), all_b(b = second))
+    lex_acc(all_b, all_a(a = first), all_b(b = second), objective_a, objective_b)
 };
 
 // ---- Lists -----------------------------------------------------------------

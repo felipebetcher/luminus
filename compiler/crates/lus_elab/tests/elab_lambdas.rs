@@ -15,7 +15,7 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Eq = type (T: Type, left: T, right: T) {\n\
      \x20   pub Refl: Self(left, left),\n\
      };\n\
-     pub extern Objective: function (P: tracked Type) -> 0 Type;\n";
+     pub extern Objective: function (P: Type) -> 0 Type;\n";
 
 /// The machine: `u64` and a sum.
 const MACHINE: &str = crate::machine!(
@@ -340,6 +340,138 @@ fn a_lambda_is_checked_after_the_token_that_fixes_its_binders() {
          fine = tracked function (v: View, both: At((a: Token, b: Other), v))\n\
          \x20   -> (kept: At((b: Other, a: Token), v)) {\n\
          \x20   under(Q = (b: Other, a: Token), step = function () { });\n\
+         };\n",
+    );
+}
+
+// ---- a variable of a class not known -------------------------------------------
+
+/// A call may give `T: Type` an `In`, so a variable of type `T` is read as a
+/// fact (`lang.md` 2.5): its capture needs `Objective(T)` in scope.
+#[test]
+fn a_capture_of_a_variable_of_a_class_not_known_needs_the_fact_in_scope() {
+    let text = fails(
+        "LUS4028",
+        "open = tracked function (T: Type, head: 0 T, v: View, w: View,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+    assert!(text.contains("variable: head"), "{text}");
+    assert!(text.contains("objective: not decided"), "{text}");
+    passes(
+        "closed = tracked function (T: Type, objective: Objective(T), head: 0 T, v: View, w: View,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+}
+
+/// A type known to be of class `*` is read by `Objective` as it is: a
+/// variable of `T: * Type` is captured with no fact in scope.
+#[test]
+fn a_capture_of_a_variable_of_a_type_known_to_run_needs_no_fact() {
+    passes(
+        "copied = tracked function (T: * Type, head: 0 T, v: View, w: View,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+}
+
+/// `tracked Type` holds the types of class `0` too, so a variable of
+/// `T: tracked Type` may be a fact (`lang.md` 2.5): its capture needs
+/// `Objective(T)` in scope.
+#[test]
+fn a_capture_of_a_variable_of_a_tracked_sort_needs_the_fact_in_scope() {
+    let text = fails(
+        "LUS4028",
+        "open = tracked function (T: tracked Type, head: 0 T, v: View, w: View,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+    assert!(text.contains("variable: head"), "{text}");
+    passes(
+        "closed = tracked function (T: tracked Type, objective: Objective(T), head: 0 T,\n\
+         \x20   v: View, w: View, stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+}
+
+/// `1 Type` holds no type of class `0`: a variable of `T: 1 Type` is
+/// captured with no fact in scope.
+#[test]
+fn a_capture_of_a_variable_of_a_sort_in_the_program_needs_no_fact() {
+    passes(
+        "held = tracked function (T: 1 Type, head: 0 T, v: View, w: View,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+}
+
+// ---- a lambda in an erased function ---------------------------------------------
+
+/// An erased function may give a function value, so a lambda in it captures
+/// no fact that is not objective (`lang.md` 2.5): `leak` would give `In(v)`
+/// to any thread that holds its result.
+#[test]
+fn a_lambda_in_an_erased_function_captures_no_fact_of_its_thread() {
+    let text = fails(
+        "LUS4028",
+        "leak = function (v: View, seen: In(v)) -> (f: function (n: Nat) -> In(v)) {\n\
+         \x20   (f = function (n) { seen })\n\
+         };\n",
+    );
+    assert!(text.contains("variable: seen"), "{text}");
+}
+
+/// A field that a branch of an erased function binds is in scope as a
+/// binder of the function is: its capture is read by its type.
+#[test]
+fn a_lambda_in_an_erased_function_captures_no_field_of_a_class_not_known() {
+    let text = fails(
+        "LUS4028",
+        "Box = 0 type (T: Type) { pub Box(item: T) };\n\
+         inside = function (T: Type, b: Box(T)) -> Eq(b, b) {\n\
+         \x20   match b {\n\
+         \x20       .Box(item) {\n\
+         \x20           f = function (n: Nat) -> Eq(item, item) { .Refl };\n\
+         \x20           .Refl\n\
+         \x20       }\n\
+         \x20   }\n\
+         };\n",
+    );
+    assert!(text.contains("variable: item"), "{text}");
+    passes(
+        "Box = 0 type (T: Type) { pub Box(item: T) };\n\
+         inside = function (T: Type, objective: Objective(T), b: Box(T)) -> Eq(b, b) {\n\
+         \x20   match b {\n\
+         \x20       .Box(item) {\n\
+         \x20           f = function (n: Nat) -> Eq(item, item) { .Refl };\n\
+         \x20           .Refl\n\
+         \x20       }\n\
+         \x20   }\n\
          };\n",
     );
 }

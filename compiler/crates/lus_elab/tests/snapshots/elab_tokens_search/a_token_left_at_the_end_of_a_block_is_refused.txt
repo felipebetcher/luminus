@@ -1,8 +1,8 @@
-error[LUS4001]: usage of `name` does not match its type: `tokens.make()` is a token that has no name, and it is used 0 times: a token is used once, by a call that finds it or in the result of the function
+error[LUS4001]: usage of `name` does not match its type: `make()` is a token that has no name, and it is used 0 times: a token is used once, by a call that finds it or in the result of the function
  --> main.lus:4:5
   |
 4 |     make();
   |     ^^^^^^^
-  = path: tokens.make()
+  = path: make()
   = mark: tracked
   = count: 0 times

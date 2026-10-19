@@ -619,3 +619,24 @@ fn a_goal_that_passes_the_budget_is_a_limit_of_the_compiler_in_place_as_at_the_e
     assert_eq!(in_place.errors(), vec![expected.to_string()]);
     assert_eq!(at_the_end.errors(), vec![expected.to_string()]);
 }
+
+/// A goal of `lang.md` 3.2 asks 3.1 whether two of its terms are equal.
+/// When that search passes its budget, the terms are not known to differ:
+/// the hole is the limit of the compiler, not a goal that fails.
+#[test]
+fn a_goal_of_terms_whose_equality_passes_the_budget_is_a_limit_of_the_compiler() {
+    let text = "\
+pub extern use_it: function (i: u64) -> u64;
+pub probe = function (i: u64, a: Nat, b: Nat, none: Eq(b, 0)) -> u64 {
+    d = sub(sub(a, b), b);
+    same: Eq(Option.Some(value = d), Option.Some(value = a)) = _;
+    use_it(i)
+};
+";
+    let out = run(text);
+    assert_eq!(out.errors(), Vec::<String>::new());
+    let low = run_with(text, false, Some(1));
+    let expected = "LUS9003 the compiler found its own data wrong: \
+                    the search did more work than it allows itself";
+    assert_eq!(low.errors(), vec![expected.to_string()]);
+}

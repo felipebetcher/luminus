@@ -49,9 +49,9 @@
 //!   leaves out, as `v` has it, and of `v.i`;
 //! - for a field held `tracked`, when the content is `.Init(v)`, the token
 //!   it is: at part 1 a value of the type of the field at `v`, and at any
-//!   other part an `Access` or an `Alloc` at its own part scaled,
-//!   `part_of(part, q)`. A token of any other type has no part, and the
-//!   content is not cut.
+//!   other part an `Access`, an `Alloc`, a `Device`, a `Stake` or a `Seen`
+//!   at its own part scaled, `part_of(part, q)`. A token of any other type
+//!   has no part, and the content is not cut.
 //!
 //! A content that is neither `.Uninit` nor `.Init(v)` is not cut. A field
 //! of `v` is a projection, which computes on a constructor and is stuck on
@@ -793,21 +793,30 @@ impl At<'_> {
         Ok(Ok(pieces))
     }
 
-    /// A token with a part, an `Access` or an `Alloc`, at its part scaled
-    /// by the part of the cell that holds it. `None` for a token of any
-    /// other type: it has no part.
+    /// A token with a part, an `Access`, an `Alloc`, a `Device`, a `Stake`
+    /// or a `Seen`, at its part scaled by the part of the cell that holds it
+    /// (`lang.md` 2.10). `None` for a token of any other type: it has no
+    /// part.
     fn scaled(&mut self, ty: &Value, outer: &Value) -> Result<Option<Value>, CoreError> {
         let builtins = *self.cx.signature().builtins();
         let part_of = builtins.part_of.ok_or(CoreError::BadId)?;
-        for former in [Some(self.names.access), builtins.alloc]
-            .into_iter()
-            .flatten()
-        {
-            let Some(args) = arguments(self.cx, ty, former, 4, self.rec)? else {
+        // Each former with the number of its arguments.
+        let parted = [
+            (Some(self.names.access), 4),
+            (builtins.alloc, 4),
+            (builtins.device, 3),
+            (builtins.stake, 2),
+            (builtins.seen, 3),
+        ];
+        for (former, arity) in parted {
+            let Some(former) = former else {
+                continue;
+            };
+            let Some(args) = arguments(self.cx, ty, former, arity, self.rec)? else {
                 continue;
             };
             let mut args = args.to_vec();
-            // The part is the last argument of both.
+            // The part is the last argument of each.
             let Some(inner) = args.pop() else {
                 continue;
             };
@@ -1288,6 +1297,62 @@ impl At<'_> {
         let content = self.content(&ty, Some(&held));
         applied(self.cx, frozen, vec![ty, at, content], self.rec).map(Ok)
     }
+
+    /// `.ref` of a key or of a local constant, and its `Frozen` (`lang.md`
+    /// 2.15): the value is of class `1` or `*` and no function, as the value
+    /// of a top-level constant is, and its address holds it, read-only.
+    fn closed_value(&mut self, form: Form, term: TermId) -> Result<Judged, CoreError> {
+        let ty = self.type_of(term)?;
+        let forced = force_at(self.cx, ty.clone(), self.rec)?;
+        if matches!(forced, Value::Pi(..)) {
+            return Err(CoreError::Malformed);
+        }
+        if !matches!(self.class(&ty)?, Class4::One | Class4::Many) {
+            return Err(CoreError::Malformed);
+        }
+        let value = self.value(term)?;
+        let at = form_value(FormValue::ValueRef(value.clone()));
+        match form {
+            Form::ValueRef(_) => {
+                return applied(self.cx, self.names.ref_type, vec![ty], self.rec).map(Ok);
+            }
+            Form::ValueFrozen(_) => {}
+            _ => return Err(CoreError::Malformed),
+        }
+        let builtins = *self.cx.signature().builtins();
+        let frozen = builtins.frozen.ok_or(CoreError::BadId)?;
+        // A literal, and a constant whose value is one, is the list of its
+        // full cells; a key is a name of an array, which is a list of
+        // contents already (`lang.md` 2.10).
+        let held = match forced {
+            Value::Array(parts) => {
+                let items = force_at(self.cx, value.clone(), self.rec)?;
+                let of = match &items {
+                    Value::Ctor(id, args)
+                        if Some(*id) == builtins.cons || Some(*id) == builtins.nil =>
+                    {
+                        args.first().cloned()
+                    }
+                    _ => None,
+                };
+                let of_contents = match of.map(|of| force_at(self.cx, of, self.rec)).transpose()? {
+                    Some(Value::TypeCon(id, _)) => Some(id) == builtins.content,
+                    Some(_) => false,
+                    None => true,
+                };
+                match of_contents {
+                    true => value,
+                    false => {
+                        let contents = builtins.contents.ok_or(CoreError::BadId)?;
+                        applied(self.cx, contents, vec![parts.0.clone(), items], self.rec)?
+                    }
+                }
+            }
+            _ => value,
+        };
+        let content = self.content(&ty, Some(&held));
+        applied(self.cx, frozen, vec![ty, at, content], self.rec).map(Ok)
+    }
 }
 
 /// The type of a built-in form of memory under the binders of `locals`, or
@@ -1337,6 +1402,7 @@ pub fn form_type_owing(
         }
         Form::Bytes(_) | Form::Frozen(_) => at.literal(form),
         Form::ConstantRef(global) | Form::ConstantFrozen(global) => at.constant(form, global),
+        Form::ValueRef(value) | Form::ValueFrozen(value) => at.closed_value(form, value),
         // A list with the proof of its length is typed with the terms.
         Form::Sized(..) => return Err(CoreError::Malformed),
     }?;
