@@ -42,6 +42,7 @@ Print Assumptions vlwp_adequacy.
 Print Assumptions vlwp_safe.
 Print Assumptions vlwp_safe_start.
 Print Assumptions soundness_invariants.
+Print Assumptions soundness_program.
 Print Assumptions soundness_memory.
 
 (** The mutex. *)
