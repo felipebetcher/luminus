@@ -1569,7 +1569,15 @@ all the same: each token it binds reaches exactly 1 (section 1.1).
 `Objective` refutes or does not decide (section 3.8), whatever its class: an
 `In`, an `Acquires`, a `Releases`, or a type that holds one in a field,
 `(n: u64, seen: In(v))` as much as `In(v)`. The type is read by the judgment
-of 3.8. Where that judgment does not decide a part, a type variable of any
+of 3.8, with one difference: what a lambda captures is held at `0` there,
+and a part whose type is a declared type of class `tracked`, a token, held
+at `0` is no resource and gives no fact, so it counts as objective. A lambda
+that runs and captures a token is refused already (LUS4004), and a lambda
+for a tracked function type uses no token from outside. So `held: 0 Vec(T = T)` is captured where
+`Objective(T)` is in scope, though the `Access` it holds is not objective,
+and `(access: Access(at, value), seen: In(v))` is not: its `In` is a fact.
+A type built of fields is read through them whatever its class, and a type
+variable of sort `tracked Type` is read as below. Where that judgment does not decide a part, a type variable of any
 sort, `T: 1 Type` and `T: * Type` included, an application of a variable or
 a call that does not reduce, the capture needs the fact `Objective(P)` of
 that part in scope, as a variable or as a field of one. With `T: * Type`,
@@ -7834,6 +7842,7 @@ pub lend = function (
     index: u64,
     in_bounds: Lt(nat(index), length(held.items)),
     plain: NoMask(T),
+    objective: Objective(T),
 ) -> (
     element: Ref(T),
     same: Eq(element, at_cell(held.buf, nat(index))),
@@ -7856,7 +7865,9 @@ decided in the body of `lend` for every `T`. So an element of any depth is
 lent, and the `Trade` shows that depth in its type.
 `plain` says that `T` mentions no `Mask`, which `make` owes of the kept
 part too (section 4.8). A call writes nothing for it, and it is decided at
-the `T` of the call.
+the `T` of the call. `objective` says that `T` holds no fact of a thread:
+the `step` of the trade names `held`, and a lambda captures only what is
+objective (section 2.5). It is decided at the `T` of the call too.
 
 What `back` keeps is the access to the `Vec`, cut: the cells of its three
 fields and its shell, the block before the element and the block after it,
