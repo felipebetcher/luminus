@@ -24,6 +24,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `example.v` | Two small programs proved with the lemmas and nothing else, and safe by soundness. |
 | `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe. |
 | `widths.v` | The integers of every sign and width, and the operations of `machine.lus` as programs over the pure operators of the machine. |
+| `std/parts.v` | `Part` and its functions, as `memory.lus` writes them, and its reading as a `Qp`: a bijection that agrees with the functions and the orders. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
 | `gpfsl/` | The language and the logic of gpfsl, copied, with the instructions the model adds. |
 
@@ -86,10 +87,23 @@ each, and a reading of data is sound only where it agrees with the
 functions the library defines. These are owed, and not proved yet:
 
 - **`Part`** is read as the rational `part_top(p) / part_bottom(p)`, a
-  `Qp`. The model owes that `part_sum`, `part_half` and `part_of` read as
-  `+`, `/ 2` and `*`, that `PartLe` and `PartLt` read as `≤` and `<`, and
-  that the reading is a bijection onto `Qp`, so that the part a lemma
-  gives is the reading of one value and two equal parts are one value.
+  `Qp`: `part_q` of `std/parts.v`, which transcribes `Above`, `Part` and
+  their functions over `nat`. Proved there, with no axiom:
+  - `part_top_pos`, `part_bottom_pos`: both numbers are above zero, so the
+    reading is defined.
+  - `part_q_fraction`: for `t` and `b` above zero, `part_fraction(t, b)`
+    reads as `t / b`. The fuel `bottom` of `above_of` is enough.
+  - `part_q_inj`: two parts of one reading are one value. `part_q_onto`,
+    `part_q_surj`: every `Qp` is the reading of `part_fraction(t, b)` for
+    some `t` and `b`. So the reading is a bijection onto `Qp`, and the part
+    a lemma gives is the reading of one value.
+  - `part_q_sum`, `part_q_half`, `part_q_of`: `part_sum`, `part_half` and
+    `part_of` read as `+`, `/ 2` and `*`.
+  - `part_le`, `part_lt`: `PartLe` and `PartLt` hold where the readings are
+    in `≤` and `<`.
+  - The literals: `1` is `Whole(0)` (`part_fraction_one`), which reads as 1
+    (`part_q_one`), and the value that reads as `m / n` is
+    `part_fraction(m, n)` (`part_literal`).
 - **`View`** is read through an encoding of a view of ORC11 into stamps.
   A view of ORC11 keeps, for each location, the time of a write and three
   sets of reads, which the detection of races reads. The library only
@@ -1251,7 +1265,7 @@ A type has these laws, and every lemma below holds of every `type`:
 | `Unaligned(T)` | `unaligned T`: `T` at the alignment 1, the same values and bytes |
 | an atomic cell | `u64`: eight cells of the machine, at the alignment 8. An atomic instruction of 8 bytes reads and writes the eight as one step (`atomics/cell.v`). |
 | `Content(T)` | `content T`: `Uninit` or `Init v` |
-| `Part` | `Qp`, the positive rationals: `part_top(p) / part_bottom(p)`. `part_sum` is `+`, `part_of` is `*` (owed, above). |
+| `Part` | `Qp`, the positive rationals: `part_top(p) / part_bottom(p)`, a bijection (`part_q`). `part_sum` is `+`, `part_half` is `/ 2`, `part_of` is `*` (`std/parts.v`, above). |
 | `size(T)` | `ty_size T`, in bytes: a cell of the machine for each |
 | `align(T)`, `Aligned(T, at)` | `ty_align T`, and `aligned T l`: `ty_align T` divides `addr l` |
 | `at_cell(at, i)`, `at_offset(at, from, count)` | `at_cell T l i` and `at_offset T l from`: `l >> (i * ty_size T)`. The count of a range is in its type only. |

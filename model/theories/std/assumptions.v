@@ -2,7 +2,7 @@
     under the global context": no axiom, and nothing admitted. *)
 
 From luminus.std Require Import invariant atomic moves.
-From luminus.std Require ghost trade device effects bytes.
+From luminus.std Require ghost trade device effects bytes parts.
 From luminus.invariants Require Import world.
 
 (** The thread that runs. *)
@@ -137,3 +137,19 @@ Print Assumptions luminus.std.bytes.freeze_cells_spec.
 Print Assumptions luminus.std.bytes.freeze_bytes.
 Print Assumptions luminus.std.bytes.placed_at_bytes.
 Print Assumptions luminus.std.bytes.placed_at_value.
+
+(** The parts of [std/memory.lus], read as positive rationals. *)
+Print Assumptions parts.part_top_pos.
+Print Assumptions parts.part_bottom_pos.
+Print Assumptions parts.part_q_fraction.
+Print Assumptions parts.part_q_inj.
+Print Assumptions parts.part_q_onto.
+Print Assumptions parts.part_q_surj.
+Print Assumptions parts.part_literal.
+Print Assumptions parts.part_q_sum.
+Print Assumptions parts.part_q_half.
+Print Assumptions parts.part_q_of.
+Print Assumptions parts.part_le.
+Print Assumptions parts.part_lt.
+Print Assumptions parts.part_fraction_one.
+Print Assumptions parts.part_q_one.

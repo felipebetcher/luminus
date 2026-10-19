@@ -94,4 +94,5 @@ theories/std/trade.v
 theories/std/device.v
 theories/std/effects.v
 theories/std/bytes.v
+theories/std/parts.v
 theories/std/assumptions.v
