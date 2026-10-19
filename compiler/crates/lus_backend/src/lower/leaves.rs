@@ -107,6 +107,9 @@ pub enum LeafError {
     /// Types are nested deeper than the walk goes, or a term deeper than the
     /// core reads: a limit of the compiler (LUS9002).
     TooDeep,
+    /// The type holds more leaves than the runtime IR lists: a limit of the
+    /// compiler (LUS9002).
+    TooMany,
     /// The core refused to evaluate, force, compare or quote the type. A
     /// checked program never gives this.
     Core(CoreError),
@@ -126,7 +129,10 @@ impl LeafError {
     pub fn is_internal(&self) -> bool {
         !matches!(
             self,
-            LeafError::NoLayout(_) | LeafError::TooDeep | LeafError::NotBuilt(_)
+            LeafError::NoLayout(_)
+                | LeafError::TooDeep
+                | LeafError::TooMany
+                | LeafError::NotBuilt(_)
         )
     }
 }
@@ -1176,7 +1182,7 @@ fn repeated<T: Clone>(
         .ok()
         .and_then(|width| width.checked_mul(count))
         .filter(|total| *total <= MOST_LEAVES)
-        .ok_or(LeafError::TooDeep)?;
+        .ok_or(LeafError::TooMany)?;
     let mut found = Vec::with_capacity(usize::try_from(total).unwrap_or(0));
     for _ in 0..count {
         found.extend_from_slice(&one);
@@ -1406,6 +1412,7 @@ mod tests {
     fn only_a_defect_is_internal() {
         assert!(!LeafError::NoLayout(NoLayout::NoSize).is_internal());
         assert!(!LeafError::TooDeep.is_internal());
+        assert!(!LeafError::TooMany.is_internal());
         assert!(LeafError::Core(CoreError::BadId).is_internal());
         assert!(LeafError::Internal("test").is_internal());
         assert_eq!(LeafError::from(CoreError::TooDeep), LeafError::TooDeep);

@@ -437,12 +437,15 @@ pub from_bytes = 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T
 };
 
 // Kept(T, bytes, part) says that an access at `part` to `bytes` may become a
-// cell of T. The move writes no byte, so the bytes are the bytes of the value
-// they make: no piece of an address where T reads a number, at any part.
-// Below part 1 no full byte where T has padding either: another holder keeps
-// `bytes`, and `agree` makes the two contents one (lang.md 3.5). A hole fills
-// it by looking at T, the bytes and the part, as it fills Valid.
-pub extern Kept: function (T: Type, bytes: List(Content(Byte)), part: Part) -> 0 Type;
+// cell of T. The move writes no byte, so the cell keeps the bytes it had. At
+// part 1 no other holder keeps them. Below it another holder does, and
+// `agree` makes the two contents one, so they are the bytes of a filled value
+// exactly (lang.md 3.5). Either way T keeps every part of a value. The
+// checker fills a hole of it as it fills Valid.
+pub Kept = 0 type (T: Type, bytes: List(Content(Byte)), part: Part) {
+    pub Alone(whole: Eq(whole(layout(T)), .Yes), alone: Eq(part, 1)),
+    pub Exact(value: T, whole: Eq(whole(layout(T)), .Yes), filled: Filled(value), same: Eq(to_bytes(value), bytes)),
+};
 
 // The bytes of a filled value are that value. A value with an empty cell
 // inside may have the bytes of another (lang.md 3.5).
@@ -1225,6 +1228,520 @@ pub extern layout_apart: function (T: Type, value: T, whole: Eq(whole(layout(T))
 pub reads_to_bytes = function (T: Type, item: T, whole: Eq(whole(layout(T)), .Yes))
     -> Reads(layout(T), rep(item), to_bytes(item), 0) {
     reads_serialize(layout(T), rep(item), layout_apart(item, whole))
+};
+
+// ---- Bytes that are the bytes of a value -----------------------------------
+// The converse of reads_serialize: bytes that read as a value, and are .Uninit
+// at every byte its layout leaves free for it, are the bytes serialize gives
+// of it (lang.md 3.5). Pads says which bytes are free. It computes, as Reads
+// does, on a closed layout and a value whose constructors compute.
+
+// `count` bytes of `bytes` from `at` on are .Uninit.
+pub Blank = function (bytes: List(Content(Byte)), at: Nat, count: Nat) -> 0 Type {
+    Eq(take(count, drop(at, bytes)), replicate(count, .Uninit))
+};
+
+// The cells of an array in `bytes`, the first at `at` and `size` bytes each:
+// each full cell by `P` at its place, and an empty one blank in all its
+// bytes.
+pub PadCells = function (
+    T: Type,
+    P: function (value: T, at: Nat) -> 0 Type,
+    bytes: List(Content(Byte)),
+    size: Nat,
+    cells: List(Content(T)),
+    at: Nat,
+) -> 0 Type {
+    match cells {
+        .Nil { Unit }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit { (here: Blank(bytes, at, size), tail: self(P, bytes, size, rest, add(at, size))) }
+                .Init(value) { (head: P(value, at), tail: self(P, bytes, size, rest, add(at, size))) }
+            }
+        }
+    }
+};
+
+// The bytes that serialize writes .Uninit for `value` are .Uninit in `bytes`.
+// `at`, `from` and `room` are those of Reads and apart_in. A part with a size
+// is blank from its end to the end of its room: what a constructor leaves of
+// the bytes of the largest one. A chain of fields is blank before each field
+// and after the last, a tag from its word to `start`, and an empty cell in
+// all its bytes.
+pub PadsIn = function (
+    layout: Layout,
+    value: Rep(layout),
+    bytes: List(Content(Byte)),
+    at: Nat,
+    from: Nat,
+    room: Nat,
+) -> 0 Type {
+    match layout {
+        .Scalar(_, size, _) { Blank(bytes, add(at, size), sub(room, size)) }
+        .Array(element, count) {
+            (
+                after: Blank(bytes, add(at, mul(count, size_of(element))), sub(room, mul(count, size_of(element)))),
+                cells: PadCells(
+                    function (cell, place) { self(element, cell, bytes, place, 0, size_of(element)) },
+                    bytes,
+                    size_of(element),
+                    value,
+                    at,
+                ),
+            )
+        }
+        .Unaligned(inner) {
+            (
+                after: Blank(bytes, add(at, size_of(inner)), sub(room, size_of(inner))),
+                inner: self(inner, value, bytes, at, 0, size_of(inner)),
+            )
+        }
+        .Record(fields, size, _) {
+            (after: Blank(bytes, add(at, size), sub(room, size)), fields: self(fields, value, bytes, at, 0, size))
+        }
+        .Field(offset, part, rest) {
+            (
+                gap: Blank(bytes, add(from, at), sub(offset, from)),
+                head: self(part, value.head, bytes, add(at, offset), 0, size_of(part)),
+                tail: self(rest, value.tail, bytes, at, add(offset, size_of(part)), room),
+            )
+        }
+        .Erased(rest) { self(rest, value, bytes, at, from, room) }
+        .End { Blank(bytes, add(from, at), sub(room, from)) }
+        .Tagged(ctors, start, size, _) {
+            (
+                after: Blank(bytes, add(at, size), sub(room, size)),
+                gap: Blank(bytes, add(at, 8), sub(start, 8)),
+                record: self(ctors, value, bytes, add(at, start), 0, sub(size, start)),
+            )
+        }
+        .Untagged(ctors, size, _) {
+            (after: Blank(bytes, add(at, size), sub(room, size)), record: self(ctors, value, bytes, at, 0, size))
+        }
+        .Choice(record, rest) {
+            OnSide(
+                function (this) { self(record, this, bytes, at, 0, room) },
+                function (other) { self(rest, other, bytes, at, 0, room) },
+                value,
+            )
+        }
+        .Last(record) { self(record, value, bytes, at, 0, room) }
+        .OneWord(_, _, held) {
+            (
+                after: Blank(bytes, add(at, 8), sub(room, 8)),
+                held: OnOption(Unit, function (this) { self(held, this, bytes, at, 0, 8) }, value),
+            )
+        }
+    }
+};
+
+// What exact_reads asks of the free bytes of a value, as Reads is asked of
+// the others.
+pub Pads = function (layout: Layout, value: Rep(layout), bytes: List(Content(Byte)), at: Nat) -> 0 Type {
+    PadsIn(layout, value, bytes, at, 0, size_of(layout))
+};
+
+// `count` contents cut from no bytes are .Uninit.
+pub fit_nil = function (count: Nat) -> Eq(fit(count, .Nil), replicate(count, .Uninit)) {
+    match count {
+        .Zero { .Refl }
+        .Succ(rest) { cong(function (list) { .Cons(.Uninit, list) }, self(rest)) }
+    }
+};
+
+// Bytes of a known length before others, cut past that length.
+pub fit_append = function (
+    left: List(Content(Byte)),
+    right: List(Content(Byte)),
+    k: Nat,
+    m: Nat,
+    long: Eq(length(left), k),
+) -> Eq(fit(add(k, m), append(left, right)), append(left, fit(m, right))) {
+    .Refl = long;
+    match left {
+        .Nil { .Refl }
+        .Cons(byte, tail) { cong(function (rest) { .Cons(byte, rest) }, self(tail, right, m, .Refl)) }
+    }
+};
+
+// The first `k + m` items are the first `k`, then `m` of what follows them.
+pub take_add = function (T: Type, k: Nat, m: Nat, items: List(T))
+    -> Eq(take(add(k, m), items), append(take(k, items), take(m, drop(k, items)))) {
+    match k {
+        .Zero { .Refl }
+        .Succ(k1) {
+            match items {
+                .Nil {
+                    match m {
+                        .Zero { .Refl }
+                        .Succ(_) { .Refl }
+                    }
+                }
+                .Cons(head, tail) { cons_same(self(k1, m, tail), head = head) }
+            }
+        }
+    }
+};
+
+// An exact window: `n` bytes of a list from some place are what serialize
+// gives cut to `n`, Eq(fit(n, serial), take(n, drop(at, bytes))). It is the
+// window of reads_in turned round. The lemmas below build the window of a
+// part from the windows of the parts inside it.
+
+// Two windows side by side, the first of bytes that are not cut.
+pub exact_join = function (
+    bytes: List(Content(Byte)),
+    p: Nat,
+    first: List(Content(Byte)),
+    second: List(Content(Byte)),
+    k: Nat,
+    m: Nat,
+    long: Eq(length(first), k),
+    head: Eq(first, take(k, drop(p, bytes))),
+    tail: Eq(fit(m, second), take(m, drop(add(p, k), bytes))),
+) -> Eq(fit(add(k, m), append(first, second)), take(add(k, m), drop(p, bytes))) {
+    seen = drop(p, bytes);
+    rest: Eq(fit(m, second), take(m, drop(k, seen))) =
+        trans(tail, cong(function (list) { take(m, list) }, sym(drop_drop(p, k, bytes))));
+    trans(
+        fit_append(first, second, m, long),
+        trans(
+            cong(function (list) { append(list, fit(m, second)) }, head),
+            trans(cong(function (list) { append(take(k, seen), list) }, rest), sym(take_add(k, m, seen))),
+        ),
+    )
+};
+
+// A window of bytes that are not cut, then `m` blank bytes.
+pub exact_pad = function (
+    bytes: List(Content(Byte)),
+    p: Nat,
+    first: List(Content(Byte)),
+    k: Nat,
+    m: Nat,
+    long: Eq(length(first), k),
+    head: Eq(first, take(k, drop(p, bytes))),
+    blank: Blank(bytes, add(p, k), m),
+) -> Eq(fit(add(k, m), first), take(add(k, m), drop(p, bytes))) {
+    joined = exact_join(bytes, p, .Nil, m, long, head, trans(fit_nil(m), sym(blank)));
+    trans(cong(function (list) { fit(add(k, m), list) }, sym(append_nil(list = first))), joined)
+};
+
+// A window at a place and of a length written another way.
+pub exact_move = function (
+    p: Nat,
+    q: Nat,
+    n: Nat,
+    m: Nat,
+    bytes: List(Content(Byte)),
+    serial: List(Content(Byte)),
+    place: Eq(p, q),
+    count: Eq(n, m),
+    exact: Eq(fit(n, serial), take(n, drop(p, bytes))),
+) -> Eq(fit(m, serial), take(m, drop(q, bytes))) {
+    .Refl = place;
+    .Refl = count;
+    exact
+};
+
+// The bytes of a part with a size, read in its own bytes and blank to the
+// end of its room, are the window of its room.
+pub exact_room = function (
+    bytes: List(Content(Byte)),
+    at: Nat,
+    serial: List(Content(Byte)),
+    size: Nat,
+    room: Nat,
+    fits: Le(size, room),
+    long: Eq(length(serial), size),
+    here: Eq(serial, take(size, drop(at, bytes))),
+    after: Blank(bytes, add(at, size), sub(room, size)),
+) -> Eq(fit(room, serial), take(room, drop(at, bytes))) {
+    padded = exact_pad(bytes, at, sub(room, size), long, here, after);
+    count: Eq(add(size, sub(room, size)), room) = _;
+    exact_move(bytes, serial, .Refl, count, padded)
+};
+
+// The bytes of the cells of an array are a window where each full cell is
+// the window of its own bytes and each empty one is blank.
+pub exact_cells = function (
+    T: Type,
+    bytes: List(Content(Byte)),
+    R: function (value: T, at: Nat) -> 0 Type,
+    Q: function (value: T, at: Nat) -> 0 Type,
+    serial: function (item: T) -> List(Content(Byte)),
+    test: function (item: T) -> Bool,
+    size: Nat,
+    long: function (item: T, good: Eq(test(item), .Yes)) -> Eq(length(serial(item)), size),
+    each: function (item: T, at: Nat, good: Eq(test(item), .Yes), read: R(item, at), pad: Q(item, at))
+        -> Eq(fit(size, serial(item)), take(size, drop(at, bytes))),
+    cells: List(Content(T)),
+    at: Nat,
+    good: Eq(all_cells(test, cells), .Yes),
+    read: ReadCells(R, size, cells, at),
+    pads: PadCells(Q, bytes, size, cells, at),
+) -> Eq(
+    fit(mul(length(cells), size), cells_bytes(serial, size, cells)),
+    take(mul(length(cells), size), drop(at, bytes)),
+) {
+    match cells {
+        .Nil { .Refl }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit {
+                    after = self(bytes, R, Q, serial, test, long, each, rest, add(at, size), good, read, pads.tail);
+                    exact_join(
+                        bytes,
+                        at,
+                        cells_bytes(serial, size, rest),
+                        mul(length(rest), size),
+                        length_replicate(.Uninit, T = Content(Byte), count = size),
+                        sym(pads.here),
+                        after,
+                    )
+                }
+                .Init(item) {
+                    parts = both_yes(good);
+                    known = long(item, parts.left);
+                    here = trans(sym(fit_exact(known)), each(item, at, parts.left, read.head, pads.head));
+                    after = self(
+                        bytes,
+                        R,
+                        Q,
+                        serial,
+                        test,
+                        long,
+                        each,
+                        rest,
+                        add(at, size),
+                        parts.right,
+                        read.tail,
+                        pads.tail,
+                    );
+                    exact_join(bytes, at, cells_bytes(serial, size, rest), mul(length(rest), size), known, here, after)
+                }
+            }
+        }
+    }
+};
+
+// A value read from `bytes` at `at`, where the parts of its layout lie apart
+// and every byte it leaves free is .Uninit, is what serialize gives of it:
+// the bytes from `from` on are the window of `bytes` at `add(from, at)`. The
+// numbers are those of reads_in.
+pub exact_in = function (
+    layout: Layout,
+    value: Rep(layout),
+    bytes: List(Content(Byte)),
+    at: Nat,
+    from: Nat,
+    room: Nat,
+    laid: Eq(apart_in(layout, value, from, room), .Yes),
+    read: Reads(layout, value, bytes, at),
+    pads: PadsIn(layout, value, bytes, at, from, room),
+) -> Eq(
+    fit(sub(room, from), serialize(layout, value, from)),
+    take(sub(room, from), drop(add(from, at), bytes)),
+) {
+    match layout {
+        .Scalar(kind, size, _) {
+            parts = both_yes(laid);
+            .Refl = equal_eq(parts.left, a = from, b = 0);
+            rest = both_yes(parts.right);
+            word = contents(scalar_word(kind, value));
+            long = trans(length_contents(scalar_word(kind, value)), equal_eq(rest.right));
+            here: Eq(fit(size, word), take(size, drop(at, bytes))) = trans(fit_exact(long), sym(read));
+            exact_room(bytes, at, at_most_le(rest.left), fit_len(word, count = size), here, pads)
+        }
+        .Array(element, count) {
+            p1 = both_yes(laid);
+            .Refl = equal_eq(p1.left, a = from, b = 0);
+            p2 = both_yes(p1.right);
+            p3 = both_yes(p2.right);
+            p4 = both_yes(p3.right);
+            serial = cells_bytes(function (item) { serialize(element, item, 0) }, size_of(element), value);
+            cells = exact_cells(
+                bytes,
+                function (cell, place) { Reads(element, cell, bytes, place) },
+                function (cell, place) { PadsIn(element, cell, bytes, place, 0, size_of(element)) },
+                function (item) { serialize(element, item, 0) },
+                function (cell) { apart_in(element, cell, 0, size_of(element)) },
+                function (item, good) { serialize_len(element, item, 0, p4.left) },
+                function (item, place, good, seen, free) {
+                    self(element, item, bytes, place, 0, size_of(element), good, seen, free)
+                },
+                value,
+                at,
+                p4.right,
+                read.cells,
+                pads.cells,
+                size = size_of(element),
+            );
+            counted = cong(function (n) { mul(n, size_of(element)) }, read.long);
+            here: Eq(fit(mul(count, size_of(element)), serial), take(mul(count, size_of(element)), drop(at, bytes))) =
+                exact_move(bytes, serial, .Refl, counted, cells);
+            exact_room(
+                bytes,
+                at,
+                at_most_le(p2.left),
+                fit_len(serial, count = mul(count, size_of(element))),
+                here,
+                pads.after,
+            )
+        }
+        .Unaligned(inner) {
+            parts = both_yes(laid);
+            .Refl = equal_eq(parts.left, a = from, b = 0);
+            rest = both_yes(parts.right);
+            serial = serialize(inner, value, 0);
+            here: Eq(fit(size_of(inner), serial), take(size_of(inner), drop(at, bytes))) =
+                self(inner, value, bytes, at, 0, size_of(inner), rest.right, read, pads.inner);
+            exact_room(bytes, at, at_most_le(rest.left), fit_len(serial, count = size_of(inner)), here, pads.after)
+        }
+        .Record(fields, size, _) {
+            parts = both_yes(laid);
+            .Refl = equal_eq(parts.left, a = from, b = 0);
+            rest = both_yes(parts.right);
+            serial = serialize(fields, value, 0);
+            here: Eq(fit(size, serial), take(size, drop(at, bytes))) =
+                self(fields, value, bytes, at, 0, size, rest.right, read, pads.fields);
+            exact_room(bytes, at, at_most_le(rest.left), fit_len(serial, count = size), here, pads.after)
+        }
+        .Field(offset, part, rest) {
+            p1 = both_yes(laid);
+            p2 = both_yes(p1.right);
+            p3 = both_yes(p2.right);
+            p4 = both_yes(p3.right);
+            begins: Le(from, offset) = at_most_le(p1.left);
+            ends: Le(add(offset, size_of(part)), room) = at_most_le(p2.left);
+            end = add(offset, size_of(part));
+            head = serialize(part, value.head, 0);
+            tail = serialize(rest, value.tail, end);
+            long = serialize_len(part, value.head, 0, p3.left);
+            first: Eq(fit(size_of(part), head), take(size_of(part), drop(add(at, offset), bytes))) =
+                self(part, value.head, bytes, add(at, offset), 0, size_of(part), p4.left, read.head, pads.head);
+            here = trans(sym(fit_exact(long)), first);
+            next: Eq(fit(sub(room, end), tail), take(sub(room, end), drop(add(end, at), bytes))) =
+                self(rest, value.tail, bytes, at, end, room, p4.right, read.tail, pads.tail);
+            next_place: Eq(add(end, at), add(add(at, offset), size_of(part))) = _;
+            after = exact_move(bytes, tail, next_place, .Refl, next);
+            body = exact_join(bytes, add(at, offset), tail, sub(room, end), long, here, after);
+            gap = sub(offset, from);
+            place: Eq(add(at, offset), add(add(from, at), gap)) = _;
+            moved = exact_move(bytes, append(head, tail), place, .Refl, body);
+            joined = exact_join(
+                bytes,
+                add(from, at),
+                append(head, tail),
+                add(size_of(part), sub(room, end)),
+                length_replicate(.Uninit, T = Content(Byte), count = gap),
+                sym(pads.gap),
+                moved,
+            );
+            count: Eq(add(gap, add(size_of(part), sub(room, end))), sub(room, from)) = _;
+            exact_move(bytes, append(replicate(gap, .Uninit), append(head, tail)), .Refl, count, joined)
+        }
+        .Erased(rest) { self(rest, value, bytes, at, from, room, laid, read, pads) }
+        .End { trans(fit_nil(sub(room, from)), sym(pads)) }
+        .Tagged(ctors, start, size, _) {
+            p1 = both_yes(laid);
+            .Refl = equal_eq(p1.left, a = from, b = 0);
+            p2 = both_yes(p1.right);
+            p3 = both_yes(p2.right);
+            p4 = both_yes(p3.right);
+            word: Le(8, start) = at_most_le(p3.left, a = 8, b = start);
+            inner: Le(start, size) = at_most_le(p4.left);
+            digits8 = contents(digits(choice(ctors, value), 8));
+            tag = fit(start, digits8);
+            records = serialize(ctors, value, 0);
+            digits_long: Eq(length(digits8), 8) = trans(
+                length_contents(digits(choice(ctors, value), 8)),
+                digits_len(choice(ctors, value), count = 8),
+            );
+            padded = exact_pad(bytes, at, sub(start, 8), digits_long, sym(read.tag), pads.gap);
+            tag_count: Eq(add(8, sub(start, 8)), start) = _;
+            first: Eq(tag, take(start, drop(at, bytes))) = exact_move(bytes, digits8, .Refl, tag_count, padded);
+            record: Eq(fit(sub(size, start), records), take(sub(size, start), drop(add(at, start), bytes))) =
+                self(ctors, value, bytes, add(at, start), 0, sub(size, start), p4.right, read.record, pads.record);
+            joined = exact_join(bytes, at, records, sub(size, start), fit_len(digits8, count = start), first, record);
+            count: Eq(add(start, sub(size, start)), size) = _;
+            here: Eq(fit(size, append(tag, records)), take(size, drop(at, bytes))) =
+                exact_move(bytes, append(tag, records), .Refl, count, joined);
+            exact_room(
+                bytes,
+                at,
+                at_most_le(p2.left),
+                fit_len(append(tag, records), count = size),
+                here,
+                pads.after,
+            )
+        }
+        .Untagged(_, _, _) { match laid { } }
+        .Choice(record, rest) {
+            parts = both_yes(laid);
+            .Refl = equal_eq(parts.left, a = from, b = 0);
+            match value {
+                .Ok(value = this) { self(record, this, bytes, at, 0, room, parts.right, read, pads) }
+                .Error(reason = other) { self(rest, other, bytes, at, 0, room, parts.right, read, pads) }
+            }
+        }
+        .Last(record) {
+            parts = both_yes(laid);
+            .Refl = equal_eq(parts.left, a = from, b = 0);
+            self(record, value, bytes, at, 0, room, parts.right, read, pads)
+        }
+        .OneWord(_, _, held) {
+            p1 = both_yes(laid);
+            .Refl = equal_eq(p1.left, a = from, b = 0);
+            p2 = both_yes(p1.right);
+            word: Le(8, room) = at_most_le(p2.left, a = 8, b = room);
+            match value {
+                .None {
+                    long = length_replicate(.Init(number(n = 0)), T = Content(Byte), count = 8);
+                    exact_room(bytes, at, word, long, sym(read), pads.after)
+                }
+                .Some(value = this) {
+                    serial = serialize(held, this, 0);
+                    here: Eq(fit(8, serial), take(8, drop(at, bytes))) =
+                        self(held, this, bytes, at, 0, 8, p2.right, read, pads.held);
+                    exact_room(bytes, at, word, fit_len(serial, count = 8), here, pads.after)
+                }
+            }
+        }
+    }
+};
+
+// Bytes that read as a value, as long as its layout, and .Uninit at every
+// byte that layout leaves free, are the bytes serialize gives of it, where
+// the parts of the layout lie apart (lang.md 3.5).
+pub exact_reads = function (
+    layout: Layout,
+    value: Rep(layout),
+    bytes: List(Content(Byte)),
+    laid: Eq(laid_apart(layout, value), .Yes),
+    long: Eq(length(bytes), size_of(layout)),
+    read: Reads(layout, value, bytes, 0),
+    pads: Pads(layout, value, bytes, 0),
+) -> Eq(fit(size_of(layout), serialize(layout, value, 0)), bytes) {
+    window: Eq(fit(size_of(layout), serialize(layout, value, 0)), take(size_of(layout), bytes)) =
+        exact_in(layout, value, bytes, 0, 0, size_of(layout), laid, read, pads);
+    past: Le(length(bytes), size_of(layout)) = _;
+    trans(window, take_past(past, list = bytes))
+};
+
+// Bytes of a whole type that read as a value and are .Uninit where its
+// layout leaves a byte free are the bytes of that value.
+pub exact_to_bytes = function (
+    T: Type,
+    item: T,
+    bytes: List(Content(Byte)),
+    whole: Eq(whole(layout(T)), .Yes),
+    long: Eq(length(bytes), size(T)),
+    read: Reads(layout(T), rep(item), bytes, 0),
+    pads: Pads(layout(T), rep(item), bytes, 0),
+) -> Eq(to_bytes(item), bytes) {
+    exact_reads(layout(T), rep(item), layout_apart(item, whole), long, read, pads)
 };
 
 // ---- The address of the bytes of a cell ------------------------------------

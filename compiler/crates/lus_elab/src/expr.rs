@@ -67,6 +67,7 @@ pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
             sort,
             types,
             names,
+            marked: None,
         });
     }
     Ok(term)

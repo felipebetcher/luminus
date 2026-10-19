@@ -2,11 +2,13 @@
 //! 2.11): a `Nat`, an `Int`, or an integer type whose sign and width are
 //! closed. `-` right before the digits is part of the literal.
 
-use lus_core::ids::{CtorId, Origin, TermId};
-use lus_core::integer::{Integer, IntegerType, integer_at};
+use lus_core::error::CoreError;
+use lus_core::ids::{CtorId, Lvl, Origin, TermId};
+use lus_core::integer::{Integer, IntegerType, integer_at, keys_at};
 use lus_core::nat::{self, BigUint};
-use lus_core::term::Term;
-use lus_core::value::Value;
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::term::{BranchData, MatchData, Term};
+use lus_core::value::{Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::ExprId;
@@ -14,6 +16,7 @@ use lus_syntax::intern::Symbol;
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
+use crate::matching::{CheckerBranch, checker_branch};
 
 /// A number where a type is expected. `negative` is set for `-digits`.
 pub(crate) fn check(
@@ -25,7 +28,7 @@ pub(crate) fn check(
 ) -> Elab<TermId> {
     let text = ctx.text(digits).to_string();
     let Ok(number) = text.parse::<BigUint>() else {
-        return Err(ElabError::Core(lus_core::error::CoreError::Malformed));
+        return Err(ElabError::Core(CoreError::Malformed));
     };
     let origin = ctx.origin_of_expr(expr);
     let forced = ctx.force(expected)?;
@@ -44,7 +47,7 @@ pub(crate) fn check(
         // for `-n`. Minus zero is zero.
         Value::TypeCon(id, _) if builtins.int == Some(id) => {
             let (Some(non_neg), Some(neg)) = (builtins.non_neg, builtins.neg) else {
-                return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+                return Err(ElabError::Core(CoreError::BadId));
             };
             match nat::pred(&number) {
                 Some(before) if negative => Ok(applied(ctx, neg, before, origin)),
@@ -56,13 +59,20 @@ pub(crate) fn check(
                 Some(bits) => Ok(machine(ctx, ty, bits, origin)),
                 None => Err(does_not_fit(ctx, expr, ty, negative, &text)),
             },
-            // The type of the literal is one of the eight, and nothing here
-            // says which: the keys are found from another operand, or the
-            // call writes them.
-            Integer::Open => Err(ElabError::cannot_infer(
-                ctx.expr_loc(expr),
-                "a literal needs an integer type whose sign and width are known",
-            )),
+            // A sign or a width that is a key is a constructor in each copy
+            // of the body: the literal is one of each case, and fits each.
+            Integer::Open => match open_key(ctx, &forced)? {
+                Some(level) => by_case(ctx, level, origin, expected, &mut |ctx| {
+                    check(ctx, expr, digits, negative, expected)
+                }),
+                // The type of the literal is one of the eight, and nothing
+                // here says which: the keys are found from another operand,
+                // or the call writes them.
+                None => Err(ElabError::cannot_infer(
+                    ctx.expr_loc(expr),
+                    "a literal needs an integer type whose sign and width are known, or are keys",
+                )),
+            },
             Integer::Other => {
                 let loc = ctx.expr_loc(expr);
                 Err(ctx.takes_its_type(
@@ -74,6 +84,91 @@ pub(crate) fn check(
             }
         },
     }
+}
+
+/// The first of the sign and the width of an integer type that is no
+/// constructor, where it is a key of the definition. `None` where one is
+/// neither, or is not yet known.
+fn open_key(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Lvl>> {
+    let Some((sign, width)) = keys_at(ctx.cx(), ty, 0)? else {
+        return Ok(None);
+    };
+    for key in [sign, width] {
+        match ctx.force(&key)? {
+            Value::Ctor(..) => {}
+            Value::Rigid(Head::Var(level), spine)
+                if spine.is_empty() && ctx.local_at(level).is_some_and(|local| local.key) =>
+            {
+                return Ok(Some(level));
+            }
+            _ => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
+/// A `match` on the key at `level`, with what `inside` makes in each case
+/// at the type `expected`. A key is closed in each copy, so the `match` is
+/// decided there and compiles to the branch taken (`lang.md` 2.15).
+fn by_case(
+    ctx: &mut Ctx,
+    level: Lvl,
+    origin: Origin,
+    expected: &Value,
+    inside: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let depth = ctx.depth();
+    let ix = level
+        .to_index(depth)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let scrutinee = ctx.add(Term::Var(ix), origin);
+    let ty = ctx
+        .local_at(level)
+        .map(|local| local.ty.clone())
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let Value::TypeCon(type_con, _) = ctx.force(&ty)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let ctors = ctx
+        .cx()
+        .signature()
+        .type_con(type_con)
+        .map(|decl| decl.ctors.to_vec())
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let mut branches = Vec::with_capacity(ctors.len());
+    for ctor in ctors {
+        let Some(made) = checker_branch(ctx, level, ctor, origin, inside)? else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        let CheckerBranch {
+            names,
+            hypotheses,
+            made: body,
+        } = made;
+        let names = ctx.cx_mut().store_mut().add_names(&names);
+        let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
+        branches.push(BranchData {
+            ctor: Some(ctor),
+            names,
+            hypotheses,
+            body,
+        });
+    }
+    // The motive stands under the scrutinee and says nothing of it: the
+    // branch defines the key, which is a local.
+    let under = Lvl(depth.0.saturating_add(1));
+    let motive = quote(ctx.cx_mut(), under, expected, QuoteMode::Folded)?;
+    let branches = ctx.cx_mut().store_mut().add_branches(&branches);
+    let motive_name = ctx.no_name();
+    let id = ctx.cx_mut().store_mut().add_match(MatchData {
+        scrutinee,
+        type_con: Some(type_con),
+        motive_name,
+        motive,
+        branches,
+        default: None,
+    });
+    Ok(ctx.add(Term::Match(id), origin))
 }
 
 /// A closed `Nat`, in binary.

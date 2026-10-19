@@ -1,0 +1,20 @@
+// The address of an element of a local array, and a read through it
+// (lang.md 2.10). The access to the array is cut around the cell for the
+// read, and mended where the cell of the array ends.
+(Host, puts) = std.effects;
+
+main = function (host: Host) -> (host) {
+    cells: Array(u64, 2) = [5, 32];
+    first = cells[0].ref;
+    second = cells[1].ref;
+    x = first.deref;
+    y = second.deref;
+    match x == 5 {
+        .Yes { puts(text = "the first cell holds 5"); }
+        .No { puts(text = "the first cell holds something else"); }
+    };
+    match y == 32 {
+        .Yes { puts(text = "the second cell holds 32"); }
+        .No { puts(text = "the second cell holds something else"); }
+    };
+};

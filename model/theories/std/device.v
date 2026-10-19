@@ -125,4 +125,26 @@ Section device.
   (** [join_device]. *)
   Lemma join_device T l p q : device T l p ∗ device T l q ⊢ device T l (p + q).
   Proof. by rewrite fractional. Qed.
+
+  (** [cut_device]: [cut] of an access with no content. *)
+  Lemma cut_device T n l q k :
+    (k ≤ n)%nat →
+    device (array T n) l q ⊢
+    device (array T k) (at_offset T l 0) q ∗ device (array T (n - k)) (at_offset T l k) q.
+  Proof. iIntros (_) "_". rewrite /device. iSplit; auto. Qed.
+
+  (** [mend_device]: [mend] of an access with no content. *)
+  Lemma mend_device T n l q k :
+    (k ≤ n)%nat →
+    device (array T k) (at_offset T l 0) q ∗ device (array T (n - k)) (at_offset T l k) q ⊢
+    device (array T n) l q.
+  Proof. iIntros (_) "_". rewrite /device. auto. Qed.
+
+  (** [as_cell_device]: [as_cell] of an access with no content. *)
+  Lemma as_cell_device T l q : device (array T 1) l q ⊢ device T (at_cell T l 0) q.
+  Proof. iIntros "_". rewrite /device. auto. Qed.
+
+  (** [as_array_device]: [as_array] of an access with no content. *)
+  Lemma as_array_device T l q : device T (at_cell T l 0) q ⊢ device (array T 1) l q.
+  Proof. iIntros "_". rewrite /device. auto. Qed.
 End device.

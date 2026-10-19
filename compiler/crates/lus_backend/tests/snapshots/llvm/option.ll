@@ -43,11 +43,16 @@ b0:
 }
 
 ; function unwrap_or
-define internal fastcc noundef i64 @f.unwrap_or(i1 noundef %v0.0, i64 noundef %v0.1, i64 noundef %v1) nounwind {
+define internal fastcc noundef i64 @f.unwrap_or(i64 noundef %v0.0, i64 noundef %v0.1, i64 noundef %v1) nounwind {
 b0:
-  br i1 %v0.0, label %b2, label %b0.arm0
+  switch i64 %v0.0, label %b0.missing [
+    i64 0, label %b0.arm0
+    i64 1, label %b2
+  ]
 b0.arm0:
   br label %b1
+b0.missing:
+  unreachable
 b1:
   %v2 = phi i64 [ %v0.1, %b0.arm0 ]
   ret i64 %v2
@@ -58,9 +63,9 @@ b2:
 ; function start
 define internal fastcc void @f.start() nounwind {
 b0:
-  %v3 = call fastcc noundef i64 @f.unwrap_or(i1 noundef false, i64 noundef 42, i64 noundef 7)
+  %v3 = call fastcc noundef i64 @f.unwrap_or(i64 noundef 0, i64 noundef 42, i64 noundef 7)
   call fastcc void @f.print_line(i64 noundef %v3)
-  %v5 = call fastcc noundef i64 @f.unwrap_or(i1 noundef true, i64 noundef 0, i64 noundef 7)
+  %v5 = call fastcc noundef i64 @f.unwrap_or(i64 noundef 1, i64 noundef 0, i64 noundef 7)
   call fastcc void @f.print_line(i64 noundef %v5)
   ret void
 }

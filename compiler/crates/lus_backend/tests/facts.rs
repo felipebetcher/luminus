@@ -623,7 +623,7 @@ fn a_parameter_whose_facts_are_all_off_is_no_fact_at_all() {
         text.contains(
             "define internal fastcc void @f.reads(\
              ptr noundef noalias readonly nonnull dereferenceable(16) %v0, \
-             i1 noundef %v1.0, i64 noundef %v1.1) mustprogress willreturn nounwind {"
+             i64 noundef %v1.0, i64 noundef %v1.1) mustprogress willreturn nounwind {"
         ),
         "{text}"
     );

@@ -595,6 +595,35 @@ fn the_two_roots_name_no_module_twice_and_no_module_main() {
     assert!(!std.contains("main") && !examples.contains("main"));
 }
 
+/// A value outside a cell holds at most 4096 leaves: an array of 5000 words
+/// passed by value is past it. That is a limit of the compiler, LUS9002 of
+/// `lang.md` 8, and the error names the limit; it is not LUS9001, which says
+/// that something is not built yet.
+#[test]
+fn a_value_of_more_leaves_than_the_compiler_lowers_is_a_limit() {
+    let dir = scratch("too_many_leaves");
+    let main = dir.join("main.lus");
+    fs::write(
+        &main,
+        "(Host) = std.effects;\n\
+         first = function (xs: Array(u64, 5000)) -> u64 {\n    \
+             7\n\
+         };\n\
+         pub main = function (host: Host) -> (host) {\n    \
+             y = first(xs = [0; 5000]);\n\
+         };\n",
+    )
+    .unwrap_or_else(|error| panic!("cannot write main.lus: {error}"));
+    let std = std_arg();
+    let out = dir.join("too_many_leaves").to_string_lossy().into_owned();
+    let main = main.to_string_lossy().into_owned();
+    let (status, _, err) = call(&["build", "--root", &std, "-o", &out, &main]);
+    assert_eq!(status, 1, "{err}");
+    assert_eq!(first_code(&err), "LUS9002", "{err}");
+    assert!(err.contains("more than 4096 leaves"), "{err}");
+    assert!(!err.contains("LUS9001"), "{err}");
+}
+
 #[test]
 fn an_extern_of_a_file_of_the_program_named_like_one_of_the_library_is_its_own() {
     // The names the compiler knows are those of the files under the root

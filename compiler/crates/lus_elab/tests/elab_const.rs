@@ -625,3 +625,29 @@ fn a_write_to_what_no_write_reaches_has_its_code() {
         ]
     );
 }
+
+#[test]
+fn a_top_level_value_that_reaches_a_function_with_no_equation_is_stuck() {
+    // Nothing runs at the top level, so the checker computes the value and
+    // stops at the head it cannot compute (`lang.md` 2.2).
+    let text = "pub extern plain: function (x: u64) -> u64;
+pub top: u64 = plain(x = 1);
+pub nested: u64 = { y: u64 = plain(x = 2); y };
+";
+    let errors = own_errors(text);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    for error in &errors {
+        assert!(
+            error.starts_with("LUS2029")
+                && error.contains("stuck at `plain`, an extern with no equation"),
+            "{errors:?}"
+        );
+    }
+    // A function whose body calls it is a value form, and runs where it is
+    // called.
+    let text = "pub extern plain: function (x: u64) -> u64;
+pub f = function (x: u64) -> u64 { plain(x) };
+pub g: function (x: u64) -> u64 = f;
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+}

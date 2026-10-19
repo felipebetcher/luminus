@@ -1159,6 +1159,193 @@ fn ctor_type(kernel: &mut Kernel, id: CtorId, at: Origin) -> Result<Value, Refus
 /// The type of the body is a value under the binders, and the kernel makes no
 /// term, so the `Pi` holds that value with each binder's variable renamed to
 /// one of the closure's own.
+/// How deep the fields of a local are read for the facts `Objective` they
+/// hold: a record of records of facts is read this far.
+const FACT_DEPTH: u32 = 4;
+
+/// Refuses a lambda or a local function, the node `node` in `cx`, that
+/// mentions a variable of `cx` whose type is of class `0` or of a class not
+/// known and is not objective (`lang.md` 2.5, 3.8). What `Objective` does
+/// not decide by looking is read from the facts in scope: the erased
+/// variables of type `Objective(X)`, and the fields of that type of the
+/// variables in scope.
+fn objective_captures(
+    kernel: &mut Kernel,
+    cx: &Context,
+    node: Term,
+    at: Origin,
+) -> Result<(), Refusal> {
+    if kernel.in_evidence > 0 {
+        return Ok(());
+    }
+    let mut memo = BTreeMap::new();
+    let named = forms::free_indices(kernel, node, &mut memo)?;
+    let mut facts: Option<Vec<Value>> = None;
+    for ix in named {
+        let Some(ty) = cx.at_index(Ix(ix)).map(|local| local.ty.clone()) else {
+            continue;
+        };
+        // The rule reads a variable whose type may be of class `0`: of
+        // class `0`, or of a class not known that rests on a part whose sort
+        // holds types of class `0` (`lang.md` 2.5, rule 2 of 1.3).
+        let read = match class::class_of(kernel, cx, &ty)? {
+            class::Class4::Zero | class::Class4::Absent => true,
+            class::Class4::Unknown => may_be_zero(kernel, cx, &ty, FACT_DEPTH * 4)?,
+            _ => false,
+        };
+        if !read {
+            continue;
+        }
+        let facts = match &mut facts {
+            Some(facts) => facts,
+            None => facts.insert(facts_in_scope(kernel, cx)?),
+        };
+        if !crate::objective::objective(kernel, cx, &ty, facts)? {
+            return Err(kernel.refuse(at, Why::Subjective));
+        }
+    }
+    Ok(())
+}
+
+/// True when the type `ty`, of a class not known, may be of class `0` at an
+/// instance (`lang.md` 2.5, rule 2 of 1.3): its class rests on a type
+/// variable, an application of one, or a part the rules do not decide,
+/// whose sort is `Type`, `tracked Type` or `0 Type`. One that rests only on
+/// variables of sort `1 Type` or `* Type` may not: those sorts hold no type
+/// of class `0`. Past `depth` it may.
+fn may_be_zero(kernel: &mut Kernel, cx: &Context, ty: &Value, depth: u32) -> Result<bool, Refusal> {
+    let Some(depth) = depth.checked_sub(1) else {
+        return Ok(true);
+    };
+    let normal = whnf(kernel, ty)?;
+    let parts: Vec<Value> = match normal.kind() {
+        ValueKind::Var(lvl, spine) => {
+            let Some(mut head) = cx.at_level(*lvl).map(|local| local.ty.clone()) else {
+                return Ok(true);
+            };
+            for elim in spine {
+                let Elim::App(args) = elim else {
+                    return Ok(true);
+                };
+                let head_normal = whnf(kernel, &head)?;
+                let ValueKind::Pi(_, closure, _) = head_normal.kind() else {
+                    return Ok(true);
+                };
+                head = open(kernel, closure, args, Origin::CHECKER)?;
+            }
+            let head = whnf(kernel, &head)?;
+            return Ok(match head.kind() {
+                ValueKind::Sort(_, sort) => !matches!(sort, SortClass::One | SortClass::Many),
+                // A value, not a type: an argument of a former.
+                _ => false,
+            });
+        }
+        ValueKind::Sort(..)
+        | ValueKind::Pi(..)
+        | ValueKind::Nat(_)
+        | ValueKind::Integer(..)
+        | ValueKind::Ctor(..) => return Ok(false),
+        ValueKind::Array(elem, len) => vec![elem.clone(), len.clone()],
+        ValueKind::TypeCon(_, args) => args.clone(),
+        ValueKind::Global(id, spine)
+            if kernel.signature.global(*id).map(|decl| decl.kind)
+                == Some(lus_core::signature::GlobalKind::Extern) =>
+        {
+            match spine.as_slice() {
+                [] => return Ok(false),
+                [Elim::App(args)] => args.clone(),
+                _ => return Ok(true),
+            }
+        }
+        ValueKind::TupleTy(telescope, _) => {
+            let list = eval::binders(kernel, telescope, Origin::CHECKER)?;
+            let (inner, vars) = class::open_binders(kernel, cx, telescope)?;
+            for (number, binder) in list.iter().enumerate() {
+                let earlier = vars.get(..number).unwrap_or(&[]);
+                let field = eval::binder_type(kernel, telescope, binder, earlier)?;
+                if may_be_zero(kernel, &inner, &field, depth)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        // A call that does not reduce, a `match` that waits, a projection.
+        _ => return Ok(true),
+    };
+    for part in &parts {
+        enter(kernel, Origin::CHECKER)?;
+        let found = may_be_zero(kernel, cx, part, depth);
+        leave(kernel);
+        if found? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The types of the locals of `cx`, and of their fields, as far as
+/// `FACT_DEPTH`: where `Objective` looks for the facts it does not decide.
+fn facts_in_scope(kernel: &mut Kernel, cx: &Context) -> Result<Vec<Value>, Refusal> {
+    let mut out = Vec::new();
+    for lvl in 0..cx.depth().0 {
+        let Some(ty) = cx.at_level(Lvl(lvl)).map(|local| local.ty.clone()) else {
+            continue;
+        };
+        fields_of_local(kernel, &Value::var(Lvl(lvl)), &ty, FACT_DEPTH, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// `ty`, the type of `value`, and the types of the fields of `value` when
+/// `ty` is a tuple type or a `type` of one constructor.
+fn fields_of_local(
+    kernel: &mut Kernel,
+    value: &Value,
+    ty: &Value,
+    depth: u32,
+    out: &mut Vec<Value>,
+) -> Result<(), Refusal> {
+    out.push(ty.clone());
+    let Some(depth) = depth.checked_sub(1) else {
+        return Ok(());
+    };
+    let normal = whnf(kernel, ty)?;
+    let telescope = match normal.kind() {
+        ValueKind::TupleTy(telescope, _) => telescope.clone(),
+        ValueKind::TypeCon(id, args) => {
+            let store = kernel.store;
+            let Some(decl) = kernel.signature.type_con(*id) else {
+                return Ok(());
+            };
+            let &[only] = decl.ctors.as_slice() else {
+                return Ok(());
+            };
+            let count = store.telescope_len(decl.params) as usize;
+            let Some(params) = args.get(..count) else {
+                return Ok(());
+            };
+            let Some(fields) = kernel.signature.ctor(only).map(|data| data.fields) else {
+                return Ok(());
+            };
+            Telescope::of_term(Env::new().extend(params), fields)
+        }
+        _ => return Ok(()),
+    };
+    let list = eval::binders(kernel, &telescope, Origin::CHECKER)?;
+    let mut values = Vec::with_capacity(list.len());
+    for (number, binder) in list.iter().enumerate() {
+        let field_ty = eval::binder_type(kernel, &telescope, binder, &values)?;
+        let field = u32::try_from(number).unwrap_or(u32::MAX);
+        let field = eval::project(kernel, value, field, Origin::CHECKER)?;
+        enter(kernel, Origin::CHECKER)?;
+        let read = fields_of_local(kernel, &field, &field_ty, depth, out);
+        leave(kernel);
+        read?;
+        values.push(field);
+    }
+    Ok(())
+}
+
 fn lam_type(
     kernel: &mut Kernel,
     cx: &Context,
@@ -1166,6 +1353,7 @@ fn lam_type(
     body: TermId,
     at: Origin,
 ) -> Result<Value, Refusal> {
+    objective_captures(kernel, cx, Term::Lam(telescope, body), at)?;
     let kind = cx.opens.unwrap_or(Kind::Runs);
     let asked = cx.asked.clone();
     let cx = &cx.opening(None);
@@ -1489,19 +1677,17 @@ fn equation_proof_type(
 /// binder always stands for its value. The value stands in an erased
 /// position when the binding is of class `0` (`lang.md` 1.2).
 /// The value of `term`, checked against `expected` already in `cx`, as the
-/// types after it name it. A list literal or a repeat that is a value of an
-/// array is the list of the contents of its cells (`lang.md` 2.10); any
-/// other term is its own value.
+/// types after it name it: a literal of an array there is the list of the
+/// contents of its cells, at any depth of a value written out (`lang.md`
+/// 2.10).
 fn value_at(
     kernel: &mut Kernel,
     cx: &Context,
     term: TermId,
     expected: &Value,
 ) -> Result<Value, Refusal> {
-    match cells::array_literal(kernel, cx, term, expected)? {
-        Some(value) => Ok(value),
-        None => action::value_of(kernel, cx, term),
-    }
+    let value = action::value_of(kernel, cx, term)?;
+    cells::named(kernel, cx, &value, expected)
 }
 
 fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<Value, Refusal> {
@@ -1871,7 +2057,11 @@ pub fn is_value_form(
             | Term::TupleTy(..) => {}
             // `.ref` of a constant is an address the linker resolves
             // (`lang.md` 2.15).
-            Term::Form(id) if matches!(store.form(id), Some(Form::ConstantRef(_))) => {}
+            Term::Form(id)
+                if matches!(
+                    store.form(id),
+                    Some(Form::ConstantRef(_) | Form::ValueRef(_))
+                ) => {}
             // An array literal of value forms is the value form of an array
             // (`lang.md` 2.15).
             Term::List(_, items) => {
@@ -2163,6 +2353,9 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
         return Err(kernel.refuse(at, Why::Malformed));
     };
     ending::loop_in(kernel, cx, data.unfold, at)?;
+    if data.kind == FixKind::Function {
+        objective_captures(kernel, cx, Term::Fix(id), at)?;
+    }
     // A local function is of the kind of the type it is checked against. A
     // loop is of the kind of the function it stands in.
     let kind = match (data.kind, cx.opens) {

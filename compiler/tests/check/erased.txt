@@ -73,6 +73,7 @@ std/prelude.lus
   set_nth: erased
   nth: erased
   nth_same: erased
+  cons_same: erased
   append_nil: erased
   append_assoc: erased
   length_append: erased
@@ -150,6 +151,7 @@ std/prelude.lus
   mend_range: erased
   mend_cell: erased
   mend_update: erased
+  mend_update_after: erased
   update_same: erased
   array_eq: erased
 std/machine.lus

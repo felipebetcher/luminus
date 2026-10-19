@@ -3,10 +3,10 @@ roles keep(a named, b named)
 keep = function (a: u64, b: u64) { a; }
 apply : function (f: function (y: u64) -> u64, v: u64) -> u64
 roles apply(f named, v named)
-apply = function (f: function (y: u64) -> u64, v: u64) { { f(v): u64 = f(v); f(v); }; }
+apply = function (f: function (y: u64) -> u64, v: u64) { { f(y = v): u64 = f(v); f(y = v); }; }
 argument : function (f: function (y: u64) -> u64, v: u64) -> u64
 roles argument(f named, v named)
-argument = function (f: function (y: u64) -> u64, v: u64) { { f(v): u64 = f(v); { f(one): u64 = f(one); keep(f(v), f(one)); }; }; }
+argument = function (f: function (y: u64) -> u64, v: u64) { { f(y = v): u64 = f(v); { f(y = one): u64 = f(one); keep(f(y = v), f(y = one)); }; }; }
 given : function (f: function (y: u64) -> u64, v: u64) -> u64
 roles given(f named, v named)
 given = function (f: function (y: u64) -> u64, v: u64) { { apply(f, v): u64 = apply(f, v); keep(apply(f, v), v); }; }
@@ -14,6 +14,6 @@ Side : Type
 Side = Side
 scrutinee : function (pick: function (y: u64) -> Side, v: u64) -> u64
 roles scrutinee(pick named, v named)
-scrutinee = function (pick: function (y: u64) -> Side, v: u64) { { pick(v): Side = pick(v); match pick(v) as _ return u64 { Up with (_: 0 Eq(Side, pick(v), Up)) => v, Down with (_: 0 Eq(Side, pick(v), Down)) => one, }; }; }
+scrutinee = function (pick: function (y: u64) -> Side, v: u64) { { pick(y = v): Side = pick(v); match pick(y = v) as _ return u64 { Up with (_: 0 Eq(Side, pick(y = v), Up)) => v, Down with (_: 0 Eq(Side, pick(y = v), Down)) => one, }; }; }
 roles Side.Up()
 roles Side.Down()

@@ -1135,6 +1135,42 @@ fn a_fact_in_scope_is_the_proof() {
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
 
+/// A `_` for the proof of `from_bytes` in the content of a cell, in the
+/// type of a parameter or of a result, is a binder in front, of the type
+/// the place asks: `numbers` is a `match` on `values` that does not
+/// compute, and the length is read from the fact before it. The kernel
+/// reads the branch of `.Refl` on the content as the checker does.
+#[test]
+fn a_hole_of_valid_in_the_content_of_a_cell_is_a_binder_in_front() {
+    let out = run(
+        "pub extern peek: function (at: Ref(u64), held: 0 u64, part: memory.Part,\n\
+         \x20                          access: Access(at, held, part))\n\
+         \x20   -> (count: u64, same: Eq(count, held), access);\n\
+         pub extern fill: function (at: Ref(u64), held: 0 u64, access: Access(at, held))\n\
+         \x20   -> (values: List(u8), long: Eq(length(bytes.numbers(values)), memory.size(u64)),\n\
+         \x20       access: Access(at, bytes.from_bytes(_, T = u64,\n\
+         \x20                                           bytes = contents(bytes.numbers(values)))));\n\
+         pub held = function (word: Ref(u64), values: List(u8),\n\
+         \x20                    long: Eq(length(bytes.numbers(values)), memory.size(u64)),\n\
+         \x20                    access: Access(word, bytes.from_bytes(_, T = u64,\n\
+         \x20                        bytes = contents(bytes.numbers(values)))))\n\
+         \x20   -> (count: u64, access: Access(word, _)) {\n\
+         \x20   (count, same = same) = peek(at = word);\n\
+         \x20   .Refl = same;\n\
+         \x20   (count)\n\
+         };\n\
+         pub filled = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+         \x20   -> (count: u64, access: Access(word, _)) {\n\
+         \x20   (values) = fill(at = word);\n\
+         \x20   (count, same = same) = peek(at = word);\n\
+         \x20   .Refl = same;\n\
+         \x20   (count)\n\
+         };\n",
+    );
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
 // ---- `to_bytes` of a value whose type has a tag -------------------------------
 
 /// Where the value computes to a constructor, the tag is the bytes of its

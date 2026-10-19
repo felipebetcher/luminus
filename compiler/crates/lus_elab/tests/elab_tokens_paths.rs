@@ -817,7 +817,7 @@ fn a_branch_that_leaves_a_token_the_other_does_not_is_refused() {
     );
     assert!(
         out.text.contains(
-            "this branch does not leave `tokens.make().token`, a `tokens.Token`, which the branch that ends at line 5 leaves"
+            "this branch does not leave `make().token`, a `tokens.Token`, which the branch that ends at line 5 leaves"
         ),
         "{}",
         out.text
@@ -862,6 +862,52 @@ fn a_loop_that_changes_a_captured_token_is_refused() {
          };\n",
     );
     assert!(out.text.contains("carry it as a state"), "{}", out.text);
+}
+
+/// A loop in tail position of a branch ends the branch where it leaves, and
+/// still leaves a captured token as it found it at each exit (LUS4023): the
+/// other branch using the token up is no excuse (`lang.md` 2.14).
+#[test]
+fn a_loop_in_tail_position_of_a_branch_that_uses_a_captured_token_is_refused() {
+    let out = refused(
+        "a_loop_in_tail_position_of_a_branch_that_uses_a_captured_token_is_refused",
+        "LUS4023",
+        "pick = function (n: Count, x: u64, token: Token) -> u64 {\n\
+         \x20   match decide(x) {\n\
+         \x20       .True {\n\
+         \x20           loop (n) {\n\
+         \x20               match n {\n\
+         \x20                   .Done { spend(x) }\n\
+         \x20                   .More(rest) { self(n = rest) }\n\
+         \x20               }\n\
+         \x20           }\n\
+         \x20       }\n\
+         \x20       .False { spend(x) }\n\
+         \x20   }\n\
+         };\n",
+    );
+    assert!(out.text.contains("carry it as a state"), "{}", out.text);
+}
+
+/// The same loop with the token as a state uses it at its exit.
+#[test]
+fn a_loop_in_tail_position_of_a_branch_uses_a_token_it_carries() {
+    accepted(
+        "a_loop_in_tail_position_of_a_branch_uses_a_token_it_carries",
+        "pick = function (n: Count, x: u64, token: Token) -> u64 {\n\
+         \x20   match decide(x) {\n\
+         \x20       .True {\n\
+         \x20           loop (n, token: Token) {\n\
+         \x20               match n {\n\
+         \x20                   .Done { spend(x) }\n\
+         \x20                   .More(rest) { self(n = rest) }\n\
+         \x20               }\n\
+         \x20           }\n\
+         \x20       }\n\
+         \x20       .False { spend(x) }\n\
+         \x20   }\n\
+         };\n",
+    );
 }
 
 /// One exit gives the captured token in the value of the loop and the

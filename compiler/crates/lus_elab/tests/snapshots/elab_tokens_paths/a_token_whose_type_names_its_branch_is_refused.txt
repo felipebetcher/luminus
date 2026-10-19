@@ -1,8 +1,8 @@
-error[LUS4023]: tokens differ where paths meet: `tokens.stake().stake`, a `tokens.Stake(rest)`, does not leave this branch: its type names what only the branch has: give it in the value of the branch
+error[LUS4023]: tokens differ where paths meet: `stake(n = rest).stake`, a `tokens.Stake(rest)`, does not leave this branch: its type names what only the branch has: give it in the value of the branch
  --> main.lus:6:21
   |
 6 |         .Succ(rest) { stake(n = rest); }
   |                     ^^^^^^^^^^^^^^^^^^^^
-  = token: tokens.stake().stake
+  = token: stake(n = rest).stake
   = type: tokens.Stake(rest)
   = fix: give it in the value of the branch

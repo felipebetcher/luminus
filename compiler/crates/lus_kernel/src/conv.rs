@@ -357,6 +357,11 @@ fn structural(
         // (`lang.md` 2.15).
         (V::ConstantAt(one), V::ConstantAt(other))
         | (V::FrozenConstant(one), V::FrozenConstant(other)) => Ok(Answer::of(one == other)),
+        // Two addresses of closed values are one where the values are
+        // (`lang.md` 2.15).
+        (V::ValueAt(one), V::ValueAt(other)) | (V::FrozenValue(one), V::FrozenValue(other)) => {
+            compare(kernel, depth, one, other, mode)
+        }
         // A tuple against anything but a tuple is not equal: there is no eta
         // for tuples (`lang.md` 2.10).
         _ => Ok(Answer::Different),
@@ -475,8 +480,26 @@ fn peel(
     let [pred] = args else {
         return Ok(Answer::Different);
     };
-    let less = Value::new(ValueKind::Nat(number - 1u32));
-    compare(kernel, depth, &less, pred, mode)
+    // A chain of `.Succ` against a number is read in a loop, one `.Succ`
+    // for one less: the closed length of a long list is a chain as long as
+    // the list, and its depth is no depth of the term.
+    let mut less = number - 1u32;
+    let mut pred = pred.clone();
+    while mode == Mode::Unfold && less > BigUint::ZERO {
+        eval::step(kernel, Origin::CHECKER)?;
+        let next = eval::whnf(kernel, &pred)?;
+        let inner = match next.kind() {
+            ValueKind::Ctor(id, args) if builtins.succ == Some(*id) => match args.as_slice() {
+                [inner] => inner.clone(),
+                _ => break,
+            },
+            _ => break,
+        };
+        less -= 1u32;
+        pred = inner;
+    }
+    let less = Value::new(ValueKind::Nat(less));
+    compare(kernel, depth, &less, &pred, mode)
 }
 
 /// Two lists of values, pairwise. The first pair that is not equal gives the
