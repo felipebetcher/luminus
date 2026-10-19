@@ -64,12 +64,12 @@ extern:
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
 | `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
-| `device.lus` | 5 | 1 | | 4 | 4 | | |
+| `device.lus` | 9 | 1 | | 8 | 8 | | |
 | `effects.lus` | 4 | 2 | | 2 | 2 | | |
 | `bytes.lus` | 25 | 5 | | 20 | 20 | | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 9 | 8 | | 1 | 1 | | |
-| all | 224 | 51 | 1 | 172 | 172 | | |
+| all | 228 | 51 | 1 | 176 | 176 | | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -431,6 +431,7 @@ fractional laws of `device`.
 | `device.read` | instruction | `read`, over `freezes` | `std/device.v` | same |
 | `device.write` | instruction | `write` | `std/device.v` | same |
 | `split_device`, `join_device` | move | the same names | `std/device.v` | same |
+| `cut_device`, `mend_device`, `as_cell_device`, `as_array_device` | move | the same names, over `at_offset` and `at_cell` | `std/device.v` | same |
 | `puts` | call to C | `puts_spec` | `std/effects.v` | same |
 | `exit` | call to C | `exit_spec` | `std/effects.v` | same |
 
