@@ -29,7 +29,7 @@ use crate::eval::{self, binder_type, binders, closed_number, enter, eval, fresh,
 use crate::eval::{whnf, whnf_to};
 use crate::typing::{self, Context, Local};
 use crate::value::{Elim, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, depth, formation, forms, integers, objective, size, valid};
+use crate::{Kernel, Refusal, Why, depth, formation, forms, integers, objective, size};
 
 /// Checks the evidence of the decided hole `id` against its goal, closed:
 /// none is `Why::Unproved`, and evidence that does not prove the goal is
@@ -177,8 +177,13 @@ fn opened_scope(
     // it is under the parameters opened after them: that is the weakening
     // past the parameters of a hole of function type (`lang.md` section 3).
     let mut hypotheses = Vec::new();
+    // A hypothesis term is the checker's: a lambda in it captures nothing
+    // of the program (`lang.md` 2.5).
     for &term in hypothesis_terms {
-        hypotheses.push(typing::type_of(kernel, &opened.locals, term)?);
+        kernel.in_evidence = kernel.in_evidence.saturating_add(1);
+        let typed = typing::type_of(kernel, &opened.locals, term);
+        kernel.in_evidence = kernel.in_evidence.saturating_sub(1);
+        hypotheses.push(typed?);
     }
     // The facts a `NoSize` goal may read: the hypotheses, and the erased
     // locals of the goal (`lang.md` 3.3).
@@ -583,23 +588,6 @@ fn prove_goal(
             }
         }
         Evidence::Depth(cases) => prove_depth(kernel, scope, goal, cases),
-        // A `Kept` goal is its own evidence too: the part, the type and the
-        // bytes are read again (`lang.md` 3.5).
-        Evidence::Kept => {
-            for fact in &scope.hypotheses {
-                if crate::conv::conv(kernel, scope.depth, fact, goal)? {
-                    return Ok(());
-                }
-            }
-            let Some((of, bytes, part)) = valid::kept_of(kernel, goal)? else {
-                return Err(refused);
-            };
-            match valid::kept(kernel, &scope.cx, (&of, &bytes, &part), &scope.hypotheses) {
-                Ok(true) => Ok(()),
-                Ok(false) => Err(refused),
-                Err(refusal) => Err(refusal),
-            }
-        }
         // A term is typed against the goal, under the binders the goal
         // stands under (`lang.md` section 3).
         Evidence::Term(term) => typing::check(kernel, &scope.cx, *term, goal),

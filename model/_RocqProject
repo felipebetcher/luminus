@@ -56,6 +56,7 @@ theories/invariants/soundness.v
 theories/invariants/thread.v
 theories/machine.v
 theories/wide.v
+theories/layout.v
 theories/types.v
 theories/access.v
 theories/instructions.v
@@ -94,6 +95,7 @@ theories/std/ghost.v
 theories/std/trade.v
 theories/std/device.v
 theories/std/effects.v
+theories/std/memory.v
 theories/std/bytes.v
 theories/std/parts.v
 theories/std/assumptions.v

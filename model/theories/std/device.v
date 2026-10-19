@@ -74,22 +74,27 @@ Section device.
       [T]. *)
   Definition plain T : Type :=
     ∀ ns : list Z, Forall (λ n, 0 ≤ n < 256)%Z ns → length ns = ty_size T →
-      valid_bytes T (byte_contents ((λ n, Some (Num n)) <$> ns)).
+      valid_bytes T ((λ n, Some (Num n)) <$> ns).
 
-  (** Numbers below 256, as words, hold the bytes they are. *)
+  (** Numbers below 256, as words, hold the bytes they are, and each is a
+      byte. *)
   Lemma numbers_held ns :
-    contents_held (byte_contents ((λ n, Some (Num n)) <$> ns)) ((λ n : Z, #n) <$> ns).
+    Forall (λ n, 0 ≤ n < 256)%Z ns →
+    bytes_held ((λ n, Some (Num n)) <$> ns) ((λ n : Z, #n) <$> ns) ∧
+    Forall is_byte_val ((λ n : Z, #n) <$> ns).
   Proof.
-    induction ns as [|n ns IH]; [constructor|].
-    rewrite /contents_held /byte_contents /=. constructor; [|done].
-    by intros b [= <-].
+    induction 1 as [|n ns Hn _ [IH1 IH2]]; [split; constructor|].
+    split; constructor; [|done| |done].
+    - by intros b [= <-].
+    - exact (byte_ok_byte (Num n) Hn).
   Qed.
 
   (** [read]: any part reads, and gives a value of [T] made of the bits
-      the hardware gives. *)
+      the hardware gives. [Valid] makes it filled, and its words are those
+      bits ([valid_reads]). *)
   Lemma read T tid E l q (pl : plain T) Φ :
     device T l q -∗
-    (∀ (got : ty_car T) ws, ty_rep T got 1 ws -∗ device T l q -∗ Φ ws) -∗
+    (∀ (got : ty_car T) ws, ty_rep T got 1 ws -∗ ⌜ty_filled T got⌝ -∗ device T l q -∗ Φ ws) -∗
     freezes tid E (ty_size T) Φ.
   Proof.
     iIntros "_ Post".
@@ -98,8 +103,11 @@ Section device.
       with "[]") as "H".
     { iIntros (ns ??). by iPureIntro. }
     iApply (freezes_wand with "H"). iIntros (ws) "(%ns & -> & %Hns & %Hlen)".
-    destruct (pl ns Hns Hlen) as [v (_ & _ & _ & Hrep & _)].
-    iApply ("Post" $! v with "[] [//]"). iApply Hrep. apply numbers_held.
+    destruct (pl ns Hns Hlen) as [valid Wv].
+    destruct (valid_reads T _ valid Wv) as (Fv & Hb & _ & _ & Hrep).
+    destruct (numbers_held ns Hns) as [Hheld Hbyte].
+    iApply ("Post" $! (layout.valid_value valid) with "[] [//] [//]").
+    iApply Hrep; [by eapply bytes_held_below|done].
   Qed.
 
   (** [write]: any part writes. The value is taken whole, with its words,

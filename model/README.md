@@ -12,6 +12,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `ground.v` | One small lemma against each thing the model stands on. If it builds, the toolchain is whole. |
 | `machine.v` | The machine: a cell, a run of cells, a load, a store, an allocation, a free, and the ghost state of a cell. |
 | `wide.v` | A load and a store of an integer and of an address over several cells of one byte, as programs over loads and stores of one byte. |
+| `layout.v` | A byte, `Layout`, and the definitions of `prelude.lus`, `bytes.lus` and `memory.lus` over it: the size, `Rep`, `Filled`, the bytes of a value, `Bounded`, `whole`, `Reads`, `Valid` and `laid_apart`, over `nat`, line against line. |
 | `types.v` | The reading of a type, of a content, of `Access`, `Alloc` and `Heap`. |
 | `access.v` | The tracked moves and the tracked facts of an access. |
 | `instructions.v` | The reads and the writes, and the addresses inside an array. |
@@ -23,7 +24,8 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `erasure.v` | Prophecies are erased: a safe program is safe with them taken out. |
 | `example.v` | Two small programs proved with the lemmas and nothing else, and safe by soundness. |
 | `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe. |
-| `widths.v` | The integers of every sign and width, and the operations of `machine.lus` as programs over the pure operators of the machine. |
+| `widths.v` | The integers of every sign and width, the operations of `machine.lus` as programs over the pure operators of the machine, and the bytes of an integer. |
+| `std/memory.v` | `retype`: the same address at another type, its three laws, and `at_cell` over it. |
 | `std/parts.v` | `Part` and its functions, as `memory.lus` writes them, and its reading as a `Qp`: a bijection that agrees with the functions and the orders. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
 | `gpfsl/` | The language and the logic of gpfsl, copied, with the instructions the model adds. |
@@ -55,19 +57,19 @@ extern:
 
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
-| `memory.lus` | 59 | 10 | 1 | 48 | 48 | | |
+| `memory.lus` | 59 | 7 | 1 | 51 | 51 | | |
 | `atomic.lus` | 51 | 11 | | 40 | 40 | | |
 | `invariant.lus` | 19 | 9 | | 10 | 10 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
 | `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
-| `device.lus` | 9 | 1 | | 8 | 8 | | |
+| `device.lus` | 5 | 1 | | 4 | 4 | | |
 | `effects.lus` | 4 | 2 | | 2 | 2 | | |
-| `bytes.lus` | 29 | 7 | | 22 | 20 | 2 | |
+| `bytes.lus` | 26 | 6 | | 20 | 20 | | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
-| `prelude.lus` | 7 | 7 | | | | | |
-| all | 230 | 55 | 1 | 174 | 172 | 2 | |
+| `prelude.lus` | 9 | 8 | | 1 | 1 | | |
+| all | 225 | 52 | 1 | 172 | 172 | | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -78,6 +80,14 @@ of `atomic.lus` is proved from `at_plain`, `released_none` and
 order of `Nat`, and `open_heap`, `close_heap`, `checker_heap` and
 `close_checker_heap` build a `Heap`, which is data with one constructor.
 The model has a lemma of each still, which no extern asks.
+
+`cell_of_offset` of `memory.lus` is proved from `offset_of_offset`. The
+model keeps its lemma, `at_cell_at_offset` of `access.v`, which `piece`
+and `cell_piece` use. `value_at_bytes_of`, `bytes_of_value_at` and
+`bytes_of_address` of `bytes.lus` are proved from `retype_retype`,
+`retype_same` and `address_retype`, `bytes_len` from `fit_len`, and
+`unaligned_size` and `unaligned_align` by computing the layout. The model
+has no lemma of these.
 
 ### Data of the library that the model reads
 
@@ -157,68 +167,24 @@ agree:
 
 ### Where a statement of the library is not proved as written
 
-Each of these is an extern whose lemma asks more, or gives less.
-
-- **`as_value` of `bytes.lus`** is proved over the reading of `Valid`,
-  which holds of fewer bytes than `lang.md` 3.5 decides. Two of the cases
-  it leaves out are false in the model, whatever the reading:
-  - *A piece at an integer type.* 3.5 reads `piece(of, k)` at `u64` as
-    byte `k` of the number of `of`, so the eight pieces of an address are
-    `Valid` at `u64`, and at part 1 `Kept` holds. Take the whole access to
-    a `Ref(Array(Byte, 8))` whose cells hold the pieces of `l`, then
-    `as_value` at `u64`, then `as_full_bytes`, then `read_at` of cell 0 at
-    `Byte`. The bytes of a `u64` are numbers, so the read gives
-    `number(byte_of(addr l, 0))`. The cell still holds the piece: no move
-    runs code. The model's `read` gives the word of the cell, `LitPiece l
-    0`, and a `Byte` that is a number is a `LitInt` word: `False`. A load
-    of a `u64` reads a piece as its number, but a load of a `Byte` does
-    not, and a move cannot change the cell.
-  - *The bytes of a value with an empty cell, at its own type.* 3.5 says
-    `to_bytes(value)` is `Valid` at the type of `value`, and
-    `from_to_bytes` that `from_bytes` of it is `value`. At `T =
-    Array(Array(u8, 1), 1)` the values `[.Uninit]` and
-    `[.Init([.Uninit])]` have one byte each, nothing defined: the same
-    bytes, `[.Uninit]`. Split a whole access to those bytes in two halves.
-    Each half goes by `as_value` to a cell of `T`, the first with the
-    `Valid` of `to_bytes([.Uninit])`, the second with that of
-    `to_bytes([.Init([.Uninit])])`; `Kept` holds of both by its second
-    rule. `agree` then gives `[.Uninit] = [.Init([.Uninit])]`. In the
-    library the two `to_bytes` are two terms with no equation, so this is
-    no derivation there; in any model where `to_bytes` is the bytes of the
-    machine it is `False`. The model's `Valid` asks a filled value, so
-    `from_to_bytes` holds there only of a filled `item`.
-
-  The others are not refuted, and the model does not reach them. A record
-  with a field of no cell that is an array of cells of no size keeps an
-  erased level, which bytes do not hold. A type of no cell that is not
-  fixed has values that no bytes tell apart (`Array(Array(u8, 0), 2)`:
-  `[.Uninit; 2]` and `[.Init([]); 2]` differ only in their erased part),
-  so the reading asks a type of no cell to be fixed, and `from_bytes` is
-  then the one filled value the bytes give. And the pieces of an erased
-  address with no bound at `Ref(T)` by the first case of the bound, which
-  `lang.md` 3.5 already says no program reaches.
-- **`as_uninit` of `bytes.lus`** is proved at a type that keeps no erased
-  level, and is false in the model at a type that keeps one
-  (`as_uninit_false`). Take the whole access to an empty `(a: 0 Atom, y:
-  u8)` and cut it: the shell holds the whole level of the record on the
-  cell of `y`, which is at offset 0. `as_bytes` takes `y` to one byte
-  `.Uninit`, and `as_uninit` at the record makes of it an empty record
-  again, whose access holds that whole level too. Two whole parts of one
-  level are `False`. In the library the shell is at `at` and the new cell
-  at `value_at(bytes_of(at_field(at, y)))`, two terms, so the library
-  derives nothing false; in the model they are one address. The bytes of a
-  cell hold no erased level, so no reading of `Access` at an array of
-  `Byte` gives back what a record keeps. `as_uninit` holds as written where
-  `T` has no field that is erased, nor an array of cells of no size, in a
-  record at any depth.
+None is: each lemma of the tables below has the statement of its extern,
+read as "The form of a statement" says.
 
 ### `memory.lus`
 
 Names: `Ref` (a location), `Access` (`access`), `Frozen` (`frozen`),
-`Shell` (`shell`), `at_cell`, `at_offset`, `Exposed` (`exposed`, which is
-`True`), `Alloc` (`alloc`), `size` (`ty_size`), `align` (`ty_align`).
-`Aligned` is `aligned`. `Part`, `Region` and `Heap` are data (above). The
-checker: `static`.
+`Shell` (`shell`), `at_offset`, `Exposed` (`exposed`, which is `True`),
+`Alloc` (`alloc`). `Aligned` is `aligned`. `Part`, `Region` and `Heap` are
+data (above). The checker: `static`.
+
+`size` and `align` are definitions of the library over `layout` of the
+prelude, and the model reads them as `ty_size` and `ty_align`. `retype` is
+the identity on locations: a location has no type. `at_cell` is a
+definition too: `retype` of the range of one cell that `at_offset` gives
+at `i`. The model reads it as `at_cell T l i`, which is that address,
+`l >> (i * ty_size T)`: `at_offset T l i` is that location, and `retype`
+keeps it (`at_cell_retype`). The premise that `retype` owes there, a cell
+no larger than a range of one, holds (`cell_fits`).
 
 | Extern | Kind | Lemma | File | Statement | Not used |
 |---|---|---|---|---|---|
@@ -234,9 +200,12 @@ checker: `static`.
 | `index` | instruction | `index`, with `at_cell` | `instructions.v`, `types.v` | same | `inside`, a strict bound |
 | `slice` | instruction | `slice`, with `at_offset` | `instructions.v`, `types.v` | same | `fits` |
 | `offset_of_offset` | fact | `at_offset_at_offset` | `access.v` | same | |
-| `cell_of_offset` | fact | `at_cell_at_offset` | `access.v` | same | |
 | `offset_whole` | fact | `at_offset_0` | `access.v` | same | |
+| `retype` | instruction | `retype_spec` | `std/memory.v` | same | |
+| `retype_same` | fact | `retype_same` | `std/memory.v` | same | `fits` |
+| `retype_retype` | fact | `retype_retype` | `std/memory.v` | same | `first`, `second`, `both` |
 | `address` | instruction | `address_spec`, with `addr` | `numbers.v` | same | |
+| `address_retype` | fact | `address_retype` | `std/memory.v` | same | `fits` |
 | `eq_ref` | instruction | `eq_ref_spec`; of two live cells, `numbers_apart` | `numbers.v` | same | |
 | `with_address` | instruction | `with_address_spec` | `numbers.v` | same | `not_null`, `fits` |
 | `with_address_same` | fact | `with_address_address` | `numbers.v` | same | `not_null`, `fits` |
@@ -270,6 +239,13 @@ checker: `static`.
 | `agree` | move | `agree` | `access.v` | same | |
 | `below_frozen` | move | `below_frozen` | `frozen.v` | same | |
 | `placed` | move | `placed` | `numbers.v` | same | |
+
+`retype` gives the word it is given, which is no step. So its lemma is
+an entailment between two readings of the words: those of a `Ref(T)` the
+program holds, `ty_rep (ref T) l`, are those of `ty_rep (ref U) l`.
+`fits` is used: the bound of a `Ref(T)`, `fits_at (ty_size T) l`, gives
+the bound of `U`, whose cell is no larger. The three laws hold as they
+are written.
 
 ### `atomic.lus`
 
@@ -390,7 +366,9 @@ not read. The backend emits nothing for `resolve`, which is the model with
 those steps taken out. The words of a value are read back by `ty_decode`,
 a law of every type: the words of a filled value of a type that keeps no
 erased level, and that is fixed where it has no cell, decode to that value
-(`ty_decode_rep`). That is what `filled` and `valid` of the library say, so
+(`ty_decode_rep`). That is what `filled` and `valid` of the library say:
+`valid` gives `whole`, and a whole type keeps no erased level and is fixed
+(`ty_whole_heights`, `ty_whole_fixed`). So
 `resolve_spec` gives that the list starts with the value and the
 `Prophecy` of the rest. A `Prophecy` is objective, with no premise:
 `Prophecy_objective`. `prophecy_resolve` and
@@ -423,68 +401,100 @@ A register is not memory of the machine: the hardware changes it with no
 step of the program. So `Device(at, part)` is `device T l q`, which holds
 of every address and part and keeps nothing. `read` is one `FreezeOp` of
 poison for each byte, which gives any number below 256, and `plain`, the
-reading of `Plain(T)`, makes those numbers a value of `T` (`freezes`,
-`read`). `write` takes the value whole and is a step that touches no cell:
+reading of `Plain(T)`, makes those numbers a value of `T`, which `Valid`
+makes filled (`freezes`, `read`). `write` takes the value whole and is a step that touches no cell:
 the hardware takes the bits. `split_device` and `join_device` are the
-fractional laws of `device`. `cut_device`, `mend_device`, `as_cell_device`
-and `as_array_device` are `cut`, `mend`, `as_cell` and `as_array` of an
-access with no content, over the same addresses, and hold since `device`
-holds of every address.
+fractional laws of `device`.
 
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
 | `device.read` | instruction | `read`, over `freezes` | `std/device.v` | same |
 | `device.write` | instruction | `write` | `std/device.v` | same |
 | `split_device`, `join_device` | move | the same names | `std/device.v` | same |
-| `cut_device`, `mend_device`, `as_cell_device`, `as_array_device` | move | the same names | `std/device.v` | same |
 | `puts` | call to C | `puts_spec` | `std/effects.v` | same |
 | `exit` | call to C | `exit_spec` | `std/effects.v` | same |
 
-Names of `bytes.lus`: `Byte` (`byte_ty`), `piece` (`Piece`, which names
-an address and no type), `to_bytes` (`ty_bytes`, as contents by
-`byte_contents`), `Unaligned` (`unaligned`), `Valid` (`valid_bytes`),
-`from_bytes` (`from_bytes`), `Kept` (`kept_bytes`). `Aligned` of
-`memory.lus` is `aligned`. The definitions `content_bytes` and
+Names of `bytes.lus`: `piece` (`Piece`, which names an address and no
+type), `low_byte` (`low_byte`), `from_numbers` (`from_numbers`),
+`address_as` (`address_as`, the identity), `Unaligned` (`unaligned`),
+`Kept` (`kept_bytes`). `low_byte` and `from_numbers` are in `widths.v`,
+with the integers. `Byte` is an extern of the prelude, read as `byte_ty`.
+`Aligned` of `memory.lus` is `aligned`. `Filled`, `Bounded`, `whole`,
+`laid_apart`, `to_bytes`, `Valid` and `from_bytes` are definitions of the
+library, which `layout.v` transcribes; the lemmas read them at
+`ty_layout T` and `ty_view T`. `to_bytes(item)` is `ty_bytes T item`
+(`ty_to_bytes`), `Valid` is `valid_bytes` and `from_bytes` is
+`from_bytes`. A `Content(Byte)` is an `option byte`, and an access to bytes
+`bs` holds `byte_contents bs`. The definitions `content_bytes` and
 `contents(numbers(values))` of `bytes.lus` are `content_byte_contents` and
-`number_contents`. A function that gives the bits it is given is no step:
-its lemma says that the words of what it takes are the words of what it
-gives, and `bytes_of`, `value_at`, `pack` and `unpack` are the identity.
+`number_contents`. `bytes_of` and `value_at` are definitions too: `retype`
+of their address, the identity, which the model names `bytes_of` and
+`value_at`. A function that gives the bits it is given is no step: its
+lemma says that the words of what it takes are the words of what it
+gives, and `pack` and `unpack` are the identity.
 
 | Extern | Kind | Lemma | File | Statement | Not used |
 |---|---|---|---|---|---|
 | `number` | instruction | `number` | `std/bytes.v` | same | |
 | `value` | instruction | `value`, `NumOp` | `std/bytes.v` | same | |
 | `value_number` | fact | `value_number` | `std/bytes.v` | same | |
-| `bytes_len` | fact | `bytes_len` | `std/bytes.v` | same | |
-| `bytes_of`, `value_at` | instruction | `bytes_of_spec`, `value_at_spec` | `std/bytes.v` | same | |
-| `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address` | fact | the same names | `std/bytes.v` | same | |
-| `unaligned_size`, `unaligned_align` | fact | the same names | `std/bytes.v` | same | |
+| `nat_low_byte` | fact | `nat_low_byte` | `widths.v` | same | |
+| `bytes_from_numbers` | fact | `bytes_from_numbers` | `widths.v` | same | |
+| `address_as_number`, `address_as_pieces` | fact | the same names | `std/bytes.v` | same | |
+| `held_bounded` | fact | `held_bounded` | `std/bytes.v` | same | that the value is filled |
+| `layout_apart` | fact | `layout_apart` | `std/bytes.v` | same | that the value is filled |
 | `pack`, `unpack` | instruction | `pack_spec`, `unpack_spec` | `std/bytes.v` | same | |
 | `unpack_pack`, `pack_unpack` | fact | the same names | `std/bytes.v` | same | |
 | `as_full_bytes` | move | `as_full_bytes` | `std/bytes.v` | same | |
-| `as_value` | move | `as_value` | `std/bytes.v` | less | |
+| `as_value` | move | `as_value` | `std/bytes.v` | same | |
 | `from_to_bytes` | fact | `from_to_bytes` | `std/bytes.v` | same | |
 | `as_bytes` | move | `as_bytes` | `std/bytes.v` | same | |
-| `as_uninit` | move | `as_uninit`; as written, `as_uninit_false` | `std/bytes.v` | less | |
+| `as_uninit` | move | `as_uninit` | `std/bytes.v` | same | |
 | `copy_bytes` | call to C | `copy_bytes`, over `copy_spec` | `std/bytes.v` | same | |
 | `freeze_bytes` | instruction | `freeze_bytes`, over `freeze_cells_spec` | `std/bytes.v` | same | |
 
-`bytes_len` is stated of any value of the type, an erased one too: a
-value of a type is well formed (`ty_wf`), and the bytes of a well formed
-value are as many as the cells of its type (`ty_wf_bytes`).
+**The bytes of an integer.** `low_byte(n)` is the `u8` of `widths.v`
+whose word is `n mod 256`, and `nat_low_byte` is that of `nat`. The
+definitions `digits`, `integer_bytes` and `numbers` of `bytes.lus` are
+written again in `widths.v`, over `nat` where the library has `Nat`;
+`number(x)` is `Num (int_of x)` (`u8_byte`). `from_numbers(values)` is
+`wrap_z` of `le_num` of the values: the integer of the range that is the
+number they are, lowest byte first, modulo `2 ^ bits`. Where the values
+are as many as the bytes of the width, its pattern is that number
+(`pattern_from_numbers`), whose digits are the values. So
+`bytes_from_numbers` holds as written, at both signs and every width:
+no case is false. The reading is the model's own. `integer_bytes x` is
+`num_bytes (int_of x) k`, the bytes a cell of the integer holds
+(`integer_bytes_num_bytes`), and `num_decode` of `numbers(values)`, which
+reads a cell back, is `from_numbers(values)` (`from_numbers_decode`).
 
-`Valid(T, bytes)` is `valid_bytes T bs`: a value `v` with the proof that
-it is well formed and filled, that each byte it defines is in `bs` (a
-byte it leaves free is any content), that any words holding `bs` are its
-words at any part, that `T` keeps no erased level, and that `T` is fixed
-where it takes no cell. The last two say that no bytes give an erased
-field. `from_bytes` is that `v`. `Kept(T, bytes, part)` is `kept_bytes T
-bs q`: `q` is 1, or for every `valid` the bytes of `from_bytes(valid)`,
-with `.Uninit` where it leaves a byte free, are `bs`. Its three rules of
-`lang.md` 3.5 hold of it. At `Ref(T)` it compares pieces, and a piece
-carries no type, so the pieces of a `Ref(U)` are the pieces of the same
-address at `Ref(T)`: what `Valid` asks there is the bound, `fits_at
-(ty_size T)`.
+**An address at another type.** `address_as` is the identity, as
+`retype` is, and owes no bound: `Valid` asks it. A piece names no type,
+so `address_as_pieces` and `address_as_number` hold as written.
+
+**A value in hand.** `held` of the prelude, `held_bounded` and
+`layout_apart` speak of a value the program holds: its words with
+`ty_rep v 1`, filled ("The form of a statement"). `ty_rep` makes the value
+well formed, and the laws of the layout give the three facts of its view:
+`ty_view_filled`, `ty_view_bounded` and `ty_view_apart`. `held_bounded`
+and `layout_apart` do not use that the value is filled.
+
+**`Valid`.** `Valid(T, bytes)` is `valid_bytes T bs`: `Valid` of
+`layout.v` at `ty_layout T` and `ty_view T`, and that its value is well
+formed. It gives `whole`, the length, `Filled`, `Bounded` and `Reads`, as
+the library's does. The model reads a value of `T` as a well formed one,
+here as in every lemma: an integer of the model is a `Z` with a range,
+which bytes alone do not fix. `Reads` holds of the bytes of `256` at `u8`
+as of those of `0`. `from_bytes` is the value. `valid_reads` of `types.v`
+says what a proof of `Valid` gives in the model: the value is filled, each
+byte it defines is that byte of `bs`, `T` keeps no erased level and is
+fixed where it takes no cell, which `whole` gives, and words that hold its
+bytes, each word a byte, are its words. At `Ref(T)` the view of an
+address carries the size of `T`, so `Bounded` asks there the bound of a
+cell of `T`, `fits_at (ty_size T)`. `Kept(T, bytes, part)` is
+`kept_bytes T bs q`: `q` is 1, or for every `valid` the bytes of
+`from_bytes(valid)`, `None` where it leaves a byte free, are `bs`. Its
+three rules of `lang.md` 3.5 hold of it.
 
 Two laws of `type` serve these lemmas, each proved at the eight
 constructors. `ty_rep_bytes`: the words of any value hold the bytes it
@@ -492,27 +502,37 @@ defines, filled or not. `ty_bytes_known`: two filled, well formed values
 of a type that keeps no erased level, and that is fixed where it takes no
 cell, are one where each byte the first defines is that byte of the
 second. So `from_to_bytes` holds: `item` is well formed, as every value of
-its type is, and each byte that `from_bytes` defines is a byte of `item`.
+its type is, `Valid` gives `whole`, and each byte that `from_bytes`
+defines is a byte of `item`. A type of class `0` or `tracked` is laid out
+as `.Record(.Erased(.End), 0, 1)`, which is not whole (`lang.md` 2.10,
+3.5): no bytes are `Valid` at it, so `from_bytes` builds no proof and no
+token.
 
 `as_full_bytes` is an entailment at any part. A filled value marks the
 bytes it defines full and the bytes it leaves free empty, padding among
 them, and its words hold its bytes: `ty_filled_fill` and
 `ty_filled_rep`. Its erased levels are dropped. `as_value` is an update at
 part 1, which sets the marks, and below it an entailment where `Kept`
-says the marks are already the value's. `aligned` gives the alignment of
-`T` to the new access: the access to the bytes has the alignment 1 only.
-`as_uninit` uses it the same way. The row is "less" for the reading of
-`Valid`: see
-"Where a statement of the library is not proved as written".
+says the marks are already the value's. The words of the bytes are the
+words of the value, and the new cell keeps no erased level
+(`valid_reads`). `aligned` gives the alignment of `T` to the new access:
+the access to the bytes has the alignment 1 only. `as_uninit` uses it the
+same way.
 
 `as_bytes` and `as_uninit` take the whole access. An empty cell is
 `.Uninit` and its bytes `[.Uninit; size(T)]`: the marks differ, so each is
 an update at part 1, which sets them. `as_bytes` holds of any content: the
 words hold the bytes (`ty_rep_bytes`), and the erased levels and the tokens
-of the content are dropped, since bytes hold none. `as_uninit` asks that
-`T` keeps no erased level: an empty cell of `T` then has none, and the
-bytes give it. At a type that keeps one it is false: see "Where a
-statement of the library is not proved as written".
+of the content are dropped, since bytes hold none. `as_uninit` takes
+`whole: Eq(whole(layout(T)), .Yes)`: an empty cell of `T` then keeps no
+erased level (`ty_whole_heights`), and the bytes give it. Without it the
+move is false in the model. Cut an empty record of an erased field and a
+`u8`: its shell holds the whole level of the record on the cell of the
+`u8`. That cell goes to its bytes by `as_bytes`, and `as_uninit` at the
+record makes of them an empty record whose access holds that whole level a
+second time. In the library the two are at `at` and at
+`value_at(bytes_of(at_field(at, y)))`, two terms; in the model they are
+one address.
 
 `copy_bytes` is `copy` of `machine.v`, a load and a store for each cell,
 whatever it holds, poison and pieces too (`copy_spec`). The target takes
@@ -537,14 +557,21 @@ Names of `machine.lus`: `Integer` (`integer`), `nat` (`nat_of`), `int`
 integers of every width" lists them, and says how the functions of the
 prelude that a statement names are read.
 
-The externs of `prelude.lus` are names: `NoSize` (`ty_size T = 0`),
-`Splits` (`Splits T`), `Objective` (`Objective P`, and `objective c` on a
-code), `NoMask` (`True`: a content of the model may hold a mask, and the
-rule that none is stored is the checker's), `depth` (`below c l`), `Array` (`array T n`), `Filled`
-(`ty_filled T v`). `Filled` is read as `lang.md` 3.1 decides it: every
+The externs of `prelude.lus` are names, but `held`, a fact: its lemma
+`held` is in `std/bytes.v`, and its row is "same" (above, "A value in
+hand"). The names: `Splits` (`Splits T`), `Objective` (`Objective P`, and
+`objective c` on a code), `NoMask` (`True`: a content of the model may
+hold a mask, and the rule that none is stored is the checker's), `depth`
+(`below c l`), `Array` (`array T n`), `Byte` (`byte_ty`), `layout`
+(`ty_layout T`) and `rep` (`ty_view T`). `NoSize` and `Filled` are
+definitions of the library. The lemmas read `NoSize(T)` as
+`ty_size T = 0`, and `Filled(value)` as `ty_filled T v`, which is
+`FilledRep` of the view of a well formed value at every type
+(`ty_view_filled_iff`) and what `lang.md` 3.1 decides: every
 value of a type that holds no array, an array whose cells are each `.Init`
-of a filled value, a record whose fields are each filled, and `Unaligned`
-of a type as that type. `Full(content)` is `Init v` with `ty_filled T v`.
+of a filled value, a record whose fields with bits are each filled, and
+`Unaligned` of a type as that type. A field held at 0 or tracked is
+`Erased` in the layout, and `Filled` does not look at it. `Full(content)` is `Init v` with `ty_filled T v`.
 `Solid` is a definition of the library. One type of the model has no
 filled value: `word`, one cell of one byte that the type does not
 name, which is the state of a thread in `threads/spawn.v`.
@@ -933,10 +960,13 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   another way: `.Uninit` becomes `[.Uninit; size(T)]` and back. The
   library derives nothing false from it: the two accesses are at
   `at` and at `bytes_of(at)`, two terms, and no law makes them one. The
-  laws that give an equation of addresses are `value_at_bytes_of`,
+  laws that gave an equation of addresses were `value_at_bytes_of`,
   `bytes_of_value_at`, `offset_whole`, `offset_of_offset`,
   `cell_of_offset`, the two of `with_address` and `from_exposed`, and
-  none relates `bytes_of(at)` to `at`. Here a `Ref` is its word, so at
+  none related `bytes_of(at)` to `at`. Now `bytes_of(at)` is `retype` of
+  `at`, and at `T = Array(Byte, 8)`, whose size computes to 8,
+  `retype_same` makes it `at`: the case below, which part 1 closes. Here
+  a `Ref` is its word, so at
   `T = Array(Byte, n)` the two are one address at one type. Half of an
   access to `.Uninit` goes through `as_bytes`, the other half stays, and
   `agree` equates `.Uninit` with `[.Uninit; n]`. So in the model the two
@@ -957,11 +987,8 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   `Filled` as `ty_filled`, and proves `as_full_bytes` as an entailment at
   any part. For it, a cell of padding is empty in a value as in an empty
   record: a value defines no byte there. `as_uninit` is proved at part 1
-  where `T` keeps no erased level: bytes hold no level, and where `T`
-  keeps one, `as_uninit_false` derives `False` from the move in the
-  model, where the shell of a record cut before and the new cell are one
-  address (see "Where a statement of the library is not proved as
-  written").
+  where the layout of `T` is whole, which the library asks: bytes hold no
+  erased level.
 - **`Valid` at `Ref(T)` did not ask the type of the address** whose
   pieces the bytes are (`lang.md` 3.5), and the bound of a `Ref(T)`
   names `size(T)`. `with_address` gives a `Ref(Byte)` at `2^64 - 8`:
@@ -977,8 +1004,9 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   `Ref` made from bytes goes through `Valid`, by `from_bytes` or
   `as_value`. `value_at`, `bytes_of`, `pack`, `unpack`, `from_exposed`
   and a cast between equal types keep the type the address points to, or
-  its size. The model will ask the same in its reading of `Valid` at
-  `Ref(T)`: that a cell of `T` at the number of the address ends below
+  its size, and `retype` asks a type no larger. The model will ask the
+  same in its reading of `Valid` at `Ref(T)`: that a cell of `T` at the
+  number of the address ends below
   `2^64`. That reading is not written yet.
 
 - **`device.read` gave any bits at any type.** The model has no
@@ -1262,6 +1290,9 @@ ty_align   : nat                            the alignment, a power of two below 
 ty_bytes   : ty_car → list (option byte)    the bytes of a value, none for padding
 ty_filled  : ty_car → Prop                  Filled(value): no empty cell at any depth
 ty_fixed   : bool                           a value of no cell is known from its type
+ty_layout  : Layout                         layout(T), as the checker computes it
+ty_view    : ty_car → Rep ty_layout         rep(value): a value seen through it
+ty_erased  : bool                           the type has no bits: held at 0 or tracked
 ```
 
 `ty_align` divides `ty_size`. `ty_bytes v` has `ty_size` entries: it is
@@ -1314,12 +1345,13 @@ A type has these laws, and every lemma below holds of every `type`:
 | `size(T)` | `ty_size T`, in bytes: a cell of the machine for each |
 | `align(T)`, `Aligned(T, at)` | `ty_align T`, and `aligned T l`: `ty_align T` divides `addr l` |
 | `at_cell(at, i)`, `at_offset(at, from, count)` | `at_cell T l i` and `at_offset T l from`: `l >> (i * ty_size T)`. The count of a range is in its type only. |
+| `retype(at, U)` | `retype l`: `l` itself (`std/memory.v`) |
 | `Access(at, content, part)` | `access T l c q`: the three facts of the address `l` (`placed_at T l`: `aligned T l`, `0 < addr l`, `addr l + ty_size T < 2^64`), and the part `q` of the cells at `l` with the words the content says, of the tokens the content holds, of the marks `content_fill T c`, and of the towers `content_ghost T c` |
 | `Shell(at, content, part)` | `shell Ts l c q`: the three facts of the address of the record; where the record keeps a level, on each cell of the record the part `q` of the level above the levels of its field, which holds the fields of `c` as erased values; and the part `q` of the cells of padding |
 | `Alloc(at, by = heap, part)` | `alloc T l q`: `block l (ty_size T) q` |
 | `Frozen(at, content)` | `frozen T l c`: `∃ V, ⊒V ∗ inv memN (∃ q, @{V} access T l c q)`, an invariant that keeps some part of the access for ever |
 | `Heap` | `True`. The allocator of the machine keeps nothing. |
-| a value of `T` held by the program | its words `ws`, with `ty_rep v 1 ws` |
+| a value of `T` held by the program | its words `ws`, with `ty_rep v 1 ws`, and filled: `ty_filled v` |
 | `T: * Type` | `Copy T`: `ty_rep` is persistent and no part changes it |
 | `Splits(T)` | `Splits T`: `ty_rep` is fractional in the part |
 
@@ -1381,6 +1413,77 @@ an array the model fixes what the language states: element `i` is at
 alignment of `T`. `ty_size` counts bytes. The words of every value are
 bytes (`ty_rep_byte`), so a store of a value is a store of bytes.
 
+**The layout as data.** `layout(T)` and `rep(value)` of the prelude are
+externs, which the checker computes one former at a time. The model reads
+them as `ty_layout T` and `ty_view T v`. `layout.v` transcribes the
+definitions of the library over them, over `nat` and `byte`, with the
+names of the library: `size_of`, `align_of`, `Rep`, `FilledRep`,
+`serialize`, `BoundedRep`, `whole`, `Reads`, `apart_in`, `laid_apart`,
+`Valid` and the rest. A `Content(T)` there is an `option`: `.Uninit` is
+`None`, so `Content(Byte)` is the `option byte` of `ty_bytes`. A
+definition that names a type takes its layout and its view in place of
+`layout(T)` and `rep`. Each former has the layout the checker gives it:
+
+| Former | `ty_layout` | `ty_view` | `ty_erased` |
+|---|---|---|---|
+| `integer signed k` | `Scalar'(Number(signed), k, k)` | `integer_bytes`: the `k` low bytes of the pattern, which are `num_bytes z k` | no |
+| `byte_ty` | `Scalar'(Byte, 1, 1)` | `[b]` | no |
+| `ref T` | `Scalar'(Address, 8, 8)` | `address_rep`: the number of `l`, `size_of(ty_layout T)`, which is `ty_size T`, and `pieces l` | no |
+| `option_ref T` | the one-word shape, `OneWord(0, 1, Record'(Field(0, Scalar'(Address, 8, 8), End'), 8, 8))` | `None`, or the record of `.Some` | no |
+| `unaligned T` | `Unaligned(ty_layout T)` | that of `T` | that of `T` |
+| `array T n` | `Array(ty_layout T, n)` | `rep_cells` of the cells | that of `T` |
+| `record Ts` | `Record'(fields_layout 0 Ts, size, alignment)` | each field with bits, through its layout | no |
+| `erased`, `token`, `whole_token` | `no_bits`, `Record'(Erased(End'), 0, 1)` | `()` | yes |
+| `word` | `Array(Scalar'(Byte, 1, 1), 1)` | `[None]` | no |
+
+The checker lays out a type of class `0` or `tracked` as a record of size
+0 whose chain is one `Erased` link (`lang.md` 2.10), so the three types
+with no bits have that layout, which is not whole. A field of such a
+type is `Erased` in its record, and moves no offset. Any other field is a
+`Field` at the next offset its alignment divides, an empty record and an
+array of no cell too: `ty_erased` tells the two apart, which the size
+cannot. The offsets of the fields are `record_offsets`
+(`fields_layout_offsets`). A word is no type of the language, and the
+checker gives it no layout. It is one byte the model does not know, so its
+layout is one byte with its cell empty: one cell, no byte defined, never
+filled, as `ty_bytes` and `ty_filled` of the word say.
+
+The laws of the layout, which every `type` proves:
+
+- `ty_layout_size`, `ty_layout_align`: `size_of ty_layout = ty_size` and
+  `align_of ty_layout = ty_align`. `ty_layout_sized`: the layout is no link
+  of a chain. `ty_erased_none`: a type with no bits has the size 0 and the
+  alignment 1.
+- `ty_view_filled` and `ty_filled_view`: a well formed value is filled
+  where it is `FilledRep`, at every type (`ty_view_filled_iff`).
+- `ty_view_bounded`: a well formed value is `BoundedRep`.
+- `ty_view_bytes`: `fit ty_size (serialize ty_layout (ty_view v) 0)` is
+  `ty_bytes v`, for a well formed value. So `to_bytes` is `ty_bytes`.
+- `ty_view_apart`: the parts of a well formed value of a whole layout lie
+  apart. It is `layout_apart` of `bytes.lus`.
+- `ty_view_reads`: where `Reads ty_layout (ty_view v) bs at` holds of a well
+  formed value, each byte that `ty_bytes v` defines is the byte at its index
+  in `bs` from `at` (`bytes_read`).
+- `ty_whole_heights` and `ty_whole_fixed`: a whole layout keeps no erased
+  level, and its type is fixed.
+- `ty_whole_rep`: at a whole type, the words that hold the bytes of a
+  filled, well formed value are its words, where each word is a byte.
+- `ty_erased_bare` and `ty_erased_filled`: a type with no bits marks no
+  cell and defines no byte, and where it is fixed every well formed value
+  of it is filled. A record skips such a field in `ty_filled`, and these
+  two give its laws there.
+
+`valid_reads` puts them together: a proof of `Valid` whose value is well
+formed gives that the value is filled, that each byte it defines is that
+byte of the bytes, that the type keeps no erased level and is fixed, and
+that words holding the bytes of the value, each a byte, are its words.
+
+Where the laws say less than the library reads: a value they speak of is
+well formed. An integer of the model is any `Z`, and the bytes of `256` at
+`u8` are those of `0`: `Reads` gives no `ty_wf`. An array value of the
+wrong length does not lie apart. A value of the library is a value of its
+type, as `bytes_len` reads it.
+
 ## The form of a statement
 
 An `extern` of `std/memory.lus` is of one of three kinds, and each kind is
@@ -1428,6 +1531,19 @@ equation names.
   A fact is persistent, so the tokens are kept: `P ⊢ ⌜φ⌝` gives
   `P ⊢ P ∗ ⌜φ⌝`. `below_frozen` opens an invariant, so it is an update that
   gives the access back with the fact.
+
+A value of `T` that a function that runs takes or gives is its words
+`ws`, with `ty_rep v 1 ws`, and is filled, `ty_filled v`: `held` of the
+prelude says it (`lang.md` 2.10). A lemma that gives a value gives a
+filled one. `read`, `move_out`, `read_at` and `move_out_at` give the value
+of a content that `Full` makes filled; `device.read` gives `ty_filled`;
+every other instruction and call to C gives a value of a type that holds
+no array (an integer, a `Byte`, a `Ref`, the unit): a run of bytes, whose
+`ty_filled` holds of every value (`run`). `threads.join` gives the
+words the thread left with its family `Q`, which says what the function
+of the thread gave. A lemma that takes a value and does not use that it
+is filled does not ask it, which is stronger; `held_bounded` and
+`layout_apart` ask it and do not use it, as their signatures read.
 
 A lemma has the premises of its signature, all of them and no other. The
 logic is affine: a lemma may drop a token. So a premise that is there only
@@ -1568,6 +1684,10 @@ width. `Print Assumptions` says "Closed under the global context" of each.
 | `shr` | `shr_spec` | The operator. |
 | `shl_checked`, `shr_checked` | `shl_checked_spec`, `shr_checked_spec` | `shift_checked` around the exact form. |
 | `convert`, `convert_checked`, `convert_wrap` | `convert_spec`, `convert_checked_spec`, `convert_wrap_spec` | Nothing, `checked`, `wrap`. |
+
+`nat_low_byte` and `bytes_from_numbers` of `bytes.lus` are proved in
+`widths.v` too, with `pattern_from_numbers`, `integer_bytes_num_bytes`
+and `from_numbers_decode`: see `bytes.lus`.
 
 What each row says, where the name does not:
 

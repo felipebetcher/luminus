@@ -584,8 +584,12 @@ more copy. M3 and M7 remove copies that stand today.
 
 ## Optimization, last
 
-After every feature works. Each adds code special to a case, for time or
-for comfort.
+By the owner's decision (2026-10-19): the check is made fast in this
+round by the right algorithms, data structures and patterns, the ones
+established projects and papers use (constant-cost checkpoints as rustc's
+undo logs, a context translated once for many queries, the quick check
+before reduction of Lean's and Coq's conversion). A fast path for chosen
+cases is never written. The items below that are of that second kind wait.
 
 - **Time.** The check of the library: 12 s against 1 s, almost all in
   "types and holes". The cost of a statement grows with the scope (160

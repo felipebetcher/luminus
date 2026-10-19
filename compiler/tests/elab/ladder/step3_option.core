@@ -39,7 +39,7 @@ Bool erased : Type
 Bool = Bool
 extern Splits : function (T: Type) -> 0 Type
 roles Splits(T positional)
-extern Objective : function (P: tracked Type) -> 0 Type
+extern Objective : function (P: Type) -> 0 Type
 roles Objective(P positional)
 roles Unit.Unit()
 roles Eq.Refl()

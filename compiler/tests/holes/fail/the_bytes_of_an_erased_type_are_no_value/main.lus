@@ -1,0 +1,15 @@
+// A type of class `0` has no bytes, and its layout keeps a field that no
+// byte holds, so no bytes are a value of it (lang.md 3.5, section 5). Were
+// the empty list a value of every such type, `from_to_bytes` would make any
+// two values of it one, and `whole` of two layouts that differ would give
+// `.Yes` as `.No`.
+
+bytes = std.bytes;
+
+yes_is_no = function () -> Eq(Bool.Yes, Bool.No) {
+    first: Layout = .End;
+    valid: bytes.Valid(Layout, bytes.to_bytes(first)) =
+        .Valid(.Erased(.End), _, .Refl, .Unit, .Unit, .Unit);   //~ ERROR LUS3002
+    same: Eq(bytes.from_bytes(valid), first) = bytes.from_to_bytes(_, valid, item = first);
+    cong(function (layout) { bytes.whole(layout) }, sym(same))
+};

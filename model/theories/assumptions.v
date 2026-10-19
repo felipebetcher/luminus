@@ -214,6 +214,32 @@ Print Assumptions instructions.store_one.
 Print Assumptions instructions.read_u64.
 Print Assumptions tokens.access_u8_own.
 
+(** The layout of a type and the view of its values: the definitions of
+    [layout.v] over them agree with the model at every former. The laws
+    are fields of [type], so each former is printed: its obligations are
+    its proofs of them. *)
+From luminus Require layout.
+Print Assumptions layout.filled_rep_no_array.
+Print Assumptions layout.serialize_len.
+Print Assumptions layout.integer_bytes_byte_of.
+Print Assumptions types.word.
+Print Assumptions types.integer.
+Print Assumptions types.byte_ty.
+Print Assumptions types.ref.
+Print Assumptions types.option_ref.
+Print Assumptions types.unaligned.
+Print Assumptions types.erased.
+Print Assumptions types.token.
+Print Assumptions types.whole_token.
+Print Assumptions types.record.
+Print Assumptions types.array.
+Print Assumptions types.fields_layout_offsets.
+Print Assumptions types.ty_view_serialize.
+Print Assumptions types.ty_view_filled_iff.
+Print Assumptions types.valid_reads.
+Print Assumptions types.ty_to_bytes.
+Print Assumptions types.bytes_held_below.
+
 (** The integers of every width, and the operations of [machine.lus]. *)
 From luminus Require widths.
 Print Assumptions widths.int_nat.
@@ -262,3 +288,10 @@ Print Assumptions widths.shr_checked_spec.
 Print Assumptions widths.convert_spec.
 Print Assumptions widths.convert_checked_spec.
 Print Assumptions widths.convert_wrap_spec.
+
+(** The bytes of an integer, of [std/bytes.lus]. *)
+Print Assumptions widths.nat_low_byte.
+Print Assumptions widths.bytes_from_numbers.
+Print Assumptions widths.pattern_from_numbers.
+Print Assumptions widths.integer_bytes_num_bytes.
+Print Assumptions widths.from_numbers_decode.

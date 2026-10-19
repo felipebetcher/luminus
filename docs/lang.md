@@ -44,8 +44,8 @@ memory and of proof that are built into it:
   (2.10);
 - the two sorts of decided arithmetic, with the checker of their
   certificates (3.1);
-- `Kept`, `depth`, `Splits`, `Objective` and `NoMask`, judgments on a
-  type (3.5, 3.6, 3.7, 3.8, 4.8).
+- `depth`, `Splits`, `Objective` and `NoMask`, judgments on a type (3.6,
+  3.7, 3.8, 4.8).
 
 Everything else about memory is an `extern`. What is trusted of bytes is
 `layout` of the prelude, the layout of a type as data, which the checker
@@ -1565,13 +1565,21 @@ tracked is of class `0`, so the lambda is an argument for a binder held at
 `0`, as `step` of `trade.make` is (section 4.9), and its body is tracked
 all the same: each token it binds reaches exactly 1 (section 1.1).
 
-**What no lambda captures.** A lambda captures no variable whose type is of
-class `0`, or of a class not known, and is not objective (section 3.8): an
-`In`, an `Acquires`, a `Releases`, or a type that holds one. With `T: Type`,
-`head: Content(T)` is such a variable unless `Objective(T)` is in scope: a
-call may give `T` an `In`. A mention of such a variable of the
+**What no lambda captures.** A lambda captures no variable whose type may
+be of class `0` and is not objective (section 3.8): an `In`, an `Acquires`,
+a `Releases`, or a type that holds one. A type may be of class `0` when it
+is, and when its class is not known and may be `0` at an instance: a type
+variable, an application of one or a call that does not reduce, whose sort
+is `Type`, `tracked Type` or `0 Type`, or a type whose class rests on one,
+as `Content(T)` does on `T` (rule 2 of 1.3). With `T: Type`, `head:
+Content(T)` is such a variable unless `Objective(T)` is in scope: a call may
+give `T` an `In`. With `T: 1 Type` or `T: * Type`, `item: T` is not: those
+sorts hold no type of class `0`. A mention of such a variable of the
 enclosing scope inside a lambda is an error, in a lambda that runs, in one
-for a tracked function type and in an erased one. The lambda takes the fact
+for a tracked function type and in an erased one, in a function that runs
+and in an erased function alike: a lemma may give a function value. The
+variables that a binding, a branch or a lambda binds inside count as the
+binders of the function do. The lambda takes the fact
 as a binder, and its caller gives it. Where `Objective` is not decided for
 the type of the variable, a type variable of any sort, an application of a
 variable or a call that does not reduce (section 3.8), the capture needs the
@@ -2028,8 +2036,12 @@ the checker infers it (section 2.14).
 
 `Acc(less, x)` is over any type and any order `less`. Two measures, the
 first counting more, are a fuel over pairs:
-`fuel = wf_lex(wf_nat, wf_nat, pair = (first = a, second = b))`, with
-`pair` by name since it occurs in the result. A call owes `Lex`, which is
+`fuel = wf_lex(wf_nat, wf_nat, _, _, pair = (first = a, second = b))`, with
+`pair` by name since it occurs in the result. The two `_` are the facts
+`Objective` of the two measures, which a hole decides at `Nat` (section 3.8):
+the fuel that `wf_lex` builds is a lambda that speaks of the pair, and a
+lambda captures no variable of a type that may hold a fact of a thread
+(section 2.5). A call owes `Lex`, which is
 "`a` goes down, or `a` stays and `b` goes down", and a hole decides it as
 that: it is the constructor of the case that holds, `.LexFirst(_)` or
 `.LexSecond(_, _)`, with a decided hole for each field. `wf_lex` in the prelude proves that pairs are accessible when both
@@ -2946,7 +2958,8 @@ becomes data: no Luminus function reads the formers of a type (rule 3 of
 | a function type that runs | `.Scalar(.Code, 8, 8)` |
 | `Array(T, n)`, whatever `T` and `n` | `.Array(layout(T), n)` |
 | `Unaligned(T)`, whatever `T` | `.Unaligned(layout(T))` |
-| a type of class `0` or `tracked`, a type of no constructor, `Type` | `.Record(.End, 0, 1)`: no byte |
+| a type of class `0` or `tracked`, `Type` | `.Record(.Erased(.End), 0, 1)`: no byte, and a field no byte holds |
+| a type of no constructor | `.Record(.End, 0, 1)`: no byte |
 | a tuple type, or a `type` of one constructor | `.Record` of its fields, each at its offset with its layout, with the size and the alignment of section 5 |
 | a `type` of several constructors whose parameters name no variable | `.Tagged`, `.OneWord` or `.Untagged` of the records of its constructors (section 5) |
 
@@ -5417,10 +5430,13 @@ pub from_bytes = 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T
 - `whole(layout)` is `.Yes` where the bytes of a value give all of it: no
   field is erased or tracked, no scalar is the address of code, no type of
   several constructors goes without a tag, and no array of a count that is
-  not zero holds cells of no size, at any depth. A type that keeps such a
-  part has no `Valid`, whichever constructor the bytes would choose: no
-  bytes give a proof, a token or a function, and one list of bytes is the
-  value of an array of cells of no size whatever its cells hold.
+  not zero holds cells of no size, at any depth. A type of class `0` or
+  `tracked` is laid out with a field no byte holds (section 2.10), so it is
+  not whole either. A type that keeps such a part has no `Valid`, whichever
+  constructor the bytes would choose: no bytes give a proof, a token or a
+  function, the empty list is no value of a type of class `0`, and one list
+  of bytes is the value of an array of cells of no size whatever its cells
+  hold.
 - `long` is the length (below).
 - `filled` is `Filled(value)` of section 3.1: the value has no empty cell. A
   value with an empty cell may have the bytes of another: at
@@ -5606,41 +5622,59 @@ other.
 **`Kept`.** `Kept(T, bytes, part)` of `bytes.lus` is what `as_value` owes
 beside `Valid` (section 4.6): an access at `part` to `bytes` may become the
 access to a cell of `T`. The move writes no byte: the cell keeps the bytes it
-had, and they are to be the bytes of the value the cell then holds,
-`to_bytes(from_bytes(valid))`. At part 1 they may hold more than the value
-has: a full byte where the value has `.Uninit` is a byte forgotten, as
-`forget` forgets a cell. Below part 1 another holder may keep `bytes`, and
-`agree` makes the two contents one, so they are the value's bytes exactly. A
-hole of that type is decided by looking at `T`, the bytes and the part, as
-`Valid` is (LUS3005 when it fails):
+had, and they are to be the bytes of the value the cell then holds. At part 1
+they may hold more than the value has: a full byte where the value has
+`.Uninit` is a byte forgotten, as `forget` forgets a cell. Below part 1
+another holder may keep `bytes`, and `agree` makes the two contents one, so
+they are the bytes of the value exactly. It is a definition, a type of two
+constructors:
 
-- where `bytes` is `to_bytes(value)` with `value: T` and `Filled(value)`
-  (section 3.1), it holds: `from_bytes` of them is `value`;
-- otherwise the bytes are read at the layout of `T`, as `Valid` reads them,
-  and one rule more holds at each byte. A byte of an integer type is a
-  `bytes.number`: a piece of an address is not, nor a full byte not known to
-  be a number, at any part. An integer read from a piece is the number of the
-  address, whose bytes are numbers, and the cell would keep the piece. Below
-  part 1, a byte that the type leaves free is `.Uninit` too: the padding of a
-  record or a tuple, the padding after a tag, and what a constructor leaves of
-  the bytes of the largest one. The value has no byte there. A part is below
-  1 unless it is `1` by conversion: a part that is a variable is below. A
-  `Byte` takes any full byte, and an address, a tag and the word of a type of
-  one word ask what `Valid` asks, which is their bytes again.
+```
+pub Kept = 0 type (T: Type, bytes: List(Content(Byte)), part: Part) {
+    pub Alone(whole: Eq(whole(layout(T)), .Yes), alone: Eq(part, 1)),
+    pub Exact(value: T, whole: Eq(whole(layout(T)), .Yes), filled: Filled(value),
+        same: Eq(to_bytes(value), bytes)),
+};
+```
+
+Either way the layout of `T` is whole (above): the bytes of a type that keeps
+a part no byte holds are not the bytes of one value. A hole of that type is
+filled by the checker as a hole of `Valid` is (LUS3005 when it fails). Where
+the part is `1` by conversion it writes `.Alone`; a part that is a variable is
+below 1. Otherwise it writes `.Exact` of the value the bytes are read as, by
+the rules of `Valid`. `same` holds by computation where the bytes are
+`to_bytes(value)`, and otherwise by a lemma:
+
+```
+pub Pads = function (layout: Layout, value: Rep(layout), bytes: List(Content(Byte)), at: Nat) -> 0 Type { .. };
+pub exact_to_bytes = function (T: Type, item: T, bytes: List(Content(Byte)),
+    whole: Eq(whole(layout(T)), .Yes), long: Eq(length(bytes), size(T)),
+    read: Reads(layout(T), rep(item), bytes, 0), pads: Pads(layout(T), rep(item), bytes, 0))
+    -> Eq(to_bytes(item), bytes) { .. };
+```
+
+`Pads` says that every byte the layout leaves free for the value is
+`.Uninit`: the padding of a record or a tuple, the padding after a tag, what a
+constructor leaves of the bytes of the largest one, and the bytes of an empty
+cell. It computes on bytes written out, as `Reads` does, and
+`exact_to_bytes` is proved from `exact_reads`, by induction on the layout,
+and `layout_apart`. So below part 1 a full byte where the type has padding is
+refused, and at every part a piece of an address is no byte of an integer,
+since `Valid` reads an integer from numbers only.
 
 A program that wants the number of an address held as bytes reads the `Ref`
 and takes `address` of it, or reads each `Byte` and takes `bytes.value`:
 neither is an instruction more than the load.
 
-**An empty cell over bytes.** `as_uninit` owes no `Valid`, so it makes an
-empty cell of any `T`, a type with a field that is erased too, and bytes keep
-no erased field. At `(a: Atom, y: u8)`, with `Atom` of class `0`, the one byte
-is the byte of `y`, and an empty record made over it is a record of its own,
-with a field `a` of its own. It is at `value_at(bytes_of(at.y.ref))`, which
-is `retype` of the address of the field, and no law makes that the address of
-the record `at` (section 2.10). So the checker never takes the new record for
-the one at `at`, whose shell still holds the field `a`, and a request at `at`
-is not answered by it (LUS4018).
+**An empty cell over bytes.** `as_uninit` owes no `Valid`. It owes
+`whole: Eq(whole(layout(T)), .Yes)`: bytes keep no erased field, so they are
+all of an empty cell of `T` only where the layout of `T` keeps every part.
+The hole computes `whole` on a closed type, and at a type that is not closed
+it is a premise of the function. At `(a: Atom, y: u8)`, with `Atom` of class
+`0`, the layout is not whole, and the one byte, the byte of `y`, is an empty
+`u8` again and no empty record (LUS3002): a record made over it would hold a
+field `a` of its own beside the shell at `at`, which still holds the field
+`a`.
 
 **The number of a piece.** For `k` below 8, `nat(bytes.value(bytes.piece(of,
 k)))` is `rem(div(nat(address(of)), pow2(mul(8, k))), 256)`: byte `k` of the
@@ -5649,12 +5683,9 @@ target the compiler has (section 0). `freeze_bytes` leaves that number where
 it was given a piece: the byte it leaves there is `bytes.number` of it
 (section 2.10). The equation exposes nothing, as `address` does not.
 
-The bytes of `numbers(values)` are numbers, and the bytes of an integer in
-`to_bytes(value)` are numbers. Past a stretch whose count is no number no
-byte has a place: the hole holds there only where every byte where the type
-asks an integer is a number and, below part 1, the type leaves no byte
-free. The bound of an
-address is not asked: `Valid` asks it.
+Below part 1, the numbers of a list that ends the bytes past a stretch whose
+count is no number are read as `Valid` reads them, and `same` holds only
+where the type leaves no byte free there.
 
 **`Plain`.** `Plain(T)` of `bytes.lus` says that every list of `size(T)`
 numbers is a value of `T`:
@@ -5801,7 +5832,7 @@ does not depend on what a thread has seen (section 4.10). So what one thread
 holds of it, any other thread holds as it is.
 
 ```
-pub extern Objective: function (P: tracked Type) -> 0 Type;
+pub extern Objective: function (P: Type) -> 0 Type;
 ```
 
 It is what `create` and `close` owe of the content of an invariant that any
@@ -6918,7 +6949,8 @@ that was cut by field is mended first. So two cells of two types over the
 same bytes are read and written in turn, with no call: that is a union
 (section 2.10).
 Where the bytes are all `.Uninit` the move is `as_uninit`: it owes
-`Aligned(T, raw)` and no `Valid`, and the content is `.Uninit`. It takes the
+`whole(layout(T))` and `Aligned(T, raw)`, and no `Valid`, and the content is
+`.Uninit` (section 3.5). It takes the
 whole access, as `as_bytes` does, and below part 1 it is LUS4019. A request
 that asks the cell `.Uninit`, and the end of the cell of a local, read no
 byte: bytes that are full are forgotten first, as any content of class `*` is
@@ -8951,7 +8983,7 @@ a program named like one of them, `app.memory`, is not the library: its
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the twelve lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the twelve lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop` and `filled_update`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`, with `integer_inj`, the same at either sign, and `nonneg_inj`, both proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
@@ -8964,7 +8996,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
-| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
+| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`; the moves of the checker `split_device`, `join_device`, `cut_device`, `mend_device`, `as_cell_device` and `as_array_device` (sections 4.2 and 4.6) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |
@@ -9210,7 +9242,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, a binding with a pattern that one constructor fits, a list literal, `x.ref` of a local and the address of a field are not refused. A machine operation in an argument of the instruction is a call that runs (section 4.8). |
 | LUS4025 | a mask or an open invariant is stored | The type of a field of a `type` that mentions a `Mask`, a `RootMask`, an `Above` or an `Opened`. A hole of `NoMask(S)` that fails, as the one `spawn` owes of its state, `invariant.create` of its content and `trade.make` of its kept part: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
-| LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A variable whose type is of class `0`, or of a class not known, and is not objective is an `In`, an `Acquires`, a `Releases`, or a type that holds one: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
+| LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A variable whose type may be of class `0` (a class not known whose sort is `Type`, `tracked Type` or `0 Type` included) and is not objective is an `In`, an `Acquires`, a `Releases`, or a type that holds one: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
 | LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add` or `seq_fetch_sub` at an address that `cells` lists (section 4.8). |
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |
 | LUS5002 | a call to a loop is not in tail position | The call, and what runs after it. Inside a lambda, `self` is the loop: a label on the enclosing `function` reaches it. |

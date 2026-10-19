@@ -2,7 +2,7 @@
     under the global context": no axiom, and nothing admitted. *)
 
 From luminus.std Require Import invariant atomic moves.
-From luminus.std Require ghost trade device effects bytes parts.
+From luminus.std Require ghost trade device effects memory bytes parts.
 From luminus.invariants Require Import world.
 
 (** The thread that runs. *)
@@ -114,28 +114,33 @@ Print Assumptions device.as_array_device.
 Print Assumptions effects.puts_spec.
 Print Assumptions effects.exit_spec.
 
+(** The same address at another type, of [std/memory.lus]. *)
+Print Assumptions luminus.std.memory.retype_spec.
+Print Assumptions luminus.std.memory.retype_same.
+Print Assumptions luminus.std.memory.retype_retype.
+Print Assumptions luminus.std.memory.address_retype.
+Print Assumptions luminus.std.memory.cell_fits.
+Print Assumptions luminus.std.memory.at_cell_retype.
+
 (** The bytes of [std/bytes.lus]. *)
 Print Assumptions luminus.std.bytes.number.
 Print Assumptions luminus.std.bytes.value.
 Print Assumptions luminus.std.bytes.value_number.
-Print Assumptions luminus.std.bytes.bytes_len.
-Print Assumptions luminus.std.bytes.bytes_of_spec.
-Print Assumptions luminus.std.bytes.value_at_spec.
-Print Assumptions luminus.std.bytes.value_at_bytes_of.
-Print Assumptions luminus.std.bytes.bytes_of_value_at.
-Print Assumptions luminus.std.bytes.bytes_of_address.
-Print Assumptions luminus.std.bytes.unaligned_size.
-Print Assumptions luminus.std.bytes.unaligned_align.
+Print Assumptions luminus.std.bytes.address_as_number.
+Print Assumptions luminus.std.bytes.address_as_pieces.
 Print Assumptions luminus.std.bytes.pack_spec.
 Print Assumptions luminus.std.bytes.unpack_spec.
 Print Assumptions luminus.std.bytes.unpack_pack.
 Print Assumptions luminus.std.bytes.pack_unpack.
+Print Assumptions luminus.std.bytes.held.
+Print Assumptions luminus.std.bytes.held_bounded.
+Print Assumptions luminus.std.bytes.layout_apart.
+Print Assumptions luminus.std.bytes.byte_contents_held.
 Print Assumptions luminus.std.bytes.as_full_bytes.
 Print Assumptions luminus.std.bytes.as_value.
 Print Assumptions luminus.std.bytes.from_to_bytes.
 Print Assumptions luminus.std.bytes.as_bytes.
 Print Assumptions luminus.std.bytes.as_uninit.
-Print Assumptions luminus.std.bytes.as_uninit_false.
 Print Assumptions luminus.std.bytes.copy_bytes.
 Print Assumptions luminus.std.bytes.freeze_cells_spec.
 Print Assumptions luminus.std.bytes.freeze_bytes.

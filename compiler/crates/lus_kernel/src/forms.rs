@@ -80,8 +80,13 @@ fn sized_type(
         },
         _ => return Err(kernel.refuse(at, Why::Mismatch)),
     };
-    let proven = type_of(kernel, cx, proof)?;
-    let proven = whnf(kernel, &proven)?;
+    // The proof is the checker's decision of a goal of 3.1 (`lang.md`
+    // 2.10): it mentions what that goal mentions, and a lambda in it is no
+    // capture of the program (2.5).
+    kernel.in_evidence = kernel.in_evidence.saturating_add(1);
+    let proven = type_of(kernel, cx, proof);
+    kernel.in_evidence = kernel.in_evidence.saturating_sub(1);
+    let proven = whnf(kernel, &proven?)?;
     let (long, count) = match proven.kind() {
         ValueKind::TypeCon(id, args) if *id == eq => match args.as_slice() {
             [_, long, count] => (long.clone(), count.clone()),
@@ -597,7 +602,7 @@ fn occurring_in(
 /// The de Bruijn indices that the node `term` names past its own binders,
 /// each counted from the scope the node stands in. `memo` holds what is
 /// known of the terms met.
-fn free_indices(
+pub(crate) fn free_indices(
     kernel: &mut Kernel,
     term: Term,
     memo: &mut BTreeMap<TermId, BTreeSet<u32>>,

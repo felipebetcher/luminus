@@ -69,11 +69,16 @@ b2:
 }
 
 ; function show_option
-define internal fastcc void @f.show_option(i1 noundef %v0.0, i64 noundef %v0.1) nounwind {
+define internal fastcc void @f.show_option(i64 noundef %v0.0, i64 noundef %v0.1) nounwind {
 b0:
-  br i1 %v0.0, label %b2, label %b0.arm0
+  switch i64 %v0.0, label %b0.missing [
+    i64 0, label %b0.arm0
+    i64 1, label %b2
+  ]
 b0.arm0:
   br label %b1
+b0.missing:
+  unreachable
 b1:
   %v1 = phi i64 [ %v0.1, %b0.arm0 ]
   call fastcc void @f.print_line(i64 noundef %v1)
@@ -86,13 +91,18 @@ b2:
 }
 
 ; function show_either
-define internal fastcc void @f.show_either(i1 noundef %v0.0, i64 noundef %v0.1, ptr noundef %v0.2, ptr noundef %v1) nounwind {
+define internal fastcc void @f.show_either(i64 noundef %v0.0, i64 noundef %v0.1, ptr noundef %v0.2, ptr noundef %v1) nounwind {
 b0:
-  br i1 %v0.0, label %b0.arm1, label %b0.arm0
+  switch i64 %v0.0, label %b0.missing [
+    i64 0, label %b0.arm0
+    i64 1, label %b0.arm1
+  ]
 b0.arm0:
   br label %b1
 b0.arm1:
   br label %b2
+b0.missing:
+  unreachable
 b1:
   %v2 = phi i64 [ %v0.1, %b0.arm0 ]
   call fastcc void @f.print_line(i64 noundef %v2)
@@ -104,13 +114,18 @@ b2:
 }
 
 ; function show_wide
-define internal fastcc void @f.show_wide(i1 noundef %v0.0, i64 noundef %v0.1, ptr noundef %v0.2, ptr noundef %v1) nounwind {
+define internal fastcc void @f.show_wide(i64 noundef %v0.0, i64 noundef %v0.1, ptr noundef %v0.2, ptr noundef %v1) nounwind {
 b0:
-  br i1 %v0.0, label %b0.arm1, label %b0.arm0
+  switch i64 %v0.0, label %b0.missing [
+    i64 0, label %b0.arm0
+    i64 1, label %b0.arm1
+  ]
 b0.arm0:
   br label %b1
 b0.arm1:
   br label %b2
+b0.missing:
+  unreachable
 b1:
   %v2 = phi i64 [ %v0.1, %b0.arm0 ]
   %v3 = phi ptr [ %v0.2, %b0.arm0 ]
@@ -140,244 +155,248 @@ b0:
   %t.9 = alloca [3 x i64], align 8
   %t.10 = alloca [3 x i64], align 8
   %t.11 = alloca [3 x i64], align 8
-  %t.12 = zext i1 false to i64
-  store i64 %t.12, ptr %t.0, align 8
-  %t.13 = getelementptr i8, ptr %t.0, i64 8
-  store i64 41, ptr %t.13, align 8
-  %t.14 = load i64, ptr %t.0, align 8
-  %t.15 = freeze i64 %t.14
-  %t.16 = getelementptr i8, ptr %t.0, i64 8
-  %t.17 = load i64, ptr %t.16, align 8
-  %t.18 = freeze i64 %t.17
-  %t.19 = call { i64, i64 } @lus_option(i64 noundef %t.15, i64 noundef %t.18)
-  %t.20 = extractvalue { i64, i64 } %t.19, 0
-  %t.21 = freeze i64 %t.20
-  store i64 %t.21, ptr %t.1, align 8
-  %t.22 = extractvalue { i64, i64 } %t.19, 1
-  %t.23 = freeze i64 %t.22
-  %t.24 = getelementptr i8, ptr %t.1, i64 8
-  store i64 %t.23, ptr %t.24, align 8
-  %t.27 = load i64, ptr %t.1, align 8
-  %t.28 = freeze i64 %t.27
-  %t.25 = trunc i64 %t.28 to i1
-  %t.29 = getelementptr i8, ptr %t.1, i64 8
-  %t.30 = load i64, ptr %t.29, align 8
-  %t.26 = freeze i64 %t.30
-  %v3.0 = freeze i1 %t.25
-  %v3.1 = freeze i64 %t.26
-  call fastcc void @f.show_option(i1 noundef %v3.0, i64 noundef %v3.1)
-  %t.31 = zext i1 true to i64
-  store i64 %t.31, ptr %t.2, align 8
+  store i64 0, ptr %t.0, align 8
+  %t.12 = getelementptr i8, ptr %t.0, i64 8
+  store i64 41, ptr %t.12, align 8
+  %t.13 = load i64, ptr %t.0, align 8
+  %t.14 = freeze i64 %t.13
+  %t.15 = getelementptr i8, ptr %t.0, i64 8
+  %t.16 = load i64, ptr %t.15, align 8
+  %t.17 = freeze i64 %t.16
+  %t.18 = call { i64, i64 } @lus_option(i64 noundef %t.14, i64 noundef %t.17)
+  %t.19 = extractvalue { i64, i64 } %t.18, 0
+  %t.20 = freeze i64 %t.19
+  store i64 %t.20, ptr %t.1, align 8
+  %t.21 = extractvalue { i64, i64 } %t.18, 1
+  %t.22 = freeze i64 %t.21
+  %t.23 = getelementptr i8, ptr %t.1, i64 8
+  store i64 %t.22, ptr %t.23, align 8
+  %t.26 = load i64, ptr %t.1, align 8
+  %t.24 = freeze i64 %t.26
+  %t.27 = getelementptr i8, ptr %t.1, i64 8
+  %t.28 = load i64, ptr %t.27, align 8
+  %t.25 = freeze i64 %t.28
+  %v3.0 = freeze i64 %t.24
+  %v3.1 = freeze i64 %t.25
+  call fastcc void @f.show_option(i64 noundef %v3.0, i64 noundef %v3.1)
+  store i64 1, ptr %t.2, align 8
+  %t.29 = getelementptr i8, ptr %t.2, i64 8
+  store i64 0, ptr %t.29, align 8
+  %t.30 = load i64, ptr %t.2, align 8
+  %t.31 = freeze i64 %t.30
   %t.32 = getelementptr i8, ptr %t.2, i64 8
-  store i64 0, ptr %t.32, align 8
-  %t.33 = load i64, ptr %t.2, align 8
+  %t.33 = load i64, ptr %t.32, align 8
   %t.34 = freeze i64 %t.33
-  %t.35 = getelementptr i8, ptr %t.2, i64 8
-  %t.36 = load i64, ptr %t.35, align 8
+  %t.35 = call { i64, i64 } @lus_option(i64 noundef %t.31, i64 noundef %t.34)
+  %t.36 = extractvalue { i64, i64 } %t.35, 0
   %t.37 = freeze i64 %t.36
-  %t.38 = call { i64, i64 } @lus_option(i64 noundef %t.34, i64 noundef %t.37)
-  %t.39 = extractvalue { i64, i64 } %t.38, 0
-  %t.40 = freeze i64 %t.39
-  store i64 %t.40, ptr %t.3, align 8
-  %t.41 = extractvalue { i64, i64 } %t.38, 1
-  %t.42 = freeze i64 %t.41
-  %t.43 = getelementptr i8, ptr %t.3, i64 8
-  store i64 %t.42, ptr %t.43, align 8
-  %t.46 = load i64, ptr %t.3, align 8
-  %t.47 = freeze i64 %t.46
-  %t.44 = trunc i64 %t.47 to i1
-  %t.48 = getelementptr i8, ptr %t.3, i64 8
-  %t.49 = load i64, ptr %t.48, align 8
-  %t.45 = freeze i64 %t.49
-  %v5.0 = freeze i1 %t.44
-  %v5.1 = freeze i64 %t.45
-  call fastcc void @f.show_option(i1 noundef %v5.0, i64 noundef %v5.1)
-  %t.50 = zext i1 false to i64
-  store i64 %t.50, ptr %t.4, align 8
-  br i1 false, label %b0.i10.a0.l0.ctor1, label %b0.i10.a0.l0.ctor0
+  store i64 %t.37, ptr %t.3, align 8
+  %t.38 = extractvalue { i64, i64 } %t.35, 1
+  %t.39 = freeze i64 %t.38
+  %t.40 = getelementptr i8, ptr %t.3, i64 8
+  store i64 %t.39, ptr %t.40, align 8
+  %t.43 = load i64, ptr %t.3, align 8
+  %t.41 = freeze i64 %t.43
+  %t.44 = getelementptr i8, ptr %t.3, i64 8
+  %t.45 = load i64, ptr %t.44, align 8
+  %t.42 = freeze i64 %t.45
+  %v5.0 = freeze i64 %t.41
+  %v5.1 = freeze i64 %t.42
+  call fastcc void @f.show_option(i64 noundef %v5.0, i64 noundef %v5.1)
+  store i64 0, ptr %t.4, align 8
+  switch i64 0, label %b0.i10.a0.l0.ctor0 [
+    i64 1, label %b0.i10.a0.l0.ctor1
+  ]
 b0.i10.a0.l0.ctor0:
-  %t.51 = getelementptr i8, ptr %t.4, i64 8
-  store i64 9, ptr %t.51, align 8
+  %t.46 = getelementptr i8, ptr %t.4, i64 8
+  store i64 9, ptr %t.46, align 8
   br label %b0.i10.a0.l0.join
 b0.i10.a0.l0.ctor1:
-  %t.52 = getelementptr i8, ptr %t.4, i64 8
-  store ptr null, ptr %t.52, align 8
+  %t.47 = getelementptr i8, ptr %t.4, i64 8
+  store ptr null, ptr %t.47, align 8
   br label %b0.i10.a0.l0.join
 b0.i10.a0.l0.join:
-  %t.53 = load i64, ptr %t.4, align 8
-  %t.54 = freeze i64 %t.53
-  %t.55 = getelementptr i8, ptr %t.4, i64 8
-  %t.56 = load i64, ptr %t.55, align 8
-  %t.57 = freeze i64 %t.56
-  %t.58 = call i64 @lus_either_word(i64 noundef %t.54, i64 noundef %t.57)
-  %v8 = freeze i64 %t.58
+  %t.48 = load i64, ptr %t.4, align 8
+  %t.49 = freeze i64 %t.48
+  %t.50 = getelementptr i8, ptr %t.4, i64 8
+  %t.51 = load i64, ptr %t.50, align 8
+  %t.52 = freeze i64 %t.51
+  %t.53 = call i64 @lus_either_word(i64 noundef %t.49, i64 noundef %t.52)
+  %v8 = freeze i64 %t.53
   br label %b0.i10.join
 b0.i10.join:
   call fastcc void @f.print_line(i64 noundef %v8)
-  %t.59 = zext i1 true to i64
-  store i64 %t.59, ptr %t.5, align 8
-  br i1 true, label %b0.i13.a0.l0.ctor1, label %b0.i13.a0.l0.ctor0
+  store i64 1, ptr %t.5, align 8
+  switch i64 1, label %b0.i13.a0.l0.ctor0 [
+    i64 1, label %b0.i13.a0.l0.ctor1
+  ]
 b0.i13.a0.l0.ctor0:
-  %t.60 = getelementptr i8, ptr %t.5, i64 8
-  store i64 0, ptr %t.60, align 8
+  %t.54 = getelementptr i8, ptr %t.5, i64 8
+  store i64 0, ptr %t.54, align 8
   br label %b0.i13.a0.l0.join
 b0.i13.a0.l0.ctor1:
-  %t.61 = getelementptr i8, ptr %t.5, i64 8
-  store ptr @s.0, ptr %t.61, align 8
+  %t.55 = getelementptr i8, ptr %t.5, i64 8
+  store ptr @s.0, ptr %t.55, align 8
   br label %b0.i13.a0.l0.join
 b0.i13.a0.l0.join:
-  %t.62 = load i64, ptr %t.5, align 8
-  %t.63 = freeze i64 %t.62
-  %t.64 = getelementptr i8, ptr %t.5, i64 8
-  %t.65 = load i64, ptr %t.64, align 8
-  %t.66 = freeze i64 %t.65
-  %t.67 = call i64 @lus_either_word(i64 noundef %t.63, i64 noundef %t.66)
-  %v10 = freeze i64 %t.67
+  %t.56 = load i64, ptr %t.5, align 8
+  %t.57 = freeze i64 %t.56
+  %t.58 = getelementptr i8, ptr %t.5, i64 8
+  %t.59 = load i64, ptr %t.58, align 8
+  %t.60 = freeze i64 %t.59
+  %t.61 = call i64 @lus_either_word(i64 noundef %t.57, i64 noundef %t.60)
+  %v10 = freeze i64 %t.61
   br label %b0.i13.join
 b0.i13.join:
   call fastcc void @f.print_line(i64 noundef %v10)
-  %t.68 = call { i64, i64 } @lus_either_make(i64 noundef 0, ptr noundef @s.0, i64 noundef 5)
-  %t.69 = extractvalue { i64, i64 } %t.68, 0
-  %t.70 = freeze i64 %t.69
-  store i64 %t.70, ptr %t.6, align 8
-  %t.71 = extractvalue { i64, i64 } %t.68, 1
-  %t.72 = freeze i64 %t.71
-  %t.73 = getelementptr i8, ptr %t.6, i64 8
-  store i64 %t.72, ptr %t.73, align 8
-  %t.77 = load i64, ptr %t.6, align 8
-  %t.78 = freeze i64 %t.77
-  %t.74 = trunc i64 %t.78 to i1
-  br i1 %t.74, label %b0.i17.r0.ctor1, label %b0.i17.r0.ctor0
+  %t.62 = call { i64, i64 } @lus_either_make(i64 noundef 0, ptr noundef @s.0, i64 noundef 5)
+  %t.63 = extractvalue { i64, i64 } %t.62, 0
+  %t.64 = freeze i64 %t.63
+  store i64 %t.64, ptr %t.6, align 8
+  %t.65 = extractvalue { i64, i64 } %t.62, 1
+  %t.66 = freeze i64 %t.65
+  %t.67 = getelementptr i8, ptr %t.6, i64 8
+  store i64 %t.66, ptr %t.67, align 8
+  %t.71 = load i64, ptr %t.6, align 8
+  %t.68 = freeze i64 %t.71
+  switch i64 %t.68, label %b0.i17.r0.ctor0 [
+    i64 1, label %b0.i17.r0.ctor1
+  ]
 b0.i17.r0.ctor0:
-  %t.80 = getelementptr i8, ptr %t.6, i64 8
-  %t.79 = load i64, ptr %t.80, align 8
+  %t.73 = getelementptr i8, ptr %t.6, i64 8
+  %t.72 = load i64, ptr %t.73, align 8
   br label %b0.i17.r0.join
 b0.i17.r0.ctor1:
-  %t.82 = getelementptr i8, ptr %t.6, i64 8
-  %t.81 = load ptr, ptr %t.82, align 8
+  %t.75 = getelementptr i8, ptr %t.6, i64 8
+  %t.74 = load ptr, ptr %t.75, align 8
   br label %b0.i17.r0.join
 b0.i17.r0.join:
-  %t.75 = phi i64 [ %t.79, %b0.i17.r0.ctor0 ], [ 0, %b0.i17.r0.ctor1 ]
-  %t.76 = phi ptr [ null, %b0.i17.r0.ctor0 ], [ %t.81, %b0.i17.r0.ctor1 ]
-  %v13.0 = freeze i1 %t.74
-  %v13.1 = freeze i64 %t.75
-  %v13.2 = freeze ptr %t.76
+  %t.69 = phi i64 [ %t.72, %b0.i17.r0.ctor0 ], [ 0, %b0.i17.r0.ctor1 ]
+  %t.70 = phi ptr [ null, %b0.i17.r0.ctor0 ], [ %t.74, %b0.i17.r0.ctor1 ]
+  %v13.0 = freeze i64 %t.68
+  %v13.1 = freeze i64 %t.69
+  %v13.2 = freeze ptr %t.70
   br label %b0.i17.join
 b0.i17.join:
-  call fastcc void @f.show_either(i1 noundef %v13.0, i64 noundef %v13.1, ptr noundef %v13.2, ptr noundef @s.0)
-  %t.83 = call { i64, i64 } @lus_either_make(i64 noundef 1, ptr noundef @s.0, i64 noundef 5)
-  %t.84 = extractvalue { i64, i64 } %t.83, 0
-  %t.85 = freeze i64 %t.84
-  store i64 %t.85, ptr %t.7, align 8
-  %t.86 = extractvalue { i64, i64 } %t.83, 1
-  %t.87 = freeze i64 %t.86
-  %t.88 = getelementptr i8, ptr %t.7, i64 8
-  store i64 %t.87, ptr %t.88, align 8
-  %t.92 = load i64, ptr %t.7, align 8
-  %t.93 = freeze i64 %t.92
-  %t.89 = trunc i64 %t.93 to i1
-  br i1 %t.89, label %b0.i20.r0.ctor1, label %b0.i20.r0.ctor0
+  call fastcc void @f.show_either(i64 noundef %v13.0, i64 noundef %v13.1, ptr noundef %v13.2, ptr noundef @s.0)
+  %t.76 = call { i64, i64 } @lus_either_make(i64 noundef 1, ptr noundef @s.0, i64 noundef 5)
+  %t.77 = extractvalue { i64, i64 } %t.76, 0
+  %t.78 = freeze i64 %t.77
+  store i64 %t.78, ptr %t.7, align 8
+  %t.79 = extractvalue { i64, i64 } %t.76, 1
+  %t.80 = freeze i64 %t.79
+  %t.81 = getelementptr i8, ptr %t.7, i64 8
+  store i64 %t.80, ptr %t.81, align 8
+  %t.85 = load i64, ptr %t.7, align 8
+  %t.82 = freeze i64 %t.85
+  switch i64 %t.82, label %b0.i20.r0.ctor0 [
+    i64 1, label %b0.i20.r0.ctor1
+  ]
 b0.i20.r0.ctor0:
-  %t.95 = getelementptr i8, ptr %t.7, i64 8
-  %t.94 = load i64, ptr %t.95, align 8
+  %t.87 = getelementptr i8, ptr %t.7, i64 8
+  %t.86 = load i64, ptr %t.87, align 8
   br label %b0.i20.r0.join
 b0.i20.r0.ctor1:
-  %t.97 = getelementptr i8, ptr %t.7, i64 8
-  %t.96 = load ptr, ptr %t.97, align 8
+  %t.89 = getelementptr i8, ptr %t.7, i64 8
+  %t.88 = load ptr, ptr %t.89, align 8
   br label %b0.i20.r0.join
 b0.i20.r0.join:
-  %t.90 = phi i64 [ %t.94, %b0.i20.r0.ctor0 ], [ 0, %b0.i20.r0.ctor1 ]
-  %t.91 = phi ptr [ null, %b0.i20.r0.ctor0 ], [ %t.96, %b0.i20.r0.ctor1 ]
-  %v15.0 = freeze i1 %t.89
-  %v15.1 = freeze i64 %t.90
-  %v15.2 = freeze ptr %t.91
+  %t.83 = phi i64 [ %t.86, %b0.i20.r0.ctor0 ], [ 0, %b0.i20.r0.ctor1 ]
+  %t.84 = phi ptr [ null, %b0.i20.r0.ctor0 ], [ %t.88, %b0.i20.r0.ctor1 ]
+  %v15.0 = freeze i64 %t.82
+  %v15.1 = freeze i64 %t.83
+  %v15.2 = freeze ptr %t.84
   br label %b0.i20.join
 b0.i20.join:
-  call fastcc void @f.show_either(i1 noundef %v15.0, i64 noundef %v15.1, ptr noundef %v15.2, ptr noundef @s.0)
-  %t.98 = zext i1 false to i64
-  store i64 %t.98, ptr %t.8, align 8
-  br i1 false, label %b0.i24.a0.l0.ctor1, label %b0.i24.a0.l0.ctor0
+  call fastcc void @f.show_either(i64 noundef %v15.0, i64 noundef %v15.1, ptr noundef %v15.2, ptr noundef @s.0)
+  store i64 0, ptr %t.8, align 8
+  switch i64 0, label %b0.i24.a0.l0.ctor0 [
+    i64 1, label %b0.i24.a0.l0.ctor1
+  ]
 b0.i24.a0.l0.ctor0:
-  %t.99 = getelementptr i8, ptr %t.8, i64 8
-  store i64 3, ptr %t.99, align 8
-  %t.100 = getelementptr i8, ptr %t.8, i64 16
-  store ptr @s.0, ptr %t.100, align 8
+  %t.90 = getelementptr i8, ptr %t.8, i64 8
+  store i64 3, ptr %t.90, align 8
+  %t.91 = getelementptr i8, ptr %t.8, i64 16
+  store ptr @s.0, ptr %t.91, align 8
   br label %b0.i24.a0.l0.join
 b0.i24.a0.l0.ctor1:
-  %t.101 = getelementptr i8, ptr %t.8, i64 8
-  store ptr @s.0, ptr %t.101, align 8
-  %t.102 = getelementptr i8, ptr %t.8, i64 16
-  store i64 3, ptr %t.102, align 8
+  %t.92 = getelementptr i8, ptr %t.8, i64 8
+  store ptr @s.0, ptr %t.92, align 8
+  %t.93 = getelementptr i8, ptr %t.8, i64 16
+  store i64 3, ptr %t.93, align 8
   br label %b0.i24.a0.l0.join
 b0.i24.a0.l0.join:
   call void @lus_wide(ptr sret([3 x i64]) align 8 %t.9, ptr noundef byval([3 x i64]) align 8 %t.8)
-  %t.106 = load i64, ptr %t.9, align 8
-  %t.107 = freeze i64 %t.106
-  %t.103 = trunc i64 %t.107 to i1
-  br i1 %t.103, label %b0.i24.r0.ctor1, label %b0.i24.r0.ctor0
+  %t.97 = load i64, ptr %t.9, align 8
+  %t.94 = freeze i64 %t.97
+  switch i64 %t.94, label %b0.i24.r0.ctor0 [
+    i64 1, label %b0.i24.r0.ctor1
+  ]
 b0.i24.r0.ctor0:
-  %t.109 = getelementptr i8, ptr %t.9, i64 8
-  %t.108 = load i64, ptr %t.109, align 8
-  %t.111 = getelementptr i8, ptr %t.9, i64 16
-  %t.110 = load ptr, ptr %t.111, align 8
+  %t.99 = getelementptr i8, ptr %t.9, i64 8
+  %t.98 = load i64, ptr %t.99, align 8
+  %t.101 = getelementptr i8, ptr %t.9, i64 16
+  %t.100 = load ptr, ptr %t.101, align 8
   br label %b0.i24.r0.join
 b0.i24.r0.ctor1:
-  %t.113 = getelementptr i8, ptr %t.9, i64 8
-  %t.112 = load ptr, ptr %t.113, align 8
-  %t.115 = getelementptr i8, ptr %t.9, i64 16
-  %t.114 = load i64, ptr %t.115, align 8
+  %t.103 = getelementptr i8, ptr %t.9, i64 8
+  %t.102 = load ptr, ptr %t.103, align 8
+  %t.105 = getelementptr i8, ptr %t.9, i64 16
+  %t.104 = load i64, ptr %t.105, align 8
   br label %b0.i24.r0.join
 b0.i24.r0.join:
-  %t.104 = phi i64 [ %t.108, %b0.i24.r0.ctor0 ], [ %t.114, %b0.i24.r0.ctor1 ]
-  %t.105 = phi ptr [ %t.110, %b0.i24.r0.ctor0 ], [ %t.112, %b0.i24.r0.ctor1 ]
-  %v18.0 = freeze i1 %t.103
-  %v18.1 = freeze i64 %t.104
-  %v18.2 = freeze ptr %t.105
+  %t.95 = phi i64 [ %t.98, %b0.i24.r0.ctor0 ], [ %t.104, %b0.i24.r0.ctor1 ]
+  %t.96 = phi ptr [ %t.100, %b0.i24.r0.ctor0 ], [ %t.102, %b0.i24.r0.ctor1 ]
+  %v18.0 = freeze i64 %t.94
+  %v18.1 = freeze i64 %t.95
+  %v18.2 = freeze ptr %t.96
   br label %b0.i24.join
 b0.i24.join:
-  call fastcc void @f.show_wide(i1 noundef %v18.0, i64 noundef %v18.1, ptr noundef %v18.2, ptr noundef @s.0)
-  %t.116 = zext i1 true to i64
-  store i64 %t.116, ptr %t.10, align 8
-  br i1 true, label %b0.i28.a0.l0.ctor1, label %b0.i28.a0.l0.ctor0
+  call fastcc void @f.show_wide(i64 noundef %v18.0, i64 noundef %v18.1, ptr noundef %v18.2, ptr noundef @s.0)
+  store i64 1, ptr %t.10, align 8
+  switch i64 1, label %b0.i28.a0.l0.ctor0 [
+    i64 1, label %b0.i28.a0.l0.ctor1
+  ]
 b0.i28.a0.l0.ctor0:
-  %t.117 = getelementptr i8, ptr %t.10, i64 8
-  store i64 4, ptr %t.117, align 8
-  %t.118 = getelementptr i8, ptr %t.10, i64 16
-  store ptr @s.0, ptr %t.118, align 8
+  %t.106 = getelementptr i8, ptr %t.10, i64 8
+  store i64 4, ptr %t.106, align 8
+  %t.107 = getelementptr i8, ptr %t.10, i64 16
+  store ptr @s.0, ptr %t.107, align 8
   br label %b0.i28.a0.l0.join
 b0.i28.a0.l0.ctor1:
-  %t.119 = getelementptr i8, ptr %t.10, i64 8
-  store ptr @s.0, ptr %t.119, align 8
-  %t.120 = getelementptr i8, ptr %t.10, i64 16
-  store i64 4, ptr %t.120, align 8
+  %t.108 = getelementptr i8, ptr %t.10, i64 8
+  store ptr @s.0, ptr %t.108, align 8
+  %t.109 = getelementptr i8, ptr %t.10, i64 16
+  store i64 4, ptr %t.109, align 8
   br label %b0.i28.a0.l0.join
 b0.i28.a0.l0.join:
   call void @lus_wide(ptr sret([3 x i64]) align 8 %t.11, ptr noundef byval([3 x i64]) align 8 %t.10)
-  %t.124 = load i64, ptr %t.11, align 8
-  %t.125 = freeze i64 %t.124
-  %t.121 = trunc i64 %t.125 to i1
-  br i1 %t.121, label %b0.i28.r0.ctor1, label %b0.i28.r0.ctor0
+  %t.113 = load i64, ptr %t.11, align 8
+  %t.110 = freeze i64 %t.113
+  switch i64 %t.110, label %b0.i28.r0.ctor0 [
+    i64 1, label %b0.i28.r0.ctor1
+  ]
 b0.i28.r0.ctor0:
-  %t.127 = getelementptr i8, ptr %t.11, i64 8
-  %t.126 = load i64, ptr %t.127, align 8
-  %t.129 = getelementptr i8, ptr %t.11, i64 16
-  %t.128 = load ptr, ptr %t.129, align 8
+  %t.115 = getelementptr i8, ptr %t.11, i64 8
+  %t.114 = load i64, ptr %t.115, align 8
+  %t.117 = getelementptr i8, ptr %t.11, i64 16
+  %t.116 = load ptr, ptr %t.117, align 8
   br label %b0.i28.r0.join
 b0.i28.r0.ctor1:
-  %t.131 = getelementptr i8, ptr %t.11, i64 8
-  %t.130 = load ptr, ptr %t.131, align 8
-  %t.133 = getelementptr i8, ptr %t.11, i64 16
-  %t.132 = load i64, ptr %t.133, align 8
+  %t.119 = getelementptr i8, ptr %t.11, i64 8
+  %t.118 = load ptr, ptr %t.119, align 8
+  %t.121 = getelementptr i8, ptr %t.11, i64 16
+  %t.120 = load i64, ptr %t.121, align 8
   br label %b0.i28.r0.join
 b0.i28.r0.join:
-  %t.122 = phi i64 [ %t.126, %b0.i28.r0.ctor0 ], [ %t.132, %b0.i28.r0.ctor1 ]
-  %t.123 = phi ptr [ %t.128, %b0.i28.r0.ctor0 ], [ %t.130, %b0.i28.r0.ctor1 ]
-  %v21.0 = freeze i1 %t.121
-  %v21.1 = freeze i64 %t.122
-  %v21.2 = freeze ptr %t.123
+  %t.111 = phi i64 [ %t.114, %b0.i28.r0.ctor0 ], [ %t.120, %b0.i28.r0.ctor1 ]
+  %t.112 = phi ptr [ %t.116, %b0.i28.r0.ctor0 ], [ %t.118, %b0.i28.r0.ctor1 ]
+  %v21.0 = freeze i64 %t.110
+  %v21.1 = freeze i64 %t.111
+  %v21.2 = freeze ptr %t.112
   br label %b0.i28.join
 b0.i28.join:
-  call fastcc void @f.show_wide(i1 noundef %v21.0, i64 noundef %v21.1, ptr noundef %v21.2, ptr noundef @s.0)
+  call fastcc void @f.show_wide(i64 noundef %v21.0, i64 noundef %v21.1, ptr noundef %v21.2, ptr noundef @s.0)
   ret void
 }
 

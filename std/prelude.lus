@@ -177,9 +177,10 @@ pub extern Splits: function (T: Type) -> 0 Type;
 // one thread holds of it, any other thread holds as it is (lang.md 3.8). It is
 // what the content of an invariant that any thread opens has to be, and what
 // moves between two threads with no memory order (invariant.lus, atomic.lus).
-// A hole fills it by looking at P, as it fills Splits. `P: tracked Type`: only
-// what has no bytes is asked.
-pub extern Objective: function (P: tracked Type) -> 0 Type;
+// A hole fills it by looking at P, as it fills Splits. `P: Type`: a lambda
+// that captures a variable whose type may be of class `0` asks it of that type
+// too (lang.md 2.5).
+pub extern Objective: function (P: Type) -> 0 Type;
 
 // NoMask(S) says that S mentions no Mask, RootMask, Above or Opened, which are
 // never stored (lang.md 4.8). It is what the state given to a thread, the
@@ -679,7 +680,10 @@ pub Lex = 0 type (
 // first part, and inside it on the fuel of the second. When the first part
 // goes down the second starts again from anywhere, which is why `all_b` covers
 // every b and not just the one at hand. `inner` calls the outer function, so
-// the outer one keeps its label.
+// the outer one keeps its label. The fuel that `.Acc` builds is a lambda whose
+// body speaks of the pair above: `objective_a` and `objective_b` say that
+// neither part holds a fact of a thread, which a lambda does not capture
+// (lang.md 2.5). A call writes `_` for each, and the checker decides them.
 pub lex_acc = function lex_acc(
     A: Type,
     B: Type,
@@ -690,6 +694,8 @@ pub lex_acc = function lex_acc(
     fuel_a: Acc(less_a, a),
     b: B,
     fuel_b: Acc(less_b, b),
+    objective_a: Objective(A),
+    objective_b: Objective(B),
 ) -> Acc(
     function (small, big) { Lex(less_a, less_b, small, big) },
     (first = a, second = b),
@@ -706,7 +712,7 @@ pub lex_acc = function lex_acc(
             (first, second) = pair;
             match smaller {
                 .LexFirst(down) {
-                    lex_acc(all_b, fuel_a.below(down), all_b(b = second), a = first, b = second)
+                    lex_acc(all_b, fuel_a.below(down), all_b(b = second), _, _, a = first, b = second)
                 }
                 .LexSecond(same, down) {
                     .Refl = same;
@@ -718,7 +724,8 @@ pub lex_acc = function lex_acc(
     inner(fuel_b)
 };
 
-// What starts a fuel over two measures: wf_lex(wf_nat, wf_nat).
+// What starts a fuel over two measures: wf_lex(wf_nat, wf_nat, _, _). The
+// checker decides `objective_a` and `objective_b` at the type of each measure.
 pub wf_lex = function (
     A: Type,
     B: Type,
@@ -726,10 +733,12 @@ pub wf_lex = function (
     less_b: function (small: B, big: B) -> 0 Type,
     all_a: function (a: A) -> Acc(less_a, a),
     all_b: function (b: B) -> Acc(less_b, b),
+    objective_a: Objective(A),
+    objective_b: Objective(B),
     pair: (first: A, second: B),
 ) -> Acc(function (small, big) { Lex(less_a, less_b, small, big) }, pair) {
     (first, second) = pair;
-    lex_acc(all_b, all_a(a = first), all_b(b = second))
+    lex_acc(all_b, all_a(a = first), all_b(b = second), objective_a, objective_b)
 };
 
 // ---- Lists -----------------------------------------------------------------
@@ -860,7 +869,7 @@ pub cons_same = function (T: Type, head: T, a: List(T), b: List(T), same: Eq(a, 
 pub append_nil = function (T: Type, list: List(T)) -> Eq(append(list, .Nil), list) {
     match list {
         .Nil { .Refl }
-        .Cons(head, tail) { cong(function (rest) { .Cons(head, rest) }, self(list = tail)) }
+        .Cons(head, tail) { cons_same(self(list = tail), head = head) }
     }
 };
 
@@ -868,7 +877,7 @@ pub append_assoc = function (T: Type, a: List(T), b: List(T), c: List(T))
     -> Eq(append(append(a, b), c), append(a, append(b, c))) {
     match a {
         .Nil { .Refl }
-        .Cons(head, tail) { cong(function (rest) { .Cons(head, rest) }, self(tail, b, c)) }
+        .Cons(head, tail) { cons_same(self(tail, b, c), head = head) }
     }
 };
 
@@ -975,7 +984,7 @@ pub replicate_split = function (T: Type, item: T, count: Nat, first: Nat, fits: 
             match count {
                 .Zero { match fits { } }
                 .Succ(count1) {
-                    cong(function (rest) { .Cons(item, rest) }, self(item, le_pred_both(fits)))
+                    cons_same(self(item, le_pred_both(fits)), head = item)
                 }
             }
         }
@@ -988,7 +997,7 @@ pub take_append = function (T: Type, left: List(T), right: List(T))
     -> Eq(take(length(left), append(left, right)), left) {
     match left {
         .Nil { .Refl }
-        .Cons(head, tail) { cong(function (rest) { .Cons(head, rest) }, self(right, left = tail)) }
+        .Cons(head, tail) { cons_same(self(right, left = tail), head = head) }
     }
 };
 
@@ -1011,7 +1020,7 @@ pub append_take_drop = function (T: Type, count: Nat, items: List(T))
             match items {
                 .Nil { .Refl }
                 .Cons(head, tail) {
-                    cong(function (rest) { .Cons(head, rest) }, self(count1, items = tail))
+                    cons_same(self(count1, items = tail), head = head)
                 }
             }
         }
@@ -1027,7 +1036,7 @@ pub take_replicate = function (T: Type, m: Nat, n: Nat, item: T, fits: Le(m, n))
             match n {
                 .Zero { match fits { } }
                 .Succ(n1) {
-                    cong(function (rest) { .Cons(item, rest) }, self(item, le_pred_both(fits)))
+                    cons_same(self(item, le_pred_both(fits)), head = item)
                 }
             }
         }
@@ -1063,10 +1072,7 @@ pub take_past = function (T: Type, list: List(T), n: Nat, past: Le(length(list),
             match list {
                 .Nil { .Refl }
                 .Cons(head, tail) {
-                    cong(
-                        function (rest) { .Cons(head, rest) },
-                        self(le_pred_both(past), list = tail),
-                    )
+                    cons_same(self(le_pred_both(past), list = tail), head = head)
                 }
             }
         }
@@ -1561,9 +1567,9 @@ pub set_nth_append = function (
             match i {
                 .Zero { .Refl }
                 .Succ(i1) {
-                    cong(
-                        function (rest) { .Cons(.Init(head), rest) },
+                    cons_same(
                         self(tail, spare, i1, value, lt_pred(_, _, in_range)),
+                        head = .Init(head),
                     )
                 }
             }
@@ -1580,7 +1586,7 @@ pub update_snoc = function (T: Type, items: List(T), item: T, rest: List(Content
     match items {
         .Nil { .Refl }
         .Cons(head, tail) {
-            cong(function (after) { .Cons(.Init(head), after) }, self(tail, item, rest))
+            cons_same(self(tail, item, rest), head = .Init(head))
         }
     }
 };
@@ -1864,10 +1870,7 @@ pub take_take = function (T: Type, items: List(T), m: Nat, n: Nat, fits: Le(m, n
                     match items {
                         .Nil { .Refl }
                         .Cons(head, tail) {
-                            cong(
-                                function (rest) { .Cons(head, rest) },
-                                self(tail, le_pred_both(fits)),
-                            )
+                            cons_same(self(tail, le_pred_both(fits)), head = head)
                         }
                     }
                 }
@@ -1981,7 +1984,7 @@ pub mend_range = function (T: Type, from: Nat, count: Nat, items: List(T))
                     }
                 }
                 .Cons(head, tail) {
-                    cong(function (rest) { .Cons(head, rest) }, self(from1, count, items = tail))
+                    cons_same(self(from1, count, items = tail), head = head)
                 }
             }
         }
@@ -1997,10 +2000,7 @@ pub mend_cell = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, le
             match i {
                 .Zero { .Refl }
                 .Succ(i1) {
-                    cong(
-                        function (rest) { .Cons(head, rest) },
-                        self(i1, lt_pred(_, _, inside), c = tail),
-                    )
+                    cons_same(self(i1, lt_pred(_, _, inside), c = tail), head = head)
                 }
             }
         }
@@ -2022,10 +2022,7 @@ pub mend_update = function (
             match i {
                 .Zero { .Refl }
                 .Succ(i1) {
-                    cong(
-                        function (rest) { .Cons(head, rest) },
-                        self(tail, i1, value, lt_pred(_, _, inside)),
-                    )
+                    cons_same(self(tail, i1, value, lt_pred(_, _, inside)), head = head)
                 }
             }
         }
@@ -2053,10 +2050,7 @@ pub mend_update_after = function (
             match i {
                 .Zero { .Refl }
                 .Succ(i1) {
-                    cons_same(
-                        self(tail, i1, value, rest, m, later, lt_pred(_, _, inside)),
-                        head = head,
-                    )
+                    cons_same(self(tail, i1, value, rest, m, later, lt_pred(_, _, inside)), head = head)
                 }
             }
         }
@@ -2072,7 +2066,7 @@ pub update_same = function (T: Type, c: List(Content(T)), i: Nat)
         .Cons(head, tail) {
             match i {
                 .Zero { .Refl }
-                .Succ(i1) { cong(function (rest) { .Cons(head, rest) }, self(i1, c = tail)) }
+                .Succ(i1) { cons_same(self(i1, c = tail), head = head) }
             }
         }
     }
