@@ -31,7 +31,7 @@
 // subtract at .Release, and on the last handle a fence at .Acquire and a free.
 
 ghost = std.ghost;
-(Name, Variable, Fits) = std.ghost;
+(Name, Variable, Admits) = std.ghost;
 memory = std.memory;
 (Ref, Part, part_sum, part_half, Access, Alloc, Shell, Heap) = std.memory;
 invariant = std.invariant;
@@ -298,9 +298,9 @@ together = function (
     handles: Nat,
     out: Part,
     q: Part,
-    fits: Fits(counts, .Pieces(.Held(.Total(handles, out)), .Units(0, q))),
+    fits: Admits(counts, .Pieces(.Held(.Total(handles, out)), .Units(0, q))),
 ) -> With(handles, out, q) {
-    .Fits(rest, holds) = fits;
+    .Admits(rest, holds) = fits;
     match rest {
         .Pieces(count, units) {
             match count {
@@ -413,7 +413,7 @@ count_drop = tracked function (
     (token = fewer) = ghost.step(
         law = counts,
         from = .Pieces(.Held(.Total(.Succ(.Succ(others)), part_sum(q, left))), .Units(0, q)),
-        by = .Drop,
+        by = .Drop(rest = left),
         token = joined,
     );
     (rest = left, count = fewer)
@@ -906,6 +906,7 @@ pub clone = function (
         (held = fresh, got = taken) = one_more(
             ok,
             thread = thread,
+            last = last,
             more = more,
             here = here,
         );
@@ -1213,6 +1214,7 @@ pub drop = function (
     // The one atomic instruction.
     (
         old,
+        next = written,
         after = grew,
         above = over,
         wrote = final_write,
@@ -1229,6 +1231,8 @@ pub drop = function (
     );
     // What the handle held goes under the view of the write, before the close.
     (held = fresh) = one_less(
+        last = last,
+        next = written,
         above = over,
         grew = grew,
         carries = carried,

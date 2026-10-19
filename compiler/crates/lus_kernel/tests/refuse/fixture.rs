@@ -70,6 +70,10 @@ pub struct Fx {
     pub lt: GlobalId,
     /// `Lex` of the prelude, over two tuples.
     pub lex: TypeConId,
+    /// `lex_first`: the first measure goes down.
+    pub lex_first: CtorId,
+    /// `lex_second`: the first measure stays and the second goes down.
+    pub lex_second: CtorId,
     /// `NoSize`, an axiom.
     pub no_size: GlobalId,
     /// `Token`, a `1 type` with no constructor: a value of it is used once,
@@ -227,7 +231,7 @@ impl Fx {
             let ty = b.app(less_a, &[small_first, big_first]);
             b.erased("smaller", ty)
         };
-        let _ = b.declare_ctor(lex, "lex_first", &[first_smaller], &[]);
+        let lex_first = b.declare_ctor(lex, "lex_first", &[first_smaller], &[]);
         let same = {
             let eq_head = b.type_con(eq);
             let a = b.var(5);
@@ -248,7 +252,7 @@ impl Fx {
             let ty = b.app(less_b, &[small_second, big_second]);
             b.erased("smaller", ty)
         };
-        let _ = b.declare_ctor(lex, "lex_second", &[same, second_smaller], &[]);
+        let lex_second = b.declare_ctor(lex, "lex_second", &[same, second_smaller], &[]);
 
         // extern NoSize: function (T: Type) -> 0 Type;
         let sort = b.sort();
@@ -342,6 +346,8 @@ impl Fx {
         builtins.lt = Some(lt);
         builtins.eq = Some(eq);
         builtins.lex = Some(lex);
+        builtins.lex_first = Some(lex_first);
+        builtins.lex_second = Some(lex_second);
         builtins.no_size = Some(no_size);
         builtins.uninit = Some(uninit);
         builtins.init = Some(init);
@@ -363,6 +369,8 @@ impl Fx {
             le_refl,
             lt,
             lex,
+            lex_first,
+            lex_second,
             no_size,
             token,
             u64,
@@ -889,8 +897,7 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
                 panic!("the store does not hold that form");
             };
             let form = match form {
-                Form::Part(..)
-                | Form::Bytes(_)
+                Form::Bytes(_)
                 | Form::Frozen(_)
                 | Form::ConstantRef(_)
                 | Form::ConstantFrozen(_) => return term,

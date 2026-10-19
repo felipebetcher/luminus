@@ -247,7 +247,10 @@ pub fn end_probe(ctx: &mut Ctx) -> Option<Found> {
         let by_first = first
             .as_ref()
             .is_some_and(|(uses, _)| uses.iter().any(|one| one.covers(token.root, &fields)));
-        if first.is_some() && !by_first {
+        // Where no path falls through, the `match` never returns, and a
+        // token its branches took is owed to no one: it leaves, so what
+        // follows reads it as it would after any `match` (`lang.md` 2.6).
+        if !by_first && (first.is_some() || probe.entered > 0) {
             let mut one = Leaving::of(ctx, &token, token.ty.clone());
             one.open = open;
             mark_mixed(&mut one.open, &ends);
@@ -568,7 +571,27 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
             };
             let checkpoint = ctx.checkpoint();
             let marks = ctx.changes_mark();
-            let made = match_of_contents(ctx, (scrutinee, branches), open, first, found.branches);
+            let made = match init_of_each(ctx, open, first)? {
+                // Every branch left the cell full: the content is full, of
+                // the `match` of the values each branch left, so a read
+                // after the `match` sees a full cell (`lang.md` 2.6, 2.10).
+                Some((init, elem, values, value)) => {
+                    match match_of_contents(
+                        ctx,
+                        (scrutinee, branches),
+                        &values,
+                        &value,
+                        found.branches,
+                    ) {
+                        Ok(Some(inner)) => Ok(Some(Value::Ctor(
+                            init,
+                            lus_core::value::Args::from(vec![elem, inner]),
+                        ))),
+                        other => other,
+                    }
+                }
+                None => match_of_contents(ctx, (scrutinee, branches), open, first, found.branches),
+            };
             match made {
                 Ok(Some(content)) => contents.push(content),
                 Ok(None) | Err(_) => {
@@ -584,6 +607,48 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
         }
     }
     Ok(())
+}
+
+/// Where the content each branch left, and the one the first path left, is
+/// `.Init` of a value: the constructor, the type of the cell, and the
+/// values each branch left as an [`Open`] of that type with the first one.
+fn init_of_each(
+    ctx: &mut Ctx,
+    open: &Open,
+    first: &Value,
+) -> Elab<Option<(lus_core::ids::CtorId, Value, Open, Value)>> {
+    let Some(init) = ctx.cx().signature().builtins().init else {
+        return Ok(None);
+    };
+    let value_of = |ctx: &mut Ctx, content: &Value| -> Elab<Option<(Value, Value)>> {
+        match ctx.force(content)? {
+            Value::Ctor(ctor, args) if ctor == init && args.len() == 2 => {
+                Ok(Some((args[0].clone(), args[1].clone())))
+            }
+            _ => Ok(None),
+        }
+    };
+    let Some((elem, value)) = value_of(ctx, first)? else {
+        return Ok(None);
+    };
+    let mut left = Vec::with_capacity(open.left.len());
+    for (branch, content) in &open.left {
+        let Some(content) = content else {
+            return Ok(None);
+        };
+        let Some((_, value)) = value_of(ctx, content)? else {
+            return Ok(None);
+        };
+        left.push((*branch, Some(value)));
+    }
+    let values = Open {
+        arg: open.arg,
+        name: open.name,
+        ty: elem.clone(),
+        left,
+        mixed: open.mixed,
+    };
+    Ok(Some((init, elem, values, value)))
 }
 
 /// The `match` of a scrutinee over the content each branch left: the walk

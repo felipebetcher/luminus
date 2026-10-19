@@ -1,0 +1,6 @@
+error[LUS9002]: a term is too deep for the checker: this definition is deeper than the checker goes, or evaluates more calls than it counts
+  --> compiler/tests/elab/fail/a_proof_that_unfolds_deeper_than_the_checker_goes/main.lus:15:1
+   |
+15 | p: Eq(grow(20000), 20000) = .Refl;   //~ ERROR LUS9002
+   | ^
+1 error

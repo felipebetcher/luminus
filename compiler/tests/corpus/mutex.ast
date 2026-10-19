@@ -881,6 +881,8 @@
                       (name id))
                     (arg thread
                       (name thread))
+                    (arg last
+                      (name last))
                     (arg saw
                       (name seen_here))))
                 (expr

@@ -211,7 +211,7 @@ fn call(
     // some, is the type of some value of it (`lang.md` 2.3).
     if callee_kind == Callee::Erased
         && written.iter().all(|arg| arg.name.is_some())
-        && crate::some::leaves_out(ctx, fun, binders.telescope)?
+        && crate::some::leaves_out(ctx, fun, binders.telescope, &written)?
     {
         let name = callee_name(ctx, callee);
         return crate::some::former(ctx, origin, (fun, &closure), &written, name, expected);
@@ -300,6 +300,8 @@ fn in_code(ctx: &mut Ctx, expr: ExprId, term: TermId) -> Elab<()> {
     Err(ElabError::Bind(Box::new(crate::error::Unbound {
         call: expr,
         otherwise,
+        failed: None,
+        owned: false,
     })))
 }
 
@@ -320,6 +322,27 @@ pub(crate) fn action_not_in_code(ctx: &mut Ctx, expr: ExprId) -> ElabError {
             loc,
             format!(
                 "`{call}` stands in {stands}: a call that is no term stands in code only; bind it where the program runs, and name what it gives"
+            ),
+        )
+        .with_data("call", Data::str(call))
+        .with_data("where", Data::str(stands)),
+    )
+}
+
+/// LUS4021: a call that is no term in the value of a top-level definition,
+/// which is the checker's: there is no code there for it to stand in
+/// (`lang.md` 2.2 and rule 6 of 1.3).
+pub(crate) fn action_at_top_level(ctx: &mut Ctx, expr: ExprId) -> ElabError {
+    let loc = ctx.expr_loc(expr);
+    let call = source_of(ctx, expr).unwrap_or_default();
+    let call = call.split_whitespace().collect::<Vec<&str>>().join(" ");
+    let stands = "the value of a top-level definition";
+    ElabError::of(
+        Diagnostic::new(
+            codes::ACTION_WHERE_NOTHING_IS_COUNTED,
+            loc,
+            format!(
+                "`{call}` stands in {stands}: nothing runs at the top level, and a call that is no term stands in code only; call it from a function"
             ),
         )
         .with_data("call", Data::str(call))
@@ -738,6 +761,8 @@ fn match_with(
     // known, and checked against its binder's type at this call. A binder
     // of a counted callee that has a default is implicit, and unification
     // comes first for it (`lang.md` 2.3): its default waits for the search.
+    // Of an erased callee, a binder that the entries or the expected type
+    // fixed already is implicit, and unification came first for it too.
     let counted = kind_of(&list, call) == Callee::Runtime;
     if !call.inside && !counted {
         for (at, binder) in list.iter().enumerate() {
@@ -745,10 +770,14 @@ fn match_with(
             else {
                 continue;
             };
-            let value = default_here(ctx, binders, &list, &metas, at, default, origin)?;
-            if let Some(meta) = metas.get(at) {
-                ctx.unify(origin, &value, meta)?;
+            let Some(meta) = metas.get(at) else {
+                continue;
+            };
+            if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+                continue;
             }
+            let value = default_here(ctx, binders, &list, &metas, at, default, origin)?;
+            ctx.unify(origin, &value, meta)?;
         }
     }
     let left_out: Vec<bool> = plan.given.iter().map(Option::is_none).collect();
@@ -824,10 +853,27 @@ fn match_with(
         }
         let ty = binder_type(ctx, binders, &metas, at, *binder)?;
         if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_none() {
+            // A proof that a cell is full is decided by the steps of the
+            // contents once the tokens the call asks are found, as the one
+            // of a read is (`lang.md` 3.1).
+            if crate::memory::is_full(ctx, &ty)? {
+                let mut types = Vec::with_capacity(list.len());
+                for (place, one) in list.iter().enumerate() {
+                    types.push(binder_type(ctx, binders, &metas, place, *one)?);
+                }
+                let made = Applied {
+                    term: terms.get(at).copied().flatten().ok_or(CoreError::BadId)?,
+                    result: ty.clone(),
+                    binders: list.clone(),
+                    values: metas.clone(),
+                    types,
+                };
+                ctx.note_pending_full(made, origin);
+            }
             continue;
         }
         let meta = ctx.force(meta)?;
-        ctx.hole_for_left_out(&meta, &ty, origin);
+        ctx.hole_for_left_out(&meta, &ty, origin)?;
     }
     drain_casts(ctx, waiting)?;
     // The argument of a key has to be closed, which is known once the holes
@@ -1198,7 +1244,7 @@ pub fn apply_binders(
             }
             Some((_, Entry::Expr(expr))) => {
                 let was = position_of(ctx, *binder, &ty, &call)?;
-                let made = check(ctx, *expr, &ty);
+                let made = argument(ctx, *expr, &ty, *binder, was);
                 ctx.set_position(was);
                 let term = made?;
                 (term, ctx.eval(term)?)
@@ -1254,7 +1300,7 @@ pub fn apply_binders(
         }
         let ty = binder_type(ctx, binders, &values, at, *binder)?;
         if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_some() {
-            ctx.hole_for_left_out(&meta, &ty, origin);
+            ctx.hole_for_left_out(&meta, &ty, origin)?;
         }
     }
     drain_casts(ctx, waiting)?;
@@ -1405,6 +1451,10 @@ fn read_entries(
                 // The one entry of a tuple value names its field on a tuple
                 // of class `0` too (`lang.md` 2.13).
                 (Callee::Erased, Role::Positional) if call.one_entry != OneEntry::No => {}
+                // A former written with no positional argument writes a
+                // parameter that is a type by name, and leaves the value
+                // parameters out: `Guarded(P = Q)` (`lang.md` 2.3).
+                (Callee::Erased, Role::Positional) if leaving_out => {}
                 (Callee::Erased, Role::Positional) => {
                     return Err(entry_error(
                         loc,
@@ -1436,6 +1486,12 @@ fn read_entries(
                         "leave it out",
                     ));
                 }
+                // A token given by name is checked in its place, as a token
+                // the checker finds is asked where the call ends: an address
+                // the call writes before it is its address, and the token is
+                // cast to it along a proof that the two are the same
+                // (`lang.md` 3.4 and 4.6).
+                (Callee::Runtime, Role::Found) => {}
                 _ => plan.first.push((at, written)),
             }
             // How the entry breaks the rule of its binder says more than
@@ -2048,7 +2104,7 @@ fn given(
 ) -> Elab<Value> {
     let ty = binder_type(ctx, binders, metas, at, binder)?;
     let was = position_of(ctx, binder, &ty, call)?;
-    let term = check(ctx, arg, &ty)?;
+    let term = argument(ctx, arg, &ty, binder, was)?;
     let value = ctx.eval(term)?;
     ctx.set_position(was);
 
@@ -2063,6 +2119,27 @@ fn given(
         *slot = Some(term);
     }
     Ok(value)
+}
+
+/// One argument checked against the type of its binder, in the position
+/// [`position_of`] set. `around` is the position of the call. The argument
+/// of a key at a call that runs is computed by the checker as a `const` is:
+/// it is elaborated as the term the checker runs, and an operator in it is
+/// bound inside it (`lang.md` 2.12, 2.15).
+fn argument(
+    ctx: &mut Ctx,
+    arg: ExprId,
+    ty: &Value,
+    binder: Binder,
+    around: Position,
+) -> Elab<TermId> {
+    if !binder.key || around != Position::Runtime {
+        return check(ctx, arg, ty);
+    }
+    let was = ctx.set_position(Position::Runtime);
+    let made = crate::hoist::point(ctx, &[arg], None, Some(ty), &mut |ctx| check(ctx, arg, ty));
+    ctx.set_position(was);
+    made
 }
 
 /// An erased binder takes its argument in an erased position (`lang.md` 2.3):
@@ -2092,7 +2169,9 @@ fn position_of(ctx: &mut Ctx, binder: Binder, ty: &Value, call: &Call) -> Elab<P
         && crate::roles::held_once(ctx, ty)?;
     let erased =
         binder.written == lus_core::term::Written::Ghost || binder.key || (fact && !held_in_turn);
-    Ok(if erased {
+    Ok(if binder.key && ctx.position() == Position::Runtime {
+        ctx.set_erased(ErasedAs::Key)
+    } else if erased {
         ctx.set_erased(ErasedAs::Argument)
     } else {
         ctx.position()

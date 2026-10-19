@@ -51,6 +51,25 @@ pub fn check_block(
         let origin = ctx.origin_of_expr(expr);
         return check_against(ctx, term, &found, expected, origin);
     }
+    // A block in front of its statement is the body of a branch: each
+    // expression in tail position ends a path (`lang.md` 2.6, 2.7).
+    if ctx.own_path() == Some(expr) {
+        ctx.set_own_path(None);
+        let path = crate::meets::enter_path(ctx, Some(expr), expected)?;
+        let made = match enter_branch(ctx, Some(expr), expected) {
+            Ok(Some(value)) => {
+                let made = check_block(ctx, expr, stmts, tail, &value);
+                leave_branch(ctx);
+                made
+            }
+            Ok(None) => check_block(ctx, expr, stmts, tail, expected),
+            Err(error) => Err(error),
+        };
+        if path {
+            crate::meets::leave_path(ctx);
+        }
+        return made;
+    }
     let list = ctx.stmt_list(stmts);
     let outer = ctx.locals_len();
     let depth = ctx.depth();
@@ -263,6 +282,7 @@ fn in_front(
     let checkpoint = ctx.checkpoint();
     let changes = ctx.changes_mark();
     let origin = ctx.origin_of_expr(block);
+    let inferred = matches!(front, Front::Inferred);
     let expected = match front {
         Front::Declared(declared) => {
             let (ty, written) = crate::function::binding_type(ctx, declared)?;
@@ -293,10 +313,17 @@ fn in_front(
     // Whether the branches are held to the tokens the first one leaves
     // (`lang.md` 2.6).
     let mut meets = false;
-    if let Expr::Match { branches, .. } = ctx.expr(block) {
-        let bodies: Vec<ExprId> = ctx.ast().map_or(Vec::new(), |ast| {
+    // A block is a `match` of one branch, whose body is the block
+    // (`lang.md` 2.7): what it changes and the tokens it leaves leave as a
+    // branch's do.
+    let bodies: Option<Vec<ExprId>> = match ctx.expr(block) {
+        Expr::Match { branches, .. } => Some(ctx.ast().map_or(Vec::new(), |ast| {
             ast.branches(branches).iter().map(|one| one.body).collect()
-        });
+        })),
+        Expr::Block { .. } => Some(vec![block]),
+        _ => None,
+    };
+    if let Some(bodies) = bodies {
         let (changed, mut found) = match_changes(ctx, block, &bodies, &expected)?;
         if let Some(found) = found.as_mut() {
             crate::meets::contents_by_branch(ctx, block, found)?;
@@ -308,8 +335,9 @@ fn in_front(
             ctx.rewind(checkpoint);
             ctx.changes_back(changes);
             // Nothing leaves the branches beside their value: each is still
-            // held to leave what the first one does.
-            let Some(found) = found else {
+            // held to leave what the first one does. A block has one.
+            let Some(found) = found.filter(|_| matches!(ctx.expr(block), Expr::Match { .. }))
+            else {
                 return body(ctx);
             };
             crate::meets::start_branches(ctx, bodies, found, Vec::new(), false);
@@ -341,7 +369,7 @@ fn in_front(
     let pending = ctx.changes_mark().0;
     ctx.tuple_frames().push(frame);
     let made = match shape {
-        Some((stmts, tail)) => check_block(ctx, block, stmts, tail, &expected),
+        Some(_) => one_branch(ctx, block, &asked),
         None => check(ctx, block, &asked),
     };
     if meets {
@@ -361,6 +389,14 @@ fn in_front(
         }
     }
     let term = made?;
+    // A construct whose value nothing reads and no path gives, one whose
+    // every branch never returns, has no value: the `Unit` of a block with
+    // no tail (`lang.md` 2.6, 2.7).
+    if inferred && matches!(ctx.force(&expected)?, Value::Flex(..)) {
+        let (unit, _) = unit_of(ctx, ctx.expr_loc(block))?;
+        let none = lus_core::value::Args::from(Vec::new());
+        ctx.unify(origin, &expected, &Value::TypeCon(unit, none))?;
+    }
     let Some(Tupled { ty, fields }) = frame.and_then(|frame| frame.made) else {
         // Nothing leaves the block: it is elaborated again where it stands.
         ctx.rewind(checkpoint);
@@ -479,6 +515,134 @@ fn agreed(ctx: &mut Ctx, frame: &mut TupleFrame) -> Elab<()> {
     Ok(())
 }
 
+/// A block with statements, a `match` or a loop inside an expression
+/// (`lang.md` 2.7). It is elaborated where it stands. Where it changes a
+/// local from outside it, uses a token from outside it, gives a new value,
+/// or fails there, it is bound in front of its statement instead: the
+/// statement is elaborated again with it bound there, as a call that is no
+/// term is, and it is checked there against the type its place asks for
+/// here, where that type stands outside what is undone.
+pub fn nested(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    expected: Option<&Value>,
+    make: &mut dyn FnMut(&mut Ctx) -> Elab<(TermId, Value)>,
+) -> Elab<(TermId, Value)> {
+    let bindable = ctx.position() == Position::Runtime
+        && !ctx.binds_first(expr)
+        && ctx.point_binds(expr)
+        && !ctx.is_point_root(expr)
+        && !matches!(ctx.in_front(expr), Some(InFront::Block(..)));
+    if !bindable {
+        return make(ctx);
+    }
+    let marks = ctx.changes_mark();
+    let uses = ctx.token_uses_len();
+    let depth = ctx.depth();
+    let made = make(ctx);
+    let failed = match made {
+        Ok((term, ty)) => {
+            let changed = ctx.changes_mark().0 > marks.0;
+            let used = ctx
+                .token_uses()
+                .iter()
+                .skip(uses)
+                .any(|one| one.root < depth);
+            let new = lus_core::eval::gives_a_new_value(ctx.cx(), ctx.env(), term, 0)?;
+            if !changed && !used && !new {
+                return Ok((term, ty));
+            }
+            None
+        }
+        Err(error @ (ElabError::Move(_) | ElabError::Bind(_) | ElabError::NotChecked(_))) => {
+            return Err(error);
+        }
+        Err(error) => Some(Box::new(error)),
+    };
+    if let Some(expected) = expected
+        && let Some(ty) = settled(ctx, expected, depth, 0)?
+    {
+        ctx.note_bind_type(expr, ty);
+    }
+    let otherwise = Diagnostic::new(
+        codes::NOT_BUILT_YET,
+        ctx.expr_loc(expr),
+        NESTED_UNBOUND.to_string(),
+    )
+    .with_data("what", Data::str(NESTED_UNBOUND));
+    Err(ElabError::Bind(Box::new(crate::error::Unbound {
+        call: expr,
+        otherwise,
+        failed,
+        owned: false,
+    })))
+}
+
+/// What LUS9001 says of a construct inside an expression that has to be
+/// bound in front of a statement where none stands.
+const NESTED_UNBOUND: &str = "a block, a `match` or a loop inside an expression that no statement stands in front of: bind it first, `x = match ...;`";
+
+/// A construct the point binds in front of its statement: elaborated there
+/// against the type noted where it was found, or one it gives, and what it
+/// changed and the tokens it leaves bound after it (`lang.md` 2.7).
+pub fn bound_in_front(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let front = match ctx.bind_type(expr) {
+        Some(ty) => Front::Expected(ty),
+        None => Front::Inferred,
+    };
+    in_front(ctx, expr, front, body)
+}
+
+/// A name or a call that runs before a construct bound in front: bound in
+/// front of it, so that it reads what was there before the construct
+/// (`lang.md` 2.7).
+pub fn read_in_front(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let origin = ctx.origin_of_expr(expr);
+    let (term, found) = infer(ctx, expr)?;
+    let ty_term = ctx.quote(&found)?;
+    let value = ctx.eval(term)?;
+    let locals = ctx.locals_len();
+    let level = bring(
+        ctx,
+        None,
+        crate::content::HIDDEN,
+        found.clone(),
+        term,
+        value,
+    )?;
+    ctx.set_in_front(expr, Some(InFront::Part(level, found)));
+    let made = body(ctx);
+    ctx.set_in_front(expr, None);
+    ctx.truncate_locals(locals);
+    let inner = made?;
+    let id = ctx.cx_mut().store_mut().add_let(LetData {
+        name: crate::content::HIDDEN,
+        ty: ty_term,
+        written: Written::None,
+        value: term,
+        body: inner,
+    });
+    Ok(ctx.add(Term::Let(id), origin))
+}
+
+/// A block in front of its statement, elaborated as the one branch of a
+/// `match` whose body it is (`lang.md` 2.7): its ends give what the branch
+/// gives.
+fn one_branch(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<TermId> {
+    let was = ctx.set_own_path(Some(block));
+    let made = check(ctx, block, expected);
+    ctx.set_own_path(was);
+    made
+}
+
 /// The locals from outside a `match` that its branches change, found by
 /// elaborating it once and undoing that (`lang.md` 2.7).
 ///
@@ -521,7 +685,10 @@ fn match_walk(
     if probes {
         crate::meets::start_probe(ctx, bodies.to_vec())?;
     }
-    let made = check(ctx, block, expected);
+    let made = match ctx.expr(block) {
+        Expr::Block { .. } => one_branch(ctx, block, expected),
+        _ => check(ctx, block, expected),
+    };
     let found = match probes {
         true => crate::meets::end_probe(ctx),
         false => None,
@@ -620,132 +787,6 @@ pub fn bound_part_use(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value
     Ok(Some((ctx.add(Term::Var(ix), origin), ty)))
 }
 
-/// One part of a statement's value, in the order it runs (`lang.md` 2.7).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Part {
-    /// A value that runs or reads a local: a call, a read, a name.
-    Value(ExprId),
-    /// A block with statements, a `match` or a `loop`, which may change
-    /// locals and cells from outside it.
-    Nested(ExprId),
-}
-
-/// Elaborates what `body` makes, and when a block, a `match` or a `loop`
-/// deeper in the value of the statement changes a local from outside it
-/// that a later part reads, elaborates it again in textual
-/// order (`lang.md` 2.7): each part written before that block is bound in
-/// front of the statement, then the block, whose changes are bound after
-/// it, then the rest. The parts before it read what was there before it,
-/// and the parts after it what it left. The whole value of a statement is
-/// in front of it already.
-fn nested_in_front(
-    ctx: &mut Ctx,
-    roots: &[ExprId],
-    done: &[ExprId],
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
-    if ctx.position() == Position::Erased {
-        return body(ctx);
-    }
-    let parts = statement_parts(ctx, roots);
-    let nested: Vec<ExprId> = parts
-        .iter()
-        .filter_map(|part| match part {
-            Part::Nested(expr)
-                if !done.contains(expr)
-                    && !matches!(ctx.in_front(*expr), Some(InFront::Block(..))) =>
-            {
-                Some(*expr)
-            }
-            _ => None,
-        })
-        .collect();
-    if nested.is_empty() {
-        return body(ctx);
-    }
-    let checkpoint = ctx.checkpoint();
-    let marks = ctx.changes_mark();
-    let wanted = ctx.want_types(&nested);
-    let made = body(ctx);
-    let heard = ctx.heard_types(&nested, wanted);
-    let error = match made {
-        Ok(term) => return Ok(term),
-        Err(error) => error,
-    };
-    if !is_a_stale_read(&error) {
-        return Err(error);
-    }
-    // The types are read before the run is taken back, as far as they need
-    // nothing that run made.
-    let depth = ctx.depth();
-    let mut types = Vec::new();
-    for (expr, ty) in heard {
-        if let Some(ty) = settled(ctx, &ty, depth, 0)? {
-            types.push((expr, ty));
-        }
-    }
-    ctx.rewind(checkpoint);
-    ctx.changes_back(marks);
-    let parts = statement_parts(ctx, roots);
-    let mut before = Vec::new();
-    for part in parts {
-        let expr = match part {
-            Part::Value(expr) => {
-                before.push(expr);
-                continue;
-            }
-            Part::Nested(expr) => expr,
-        };
-        let ty = types
-            .iter()
-            .find(|(found, _)| *found == expr)
-            .map(|(_, ty)| ty.clone());
-        let Some(ty) = ty else {
-            before.push(expr);
-            continue;
-        };
-        if !nested.contains(&expr) || !changes_outside(ctx, expr, &ty)? {
-            before.push(expr);
-            continue;
-        }
-        let mut done = done.to_vec();
-        done.push(expr);
-        return bind_in_order(ctx, &before, (expr, &ty), (roots, &done), body);
-    }
-    Err(error)
-}
-
-/// The parts of the value of a statement, in the order they run. A root
-/// that is a block, a `match` or a loop is in front of its statement
-/// already.
-fn statement_parts(ctx: &mut Ctx, roots: &[ExprId]) -> Vec<Part> {
-    let mut parts = Vec::new();
-    if let Some(ast) = ctx.ast() {
-        for root in roots {
-            if is_nested(ast, *root) {
-                continue;
-            }
-            parts_of(ctx, ast, *root, &mut parts);
-        }
-    }
-    parts
-}
-
-/// Whether an error is the refusal of a read of what a block, a `match` or
-/// a `loop` inside an expression changed.
-fn is_a_stale_read(error: &ElabError) -> bool {
-    let ElabError::Plain(diagnostic) = error else {
-        return false;
-    };
-    [
-        STALE_IN_A_STATEMENT,
-        crate::changes::IN_A_BRANCH,
-        crate::loops::LOOP_INSIDE,
-    ]
-    .iter()
-    .any(|why| diagnostic.message.ends_with(why))
-}
-
 /// A type as it stands once every unknown in it is solved, when it is made
 /// of type formers, constructors, numbers, globals, and locals below `depth`
 /// and their fields only: such a value outlives the run that found it.
@@ -772,9 +813,6 @@ pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<O
             let below = match head {
                 Head::Var(level) => *level < depth,
                 Head::Global(_) => true,
-                // A part written as a literal names nothing: the part of a
-                // whole access is one.
-                Head::Form(form) => matches!(&**form, lus_core::value::FormValue::Part(_)),
                 _ => false,
             };
             if !below {
@@ -819,154 +857,6 @@ fn settled_all(ctx: &mut Ctx, list: &[Value], depth: Lvl, rec: u32) -> Elab<Opti
         }
     }
     Ok(Some(made))
-}
-
-/// Binds each part in front, in order, then the block, then the rest.
-fn bind_in_order(
-    ctx: &mut Ctx,
-    before: &[ExprId],
-    (nested, ty): (ExprId, &Value),
-    (roots, done): (&[ExprId], &[ExprId]),
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
-    let Some((&first, rest)) = before.split_first() else {
-        let mut after = |ctx: &mut Ctx| nested_in_front(ctx, roots, done, body);
-        return block_in_front(ctx, (nested, ty), Front::Expected(ty.clone()), &mut after);
-    };
-    if matches!(ctx.in_front(first), Some(InFront::Part(..))) {
-        return bind_in_order(ctx, rest, (nested, ty), (roots, done), body);
-    }
-    let origin = ctx.origin_of_expr(first);
-    let (term, found) = infer(ctx, first)?;
-    let ty_term = ctx.quote(&found)?;
-    let value = ctx.eval(term)?;
-    let locals = ctx.locals_len();
-    let level = bring(
-        ctx,
-        None,
-        crate::content::HIDDEN,
-        found.clone(),
-        term,
-        value,
-    )?;
-    ctx.set_in_front(first, Some(InFront::Part(level, found)));
-    let made = bind_in_order(ctx, rest, (nested, ty), (roots, done), body);
-    ctx.set_in_front(first, None);
-    ctx.truncate_locals(locals);
-    let inner = made?;
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name: crate::content::HIDDEN,
-        ty: ty_term,
-        written: Written::None,
-        value: term,
-        body: inner,
-    });
-    Ok(ctx.add(Term::Let(id), origin))
-}
-
-/// Whether a block, a `match` or a `loop` changes a local from outside
-/// it, found by elaborating it once and undoing that.
-fn changes_outside(ctx: &mut Ctx, expr: ExprId, ty: &Value) -> Elab<bool> {
-    let checkpoint = ctx.checkpoint();
-    let marks = ctx.changes_mark();
-    let made = check(ctx, expr, ty);
-    let changed = !ctx.take_rebinds(marks.0).is_empty();
-    ctx.rewind(checkpoint);
-    ctx.changes_back(marks);
-    Ok(made.is_ok() && changed)
-}
-
-/// A block with statements, a `match` or a `loop`.
-fn is_nested(ast: &Ast, expr: ExprId) -> bool {
-    match ast.expr(expr) {
-        Expr::Block { stmts, .. } => !stmts.is_empty(),
-        Expr::Match { .. } | Expr::Loop(_) => true,
-        _ => false,
-    }
-}
-
-/// Whether an expression holds one of [`is_nested`] where its statement
-/// runs it: not in a lambda or a function, which run elsewhere.
-fn holds_nested(ast: &Ast, expr: ExprId) -> bool {
-    let mut todo = vec![NodeId::Expr(expr)];
-    // The walk is bounded by the size of the tree the parser made.
-    let mut left = 1usize << 20;
-    while let Some(node) = todo.pop() {
-        left = left.saturating_sub(1);
-        if left == 0 {
-            return false;
-        }
-        if let NodeId::Expr(at) = node {
-            if is_nested(ast, at) {
-                return true;
-            }
-            if matches!(ast.expr(at), Expr::Lambda { .. } | Expr::Function(_)) {
-                continue;
-            }
-        }
-        todo.extend(ast.children(node));
-    }
-    false
-}
-
-/// The parts of an expression in the order they run: a part that holds no
-/// block is one value, and one that holds a block is taken apart down to
-/// it. A literal, a constructor, a name of no runtime local and a hoisted
-/// operator read nothing a block changes, and a lambda runs elsewhere.
-fn parts_of(ctx: &Ctx, ast: &Ast, expr: ExprId, found: &mut Vec<Part>) {
-    if is_nested(ast, expr) {
-        found.push(Part::Nested(expr));
-        return;
-    }
-    if matches!(ctx.in_front(expr), Some(InFront::Operator(_))) {
-        return;
-    }
-    match *ast.expr(expr) {
-        Expr::Number(_)
-        | Expr::Negative(_)
-        | Expr::Str(_)
-        | Expr::Ctor(_)
-        | Expr::Hole
-        | Expr::Lambda { .. }
-        | Expr::Function(_) => {}
-        Expr::Name(name) => {
-            let runs = ctx
-                .lookup_local(name.sym)
-                .and_then(|at| ctx.local(at))
-                .is_some_and(|local| local.mark != Some(lus_core::ids::Mark::Erased));
-            if runs {
-                found.push(Part::Value(expr));
-            }
-        }
-        Expr::Call { head, args } if matches!(ast.expr(head), Expr::Ctor(_)) => {
-            for arg in ast.args(args) {
-                parts_of(ctx, ast, arg.value, found);
-            }
-        }
-        Expr::Tuple(elems) => {
-            for elem in ast.args(elems) {
-                parts_of(ctx, ast, elem.value, found);
-            }
-        }
-        Expr::Block {
-            stmts,
-            tail: Some(tail),
-        } if stmts.is_empty() => parts_of(ctx, ast, tail, found),
-        _ if !holds_nested(ast, expr) => found.push(Part::Value(expr)),
-        Expr::Call { args, .. } => {
-            for arg in ast.args(args) {
-                parts_of(ctx, ast, arg.value, found);
-            }
-        }
-        Expr::Path { base, .. } | Expr::Deref(base) => parts_of(ctx, ast, base, found),
-        Expr::Index { base, index } => {
-            parts_of(ctx, ast, base, found);
-            parts_of(ctx, ast, index, found);
-        }
-        // Anything else that holds a block is taken whole: the block stays
-        // where it stands.
-        _ => found.push(Part::Value(expr)),
-    }
 }
 
 /// The value of a block whose changes leave in a tuple: the tuple of `value`
@@ -1326,7 +1216,7 @@ fn statements(
         (None, None) => ctx.origin_of_expr(block),
     };
     crate::facts::stated(ctx, origin, expected, &mut |ctx| {
-        crate::moves::retried(ctx, expected, &mut |ctx| {
+        crate::moves::statement(ctx, Some(expected), &mut |ctx| {
             statements_in_scope(ctx, block, stmts, tail, expected)
         })
     })
@@ -1401,17 +1291,15 @@ fn statements_in_scope(
             });
         };
         let mut inner = |ctx: &mut Ctx| {
-            nested_in_front(ctx, &[tail], &[], &mut |ctx| {
-                // The cells of the locals whose scope gives its value here
-                // end before it is given (`lang.md` 2.10).
-                crate::memory::end_cells(ctx, tail, &mut |ctx| {
-                    let made = tail_value(ctx, tail, expected)?;
-                    // The value of the block is an exit: what it asks is
-                    // found here (`lang.md` 2.5 and 4.6).
-                    let floor = ctx.request_floor();
-                    crate::tokens::settle_statement(ctx, floor)?;
-                    tupled(ctx, block, made, expected)
-                })
+            // The cells of the locals whose scope gives its value here end
+            // before it is given (`lang.md` 2.10).
+            crate::memory::end_cells(ctx, tail, &mut |ctx| {
+                let made = tail_value(ctx, tail, expected)?;
+                // The value of the block is an exit: what it asks is found
+                // here (`lang.md` 2.5 and 4.6).
+                let floor = ctx.request_floor();
+                crate::tokens::settle_statement(ctx, floor)?;
+                tupled(ctx, block, made, expected)
             })
         };
         let mut whole =
@@ -1429,14 +1317,18 @@ fn statements_in_scope(
         roots = parts;
     }
     let names = operator_binding(ctx, stmt);
-    let mut inner = |ctx: &mut Ctx| {
-        nested_in_front(ctx, &roots, &[], &mut |ctx| {
-            one_statement(ctx, block, stmt, rest, tail, expected)
-        })
-    };
+    let mut inner = |ctx: &mut Ctx| one_statement(ctx, block, stmt, rest, tail, expected);
     let own = own_value(ctx, stmt);
-    let mut whole =
-        |ctx: &mut Ctx| hoist::point_of(ctx, &roots, names, own, Some(expected), &mut inner);
+    // The value of a binding that declares its type has that type.
+    let root = match ctx.stmt(stmt) {
+        Stmt::Let {
+            ty: Some(declared), ..
+        } => hoist::Root::Declared(declared),
+        _ => hoist::Root::None,
+    };
+    let mut whole = |ctx: &mut Ctx| {
+        hoist::point_of(ctx, &roots, (names, root), own, Some(expected), &mut inner)
+    };
     match front_of(ctx, stmt) {
         Some((value, front)) => block_in_front(ctx, (value, expected), front, &mut whole),
         None => whole(ctx),
@@ -1650,8 +1542,9 @@ fn operator_binding(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Ident)> {
             let Expr::Name(name) = ctx.expr(target) else {
                 return None;
             };
-            // A local with an address is written through its access.
-            if crate::memory::writes_a_cell(ctx, target) {
+            // A local with an address is written through its access, and a
+            // constant takes a value the checker computes.
+            if crate::memory::writes_a_cell(ctx, target) || writes_a_constant(ctx, target) {
                 return None;
             }
             (name, value)
@@ -1715,6 +1608,17 @@ pub(crate) fn bring(
 /// operator is LUS2016.
 fn roots_of(ctx: &Ctx, stmt: StmtId) -> Vec<ExprId> {
     match ctx.stmt(stmt) {
+        // The value of a constant is computed by the checker, and is a point
+        // of its own, as a `const` is (`lang.md` 2.15).
+        Stmt::Let {
+            ty: Some(declared), ..
+        } if ctx
+            .ast()
+            .is_some_and(|ast| crate::function::binds_a_constant(ast, declared)) =>
+        {
+            Vec::new()
+        }
+        Stmt::Write { target, .. } if writes_a_constant(ctx, target) => Vec::new(),
         Stmt::Let { value, .. } | Stmt::Write { value, .. } | Stmt::Expr(value) => vec![value],
         _ => Vec::new(),
     }
@@ -1751,7 +1655,11 @@ fn one_statement(
                 crate::names::bind_module(ctx, pat, value, target)?;
                 return statements(ctx, block, rest, tail, expected);
             }
-            let (scrutinee, scrutinee_ty, written) = binding(ctx, ty, value)?;
+            let named = match ctx.pat(pat) {
+                Pat::Name(name) => Some(name.sym),
+                _ => None,
+            };
+            let (scrutinee, scrutinee_ty, written) = binding(ctx, named, ty, value)?;
             binding_of_no_value(ctx, value, &scrutinee_ty)?;
             if let Pat::Wildcard = ctx.pat(pat)
                 && exits.is_none()
@@ -1803,6 +1711,15 @@ fn one_statement(
             let ty = ctx.quote(&scrutinee_ty)?;
             let made = ctx.eval(scrutinee)?;
             bring(ctx, Some(bound.sym), text, scrutinee_ty, scrutinee, made)?;
+            // A constant has no cell in code that runs: each mention is its
+            // value (`lang.md` 2.15).
+            if ty_declares_a_constant(ctx, stmt) {
+                ctx.mark_constant();
+                let body = statements(ctx, block, rest, tail, expected)?;
+                return Ok(binding_term(
+                    ctx, text, ty, written, scrutinee, body, origin,
+                ));
+            }
             // A local whose address is taken in the rest of the block, or
             // that holds an array, is a cell from here (`lang.md` 2.10).
             let first = ctx.locals_len().saturating_sub(1);
@@ -1851,13 +1768,20 @@ fn one_statement(
             let (base, steps) = match write_target(ctx, target) {
                 Target::Path(base, steps) => (base, steps),
                 Target::Indexed => {
+                    // An index of what has no cells is the error a read of
+                    // it is (`lang.md` 2.10).
+                    infer(ctx, target)?;
                     return Err(ElabError::not_implemented(loc, "a write through an index"));
                 }
                 Target::Other => {
                     return Err(ElabError::not_built_yet(loc, "a write to this place"));
                 }
             };
-            let (scrutinee, scrutinee_ty) = written_value(ctx, target, value)?;
+            let constant = steps.is_empty() && writes_a_constant(ctx, target);
+            let (scrutinee, scrutinee_ty) = match constant {
+                true => constant_value(ctx, target, value)?,
+                false => written_value(ctx, target, value)?,
+            };
             binding_of_no_value(ctx, value, &scrutinee_ty)?;
             if !steps.is_empty() {
                 let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, tail, expected);
@@ -1884,6 +1808,9 @@ fn one_statement(
             let ty = ctx.quote(&scrutinee_ty)?;
             let made = ctx.eval(scrutinee)?;
             bring(ctx, Some(base.sym), text, scrutinee_ty, scrutinee, made)?;
+            if constant {
+                ctx.mark_constant();
+            }
             let body = statements(ctx, block, rest, tail, expected)?;
             Ok(binding_term(
                 ctx,
@@ -1949,6 +1876,57 @@ fn scope_nodes(rest: &[StmtId], tail: Option<ExprId>) -> Vec<NodeId> {
 /// no type of its own, a number or a constructor, takes the type the
 /// target has now; any other value keeps its own, which may differ from
 /// the target's where the layout does not (`lang.md` 2.7 "Writes").
+/// Whether a binding statement declares a type `const T`.
+fn ty_declares_a_constant(ctx: &Ctx, stmt: StmtId) -> bool {
+    let Stmt::Let {
+        ty: Some(declared), ..
+    } = ctx.stmt(stmt)
+    else {
+        return false;
+    };
+    ctx.ast()
+        .is_some_and(|ast| crate::function::binds_a_constant(ast, declared))
+}
+
+/// Whether a write names a constant: a local of type `const T`, or a key
+/// (`lang.md` 2.15).
+fn writes_a_constant(ctx: &Ctx, target: ExprId) -> bool {
+    let Expr::Name(name) = ctx.expr(target) else {
+        return false;
+    };
+    ctx.lookup_local(name.sym)
+        .and_then(|at| ctx.local(at))
+        .is_some_and(|local| local.constant || local.key)
+}
+
+/// The new value of a constant: closed, and computed by the checker, on a
+/// path the checker decides, and not in the body of a loop that runs
+/// (`lang.md` 2.15).
+fn constant_value(ctx: &mut Ctx, target: ExprId, value: ExprId) -> Elab<(TermId, Value)> {
+    let text = crate::path::text_of(ctx, target);
+    let around = if crate::block::innermost_loop(ctx).is_some() {
+        Some("in the body of a loop that runs: write it before the loop")
+    } else if ctx.branches_on_input() > 0 {
+        Some("in a branch of a `match` on a value of the program: write it before the `match`")
+    } else {
+        None
+    };
+    if let Some(around) = around {
+        let loc = ctx.expr_loc(target);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::CONSTANT_WRITTEN_ON_A_RUNTIME_PATH,
+                loc,
+                format!("`{text}` is a constant, and this write stands {around}"),
+            )
+            .with_data("name", Data::str(text)),
+        ));
+    }
+    let (_, ty) = infer(ctx, target)?;
+    let term = crate::expr::computed_value(ctx, value, &ty, text)?;
+    Ok((term, ty))
+}
+
 fn written_value(ctx: &mut Ctx, target: ExprId, value: ExprId) -> Elab<(TermId, Value)> {
     if !takes_the_target_type(ctx, value) {
         return infer(ctx, value);
@@ -2029,9 +2007,18 @@ fn written_local(ctx: &mut Ctx, stmt: StmtId) -> Elab<()> {
     }
     infer(ctx, target)?;
     let loc = ctx.expr_loc(target);
-    Err(ElabError::not_built_yet(
-        loc,
-        "a write to what is not a local",
+    // What is no local and still a name is a top-level definition, which no
+    // write changes (`lang.md` 2.7).
+    let text = ctx.text(name.sym).to_string();
+    Err(ElabError::of(
+        Diagnostic::new(
+            codes::WRITE_TO_A_TOP_LEVEL_NAME,
+            loc,
+            format!(
+                "`{text}` is a top-level definition, and nothing writes it: bind a local, `{text}_now = {text};`"
+            ),
+        )
+        .with_data("name", Data::str(text)),
     ))
 }
 
@@ -2130,7 +2117,16 @@ fn binding_term(
 /// declared type the type comes first and the value is checked against it.
 /// The value of a ghost binding is not in the running program (`lang.md`
 /// 1.2).
-fn binding(ctx: &mut Ctx, ty: Option<ExprId>, value: ExprId) -> Elab<(TermId, Value, Written)> {
+fn binding(
+    ctx: &mut Ctx,
+    name: Option<Symbol>,
+    ty: Option<ExprId>,
+    value: ExprId,
+) -> Elab<(TermId, Value, Written)> {
+    // A `type` bound to a name is named after it (`lang.md` 2.4).
+    if let Some(name) = name {
+        crate::inductive::note_binding_name(ctx, value, name);
+    }
     let Some(declared) = ty else {
         let (term, ty) = infer(ctx, value)?;
         return Ok((term, ty, Written::None));
@@ -2141,7 +2137,16 @@ fn binding(ctx: &mut Ctx, ty: Option<ExprId>, value: ExprId) -> Elab<(TermId, Va
         Written::Ghost => Some(ctx.set_erased(ErasedAs::Binding)),
         _ => None,
     };
-    let term = check(ctx, value, &ty);
+    let constant = ctx
+        .ast()
+        .is_some_and(|ast| crate::function::binds_a_constant(ast, declared));
+    let term = match constant {
+        true => {
+            let name = name.map_or_else(|| "_".to_string(), |name| ctx.text(name).to_string());
+            crate::expr::computed_value(ctx, value, &ty, name)
+        }
+        false => check(ctx, value, &ty),
+    };
     if let Some(was) = was {
         ctx.set_position(was);
     }

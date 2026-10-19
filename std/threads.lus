@@ -54,3 +54,43 @@ pub extern spawn: function (
 // Waits for the thread to end, and gives its result. What the result holds is
 // then the joining thread's, as the thread that ended held it.
 pub extern join: function (R: Type, thread: Thread(R)) -> R;
+
+// A thread that runs, or what the work gave where no thread could be made.
+pub Running = type (R: Type) {
+    pub Started(thread: Thread(R)),
+    pub Done(result: R),
+};
+
+// Makes a thread that runs `run` on `state`, or, where no thread could be
+// made, runs it here, on the thread that asks, with its own identity, Host and
+// RootMask: the work is done either way. `spawn` gives the state back with
+// the fact that it is the one given, so what the work gives here is what a
+// thread on that state would give. `plain` is the premise of `spawn`, and a
+// call decides it at its `S`.
+pub start = function (
+    S: Type,
+    R: function (state: S) -> Type,
+    state: S,
+    plain: NoMask(S),
+    run: function (state: S, thread: ThreadId, host: Host, root: RootMask(thread))
+        -> (host, root, result: R(state)),
+    thread: ThreadId,
+    host: Host,
+    root: RootMask(thread),
+) -> (host, root, running: Running(R(state))) {
+    match spawn(state, run) {
+        .Ok(value = made) { (running = .Started(thread = made)) }
+        .Error(reason = (back, same = given)) {
+            (result = here) = run(state = back);
+            (running = .Done(result = cast(value = here, Family = R, eq = given)))
+        }
+    }
+};
+
+// What the work gave: the result of the thread, joined, or the one of here.
+pub finish = function (R: Type, running: Running(R)) -> R {
+    match running {
+        .Started(thread = made) { join(thread = made) }
+        .Done(result = here) { here }
+    }
+};

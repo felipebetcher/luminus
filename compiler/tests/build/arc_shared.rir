@@ -1,15 +1,16 @@
 variant niche Option_ptr { None; Some(ptr); }
-variant Result_ptr_ptr { Ok(ptr); Error(ptr); }
+variant Running_ptr_i64 { Started(ptr); Done(i64); }
 variant ptr_test { equal; differ; }
 variant Dec { Yes; No; }
 variant u64_checked { value(i64); overflow; }
 variant Result_i64 { Ok(i64); Error; }
+variant Result_ptr_ptr { Ok(ptr); Error(ptr); }
+layout Block = struct { i64, i64 }
 layout thread = struct { i64, i64, code, ptr }
 layout thread_head = struct { i64, i64 }
-layout Block = struct { i64, i64 }
+symbol exit(int)
 symbol malloc(i64) -> ptr
 symbol free(ptr)
-symbol exit(int)
 
 function examples_darc__shared_dmain() -> () {
 b0():
@@ -26,153 +27,21 @@ b2(v2: ptr):
     v9, v10 = call std_darc_dclone_d2(v6)
     v11 = call examples_darc__shared_dhandle__or__end(v10)
     v12 = code examples_darc__shared_dread__and__drop
-    v14 = sizeof thread
-    v15 = callsymbol malloc(v14)
-    v16 = null
-    v17 = equal v15, v16 : ptr_test
-    switch v17 { equal => b6, differ => b3 }
-b3():
-    v18 = fieldaddr v15, thread, 2
-    store v18, v12
-    v19 = fieldaddr v15, thread, 3
-    store v19, v9
-    v20 = threadcreate v15, thread_entry, v15
-    v21 = const 0
-    v22 = compare eq i64 v20, v21 : ptr_test
-    switch v22 { equal => b5, differ => b4 }
-b4():
-    callsymbol free(v15)
-    jump b6()
-b5():
-    v23 = make Result_ptr_ptr.Ok(v15)
-    jump b7(v23)
-b6():
-    v24 = make Result_ptr_ptr.Error(v9)
-    jump b7(v24)
-b7(v13: Result_ptr_ptr):
-    switch v13 { Ok => b8, Error => b9 }
-b8(v25: ptr):
-    v27 = code examples_darc__shared_dread__and__drop
-    v29 = sizeof thread
-    v30 = callsymbol malloc(v29)
-    v31 = null
-    v32 = equal v30, v31 : ptr_test
-    switch v32 { equal => b13, differ => b10 }
-b9(v26: ptr):
-    v90 = const 1
-    call std_deffects_dabort(v90)
-    unreachable
-b10():
-    v33 = fieldaddr v30, thread, 2
-    store v33, v27
-    v34 = fieldaddr v30, thread, 3
-    store v34, v5
-    v35 = threadcreate v30, thread_entry, v30
-    v36 = const 0
-    v37 = compare eq i64 v35, v36 : ptr_test
-    switch v37 { equal => b12, differ => b11 }
-b11():
-    callsymbol free(v30)
-    jump b13()
-b12():
-    v38 = make Result_ptr_ptr.Ok(v30)
-    jump b14(v38)
-b13():
-    v39 = make Result_ptr_ptr.Error(v5)
-    jump b14(v39)
-b14(v28: Result_ptr_ptr):
-    switch v28 { Ok => b15, Error => b16 }
-b15(v40: ptr):
-    v42 = code examples_darc__shared_dread__and__drop
-    v44 = sizeof thread
-    v45 = callsymbol malloc(v44)
-    v46 = null
-    v47 = equal v45, v46 : ptr_test
-    switch v47 { equal => b20, differ => b17 }
-b16(v41: ptr):
-    v89 = const 1
-    call std_deffects_dabort(v89)
-    unreachable
-b17():
-    v48 = fieldaddr v45, thread, 2
-    store v48, v42
-    v49 = fieldaddr v45, thread, 3
-    store v49, v8
-    v50 = threadcreate v45, thread_entry, v45
-    v51 = const 0
-    v52 = compare eq i64 v50, v51 : ptr_test
-    switch v52 { equal => b19, differ => b18 }
-b18():
-    callsymbol free(v45)
-    jump b20()
-b19():
-    v53 = make Result_ptr_ptr.Ok(v45)
-    jump b21(v53)
-b20():
-    v54 = make Result_ptr_ptr.Error(v8)
-    jump b21(v54)
-b21(v43: Result_ptr_ptr):
-    switch v43 { Ok => b22, Error => b23 }
-b22(v55: ptr):
-    v57 = code examples_darc__shared_dread__and__drop
-    v59 = sizeof thread
-    v60 = callsymbol malloc(v59)
-    v61 = null
-    v62 = equal v60, v61 : ptr_test
-    switch v62 { equal => b27, differ => b24 }
-b23(v56: ptr):
-    v88 = const 1
-    call std_deffects_dabort(v88)
-    unreachable
-b24():
-    v63 = fieldaddr v60, thread, 2
-    store v63, v57
-    v64 = fieldaddr v60, thread, 3
-    store v64, v11
-    v65 = threadcreate v60, thread_entry, v60
-    v66 = const 0
-    v67 = compare eq i64 v65, v66 : ptr_test
-    switch v67 { equal => b26, differ => b25 }
-b25():
-    callsymbol free(v60)
-    jump b27()
-b26():
-    v68 = make Result_ptr_ptr.Ok(v60)
-    jump b28(v68)
-b27():
-    v69 = make Result_ptr_ptr.Error(v11)
-    jump b28(v69)
-b28(v58: Result_ptr_ptr):
-    switch v58 { Ok => b29, Error => b30 }
-b29(v70: ptr):
-    v72 = load v25 : i64
-    threadjoin v72
-    v73 = fieldaddr v25, thread_head, 1
-    v74 = load v73 : i64
-    callsymbol free(v25)
-    v75 = load v40 : i64
-    threadjoin v75
-    v76 = fieldaddr v40, thread_head, 1
-    v77 = load v76 : i64
-    callsymbol free(v40)
-    v78 = load v55 : i64
-    threadjoin v78
-    v79 = fieldaddr v55, thread_head, 1
-    v80 = load v79 : i64
-    callsymbol free(v55)
-    v81 = load v70 : i64
-    threadjoin v81
-    v82 = fieldaddr v70, thread_head, 1
-    v83 = load v82 : i64
-    callsymbol free(v70)
-    v84 = int addnuw i64 v74, v77
-    v85 = int addnuw i64 v84, v80
-    v86 = int addnuw i64 v85, v83
-    callsymbol exit(v86)
-    unreachable
-b30(v71: ptr):
-    v87 = const 1
-    call std_deffects_dabort(v87)
+    v13 = call std_dthreads_dstart_d4(v9, v12)
+    v14 = code examples_darc__shared_dread__and__drop
+    v15 = call std_dthreads_dstart_d4(v5, v14)
+    v16 = code examples_darc__shared_dread__and__drop
+    v17 = call std_dthreads_dstart_d4(v8, v16)
+    v18 = code examples_darc__shared_dread__and__drop
+    v19 = call std_dthreads_dstart_d4(v11, v18)
+    v20 = call std_dthreads_dfinish_d6(v13)
+    v21 = call std_dthreads_dfinish_d6(v15)
+    v22 = call std_dthreads_dfinish_d6(v17)
+    v23 = call std_dthreads_dfinish_d6(v19)
+    v24 = int addnuw i64 v20, v21
+    v25 = int addnuw i64 v24, v22
+    v26 = int addnuw i64 v25, v23
+    callsymbol exit(v26)
     unreachable
 }
 
@@ -252,6 +121,75 @@ b2(v1: ptr):
     return v1
 }
 
+function std_dthreads_dstart_d4(v0: ptr nonnull, v1: code) -> (Running_ptr_i64) {
+b0(v0: ptr, v1: code):
+    v3 = sizeof thread
+    v4 = callsymbol malloc(v3)
+    v5 = null
+    v6 = equal v4, v5 : ptr_test
+    switch v6 { equal => b4, differ => b1 }
+b1():
+    v7 = fieldaddr v4, thread, 2
+    store v7, v1
+    v8 = fieldaddr v4, thread, 3
+    store v8, v0
+    v9 = threadcreate v4, thread_entry, v4
+    v10 = const 0
+    v11 = compare eq i64 v9, v10 : ptr_test
+    switch v11 { equal => b3, differ => b2 }
+b2():
+    callsymbol free(v4)
+    jump b4()
+b3():
+    v12 = make Result_ptr_ptr.Ok(v4)
+    jump b5(v12)
+b4():
+    v13 = make Result_ptr_ptr.Error(v0)
+    jump b5(v13)
+b5(v2: Result_ptr_ptr):
+    switch v2 { Ok => b6, Error => b7 }
+b6(v14: ptr):
+    v16 = make Running_ptr_i64.Started(v14)
+    return v16
+b7(v15: ptr):
+    v17 = callcode v1(v15) : (ptr) -> (i64)
+    v18 = call std_dprelude_dcast_d8(v17)
+    v19 = make Running_ptr_i64.Done(v18)
+    return v19
+}
+
+function examples_darc__shared_dread__and__drop(v0: ptr nonnull) -> (i64) total {
+b0(v0: ptr):
+    v1 = slot ptr
+    store v1, v0
+    v2 = call std_darc_dget_d9(v1)
+    v3 = load v1 : ptr
+    call std_darc_ddrop_d10(v3)
+    return v2
+}
+
+function std_dthreads_dfinish_d6(v0: Running_ptr_i64) -> (i64) {
+b0(v0: Running_ptr_i64):
+    switch v0 { Started => b1, Done => b2 }
+b1(v1: ptr):
+    v3 = load v1 : i64
+    threadjoin v3
+    v4 = fieldaddr v1, thread_head, 1
+    v5 = load v4 : i64
+    callsymbol free(v1)
+    return v5
+b2(v2: i64):
+    return v2
+}
+
+function std_deffects_dabort(v0: i64) -> () {
+b0(v0: i64):
+    jump b1()
+b1():
+    callsymbol exit(v0)
+    unreachable
+}
+
 function thread_entry(v0: ptr) -> () {
 b0(v0: ptr):
     v1 = fieldaddr v0, thread, 2
@@ -264,25 +202,12 @@ b0(v0: ptr):
     return
 }
 
-function examples_darc__shared_dread__and__drop(v0: ptr nonnull) -> (i64) total {
-b0(v0: ptr):
-    v1 = slot ptr
-    store v1, v0
-    v2 = call std_darc_dget_d6(v1)
-    v3 = load v1 : ptr
-    call std_darc_ddrop_d7(v3)
-    return v2
-}
-
-function std_deffects_dabort(v0: i64) -> () {
+function std_dprelude_dcast_d8(v0: i64) -> (i64) total {
 b0(v0: i64):
-    jump b1()
-b1():
-    callsymbol exit(v0)
-    unreachable
+    return v0
 }
 
-function std_darc_dget_d6(v0: ptr nonnull) -> (i64) total {
+function std_darc_dget_d9(v0: ptr nonnull) -> (i64) total {
 b0(v0: ptr):
     v1 = load v0 : ptr
     v2 = fieldaddr v1, Block, 1
@@ -290,7 +215,7 @@ b0(v0: ptr):
     return v3
 }
 
-function std_darc_ddrop_d7(v0: ptr nonnull) -> () total {
+function std_darc_ddrop_d10(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
     v1 = fieldaddr v0, Block, 0
     v2 = const 1

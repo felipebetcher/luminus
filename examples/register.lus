@@ -1,0 +1,32 @@
+// register.lus
+// A cell that the linker gives, read and written as a register.
+//
+// A register is a declared value whose type is a Ref: the name is an address
+// the linker resolves, and the right to use it is its Device, in scope in
+// `main` from its first statement, whole and with no name (lang.md 4.2).
+// `device.read` is a volatile load and `device.write` a volatile store: each
+// runs as it is written, none is dropped or merged with another, and a read
+// says nothing of what it got (lang.md section 5).
+//
+// A program hosted by an operating system has no hardware of its own, so this
+// one takes a word that C's library defines, `environ`, the address of the
+// table of the environment. Nothing else writes it while main runs. Main
+// reads it, writes back what it read, and reads it again. The two reads are
+// equal, but a read tells the checker nothing, so main compares them as it
+// runs.
+
+(Host, puts) = std.effects;
+device = std.device;
+(Ref) = std.memory;
+
+extern environ: Ref(u64);
+
+main = function (host: Host) -> (host) {
+    before = device.read(at = environ).got;
+    device.write(at = environ, value = before);
+    after = device.read(at = environ).got;
+    match before == after {
+        .Yes { puts(text = "the register holds what was written"); }
+        .No { puts(text = "the register changed"); }
+    };
+};

@@ -379,10 +379,11 @@ Rest = function (
     )
 };
 
-// One load and one addition. The trade is nothing at runtime. `flat` says that
-// `T` reaches no Mask: the kept part holds cells of `T`, and its depth is owed
-// to `make` (lang.md 3.6). `plain` says that `T` mentions none, which `make`
-// owes of the kept part too (lang.md 4.8). A call decides both at its `T`.
+// One load and one addition. The trade is nothing at runtime. The kept part
+// holds cells of `T`, so it reaches what `T` reaches: the trade is bounded by
+// `depth(T)`, which `make` owes (lang.md 3.6), and a `T` of any depth is lent.
+// `plain` says that `T` mentions no Mask, which `make` owes of the kept
+// part (lang.md 4.8); a call decides it at its `T`.
 pub lend = function (
     T: 1 Type,
     id: Region,
@@ -392,13 +393,16 @@ pub lend = function (
     access: Access(vector, held),
     index: u64,
     in_bounds: Lt(nat(index), length(held.items)),
-    flat: Lt(depth(T), 1),
     plain: NoMask(T),
 ) -> (
     element: Ref(T),
     same: Eq(element, at_cell(held.buf, nat(index))),
     piece: Access(element, nth(held.items, nat(index), in_bounds)),
-    back: Trade(Access(element, nth(held.items, nat(index), in_bounds)), Access(vector, held)),
+    back: Trade(
+        Access(element, nth(held.items, nat(index), in_bounds)),
+        Access(vector, held),
+        depth(T),
+    ),
 ) {
     buf = vector.buf;
     (cell = element) = memory.index(at = buf, i = index);
@@ -414,11 +418,11 @@ pub lend = function (
     // empty body: where it ends, the block is mended from the two ranges and
     // the cell that came back, and the Vec from its fields and its shell. The
     // facts above are erased, so the lambda captures them. The kept part
-    // reaches what `T` reaches, which `flat` says is no Mask, so `bound` is
-    // left out.
+    // reaches what `T` reaches, and no more, so `bound` is `depth(T)`.
     trade.make(
         Give = Access(element, item),
         Get = Access(vector, held),
+        bound = depth(T),
         Kept = Rest(vector, held, nat(index), in_bounds),
         step = function () { },
     );

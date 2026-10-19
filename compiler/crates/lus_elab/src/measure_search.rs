@@ -546,7 +546,14 @@ impl Walk<'_, '_> {
                 self.bound.push(name.sym);
             }
             Stmt::Expr(expr) => self.expr(expr, next),
-            Stmt::Write { value, .. } => self.expr(value, next),
+            // A name written here no longer reads what it read at the loop's
+            // head (`lang.md` 2.7).
+            Stmt::Write { target, value } => {
+                self.expr(value, next);
+                if let Expr::Name(name) = self.ctx.expr(target) {
+                    self.bound.push(name.sym);
+                }
+            }
             Stmt::Error | Stmt::Extern { .. } => {}
         }
     }

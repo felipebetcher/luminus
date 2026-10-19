@@ -247,6 +247,9 @@ pub struct Unifier {
     /// For each `Runtime` meta the elaborator announced, the local definitions
     /// that were in force where it was made.
     runtime: BTreeMap<MetaId, SavedDefs>,
+    /// The equations that wait at the end of the definition, as LUS2002
+    /// lists them, each with the metas it mentions.
+    reported: Vec<Postponed>,
 }
 
 impl Unifier {
@@ -261,6 +264,7 @@ impl Unifier {
         self.first_meta = cx.metas().count();
         self.postponed.clear();
         self.runtime.clear();
+        self.reported.clear();
     }
 
     /// Notes where a `Runtime` meta was made. The elaborator calls this for
@@ -469,7 +473,7 @@ impl Unifier {
     /// the solution of another meta too. None of these is a difference, so
     /// each one has no `found`.
     pub fn waiting_on(&self, meta: MetaId) -> Vec<Mismatch> {
-        self.postponed
+        self.reported
             .iter()
             .filter(|equation| equation.metas.contains(&meta))
             .map(|equation| *equation.mismatch(None))
@@ -484,21 +488,40 @@ impl Unifier {
     /// is reported either way. So an empty list under LUS2002 means either
     /// that no equation waits on that meta or that one could not be written
     /// out.
+    ///
+    /// An equation between two instances of one `type` is one equation for
+    /// each pair of arguments, since a `type` former gives two types that are
+    /// the same only at the same arguments (`lang.md` 2.4). So it is reported
+    /// as those, and each one that waits on the meta is listed: the two sides
+    /// of an `Eq` are two equations. A declared function is not taken apart,
+    /// since two calls of it may be equal at different arguments.
     fn record_waiting(&mut self, cx: &mut Cx) {
-        let waiting = std::mem::take(&mut self.postponed);
-        let mut out = Vec::with_capacity(waiting.len());
-        for mut equation in waiting {
-            let depth = equation.at.depth();
+        let mut out = Vec::with_capacity(self.postponed.len());
+        for equation in &self.postponed {
             let saved = cx.swap_defs(equation.defs.clone());
-            let mut metas = mentioned_metas(cx, depth, &equation.left).unwrap_or_default();
-            metas.extend(mentioned_metas(cx, depth, &equation.right).unwrap_or_default());
+            let mut todo = vec![(equation.left.clone(), equation.right.clone())];
+            while let Some((left, right)) = todo.pop() {
+                if let Some(parts) = former_parts(cx, &left, &right) {
+                    // The parts are taken from the end, so they go in reversed
+                    // to come out left to right.
+                    todo.extend(parts.into_iter().rev());
+                    continue;
+                }
+                let depth = equation.at.depth();
+                let mut metas = mentioned_metas(cx, depth, &left).unwrap_or_default();
+                metas.extend(mentioned_metas(cx, depth, &right).unwrap_or_default());
+                metas.sort();
+                metas.dedup();
+                out.push(Postponed {
+                    left,
+                    right,
+                    metas,
+                    ..equation.clone()
+                });
+            }
             let _ = cx.swap_defs(saved);
-            metas.sort();
-            metas.dedup();
-            equation.metas = metas;
-            out.push(equation);
         }
-        self.postponed = out;
+        self.reported = out;
     }
 
     // ---- the waiting equations ---------------------------------------------
@@ -686,6 +709,29 @@ fn pinned_parts(cx: &mut Cx, equation: &Postponed) -> Result<Option<Parts>, Core
         return Ok(None);
     }
     Ok(Some(parts))
+}
+
+/// The pairs of arguments of two instances of one `type` former, left to
+/// right, or `None` when the two values are not that.
+fn former_parts(cx: &mut Cx, left: &Value, right: &Value) -> Option<Parts> {
+    // `Eq(a, b)` is a call of the definition whose value is the `type`, so
+    // the two are forced all the way to the former.
+    let left = force(cx, left.clone()).ok()?;
+    let right = force(cx, right.clone()).ok()?;
+    match (left, right) {
+        (Value::TypeCon(left, left_args), Value::TypeCon(right, right_args))
+            if left == right && left_args.len() == right_args.len() =>
+        {
+            Some(
+                left_args
+                    .iter()
+                    .cloned()
+                    .zip(right_args.iter().cloned())
+                    .collect(),
+            )
+        }
+        _ => None,
+    }
 }
 
 /// The global a stuck or glued call is a call of, with what waits on it.

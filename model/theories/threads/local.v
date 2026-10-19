@@ -20,7 +20,7 @@ From iris.proofmode Require Import proofmode monpred.
 From iris.base_logic.lib Require Import ghost_var.
 From luminus.threads Require Export soundness.
 From luminus.gpfsl.logic Require Import lifting proofmode new_delete.
-From luminus Require Import builtin.
+From luminus Require Import builtin wide.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
@@ -93,31 +93,31 @@ End local.
 
 (** * A program *)
 
-(** Adds one to a cell, by a load and a store that are not atomic. *)
+(** Adds one to a [u64], by a load and a store that are not atomic. *)
 Definition bump : val :=
-  λ: ["d"], "d" <- !"d" + #1.
+  λ: ["d"], store_word ["d"; #8; load_int ["d"; #8; #0] + #1].
 
 (** One thread keeps the access to its cell in an invariant of its own,
     and opens it across the instructions of [bump]. *)
 Definition local_client : expr :=
-  let: "d" := new [ #1] in
-  "d" <- #0;;
+  let: "d" := new_at 8 [ #8] in
+  store_word ["d"; #8; #0];;
   Fork #☠;;
   bump ["d"];;
   bump ["d"];;
-  !"d".
+  load_int ["d"; #8; #0].
 
 Section client.
   Context `{!memG Σ, !atomicG Σ, !cellG Σ, !levGS Σ code}.
   Implicit Types (data : loc) (n : name) (tid : thread_id) (k : nat).
 
-  (** The whole access to a cell of an integer, with no stamp: a content
-      that depends on what the thread has seen. *)
+  (** The whole access to a [u64], with no stamp: a content that depends on
+      what the thread has seen. *)
   Definition cell_of data : code :=
-    PExist (λ z : Z, PAtom (TAccess CInt data (Some z) 1)).
+    PExist (λ z : Z, PAtom (TAccess CU64 data (Some z) 1)).
 
   Lemma cell_of_interp data :
-    interp mask (cell_of data) ⊣⊢ ∃ z : Z, access int data (Init z) 1.
+    interp mask (cell_of data) ⊣⊢ ∃ z : Z, access u64 data (Init z) 1.
   Proof. done. Qed.
 
   (** The invariant is open from the first instruction of [bump] to its
@@ -132,9 +132,9 @@ Section client.
     iDestruct (open_local with "Hi Hs Hm") as "(Hc & Ho & _ & Hm)"; [done..|].
     iDestruct (cell_of_interp with "Hc") as (z) "Hd".
     iApply vlwp_base; [done|].
-    wp_bind (!_)%E. wp_apply (read_one int with "Hd"); [done..|].
-    iIntros (w) "[%Hw Hd]". simpl in Hw. simplify_eq. wp_op.
-    wp_apply (store_one int _ _ _ _ (z + 1)%Z #(z + 1) with "[$Hd]"); [done..|].
+    wp_bind (load_int _). wp_apply (read_u64 with "Hd"); [done|].
+    iIntros "Hd". wp_op.
+    wp_apply (write_integer_mod 8 is_align_8 with "Hd"); [done|].
     iIntros "Hd". iApply "HΦ".
     iApply (close_local with "[Hd] Ho Hm"); [done|].
     iApply cell_of_interp. by iExists _.
@@ -144,11 +144,12 @@ Section client.
     root_mask 0 -∗ vlwp tid ⊤ local_client (λ _, True).
   Proof.
     iIntros "Hroot". rewrite /local_client.
-    vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin int with "[//]"); [done|]. iIntros (data) "[Hd _]".
+    vlwp_bind (new_at _ _). iApply vlwp_base; [done|].
+    wp_apply (local_begin u64 with "[//]"); [done|]. iIntros (data) "[Hd _]".
     vlwp_let.
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ 0%Z #0 with "[$Hd]"); [done..|].
+    vlwp_bind (store_word _). iApply vlwp_base; [done|].
+    wp_apply (write_integer false 8 is_align_8 _ _ _ _ 0%Z with "Hd");
+      [done|by apply in_width_u64, u64_byte|].
     iIntros "Hd". vlwp_seq.
     (* The invariant is made with the mask of the thread: no step. *)
     iDestruct (root_mask_mask 0 1 with "Hroot") as "[Hm Hroot]".
@@ -168,7 +169,7 @@ Section client.
     iDestruct (open_local with "Hi Hs Hm") as "(Hc & Ho & _ & Hm)"; [done|lia|].
     iDestruct (cell_of_interp with "Hc") as (z) "Hd".
     iApply vlwp_base; [done|].
-    wp_apply (read_one int with "Hd"); [done..|]. by iIntros (w) "_".
+    wp_apply (read_u64 with "Hd"); [done|]. by iIntros "_".
   Qed.
 End client.
 

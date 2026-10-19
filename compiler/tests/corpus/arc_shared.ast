@@ -305,106 +305,67 @@
             (name handle_or_end)
             (arg second
               (name spare_d))))
+        (expr
+          (call
+            (path
+              (name invariant)
+              give_mask)))
         (let
-          (ctor Ok
-            (fields
-              (field_pat value
-                (name first))))
+          (tuple
+            (field_pat running
+              (name first)))
           (call
             (path
               (name threads)
-              spawn)
+              start)
             (arg state
               (tuple
                 (arg handle
                   (name a))))
             (arg run
-              (name read_and_drop)))
-          (else
-            (branch
-              (ctor Error)
-              (block
-                (tail
-                  (match
-                    (call
-                      (name abort)
-                      (arg status
-                        (number 1)))))))))
+              (name read_and_drop))))
         (let
-          (ctor Ok
-            (fields
-              (field_pat value
-                (name second))))
+          (tuple
+            (field_pat running
+              (name second)))
           (call
             (path
               (name threads)
-              spawn)
+              start)
             (arg state
               (tuple
                 (arg handle
                   (name b))))
             (arg run
-              (name read_and_drop)))
-          (else
-            (branch
-              (ctor Error)
-              (block
-                (tail
-                  (match
-                    (call
-                      (name abort)
-                      (arg status
-                        (number 1)))))))))
+              (name read_and_drop))))
         (let
-          (ctor Ok
-            (fields
-              (field_pat value
-                (name third))))
+          (tuple
+            (field_pat running
+              (name third)))
           (call
             (path
               (name threads)
-              spawn)
+              start)
             (arg state
               (tuple
                 (arg handle
                   (name c))))
             (arg run
-              (name read_and_drop)))
-          (else
-            (branch
-              (ctor Error)
-              (block
-                (tail
-                  (match
-                    (call
-                      (name abort)
-                      (arg status
-                        (number 1)))))))))
+              (name read_and_drop))))
         (let
-          (ctor Ok
-            (fields
-              (field_pat value
-                (name fourth))))
+          (tuple
+            (field_pat running
+              (name fourth)))
           (call
             (path
               (name threads)
-              spawn)
+              start)
             (arg state
               (tuple
                 (arg handle
                   (name d))))
             (arg run
-              (name read_and_drop)))
-          (else
-            (branch
-              (ctor Error)
-              (block
-                (tail
-                  (match
-                    (call
-                      (name abort)
-                      (arg status
-                        (number 1)))))))))
+              (name read_and_drop))))
         (let
           (tuple
             (field_pat got
@@ -412,8 +373,8 @@
           (call
             (path
               (name threads)
-              join)
-            (arg thread
+              finish)
+            (arg running
               (name first))))
         (let
           (tuple
@@ -422,8 +383,8 @@
           (call
             (path
               (name threads)
-              join)
-            (arg thread
+              finish)
+            (arg running
               (name second))))
         (let
           (tuple
@@ -432,8 +393,8 @@
           (call
             (path
               (name threads)
-              join)
-            (arg thread
+              finish)
+            (arg running
               (name third))))
         (let
           (tuple
@@ -442,8 +403,8 @@
           (call
             (path
               (name threads)
-              join)
-            (arg thread
+              finish)
+            (arg running
               (name fourth))))
         (let
           (name total)
@@ -454,11 +415,6 @@
                 (name from_second))
               (name from_third))
             (name from_fourth)))
-        (expr
-          (call
-            (path
-              (name invariant)
-              give_mask)))
         (expr
           (call
             (name close_heap)))

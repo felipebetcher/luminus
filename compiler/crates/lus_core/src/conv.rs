@@ -957,7 +957,6 @@ impl Conversion<'_> {
     ) -> Result<Conv, CoreError> {
         let at = at.deeper()?;
         let same = match (left, right) {
-            (FormValue::Part(mine), FormValue::Part(theirs)) => mine == theirs,
             (FormValue::Bytes(mine), FormValue::Bytes(theirs))
             | (FormValue::Frozen(mine), FormValue::Frozen(theirs)) => mine == theirs,
             (FormValue::ConstantRef(mine), FormValue::ConstantRef(theirs))

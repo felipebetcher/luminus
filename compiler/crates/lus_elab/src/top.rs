@@ -820,6 +820,7 @@ fn define(
     if let Some(unknown) = has_unsolved_meta(ctx.cx(), term) {
         return Err(ElabError::Unsolved(unknown));
     }
+    no_mention_of_main(ctx, term)?;
     // The call of `memory.static` is no body: the definition is a cell, a
     // name with a type, and a call the checker runs writes no `const`
     // (`lang.md` 2.15).
@@ -880,6 +881,45 @@ fn define(
         mark_checker_function(ctx, global, written)?;
     }
     note_builtin(ctx, Builtin::Global(global));
+    Ok(())
+}
+
+/// LUS2041: a mention of `main` in a value. Nothing names `main` but its
+/// definition, itself included (`lang.md` 4.2): a call of it would give the
+/// tokens it starts with a second time, and a name of it as a value could be
+/// called. Every definition named `main` is the `main` of its program, as
+/// the body of one holds those tokens by its name (`lang.md` 4.2).
+fn no_mention_of_main(ctx: &mut Ctx, term: TermId) -> Elab<()> {
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![term];
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let store = ctx.cx().store();
+        let Some(node) = store.term(id) else {
+            continue;
+        };
+        if let Term::Global(global) = node
+            && ctx
+                .cx()
+                .signature()
+                .global(global)
+                .is_some_and(|decl| ctx.text_of(decl.name) == "main")
+        {
+            let loc = match store.origin(id) {
+                Some(origin) if !origin.is_checker() => ctx.loc(origin),
+                _ => ctx.definition_loc(),
+            };
+            return Err(ElabError::of(Diagnostic::new(
+                codes::MAIN_IS_NAMED,
+                loc,
+                "nothing calls `main`, itself included, and nothing names it but its definition",
+            )));
+        }
+        let children = lus_core::children::children(store, ctx.cx().signature(), node)?;
+        todo.extend(children.iter().map(|child| child.term));
+    }
     Ok(())
 }
 
@@ -1030,7 +1070,11 @@ fn value_of_definition(
         found = Some(ty);
         Ok(term)
     };
-    let term = crate::hoist::point(ctx, &[value], None, goal.as_ref(), &mut body)?;
+    // The value is a statement of its own: what its point binds in front is
+    // bound by its retry (`lang.md` 2.2, 2.7).
+    let term = crate::moves::statement(ctx, goal.as_ref(), &mut |ctx| {
+        crate::hoist::point(ctx, &[value], None, goal.as_ref(), &mut body)
+    })?;
     let Some(ty) = found else {
         return Err(ElabError::Core(lus_core::error::CoreError::BadId));
     };

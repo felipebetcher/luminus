@@ -119,14 +119,27 @@ pub fn check_lambda(
     let around = ctx.enter_body(tracked);
     // A lambda for a tracked function type counts its tokens wherever it
     // stands, though its type is of class `0` (`lang.md` 2.5): its binders
-    // and its body are in a position that is tracked.
-    let stood = match tracked {
+    // and its body are in a position that is tracked. A lambda given to a
+    // key is a code address the program calls, so its body runs
+    // (`lang.md` 2.15).
+    let keyed = runs
+        && ctx.position() == crate::ctx::Position::Erased
+        && ctx.erased_as() == crate::ctx::ErasedAs::Key;
+    let stood = match tracked || keyed {
         true => Some(ctx.set_position(crate::ctx::Position::Runtime)),
         false => None,
     };
+    let erased_as = ctx.erased_as();
     let made = binders(ctx, &closure, &list, &named, &plain, body, origin);
-    if let Some(stood) = stood {
-        ctx.set_position(stood);
+    match stood {
+        // Back in an erased position, for the reason it was erased for.
+        Some(crate::ctx::Position::Erased) => {
+            ctx.set_erased(erased_as);
+        }
+        Some(stood) => {
+            ctx.set_position(stood);
+        }
+        None => {}
     }
     ctx.leave_body(around);
     ctx.set_body_runs(ran);

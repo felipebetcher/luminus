@@ -1832,11 +1832,9 @@ pub fn is_value_form(
             | Term::Sort(..)
             | Term::Pi(..)
             | Term::TupleTy(..) => {}
-            // `m/n` where a `Part` is expected is one literal (`lang.md`
-            // 2.11), and `.ref` of a constant is an address the linker
-            // resolves (2.15).
-            Term::Form(id)
-                if matches!(store.form(id), Some(Form::Part(..) | Form::ConstantRef(_))) => {}
+            // `.ref` of a constant is an address the linker resolves
+            // (`lang.md` 2.15).
+            Term::Form(id) if matches!(store.form(id), Some(Form::ConstantRef(_))) => {}
             // An array literal of value forms is the value form of an array
             // (`lang.md` 2.15).
             Term::List(_, items) => {

@@ -55,7 +55,6 @@ use crate::conv::{ConvAt, ConvMode, NoSolving, convert};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, Unfolding, apply_at, close_body, force_at, force_at_with, global_value, open_telescope,
-    part_literal,
 };
 use crate::ids::{GlobalId, Lvl, Origin, TermId};
 use crate::integer::{IntegerType, Sign, Width, nat_at, sign_at, width_at};
@@ -91,6 +90,12 @@ pub struct Translated {
     /// type it is the reading of, and `None` for one that says what a
     /// truncated `sub` or a quotient means.
     pub guarded_from: Vec<Option<u32>>,
+    /// The facts of `problem.facts` that the negated goal left, with what
+    /// the heads it names mean. A search reads their component first
+    /// (`lang.md` 3.1). A fact that says what a head of a hypothesis means
+    /// is not one: it would pull a component that shares no atom with the
+    /// goal in front of the goal's own.
+    pub goal: Vec<u32>,
 }
 
 impl Translated {
@@ -155,12 +160,16 @@ pub fn translate(
     // The hypotheses come first so that the facts of the problem are read in
     // the order the scope was written, and the negated goal is what is left.
     run.read_hypotheses(cx, hypotheses)?;
+    let first = count(run.facts.len())?;
     let Some(read) = run.read_prop(cx, goal)? else {
         return Ok(Err(NotInFragment::Goal(why_not(cx, &run.builtins, goal)?)));
     };
     run.assert(cx, &read.negated())?;
+    let last = count(run.facts.len())?;
     run.state_built_in()?;
-    Ok(Ok(run.finish()?))
+    let mut translated = run.finish()?;
+    translated.goal = (first..last).collect();
+    Ok(Ok(translated))
 }
 
 /// The hypotheses in scope as a problem whose refutation proves the goal
@@ -387,6 +396,7 @@ impl<'a> Translation<'a> {
             facts: self.from_each,
             differ_from: self.differ_from,
             guarded_from,
+            goal: Vec::new(),
         })
     }
 
@@ -534,10 +544,10 @@ impl<'a> Translation<'a> {
             };
             return Ok(Some(Read { prop, negated }));
         }
-        let forced = force_at(cx, inner, 0)?;
-        // The orders of parts are declared and have no body, so the forced
-        // head still names them.
-        if let Some((id, args)) = global_call(&forced)
+        // The orders of parts are definitions by cross products, so they
+        // are read before anything unfolds them.
+        let folded = force_at_with(cx, inner.clone(), 0, Unfolding::No)?;
+        if let Some((id, args)) = global_call(&folded)
             && let [left, right] = args.as_ref()
         {
             if self.builtins.part_le == Some(id) {
@@ -549,6 +559,7 @@ impl<'a> Translation<'a> {
                 return Ok(Some(Read { prop, negated }));
             }
         }
+        let forced = force_at(cx, inner, 0)?;
         let Value::TypeCon(id, args) = forced else {
             return Ok(None);
         };
@@ -1312,13 +1323,12 @@ enum PartShape {
 /// Which row of the table a term of type `Part` falls in.
 ///
 /// A literal is looked for with the term unfolded, since a name can hide
-/// one, as for a term of type `Nat`. A call is read as it was written. The
-/// functions of parts are declared and have no body, and evaluation computes
-/// them on literals (`lang.md` 2.10), so a call that still stands has a side
-/// that is no literal.
+/// one, as for a term of type `Nat`, and a call of the functions of parts on
+/// literals computes to one (`lang.md` 2.10). Any other call is read as it
+/// was written, before its body unfolds.
 fn part_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<PartShape, CoreError> {
     let folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
-    if let Some(part) = part_literal(cx, &folded, 0)? {
+    if let Some(part) = crate::part::value(cx, &folded, 0)? {
         return Ok(PartShape::Literal(part));
     }
     if let Some((id, args)) = global_call(&folded) {
@@ -1337,10 +1347,10 @@ fn part_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<PartShape, 
         if builtins.part_of == Some(id)
             && let [left, right] = args.as_ref()
         {
-            if let Some(by) = part_literal(cx, left, 0)? {
+            if let Some(by) = crate::part::value(cx, left, 0)? {
                 return Ok(PartShape::Scaled(by, right.clone()));
             }
-            if let Some(by) = part_literal(cx, right, 0)? {
+            if let Some(by) = crate::part::value(cx, right, 0)? {
                 return Ok(PartShape::Scaled(by, left.clone()));
             }
             return Ok(PartShape::Product(
@@ -2118,7 +2128,7 @@ pub fn is_int(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreErro
 /// read as rationals above zero (`lang.md` 3.1).
 pub fn is_part(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
     Ok(match force_at(cx, ty.clone(), 0)? {
-        Value::Rigid(Head::Global(id), spine) => builtins.part == Some(id) && spine.is_empty(),
+        Value::TypeCon(id, args) => builtins.part == Some(id) && args.is_empty(),
         _ => false,
     })
 }

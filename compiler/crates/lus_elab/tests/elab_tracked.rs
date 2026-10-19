@@ -37,7 +37,8 @@ const MACHINE: &str = crate::machine!("pub one: u64 = 1;\n");
 /// values, and `Two` is a type of two constructors and no field.
 const TOKENS: &str = "pub extern Token: tracked Type;\n\
      pub extern Fact: 0 Type;\n\
-     pub extern Part: 0 Type;\n\
+     pub Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };\n\
+     pub Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };\n\
      pub extern Access: function (at: u64, part: Part) -> tracked Type;\n\
      pub extern make: tracked function () -> (token: Token);\n\
      pub extern take: tracked function (token: Token);\n\

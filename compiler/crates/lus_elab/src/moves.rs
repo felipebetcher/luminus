@@ -17,9 +17,10 @@ use lus_core::arith::rational::Rational;
 use lus_core::check::tokens::{CutPiece, Refused};
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, Lvl, Name, Origin, TermId};
+use lus_core::eval::{Unfolding, force_at_with};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId};
 use lus_core::term::{Form, Term, Written};
-use lus_core::value::{Closure, FormValue, Head, Lazy, Value};
+use lus_core::value::{Closure, Head, Lazy, UnfoldHead, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 
@@ -375,6 +376,17 @@ impl Move {
     }
 }
 
+/// What a retry handles beside a move.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Retries {
+    /// Only moves: a retry inside a statement, around what follows a part
+    /// bound in front.
+    Moves,
+    /// Moves, and the parts that the point of the statement binds in front
+    /// of it (`lang.md` 2.7): the retry of a statement.
+    Statement,
+}
+
 /// What `body` makes, with every move its requests ask written in front of
 /// it (`lang.md` 4.6). A request that needs a token in scope taken apart, a
 /// content forgotten, or a token cut, mended, split or joined stops the
@@ -385,51 +397,105 @@ impl Move {
 /// call that read is done: it is frozen again first.
 pub fn retried(ctx: &mut Ctx, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
     frozen_again(ctx, expected, &mut |ctx| {
-        retried_at(ctx, expected, &mut *body, 0)
+        retried_at(ctx, Some(expected), &mut *body, 0, Retries::Moves)
     })
 }
 
-fn retried_at(ctx: &mut Ctx, expected: &Value, body: Rest<'_>, moves: u32) -> Elab<TermId> {
-    if !crate::tokens::holds_any(ctx) && !crate::memory::addresses_are_values(ctx) {
+/// The one retry of a statement: [`retried`], and a part the point of the
+/// statement binds in front of it, a call that is no term or a block, a
+/// `match` or a loop inside an expression, stops the elaboration too, which
+/// is undone and done again with the part bound in front (`lang.md` 2.7).
+/// A statement with no type to go by, the value of a definition at the top
+/// level, holds no token and writes no move.
+pub fn statement(ctx: &mut Ctx, expected: Option<&Value>, body: Rest<'_>) -> Elab<TermId> {
+    let Some(expected) = expected else {
+        return retried_at(ctx, None, body, 0, Retries::Statement);
+    };
+    frozen_again(ctx, expected, &mut |ctx| {
+        retried_at(ctx, Some(expected), &mut *body, 0, Retries::Statement)
+    })
+}
+
+fn retried_at(
+    ctx: &mut Ctx,
+    expected: Option<&Value>,
+    body: Rest<'_>,
+    moves: u32,
+    retries: Retries,
+) -> Elab<TermId> {
+    if retries == Retries::Moves
+        && !crate::tokens::holds_any(ctx)
+        && !crate::memory::addresses_are_values(ctx)
+    {
         return body(ctx);
     }
-    let checkpoint = ctx.checkpoint();
-    let changes = ctx.changes_mark();
-    // A request that waits from the statement before is answered inside
-    // `body`: its node is written again each time `body` is.
-    let waiting: Vec<(TermId, Option<Term>, Origin)> = ctx
-        .waiting_requests()
-        .iter()
-        .map(|request| {
-            (
-                request.node,
-                ctx.cx().store().term(request.node),
-                request.origin,
-            )
-        })
-        .collect();
-    let mut made = match body(ctx) {
-        Err(ElabError::Move(made)) => made,
-        other => return other,
-    };
-    if moves >= MAX_MOVES {
-        return Err(at_the_most_moves(made.error()));
+    loop {
+        let checkpoint = ctx.checkpoint();
+        let changes = ctx.changes_mark();
+        // A request that waits from the statement before is answered inside
+        // `body`: its node is written again each time `body` is.
+        let waiting: Vec<(TermId, Option<Term>, Origin)> = ctx
+            .waiting_requests()
+            .iter()
+            .map(|request| {
+                (
+                    request.node,
+                    ctx.cx().store().term(request.node),
+                    request.origin,
+                )
+            })
+            .collect();
+        let mut made = match (body(ctx), expected) {
+            (Err(ElabError::Move(made)), Some(_)) => made,
+            (Err(ElabError::Bind(mut unbound)), _) if retries == Retries::Statement => {
+                // A part bound already that still stands nowhere is its own
+                // error, and no statement around this one binds it.
+                if !unbound.owned || ctx.binds_first(unbound.call) {
+                    unbound.owned = false;
+                    return Err(ElabError::Bind(unbound));
+                }
+                ctx.rewind(checkpoint);
+                ctx.changes_back(changes);
+                put_back(ctx, waiting);
+                ctx.bind_first(unbound.call);
+                continue;
+            }
+            (other, _) => return other,
+        };
+        let Some(expected) = expected else {
+            return Err(ElabError::Move(made));
+        };
+        if moves >= MAX_MOVES {
+            return Err(at_the_most_moves(made.error()));
+        }
+        // The request stands in what is undone, and its place with it: the
+        // move is written at the same place of the source.
+        let at = ctx.loc(made.at);
+        ctx.rewind(checkpoint);
+        ctx.changes_back(changes);
+        made.at = ctx.origin_of_span(at.span);
+        put_back(ctx, waiting);
+        // What the move brings into scope is a candidate for a request that
+        // waits, too.
+        ctx.requests_see_from(ctx.locals_len());
+        return moved(
+            ctx,
+            *made,
+            expected,
+            body,
+            (moves.saturating_add(1), retries),
+        );
     }
-    // The request stands in what is undone, and its place with it: the
-    // move is written at the same place of the source.
-    let at = ctx.loc(made.at);
-    ctx.rewind(checkpoint);
-    ctx.changes_back(changes);
-    made.at = ctx.origin_of_span(at.span);
+}
+
+/// Writes again the nodes of the requests that waited, as they were before
+/// an elaboration that is undone.
+fn put_back(ctx: &mut Ctx, waiting: Vec<(TermId, Option<Term>, Origin)>) {
     for (node, term, origin) in waiting {
         if let Some(term) = term {
             ctx.cx_mut().store_mut().overwrite(node, term, origin);
         }
     }
-    // What the move brings into scope is a candidate for a request that
-    // waits, too.
-    ctx.requests_see_from(ctx.locals_len());
-    moved(ctx, *made, expected, body, moves.saturating_add(1))
 }
 
 /// Writes a move around `body`, which is elaborated again under it.
@@ -440,12 +506,18 @@ fn retried_at(ctx: &mut Ctx, expected: &Value, body: Rest<'_>, moves: u32) -> El
 /// record is. Such a move is asked before `body` is reached, so it belongs
 /// to this scope and not to a statement around it: the mend is undone, the
 /// move is written first, and `body` asks the mend again under it.
-fn moved(ctx: &mut Ctx, made: Move, expected: &Value, body: Rest<'_>, moves: u32) -> Elab<TermId> {
+fn moved(
+    ctx: &mut Ctx,
+    made: Move,
+    expected: &Value,
+    body: Rest<'_>,
+    (moves, retries): (u32, Retries),
+) -> Elab<TermId> {
     // A token taken apart or a content forgotten is written as a pattern
     // binding or a call is, and the statement is elaborated again under
     // it as it stands.
     if let Kind::Open { .. } | Kind::Forget { .. } = made.kind {
-        let mut again = |ctx: &mut Ctx| retried_at(ctx, expected, &mut *body, moves);
+        let mut again = |ctx: &mut Ctx| retried_at(ctx, Some(expected), &mut *body, moves, retries);
         return write_move(ctx, &made, expected, &mut again);
     }
     // A token that came into scope inside what was undone is gone: the
@@ -456,7 +528,7 @@ fn moved(ctx: &mut Ctx, made: Move, expected: &Value, body: Rest<'_>, moves: u32
         // not stated: the statement is read again without it.
         if let Kind::Pair { fact, of, .. } = &made.kind {
             crate::facts::decline(ctx, *fact, of);
-            return retried_at(ctx, expected, body, moves);
+            return retried_at(ctx, Some(expected), body, moves, retries);
         }
         return Err(ElabError::Move(Box::new(made)));
     }
@@ -472,7 +544,7 @@ fn moved(ctx: &mut Ctx, made: Move, expected: &Value, body: Rest<'_>, moves: u32
         }
     }
     crate::memory::pieces_changed(ctx, &cut);
-    let mut again = |ctx: &mut Ctx| retried_at(ctx, expected, &mut *body, moves);
+    let mut again = |ctx: &mut Ctx| retried_at(ctx, Some(expected), &mut *body, moves, retries);
     if !matches!(made.kind, Kind::Mend(_)) || moves >= MAX_MOVES {
         return make(ctx, &made, expected, &mut again);
     }
@@ -491,7 +563,13 @@ fn moved(ctx: &mut Ctx, made: Move, expected: &Value, body: Rest<'_>, moves: u32
     ctx.rewind(checkpoint);
     ctx.changes_back(changes);
     first.at = ctx.origin_of_span(at.span);
-    moved(ctx, *first, expected, body, moves.saturating_add(1))
+    moved(
+        ctx,
+        *first,
+        expected,
+        body,
+        (moves.saturating_add(1), retries),
+    )
 }
 
 /// Writes one move around what `body` makes. Nothing is frozen again
@@ -1116,7 +1194,7 @@ fn mend(
                 return Err(made.error());
             };
             // The addresses of the fields do not depend on the part.
-            let part = lus_core::check::tokens::whole();
+            let part = lus_core::check::tokens::whole(ctx.cx())?;
             (Taken::Device, None, cell, at.clone(), part)
         }
     };
@@ -1715,25 +1793,33 @@ fn decided_now(ctx: &mut Ctx, given: &crate::call::Given, origin: Origin, place:
 /// `held` is not known to be more.
 pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value>> {
     let literal = |ctx: &mut Ctx, value: &Value| -> Elab<Option<Rational>> {
-        Ok(match ctx.force(value)? {
-            Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &*form {
-                FormValue::Part(part) => Some(part.clone()),
-                _ => None,
-            },
-            _ => None,
-        })
+        Ok(lus_core::part::value(ctx.cx(), value, 0)?)
     };
     if let (Some(asked), Some(here)) = (literal(ctx, wanted)?, literal(ctx, held)?) {
         let rest = here.add(&asked.negate());
-        return Ok(rest
-            .is_positive()
-            .then(|| lus_core::eval::form_value(FormValue::Part(rest))));
+        let builtins = *ctx.cx().signature().builtins();
+        return Ok(lus_core::part::of_rational(&builtins, &rest));
     }
+    // The functions of parts are read as they are called, before they
+    // unfold.
+    let call = |ctx: &Ctx, value: &Value, id: Option<GlobalId>| -> Elab<Option<Vec<Value>>> {
+        let folded = force_at_with(ctx.cx(), value.clone(), 0, Unfolding::No)?;
+        Ok(match folded {
+            Value::Rigid(Head::Global(found), spine)
+            | Value::Unfold(UnfoldHead::Global(found), spine, _)
+                if Some(found) == id =>
+            {
+                match spine.as_slice() {
+                    [lus_core::value::Elim::App(args)] => Some(args.to_vec()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+    };
     let part_sum = ctx.cx().signature().builtins().part_sum;
-    if let Value::Rigid(Head::Global(id), spine) = ctx.force(held)?
-        && Some(id) == part_sum
-        && let [lus_core::value::Elim::App(args)] = spine.as_slice()
-        && let [one, other] = args.as_ref()
+    if let Some(args) = call(ctx, held, part_sum)?
+        && let [one, other] = args.as_slice()
     {
         if crate::call::converts_as_is(ctx, wanted, one)? {
             return Ok(Some(other.clone()));
@@ -1744,10 +1830,8 @@ pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value
     }
     // The half of what is held leaves the other half.
     let part_half = ctx.cx().signature().builtins().part_half;
-    if let Value::Rigid(Head::Global(id), spine) = ctx.force(wanted)?
-        && Some(id) == part_half
-        && let [lus_core::value::Elim::App(args)] = spine.as_slice()
-        && let [whole] = args.as_ref()
+    if let Some(args) = call(ctx, wanted, part_half)?
+        && let [whole] = args.as_slice()
         && crate::call::converts_as_is(ctx, whole, held)?
     {
         return Ok(Some(wanted.clone()));
@@ -1896,12 +1980,11 @@ fn split(
         Some((first, second)) => (first.clone(), second.clone()),
         None => {
             let half = applied(ctx, part_half, vec![held.clone()])?;
-            let half = ctx.force(&half)?;
+            let half = lus_core::part::computed(ctx.cx(), half, 0)?;
             (half.clone(), half)
         }
     };
-    let part_ty = ctx.add(Term::Global(part), origin);
-    let part_ty = ctx.eval(part_ty)?;
+    let part_ty = Value::TypeCon(part, std::rc::Rc::from(Vec::new()));
     let mut entries = vec![
         ("p", Entry::Term(ctx.quote(&first)?, part_ty.clone())),
         ("q", Entry::Term(ctx.quote(&second)?, part_ty)),
@@ -1973,7 +2056,6 @@ fn join(
     let floor = ctx.request_floor();
     let called = crate::call::apply_named(ctx, join, &entries, origin, by)?;
     crate::tokens::settle_statement(ctx, floor)?;
-    // The sum of two literals is a literal.
     let result = ctx.force(&called.result)?;
     crate::tokens::used_by(ctx, left_path, loc, by);
     crate::tokens::used_by(ctx, right_path, loc, by);

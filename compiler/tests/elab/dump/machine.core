@@ -51,6 +51,12 @@ extern nat_inj erased : function (width: Width, a: Integer(Unsigned, width), b: 
 roles nat_inj(width implicit, a implicit, b implicit, same positional)
 extern int_inj erased : function (width: Width, a: Integer(Signed, width), b: Integer(Signed, width), same: Eq(Int, int(Signed, width, a), int(Signed, width, b))) -> Eq(Integer(Signed, width), a, b)
 roles int_inj(width implicit, a implicit, b implicit, same positional)
+nonneg_inj erased : function (x: Nat, y: Nat, same: Eq(Int, NonNeg(x), NonNeg(y))) -> Eq(Nat, x, y)
+roles nonneg_inj(x implicit, y implicit, same positional)
+nonneg_inj = function (x: Nat, y: Nat, same: Eq(Int, NonNeg(x), NonNeg(y))) { cong(Int, Nat, function (x'1: Int) { magnitude(x'1); }, NonNeg(x), NonNeg(y), same); }
+integer_inj erased : function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width), same: Eq(Int, int(sign, width, a), int(sign, width, b))) -> Eq(Integer(sign, width), a, b)
+roles integer_inj(sign implicit, width implicit, a implicit, b implicit, same positional)
+integer_inj = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width), same: Eq(Int, int(sign, width, a), int(sign, width, b))) { match sign as _ return Eq(Integer(sign, width), a, b) { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => { numbers: Eq(Int, NonNeg(nat(width, a)), NonNeg(nat(width, b))) = trans(Int, NonNeg(nat(width, a)), int(sign, width, b), NonNeg(nat(width, b)), trans(Int, NonNeg(nat(width, a)), int(Unsigned, width, a), int(sign, width, b), sym(Int, int(Unsigned, width, a), NonNeg(nat(width, a)), int_nat(width, a)), same), int_nat(width, b)); nat_inj(width, a, b, nonneg_inj(nat(width, a), nat(width, b), numbers)); }, Signed with (_: 0 Eq(Sign, sign, Signed)) => int_inj(width, a, b, same), }; }
 pattern erased : function (sign: Sign, width: Width, x: Integer(sign, width)) -> Nat
 roles pattern(sign implicit, width implicit, x positional)
 pattern = function (sign: Sign, width: Width, x: Integer(sign, width)) { match sign as _ return Nat { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => nat(width, x), Signed with (_: 0 Eq(Sign, sign, Signed)) => int_mod(int(Signed, width, x), pow2(bits(width))), }; }

@@ -462,6 +462,148 @@
             (name a))
           (arg
             (name b)))))))
+(def (pub) nonneg_inj
+  (function
+    (binder x
+      (type
+        (name Nat)))
+    (binder y
+      (type
+        (name Nat)))
+    (binder same
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (path
+                (name Int)
+                NonNeg)
+              (arg
+                (name x))))
+          (arg
+            (call
+              (path
+                (name Int)
+                NonNeg)
+              (arg
+                (name y)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name x))
+        (arg
+          (name y))))
+    (body
+      (block
+        (tail
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name v))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name magnitude)
+                        (arg
+                          (name v))))))))
+            (arg
+              (name same))))))))
+(def (pub) integer_inj
+  (function
+    (binder sign
+      (type
+        (name Sign)))
+    (binder width
+      (type
+        (name Width)))
+    (binder a
+      (type
+        (call
+          (name Integer)
+          (arg
+            (name sign))
+          (arg
+            (name width)))))
+    (binder b
+      (type
+        (call
+          (name Integer)
+          (arg
+            (name sign))
+          (arg
+            (name width)))))
+    (binder same
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name int)
+              (arg
+                (name a))))
+          (arg
+            (call
+              (name int)
+              (arg
+                (name b)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name a))
+        (arg
+          (name b))))
+    (body
+      (block
+        (tail
+          (match
+            (name sign)
+            (branch
+              (ctor Unsigned)
+              (block
+                (let
+                  (name numbers)
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name trans)
+                        (arg
+                          (call
+                            (name sym)
+                            (arg
+                              (call
+                                (name int_nat)
+                                (arg
+                                  (name a))))))
+                        (arg
+                          (name same))))
+                    (arg
+                      (call
+                        (name int_nat)
+                        (arg
+                          (name b))))))
+                (tail
+                  (call
+                    (name nat_inj)
+                    (arg
+                      (call
+                        (name nonneg_inj)
+                        (arg
+                          (name numbers))))))))
+            (branch
+              (ctor Signed)
+              (block
+                (tail
+                  (call
+                    (name int_inj)
+                    (arg
+                      (name same))))))))))))
 (def (pub) pattern
   (function
     (binder sign
