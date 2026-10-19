@@ -470,3 +470,30 @@ s = stack();
     );
     assert_eq!(value_of(&computed, "stack()"), "3");
 }
+
+#[test]
+fn the_cell_of_a_local_ends_at_the_end_of_its_scope() {
+    // Each turn takes a local of a thousand cells apart: twenty thousand
+    // turns would hold twenty million cells, past the bound of the checker's
+    // memory, if the cell of a turn did not end with it.
+    let (errors, computed) = own("(Ref) = std.memory;
+
+big: Array(u64, 1000) = [0; 1000];
+
+churn = function () -> const u64 {
+    loop (i: u64 = 0, last: u64 = 0) {
+        .Yes = i < 20000 else {
+            .No { last }
+        };
+        cells: Array(u64, 1000) = big;
+        mut cells[3] = i;
+        got = cells[3];
+        self(i = i + 1, last = got)
+    }
+};
+
+s = churn();
+");
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "churn()"), "19999");
+}

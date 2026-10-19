@@ -738,6 +738,7 @@ impl<'c, 's> Run<'c, 's> {
                 }
                 Term::Let(id) => {
                     let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
+                    self.end_of_let(&vars, data.value)?;
                     let slot = if let Some(cell) = self.cell_of_let(&vars, data.value, data.ty)? {
                         cell
                     } else if self.waits(data.written, data.ty, &vars)? {
@@ -847,6 +848,22 @@ impl<'c, 's> Run<'c, 's> {
         let cell = self.lazy(vars, cell)?;
         let env = self.env_for(vars, ty)?;
         Ok(Some(Slot::Ready(self.new_cell(env, cell, ty)?)))
+    }
+
+    /// The end of the cell of a local, when the value of a binding is one:
+    /// the cell leaves the checker's memory (`lang.md` 2.10 and 2.15). The
+    /// binding itself is taken as any other.
+    #[inline(never)]
+    fn end_of_let(&mut self, vars: &Vars, value: TermId) -> Result<(), Stop> {
+        let Some(Term::Form(form)) = self.cx.store().term(value) else {
+            return Ok(());
+        };
+        let Some(crate::term::Form::End(frame, _)) = self.cx.store().form(form) else {
+            return Ok(());
+        };
+        let frame = self.eval(vars, frame)?;
+        let frame = self.whnf(frame)?;
+        self.end_frame(&frame)
     }
 
     /// `[a, b]` that runs: the list of its elements, each one run.

@@ -20,9 +20,12 @@
 //!
 //! **A cell holds a value, not bytes.** It is empty, or it holds one value,
 //! or, once a place inside it was read or written, a content for each field
-//! or for each element. `free` and `free_array` take a cell out of the
-//! memory. `retype` and the views of a value as bytes have no
+//! or for each element. `retype` and the views of a value as bytes have no
 //! equation here, and a `const` that reaches one is stuck at it.
+//!
+//! **A cell ends.** The end of the cell of a local, `free` and `free_array`
+//! take it out of the memory, and what it held no longer counts against the
+//! bound.
 
 use std::collections::BTreeMap;
 
@@ -79,6 +82,8 @@ pub(super) struct Memory {
     symbols: u32,
     /// Each cell alive, by the number of its address.
     cells: BTreeMap<u32, Cell>,
+    /// The cell each frame mark ends, by the number of the mark.
+    frames: BTreeMap<u32, u32>,
     /// How many contents the cells hold, counted against the limit.
     held: u64,
 }
@@ -308,11 +313,24 @@ impl Run<'_, '_> {
     /// `ty` the type of the three, a term read in `env`.
     pub(super) fn new_cell(&mut self, env: Env, cell: Value, ty: TermId) -> Result<Value, Stop> {
         self.step()?;
-        let (_, at) = self.make_cell(cell, Content::Empty)?;
+        let (number, at) = self.make_cell(cell, Content::Empty)?;
         let (_, access) = self.symbol()?;
-        let (_, frame) = self.symbol()?;
+        let (frame_number, frame) = self.symbol()?;
+        self.memory.frames.insert(frame_number, number);
         let ty = Lazy::new(move |cx, depth| eval::eval_at(cx, &env, ty, depth));
         Ok(Value::Tuple(ty, Args::from(vec![at, access, frame])))
+    }
+
+    /// The end of the cell of a local, by its frame mark (`lang.md` 2.10).
+    /// A mark the run did not make ends nothing it holds.
+    pub(super) fn end_frame(&mut self, frame: &Value) -> Result<(), Stop> {
+        let Some(mark) = number_of_symbol(frame) else {
+            return Ok(());
+        };
+        if let Some(number) = self.memory.frames.remove(&mark) {
+            self.end_cell(number)?;
+        }
+        Ok(())
     }
 
     /// What a call of `checker_heap` or `close_checker_heap` gives (`lang.md`
@@ -1246,14 +1264,17 @@ impl Run<'_, '_> {
     }
 
     /// The list of `count` times `item`. It is as long as the source says,
-    /// so it is counted against the limit of the memory.
+    /// so it has to fit in what the memory has left.
     pub(super) fn repeated(
         &mut self,
         elem: Value,
         item: Value,
         count: usize,
     ) -> Result<Value, Stop> {
-        self.hold(u64::try_from(count).map_err(|_| Stop::CutShort)?)?;
+        let count_held = u64::try_from(count).map_err(|_| Stop::CutShort)?;
+        if self.memory.held.saturating_add(count_held) > CELL_LIMIT {
+            return Err(Stop::CutShort);
+        }
         self.list_of(elem, vec![item; count])
     }
 }
