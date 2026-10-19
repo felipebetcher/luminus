@@ -584,8 +584,9 @@ more copy. M3 and M7 remove copies that stand today.
 
 ## Optimization, last
 
-After every feature works. Each adds code special to a case, for time or
-for comfort.
+The next round's, by the owner's decision (2026-10-19). This round keeps
+only what deletes code or stops needless work with no new path. Each item
+below adds code special to a case, for time or for comfort.
 
 - **Time.** The check of the library: 12 s against 1 s, almost all in
   "types and holes". The cost of a statement grows with the scope (160
