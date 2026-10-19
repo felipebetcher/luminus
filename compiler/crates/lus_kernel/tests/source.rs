@@ -1026,3 +1026,21 @@ fn a_hole_of_no_mask_is_decided_by_looking_at_the_type() {
         Vec::new(),
     );
 }
+
+#[test]
+fn a_family_of_facts_is_read_at_the_instance_its_result_matches() {
+    // `lang.md` 3, "The `decided` term": `each` says `Splits(F(k))` for
+    // every `k`, and the part asked is `F(.Succ(k))`.
+    assert_eq!(
+        kernel_says_over_the_library(
+            "g = function (F: function (n: Nat) -> Type, each: function (n: Nat) -> Splits(F(n)),\n\
+             \x20   k: Nat) -> Splits((a: u64, x: F(.Succ(k)))) { _ };\n\
+             h = function (F: function (n: Nat) -> tracked Type,\n\
+             \x20   each: function (n: Nat) -> Objective(F(n)), k: Nat)\n\
+             \x20   -> Objective((a: 0 u64, x: F(k))) { _ };\n\
+             m = function (F: function (n: Nat) -> Type, each: function (n: Nat) -> NoMask(F(n)),\n\
+             \x20   k: Nat) -> NoMask((a: u64, x: F(k))) { _ };\n",
+        ),
+        Vec::new(),
+    );
+}

@@ -19,8 +19,10 @@
 //! what it takes apart. A reach that does not end stops at `MAX_OPEN`, a
 //! limit of the compiler (3.6), which is a refusal.
 
+use std::collections::BTreeMap;
+
 use lus_core::check::Kind;
-use lus_core::ids::{Class, GlobalId, MatchId, Origin, TypeConId};
+use lus_core::ids::{Class, GlobalId, Lvl, MatchId, Origin, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::Written;
 
@@ -468,7 +470,6 @@ impl<'f> Walk<'f> {
         ty: &Value,
         normal: &Value,
     ) -> Result<bool, Refusal> {
-        type Said = fn(&mut Kernel, &Value) -> Result<Option<Value>, Refusal>;
         let (known, said): (&[Value], Said) = match self.judgment {
             Judgment::Objective(known) => (known, objective::objective_of),
             Judgment::NoMask(known) => (known, no_mask_of),
@@ -496,16 +497,181 @@ impl<'f> Walk<'f> {
                 return Ok(true);
             }
         };
-        // A fact in scope says it of that very type.
+        // A fact in scope says it of that very type, or of a family of
+        // types at the instance that is this one.
         for fact in known {
-            if let Some(of) = said(kernel, fact)?
-                && (conv(kernel, cx.depth(), &of, ty)? || conv(kernel, cx.depth(), &of, normal)?)
-            {
+            if says(kernel, cx, fact, said, &[ty, normal])? {
                 return Ok(true);
             }
         }
         Ok(false)
     }
+}
+
+/// What a judgment says of a fact: `X` when the fact is `J(X)`.
+type Said = fn(&mut Kernel, &Value) -> Result<Option<Value>, Refusal>;
+
+/// True when the fact of type `fact` says the judgment of `said` of the part
+/// of a type that `parts` are forms of, read under `cx` (`lang.md` 3, "The
+/// `decided` term"). A fact `J(X)` says it of `X`. A fact that is a function
+/// type ending in one says it at an instance: its result is matched against
+/// the part, with its parameters as the unknowns, and the instance found
+/// has to convert to the part.
+fn says(
+    kernel: &mut Kernel,
+    cx: &Context,
+    fact: &Value,
+    said: Said,
+    parts: &[&Value],
+) -> Result<bool, Refusal> {
+    let base = cx.depth();
+    let mut inner = cx.clone();
+    let mut result = fact.clone();
+    let of = loop {
+        if let Some(of) = said(kernel, &result)? {
+            break of;
+        }
+        let normal = whnf(kernel, &result)?;
+        let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
+            return Ok(false);
+        };
+        let (deeper, vars) = class::open_binders(kernel, &inner, telescope)?;
+        result = open(kernel, closure, &vars, Origin::CHECKER)?;
+        inner = deeper;
+    };
+    for part in parts {
+        let mut found = BTreeMap::new();
+        if !fit(kernel, inner.depth(), base, &of, part, &mut found, true)? {
+            continue;
+        }
+        let instance = eval::substitute(kernel, &of, &found)?;
+        if conv(kernel, inner.depth(), &instance, part)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Matches `pattern` against `target`: each variable at or above `base`
+/// with no spine is an unknown, bound in `found` to what stands at its place
+/// in `target`. Two applications of one head are matched argument by
+/// argument; where they do not fit, both are computed once (`unfold`) and
+/// matched again. Under `depth` variables.
+fn fit(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    base: Lvl,
+    pattern: &Value,
+    target: &Value,
+    found: &mut BTreeMap<Lvl, Value>,
+    unfold: bool,
+) -> Result<bool, Refusal> {
+    let pattern = eval::substitute(kernel, pattern, found)?;
+    if let ValueKind::Var(lvl, spine) = pattern.kind()
+        && spine.is_empty()
+        && *lvl >= base
+    {
+        found.insert(*lvl, target.clone());
+        return Ok(true);
+    }
+    if conv(kernel, depth, &pattern, target)? {
+        return Ok(true);
+    }
+    enter(kernel, Origin::CHECKER)?;
+    let fitted = fit_heads(kernel, depth, base, &pattern, target, found);
+    leave(kernel);
+    if fitted? {
+        return Ok(true);
+    }
+    if !unfold {
+        return Ok(false);
+    }
+    let pattern_normal = whnf(kernel, &pattern)?;
+    let target_normal = whnf(kernel, target)?;
+    if pattern_normal.address() == pattern.address() && target_normal.address() == target.address()
+    {
+        return Ok(false);
+    }
+    fit(
+        kernel,
+        depth,
+        base,
+        &pattern_normal,
+        &target_normal,
+        found,
+        false,
+    )
+}
+
+/// [`fit`] of two values of one head, argument by argument.
+fn fit_heads(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    base: Lvl,
+    pattern: &Value,
+    target: &Value,
+    found: &mut BTreeMap<Lvl, Value>,
+) -> Result<bool, Refusal> {
+    let pairs: Vec<(Value, Value)> = match (pattern.kind(), target.kind()) {
+        (ValueKind::Var(left, left_spine), ValueKind::Var(right, right_spine)) if left == right => {
+            match spine_pairs(left_spine, right_spine) {
+                Some(pairs) => pairs,
+                None => return Ok(false),
+            }
+        }
+        (ValueKind::Global(left, left_spine), ValueKind::Global(right, right_spine))
+            if left == right =>
+        {
+            match spine_pairs(left_spine, right_spine) {
+                Some(pairs) => pairs,
+                None => return Ok(false),
+            }
+        }
+        (ValueKind::TypeCon(left, left_args), ValueKind::TypeCon(right, right_args))
+            if left == right && left_args.len() == right_args.len() =>
+        {
+            left_args
+                .iter()
+                .cloned()
+                .zip(right_args.iter().cloned())
+                .collect()
+        }
+        (ValueKind::Ctor(left, left_args), ValueKind::Ctor(right, right_args))
+            if left == right && left_args.len() == right_args.len() =>
+        {
+            left_args
+                .iter()
+                .cloned()
+                .zip(right_args.iter().cloned())
+                .collect()
+        }
+        _ => return Ok(false),
+    };
+    for (left, right) in &pairs {
+        if !fit(kernel, depth, base, left, right, found, true)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The arguments of two spines of applications, pair by pair; `None` when
+/// they differ in shape or hold anything but applications.
+fn spine_pairs(left: &[Elim], right: &[Elim]) -> Option<Vec<(Value, Value)>> {
+    if left.len() != right.len() {
+        return None;
+    }
+    let mut pairs = Vec::new();
+    for (left, right) in left.iter().zip(right) {
+        let (Elim::App(left), Elim::App(right)) = (left, right) else {
+            return None;
+        };
+        if left.len() != right.len() {
+            return None;
+        }
+        pairs.extend(left.iter().cloned().zip(right.iter().cloned()));
+    }
+    Some(pairs)
 }
 
 /// `S` when `fact` is `NoMask(S)`.
