@@ -1193,7 +1193,8 @@ pub(crate) fn whnf_to(
 
 /// True when `whnf` could change the head of `value`: a call of a transparent
 /// global with a body, a call of a builtin that a literal rule computes or of
-/// a machine extern that has an equation, or a
+/// a machine extern that has an equation, a call of `length` or
+/// `content_at`, which compute on a closed repeat, or a
 /// transparent `Fix` that is called or is a loop with no binder. Conversion
 /// never calls two such values different without unfolding them.
 pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
@@ -1203,6 +1204,7 @@ pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
                 || (builtin(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
                 || (machine(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
                 || (layout_primitive(kernel, *id) && matches!(spine.first(), Some(Elim::App(_))))
+                || (reads_repeat(kernel, *id) && matches!(spine.first(), Some(Elim::App(_))))
         }
         ValueKind::Fix(id, _, spine) => {
             kernel
@@ -1274,6 +1276,8 @@ pub(crate) fn unfold_once(kernel: &mut Kernel, value: &Value) -> Result<Option<V
             } else if let Some(computed) = literal_rule(kernel, *id, spine)? {
                 computed
             } else if let Some(computed) = layout_rule(kernel, *id, spine)? {
+                computed
+            } else if let Some(computed) = repeat_rule(kernel, *id, spine)? {
                 computed
             } else {
                 match unfold_global(kernel, *id, spine)? {
@@ -1477,6 +1481,102 @@ fn layout_rule(
         Some(computed) => replay(kernel, computed, rest, Origin::CHECKER).map(Some),
         None => Ok(None),
     }
+}
+
+/// A call of `length` or `content_at` of the prelude with its list read
+/// first, as both bodies read it, and no further than a call of
+/// `replicate`. A closed `replicate(n, e)` is kept as that call and its `n`
+/// cells are never made (`lang.md` 2.11): `length` of it is `n`, and
+/// `content_at` of it at a closed index is `e` below `n` and `.Uninit` from
+/// `n` on, each in one step, with the rest of the spine run on the result.
+/// On any other list the call unfolds through its body with the list as it
+/// was read, so the list is not read twice. `None` when the global is
+/// neither, or is not given all its arguments.
+fn repeat_rule(
+    kernel: &mut Kernel,
+    id: GlobalId,
+    spine: &[Elim],
+) -> Result<Option<Value>, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let Some(replicate) = builtins.replicate else {
+        return Ok(None);
+    };
+    let reads_index = if builtins.length == Some(id) {
+        false
+    } else if builtins.content_at == Some(id) {
+        true
+    } else {
+        return Ok(None);
+    };
+    let Some((Elim::App(args), rest)) = spine.split_first() else {
+        return Ok(None);
+    };
+    let (of, list, index) = match (reads_index, args.as_slice()) {
+        (false, [of, list]) => (of, list, None),
+        (true, [of, list, index]) => (of, list, Some(index)),
+        _ => return Ok(None),
+    };
+    let list = whnf_to(kernel, list, &[Some(replicate)])?;
+    if let Some(computed) = of_repeat(kernel, replicate, of, &list, index)? {
+        step(kernel, Origin::CHECKER)?;
+        return replay(kernel, computed, rest, Origin::CHECKER).map(Some);
+    }
+    let mut read = args.clone();
+    if let Some(slot) = read.get_mut(1) {
+        *slot = list;
+    }
+    let mut spine = vec![Elim::App(read)];
+    spine.extend(rest.iter().cloned());
+    unfold_global(kernel, id, &spine)
+}
+
+/// True for `length` and `content_at`, which compute on a closed repeat
+/// with or without a body (`lang.md` 2.11).
+fn reads_repeat(kernel: &Kernel, id: GlobalId) -> bool {
+    let builtins = kernel.signature.builtins();
+    builtins.length == Some(id) || builtins.content_at == Some(id)
+}
+
+/// What `length` (no `index`) or `content_at` of the element type `of`
+/// gives on `list` when `list` is `replicate(U, n, e)` with a closed `n`,
+/// and the index, when there is one, is closed: `n`, or `e` below `n` and
+/// `.Uninit` of `of` from `n` on. `None` on any other list or index.
+fn of_repeat(
+    kernel: &mut Kernel,
+    replicate: GlobalId,
+    of: &Value,
+    list: &Value,
+    index: Option<&Value>,
+) -> Result<Option<Value>, Refusal> {
+    let ValueKind::Global(head, spine) = list.kind() else {
+        return Ok(None);
+    };
+    if *head != replicate {
+        return Ok(None);
+    }
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let [_, count, item] = args.as_slice() else {
+        return Ok(None);
+    };
+    let Some(count) = closed_number(kernel, count)? else {
+        return Ok(None);
+    };
+    let Some(index) = index else {
+        return Ok(Some(Value::new(ValueKind::Nat(count))));
+    };
+    let Some(index) = closed_number(kernel, index)? else {
+        return Ok(None);
+    };
+    if index < count {
+        return Ok(Some(item.clone()));
+    }
+    Ok(kernel
+        .signature
+        .builtins()
+        .uninit
+        .map(|uninit| Value::new(ValueKind::Ctor(uninit, vec![of.clone()]))))
 }
 
 /// True for `layout` and `rep`, which compute by the rules of `lang.md`

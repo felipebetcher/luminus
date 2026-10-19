@@ -1058,6 +1058,89 @@ fn a_repeat_is_as_long_as_its_count() {
     ));
 }
 
+// ---- a closed repeat -------------------------------------------------------------
+
+// A closed `replicate(n, e)` is kept as that call and its `n` cells are
+// never made: `length` of it is `n`, `content_at` of it at a closed index is
+// `e` below `n` and `.Uninit` from `n` on, and two of them are compared by
+// their counts and copies (`lang.md` 2.11). The count here is far past what
+// a list of cells could hold.
+
+#[test]
+fn the_length_of_a_long_repeat_is_its_count_by_conversion() {
+    accepted(
+        "pub long = function (e: u64) -> Eq(length(replicate(1099511627776, e)), 1099511627776) {\n\
+         \x20   .Refl\n\
+         };\n",
+    );
+}
+
+#[test]
+fn a_cell_of_a_long_repeat_is_the_copy_below_its_count_and_empty_from_it_on() {
+    accepted(
+        "pub below = function (e: Content(u64))\n\
+         \x20   -> Eq(content_at(replicate(1099511627776, e), 1099511627775), e) {\n\
+         \x20   .Refl\n\
+         };\n\
+         pub at = function (e: Content(u64))\n\
+         \x20   -> Eq(content_at(replicate(1099511627776, e), 1099511627776), .Uninit) {\n\
+         \x20   .Refl\n\
+         };\n",
+    );
+}
+
+#[test]
+fn two_long_repeats_are_equal_by_their_counts_and_copies() {
+    accepted(
+        "pub same = function (e: u64)\n\
+         \x20   -> Eq(replicate(1099511627776, e), replicate(add(1099511627775, 1), e)) {\n\
+         \x20   .Refl\n\
+         };\n",
+    );
+}
+
+#[test]
+fn a_local_array_of_many_cells_costs_what_one_of_four_does() {
+    // The content of `xs` is `[.Init(0); 100000]` until the write, and then
+    // that list with one cell set: its length, and the cell read back, are
+    // each found without the `100000` cells.
+    let refused = kernel_says_over_the_library(
+        "(Host, exit) = std.effects;\n\
+         big = function (i: u64, inside: Lt(nat(i), 100000)) -> u64 {\n\
+         \x20   xs: Array(u64, 100000) = [0; 100000];\n\
+         \x20   mut xs[i] = 7;\n\
+         \x20   xs[i]\n\
+         };\n\
+         main = function (host: Host) -> (host) {\n\
+         \x20   inputs: Array(u64, 2) = [1, 2];\n\
+         \x20   i = inputs[0];\n\
+         \x20   exit(status = big(i));\n\
+         };\n",
+    );
+    assert_eq!(refused, Vec::new());
+}
+
+#[test]
+fn an_array_of_many_cells_is_passed_by_value_as_one_of_four_is() {
+    // The read of `xs` owes `Filled` of `[.Init(1); 100000]`: its class is
+    // read off the sort `FilledCells` declares, and its proof is compared
+    // with the goal by the repeat each holds, not by its cells.
+    let refused = kernel_says_over_the_library(
+        "(Host, exit) = std.effects;\n\
+         keep = function (xs: Array(u64, 100000)) -> Array(u64, 100000) {\n\
+         \x20   xs\n\
+         };\n\
+         main = function (host: Host) -> (host) {\n\
+         \x20   inputs: Array(u64, 2) = [1, 2];\n\
+         \x20   i = inputs[0];\n\
+         \x20   xs: Array(u64, 100000) = [1; 100000];\n\
+         \x20   ys = keep(xs);\n\
+         \x20   exit(status = i);\n\
+         };\n",
+    );
+    assert_eq!(refused, Vec::new());
+}
+
 #[test]
 fn a_take_that_fits_is_as_long_as_its_count() {
     // The prelude proves the length of a `take` whose count is at most the

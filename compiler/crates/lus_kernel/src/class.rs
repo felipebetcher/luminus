@@ -708,6 +708,9 @@ impl Walk<'_, '_> {
     }
 
     fn class_of_type(&mut self, cx: &Context, ty: &Value) -> Result<Class4, Refusal> {
+        if let Some(class) = self.call_of_a_stated_sort(cx, ty)? {
+            return Ok(class);
+        }
         if let Some(class) = self.call_that_waits(cx, ty)? {
             return Ok(class);
         }
@@ -938,6 +941,35 @@ impl Walk<'_, '_> {
         // the declared type or former itself states its class.
         let states = decl.body.is_none() && spine.iter().all(|elim| matches!(elim, Elim::App(_)));
         self.ending_sort(cx, &head, &ty, spine, states)
+    }
+
+    /// A call of a definition declared to give a `0 Type` or a `* Type`.
+    /// Its body is checked against that sort, which holds the types of that
+    /// one class (`lang.md` 1.3, rule 2), so the call has that class
+    /// whatever it computes to, and is not unfolded: `AllFull` of the cells
+    /// of `[e; 100000]` is `0` without its hundred thousand fields. Inside a
+    /// value held `tracked` a `0 type` is read by its fields (`lang.md` 2.4),
+    /// so there the call is read as any other. `None` for any other type.
+    fn call_of_a_stated_sort(
+        &mut self,
+        cx: &Context,
+        ty: &Value,
+    ) -> Result<Option<Class4>, Refusal> {
+        if self.through {
+            return Ok(None);
+        }
+        let ValueKind::Global(id, spine) = ty.kind() else {
+            return Ok(None);
+        };
+        if !crate::eval::unfoldable(self.kernel, *id)
+            || !spine.iter().all(|elim| matches!(elim, Elim::App(_)))
+        {
+            return Ok(None);
+        }
+        Ok(match self.global(cx, *id, spine)? {
+            class @ (Class4::Zero | Class4::Many) => Some(class),
+            _ => None,
+        })
     }
 
     /// A call of a definition that unfolds to what does not reduce: a

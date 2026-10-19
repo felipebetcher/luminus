@@ -31,7 +31,7 @@ lists the pairs and says where a lemma states less than its `extern`.
 
 The checker is trusted too, and it is more than the rules of section 1. Its
 trusted parts are named here: closed `Nat` values computed in binary
-(section 2.11), the equations of the externs of `machine.lus` on literals
+and a repeat of a closed count read by its count (section 2.11), the equations of the externs of `machine.lus` on literals
 (2.15), the backend's table of instructions (section 5), and five forms of
 memory and of proof that are built into it:
 
@@ -3499,6 +3499,15 @@ access.
 expected type the error is "cannot infer the type of `[1, 2]`". `[a, ..rest]`
 is not a pattern: the error says to write `.Cons(a, rest)`.
 
+The checker keeps `replicate(n, e)` with a closed `n` as that call, `n` copies
+of `e`, as it keeps a closed `Nat` in binary, and never makes its `n` cells. A
+`match` on it sees `.Nil` where `n` is `0`, and `.Cons(e, replicate(n - 1,
+e))` otherwise, one copy at a time. `length` of it is `n`, and `content_at` of
+it at a closed index is `e` below `n` and `.Uninit` from `n` on, each in one
+step. Two of them are equal where their counts are the same and their copies
+are equal, which is read off the calls before either is unfolded. So a local
+`[0; 100000]` costs the checker what `[0; 4]` does.
+
 **`.Uninit`** is the content of an empty cell (section 2.10): a constructor of
 `Content(T)`, found by the expected type. It is written in types and in
 `[.Uninit; n]`, never as a value in the program, so `x = .Uninit;` is an error,
@@ -3542,7 +3551,7 @@ kept in binary too. Its functions are definitions of the prelude:
 The names the checker treats specially are the definitions of `prelude.lus`,
 `machine.lus` and `memory.lus` themselves: `Nat`, `add`, `sub`, `half`, `pow2`,
 `mul`, `div`, `rem`, `Int` with its functions and orders, `nat`, `int`, `Eq`,
-`Le`, `Lt`, `Not`, `List`, `length`, `Acc`, `wf_nat`, `Full`, `Part` with its
+`Le`, `Lt`, `Not`, `List`, `length`, `replicate`, `content_at`, `Acc`, `wf_nat`, `Full`, `Part` with its
 functions and orders, `size`, `align`, and the externs of `machine.lus` that
 compute. A local definition with one of those names is just another function,
 and an atom.
