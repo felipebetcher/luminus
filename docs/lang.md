@@ -4451,7 +4451,9 @@ integer sort stands for a natural number. An unknown of the rational sort
 stands for a rational, of either sign. A `Part` atom is an unknown of the
 rational sort. So is a `part_of` of two parts that are not literals: the
 problem says nothing of what it is a product of, and its two arguments are
-not read. They give no unknown and no fact.
+not read. They give no unknown and no fact. They are compared, and two
+products of the same two parts, in either order, are one unknown:
+`part_of(p, q)` and `part_of(q, p)` are one.
 
 A term is a constant and a coefficient for each unknown it names. The constant
 and the coefficients are whole numbers, in both sorts. A written term names

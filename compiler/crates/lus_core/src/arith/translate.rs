@@ -1071,6 +1071,21 @@ impl<'a> Translation<'a> {
         self.given_fact(shifted(&minus(&twice, inner), 1));
     }
 
+    /// Whether two lists of arguments are convertible place by place.
+    fn all_convertible(
+        &mut self,
+        cx: &mut Cx,
+        ours: &[Value],
+        theirs: &[Value],
+    ) -> Result<bool, CoreError> {
+        for (one, other) in ours.iter().zip(theirs.iter()) {
+            if !self.convertible(cx, one, other)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// The unknown for this value, and whether it is a new one. An atom, a
     /// `sub` or a `half` whose arguments are convertible to those of one
     /// already named is that same unknown (`lang.md` 3.1).
@@ -1088,13 +1103,14 @@ impl<'a> Translation<'a> {
             if named.kind != kind || named.args.len() != args.len() {
                 continue;
             }
-            let theirs = named.args.clone();
-            let mut same = true;
-            for (ours, theirs) in args.iter().zip(theirs.iter()) {
-                if !self.convertible(cx, ours, theirs)? {
-                    same = false;
-                    break;
-                }
+            let mut theirs = named.args.clone();
+            let mut same = self.all_convertible(cx, args, &theirs)?;
+            // A product does not depend on the order of its two parts:
+            // `part_of(p, q)` and `part_of(q, p)` are one unknown
+            // (`lang.md` 3.1).
+            if !same && kind == Kind::Product {
+                theirs.reverse();
+                same = self.all_convertible(cx, args, &theirs)?;
             }
             if same {
                 let bounded = match kind {
