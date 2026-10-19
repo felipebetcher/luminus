@@ -49,6 +49,7 @@ use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{
     Kind, NotInFragment, Translated, int_order, is_int, is_part, translate, translate_empty,
 };
+use lus_core::check::nosize::is_fact_of;
 use lus_core::check::nosize::{NoSize, SizeReason, covered_by, is_hypothesis, no_size};
 use lus_core::check::typing::{Locals, field_type, type_of};
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert, full_cells};
@@ -2332,10 +2333,11 @@ impl Decide<'_> {
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
         let mut facts = Vec::new();
         let mut known = Vec::new();
+        let former = cx.signature().builtins().objective;
         for fact in &scope.facts {
-            if let Some(of) = objective_of(cx, &fact.ty, 0)? {
+            if is_fact_of(cx, former, &fact.ty, 0)? {
                 facts.push(fact.term);
-                known.push(of);
+                known.push(fact.ty.clone());
             }
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
@@ -2397,10 +2399,11 @@ impl Decide<'_> {
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
         let mut facts = Vec::new();
         let mut known = Vec::new();
+        let former = cx.signature().builtins().no_mask;
         for fact in &scope.facts {
-            if let Some(of) = no_mask_of(cx, &fact.ty, 0)? {
+            if is_fact_of(cx, former, &fact.ty, 0)? {
                 facts.push(fact.term);
-                known.push(of);
+                known.push(fact.ty.clone());
             }
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
@@ -2485,8 +2488,7 @@ impl Decide<'_> {
         let mut facts = Vec::new();
         let mut known = Vec::new();
         for fact in &scope.facts {
-            let forced = force_at_with(cx, fact.ty.clone(), 0, Unfolding::No)?;
-            if matches!(forced, Value::Rigid(Head::Global(id), _) if Some(id) == splits) {
+            if is_fact_of(cx, splits, &fact.ty, 0)? {
                 facts.push(fact.term);
                 known.push(fact.ty.clone());
             }
@@ -2774,7 +2776,7 @@ impl Decide<'_> {
         let hint = if refuting {
             Vec::new()
         } else {
-            goal_facts(translated)
+            translated.goal.clone()
         };
         match decide_within(&translated.problem, &hint, self.budget) {
             Decision::Proved(certificate) => {
@@ -3571,7 +3573,10 @@ impl Decide<'_> {
             let parameter = at.checked_sub(held)?;
             scope.facts.get(scope.held.checked_add(parameter)?)
         };
-        let goal: Vec<u32> = goal_facts(translated);
+        // The report reads every fact that names no hypothesis, those that
+        // say what a head means included, so it names more than the goal's
+        // component.
+        let goal: Vec<u32> = unnamed_facts(translated);
         let mut wanted: Vec<lus_core::arith::linear::Unknown> = Vec::new();
         for at in &goal {
             let Some(fact) = translated.problem.facts.get(*at as usize) else {
@@ -4187,13 +4192,9 @@ fn refining_env(cx: &Cx, depth: Lvl) -> Env {
     env
 }
 
-/// Which facts of a problem the negated goal left, which is the component the
-/// search reads first (`lang.md` 3.1).
-///
-/// A fact that only says what an interpreted head means carries no hypothesis
-/// either, so it is named here as well: it can only make the component the
-/// goal sits in larger, never smaller.
-fn goal_facts(translated: &Translated) -> Vec<u32> {
+/// The facts of a problem that name no hypothesis: those the negated goal
+/// left, and those that say what an interpreted head means.
+fn unnamed_facts(translated: &Translated) -> Vec<u32> {
     translated
         .facts
         .iter()

@@ -42,12 +42,15 @@ Qed.
 Lemma loc_pieces_is_byte l : Forall is_byte (loc_pieces l).
 Proof. repeat constructor. Qed.
 
-(** A byte is poison or has a number, and only a byte has one. *)
-Lemma is_byte_num b : is_byte b ↔ b = LitPoison ∨ is_Some (byte_num b).
+(** A byte is poison, the name of a prophecy, which is read as poison, or
+    has a number, and only a byte has one. *)
+Lemma is_byte_num b :
+  is_byte b ↔ b = LitPoison ∨ (∃ p, b = LitProph p) ∨ is_Some (byte_num b).
 Proof.
   split.
-  - destruct b; simpl; [by left|done|..|done|done]; intros; right; by rewrite decide_True.
-  - intros [->|[n ?]]; [done|]. by eapply byte_num_is_byte.
+  - destruct b; simpl; [by left|done|..|done|by eauto]; intros; right; right;
+      by rewrite decide_True.
+  - intros [->|[[p ->]|[n ?]]]; [done|done|]. by eapply byte_num_is_byte.
 Qed.
 
 (** The bytes of a number. Joined from a number [a], the [n] low bytes of

@@ -26,7 +26,7 @@
 
 use std::rc::Rc;
 
-use lus_core::arith::translate::{Translated, translate};
+use lus_core::arith::translate::translate;
 use lus_core::check::typing::{Locals, type_of_at};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
@@ -1146,8 +1146,7 @@ impl Run<'_, '_> {
         else {
             return Ok(None);
         };
-        let Decision::Proved(certificate) = decide(&translated.problem, &goal_facts(&translated))
-        else {
+        let Decision::Proved(certificate) = decide(&translated.problem, &translated.goal) else {
             return Ok(None);
         };
         let terms: Vec<TermId> = hypotheses.iter().map(|(term, _)| *term).collect();
@@ -1541,18 +1540,6 @@ fn trans(
         bc,
     ];
     Ok(app(cx, Term::Global(trans), &args))
-}
-
-/// The facts the negated goal left, which the search reads first
-/// (`lang.md` 3.1).
-fn goal_facts(translated: &Translated) -> Vec<u32> {
-    translated
-        .facts
-        .iter()
-        .enumerate()
-        .filter(|(_, from)| from.is_none())
-        .filter_map(|(at, _)| u32::try_from(at).ok())
-        .collect()
 }
 
 /// A decided term of `goal` in the scope of `locals`: the `Decided` whose

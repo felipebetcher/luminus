@@ -1,0 +1,12 @@
+// The equation of `mul_wrap` on a signed type is `rem(mul(pattern(a),
+// pattern(b)), pow2(16))`. `pattern(13389)` is a closed number that `rem`
+// computes in binary (lang.md 2.11), so the hole of `x1 - 1873408950` reads
+// the equation in scope without counting to 13389.
+
+pub f = function (x0: i16, x1: u32) -> u32 {
+    (product = v7) = mul_wrap(a = x0, b = 13389);
+    match x1 < 1873408950 {
+        .Yes { x1 }
+        .No { x1 - 1873408950 }
+    }
+};

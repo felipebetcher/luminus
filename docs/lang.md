@@ -819,7 +819,12 @@ every definition there is the checker's. A definition of a value of class
 `*` is a value form, `limit: u64 = 4096;`, or writes `const`, `limit: u64 =
 const { 4000 + 96 };` (section 2.15). No integer type is the default, so the
 type is written (section 2.11). A closed computation without `const` is an
-error there as in a body, and so is a `const` that is stuck. A definition of
+error there as in a body, and so is a `const` that is stuck. Nothing of a
+value there runs, so a call that is no term (rule 6 of 1.3), at any depth of
+the value, has no code to stand in: it is an error, as in a type (LUS4021).
+`close(h = open(x = 1))` is one, and so is a block whose statement binds
+`open(x = 1)`. A call of a function whose result is `const` is none: the
+checker runs it (section 2.15). A definition of
 class `1` or `tracked` at the top level is an error, as a declared one is
 (LUS2031), with a token inside or with none: a constant of class `1` is a
 key or a local of type `const T` (section 2.15). The class is the class of
@@ -975,6 +980,14 @@ after `cap`". A pattern follows the same order (section 2.6). A pattern on a
 module is in any order (section 2.9). An entry not written as the callee
 asks is LUS2020.
 
+The entries are checked in the order of the declaration, but an implicit or
+defaulted entry that is written is checked before the others, so that what
+it fixes is known to them. A found entry that is written, a token the
+program names, is checked in its place, as a found binder that is left out
+is answered where the call ends: an address the call writes before it is
+its address, and a token at an address proved the same is cast along that
+proof (section 3.4), as a token the search finds is (section 4.6).
+
 **What is left out.** A slot the entries do not fill is found. A found
 binder is answered by the search of section 4.6, and by nothing else. An
 implicit binder is found by unification with the other arguments, with the
@@ -1093,7 +1106,11 @@ of its type: a former is an erased callee, and a type only mentions a value
 (rule 1 of 1.3). So each may be left out: with `Arc = type (T: * Type,
 value: T) { ... }`, `Arc(T = T)` is an `Arc` of some `value`. A parameter
 that is a type is written, so a former with a positional parameter that is a
-type has no some-type by its bare name: the bare name is the former. A
+type has no some-type by its bare name: the bare name is the former. It
+has one with that parameter written by name and the others left out:
+`Guarded(P = Q)` of `mutex.lus` is a `Guarded` over `Q` in some `state`. A
+former with every positional parameter written by name leaves none out, and
+is written by position (LUS2020). A
 parameter with a default takes it, and an implicit parameter that those fix
 is found as in any call, and is not left out: in `Vec(T = u64)`, `A` is
 `memory.malloc` and `id` is `heap`, found from the type of `A`. A `Vec` of
@@ -1250,6 +1267,24 @@ Le = type (m: Nat, n: Nat) {
 
 `type Name (params) { ctors }` also binds `Name`, a label, for a `type`
 nested in this one that has to reach it past its own `Self` (section 2.2).
+
+**A `type` in a block.** A `type` may be the value of a binding in a block,
+in a body as anywhere. Its former is named after the binding. It may
+mention the names in scope there, as a type mentions any value (rule 1 of
+1.3): each name it mentions, and each name the type of one of them mentions,
+is a parameter of the former, before the declared ones and in the order of
+the scope, the same in every constructor. The binding is the former applied
+to those names as they are in scope, and `Self` inside is the former applied
+to them too. So
+
+```
+f = function (T: Type) -> Type { Holder = type { Hold(value: T) }; Holder };
+```
+
+makes a former over `T`, and `Holder` is that former at the `T` of `f`. A
+call never writes those parameters: `.Hold(value = x)` takes them from the
+type its place asks for, as it takes any parameter (section 2.3). Nothing of
+this runs: a former is erased.
 
 Each parameter is a *parameter* (the same variable in every constructor's
 result) or an *index* (varies). The parameters are a prefix: once one is an
@@ -1690,7 +1725,9 @@ control never gets past it, and the tokens its branches took are owed to no
 one. A token that one branch leaves and another does not is LUS4023. Where the branches leave an access
 with different contents and the scrutinee is a variable, the content after
 the `match` is the `match` of the scrutinee over what each branch left, so a
-later `match` on the same scrutinee reads it back. Where the scrutinee is
+later `match` on the same scrutinee reads it back. Where every branch left
+the cell full, the content is `.Init` of the `match` of the values they left,
+so the cell is known to be full after it. Where the scrutinee is
 not a variable, nothing after the `match` names it: the content is an erased
 field of the value of the branch, which the type of the access names. A
 content that names what only a branch has does not leave it: "give it in the
@@ -1812,7 +1849,10 @@ writes a cell, and asks the whole access of it: `mut p.deref = 7;`, `mut
 buf[i] = 0;`, `mut vector.len = len;`. On a local with an address it writes
 the cell of the local. On any other local it is a rebinding: `mut count =
 count + 1;` gives `count` a new value for the rest of the block. What a
-write asks and what it leaves is section 2.10.
+write asks and what it leaves is section 2.10. A top-level definition is
+written by nothing: its value is fixed where the program starts, and `mut`
+of its name is an error (LUS2040). A cell of static memory is written
+through its address, `mut counter.deref = 0;`.
 
 A write inside a `match` branch reaches the enclosing block: after the
 `match`, what was written holds what its branch left (section 2.6). A write
@@ -1875,6 +1915,22 @@ So an action may be an argument, the head of a path or the scrutinee of a
 };                                       // the Heap is back, and the access and the Alloc of cell are in scope
 mut cell.deref = 7;
 ```
+
+**A block, a `match` or a `loop` inside an expression** that changes a local
+from outside it, uses a token from outside it, or gives a new value is bound
+in front of its statement the same way, in the order the statement runs, as
+the `match` of one branch that a block is (section 2.6). What it changed and
+the tokens it leaves are bound after it, and the parts of the statement
+written before it, a name or a call, are bound before it, so they read what
+was there before it ran:
+
+```
+exit(status = match c == 1 { .Yes { puts(text = "a"); 1 } .No { 2 } });   // the Host goes through the match
+y: u64 = x ^ { mut x = a; x };          // reads x before the block writes it, and the block after
+```
+
+Any other such construct, one that only computes from what is in scope, stays
+where it stands.
 
 A binding or a statement that computes a closed value of class `1` or `*`
 writes `const` (section 2.15): `seed = const crc_step(crc = 255);`. A value
@@ -4233,7 +4289,10 @@ position. Proofs come from five places:
   `Splits` (3.7), `Objective` (3.8) and `NoMask` (4.8), and a function type
   to one of those,
   decided under its parameters, which are hypotheses like the rest of the
-  scope (section 2.3).
+  scope (section 2.3). Such a hole is the lambda of its type whose body is a
+  hole, as `function (h) { _ }` is: the parameters are names in scope at the
+  inner hole. A function type to `Empty`, `Not(P)` or a name that computes to
+  one, is decided as it stands (section 3.1).
 
 **The `decided` term.** In the core a hole the checker decided is a `decided`
 term: a goal, a list of hypotheses and the evidence of the decision. It holds
@@ -4248,7 +4307,13 @@ what it reads and nothing else of the scope.
   certificate, or of a depth (3.6), holds the hypotheses that any of them
   names, and each certificate is of its goal under that whole list. A
   judgment that is read off a type, 3.5, 3.7, 3.8 and `NoMask` of 4.8,
-  holds the facts of its own form that are in scope.
+  holds the facts of its own form that are in scope. A fact of the form of
+  `NoSize`, `Splits`, `Objective` or `NoMask` is `J(X)`, or a function type
+  that ends in one: `each: function (n: Nat) -> Splits(F(n))` says
+  `Splits(F(k))` for every `k`. It is read at the instance that matching its
+  result against the part of the type that is asked finds, with its
+  parameters as the unknowns, and it holds there when that instance
+  converts to the part.
 - **The evidence** is a certificate of 3.1, one of the readings of a type
   named above, or a term: a proof written with the lemmas of the library
   over the goal's own terms, and computation where the data is closed.
@@ -4445,10 +4510,11 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   that reading is the problem.
 
   A hypothesis the checker makes is a term under the names in scope at the
-  hole, and the parameters of a goal of function type are not among those
-  names (section 3). So an atom that names such a parameter stands in no
-  made hypothesis, and is compared with no other atom, and a `Not(Eq(a, b))`
-  that is itself such a parameter makes no difference.
+  hole. The parameters of a hole of a function type are among those names,
+  since the hole stands under them (section 3), and the `P` of a goal
+  `Not(P)` is not. So an atom that names that `P` stands in no made
+  hypothesis, and is compared with no other atom, and a `P` that is an
+  `Eq(a, b)` makes no difference.
 - **Built in.** The bound of its type for every atom `nat(x)` and every
   `int(x)` of a signed type, where the width `w` is closed, at 8, 16, 32 and
   64 bits: `Lt(nat(x), pow2(w))` for an unsigned type of `w` bits, and the
@@ -4660,11 +4726,10 @@ compiler.
 
 **Numbering.** Unknowns are numbered from zero in the order the reading first
 meets them. The hypotheses are read in the order of the scope, then the ones
-the checker makes of them (above), and the negated goal last. Where the goal
-of a hole is a function type, its parameters are hypotheses too: they are read
-after all the others, in their order, and the negation of what the function
-type ends in after them. `Not(P)` is such a goal: `P` is read in that place,
-and nothing after it. The two sides of a proposition are read left, then
+the checker makes of them (above), and the negated goal last. A hole of a
+function type stands under its parameters (section 3), so they are the last
+hypotheses of the scope. `Not(P)` is a goal of function type that stands as it
+is written: `P` is read after all the others, and nothing after it. The two sides of a proposition are read left, then
 right. The
 arguments of an interpreted call are read left to right, and the unknown the
 call makes comes after theirs. A call that was met before makes no unknown,
@@ -4798,8 +4863,8 @@ are among those of the scope, the equations of the steps of the contents and
 the ones the checker made of them, in that order, all terms under the locals
 the term is closed over. The problem of the certificate is the reading of
 those hypotheses, numbered as above, with no hypothesis the term does not
-hold. The parameters of a goal of function type are not among them: who
-checks the term reads them off the goal, after the ones it holds. The
+hold. The `P` of a goal `Not(P)` is not among them: who checks the term reads
+it off the goal, after the ones it holds. The
 certificate speaks of the atoms as unknown
 numbers, so it stays valid whatever the atoms turn out to be later. Two
 `decided` terms with the same goal are the same term, whatever they used and
@@ -5634,7 +5699,8 @@ main = function (host: Host) -> (host) { ... };
 (section 2.5). `main` is the one of the root module, the file named on the
 command line (section 5), and nothing calls it, itself included: a call of it
 would get a second `RootMask(invariant.first)` and a second access to each
-cell of static memory (below).
+cell of static memory (below). Nothing names it either but its definition: a
+call, a `self` inside it, and its name as a value or in a type are LUS2041.
 
 **Effects.** An effect is a function that takes the `Host` and gives it
 back. So the order of two effects is in their types: the second takes the
@@ -6681,6 +6747,13 @@ one too (above).
 of each. A
 `Shell` is made and taken by the cut and the mend of a record, which are
 built in: no declaration gives one.
+
+A move is written in front of the statement whose request asks it. Where
+the request is asked after the calls the statement binds in front of it, at
+the end of the statement or by its value, the move is written after those
+calls, where the tokens they gave back are in scope: `(got = peek(at =
+p.a.ref).got)` as the value of a function that gives `whole` back cuts the
+access to `p` for `peek`, and mends it after `peek` gave its piece back.
 
 The checker writes at most 64 moves in front of one statement. It is a
 limit of the compiler, not of the language. A request that is not answered
@@ -8855,7 +8928,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2027 | a block has a value, and none is expected here | The expression, and the function or the branch that expects none. The fix is a `;`, or a `-> T` on the function. A binding of a call that has no value: the call, which "has no value". |
 | LUS2028 | a closed computation without `const` | The subterm: "`crc_step(crc = 255)` depends on nothing: write `const crc_step(crc = 255)` for the checker to compute it, or give it an input". |
 | LUS2029 | a `const` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an extern with no equation", "stuck at `spin`, which may not end", "stuck at `div_exact`, whose divisor is zero": an operation whose operands do not meet what it owes. It is the one error of such an operation: its hole is not reported (section 2.15). |
-| LUS2030 | a key given a term that is not closed | The key and the variable of the program the term mentions: "`n` is a key: give it a constant". For an instance, the instances of that type in scope: "`ord` is a key: give it an instance, `ord = ord.of_u64`". |
+| LUS2030 | a key or a constant given a term that is not closed | The key and the variable of the program the term mentions: "`n` is a key: give it a constant". For an instance, the instances of that type in scope: "`ord` is a key: give it an instance, `ord = ord.of_u64`". For a binding of type `const T`, the binding: "`k` is a constant: give it a closed value". |
 | LUS2031 | a declared value that nothing can give | The declaration or the definition, and its type. A declared or top-level value of class `1` or `tracked`: each mention would be a fresh value used once, from nothing; a module that hands out a resource writes a function. A declared value of class `*` whose type is no `Ref(T)`: each mention would be a load from a symbol; "declare its address". A declared value of type `Empty`: it would prove anything (section 2.2). |
 | LUS2032 | a binding takes a name already in scope | The name and where it was bound: "`x` already exists: write `mut x = e`". There is no shadowing (section 2.7). |
 | LUS2033 | a function the checker runs has a binder in the program that is not `const` | The function and the binder: "`f` runs in the checker: write `x: const u64`" (section 2.15). |
@@ -8865,6 +8938,8 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2037 | a parameter and a field of a type share a name | The `type`, the parameter or the index, and the field. A parameter left out is reached by its name, as a field is, and so is an index (section 2.4). |
 | LUS2038 | `.ref` of what is no place | The expression: "keep the value in a variable first". A place is a variable held at `1` or `*`, a field or an element of a place, or the `.deref` of an address (section 2.10). |
 | LUS2039 | a part written with a zero | The literal: in `m/n` neither number is zero (section 2.11). |
+| LUS2040 | a write to a top-level definition | The name: "`limit` is a top-level definition, and nothing writes it: bind a local, `limit_now = limit;`" (section 2.7). |
+| LUS2041 | a mention of `main` | Where `main` is named: a call of it, `self` inside it, or its name as a value or in a type. Nothing names `main` but its definition (section 4.2). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found (section 4.6). |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
@@ -8892,7 +8967,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4018 | there is no access here | The request, and where the token went: "there is no access to `b` here: `read_b` went to `spawn` at line 12, and comes back at the `join`". An access to the cell of a local that the result asks: "it went to the `}` of `x`" (section 2.10). A token of any other type that no candidate answers is the same error. So are a read through an address and a second `free`, after a `free` (section 4.6). |
 | LUS4019 | an access is not whole | The address, the part that is asked, and where each part went: "`data` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 8". The cell of a local whose access is not whole at its `}`. A content that is cut below 1 and holds a token with no part, and a split by part of an access whose type does not split: "the content holds a `Prophecy`" (sections 2.10, 3.7 and 4.6). Any other token that has a part and is asked whole: `unshare` asks the whole `Seen` (section 4.10). An empty cell taken as its bytes, or empty bytes taken as the cell, below part 1 (section 4.6). |
 | LUS4020 | several tokens answer a request | The request and the candidates that answer it. The call names the one it means: `access = mine`. |
-| LUS4021 | a call that takes or gives a value used once stands where nothing is counted | The call, and where it stands: a type, a binding written `0`, an erased function. A call through a function value that is not known is the same, unless the value is held at `0` and its type neither takes nor gives a value used once. So is a call of an action that runs in the body of a tracked function (rule 6 of 1.3). |
+| LUS4021 | a call that takes or gives a value used once stands where nothing is counted | The call, and where it stands: a type, a binding written `0`, an erased function, the value of a top-level definition (section 2.2). A call through a function value that is not known is the same, unless the value is held at `0` and its type neither takes nor gives a value used once. So is a call of an action that runs in the body of a tracked function (rule 6 of 1.3). |
 | LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6). |
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, a binding with a pattern that one constructor fits, a list literal, `x.ref` of a local and the address of a field are not refused. A machine operation in an argument of the instruction is a call that runs (section 4.8). |
@@ -8935,8 +9010,11 @@ stopped: a limit of the compiler".
 syntax error is not checked further, and neither is a module that reaches
 it. In a module that is checked, each top-level definition gives at most one
 error, the first one in it. A definition that failed keeps its declared
-type, so the ones that mention it are still checked. With no declared type
-they are not, and the run lists them as not checked. A module that reaches
+type, so the ones that mention it are still checked. A `type` declares its
+type with its parameters: one that failed after them keeps the type they
+give, with no body and no constructor, and a constructor of it is unknown
+(LUS2024). With no declared type they are not checked, and the run lists
+them as not checked. A module that reaches
 a file with a syntax error, a module that was not found, or a module on a
 cycle, is listed the same way: `not checked: NAME (imports NAME)` in the
 text form, where `imports` is the word the command prints for "reaches",

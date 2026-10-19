@@ -73,7 +73,7 @@ pub fn stand(
         stands_for: value,
         node,
         ty: ty.clone(),
-        call: true,
+        kind: crate::ctx::ConstKind::Call,
     });
     Ok((node, ty))
 }

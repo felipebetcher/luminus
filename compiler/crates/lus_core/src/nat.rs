@@ -19,6 +19,26 @@ pub fn half(a: &BigUint) -> BigUint {
     a >> 1u32
 }
 
+/// `a / b`, rounded down, and zero when `b` is zero: `div` of the prelude is
+/// total.
+pub fn div(a: &BigUint, b: &BigUint) -> BigUint {
+    if *b == BigUint::ZERO {
+        BigUint::ZERO
+    } else {
+        a / b
+    }
+}
+
+/// What is left of `a` after `div(a, b)`, and `a` when `b` is zero: `rem` of
+/// the prelude is total.
+pub fn rem(a: &BigUint, b: &BigUint) -> BigUint {
+    if *b == BigUint::ZERO {
+        a.clone()
+    } else {
+        a % b
+    }
+}
+
 /// The widest `w` that `pow2(w)` is computed at: a number of more bits than
 /// this stays the call it was written as.
 pub const MAX_POW2_WIDTH: u32 = 65_536;
@@ -67,6 +87,14 @@ mod tests {
         assert_eq!(pow2(&n(10)), Some(n(1024)));
         assert_eq!(pow2(&n(64)), Some(BigUint::from(1u128 << 64)));
         assert_eq!(pow2(&n(u64::from(MAX_POW2_WIDTH) + 1)), None);
+    }
+
+    #[test]
+    fn division_is_total() {
+        assert_eq!(div(&n(7), &n(2)), n(3));
+        assert_eq!(rem(&n(7), &n(2)), n(1));
+        assert_eq!(div(&n(7), &n(0)), n(0));
+        assert_eq!(rem(&n(7), &n(0)), n(7));
     }
 
     #[test]

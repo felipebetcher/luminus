@@ -117,6 +117,19 @@ Proof.
   intros j [_ Hj]%elem_of_seq. apply byte_num_piece. lia.
 Qed.
 
+(** The bytes of a number and the pieces of an address are bytes. *)
+Lemma mem_int_bytes z k : Forall is_byte_val (LitV <$> mem_int z k).
+Proof.
+  rewrite /mem_int -list_fmap_compose. apply Forall_fmap, Forall_forall.
+  intros j _. exact (byte_of_range z j).
+Qed.
+
+Lemma mem_loc_bytes l k : (k ≤ 8)%nat → Forall is_byte_val (LitV <$> mem_loc l k).
+Proof.
+  intros Hk. rewrite /mem_loc -list_fmap_compose. apply Forall_fmap, Forall_forall.
+  intros j [_ Hj]%elem_of_seq. cbn. lia.
+Qed.
+
 (** The [k] low bytes of the word [w], stored from [l], highest first. The
     word is a number, or an address, whose bytes are its pieces. *)
 Definition store_word : val :=
@@ -181,7 +194,8 @@ Section stores.
       wp_rec. wp_op. rewrite bool_decide_false; [|lia]. wp_if.
       wp_op. wp_let.
       have -> : (Z.of_nat (length vs + 1) - 1 = length vs)%Z by lia.
-      wp_op; [lia|]. wp_let. wp_op. rewrite !Nat2Z.id. wp_write.
+      wp_op; [lia|]. wp_let. wp_op. rewrite !Nat2Z.id.
+      have ? := byte_of_range z (length vs). wp_write.
       iApply (IH with "H"). iIntros "!> H". iApply "Post".
       rewrite Nat.add_1_r /mem_int seq_S !fmap_app own_loc_na_vec_app.
       rewrite !length_fmap length_seq own_loc_na_vec_singleton /=.
@@ -301,7 +315,8 @@ Section stores.
   (** * [freeze] *)
 
   (** [FreezeOp] makes a number of any byte. The number of a byte that has
-      one stays, and poison gives some number below 256. *)
+      one stays, and poison, or the name of a prophecy, gives some number
+      below 256. *)
   Lemma freeze_spec tid E (b : lit) :
     is_byte b →
     {{{ True }}}
@@ -309,7 +324,7 @@ Section stores.
     {{{ (n : Z), RET #n;
         ⌜(0 ≤ n < 256)%Z ∧ ∀ m, byte_num b = Some m → n = m⌝ }}}.
   Proof.
-    iIntros (Hb Φ) "_ Post". destruct b as [|?|n|l' k|??|?]; simpl in Hb; [|done|..|done|done].
+    iIntros (Hb Φ) "_ Post". destruct b as [|?|n|l' k|??|p]; simpl in Hb; [|done|..|done|].
     - iApply (wp_freeze_poison with "[//]"). iIntros "!>" (n) "%".
       iApply "Post". iPureIntro. split; [done|]. by intros m [=].
     - wp_pure (UnOp _ _). iApply ("Post" $! n). iPureIntro. split; [done|].
@@ -317,6 +332,8 @@ Section stores.
     - wp_pure (UnOp _ _). iApply ("Post" $! (byte_of (addr l') k)).
       iPureIntro. split; [apply byte_of_range|].
       intros m. rewrite /= decide_True; [|done]. by intros [= <-].
+    - iApply (wp_freeze_proph with "[//]"). iIntros "!>" (n) "%".
+      iApply "Post". iPureIntro. split; [done|]. by intros m [=].
   Qed.
 
   (** What a store of a number leaves, a load of an integer reads back,

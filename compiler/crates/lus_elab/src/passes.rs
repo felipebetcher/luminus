@@ -750,17 +750,6 @@ fn in_scope(
         Term::TupleTy(telescope, _) => {
             telescope_scope(ctx, telescope, None, wanted, scope, found, next)
         }
-        Term::App(fun, args) => {
-            let mut parts = vec![fun];
-            parts.extend_from_slice(store.terms(args));
-            under(scope, &parts, &[])
-        }
-        Term::Tuple(ty, fields) => {
-            let mut parts = vec![ty];
-            parts.extend_from_slice(store.terms(fields));
-            under(scope, &parts, &[])
-        }
-        Term::Proj(base, _, _) => under(scope, &[base], &[]),
         Term::Let(id) => match store.let_data(id) {
             Some(data) => {
                 under(scope, &[data.ty, data.value], &[])
@@ -780,7 +769,17 @@ fn in_scope(
             }
             None => false,
         },
-        _ => false,
+        // Every other node binds nothing, so its parts stand under the scope
+        // of the node: the general walk of the core gives them, the elements
+        // of an array or a list and the parts of a `const` or a form among
+        // them.
+        other => match lus_core::children::children(store, ctx.cx().signature(), other) {
+            Ok(children) => {
+                let parts: Vec<TermId> = children.iter().map(|child| child.term).collect();
+                under(scope, &parts, &[])
+            }
+            Err(_) => false,
+        },
     }
 }
 

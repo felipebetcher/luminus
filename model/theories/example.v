@@ -37,15 +37,15 @@ Section example.
     {{{ heap }}} one_cell @ tid; E {{{ w, RET w; heap ∗ ⌜w = #0 ∨ w = #7⌝ }}}.
   Proof.
     iIntros (? Φ) "Hh Post". rewrite /one_cell.
-    wp_bind (alloc_cells _ _). iApply (alloc_spec int with "Hh"); [done|].
+    wp_bind (alloc_cells _ _). iApply (alloc_spec u8 with "Hh"); [done|].
     iIntros "!>" (w) "[Hh [->|(%l & -> & Hl & Ha)]]"; wp_let; wp_op; wp_if.
     { iApply "Post". iFrame. by iLeft. }
-    wp_apply (store_one int _ _ _ _ 7 #7 with "[$Hl]"); [done..|].
+    wp_apply (store_one u8 _ _ _ _ 7 #7 with "[$Hl]"); [done..|].
     iIntros "Hl". wp_seq.
-    wp_apply (read_one int with "Hl"); [done..|].
-    iIntros (w) "[%Hw Hl]". simplify_eq/=. wp_let.
+    wp_apply (read_one u8 with "Hl"); [done..|].
+    iIntros (w) "[[_ %Hw] Hl]". simplify_eq/=. wp_let.
     iMod (forget with "Hl") as "Hl".
-    wp_apply (free int with "[$Hh $Hl $Ha]"); [done|].
+    wp_apply (free u8 with "[$Hh $Hl $Ha]"); [done|].
     iIntros "Hh". wp_seq. iApply "Post". iFrame. by iRight.
   Qed.
 
@@ -57,24 +57,24 @@ Section example.
   Proof.
     iIntros (? Φ) "Hh Post". rewrite /two_fields.
     wp_bind (alloc_cells _ _).
-    iApply (alloc_spec (record [int; int]) with "Hh"); [done|].
+    iApply (alloc_spec (record [u8; u8]) with "Hh"); [done|].
     iIntros "!>" (w) "[Hh [->|(%l & -> & Hl & Ha)]]"; wp_let; wp_op; wp_if.
     { iApply "Post". iFrame. by iLeft. }
     (* The layout: the first field at 0, the second at 1. *)
-    rewrite (record_uninit_cut_mend [int; int] [0; 1]%nat); [|done].
+    rewrite (record_uninit_cut_mend [u8; u8] [0; 1]%nat); [|done].
     iDestruct "Hl" as "(Hs & Hx & Hy & _)". wp_op.
-    wp_apply (store_one int _ _ _ _ 3 #3 with "[$Hy]"); [done..|].
+    wp_apply (store_one u8 _ _ _ _ 3 #3 with "[$Hy]"); [done..|].
     iIntros "Hy". wp_seq.
     rewrite shift_lblock_0.
-    wp_apply (store_one int _ _ _ _ 1 #1 with "[$Hx]"); [done..|].
+    wp_apply (store_one u8 _ _ _ _ 1 #1 with "[$Hx]"); [done..|].
     iIntros "Hx". wp_seq. wp_op.
-    wp_apply (read_one int with "Hy"); [done..|].
-    iIntros (w) "[%Hw Hy]". simplify_eq/=. wp_let.
-    iMod (record_mend_whole [int; int] [0; 1]%nat _ _ (1, (3, ()))
+    wp_apply (read_one u8 with "Hy"); [done..|].
+    iIntros (w) "[[_ %Hw] Hy]". simplify_eq/=. wp_let.
+    iMod (record_mend_whole [u8; u8] [0; 1]%nat _ _ (1, (3, ()))
       with "[$Hs Hx Hy]") as "Hl"; [done| |].
     { rewrite /= shift_lblock_0. iFrame. }
     iMod (forget with "Hl") as "Hl".
-    wp_apply (free (record [int; int]) with "[$Hh $Hl $Ha]"); [done|].
+    wp_apply (free (record [u8; u8]) with "[$Hh $Hl $Ha]"); [done|].
     iIntros "Hh". wp_seq. iApply "Post". iFrame. by iRight.
   Qed.
 End example.

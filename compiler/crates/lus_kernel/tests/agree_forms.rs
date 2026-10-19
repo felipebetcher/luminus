@@ -293,8 +293,6 @@ fn an_access_used_by_two_reads_is_refused() {
 }
 
 #[test]
-#[ignore = "2.10: a read asks `Full(content)`, and the checker's passes do not type the \
-            arguments of a call against its parameters"]
 fn a_read_of_an_empty_cell_is_where_the_checkers_differ() {
     // The proof given to the read is `.Full(7)`, of `Full(.Init(7))`, where
     // the cell holds `.Uninit`. The kernel refuses it.
@@ -406,8 +404,6 @@ fn a_mend_at_part_1_takes_a_content_with_a_proof_in_an_erased_field() {
 }
 
 #[test]
-#[ignore = "2.10: the content of a mend is a value of the type of the cell, and the checker \
-            does not type the erased fields of the content of a mend"]
 fn a_mend_to_a_content_with_a_wrong_proof_is_where_the_checkers_differ() {
     // The erased field of `.Tagged(5, proof)` is `.Refl` at 6, of
     // `Eq(6, 6)`, where the field has the type `Eq(5, 5)`. The kernel
@@ -1269,8 +1265,6 @@ fn the_cell_type_of_a_dependent_field_is_a_some_type() {
 }
 
 #[test]
-#[ignore = "2.3, 2.10: the cell type of a dependent field is a some-type, told by its field \
-            `self`; the checker tells it by its marks and takes a value of any name"]
 fn the_name_of_the_value_of_a_dependent_cell_is_where_the_checkers_differ() {
     both_refuse(dependent_cell(Mentions::ThroughNamed), Why::Mismatch);
 }

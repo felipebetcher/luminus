@@ -179,11 +179,18 @@ fn a_fact_in_scope_answers_for_what_is_not_decided() {
     let mut b = Builder::new();
     let (_, fact) = declared(&mut b, "ViewLe", SortClass::Zero);
     let tracked = b.sort_of(SortClass::Tracked);
+    let param = b.binder(Mark::Many, "P", tracked);
+    let zero = b.sort_of(SortClass::Zero);
+    let former_ty = b.pi(&[param], zero);
+    let former = b.declare("Objective", former_ty);
+    b.signature.builtins_mut().objective = Some(former);
     let first = b.binder(Mark::Many, "first", fact);
     let variable = b.var(1);
     let held = b.binder(Mark::Many, "held", variable);
     let holds = b.tuple_ty(&[first, held]);
-    let subject = b.var(0);
+    let head = b.global(former);
+    let variable = b.var(0);
+    let subject = b.app(head, &[variable]);
     let mut cx = b.take_cx();
     assert!(matches!(
         judged(&mut cx, &[tracked], holds),

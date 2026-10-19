@@ -1,0 +1,12 @@
+// The equation of `add_wrap` on a signed type holds `pattern(13389)`, which
+// is `rem(13389, pow2(16))` once its `int_mod` takes the branch of `.NonNeg`.
+// `rem` of two closed numbers computes in binary (lang.md 2.11), so reading
+// the equation for the hole of `x1 + 1` is one step and not a count to 13389.
+
+pub f = function (x1: u32, x2: i16) -> u32 {
+    (sum = v7) = add_wrap(a = x2, b = 13389);
+    match x1 < 1000 {
+        .Yes { x1 + 1 }
+        .No { x1 }
+    }
+};

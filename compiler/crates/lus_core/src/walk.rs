@@ -239,6 +239,25 @@ impl<'a, R: Rules> Walk<'a, R> {
         Ok(answer.is_equal())
     }
 
+    /// Whether one of `facts`, each `former(X)` or a function type that ends
+    /// in one, says it of `ty` where the walk stands (`lang.md` section 3).
+    pub(crate) fn said(
+        &mut self,
+        former: Option<GlobalId>,
+        facts: &[Value],
+        ty: &Value,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let depth = self.level();
+        for fact in facts {
+            let pair = (fact, ty);
+            if crate::check::nosize::covers_with(self.cx, self.levels, depth, former, pair, rec)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Opens one variable for what comes after it.
     pub(crate) fn open(&mut self, name: Option<Name>, ty: Option<Value>) -> Value {
         let var = Value::var(self.level());
@@ -558,8 +577,20 @@ pub(crate) fn argument_of(
     value: &Value,
     rec: u32,
 ) -> Result<Option<Value>, CoreError> {
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, value.clone(), rec)? else {
-        return Ok(None);
+    // A judgment that is a definition, as `NoSize` is, is read where it is
+    // written, before it unfolds.
+    let folded = crate::eval::force_at_with(cx, value.clone(), rec, crate::eval::Unfolding::No)?;
+    let (id, spine) = match &folded {
+        Value::Rigid(Head::Global(id), spine)
+        | Value::Unfold(crate::value::UnfoldHead::Global(id), spine, _)
+            if Some(*id) == former =>
+        {
+            (*id, spine.clone())
+        }
+        _ => match force_at(cx, folded, rec)? {
+            Value::Rigid(Head::Global(id), spine) => (id, spine),
+            _ => return Ok(None),
+        },
     };
     Ok(match spine.as_slice() {
         [Elim::App(args)] if Some(id) == former && args.len() == 1 => args.first().cloned(),

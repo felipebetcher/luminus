@@ -26,7 +26,7 @@ From iris.proofmode Require Import proofmode monpred.
 From iris.base_logic.lib Require Import ghost_var.
 From luminus.threads Require Export soundness.
 From luminus.gpfsl.logic Require Import lifting proofmode new_delete.
-From luminus Require Import builtin.
+From luminus Require Import builtin wide.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
@@ -105,15 +105,16 @@ Section mutex.
     iIntros "_". iApply monPred_in_bot.
   Qed.
 
-  (** A mutex is made from the access to its flag, which holds 0, and what
-      it protects. The flag is an atomic cell from then on. *)
+  (** A mutex is made from the access to its flag, a [u8] that holds 0,
+      and what it protects. The flag is an atomic cell of one byte from then
+      on. *)
   Lemma mutex_create flag R l b :
     below R l → l < b →
-    access int flag (Init 0%Z) 1 -∗ interp mask R -∗ mask Shared b ==∗
+    access u8 flag (Init 0%Z) 1 -∗ interp mask R -∗ mask Shared b ==∗
     ∃ n γ, ⌜fam n = Shared ∧ level n = l⌝ ∗ invariant n (inside flag γ R) ∗
            stake n (DfracOwn 1) ∗ mutex_seen flag γ ∗ mask Shared b.
   Proof.
-    iIntros (??) "Hf HR Hm". iDestruct (access_int_own with "Hf") as "Hf".
+    iIntros (??) "Hf HR Hm". iDestruct (access_u8_own with "Hf") as "Hf".
     iMod (AtomicPtsTo_CON_from_na_rel with "HR Hf")
       as (γ t V) "(#HV & HR & #Hsn & Hat)".
     iDestruct (view_at_intro with "Hat") as (Vb) "[_ Hat]".
@@ -231,28 +232,31 @@ Section mutex.
 
   (** * A program *)
 
-  (** The mutex protects the whole access to a cell of an integer. *)
+  (** The mutex protects the whole access to a [u64]. *)
   Definition data_ok data : code :=
-    PExist (λ z : Z, PAtom (TAccess CInt data (Some z) 1)).
+    PExist (λ z : Z, PAtom (TAccess CU64 data (Some z) 1)).
 
   Lemma data_ok_interp data :
-    interp mask (data_ok data) ⊣⊢ ∃ z : Z, access int data (Init z) 1.
+    interp mask (data_ok data) ⊣⊢ ∃ z : Z, access u64 data (Init z) 1.
   Proof. done. Qed.
 End mutex.
 
-(** Adds one to the cell, by a load and a store that are not atomic. With
-    no mutex two of these race, and a race is stuck. *)
+(** Adds one to the [u64], by a load and a store that are not atomic.
+    With no mutex two of these race, and a race is stuck. *)
 Definition add : val :=
-  λ: ["m"; "d"], lock ["m"];; "d" <- !"d" + #1;; unlock ["m"].
+  λ: ["m"; "d"],
+    lock ["m"];; store_word ["d"; #8; load_int ["d"; #8; #0] + #1];;
+    unlock ["m"].
 
 Definition peek : val :=
-  λ: ["m"; "d"], lock ["m"];; let: "x" := !"d" in unlock ["m"];; "x".
+  λ: ["m"; "d"],
+    lock ["m"];; let: "x" := load_int ["d"; #8; #0] in unlock ["m"];; "x".
 
 Definition client : expr :=
   let: "m" := new [ #1] in
-  let: "d" := new [ #1] in
+  let: "d" := new_at 8 [ #8] in
   "m" <- #0;;
-  "d" <- #0;;
+  store_word ["d"; #8; #0];;
   Fork (add ["m"; "d"]);;
   Fork (add ["m"; "d"]);;
   peek ["m"; "d"].
@@ -270,10 +274,10 @@ Section client.
     iIntros (?) "#Hi #Hs #Hsn". vlwp_rec. vlwp_bind (lock _).
     iApply (lock_spec with "Hi Hs Hsn"); [done|]. iIntros "HR _".
     iDestruct (data_ok_interp with "HR") as (z) "Hd". vlwp_seq.
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_bind (!_)%E. wp_apply (read_one int with "Hd"); [done..|].
-    iIntros (w) "[%Hw Hd]". simplify_eq/=. wp_op.
-    wp_apply (store_one int _ _ _ _ (z + 1)%Z #(z + 1) with "[$Hd]"); [done..|].
+    vlwp_bind (store_word _). iApply vlwp_base; [done|].
+    wp_bind (load_int _). wp_apply (read_u64 with "Hd"); [done|].
+    iIntros "Hd". wp_op.
+    wp_apply (write_integer_mod 8 is_align_8 with "Hd"); [done|].
     iIntros "Hd". vlwp_seq.
     iApply (unlock_spec with "Hi Hs Hsn [Hd]"); [done| |by iIntros "_"].
     iApply data_ok_interp. by iExists _.
@@ -288,9 +292,9 @@ Section client.
     iIntros (?) "#Hi #Hs #Hsn". vlwp_rec. vlwp_bind (lock _).
     iApply (lock_spec with "Hi Hs Hsn"); [done|]. iIntros "HR _".
     iDestruct (data_ok_interp with "HR") as (z) "Hd". vlwp_seq.
-    vlwp_bind (!_)%E. iApply vlwp_base; [done|].
-    wp_apply (read_one int with "Hd"); [done..|].
-    iIntros (w) "[%Hw Hd]". simplify_eq/=. vlwp_let. vlwp_bind (unlock _).
+    vlwp_bind (load_int _). iApply vlwp_base; [done|].
+    wp_apply (read_u64 with "Hd"); [done|].
+    iIntros "Hd". vlwp_let. vlwp_bind (unlock _).
     iApply (unlock_spec with "Hi Hs Hsn [Hd]"); [done| |].
     { iApply data_ok_interp. by iExists _. }
     iIntros "_". vlwp_seq. by iApply vlwp_value_into.
@@ -300,16 +304,17 @@ Section client.
   Proof.
     rewrite /client.
     vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin int with "[//]"); [done|]. iIntros (flag) "[Hf _]".
+    wp_apply (local_begin u8 with "[//]"); [done|]. iIntros (flag) "[Hf _]".
     vlwp_let.
-    vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin int with "[//]"); [done|]. iIntros (data) "[Hd _]".
+    vlwp_bind (new_at _ _). iApply vlwp_base; [done|].
+    wp_apply (local_begin u64 with "[//]"); [done|]. iIntros (data) "[Hd _]".
     vlwp_let.
     vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ 0%Z #0 with "[$Hf]"); [done..|].
+    wp_apply (store_one u8 _ _ _ _ 0%Z #0 with "[$Hf]"); [done..|].
     iIntros "Hf". vlwp_seq.
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ 0%Z #0 with "[$Hd]"); [done..|].
+    vlwp_bind (store_word _). iApply vlwp_base; [done|].
+    wp_apply (write_integer false 8 is_align_8 _ _ _ _ 0%Z with "Hd");
+      [done|by apply in_width_u64, u64_byte|].
     iIntros "Hd". vlwp_seq.
     (* The mutex is made before the next step, at level 0. *)
     iApply (vlwp_tracked _ _ _ _ 1); [done|]. iIntros "Hm".

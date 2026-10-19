@@ -18,6 +18,7 @@
 //! before the two are told apart.
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
@@ -104,7 +105,7 @@ pub fn infer_type_def_of_class(
     // Everything a `type` holds is a type, so all of it stands in an erased
     // position (`lang.md` 2.3).
     let was = ctx.set_position(Position::Erased);
-    let made = type_def(ctx, expr, &data, outer, class);
+    let made = type_def(ctx, (expr, id), &data, outer, class);
     ctx.set_position(was);
     ctx.truncate_locals(outer);
     made
@@ -113,7 +114,7 @@ pub fn infer_type_def_of_class(
 /// The walk for a type definition, with the locals of the caller already noted.
 fn type_def(
     ctx: &mut Ctx,
-    expr: ExprId,
+    (expr, id): (ExprId, TypeDefId),
     data: &TypeDefData,
     outer: usize,
     class: Option<Class>,
@@ -121,7 +122,10 @@ fn type_def(
     let origin = ctx.origin_of_expr(expr);
     let level = ctx.fresh_level();
     let base = ctx.depth();
-    let (binders, params) = parameters(ctx, data)?;
+    // The names of the scope the `type` mentions are parameters of its
+    // former, before the declared ones (`lang.md` 2.4).
+    let captured = captured(ctx, expr, outer)?;
+    let (binders, params) = parameters(ctx, data, &captured)?;
     // Every value parameter of a type former is erased there, whatever the
     // class of its type (`lang.md` 2.3): one of a type known to be used once
     // is held at `0` in the type of the former, so the former takes nothing
@@ -152,7 +156,42 @@ fn type_def(
     let self_value = ctx.eval(self_ty)?;
 
     let item = definition_item(ctx, expr);
-    let name = type_name(ctx, data, item);
+    let name = type_name(ctx, data, item, id);
+    let made = type_body(
+        ctx,
+        (expr, origin, item, name),
+        data,
+        (&binders, &params, &held, all),
+        (sort, self_ty, &self_value, level),
+        (outer, base, &captured),
+        class,
+    );
+    // A `type` declares its type with its parameters, so one that failed
+    // after them keeps that type, with no body and no constructor, and what
+    // mentions it is still checked (`lang.md` section 8).
+    if made.is_err()
+        && let Some(item) = item
+        && ctx.global_of_item(item).is_none()
+    {
+        let global = ctx.declare_item(item, name, self_ty, GlobalKind::Def);
+        ctx.set_definition_global(global);
+    }
+    made
+}
+
+/// The rest of a `type` once its parameters are read: its constructors, the
+/// former with them, and the value of the expression.
+#[allow(clippy::too_many_arguments)]
+fn type_body(
+    ctx: &mut Ctx,
+    (expr, origin, item, name): (ExprId, Origin, Option<ItemRef>, Name),
+    data: &TypeDefData,
+    (binders, params, held, all): (&[Binder], &[Param], &[Binder], TelescopeId),
+    (sort, self_ty, self_value, level): (TermId, TermId, &Value, LevelId),
+    (outer, base, captured): (usize, Lvl, &[Captured]),
+    class: Option<Class>,
+) -> Elab<(TermId, Value)> {
+    let count = u32::try_from(captured.len()).unwrap_or(u32::MAX);
     // A `type` that names itself, by `Self` or by its label, has a self name
     // (`lang.md` 2.1).
     let names_itself =
@@ -163,11 +202,23 @@ fn type_def(
             Some(label) => ctx.name(label.sym),
             None => ctx.no_name(),
         };
+        // With names of the scope among its parameters, the self name is the
+        // former applied to them, and its type takes the declared ones
+        // (`lang.md` 2.4).
+        let ty = match count {
+            0 => self_value.clone(),
+            _ => {
+                let scope: Vec<Value> = (0..count)
+                    .map(|at| Value::var(Lvl(base.0.saturating_add(at))))
+                    .collect();
+                declared_type(ctx, held, sort, &scope, origin)?
+            }
+        };
         ctx.push_self_function(
             data.label.map(|label| label.sym),
             text,
-            self_value.clone(),
-            SelfFunction::Type(global),
+            ty,
+            SelfFunction::Type(global, base, count),
         );
         Some(global)
     } else {
@@ -180,12 +231,12 @@ fn type_def(
     // Only the parameters are in scope in a constructor, because
     // that is the context the core keeps its fields under, so the answer comes
     // before any constructor is read.
-    let kept = parameter_count(ctx, data, &params, &binders);
+    let kept = parameter_count(ctx, data, params, binders);
     for param in params.iter().take(kept) {
         ctx.push_bound(param.sym, param.name, param.ty.clone(), Some(param.mark));
     }
-    let type_con = declare(ctx, &binders, kept, level, name, class);
-    let kept_params = params.get(..kept).unwrap_or(&params);
+    let type_con = declare(ctx, binders, kept, level, name, class);
+    let kept_params = params.get(..kept).unwrap_or(params);
 
     let written = match ctx.ast() {
         Some(ast) => ast.ctors(data.ctors).to_vec(),
@@ -196,28 +247,38 @@ fn type_def(
     for ctor in &written {
         for field in ctx.binders(ctor.fields) {
             let field_name = ctx.name(field.name.sym);
-            if binders.iter().any(|param| param.name == field_name) {
+            let mut declared = binders.iter().skip(captured.len());
+            if declared.any(|param| param.name == field_name) {
                 return Err(shares_a_name(ctx, name, ctor, field.name));
             }
         }
     }
     let mut made = Vec::with_capacity(written.len());
     for ctor in &written {
-        made.push(constructor(
-            ctx,
-            ctor,
-            kept_params,
-            &binders,
-            global,
-            level,
-        )?);
+        made.push(constructor(ctx, ctor, kept_params, binders, global, level)?);
     }
     if base.0 > 0 {
+        // An unknown is a function of every name in scope, those around the
+        // `type` among them, and only its solution says which it reads. So
+        // what the checker solved goes in before the constructors are kept
+        // under the parameters alone (`lang.md` 2.4).
+        let depth = ctx.depth();
+        for ctor in &mut made {
+            let fields = ctx.add(Term::Pi(ctor.fields, sort, PiClass::Computed), origin);
+            let fields = zonk(ctx.cx_mut(), depth, fields)?;
+            if let Some(Term::Pi(telescope, _, _)) = ctx.cx().store().term(fields) {
+                ctor.fields = telescope;
+            }
+            let inner = Lvl(depth.0.saturating_add(ctor.field_count));
+            for arg in &mut ctor.args {
+                *arg = zonk(ctx.cx_mut(), inner, *arg)?;
+            }
+        }
         escaping(ctx, self_ty, sort, &made, kept)?;
     }
 
     let ctors = add_constructors(ctx, type_con, &made, kept)?;
-    let body = value_of(ctx, type_con, all, &binders, origin)?;
+    let body = value_of(ctx, type_con, all, binders, origin)?;
     // The self name is a global, and the class of a field that names it is
     // read through its body, so the body is set before the roles of the
     // constructors are. `top.rs` keeps it for a top-level definition.
@@ -249,7 +310,10 @@ fn type_def(
             ctors,
         },
     );
-    Ok((body, self_value))
+    if captured.is_empty() {
+        return Ok((body, self_value.clone()));
+    }
+    applied_to_scope(ctx, type_con, held, sort, captured, origin)
 }
 
 /// LUS2037: a field of a constructor has the name of a parameter of its
@@ -279,11 +343,37 @@ fn shares_a_name(ctx: &mut Ctx, owner: Name, ctor: &AstCtor, field: Ident) -> El
 /// edge. A `type` is an erased callee, so a parameter that a later one
 /// mentions where unification finds it is implicit, and any may have a
 /// default (`lang.md` 2.3 and 2.4).
-fn parameters(ctx: &mut Ctx, data: &TypeDefData) -> Elab<(Vec<Binder>, Vec<Param>)> {
+fn parameters(
+    ctx: &mut Ctx,
+    data: &TypeDefData,
+    captured: &[Captured],
+) -> Elab<(Vec<Binder>, Vec<Param>)> {
     let written = ctx.binders(data.params);
-    let mut binders = Vec::with_capacity(written.len());
-    let mut entries: Vec<Entry> = Vec::with_capacity(written.len());
-    let mut params = Vec::with_capacity(written.len());
+    let size = written.len().saturating_add(captured.len());
+    let mut binders = Vec::with_capacity(size);
+    let mut entries: Vec<Entry> = Vec::with_capacity(size);
+    let mut params = Vec::with_capacity(size);
+    // A name of the scope is an erased parameter, of its type written over
+    // the parameters before it in place of the names they stand for.
+    let base = ctx.depth();
+    for (at, one) in captured.iter().enumerate() {
+        let ty = over_parameters(ctx, &one.ty, captured.get(..at).unwrap_or(&[]), base)?;
+        let term = ctx.quote(&ty)?;
+        let level = ctx.push_bound(one.sym, one.name, ty.clone(), Some(Mark::Erased));
+        params.push(Param {
+            sym: one.sym,
+            name: one.name,
+            ty: ty.clone(),
+            mark: Mark::Erased,
+            level,
+        });
+        binders.push(Binder::new(one.name, term, Written::Ghost, false));
+        entries.push(Entry {
+            class: Class4::Zero,
+            default_at: None,
+            ty,
+        });
+    }
     for binder in &written {
         let made = elab_binder(ctx, binder, None)?;
         let mark = made.mark();
@@ -301,6 +391,11 @@ fn parameters(ctx: &mut Ctx, data: &TypeDefData) -> Elab<(Vec<Binder>, Vec<Param
     }
     let found = roles::findable(ctx, &binders, &[]);
     roles::assign(ctx, Callee::Erased, &mut binders, &entries, &found)?;
+    // No call writes a name of the scope: a constructor takes it from the
+    // type its place asks for (`lang.md` 2.4).
+    for binder in binders.iter_mut().take(captured.len()) {
+        binder.role = Role::Implicit;
+    }
     Ok((binders, params))
 }
 
@@ -401,6 +496,16 @@ fn result(
     let (head, args) = match store.term(term) {
         Some(Term::App(fun, range)) => (store.term(fun), store.terms(range).to_vec()),
         other => (other, Vec::new()),
+    };
+    // The self name of a `type` over names of its scope is its former
+    // applied to them already (`lang.md` 2.4).
+    let (head, args) = match head {
+        Some(Term::App(fun, range)) => {
+            let mut all = store.terms(range).to_vec();
+            all.extend(args);
+            (store.term(fun), all)
+        }
+        other => (other, args),
     };
     let ours = matches!((head, global), (Some(Term::Global(head)), Some(global)) if head == global);
     if !ours {
@@ -606,15 +711,31 @@ fn value_of(
 
 /// The name of the type former: the name of the top-level definition when the
 /// `type` expression is its value, else the self name.
-fn type_name(ctx: &mut Ctx, data: &TypeDefData, item: Option<ItemRef>) -> Name {
+fn type_name(ctx: &mut Ctx, data: &TypeDefData, item: Option<ItemRef>, id: TypeDefId) -> Name {
     if item.is_some()
         && let Some(definition) = ctx.definition()
     {
         return definition.name;
     }
+    // The value of a binding of a block is named after it (`lang.md` 2.4).
+    if let Some(sym) = ctx.type_def_name(id) {
+        return ctx.name(sym);
+    }
     match data.label {
         Some(label) => ctx.name(label.sym),
         None => ctx.no_name(),
+    }
+}
+
+/// Notes the name of a binding whose value is a `type`, marked or not, for
+/// its former to take (`lang.md` 2.4).
+pub fn note_binding_name(ctx: &mut Ctx, value: ExprId, name: Symbol) {
+    let inner = match ctx.expr(value) {
+        Expr::Marked { inner, .. } => inner,
+        _ => value,
+    };
+    if let Expr::TypeDef(id) = ctx.expr(inner) {
+        ctx.name_type_def(id, name);
     }
 }
 
@@ -711,11 +832,209 @@ fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) {
 
 // ---- a `type` that is not at the top level ---------------------------------
 
+/// One name of the scope a `type` mentions, which is a parameter of its
+/// former (`lang.md` 2.4).
+struct Captured {
+    /// Its de Bruijn level in the scope around the `type`.
+    level: Lvl,
+    /// Its name as the source wrote it, when it has one.
+    sym: Option<Symbol>,
+    /// Its name, for printing.
+    name: Name,
+    /// Its type, in the scope around the `type`.
+    ty: Value,
+}
+
+/// The names of the scope around a `type` that it mentions, and those that
+/// their types mention, in the order of the scope (`lang.md` 2.4).
+///
+/// A name is read off the text: a name the `type` writes that reaches a
+/// binder of the scope, whatever binds it inside, is taken. Taking one that a
+/// parameter or a field hides adds a parameter nothing reads, which changes
+/// no type. The types of what is taken are read on the core, since they hold
+/// what the checker found too.
+fn captured(ctx: &mut Ctx, expr: ExprId, outer: usize) -> Elab<Vec<Captured>> {
+    if outer == 0 {
+        return Ok(Vec::new());
+    }
+    let mut syms = BTreeSet::new();
+    if let Some(ast) = ctx.ast() {
+        let mut todo = vec![NodeId::Expr(expr)];
+        while let Some(node) = todo.pop() {
+            if let NodeId::Expr(found) = node
+                && let Expr::Name(name) = *ast.expr(found)
+            {
+                syms.insert(name.sym);
+            }
+            todo.extend(ast.children(node));
+        }
+    }
+    let mut levels = BTreeSet::new();
+    for sym in syms {
+        if let Some(at) = ctx.lookup_local(sym)
+            && at < outer
+            && let Some(local) = ctx.local(at)
+            && local.kind.binds()
+        {
+            levels.insert(local.level);
+        }
+    }
+    let mut todo: Vec<Lvl> = levels.iter().copied().collect();
+    while let Some(level) = todo.pop() {
+        let Some(local) = binder_at(ctx, level, outer) else {
+            continue;
+        };
+        let ty = quote(ctx.cx_mut(), level, &local.ty, QuoteMode::Folded)?;
+        for found in free_levels(ctx, ty, level) {
+            if levels.insert(found) {
+                todo.push(found);
+            }
+        }
+    }
+    Ok(levels
+        .into_iter()
+        .filter_map(|level| binder_at(ctx, level, outer))
+        .collect())
+}
+
+/// The binder of the scope at a level, among the first `outer` locals.
+fn binder_at(ctx: &Ctx, level: Lvl, outer: usize) -> Option<Captured> {
+    (0..outer)
+        .filter_map(|at| ctx.local(at))
+        .find(|local| local.kind.binds() && local.level == level)
+        .map(|local| Captured {
+            level,
+            sym: local.sym,
+            name: local.name,
+            ty: local.ty.clone(),
+        })
+}
+
+/// The levels below `depth` that a term standing at `depth` mentions.
+fn free_levels(ctx: &Ctx, term: TermId, depth: Lvl) -> BTreeSet<Lvl> {
+    let store = ctx.cx().store();
+    let mut found = BTreeSet::new();
+    let mut todo = vec![(term, 0u32)];
+    while let Some((at, under)) = todo.pop() {
+        let Some(node) = store.term(at) else {
+            continue;
+        };
+        if let Term::Var(ix) = node {
+            let here = Lvl(depth.0.saturating_add(under));
+            if let Some(level) = Lvl::of_index(here, ix)
+                && level.0 < depth.0
+            {
+                found.insert(level);
+            }
+            continue;
+        }
+        let Ok(children) = lus_core::children::children(store, ctx.cx().signature(), node) else {
+            continue;
+        };
+        todo.extend(
+            children
+                .iter()
+                .map(|child| (child.term, under.saturating_add(child.binders))),
+        );
+    }
+    found
+}
+
+/// A type of the scope around a `type`, written where the parameters of the
+/// names before it stand: each name taken is that parameter. The parameters
+/// start at `base`, in the order of `before`.
+fn over_parameters(ctx: &mut Ctx, ty: &Value, before: &[Captured], base: Lvl) -> Elab<Value> {
+    let term = ctx.quote(ty)?;
+    let depth = ctx.depth();
+    let env = Env::empty().extend((0..depth.0).map(|level| {
+        match before.iter().position(|one| one.level.0 == level) {
+            Some(at) => {
+                let at = u32::try_from(at).unwrap_or(u32::MAX);
+                Value::var(Lvl(base.0.saturating_add(at)))
+            }
+            None => Value::var(Lvl(level)),
+        }
+    }));
+    ctx.eval_in(&env, term)
+}
+
+/// The type of the former with the names of the scope given: a function of
+/// the declared parameters, or the sort when there are none. `held` is every
+/// parameter, the names of the scope first, and `scope` the values of those.
+fn declared_type(
+    ctx: &mut Ctx,
+    held: &[Binder],
+    sort: TermId,
+    scope: &[Value],
+    origin: Origin,
+) -> Elab<Value> {
+    let declared = held.get(scope.len()..).unwrap_or(&[]);
+    let term = if declared.is_empty() {
+        sort
+    } else {
+        let telescope = ctx.cx_mut().store_mut().add_telescope(declared);
+        ctx.add(Term::Pi(telescope, sort, PiClass::Computed), origin)
+    };
+    let env = Env::empty().extend(scope.iter().cloned());
+    ctx.eval_in(&env, term)
+}
+
+/// What a `type` over names of its scope stands for, and its type: the former
+/// applied to those names as they are in scope, and to the declared
+/// parameters under a `Lam` over them when it has some (`lang.md` 2.4).
+fn applied_to_scope(
+    ctx: &mut Ctx,
+    type_con: TypeConId,
+    held: &[Binder],
+    sort: TermId,
+    captured: &[Captured],
+    origin: Origin,
+) -> Elab<(TermId, Value)> {
+    let scope: Vec<Value> = captured.iter().map(|one| Value::var(one.level)).collect();
+    let ty = declared_type(ctx, held, sort, &scope, origin)?;
+    let declared = held.len().saturating_sub(captured.len());
+    // The declared parameters as they stand in scope here, for the `Lam`.
+    let telescope = if declared == 0 {
+        None
+    } else {
+        let written = ctx.quote(&ty)?;
+        match ctx.cx().store().term(written) {
+            Some(Term::Pi(telescope, _, _)) => Some(telescope),
+            _ => return Err(ElabError::Core(CoreError::Malformed)),
+        }
+    };
+    let count = u32::try_from(declared).unwrap_or(u32::MAX);
+    let inside = Lvl(ctx.depth().0.saturating_add(count));
+    let mut args = Vec::with_capacity(held.len());
+    for one in captured {
+        let Some(ix) = one.level.to_index(inside) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        args.push(ctx.add(Term::Var(ix), origin));
+    }
+    for at in 0..count {
+        let Some(ix) = Lvl(ctx.depth().0.saturating_add(at)).to_index(inside) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        args.push(ctx.add(Term::Var(ix), origin));
+    }
+    let head = ctx.add(Term::TypeCon(type_con), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&args);
+    let applied = ctx.add(Term::App(head, range), origin);
+    let body = match telescope {
+        Some(telescope) => ctx.add(Term::Lam(telescope, applied), origin),
+        None => applied,
+    };
+    Ok((body, ty))
+}
+
 /// Refuses a `type` written under binders whose parameters, fields or result
-/// indices mention one of them. A `TypeConDecl` is a top-level thing and its
-/// telescopes stand under its own parameters alone, so such a term has nowhere
-/// to be kept. Nothing of a `type` at the top level is walked, since there is
-/// no binder for it to reach.
+/// indices still mention one of them once the names it writes are its
+/// parameters: one a hole stands for, which no name of the text shows. A
+/// `TypeConDecl` is a top-level thing and its telescopes stand under its own
+/// parameters alone, so such a term has nowhere to be kept. Nothing of a
+/// `type` at the top level is walked, since there is no binder for it to
+/// reach.
 fn escaping(
     ctx: &mut Ctx,
     self_ty: TermId,
