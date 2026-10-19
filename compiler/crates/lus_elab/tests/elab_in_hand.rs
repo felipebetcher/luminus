@@ -318,6 +318,27 @@ fn the_address_of_a_key_is_read_at_an_index_not_known() {
     );
 }
 
+/// An element of a key, and of a constant, is a cell of its value in
+/// static data, read in place with no `.ref`.
+#[test]
+fn a_constant_is_read_by_index_in_place() {
+    accepted(
+        "pub pick = function (i: u64, inside: Lt(nat(i), 3), table: const Array(u64, 3)) -> u64 {\n\
+         \x20   table[i]\n\
+         };\n\
+         pub second = function (table: const Array(u64, 3)) -> u64 {\n\
+         \x20   table[1]\n\
+         };\n\
+         table: Array(u64, 3) = [1, 2, 3];\n\
+         pub top = function (i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         \x20   table[i]\n\
+         };\n\
+         pub last = function () -> u64 {\n\
+         \x20   table[2]\n\
+         };\n",
+    );
+}
+
 /// An element of an element of a local is read by two index steps, as by a
 /// binding of the row and a step on it.
 #[test]

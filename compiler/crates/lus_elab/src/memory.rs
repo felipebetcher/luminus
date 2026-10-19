@@ -1094,6 +1094,9 @@ fn probe(ctx: &mut Ctx, expr: ExprId, rec: u32) -> Elab<Probe> {
         Expr::Index { base, .. } => match probe(ctx, base, next)? {
             Probe::Cell => Probe::Cell,
             Probe::Value(Some((_, ty))) if pointee(ctx, &ty)?.is_some() => Probe::Cell,
+            // An element of a constant is a cell of its value in static
+            // data, read in place through its `Frozen` (`lang.md` 2.15).
+            _ if ctx.position() != Position::Erased && in_any_constant(ctx, expr) => Probe::Cell,
             _ => Probe::Value(None),
         },
         Expr::Path { base, field } => {
@@ -2682,7 +2685,6 @@ fn names_constant_address(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
 /// local holds its value (`lang.md` 2.10). `expected` is the type of what
 /// follows.
 pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> Elab<TermId> {
-    let origin = ctx.origin_of_expr(expr);
     match ctx.expr(expr) {
         Expr::Str(_) => frozen_literal(ctx, expr, expected, rest),
         Expr::Name(_) | Expr::Path { .. }
@@ -2714,48 +2716,79 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
             &mut |ctx| bind_address(ctx, expr, inner, expected, &mut *rest),
         ),
         Expr::AddressOf(inner) => bind_address(ctx, expr, inner, expected, rest),
-        _ => with_place(ctx, expr, Some(expected), &mut |ctx, place| {
-            let text = place.text.clone();
-            with_read(
-                ctx,
-                place,
-                origin,
-                Some(expected),
-                &mut |ctx, (level, ty)| {
-                    // A local read by its name is the value its cell holds:
-                    // where the type of the cell leaves parameters out, the
-                    // value of that some-type (`lang.md` 2.10).
-                    let unpacked = match cell_of_name(ctx, expr) {
-                        Some(_) => crate::some::inner(ctx, &ty, &Value::var(level))?,
-                        None => None,
-                    };
-                    let Some(inner) = unpacked else {
-                        ctx.set_in_front(expr, Some(InFront::Part(level, ty)));
-                        return rest(ctx);
-                    };
-                    let got = var(ctx, level, origin)?;
-                    let value = ctx.add(Term::Proj(got, inner.number, inner.name), origin);
-                    let ty_term = ctx.quote(&inner.ty)?;
-                    let here = ctx.locals_len();
-                    let name = ctx.made_name(&text);
-                    let held = ctx.eval(value)?;
-                    let bound = ctx.push_defined(None, name, inner.ty.clone(), held);
-                    ctx.set_in_front(expr, Some(InFront::Part(bound, inner.ty.clone())));
-                    let body = rest(ctx);
-                    ctx.truncate_locals(here);
-                    Ok(binding(
-                        ctx,
-                        name,
-                        ty_term,
-                        Written::None,
-                        value,
-                        body?,
-                        origin,
-                    ))
-                },
-            )
-        }),
+        // A cell inside a constant is read through the `Frozen` of the
+        // constant, which holds where the read is (`lang.md` 2.15).
+        _ if let Some(form) = constant_frozen(ctx, expr)? => {
+            frozen_fact(ctx, expr, form, expected, &mut |ctx| {
+                read_place(ctx, expr, expected, &mut *rest)
+            })
+        }
+        _ => read_place(ctx, expr, expected, rest),
     }
+}
+
+/// The `Frozen` of the constant a path of field and index steps starts at:
+/// a top-level one, a key or a local constant (`lang.md` 2.15).
+fn constant_frozen(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<Form>> {
+    if let Some(global) = in_constant(ctx, expr) {
+        return Ok(Some(Form::ConstantFrozen(global)));
+    }
+    match in_local_constant(ctx, expr) {
+        Some(root) => Ok(Some(Form::ValueFrozen(local_constant_value(ctx, root)?))),
+        None => Ok(None),
+    }
+}
+
+/// Whether a path of field and index steps starts at a constant.
+fn in_any_constant(ctx: &mut Ctx, expr: ExprId) -> bool {
+    in_constant(ctx, expr).is_some() || in_local_constant(ctx, expr).is_some()
+}
+
+/// Reads the cell a path names, and binds what it gives in front of what
+/// `rest` makes.
+fn read_place(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> Elab<TermId> {
+    let origin = ctx.origin_of_expr(expr);
+    with_place(ctx, expr, Some(expected), &mut |ctx, place| {
+        let text = place.text.clone();
+        with_read(
+            ctx,
+            place,
+            origin,
+            Some(expected),
+            &mut |ctx, (level, ty)| {
+                // A local read by its name is the value its cell holds:
+                // where the type of the cell leaves parameters out, the
+                // value of that some-type (`lang.md` 2.10).
+                let unpacked = match cell_of_name(ctx, expr) {
+                    Some(_) => crate::some::inner(ctx, &ty, &Value::var(level))?,
+                    None => None,
+                };
+                let Some(inner) = unpacked else {
+                    ctx.set_in_front(expr, Some(InFront::Part(level, ty)));
+                    return rest(ctx);
+                };
+                let got = var(ctx, level, origin)?;
+                let value = ctx.add(Term::Proj(got, inner.number, inner.name), origin);
+                let ty_term = ctx.quote(&inner.ty)?;
+                let here = ctx.locals_len();
+                let name = ctx.made_name(&text);
+                let held = ctx.eval(value)?;
+                let bound = ctx.push_defined(None, name, inner.ty.clone(), held);
+                ctx.set_in_front(expr, Some(InFront::Part(bound, inner.ty.clone())));
+                let body = rest(ctx);
+                ctx.truncate_locals(here);
+                Ok(binding(
+                    ctx,
+                    name,
+                    ty_term,
+                    Written::None,
+                    value,
+                    body?,
+                    origin,
+                ))
+            },
+        )
+    })
 }
 
 /// A string literal has `Frozen(literal, bytes)` (`lang.md` 2.11): the fact

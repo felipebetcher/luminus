@@ -4100,6 +4100,13 @@ whose value is the address of a constant, or an address inside one, `entry
 = table[3].ref;`, gives that `Frozen` at each mention in a body: a mention
 is its value form, so the address is made there.
 
+An element of a constant, `table[i]`, is read in place, in code that runs:
+it is the cell at `i` of the value in static data, read through the `Frozen`
+of the constant as `p = table.ref; p[i]` reads it, and no copy of the table
+is made. `i` owes `Lt(nat(i), n)` as any index does, and the cell is full:
+the value of a constant is a value form, and a key is in hand (section 2.10).
+The program writes no `.ref` for it.
+
 `const Ref(T)` is an address the checker knows: a symbol and a constant offset,
 never a number, since the linker and the loader choose the number. Only static
 memory has such an address: a declared value, the name of a cell of static
