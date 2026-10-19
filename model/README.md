@@ -54,26 +54,53 @@ extern:
 
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
-| `memory.lus` | 71 | 20 | 3 | 48 | 48 | | |
-| `atomic.lus` | 59 | 17 | | 42 | 42 | | |
+| `memory.lus` | 59 | 10 | 1 | 48 | 48 | | |
+| `atomic.lus` | 51 | 11 | | 40 | 40 | | |
 | `invariant.lus` | 19 | 9 | | 10 | 10 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
 | `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 5 | 1 | | 4 | 4 | | |
-| `effects.lus` | 6 | 2 | | 4 | 4 | | |
+| `effects.lus` | 4 | 2 | | 2 | 2 | | |
 | `bytes.lus` | 29 | 7 | | 22 | 20 | 2 | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
-| `prelude.lus` | 6 | 6 | | | | | |
-| all | 247 | 70 | 3 | 174 | 172 | 2 | |
+| `prelude.lus` | 7 | 7 | | | | | |
+| all | 226 | 55 | 1 | 170 | 168 | 2 | |
 
-Three laws of the library are not externs: they are proved in Luminus
+Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
 `apart_ranges` of `memory.lus` are proved from `cut`, `mend`, `as_cell`,
 `as_array`, `forget`, `apart` and the laws of addresses. `released_objective`
 of `atomic.lus` is proved from `at_plain`, `released_none` and
-`released_at`. The model has a lemma of each still, which no extern asks.
+`released_at`. `le_refl` and `le_trans` of `atomic.lus` are proved from the
+order of `Nat`, and `open_heap`, `close_heap`, `checker_heap` and
+`close_checker_heap` build a `Heap`, which is data with one constructor.
+The model has a lemma of each still, which no extern asks.
+
+### Data of the library that the model reads
+
+`Part`, `View`, `Write`, `Region` and `Heap` are data of the library, with
+the functions over them, and no longer names. The model reads a value of
+each, and a reading of data is sound only where it agrees with the
+functions the library defines. These are owed, and not proved yet:
+
+- **`Part`** is read as the rational `part_top(p) / part_bottom(p)`, a
+  `Qp`. The model owes that `part_sum`, `part_half` and `part_of` read as
+  `+`, `/ 2` and `*`, that `PartLe` and `PartLt` read as `≤` and `<`, and
+  that the reading is a bijection onto `Qp`, so that the part a lemma
+  gives is the reading of one value and two equal parts are one value.
+- **`View`** is read through an encoding of a view of ORC11 into stamps.
+  A view of ORC11 keeps, for each location, the time of a write and three
+  sets of reads, which the detection of races reads. The library only
+  reads the key `at` of a stamp, so the stamps of the encoding are the time
+  of each location under one key, and each read of each set as a stamp of
+  time 1 under a key of its own. The model owes that the encoding of a
+  view decodes back, that `none` and `join` read as `∅` and `⊔`, and that
+  `ViewLe` reads as `⊑` on the values a lemma takes and gives. `Write` is
+  then a stamp and the encoding of the view of the message.
+- **`Region`** and **`Heap`** need nothing: the machine has one allocator,
+  so an `Alloc` of either region is `alloc`, and `Heap` is `True`.
 
 ### Where a statement of the library is not proved as written
 
@@ -134,14 +161,11 @@ Each of these is an extern whose lemma asks more, or gives less.
 
 ### `memory.lus`
 
-Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
-(`/ 2`), `part_of` (`*`), `PartLe`, `PartLt`, `Access` (`access`), `Frozen`
-(`frozen`), `Shell` (`shell`), `at_cell`, `at_offset`, `Exposed`
-(`exposed`, which is `True`), `Region`, `heap` and `libc` (the machine has
-one allocator, so an `Alloc` of either region is `alloc`), `Heap` (`heap`,
-which is `True`), `Alloc` (`alloc`), `size` (`ty_size`), `align`
-(`ty_align`). `Aligned` is `aligned`. The checker:
-`checker_heap`, `close_checker_heap`, `static`.
+Names: `Ref` (a location), `Access` (`access`), `Frozen` (`frozen`),
+`Shell` (`shell`), `at_cell`, `at_offset`, `Exposed` (`exposed`, which is
+`True`), `Alloc` (`alloc`), `size` (`ty_size`), `align` (`ty_align`).
+`Aligned` is `aligned`. `Part`, `Region` and `Heap` are data (above). The
+checker: `static`.
 
 | Extern | Kind | Lemma | File | Statement | Not used |
 |---|---|---|---|---|---|
@@ -196,12 +220,13 @@ which is `True`), `Alloc` (`alloc`), `size` (`ty_size`), `align`
 
 ### `atomic.lus`
 
-Names: `View` (a view), `none` (`∅`), `join` (`⊔`), `ViewLe` (`⊑`), `In`
-(`⊒V`), `Acquires`, `Releases`, `At` (`@{V} P`), `Pending`, `Released`,
-`Write` (a stamp and a view), `view`, `Cell` (`acell`), `Seen` (`aseen`),
+Names: `In` (`⊒V`), `Acquires`, `Releases`, `At` (`@{V} P`), `Pending`,
+`Released`, `Cell` (`acell`), `Seen` (`aseen`),
 `Turn` (`turn`), `Wrote` (`wrote`), `SeqCell` (`seqcell`, which is
-objective: `seqcell_objective`). `swapped` is a function of the library,
-and `swapped` of `std/atomic.v` is the same function.
+objective: `seqcell_objective`). `View`, `none`, `join`, `ViewLe`, `Write`
+and `view` are data and functions of the library (above). `swapped` is a
+function of the library, and `swapped` of `std/atomic.v` is the same
+function.
 
 The lemmas of `std/atomic.v` name the thread and take the `Mask`. An
 instruction is stated once for the orders of the machine, and the order of
@@ -212,7 +237,6 @@ one.
 
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
-| `le_refl`, `le_trans` | move | `view_le_refl`, `view_le_trans` | `atomics/views.v` | same |
 | `in_none`, `in_mono`, `in_join` | move | the same names | `atomics/views.v` | same |
 | `at_intro`, `at_elim`, `at_mono` | move | the same names | `atomics/views.v` | same |
 | `at_pair`, `at_unpair` | move | `at_sep`, the two directions | `atomics/views.v` | same |
@@ -330,11 +354,8 @@ tokens and any masks.
 
 ### `bytes.lus`, `device.lus`, `effects.lus`
 
-`open_heap` and `close_heap` of `effects.lus` are `open_heap` and
-`close_heap` of `heap.v`, the same: `Heap` is `True`, and `Host` has no
-reading, so the two hold whatever `Host` is. `puts` and `exit` are
-`puts_spec` and `exit_spec` of `std/effects.v`, which hold whatever `Host`
-is too. The machine has no output, so `puts` is what it does to memory:
+`puts` and `exit` are `puts_spec` and `exit_spec` of `std/effects.v`,
+which hold whatever `Host` is: `Host` has no reading. The machine has no output, so `puts` is what it does to memory:
 the loads of the bytes of its string up to the zero byte. `Access` at
 `Str`, which has no size, is `str_access l s q`: the cells of the bytes of
 `s`, none of them zero, and of the zero after them. The machine has no step
@@ -359,7 +380,6 @@ fractional laws of `device`.
 | `split_device`, `join_device` | move | the same names | `std/device.v` | same |
 | `puts` | call to C | `puts_spec` | `std/effects.v` | same |
 | `exit` | call to C | `exit_spec` | `std/effects.v` | same |
-| `open_heap`, `close_heap` | move | the same names | `heap.v` | same |
 
 Names of `bytes.lus`: `Byte` (`byte_ty`), `piece` (`Piece`, which names
 an address and no type), `to_bytes` (`ty_bytes`, as contents by
@@ -460,7 +480,8 @@ prelude that a statement names are read.
 
 The externs of `prelude.lus` are names: `NoSize` (`ty_size T = 0`),
 `Splits` (`Splits T`), `Objective` (`Objective P`, and `objective c` on a
-code), `depth` (`below c l`), `Array` (`array T n`), `Filled`
+code), `NoMask` (`True`: a content of the model may hold a mask, and the
+rule that none is stored is the checker's), `depth` (`below c l`), `Array` (`array T n`), `Filled`
 (`ty_filled T v`). `Filled` is read as `lang.md` 3.1 decides it: every
 value of a type that holds no array, an array whose cells are each `.Init`
 of a filled value, a record whose fields are each filled, and `Unaligned`
@@ -1230,7 +1251,7 @@ A type has these laws, and every lemma below holds of every `type`:
 | `Unaligned(T)` | `unaligned T`: `T` at the alignment 1, the same values and bytes |
 | an atomic cell | `u64`: eight cells of the machine, at the alignment 8. An atomic instruction of 8 bytes reads and writes the eight as one step (`atomics/cell.v`). |
 | `Content(T)` | `content T`: `Uninit` or `Init v` |
-| `Part` | `Qp`, the positive rationals. `part_sum` is `+`, `part_of` is `*`. |
+| `Part` | `Qp`, the positive rationals: `part_top(p) / part_bottom(p)`. `part_sum` is `+`, `part_of` is `*` (owed, above). |
 | `size(T)` | `ty_size T`, in bytes: a cell of the machine for each |
 | `align(T)`, `Aligned(T, at)` | `ty_align T`, and `aligned T l`: `ty_align T` divides `addr l` |
 | `at_cell(at, i)`, `at_offset(at, from, count)` | `at_cell T l i` and `at_offset T l from`: `l >> (i * ty_size T)`. The count of a range is in its type only. |
@@ -2241,7 +2262,9 @@ What the machine does, which the statements below have to be true of:
 
 ### Views
 
-A view is a set of writes. Four readings, and two facts of a thread:
+A view is a set of writes. `V` below is the decoding of the value `v` of
+the library (section "Data of the library that the model reads"). Four
+readings, and two facts of a thread:
 
 | The library | The logic |
 |---|---|
@@ -2262,7 +2285,6 @@ and a `Mask` of one thread are not. `token_objective` and `objective`, in
 
 | Extern | Lemma | File |
 |---|---|---|
-| `le_refl`, `le_trans` | `view_le_refl`, `view_le_trans` | `views.v` |
 | `in_none`, `in_mono`, `in_join` | `in_none`, `in_mono`, `in_join` | `views.v` |
 | `at_intro`, `at_elim`, `at_mono` | `at_intro`, `at_elim`, `at_mono` | `views.v` |
 | `at_pair`, `at_unpair` | `at_sep`, the two directions | `views.v` |
