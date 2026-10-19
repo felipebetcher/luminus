@@ -207,12 +207,13 @@ fn a_record_holds_an_array_in_place() {
         vec![Lay::Leaf(Ty::I64), Lay::array(Lay::Leaf(Ty::I64), 4)]
     );
     assert_eq!(run.index(&v[0], 1), Some(1));
-    assert_eq!(run.leaves(&v[1]), Err(LeafError::TooDeep));
+    // A list of a million values is past what a value outside a cell holds.
+    assert_eq!(run.leaves(&v[1]), Err(LeafError::TooMany));
     assert_eq!(
         run.lay(&v[1]),
         Ok(Lay::array(Lay::Leaf(Ty::I64), 1_000_000))
     );
-    assert_eq!(run.leaves(&v[2]), Err(LeafError::TooDeep));
+    assert_eq!(run.leaves(&v[2]), Err(LeafError::TooMany));
     assert!(matches!(run.lay(&v[2]), Ok(Lay::Struct(_))));
     assert_eq!(run.index(&v[2], 1), Some(1));
     assert_eq!(verify(run.table.builder().program()), Ok(()));

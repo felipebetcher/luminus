@@ -390,6 +390,9 @@ pub struct Builtins {
     /// `mend_update` of the prelude: mended with the cell changed, they
     /// are the list with that cell written.
     pub mend_update: Option<GlobalId>,
+    /// `mend_update_after` of the prelude: mended with a cell after the one
+    /// taken changed too, that change comes out of the mend.
+    pub mend_update_after: Option<GlobalId>,
     /// `array_eq` of the prelude: an equation between two lists is one
     /// between the arrays they are.
     pub array_eq: Option<GlobalId>,
@@ -598,6 +601,17 @@ pub struct Builtins {
     pub split_device: Option<GlobalId>,
     /// `join_device` of `device.lus`, the join of two parts of a `Device`.
     pub join_device: Option<GlobalId>,
+    /// `cut_device` of `device.lus`, the cut of the `Device` of an array at
+    /// an index (`lang.md` 4.6).
+    pub cut_device: Option<GlobalId>,
+    /// `mend_device` of `device.lus`, the mend of the `Device`s of two
+    /// ranges.
+    pub mend_device: Option<GlobalId>,
+    /// `as_cell_device` of `device.lus`, the `Device` of an array of one
+    /// register as the `Device` of that register.
+    pub as_cell_device: Option<GlobalId>,
+    /// `as_array_device` of `device.lus`, the other way.
+    pub as_array_device: Option<GlobalId>,
     /// `Stake` of `invariant.lus`, the right to cancel an invariant, a
     /// token with a part (`lang.md` 4.8).
     pub stake: Option<GlobalId>,

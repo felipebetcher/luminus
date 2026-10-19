@@ -37,7 +37,9 @@ pub fn is_address_form(kernel: &mut Kernel, term: TermId) -> Result<bool, Refusa
             Ok(points_to(kernel, id)?.is_some())
         }
         Some(Term::Form(form)) => match store.form(form) {
-            Some(lus_core::term::Form::ConstantRef(_)) => Ok(true),
+            Some(lus_core::term::Form::ConstantRef(_) | lus_core::term::Form::ValueRef(_)) => {
+                Ok(true)
+            }
             Some(lus_core::term::Form::Field(record, ..)) => is_address_form(kernel, record),
             _ => Ok(false),
         },
@@ -146,7 +148,10 @@ pub(crate) fn check_cell(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<TermId
         if token.kind != GlobalKind::Extern || token.body.is_some() {
             return Err(refuse(kernel));
         }
+        // A literal there is the list of the contents of its cells, every
+        // one full (`lang.md` 2.10).
         let value = eval(kernel, &Env::new(), cell.value)?;
+        let value = crate::cells::named(kernel, &cx, &value, &held)?;
         let content = Value::new(ValueKind::Ctor(init, vec![held.clone(), value]));
         let whole = crate::forms::whole(kernel, Origin::CHECKER)?;
         let at = Value::new(ValueKind::Global(id, Vec::new()));

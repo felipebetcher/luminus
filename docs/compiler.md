@@ -330,7 +330,11 @@ each type former. It has no cache of conversion.
 **Its limits.** One outermost evaluation or conversion takes at most
 1,000,000 steps, at a depth of at most 10,000. A `const` takes at most
 10,000,000 steps. A limit is a refusal too: a program the kernel cannot
-finish is not one it said yes to.
+finish is not one it said yes to. It is reported as a limit of the
+compiler, LUS9002, and not as LUS7001: no rule was broken. A chain of
+`.Succ`, the closed length of a long list, is read in a loop, in
+conversion against a number and in the reading of 3.1, so its length is
+no depth.
 
 **Where it runs.** `lus check` runs it after the passes, only on a run with
 no other error (`lang.md` 8), and then on every definition. `lus build` and
@@ -576,7 +580,7 @@ program.
 | Code | When |
 |---|---|
 | LUS9001 | Something the compiler does not build yet (section 6) |
-| LUS9002 | A term deeper than 10,000, or a definition whose checking evaluates more than 10,000,000 calls. In the lowering, types nested more than 256 deep by value |
+| LUS9002 | A term deeper than 10,000, or a definition whose checking evaluates more than 10,000,000 calls. A definition the kernel cannot finish within its limits (section 3.5). In the lowering, types nested more than 256 deep by value |
 | LUS9003 | The compiler found its own data wrong. Also a hole of 3.1 whose search passed its budget of work |
 | LUS9005 | A `const` that ran more than 10,000,000 steps, nested more than 2,000 calls, or made more than 2^24 cells |
 | LUS9006 | A read that needs a ninth split on two indices, a request for a token nested in more than eight builds, or a fact of two tokens the checker could not state in front of a statement |
@@ -604,8 +608,8 @@ a rule of the language.
 | Moves written for one statement | 64 | `lus_elab::moves` | the request is the error it would be with no move, with a note that says the limit was met; a fact of two tokens left unstated is LUS9006. Freeing a block of more than about 40 full cells meets LUS9002 first |
 | Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
 | Types nested by value | 256 | `lus_backend::lower::leaves` | LUS9002 |
-| Leaves of one struct, and elements of an array value outside a cell | 4,096 | `lus_backend::rir` | refused |
-| Steps and depth in the kernel | section 3.5 | `lus_kernel` | LUS7001 |
+| Leaves of one struct, and elements of an array value outside a cell | 4,096 | `lus_backend::rir` | LUS9002 |
+| Steps and depth in the kernel | section 3.5 | `lus_kernel` | LUS9002 |
 
 **What is LUS9001 today.** In the elaborator:
 

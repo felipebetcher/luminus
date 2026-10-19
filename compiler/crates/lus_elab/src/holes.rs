@@ -1509,6 +1509,11 @@ impl Decide<'_> {
         if run.cut() {
             return Ok(None);
         }
+        // Two terms whose search stopped short may be equal, and the goal
+        // with them: it is the limit, not a goal that fails.
+        if let Some(fault) = run.fault {
+            return Ok(Some(Err(fault)));
+        }
         Ok(Some(Err(self.difference(
             cx,
             levels,
@@ -2807,7 +2812,7 @@ impl Decide<'_> {
         if scope.unexplained.get() {
             return Ok(Box::new(unexplained()));
         }
-        let shown = self.show(cx, scope, goal)?;
+        let (shown, _) = self.shown_goal(cx, scope, goal)?;
         Ok(Box::new(HoleError {
             code: codes::ARITHMETIC_HOLE_FAILS,
             message: format!(
@@ -3256,6 +3261,7 @@ impl Decide<'_> {
             locals: locals_of(scope, depth),
             depth,
             too_deep: false,
+            fault: None,
         };
         for fact in scope.facts.iter().take(read) {
             let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
@@ -3433,8 +3439,15 @@ impl Decide<'_> {
                 let was = scope.unexplained.replace(true);
                 let refuted = self.refute(cx, levels, scope, &goal);
                 scope.unexplained.set(was);
-                let Refuted::Proved(found, facts) = refuted? else {
-                    continue;
+                let (found, facts) = match refuted? {
+                    Refuted::Proved(found, facts) => (found, facts),
+                    // A search that stopped short says nothing of the two
+                    // terms: the limit is the compiler's (`lang.md` 3.1).
+                    Refuted::Failed(error) if error.code == codes::INTERNAL_ERROR => {
+                        run.fault.get_or_insert(error);
+                        continue;
+                    }
+                    Refuted::Failed(_) => continue,
                 };
                 let terms = terms_of(&facts);
                 let evidence = Evidence::Refuted(found);
@@ -3542,7 +3555,7 @@ impl Decide<'_> {
         values: &[Rational],
     ) -> Result<Box<HoleError>, CoreError> {
         let (translated, held) = read;
-        let shown = self.show(cx, scope, goal)?;
+        let (shown, as_written) = self.shown_goal(cx, scope, goal)?;
         let mut lines = Vec::new();
         for (at, value) in translated.unknowns.iter().enumerate() {
             // A `sub` or a `half` is an unknown the reading made, and not an
@@ -3559,6 +3572,24 @@ impl Decide<'_> {
         // them all (`lang.md` 3.1).
         let refuting = is_empty_type(cx, &force(cx, goal.clone())?);
         let shared = self.shared_with_the_goal(cx, scope, (translated, held), refuting)?;
+        // The parameters of a goal written as a function type are in what
+        // the goal shows, and the goal is no `Empty` as it is written.
+        let (shared, refuting) = match as_written {
+            true => {
+                let parameters: Vec<&str> = scope
+                    .facts
+                    .iter()
+                    .skip(scope.held)
+                    .map(|fact| fact.text.as_str())
+                    .collect();
+                let shared = shared
+                    .into_iter()
+                    .filter(|name| !parameters.contains(&name.as_str()))
+                    .collect();
+                (shared, false)
+            }
+            false => (shared, refuting),
+        };
         let mut data = vec![
             ("goal", Data::str(shown.clone())),
             (
@@ -3743,6 +3774,29 @@ impl Decide<'_> {
             found.push(format!("{text}: {shown}"));
         }
         Ok(found)
+    }
+
+    /// The goal as an error shows it, and whether that is the goal as the
+    /// hole was written. A `_` of a function type to a proposition, as
+    /// `NotZero(b)` is once it computes, is decided under its parameters,
+    /// and what is left is often `Empty`, which says nothing of what was
+    /// asked: the error shows what was written (`lang.md` 8, LUS3001).
+    fn shown_goal(
+        &self,
+        cx: &mut Cx,
+        scope: &Scope,
+        goal: &Value,
+    ) -> Result<(String, bool), CoreError> {
+        let shown = self.show(cx, scope, goal)?;
+        if scope.depth == scope.arity || self.show(cx, scope, &scope.goal)? != shown {
+            return Ok((shown, false));
+        }
+        let names = scope
+            .names
+            .get(..scope.arity.0 as usize)
+            .unwrap_or(&scope.names);
+        let written = self.show_at(cx, scope.arity, names, &scope.written)?;
+        Ok((written, true))
     }
 
     /// A value as a hole writes it: in normal form, under the names of the
@@ -4188,6 +4242,9 @@ struct Run {
     depth: Lvl,
     /// Whether some value went deeper than the checker goes on its way in.
     too_deep: bool,
+    /// The fault of a search of 3.1 that two terms were asked about and
+    /// that passed its budget: those terms are not known to differ.
+    fault: Option<Box<HoleError>>,
 }
 
 impl Run {

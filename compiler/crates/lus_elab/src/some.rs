@@ -374,7 +374,10 @@ pub fn pack(
     let Some((last, left)) = binders.split_last() else {
         return Ok(None);
     };
-    // A parameter left out is erased.
+    // A parameter left out is erased. One that nothing fixes is "cannot
+    // infer" by its name, and the repair is to write the full type
+    // (`lang.md` 2.3 and section 8).
+    let former = former_text(ctx, &closure, left.len(), last)?;
     let was = ctx.set_erased(ErasedAs::Argument);
     let made: Elab<(Vec<TermId>, Env)> = (|ctx: &mut Ctx| {
         let mut env = closure.env.clone();
@@ -382,6 +385,11 @@ pub fn pack(
         for binder in left {
             let ty = ctx.eval_in(&env, binder.ty)?;
             let (term, value) = ctx.fresh_meta(&ty, origin)?;
+            if let Value::Flex(meta, _) = ctx.force(&value)? {
+                let name = ctx.text_of(binder.name);
+                let write = format!("{former}(...)");
+                ctx.note_left_out(meta, crate::ctx::LeftOut { name, write });
+            }
             env = env.push(value);
             terms.push(term);
         }
@@ -394,6 +402,33 @@ pub fn pack(
     let ty = ctx.quote(expected)?;
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     Ok(Some(ctx.add(Term::Tuple(ty, range), origin)))
+}
+
+/// The name of the former whose value a some-type holds, as a message
+/// writes it.
+fn former_text(ctx: &mut Ctx, closure: &Closure, left: usize, last: &Binder) -> Elab<String> {
+    let depth = ctx.depth().0;
+    let mut env = closure.env.clone();
+    for at in 0..left {
+        let at = u32::try_from(at).unwrap_or(u32::MAX);
+        env = env.push(Value::var(lus_core::ids::Lvl(depth.saturating_add(at))));
+    }
+    let value = ctx.eval_in(&env, last.ty)?;
+    Ok(match ctx.force(&value)? {
+        Value::TypeCon(id, _) => ctx
+            .cx()
+            .signature()
+            .type_con(id)
+            .map(|decl| ctx.text_of(decl.name))
+            .unwrap_or_default(),
+        Value::Rigid(Head::Global(id), _) => ctx
+            .cx()
+            .signature()
+            .global(id)
+            .map(|decl| ctx.text_of(decl.name))
+            .unwrap_or_default(),
+        _ => String::new(),
+    })
 }
 
 /// A value of the full type where the some-type of its former is expected,

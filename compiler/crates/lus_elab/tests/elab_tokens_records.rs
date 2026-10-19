@@ -103,6 +103,30 @@ fn a_function_takes_the_address_of_one_field_and_writes_it() {
     assert!(out.dump.contains("seven(p.x.ref,"), "{}", out.dump);
 }
 
+/// A cell of a some-type whose content is a variable: a field written,
+/// alone or through its address, is cut through to the value, and the
+/// record is mended at the parameters the content left out, which the shell
+/// holds (`lang.md` 2.3 and 2.10).
+#[test]
+fn a_field_of_a_content_of_a_some_type_is_written_and_mended() {
+    passes(
+        "a_field_of_a_content_of_a_some_type_is_written_and_mended",
+        "pub Rows = type (T: 1 Type, items: List(T)) { pub Rows(count: u64, more: u64) };\n\
+         pub seven = function (at: Ref(u64), old: 0 u64, access: Access(at, old)) -> (access: Access(at, 7)) {\n\
+         \x20   mut at.deref = 7;\n\
+         };\n\
+         pub through = function (p: Ref(Rows(T = u64)), c: 0 Rows(T = u64), access: Access(p, c))\n\
+         \x20   -> (after: 0 Rows(T = u64), access: Access(p, after)) {\n\
+         \x20   seven(at = p.count.ref);\n\
+         };\n\
+         pub written = function (p: Ref(Rows(T = u64)), c: 0 Rows(T = u64), access: Access(p, c))\n\
+         \x20   -> (after: 0 Rows(T = u64), access: Access(p, after), same: Eq(after.items, c.items)) {\n\
+         \x20   mut p.count = 7;\n\
+         \x20   (same = .Refl)\n\
+         };\n",
+    );
+}
+
 /// `move_right` of `lang.md` 2.10: one load and one store at the offset of
 /// `x`. The result is found where the body ends: `x` from the content the
 /// write left, and `moved` from the equation of `+`.

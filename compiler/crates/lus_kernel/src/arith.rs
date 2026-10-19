@@ -1729,7 +1729,8 @@ impl Translation {
 
     /// `part_of(outer, inner)`: with a literal on one side, the other side
     /// times it. Otherwise one unknown, the one of an earlier product of
-    /// arguments convertible with these, in this order, or a new one. The
+    /// arguments convertible with these, in either order, since a product
+    /// does not depend on the order of its parts, or a new one. The
     /// arguments of a product that is an unknown are not read: the problem
     /// says nothing of what it is a product of (`lang.md` 3.1).
     fn product(
@@ -1751,10 +1752,15 @@ impl Translation {
         let left = whnf(kernel, outer)?;
         let right = whnf(kernel, inner)?;
         for (number, kind) in self.kinds.iter().enumerate() {
-            if let Kind::Product(first, second) = kind
-                && crate::conv::conv(kernel, self.depth, first, &left)?
-                && crate::conv::conv(kernel, self.depth, second, &right)?
-            {
+            let Kind::Product(first, second) = kind else {
+                continue;
+            };
+            let same = crate::conv::conv(kernel, self.depth, first, &left)?
+                && crate::conv::conv(kernel, self.depth, second, &right)?;
+            let swapped = !same
+                && crate::conv::conv(kernel, self.depth, first, &right)?
+                && crate::conv::conv(kernel, self.depth, second, &left)?;
+            if same || swapped {
                 return Ok(Frac::unknown(unknown_number(number)));
             }
         }
@@ -1790,9 +1796,40 @@ impl Translation {
         }
         match value.kind() {
             ValueKind::Nat(number) => return Ok(Lin::constant(BigInt::from(number.clone()))),
+            // A chain of `.Succ` is one number added, read in a loop: the
+            // closed length of a long list is a chain as long as the list.
             ValueKind::Ctor(id, args) if Some(*id) == builtins.succ => {
                 if let [pred] = args.as_slice() {
-                    return Ok(self.term(kernel, pred)?.shifted(1));
+                    let mut count = 1i64;
+                    let mut pred = pred.clone();
+                    let heads = rule_heads(&builtins);
+                    loop {
+                        // What a rule reads as it is written is read so, as
+                        // `read_term` would, and only a computed `.Succ` is
+                        // peeled here.
+                        if matches!(pred.kind(), ValueKind::Nat(_))
+                            || is_call_of(&pred, &heads)
+                            || (closed_call(kernel, &self.cx, &pred)?
+                                && number(kernel, &self.cx, &pred)?.is_some())
+                        {
+                            break;
+                        }
+                        crate::eval::step(kernel, Origin::CHECKER)?;
+                        let next = whnf_to(kernel, &pred, &heads)?;
+                        match next.kind() {
+                            ValueKind::Ctor(id, args) if Some(*id) == builtins.succ => {
+                                match args.as_slice() {
+                                    [inner] => {
+                                        count = count.saturating_add(1);
+                                        pred = inner.clone();
+                                    }
+                                    _ => break,
+                                }
+                            }
+                            _ => break,
+                        }
+                    }
+                    return Ok(self.term(kernel, &pred)?.shifted(count));
                 }
             }
             ValueKind::Ctor(id, args) if Some(*id) == builtins.zero && args.is_empty() => {
@@ -1841,22 +1878,7 @@ impl Translation {
         // of a function that has a rule. The result is read if it is a
         // literal, a constructor or such a call; anything else stays the
         // atom it is written as.
-        let heads = [
-            builtins.add,
-            builtins.sub,
-            builtins.half,
-            builtins.mul,
-            builtins.div,
-            builtins.rem,
-            builtins.int_mod,
-            builtins.size,
-            builtins.align,
-            builtins.nat_of_u64,
-            // A `bitwise` is an atom at any width (`lang.md` 3.1): its body
-            // counts down a closed width and would be read as a sum of
-            // bits, so the call is kept where it stands.
-            builtins.bitwise,
-        ];
+        let heads = rule_heads(&builtins);
         // A call of one of those that no rule read is as it stands.
         if is_call_of(value, &heads) {
             return self.atom(kernel, value);
@@ -2826,6 +2848,27 @@ fn floor_div(value: &BigInt, by: &BigInt) -> BigInt {
     } else {
         quotient
     }
+}
+
+/// The heads of `Nat` that a rule of 3.1 reads, which a term is computed
+/// as far as and no further (`lang.md` 3.1).
+fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 11] {
+    [
+        builtins.add,
+        builtins.sub,
+        builtins.half,
+        builtins.mul,
+        builtins.div,
+        builtins.rem,
+        builtins.int_mod,
+        builtins.size,
+        builtins.align,
+        builtins.nat_of_u64,
+        // A `bitwise` is an atom at any width (`lang.md` 3.1): its body
+        // counts down a closed width and would be read as a sum of bits, so
+        // the call is kept where it stands.
+        builtins.bitwise,
+    ]
 }
 
 #[cfg(test)]

@@ -1609,9 +1609,14 @@ impl<'k, 'a> Walk<'k, 'a> {
         // looked at only when there is nothing to look at, and a value of a
         // type whose layout has no byte, or of several constructors that need
         // no tag, has no tag to tell two constructors apart. A tracked function runs
-        // nothing, and admits any `match`.
+        // nothing, and admits any `match`. A key is a closed value in each copy
+        // of the body, so a `match` on it, or on a path on it, is decided there
+        // and compiles to the branch taken (`lang.md` 2.15).
+        let on_key = matches!(root, Root::Path(lvl, _)
+            if matches!(scope.typing.closedness(lvl), Closedness::Key));
         let allowed = match whole {
             _ if self.kind == Kind::Tracked => true,
+            Class::Zero if on_key => true,
             Class::Zero => {
                 subsingleton
                     || (fitting.len() <= 1 && size::no_byte(self.kernel, &scope.typing, &ty)?)

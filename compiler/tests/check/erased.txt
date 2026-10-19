@@ -150,6 +150,7 @@ std/prelude.lus
   mend_range: erased
   mend_cell: erased
   mend_update: erased
+  mend_update_after: erased
   update_same: erased
   array_eq: erased
 std/machine.lus

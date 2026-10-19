@@ -506,16 +506,28 @@ fn result_type(
 pub fn open_signature(ctx: &mut Ctx, signature: &FunctionSignature) {
     // A key is closed inside the body (`lang.md` 2.15), so the local keeps
     // what the binder says.
-    let keys: Vec<bool> = ctx
+    let binders: Vec<(bool, Origin)> = ctx
         .cx()
         .store()
         .telescope(signature.telescope)
-        .map(|binders| binders.iter().map(|binder| binder.key).collect())
-        .unwrap_or_default();
+        .map(|binders| binders.to_vec())
+        .unwrap_or_default()
+        .iter()
+        .map(|binder| {
+            let at = ctx.cx().store().origin(binder.ty).unwrap_or_default();
+            (binder.key, at)
+        })
+        .collect();
     for (at, local) in signature.locals.iter().enumerate() {
         let level = ctx.push_bound(local.sym, local.name, local.ty.clone(), Some(local.mark));
-        if keys.get(at).copied().unwrap_or(false) {
+        let Some((key, written_at)) = binders.get(at).copied() else {
+            continue;
+        };
+        if key {
             ctx.set_key(level);
+        }
+        if !written_at.is_checker() {
+            ctx.set_written_at(level, written_at);
         }
     }
 }
@@ -740,6 +752,7 @@ pub fn elab_binder_naming(
     for hole in &holes {
         let depth = ctx.depth();
         let checkpoint = ctx.checkpoint();
+        let kept = ctx.kept_terms();
         let wanted = ctx.want_types(&[*hole]);
         let read = elab_binder_waiting(ctx, written, within);
         let heard = ctx.heard_types(&[*hole], wanted);
@@ -747,7 +760,13 @@ pub fn elab_binder_naming(
             Some((_, ty)) => crate::block::settled(ctx, ty, depth, 0),
             None => Ok(None),
         };
-        ctx.rewind(checkpoint);
+        // The type heard may be a `match` stuck on a local, made again from
+        // its terms: `Valid(T, contents(numbers(values)))` reads `values`
+        // through the `match` of `numbers`. Those terms outlive the read.
+        match ctx.kept_terms() != kept {
+            true => ctx.rewind_keeping_terms(checkpoint),
+            false => ctx.rewind(checkpoint),
+        }
         let ty = match (read, ty) {
             (Err(error), _) | (_, Err(error)) => {
                 failed = Some(error);

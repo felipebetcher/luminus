@@ -10245,6 +10245,190 @@
                                       (hole))
                                     (arg
                                       (name inside))))))))))))))))))))
+(def (pub) mend_update_after
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder c
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name T)))))))
+    (binder i
+      (type
+        (name Nat)))
+    (binder value
+      (type
+        (call
+          (name Content)
+          (arg
+            (name T)))))
+    (binder rest
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name T)))))))
+    (binder m
+      (type
+        (name Nat)))
+    (binder later
+      (type
+        (call
+          (name Content)
+          (arg
+            (name T)))))
+    (binder inside
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name i))
+          (arg
+            (call
+              (name length)
+              (arg
+                (name c)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name append)
+            (arg
+              (call
+                (name take)
+                (arg
+                  (name i))
+                (arg
+                  (name c))))
+            (arg
+              (call
+                (ctor Cons)
+                (arg
+                  (name value))
+                (arg
+                  (call
+                    (name update)
+                    (arg
+                      (name rest))
+                    (arg
+                      (name m))
+                    (arg
+                      (name later))))))))
+        (arg
+          (call
+            (name update)
+            (arg
+              (call
+                (name append)
+                (arg
+                  (call
+                    (name take)
+                    (arg
+                      (name i))
+                    (arg
+                      (name c))))
+                (arg
+                  (call
+                    (ctor Cons)
+                    (arg
+                      (name value))
+                    (arg
+                      (name rest))))))
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (ctor Succ)
+                    (arg
+                      (name i))))
+                (arg
+                  (name m))))
+            (arg
+              (name later))))))
+    (body
+      (block
+        (tail
+          (match
+            (name c)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (match
+                    (name inside)))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name head))
+                  (field_pat
+                    (name tail))))
+              (block
+                (tail
+                  (match
+                    (name i)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (ctor Refl))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name i1))))
+                      (block
+                        (tail
+                          (call
+                            (name cong)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name after))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (ctor Cons)
+                                        (arg
+                                          (name head))
+                                        (arg
+                                          (name after))))))))
+                            (arg
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name tail))
+                                (arg
+                                  (name i1))
+                                (arg
+                                  (name value))
+                                (arg
+                                  (name rest))
+                                (arg
+                                  (name m))
+                                (arg
+                                  (name later))
+                                (arg
+                                  (call
+                                    (name lt_pred)
+                                    (arg
+                                      (hole))
+                                    (arg
+                                      (hole))
+                                    (arg
+                                      (name inside))))))))))))))))))))
 (def (pub) update_same
   (function
     (binder T

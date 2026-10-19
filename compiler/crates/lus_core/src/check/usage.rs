@@ -256,6 +256,9 @@ struct Slot {
     /// fields, and its frame mark by the end of the cell only (`lang.md`
     /// 2.10).
     cell: bool,
+    /// Whether it is a key: a closed value in each copy of the body
+    /// (`lang.md` 2.15).
+    key: bool,
 }
 
 /// Whether a term can be reached past. A `match` with no branch never lets
@@ -401,6 +404,7 @@ impl<'a> Walk<'a> {
             origin,
             code: false,
             cell: false,
+            key: false,
         });
         level
     }
@@ -419,6 +423,7 @@ impl<'a> Walk<'a> {
             origin,
             code: false,
             cell: false,
+            key: false,
         });
         level
     }
@@ -651,7 +656,11 @@ impl<'a> Walk<'a> {
             Form::Bytes(_) | Form::Frozen(_) | Form::ConstantRef(_) | Form::ConstantFrozen(_) => {
                 return Ok(());
             }
-            Form::Frame(_) | Form::Sized(..) => return self.erased_position(term, rec),
+            // The value of a key or of a local constant is chosen in each
+            // copy: it is mentioned, and nothing of it runs (`lang.md` 2.15).
+            Form::Frame(_) | Form::ValueRef(_) | Form::ValueFrozen(_) | Form::Sized(..) => {
+                return self.erased_position(term, rec);
+            }
             // The cell of a local is the value of a binding, which
             // [`Walk::binding`] reads; anywhere else what it gives would
             // have no scope to end in.
@@ -2359,6 +2368,9 @@ impl<'a> Walk<'a> {
             // A key is no variable of the program (`lang.md` 2.15).
             if binder.key {
                 self.cx.leave_program(level);
+                if let Some(slot) = self.slots.get_mut(level.0 as usize) {
+                    slot.key = true;
+                }
             }
             classes.push(class);
         }
@@ -2570,7 +2582,16 @@ impl<'a> Walk<'a> {
                 kind: None,
             });
         }
-        if class == Class::Zero && reads && !any {
+        // A `match` on a key, or on a path on one, is decided in each copy
+        // and compiles to the branch taken (`lang.md` 2.15).
+        let on_key = match path.base {
+            Base::Var(level) => self
+                .slots
+                .get(level.0 as usize)
+                .is_some_and(|slot| slot.key),
+            Base::Global(_) => false,
+        };
+        if class == Class::Zero && reads && !any && !on_key {
             let mut error = CheckError::new(origin, CheckCode::RuntimeMatchOnErased).with(
                 "value",
                 Datum::Path(
@@ -2680,6 +2701,7 @@ impl<'a> Walk<'a> {
                 origin: taking.origin,
                 code: false,
                 cell: false,
+                key: false,
             });
         }
         let hypotheses = self
@@ -2707,6 +2729,7 @@ impl<'a> Walk<'a> {
                 origin: taking.origin,
                 code: false,
                 cell: false,
+                key: false,
             });
         }
         if taking.reads && taking.class != Class::Zero {

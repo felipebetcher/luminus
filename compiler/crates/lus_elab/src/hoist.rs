@@ -805,10 +805,9 @@ fn wrap(ctx: &mut Ctx, binding: &Binding, rest: TermId) -> Elab<TermId> {
 fn one_call(ctx: &mut Ctx, expr: ExprId) -> Elab<Binding> {
     let origin = ctx.origin_of_expr(expr);
     ctx.stand_in_code(expr);
-    let asked = ctx.asked_tokens();
     let (value, result) = crate::expr::infer(ctx, expr)?;
     let ty = ctx.quote(&result)?;
-    let name = crate::tokens::name_of_call(ctx, expr, value, asked);
+    let name = crate::tokens::name_of_call(ctx, expr, value);
     let level = ctx.push_bound(None, name, result.clone(), None);
     ctx.set_in_front(expr, Some(InFront::Part(level, result)));
     Ok(Binding {
