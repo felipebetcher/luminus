@@ -302,6 +302,10 @@ pub struct Local {
     /// before the read does not have it, so going back to that copy forgets
     /// it.
     kept: crate::tokens::Kept,
+    /// Where the source wrote the type of a parameter of the function whose
+    /// body this is. A token the checker takes and gives back under the
+    /// same name stands there still.
+    pub written_at: Option<Origin>,
 }
 
 impl Local {
@@ -1350,6 +1354,7 @@ impl<'s> Ctx<'s> {
             env_before: self.env.clone(),
             pushed: 0,
             kept: crate::tokens::Kept::default(),
+            written_at: None,
         });
         level
     }
@@ -1461,6 +1466,7 @@ impl<'s> Ctx<'s> {
             env_before: self.env.clone(),
             pushed: 0,
             kept: crate::tokens::Kept::default(),
+            written_at: None,
         });
         level
     }
@@ -1490,6 +1496,7 @@ impl<'s> Ctx<'s> {
             env_before: self.env.clone(),
             pushed: 0,
             kept: crate::tokens::Kept::default(),
+            written_at: None,
         });
         level
     }
@@ -1521,6 +1528,7 @@ impl<'s> Ctx<'s> {
             env_before: self.env.clone(),
             pushed: 0,
             kept: crate::tokens::Kept::default(),
+            written_at: None,
         });
         level
     }
@@ -1545,6 +1553,7 @@ impl<'s> Ctx<'s> {
             env_before: self.env.clone(),
             pushed: 0,
             kept: crate::tokens::Kept::default(),
+            written_at: None,
         });
     }
 
@@ -3209,6 +3218,18 @@ impl<'s> Ctx<'s> {
     /// True in the body of a function the checker runs (`lang.md` 2.15).
     pub fn checker_body(&self) -> bool {
         self.checker_body
+    }
+
+    /// Says where the source wrote the type of the parameter at that level.
+    pub fn set_written_at(&mut self, level: Lvl, origin: Origin) {
+        if let Some(local) = self
+            .locals
+            .iter_mut()
+            .rev()
+            .find(|local| local.level == level)
+        {
+            local.written_at = Some(origin);
+        }
     }
 
     /// Marks the local at that level as a key.
