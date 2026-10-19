@@ -278,13 +278,11 @@ impl<'f> Walk<'f> {
             _ => &[],
         };
         let by_class: fn(Class4) -> Option<bool> = match self.judgment {
-            // `At` is objective whatever it holds, a type the list names as
-            // the list says, and any other by its class.
+            // A type the list of 3.8 names is as the list says, `At` among
+            // them, and any other is by its class.
             Judgment::Objective(_) => {
-                if Some(id) == builtins.at {
-                    return Ok(Some(true));
-                }
-                if let Some(answer) = kernel.signature.objective_by_name(id) {
+                let named = kernel.signature.known_of(id).and_then(objective::by_name);
+                if let Some(answer) = named {
                     return Ok(Some(answer));
                 }
                 |class| match class {
