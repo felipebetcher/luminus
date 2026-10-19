@@ -456,6 +456,12 @@ pub length_contents = function (T: Type, items: List(T))
         .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
     }
 };
+pub cons_same = function (T: Type, head: T, a: List(T), b: List(T), same: Eq(a, b))
+    -> Eq(List.Cons(head, a), List.Cons(head, b)) {
+    match same {
+        .Refl { .Refl }
+    }
+};
 pub set_nth_append = function (
     T: Type,
     items: List(T),
@@ -473,9 +479,9 @@ pub set_nth_append = function (
             match i {
                 .Zero { .Refl }
                 .Succ(i1) {
-                    cong(
-                        function (rest) { .Cons(.Init(head), rest) },
+                    cons_same(
                         self(tail, spare, i1, value, lt_pred(_, _, in_range)),
+                        head = .Init(head),
                     )
                 }
             }
