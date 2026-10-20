@@ -2133,7 +2133,7 @@ impl<'a> Walk<'a> {
         origin: Origin,
         rec: u32,
     ) -> Result<(), CoreError> {
-        for (ix, at) in mentions_outside(self.cx, body, under)? {
+        for ((ix, path), at) in mentions_outside(self.cx, body, under)? {
             let Some(ix) = ix.checked_sub(past) else {
                 continue;
             };
@@ -2147,6 +2147,9 @@ impl<'a> Walk<'a> {
             }
             let ty = self.locals.ty(Lvl(count(level))).cloned();
             let ty = ty.ok_or(CoreError::BadId)?;
+            // A path names its field and not all of the variable (`lang.md`
+            // 2.10): what is captured is that field, of its type.
+            let (ty, fields) = self.path_type(Lvl(count(level)), ty, &path, rec)?;
             let known = self.objective_facts(rec)?;
             // The type is read whatever its class (`lang.md` 2.5): a
             // `(n: u64, seen: In(v))` holds a fact of one thread as an
@@ -2182,7 +2185,8 @@ impl<'a> Walk<'a> {
             if let Some(head) = self.head_of(&part.ty) {
                 error = error.with("part", head);
             }
-            if let Some((first, rest)) = part.path.split_first() {
+            let field: Vec<Name> = fields.iter().chain(&part.path).copied().collect();
+            if let Some((first, rest)) = field.split_first() {
                 error = error.with("field", Datum::Path(*first, rest.to_vec()));
             }
             if !origin.is_checker() && origin != stands {
@@ -2191,6 +2195,32 @@ impl<'a> Walk<'a> {
             self.push_error(UsageError { error, kind: None });
         }
         Ok(())
+    }
+
+    /// The type of the path `path` read off the variable at `level`, of type
+    /// `ty`, and the names of its fields. A field this cannot type, the
+    /// path stops before it, and the part of the variable read so far is
+    /// what is captured.
+    fn path_type(
+        &self,
+        level: Lvl,
+        ty: Value,
+        path: &[(u32, Name)],
+        rec: u32,
+    ) -> Result<(Value, Vec<Name>), CoreError> {
+        let (mut base, mut ty) = (Value::var(level), ty);
+        let mut names = Vec::with_capacity(path.len());
+        for &(field, name) in path {
+            let Ok((_, field_ty)) =
+                crate::check::typing::field_type_at(self.cx, &base, &ty, field, rec)
+            else {
+                break;
+            };
+            base = crate::eval::project(self.cx, base, field, name)?;
+            ty = field_ty;
+            names.push(name);
+        }
+        Ok((ty, names))
     }
 
     /// LUS4028 for each lambda and local function in a term that nothing

@@ -1568,7 +1568,9 @@ all the same: each token it binds reaches exactly 1 (section 1.1).
 **What no lambda captures.** A lambda captures no variable whose type
 `Objective` refutes or does not decide (section 3.8), whatever its class: an
 `In`, an `Acquires`, a `Releases`, or a type that holds one in a field,
-`(n: u64, seen: In(v))` as much as `In(v)`. The type is read by the judgment
+`(n: u64, seen: In(v))` as much as `In(v)`. What a lambda captures is a
+path, as a use is (section 2.10): one that names `pair.n` captures that
+field, a `u64`, and not all of `pair`. The type is read by the judgment
 of 3.8, with one difference: what a lambda captures is held at `0` there,
 and a part whose type is a declared type of class `tracked`, a token, held
 at `0` is no resource and gives no fact, so it counts as objective. A lambda
@@ -1601,7 +1603,8 @@ or in a content, as it is.
 
 A hole that the checker decides inside a lambda mentions what its goal
 mentions and what the hypotheses it holds mention (section 3.1), and nothing
-else of the scope. So a fact of the thread that is in scope around a lambda
+else of the scope: of a local whose fields alone they name, those fields. So
+a fact of the thread that is in scope around a lambda
 is no capture where the body does not name it and no hole of the body holds
 it.
 

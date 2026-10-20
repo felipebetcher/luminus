@@ -350,6 +350,40 @@ fn a_decided_hole_inside_a_lambda_does_not_capture_the_scope() {
     );
 }
 
+/// A path names its field and not all of the variable (`lang.md` 2.10): a
+/// lambda that names `pair.n` captures a `Nat`, and one that names
+/// `pair.seen` captures the `In`.
+#[test]
+fn a_lambda_that_names_a_field_of_a_local_captures_that_field() {
+    let lambda = |field: &str| {
+        format!(
+            "open = tracked function (v: View, w: View, pair: (n: Nat, seen: In(v)),\n\
+             \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {{\n\
+             \x20   at_step(held = stamped, step = function (held = inner) {{\n\
+             \x20       same: Eq(pair.{field}, pair.{field}) = .Refl;\n\
+             \x20       (given = inner)\n\
+             \x20   }});\n\
+             }};\n"
+        )
+    };
+    passes(&lambda("n"));
+    let text = fails("LUS4028", &lambda("seen"));
+    assert!(text.contains("variable: pair"), "{text}");
+    assert!(text.contains("field: seen"), "{text}");
+}
+
+/// A hole whose goal names `pair.n` mentions that field, as the path
+/// written in the lambda does, and not all of `pair`, which holds an `In`.
+#[test]
+fn a_hole_in_a_lambda_that_names_a_field_of_a_local_mentions_that_field() {
+    passes(
+        "extern proves: tracked function (x: Nat, f: function (y: Nat) -> Eq(x, x)) -> Fact;\n\
+         open = tracked function (v: View, pair: (n: Nat, seen: In(v))) -> Fact {\n\
+         \x20   proves(x = pair.n, f = function (y) { _ })\n\
+         };\n",
+    );
+}
+
 // ---- a lambda whose binders a token of the call fixes ---------------------------
 
 /// A lambda for a tracked function type whose type still holds an unknown
