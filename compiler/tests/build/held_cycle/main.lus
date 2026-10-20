@@ -1,0 +1,31 @@
+// An array of more leaves than a value lists is held in a slot of the frame
+// (lang.md 5). A call in tail position inside a recursion cycle is a jump
+// that ends the frame, so each held array of a binder of a function of the
+// cycle is in a slot the frame that entered the cycle owns. Each function
+// takes the slots of the other functions of the cycle too, so a jump to
+// another one writes the next value into that function's slot.
+
+(Host, exit) = std.effects;
+
+last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
+
+ping: function (values: Array(u64, 5000), n: u64, fuel: Acc(Lt, nat(n))) -> u64;
+pong: function (values: Array(u64, 6000), n: u64, fuel: Acc(Lt, nat(n))) -> u64;
+
+ping = function (values: Array(u64, 5000), n: u64, fuel: Acc(Lt, nat(n))) -> u64 {
+    match n == 0 {
+        .Yes { last(values) }
+        .No { pong(values = [n; 6000], n = n - 1, fuel = fuel.below(_)) }
+    }
+};
+
+pong = function (values: Array(u64, 6000), n: u64, fuel: Acc(Lt, nat(n))) -> u64 {
+    match n == 0 {
+        .Yes { n }
+        .No { ping(values = [n; 5000], n = n - 1, fuel = fuel.below(_)) }
+    }
+};
+
+main = function (host: Host) -> (host) {
+    exit(status = ping(values = [7; 5000], n = 4, fuel = wf_nat()));
+};

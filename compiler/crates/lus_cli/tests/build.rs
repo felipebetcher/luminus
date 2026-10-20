@@ -520,6 +520,7 @@ fn a_program_where_no_thread_can_be_made_ends_as_it_does_with_threads() {
 const HELD: &[&str] = &[
     "held_argument",
     "held_copy",
+    "held_cycle",
     "held_repeat",
     "held_result",
     "held_state",

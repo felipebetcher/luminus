@@ -8817,14 +8817,17 @@ definition and every tracked function. After that:
   frame for the whole loop, which every jump to the top writes the next
   value into: by `memmove` where one is written, and through a new slot
   each first where several are. A function of a recursion cycle takes such
-  a binder in a slot its caller owns: an ordinary call copies the array
-  into a new slot, and a tail call to the same function writes the next
-  value into the slot it was given, as a loop does. A thread gives one back
-  in its block: the entry passes the place of the result there as the slot,
-  and `join` copies it into a new slot before it frees the block; `spawn`
-  copies one of the state into the block, where the thread reads it. An
-  argument of a tail call to another function of the cycle holds none
-  (LUS9001). A constant that holds one is in read-only
+  a binder in a slot that the frame which entered the cycle owns, and after
+  its binders the slots of the binders of the other functions of the cycle:
+  a call that enters the cycle copies the array into a new slot and makes
+  the others, and a tail call writes the next value into the slot of the
+  function it goes to, as a loop does. Where a function of the cycle has a
+  `Type` binder or a key, an argument of a tail call to another function of
+  it holds none (LUS9001). A thread gives one back in its block: the entry
+  passes the place of the result there as the slot, and `join` copies it
+  into a new slot before it frees the block; `spawn` copies one of the
+  state into the block, where the thread reads it. A constant that holds one
+  is in read-only
   static data with every leaf, and a mention of it is its place there, which
   nothing writes. A type of two constructors or more one of whose
   constructors holds one is held whole the same way: its value is the
