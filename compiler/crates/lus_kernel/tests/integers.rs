@@ -1591,7 +1591,7 @@ fn floor_with_a_body(ints: &mut Ints) -> GlobalId {
 }
 
 #[test]
-fn an_int_floor_of_closed_numbers_by_zero_is_the_number_its_body_gives() {
+fn an_int_floor_by_zero_is_the_number_its_body_gives() {
     // `Eq(Int, int_floor(5, 0), 7)`: the call is on closed numbers, so it is
     // the number the function computes to, and the rule by zero is not
     // asked.
@@ -1608,8 +1608,10 @@ fn an_int_floor_of_closed_numbers_by_zero_is_the_number_its_body_gives() {
     };
     holds(&closed(7), same_term());
     refused(&closed(0), same_term());
-    // `Eq(Int, int_floor(x, 0), 7)`: by zero, of what is not closed, the
-    // call is an atom, whatever body the function has.
+    // `Eq(Int, int_floor(x, 0), 7)`: by zero no rule reads the call, so it
+    // is read through its definition where conversion reduces it. This body
+    // takes nothing apart, so the call is `.NonNeg(add(0, 7))`, which is
+    // `7`, whatever `x` is (`lang.md` 3.1).
     let open = |ints: &mut Ints| {
         let floor = floor_with_a_body(ints);
         let int = ints.int();
@@ -1619,7 +1621,7 @@ fn an_int_floor_of_closed_numbers_by_zero_is_the_number_its_body_gives() {
         let conclusion = ints.eq_int(q, seven);
         (ints.under(&[int], conclusion), Vec::new())
     };
-    refused(&open, same_term());
+    holds(&open, same_term());
 }
 
 // ---- a term no rule reads is computed -------------------------------------------------

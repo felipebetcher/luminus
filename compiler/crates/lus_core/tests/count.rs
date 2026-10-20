@@ -83,6 +83,9 @@ fn a_path_is_held_as_the_table_says_at_every_field() {
     // Nothing of a value held `tracked` is in the program, at any depth.
     assert_eq!(held_in(held_in(Tracked, One), Many), Zero);
     assert_eq!(held_in(held_in(Tracked, One), One), Tracked);
+    // A value in the program holds each field at the field's own class: a
+    // `1` field of a `*` value is held at `1`, as the table of 2.4 says.
+    assert_eq!(held_in(Many, One), One);
     // Every field of an erased value is erased.
     for field in CLASSES {
         assert_eq!(held_in(Zero, field), Zero);

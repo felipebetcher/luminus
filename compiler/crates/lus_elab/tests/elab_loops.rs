@@ -956,3 +956,49 @@ fn a_definition_that_cannot_be_proved_to_end_is_never_unfolded() {
         out.shown()
     );
 }
+
+// ---- a loop that is an action ------------------------------------------------
+
+/// Two loops that are actions by their types alone: `carries` holds a token
+/// as a state, and the value of `gives` holds one. Neither body calls an
+/// action. A loop is a call of a function of its type, so each is a call
+/// that is no term (`lang.md` 2.14 and rule 6 of 1.3).
+const LOOPS_THAT_ARE_ACTIONS: &str = "\
+Pend = tracked type { Mk };
+
+pub carries = function (x: u64) -> u64 {
+    b = Pend.Mk;
+    done: (n: u64, b: Pend) = loop (i: u64 = 0, b: Pend) {
+        .Yes = i < 2 else { .No { (n = i, b = b) } };
+        self(i = i + 1, b = b)
+    };
+    .Mk = done.b;
+    done.n
+};
+
+pub gives = function (x: u64) -> u64 {
+    done: (n: u64, b: Pend) = loop (i: u64 = 0) {
+        .Yes = i < 2 else { .No { (n = i, b = Pend.Mk) } };
+        self(i = i + 1)
+    };
+    .Mk = done.b;
+    done.n
+};
+";
+
+/// The binding of such a loop has no definition: its name is a new value,
+/// so the equation the `match` on `done.b` records speaks of `done` and not
+/// of the loop, which stands in code only.
+#[test]
+fn a_loop_that_is_an_action_by_its_type_is_bound_as_a_new_value() {
+    let out = run(LOOPS_THAT_ARE_ACTIONS);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    for name in ["carries", "gives"] {
+        let body = body_of(&out, name);
+        let Some((_, after)) = body.split_once("match done.b") else {
+            panic!("{name}: no match on done.b: {body}");
+        };
+        assert!(after.contains("Eq(Pend, done.b, Mk)"), "{name}: {body}");
+        assert!(!after.contains("loop"), "{name}: {body}");
+    }
+}

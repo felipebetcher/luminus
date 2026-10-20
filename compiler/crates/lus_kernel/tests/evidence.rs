@@ -1438,30 +1438,33 @@ g = function (n: Nat) -> Nat {
 }
 
 #[test]
-fn a_product_with_no_literal_side_is_one_atom_to_both_checkers() {
-    // Neither side of `mul(.Succ(k1), s)` is a literal, so the call is one
-    // atom whatever the body of `mul` gives, and so is `mul(k1, s)`
-    // (`lang.md` 3.1). `step` ties the two, and `room` with `step` gives the
-    // goal.
+fn a_product_of_a_succ_is_read_through_its_definition_by_both_checkers() {
+    // No rule of 3.1 reads `mul(.Succ(k1), s)`, and conversion reduces it:
+    // it is `add(s, mul(k1, s))` (`lang.md` 3.1). So `room` alone gives the
+    // goal, and the step holds with no hypothesis.
     let text = "\
-pub f = function (k1: Nat, s: Nat, at: Nat, n: Nat, room: Le(add(at, mul(.Succ(k1), s)), n), step: Eq(mul(.Succ(k1), s), add(s, mul(k1, s)))) -> Le(add(at, s), n) {
+pub f = function (k1: Nat, s: Nat, at: Nat, n: Nat, room: Le(add(at, mul(.Succ(k1), s)), n)) -> Le(add(at, s), n) {
+    _
+};
+
+pub step = function (k1: Nat, s: Nat) -> Eq(mul(.Succ(k1), s), add(s, mul(k1, s))) {
     _
 };
 ";
-    assert_eq!(through_the_checker("product-atom", text), Ok(()));
+    assert_eq!(through_the_checker("product-step", text), Ok(()));
 }
 
 #[test]
-fn pow2_of_a_width_that_is_not_closed_is_one_atom_to_both_checkers() {
-    // `pow2(w)` is a closed number at a closed `w` and one atom at any other
-    // (`lang.md` 3.1): `pow2(.Succ(k))` is not read through the sum its body
-    // computes to, inside a `.Succ` or as a side of its own.
+fn pow2_of_a_succ_is_read_through_its_definition_by_both_checkers() {
+    // `pow2(w)` is a closed number at a closed `w`. At `.Succ(k)` no rule
+    // reads it and conversion reduces it to the sum of two `pow2(k)`
+    // (`lang.md` 3.1), as a side of its own or inside a `.Succ`.
     let text = "\
-pub alone = function (k: Nat, n: Nat, h: Le(pow2(.Succ(k)), n)) -> Le(pow2(.Succ(k)), n) {
+pub twice = function (k: Nat) -> Eq(pow2(.Succ(k)), add(pow2(k), pow2(k))) {
     _
 };
 
-pub under_succ = function (k: Nat, n: Nat, h: Lt(pow2(.Succ(k)), n)) -> Le(.Succ(pow2(.Succ(k))), n) {
+pub under_succ = function (k: Nat, n: Nat, h: Lt(pow2(.Succ(k)), n)) -> Le(.Succ(add(pow2(k), pow2(k))), n) {
     _
 };
 
@@ -1469,18 +1472,27 @@ pub closed = function (n: Nat, h: Le(pow2(add(2, 1)), n)) -> Le(8, n) {
     _
 };
 ";
-    assert_eq!(through_the_checker("pow2-atom", text), Ok(()));
+    assert_eq!(through_the_checker("pow2-step", text), Ok(()));
 }
 
 #[test]
-fn the_kernel_reads_a_named_function_that_no_rule_fits_as_one_atom() {
-    // A call of a function the table of 3.1 names is read by its rule, and
-    // is one atom where no rule fits: its body is never read (`lang.md`
-    // 3.1). Read through their bodies, `mul(.Succ(k), s)` would be
-    // `add(s, mul(k, s))`, three unknowns, and `pow2(.Succ(k))` twice the
-    // unknown `pow2(k)`. As atoms each problem is the atom `x` and `n`:
+fn the_kernel_reads_a_named_function_no_rule_fits_through_its_definition_until_it_is_stuck() {
+    // A call of a function the table of 3.1 names that no rule reads is
+    // read through its definition where conversion reduces it, and is one
+    // atom where it is stuck (`lang.md` 3.1). `mul(a, b)` waits on `a` and
+    // `pow2(w)` on `w`, so each problem is the atom `x` and `n`:
     // `n - x >= 0` from `h`, and `x - n - 1 >= 0` from the negated goal.
+    // `mul(.Succ(k), s)` is `add(s, mul(k, s))`: `s`, the atom `mul(k, s)`
+    // and `n`. `pow2(.Succ(k))` is twice the atom `pow2(k)`, then `n`.
     let text = "\
+pub open_product = function (a: Nat, b: Nat, n: Nat, h: Le(mul(a, b), n)) -> Le(mul(a, b), n) {
+    _
+};
+
+pub open_power = function (w: Nat, n: Nat, h: Le(pow2(w), n)) -> Le(pow2(w), n) {
+    _
+};
+
 pub product = function (k: Nat, s: Nat, n: Nat, h: Le(mul(.Succ(k), s), n)) -> Le(mul(.Succ(k), s), n) {
     _
 };
@@ -1497,10 +1509,49 @@ pub power = function (k: Nat, n: Nat, h: Le(pow2(.Succ(k)), n)) -> Le(pow2(.Succ
         ],
         ..Problem::new()
     };
-    for definition in ["product", "power"] {
-        let read = kernel_readings("named-atom", text, definition);
-        assert_eq!(read, vec![Some(atom_and_n.clone())], "{definition}");
+    let sum = Problem {
+        unknowns: 3,
+        facts: vec![
+            linear_of(0, &[(0, -1), (1, -1), (2, 1)]),
+            linear_of(-1, &[(0, 1), (1, 1), (2, -1)]),
+        ],
+        ..Problem::new()
+    };
+    let twice = Problem {
+        unknowns: 2,
+        facts: vec![
+            linear_of(0, &[(0, -2), (1, 1)]),
+            linear_of(-1, &[(0, 2), (1, -1)]),
+        ],
+        ..Problem::new()
+    };
+    for (definition, problem) in [
+        ("open_product", &atom_and_n),
+        ("open_power", &atom_and_n),
+        ("product", &sum),
+        ("power", &twice),
+    ] {
+        let read = kernel_readings("named-step", text, definition);
+        assert_eq!(read, vec![Some(problem.clone())], "{definition}");
     }
+}
+
+#[test]
+fn a_call_no_rule_reads_is_read_through_its_definition_by_both_checkers() {
+    // Each call takes a step of its definition where its argument is a
+    // constructor (`lang.md` 3.1): `int_floor` by zero and by a term that
+    // is no literal, `length` of a `.Cons`, `int_mod` of a `.Neg`, `mul` of
+    // a `.Succ`, and `rem` by a `.Succ`.
+    let text = "\
+(Nat, Int, Eq, Le, Lt, IntLe, List, length, mul, rem, int_floor, int_mod, div) = std.prelude;
+pub a = function (y: Nat) -> Eq(int_floor(.NonNeg(y), 0), 0) { _ };
+pub b = function (y: Nat, m: Nat) -> Eq(int_floor(.NonNeg(y), .Succ(m)), .NonNeg(div(y, .Succ(m)))) { _ };
+pub c = function (x: u64, l: List(u64)) -> Lt(length(l), length(.Cons(x, l))) { _ };
+pub d = function (p: Nat, m: Nat) -> Le(int_mod(.Neg(p), m), m) { _ };
+pub e = function (a: Nat, b: Nat) -> Le(b, mul(.Succ(a), b)) { _ };
+pub f = function (a: Nat, m: Nat) -> Lt(rem(a, .Succ(m)), .Succ(m)) { _ };
+";
+    assert_eq!(through_the_checker("through-definition", text), Ok(()));
 }
 
 // ---- Objective ------------------------------------------------------------------------

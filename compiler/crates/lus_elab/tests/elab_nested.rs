@@ -115,3 +115,38 @@ fn a_match_whose_branches_never_return_owes_no_token() {
          puts(text = \"b\");\n}};\n"
     ));
 }
+
+/// A block that binds a call through a function value gives a new value
+/// (`lang.md` 2.7): the binding of the block has no definition, so its
+/// two fields are two values the checker cannot see equal, and a mention of
+/// it is no copy of the call.
+#[test]
+fn a_block_that_binds_a_call_that_is_no_term_is_a_new_value() {
+    let opaque = run(
+        "probe = function (g: function (x: u64) -> u64) -> u64 {\n    \
+         p: (left: u64, right: u64) = { a = g(x = 1); (left = a, right = a) };\n    \
+         same: Eq(p.left, p.right) = .Refl;\n    \
+         p.left\n};\n",
+    );
+    assert_eq!(opaque.codes, vec!["LUS2001".to_string()], "{}", opaque.text);
+    accepted(
+        "probe = function (g: function (x: u64) -> u64) -> u64 {\n    \
+         p: (left: u64, right: u64) = { a = g(x = 1); (left = a, right = a) };\n    \
+         p.left ^ p.right\n};\n",
+    );
+}
+
+/// The same for a branch that binds one: the binding is one value, so two
+/// mentions of it are equal.
+#[test]
+fn a_match_whose_branch_binds_a_call_that_is_no_term_is_a_new_value() {
+    accepted(
+        "probe = function (g: function (x: u64) -> u64) -> u64 {\n    \
+         p: (left: u64, right: u64) = match g(x = 0) == 1 {\n        \
+         .Yes { a = g(x = 1); (left = a, right = a) }\n        \
+         .No { (left = 0, right = 0) }\n    \
+         };\n    \
+         same: Eq(p, p) = .Refl;\n    \
+         p.left\n};\n",
+    );
+}

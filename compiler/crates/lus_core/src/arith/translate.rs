@@ -1730,14 +1730,26 @@ fn through_body(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Value, Co
 /// The term computed by one step: the body of the glued call at its head,
 /// with no solved meta or defined variable in the way. `None` when the head
 /// is no call that unfolds: a declared function, a `match` on what is not a
-/// constructor, a variable. `None` too for a call of a function `lang.md`
-/// 3.1 names that no row read: `bitwise`, or `mul` of two terms that are not
-/// literals, is an atom and is not computed.
+/// constructor, a variable.
+///
+/// A call of a function `lang.md` 3.1 names that no row read is read
+/// through its definition where conversion reduces it, and is an atom only
+/// where it is stuck: `int_floor(.NonNeg(y), 0)` is `.NonNeg(div(y, 0))`,
+/// and `mul(a, b)` of two terms that are not literals stays the call. So
+/// its body is the step only when it is no `match` that waits. `bitwise`
+/// is never computed: it is an atom wherever it is not closed.
 fn unfolded_once(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Option<Value>, CoreError> {
     if let Some((id, _)) = global_call(value)
         && named_in_the_table(builtins, id)
     {
-        return Ok(None);
+        if builtins.bitwise == Some(id) {
+            return Ok(None);
+        }
+        let Value::Unfold(_, _, work) = force_at_with(cx, value.clone(), 0, Unfolding::No)? else {
+            return Ok(None);
+        };
+        let body = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
+        return Ok((!is_stuck(&body)).then_some(body));
     }
     match force_at_with(cx, value.clone(), 0, Unfolding::No)? {
         Value::Unfold(_, _, work) => {
@@ -1748,8 +1760,19 @@ fn unfolded_once(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Option<V
     }
 }
 
+/// Whether one step of computation left a value that waits: a `match` on
+/// what is no constructor, or an unknown. Conversion reduces such a value no
+/// further.
+fn is_stuck(value: &Value) -> bool {
+    match value {
+        Value::Rigid(_, spine) => spine.iter().any(|elim| matches!(elim, Elim::Match(..))),
+        Value::Flex(..) => true,
+        _ => false,
+    }
+}
+
 /// True for a function the table of `lang.md` 3.1 names: a call of one is
-/// read by its rule, or is an atom where no rule fits it.
+/// read by its rule, or through its definition where no rule fits it.
 fn named_in_the_table(builtins: &Builtins, id: GlobalId) -> bool {
     [
         builtins.add,
@@ -1819,8 +1842,9 @@ fn one_step(cx: &Cx, value: &Value) -> Result<Option<Value>, CoreError> {
     let Value::Unfold(UnfoldHead::Global(id), _, work) = &folded else {
         return Ok(None);
     };
-    // A function the table names is read by its row or is an atom by name,
-    // whatever its body: a `bitwise` and a `length` are atoms.
+    // A function the table names, and `length`, was read through already
+    // where conversion reduces it (`lang.md` 3.1): a call of one that is
+    // left is stuck, or a `bitwise`, and is the atom it was written as.
     let b = cx.signature().builtins();
     let named = [
         b.add,
@@ -1940,8 +1964,9 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
                 (false, false) => Shape::Rem(folded.clone(), of.clone(), by),
             }));
         }
-        // By zero `int_mod` is not what is left of `int_floor`, so it stays
-        // an atom there.
+        // By zero `int_mod` is not what is left of `int_floor`, so no row
+        // reads it there: it is read through its definition, and is an atom
+        // where that is stuck.
         if builtins.int_mod == Some(id)
             && let [of, by] = args.as_ref()
             && let Some(by) = closed_nat(cx, builtins, by)?
@@ -2069,7 +2094,8 @@ fn int_shape_by_head(
                 }));
             }
             // By zero `int_floor` of a number below zero is `-1`, which is
-            // no quotient, so it stays an atom there.
+            // no quotient, so no row reads it there: it is read through its
+            // definition, and is an atom where that is stuck.
             if builtins.int_floor == Some(id)
                 && let Some(by) = closed_nat(cx, builtins, right)?
                 && by != BigUint::ZERO

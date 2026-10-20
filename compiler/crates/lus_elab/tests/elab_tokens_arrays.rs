@@ -662,3 +662,43 @@ fn a_read_through_the_address_of_a_field_of_an_element() {
     assert!(out.dump.contains("as_cell(Pair,"), "{}", out.dump);
     assert!(out.dump.contains("as_array(Pair,"), "{}", out.dump);
 }
+
+/// A write at `j` and a read at `k`, with `Eq(k, j)` at `u64` in scope: 3.1
+/// reads `Eq(nat(k), nat(j))`, a hypothesis it makes of that one, and the
+/// step of the read over the write decides the two indices equal with it
+/// (`lang.md` 3.1). The value read is the one written.
+#[test]
+fn a_read_at_an_index_equal_to_the_one_written_reads_what_was_written() {
+    let out = passes(
+        "a_read_at_an_index_equal_to_the_one_written_reads_what_was_written",
+        "plain = function (at: Ref(Array(u64, 4)), cells: 0 Array(u64, 4), access: Access(at, cells),\n\
+         \x20                j: u64, k: u64, same: Eq(k, j), jj: Lt(nat(j), 4), kk: Lt(nat(k), 4))\n\
+         \x20   -> (got: u64, same_value: Eq(got, 7), access: Access(at, _)) {\n\
+         \x20   mut at[j] = 7;\n\
+         \x20   v = at[k];\n\
+         \x20   (got = v, same_value = .Refl)\n\
+         };\n",
+        &[],
+    );
+    assert!(out.dump.contains("content_at_update_same("), "{}", out.dump);
+}
+
+/// The same where the index read is a field of a record, equal to the
+/// index written: the closure of 3.2 makes `nat(len)` and `nat(held.len)`
+/// one, and 3.1 reads their equation (`lang.md` 3.1).
+#[test]
+fn a_read_at_a_field_equal_to_the_index_written_reads_what_was_written() {
+    let out = passes(
+        "a_read_at_a_field_equal_to_the_index_written_reads_what_was_written",
+        "Meta = type { Meta(len: u64) };\n\
+         field = function (at: Ref(Array(u64, 4)), cells: 0 Array(u64, 4), access: Access(at, cells),\n\
+         \x20                held: Meta, len: u64, same: Eq(len, held.len), inside: Lt(nat(held.len), 4))\n\
+         \x20   -> (got: u64, same_value: Eq(got, 7), access: Access(at, _)) {\n\
+         \x20   mut at[len] = 7;\n\
+         \x20   v = at[held.len];\n\
+         \x20   (got = v, same_value = .Refl)\n\
+         };\n",
+        &[],
+    );
+    assert!(out.dump.contains("content_at_update_same("), "{}", out.dump);
+}
