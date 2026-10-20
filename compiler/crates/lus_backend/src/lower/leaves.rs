@@ -39,6 +39,14 @@
 //! closed, or the array has no layout. The layout of a type is read from
 //! its shape, so an array too long to be a value still has one.
 //!
+//! **Held arrays** (`lang.md` 5). An array whose leaves would be more than
+//! the runtime IR lists is held in memory: as a value it is one leaf, the
+//! address of a block of the frame that holds it, and [`Leaves::held_leaves`]
+//! says which leaves are such addresses. A record may hold one, since its
+//! fields are its leaves in a row. A variant may not: a constructor's
+//! leaves are laid out by the variant itself, which would hold the address
+//! where the layout holds the array.
+//!
 //! **Declared types** (`lang.md` 2.2 and 5). A declared type of class `*` or
 //! `1` has the layout the backend's table gives it. `Ref`, `Array` and
 //! `Str` are the ones the checker knows by name. The table here has the
@@ -218,6 +226,9 @@ pub struct Leaves {
     leaves: BTreeMap<TypeKey, Vec<Ty>>,
     /// What each leaf of each type is as an address, once computed.
     facts: BTreeMap<TypeKey, Vec<LeafFact>>,
+    /// Which leaves of each type are the address of a held array, once
+    /// computed.
+    held: BTreeMap<TypeKey, Vec<bool>>,
     /// Why a type has no layout, once found.
     refused: BTreeMap<TypeKey, NoLayout>,
     /// What a place in memory of each type holds.
@@ -380,8 +391,9 @@ impl Leaves {
     /// The leaves of a type that stands under `depth` variables: `[]` for a
     /// type with no size, one leaf for a scalar, an address, a function
     /// type or a variant, the leaves of each field that exists for
-    /// a record, and those of the element once per element for an array.
-    /// `names` gives the text of a name.
+    /// a record, and those of the element once per element for an array,
+    /// or one address for an array held in memory. `names` gives the text
+    /// of a name.
     pub fn leaves_of(
         &mut self,
         cx: &mut Cx,
@@ -478,6 +490,22 @@ impl Leaves {
         // facts do not look into.
         self.walk::<AskLeaves>(&mut ask, depth, ty)?;
         self.walk::<AskFacts>(&mut ask, depth, ty)
+    }
+
+    /// Which leaves of a type under `depth` variables are the address of an
+    /// array held in memory (`lang.md` 5): one entry for each of
+    /// [`Leaves::leaves_of`].
+    pub fn held_leaves(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        names: &dyn Fn(Name) -> String,
+        depth: Lvl,
+        ty: &Value,
+    ) -> Result<Vec<bool>, LeafError> {
+        let mut ask = Ask { cx, levels, names };
+        self.stack.clear();
+        self.walk::<AskHeld>(&mut ask, depth, ty)
     }
 
     /// The layout of the cell behind a `Ref(T)` under `depth` variables:
@@ -578,7 +606,12 @@ impl Leaves {
                 self.stack.push(plain);
                 let found = self.walk::<A>(ask, depth, &of);
                 self.stack.pop();
-                A::times(ask, depth, found?, &length)
+                match A::times(ask, depth, found?, &length) {
+                    // More leaves than a value lists: the array is held in
+                    // memory, and its value is the address of the block.
+                    Err(LeafError::TooMany) => A::held(),
+                    other => other,
+                }
             }
             // The same value at alignment 1.
             Shape::Unaligned { of } => {
@@ -962,6 +995,10 @@ trait Answer {
         length: &Value,
     ) -> Result<Self::Out, LeafError>;
 
+    /// An array of more leaves than a value lists, held in memory: one
+    /// leaf, the address of the block that holds it (`lang.md` 5).
+    fn held() -> Result<Self::Out, LeafError>;
+
     /// `Unaligned(T)`, from the answer of `T`.
     fn unaligned(of: Self::Out) -> Self::Out;
 
@@ -1014,6 +1051,10 @@ impl Answer for AskLeaves {
         repeated(ask, depth, one, length)
     }
 
+    fn held() -> Result<Vec<Ty>, LeafError> {
+        Ok(vec![Ty::Ptr])
+    }
+
     fn unaligned(of: Vec<Ty>) -> Vec<Ty> {
         of
     }
@@ -1038,6 +1079,13 @@ impl Answer for AskLeaves {
     ) -> Result<Vec<Ty>, LeafError> {
         let mut found = Vec::with_capacity(ctors.len());
         for (ctor, fields) in ctors {
+            // The variant lays its leaves out itself, so the address of a held
+            // array would stand where the layout holds the array: a value of
+            // it is past what the compiler lowers.
+            let held = table.members::<AskHeld>(ask, depth, &fields)?;
+            if held.into_iter().flatten().flatten().any(|one| one) {
+                return Err(LeafError::TooMany);
+            }
             let members = table.members::<AskLeaves>(ask, depth, &fields)?;
             found.push((ctor, members.into_iter().flatten().flatten().collect()));
         }
@@ -1071,6 +1119,11 @@ impl Answer for AskLay {
     /// no answer, and the array has none either, whatever the length.
     fn times(ask: &mut Ask<'_>, depth: Lvl, one: Lay, length: &Value) -> Result<Lay, LeafError> {
         Ok(Lay::array(one, count_of(ask, depth, length)?))
+    }
+
+    /// A layout is never past the bound: it is read from the shape.
+    fn held() -> Result<Lay, LeafError> {
+        Err(LeafError::Internal("a layout was asked as a held array"))
     }
 
     fn unaligned(of: Lay) -> Lay {
@@ -1136,6 +1189,11 @@ impl Answer for AskFacts {
         repeated(ask, depth, one, length)
     }
 
+    /// The block of a held array says nothing a `Ref` says.
+    fn held() -> Result<Vec<LeafFact>, LeafError> {
+        Ok(vec![LeafFact::None])
+    }
+
     /// A leaf at alignment 1 is a number or a piece of an address, at any
     /// address: nothing.
     fn unaligned(of: Vec<LeafFact>) -> Vec<LeafFact> {
@@ -1163,11 +1221,68 @@ impl Answer for AskFacts {
     }
 }
 
+/// Which leaves of a type are the address of an array held in memory, one
+/// entry for each of its leaves.
+struct AskHeld;
+
+impl Answer for AskHeld {
+    type Out = Vec<bool>;
+
+    fn kept(table: &mut Leaves) -> &mut BTreeMap<TypeKey, Vec<bool>> {
+        &mut table.held
+    }
+
+    fn no_size() -> Result<Vec<bool>, LeafError> {
+        Ok(Vec::new())
+    }
+
+    fn scalar(_: Ty, _: LeafFact) -> Vec<bool> {
+        vec![false]
+    }
+
+    fn times(
+        ask: &mut Ask<'_>,
+        depth: Lvl,
+        one: Vec<bool>,
+        length: &Value,
+    ) -> Result<Vec<bool>, LeafError> {
+        repeated(ask, depth, one, length)
+    }
+
+    fn held() -> Result<Vec<bool>, LeafError> {
+        Ok(vec![true])
+    }
+
+    fn unaligned(of: Vec<bool>) -> Vec<bool> {
+        of
+    }
+
+    fn record(
+        _: &mut Leaves,
+        _: &mut Ask<'_>,
+        _: Option<TypeConId>,
+        members: Vec<Option<Vec<bool>>>,
+    ) -> Result<Vec<bool>, LeafError> {
+        Ok(members.into_iter().flatten().flatten().collect())
+    }
+
+    /// A variant is one leaf, and holds no held array.
+    fn variant(
+        _: &mut Leaves,
+        _: &mut Ask<'_>,
+        _: Lvl,
+        _: TypeConId,
+        _: Vec<(CtorId, Vec<Field>)>,
+    ) -> Result<Vec<bool>, LeafError> {
+        Ok(vec![false])
+    }
+}
+
 /// The answer of an element once for each element of `[T; n]`, as a struct
 /// that holds the array lists its leaves in the runtime IR. An element with
 /// no leaf gives none whatever the length, since the array then has no size
 /// (`lang.md` 3.3); otherwise the length has to be closed, and a list
-/// longer than [`MOST_LEAVES`] is past what the compiler holds as values.
+/// longer than [`MOST_LEAVES`] is `TooMany`: the array is held in memory.
 fn repeated<T: Clone>(
     ask: &mut Ask<'_>,
     depth: Lvl,

@@ -13,7 +13,8 @@
 
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::arith::problem::{Guarded, Problem};
-use lus_core::arith::translate::{Kind, NotInFragment, Translated, translate};
+use lus_core::arith::rational::Rational;
+use lus_core::arith::translate::{Kind, NotInFragment, Translated, translate, translate_terms};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{GlobalId, Lvl, Mark, TermId, TypeConId};
@@ -1690,4 +1691,74 @@ fn the_size_of_a_type_that_is_no_array_is_an_atom_and_no_more() {
     let out = run(&mut cx, &mut levels, 1, goal, &[hypothesis]);
     assert_eq!(out.kinds, vec![Kind::Atom]);
     assert!(out.problem.guarded.is_empty());
+}
+
+// ---- terms read after the hypotheses ---------------------------------------
+
+#[test]
+fn terms_read_after_the_hypotheses_share_their_unknowns() {
+    let mut f = Fixture::new();
+    let (x, y, z) = (f.var(0), f.var(1), f.var(2));
+    let (a, b, c) = (f.nat_of(x), f.nat_of(y), f.nat_of(z));
+    let hypothesis = f.eq_nat(a, b);
+    // `nat(x)`, `succ(nat(y))` and `nat(z)`, each named by `Eq(Nat, t, t)`.
+    let succ = f.p.successor(b);
+    let terms = [f.eq_nat(a, a), f.eq_nat(succ, succ), f.eq_nat(c, c)];
+    let (mut cx, mut levels) = f.take_cx();
+    let hypotheses = vec![(hypothesis, value(&cx, hypothesis, 3))];
+    let terms: Vec<Value> = terms.iter().map(|term| value(&cx, *term, 3)).collect();
+    let read = ok(translate_terms(
+        &mut cx,
+        &mut levels,
+        Lvl(3),
+        &hypotheses,
+        &terms,
+    ));
+    let Some((out, readings)) = read else {
+        panic!("the terms were not read");
+    };
+    // The facts are those of the hypothesis and the bound of each atom:
+    // none of the terms says anything of itself.
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            lin(0, &[(0, 1), (1, -1)]),
+            lin(0, &[(0, -1), (1, 1)]),
+            bound(0),
+            bound(1),
+            bound(2),
+        ]
+    );
+    assert!(out.problem.differ.is_empty());
+    // `nat(x)` and `nat(y)` are the unknowns of the hypothesis; `nat(z)` is
+    // a third one.
+    let model: Vec<Rational> = [3u32, 3, 5]
+        .iter()
+        .map(|n| Rational::from(BigUint::from(*n)))
+        .collect();
+    let numbers: Vec<Option<Rational>> =
+        readings.iter().map(|reading| reading.at(&model)).collect();
+    let expected: Vec<Option<Rational>> = [3u32, 4, 5]
+        .iter()
+        .map(|n| Some(Rational::from(BigUint::from(*n))))
+        .collect();
+    assert_eq!(numbers, expected);
+    // Two terms apart are the difference a goal between them negates.
+    let (Some(first), Some(second)) = (readings.first(), readings.get(1)) else {
+        panic!("a reading is missing");
+    };
+    assert_eq!(first.minus(second), lin(-1, &[(0, 1), (1, -1)]));
+}
+
+#[test]
+fn a_term_that_is_no_equation_is_not_read() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let a = f.nat_of(x);
+    let zero = f.p.b.nat_lit(0);
+    let not_an_equation = f.le(a, zero);
+    let (mut cx, mut levels) = f.take_cx();
+    let terms = vec![value(&cx, not_an_equation, 1)];
+    let read = ok(translate_terms(&mut cx, &mut levels, Lvl(1), &[], &terms));
+    assert!(read.is_none());
 }

@@ -1127,10 +1127,12 @@ impl<'a> Walk<'a> {
             }
         }
         // A call with no argument has no binder to read: a function of no
-        // parameter, or a loop of no state, which is called where it is
-        // written and whose name stands for its result.
+        // parameter, or the name of a loop of no state, which stands for
+        // its result.
         if args.is_empty() {
-            self.see_call(term, fun, None, rec)?;
+            let typed = self.typed_without_arguments(fun, rec)?;
+            let typed = typed.map(|(kind, result)| (kind, &[][..], result));
+            self.see_call(term, fun, typed, rec)?;
             return Ok(Flow::Normal);
         }
         let builds = matches!(self.cx.store().term(fun), Some(Term::Ctor(_)));
@@ -1194,6 +1196,29 @@ impl<'a> Walk<'a> {
             self.see_call(term, fun, Some((kind, &opened, result)), rec)?;
         }
         Ok(Flow::Normal)
+    }
+
+    /// The kind and the result of a callee called with no argument, for the
+    /// rule of an atomic invariant (`lang.md` 4.8). A value of a function
+    /// type of no binder waits for its `()` (`lang.md` 2.3), so the call
+    /// runs what its type says, as a call with arguments does. Inside its
+    /// own body, the name of a loop of no state or of a local function of
+    /// no binder stands for its result and has no function type: it gives
+    /// `None`.
+    fn typed_without_arguments(
+        &mut self,
+        fun: TermId,
+        rec: u32,
+    ) -> Result<Option<(PiClass, Value)>, CoreError> {
+        let head = self.cx.store().term(fun).ok_or(CoreError::BadId)?;
+        if !self.watches() || matches!(head, Term::Fix(_) | Term::Ctor(_) | Term::TypeCon(_)) {
+            return Ok(None);
+        }
+        let ty = type_of_at(self.cx, self.levels, &mut self.locals, fun, rec)?;
+        let Value::Pi(closure, kind) = force_at(self.cx, ty, rec)? else {
+            return Ok(None);
+        };
+        Ok(Some((kind, close_body(self.cx, &closure, &[], rec)?)))
     }
 
     /// Whether the rule of an atomic invariant reads anything where the
@@ -1313,9 +1338,9 @@ impl<'a> Walk<'a> {
                     }
                 }
                 _ if silent => Runs::Nothing,
-                // With no argument, the name of a loop or of a local
-                // function is a jump to it; any other name stands for a
-                // value.
+                // With no argument and no function type, the name of a loop
+                // or of a local function is a jump to it; any other name
+                // stands for a value.
                 Term::Var(ix) if kind.is_none() => {
                     let code = (self.slots.len().checked_sub(ix.0 as usize + 1))
                         .and_then(|level| self.slots.get(level))

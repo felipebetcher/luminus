@@ -3200,7 +3200,8 @@ byte of an address.
   a byte in a content.
 - `bytes.value(b)` is the number of any `Byte`, a `u8`: `n` for
   `bytes.number(n)`, which the law `value_number` states, and for a piece that
-  byte of the number of its address. It exposes nothing.
+  byte of the number of its address, which the law `value_piece` states
+  (section 3.5). It exposes nothing.
 - There is no arithmetic on a `Byte`: no operator takes one (section 2.12).
 - A byte that nothing defined is no `Byte`: it is the content `.Uninit` of its
   cell, as for every cell, and it is not read (LUS4005). So the bytes of memory
@@ -3271,8 +3272,8 @@ byte of an address.
   address.
 - `freeze_bytes` is a load, a `freeze` and a store, over a `Ref(Array(Byte,
   n))`. A byte that nothing defined becomes some number, which stays. A number
-  stays. A piece of an address becomes that byte of its number (section
-  3.5). What it leaves
+  stays. A piece of an address becomes that byte of its number: `pieces`
+  (section 3.5). What it leaves
   is numbers: `numbers(values)` is the bytes that a list of `u8` is, and the
   content it leaves is `contents(numbers(values))` for some `values`, as many
   as the bytes it was given: `long`. The lemma `numbers_len` says that
@@ -5703,7 +5704,9 @@ k)))` is `rem(div(nat(address(of)), pow2(mul(8, k))), 256)`: byte `k` of the
 number of the address, the lowest byte first, which is the order of every
 target the compiler has (section 0). `freeze_bytes` leaves that number where
 it was given a piece: the byte it leaves there is `bytes.number` of it
-(section 2.10). The equation exposes nothing, as `address` does not.
+(section 2.10). The law `value_piece` states the first, and the result
+`pieces` of `freeze_bytes` the second. The equation exposes nothing, as
+`address` does not.
 
 Below part 1, the numbers of a list that ends the bytes past a stretch whose
 count is no number are read as `Valid` reads them, and `same` holds only
@@ -8794,6 +8797,16 @@ definition and every tracked function. After that:
   nothing loads or stores through it, since no access to it is left. A field
   path on a record in a register is a register or a move. Taking a record
   apart and putting it back produce nothing;
+- an array value of more than 4096 leaves is held in memory: its leaf is the
+  address of a slot of the frame that holds it. A read of it from a cell is
+  a new slot and a `memcpy` into it, a write of it into a cell a `memcpy`
+  from its slot, and a call passes the address. Nothing writes the slot after
+  the instruction that makes it. A function gives one back only in the cell
+  of a parameter given back in place (below), and a function value gives
+  none back. The state of a `loop`, an argument of a tail call that is a
+  jump, a thread's state and result, and a read or a write of a register
+  hold none (LUS9001); a field of a type of two constructors or more and a
+  constant hold none either (LUS9002);
 - a parameter in the program that the result names, a bare name after `->`,
   is given back in place: in registers when it has at most two words,
   through its address when it has more. Nobody else sees a value used once
@@ -8814,8 +8827,8 @@ definition and every tracked function. After that:
   produce nothing;
 - `[e; n]` in the program is a loop of `n` stores of `e`, and a call of
   `memset` where `e` is a literal whose bytes are one byte. It is written
-  into the cell it fills, so it may hold more leaves than a value holds.
-  `[.Uninit; n]` is nothing;
+  into the cell it fills, or, as a value of more than 4096 leaves, into a new
+  slot of the frame. `[.Uninit; n]` is nothing;
 - a function value is a code address. A lambda (section 2.5) is a closed
   top-level function and its value is the address of that function; there is
   no struct of captures, and nothing is allocated;
@@ -9028,7 +9041,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
-| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `to_bytes_pack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
+| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `value_piece`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `to_bytes_pack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`; the moves of the checker `split_device`, `join_device`, `cut_device`, `mend_device`, `as_cell_device` and `as_array_device` (sections 4.2 and 4.6) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |

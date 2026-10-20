@@ -709,3 +709,43 @@ fn an_array_of_cells_is_its_bytes_at_any_part() {
         &[],
     );
 }
+
+/// A piece of an address is byte `k` of its number (`lang.md` 3.5): the law
+/// `value_piece` says which number, and `freeze_bytes` leaves the byte that
+/// is that number where it was given the piece.
+#[test]
+fn a_frozen_piece_of_an_address_is_that_byte_of_its_number() {
+    passes(
+        "a_frozen_piece_of_an_address_is_that_byte_of_its_number",
+        "(address) = std.memory;\n\
+         pub low = function (slot: Ref(Ref(u64)), p: 0 Ref(u64), access: Access(slot, p))\n\
+         \x20   -> (values: List(u8),\n\
+         \x20       byte: Eq(content_at(contents(bytes.numbers(values)), 0),\n\
+         \x20                .Init(bytes.number(n = bytes.value(b = bytes.piece(p, 0))))),\n\
+         \x20       number: Eq(nat(bytes.value(b = bytes.piece(p, 0))),\n\
+         \x20                  rem(div(nat(address(at = p)), pow2(mul(8, 0))), 256)),\n\
+         \x20       long: Eq(length(bytes.numbers(values)), 8),\n\
+         \x20       access: Access(bytes.bytes_of(at = slot), contents(bytes.numbers(values)))) {\n\
+         \x20   frozen = bytes.freeze_bytes(count = 8, at = bytes.bytes_of(at = slot));\n\
+         \x20   byte = frozen.pieces(0, p, 0, .Refl);\n\
+         \x20   (values = frozen.values, byte = byte, number = bytes.value_piece(p, 0, _),\n\
+         \x20    long = frozen.long)\n\
+         };\n",
+        &[],
+    );
+}
+
+/// Byte 0 of an address is not its byte 1.
+#[test]
+fn a_piece_is_not_another_byte_of_the_number() {
+    fails(
+        "a_piece_is_not_another_byte_of_the_number",
+        "LUS2001",
+        "(address) = std.memory;\n\
+         pub wrong = function (p: Ref(u64))\n\
+         \x20   -> Eq(nat(bytes.value(b = bytes.piece(p, 0))),\n\
+         \x20         rem(div(nat(address(at = p)), pow2(mul(8, 1))), 256)) {\n\
+         \x20   bytes.value_piece(p, 0, _)\n\
+         };\n",
+    );
+}

@@ -17,6 +17,15 @@
 //! **Arrays.** `[a, b]` is its elements' leaves in order, and `[e; n]` its
 //! element's leaves `n` times.
 //!
+//! **Held arrays** (`lang.md` 5). An array of more leaves than a value
+//! lists is held in memory, and its value is the address of a block of the
+//! frame that holds it. Reading one out of a cell is a new slot and a
+//! `memcpy` into it, and writing one into a cell a `memcpy` from its block.
+//! `[e; n]` as a value is a new slot that the loop or `memset` of a write
+//! fills. Nothing writes into such a block after the instruction that makes
+//! it: a value is never changed, and a parameter is a value. So two values
+//! may share a block, and a block is copied only into a cell.
+//!
 //! **Erased memory.** A content and a fact have class `0`, so no runtime
 //! position holds one, and they lower to nothing.
 
@@ -59,8 +68,11 @@ pub(super) struct Repeat {
 
 impl Repeat {
     /// The leaves of the whole value, when it holds no more than a value
-    /// holds: `e` `n` times.
+    /// lists: `e` `n` times. Past that the array is held in memory.
     pub(super) fn leaves(&self) -> Option<Vec<ValueId>> {
+        if self.item.is_empty() {
+            return Some(Vec::new());
+        }
         let total = u64::try_from(self.item.len())
             .ok()?
             .checked_mul(self.times)
@@ -88,6 +100,25 @@ pub(in crate::lower) enum Access {
     /// What is below is at alignment 1: the address does not move, and a
     /// load or a store of a leaf below it says so (`lang.md` 2.10).
     Unaligned,
+    /// The array of this layout here is held in memory: the leaf is the
+    /// address of a block that holds it, and it is moved by `memcpy`
+    /// (`lang.md` 5). It is the last step of a path.
+    Held(Lay),
+}
+
+/// The layout of the array a leaf at the end of this path is the address
+/// of, when it is the address of a held array.
+pub(in crate::lower) fn held_at(path: &[Access]) -> Option<&Lay> {
+    match path.last() {
+        Some(Access::Held(lay)) => Some(lay),
+        _ => None,
+    }
+}
+
+/// True when a value of what one of these paths reaches holds the address
+/// of a held array.
+pub(in crate::lower) fn holds_held(paths: &LeafPaths) -> bool {
+    paths.iter().any(|(path, _)| held_at(path).is_some())
 }
 
 /// True when a leaf at the end of this path is at alignment 1: its cell,
@@ -136,7 +167,22 @@ impl Lowering<'_> {
         let Some((address, paths)) = w.slots.get(&level.0).cloned() else {
             return Ok(None);
         };
+        self.ready_copy(w, &paths, origin)?;
         load_all(w, address, &paths, false, origin).map(Some)
+    }
+
+    /// Declares `memcpy` for the function when a value at these paths holds
+    /// an array held in memory, which is moved by it (`lang.md` 5).
+    pub(super) fn ready_copy(
+        &mut self,
+        w: &mut Walk<'_>,
+        paths: &LeafPaths,
+        origin: Origin,
+    ) -> Result<(), LowerError> {
+        if w.copy.is_none() && holds_held(paths) {
+            w.copy = Some(self.externs.memcpy(w.leaves, origin, self.current)?);
+        }
+        Ok(())
     }
 
     // ---- the built-in forms of memory ----------------------------------------
@@ -160,10 +206,18 @@ impl Lowering<'_> {
         let leaves = match form {
             // What the cell gives is its address, its access and its frame
             // mark, and only the address is in the program: the slot.
-            Form::Cell(ty) => {
-                let lay = self.cell_lay(w.leaves, ty, origin)?;
-                w.one(Op::Slot(lay), origin)?
-            }
+            Form::Cell(ty) => match self.cell_lay(w.leaves, ty, origin) {
+                Ok(lay) => w.one(Op::Slot(lay), origin)?,
+                // An array whose length runs, `alloca` of `memory.lus`: a
+                // variable-length array where the cell stands, which its
+                // block frees where control leaves it, each turn of a loop
+                // included (`lang.md` 4.2 and 5).
+                Err(LowerError::NoLayout {
+                    why: NoLayout::LengthRuns(_),
+                    ..
+                }) => self.cell_of_length(w, ty, origin, rec)?,
+                Err(error) => return Err(error),
+            },
             Form::Field(at, field, _) => {
                 let found = self.field_in(w.leaves, at, field, origin)?;
                 let base = self.lower(w, at, Tail::No, rec)?;
@@ -273,6 +327,34 @@ impl Lowering<'_> {
             }) => Ok(Lay::array(Lay::Leaf(Ty::I64), 0)),
             Err(error) => Err(error),
         }
+    }
+
+    /// The cell of a local `Array(T, nat(count))` whose `count` runs: an
+    /// `alloca` of `count` cells of `T`. The count is the `u64` that the
+    /// length is the number of, lowered where the cell stands.
+    fn cell_of_length(
+        &mut self,
+        w: &mut Walk<'_>,
+        ty: TermId,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let runs = || internal(origin, "a cell whose length runs and is no `nat` of a word");
+        let store = self.cx.store();
+        let Some(Term::Array(elem, length)) = store.term(ty) else {
+            return Err(runs());
+        };
+        let count = match store.term(length) {
+            Some(Term::App(_, args)) => store.terms(args).last().copied().ok_or_else(runs)?,
+            _ => return Err(runs()),
+        };
+        let of = self.cell_lay(w.leaves, elem, origin)?;
+        let count = self.lower(w, count, Tail::No, rec)?;
+        if !w.live {
+            return Ok(Vec::new());
+        }
+        let count = one_of(count, origin)?;
+        w.one(Op::Alloca { of, count }, origin)
     }
 
     /// Where the cell of a field sits in the record the address `at` points
@@ -430,8 +512,9 @@ impl Lowering<'_> {
 
     /// Writes `[e; n]` into the cell of an array at `base`: `memset` where
     /// the bytes of `e` are one, and a loop of `n` stores of `e` otherwise
-    /// (`lang.md` 5). The loop runs at least once, since `n` is above
-    /// [`LOOP_FROM`].
+    /// (`lang.md` 5). The loop runs at least once: `n` is above
+    /// [`LOOP_FROM`], or the array is held in memory, which an array of no
+    /// element never is.
     pub(super) fn fill(
         &mut self,
         w: &mut Walk<'_>,
@@ -457,6 +540,7 @@ impl Lowering<'_> {
             return Ok(());
         }
         let paths = leaf_paths(w.leaves, &lay, origin)?;
+        self.ready_copy(w, &paths, origin)?;
         let first = one_of(w.one(Op::ConstI64(0), origin)?, origin)?;
         let (turn, index) = w.new_block(&[Ty::I64], origin)?;
         let index = one_of(index, origin)?;
@@ -522,7 +606,63 @@ impl Lowering<'_> {
         w.resume(done, origin)
     }
 
-    /// `Repeat` and `List` as values: the leaves of each element in order.
+    /// `[e; n]` of more leaves than a value lists, as a value: a new slot
+    /// of the frame that the loop or `memset` of a write fills, whose
+    /// address is the value (`lang.md` 5).
+    pub(super) fn held_repeat(
+        &mut self,
+        w: &mut Walk<'_>,
+        repeat: &Repeat,
+        origin: Origin,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let elem = self.cell_lay(w.leaves, repeat.elem, origin)?;
+        let slot = w.one(Op::Slot(Lay::array(elem, repeat.times)), origin)?;
+        let base = one_of(slot.clone(), origin)?;
+        let fill = self
+            .externs
+            .fill(w.leaves, origin, self.current, repeat.is_bytes())?;
+        self.fill(w, base, repeat, fill, origin)?;
+        Ok(slot)
+    }
+
+    /// `[a, b]` of more leaves than a value lists, as a value: a new slot of
+    /// the frame with each element stored in its cell, whose address is the
+    /// value (`lang.md` 5).
+    fn held_list(
+        &mut self,
+        w: &mut Walk<'_>,
+        elem: TermId,
+        items: &[Vec<ValueId>],
+        origin: Origin,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let lay = self.cell_lay(w.leaves, elem, origin)?;
+        let paths = leaf_paths(w.leaves, &lay, origin)?;
+        self.ready_copy(w, &paths, origin)?;
+        let many = u64::try_from(items.len()).unwrap_or(u64::MAX);
+        let slot = w.one(Op::Slot(Lay::array(lay.clone(), many)), origin)?;
+        let base = one_of(slot.clone(), origin)?;
+        for (index, item) in (0u64..).zip(items) {
+            let index = one_of(w.one(Op::ConstI64(index), origin)?, origin)?;
+            let at = one_of(
+                w.one(
+                    Op::ElemAddr {
+                        base,
+                        of: lay.clone(),
+                        index,
+                        in_bounds: true,
+                    },
+                    origin,
+                )?,
+                origin,
+            )?;
+            store_all(w, at, &paths, item, false, origin)?;
+        }
+        Ok(slot)
+    }
+
+    /// `Repeat` and `List` as values: the leaves of each element in order,
+    /// or the address of a slot that holds them when they are more than a
+    /// value lists.
     pub(super) fn array_value(
         &mut self,
         w: &mut Walk<'_>,
@@ -536,18 +676,24 @@ impl Lowering<'_> {
             .store()
             .term(term)
             .ok_or_else(|| internal(origin, "a term the store does not hold"))?;
-        let mut out = Vec::new();
-        match node {
-            Term::List(_, items) => {
+        let out = match node {
+            Term::List(elem, items) => {
                 let items = self.cx.store().terms(items).to_vec();
+                let mut each = Vec::with_capacity(items.len());
                 for item in items {
-                    out.extend(self.lower(w, item, Tail::No, rec)?);
+                    each.push(self.lower(w, item, Tail::No, rec)?);
                     if !w.live {
                         return Ok(Vec::new());
                     }
                 }
+                let total = each.iter().map(Vec::len).sum::<usize>();
+                if u64::try_from(total).unwrap_or(u64::MAX) > MOST_LEAVES {
+                    self.held_list(w, elem, &each, origin)?
+                } else {
+                    each.into_iter().flatten().collect()
+                }
             }
-            Term::Repeat(_, item, count_term) => {
+            Term::Repeat(elem, item, count_term) => {
                 let times = match self.count_of(count_term, origin)? {
                     Count::Closed(times) => times,
                     Count::Runs => {
@@ -563,21 +709,24 @@ impl Lowering<'_> {
                         what: "an array of empty cells outside a cell",
                     });
                 }
-                // More elements than a value holds is a limit of the
-                // compiler (`lang.md` 8, LUS9002); a cell holds any number.
-                if times > MOST_LEAVES {
-                    return Err(LowerError::TooLarge { origin });
-                }
+                let byte = self.one_byte(item);
                 let leaves = self.lower(w, item, Tail::No, rec)?;
                 if !w.live {
                     return Ok(Vec::new());
                 }
-                for _ in 0..times {
-                    out.extend_from_slice(&leaves);
+                let repeat = Repeat {
+                    item: leaves,
+                    elem,
+                    times,
+                    byte,
+                };
+                match repeat.leaves() {
+                    Some(leaves) => leaves,
+                    None => self.held_repeat(w, &repeat, origin)?,
                 }
             }
             _ => return Err(internal(origin, "an array value that is no array literal")),
-        }
+        };
         self.finish_value(w, tail, out, origin)
     }
 
@@ -664,6 +813,14 @@ fn paths_into(
                 prefix.pop();
             }
         }
+        Lay::Array { of, count: many } if is_held(leaves, of, *many, rec, origin)? => {
+            if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MOST_LEAVES {
+                return Err(LowerError::TooLarge { origin });
+            }
+            prefix.push(Access::Held(lay.clone()));
+            out.push((prefix.clone(), Ty::Ptr));
+            prefix.pop();
+        }
         Lay::Array { of, count: many } => {
             for index in 0..*many {
                 prefix.push(Access::Elem((**of).clone(), index));
@@ -678,6 +835,54 @@ fn paths_into(
         }
     }
     Ok(())
+}
+
+/// Whether an array of `many` elements of `of` is held in memory: its
+/// leaves would be more than a value lists (`lang.md` 5). The count is the
+/// one of the table of leaves, where an array held inside `of` is one leaf.
+fn is_held(
+    leaves: &Leaves,
+    of: &Lay,
+    many: u64,
+    rec: u32,
+    origin: Origin,
+) -> Result<bool, LowerError> {
+    Ok(width(leaves, of, rec, origin)?
+        .checked_mul(many)
+        .is_none_or(|total| total > MOST_LEAVES))
+}
+
+/// How many leaves a value of what this layout holds has, a held array
+/// counted as one, or `u64::MAX` past that.
+fn width(leaves: &Leaves, lay: &Lay, rec: u32, origin: Origin) -> Result<u64, LowerError> {
+    if rec >= MAX_DEPTH {
+        return Err(LowerError::TooDeep { origin });
+    }
+    let next = rec.saturating_add(1);
+    Ok(match lay {
+        Lay::Leaf(_) => 1,
+        Lay::Unaligned(of) => width(leaves, of, next, origin)?,
+        Lay::Struct(id) => {
+            let fields = leaves
+                .builder()
+                .program()
+                .layout(*id)
+                .map(|def| def.fields.clone())
+                .ok_or_else(|| internal(origin, "a struct the program does not hold"))?;
+            let mut total = 0u64;
+            for field in &fields {
+                total = total.saturating_add(width(leaves, field, next, origin)?);
+            }
+            total
+        }
+        Lay::Array { of, count: many } => {
+            if is_held(leaves, of, *many, next, origin)? {
+                1
+            } else {
+                width(leaves, of, next, origin)?.saturating_mul(*many)
+            }
+        }
+    })
 }
 
 /// The address of one leaf, from the address of what holds it.
@@ -716,13 +921,36 @@ fn leaf_address(
                     origin,
                 )?
             }
-            Access::Unaligned => at,
+            Access::Unaligned | Access::Held(_) => at,
         };
     }
     Ok(at)
 }
 
-/// A load of each leaf, in order.
+/// A `memcpy` of a held array of this layout from one block to another.
+fn copy_held(
+    w: &mut Walk<'_>,
+    to: ValueId,
+    from: ValueId,
+    lay: &Lay,
+    origin: Origin,
+) -> Result<(), LowerError> {
+    let memcpy = w
+        .copy
+        .ok_or_else(|| internal(origin, "a held array moved with no `memcpy` declared"))?;
+    let size = one_of(w.one(Op::SizeOf(lay.clone()), origin)?, origin)?;
+    w.op(
+        Op::CallSymbol {
+            symbol: memcpy,
+            args: vec![CArg::Leaf(to), CArg::Leaf(from), CArg::Leaf(size)],
+        },
+        origin,
+    )?;
+    Ok(())
+}
+
+/// A load of each leaf, in order. A held array is copied into a new slot,
+/// which is its value.
 pub(super) fn load_all(
     w: &mut Walk<'_>,
     base: ValueId,
@@ -733,6 +961,15 @@ pub(super) fn load_all(
     let mut out = Vec::with_capacity(paths.len());
     for (path, ty) in paths {
         let at = leaf_address(w, base, path, origin)?;
+        if let Some(lay) = held_at(path) {
+            if volatile {
+                return Err(not_volatile(origin));
+            }
+            let slot = one_of(w.one(Op::Slot(lay.clone()), origin)?, origin)?;
+            copy_held(w, slot, at, lay, origin)?;
+            out.push(slot);
+            continue;
+        }
         out.push(one_of(
             w.one(
                 Op::Load {
@@ -749,7 +986,17 @@ pub(super) fn load_all(
     Ok(out)
 }
 
-/// A store of each leaf, in order.
+/// The error of a held array read or written as a register of the
+/// hardware: `memcpy` is no volatile access.
+pub(in crate::lower) fn not_volatile(origin: Origin) -> LowerError {
+    LowerError::NotBuilt {
+        origin,
+        what: "a volatile read or write of an array of more than 4096 leaves: \
+               read and write its elements",
+    }
+}
+
+/// A store of each leaf, in order. A held array is copied from its block.
 pub(super) fn store_all(
     w: &mut Walk<'_>,
     base: ValueId,
@@ -766,6 +1013,13 @@ pub(super) fn store_all(
     }
     for ((path, _), value) in paths.iter().zip(leaves.iter()) {
         let at = leaf_address(w, base, path, origin)?;
+        if let Some(lay) = held_at(path) {
+            if volatile {
+                return Err(not_volatile(origin));
+            }
+            copy_held(w, at, *value, lay, origin)?;
+            continue;
+        }
         w.op(
             Op::Store {
                 to: at,

@@ -1,0 +1,35 @@
+variant ptr_test { equal; differ; }
+symbol memcpy(ptr, const ptr, i64) -> ptr
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = const 7
+    v1 = slot [i64; 5000]
+    v2 = const 0
+    jump b1(v2)
+b1(v3: i64):
+    v4 = elemaddr inbounds v1, i64, v3
+    store v4, v0
+    v5 = const 1
+    v6 = int addnuw i64 v3, v5
+    v7 = const 5000
+    v8 = compare eq i64 v6, v7 : ptr_test
+    switch v8 { equal => b3, differ => b2 }
+b2():
+    jump b1(v6)
+b3():
+    v9 = slot [i64; 5000]
+    v10 = sizeof [i64; 5000]
+    v11 = callsymbol memcpy(v9, v1, v10)
+    v12 = slot [i64; 5000]
+    v13 = sizeof [i64; 5000]
+    v14 = callsymbol memcpy(v12, v9, v13)
+    v15 = const 4999
+    v16 = elemaddr inbounds v12, i64, v15
+    v17 = load v16 : i64
+    callsymbol exit(v17)
+    unreachable
+}
+
+main = main_dmain

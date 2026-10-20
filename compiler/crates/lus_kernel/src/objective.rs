@@ -6,6 +6,8 @@
 //! What its rules do not decide is objective when a fact in scope says so
 //! of that very type.
 
+use lus_core::library::Known;
+
 use crate::eval::whnf;
 use crate::formation::{Judgment, Walk};
 use crate::typing::Context;
@@ -28,6 +30,42 @@ pub(crate) fn objective_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<V
         },
         _ => None,
     })
+}
+
+/// The answer of `Objective` for a declared type of the library that the
+/// list of `lang.md` 3.8 names, and `None` for one it leaves to its class.
+/// The kernel reads the list here, apart from the elaborator's table.
+pub(crate) fn by_name(known: Known) -> Option<bool> {
+    match known {
+        // An `At(Q, v)` is objective whatever `Q` is. A `Prophecy` and a
+        // `SeqCell` are of no thread's view, and a `Thread(R)` is of class
+        // `1` but its result becomes the joiner's at `join`.
+        Known::AtomicAt
+        | Known::InvariantInvariant
+        | Known::InvariantPermanent
+        | Known::InvariantStake
+        | Known::GhostOwn
+        | Known::MemoryAlloc
+        | Known::AtomicCell
+        | Known::AtomicSeqCell
+        | Known::AtomicWrote
+        | Known::ProphecyProphecy
+        | Known::ThreadsThread => Some(true),
+        // Each says what its thread has seen.
+        Known::MemoryAccess
+        | Known::MemoryFrozen
+        | Known::AtomicIn
+        | Known::AtomicSeen
+        | Known::AtomicTurn
+        | Known::InvariantMask
+        | Known::InvariantAbove => Some(false),
+        // Each is of one thread.
+        Known::AtomicPending
+        | Known::AtomicReleased
+        | Known::AtomicAcquires
+        | Known::AtomicReleases => Some(false),
+        _ => None,
+    }
 }
 
 /// True when the type `ty`, under the locals of `cx`, is objective by the

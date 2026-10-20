@@ -1,0 +1,14 @@
+// A register is written by volatile stores (lang.md 5), and an array of
+// more leaves than a value lists is moved by `memcpy`, which is none: it is
+// written element by element.
+
+(Host, exit) = std.effects;
+device = std.device;
+(Ref) = std.memory;
+
+extern BLOCK: Ref(Array(u64, 5000));
+
+main = function (host: Host) -> (host) {
+    device.write(at = BLOCK, value = [0; 5000]);   //~ ERROR LUS9001
+    exit(status = 0);
+};
