@@ -81,7 +81,10 @@ pub enum Stuck {
     Meta(MetaId),
     /// An operation of `machine.lus` on literals that what it owes does not
     /// hold of: the result does not fit, the divisor is zero, the count is
-    /// not below the width (`lang.md` 2.12). It has no value to compute.
+    /// not below the width (`lang.md` 2.12). It has no value to compute. Or
+    /// a function of the checker's memory whose arguments do not meet what
+    /// it owes: an index past the end, a read of a place that is not full
+    /// (`lang.md` 2.10, 2.15).
     Owes(GlobalId),
     /// An address of the checker's memory, or a token of it, in the value
     /// that leaves: neither has a value form (`lang.md` 2.15, LUS2035).

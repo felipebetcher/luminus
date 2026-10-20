@@ -1896,10 +1896,13 @@ says to add a `;`, or a `-> T` on the function (LUS2027).
 `{ x = e; rest }` binds `x` for the rest of the block. The binding is
 transparent: the checker may unfold it. A binding whose value is a call that
 is no term is the exception: its name is a new value, and only the result
-type of the call speaks of it (rule 6 of 1.3). A binding is not recursive,
-and it only creates: when `x` is already a local or a parameter in scope, `x
-= e;` is the error "`x` already exists: write `mut x = e`" (LUS2032). There
-is no shadowing of a local. A local may take the name of a top-level
+type of the call speaks of it (rule 6 of 1.3). So is a binding whose value
+runs such a call at any depth: a block or a branch that binds one, or a
+tuple built of one. `p = { a = g(x = 1); (left = a, right = a) };` with `g`
+a function value gives `p` a new value, and only its type speaks of it. A
+binding is not recursive, and it only creates: when `x` is already a local
+or a parameter in scope, `x = e;` is the error "`x` already exists: write
+`mut x = e`" (LUS2032). There is no shadowing of a local. A local may take the name of a top-level
 definition, which it hides for the rest of the block. Evaluation order is
 textual order, and this is the only sequencing construct: `puts(text = "a");
 puts(text = "b");` prints `a` first.
@@ -4611,7 +4614,8 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   of `a` are numbered by the first and not by the second. `int_mul(x, 0)`
   and `int_div(x, 0)` differ the same way. `nat_op(op, a, b)` at a closed `op` is read as the function `op` names
   (section 2.11): `nat_op(.Add, a, b)` is `add(a, b)`. Any other term of type
-  `Nat` is an atom: `nat(len)`, `length(items)`, a `match` that waits on a
+  `Nat` is read through its definition where conversion reduces it, and is
+  an atom where it is stuck (below): `nat(len)`, `length(items)`, a `match` that waits on a
   scrutinee that is no constructor, a `mul` of two terms that are not literals, a `div` or a `rem` by a term that is not a literal, a `nat_op`
   whose `op` is not closed, a `bitwise`. `Int` is read as `Nat` is, and its
   terms may be below zero: its literals, the negative ones included,
@@ -4630,8 +4634,10 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   quotient (below): `int_div(x, k)` and `int_rem(x, k)` by a literal `k` that
   is not zero, `int_floor(x, m)` and `int_mod(x, m)` by a literal `m` above
   zero. By zero, `int_div(x, 0)` is `0` and `x` is not read, `int_rem(x, 0)`
-  is the term of `x`, and `int_floor(x, 0)` and `int_mod(x, 0)` are atoms, the
-  first of type `Int` and the second of type `Nat`. `int_op(op, x, y)` at a
+  is the term of `x`, and `int_floor(x, 0)` and `int_mod(x, 0)` have no
+  rule: they are read through their definition where `x` is a constructor,
+  and are atoms where it is not, the first of type `Int` and the second of
+  type `Nat`. `int_op(op, x, y)` at a
   closed `op` is read as the function `op` names, as `nat_op` is. `int(x)` of
   an `x` of a signed type of `w` bits is one unknown less `pow2(w - 1)`
   (below). `int(x)` of an `x` of an unsigned type of `w` bits is the term of
@@ -4639,7 +4645,8 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   is the assumption behind that reading. The first asks that the sign and the
   width are closed. The second asks that the sign is closed: where the width
   is not, it is still the term of `nat(x)`, one unknown with no bound. Any
-  other term of type `Int` is an atom, and an atom of type
+  other term of type `Int` is read the same way, an atom where it is stuck,
+  and an atom of type
   `Int` is the difference of two unknowns (below): an `int(x)` whose sign is
   not closed, an `int(x)` of a signed type whose width is not closed, an
   `int_mul` of two terms that are not literals, an
@@ -4670,11 +4677,21 @@ sort, stands for a rational, and a `Part` is one that is above zero.
 
   A term is read by its head as written, before it is computed: a call of a
   function named here is read by the rule of that function, whatever body the
-  function has. Only when no rule fits the head is the term computed, and the
-  result is read if it is a literal, a constructor or a call of a function
-  named here. Otherwise the term is an atom. The arguments of an atom are not
-  read: no unknown is made for what stands inside a call that is not
-  interpreted.
+  function has. Where no rule fits the head, the call is read through its
+  definition wherever conversion reduces it, and this holds of a function
+  named here as of any other. Conversion reduces a call where what its body
+  takes apart is a constructor or a closed value: the call is then what one
+  step of computation gives, and that is read again, by its head. So
+  `int_floor(.NonNeg(y), 0)` is `.NonNeg(div(y, 0))`, which is `0`,
+  `int_floor(.NonNeg(y), .Succ(m))` is `.NonNeg(div(y, .Succ(m)))`,
+  `length(.Cons(x, l))` is one more than `length(l)`, and `mul(.Succ(a),
+  b)` is `add(b, mul(a, b))`. A call is an atom only where it is stuck: its
+  body waits on an argument that is no constructor, as `int_floor(x, 0)` and
+  `length(items)` of variables do. The one exception is `bitwise`, which is
+  never computed: it is an atom wherever its arguments are not all closed
+  numbers (3.2). An atom is the call as it was written. The arguments of an
+  atom are not read: no unknown is made for what stands inside a call that
+  is not interpreted.
 
   Two atoms of one type are the same unknown when they convert, as two calls
   of one function do when their arguments convert. Two `sub`, two `half` and
@@ -4824,8 +4841,9 @@ sets no limit on the work. The compiler has a budget of work, and a hole that
 passes it is refused as a limit of the compiler (LUS9003): it is no third
 outcome of the procedure, and says nothing about the program.
 
-Atoms are opaque, so a counterexample may give `length(items)` and
-`length(.Cons(item, items))` numbers that no list has. The goal is then true
+Atoms are opaque, so with `Eq(items, .Cons(item, tail))` in scope a
+counterexample may give `length(items)` and `length(tail)` numbers that no
+list has: `length(items)` is stuck on `items`, which is no constructor. The goal is then true
 and outside the fragment: the missing fact is a lemma, and once it is in scope
 as a hypothesis the hole closes.
 
@@ -8962,8 +8980,11 @@ definition and every tracked function. After that:
   a call that enters the cycle copies the array into a new slot and makes
   the others, and a tail call writes the next value into the slot of the
   function it goes to, as a loop does. Where a function of the cycle has a
-  `Type` binder or a key, an argument of a tail call to another function of
-  it holds none (LUS9001). A thread gives one back in its block: the entry
+  `Type` binder or a key, each instance is a function of its own (section
+  2.15), and the other functions an instance takes the slots of are the
+  instances it reaches by tail calls, at whatever type arguments: the
+  program is walked once to meet them, and lowered with them known. A
+  thread gives one back in its block: the entry
   passes the place of the result there as the slot, and `join` copies it
   into a new slot before it frees the block; `spawn` copies one of the
   state into the block, where the thread reads it. A constant that holds one
@@ -9139,7 +9160,11 @@ definition and every tracked function. After that:
     unsigned integer of `N` bits is `uintN_t`, a signed one `intN_t`, and a
     `Byte` an `unsigned char`. A `Ref(T)` is `T *`, and a `Ref(Str)` is
     `char *`. An `Unaligned(T)` by value crosses as `T`, and a record with
-    such a field as the packed C struct. Tokens and erased
+    such a field as the packed C struct. An array by value crosses in no
+    way: C has none, and a parameter written `T a[n]` is a `T *`. A binder
+    in the program or a result of type `Array(T, n)` is an error
+    (LUS6010): the program passes the address, or the array in a record,
+    which crosses as a C struct. Tokens and erased
     binders are absent. So `extern fill: function (n: u64, buffer:
     Ref(Array(u64, nat(n))), old: 0 Array(u64, nat(n)), access:
     Access(buffer, old), value: u64) -> (access: Access(buffer, [value;
@@ -9487,6 +9512,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6007 | retired | Was "a function value with captures is stored or returned". A function value is a code address (section 5). |
 | LUS6008 | an instance erases a binder the generic body reads or matches on | The definition, the argument and the binder: "give `T` the class `*` or `1`, or match on a type with a tag". |
 | LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `* Type` or `1 Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `0 Type`, held behind a `Ref` (section 2.2). Every run reports it, whether or not the program holds a value of the type. |
+| LUS6010 | an array crosses to C by value | The call and the `extern`: "pass its address, a `Ref(Array(..))`, or put the array in a record". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value. |

@@ -15,6 +15,12 @@
 //! erased by its type is no action whatever its body holds: a call of an
 //! action there is an error, which [`call_in_erased`] finds.
 //!
+//! **A loop** is a function called where it is written (`lang.md` 2.14), so
+//! it is an action where it stands when a function of its type would be
+//! one: a state or its result is declared used once, a token it carries
+//! among them. One whose body calls an action is one already, since its body
+//! runs where it stands.
+//!
 //! **A call that is no term.** A call is a term only when its callee is no
 //! action and every argument that holds a code address is closed and holds
 //! no action; a call through a function value that is not known is no term
@@ -38,15 +44,16 @@ use super::count::held_in;
 use super::erased::erased_by_type;
 use super::function_type::{Reading, Step};
 use super::typing::{Locals, field_type_at};
-use crate::children::{children, running_parts};
+use crate::children::{branch_fields, children, running_parts};
 use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::project_at;
 use crate::eval::{Code, Cx, code_given, eval_at, force_at, gives_a_new_value};
-use crate::ids::{Class, GlobalId, Lvl, Name, Origin, TermId};
-use crate::signature::GlobalKind;
-use crate::term::{PiClass, Range, Term, Written};
-use crate::value::{Env, Value};
+use crate::ids::{Class, FixId, GlobalId, Lvl, Name, Origin, TermId};
+use crate::signature::{GlobalKind, Signature};
+use crate::store::TermStore;
+use crate::term::{FixKind, PiClass, Range, Term, Written};
+use crate::value::{Closure, Env, Value};
 
 // ---- the table ---------------------------------------------------------------
 
@@ -83,7 +90,7 @@ pub fn fill_actions(cx: &mut Cx, group: &[GlobalId]) -> Result<(), CoreError> {
             };
             let signature = cx.signature();
             let acts = |id: GlobalId| signature.is_action(id);
-            let raised = runs_an_action(cx, &acts, body, 0)?.is_some();
+            let raised = runs_an_action(cx, &Env::empty(), &acts, body, 0)?.is_some();
             if raised {
                 cx.signature_mut().set_action(id)?;
             }
@@ -189,7 +196,8 @@ pub fn callee_acts(cx: &Cx, env: &Env, callee: &Value, rec: u32) -> Result<bool,
 /// Where the first mention of an action stands in a position of the term
 /// that runs (`children::running_parts`), in the order of the source, as
 /// `ends::runtime_may_not_end_at` reads it. `acts` says which globals are
-/// actions.
+/// actions. The term stands under the variables of `env`; a loop is read
+/// by its type there.
 ///
 /// A mention in an erased position is only a mention (rule 6 of `lang.md`
 /// 1.3): the value of a binding written `0`, an argument of a former, of a
@@ -198,6 +206,7 @@ pub fn callee_acts(cx: &Cx, env: &Env, callee: &Value, rec: u32) -> Result<bool,
 /// here, and their arguments are read as ones that run.
 pub fn runs_an_action(
     cx: &Cx,
+    env: &Env,
     acts: &dyn Fn(GlobalId) -> bool,
     term: TermId,
     rec: u32,
@@ -207,7 +216,6 @@ pub fn runs_an_action(
     }
     let next = rec.saturating_add(1);
     let store = cx.store();
-    let signature = cx.signature();
     let node = store.term(term).ok_or(CoreError::BadId)?;
     let here = match node {
         Term::Global(id) => acts(id),
@@ -215,12 +223,13 @@ pub fn runs_an_action(
         // the cell of a local, its end, a cut and a mend (`lang.md` 2.10).
         // The address of a field is an addition, and a term.
         Term::Form(id) => store.form(id).ok_or(CoreError::BadId)?.acts(),
+        Term::Fix(id) => loop_acts_by_type(cx, env, &|at| env.type_at(at).cloned(), id)?,
         _ => false,
     };
     if here {
         return Ok(Some(store.origin(term).ok_or(CoreError::BadId)?));
     }
-    for (at, (part, held)) in running_parts(store, signature, node)?
+    for (at, (part, held, binders)) in running_parts_under(store, cx.signature(), node)?
         .into_iter()
         .enumerate()
     {
@@ -230,7 +239,8 @@ pub fn runs_an_action(
         if held && matches!(store.term(part), Some(Term::Global(_))) {
             continue;
         }
-        let Some(origin) = runs_an_action(cx, acts, part, next)? else {
+        let inner = fresh_under(env, binders);
+        let Some(origin) = runs_an_action(cx, &inner, acts, part, next)? else {
             continue;
         };
         // The type of a callee is read only where an argument mentions an
@@ -243,7 +253,7 @@ pub fn runs_an_action(
     Ok(None)
 }
 
-/// Whether the part at `at` of those `running_parts` gives of `node` stands
+/// Whether the part at `at` of those `running_parts_under` gives of `node` stands
 /// in an erased position (`lang.md` 1.1): the value of a binding written
 /// `0`, an argument of a former or of a decided hole, or an argument for a
 /// binder of a global held at `0`. A call gives its callee first, and then
@@ -311,6 +321,85 @@ fn erased_arguments(cx: &Cx, id: GlobalId) -> Result<Vec<bool>, CoreError> {
         reading.enter(open.ty);
     }
     Ok(found)
+}
+
+/// Whether a `Fix` is a loop that is an action by its type where it
+/// stands, under the variables of `env`, whose types `outer` gives. A loop
+/// is a function called where it is written (`lang.md` 2.14): its states are
+/// the binders of that function and the value of the loop is its result,
+/// so it takes or gives a value used once as a function of that type does
+/// (rule 6 of `lang.md` 1.3). A loop of no state is read the same way, by
+/// its result. A local function is a value where it is written, and its
+/// call is read by its type where it is called.
+fn loop_acts_by_type(
+    cx: &Cx,
+    env: &Env,
+    outer: &dyn Fn(Lvl) -> Option<Value>,
+    id: FixId,
+) -> Result<bool, CoreError> {
+    let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
+    if data.kind != FixKind::Loop {
+        return Ok(false);
+    }
+    let closure = Closure {
+        env: env.clone(),
+        telescope: data.telescope,
+        body: data.result,
+    };
+    acts_by_type(
+        cx,
+        env.level(),
+        outer,
+        &Value::Pi(closure, PiClass::Computed),
+    )
+}
+
+/// The parts of a node that run (`children::running_parts`), each with how
+/// many binders past the node it stands under: the body of a function under
+/// its binders, the body of a `Let` under one, a branch under its fields and
+/// its hypotheses, and the body of a `Fix` under its binders and the
+/// function itself (`term.rs`).
+fn running_parts_under(
+    store: &TermStore,
+    signature: &Signature,
+    node: Term,
+) -> Result<Vec<(TermId, bool, u32)>, CoreError> {
+    Ok(match node {
+        Term::Lam(telescope, body) => vec![(body, false, store.telescope_len(telescope))],
+        Term::Let(id) => {
+            let data = store.let_data(id).ok_or(CoreError::BadId)?;
+            vec![(data.value, false, 0), (data.body, false, 1)]
+        }
+        Term::Match(id) => {
+            let data = store.match_data(id).ok_or(CoreError::BadId)?;
+            let mut parts = vec![(data.scrutinee, false, 0)];
+            for branch in store.branches(data.branches) {
+                let fields = branch_fields(store, signature, branch)?;
+                let under = fields.saturating_add(store.telescope_len(branch.hypotheses));
+                parts.push((branch.body, false, under));
+            }
+            parts.extend(data.default.map(|body| (body, false, 0)));
+            parts
+        }
+        Term::Fix(id) => {
+            let data = store.fix_data(id).ok_or(CoreError::BadId)?;
+            let under = store.telescope_len(data.telescope).saturating_add(1);
+            vec![(data.body, false, under)]
+        }
+        _ => running_parts(store, signature, node)?
+            .into_iter()
+            .map(|(part, held)| (part, held, 0))
+            .collect(),
+    })
+}
+
+/// The environment with `count` more variables that stand for themselves.
+fn fresh_under(env: &Env, count: u32) -> Env {
+    let mut inner = env.clone();
+    for _ in 0..count {
+        inner = inner.push(Value::var(inner.level()));
+    }
+    inner
 }
 
 // ---- a binding with no definition ----------------------------------------------
@@ -446,6 +535,21 @@ impl Scan<'_> {
             Term::Form(id) => {
                 let form = self.cx.store().form(id).ok_or(CoreError::BadId)?;
                 if form.acts() {
+                    let origin = self.cx.store().origin(term).ok_or(CoreError::BadId)?;
+                    return Ok(Some(NoTerm {
+                        origin,
+                        callee: None,
+                    }));
+                }
+            }
+            // A loop is called where it is written (`lang.md` 2.14): one
+            // that takes or gives a value used once is a call that is no
+            // term.
+            Term::Fix(id) => {
+                let outer = self.outer;
+                let env = &self.env;
+                let lookup = |at: Lvl| env.type_at(at).or_else(|| outer.ty(at)).cloned();
+                if loop_acts_by_type(self.cx, env, &lookup, id)? {
                     let origin = self.cx.store().origin(term).ok_or(CoreError::BadId)?;
                     return Ok(Some(NoTerm {
                         origin,

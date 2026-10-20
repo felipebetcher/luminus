@@ -2144,6 +2144,17 @@ impl<'k, 'a> Walk<'k, 'a> {
         let store = self.kernel.store;
         let signature = self.kernel.signature;
         match ty.kind() {
+            // A tuple type that typing computed, the type of a cut or of the
+            // cell of a field (`lang.md` 2.10), is the type of no local, so
+            // no path reaches one. A local's type is written, or is the type
+            // of a field taken apart: a constructor's, a written tuple
+            // type's, or a piece of a cut, which is a shell, an access, a
+            // device or a token of the record. Evaluation types nothing, so
+            // no written type evaluates to one. Its binders have no term to
+            // read.
+            ValueKind::TupleTy(telescope, _) if telescope.made.is_some() => {
+                Err(self.refuse(at, Why::Malformed))
+            }
             ValueKind::TupleTy(telescope, _) => Ok(Some((
                 binders(self.kernel, telescope, at)?,
                 telescope.env.clone(),

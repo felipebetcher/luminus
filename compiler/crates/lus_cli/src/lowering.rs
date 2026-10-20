@@ -263,6 +263,16 @@ pub(crate) fn diagnostic(
             .with_data("declared", Data::str(global_name(*declared)))
             .with_data("first", Data::str(c_signature(first)))
             .with_data("second", Data::str(c_signature(second))),
+        LowerError::ArrayToC { origin, declared } => Diagnostic::new(
+            code,
+            at(*origin),
+            format!(
+                "`{}` takes or gives an array by value, and C has none: pass its address, \
+                 a `Ref(Array(..))`, or put the array in a record, which crosses as a C struct",
+                global_name(*declared)
+            ),
+        )
+        .with_data("declared", Data::str(global_name(*declared))),
         LowerError::WrongMain {
             origin,
             found_text,

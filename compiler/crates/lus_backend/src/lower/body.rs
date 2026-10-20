@@ -163,6 +163,46 @@ pub fn lower_program(
     entries: Entries<'_>,
     target: Target,
 ) -> Result<Lowered, Vec<LowerError>> {
+    let first = Setting { target, kin: None };
+    let (lowered, again) = lower_walk(cx, levels, info, names, global_name, entries, first)?;
+    match again {
+        None => Ok(lowered),
+        // A call in tail position between two instances of a cycle with a
+        // `Type` binder or a key found no slot for a held array: the walk
+        // has met every instance and every such call now, so a second one
+        // declares each instance with the slots of those it reaches, as a
+        // collector of instances runs before code is made (`lang.md` 5).
+        Some(kin) => {
+            let second = Setting {
+                target,
+                kin: Some(kin),
+            };
+            lower_walk(cx, levels, info, names, global_name, entries, second)
+                .map(|(lowered, _)| lowered)
+        }
+    }
+}
+
+/// The machine a walk lowers for, and what an earlier walk found of the
+/// instances of the cycles with a `Type` binder or a key.
+struct Setting {
+    target: Target,
+    kin: Option<Kin>,
+}
+
+/// One walk over the program. Beside what it lowered, it gives what it
+/// found of the instances of the cycles with a `Type` binder or a key, when
+/// a call in tail position between two of them found no slot.
+fn lower_walk(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    info: &CheckInfo,
+    names: &dyn Fn(Name) -> String,
+    global_name: &dyn Fn(GlobalId) -> String,
+    entries: Entries<'_>,
+    setting: Setting,
+) -> Result<(Lowered, Option<Kin>), Vec<LowerError>> {
+    let Setting { target, kin } = setting;
     let Entries {
         main,
         roots,
@@ -211,6 +251,9 @@ pub fn lower_program(
         alias: alias::Table::new(),
         target,
         cycle_slots: BTreeMap::new(),
+        kin,
+        tail_calls: BTreeSet::new(),
+        short: false,
         unbounded: false,
     };
     let origin = first.map_or(Origin::CHECKER, |first| lowering.origin_of_global(first));
@@ -320,14 +363,18 @@ pub fn lower_program(
     }
     let sized = std::mem::take(&mut lowering.sized);
     let roles = std::mem::take(&mut lowering.roles);
+    let again = lowering.short.then(|| kin_of(&lowering.tail_calls));
     builder
         .finish()
-        .map(|program| Lowered {
-            program,
-            sized,
-            data,
-            laid,
-            roles,
+        .map(|program| {
+            let lowered = Lowered {
+                program,
+                sized,
+                data,
+                laid,
+                roles,
+            };
+            (lowered, again)
         })
         .map_err(|_| vec![internal(origin, "a function of the program has no body")])
 }
@@ -428,9 +475,14 @@ struct Plain<'p> {
     hidden: &'p Hidden,
 }
 
-/// A held array of a binder of a function of a recursion cycle: the function,
-/// the binder and the place among its leaves.
-type SlotKey = (GlobalId, usize, usize);
+/// A held array of a binder of a function of a recursion cycle: the
+/// instance, the binder and the place among its leaves.
+type SlotKey = (Instance, usize, usize);
+
+/// The instances of each recursion cycle with a `Type` binder or a key that
+/// each instance reaches by calls in tail position, itself left out: the
+/// slots of their held arrays are its hidden parameters (`lang.md` 5).
+type Kin = BTreeMap<Instance, Vec<Instance>>;
 
 /// The slots of the held arrays of the binders of the functions of a
 /// recursion cycle, with what each holds.
@@ -1028,6 +1080,14 @@ struct Lowering<'a> {
     /// or `None` for a cycle with a function that has a `Type` binder or a
     /// key, whose instances are not known before they are met.
     cycle_slots: BTreeMap<u32, Option<Hidden>>,
+    /// What a first walk found of the instances of each cycle with a `Type`
+    /// binder or a key, or `None` on that first walk.
+    kin: Option<Kin>,
+    /// The calls in tail position between two instances of such a cycle.
+    tail_calls: BTreeSet<(Instance, Instance)>,
+    /// True when such a call found no slot for a held array of its callee:
+    /// the first walk is then done again with what it found.
+    short: bool,
     /// True while the value of a constant is lowered into static data: an
     /// array literal is its leaves then, however many, since data holds
     /// any number (`lang.md` 5).
@@ -1272,7 +1332,7 @@ impl<'a> Lowering<'a> {
         w.hidden = declared
             .hidden
             .iter()
-            .map(|(key, _)| *key)
+            .map(|(key, _)| key.clone())
             .zip(slots.iter().copied())
             .collect();
         // Each binder given back in place lives in its cell, at the address
@@ -1693,15 +1753,9 @@ impl<'a> Lowering<'a> {
             }
         }
         // The slots of the other functions of the cycle come last.
-        let fixes_nothing = instance.args.iter().all(|arg| *arg == InstanceArg::Plain);
         let hidden: Hidden = match cycle {
-            Some(group) if fixes_nothing => self
-                .cycle_slots(leaves, group)?
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|((global, _, _), _)| *global != instance.global)
-                .collect(),
-            _ => Vec::new(),
+            Some(group) => self.hidden_of(leaves, group, instance, origin)?,
+            None => Vec::new(),
         };
         roles.extend(std::iter::repeat_n(Role::Other, hidden.len()));
         if !hidden.is_empty() {
@@ -1769,13 +1823,81 @@ impl<'a> Lowering<'a> {
             {
                 for (leaf, lay) in slots {
                     if let Some(all) = found.as_mut() {
-                        all.push(((member, place, leaf), lay));
+                        all.push(((instance.clone(), place, leaf), lay));
                     }
                 }
             }
         }
         self.cycle_slots.insert(group, found.clone());
         Ok(found)
+    }
+
+    /// The slots an instance of a recursion cycle takes after its binders:
+    /// those of the held arrays of the binders of the other functions of
+    /// the cycle (`lang.md` 5). Where a function of the cycle has a `Type`
+    /// binder or a key, the other functions are the instances it reaches by
+    /// calls in tail position, which the first walk finds; on that walk it
+    /// takes none.
+    fn hidden_of(
+        &mut self,
+        leaves: &mut Leaves,
+        group: u32,
+        instance: &Instance,
+        origin: Origin,
+    ) -> Result<Hidden, LowerError> {
+        if let Some(all) = self.cycle_slots(leaves, group)? {
+            return Ok(all
+                .into_iter()
+                .filter(|((owner, _, _), _)| owner != instance)
+                .collect());
+        }
+        let reached = self
+            .kin
+            .as_ref()
+            .and_then(|kin| kin.get(instance))
+            .cloned()
+            .unwrap_or_default();
+        let mut hidden = Vec::new();
+        for other in reached {
+            for (place, slots) in self
+                .held_binders(leaves, &other, origin)?
+                .into_iter()
+                .enumerate()
+            {
+                for (leaf, lay) in slots {
+                    hidden.push(((other.clone(), place, leaf), lay));
+                }
+            }
+        }
+        Ok(hidden)
+    }
+
+    /// The instance being lowered.
+    fn current_instance(&self) -> Instance {
+        Instance {
+            global: self.current,
+            args: self.current_args.clone(),
+        }
+    }
+
+    /// The slot of a held array of the callee of a call in tail position
+    /// that the function was not given. The first walk has not met every
+    /// instance of a cycle with a `Type` binder or a key yet: it goes on
+    /// with a slot of its own frame, which nothing runs, and is done again.
+    fn uncollected(
+        &mut self,
+        w: &mut Walk<'_>,
+        lay: &Lay,
+        origin: Origin,
+    ) -> Result<ValueId, LowerError> {
+        if self.kin.is_some() {
+            return Err(internal(
+                origin,
+                "a call in tail position to an instance of a cycle that the first walk did not meet",
+            ));
+        }
+        self.short = true;
+        memory::one_of(w.one(Op::Slot(lay.clone()), origin)?, origin)
     }
 
     /// The held arrays of each binder of an instance that is not given back
@@ -2879,14 +3001,21 @@ impl<'a> Lowering<'a> {
         // the slot the frame that entered the cycle owns: this function's
         // own for its own binder, and one it was given for any other.
         let mut targets: BTreeMap<(usize, usize), ValueId> = BTreeMap::new();
+        if tail_call && w.func != Some(func) {
+            self.tail_calls
+                .insert((self.current_instance(), instance.clone()));
+        }
         if tail_call {
             for (place, slots) in owned.iter().enumerate() {
-                for (leaf, _) in slots {
+                for (leaf, lay) in slots {
                     let found = match w.func == Some(func) {
                         true => w.owned.get(&(place, *leaf)),
-                        false => w.hidden.get(&(global, place, *leaf)),
+                        false => w.hidden.get(&(instance.clone(), place, *leaf)),
                     };
-                    let slot = found.copied().ok_or_else(|| held_in_tail_call(origin))?;
+                    let slot = match found {
+                        Some(slot) => *slot,
+                        None => self.uncollected(w, lay, origin)?,
+                    };
                     targets.insert((place, *leaf), slot);
                 }
             }
@@ -2963,16 +3092,17 @@ impl<'a> Lowering<'a> {
         flat.extend(passed.iter().map(|(_, address)| *address));
         // The slots of the other functions of the cycle: handed on in a
         // jump, and new ones of this frame where the call enters the cycle.
+        let current = self.current_instance();
         for (key, lay) in &hidden {
-            let (owner, place, leaf) = *key;
-            let found = match (tail_call, owner == self.current) {
-                (true, true) => w.owned.get(&(place, leaf)).copied(),
+            let (owner, place, leaf) = key;
+            let found = match (tail_call, *owner == current) {
+                (true, true) => w.owned.get(&(*place, *leaf)).copied(),
                 (true, false) => w.hidden.get(key).copied(),
                 (false, _) => None,
             };
             let slot = match found {
                 Some(slot) => slot,
-                None if tail_call => return Err(held_in_tail_call(origin)),
+                None if tail_call => self.uncollected(w, lay, origin)?,
                 None => memory::one_of(w.one(Op::Slot(lay.clone()), origin)?, origin)?,
             };
             flat.push(slot);
@@ -5362,18 +5492,26 @@ fn with(returned: &[ValueId], passed: &[(usize, ValueId)]) -> Vec<ValueId> {
     out
 }
 
-/// The error of a call in tail position inside a recursion cycle that
-/// passes an array held in memory to another function of the cycle, where
-/// a function of the cycle has a `Type` binder or a key: its instances are
-/// met only as the walk goes, so the slots of the cycle are not known when
-/// its functions are declared (`lang.md` 5).
-fn held_in_tail_call(origin: Origin) -> LowerError {
-    LowerError::NotBuilt {
-        origin,
-        what: "a call in tail position to another function of a recursion cycle with a \
-               `Type` binder or a key that takes an array of more than 4096 leaves: keep \
-               the array in a cell and pass its address",
+/// The instances each instance reaches by calls in tail position, itself
+/// left out.
+fn kin_of(calls: &BTreeSet<(Instance, Instance)>) -> Kin {
+    let mut next: BTreeMap<&Instance, Vec<&Instance>> = BTreeMap::new();
+    for (from, to) in calls {
+        next.entry(from).or_default().push(to);
     }
+    let mut kin = Kin::new();
+    for start in next.keys() {
+        let mut reached: BTreeSet<&Instance> = BTreeSet::new();
+        let mut queue: Vec<&Instance> = next.get(start).cloned().unwrap_or_default();
+        while let Some(one) = queue.pop() {
+            if reached.insert(one) {
+                queue.extend(next.get(one).cloned().unwrap_or_default());
+            }
+        }
+        reached.remove(start);
+        kin.insert((*start).clone(), reached.into_iter().cloned().collect());
+    }
+    kin
 }
 
 /// Binds the slot the caller owns of each held array of each binder, from

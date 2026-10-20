@@ -22,7 +22,7 @@ use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Origin, TermId};
 use lus_core::integer::{IntegerType, Operation};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::{PiClass, SortClass, Term, Written};
+use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::Tokens;
 use lus_core::value::{Env, Head, Value};
 
@@ -1306,4 +1306,175 @@ fn typing_does_not_unfold_a_binding_of_an_action() {
     let expected = ok(eval(&checked.cx, &Env::empty(), heap));
     assert!(checked.same_values(Lvl(0), &found, &expected));
     assert!(locals.is_empty());
+}
+
+// ---- a loop ----------------------------------------------------------------------
+
+/// A `loop` as the core writes it, at a place of its own: a local function
+/// that may call itself, applied where it stands to the start values of its
+/// states, or standing bare when it has none (`lang.md` 2.14). The body
+/// stands under the states and then the loop itself.
+fn a_loop(
+    t: &mut Tokens,
+    origin: u32,
+    states: &[Binder],
+    result: TermId,
+    body: TermId,
+    starts: &[TermId],
+) -> TermId {
+    let fix = t.b.fix_of_kind(
+        "again",
+        FixKind::Loop,
+        states,
+        result,
+        body,
+        Unfold::Transparent,
+    );
+    let Some(node) = t.b.store.term(fix) else {
+        panic!("the loop is in the store");
+    };
+    let fix = t.b.add_at(node, Origin(origin));
+    match starts.is_empty() {
+        true => fix,
+        false => t.b.app(fix, starts),
+    }
+}
+
+/// `loop (i: u64 = <i>, heap: <mark> Heap = <heap>) { i }`: a loop that
+/// carries a `Heap` as a state and gives a number.
+fn counting_loop(t: &mut Tokens, origin: u32, mark: Written, i: TermId, heap: TermId) -> TermId {
+    let count = t.b.written(Written::None, "i", t.u64_ty);
+    let carried = t.b.written(mark, "heap", t.heap_ty);
+    // Under [i, heap, again]: i.
+    let body = t.b.var(2);
+    let result = t.u64_ty;
+    a_loop(t, origin, &[count, carried], result, body, &[i, heap])
+}
+
+/// A loop is a function called where it is written, so one that carries a
+/// token as a state is an action there, as a call of a function of its type
+/// is, and the definition that runs it is one: its own type takes and gives
+/// nothing used once (`lang.md` 2.14 and rule 6 of 1.3). A state held at `0`
+/// only mentions the token.
+#[test]
+fn a_loop_that_carries_a_token_makes_an_action() {
+    for (mark, action) in [
+        (Written::None, true),
+        (Written::Tracked, true),
+        (Written::Ghost, false),
+    ] {
+        let mut w = World::new();
+        // function (heap: 0 Heap, x: u64) -> u64 {
+        //     loop (i: u64 = x, heap: <mark> Heap = heap) { i }
+        // }
+        // The table reads the body as it is written; what it counts is
+        // not read here.
+        let heap = w.t.b.written(Written::Ghost, "heap", w.t.heap_ty);
+        let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
+        let ty = w.t.b.pi(&[heap, x], w.t.u64_ty);
+        let (start, held) = (w.t.b.var(0), w.t.b.var(1));
+        let body = counting_loop(&mut w.t, 7, mark, start, held);
+        let body = w.t.b.lam(&[heap, x], body);
+        let subject = w.t.b.define("subject", ty, body);
+        let checked = w.check();
+        assert_eq!(checked.is_action(subject), action, "{mark:?}");
+    }
+}
+
+/// A binding of a loop that carries a token, or whose value holds one, has
+/// no definition: its name is a new value, as the name of a call of an
+/// action is, inside a block as at the head. A loop that takes and gives no
+/// value used once is a term, and its binding is transparent.
+#[test]
+fn a_binding_of_a_loop_that_takes_or_gives_a_token_is_a_new_value() {
+    let mut w = World::new();
+    let (u64_ty, heap_ty) = (w.t.u64_ty, w.t.heap_ty);
+    // All under [heap: Heap, x: u64].
+    // loop (i: u64 = x, heap = heap) { i }
+    let (x, heap) = (w.t.b.var(0), w.t.b.var(1));
+    let carries = counting_loop(&mut w.t, 0, Written::None, x, heap);
+    // { j = x; loop (i: u64 = j, heap = heap) { i } }
+    let (j, heap) = (w.t.b.var(0), w.t.b.var(2));
+    let inner = counting_loop(&mut w.t, 0, Written::None, j, heap);
+    let x = w.t.b.var(0);
+    let in_a_block = w.t.b.let_in("j", u64_ty, x, inner);
+    // loop (i: u64 = x) -> Heap { heap }: the value holds the token.
+    let count = w.t.b.written(Written::None, "i", u64_ty);
+    let (x, held) = (w.t.b.var(0), w.t.b.var(3));
+    let gives = a_loop(&mut w.t, 0, &[count], heap_ty, held, &[x]);
+    // loop () -> Heap { heap }: one of no state is read by its value.
+    let held = w.t.b.var(2);
+    let bare = a_loop(&mut w.t, 0, &[], heap_ty, held, &[]);
+    // loop (i: u64 = x) -> u64 { i }: a term.
+    let count = w.t.b.written(Written::None, "i", u64_ty);
+    let (x, i) = (w.t.b.var(0), w.t.b.var(1));
+    let counts = a_loop(&mut w.t, 0, &[count], u64_ty, i, &[x]);
+    // loop (i: u64 = x, heap: 0 Heap = heap) { i }: a term too.
+    let (x, heap) = (w.t.b.var(0), w.t.b.var(1));
+    let mentions = counting_loop(&mut w.t, 0, Written::Ghost, x, heap);
+    let mut checked = w.check();
+    let mut locals = Locals::new();
+    let heap = ok(eval(&checked.cx, &Env::empty(), heap_ty));
+    let num = ok(eval(&checked.cx, &Env::empty(), u64_ty));
+    locals.push_bound(heap);
+    locals.push_bound(num);
+    for (value, new) in [
+        (carries, true),
+        (in_a_block, true),
+        (gives, true),
+        (bare, true),
+        (counts, false),
+        (mentions, false),
+    ] {
+        assert_eq!(
+            ok(binds_a_new_value(&checked.cx, &locals, value, 0)),
+            new,
+            "{value:?}"
+        );
+    }
+    // done = { j = x; loop (...) { i } }; done: the name is the binding,
+    // and the loop is never run in its place.
+    let body = checked.add(Term::Var(Ix(0)));
+    let name = checked.w.t.b.name("done");
+    let bound = checked.cx.store_mut().add_let(lus_core::term::LetData {
+        name,
+        ty: u64_ty,
+        written: Written::None,
+        value: in_a_block,
+        body,
+    });
+    let block = checked.add(Term::Let(bound));
+    let found = ok(eval(&checked.cx, locals.env(), block));
+    assert!(
+        matches!(&found, Value::Rigid(Head::Bound(..), _)),
+        "{found:?}"
+    );
+}
+
+/// A loop that carries a token is a call that is no term, so in a type it
+/// is refused, and the error names no definition (`lang.md` 1.3, rule 6). A
+/// loop whose state holds the token at `0` stands there.
+#[test]
+fn a_loop_that_carries_a_token_in_a_type_is_refused() {
+    for (mark, refused) in [(Written::None, true), (Written::Ghost, false)] {
+        let (checked, subject) = with_a_heap(|w| {
+            // w: Wrap(loop (i: u64 = x, heap: <mark> Heap = heap) { i }) = 0;
+            // spend(heap). The type only mentions the token.
+            let (x, heap) = (w.t.b.var(0), w.t.b.var(1));
+            let counted = counting_loop(&mut w.t, 7, mark, x, heap);
+            let ty = w.wrap_of(counted);
+            let value = w.t.b.u64_lit(0);
+            let held = w.t.b.var(2);
+            let rest = w.t.call(w.t.spend, &[held]);
+            w.t.b.let_in("w", ty, value, rest)
+        });
+        match refused {
+            true => not_in_code(checked.only(subject), 7, None),
+            false => assert!(
+                checked.errors_of(subject).is_empty(),
+                "{:#?}",
+                checked.errors_of(subject)
+            ),
+        }
+    }
 }

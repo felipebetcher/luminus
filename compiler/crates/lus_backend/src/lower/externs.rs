@@ -1990,7 +1990,10 @@ impl Ask<'_, '_> {
             Lay::Leaf(leaf) => CType::Leaf(*leaf),
             Lay::Struct(id) => CType::Struct(*id),
             Lay::Array { .. } | Lay::Unaligned(_) => {
-                return Err(self.internal("C passes no array by value"));
+                return Err(LowerError::ArrayToC {
+                    origin: self.call.origin,
+                    declared: self.call.extern_id,
+                });
             }
         }))
     }

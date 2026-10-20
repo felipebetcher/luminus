@@ -37,6 +37,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{self, force};
 use crate::ids::{CtorId, GlobalId, Lvl, TermId};
 use crate::integer::IntegerType;
+use crate::term::Written;
 use crate::value::{Args, Elim, Env, FormValue, Head, Lazy, UnfoldHead, Value};
 
 /// The level of the first symbol. No scope is that deep.
@@ -575,6 +576,38 @@ impl Run<'_, '_> {
         Ok(eval::eval(self.cx, &env, binder.ty)?)
     }
 
+    /// True when field `field` of a record built as `record` runs: it is
+    /// neither erased nor a token, so it has a cell of its own (`lang.md`
+    /// 2.10).
+    fn field_runs(&self, record: &Record, items: &[Content], field: usize) -> Result<bool, Stop> {
+        let telescope = match record {
+            Record::Ctor(id, _) => {
+                self.cx
+                    .signature()
+                    .ctor(*id)
+                    .ok_or(CoreError::BadId)?
+                    .fields
+            }
+            Record::Tuple(ty) => match force(self.cx, ty.get(self.cx, 0)?)? {
+                Value::TupleTy(closure, _) => closure.telescope,
+                _ => return Err(Stop::Core(CoreError::Malformed)),
+            },
+        };
+        let written = self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?
+            .get(field)
+            .ok_or(CoreError::Malformed)?
+            .written;
+        if matches!(written, Written::Ghost | Written::Tracked) {
+            return Ok(false);
+        }
+        let ty = self.field_type(record, items, field)?;
+        Ok(!self.erased_value(&ty)?)
+    }
+
     /// A record value taken apart: how it is built again, and its fields.
     fn record_parts(&mut self, value: Value) -> Result<(Record, Vec<Content>), Stop> {
         match self.whnf(value)? {
@@ -653,8 +686,10 @@ impl Run<'_, '_> {
     /// Opens the place `steps` names inside a cell: each whole value on the
     /// way is taken apart once, and an empty record is taken apart into
     /// empty fields (`lang.md` 2.10). The cut of a some-type goes through to
-    /// the fields of its value.
-    fn open(&mut self, cell: u32, steps: &[Step]) -> Result<Opened, Stop> {
+    /// the fields of its value. An element or a range past the end of its
+    /// array is no place of the cell: the call `id` that asked does not meet
+    /// the `inside` it owes, and the run stops there (`lang.md` 2.10).
+    fn open(&mut self, id: GlobalId, cell: u32, steps: &[Step]) -> Result<Opened, Stop> {
         let mut ty = self
             .memory
             .cells
@@ -697,7 +732,7 @@ impl Run<'_, '_> {
                 }
                 (Content::Cells(elem, items), Step::Element(element)) => {
                     if element >= items.len() {
-                        return Err(Stop::Core(CoreError::Malformed));
+                        return Err(Stop::Stuck(Stuck::Owes(id)));
                     }
                     ty = elem.clone();
                     path.push(element);
@@ -708,7 +743,7 @@ impl Run<'_, '_> {
                     if at.saturating_add(1) == steps.len() =>
                 {
                     if from.saturating_add(count) > items.len() {
-                        return Err(Stop::Core(CoreError::Malformed));
+                        return Err(Stop::Stuck(Stuck::Owes(id)));
                     }
                     return Ok(Opened {
                         path,
@@ -760,27 +795,32 @@ impl Run<'_, '_> {
 
     /// The value a content holds, built again from its parts. An erased
     /// field that the record was built without is a name: nothing that runs
-    /// reads it.
-    fn rebuild(&mut self, content: Content, rec: u32) -> Result<Value, Stop> {
+    /// reads it. A place that is not full, a field that runs among them,
+    /// does not meet the `full` the read `id` owes, and the run stops there
+    /// (`lang.md` 2.10).
+    fn rebuild(&mut self, id: GlobalId, content: Content, rec: u32) -> Result<Value, Stop> {
         if rec >= MAX_DEPTH {
             return Err(Stop::CutShort);
         }
         match content {
-            Content::Empty => Err(Stop::Core(CoreError::Malformed)),
+            Content::Empty => Err(Stop::Stuck(Stuck::Owes(id))),
             Content::Whole(value) => Ok(value),
             Content::Cells(elem, items) => {
                 let mut values = Vec::with_capacity(items.len());
                 for item in items {
-                    values.push(self.rebuild(item, rec.saturating_add(1))?);
+                    values.push(self.rebuild(id, item, rec.saturating_add(1))?);
                 }
                 self.list_of(elem, values)
             }
             Content::Fields(record, items) => {
                 let mut values = Vec::with_capacity(items.len());
-                for item in items {
+                for (field, item) in items.iter().enumerate() {
                     values.push(match item {
+                        Content::Empty if self.field_runs(&record, &items, field)? => {
+                            return Err(Stop::Stuck(Stuck::Owes(id)));
+                        }
                         Content::Empty => self.symbol()?.1,
-                        other => self.rebuild(other, rec.saturating_add(1))?,
+                        other => self.rebuild(id, other.clone(), rec.saturating_add(1))?,
                     });
                 }
                 Ok(match record {
@@ -796,15 +836,21 @@ impl Run<'_, '_> {
 
     /// Reads the place `steps` names in a cell, and leaves it empty when the
     /// read moves.
-    fn read_place(&mut self, cell: u32, steps: &[Step], moves: bool) -> Result<Value, Stop> {
-        let opened = self.open(cell, steps)?;
+    fn read_place(
+        &mut self,
+        id: GlobalId,
+        cell: u32,
+        steps: &[Step],
+        moves: bool,
+    ) -> Result<Value, Stop> {
+        let opened = self.open(id, cell, steps)?;
         match opened.range {
             None => {
                 let content = self.node(cell, &opened.path)?.clone();
                 if moves {
                     self.put(cell, &opened.path, Content::Empty)?;
                 }
-                let value = self.rebuild(content, 0)?;
+                let value = self.rebuild(id, content, 0)?;
                 let cells = self.cells_of(&opened.ty, &value)?;
                 self.spend(cells)?;
                 Ok(value)
@@ -818,7 +864,7 @@ impl Run<'_, '_> {
                     if moves {
                         self.put(cell, &path, Content::Empty)?;
                     }
-                    let value = self.rebuild(content, 0)?;
+                    let value = self.rebuild(id, content, 0)?;
                     let cells = self.cells_of(&opened.ty, &value)?;
                     self.spend(cells.saturating_add(1))?;
                     values.push(value);
@@ -829,8 +875,14 @@ impl Run<'_, '_> {
     }
 
     /// Writes `value` at the place `steps` names in a cell.
-    fn write_place(&mut self, cell: u32, steps: &[Step], value: Value) -> Result<(), Stop> {
-        let opened = self.open(cell, steps)?;
+    fn write_place(
+        &mut self,
+        id: GlobalId,
+        cell: u32,
+        steps: &[Step],
+        value: Value,
+    ) -> Result<(), Stop> {
+        let opened = self.open(id, cell, steps)?;
         match opened.range {
             None => {
                 let cells = self.cells_of(&opened.ty, &value)?;
@@ -890,6 +942,7 @@ impl Run<'_, '_> {
     /// not such a field.
     fn wrapped(
         &mut self,
+        id: GlobalId,
         cell: u32,
         steps: &[Step],
         asked: &Value,
@@ -901,7 +954,7 @@ impl Run<'_, '_> {
         let Some(closure) = self.some_type(asked)? else {
             return Ok(None);
         };
-        let opened = self.open(cell, steps)?;
+        let opened = self.open(id, cell, steps)?;
         if self.some_type(&opened.ty)?.is_some() {
             return Ok(None);
         }
@@ -968,6 +1021,7 @@ impl Run<'_, '_> {
     /// leaves other fields out: the value of the tuple.
     fn unwrapped(
         &mut self,
+        id: GlobalId,
         cell: u32,
         steps: &[Step],
         asked: &Value,
@@ -976,7 +1030,7 @@ impl Run<'_, '_> {
         if !matches!(steps.last(), Some(Step::Field(_))) || self.some_type(asked)?.is_none() {
             return Ok(value);
         }
-        let opened = self.open(cell, steps)?;
+        let opened = self.open(id, cell, steps)?;
         if self.some_type(&opened.ty)?.is_some() {
             return Ok(value);
         }
@@ -1124,8 +1178,8 @@ impl Run<'_, '_> {
         let mut fields = Vec::new();
         match written {
             None => {
-                let got = self.read_place(cell, &steps, op.moves())?;
-                let got = match self.wrapped(cell, &steps, &asked, &got)? {
+                let got = self.read_place(id, cell, &steps, op.moves())?;
+                let got = match self.wrapped(id, cell, &steps, &asked, &got)? {
                     Some(wrapped) => wrapped,
                     None => got,
                 };
@@ -1133,8 +1187,8 @@ impl Run<'_, '_> {
                 fields.push(self.symbol()?.1);
             }
             Some(value) => {
-                let value = self.unwrapped(cell, &steps, &asked, value)?;
-                self.write_place(cell, &steps, value)?;
+                let value = self.unwrapped(id, cell, &steps, &asked, value)?;
+                self.write_place(id, cell, &steps, value)?;
             }
         }
         fields.push(self.symbol()?.1);
@@ -1153,6 +1207,13 @@ impl Run<'_, '_> {
             .at_cell
             .ok_or(CoreError::Malformed)?;
         let (elem, count) = (self.argument(args, 0)?, self.argument(args, 1)?);
+        // An `i` that is not below the length does not meet the `inside`
+        // `index` owes: no address past the end is given (`lang.md` 2.10).
+        if let Some(length) = eval::number_of(self.cx, count.clone(), 0)?
+            && BigUint::from(element) >= length
+        {
+            return Err(Stop::Stuck(Stuck::Owes(id)));
+        }
         let head = eval::global_value(self.cx, at_cell)?;
         let element = Value::Nat(BigUint::from(element));
         let cell = eval::apply(self.cx, head, Args::from(vec![elem, count, at, element]))?;
@@ -1278,13 +1339,13 @@ impl Run<'_, '_> {
         let mut moved = Vec::with_capacity(count);
         for element in 0..count {
             let steps = normalized(from_steps.iter().copied().chain([Step::Element(element)]));
-            let opened = self.open(from, &steps)?;
+            let opened = self.open(id, from, &steps)?;
             moved.push(self.node(from, &opened.path)?.clone());
             self.put(from, &opened.path, Content::Empty)?;
         }
         for (element, content) in moved.into_iter().enumerate() {
             let steps = normalized(to_steps.iter().copied().chain([Step::Element(element)]));
-            let opened = self.open(to, &steps)?;
+            let opened = self.open(id, to, &steps)?;
             self.put(to, &opened.path, content)?;
         }
         Ok(vec![self.symbol()?.1, self.symbol()?.1])

@@ -1266,6 +1266,28 @@ pub fn whnf_term(kernel: &mut Kernel, env: &Env, term: TermId) -> Result<Value, 
     Ok(value)
 }
 
+/// `value` computed one step at its head, and from there as `whnf_to`
+/// computes it, no further than a call of one of `heads`. A call of one of
+/// `heads`, which `whnf_to` gives back as it stands, takes that one step
+/// too. `None` when the head takes no step: no definition, no rule, or a
+/// value that is no call. It is how a call that no rule of 3.1 reads is
+/// read through its definition (`lang.md` 3.1).
+pub(crate) fn unfold_once_to(
+    kernel: &mut Kernel,
+    value: &Value,
+    heads: &[Option<GlobalId>],
+) -> Result<Option<Value>, Refusal> {
+    enter(kernel, Origin::CHECKER)?;
+    begin(kernel);
+    let found = match unfold_once(kernel, value) {
+        Ok(Some(next)) => unfold_head(kernel, next, heads).map(Some),
+        other => other,
+    };
+    end(kernel);
+    leave(kernel);
+    found
+}
+
 fn unfold_head(
     kernel: &mut Kernel,
     value: Value,

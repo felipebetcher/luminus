@@ -48,7 +48,9 @@ use lus_core::check::typing::{Locals, field_type_at, type_of_at};
 use lus_core::children::children;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::{CoreError, MAX_DEPTH};
-use lus_core::eval::{Cx, Unfolding, apply_spine, call_is_term, cells_of, eval_at, force_at_with};
+use lus_core::eval::{
+    Cx, Unfolding, apply_spine, call_is_term, cells_of, eval_at, force_at, force_at_with,
+};
 use lus_core::ids::{
     CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId,
 };
@@ -89,6 +91,9 @@ struct Leaf {
     /// The field this head reads of its one argument, by its number and its
     /// name, when the head is a field.
     field: Option<(u32, Name)>,
+    /// What kind of head it is, which says where the types of its arguments
+    /// are declared.
+    kind: HeadKind,
 }
 
 /// What a node of the closure stands for, when it stands for a whole term.
@@ -196,6 +201,13 @@ impl Terms {
         self.leaves.get(leaf as usize).and_then(|head| head.field)
     }
 
+    /// What kind of head the head numbered `leaf` is.
+    fn kind_of(&self, leaf: u32) -> HeadKind {
+        self.leaves
+            .get(leaf as usize)
+            .map_or(HeadKind::Opaque, |head| head.kind)
+    }
+
     /// The number of the head that reads one field of its argument. Two
     /// bases that are equal have one type, so the number of the field says
     /// which field it is.
@@ -212,6 +224,7 @@ impl Terms {
             value: None,
             congruent: vec![true],
             field: Some((number, name)),
+            kind: HeadKind::Opaque,
         });
         Ok(at)
     }
@@ -249,6 +262,7 @@ impl Terms {
             value: Some(value.clone()),
             congruent,
             field: None,
+            kind,
         });
         Ok(number)
     }
@@ -663,6 +677,29 @@ fn split(forced: &Value) -> (Value, HeadKind, Vec<Value>) {
 /// no later binder's type and not the result type mentions that argument.
 /// `cong` of the prelude proves exactly these steps.
 fn congruent_positions(cx: &Cx, kind: HeadKind) -> Result<Vec<bool>, CoreError> {
+    let Some(declared) = declared(cx, kind)? else {
+        return Ok(Vec::new());
+    };
+    let mut flags = positions(cx, &declared.types, &declared.result)?;
+    // The result of a constructor is its type applied to every parameter, so
+    // a parameter is a position the result depends on.
+    for flag in flags.iter_mut().take(declared.params) {
+        *flag = false;
+    }
+    Ok(flags)
+}
+
+/// What a head declares of its arguments: the type of each position, under
+/// the positions before it, what its result mentions of them, and how many
+/// leading positions are parameters its result is applied to.
+struct Declared {
+    types: Vec<TermId>,
+    result: Vec<TermId>,
+    params: usize,
+}
+
+/// The positions a head declares, or `None` for a head that declares none.
+fn declared(cx: &Cx, kind: HeadKind) -> Result<Option<Declared>, CoreError> {
     match kind {
         HeadKind::Global(id) => {
             let ty = cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
@@ -670,11 +707,15 @@ fn congruent_positions(cx: &Cx, kind: HeadKind) -> Result<Vec<bool>, CoreError> 
             // and one that only becomes one by unfolding is left alone: fewer
             // congruences is a hole not closed, never a wrong proof.
             let Some(Term::Pi(telescope, result, _)) = cx.store().term(ty) else {
-                return Ok(Vec::new());
+                return Ok(None);
             };
             let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
             let types: Vec<TermId> = binders.iter().map(|binder| binder.ty).collect();
-            positions(cx, &types, &[result])
+            Ok(Some(Declared {
+                types,
+                result: vec![result],
+                params: 0,
+            }))
         }
         HeadKind::TypeCon(id) => {
             let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
@@ -682,7 +723,11 @@ fn congruent_positions(cx: &Cx, kind: HeadKind) -> Result<Vec<bool>, CoreError> 
             let mut types = telescope_types(cx, params)?;
             types.extend(telescope_types(cx, indices)?);
             // The result of a type former is `Type`, which mentions nothing.
-            positions(cx, &types, &[])
+            Ok(Some(Declared {
+                types,
+                result: Vec::new(),
+                params: 0,
+            }))
         }
         HeadKind::Ctor(id) => {
             let decl = *cx.signature().ctor(id).ok_or(CoreError::BadId)?;
@@ -690,20 +735,17 @@ fn congruent_positions(cx: &Cx, kind: HeadKind) -> Result<Vec<bool>, CoreError> 
                 .signature()
                 .type_con(decl.type_con)
                 .ok_or(CoreError::BadId)?;
-            let params = telescope_types(cx, owner.params)?;
-            let count = params.len();
-            let mut types = params;
+            let mut types = telescope_types(cx, owner.params)?;
+            let params = types.len();
             types.extend(telescope_types(cx, decl.fields)?);
             let result = cx.store().terms(decl.result_indices).to_vec();
-            let mut flags = positions(cx, &types, &result)?;
-            // The result of a constructor is its type applied to every
-            // parameter, so a parameter is a position the result depends on.
-            for flag in flags.iter_mut().take(count) {
-                *flag = false;
-            }
-            Ok(flags)
+            Ok(Some(Declared {
+                types,
+                result,
+                params,
+            }))
         }
-        HeadKind::Opaque => Ok(Vec::new()),
+        HeadKind::Opaque => Ok(None),
     }
 }
 
@@ -1313,7 +1355,7 @@ fn congruence(
                 (side, other)
             }
         };
-        let (Some(a), Some(b), Some(step_ty)) =
+        let (Some(a), Some(b), Some(node_ty)) =
             (run.term(from_node), run.term(to_node), run.ty(from_node))
         else {
             return Ok(None);
@@ -1322,6 +1364,25 @@ fn congruence(
             return Ok(None);
         };
         let sides = (arguments.as_slice(), replaced.as_slice());
+        // `cong` is taken at the type the head declares for the position, at
+        // the arguments before it (`lang.md` 3.2): the family binds what the
+        // head takes there.
+        let (step_ty, made) = match job {
+            Where::Function => (node_ty, made),
+            Where::Argument(at) => {
+                let kind = match closure.shape(other_head) {
+                    Some(Shape::Const(leaf)) => run.terms.kind_of(leaf),
+                    _ => HeadKind::Opaque,
+                };
+                let Some(declared) = argument_type(run, kind, replaced.as_slice(), at)? else {
+                    return Ok(None);
+                };
+                match at_declared(run, (a, b), (node_ty, declared), made)? {
+                    Some(found) => found,
+                    None => return Ok(None),
+                }
+            }
+        };
         let family = match job {
             Where::Function => head_family(run, sides, step_ty)?,
             Where::Argument(at) => argument_family(run, &other_shape, sides, at, step_ty)?,
@@ -1353,6 +1414,80 @@ enum Where {
     Function,
     /// One argument, by its place in the call.
     Argument(usize),
+}
+
+/// The type the head of a call declares for argument `at`, with the
+/// arguments before it in place, in the scope of the table. `None` for a head
+/// that declares no positions.
+fn argument_type(
+    run: &mut Proofs<'_>,
+    kind: HeadKind,
+    args: &[Value],
+    at: usize,
+) -> Result<Option<TermId>, CoreError> {
+    let Some(declared) = declared(run.cx, kind)? else {
+        return Ok(None);
+    };
+    let Some(&ty) = declared.types.get(at) else {
+        return Ok(None);
+    };
+    // The type of a position stands under the positions before it.
+    let mut env = Env::empty();
+    for value in args.iter().take(at) {
+        env = env.push(value.clone());
+    }
+    let value = eval_at(run.cx, &env, ty, 0)?;
+    Ok(Some(quote_at(
+        run.cx,
+        run.depth,
+        &value,
+        QuoteMode::Folded,
+        0,
+    )?))
+}
+
+/// The type `cong` is taken at for one argument, with the proof between the
+/// two arguments at that type. The chain proves an equation at the type of
+/// the terms it joins, and `cong` asks it at the type the position declares
+/// (`lang.md` 3.2, "the chain proves the goal at the type the goal is stated
+/// at").
+///
+/// An argument a call takes converts to the type of its position, with one
+/// exception: a list of cells given for an erased `Array(T, n)` (`lang.md`
+/// 2.10). Its own type is `List(Content(T))`, which is no spelling of the
+/// array, so `cong` is taken at the array and the chain between the two lists
+/// is brought there by `array_eq` of the prelude. Each list owes its length
+/// there, and both stood at that position in a call the checker took. At
+/// every other position the argument's own type is the declared one by
+/// conversion, and it is kept as the term reads it. `None` where the
+/// position declares an array and the argument is neither an array nor a
+/// list: no proof rather than one the core refuses.
+fn at_declared(
+    run: &mut Proofs<'_>,
+    (a, b): (TermId, TermId),
+    (node_ty, declared): (TermId, TermId),
+    made: TermId,
+) -> Result<Option<(TermId, TermId)>, CoreError> {
+    let env = (0..run.depth.0).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))));
+    let want = eval_at(run.cx, &env, declared, 0)?;
+    let Value::Array(array) = force_at(run.cx, want, 0)? else {
+        return Ok(Some((node_ty, made)));
+    };
+    let have = eval_at(run.cx, &env, node_ty, 0)?;
+    let builtins = *run.cx.signature().builtins();
+    match force_at(run.cx, have, 0)? {
+        Value::Array(_) => Ok(Some((node_ty, made))),
+        Value::TypeCon(id, _) if Some(id) == builtins.list => {
+            let Some(array_eq) = builtins.array_eq else {
+                return Ok(None);
+            };
+            let elem = quote_at(run.cx, run.depth, &array.0, QuoteMode::Folded, 0)?;
+            let count = quote_at(run.cx, run.depth, &array.1, QuoteMode::Folded, 0)?;
+            let cast = run.call(Term::Global(array_eq), &[elem, count, a, b, made]);
+            Ok(Some((declared, cast)))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// The value the head of a curried call stands for.
