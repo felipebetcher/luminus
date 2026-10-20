@@ -3031,14 +3031,9 @@ impl Decide<'_> {
         scope: &Scope,
         translated: &Translated,
     ) -> Result<Vec<(TermId, Value)>, CoreError> {
-        let all = atoms_of(translated);
-        if all.len() > MAX_ATOMS {
-            scope.note(format!(
-                "the atoms after the {MAX_ATOMS}th were not compared, so an \
-                 equality between two of them was not read"
-            ));
-        }
-        let atoms: Vec<(Value, bool)> = all.into_iter().take(MAX_ATOMS).collect();
+        // Every atom is compared: an equality the closure proves and that
+        // is not read would let a counterexample break it (`lang.md` 3.1).
+        let atoms = atoms_of(translated);
         if atoms.len() < 2 {
             return Ok(Vec::new());
         }
@@ -3099,38 +3094,53 @@ impl Decide<'_> {
         let int = builtins
             .int
             .map(|int| Value::TypeCon(int, Vec::new().into()));
-        let mut found = Vec::new();
-        for left in 0..nodes.len() {
-            for right in (left + 1)..nodes.len() {
-                let (Some(Some(one)), Some(Some(two))) = (nodes.get(left), nodes.get(right)) else {
-                    continue;
-                };
-                let (one, two) = (*one, *two);
-                if !run.closure.same(one, two) {
-                    continue;
-                }
-                let made = proof(
-                    cx,
-                    &mut run.closure,
-                    &run.terms,
-                    &run.reasons,
-                    one,
-                    two,
-                    run.depth,
-                )?;
-                let (Some(term), Some((a, a_int)), Some((b, b_int))) =
-                    (made, atoms.get(left), atoms.get(right))
-                else {
-                    continue;
-                };
-                // Two atoms of two types are never one number to 3.1.
-                let of = match (a_int, b_int, &int) {
-                    (false, false, _) => &nat,
-                    (true, true, Some(int)) => int,
-                    _ => continue,
-                };
-                found.push((term, equation(cx, of, a, b)));
+        // The atoms are sorted into the classes of the closure, one look-up
+        // each, and only two atoms of one class make a pair. Each class
+        // lists its atoms in their order, so the pairs come in the order of
+        // the number of `s`, then of `t` (`lang.md` 3.1).
+        let mut classes: BTreeMap<Node, Vec<usize>> = BTreeMap::new();
+        for (at, node) in nodes.iter().enumerate() {
+            let Some(node) = node else {
+                continue;
+            };
+            if let Some(class) = run.closure.class(*node) {
+                classes.entry(class).or_default().push(at);
             }
+        }
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        for members in classes.values() {
+            for (first, &left) in members.iter().enumerate() {
+                pairs.extend(members.iter().skip(first + 1).map(|&right| (left, right)));
+            }
+        }
+        pairs.sort_unstable();
+        let mut found = Vec::new();
+        for (left, right) in pairs {
+            let (Some(Some(one)), Some(Some(two))) = (nodes.get(left), nodes.get(right)) else {
+                continue;
+            };
+            let (one, two) = (*one, *two);
+            let made = proof(
+                cx,
+                &mut run.closure,
+                &run.terms,
+                &run.reasons,
+                one,
+                two,
+                run.depth,
+            )?;
+            let (Some(term), Some((a, a_int)), Some((b, b_int))) =
+                (made, atoms.get(left), atoms.get(right))
+            else {
+                continue;
+            };
+            // Two atoms of two types are never one number to 3.1.
+            let of = match (a_int, b_int, &int) {
+                (false, false, _) => &nat,
+                (true, true, Some(int)) => int,
+                _ => continue,
+            };
+            found.push((term, equation(cx, of, a, b)));
         }
         Ok((found, run.cut()))
     }
@@ -3375,8 +3385,6 @@ impl Decide<'_> {
             return Ok(());
         }
         let mut leaves: Vec<NumberTerm> = Vec::new();
-        // The two sides come first, so that the limit falls on the scope and
-        // not on the goal.
         let (left, right) = sides;
         number_terms(cx, levels, scope, run, (left, &mut leaves), 0)?;
         number_terms(cx, levels, scope, run, (right, &mut leaves), 0)?;
@@ -3496,9 +3504,6 @@ impl Decide<'_> {
             return Ok(None);
         };
         let atoms = atoms_of(&first);
-        if atoms.len() > MAX_ATOMS {
-            return Ok(None);
-        }
         let (added, cut) = match atoms.len() < 2 {
             true => (Vec::new(), false),
             false => self.atoms_reading(cx, levels, scope, &atoms, Terms::new())?,
@@ -4405,10 +4410,6 @@ fn atoms_of(translated: &Translated) -> Vec<(Value, bool)> {
         .collect()
 }
 
-/// How many atoms one hole compares with the closure. The problems of a
-/// program have a handful, and the work is over pairs of them.
-const MAX_ATOMS: usize = 24;
-
 /// How many times a value is read again with what the branches of a `match`
 /// define. Nothing real nests deeper than this.
 const MAX_REFINEMENTS: u32 = 8;
@@ -4665,13 +4666,6 @@ fn number_terms(
 ) -> Result<(), CoreError> {
     let (value, out) = at;
     if rec >= MAX_TELESCOPES {
-        return Ok(());
-    }
-    if out.len() >= MAX_ATOMS {
-        scope.note(format!(
-            "the terms of a type of numbers after the {MAX_ATOMS}th were not \
-             put to arithmetic, so an equality between two of them was not read"
-        ));
         return Ok(());
     }
     let mut folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
