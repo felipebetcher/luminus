@@ -537,10 +537,11 @@ impl Decide<'_> {
     /// answer is the caller's, and no hole of the program.
     ///
     /// A goal is decided after unification has fixed it. One that mentions
-    /// an unknown, in itself or in the type of a binder, waits. A hypothesis
-    /// whose proof mentions one is set aside: a proof found without it
-    /// stands, and a goal not proved without it waits too, since the
-    /// counterexample may break what that hypothesis will state.
+    /// an unknown, in itself or in the type of a binder it reads, waits; a
+    /// binder it does not read waits for nothing (`lang.md` 4.6). A
+    /// hypothesis whose proof mentions one is set aside: a proof found
+    /// without it stands, and a goal not proved without it waits too, since
+    /// the counterexample may break what that hypothesis will state.
     pub fn ask(
         &mut self,
         cx: &mut Cx,
@@ -548,7 +549,7 @@ impl Decide<'_> {
         closed: TermId,
         site: &HoleSite,
     ) -> Result<Answer, CoreError> {
-        if let Some(unknown) = has_unsolved_meta(cx, closed) {
+        if let Some(unknown) = unknown_read(cx, closed, site.arity.0)? {
             return Ok(Answer::Waits(Waits {
                 unknown,
                 shown: self.unknown(unknown),
@@ -999,7 +1000,12 @@ impl Decide<'_> {
                     // so it is written again with every unknown solved, and a
                     // fact whose proof still holds one is not read at all.
                     let term = zonk(cx, arity, hypothesis.term)?;
-                    if let Some(unknown) = has_unsolved_meta(cx, term) {
+                    // So is a fact whose type still holds one: what it says
+                    // is not known yet (`lang.md` 4.6).
+                    let stated = zonk(cx, arity, hypothesis.ty)?;
+                    let unknown =
+                        has_unsolved_meta(cx, term).or_else(|| has_unsolved_meta(cx, stated));
+                    if let Some(unknown) = unknown {
                         scope.set_aside.push(SetAside {
                             hypothesis: hypothesis.text.clone(),
                             unknown,
@@ -5129,6 +5135,50 @@ fn unfolded(cx: &mut Cx, depth: Lvl, unfold: &Env, value: &Value) -> Result<Term
 /// names one is written under the kept locals and then the parameters, and
 /// any other under the kept locals alone, as each is where no branch defined
 /// a name.
+/// The first unknown a goal closed over `arity` binders reads: one in the
+/// goal itself, or in the type of a binder the goal mentions, or of one
+/// that such a type mentions in turn. The type of a binder nothing reads
+/// does not hold the goal back, and a hypothesis that mentions an unknown
+/// is set aside where it is read.
+fn unknown_read(cx: &Cx, closed: TermId, arity: u32) -> Result<Option<MetaId>, CoreError> {
+    let (types, goal) = match (arity, cx.store().term(closed)) {
+        (0, _) => (Vec::new(), closed),
+        (_, Some(Term::Pi(telescope, body, _))) => {
+            let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
+            (binders.iter().map(|binder| binder.ty).collect(), body)
+        }
+        _ => return Ok(has_unsolved_meta(cx, closed)),
+    };
+    if let Some(unknown) = has_unsolved_meta(cx, goal) {
+        return Ok(Some(unknown));
+    }
+    let depth = u32::try_from(types.len()).unwrap_or(u32::MAX);
+    let level_of = |under: u32, ix: u32| under.checked_sub(ix.saturating_add(1));
+    let mut todo: Vec<u32> = variables_named(cx, goal)?
+        .into_iter()
+        .filter_map(|ix| level_of(depth, ix))
+        .collect();
+
+    let mut read = BTreeSet::new();
+    while let Some(level) = todo.pop() {
+        if !read.insert(level) {
+            continue;
+        }
+        let Some(&ty) = types.get(level as usize) else {
+            continue;
+        };
+        if let Some(unknown) = has_unsolved_meta(cx, ty) {
+            return Ok(Some(unknown));
+        }
+        todo.extend(
+            variables_named(cx, ty)?
+                .into_iter()
+                .filter_map(|ix| level_of(level, ix)),
+        );
+    }
+    Ok(None)
+}
+
 /// Whether a term is a variable, or fields of one: its type is the one its
 /// binder declares.
 fn is_a_path(cx: &Cx, term: TermId) -> bool {

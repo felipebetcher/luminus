@@ -1,0 +1,7 @@
+error[LUS9001]: this compiler cannot check this yet: a struct that crosses to C and holds a value of more leaves than a value lists
+  --> compiler/tests/build/fail/a_struct_given_to_c_that_holds_a_held_value/main.lus:13:19
+   |
+13 |     exit(status = sum_pair(xs = pair));   //~ ERROR LUS9001
+   |                   ^^^^^^^^^^^^^^^^^^^
+   = what: a struct that crosses to C and holds a value of more leaves than a value lists
+1 error

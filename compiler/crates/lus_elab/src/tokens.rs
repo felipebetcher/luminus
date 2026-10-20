@@ -2187,12 +2187,13 @@ fn take(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit) -> E
     }
     ctx.unify(request.origin, &candidate.ty, &request.ty)?;
     ctx.unify(request.origin, &candidate.value, &request.stands_for)?;
-    // The node is written where the call stands. A request answered deeper,
-    // at the end of its statement, keeps its unknown, which now stands for
-    // the path.
-    if ctx.depth() == request.depth
-        && let Some(ix) = candidate.root.to_index(request.depth)
-    {
+    // The node is written where the call stands, as the path of the token
+    // in its scope, also for a request answered deeper, at the end of its
+    // statement: the unknown it kept is solved with the value of the path,
+    // which writes a local bound to a constructor as the constructor, and a
+    // token is used by its name (`lang.md` 4.6). A token bound after the
+    // call has no name there, and the unknown stands for it.
+    if let Some(ix) = candidate.root.to_index(request.depth) {
         let mut node = Term::Var(ix);
         for (number, name) in &candidate.steps {
             let base = ctx.add(node, request.origin);

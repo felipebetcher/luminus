@@ -398,7 +398,8 @@ the target.
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime: by its class and its size. A token is erased |
 | `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type of several constructors held whole in memory has a variant of every leaf in memory, for its layout alone. A type with no layout is LUS6002. `in_table` says whether a declared type has a layout, which `lus_cli` asks of every declaration (LUS6009) |
 | `lower/body` | The body of one instance, in one walk: a `match` is a switch, a `loop` a block and a jump, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields |
-| `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists is held in a slot of the frame, its address its one leaf, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion |
+| `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists, and a record whose fields have more, is held in a slot of the frame, its address its one leaf, a field of the record read at its offset, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion cycle, which every function of the cycle takes |
+| `lower/elide` | The copies of a held block that are the same memory, dropped from the lowered program before the verifier: a slot filled once from a block that does not change while it is read is that block, a slot filled by the last use of another is the other, and the slot of the result is the one the function made it in. What a function does with each address parameter, read across the whole program, says which call may write a block |
 | `lower/body/constant` | The value of a constant in read-only static data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/externs` | The table of externs that are instructions |
 | `lower/facts` | The facts of a function, and the ones settled once the program is whole: whether it returns, and what each address it takes is |
@@ -744,7 +745,7 @@ a rule of the language.
 | Moves written for one statement | 64 | `lus_elab::moves` | the request is the error it would be with no move, with a note that says the limit was met; a fact of two tokens left unstated is LUS9006. Freeing a block of more than about 40 full cells meets LUS9002 first |
 | Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
 | Types nested by value | 256 | `lus_backend::lower::leaves` | LUS9002 |
-| Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it, or a type of several constructors that holds one, is held in a slot of the frame, or in static data for a constant; a record of more is LUS9002 |
+| Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it, or a type of several constructors that holds one, or a record whose fields have more, is held in a slot of the frame, or in static data for a constant |
 | Formers open in one walk over the formation of a type | 256 | `lus_core::walk` | LUS9002; where a field is asked whether it stores a mask, a reach that does not end is no mention |
 | Cells of a value read for `Filled`, and stretches of bytes read for `Valid` | 2^16 | `lus_core::filled`, `valid` | the hole is not decided |
 | Scrutinees of an address that is a `match` | 8 | `lus_elab::cases` | LUS9006 |
@@ -783,7 +784,10 @@ In the lowering:
 - an array value whose length is not closed: it has to be allocated;
 - an array of empty cells outside a cell;
 - an array of more than 4,096 leaves that is an argument of a tail call to
-  another function of the recursion cycle.
+  another function of a recursion cycle with a `Type` binder or a key;
+- a struct that C takes or gives back and that holds a value held in
+  memory: an array of more than 4,096 leaves, or a record whose fields have
+  more.
 
 Five more sites fire only in a library that lacks a declaration `std/` has:
 the operators other than `+`, `-`, `/ 2`, `<`, `==` in a library that
