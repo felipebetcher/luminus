@@ -999,13 +999,13 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 4.2 The tokens of the library
 
-**`Host` is a token, taken and given back.** One rule for every token: a parameter is taken, and the result gives it back (2.5). An effect takes the `Host` that the effect before it gave, so the order of effects is in the types. It marks what touches the world: a declared function that takes no token is a function of its arguments (1.3).
+**`Host` is a token, taken and given back.** One rule for every token: a parameter is taken, and the result gives it back (2.5). An effect takes the `Host` that the effect before it gave, so the order of effects is in the types. It marks what touches the world: a declared function that takes no token is a function of its arguments (1.3). Rejected: the `Host` lent, `host: ref Host`, with effects ordered by the text, the rule while the language had lends, which is a rule of its own beside the one every token follows.
 
 **The name `Host`.** It is the word of WebAssembly and bare metal for what gives a program memory, I/O, time and the way out. Rejected: `World`, Clean's and GHC's `State# RealWorld`, which reads as a game, and "a heap opened from the world" explains nothing; `Io`, after Zig, one branch, so that `open_heap(io)` is memory from I/O, or memory is a second root in a `main` that grows with every right it is given; `Os`, false on a target with no system; `Env`, the environment variables; `System` and `Process`, which read worse in a call.
 
 **One root, and branches.** Memory comes from the environment as I/O does: `mmap`, or a region on bare metal. A branch says less than "I do anything": `vec.lus` takes an allocator's state and never the `Host`, so a data structure is pure to all reasoning but that about memory. Whether a signature names a console or a clock is the same choice, made per token. Zig's one `Io` and Austral's `FileSystem` and `Network` from a root are both this shape. Rejected: the `Host` alone for every effect and for memory, which says "I do anything".
 
-**`Heap` is the state of the `malloc` allocator.** A data-structure library depends on it and not on effects. Another allocator's state comes from what it is built on.
+**`Heap` is the state of the `malloc` allocator.** A data-structure library depends on it and not on effects. Another allocator's state comes from what it is built on. Rejected: allocation under the token of effects, the `World` of before, which makes every data-structure library depend on effects.
 
 **The right to free is a token apart from the access, and it has a part.** An access says what a cell holds, and an `Alloc` who gave it: the cell of a local and a cell of static memory have the first and not the second. An `Alloc` has a part, as an access has, so a value that holds one is cut below 1 (2.10), and only the whole one frees. Rejected: the right to free carried by an address used once, the `Ptr` of before, which writes no doubly linked list (2.10).
 
@@ -1025,7 +1025,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The access to a cell of static memory, the `Device` of a declared value and the `RootMask` of the first thread are in scope in `main`.** No declared or top-level value is used once (2.2), so a token of the program starts where the program does. A `Device` has the design of a cell of static memory: the name is an address, a value, and the right to use it is a token. The type of that `RootMask` names its thread, and nobody builds a `ThreadId`, so the first thread is a declared one, `invariant.first`.
 
-**A `Device` is a token.** A volatile read is no function of its arguments, so it takes a token (1.3). A value read has no fact, since the hardware changes the cell. It is cut by field, by range and by part as an access is, so a block of registers is one record.
+**A `Device` is a token.** A volatile read is no function of its arguments, so it takes a token (1.3). A value read has no fact, since the hardware changes the cell. It is cut by field, by range and by part as an access is, so a block of registers is one record. Rejected: a `Device` that a platform may make copyable, as first proposed, under which a volatile read takes no token.
 
 **`main` may leave the accesses of static cells, the `Device`s and its `RootMask`.** Nothing ends static memory or a register, so nothing takes their tokens back. The `RootMask` is in scope with no name, as they are, and it ends with the thread: `main` has the one type of LUS6005, which names no mask. A piece of such an access is left the same way: a program that cut a static record by field or an array by range owes no mend before it ends, since the mend would run only to satisfy the count. Rejected: a mend owed before `main` ends, which would run only to satisfy the count.
 
@@ -1035,7 +1035,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **No variable of a thread.** What a thread owns goes in the state it is spawned with, and nothing needs more. Rejected: a variable of a thread, which nothing needs.
 
-**The result type of `spawn` is a family over the state.** Otherwise an access that comes back does not speak of the address that went in.
+**The result type of `spawn` is a family over the state.** Otherwise an access that comes back does not speak of the address that went in. Rejected: a result type `R` that is no family, as first proposed.
 
 **The `.Error` of `spawn` gives the state with the fact that it is the state given.** The state comes back by value, as a new value of type `S`. With no equation, an access in it is at an address that the caller cannot relate to its own: the cell it speaks of is some field of `back`, and nothing says that it is the cell that went in. So a program could only stop there. With `same: Eq(back, state)` the access is the one that went, and the program goes on: `halves.lus` sums both halves in `main`. Rejected: the state back with no equation, after which a program could only stop.
 
