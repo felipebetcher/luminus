@@ -770,6 +770,33 @@ fn the_kernel_takes_the_branch_of_a_checked_form_on_two_literals() {
     );
 }
 
+/// A literal whose length only a fact decides is cast to the array its place
+/// asks (`lang.md` 3.4), and a type that names the cast names the literal
+/// as the list of its cells, every one full (`lang.md` 2.10): by `cast`,
+/// and by `cast_with` where the family names a value of a type variable.
+/// Each local array is a cell of `memory.lus`, whose write the type of the
+/// access names.
+#[test]
+fn the_kernel_names_a_literal_through_its_cast() {
+    accepted_over_the_library(
+        "literal_cast",
+        "memory = std.memory;\n\
+         items = function (n: Nat, same: Eq(n, 2), a: u64) -> u64 {\n\
+         \x20   cells: Array(u64, n) = [a, a];\n\
+         \x20   a\n\
+         };\n\
+         repeated = function (n: Nat, same: Eq(n, 2), a: u64) -> u64 {\n\
+         \x20   cells: Array(u64, n) = [a; 2];\n\
+         \x20   a\n\
+         };\n\
+         Tag = type (T: Type, item: T) { Tag(width: u64) };\n\
+         tagged = function (T: Type, item: 0 T, n: Nat, same: Eq(n, 2), t: Tag(item)) -> u64 {\n\
+         \x20   cells: Array(Tag(item), n) = [t, t];\n\
+         \x20   t.width\n\
+         };\n",
+    );
+}
+
 /// A sum of two integers owes that it is below `pow2` of the bits of its
 /// width (`lang.md` 2.12). The kernel reads that bound as a closed number
 /// at every width, and the `nat_op` of the goal as the sum it names, so the
