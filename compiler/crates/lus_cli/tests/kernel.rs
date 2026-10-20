@@ -1336,6 +1336,20 @@ fn a_goal_waits_only_on_an_unknown_it_reads() {
     );
 }
 
+/// The value of a `const` of an array type is named in the types after it
+/// as any array written out is, the list of the contents of its cells
+/// (`lang.md` 2.10 and 2.15): the cell of the local holds that list, which
+/// the kernel reads as the array.
+#[test]
+fn a_const_array_is_named_as_the_contents_of_its_cells() {
+    accepted_over_the_library(
+        "const_array_named",
+        "(Host) = std.effects;\n\
+         make = function () -> Array(u64, 4) { [7; 4] };\n\
+         g = function (host: Host) -> (host) { data: Array(u64, 4) = const make(); };\n",
+    );
+}
+
 /// The default of a binder goes in where the statement of its call ends,
 /// after the hypothesis that answers a proposition of the call fixed the
 /// binder: `k` makes `n` 5, and the default 0 is not taken (`lang.md` 2.3).
