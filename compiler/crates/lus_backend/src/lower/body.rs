@@ -1926,9 +1926,8 @@ impl<'a> Lowering<'a> {
         if !call {
             let value = self.value_here(term, origin)?;
             let value = force_at_with(self.cx, value, 0, Unfolding::No).map_err(fail)?;
-            return quote(self.cx, depth, &value, QuoteMode::Folded)
-                .map(Some)
-                .map_err(fail);
+            let form = quote(self.cx, depth, &value, QuoteMode::Folded).map_err(fail)?;
+            return self.as_array_literal(term, form, origin).map(Some);
         }
         let types: Vec<Value> = (0..depth.0)
             .map(|level| {
@@ -1955,7 +1954,7 @@ impl<'a> Lowering<'a> {
         self.ending = table.into_inner();
         match outcome {
             Ok((value, _)) => match strict::write_back(self.cx, depth, &value) {
-                Ok(form) => Ok(Some(form)),
+                Ok(form) => self.as_array_literal(term, form, origin).map(Some),
                 Err(Stop::Core(error)) => Err(fail(error)),
                 Err(_) => Err(LowerError::TooDeep { origin }),
             },
@@ -1964,6 +1963,56 @@ impl<'a> Lowering<'a> {
             Err(Stop::Stuck(_) | Stop::CutShort) => Ok(None),
             Err(Stop::Core(error)) => Err(fail(error)),
         }
+    }
+
+    /// The value form of a closed term of an array type, as the lowering
+    /// takes an array: `[a, b]`. The value of an array is the list of its
+    /// elements (`lang.md` 2.10), and it reads back as that list, a `Cons`
+    /// for each element and `Nil`, which is written here as the literal it
+    /// is. A form of any other type is left as it stands.
+    fn as_array_literal(
+        &mut self,
+        term: TermId,
+        form: TermId,
+        origin: Origin,
+    ) -> Result<TermId, LowerError> {
+        let Value::Array(pair) = self.type_here(term, origin)? else {
+            return Ok(form);
+        };
+        let builtins = *self.cx.signature().builtins();
+        let (Some(cons), Some(nil)) = (builtins.cons, builtins.nil) else {
+            return Ok(form);
+        };
+        let is = |store: &lus_core::store::TermStore, head: TermId, ctor| {
+            matches!(store.term(head), Some(Term::Ctor(found)) if found == ctor)
+        };
+        let mut items = Vec::new();
+        let mut at = form;
+        loop {
+            let store = self.cx.store();
+            let (head, args) = match store.term(at) {
+                Some(Term::App(head, args)) => (head, store.terms(args).to_vec()),
+                Some(Term::Ctor(_)) => (at, Vec::new()),
+                _ => return Ok(form),
+            };
+            if is(store, head, nil) {
+                break;
+            }
+            // `Cons` takes the type of its elements, the element and the rest.
+            match (is(store, head, cons), args.as_slice()) {
+                (true, [_, item, rest]) => {
+                    items.push(*item);
+                    at = *rest;
+                }
+                _ => return Ok(form),
+            }
+        }
+        let depth = self.scope.depth();
+        let elem = quote(self.cx, depth, &pair.0, QuoteMode::Folded)
+            .map_err(|error| core_error(origin, error))?;
+        let store = self.cx.store_mut();
+        let items = store.add_terms(&items);
+        Ok(store.add(Term::List(elem, items), origin))
     }
 
     /// Whether a term is closed over the keys of the instance: it names a

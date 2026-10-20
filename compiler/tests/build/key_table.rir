@@ -1,0 +1,85 @@
+variant Dec { Yes; No; }
+variant i32_checked { value(i32); overflow; }
+variant Result_i32 { Ok(i32); Error; }
+symbol exit(int)
+data d0: [i32; 3] = { i32 1, i32 2, i32 3 }
+data d1: [i32; 3] = { i32 10, i32 20, i32 30 }
+
+function main_dmain() -> () {
+b0():
+    v0 = const 0
+    v1 = const i32 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i32):
+    v4 = const 3
+    v5 = compare ult i64 v2, v4 : Dec
+    switch v5 { Yes => b2, No => b3 }
+b2():
+    v6 = call main_dpick_d1(v2)
+    v7 = call main_dpick_d2(v2)
+    v8 = checked add i32 v3, v6 : i32_checked
+    switch v8 { value => b4, overflow => b5 }
+b3():
+    jump b14(v3)
+b4(v9: i32):
+    v11 = make Result_i32.Ok(v9)
+    jump b6(v11)
+b5():
+    v12 = make Result_i32.Error()
+    jump b6(v12)
+b6(v10: Result_i32):
+    switch v10 { Ok => b7, Error => b8 }
+b7(v13: i32):
+    v14 = checked add i32 v13, v7 : i32_checked
+    switch v14 { value => b9, overflow => b10 }
+b8():
+    v23 = const 1
+    call std_deffects_dabort(v23)
+    unreachable
+b9(v15: i32):
+    v17 = make Result_i32.Ok(v15)
+    jump b11(v17)
+b10():
+    v18 = make Result_i32.Error()
+    jump b11(v18)
+b11(v16: Result_i32):
+    switch v16 { Ok => b12, Error => b13 }
+b12(v19: i32):
+    v20 = const 1
+    v21 = int addnuw i64 v2, v20
+    jump b1(v21, v19)
+b13():
+    v22 = const 1
+    call std_deffects_dabort(v22)
+    unreachable
+b14(v24: i32):
+    v25 = convert i32 to i64 v24
+    callsymbol exit(v25)
+    unreachable
+}
+
+function main_dpick_d1(v0: i64) -> (i32) total {
+b0(v0: i64):
+    v1 = data d0
+    v2 = elemaddr inbounds v1, i32, v0
+    v3 = load v2 : i32
+    return v3
+}
+
+function main_dpick_d2(v0: i64) -> (i32) total {
+b0(v0: i64):
+    v1 = data d1
+    v2 = elemaddr inbounds v1, i32, v0
+    v3 = load v2 : i32
+    return v3
+}
+
+function std_deffects_dabort(v0: i64) -> () {
+b0(v0: i64):
+    jump b1()
+b1():
+    callsymbol exit(v0)
+    unreachable
+}
+
+main = main_dmain
