@@ -13,13 +13,29 @@ use lus_kernel::strict::{self, Outcome};
 use lus_kernel::typing::{Context, type_of};
 use lus_kernel::{Kernel, Refusal, Why};
 
+/// Whether a name is that of the value of a some-type.
+type SomeValue<'a> = dyn Fn(lus_core::ids::Name) -> bool + 'a;
+
 /// Checks the file `main.lus` holding `text` with the library of the
-/// repository, with no error, and gives `ask` the core of it and the
-/// globals it declares.
+/// repository, with no error, and gives `ask` the core of it, the globals
+/// the run declares, and those `main.lus` declares.
 fn checked<T: Send>(
     name: &str,
     text: &str,
-    ask: impl FnOnce(&TermStore, &Signature, &CheckInfo, &[GlobalId]) -> T + Send,
+    ask: impl FnOnce(&TermStore, &Signature, &CheckInfo, &[GlobalId], &[GlobalId], &SomeValue) -> T
+    + Send,
+) -> T {
+    checked_past(name, text, &[], ask)
+}
+
+/// [`checked`], where the elaborator or the passes over the core may
+/// report the codes `past` and still write the core asked of.
+fn checked_past<T: Send>(
+    name: &str,
+    text: &str,
+    past: &[&str],
+    ask: impl FnOnce(&TermStore, &Signature, &CheckInfo, &[GlobalId], &[GlobalId], &SomeValue) -> T
+    + Send,
 ) -> T {
     use lus_elab::{DiskFiles, collect, load};
     let repo = lus_testkit::repo_root();
@@ -47,28 +63,64 @@ fn checked<T: Send>(
             "{:?}",
             session.diagnostics()
         );
-        assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
-        assert!(passes.is_empty(), "{passes:?}");
+        let reported: Vec<_> = run
+            .diagnostics()
+            .iter()
+            .chain(passes.iter())
+            .filter(|diag| !past.contains(&diag.code.to_string().as_str()))
+            .collect();
+        assert!(reported.is_empty(), "{reported:?}");
         let globals: Vec<GlobalId> = run
             .declared()
             .iter()
             .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
             .collect();
+        let own: Vec<GlobalId> = run
+            .declared()
+            .iter()
+            .filter(|declared| session.path_of(declared.module).ends_with("main.lus"))
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .collect();
         let ctx = run.ctx();
         let cx = ctx.cx();
-        ask(cx.store(), cx.signature(), run.check_info(), &globals)
+        // `self` is the name of the value of a some-type (`lang.md` 2.3).
+        let some_value = |name| ctx.text_of(name) == "self";
+        ask(
+            cx.store(),
+            cx.signature(),
+            run.check_info(),
+            &globals,
+            &own,
+            &some_value,
+        )
     });
     let _ = std::fs::remove_dir_all(&dir);
     answer
 }
 
-/// What the kernel says of the program.
+/// What the kernel says of the definitions of the program. The library is
+/// checked on its own, so what the kernel says of it is left out here.
 fn through_the_kernel(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
-    checked(name, text, |store, signature, info, globals| {
-        // No some-type and no `main` is written in these programs.
-        let some_value = |_| false;
-        lus_kernel::check_program(store, signature, info, globals, &some_value, &[])
-    })
+    checked(
+        name,
+        text,
+        |store, signature, info, globals, own, some_value| {
+            // No `main` is written in these programs.
+            let answer =
+                lus_kernel::check_program(store, signature, info, globals, some_value, &[]);
+            let refused: Vec<Refusal> = answer
+                .err()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|refusal| own.contains(&refusal.global))
+                .collect();
+            if refused.is_empty() {
+                Ok(())
+            } else {
+                Err(refused)
+            }
+        },
+    )
 }
 
 /// Every `const` of the core, as the term written and its value form, in
@@ -190,31 +242,35 @@ other = others();
 
 #[test]
 fn a_stored_value_that_differs_from_what_is_computed_does_not_agree() {
-    let answers = checked("differs", &two_tables(), |store, signature, info, _| {
-        let mut kernel = Kernel::new(store, signature, info);
-        let cx = Context::new();
-        let found = constants(store);
-        let [(powers, table), (others, other)] = found.as_slice() else {
-            panic!("two constants are expected: {found:?}");
-        };
-        let ty = type_of(&mut kernel, &cx, *powers).map_err(|refusal| refusal.why)?;
-        let mut agree = |term: TermId, form: TermId| {
-            strict::agrees(&mut kernel, &cx, term, form, &ty).map_err(|refusal| refusal.why)
-        };
-        Ok::<_, Why>([
-            agree(*powers, *table)?,
-            agree(*others, *other)?,
-            agree(*powers, *other)?,
-            agree(*others, *table)?,
-        ])
-    });
+    let answers = checked(
+        "differs",
+        &two_tables(),
+        |store, signature, info, _, _, _| {
+            let mut kernel = Kernel::new(store, signature, info);
+            let cx = Context::new();
+            let found = constants(store);
+            let [(powers, table), (others, other)] = found.as_slice() else {
+                panic!("two constants are expected: {found:?}");
+            };
+            let ty = type_of(&mut kernel, &cx, *powers).map_err(|refusal| refusal.why)?;
+            let mut agree = |term: TermId, form: TermId| {
+                strict::agrees(&mut kernel, &cx, term, form, &ty).map_err(|refusal| refusal.why)
+            };
+            Ok::<_, Why>([
+                agree(*powers, *table)?,
+                agree(*others, *other)?,
+                agree(*powers, *other)?,
+                agree(*others, *table)?,
+            ])
+        },
+    );
     assert_eq!(answers, Ok([true, true, false, false]));
 }
 
 #[test]
 fn a_run_past_its_steps_is_cut_short_and_one_within_them_ends() {
     let text = format!("{POWERS}\ntable = powers();\n");
-    let answers = checked("limit", &text, |store, signature, info, _| {
+    let answers = checked("limit", &text, |store, signature, info, _, _, _| {
         let mut kernel = Kernel::new(store, signature, info);
         let cx = Context::new();
         let found = constants(store);
@@ -230,4 +286,203 @@ fn a_run_past_its_steps_is_cut_short_and_one_within_them_ends() {
         Ok::<_, Why>([run(40), run(100_000)])
     });
     assert_eq!(answers, Ok([Err(Why::Limit), Ok(true)]));
+}
+
+// ---- the checker's memory, places inside a cell ------------------------------------
+
+#[test]
+fn the_address_of_a_field_reads_and_writes_that_field() {
+    let text = "(Ref) = std.memory;
+Point = type { Point(x: u64, y: u64) };
+
+sum = function () -> const u64 {
+    p: Point = .Point(x = 1, y = 2);
+    at = p.ref;
+    mut at.x = 5;
+    first = at.x;
+    second = at.y;
+    first ^ second
+};
+
+s = sum();
+";
+    assert_eq!(through_the_kernel("field", text), Ok(()));
+}
+
+#[test]
+fn a_record_is_built_field_by_field_in_a_cell_of_the_checker() {
+    let text = "memory = std.memory;
+Header = type { Header(length: u64, kind: u64) };
+
+build = function () -> const u64 {
+    heap = memory.checker_heap();
+    .Some(value = (at)) = memory.alloc(T = Header).made else {
+        .None { memory.close_checker_heap(); 0 }
+    };
+    mut at.length = 4;
+    mut at.kind = 3;
+    header = at.deref;
+    memory.free(at);
+    memory.close_checker_heap();
+    header.length ^ header.kind
+};
+
+s = build();
+";
+    assert_eq!(through_the_kernel("record", text), Ok(()));
+}
+
+#[test]
+fn the_address_index_gives_reads_and_writes_that_element() {
+    let text = "(Ref) = std.memory;
+
+pick = function () -> const u64 {
+    cells: Array(u64, 4) = [1, 2, 3, 4];
+    at = cells[2].ref;
+    mut at.deref = 9;
+    cells[2] ^ cells[1]
+};
+
+s = pick();
+";
+    assert_eq!(through_the_kernel("index", text), Ok(()));
+}
+
+#[test]
+fn the_address_slice_gives_is_a_range_of_the_array() {
+    let text = "(Ref) = std.memory;
+memory = std.memory;
+
+pick = function () -> const u64 {
+    cells: Array(u64, 4) = [1, 2, 3, 4];
+    (piece) = memory.slice(at = cells.ref, from = 1, count = 2);
+    mut piece[0] = 8;
+    piece[1] ^ cells[1]
+};
+
+s = pick();
+";
+    assert_eq!(through_the_kernel("slice", text), Ok(()));
+}
+
+#[test]
+fn a_cell_of_the_heap_is_allocated_and_freed_in_the_checker() {
+    let text = "memory = std.memory;
+
+boxed = function () -> const u64 {
+    heap = memory.checker_heap();
+    .Some(value = (at)) = memory.alloc(T = u64).made else {
+        .None { memory.close_checker_heap(); 0 }
+    };
+    mut at.deref = 7;
+    got = at.deref;
+    memory.free(at);
+    memory.close_checker_heap();
+    got
+};
+
+s = boxed();
+";
+    assert_eq!(through_the_kernel("heap", text), Ok(()));
+}
+
+#[test]
+fn move_array_moves_the_cells_of_one_array_of_the_heap_into_another() {
+    let text = "(Ref) = std.memory;
+memory = std.memory;
+
+moved = function () -> const u64 {
+    heap = memory.checker_heap();
+    .Some(value = (at = from)) = memory.alloc_array(count = 2, T = u64).made else {
+        .None { memory.close_checker_heap(); 0 }
+    };
+    .Some(value = (at = to)) = memory.alloc_array(count = 2, T = u64).made else {
+        .None { memory.free_array(at = from); memory.close_checker_heap(); 0 }
+    };
+    mut from[0] = 5;
+    mut from[1] = 6;
+    memory.move_array(count = 2, source = from, target = to);
+    first = to[0];
+    second = to[1];
+    memory.free_array(at = from);
+    memory.free_array(at = to);
+    memory.close_checker_heap();
+    first ^ second
+};
+
+s = moved();
+";
+    assert_eq!(through_the_kernel("moved", text), Ok(()));
+}
+
+#[test]
+fn a_vec_grows_and_is_read_in_the_checker() {
+    let text = "memory = std.memory;
+vec = std.vec;
+
+sum = function () -> const u64 {
+    heap = memory.checker_heap();
+    .Some(value = numbers) = vec.new(cap = 1, T = u64).made else {
+        .None { memory.close_checker_heap(); 0 }
+    };
+    .Yes = vec.grow(vector = numbers.ref).room else {
+        .No { vec.free(vector = numbers); memory.close_checker_heap(); 0 }
+    };
+    vec.push(vector = numbers.ref, item = 7);
+    .Yes = vec.grow(vector = numbers.ref).room else {
+        .No {
+            vec.clear(vector = numbers.ref);
+            vec.free(vector = numbers);
+            memory.close_checker_heap();
+            0
+        }
+    };
+    vec.push(vector = numbers.ref, item = 8);
+    (got = first) = vec.get(vector = numbers.ref, index = 0);
+    (got = second) = vec.get(vector = numbers.ref, index = 1);
+    vec.clear(vector = numbers.ref);
+    vec.free(vector = numbers);
+    memory.close_checker_heap();
+    first ^ second
+};
+
+s = sum();
+";
+    assert_eq!(through_the_kernel("vec", text), Ok(()));
+}
+
+#[test]
+fn alloca_is_computed_in_the_checker() {
+    // `lang.md` 2.15: `alloca` makes an array in the checker's memory. The
+    // checker reads the `}` of an `alloca` apart from its run and reports
+    // what it ends there; the constant it computed is asked of the strict
+    // evaluator all the same.
+    let text = "(Ref) = std.memory;
+memory = std.memory;
+
+stack = function () -> const u64 {
+    (at) = memory.alloca(count = 4, T = u64);
+    mut at[0] = 3;
+    at[0]
+};
+
+s = stack();
+";
+    let agreed = checked_past(
+        "alloca",
+        text,
+        &["LUS4001"],
+        |store, signature, info, _, _, some| {
+            let mut kernel = Kernel::new(store, signature, info);
+            kernel.some_value = some;
+            let cx = Context::new();
+            let found = constants(store);
+            let [(term, form)] = found.as_slice() else {
+                panic!("one constant is expected: {found:?}");
+            };
+            let ty = type_of(&mut kernel, &cx, *form).map_err(|refusal| refusal.why)?;
+            strict::agrees(&mut kernel, &cx, *term, *form, &ty).map_err(|refusal| refusal.why)
+        },
+    );
+    assert_eq!(agreed, Ok(true));
 }

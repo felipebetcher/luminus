@@ -1,10 +1,14 @@
-//! The memory the strict evaluator runs in (`lang.md` 2.15): the cells of
-//! the locals with an address that a `const` makes while it is computed.
+//! The memory the strict evaluator runs in (`lang.md` 2.15): the cells that
+//! a `const` makes while it is computed.
 //!
 //! An address is a symbol, never a number: the variable that the cell was
-//! made with. A cell holds nothing, a value, or the cells of an array, so a
-//! write at an index changes one of them in place. The frame mark of a cell
-//! is a symbol too, and the cell ends with it.
+//! made with, and a place inside a cell is that symbol with the path to it:
+//! the field of a record, the cell of an array at an index, a range of an
+//! array. A cell holds nothing, a value, the cells of an array, or the
+//! fields of a record, so a write through a place changes that part in
+//! place: a value is taken apart into its parts where a place inside it is
+//! written. A cell holds a value and not bytes. The frame mark of a cell is
+//! a symbol too, and the cell ends with it.
 //!
 //! The memory is bounded by `MAX_SLOTS`, counted over the cells alive: an
 //! array is one slot for each of its cells. A run that asks for more is cut
@@ -13,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::ids::Lvl;
+use lus_core::ids::{CtorId, Lvl};
 
 use crate::value::Value;
 
@@ -29,6 +33,192 @@ pub(crate) enum Content {
     Value(Value),
     /// The cells of an array, the first one first.
     Array(Vec<Content>),
+    /// The fields of a record, the first one first: a value of it taken
+    /// apart, or a record written field by field.
+    Record(Head, Vec<Content>),
+}
+
+/// What a record taken apart is a value of.
+#[derive(Clone, Debug)]
+pub(crate) enum Head {
+    /// A constructor, with the parameters of its type.
+    Ctor(CtorId, Vec<Value>),
+    /// A tuple.
+    Tuple,
+    /// Not known yet: a record written field by field into an empty cell.
+    /// Its type says which, when it is read whole.
+    Unknown,
+}
+
+/// One step of the path from a cell to a place inside it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Step {
+    /// The field of that number of a record.
+    Field(usize),
+    /// The cell at `index` of an array of `len` cells.
+    Index { index: u64, len: u64 },
+    /// The `count` cells from `from` on of an array of `len` cells.
+    Range { from: u64, count: u64, len: u64 },
+}
+
+/// The fields of a record value, and what it is a value of.
+pub(crate) type Fields<'a> = dyn Fn(&Value) -> Option<(Head, Vec<Value>)> + 'a;
+
+/// How a value is taken apart where a place inside it is reached.
+pub(crate) struct Parts<'a> {
+    /// The fields of a record value, and what it is a value of.
+    pub(crate) fields: &'a Fields<'a>,
+    /// The items of a list value: the cells of an array.
+    pub(crate) items: &'a dyn Fn(&Value) -> Option<Vec<Value>>,
+}
+
+/// A path with each range folded into the steps after it: a cell of a
+/// range is a cell of the array, and a range of a range a range of it. A
+/// range is then the last step or none.
+pub(crate) fn folded(path: &[Step]) -> Result<Vec<Step>, Fault> {
+    let mut out: Vec<Step> = Vec::with_capacity(path.len());
+    for &step in path {
+        let last = out.last().copied();
+        match (last, step) {
+            (Some(Step::Range { from, count, len }), Step::Index { index, .. }) => {
+                if index >= count {
+                    return Err(Fault::Wrong);
+                }
+                out.pop();
+                out.push(Step::Index {
+                    index: from.checked_add(index).ok_or(Fault::Wrong)?,
+                    len,
+                });
+            }
+            (
+                Some(Step::Range { from, count, len }),
+                Step::Range {
+                    from: inner,
+                    count: taken,
+                    ..
+                },
+            ) => {
+                if inner.checked_add(taken).is_none_or(|end| end > count) {
+                    return Err(Fault::Wrong);
+                }
+                out.pop();
+                out.push(Step::Range {
+                    from: from + inner,
+                    count: taken,
+                    len,
+                });
+            }
+            (Some(Step::Range { .. }), Step::Field(_)) => return Err(Fault::Wrong),
+            _ => out.push(step),
+        }
+    }
+    Ok(out)
+}
+
+/// The part `step` reaches of `content`, without taking anything apart.
+fn part_of(content: &Content, step: Step, parts: &Parts) -> Result<Content, Fault> {
+    match (content, step) {
+        (Content::Empty, _) => Ok(Content::Empty),
+        (Content::Record(_, fields), Step::Field(number)) => {
+            Ok(fields.get(number).cloned().unwrap_or(Content::Empty))
+        }
+        (Content::Value(value), Step::Field(number)) => {
+            let (_, fields) = (parts.fields)(value).ok_or(Fault::Wrong)?;
+            let field = fields.get(number).ok_or(Fault::Wrong)?;
+            Ok(Content::Value(field.clone()))
+        }
+        (Content::Array(cells), Step::Index { index, .. }) => {
+            let at = usize::try_from(index).map_err(|_| Fault::Wrong)?;
+            cells.get(at).cloned().ok_or(Fault::Wrong)
+        }
+        (Content::Value(value), Step::Index { index, .. }) => {
+            let items = (parts.items)(value).ok_or(Fault::Wrong)?;
+            let at = usize::try_from(index).map_err(|_| Fault::Wrong)?;
+            items
+                .get(at)
+                .cloned()
+                .map(Content::Value)
+                .ok_or(Fault::Wrong)
+        }
+        (Content::Array(cells), Step::Range { from, count, .. }) => {
+            let range = span(from, count, cells.len())?;
+            Ok(Content::Array(cells[range].to_vec()))
+        }
+        (Content::Value(value), Step::Range { from, count, .. }) => {
+            let items = (parts.items)(value).ok_or(Fault::Wrong)?;
+            let range = span(from, count, items.len())?;
+            Ok(Content::Array(
+                items[range].iter().cloned().map(Content::Value).collect(),
+            ))
+        }
+        _ => Err(Fault::Wrong),
+    }
+}
+
+/// The indices `from..from + count` of a list of `len`.
+fn span(from: u64, count: u64, len: usize) -> Result<std::ops::Range<usize>, Fault> {
+    let start = usize::try_from(from).map_err(|_| Fault::Wrong)?;
+    let count = usize::try_from(count).map_err(|_| Fault::Wrong)?;
+    let end = start.checked_add(count).ok_or(Fault::Wrong)?;
+    if end > len {
+        return Err(Fault::Wrong);
+    }
+    Ok(start..end)
+}
+
+/// The part `step` reaches of `content`, taken apart to reach it, and the
+/// slots the taking apart added.
+fn part_in<'c>(
+    content: &'c mut Content,
+    step: Step,
+    parts: &Parts,
+    grown: &mut u64,
+) -> Result<&'c mut Content, Fault> {
+    // A value or nothing becomes the parts the step reaches into.
+    let spread = match (&*content, step) {
+        (Content::Value(value), Step::Field(_)) => {
+            let (head, fields) = (parts.fields)(value).ok_or(Fault::Wrong)?;
+            Some(Content::Record(
+                head,
+                fields.into_iter().map(Content::Value).collect(),
+            ))
+        }
+        (Content::Empty, Step::Field(_)) => Some(Content::Record(Head::Unknown, Vec::new())),
+        (Content::Value(value), Step::Index { .. } | Step::Range { .. }) => {
+            let items = (parts.items)(value).ok_or(Fault::Wrong)?;
+            Some(Content::Array(
+                items.into_iter().map(Content::Value).collect(),
+            ))
+        }
+        (Content::Empty, Step::Index { len, .. } | Step::Range { len, .. }) => {
+            if len > MAX_SLOTS {
+                return Err(Fault::Limit);
+            }
+            let count = usize::try_from(len).map_err(|_| Fault::Limit)?;
+            Some(Content::Array(vec![Content::Empty; count]))
+        }
+        _ => None,
+    };
+    if let Some(spread) = spread {
+        let before = content.slots();
+        *grown = grown.saturating_add(spread.slots().saturating_sub(before));
+        *content = spread;
+    }
+    match (content, step) {
+        (Content::Record(_, fields), Step::Field(number)) => {
+            if fields.len() <= number {
+                let more = number + 1 - fields.len();
+                *grown = grown.saturating_add(more as u64);
+                fields.resize(number + 1, Content::Empty);
+            }
+            fields.get_mut(number).ok_or(Fault::Wrong)
+        }
+        (Content::Array(cells), Step::Index { index, .. }) => {
+            let at = usize::try_from(index).map_err(|_| Fault::Wrong)?;
+            cells.get_mut(at).ok_or(Fault::Wrong)
+        }
+        _ => Err(Fault::Wrong),
+    }
 }
 
 impl Content {
@@ -40,7 +230,7 @@ impl Content {
         while let Some(content) = todo.pop() {
             match content {
                 Content::Empty | Content::Value(_) => total = total.saturating_add(1),
-                Content::Array(cells) => todo.extend(cells.iter()),
+                Content::Array(cells) | Content::Record(_, cells) => todo.extend(cells.iter()),
             }
         }
         total
@@ -54,6 +244,12 @@ impl Content {
                 Content::Empty => {}
                 Content::Value(value) => out.push(value),
                 Content::Array(cells) => todo.extend(cells),
+                Content::Record(head, cells) => {
+                    if let Head::Ctor(_, params) = head {
+                        out.extend(params);
+                    }
+                    todo.extend(cells);
+                }
             }
         }
     }
@@ -108,6 +304,91 @@ impl Memory {
         Ok(())
     }
 
+    /// A new cell at `at`, holding `content`, that no mark ends: it lives
+    /// as long as the run.
+    pub(crate) fn open_unmarked(&mut self, at: Lvl, content: Content) -> Result<(), Fault> {
+        if self.cells.contains_key(&at) {
+            return Err(Fault::Wrong);
+        }
+        self.resize(0, content.slots())?;
+        self.cells.insert(at, content);
+        Ok(())
+    }
+
+    /// What the place at `path` inside the cell at `at` holds.
+    pub(crate) fn get_place(
+        &self,
+        at: Lvl,
+        path: &[Step],
+        parts: &Parts,
+    ) -> Result<Content, Fault> {
+        let path = folded(path)?;
+        let mut content = self.get(at)?.clone();
+        for step in path {
+            content = part_of(&content, step, parts)?;
+        }
+        Ok(content)
+    }
+
+    /// Puts `content` at the place at `path` inside the cell at `at`, and
+    /// gives what that place held. A range takes the cells of an array.
+    pub(crate) fn put_place(
+        &mut self,
+        at: Lvl,
+        path: &[Step],
+        content: Content,
+        parts: &Parts,
+    ) -> Result<Content, Fault> {
+        let mut path = folded(path)?;
+        let range = match path.last() {
+            Some(&Step::Range { from, count, len }) => {
+                path.pop();
+                Some(Step::Range { from, count, len })
+            }
+            _ => None,
+        };
+        let mut grown = 0u64;
+        let cell = self.cells.get_mut(&at).ok_or(Fault::Wrong)?;
+        let mut place: &mut Content = cell;
+        for step in path {
+            place = part_in(place, step, parts, &mut grown)?;
+        }
+        let old = match range {
+            None => {
+                let fewer = place.slots();
+                let more = content.slots();
+                let old = std::mem::replace(place, content);
+                self.slots = self.slots.saturating_add(grown);
+                self.resize(fewer, more)?;
+                old
+            }
+            Some(step) => {
+                let Step::Range { from, count, len } = step else {
+                    return Err(Fault::Wrong);
+                };
+                // The cells of the range, spread from what the place held.
+                let index = Step::Index { index: 0, len };
+                let _ = part_in(place, index, parts, &mut grown)?;
+                let Content::Array(cells) = place else {
+                    return Err(Fault::Wrong);
+                };
+                let range = span(from, count, cells.len())?;
+                let given = match content {
+                    Content::Array(given) if given.len() == range.len() => given,
+                    Content::Empty => vec![Content::Empty; range.len()],
+                    _ => return Err(Fault::Wrong),
+                };
+                let more: u64 = given.iter().map(Content::slots).sum();
+                let taken: Vec<Content> = cells.splice(range, given).collect();
+                let fewer: u64 = taken.iter().map(Content::slots).sum();
+                self.slots = self.slots.saturating_add(grown);
+                self.resize(fewer, more)?;
+                Content::Array(taken)
+            }
+        };
+        Ok(old)
+    }
+
     /// Ends the cell of the frame mark `frame`, and gives what it held.
     pub(crate) fn close(&mut self, frame: Lvl) -> Result<Content, Fault> {
         let at = self.frames.remove(&frame).ok_or(Fault::Wrong)?;
@@ -126,52 +407,6 @@ impl Memory {
         let fewer = self.get(at)?.slots();
         self.resize(fewer, content.slots())?;
         let cell = self.cells.get_mut(&at).ok_or(Fault::Wrong)?;
-        Ok(std::mem::replace(cell, content))
-    }
-
-    /// What the cell at the index `index` of the array at `at` holds. An
-    /// array not written yet holds nothing in each cell.
-    pub(crate) fn get_at(&self, at: Lvl, index: u64) -> Result<Content, Fault> {
-        match self.get(at)? {
-            Content::Array(cells) => usize::try_from(index)
-                .ok()
-                .and_then(|index| cells.get(index))
-                .cloned()
-                .ok_or(Fault::Wrong),
-            Content::Empty => Ok(Content::Empty),
-            Content::Value(_) => Err(Fault::Wrong),
-        }
-    }
-
-    /// Puts `content` in the cell at the index `index` of the array of
-    /// `len` cells at `at`, and gives what that cell held.
-    pub(crate) fn put_at(
-        &mut self,
-        at: Lvl,
-        len: u64,
-        index: u64,
-        content: Content,
-    ) -> Result<Content, Fault> {
-        if index >= len {
-            return Err(Fault::Wrong);
-        }
-        let index = usize::try_from(index).map_err(|_| Fault::Wrong)?;
-        // An array not written yet is spread into its cells, each empty.
-        if matches!(self.get(at)?, Content::Empty) {
-            self.resize(1, len)?;
-            let count = usize::try_from(len).map_err(|_| Fault::Limit)?;
-            let cell = self.cells.get_mut(&at).ok_or(Fault::Wrong)?;
-            *cell = Content::Array(vec![Content::Empty; count]);
-        }
-        let fewer = match self.get(at)? {
-            Content::Array(cells) => cells.get(index).ok_or(Fault::Wrong)?.slots(),
-            _ => return Err(Fault::Wrong),
-        };
-        self.resize(fewer, content.slots())?;
-        let Some(Content::Array(cells)) = self.cells.get_mut(&at) else {
-            return Err(Fault::Wrong);
-        };
-        let cell = cells.get_mut(index).ok_or(Fault::Wrong)?;
         Ok(std::mem::replace(cell, content))
     }
 
@@ -219,30 +454,85 @@ mod tests {
         assert!(memory.close(Lvl(2)).is_err());
     }
 
+    /// No value is taken apart in these tests but a list of words.
+    fn parts_of_lists(test: impl FnOnce(&Parts)) {
+        let fields = |_: &Value| None;
+        let items = |_: &Value| None;
+        test(&Parts {
+            fields: &fields,
+            items: &items,
+        });
+    }
+
+    fn at(index: u64, len: u64) -> Vec<Step> {
+        vec![Step::Index { index, len }]
+    }
+
     #[test]
     fn an_array_is_spread_at_its_first_write_at_an_index() {
-        let mut memory = Memory::default();
-        assert_eq!(memory.open(Lvl(1), Lvl(2)), Ok(()));
-        assert!(matches!(memory.get_at(Lvl(1), 3), Ok(Content::Empty)));
-        assert!(memory.put_at(Lvl(1), 4, 3, word(9)).is_ok());
-        assert_eq!(memory.slots(), 4);
-        assert_eq!(read(memory.get_at(Lvl(1), 3).as_ref()), Some(9));
-        assert!(matches!(memory.get_at(Lvl(1), 0), Ok(Content::Empty)));
-        assert_eq!(
-            memory.put_at(Lvl(1), 4, 4, word(1)).err(),
-            Some(Fault::Wrong)
-        );
-        assert_eq!(memory.get_at(Lvl(1), 4).err(), Some(Fault::Wrong));
+        parts_of_lists(|parts| {
+            let mut memory = Memory::default();
+            assert_eq!(memory.open(Lvl(1), Lvl(2)), Ok(()));
+            assert!(matches!(
+                memory.get_place(Lvl(1), &at(3, 4), parts),
+                Ok(Content::Empty)
+            ));
+            assert!(memory.put_place(Lvl(1), &at(3, 4), word(9), parts).is_ok());
+            assert_eq!(memory.slots(), 4);
+            assert_eq!(
+                read(memory.get_place(Lvl(1), &at(3, 4), parts).as_ref()),
+                Some(9)
+            );
+            assert!(matches!(
+                memory.get_place(Lvl(1), &at(0, 4), parts),
+                Ok(Content::Empty)
+            ));
+            assert_eq!(
+                memory.put_place(Lvl(1), &at(4, 4), word(1), parts).err(),
+                Some(Fault::Wrong)
+            );
+            assert_eq!(
+                memory.get_place(Lvl(1), &at(4, 4), parts).err(),
+                Some(Fault::Wrong)
+            );
+        });
+    }
+
+    #[test]
+    fn a_cell_of_a_range_is_a_cell_of_the_array() {
+        parts_of_lists(|parts| {
+            let mut memory = Memory::default();
+            assert_eq!(memory.open(Lvl(1), Lvl(2)), Ok(()));
+            let range = Step::Range {
+                from: 2,
+                count: 2,
+                len: 4,
+            };
+            let inside = vec![range, Step::Index { index: 1, len: 2 }];
+            assert!(memory.put_place(Lvl(1), &inside, word(5), parts).is_ok());
+            assert_eq!(
+                read(memory.get_place(Lvl(1), &at(3, 4), parts).as_ref()),
+                Some(5)
+            );
+            // A cell past the range is not in it.
+            let past = vec![range, Step::Index { index: 2, len: 2 }];
+            assert_eq!(
+                memory.get_place(Lvl(1), &past, parts).err(),
+                Some(Fault::Wrong)
+            );
+        });
     }
 
     #[test]
     fn an_array_past_the_bound_is_a_limit() {
-        let mut memory = Memory::default();
-        assert_eq!(memory.open(Lvl(1), Lvl(2)), Ok(()));
-        let fault = memory.put_at(Lvl(1), MAX_SLOTS + 1, 0, word(1)).err();
-        assert_eq!(fault, Some(Fault::Limit));
-        // Nothing was made.
-        assert_eq!(memory.slots(), 1);
+        parts_of_lists(|parts| {
+            let mut memory = Memory::default();
+            assert_eq!(memory.open(Lvl(1), Lvl(2)), Ok(()));
+            let fault = memory
+                .put_place(Lvl(1), &at(0, MAX_SLOTS + 1), word(1), parts)
+                .err();
+            assert_eq!(fault, Some(Fault::Limit));
+        });
     }
 
     #[test]

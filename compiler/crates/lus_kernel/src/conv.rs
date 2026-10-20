@@ -3,17 +3,18 @@
 //! tuples (`lang.md` 2.10: no rule makes a value equal to its projections),
 //! and unfolds when the heads differ. It keeps no cache.
 //!
-//! Two calls of one transparent global or of one `Fix` are first compared by
-//! their arguments in a mode that unfolds nothing. Where that cannot tell,
-//! the arguments of the outermost such call are compared in full, and the
-//! calls are unfolded only when that does not show them equal: a body may
-//! hold an argument many times, and a call unfolded before its arguments
-//! are known equal compares them once for each. The mode is an order of work and not a
-//! rule: the answer is the same either way, and a comparison that unfolds
-//! nothing is cheap where a full one could unfold at every level. The
-//! equalities of levels found on the way reach the level graph only when the
-//! whole comparison says yes, so a first try that failed leaves nothing
-//! behind.
+//! Heads are unfolded lazily, as Coq and Lean do. Two calls of one
+//! transparent global or of one `Fix` are compared by their arguments
+//! first, in a mode that unfolds nothing and then, where that cannot tell,
+//! in full. They are unfolded only when that does not show them equal: two
+//! calls of one function are equal when their arguments are, whatever its
+//! body is, and a body may hold an argument many times. Where the heads
+//! differ, the head of greater definitional height is unfolded one step,
+//! both where the heights are equal, and the two are compared again: the
+//! higher head unfolds toward the lower one. The mode is an order of work
+//! and not a rule: the answer is the same either way. The equalities of
+//! levels found on the way reach the level graph only when the whole
+//! comparison says yes, so a try that failed leaves nothing behind.
 //!
 //! Every comparison is a step, counted with the reductions against the one
 //! limit of an outermost `conv` (`eval::MAX_STEPS`).
@@ -151,51 +152,105 @@ fn compare_values(
             structural(kernel, depth, left, right, Mode::Rigid)
         }
         Mode::Unfold => {
-            if one_call {
-                let mark = kernel.cache.levels.len();
-                let mut found = call_args(kernel, depth, left, right, Mode::Rigid)?;
-                // Arguments that only unfolding can tell apart are compared
-                // in full before the call is unfolded: two calls of one
-                // function are equal when their arguments are, whatever its
-                // body is, and the body may hold each argument many times.
-                // The calls inside those arguments are not given the same
-                // try, so a chain of calls is not compared once for each
-                // level of it.
-                if found == Answer::Unknown && !kernel.cache.in_arguments {
-                    kernel.cache.levels.truncate(mark);
-                    kernel.cache.in_arguments = true;
-                    let full = call_args(kernel, depth, left, right, Mode::Unfold);
-                    kernel.cache.in_arguments = false;
-                    found = full?;
-                }
-                if found == Answer::Equal {
-                    return Ok(Answer::Equal);
-                }
-                kernel.cache.levels.truncate(mark);
-            }
-            // A list kept as calls is read off them, and unfolded only when
-            // the other side is no such list.
-            let builtins = kernel.signature.builtins();
-            let heads = [builtins.replicate, builtins.update];
-            let left = eval::whnf_to(kernel, left, &heads)?;
-            let right = eval::whnf_to(kernel, right, &heads)?;
-            if let Some(answer) = repeats(kernel, depth, &left, &right, true)? {
-                return Ok(answer);
-            }
-            let left = unfold_repeat(kernel, left)?;
-            let right = unfold_repeat(kernel, right)?;
-            if left.same(&right) {
-                return Ok(Answer::Equal);
-            }
-            let answer = structural(kernel, depth, &left, &right, Mode::Unfold)?;
-            // Both sides are in weak head normal form, so nothing is left
-            // that only unfolding could tell.
-            Ok(match answer {
-                Answer::Unknown => Answer::Different,
-                known => known,
-            })
+            let before = kernel.cache.arguments_differ;
+            let answer = unfold_lazily(kernel, depth, left.clone(), right.clone());
+            kernel.cache.arguments_differ = before;
+            answer
         }
     }
+}
+
+/// Two values, their heads unfolded one step at a time until they are found
+/// equal or neither unfolds. A list kept as calls, a call of `replicate` or
+/// `update`, is read off them, and unfolded only when the other side is no
+/// such list.
+fn unfold_lazily(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    mut left: Value,
+    mut right: Value,
+) -> Result<Answer, Refusal> {
+    // A side whose head was found not to change: a call of a builtin whose
+    // arguments are no literals is reducible and yet stays as it is.
+    let (mut left_rests, mut right_rests) = (false, false);
+    loop {
+        if left.same(&right) {
+            return Ok(Answer::Equal);
+        }
+        if let Some(answer) = repeats(kernel, depth, &left, &right, false)? {
+            return Ok(answer);
+        }
+        // Once the arguments of two calls are found to differ, the bodies
+        // they unfold to hold those arguments, and the calls met inside are
+        // unfolded at once: compared by their arguments first, they would
+        // compare the same arguments again at each level.
+        if !kernel.cache.arguments_differ && same_call(kernel, &left, &right) {
+            let mark = kernel.cache.levels.len();
+            let mut found = call_args(kernel, depth, &left, &right, Mode::Rigid)?;
+            if found == Answer::Unknown {
+                kernel.cache.levels.truncate(mark);
+                found = call_args(kernel, depth, &left, &right, Mode::Unfold)?;
+            }
+            if found == Answer::Equal {
+                return Ok(Answer::Equal);
+            }
+            kernel.cache.levels.truncate(mark);
+            kernel.cache.arguments_differ = true;
+        }
+        let left_height = unfold_height(kernel, &left, left_rests)?;
+        let right_height = unfold_height(kernel, &right, right_rests)?;
+        let (unfold_left, unfold_right) = match (left_height, right_height) {
+            (None, None) => break,
+            (Some(one), Some(other)) => (one >= other, other >= one),
+            (one, _) => (one.is_some(), one.is_none()),
+        };
+        eval::step(kernel, Origin::CHECKER)?;
+        if unfold_left {
+            match eval::unfold_once(kernel, &left)? {
+                Some(next) => left = next,
+                None => left_rests = true,
+            }
+        }
+        if unfold_right {
+            match eval::unfold_once(kernel, &right)? {
+                Some(next) => right = next,
+                None => right_rests = true,
+            }
+        }
+    }
+    if let Some(answer) = repeats(kernel, depth, &left, &right, true)? {
+        return Ok(answer);
+    }
+    let left = unfold_repeat(kernel, left)?;
+    let right = unfold_repeat(kernel, right)?;
+    if left.same(&right) {
+        return Ok(Answer::Equal);
+    }
+    let answer = structural(kernel, depth, &left, &right, Mode::Unfold)?;
+    // Both sides are as far unfolded as they go, so nothing is left that
+    // only unfolding could tell.
+    Ok(match answer {
+        Answer::Unknown => Answer::Different,
+        known => known,
+    })
+}
+
+/// The definitional height of the head of `value` when the lazy walk may
+/// unfold it one step: it is reducible, was not found to stay as it is, and
+/// is no call of `replicate` or `update`, which is read as a list kept as
+/// calls first.
+fn unfold_height(kernel: &mut Kernel, value: &Value, rests: bool) -> Result<Option<u32>, Refusal> {
+    if rests || kept_head(kernel, value) || !eval::reducible(kernel, value) {
+        return Ok(None);
+    }
+    eval::height(kernel, value).map(Some)
+}
+
+/// True when `value` is a call of `replicate` or `update`.
+fn kept_head(kernel: &Kernel, value: &Value) -> bool {
+    let builtins = kernel.signature.builtins();
+    matches!(value.kind(), ValueKind::Global(id, _)
+        if builtins.replicate == Some(*id) || builtins.update == Some(*id))
 }
 
 /// Two lists kept as calls, closed repeats under writes at closed indices,
@@ -277,18 +332,14 @@ fn writes_fit(kernel: &mut Kernel, depth: Lvl, kept: &eval::Kept) -> Result<bool
     Ok(true)
 }
 
-/// `value` in weak head normal form, when `whnf_to` left it at a call of
-/// `replicate` or `update`: any other value is in that form already.
+/// `value` in weak head normal form, when the lazy walk left it at a call
+/// of `replicate` or `update`: any other value is as far unfolded as it
+/// goes already.
 fn unfold_repeat(kernel: &mut Kernel, value: Value) -> Result<Value, Refusal> {
-    let builtins = kernel.signature.builtins();
-    match value.kind() {
-        ValueKind::Global(id, _)
-            if builtins.replicate == Some(*id) || builtins.update == Some(*id) =>
-        {
-            whnf(kernel, &value)
-        }
-        _ => Ok(value),
+    if kept_head(kernel, &value) {
+        return whnf(kernel, &value);
     }
+    Ok(value)
 }
 
 /// True when both values are calls of one transparent global, or of `Fix`es

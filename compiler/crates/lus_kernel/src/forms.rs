@@ -347,6 +347,29 @@ fn telescope_of(kernel: &Kernel, ty: &Value) -> Option<Telescope> {
     }
 }
 
+/// Refuses the record type `ty` where the global being checked does not see
+/// its constructor: its cell is not cut, mended or reached by a path there
+/// (`lang.md` 2.9, 2.10, 4.1). A tuple type is always opened.
+fn visible_here(kernel: &Kernel, ty: &Value, at: Origin) -> Result<(), Refusal> {
+    let ValueKind::TypeCon(id, _) = ty.kind() else {
+        return Ok(());
+    };
+    let signature = kernel.signature;
+    let here = signature.module(kernel.global);
+    let seen = signature.type_con(*id).is_none_or(|decl| {
+        decl.ctors.iter().all(|ctor| {
+            signature
+                .ctor(*ctor)
+                .is_none_or(|data| data.visible.from(here))
+        })
+    });
+    if seen {
+        Ok(())
+    } else {
+        Err(kernel.refuse(at, Why::Hidden))
+    }
+}
+
 /// The fields of the one constructor of a `type` given `given` arguments,
 /// when it has exactly one and that one refines no index.
 fn one_constructor(
@@ -387,8 +410,14 @@ fn some_type<'b>(
 }
 
 /// Reads the type of a cell as a record, or `None` when it has no fields.
-fn record_of(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<Record>, Refusal> {
+fn record_of(
+    kernel: &mut Kernel,
+    cx: &Context,
+    ty: &Value,
+    at: Origin,
+) -> Result<Option<Record>, Refusal> {
     let normal = whnf(kernel, ty)?;
+    visible_here(kernel, &normal, at)?;
     let mut inner = cx.clone();
     let mut outs = Vec::new();
     let mut telescope = match telescope_of(kernel, &normal) {
@@ -414,6 +443,7 @@ fn record_of(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<Rec
             }
             let value_ty = binder_type(kernel, some, last, &vars)?;
             let value_ty = whnf(kernel, &value_ty)?;
+            visible_here(kernel, &value_ty, at)?;
             // A value with no fields is no record: its cell is one cell.
             let Some(through) = telescope_of(kernel, &value_ty) else {
                 return Ok(None);
@@ -874,7 +904,7 @@ fn cutting(
         Some(_) => Taken::Access,
         None => Taken::Device(named(kernel, kernel.signature.builtins().device, origin)?),
     };
-    let Some(record) = record_of(kernel, cx, ty)? else {
+    let Some(record) = record_of(kernel, cx, ty, origin)? else {
         return Err(kernel.refuse(origin, unreadable));
     };
     let instance = match content {
@@ -1572,7 +1602,7 @@ fn field_type(
     let [pointee] = args.as_slice() else {
         return Err(kernel.refuse_at(record, Why::Mismatch));
     };
-    let Some(read) = record_of(kernel, cx, pointee)? else {
+    let Some(read) = record_of(kernel, cx, pointee, at)? else {
         return Err(kernel.refuse(at, Why::Cell));
     };
     let number = field as usize;

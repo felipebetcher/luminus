@@ -369,7 +369,13 @@ impl<'c, 's> Run<'c, 's> {
 
     /// Counts one reduction, and cuts the evaluation short past the limit.
     fn step(&mut self) -> Result<(), Stop> {
-        self.steps = self.steps.saturating_add(1);
+        self.spend(1)
+    }
+
+    /// Counts `steps` steps: a cell of an array built, read or written
+    /// whole is one (`lang.md` 2.15).
+    fn spend(&mut self, steps: u64) -> Result<(), Stop> {
+        self.steps = self.steps.saturating_add(steps);
         if self.steps > self.scope.limit {
             return Err(Stop::CutShort);
         }
@@ -738,6 +744,7 @@ impl<'c, 's> Run<'c, 's> {
                 }
                 Term::Let(id) => {
                     let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
+                    self.end_of_let(&vars, data.value)?;
                     let slot = if let Some(cell) = self.cell_of_let(&vars, data.value, data.ty)? {
                         cell
                     } else if self.waits(data.written, data.ty, &vars)? {
@@ -841,11 +848,28 @@ impl<'c, 's> Run<'c, 's> {
         let Some(Term::Form(form)) = self.cx.store().term(value) else {
             return Ok(None);
         };
-        if !matches!(self.cx.store().form(form), Some(crate::term::Form::Cell(_))) {
+        let Some(crate::term::Form::Cell(cell)) = self.cx.store().form(form) else {
             return Ok(None);
-        }
+        };
+        let cell = self.lazy(vars, cell)?;
         let env = self.env_for(vars, ty)?;
-        Ok(Some(Slot::Ready(self.new_cell(env, ty)?)))
+        Ok(Some(Slot::Ready(self.new_cell(env, cell, ty)?)))
+    }
+
+    /// The end of the cell of a local, when the value of a binding is one:
+    /// the cell leaves the checker's memory (`lang.md` 2.10 and 2.15). The
+    /// binding itself is taken as any other.
+    #[inline(never)]
+    fn end_of_let(&mut self, vars: &Vars, value: TermId) -> Result<(), Stop> {
+        let Some(Term::Form(form)) = self.cx.store().term(value) else {
+            return Ok(());
+        };
+        let Some(crate::term::Form::End(frame, _)) = self.cx.store().form(form) else {
+            return Ok(());
+        };
+        let frame = self.eval(vars, frame)?;
+        let frame = self.whnf(frame)?;
+        self.end_frame(&frame)
     }
 
     /// `[a, b]` that runs: the list of its elements, each one run.
@@ -863,6 +887,8 @@ impl<'c, 's> Run<'c, 's> {
             let value = self.eval(vars, term)?;
             values.push(self.whnf(value)?);
         }
+        // Each cell built is a step (`lang.md` 2.15).
+        self.spend(u64::try_from(values.len()).map_err(|_| Stop::CutShort)?)?;
         self.list_of(elem, values)
     }
 
@@ -1187,7 +1213,11 @@ impl<'c, 's> Run<'c, 's> {
                 // a machine operation, and it is the better name for it.
                 for arg in &args {
                     match arg {
-                        Slot::Ready(Value::Rigid(Head::Var(level), _)) => {
+                        // A symbol of the checker's memory is no variable
+                        // of the scope: the function is what has no equation.
+                        Slot::Ready(Value::Rigid(Head::Var(level), _))
+                            if !memory::is_symbol(*level) =>
+                        {
                             return Err(Stop::Stuck(Stuck::Var(*level)));
                         }
                         // A declared value is a symbol whose value only the
@@ -1527,6 +1557,8 @@ impl<'c, 's> Run<'c, 's> {
     /// The head a stuck value stopped at.
     fn stuck_at(&self, value: &Value) -> Result<Stuck, Stop> {
         match value {
+            // An address inside a cell of the checker's memory.
+            _ if self.inside_memory(value) => Ok(Stuck::Memory),
             Value::Rigid(Head::Var(level), _) if memory::is_symbol(*level) => Ok(Stuck::Memory),
             Value::Rigid(Head::Var(level), _) => Ok(Stuck::Var(*level)),
             Value::Rigid(Head::Global(id), _) => {
@@ -1592,6 +1624,9 @@ impl<'c, 's> Run<'c, 's> {
                 Ok(())
             }
             other => {
+                if self.inside_memory(&other) {
+                    return Err(Stop::Stuck(Stuck::Memory));
+                }
                 // An address inside static memory is a symbol and a constant
                 // offset (`lang.md` 2.15): `at_cell` is read as it is
                 // written, before it unfolds.
@@ -1619,9 +1654,7 @@ impl<'c, 's> Run<'c, 's> {
     /// is erased and captured freely.
     fn captured(&mut self, value: Value, todo: &mut Vec<Look>) -> Result<(), Stop> {
         match value {
-            Value::Rigid(Head::Var(level), _) if memory::is_symbol(level) => {
-                Err(Stop::Stuck(Stuck::Memory))
-            }
+            ref other if self.inside_memory(other) => Err(Stop::Stuck(Stuck::Memory)),
             Value::Rigid(Head::Var(level), _) => {
                 if self.runs(level)? {
                     return Err(Stop::Stuck(Stuck::Var(level)));
@@ -1839,21 +1872,97 @@ pub(crate) fn lambdas_in(
     Ok(found)
 }
 
-/// The variables bound outside that the term `body` names, where it stands
-/// under `under` binders of its own: each by its index past those binders,
-/// with the place of a node that names it. Every mention counts, the ones
-/// inside a type and inside an erased argument too.
+/// A field read off a variable: its number, and its name for printing.
+pub(crate) type Step = (u32, Name);
+
+/// The paths a decided hole names of one of its locals, `None` for a
+/// local it does not name.
+type HeldPaths = Option<BTreeSet<Vec<Step>>>;
+
+/// What [`mentions_outside`] found of each decided hole it read, by the hole
+/// and the number of locals it is applied to: the paths of each local. The
+/// goal of a hole is closed, so this is the same wherever the hole stands,
+/// and a hole nested in the goals of others is read once.
+#[derive(Default)]
+pub(crate) struct HolePaths(BTreeMap<(crate::ids::DecidedId, usize), Option<Rc<[HeldPaths]>>>);
+
+/// The paths bound outside that the term `body` names, where it stands under
+/// `under` binders of its own: each a variable by its index past those
+/// binders and the fields read off it, with the place of a node that names
+/// it. A path `v.f` names the field and not all of `v` (`lang.md` 2.10).
+/// Every mention counts, the ones inside a type and inside an erased
+/// argument too.
 pub(crate) fn mentions_outside(
     cx: &Cx,
     body: TermId,
     under: u32,
-) -> Result<BTreeMap<u32, crate::ids::Origin>, CoreError> {
+    holes: &mut HolePaths,
+) -> Result<BTreeMap<(u32, Vec<Step>), crate::ids::Origin>, CoreError> {
+    paths_named(cx, vec![(body, under)], 0, holes)
+}
+
+/// The paths that the terms `roots` name, each with how many binders it
+/// stands under, by the index of their variable where the roots stand.
+fn paths_named(
+    cx: &Cx,
+    roots: Vec<(TermId, u32)>,
+    rec: u32,
+    holes: &mut HolePaths,
+) -> Result<BTreeMap<(u32, Vec<Step>), crate::ids::Origin>, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
     let mut found = BTreeMap::new();
-    let mut todo = vec![(body, under)];
+    let note = |found: &mut BTreeMap<_, crate::ids::Origin>, key, origin: crate::ids::Origin| {
+        let at = found.entry(key).or_insert(origin);
+        // A place the source wrote is what a reader is shown.
+        if at.is_checker() {
+            *at = origin;
+        }
+    };
+    let mut todo = roots;
     let mut seen = BTreeSet::new();
     let mut parts = Parts::default();
     while let Some((term, under)) = todo.pop() {
         if !seen.insert((term, under)) {
+            continue;
+        }
+        let origin = cx
+            .store()
+            .origin(term)
+            .unwrap_or(crate::ids::Origin::CHECKER);
+        if let Some((ix, path)) = path_of(cx, term)? {
+            if let Some(free) = ix.checked_sub(under) {
+                note(&mut found, (free, path), origin);
+            }
+            continue;
+        }
+        // A decided hole is applied to the scope it was closed over, and
+        // mentions of it what its goal and the hypotheses it holds mention
+        // (`lang.md` 2.5): of a local given as a path whose fields alone
+        // they name, those fields.
+        if let Some(held) = decided_paths(cx, term, rec, holes)? {
+            let Some(Term::App(_, args)) = cx.store().term(term) else {
+                return Err(CoreError::Malformed);
+            };
+            let args = cx.store().terms(args).to_vec();
+            for (arg, paths) in args.into_iter().zip(held.iter().cloned()) {
+                let Some(paths) = paths else {
+                    continue;
+                };
+                if !paths.iter().any(Vec::is_empty)
+                    && let Some((ix, base)) = path_of(cx, arg)?
+                {
+                    if let Some(free) = ix.checked_sub(under) {
+                        for path in paths {
+                            let whole = base.iter().chain(&path).copied().collect();
+                            note(&mut found, (free, whole), origin);
+                        }
+                    }
+                    continue;
+                }
+                todo.push((arg, under));
+            }
             continue;
         }
         parts.clear();
@@ -1861,34 +1970,94 @@ pub(crate) fn mentions_outside(
             Stop::Core(error) => error,
             Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
         })?;
-        // A decided hole is applied to the scope it was closed over, and
-        // mentions of it what its goal and the hypotheses it read mention
-        // (`lang.md` 2.5).
-        if let Some(read) = decided_reads(cx, term)? {
-            let mut args = parts.terms.split_off(1).into_iter();
-            parts.terms.clear();
-            parts
-                .terms
-                .extend(read.iter().filter_map(|read| args.next().filter(|_| *read)));
-        }
-        let origin = cx
-            .store()
-            .origin(term)
-            .unwrap_or(crate::ids::Origin::CHECKER);
-        for &(ix, past) in &parts.vars {
-            if let Some(free) = ix.checked_sub(under.saturating_add(past)) {
-                let at = found.entry(free).or_insert(origin);
-                // A place the source wrote is what a reader is shown.
-                if at.is_checker() {
-                    *at = origin;
-                }
-            }
-        }
         for child in &parts.terms {
             todo.push((child.term, under.saturating_add(child.binders)));
         }
     }
     Ok(found)
+}
+
+/// The variable a term is, or reads fields of, by its index, with the
+/// fields read off it in order.
+fn path_of(cx: &Cx, term: TermId) -> Result<Option<(u32, Vec<Step>)>, CoreError> {
+    let mut path = Vec::new();
+    let mut at = cx.store().term(term).ok_or(CoreError::BadId)?;
+    for _ in 0..MAX_DEPTH {
+        match at {
+            Term::Proj(base, field, name) => {
+                path.push((field, name));
+                at = cx.store().term(base).ok_or(CoreError::BadId)?;
+            }
+            Term::Var(ix) => {
+                path.reverse();
+                return Ok(Some((ix.0, path)));
+            }
+            _ => return Ok(None),
+        }
+    }
+    Err(CoreError::TooDeep)
+}
+
+/// For a decided hole applied to the locals its goal is closed over, the
+/// paths of each local that its goal and the hypotheses it holds name, the
+/// empty one for the whole local, and `None` for a local they do not name.
+/// The type of a local is not read, as [`decided_reads`] does not read it.
+/// `None` for any other term, and for the holes [`decided_reads`] reads no
+/// local of. Each hole is read once, and `holes` keeps it.
+fn decided_paths(
+    cx: &Cx,
+    term: TermId,
+    rec: u32,
+    holes: &mut HolePaths,
+) -> Result<Option<Rc<[HeldPaths]>>, CoreError> {
+    let store = cx.store();
+    let Some(Term::App(fun, args)) = store.term(term) else {
+        return Ok(None);
+    };
+    let Some(Term::Decided(id)) = store.term(fun) else {
+        return Ok(None);
+    };
+    let count = store.terms(args).len();
+    if let Some(found) = holes.0.get(&(id, count)) {
+        return Ok(found.clone());
+    }
+    let found = paths_of_hole(cx, id, count, rec, holes)?;
+    holes.0.insert((id, count), found.clone());
+    Ok(found)
+}
+
+/// What [`decided_paths`] gives of the hole `id` applied to `count` locals,
+/// read from its goal and its hypotheses. The conditions are those of
+/// [`decided_reads`].
+fn paths_of_hole(
+    cx: &Cx,
+    id: crate::ids::DecidedId,
+    count: usize,
+    rec: u32,
+    holes: &mut HolePaths,
+) -> Result<Option<Rc<[HeldPaths]>>, CoreError> {
+    let store = cx.store();
+    let data = store.decided(id).ok_or(CoreError::BadId)?;
+    let Some(Term::Pi(telescope, result, _)) = store.term(data.goal) else {
+        return Ok(None);
+    };
+    if store.telescope_len(telescope) as usize != count
+        || matches!(store.term(result), Some(Term::Pi(..)))
+    {
+        return Ok(None);
+    }
+    let mut roots = vec![(result, 0)];
+    roots.extend(store.terms(data.hypotheses).iter().map(|&proof| (proof, 0)));
+    let mut held: Vec<HeldPaths> = vec![None; count];
+    // A term under the binders of the goal names the binder `count - 1 - ix`
+    // by the index `ix`.
+    for (ix, path) in paths_named(cx, roots, rec.saturating_add(1), holes)?.into_keys() {
+        let at = count.checked_sub((ix as usize).saturating_add(1));
+        if let Some(slot) = at.and_then(|at| held.get_mut(at)) {
+            slot.get_or_insert_with(BTreeSet::new).insert(path);
+        }
+    }
+    Ok(Some(Rc::from(held)))
 }
 
 /// For a decided hole applied to the locals its goal is closed over, which

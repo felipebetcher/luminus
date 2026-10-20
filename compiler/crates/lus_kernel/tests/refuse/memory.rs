@@ -166,6 +166,16 @@ fn a_cast_along_an_equation_of_parts_that_no_hypothesis_gives_is_refused() {
     fm.refused(id, Why::Evidence);
 }
 
+#[test]
+fn a_cast_whose_family_mentions_a_value_that_holds_a_token_is_accepted() {
+    // `lang.md` 2.5, 3.8: the family `function (x) { Access(p, old, x) }`
+    // captures `old`, held at `0`. The token of a `Keeper` is not objective,
+    // but held at `0` it is no resource and gives no fact.
+    let (mut fm, _) = forms::whole_by_proof(Proof::Right);
+    fm.c.b.signature.set_objective(fm.heap_token, false);
+    fm.accepted();
+}
+
 // ---- the address of a field ---------------------------------------------------
 
 /// `address = function (at: Ref(u64), p: Ref(Held(at))) -> Ref(u64) { p.<field>.ref };`
@@ -843,4 +853,126 @@ fn a_call_through_a_binder_of_the_scope_of_a_hole_is_a_term_in_its_goal() {
 fn a_call_of_an_action_in_the_goal_of_a_hole_is_no_term() {
     let (fm, id) = hole_over_a_scope(true);
     fm.refused_for(id, Why::Action);
+}
+
+// ---- the cell of a local while an invariant is open ------------------------------
+
+/// ```text
+/// framed = function () -> u64 {
+///     key = open(0);          // gives an `Opened` of an `.Atomic` invariant
+///     x = cell(u64);
+///     done = end(x.frame, x.access);
+///     shut = close(key);
+///     0
+/// };
+/// ```
+/// With `under`, the cell is made and ended while `key` is held, and the
+/// cell is at `HERE`; without, after the close.
+fn framed(under: bool) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let kind =
+        fm.c.b
+            .declare_type_of("Kind", &[], &[], Some(lus_core::ids::Class::Zero));
+    let atomic = fm.c.b.declare_ctor(kind, "Atomic", &[], &[]);
+    let u = fm.u64();
+    let tracked = E::Closed(fm.c.b.sort_of(lus_core::term::SortClass::Tracked));
+    let opened = fm.declare(
+        "Opened",
+        &[ghost("name", u.clone()), ghost("kind", E::Con(kind))],
+        tracked,
+        PiClass::Computed,
+    );
+    fm.set_kind(opened, lus_core::check::Kind::Erased);
+    let key_ty = call(E::Global(opened), &[lit(0), E::Ctor(atomic)]);
+    let open = fm.declare(
+        "open",
+        &[ghost("n", u.clone())],
+        key_ty.clone(),
+        PiClass::Tracked,
+    );
+    let close = fm.declare(
+        "close",
+        &[plain("key", key_ty.clone())],
+        fm.unit(),
+        PiClass::Tracked,
+    );
+    fm.action(open);
+    fm.action(close);
+    let builtins = fm.c.b.signature.builtins_mut();
+    builtins.opened = Some(opened);
+    builtins.kind = Some(kind);
+    builtins.kind_atomic = Some(atomic);
+    let made = if under {
+        here(cell(u.clone()))
+    } else {
+        cell(u.clone())
+    };
+    let key = ("key", key_ty, call(E::Global(open), &[lit(0)]));
+    let local = ("x", fm.cell_ty(u.clone()), made);
+    let ended = ("done", fm.unit(), end(of("x", 2), of("x", 1)));
+    let shut = ("shut", fm.unit(), call(E::Global(close), &[v("key")]));
+    let bindings = if under {
+        [key, local, ended, shut]
+    } else {
+        [key, shut, local, ended]
+    };
+    let body = block(&bindings, lit(0));
+    let id = fm.acting("framed", &[], u, body);
+    (fm, id)
+}
+
+#[test]
+fn the_frame_of_a_local_cell_is_refused_while_an_atomic_invariant_is_open() {
+    // `lang.md` 4.8, LUS4024: the cell of a local is made in the frame and
+    // ended there, which runs.
+    let (fm, id) = framed(true);
+    fm.refused(id, Why::Atomic);
+    framed(false).0.accepted();
+}
+
+// ---- a record whose constructor is not visible -------------------------------------
+
+#[test]
+fn a_record_is_cut_and_mended_only_where_its_constructor_is_visible() {
+    // `lang.md` 2.9, 2.10, 4.1, LUS4022: `Point` is private to the module
+    // that defines it. A function of that module cuts and mends its cell;
+    // one of another module does not.
+    use lus_core::signature::Visible;
+    for (module, visible) in [(1, true), (2, false)] {
+        let (mut fm, id) = forms::point(whole(), Point::Written);
+        let point_of = fm.point_of;
+        let signature = &mut fm.c.b.signature;
+        assert!(
+            signature
+                .set_ctor_visible(point_of, Visible::Module(1))
+                .is_ok()
+        );
+        assert!(signature.set_module(id, module).is_ok());
+        if visible {
+            fm.accepted();
+        } else {
+            fm.refused_for(id, Why::Hidden);
+        }
+    }
+}
+
+#[test]
+fn the_address_of_a_field_is_taken_only_where_its_constructor_is_visible() {
+    use lus_core::signature::Visible;
+    for (module, visible) in [(1, true), (2, false)] {
+        let (mut fm, id) = address(0);
+        let held_of = fm.held_of;
+        let signature = &mut fm.c.b.signature;
+        assert!(
+            signature
+                .set_ctor_visible(held_of, Visible::Module(1))
+                .is_ok()
+        );
+        assert!(signature.set_module(id, module).is_ok());
+        if visible {
+            fm.accepted();
+        } else {
+            fm.refused_for(id, Why::Hidden);
+        }
+    }
 }

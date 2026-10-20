@@ -10,7 +10,12 @@ use crate::ids::TypeConId;
 use crate::ids::{Class, CtorId, DecidedId, GlobalId, LevelId, Name, TelescopeId, TermId};
 use crate::integer::Operation;
 use crate::library::{Found, Known, fill};
-use crate::term::{Range, Unfold};
+use crate::store::TermStore;
+use crate::term::{Range, Term, Unfold};
+
+/// How many globals deep a height is read before a deeper one counts as
+/// `0`: a bound on the walk, which only orders what conversion unfolds.
+const HEIGHT_DEPTH: usize = 256;
 
 /// What kind of top-level thing a global is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -88,6 +93,32 @@ pub struct CtorDecl {
     /// Its position in the type. `add_ctor` sets this from the position, so a
     /// caller need not count.
     pub number: u32,
+    /// Where it is visible: everywhere, or in the module of its type only
+    /// (`lang.md` 2.9). A value is taken apart, and its access cut and
+    /// mended, only where its constructor is visible (`lang.md` 2.10, 4.1).
+    pub visible: Visible,
+}
+
+/// Where a constructor is visible (`lang.md` 2.9).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Visible {
+    /// In every module: the type and the constructor are `pub`.
+    #[default]
+    Everywhere,
+    /// In this module only, by its number in the run: the one that defines
+    /// the type.
+    Module(u32),
+}
+
+impl Visible {
+    /// Whether a definition of the module `here` sees it. A definition the
+    /// run gives no module sees every constructor.
+    pub fn from(self, here: Option<u32>) -> bool {
+        match (self, here) {
+            (Visible::Everywhere, _) | (_, None) => true,
+            (Visible::Module(module), Some(here)) => module == here,
+        }
+    }
 }
 
 /// The names the checker treats specially (`lang.md` 2.11). Each one is set
@@ -564,6 +595,19 @@ pub struct Builtins {
     pub slice: Option<GlobalId>,
     /// `alloca` of `memory.lus`, an array in the frame whose length runs.
     pub alloca: Option<GlobalId>,
+    /// `alloc` of `memory.lus`, which gives a new cell of the heap: it has
+    /// an equation in the checker's memory (`lang.md` 2.15).
+    pub allocate: Option<GlobalId>,
+    /// `alloc_array` of `memory.lus`, which gives a new array of the heap.
+    pub allocate_array: Option<GlobalId>,
+    /// `resize_array` of `memory.lus`, `realloc`.
+    pub resize_array: Option<GlobalId>,
+    /// `free` of `memory.lus`, which ends a cell of the heap.
+    pub free: Option<GlobalId>,
+    /// `free_array` of `memory.lus`, which ends an array of the heap.
+    pub free_array: Option<GlobalId>,
+    /// `move_array` of `memory.lus`, `memmove` into an empty array.
+    pub move_array: Option<GlobalId>,
     /// `offset_of_offset` of `memory.lus`, a law of addresses: a range of a
     /// range is a range of the array.
     pub offset_of_offset: Option<GlobalId>,
@@ -851,6 +895,9 @@ pub struct Signature {
     /// The top-level definitions written `0 T`: ghost constants, erased
     /// whatever the class of `T`, with no place in code (`lang.md` 1.2).
     ghosts: BTreeSet<GlobalId>,
+    /// The module each global is defined in, by its number in the run, for
+    /// the constructors it sees (`lang.md` 2.9).
+    modules: BTreeMap<GlobalId, u32>,
     /// The functions whose result is `Const U`: they run in the checker at
     /// every call (`lang.md` 2.15).
     checker_runs: BTreeSet<GlobalId>,
@@ -881,6 +928,9 @@ pub struct Signature {
     /// whether it is a term. Computed the first time a call asks, and
     /// emptied with the class formulas, which it reads.
     code_binders: Vec<OnceLock<Vec<bool>>>,
+    /// The definitional height of each global, computed the first time a
+    /// conversion asks for it, and forgotten with the class formulas.
+    heights: Vec<OnceLock<u32>>,
 }
 
 impl Signature {
@@ -896,7 +946,66 @@ impl Signature {
         let id = GlobalId::new(count(self.globals.len()));
         self.globals.push(decl);
         self.code_binders.push(OnceLock::new());
+        self.heights.push(OnceLock::new());
         id
+    }
+
+    /// The definitional height of a global: `0` for one that does not unfold,
+    /// an `extern` or an opaque definition, and one more than the highest
+    /// global its body names for any other. A global met again while its
+    /// own height is asked counts as `0`. Conversion unfolds the higher of two
+    /// calls first, so that the two meet at one head before either unfolds
+    /// past it.
+    pub fn height(&self, store: &TermStore, id: GlobalId) -> u32 {
+        let mut asking = Vec::new();
+        self.height_asking(store, id, &mut asking)
+    }
+
+    /// The same, with the globals whose height is being asked.
+    fn height_asking(&self, store: &TermStore, id: GlobalId, asking: &mut Vec<GlobalId>) -> u32 {
+        if let Some(known) = self
+            .heights
+            .get(id.index() as usize)
+            .and_then(OnceLock::get)
+        {
+            return *known;
+        }
+        let Some(decl) = self.global(id) else {
+            return 0;
+        };
+        let body = match (decl.body, decl.unfold) {
+            (Some(body), Unfold::Transparent) => body,
+            _ => return 0,
+        };
+        if asking.contains(&id) || asking.len() >= HEIGHT_DEPTH {
+            return 0;
+        }
+        asking.push(id);
+        let mut highest = 0;
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![body];
+        while let Some(term) = stack.pop() {
+            if !seen.insert(term) {
+                continue;
+            }
+            let Some(node) = store.term(term) else {
+                continue;
+            };
+            if let Term::Global(named) = node
+                && named != id
+            {
+                highest = highest.max(self.height_asking(store, named, asking));
+            }
+            if let Ok(parts) = crate::children::children(store, self, node) {
+                stack.extend(parts.into_iter().map(|part| part.term));
+            }
+        }
+        asking.pop();
+        let height = highest.saturating_add(1);
+        if let Some(cell) = self.heights.get(id.index() as usize) {
+            let _ = cell.set(height);
+        }
+        height
     }
 
     /// What is known about a global, or `None` when there is no such global.
@@ -976,6 +1085,21 @@ impl Signature {
     /// True when the global is a definition written `0 T`, a ghost constant.
     pub fn is_ghost(&self, id: GlobalId) -> bool {
         self.ghosts.contains(&id)
+    }
+
+    /// Says which module the global is defined in. The elaborator says so as
+    /// it declares the global, so a rewind takes it back with the global.
+    pub fn set_module(&mut self, id: GlobalId, module: u32) -> Result<(), CoreError> {
+        if self.globals.get(id.index() as usize).is_none() {
+            return Err(CoreError::BadId);
+        }
+        self.modules.insert(id, module);
+        Ok(())
+    }
+
+    /// The module the global is defined in, when the run said one.
+    pub fn module(&self, id: GlobalId) -> Option<u32> {
+        self.modules.get(&id).copied()
     }
 
     /// Marks a function as one the checker runs, because its result is
@@ -1244,6 +1368,19 @@ impl Signature {
         Ok(())
     }
 
+    /// Says where a constructor is visible (`lang.md` 2.9).
+    pub fn set_ctor_visible(&mut self, id: CtorId, visible: Visible) -> Result<(), CoreError> {
+        let decl = self
+            .ctors
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        if id.index() < self.watch.ctors {
+            self.undo.push(Undo::Ctor(id, *decl));
+        }
+        decl.visible = visible;
+        Ok(())
+    }
+
     /// How many constructors the signature holds, over every type.
     pub fn ctor_count(&self) -> u32 {
         count(self.ctors.len())
@@ -1293,6 +1430,9 @@ impl Signature {
         self.code_binders.clear();
         self.code_binders
             .resize_with(self.globals.len(), OnceLock::new);
+        // A height reads the bodies of the globals.
+        self.heights.clear();
+        self.heights.resize_with(self.globals.len(), OnceLock::new);
     }
 
     // ---- builtins ----------------------------------------------------------
@@ -1360,6 +1500,8 @@ impl Signature {
         self.globals.truncate(mark.globals);
         self.ghosts
             .retain(|id| (id.index() as usize) < mark.globals);
+        self.modules
+            .retain(|id, _| (id.index() as usize) < mark.globals);
         self.checker_runs
             .retain(|id| (id.index() as usize) < mark.globals);
         self.actions
@@ -1424,6 +1566,7 @@ mod tests {
             result_indices: Range::empty(),
             // A wrong number on purpose: `add_ctor` sets the right one.
             number: 99,
+            visible: Visible::Everywhere,
         }
     }
 

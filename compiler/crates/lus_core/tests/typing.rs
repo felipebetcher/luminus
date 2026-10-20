@@ -2024,6 +2024,51 @@ fn the_fields_of_a_branch_have_the_class_of_the_instance() {
     );
 }
 
+/// The classes of the fields of a branch on `h: Holds`, where `Holds` is a
+/// `type` of the class `class` written in front, with a field `token` of a
+/// declared `tracked Type` and a field `n: u64`.
+fn holds_fields(class: Class) -> Vec<Class> {
+    let mut p = Prelude::new(true);
+    let m = machine(&mut p);
+    let tracked = p.b.sort_of(SortClass::Tracked);
+    let token_id = p.b.declare_global(
+        "Token",
+        tracked,
+        None,
+        Unfold::Transparent,
+        GlobalKind::Extern,
+    );
+    let token = p.b.global(token_id);
+    let holds = p.b.declare_type_of("Holds", &[], &[], Some(class));
+    let token_field = p.b.written(Written::None, "token", token);
+    let n_field = p.b.written(Written::None, "n", m.num);
+    let make =
+        p.b.declare_ctor(holds, "make", &[token_field, n_field], &[]);
+    let h_ty = p.b.type_con(holds);
+    let scrutinee = p.b.var(0);
+    let body = p.b.ctor(p.zero);
+    let nat_ty = p.nat_ty;
+    let term = p.b.match_on(scrutinee, holds, nat_ty, &[(make, body)]);
+    let mut run = Run::of(p);
+    run.bind("h", h_ty);
+    let entered = run.enter(term, 0, &["token", "n"]);
+    let classes = entered.fields.iter().map(|field| field.1).collect();
+    run.leave(entered);
+    classes
+}
+
+/// A value out of the program holds its fields lower, by the table of
+/// `lang.md` 2.4: in a `tracked type` a field of class `*` is held at `0`
+/// and a token `tracked`; in a `0 type` every field is held at `0`.
+#[test]
+fn the_fields_of_a_branch_on_a_value_out_of_the_program_are_held_lower() {
+    assert_eq!(
+        holds_fields(Class::Tracked),
+        vec![Class::Tracked, Class::Zero]
+    );
+    assert_eq!(holds_fields(Class::Zero), vec![Class::Zero, Class::Zero]);
+}
+
 #[test]
 fn a_field_whose_type_holds_an_unknown_parameter_counts_as_owned() {
     // `vcons(k: Nat, head: A, tail: Vect(A, k))` at `Vect(T, n)` with

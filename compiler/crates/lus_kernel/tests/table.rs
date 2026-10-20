@@ -53,8 +53,10 @@ impl Files for Memory {
 }
 
 /// What the kernel refuses of the declarations of `text`, each by its name
-/// with the reason. The elaborator and the passes over the core accept the
-/// program; the backend, which raises LUS6009 in a build, is not asked.
+/// with the reason, and of the declarations of the library by the table.
+/// The library is checked on its own for the rest. The elaborator and the
+/// passes over the core accept the program; the backend, which raises
+/// LUS6009 in a build, is not asked.
 fn kernel_says(text: &str) -> Vec<(String, Why)> {
     let map = MemoryFiles::with(&[
         ("lib/prelude.lus", PRELUDE),
@@ -80,6 +82,12 @@ fn kernel_says(text: &str) -> Vec<(String, Why)> {
         let globals: Vec<GlobalId> = run
             .declared()
             .iter()
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .collect();
+        let own: Vec<GlobalId> = run
+            .declared()
+            .iter()
+            .filter(|declared| session.path_of(declared.module).ends_with("main.lus"))
             .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
             .collect();
         let ctx = run.ctx();
@@ -110,6 +118,7 @@ fn kernel_says(text: &str) -> Vec<(String, Why)> {
             .err()
             .unwrap_or_default()
             .iter()
+            .filter(|refusal| own.contains(&refusal.global) || refusal.why == Why::Table)
             .map(|refusal| (name_of(refusal.global), refusal.why))
             .collect()
     })

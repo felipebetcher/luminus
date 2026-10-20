@@ -16,8 +16,9 @@
 //! conversion. There it adds nothing, as 3.6 and 3.7 say. At other
 //! parameters it is read again where the field stands. A `match` that does
 //! not reduce, met again, is read by the same rule: what it gives depends on
-//! what it takes apart. A reach that does not end stops at `MAX_OPEN`, a
-//! limit of the compiler (3.6), which is a refusal.
+//! what it takes apart. A reach that does not end stops at `MAX_OPEN`, or
+//! at `MAX_READS` where it grows wider at each step, a limit of the compiler
+//! (3.6), which is a refusal.
 
 use std::collections::BTreeMap;
 
@@ -40,6 +41,12 @@ use crate::{Kernel, Refusal, Why, forms, objective};
 /// with each open one of its head, so the limit also bounds that work.
 const MAX_OPEN: usize = 64;
 
+/// How many types one walk reads in all. A reach that grows its argument
+/// at each step may grow it wider too, as `Self((a: T, b: T))` does, and
+/// then each instance is read in more steps than the one before it: the
+/// walk stops here, at the same limit as `MAX_OPEN`.
+const MAX_READS: u32 = 1 << 16;
+
 /// The head of an instance the walk holds open.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Head {
@@ -50,12 +57,17 @@ enum Head {
 /// A judgment that looks at a type.
 #[derive(Clone, Copy)]
 pub(crate) enum Judgment<'f> {
-    /// `Objective` (3.8), with the facts the hole reads.
-    Objective(&'f [Value]),
+    /// `Objective` (3.8), with the facts the hole reads and how what it
+    /// reads is held.
+    Objective(&'f [Value], Held),
     /// `Splits` (3.7), with the facts the hole reads.
     Splits(&'f [Value]),
     /// That a value of the type holds no code address (2.5, rule 6 of 1.3).
     NoCode,
+    /// That a value of the type holds no action by its type: no code
+    /// address of a function type that takes or gives a value used once
+    /// (rule 6 of 1.3).
+    NoAction,
     /// `depth` (3.6).
     Depth,
     /// `NoMask` (4.8), with the facts the hole reads.
@@ -63,6 +75,16 @@ pub(crate) enum Judgment<'f> {
     /// That a field of a `type` stores no mask (4.8, LUS4025): the walk of
     /// `NoMask`, where a part the rules do not decide mentions none.
     Stored,
+}
+
+/// How the value of a type that `Objective` reads is held.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// As its type says: a content, a hole of `Objective(P)`.
+    AsIs,
+    /// At `0`, as what a lambda captures (`lang.md` 2.5). A token held at
+    /// `0` is no resource and gives no fact, so it counts as objective.
+    AtZero,
 }
 
 /// One walk: the judgment, and the bounds `depth` met.
@@ -74,6 +96,8 @@ pub(crate) struct Walk<'f> {
     reading: Vec<(Head, Value)>,
     /// True once a reach met the limit of 3.6: it does not end.
     endless: bool,
+    /// How many types the walk has read.
+    reads: u32,
 }
 
 impl<'f> Walk<'f> {
@@ -83,6 +107,7 @@ impl<'f> Walk<'f> {
             bounds: Vec::new(),
             reading: Vec::new(),
             endless: false,
+            reads: 0,
         }
     }
 
@@ -94,6 +119,11 @@ impl<'f> Walk<'f> {
         cx: &Context,
         ty: &Value,
     ) -> Result<bool, Refusal> {
+        self.reads = self.reads.saturating_add(1);
+        if self.reads > MAX_READS {
+            self.endless = true;
+            return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+        }
         enter(kernel, Origin::CHECKER)?;
         let found = self.read_type(kernel, cx, ty);
         leave(kernel);
@@ -142,7 +172,10 @@ impl<'f> Walk<'f> {
             ValueKind::Sort(..) => Ok(true),
             // A frame mark is a token with no part, of one frame of one
             // thread, and not in the program (`lang.md` 2.10).
-            ValueKind::Frame(_) => Ok(matches!(self.judgment, Judgment::NoCode | Judgment::Depth)),
+            ValueKind::Frame(_) => Ok(matches!(
+                self.judgment,
+                Judgment::NoCode | Judgment::NoAction | Judgment::Depth
+            )),
             ValueKind::Pi(telescope, closure, _) => {
                 self.function(kernel, cx, &normal, telescope, closure)
             }
@@ -249,13 +282,13 @@ impl<'f> Walk<'f> {
             // Every field, the erased ones included: a fact held in a
             // content is part of it (3.8).
             // `NoMask` reads what the walk of 3.6 reads (4.8).
-            Judgment::Objective(_) | Judgment::Depth | Judgment::NoMask(_) | Judgment::Stored => {
+            Judgment::Objective(..) | Judgment::Depth | Judgment::NoMask(_) | Judgment::Stored => {
                 true
             }
             // A field written `0` is only mentioned, and holds no token.
             Judgment::Splits(_) => written != Written::Ghost,
             // The fields in the program only.
-            Judgment::NoCode => {
+            Judgment::NoCode | Judgment::NoAction => {
                 !matches!(written, Written::Ghost | Written::Tracked)
                     && !matches!(whole, Some(Class::Zero | Class::Tracked))
             }
@@ -279,8 +312,13 @@ impl<'f> Walk<'f> {
         };
         let by_class: fn(Class4) -> Option<bool> = match self.judgment {
             // A type the list of 3.8 names is as the list says, `At` among
-            // them, and any other is by its class.
-            Judgment::Objective(_) => {
+            // them, and any other is by its class. Held at `0`, a declared
+            // type of class `tracked` is objective whatever the list says of
+            // it (2.5).
+            Judgment::Objective(_, held) => {
+                if held == Held::AtZero && class::class_of(kernel, cx, normal)? == Class4::Tracked {
+                    return Ok(Some(true));
+                }
                 let named = kernel.signature.known_of(id).and_then(objective::by_name);
                 if let Some(answer) = named {
                     return Ok(Some(answer));
@@ -320,7 +358,7 @@ impl<'f> Walk<'f> {
                 }
             }
             // A declared type holds no code address.
-            Judgment::NoCode => return Ok(Some(true)),
+            Judgment::NoCode | Judgment::NoAction => return Ok(Some(true)),
             Judgment::Depth => return self.reached(kernel, cx, id, spine).map(|()| Some(true)),
             // A `Mask`, a `RootMask`, an `Above` and an `Opened` are what it
             // looks for. An `Invariant` reaches nothing, and the `Give` and
@@ -449,7 +487,7 @@ impl<'f> Walk<'f> {
         match self.judgment {
             // A function type holds no token, and its binders and its result
             // are where a mask stands (4.8).
-            Judgment::Objective(_)
+            Judgment::Objective(..)
             | Judgment::Splits(_)
             | Judgment::NoMask(_)
             | Judgment::Stored => Ok(true),
@@ -458,6 +496,11 @@ impl<'f> Walk<'f> {
             Judgment::NoCode => {
                 Ok(class::kind_of_function(kernel, cx, normal)? != Some(Kind::Runs))
             }
+            // One that runs or is tracked and takes or gives a value used
+            // once is an action by its type, whatever value it is.
+            Judgment::NoAction => Ok(class::kind_of_function(kernel, cx, normal)?
+                == Some(Kind::Erased)
+                || !class::takes_or_gives_once_in(kernel, cx, normal)?),
             // One that is erased or tracked reaches what the types of its
             // binders and its result reach.
             Judgment::Depth => {
@@ -483,7 +526,7 @@ impl<'f> Walk<'f> {
         normal: &Value,
     ) -> Result<bool, Refusal> {
         let (known, said): (&[Value], Said) = match self.judgment {
-            Judgment::Objective(known) => (known, objective::objective_of),
+            Judgment::Objective(known, _) => (known, objective::objective_of),
             Judgment::NoMask(known) => (known, no_mask_of),
             // What the walk does not read is not read for a field: a type
             // variable there is checked where the type is applied (4.8).
@@ -501,7 +544,7 @@ impl<'f> Walk<'f> {
                 (known, forms::splits_of)
             }
             // A type variable holds no code address.
-            Judgment::NoCode => return Ok(true),
+            Judgment::NoCode | Judgment::NoAction => return Ok(true),
             // Nothing computes it: its depth is an atom of 3.1.
             Judgment::Depth => {
                 if let Some(depth) = kernel.signature.builtins().depth {
