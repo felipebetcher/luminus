@@ -492,6 +492,16 @@ const END_OF: &str = "} of ";
 /// The names the fields of what a cell gives are written with.
 const CELL_FIELDS: [&str; 3] = ["ref", "access", "frame"];
 
+/// Each local with an address in scope: the level its value was bound at,
+/// then the level of what its cell gave.
+pub fn cell_levels(ctx: &Ctx) -> Vec<(Lvl, Lvl)> {
+    ctx.memory_now()
+        .cells
+        .iter()
+        .map(|cell| (cell.value, cell.cell))
+        .collect()
+}
+
 /// What a field of the cell of a local is written as in a message, when
 /// the local at that level is what a cell gave.
 pub fn cell_field_text(ctx: &Ctx, root: Lvl, field: u32) -> Option<&'static str> {
