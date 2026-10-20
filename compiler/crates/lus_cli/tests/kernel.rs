@@ -1335,3 +1335,20 @@ fn a_goal_waits_only_on_an_unknown_it_reads() {
          };\n",
     );
 }
+
+/// The body of a function that calls itself is a function's body when the
+/// checker reads it with a fuel: a call in it that binds in front of its
+/// statement stands in code, not at the top level (`lang.md` 2.2 and 2.14).
+#[test]
+fn a_call_in_the_body_of_a_recursive_function_stands_in_code() {
+    accepted_over_the_library(
+        "call_in_a_recursive_body",
+        "(Ref) = std.memory;\n\
+         last = function (values: Array(u64, 2)) -> u64 { values[1] };\n\
+         down: function (n: u64, values: Array(u64, 2)) -> u64;\n\
+         down = function (n: u64, values: Array(u64, 2)) -> u64 {\n\
+         \x20   .Yes = n == 0 else { .No { down(n = n - 1, values) } };\n\
+         \x20   last(values)\n\
+         };\n",
+    );
+}
