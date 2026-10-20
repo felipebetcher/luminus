@@ -1436,7 +1436,7 @@ fn statements_in_scope(
             })
         };
         let mut whole =
-            |ctx: &mut Ctx| hoist::point(ctx, &[tail], None, Some(expected), &mut inner);
+            |ctx: &mut Ctx| hoist::tail_point(ctx, tail, Some(expected), &mut inner);
         let front = Front::Expected(expected.clone());
         return block_in_front(ctx, (tail, expected), front, &mut whole);
     };

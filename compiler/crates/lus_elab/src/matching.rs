@@ -2796,7 +2796,7 @@ fn branch_body(
             // the nearer point, so wrapping it again finds nothing.
             let mut body = |ctx: &mut Ctx| check(ctx, expr, expected);
             let mut hoisted =
-                |ctx: &mut Ctx| hoist::point(ctx, &[expr], None, Some(expected), &mut body);
+                |ctx: &mut Ctx| hoist::tail_point(ctx, expr, Some(expected), &mut body);
             let origin = ctx.origin_of_expr(expr);
             let nodes = [lus_syntax::ast::NodeId::Expr(expr)];
             crate::memory::with_cells(ctx, first, &nodes, expr, origin, &mut hoisted)
