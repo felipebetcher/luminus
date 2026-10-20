@@ -101,6 +101,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A tracked function calls no action that runs, and a token is no argument where a value has to exist.** A tracked function emits no code (1.2), so a call that runs has nowhere to run in it. A token is not in the program, so where a binder asks a value of the program there is nothing of the token to pass: it is the usage error, at the argument.
 
+**A closed argument holds an action as it computes.** A name held in a field runs nothing, so `pick = function (a: u64) -> Option(Step) { .Some(noisy) }` is no action and `pick(1)` is a term. That term reduces to `.Some(noisy)`, and given to a binder that holds a code address it hands `noisy` on, as the name written there would. So the argument is read where it reduces, as 3.1 reads a closed call. Rejected: reading the syntax of the argument only, which let `apply_opt(pick(1), 1)` stand in a type.
+
 ### 1.4 Universes
 
 **Universe levels: one constraint graph, no cycle through `<`, no level polymorphism.** The oldest algorithm that works, typical ambiguity in Coq, fits in a page. Level polymorphism costs level variables in every signature of the core, for one definition at two levels that depend on each other, which no library here needs. Levels are erased, so a later change cannot reach a running program.

@@ -436,7 +436,10 @@ position that runs or is tracked is reported at the mention (LUS4002).
    whatever its head: a definition, a declared function, a parameter, or a
    field of a key, `A.alloc(T = Node)` with `A: const Allocator(id)`
    (section 4.7). The last is about binders in the program: an argument
-   for an erased binder is only mentioned. Any other call stands in code
+   for an erased binder is only mentioned. A closed argument is read as it
+   computes: `pick(1)`, with `pick = function (a: u64) -> Option(Step) {
+   .Some(noisy) }`, holds the action `noisy`, though `pick` is no action and
+   its call is a term. Any other call stands in code
    only: in a position that runs or is tracked, never in a type, in a
    binding written `0` or in an erased function (LUS4021). The class of what it gives does not matter: `pinned =
    memory.freeze(at = table);` is a call in code, and what it gives is a
