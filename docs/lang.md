@@ -4125,7 +4125,11 @@ in read-only static data: `table.ref` with `table = const crc_table(poly =
 that is a value in the program, a key, or a local of type `const T`. The
 address comes with its `Frozen`: the fact `Frozen(table.ref, table)` holds
 wherever the address is made, so the value is read through the address and
-never written or freed (section 4.6). The value goes into static data once, and
+never written or freed (section 4.6). The address of a key or of a local
+constant carries the type of the constant beside the value, and the value is
+checked against it: the value form of an array is a list literal, whose own
+type is a `List`, and it fits `Array(T, n)` when its length is `n` (section
+2.10). The value goes into static data once, and
 every value form is emitted there. Two constants with equal values may share
 an address: nothing follows from the addresses of two constants being equal or
 apart. `.ref` of a constant is a value form, and it
@@ -4452,8 +4456,11 @@ what it reads and nothing else of the scope.
   that the type of one of these mentions, and so on. They keep the order of
   the scope. A local is mentioned when the term, computed, still names it. A
   local that a branch defined (section 2.6) is read as its definition and is
-  no binder. A hole whose goal and hypotheses mention no local is the term
-  alone, applied to nothing.
+  no binder. A proof bound in a block is no binder either: a hypothesis that
+  is one is its value under the type its binding declares, `let h: P = v;
+  h` in the term, so whoever checks it reads `P` as the checker did and not
+  the type `v` alone has. A hole whose goal and hypotheses mention no local
+  is the term alone, applied to nothing.
 - **Who checks it** reads a certificate of 3.1 once, over the binders of
   the goal, the type of each hypothesis under the same binders, and the
   certificate against those. It finds the goal a type once too, over its

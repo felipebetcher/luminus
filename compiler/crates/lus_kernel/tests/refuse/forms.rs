@@ -81,10 +81,11 @@ pub enum E {
     /// The fact `Frozen` that holds of the address of a constant.
     ConstantFrozen(GlobalId),
     /// `.ref` of a key or of a local constant: the address of that closed
-    /// value in static data.
-    ValueRef(Box<E>),
-    /// The fact `Frozen` that holds of the address of such a value.
-    ValueFrozen(Box<E>),
+    /// value in static data, with the type of the constant, then the value.
+    ValueRef(Box<E>, Box<E>),
+    /// The fact `Frozen` that holds of the address of such a value: the
+    /// type and the value.
+    ValueFrozen(Box<E>, Box<E>),
     /// The term, at `HERE`.
     Here(Box<E>),
 }
@@ -578,13 +579,15 @@ impl Fm {
             E::Frozen(text) => b.str_frozen(text),
             E::ConstantRef(global) => b.constant_ref(*global),
             E::ConstantFrozen(global) => b.constant_frozen(*global),
-            E::ValueRef(value) => {
+            E::ValueRef(ty, value) => {
+                let ty = self.term(scope, ty);
                 let value = self.term(scope, value);
-                self.c.b.value_ref(value)
+                self.c.b.value_ref(ty, value)
             }
-            E::ValueFrozen(value) => {
+            E::ValueFrozen(ty, value) => {
+                let ty = self.term(scope, ty);
                 let value = self.term(scope, value);
-                self.c.b.value_frozen(value)
+                self.c.b.value_frozen(ty, value)
             }
             E::Here(inner) => {
                 let term = self.term(scope, inner);

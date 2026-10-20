@@ -1,0 +1,4 @@
+hole compiler/tests/holes/ok/a_field_of_a_call_that_does_not_compute_is_the_field_applied_to_it/main.lus:16:5
+  goal Eq(make(n = x).low, make(n = y).low)
+  hypothesis same: Eq(x, y)
+  decided

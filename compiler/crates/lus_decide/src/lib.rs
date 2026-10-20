@@ -10,9 +10,9 @@
 
 #![forbid(unsafe_code)]
 
-pub mod cells;
 pub mod closed;
 pub mod closure;
+pub mod contents;
 mod fourier;
 pub mod full;
 pub mod model;

@@ -1182,3 +1182,99 @@ fn the_cell_of_an_alloca_ends_under_the_rules_of_a_local() {
     });
     assert_eq!(codes, vec!["LUS4006".to_string()]);
 }
+
+/// An array parameter is in hand in the body, and so full, also where the
+/// body calls itself: the self name of the definition binds nothing and
+/// is no binder of the scope (`lang.md` 2.10).
+#[test]
+fn an_array_parameter_is_in_hand_where_the_body_calls_itself() {
+    accepted_over_the_library(
+        "array_passed_to_self",
+        "(Ref) = std.memory;\n\
+         pub pick = function (values: Array(u64, 4), k: u64) -> u64 {\n\
+         \x20   match k == 0 { .Yes { values[0] } .No { self(values, k = 0) } }\n\
+         };\n",
+    );
+}
+
+/// An array that is a state of a loop is in hand in the body, and its
+/// cells are read at an index there, though the measure of the loop is
+/// found only at the end of the definition (`lang.md` 2.10 and 2.14).
+#[test]
+fn an_array_state_of_a_loop_is_read_at_an_index() {
+    accepted_over_the_library(
+        "array_state_of_a_loop",
+        "(Host, exit) = std.effects;\n\
+         main = function (host: Host) -> (host) {\n\
+         \x20   total: u64 = loop (i: u64 = 0, sum: u64 = 0, values: Array(u64, 4) = [1; 4]) {\n\
+         \x20       match i < 4 {\n\
+         \x20           .Yes {\n\
+         \x20               v = values[i];\n\
+         \x20               (sum = next) = add_wrap(a = sum, b = v);\n\
+         \x20               self(i = i + 1, sum = next, values)\n\
+         \x20           }\n\
+         \x20           .No { sum }\n\
+         \x20       }\n\
+         \x20   };\n\
+         \x20   exit(status = total);\n\
+         };\n",
+    );
+}
+
+/// A list given for an array in a field of a constructor of an erased
+/// type carries the proof of its length, a hole decided at the end of the
+/// definition from the facts in scope (`lang.md` 2.10): the body of a
+/// function whose result is erased does not run, and its unknowns there
+/// are erased.
+#[test]
+fn a_list_given_for_an_array_in_an_erased_field_owes_its_length() {
+    accepted_over_the_library(
+        "list_for_an_array_in_a_constructor",
+        "(Valid, Reads, whole, BoundedRep, OnCells) = std.bytes;\n\
+         (size) = std.memory;\n\
+         pub valid_cells = function (\n\
+         \x20   T: * Type, n: Nat, bytes: List(Content(Byte)), cells: List(Content(T)),\n\
+         \x20   long: Eq(length(cells), n),\n\
+         \x20   keeps: Eq(whole(layout(Array(T, n))), .Yes),\n\
+         \x20   bytes_long: Eq(length(bytes), size(Array(T, n))),\n\
+         \x20   filled: FilledCells(cells),\n\
+         \x20   bounded: OnCells(function (cell) { BoundedRep(layout(T), cell) }, rep_cells(cells)),\n\
+         \x20   read: Reads(layout(Array(T, n)), rep_cells(cells), bytes, 0),\n\
+         ) -> Valid(Array(T, n), bytes) {\n\
+         \x20   .Valid(cells, keeps, bytes_long, filled, bounded, read)\n\
+         };\n",
+    );
+}
+
+/// The proof that a cell is full, left out of `move_out`, is decided once
+/// the token is found, and stays decided when a later statement is
+/// elaborated again: a write at an index after the whole array was moved
+/// out goes back over what follows it (`lang.md` 3.1 and 4.6).
+#[test]
+fn a_write_at_an_index_after_a_move_out_keeps_the_proof_of_the_move_out() {
+    accepted_over_the_library(
+        "write_at_after_move_out",
+        "memory = std.memory;\n\
+         pub f = function () -> u64 {\n\
+         \x20   arr: Array(u64, 3) = [1, 2, 3];\n\
+         \x20   memory.move_out(at = arr.ref);\n\
+         \x20   memory.write_at(at = arr.ref, i = 0, value = 9);\n\
+         \x20   0\n\
+         };\n",
+    );
+}
+
+/// A proof bound in a block is a hypothesis under the type its binding
+/// declares, and the kernel reads that type as the checker did, not the
+/// type of the value alone (`lang.md` section 3, "The locals").
+#[test]
+fn a_proof_bound_in_a_block_is_read_by_its_declared_type() {
+    accepted_over_the_library(
+        "proof_bound_in_a_block",
+        "pub f = function (k1: Nat, s: Nat, at: Nat, n: Nat, room: Le(add(at, mul(.Succ(k1), s)), n))\n\
+         \x20   -> Le(add(at, s), n) {\n\
+         \x20   step: Eq(mul(.Succ(k1), s), add(s, mul(k1, s))) = .Refl;\n\
+         \x20   _\n\
+         };\n",
+    );
+}

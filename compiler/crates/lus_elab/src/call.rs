@@ -1160,6 +1160,7 @@ pub enum Entry {
 }
 
 /// What a call that the checker writes itself made.
+#[derive(Clone)]
 pub struct Applied {
     /// The call, with every argument.
     pub term: TermId,

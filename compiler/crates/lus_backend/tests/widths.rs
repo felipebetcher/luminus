@@ -380,7 +380,7 @@ impl Lib {
         let no_size =
             |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
         for id in (0..cx.signature().global_count()).map(GlobalId::new) {
-            ok(fill_actions(&mut cx, &[id], &mut info));
+            ok(fill_actions(&mut cx, &[id]));
             errors.extend(ok(check_group(
                 &mut cx,
                 &mut levels,

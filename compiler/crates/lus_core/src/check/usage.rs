@@ -679,7 +679,7 @@ impl<'a> Walk<'a> {
             }
             // The value of a key or of a local constant is chosen in each
             // copy: it is mentioned, and nothing of it runs (`lang.md` 2.15).
-            Form::Frame(_) | Form::ValueRef(_) | Form::ValueFrozen(_) | Form::Sized(..) => {
+            Form::Frame(_) | Form::ValueRef(..) | Form::ValueFrozen(..) | Form::Sized(..) => {
                 return self.erased_position(term, rec);
             }
             // The cell of a local is the value of a binding, which

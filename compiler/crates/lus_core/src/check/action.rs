@@ -30,13 +30,13 @@
 //! so a call through it in an erased position is a term: `Eq(f(a), f(b))`
 //! in the type of `cong` is one.
 //!
-//! Evaluation reads the signature and no table of a pass, so
-//! [`fill_actions`] writes its answers there too.
+//! Evaluation reads the signature, so [`fill_actions`] writes its answers
+//! there and keeps no table of its own.
 
+use super::close_over_group;
 use super::erased::erased_by_type;
 use super::function_type::{Reading, Step};
 use super::typing::{Locals, field_type_at};
-use super::{CheckInfo, close_over_group};
 use crate::children::{children, running_parts};
 use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
@@ -50,21 +50,19 @@ use crate::value::{Env, Value};
 
 // ---- the table ---------------------------------------------------------------
 
-/// Fills `action` for one group of globals: a cycle of forward declarations,
-/// or one definition. The groups are run callees first, so a mention outside
-/// the group is read from the table as it stands. Each action is written to
-/// the signature too, which is where evaluation reads it.
-pub fn fill_actions(
-    cx: &mut Cx,
-    group: &[GlobalId],
-    info: &mut CheckInfo,
-) -> Result<(), CoreError> {
+/// Works out which globals of one group are actions: a cycle of forward
+/// declarations, or one definition. The groups are run callees first, so a
+/// mention outside the group is read from the signature as it stands. Each
+/// action is written to the signature, which is where evaluation reads it.
+pub fn fill_actions(cx: &mut Cx, group: &[GlobalId]) -> Result<(), CoreError> {
     // The body of each member that its type does not settle.
     let mut bodies = Vec::with_capacity(group.len());
     for &id in group {
         let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
         let by_type = action_by_type(cx, decl.ty)?;
-        set(info, id, by_type);
+        if by_type {
+            cx.signature_mut().set_action(id)?;
+        }
         let open = !by_type
             && decl.kind == GlobalKind::Def
             && !cx.signature().is_ghost(id)
@@ -72,41 +70,26 @@ pub fn fill_actions(
         bodies.extend(decl.body.filter(|_| open).map(|body| (id, body)));
     }
     close_over_group(
-        info,
+        cx,
         bodies.len(),
-        |info, at| {
+        |cx, at| {
             bodies
                 .get(at)
-                .is_none_or(|&(id, _)| global_is_action(info, id))
+                .is_none_or(|&(id, _)| cx.signature().is_action(id))
         },
-        |info, at| {
+        |cx, at| {
             let Some(&(id, body)) = bodies.get(at) else {
                 return Ok(false);
             };
-            let table: &CheckInfo = info;
-            let acts = |id: GlobalId| global_is_action(table, id);
-            let raised = runs_an_action(cx.store(), cx.signature(), &acts, body, 0)?.is_some();
+            let signature = cx.signature();
+            let acts = |id: GlobalId| signature.is_action(id);
+            let raised = runs_an_action(cx.store(), signature, &acts, body, 0)?.is_some();
             if raised {
-                set(info, id, true);
+                cx.signature_mut().set_action(id)?;
             }
             Ok(raised)
         },
-    )?;
-    for &id in group {
-        if global_is_action(info, id) {
-            cx.signature_mut().set_action(id)?;
-        }
-    }
-    Ok(())
-}
-
-/// Whether the global is an action, as the table has it. A global the table
-/// does not reach yet is a no.
-pub fn global_is_action(info: &CheckInfo, id: GlobalId) -> bool {
-    info.action
-        .get(id.index() as usize)
-        .copied()
-        .unwrap_or(false)
+    )
 }
 
 /// Whether a function of this type is an action by its type alone: it runs
@@ -199,17 +182,6 @@ pub fn callee_acts(cx: &Cx, env: &Env, callee: &Value, rec: u32) -> Result<bool,
         ty = field_ty;
     }
     acts_by_type(cx, env.level(), &|at| env.type_at(at).cloned(), &ty)
-}
-
-/// Writes the answer for one global, growing the table to it.
-fn set(info: &mut CheckInfo, id: GlobalId, answer: bool) {
-    let position = id.index() as usize;
-    if info.action.len() <= position {
-        info.action.resize(position.saturating_add(1), false);
-    }
-    if let Some(slot) = info.action.get_mut(position) {
-        *slot = answer;
-    }
 }
 
 // ---- what a term runs --------------------------------------------------------
@@ -521,28 +493,5 @@ impl Scan<'_> {
         let lookup = |level: Lvl| self.outer.ty(level).cloned();
         let seen = class::Locals::Lookup(self.outer.depth(), &lookup);
         runs(self.cx, seen, ty, rec)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_table_answers_no_past_its_end() {
-        let info = CheckInfo::default();
-        assert!(!global_is_action(&info, GlobalId::new(0)));
-        assert!(!global_is_action(&info, GlobalId::new(7)));
-    }
-
-    #[test]
-    fn writing_one_answer_grows_the_table() {
-        let mut info = CheckInfo::default();
-        set(&mut info, GlobalId::new(2), true);
-        assert_eq!(info.action, vec![false, false, true]);
-        set(&mut info, GlobalId::new(0), true);
-        assert_eq!(info.action, vec![true, false, true]);
-        set(&mut info, GlobalId::new(2), false);
-        assert_eq!(info.action, vec![true, false, false]);
     }
 }

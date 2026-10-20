@@ -270,12 +270,21 @@ pub fn sized_meta(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<(Ter
     else {
         return Ok(None);
     };
-    let (list, list_value) = ctx.fresh_meta(ty, origin)?;
-    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
-    let long = applied(ctx, length, vec![cell, list_value.clone()])?;
-    let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
-    let fact = Value::TypeCon(eq, Rc::from(vec![nat, long, parts.1.clone()]));
-    let (proof, proof_value) = ctx.fresh_meta(&fact, origin)?;
+    // Both stand in an erased position, also in the body of a function
+    // that does not run, where the position says nothing: the proof is a
+    // hole decided at the end of the definition.
+    let was = ctx.set_erased(ErasedAs::Argument);
+    let made: Elab<_> = (|ctx: &mut Ctx| {
+        let (list, list_value) = ctx.fresh_meta(ty, origin)?;
+        let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
+        let long = applied(ctx, length, vec![cell, list_value.clone()])?;
+        let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
+        let fact = Value::TypeCon(eq, Rc::from(vec![nat, long, parts.1.clone()]));
+        let (proof, proof_value) = ctx.fresh_meta(&fact, origin)?;
+        Ok((list, list_value, proof, proof_value, fact))
+    })(ctx);
+    ctx.set_position(was);
+    let (list, list_value, proof, proof_value, fact) = made?;
     ctx.hole_for_left_out(&proof_value, &fact, origin)?;
     let form = ctx.cx_mut().store_mut().add_form(Form::Sized(list, proof));
     let term = ctx.add(Term::Form(form), origin);
@@ -1803,7 +1812,7 @@ struct KnownAt {
 /// constructor as it stands, or the steps reach none.
 fn content_at_index(ctx: &mut Ctx, made: &Applied, origin: Origin) -> Elab<Option<KnownAt>> {
     let builtins = *ctx.cx().signature().builtins();
-    let Some(names) = lus_decide::cells::ContentNames::from_builtins(&builtins) else {
+    let Some(names) = lus_decide::contents::ContentNames::from_builtins(&builtins) else {
         return Ok(None);
     };
     // The content is read off what the read asks to be full, so it is the
@@ -1822,8 +1831,8 @@ fn content_at_index(ctx: &mut Ctx, made: &Applied, origin: Origin) -> Elab<Optio
     let found = {
         let mut locals = ctx.scope_locals();
         let (cx, levels) = ctx.core_mut();
-        let mut scope = lus_decide::cells::Scope::new(cx, &names, levels, &mut locals, &facts)?;
-        lus_decide::cells::full_cell(cx, &mut scope, &held)?
+        let mut scope = lus_decide::contents::Scope::new(cx, &names, levels, &mut locals, &facts)?;
+        lus_decide::contents::full_content(cx, &mut scope, &held)?
     };
     let Some((value, steps)) = found else {
         return Ok(None);
@@ -1858,11 +1867,11 @@ fn known_at_index(
     };
     // trans(Content(T), .Init(got), content, .Init(v), same, steps)
     let elem = known.elem.clone();
-    let cell_ty = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
+    let content_ty = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
     let read = Value::Ctor(init, Rc::from(vec![elem.clone(), Value::var(got)]));
     let value = Value::Ctor(init, Rc::from(vec![elem, known.value.clone()]));
     let mut terms = Vec::with_capacity(6);
-    for part in [&cell_ty, &read, &known.held, &value] {
+    for part in [&content_ty, &read, &known.held, &value] {
         terms.push(ctx.quote(part)?);
     }
     terms.push(var(ctx, same, origin)?);
@@ -1870,7 +1879,7 @@ fn known_at_index(
     let head = ctx.add(Term::Global(trans), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let joined = ctx.add(Term::App(head, range), origin);
-    let joined_ty = Value::TypeCon(eq, Rc::from(vec![cell_ty, read, value]));
+    let joined_ty = Value::TypeCon(eq, Rc::from(vec![content_ty, read, value]));
     let ty = ctx.quote(&joined_ty)?;
     let here = ctx.locals_len();
     let defs = ctx.cx().def_count();
@@ -2002,14 +2011,15 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
         let proof = Value::Ctor(full_of, Rc::from(vec![cell, value, filled]));
         return ctx.unify(origin, &proof, &unknown);
     }
-    let names = lus_decide::cells::ContentNames::from_builtins(ctx.cx().signature().builtins());
+    let names = lus_decide::contents::ContentNames::from_builtins(ctx.cx().signature().builtins());
     let (found, limit, failed) = match names {
         Some(names) => {
             let mut facts = hypotheses_in_scope(ctx)?;
             facts.extend(length_of_cells(ctx, made, origin)?);
             let mut locals = ctx.scope_locals();
             let (cx, levels) = ctx.core_mut();
-            let mut scope = lus_decide::cells::Scope::new(cx, &names, levels, &mut locals, &facts)?;
+            let mut scope =
+                lus_decide::contents::Scope::new(cx, &names, levels, &mut locals, &facts)?;
             let found = lus_decide::full::decide(cx, &mut scope, &goal)?;
             let failed = scope.failed_side().map(<[(Value, Value, bool)]>::to_vec);
             (found, scope.limit().map(<[(Value, Value)]>::to_vec), failed)
@@ -2148,14 +2158,24 @@ fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<Option<Valu
     if !matches!(ctx.force(&array)?, Value::Array(_)) {
         return Ok(None);
     }
+    // A goal that waits on an unknown, as one under the measure of a loop
+    // that is found at the end does, is a hole decided at the end of the
+    // definition.
+    let owed = |ctx: &mut Ctx, goal: &Value| -> Elab<Option<TermId>> {
+        Ok(match ctx.ask(goal, origin)? {
+            Asked::Proved(proof) => Some(proof),
+            Asked::Waits(_) => Some(ctx.hole(goal, origin)?.0),
+            Asked::Refuted(_) => None,
+        })
+    };
     let all_goal = applied(ctx, filled, vec![array, cells.clone()])?;
-    let Asked::Proved(all) = ctx.ask(&all_goal, origin)? else {
+    let Some(all) = owed(ctx, &all_goal)? else {
         return Ok(None);
     };
     let cell = Value::TypeCon(content_type, Rc::from(vec![elem.clone()]));
     let count = applied(ctx, length, vec![cell, cells.clone()])?;
     let inside_goal = applied(ctx, lt, vec![at.clone(), count])?;
-    let Asked::Proved(inside) = ctx.ask(&inside_goal, origin)? else {
+    let Some(inside) = owed(ctx, &inside_goal)? else {
         return Ok(None);
     };
     let mut terms = Vec::with_capacity(5);
@@ -2315,7 +2335,7 @@ fn split_too_often(
         let (left, right) = (ctx.show(left, &names), ctx.show(right, &names));
         indices.push(format!("{left} = {right}"));
     }
-    let most = lus_decide::cells::MAX_SPLITS;
+    let most = lus_decide::contents::MAX_SPLITS;
     let last = indices.last().cloned().unwrap_or_default();
     ElabError::of(
         Diagnostic::new(
@@ -2807,13 +2827,23 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
         }
         Expr::AddressOf(inner) if is_local_constant(ctx, inner) => {
             let value = local_constant_value(ctx, inner)?;
-            frozen_fact(ctx, expr, Form::ValueFrozen(value), expected, rest)
+            frozen_fact(
+                ctx,
+                expr,
+                Form::ValueFrozen(value.0, value.1),
+                expected,
+                rest,
+            )
         }
         Expr::AddressOf(inner) if let Some(root) = in_local_constant(ctx, inner) => {
             let value = local_constant_value(ctx, root)?;
-            frozen_fact(ctx, expr, Form::ValueFrozen(value), expected, &mut |ctx| {
-                bind_address(ctx, expr, inner, expected, &mut *rest)
-            })
+            frozen_fact(
+                ctx,
+                expr,
+                Form::ValueFrozen(value.0, value.1),
+                expected,
+                &mut |ctx| bind_address(ctx, expr, inner, expected, &mut *rest),
+            )
         }
         // A place inside a constant: the `Frozen` of the constant holds
         // where the address is made, and a read goes through it.
@@ -2843,7 +2873,10 @@ fn constant_frozen(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<Form>> {
         return Ok(Some(Form::ConstantFrozen(global)));
     }
     match in_local_constant(ctx, expr) {
-        Some(root) => Ok(Some(Form::ValueFrozen(local_constant_value(ctx, root)?))),
+        Some(root) => {
+            let (ty, value) = local_constant_value(ctx, root)?;
+            Ok(Some(Form::ValueFrozen(ty, value)))
+        }
         None => Ok(None),
     }
 }
@@ -3005,8 +3038,8 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
     // A key and a local constant are constants: `.ref` of one is the
     // address of its value in read-only static data (`lang.md` 2.15).
     if is_local_constant(ctx, inner) {
-        let value = local_constant_value(ctx, inner)?;
-        let form = Form::ValueRef(value);
+        let (ty, value) = local_constant_value(ctx, inner)?;
+        let form = Form::ValueRef(ty, value);
         let ty = form_type(ctx, form)?;
         let form = ctx.cx_mut().store_mut().add_form(form);
         let origin = ctx.origin_of_expr(expr);
@@ -3150,7 +3183,10 @@ fn in_local_constant(ctx: &mut Ctx, expr: ExprId) -> Option<ExprId> {
 fn constant_place(ctx: &mut Ctx, expr: ExprId, text: String) -> Elab<Option<Place>> {
     let form = match constant_of(ctx, expr) {
         Some(global) => Form::ConstantRef(global),
-        None if is_local_constant(ctx, expr) => Form::ValueRef(local_constant_value(ctx, expr)?),
+        None if is_local_constant(ctx, expr) => {
+            let (ty, value) = local_constant_value(ctx, expr)?;
+            Form::ValueRef(ty, value)
+        }
         None => return Ok(None),
     };
     let at_ty = form_type(ctx, form)?;
@@ -3198,7 +3234,7 @@ fn is_local_constant(ctx: &mut Ctx, expr: ExprId) -> bool {
     let Some(local) = ctx.lookup_local(name.sym).and_then(|at| ctx.local(at)) else {
         return false;
     };
-    if !local.key && !local.constant {
+    if !local.key && local.constant.is_none() {
         return false;
     }
     let ty = local.ty.clone();
@@ -3211,18 +3247,30 @@ fn is_local_constant(ctx: &mut Ctx, expr: ExprId) -> bool {
     )
 }
 
-/// The value of the key or the local constant `expr` names: the key
-/// itself, which each copy gives, or the value form the constant holds
-/// there, which is no local of the program (`lang.md` 2.15).
-fn local_constant_value(ctx: &mut Ctx, expr: ExprId) -> Elab<TermId> {
+/// The type and the value of the key or the local constant `expr` names:
+/// the key itself, which each copy gives, or the value form the constant
+/// holds there as it is written, which is no local of the program
+/// (`lang.md` 2.15). The form of its address carries the type, which the
+/// value form of an array, a list, does not have.
+fn local_constant_value(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, TermId)> {
     if let Expr::Name(name) = ctx.expr(expr)
         && let Some(local) = ctx.lookup_local(name.sym).and_then(|at| ctx.local(at))
-        && local.constant
-        && let LocalKind::Defined(value) = local.kind.clone()
+        && let Some(written) = local.constant.clone()
     {
-        return ctx.quote(&value);
+        let ty = local.ty.clone();
+        let depth = ctx.depth();
+        let value = lus_core::quote::quote_constant(
+            ctx.cx_mut(),
+            depth,
+            &ty,
+            &written,
+            lus_core::quote::QuoteMode::Folded,
+            0,
+        )?;
+        return Ok((ctx.quote(&ty)?, value));
     }
-    crate::expr::infer(ctx, expr).map(|(term, _)| term)
+    let (value, ty) = crate::expr::infer(ctx, expr)?;
+    Ok((ctx.quote(&ty)?, value))
 }
 
 /// The one reading behind both: `named` admits a declared name with no body.
