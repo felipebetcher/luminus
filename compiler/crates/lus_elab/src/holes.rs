@@ -559,10 +559,11 @@ impl Decide<'_> {
     /// answer is the caller's, and no hole of the program.
     ///
     /// A goal is decided after unification has fixed it. One that mentions
-    /// an unknown, in itself or in the type of a binder, waits. A hypothesis
-    /// whose proof mentions one is set aside: a proof found without it
-    /// stands, and a goal not proved without it waits too, since the
-    /// counterexample may break what that hypothesis will state.
+    /// an unknown itself waits. A binder or a hypothesis whose type or proof
+    /// mentions one is set aside: the goal does not mention it (`lang.md`
+    /// 4.6), so a proof found without it stands, and a goal not proved
+    /// without it waits too, since the counterexample may break what that
+    /// binder will state.
     pub fn ask(
         &mut self,
         cx: &mut Cx,
@@ -570,7 +571,7 @@ impl Decide<'_> {
         closed: TermId,
         site: &HoleSite,
     ) -> Result<Answer, CoreError> {
-        if let Some(unknown) = has_unsolved_meta(cx, closed) {
+        if let Some(unknown) = has_unsolved_meta(cx, written_goal(cx, closed, site.arity.0)?) {
             return Ok(Answer::Waits(Waits {
                 unknown,
                 shown: self.unknown(unknown),
@@ -994,6 +995,16 @@ impl Decide<'_> {
             let value = eval_at(cx, &before, *ty, 0)?;
             scope.types.push(value);
             before = before.push(Value::var(Lvl(here)));
+            // A binder whose type is not known yet may state a fact once it
+            // is: a goal not proved without it waits for it.
+            if let Some(unknown) = has_unsolved_meta(cx, *ty) {
+                let name = parts.names.get(at).copied().unwrap_or(NO_NAME);
+                scope.set_aside.push(SetAside {
+                    hypothesis: self.text_of(name),
+                    unknown,
+                    shown: self.unknown(unknown),
+                });
+            }
         }
         match site {
             // The hypotheses were read where the `_` was written, so they hold
@@ -1027,14 +1038,22 @@ impl Decide<'_> {
                     // unknowns in it were solved. It is stored with the
                     // decision and the core that stores it is fully explicit,
                     // so it is written again with every unknown solved, and a
-                    // fact whose proof still holds one is not read at all.
+                    // fact whose proof or type still holds one is not read at
+                    // all: what it states is not known yet.
                     let (term, once) = self.solved_proof(cx, arity, hypothesis, held)?;
-                    if let Some(unknown) = has_unsolved_meta(cx, term) {
-                        scope.set_aside.push(SetAside {
-                            hypothesis: hypothesis.text.clone(),
-                            unknown,
-                            shown: self.unknown(unknown),
+                    let unknown = has_unsolved_meta(cx, term)
+                        .or_else(|| has_unsolved_meta(cx, hypothesis.ty));
+                    if let Some(unknown) = unknown {
+                        let said = scope.set_aside.iter().any(|aside| {
+                            aside.hypothesis == hypothesis.text && aside.unknown == unknown
                         });
+                        if !said {
+                            scope.set_aside.push(SetAside {
+                                hypothesis: hypothesis.text.clone(),
+                                unknown,
+                                shown: self.unknown(unknown),
+                            });
+                        }
                         continue;
                     }
                     scope.facts.push(Fact {
@@ -5850,6 +5869,18 @@ struct Parts {
     telescope: Option<lus_core::ids::TelescopeId>,
     /// Which procedure decides it.
     kind: GoalKind,
+}
+
+/// The type the `_` of a goal closed over `locals` binders was written at,
+/// under them: what the goal itself says.
+fn written_goal(cx: &Cx, goal: TermId, locals: u32) -> Result<TermId, CoreError> {
+    if locals == 0 {
+        return Ok(goal);
+    }
+    match cx.store().term(goal).ok_or(CoreError::BadId)? {
+        Term::Pi(_, body, _) => Ok(body),
+        _ => Err(CoreError::Malformed),
+    }
 }
 
 /// The locals of a goal, the type the hole itself has, and which procedure
