@@ -517,6 +517,7 @@ const HELD: &[&str] = &[
     "held_result",
     "held_state",
     "held_constant",
+    "held_thread",
 ];
 
 #[test]

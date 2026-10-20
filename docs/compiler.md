@@ -783,8 +783,7 @@ In the lowering:
 - an array value whose length is not closed: it has to be allocated;
 - an array of empty cells outside a cell;
 - an array of more than 4,096 leaves that is an argument of a tail call to
-  another function of the recursion cycle, or the state or the result of a
-  thread.
+  another function of the recursion cycle, or the state of a thread.
 
 Five more sites fire only in a library that lacks a declaration `std/` has:
 the operators other than `+`, `-`, `/ 2`, `<`, `==` in a library that

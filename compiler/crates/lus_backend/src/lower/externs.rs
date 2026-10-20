@@ -133,7 +133,11 @@
 //! thread, its `Host` and its `RootMask` are not in the program. Where
 //! `malloc` gives null or no thread is made, the block is freed and the
 //! state comes back as the error. `join` waits, loads the result and frees
-//! the block.
+//! the block. A held array of the result is written by the code address
+//! into its place in the block, which the entry passes as the slot of the
+//! result, and `join` copies it into a new slot before it frees the block;
+//! a held array of the state is refused, since a variant holds none
+//! (LUS9001).
 //!
 //! **Integers** (`lang.md` 2.11, 2.12 and 5). Each operation of
 //! `machine.lus` is declared once, generic in the sign and the width of its
@@ -585,15 +589,14 @@ struct Walked {
     reads_register: bool,
 }
 
-/// The error of a thread whose state or result holds an array held in
-/// memory (`lang.md` 5): the thread is entered from C with the leaves of its
-/// state, and the state comes back in a variant when no thread is made,
-/// where a held array has no place.
+/// The error of a thread whose state holds an array held in memory
+/// (`lang.md` 5): the state comes back in a variant when no thread is made,
+/// and a variant holds no held array.
 fn held_in_thread(origin: Origin) -> LowerError {
     LowerError::NotBuilt {
         origin,
-        what: "a thread whose state or result holds an array of more than 4096 leaves: \
-               pass the address of a cell that holds it",
+        what: "a thread whose state holds an array of more than 4096 leaves: pass the \
+               address of a cell that holds it",
     }
 }
 
@@ -890,9 +893,12 @@ impl Externs {
                 let result = ask.element()?;
                 let lay = ask.sized_lay(ask.call.depth, &result)?;
                 let paths = ask.cell_paths(lay.as_ref())?;
-                if holds_held(&paths) {
-                    return Err(held_in_thread(ask.call.origin));
-                }
+                // A held array of the result is copied out of the block into
+                // a new slot of the joining frame, since the block is freed.
+                let copy = match holds_held(&paths) {
+                    true => Mover::Memcpy(self.fixed(ask, Fixed::Memcpy)?),
+                    false => Mover::None,
+                };
                 let head = match lay {
                     Some(lay) => Some(self.thread_head(ask, lay)?),
                     None => None,
@@ -901,6 +907,7 @@ impl Externs {
                     head,
                     paths,
                     free: self.fixed(ask, Fixed::Free)?,
+                    copy,
                 }
             }
         })
@@ -1014,7 +1021,7 @@ impl Externs {
             return Err(ask.internal("what a thread runs does not take its state alone"));
         }
         let result_paths = ask.cell_paths(code.result_lay.as_ref())?;
-        if holds_held(&state_paths) || holds_held(&result_paths) {
+        if holds_held(&state_paths) {
             return Err(held_in_thread(ask.call.origin));
         }
         let (ok, error) = match ask.result_ctors()? {
@@ -1434,19 +1441,55 @@ fn build_entry(ask: &mut Ask<'_, '_>, entry: &Entry) -> Result<FuncId, LowerErro
         })?;
         state = out.load_leaves(at, paths)?;
     }
-    let results = out.op(Op::CallCode {
-        code: run,
-        params: entry.params.clone(),
-        results: entry.results.clone(),
-        args: state,
-    })?;
-    if let Some((field, paths)) = &entry.result {
+    // A held array of the result goes back in a slot the caller passes
+    // after the arguments (`lang.md` 5): here its place in the block, where
+    // `join` reads it.
+    let mut params = entry.params.clone();
+    let mut results = entry.results.clone();
+    let mut args = state;
+    let mut kept = Vec::new();
+    let mut result_at = None;
+    if let Some((field, paths)) = &entry.result
+        && holds_held(paths)
+    {
         let at = out.value(Op::FieldAddr {
             base: *block,
             of: entry.block,
             field: *field,
         })?;
-        out.store_leaves(at, paths, &results)?;
+        result_at = Some(at);
+        let mut left = Vec::with_capacity(results.len());
+        for ((path, ty), leaf) in paths.iter().zip(&results) {
+            match held_at(path) {
+                Some(_) => {
+                    params.push(Ty::Ptr);
+                    args.push(out.leaf_address(at, path)?);
+                }
+                None => {
+                    left.push(*leaf);
+                    kept.push((path.clone(), *ty));
+                }
+            }
+        }
+        results = left;
+    }
+    let returned = out.op(Op::CallCode {
+        code: run,
+        params,
+        results,
+        args,
+    })?;
+    match (result_at, &entry.result) {
+        (Some(at), _) => out.store_leaves(at, &kept, &returned)?,
+        (None, Some((field, paths))) => {
+            let at = out.value(Op::FieldAddr {
+                base: *block,
+                of: entry.block,
+                field: *field,
+            })?;
+            out.store_leaves(at, paths, &returned)?;
+        }
+        (None, None) => {}
     }
     out.end(End::Return(Vec::new()))?;
     builder.define(body).map_err(refused)?;
@@ -2104,6 +2147,8 @@ enum Kind {
         head: Option<LayoutId>,
         paths: LeafPaths,
         free: SymbolId,
+        /// How a held array of the result is copied out of the block.
+        copy: Mover,
     },
 }
 
@@ -2485,7 +2530,12 @@ impl Plan {
                 out.freeze_bytes(at, count, bytes, *test)?
             }
             Kind::Spawn(spawn) => out.spawn(at, spawn)?,
-            Kind::Join { head, paths, free } => {
+            Kind::Join {
+                head,
+                paths,
+                free,
+                copy,
+            } => {
                 let [block] = out.ones()?;
                 // The handle is the first word of the block.
                 let handle = out.value(Op::Load {
@@ -2502,7 +2552,7 @@ impl Plan {
                             of: *head,
                             field: 1,
                         })?;
-                        out.load_leaves(result, paths)?
+                        out.load_copies(result, paths, *copy)?
                     }
                     None => Vec::new(),
                 };
@@ -2819,6 +2869,39 @@ impl<'a> Emit<'_, 'a> {
                 Ok(done)
             }
         }
+    }
+
+    /// The same, where a held array is copied into a new slot by `copy`.
+    fn load_copies(
+        &mut self,
+        cell: ValueId,
+        paths: &LeafPaths,
+        copy: Mover,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let mut leaves = Vec::with_capacity(paths.len());
+        for (path, ty) in paths {
+            let from = self.leaf_address(cell, path)?;
+            if let Some(lay) = held_at(path) {
+                let slot = self.value(Op::Slot(lay.clone()))?;
+                let Mover::Memcpy(memcpy) = copy else {
+                    return Err(self.internal("a held array moved with no `memcpy` declared"));
+                };
+                let size = self.value(Op::SizeOf(lay.clone()))?;
+                self.op(Op::CallSymbol {
+                    symbol: memcpy,
+                    args: vec![CArg::Leaf(slot), CArg::Leaf(from), CArg::Leaf(size)],
+                })?;
+                leaves.push(slot);
+                continue;
+            }
+            leaves.push(self.value(Op::Load {
+                from,
+                ty: *ty,
+                volatile: false,
+                unaligned: is_unaligned(path),
+            })?);
+        }
+        Ok(leaves)
     }
 
     /// A load of each leaf of a cell, in order.
