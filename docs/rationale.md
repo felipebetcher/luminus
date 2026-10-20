@@ -409,6 +409,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The module is the namespace, and there are no methods.** Rejected: methods, designed in full, `Type(head).name = expr;` and `x.name(args)`. The calls read the same, the definitions repeat the parameters of the type, and what they buy, chaining, costs the most complicated chapter of the language; a pipeline operator would answer it. `.Ctor` and `Type.Ctor` name constructors, not functions, and stay.
 
+**A step of 2.10 reaches `std.memory` with no import.** `cells[0]` of a local array is a call of `read_at`, and the file never names it. Asking for `(Ref) = std.memory;` before an index was a line that names nothing the program uses: it is noise for the writer, and the error that asked for it named `Ref`, which the program did not write. The edge puts no name in scope, so what the file writes is read as before. Rejected: loading `std.memory` for every file, which reads it where nothing needs it, the prelude among them; putting its names in scope bare, which adds names a file did not ask for, as the prelude alone does.
+
 **Also rejected for modules.** `self.helper` for a sibling file, a second way to reach it; the root reaches it, as Rust's `crate::` does. A root as a value, whose type is the whole library, and with which the graph is no longer read before checking. A module that a local may not shadow, when a local hides every other top-level name. A pun on modules only, `(a, b)` by position on a tuple and by name on a module. A level between private and `pub` (`pub(crate)`, Ada's child packages, Go's `internal/`), which hangs on a layer above the file.
 
 ### 2.10 Cells and paths

@@ -62,7 +62,7 @@ impl<'c> ModulePrefixes<'c> {
         let silent = current
             .imports
             .iter()
-            .any(|import| import.stmt.is_none() && import.target == Some(module));
+            .any(|import| import.silent && import.target == Some(module));
         if silent {
             return None;
         }

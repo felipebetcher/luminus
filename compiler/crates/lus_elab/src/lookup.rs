@@ -162,9 +162,9 @@ impl Session {
     fn silent(&self, module: ModuleId, name: Symbol) -> Option<Head> {
         let found = self.module(module)?;
         for import in &found.imports {
-            // The two silent ones are the ones with no statement, and they
-            // come first, the prelude before the machine module.
-            if import.stmt.is_some() {
+            // The two silent ones come first, the prelude before the machine
+            // module.
+            if !import.silent {
                 continue;
             }
             let Some(target) = import.target else {
@@ -185,7 +185,7 @@ impl Session {
                 found
                     .imports
                     .iter()
-                    .filter(|import| import.stmt.is_none())
+                    .filter(|import| import.silent)
                     .filter_map(|import| import.target)
                     .collect()
             })

@@ -2230,8 +2230,12 @@ A pattern of one entry takes one name, `(max) = std.ord;`, as the definition
 
 **The graph.** The graph of modules comes from name resolution, which needs
 no types: a path whose head resolves to a root is an edge from the file to
-the file the path ends in. A module is loaded when it is first reached. A
-module reached while it is still loading is a cycle, and the error lists the
+the file the path ends in. A file that writes a step of section 2.10, an
+index, `.ref`, `.deref`, a string literal or a write to a path, has an edge
+to `std.memory` too, though no path names it: each step is a call of that
+module. That edge puts none of its names in scope, so `Ref` is still named
+by a path or a pattern on the module. A module is loaded when it is first
+reached. A module reached while it is still loading is a cycle, and the error lists the
 modules along it (LUS1003). A file that names itself through its root is a
 cycle of one. A local or a definition named like a root hides it, and the
 path is then a field path, not an edge. There is no rule on where in the

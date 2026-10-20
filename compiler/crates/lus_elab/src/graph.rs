@@ -33,6 +33,10 @@ const PRELUDE: &str = "std.prelude";
 /// prelude, and that reaches the prelude only.
 const MACHINE: &str = "std.machine";
 
+/// The module the steps of `lang.md` 2.10 are calls of: a file that writes
+/// one reaches it, though no path names it.
+const MEMORY: &str = "std.memory";
+
 /// Reads the modules of a run and gives the session: every module in the order
 /// of `lang.md` section 8, with its tree, the modules it reaches and its
 /// state, and the errors of the graph.
@@ -152,8 +156,8 @@ struct Spec {
     /// For each place the path is written, the expression of each of its
     /// prefixes (`RootPath::chain`).
     places: Vec<Vec<ExprId>>,
-    /// The top-level statement of the first place, or `None` for the silent
-    /// `std.prelude` and `std.machine`.
+    /// The top-level statement of the first place, or `None` for a module
+    /// that no path names.
     stmt: Option<StmtId>,
     /// True for the two modules that every module has without saying so.
     silent: bool,
@@ -389,6 +393,7 @@ impl<'a> Loader<'a> {
             .iter()
             .map(|spec| Import {
                 stmt: spec.stmt,
+                silent: spec.silent,
                 span: None,
                 module: spec.parts.join("."),
                 exprs: Vec::new(),
@@ -960,6 +965,7 @@ fn merge_imports(session: &mut Session) {
                 found.module == import.module
                     && found.target == import.target
                     && found.stmt.is_some() == import.stmt.is_some()
+                    && found.silent == import.silent
             });
             match same {
                 Some(found) => found.exprs.extend(import.exprs),
@@ -973,7 +979,9 @@ fn merge_imports(session: &mut Session) {
 /// The paths of a module: the two silent ones, when the run has the root
 /// `std`, and then every path of the file from a root that nothing hides,
 /// one for each written path, in source order. `std.prelude` reaches nothing
-/// and `std.machine` reaches `std.prelude` only.
+/// and `std.machine` reaches `std.prelude` only. A file that writes a step of
+/// `lang.md` 2.10, an index among them, reaches `std.memory` last, with none
+/// of its names in scope: the step is a call of it.
 fn specs_of(
     name: &str,
     ast: &Ast,
@@ -1007,6 +1015,17 @@ fn specs_of(
                 .collect(),
             places: vec![path.chain],
             stmt: Some(path.stmt),
+            silent: false,
+        });
+    }
+    if walked.steps
+        && roots.iter().any(|root| root == LIBRARY)
+        && ![PRELUDE, MACHINE, MEMORY].contains(&name)
+    {
+        specs.push(Spec {
+            parts: MEMORY.split('.').map(str::to_string).collect(),
+            places: Vec::new(),
+            stmt: None,
             silent: false,
         });
     }

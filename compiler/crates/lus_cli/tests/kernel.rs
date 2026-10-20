@@ -1459,6 +1459,30 @@ fn a_part_the_call_fixes_is_split_after_its_statement_is_undone() {
     );
 }
 
+/// An index is a call of `std.memory`, so a file that writes one reaches
+/// that module with no import (`lang.md` 2.9). The edge puts none of its
+/// names in scope: `Ref` written in a type is still an unknown name.
+#[test]
+fn a_file_that_indexes_reaches_memory_with_no_name_in_scope() {
+    accepted_over_the_library(
+        "index_with_no_import",
+        "pub first = function (x: u64) -> u64 {\n\
+         \x20   cells: Array(u64, 2) = [x, 2];\n\
+         \x20   cells[0]\n\
+         };\n",
+    );
+    let codes = lus_testkit::with_big_stack(|| {
+        codes_over_the_library(
+            "index_names_ref",
+            "pub first = function (x: u64, at: Ref(u64)) -> u64 {\n\
+             \x20   cells: Array(u64, 2) = [x, 2];\n\
+             \x20   cells[0]\n\
+             };\n",
+        )
+    });
+    assert_eq!(codes, vec!["LUS1004".to_string()]);
+}
+
 /// The access to an array of arrays is given back as it was after a read
 /// inside one of its cells: the cell still holds the value the content was
 /// brought to, so the mend gives the content as it was cut, whether the
