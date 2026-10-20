@@ -41,8 +41,9 @@
 //                  in a loop body at each turn
 //   the checker    static, checker_heap and close_checker_heap run in the
 //                  checker only; under const the allocators, the reads, the
-//                  writes, move_array, index, slice and alloca have equations
-//                  there, and retype has none (lang.md 2.15)
+//                  writes, move_array, index and slice have equations there,
+//                  the cell of an alloca is the cell of a local, and retype
+//                  has none (lang.md 2.15)
 // The loads, the stores, index, slice, alloc, alloc_array, resize_array and
 // move_array need the size of T. The backend fills it in after
 // monomorphization.

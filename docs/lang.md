@@ -436,7 +436,10 @@ position that runs or is tracked is reported at the mention (LUS4002).
    whatever its head: a definition, a declared function, a parameter, or a
    field of a key, `A.alloc(T = Node)` with `A: const Allocator(id)`
    (section 4.7). The last is about binders in the program: an argument
-   for an erased binder is only mentioned. Any other call stands in code
+   for an erased binder is only mentioned. A closed argument is read as it
+   computes: `pick(1)`, with `pick = function (a: u64) -> Option(Step) {
+   .Some(noisy) }`, holds the action `noisy`, though `pick` is no action and
+   its call is a term. Any other call stands in code
    only: in a position that runs or is tracked, never in a type, in a
    binding written `0` or in an erased function (LUS4021). The class of what it gives does not matter: `pinned =
    memory.freeze(at = table);` is a call in code, and what it gives is a
@@ -4322,9 +4325,11 @@ the checker runs code as the program would: a call that is no term (rule 6 of
 that the checker has memory of its own: cells, addresses and their tokens, with
 the layouts of the target (section 5). The allocators of `memory.lus`, `alloc`,
 `alloc_array`, `resize_array`, `free` and `free_array`, the functions of a
-read and a write, `move_array`, `index`, `slice` and `alloca` have equations
-there, as the externs of `machine.lus` have on literals, so `Vec`, and an
-allocator written in Luminus, run there unchanged. The address of a field,
+read and a write, `move_array`, `index` and `slice` have equations there, as
+the externs of `machine.lus` have on literals, so `Vec`, and an allocator
+written in Luminus, run there unchanged. The cell of an `alloca` is the cell
+of a local there as in any code (section 4.2): as many empty cells as its
+count, written cell by cell, and ended at the `}` of its block. The address of a field,
 and the address `index` or `slice` gives, is a place inside a cell of the
 checker's memory, and a read or a write through it reaches that place. An
 allocation there never fails: one past the bound of the memory cuts the
@@ -4401,7 +4406,8 @@ section with no variable of the program in scope, and section 2.2 states them.
   literals and the literal of the sum are equal by computation, not by the
   equation of the call.
 - The allocators, the functions of a read and a write, `move_array`, `index`,
-  `slice` and `alloca` run in the checker's memory, as above.
+  `slice` run in the checker's memory, and so does the cell of a local, of an
+  `alloca` too, as above.
 - Any other declared function has no equation and never reduces. A `const` that
   reaches it is stuck at it, and a closed call of it in code that runs runs.
   Whether a call reduces is read off signatures and never off a body.
