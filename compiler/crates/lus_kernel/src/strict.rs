@@ -1300,7 +1300,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         }
         match fun.kind() {
             ValueKind::Lam(telescope, Closure::Term { env, term }) => {
-                let count = eval::binders(self.kernel, telescope, at)?.len();
+                let count = eval::binder_count(self.kernel, telescope, at)?;
                 if count != args.len() {
                     return Err(self.kernel.refuse(at, Why::Arity));
                 }

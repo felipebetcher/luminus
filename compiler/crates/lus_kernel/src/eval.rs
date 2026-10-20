@@ -473,9 +473,10 @@ fn spine_len(value: &Value) -> usize {
 /// stuck; `None` when the value is not stuck.
 fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
     let grow = |spine: &Spine| {
-        let mut spine = spine.clone();
-        spine.push(elim.clone());
-        spine
+        let mut grown = Vec::with_capacity(spine.len().saturating_add(1));
+        grown.extend_from_slice(spine);
+        grown.push(elim.clone());
+        grown
     };
     let kind = match value.kind() {
         ValueKind::Var(lvl, spine) => ValueKind::Var(*lvl, grow(spine)),
@@ -498,7 +499,7 @@ pub fn apply(
 ) -> Result<Value, Refusal> {
     match fun.kind() {
         ValueKind::Lam(telescope, closure) => {
-            let count = binders(kernel, telescope, at)?.len();
+            let count = binder_count(kernel, telescope, at)?;
             if count != args.len() {
                 return Err(kernel.refuse(at, Why::Arity));
             }
@@ -739,6 +740,26 @@ pub fn binders(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<Vec
         all.extend_from_slice(rest);
     }
     Ok(all)
+}
+
+/// How many binders a telescope has, its second part included, as
+/// [`binders`] gives them, without making the list.
+pub fn binder_count(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<usize, Refusal> {
+    if let Some(made) = &telescope.made {
+        return Ok(made.binders.len());
+    }
+    let store = kernel.store;
+    let Some(first) = store.telescope(telescope.id) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let mut count = first.len();
+    if let Some(rest) = telescope.rest {
+        let Some(rest) = store.telescope(rest) else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        count = count.saturating_add(rest.len());
+    }
+    Ok(count)
 }
 
 /// The type of `binder`, one of the binders of `telescope`, with the values
@@ -2194,7 +2215,7 @@ pub(crate) fn result_type(
     let ValueKind::Pi(telescope, closure, _) = ty.kind() else {
         return Ok(None);
     };
-    if binders(kernel, telescope, Origin::CHECKER)?.len() != args.len() {
+    if binder_count(kernel, telescope, Origin::CHECKER)? != args.len() {
         return Ok(None);
     }
     let result = open(kernel, closure, args, Origin::CHECKER)?;

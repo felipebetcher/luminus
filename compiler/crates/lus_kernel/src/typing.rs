@@ -1613,7 +1613,7 @@ fn array_asked(
         return Ok(None);
     };
     let count = count as usize;
-    if eval::binders(kernel, telescope, at)?.len() != count {
+    if eval::binder_count(kernel, telescope, at)? != count {
         return Ok(None);
     }
     let vars = eval::fresh(cx.depth(), count);
