@@ -907,12 +907,16 @@ impl Decide<'_> {
         let written = eval_at(cx, &under, parts.result, 0)?;
         // Which binders of the metavariable are in hand, by the locals they
         // were where the hole stands: a variable of the program, or a key
-        // (`lang.md` 2.10).
+        // (`lang.md` 2.10). A local that binds nothing, as the self name of
+        // a definition, carries the level of the binder after it, and is not
+        // that binder.
         let program = (0..parts.names.len())
             .map(|at| {
                 site.and_then(|site| {
                     let level = site.binders.get(at)?;
-                    site.locals.iter().find(|local| local.level == *level)
+                    site.locals
+                        .iter()
+                        .find(|local| local.level == *level && local.kind.binds())
                 })
                 .is_some_and(|local| local.in_hand)
             })

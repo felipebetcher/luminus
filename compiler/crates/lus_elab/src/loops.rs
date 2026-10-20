@@ -607,7 +607,7 @@ fn loop_term(
         let sym = ctx
             .locals()
             .iter()
-            .find(|local| local.level == level)
+            .find(|local| local.kind.binds() && local.level == level)
             .and_then(|local| local.sym);
         if let Some(sym) = sym
             && !written.contains(&sym)

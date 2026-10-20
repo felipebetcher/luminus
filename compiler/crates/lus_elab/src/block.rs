@@ -1198,7 +1198,7 @@ fn written_outside(
         let Some(sym) = ctx
             .locals()
             .iter()
-            .find(|local| local.level == level)
+            .find(|local| local.kind.binds() && local.level == level)
             .and_then(|local| local.sym)
         else {
             continue;
@@ -1224,7 +1224,7 @@ fn written_outside(
                 let ty = ctx
                     .locals()
                     .iter()
-                    .find(|local| local.level == level)
+                    .find(|local| local.kind.binds() && local.level == level)
                     .map(|local| local.ty.clone())
                     .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?;
                 (ty, Value::var(level), None)

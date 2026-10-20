@@ -2148,14 +2148,24 @@ fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<Option<Valu
     if !matches!(ctx.force(&array)?, Value::Array(_)) {
         return Ok(None);
     }
+    // A goal that waits on an unknown, as one under the measure of a loop
+    // that is found at the end does, is a hole decided at the end of the
+    // definition.
+    let owed = |ctx: &mut Ctx, goal: &Value| -> Elab<Option<TermId>> {
+        Ok(match ctx.ask(goal, origin)? {
+            Asked::Proved(proof) => Some(proof),
+            Asked::Waits(_) => Some(ctx.hole(goal, origin)?.0),
+            Asked::Refuted(_) => None,
+        })
+    };
     let all_goal = applied(ctx, filled, vec![array, cells.clone()])?;
-    let Asked::Proved(all) = ctx.ask(&all_goal, origin)? else {
+    let Some(all) = owed(ctx, &all_goal)? else {
         return Ok(None);
     };
     let cell = Value::TypeCon(content_type, Rc::from(vec![elem.clone()]));
     let count = applied(ctx, length, vec![cell, cells.clone()])?;
     let inside_goal = applied(ctx, lt, vec![at.clone(), count])?;
-    let Asked::Proved(inside) = ctx.ask(&inside_goal, origin)? else {
+    let Some(inside) = owed(ctx, &inside_goal)? else {
         return Ok(None);
     };
     let mut terms = Vec::with_capacity(5);

@@ -1182,3 +1182,41 @@ fn the_cell_of_an_alloca_ends_under_the_rules_of_a_local() {
     });
     assert_eq!(codes, vec!["LUS4006".to_string()]);
 }
+
+/// An array parameter is in hand in the body, and so full, also where the
+/// body calls itself: the self name of the definition binds nothing and
+/// is no binder of the scope (`lang.md` 2.10).
+#[test]
+fn an_array_parameter_is_in_hand_where_the_body_calls_itself() {
+    accepted_over_the_library(
+        "array_passed_to_self",
+        "(Ref) = std.memory;\n\
+         pub pick = function (values: Array(u64, 4), k: u64) -> u64 {\n\
+         \x20   match k == 0 { .Yes { values[0] } .No { self(values, k = 0) } }\n\
+         };\n",
+    );
+}
+
+/// An array that is a state of a loop is in hand in the body, and its
+/// cells are read at an index there, though the measure of the loop is
+/// found only at the end of the definition (`lang.md` 2.10 and 2.14).
+#[test]
+fn an_array_state_of_a_loop_is_read_at_an_index() {
+    accepted_over_the_library(
+        "array_state_of_a_loop",
+        "(Host, exit) = std.effects;\n\
+         main = function (host: Host) -> (host) {\n\
+         \x20   total: u64 = loop (i: u64 = 0, sum: u64 = 0, values: Array(u64, 4) = [1; 4]) {\n\
+         \x20       match i < 4 {\n\
+         \x20           .Yes {\n\
+         \x20               v = values[i];\n\
+         \x20               (sum = next) = add_wrap(a = sum, b = v);\n\
+         \x20               self(i = i + 1, sum = next, values)\n\
+         \x20           }\n\
+         \x20           .No { sum }\n\
+         \x20       }\n\
+         \x20   };\n\
+         \x20   exit(status = total);\n\
+         };\n",
+    );
+}
