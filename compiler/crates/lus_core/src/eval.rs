@@ -868,7 +868,7 @@ pub fn gives_a_new_value(cx: &Cx, env: &Env, value: TermId, depth: u32) -> Resul
         }
     }
     let acts = |id: GlobalId| cx.signature.is_action(id);
-    let runs = crate::check::action::runs_an_action(&cx.store, &cx.signature, &acts, value, depth)?;
+    let runs = crate::check::action::runs_an_action(cx, &acts, value, depth)?;
     if runs.is_some() {
         return Ok(true);
     }
@@ -1038,8 +1038,7 @@ fn code_in(cx: &Cx, value: &Value, depth: u32) -> Result<Code, CoreError> {
     }
     let runs = |body: TermId| -> Result<Code, CoreError> {
         let acts = |id: GlobalId| cx.signature.is_action(id);
-        let found =
-            crate::check::action::runs_an_action(&cx.store, &cx.signature, &acts, body, next)?;
+        let found = crate::check::action::runs_an_action(cx, &acts, body, next)?;
         Ok(match found {
             Some(_) => Code::Action,
             None => Code::Closed,

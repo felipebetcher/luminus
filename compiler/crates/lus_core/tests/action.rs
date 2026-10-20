@@ -419,6 +419,49 @@ fn a_definition_that_hands_an_action_on_is_one() {
     assert!(checked.is_action(hand));
 }
 
+/// A mention in an erased position runs nothing: an argument for a binder
+/// held at `0` and the value of a binding written `0` only speak of the
+/// action they name.
+#[test]
+fn a_definition_that_only_speaks_of_an_action_is_none() {
+    let mut w = World::new();
+    let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
+    let ty = w.t.b.pi(&[x], w.t.u64_ty);
+    let arg = w.t.b.var(0);
+    let minted = w.t.call(w.mint, &[arg]);
+    let body = w.t.call(w.t.spend, &[minted]);
+    let body = w.t.b.lam(&[x], body);
+    let burn = w.t.b.define("burn", ty, body);
+    // extern note: function (f: 0 function (x: u64) -> u64, n: u64) -> u64
+    let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
+    let f_ty = w.t.b.pi(&[x], w.t.u64_ty);
+    let f = w.t.b.written(Written::Ghost, "f", f_ty);
+    let n = w.t.b.written(Written::None, "n", w.t.u64_ty);
+    let ty = w.t.b.pi(&[f, n], w.t.u64_ty);
+    let note = w.t.b.declare("note", ty);
+    // noted = function (x: u64) -> u64 { note(burn, x) }
+    let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
+    let ty = w.t.b.pi(&[x], w.t.u64_ty);
+    let named = w.t.b.global(burn);
+    let arg = w.t.b.var(0);
+    let body = w.t.call(note, &[named, arg]);
+    let body = w.t.b.lam(&[x], body);
+    let noted = w.t.b.define("noted", ty, body);
+    // kept = function (x: u64) -> u64 { g: 0 function (x: u64) -> u64 =
+    // burn; x }
+    let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
+    let ty = w.t.b.pi(&[x], w.t.u64_ty);
+    let named = w.t.b.global(burn);
+    let rest = w.t.b.var(1);
+    let body = w.t.b.let_written(Written::Ghost, "g", f_ty, named, rest);
+    let body = w.t.b.lam(&[x], body);
+    let kept = w.t.b.define("kept", ty, body);
+    let checked = w.check();
+    assert!(checked.is_action(burn));
+    assert!(!checked.is_action(noted));
+    assert!(!checked.is_action(kept));
+}
+
 /// A cycle of forward declarations is worked out as a whole.
 #[test]
 fn a_cycle_that_reaches_an_action_is_made_of_actions() {

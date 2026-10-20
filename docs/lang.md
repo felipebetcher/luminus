@@ -432,7 +432,14 @@ position that runs or is tracked is reported at the mention (LUS4002).
    declared `tracked`, `x: tracked T`, is one whatever `T` is, `T: Type`
    included: the mark says that it is used once. A
    definition is an **action** when its type is such a type, or when its
-   body calls an action or binds a local with an address (section 2.10). A
+   body mentions an action where it runs or binds a local with an address
+   (section 2.10). A mention is enough, a call is not needed:
+   `twice(f = boxed, n = a)` hands `boxed` to `twice`, which calls it, as
+   `apply(spin)` hands on what may not end (section 2.8). A mention runs
+   unless it stands in an erased position (section 1.1): a type, an
+   argument for a binder held at `0`, the value of a binding written `0`.
+   The name of a definition given as a field of a constructor or a tuple is
+   held there and runs nothing, as in an instance of a trait (below). A
    call under `const` is not in the body: the checker runs it, and the body
    holds its value form (section 2.15). A
    binder or a result of a type that is not known to be used once makes no
