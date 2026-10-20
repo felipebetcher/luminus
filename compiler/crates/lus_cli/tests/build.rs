@@ -518,6 +518,7 @@ const HELD: &[&str] = &[
     "held_state",
     "held_constant",
     "held_thread",
+    "held_variant",
 ];
 
 #[test]
@@ -694,11 +695,11 @@ fn the_two_roots_name_no_module_twice_and_no_module_main() {
 }
 
 /// A value outside a cell holds at most 4096 leaves. An array past it is
-/// held in a slot of the frame (`lang.md` 5), but a variant lays its leaves
-/// out itself and holds no such array: an `Option` of 5000 words passed by
-/// value is past the limit. That is a limit of the compiler, LUS9002 of
-/// `lang.md` 8, and the error names the limit; it is not LUS9001, which says
-/// that something is not built yet.
+/// held in a slot of the frame (`lang.md` 5), but a record of two arrays of
+/// 3000 words is not: each array is a value, and the record lists 6000
+/// leaves. That is a limit of the compiler, LUS9002 of `lang.md` 8, and the
+/// error names the limit; it is not LUS9001, which says that something is
+/// not built yet.
 #[test]
 fn a_value_of_more_leaves_than_the_compiler_lowers_is_a_limit() {
     let dir = scratch("too_many_leaves");
@@ -706,11 +707,11 @@ fn a_value_of_more_leaves_than_the_compiler_lowers_is_a_limit() {
     fs::write(
         &main,
         "(Host) = std.effects;\n\
-         first = function (xs: Option(Array(u64, 5000))) -> u64 {\n    \
+         first = function (xs: (a: Array(u64, 3000), b: Array(u64, 3000))) -> u64 {\n    \
              7\n\
          };\n\
          pub main = function (host: Host) -> (host) {\n    \
-             y = first(xs = .Some(value = [0; 5000]));\n\
+             y = first(xs = (a = [0; 3000], b = [1; 3000]));\n\
          };\n",
     )
     .unwrap_or_else(|error| panic!("cannot write main.lus: {error}"));

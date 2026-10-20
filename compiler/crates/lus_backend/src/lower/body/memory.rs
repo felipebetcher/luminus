@@ -24,7 +24,10 @@
 //! `[e; n]` as a value is a new slot that the loop or `memset` of a write
 //! fills. Nothing writes into such a block after the instruction that makes
 //! it: a value is never changed, and a parameter is a value. So two values
-//! may share a block, and a block is copied only into a cell.
+//! may share a block, and a block is copied only into a cell. A type of
+//! several constructors that holds one is held whole: its block holds the
+//! tag and the fields as its variant in memory lays them out, and a field
+//! is read from the block, a held array where it lies.
 //!
 //! **Erased memory.** A content and a fact have class `0`, so no runtime
 //! position holds one, and they lower to nothing.
@@ -855,6 +858,16 @@ fn paths_into(
     }
     let next = rec.saturating_add(1);
     match lay {
+        // A type held whole in memory is the address of its block
+        // (`lang.md` 5).
+        Lay::Leaf(Ty::Variant(id)) if leaves.memory_variant(*id).is_some() => {
+            if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MOST_LEAVES {
+                return Err(LowerError::TooLarge { origin });
+            }
+            prefix.push(Access::Held(lay.clone()));
+            out.push((prefix.clone(), Ty::Ptr));
+            prefix.pop();
+        }
         Lay::Leaf(ty) => {
             if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MOST_LEAVES {
                 return Err(LowerError::TooLarge { origin });
@@ -896,6 +909,62 @@ fn paths_into(
         }
     }
     Ok(())
+}
+
+/// Where each leaf of a value of what this layout holds sits among the
+/// leaves it holds in memory, arrays unrolled: from `first` on, the number
+/// of its first leaf there, its scalar, and the layout of the array or the
+/// type held whole in memory that it is the address of. Gives the number
+/// after the last leaf in memory.
+pub(in crate::lower) fn value_places(
+    leaves: &Leaves,
+    lay: &Lay,
+    first: usize,
+    out: &mut Vec<(usize, Ty, Option<Lay>)>,
+    rec: u32,
+    origin: Origin,
+) -> Result<usize, LowerError> {
+    if rec >= MAX_DEPTH {
+        return Err(LowerError::TooDeep { origin });
+    }
+    let next = rec.saturating_add(1);
+    Ok(match lay {
+        Lay::Leaf(Ty::Variant(id)) if leaves.memory_variant(*id).is_some() => {
+            out.push((first, Ty::Ptr, Some(lay.clone())));
+            first.saturating_add(1)
+        }
+        Lay::Leaf(ty) => {
+            out.push((first, *ty, None));
+            first.saturating_add(1)
+        }
+        Lay::Unaligned(of) => value_places(leaves, of, first, out, next, origin)?,
+        Lay::Struct(id) => {
+            let fields = leaves
+                .builder()
+                .program()
+                .layout(*id)
+                .map(|def| def.fields.clone())
+                .ok_or_else(|| internal(origin, "a struct the program does not hold"))?;
+            let mut at = first;
+            for field in &fields {
+                at = value_places(leaves, field, at, out, next, origin)?;
+            }
+            at
+        }
+        Lay::Array { of, count } if is_held(leaves, of, *count, next, origin)? => {
+            out.push((first, Ty::Ptr, Some(lay.clone())));
+            let one = every_leaf(leaves, of, origin)?.len() as u64;
+            let all = usize::try_from(one.saturating_mul(*count)).unwrap_or(usize::MAX);
+            first.saturating_add(all)
+        }
+        Lay::Array { of, count } => {
+            let mut at = first;
+            for _ in 0..*count {
+                at = value_places(leaves, of, at, out, next, origin)?;
+            }
+            at
+        }
+    })
 }
 
 /// Whether an array of `many` elements of `of` is held in memory: its
@@ -1041,6 +1110,28 @@ pub(super) fn load_all(
         )?);
     }
     Ok(out)
+}
+
+/// The address `offset` bytes from `base`, inside the block it starts.
+pub(super) fn at_byte(
+    w: &mut Walk<'_>,
+    base: ValueId,
+    offset: u64,
+    origin: Origin,
+) -> Result<ValueId, LowerError> {
+    let index = one_of(w.one(Op::ConstI64(offset), origin)?, origin)?;
+    one_of(
+        w.one(
+            Op::ElemAddr {
+                base,
+                of: Lay::Leaf(Ty::Byte),
+                index,
+                in_bounds: true,
+            },
+            origin,
+        )?,
+        origin,
+    )
 }
 
 /// Each leaf of what the place at `base` holds, read where it stands: a

@@ -396,7 +396,7 @@ the target.
 | `lower/instance` | The table of instances. An instance is keyed by its `Type` arguments, its families and its keys, and is lowered once. A definition that calls itself at a larger type is LUS6004 |
 | `lower/types` | A type as a key, with every variable of the caller folded into one placeholder |
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime: by its class and its size. A token is erased |
-| `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type with no layout is LUS6002. `in_table` says whether a declared type has a layout, which `lus_cli` asks of every declaration (LUS6009) |
+| `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type of several constructors held whole in memory has a variant of every leaf in memory, for its layout alone. A type with no layout is LUS6002. `in_table` says whether a declared type has a layout, which `lus_cli` asks of every declaration (LUS6009) |
 | `lower/body` | The body of one instance, in one walk: a `match` is a switch, a `loop` a block and a jump, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields |
 | `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists is held in a slot of the frame, its address its one leaf, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion |
 | `lower/body/constant` | The value of a constant in read-only static data, lowered by the same walk into blocks of no function and read back from them |
@@ -744,7 +744,7 @@ a rule of the language.
 | Moves written for one statement | 64 | `lus_elab::moves` | the request is the error it would be with no move, with a note that says the limit was met; a fact of two tokens left unstated is LUS9006. Freeing a block of more than about 40 full cells meets LUS9002 first |
 | Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
 | Types nested by value | 256 | `lus_backend::lower::leaves` | LUS9002 |
-| Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it is held in a slot of the frame, or in static data for a constant; a variant past it is LUS9002 |
+| Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it, or a type of several constructors that holds one, is held in a slot of the frame, or in static data for a constant; a record of more is LUS9002 |
 | Formers open in one walk over the formation of a type | 256 | `lus_core::walk` | LUS9002; where a field is asked whether it stores a mask, a reach that does not end is no mention |
 | Cells of a value read for `Filled`, and stretches of bytes read for `Valid` | 2^16 | `lus_core::filled`, `valid` | the hole is not decided |
 | Scrutinees of an address that is a `match` | 8 | `lus_elab::cases` | LUS9006 |

@@ -8818,10 +8818,13 @@ definition and every tracked function. After that:
   in its block: the entry passes the place of the result there as the slot,
   and `join` copies it into a new slot before it frees the block. An
   argument of a tail call to another function of the cycle, and a thread's
-  state, hold none (LUS9001); a field of a type of two constructors or more
-  holds none either (LUS9002). A constant that holds one is in read-only static
-  data with every leaf, and a mention of it is its place there, which
-  nothing writes;
+  state, hold none (LUS9001). A constant that holds one is in read-only
+  static data with every leaf, and a mention of it is its place there, which
+  nothing writes. A type of two constructors or more one of whose
+  constructors holds one is held whole the same way: its value is the
+  address of a block that holds its tag and its fields as its layout says. A
+  `match` on it loads the tag from the start of the block, and a field is
+  read from the block, a held array where it lies;
 - a parameter in the program that the result names, a bare name after `->`,
   is given back in place: in registers when it has at most two words,
   through its address when it has more. Nobody else sees a value used once
