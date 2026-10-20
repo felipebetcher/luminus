@@ -3102,6 +3102,27 @@ pub fn array_move(
             }
         }
     }
+    // A range a cut took apart is mended where it is asked, from the pieces
+    // the cut left at it: the array around it may be held by nobody here.
+    let asked_at = written(ctx, at)?;
+    for (token, _, _) in &pieces {
+        let Some(args) = arguments_of(ctx, &token.ty, former, taken.arity())? else {
+            continue;
+        };
+        let Some(address) = args.get(1) else {
+            continue;
+        };
+        let base = match step_of(ctx, &written(ctx, address)?)? {
+            Some(Step::Range { base, .. } | Step::Cell { base, .. }) => written(ctx, &base)?,
+            None => continue,
+        };
+        if asked.steps > 0 && crate::call::converts_as_is(ctx, &base, &asked_at)? {
+            return Ok(Some(Kind::MendArray {
+                taken,
+                at: asked_at,
+            }));
+        }
+    }
     // No one token covers what is asked: the pieces are mended first.
     Ok(pieces
         .iter()

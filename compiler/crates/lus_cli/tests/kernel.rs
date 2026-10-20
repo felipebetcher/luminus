@@ -1483,6 +1483,25 @@ fn a_file_that_indexes_reaches_memory_with_no_name_in_scope() {
     assert_eq!(codes, vec!["LUS1004".to_string()]);
 }
 
+/// A range at an `at_offset`, cut by hand at `k`, is given back whole: the
+/// checker mends the two pieces at the range they were cut from, though no
+/// token covers the array around it (`lang.md` 4.6).
+#[test]
+fn a_range_based_at_an_offset_is_mended_where_it_is_asked() {
+    accepted_over_the_library(
+        "range_mended_at_an_offset",
+        "(Ref, Access, Part, at_offset) = std.memory;\n\
+         memory = std.memory;\n\
+         pub again = tracked function (\n\
+         \x20   T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat, m: Nat, k: Nat, within: Le(k, m),\n\
+         \x20   x: 0 Array(T, m), p: Part,\n\
+         \x20   left: Access(at_offset(at, i, count = m), x, p),\n\
+         ) -> (left) {\n\
+         \x20   (left = front, right = rest) = memory.cut(at = at_offset(at, i, count = m), cells = x, part = p, k = k, access = left);\n\
+         };\n",
+    );
+}
+
 /// The access to an array of arrays is given back as it was after a read
 /// inside one of its cells: the cell still holds the value the content was
 /// brought to, so the mend gives the content as it was cut, whether the
