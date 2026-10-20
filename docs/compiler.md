@@ -211,7 +211,7 @@ is the goal is the proof.
 |---|---|---|
 | `Le`, `Lt`, `Eq` over numbers, parts and sizes, and `Not` of one (3.1) | `lus_core::arith::translate` reads the problem; `lus_decide::omega` and `fourier` search | the certificate with the problem it was found for |
 | `Eq(T, ..)` at another `T` (3.2) | `lus_decide::closure`, then `proof` | a term of `trans`, `sym` and `cong` |
-| `Full(content)`, contents of arrays (3.1) | `lus_decide::cells`, `full` | a term over lemmas of the prelude |
+| `Full(content)`, contents of arrays (3.1) | `lus_decide::contents`, `full` | a term over lemmas of the prelude |
 | `Filled(value)` (3.1) | `lus_core::filled` | a term: lemmas of the prelude, `held` of a value in hand, computation |
 | `NoSize(T)` (3.3) | `lus_core::check::nosize` | a term: `.Refl` where `size(T)` computes to 0, or a fact in scope read at the arguments that make `T` |
 | `Lex` (2.8) | one of its two cases | a term: the constructor of the case and its proof |
@@ -739,7 +739,7 @@ a rule of the language.
 | Depth of the fields of a record read for hypotheses | 3 | `lus_elab::hypotheses` | deeper fields are not read, and the error of the hole says so in a note |
 | Work of the Omega search | 100,000,000 facts read | `lus_decide::omega` | LUS9003 |
 | Work of the search over rationals | 10,000,000 facts read | `lus_decide::fourier` | LUS9003 |
-| Splits on an undecided index in one content | 8 | `lus_decide::cells` | LUS9006 at a read |
+| Splits on an undecided index in one content | 8 | `lus_decide::contents` | LUS9006 at a read |
 | Builds nested in one request for a token | 8 | `lus_elab::tokens` | LUS9006 |
 | Moves written for one statement | 64 | `lus_elab::moves` | the request is the error it would be with no move, with a note that says the limit was met; a fact of two tokens left unstated is LUS9006. Freeing a block of more than about 40 full cells meets LUS9002 first |
 | Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |

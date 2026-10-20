@@ -1009,13 +1009,12 @@ fn coins(p: &mut Prelude) -> (TypeConId, GlobalId) {
     (coin, join)
 }
 
-/// [`answers`] with the table of actions the checker fills over `globals`.
+/// [`answers`], with the actions the checker finds over `globals` written to
+/// the signature.
 fn acting(cx: &mut Cx, add: GlobalId, globals: &[GlobalId]) -> CheckInfo {
-    let mut info = answers(cx, add);
-    info.action = vec![false; cx.signature().global_count() as usize];
+    let info = answers(cx, add);
     for id in globals {
-        lus_core::check::action::fill_actions(cx, &[*id], &mut info)
-            .unwrap_or_else(|error| panic!("{error}"));
+        lus_core::check::action::fill_actions(cx, &[*id]).unwrap_or_else(|error| panic!("{error}"));
     }
     info
 }

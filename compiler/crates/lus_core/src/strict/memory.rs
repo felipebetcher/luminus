@@ -534,9 +534,12 @@ impl Run<'_, '_> {
         }
     }
 
-    /// The type of the elements of an array type and its length, a number
-    /// the run knows.
-    fn empty_cells(&self, ty: &Value) -> Result<(Value, usize), Stop> {
+    /// An array that is `.Uninit` is `[.Uninit; n]` wherever a place inside
+    /// it is asked (`lang.md` 2.10): its elements, each empty, of the element
+    /// type and the length its type names. So a write at an index runs after
+    /// the array moved out, and in the cell of an `alloca`. A length that is
+    /// no number is a cell the checker did not prove.
+    fn empty_elements(&self, ty: &Value) -> Result<(Value, usize), Stop> {
         let Value::Array(parts) = force(self.cx, ty.clone())? else {
             return Err(Stop::Core(CoreError::Malformed));
         };
@@ -739,7 +742,7 @@ impl Run<'_, '_> {
                 // the cell of an `alloca`, written cell by cell (`lang.md`
                 // 2.10, 4.2).
                 (Some(None), Step::Element(_) | Step::Range(..)) => {
-                    let (elem, count) = self.empty_cells(&ty)?;
+                    let (elem, count) = self.empty_elements(&ty)?;
                     self.put(
                         cell,
                         &path,

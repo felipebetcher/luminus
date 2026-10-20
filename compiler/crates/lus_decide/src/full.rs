@@ -3,7 +3,7 @@
 //!
 //! The goal holds when the steps of the contents, and then the closure over
 //! the `Eq` hypotheses in scope, bring the content to a constructor `.Init`
-//! ([`cells::full_cell`]). The proof is then the one constructor of `Full`,
+//! ([`contents::full_content`]). The proof is then the one constructor of `Full`,
 //! `.Full(v): Full(.Init(v))`, carried along the equation the steps proved by
 //! `cast` of the prelude. So what comes out is a term the core types like any
 //! other, and nothing here is trusted.
@@ -15,7 +15,7 @@ use lus_core::quote::{QuoteMode, quote_at};
 use lus_core::term::{Binder, Term, Written};
 use lus_core::value::Value;
 
-use crate::cells::{self, Scope};
+use crate::contents::{self, Scope};
 
 /// The type `T` and the content `c` of a goal `Full(T, c)`, or `None` when
 /// the type is no such goal.
@@ -48,7 +48,7 @@ pub fn decide(
     let Some((ty, content)) = full_goal(cx, goal)? else {
         return Ok(None);
     };
-    let Some((value, same)) = cells::full_cell(cx, scope, &content)? else {
+    let Some((value, same)) = contents::full_content(cx, scope, &content)? else {
         return Ok(None);
     };
     Ok(Some(Found {

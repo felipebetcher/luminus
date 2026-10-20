@@ -180,6 +180,26 @@ sum = total();
 }
 
 #[test]
+fn a_write_at_an_index_of_an_array_moved_out_is_computed_again() {
+    // The array moved out is `.Uninit`, and a write at an index reads it as
+    // `[.Uninit; 3]` (`lang.md` 2.10).
+    let text = "memory = std.memory;
+
+refill = function () -> const u64 {
+    cells: Array(u64, 3) = [1, 2, 3];
+    memory.move_out(at = cells.ref, full = .Full(_));
+    memory.write_at(at = cells.ref, i = 0, value = 7);
+    memory.write_at(at = cells.ref, i = 1, value = 8);
+    mut cells[2] = 9;
+    cells[0] ^ cells[1] ^ cells[2]
+};
+
+mixed = refill();
+";
+    assert_eq!(through_the_kernel("refill", text), Ok(()));
+}
+
+#[test]
 fn a_local_with_an_address_is_written_whole_and_read() {
     let text = "bump = function (n: const u64) -> const u64 {
     cell: u64 = n;

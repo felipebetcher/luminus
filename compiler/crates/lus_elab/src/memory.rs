@@ -1803,7 +1803,7 @@ struct KnownAt {
 /// constructor as it stands, or the steps reach none.
 fn content_at_index(ctx: &mut Ctx, made: &Applied, origin: Origin) -> Elab<Option<KnownAt>> {
     let builtins = *ctx.cx().signature().builtins();
-    let Some(names) = lus_decide::cells::ContentNames::from_builtins(&builtins) else {
+    let Some(names) = lus_decide::contents::ContentNames::from_builtins(&builtins) else {
         return Ok(None);
     };
     // The content is read off what the read asks to be full, so it is the
@@ -1822,8 +1822,8 @@ fn content_at_index(ctx: &mut Ctx, made: &Applied, origin: Origin) -> Elab<Optio
     let found = {
         let mut locals = ctx.scope_locals();
         let (cx, levels) = ctx.core_mut();
-        let mut scope = lus_decide::cells::Scope::new(cx, &names, levels, &mut locals, &facts)?;
-        lus_decide::cells::full_cell(cx, &mut scope, &held)?
+        let mut scope = lus_decide::contents::Scope::new(cx, &names, levels, &mut locals, &facts)?;
+        lus_decide::contents::full_content(cx, &mut scope, &held)?
     };
     let Some((value, steps)) = found else {
         return Ok(None);
@@ -1858,11 +1858,11 @@ fn known_at_index(
     };
     // trans(Content(T), .Init(got), content, .Init(v), same, steps)
     let elem = known.elem.clone();
-    let cell_ty = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
+    let content_ty = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
     let read = Value::Ctor(init, Rc::from(vec![elem.clone(), Value::var(got)]));
     let value = Value::Ctor(init, Rc::from(vec![elem, known.value.clone()]));
     let mut terms = Vec::with_capacity(6);
-    for part in [&cell_ty, &read, &known.held, &value] {
+    for part in [&content_ty, &read, &known.held, &value] {
         terms.push(ctx.quote(part)?);
     }
     terms.push(var(ctx, same, origin)?);
@@ -1870,7 +1870,7 @@ fn known_at_index(
     let head = ctx.add(Term::Global(trans), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let joined = ctx.add(Term::App(head, range), origin);
-    let joined_ty = Value::TypeCon(eq, Rc::from(vec![cell_ty, read, value]));
+    let joined_ty = Value::TypeCon(eq, Rc::from(vec![content_ty, read, value]));
     let ty = ctx.quote(&joined_ty)?;
     let here = ctx.locals_len();
     let defs = ctx.cx().def_count();
@@ -2002,14 +2002,15 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
         let proof = Value::Ctor(full_of, Rc::from(vec![cell, value, filled]));
         return ctx.unify(origin, &proof, &unknown);
     }
-    let names = lus_decide::cells::ContentNames::from_builtins(ctx.cx().signature().builtins());
+    let names = lus_decide::contents::ContentNames::from_builtins(ctx.cx().signature().builtins());
     let (found, limit, failed) = match names {
         Some(names) => {
             let mut facts = hypotheses_in_scope(ctx)?;
             facts.extend(length_of_cells(ctx, made, origin)?);
             let mut locals = ctx.scope_locals();
             let (cx, levels) = ctx.core_mut();
-            let mut scope = lus_decide::cells::Scope::new(cx, &names, levels, &mut locals, &facts)?;
+            let mut scope =
+                lus_decide::contents::Scope::new(cx, &names, levels, &mut locals, &facts)?;
             let found = lus_decide::full::decide(cx, &mut scope, &goal)?;
             let failed = scope.failed_side().map(<[(Value, Value, bool)]>::to_vec);
             (found, scope.limit().map(<[(Value, Value)]>::to_vec), failed)
@@ -2315,7 +2316,7 @@ fn split_too_often(
         let (left, right) = (ctx.show(left, &names), ctx.show(right, &names));
         indices.push(format!("{left} = {right}"));
     }
-    let most = lus_decide::cells::MAX_SPLITS;
+    let most = lus_decide::contents::MAX_SPLITS;
     let last = indices.last().cloned().unwrap_or_default();
     ElabError::of(
         Diagnostic::new(
