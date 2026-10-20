@@ -193,7 +193,7 @@ fn a_function_over_a_mask_in_a_field_is_accepted() {
     );
 }
 
-// ---- the accepted twins -----------------------------------------------------
+// ---- the accepted counterparts ----------------------------------------------
 
 #[test]
 fn a_mask_is_a_binder_and_a_result() {

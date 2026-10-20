@@ -80,7 +80,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn a_half_of_a_whole_stake_is_split_off() {
     let out = passes(
         "a_half_of_a_whole_stake_is_split_off",
-        "pub lend = tracked function (name: Name, stake: Stake(name, 1)) -> (rest: Stake(name, 1/2)) {\n\
+        "pub halve = tracked function (name: Name, stake: Stake(name, 1)) -> (rest: Stake(name, 1/2)) {\n\
          \x20   keep_half(name = name);\n\
          };\n",
     );
@@ -151,7 +151,7 @@ fn a_request_of_any_part_of_a_stake_takes_all_the_parts() {
 fn the_stake_of_another_invariant_is_not_taken() {
     let out = passes(
         "the_stake_of_another_invariant_is_not_taken",
-        "pub lend = tracked function (name: Name, other: Name, mine: Stake(name, 1), theirs: Stake(other, 1/2))\n\
+        "pub halve = tracked function (name: Name, other: Name, mine: Stake(name, 1), theirs: Stake(other, 1/2))\n\
          \x20   -> (rest: Stake(name, 1/2), theirs) {\n\
          \x20   keep_half(name = name);\n\
          };\n",
@@ -193,7 +193,7 @@ fn two_requests_of_any_part_of_a_seen_take_a_half_each() {
 fn a_half_of_a_whole_alloc_is_split_off() {
     let out = passes(
         "a_half_of_a_whole_alloc_is_split_off",
-        "pub lend = tracked function (p: Ref(u64), alloc: Alloc(p)) -> (rest: Alloc(p, part = 1/2)) {\n\
+        "pub halve = tracked function (p: Ref(u64), alloc: Alloc(p)) -> (rest: Alloc(p, part = 1/2)) {\n\
          \x20   keep_alloc(at = p);\n\
          };\n",
     );
@@ -230,7 +230,7 @@ fn more_than_the_part_held_is_refused() {
         "more_than_the_part_held_is_refused",
         "LUS4019",
         "pub extern keep_most: tracked function (name: Name, stake: Stake(name, 3/4));\n\
-         pub lend = tracked function (name: Name, stake: Stake(name, 1/2)) {\n\
+         pub halve = tracked function (name: Name, stake: Stake(name, 1/2)) {\n\
          \x20   keep_most(name = name);\n\
          };\n",
     );

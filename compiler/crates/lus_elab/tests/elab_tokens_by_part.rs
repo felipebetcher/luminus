@@ -64,7 +64,7 @@ fn two_readers_of_one_address_in_one_call_take_a_half_each() {
 fn a_function_keeps_a_half_and_the_caller_reads_with_the_rest() {
     let out = passes(
         "a_function_keeps_a_half_and_the_caller_reads_with_the_rest",
-        "pub lend = function (p: Ref(u64), x: 0 u64, access: Access(p, x)) -> (got: u64, rest: Access(p, x, 1/2)) {\n\
+        "pub halve = function (p: Ref(u64), x: 0 u64, access: Access(p, x)) -> (got: u64, rest: Access(p, x, 1/2)) {\n\
          \x20   keep_half(at = p);\n\
          \x20   value = p.deref;\n\
          \x20   (got = value)\n\
