@@ -4539,7 +4539,8 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   of `a` are numbered by the first and not by the second. `int_mul(x, 0)`
   and `int_div(x, 0)` differ the same way. `nat_op(op, a, b)` at a closed `op` is read as the function `op` names
   (section 2.11): `nat_op(.Add, a, b)` is `add(a, b)`. Any other term of type
-  `Nat` is an atom: `nat(len)`, `length(items)`, a `match` that waits on a
+  `Nat` is read through its definition where conversion reduces it, and is
+  an atom where it is stuck (below): `nat(len)`, `length(items)`, a `match` that waits on a
   scrutinee that is no constructor, a `mul` of two terms that are not literals, a `div` or a `rem` by a term that is not a literal, a `nat_op`
   whose `op` is not closed, a `bitwise`. `Int` is read as `Nat` is, and its
   terms may be below zero: its literals, the negative ones included,
@@ -4558,8 +4559,10 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   quotient (below): `int_div(x, k)` and `int_rem(x, k)` by a literal `k` that
   is not zero, `int_floor(x, m)` and `int_mod(x, m)` by a literal `m` above
   zero. By zero, `int_div(x, 0)` is `0` and `x` is not read, `int_rem(x, 0)`
-  is the term of `x`, and `int_floor(x, 0)` and `int_mod(x, 0)` are atoms, the
-  first of type `Int` and the second of type `Nat`. `int_op(op, x, y)` at a
+  is the term of `x`, and `int_floor(x, 0)` and `int_mod(x, 0)` have no
+  rule: they are read through their definition where `x` is a constructor,
+  and are atoms where it is not, the first of type `Int` and the second of
+  type `Nat`. `int_op(op, x, y)` at a
   closed `op` is read as the function `op` names, as `nat_op` is. `int(x)` of
   an `x` of a signed type of `w` bits is one unknown less `pow2(w - 1)`
   (below). `int(x)` of an `x` of an unsigned type of `w` bits is the term of
@@ -4567,7 +4570,8 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   is the assumption behind that reading. The first asks that the sign and the
   width are closed. The second asks that the sign is closed: where the width
   is not, it is still the term of `nat(x)`, one unknown with no bound. Any
-  other term of type `Int` is an atom, and an atom of type
+  other term of type `Int` is read the same way, an atom where it is stuck,
+  and an atom of type
   `Int` is the difference of two unknowns (below): an `int(x)` whose sign is
   not closed, an `int(x)` of a signed type whose width is not closed, an
   `int_mul` of two terms that are not literals, an
@@ -4598,11 +4602,21 @@ sort, stands for a rational, and a `Part` is one that is above zero.
 
   A term is read by its head as written, before it is computed: a call of a
   function named here is read by the rule of that function, whatever body the
-  function has. Only when no rule fits the head is the term computed, and the
-  result is read if it is a literal, a constructor or a call of a function
-  named here. Otherwise the term is an atom. The arguments of an atom are not
-  read: no unknown is made for what stands inside a call that is not
-  interpreted.
+  function has. Where no rule fits the head, the call is read through its
+  definition wherever conversion reduces it, and this holds of a function
+  named here as of any other. Conversion reduces a call where what its body
+  takes apart is a constructor or a closed value: the call is then what one
+  step of computation gives, and that is read again, by its head. So
+  `int_floor(.NonNeg(y), 0)` is `.NonNeg(div(y, 0))`, which is `0`,
+  `int_floor(.NonNeg(y), .Succ(m))` is `.NonNeg(div(y, .Succ(m)))`,
+  `length(.Cons(x, l))` is one more than `length(l)`, and `mul(.Succ(a),
+  b)` is `add(b, mul(a, b))`. A call is an atom only where it is stuck: its
+  body waits on an argument that is no constructor, as `int_floor(x, 0)` and
+  `length(items)` of variables do. The one exception is `bitwise`, which is
+  never computed: it is an atom wherever its arguments are not all closed
+  numbers (3.2). An atom is the call as it was written. The arguments of an
+  atom are not read: no unknown is made for what stands inside a call that
+  is not interpreted.
 
   Two atoms of one type are the same unknown when they convert, as two calls
   of one function do when their arguments convert. Two `sub`, two `half` and
@@ -4717,8 +4731,9 @@ sets no limit on the work. The compiler has a budget of work, and a hole that
 passes it is refused as a limit of the compiler (LUS9003): it is no third
 outcome of the procedure, and says nothing about the program.
 
-Atoms are opaque, so a counterexample may give `length(items)` and
-`length(.Cons(item, items))` numbers that no list has. The goal is then true
+Atoms are opaque, so with `Eq(items, .Cons(item, tail))` in scope a
+counterexample may give `length(items)` and `length(tail)` numbers that no
+list has: `length(items)` is stuck on `items`, which is no constructor. The goal is then true
 and outside the fragment: the missing fact is a lemma, and once it is in scope
 as a hypothesis the hole closes.
 
