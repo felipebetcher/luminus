@@ -64,6 +64,10 @@ pub(crate) enum Judgment<'f> {
     Splits(&'f [Value]),
     /// That a value of the type holds no code address (2.5, rule 6 of 1.3).
     NoCode,
+    /// That a value of the type holds no action by its type: no code
+    /// address of a function type that takes or gives a value used once
+    /// (rule 6 of 1.3).
+    NoAction,
     /// `depth` (3.6).
     Depth,
     /// `NoMask` (4.8), with the facts the hole reads.
@@ -168,7 +172,10 @@ impl<'f> Walk<'f> {
             ValueKind::Sort(..) => Ok(true),
             // A frame mark is a token with no part, of one frame of one
             // thread, and not in the program (`lang.md` 2.10).
-            ValueKind::Frame(_) => Ok(matches!(self.judgment, Judgment::NoCode | Judgment::Depth)),
+            ValueKind::Frame(_) => Ok(matches!(
+                self.judgment,
+                Judgment::NoCode | Judgment::NoAction | Judgment::Depth
+            )),
             ValueKind::Pi(telescope, closure, _) => {
                 self.function(kernel, cx, &normal, telescope, closure)
             }
@@ -281,7 +288,7 @@ impl<'f> Walk<'f> {
             // A field written `0` is only mentioned, and holds no token.
             Judgment::Splits(_) => written != Written::Ghost,
             // The fields in the program only.
-            Judgment::NoCode => {
+            Judgment::NoCode | Judgment::NoAction => {
                 !matches!(written, Written::Ghost | Written::Tracked)
                     && !matches!(whole, Some(Class::Zero | Class::Tracked))
             }
@@ -351,7 +358,7 @@ impl<'f> Walk<'f> {
                 }
             }
             // A declared type holds no code address.
-            Judgment::NoCode => return Ok(Some(true)),
+            Judgment::NoCode | Judgment::NoAction => return Ok(Some(true)),
             Judgment::Depth => return self.reached(kernel, cx, id, spine).map(|()| Some(true)),
             // A `Mask`, a `RootMask`, an `Above` and an `Opened` are what it
             // looks for. An `Invariant` reaches nothing, and the `Give` and
@@ -489,6 +496,11 @@ impl<'f> Walk<'f> {
             Judgment::NoCode => {
                 Ok(class::kind_of_function(kernel, cx, normal)? != Some(Kind::Runs))
             }
+            // One that runs or is tracked and takes or gives a value used
+            // once is an action by its type, whatever value it is.
+            Judgment::NoAction => Ok(class::kind_of_function(kernel, cx, normal)?
+                == Some(Kind::Erased)
+                || !class::takes_or_gives_once_in(kernel, cx, normal)?),
             // One that is erased or tracked reaches what the types of its
             // binders and its result reach.
             Judgment::Depth => {
@@ -532,7 +544,7 @@ impl<'f> Walk<'f> {
                 (known, forms::splits_of)
             }
             // A type variable holds no code address.
-            Judgment::NoCode => return Ok(true),
+            Judgment::NoCode | Judgment::NoAction => return Ok(true),
             // Nothing computes it: its depth is an atom of 3.1.
             Judgment::Depth => {
                 if let Some(depth) = kernel.signature.builtins().depth {

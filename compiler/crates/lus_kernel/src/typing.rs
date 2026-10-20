@@ -212,6 +212,13 @@ impl Context {
         self
     }
 
+    /// Whether the local at `lvl` is held at `0` though its type may be in
+    /// the program: a binding written `0`, or a name a pattern binds from a
+    /// field that is erased or in an erased position.
+    pub(crate) fn zero_at(&self, lvl: Lvl) -> bool {
+        self.zero.get(lvl.0 as usize) == Some(&true)
+    }
+
     /// Whether the local at `lvl` is held in the program: no binder written
     /// `0`, no key's closed stand-in, no erased function's parameter, and a
     /// type that is in the program (`lang.md` 1.2, 2.10). Its value is then
@@ -562,6 +569,14 @@ fn type_of_term(
         },
         Term::Global(id) => {
             ending::mention_in(kernel, cx, id, at)?;
+            if cx.position() != Position::Erased && kernel.in_const == 0 {
+                let global = kernel.global;
+                kernel
+                    .running_mentions
+                    .entry(global)
+                    .or_default()
+                    .insert((id, term));
+            }
             global_type(kernel, id, at)
         }
         Term::TypeCon(id) => type_con_type(kernel, id, at),
@@ -2180,7 +2195,10 @@ fn const_type(
 ) -> Result<Value, Refusal> {
     // The checker runs the term as the program would, so a call that is no
     // term stands in it (`lang.md` 2.15, rule 6 of 1.3).
-    let ty = type_of(kernel, &cx.with_position(Position::Runtime), written)?;
+    kernel.in_const = kernel.in_const.saturating_add(1);
+    let ty = type_of(kernel, &cx.with_position(Position::Runtime), written);
+    kernel.in_const = kernel.in_const.saturating_sub(1);
+    let ty = ty?;
     check(kernel, cx, form, &ty)?;
     if let (Some(Term::Var(term)), Some(Term::Var(carried))) =
         (kernel.store.term(written), kernel.store.term(form))
@@ -2586,7 +2604,7 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
     let body_cx = inner.push_as(local, closedness);
     // A loop that is an action never unfolds (rule 6 of `lang.md` 1.3). It
     // is said before its body is read, since a loop inside it may call it.
-    if !function && action::loop_acts(kernel, cx, data.body, &pi)? {
+    if !function && action::loop_acts(kernel, cx, &body_cx, data.body, &pi)? {
         kernel.action_loops.insert(id);
     }
     check(kernel, &body_cx, data.body, &result)?;

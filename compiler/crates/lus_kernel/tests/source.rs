@@ -1652,3 +1652,23 @@ uses = function (n: u64) -> (k: u64, same: Eq(n, n)) {
 ";
     assert_eq!(kernel_says_of_own(text, &["uses"]), Vec::new());
 }
+
+#[test]
+fn a_definition_that_hands_an_action_to_a_call_is_an_action() {
+    // Rule 6 of `lang.md` 1.3, read as 2.8 reads what may not end: a body
+    // that mentions an action where it runs calls one, at the head of a
+    // call or not. `boxed` binds a local with an address, so it is an
+    // action. `bound` and `nested` hand it to `twice`, which calls it, so
+    // both are actions too, and the table the checker gives says so.
+    let text = "\
+memory = std.memory;
+(Ref, Access) = std.memory;
+pub boxed = function (a: u64) -> u64 { c: u64 = a; p = c.ref; p.deref };
+pub twice = function (f: function (x: u64) -> u64, n: u64) -> u64 { f(x = f(x = n)) };
+pub id = function (v: u64) -> u64 { v };
+pub bound = function (a: u64) -> u64 { y = twice(f = boxed, n = a); y };
+pub nested = function (a: u64) -> u64 { id(v = twice(f = boxed, n = a)) };
+";
+    let names = ["boxed", "twice", "id", "bound", "nested"];
+    assert_eq!(kernel_says_of_own(text, &names), Vec::new());
+}
