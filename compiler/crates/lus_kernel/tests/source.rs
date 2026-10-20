@@ -1554,3 +1554,28 @@ pub fits = function (T: Type, items: List(T), len: u64, cap: u64, bigger: u64,
 ";
     assert_eq!(kernel_says_of_own(text, &["fits"]), Vec::new());
 }
+
+#[test]
+fn a_depth_is_computed_wherever_it_stands_in_a_goal() {
+    // `lang.md` 3.6: outside `Lt(depth(P), level)`, `depth(P)` is `0` when
+    // `P` reaches no bound, that bound when it reaches one, and the larger
+    // of the bounds when it reaches several, an unknown tied to each pair by
+    // two guarded facts. On a type variable it is an atom, which the fact
+    // in scope speaks of.
+    let text = "\
+(Trade) = std.trade;
+Two = tracked type { Two(a: Trade(Unit, Unit, 3), b: Trade(Unit, Unit, 9)) };
+Three = tracked type {
+    Three(a: Trade(Unit, Unit, 2), b: Trade(Unit, Unit, 7), c: Trade(Unit, Unit, 5))
+};
+One = tracked type { One(a: Trade(Unit, Unit, 4)) };
+both = function (n: Nat) -> Le(depth(Two), 9) { _ };
+three = function (n: Nat) -> Eq(depth(Three), 7) { _ };
+single = function (n: Nat) -> Eq(depth(One), 4) { _ };
+none = function (n: Nat) -> Eq(depth(Unit), 0) { _ };
+sum = function (n: Nat) -> Le(add(depth(Two), depth(One)), 13) { _ };
+generic = function (T: tracked Type, deep: Lt(depth(T), 5)) -> Le(depth(T), 4) { _ };
+";
+    let names = ["both", "three", "single", "none", "sum", "generic"];
+    assert_eq!(kernel_says_of_own(text, &names), Vec::new());
+}

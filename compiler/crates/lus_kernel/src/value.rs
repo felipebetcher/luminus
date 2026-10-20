@@ -68,6 +68,12 @@ impl Reach {
         }
     }
 
+    /// True when every variable mentioned is one of the first `depth`
+    /// variables of a context, and no variable of a closure is.
+    pub fn within(self, depth: Lvl) -> bool {
+        self.context <= depth.0 && self.closures.is_none()
+    }
+
     /// False when no variable that `map` binds is mentioned. True says
     /// nothing, as for one variable.
     pub fn may_mention_any<T>(self, map: &BTreeMap<Lvl, T>) -> bool {
