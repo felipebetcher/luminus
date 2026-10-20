@@ -1277,6 +1277,63 @@ fn the_hypotheses_of_a_hole_of_function_type_stand_under_the_locals_alone() {
 /// file `main.lus` holding `text`, checked with the library of the
 /// repository.
 fn through_the_checker(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
+    over_the_library(name, text, |run| {
+        let globals: Vec<GlobalId> = run
+            .declared()
+            .iter()
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .collect();
+        let ctx = run.ctx();
+        let cx = ctx.cx();
+        // `self` is the name of the value of a some-type (`lang.md` 2.3).
+        let some_value = |name| ctx.text_of(name) == SOME_VALUE;
+        // Each definition named `main` is the `main` of its program
+        // (`lang.md` 4.2).
+        let mains: Vec<GlobalId> = run
+            .definitions()
+            .iter()
+            .filter(|defined| ctx.text_of(defined.name) == "main")
+            .map(|defined| defined.global)
+            .collect();
+        lus_kernel::check_program(
+            cx.store(),
+            cx.signature(),
+            run.check_info(),
+            &globals,
+            &some_value,
+            &mains,
+        )
+    })
+}
+
+/// The problem the kernel reads for each certificate of the definition
+/// `definition` of a program the checker accepts with no error, as
+/// [`through_the_checker`] checks it. No certificate is run.
+fn kernel_readings(name: &str, text: &str, definition: &str) -> Vec<Option<Problem>> {
+    over_the_library(name, text, |run| {
+        let ctx = run.ctx();
+        let cx = ctx.cx();
+        let Some(global) = run
+            .definitions()
+            .iter()
+            .find(|defined| ctx.text_of(defined.name) == definition)
+            .map(|defined| defined.global)
+        else {
+            panic!("the program defines no `{definition}`");
+        };
+        let mut kernel = Kernel::new(cx.store(), cx.signature(), run.check_info());
+        lus_kernel::arith::readings_of(&mut kernel, global)
+    })
+}
+
+/// `then` of the elaboration of the file `main.lus` holding `text`, over the
+/// library of the repository. The checker accepts it with no error, or the
+/// test stops.
+fn over_the_library<T: Send>(
+    name: &str,
+    text: &str,
+    then: impl FnOnce(&lus_elab::Elaboration) -> T + Send,
+) -> T {
     let repo = lus_testkit::repo_root();
     let dir = std::env::temp_dir().join(format!("lus-kernel-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -1304,31 +1361,7 @@ fn through_the_checker(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
         );
         assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
         assert!(passes.is_empty(), "{passes:?}");
-        let globals: Vec<GlobalId> = run
-            .declared()
-            .iter()
-            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
-            .collect();
-        let ctx = run.ctx();
-        let cx = ctx.cx();
-        // `self` is the name of the value of a some-type (`lang.md` 2.3).
-        let some_value = |name| ctx.text_of(name) == SOME_VALUE;
-        // Each definition named `main` is the `main` of its program
-        // (`lang.md` 4.2).
-        let mains: Vec<GlobalId> = run
-            .definitions()
-            .iter()
-            .filter(|defined| ctx.text_of(defined.name) == "main")
-            .map(|defined| defined.global)
-            .collect();
-        lus_kernel::check_program(
-            cx.store(),
-            cx.signature(),
-            run.check_info(),
-            &globals,
-            &some_value,
-            &mains,
-        )
+        then(&run)
     });
     let _ = std::fs::remove_dir_all(&dir);
     answer
@@ -1402,6 +1435,72 @@ g = function (n: Nat) -> Nat {
 };
 ";
     assert_eq!(through_the_checker("hole-under-self", text), Ok(()));
+}
+
+#[test]
+fn a_product_with_no_literal_side_is_one_atom_to_both_checkers() {
+    // Neither side of `mul(.Succ(k1), s)` is a literal, so the call is one
+    // atom whatever the body of `mul` gives, and so is `mul(k1, s)`
+    // (`lang.md` 3.1). `step` ties the two, and `room` with `step` gives the
+    // goal.
+    let text = "\
+pub f = function (k1: Nat, s: Nat, at: Nat, n: Nat, room: Le(add(at, mul(.Succ(k1), s)), n), step: Eq(mul(.Succ(k1), s), add(s, mul(k1, s)))) -> Le(add(at, s), n) {
+    _
+};
+";
+    assert_eq!(through_the_checker("product-atom", text), Ok(()));
+}
+
+#[test]
+fn pow2_of_a_width_that_is_not_closed_is_one_atom_to_both_checkers() {
+    // `pow2(w)` is a closed number at a closed `w` and one atom at any other
+    // (`lang.md` 3.1): `pow2(.Succ(k))` is not read through the sum its body
+    // computes to, inside a `.Succ` or as a side of its own.
+    let text = "\
+pub alone = function (k: Nat, n: Nat, h: Le(pow2(.Succ(k)), n)) -> Le(pow2(.Succ(k)), n) {
+    _
+};
+
+pub under_succ = function (k: Nat, n: Nat, h: Lt(pow2(.Succ(k)), n)) -> Le(.Succ(pow2(.Succ(k))), n) {
+    _
+};
+
+pub closed = function (n: Nat, h: Le(pow2(add(2, 1)), n)) -> Le(8, n) {
+    _
+};
+";
+    assert_eq!(through_the_checker("pow2-atom", text), Ok(()));
+}
+
+#[test]
+fn the_kernel_reads_a_named_function_that_no_rule_fits_as_one_atom() {
+    // A call of a function the table of 3.1 names is read by its rule, and
+    // is one atom where no rule fits: its body is never read (`lang.md`
+    // 3.1). Read through their bodies, `mul(.Succ(k), s)` would be
+    // `add(s, mul(k, s))`, three unknowns, and `pow2(.Succ(k))` twice the
+    // unknown `pow2(k)`. As atoms each problem is the atom `x` and `n`:
+    // `n - x >= 0` from `h`, and `x - n - 1 >= 0` from the negated goal.
+    let text = "\
+pub product = function (k: Nat, s: Nat, n: Nat, h: Le(mul(.Succ(k), s), n)) -> Le(mul(.Succ(k), s), n) {
+    _
+};
+
+pub power = function (k: Nat, n: Nat, h: Le(pow2(.Succ(k)), n)) -> Le(pow2(.Succ(k)), n) {
+    _
+};
+";
+    let atom_and_n = Problem {
+        unknowns: 2,
+        facts: vec![
+            linear_of(0, &[(0, -1), (1, 1)]),
+            linear_of(-1, &[(0, 1), (1, -1)]),
+        ],
+        ..Problem::new()
+    };
+    for definition in ["product", "power"] {
+        let read = kernel_readings("named-atom", text, definition);
+        assert_eq!(read, vec![Some(atom_and_n.clone())], "{definition}");
+    }
 }
 
 // ---- Objective ------------------------------------------------------------------------

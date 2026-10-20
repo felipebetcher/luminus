@@ -1,0 +1,26 @@
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = const 5
+    v1 = call main_dlast(v0)
+    callsymbol exit(v1)
+    unreachable
+}
+
+function main_dlast(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = alloca i64, v0
+    v2 = const 1
+    v3 = int subnuw i64 v0, v2
+    v4 = const 9
+    v5 = elemaddr inbounds v1, i64, v3
+    store v5, v4
+    v6 = const 1
+    v7 = int subnuw i64 v0, v6
+    v8 = elemaddr inbounds v1, i64, v7
+    v9 = load v8 : i64
+    return v9
+}
+
+main = main_dmain

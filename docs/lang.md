@@ -3528,8 +3528,13 @@ of `e`, as it keeps a closed `Nat` in binary, and never makes its `n` cells. A
 e))` otherwise, one copy at a time. `length` of it is `n`, and `content_at` of
 it at a closed index is `e` below `n` and `.Uninit` from `n` on, each in one
 step. Two of them are equal where their counts are the same and their copies
-are equal, which is read off the calls before either is unfolded. So a local
-`[0; 100000]` costs the checker what `[0; 4]` does.
+are equal, which is read off the calls before either is unfolded. A write at a
+closed index over one, `update(c, i, v)`, is kept as that call too, and so is a
+write over such a write: `length` of it is the count, and `content_at` of it at
+a closed index is the last content written there, or the copy where nothing
+was, and `.Uninit` from the count on. `contents` of a repeat is the repeat of
+the copy as `.Init`. So a local `[0; 100000]` written at its last cell costs
+the checker what `[0; 4]` does.
 
 **`.Uninit`** is the content of an empty cell (section 2.10): a constructor of
 `Content(T)`, found by the expected type. It is written in types and in
@@ -3574,7 +3579,7 @@ kept in binary too. Its functions are definitions of the prelude:
 The names the checker treats specially are the definitions of `prelude.lus`,
 `machine.lus` and `memory.lus` themselves: `Nat`, `add`, `sub`, `half`, `pow2`,
 `mul`, `div`, `rem`, `Int` with its functions and orders, `nat`, `int`, `Eq`,
-`Le`, `Lt`, `Not`, `List`, `length`, `replicate`, `content_at`, `Acc`, `wf_nat`, `Full`, `Part` with its
+`Le`, `Lt`, `Not`, `List`, `length`, `replicate`, `update`, `contents`, `content_at`, `Acc`, `wf_nat`, `Full`, `Part` with its
 functions and orders, `size`, `align`, and the externs of `machine.lus` that
 compute. A local definition with one of those names is just another function,
 and an atom.
