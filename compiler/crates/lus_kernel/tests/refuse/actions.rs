@@ -646,6 +646,77 @@ fn a_loop_that_names_an_action_where_it_runs_is_an_action() {
     tk.refused(f, Why::Mismatch);
 }
 
+/// How a definition uses `holds = (run = noisy)`, a constant that holds the
+/// name of an action in a field.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Uses {
+    /// `calls = function (n: u64) -> u64 { holds.run(n) }`.
+    Calls,
+    /// `hands = function (n: u64) -> u64 { pass(holds, n) }`, with `pass =
+    /// function (o: (run: function (x: u64) -> u64), n: u64) -> u64 { n }`.
+    Hands,
+}
+
+/// A definition that uses `holds` as `uses` says, in the table of actions
+/// when `listed` says so. A projection of a closed value is read where it
+/// reduces: `holds.run` is `noisy` there, so a call of it mentions `noisy`
+/// where it runs. `holds` given along holds `noisy` in a field, which runs
+/// nothing (rule 6 of `lang.md` 1.3).
+fn using_a_constant(uses: Uses, listed: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let noisy = word_function(&mut tk, true);
+    let record_ty = |tk: &mut Tk| {
+        let x = tk.plain("x", u64);
+        let run_ty = tk.t.b.pi(&[x], u64);
+        let run = tk.plain("run", run_ty);
+        tk.t.b.tuple_ty(&[run])
+    };
+    let ty = record_ty(&mut tk);
+    let named = tk.t.b.global(noisy);
+    let value = tk.t.b.tuple(ty, &[named]);
+    let ty = record_ty(&mut tk);
+    let holds = tk.define("holds", ty, value, Kind::Runs);
+    let n = tk.plain("n", u64);
+    let user = match uses {
+        Uses::Calls => {
+            let base = tk.t.b.global(holds);
+            let run = tk.t.b.proj(base, 0, "run");
+            let arg = tk.var(0);
+            let body = tk.t.b.app(run, &[arg]);
+            tk.function("calls", &[n], u64, body, Kind::Runs)
+        }
+        Uses::Hands => {
+            let o_ty = record_ty(&mut tk);
+            let o = tk.plain("o", o_ty);
+            let m = tk.plain("m", u64);
+            let given = tk.var(0);
+            let pass = tk.function("pass", &[o, m], u64, given, Kind::Runs);
+            let (record, arg) = (tk.t.b.global(holds), tk.var(0));
+            let body = tk.call(pass, &[record, arg]);
+            tk.function("hands", &[n], u64, body, Kind::Runs)
+        }
+    };
+    if listed {
+        tk.action(user);
+    }
+    (tk, user)
+}
+
+#[test]
+fn a_definition_that_calls_a_field_of_a_constant_holding_an_action_is_an_action() {
+    using_a_constant(Uses::Calls, true).0.accepted();
+    let (tk, calls) = using_a_constant(Uses::Calls, false);
+    tk.refused_for(calls, Why::Actions(calls));
+}
+
+#[test]
+fn a_definition_that_hands_a_constant_holding_an_action_along_is_no_action() {
+    using_a_constant(Uses::Hands, false).0.accepted();
+    let (tk, hands) = using_a_constant(Uses::Hands, true);
+    tk.refused_for(hands, Why::Actions(hands));
+}
+
 /// A loop over a number is a function of its states: it unfolds, and what
 /// it gives is the state it was started with.
 #[test]

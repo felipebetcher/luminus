@@ -6,6 +6,10 @@
 //! written `0`. The name of a definition given as a field of a constructor
 //! or a tuple is held there and runs nothing, as in an instance of a trait.
 //!
+//! A projection of a closed value is read through where it reduces: the
+//! name it gives is mentioned where the projection stands. A name held in a
+//! field that is not projected there runs nothing.
+//!
 //! The positions are read off the terms: the type of a global or of a
 //! constructor called is in the signature, and the type of a function
 //! written in place, of a loop or of a local is in the term that binds it.
@@ -168,7 +172,21 @@ pub(crate) fn mentions(
                     }
                 }
             }
-            Term::Proj(base, _, _) => todo.push((base, scope)),
+            Term::Proj(base, _, _) => {
+                // A projection of a closed value reduces to what the value
+                // holds there, as 3.1 reads a closed call and rule 6 a
+                // closed argument: `ops.run`, with `ops = .Ops(run =
+                // boxed)`, is a mention of `boxed` where it stands.
+                if closed_path(kernel, at) {
+                    let value = eval(kernel, &Env::new(), at)?;
+                    if let ValueKind::Global(id, spine) = whnf(kernel, &value)?.kind()
+                        && spine.is_empty()
+                    {
+                        found.globals.insert(*id);
+                    }
+                }
+                todo.push((base, scope));
+            }
             // The checker runs the term of a `const`: the body holds its
             // value form only (2.15).
             Term::Const(_, form) => todo.push((form, scope)),
@@ -205,6 +223,19 @@ pub(crate) fn mentions(
         }
     }
     Ok(found)
+}
+
+/// True when `term` is a projection, or a projection of one and so on, of
+/// a global: a closed value, which evaluates in no scope.
+fn closed_path(kernel: &Kernel, term: TermId) -> bool {
+    let mut at = term;
+    loop {
+        match kernel.store.term(at) {
+            Some(Term::Proj(base, _, _)) => at = base,
+            Some(Term::Global(_)) => return true,
+            _ => return false,
+        }
+    }
 }
 
 /// The scope with the binders of `telescope` bound after it, each with its
