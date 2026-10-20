@@ -53,6 +53,23 @@ pub fn settle(ctx: &mut Ctx, table: &mut Table) -> Elab<BTreeSet<Origin>> {
     Ok(kept)
 }
 
+/// A `const` whose term is closed and holds no unknown, computed where it
+/// stands. Its value is the one the end of the definition would give, and
+/// what reads the `const` after it knows it there: a read of a cell of an
+/// array it fills takes the cell apart by its value (`lang.md` 2.10, 2.15).
+/// Any other waits for the end of the definition. True when it was computed.
+pub fn settle_now(ctx: &mut Ctx, site: &ConstSite) -> Elab<bool> {
+    let depth = ctx.depth();
+    let term = zonk(ctx.cx_mut(), depth, site.term)?;
+    if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some()
+        || !strict::variables_named(ctx.cx(), term)?.is_empty()
+    {
+        return Ok(false);
+    }
+    let kept = settle_one(ctx, &mut Table::new(), site)?;
+    Ok(kept.is_none())
+}
+
 /// One `const`, in its own scope.
 fn settle_one(ctx: &mut Ctx, table: &mut Table, site: &ConstSite) -> Elab<Option<Origin>> {
     // A key given inside the term is computed first, so that the term holds

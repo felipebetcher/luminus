@@ -1350,6 +1350,24 @@ fn a_const_array_is_named_as_the_contents_of_its_cells() {
     );
 }
 
+/// A `const` whose term is closed is computed where it stands, so a read
+/// of the local it fills knows its value there: the copy of the array and
+/// the read of a cell take it apart by that value (`lang.md` 2.10, 2.15).
+#[test]
+fn a_const_array_is_read_where_it_is_computed() {
+    accepted_over_the_library(
+        "const_array_read",
+        "(Ref) = std.memory;\n\
+         (Host, exit) = std.effects;\n\
+         make = function () -> Array(u64, 4) { [7; 4] };\n\
+         copied = function (host: Host) -> (host) { data: Array(u64, 4) = const make(); x = data; };\n\
+         main = function (host: Host) -> (host) {\n\
+         \x20   data: Array(u64, 4) = const make();\n\
+         \x20   exit(status = data[3]);\n\
+         };\n",
+    );
+}
+
 /// The default of a binder goes in where the statement of its call ends,
 /// after the hypothesis that answers a proposition of the call fixed the
 /// binder: `k` makes `n` 5, and the default 0 is not taken (`lang.md` 2.3).

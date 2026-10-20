@@ -1064,7 +1064,7 @@ fn constant(
     let (node, value) = ctx.fresh_term_meta(&ty, origin)?;
     let loc = ctx.expr_loc(expr);
     let inner_origin = ctx.origin_of_expr(inner);
-    ctx.note_const(crate::ctx::ConstSite {
+    let site = crate::ctx::ConstSite {
         scope: ctx.scope(),
         loc,
         inner: inner_origin,
@@ -1073,7 +1073,10 @@ fn constant(
         node,
         ty: ty.clone(),
         kind: crate::ctx::ConstKind::Written,
-    });
+    };
+    if !crate::constant::settle_now(ctx, &site)? {
+        ctx.note_const(site);
+    }
     Ok((node, ty))
 }
 
