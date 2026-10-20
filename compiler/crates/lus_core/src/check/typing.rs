@@ -1581,9 +1581,10 @@ pub struct Entered {
     pub defs: u32,
     /// How many binders `Locals` held before the branch.
     pub locals: usize,
-    /// The fields the branch brought into scope, in order, each with its
-    /// class at the instance the scrutinee's type gives (`lang.md` 1.3,
-    /// rule 2).
+    /// The fields the branch brought into scope, in order, each with the
+    /// class it is held at: the table of `lang.md` 2.4 at the class the
+    /// scrutinee's type gives it, each field read at the instance that type
+    /// gives (`lang.md` 1.3, rule 2).
     pub fields: Vec<(Lvl, Class)>,
     /// The mark written on each of those fields, in the same order. The
     /// class a field is held at is read off it, its type and the class the
@@ -1679,6 +1680,8 @@ struct Subject {
     written: Value,
     /// The same, forced: a `TypeCon` or a `TupleTy`.
     forced: Value,
+    /// The class its type gives it, which its fields are held in.
+    holder: Class,
     /// The type the `match` names, which a constructor branch has to agree
     /// with.
     type_con: Option<TypeConId>,
@@ -1717,9 +1720,14 @@ fn open_branch(
         Some(Term::Var(ix)) => Lvl::of_index(outer, ix).is_some_and(|own| variable != Some(own)),
         _ => false,
     };
+    // The fields are held by the table of `lang.md` 2.4, at the class the
+    // type of the scrutinee gives it: none of a value out of the program is
+    // held in it.
+    let holder = class_at(cx, locals, Written::None, &written)?;
     let subject = Subject {
         written,
         forced,
+        holder,
         type_con: data.type_con,
         origin: cx.store().origin(data.scrutinee).unwrap_or(Origin::CHECKER),
     };
@@ -2037,7 +2045,7 @@ fn ctor_branch(
     let mut fields = Vec::with_capacity(binders.len());
     for binder in &binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        let class = class_at(cx, locals, binder.written, &ty)?;
+        let class = held_at(cx, locals, subject.holder, binder.written, &ty)?;
         let level = locals.push_bound(ty);
         entered.fields.push((level, class));
         entered.marks.push(binder.written);
@@ -2255,7 +2263,7 @@ fn tuple_branch(
     let mut fields = Vec::with_capacity(binders.len());
     for binder in &binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        let class = class_at(cx, locals, binder.written, &ty)?;
+        let class = held_at(cx, locals, subject.holder, binder.written, &ty)?;
         let level = locals.push_bound(ty);
         entered.fields.push((level, class));
         entered.marks.push(binder.written);

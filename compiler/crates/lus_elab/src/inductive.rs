@@ -26,7 +26,7 @@ use lus_core::ids::{Class, CtorId, GlobalId, LevelId, Lvl, Mark, Name, Origin};
 use lus_core::ids::{TelescopeId, TermId, TypeConId};
 use lus_core::library::Found;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
+use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl, Visible};
 use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Unfold, Written};
 use lus_core::value::{Args, Env, Value};
 use lus_core::zonk::zonk;
@@ -277,7 +277,8 @@ fn type_body(
         escaping(ctx, self_ty, sort, &made, kept)?;
     }
 
-    let ctors = add_constructors(ctx, type_con, &made, kept)?;
+    let is_pub = item.is_some_and(|item| item_is_pub(ctx, item));
+    let ctors = add_constructors(ctx, type_con, &made, (kept, is_pub))?;
     let body = value_of(ctx, type_con, all, binders, origin)?;
     // The self name is a global, and the class of a field that names it is
     // read through its body, so the body is set before the roles of the
@@ -298,7 +299,6 @@ fn type_body(
     if let Some(error) = made.into_iter().find_map(|one| one.pending) {
         return Err(error);
     }
-    let is_pub = item.is_some_and(|item| item_is_pub(ctx, item));
     let module = ctx.module();
     builtins(ctx, type_con, &ctors);
     ctx.declare_type(
@@ -633,10 +633,17 @@ fn add_constructors(
     ctx: &mut Ctx,
     type_con: TypeConId,
     made: &[Made],
-    kept: usize,
+    (kept, type_pub): (usize, bool),
 ) -> Elab<Vec<CtorInfo>> {
     let mut ctors = Vec::with_capacity(made.len());
+    let module = ctx.module().index();
     for ctor in made {
+        // A constructor is visible outside its module when the type and the
+        // constructor are both `pub` (`lang.md` 2.9).
+        let visible = match type_pub && ctor.is_pub {
+            true => Visible::Everywhere,
+            false => Visible::Module(module),
+        };
         let indices = ctor.args.get(kept..).unwrap_or(&[]).to_vec();
         let result_indices = ctx.cx_mut().store_mut().add_terms(&indices);
         let id = ctx.cx_mut().signature_mut().add_ctor(CtorDecl {
@@ -646,6 +653,7 @@ fn add_constructors(
             result_indices,
             // `add_ctor` gives it its place in the type.
             number: 0,
+            visible,
         })?;
         ctors.push(CtorInfo {
             sym: ctor.sym,

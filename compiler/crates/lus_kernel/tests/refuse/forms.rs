@@ -1724,8 +1724,14 @@ pub fn proof_of_whole(how: Proof) -> Certificate {
 /// `Eq(q, 1)` is decided from them: its problem is `q - 1 >= 0`,
 /// `1 - q >= 0`, the difference `q - 1` and `q > 0` (`lang.md` 3.1), and
 /// its certificate ends at the difference with the two facts in hand.
+///
+/// The family of the cast mentions `old`, and a lambda captures no value
+/// whose type is not objective (`lang.md` 2.5), so the token a `Keeper`
+/// holds is objective here, as an `Invariant` is (3.8). It has no part all
+/// the same.
 pub fn whole_by_proof(how: Proof) -> (Fm, GlobalId) {
     let mut fm = Fm::new();
+    fm.c.b.signature.set_objective(fm.heap_token, true);
     let part_le = fm.part_le();
     let cast = fm.cast();
     let u = fm.u64();

@@ -1730,7 +1730,14 @@ pub(crate) fn bring(
     term: TermId,
     made: Value,
 ) -> Elab<Lvl> {
-    if lus_core::eval::gives_a_new_value(ctx.cx(), ctx.env(), term, 0)? {
+    // A local function the checker runs is no action where it is bound,
+    // whatever its body does: the body runs only in the checker, at each
+    // call, which reads it through its name (`lang.md` 2.15).
+    let runs_in_checker = matches!(
+        ctx.cx().store().term(term),
+        Some(Term::Lam(binders, _)) if ctx.is_checker_function(binders)
+    );
+    if !runs_in_checker && lus_core::eval::gives_a_new_value(ctx.cx(), ctx.env(), term, 0)? {
         return Ok(ctx.push_bound(sym, name, ty, None));
     }
     Ok(ctx.push_defined(sym, name, ty, made))
