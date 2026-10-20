@@ -178,7 +178,7 @@ pub(crate) fn quoted(ctx: &Ctx, at: Loc) -> Option<String> {
 /// How deep a record is looked into. A field of a field of a field is a path
 /// a program writes; deeper than that nothing real goes, and a type that
 /// holds itself would have no end.
-const MAX_FIELDS: u32 = 3;
+pub(crate) const MAX_FIELDS: u32 = 3;
 
 /// How many hypotheses one hole reads. A scope larger than this says nothing
 /// more about a goal of a few atoms, and the search is over pairs of them.

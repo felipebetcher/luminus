@@ -2645,17 +2645,54 @@ fn hypotheses_in_scope(ctx: &mut Ctx) -> Elab<Vec<(TermId, Value)>> {
         .collect();
     let mut facts = Vec::new();
     for (level, ty) in locals {
-        let forced = ctx.force(&ty)?;
-        if crate::holes::goal_kind(ctx.cx(), &forced, 0).is_none() {
-            continue;
-        }
         let Some(ix) = level.to_index(depth) else {
             continue;
         };
         let term = ctx.add(Term::Var(ix), Origin::CHECKER);
-        facts.push((term, forced));
+        facts_of(ctx, (term, &Value::var(level), &ty), 0, &mut facts)?;
     }
     Ok(facts)
+}
+
+/// The facts one value of the scope holds: itself when its type is a goal
+/// form, and else the facts of its fields, read as deep as the hypotheses
+/// of a hole are (`lang.md` 3.1): a bound in `a: (i: u64, ok: Lt(nat(i),
+/// 4))` is `a.ok`.
+fn facts_of(
+    ctx: &mut Ctx,
+    (term, value, ty): (TermId, &Value, &Value),
+    depth: u32,
+    facts: &mut Vec<(TermId, Value)>,
+) -> Elab<()> {
+    let forced = ctx.force(ty)?;
+    if crate::holes::goal_kind(ctx.cx(), &forced, 0).is_some() {
+        facts.push((term, forced));
+        return Ok(());
+    }
+    if depth >= crate::hypotheses::MAX_FIELDS {
+        return Ok(());
+    }
+    let names: Vec<Name> = match &forced {
+        Value::TupleTy(closure, _) => ctx
+            .cx()
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .iter()
+            .map(|binder| binder.name)
+            .collect(),
+        _ => return Ok(()),
+    };
+    for (number, name) in names.into_iter().enumerate() {
+        let number = u32::try_from(number).map_err(|_| CoreError::Malformed)?;
+        let Ok((_, field_ty)) = typing::field_type(ctx.cx(), value, &forced, number) else {
+            continue;
+        };
+        let field = lus_core::eval::project(ctx.cx(), value.clone(), number, name)?;
+        let at = ctx.add(Term::Proj(term, number, name), Origin::CHECKER);
+        facts_of(ctx, (at, &field, &field_ty), depth.saturating_add(1), facts)?;
+    }
+    Ok(())
 }
 
 /// Reading is knowing (`lang.md` 2.10): the equation a read gives, at the

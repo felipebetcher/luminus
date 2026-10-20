@@ -1526,6 +1526,30 @@ fn a_read_whose_sides_hold_two_values_is_full() {
     );
 }
 
+/// Two indices that are fields of tuples, with their bounds as fields
+/// beside them: the steps of the contents read those bounds as the
+/// hypotheses of a hole are read, through the fields (`lang.md` 3.1), and
+/// the read at `a.i` holds on both sides of `Eq(a.i, b.i)`.
+#[test]
+fn a_bound_in_a_field_is_a_fact_of_the_steps_of_the_contents() {
+    accepted_over_the_library(
+        "bound_in_a_field",
+        "(Ref, Access) = std.memory;\n\
+         pub two = function (\n\
+         \x20   at: Ref(Array(u64, 4)),\n\
+         \x20   cells: 0 Array(u64, 4),\n\
+         \x20   access: Access(at, cells),\n\
+         \x20   a: (i: u64, ok: Lt(nat(i), 4)),\n\
+         \x20   b: (i: u64, ok: Lt(nat(i), 4)),\n\
+         ) -> (got: u64, now: 0 Array(u64, 4), access: Access(at, now)) {\n\
+         \x20   mut at[a.i] = 1;\n\
+         \x20   mut at[b.i] = 1;\n\
+         \x20   got = at[a.i];\n\
+         \x20   (got)\n\
+         };\n",
+    );
+}
+
 /// The access to an array of arrays is given back as it was after a read
 /// inside one of its cells: the cell still holds the value the content was
 /// brought to, so the mend gives the content as it was cut, whether the
