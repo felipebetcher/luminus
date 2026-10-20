@@ -8837,7 +8837,20 @@ definition and every tracked function. After that:
   together have more than 4096 leaves is held whole too: its value is the
   address of a block laid out as its struct, the record value makes it by a
   store of each field at its offset, and a field is read at its offset. A
-  struct that C takes or gives back holds none of these (LUS9001);
+  struct that C takes or gives back holds none of these (LUS9001).
+  A copy of such a block is dropped where the two blocks can be one. A
+  copy into a slot that nothing writes after it, from a block that nothing
+  writes while the slot is read, makes the slot that block: a cell filled
+  once and only read is the block it was filled from, and a read of it is
+  the cell. A copy that is the last use of a slot of the frame makes the
+  slot it fills that slot. A copy of a slot of the frame into the slot of
+  the result, the only one given back there, makes the slot the caller's
+  from the start: `[e; n]`, a record or the result of a call is made where
+  the caller reads it. A block is known not to change where it is static
+  data, a held parameter, which nothing writes while the call runs, or the
+  cell of a binder given back in place or a slot of the frame whose
+  address the function hands to nothing that may keep it, and where no
+  write of the function touches it in between;
 - a parameter in the program that the result names, a bare name after `->`,
   is given back in place: in registers when it has at most two words,
   through its address when it has more. Nobody else sees a value used once

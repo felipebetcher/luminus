@@ -2,8 +2,7 @@
 // (lang.md 5). Each turn of a loop makes the slots of its body again, so a
 // state that holds one is in one slot of the frame for the whole loop, and
 // every jump to the top writes the next value into it. Two states that swap
-// are each copied into a slot of their own first, since each reads the slot
-// the other writes.
+// go through a new slot, since each reads the slot the other writes.
 //
 // A call in tail position to the same function of a recursion cycle is a
 // jump that ends the frame: such a binder is in a slot its first caller

@@ -113,6 +113,7 @@ use lus_core::strict::{self, Stop};
 use lus_core::term::{FixKind, PiClass, Range, Term};
 use lus_core::value::{Closure, Env, Head, UnfoldHead, Value};
 
+use super::elide::{Role, Roles};
 use super::erase::{
     Callee, Held, MatchKind, Presence, Scope, call_presences, core_error, definition_runs,
     erased_scrutinee, held, let_presence, mark_of, match_kind, open_fields_in, presence,
@@ -205,6 +206,7 @@ pub fn lower_program(
         ending: closed::Table::new(),
         closed_lambdas: BTreeMap::new(),
         sized: Vec::new(),
+        roles: Roles::new(),
         alias: alias::Table::new(),
         target,
         cycle_slots: BTreeMap::new(),
@@ -316,6 +318,7 @@ pub fn lower_program(
             .map_err(|_| vec![internal(origin, "the runtime IR refused main")])?;
     }
     let sized = std::mem::take(&mut lowering.sized);
+    let roles = std::mem::take(&mut lowering.roles);
     builder
         .finish()
         .map(|program| Lowered {
@@ -323,6 +326,7 @@ pub fn lower_program(
             sized,
             data,
             laid,
+            roles,
         })
         .map_err(|_| vec![internal(origin, "a function of the program has no body")])
 }
@@ -339,6 +343,9 @@ pub struct Lowered {
     /// Every type laid out: its term under the one binder of the
     /// placeholder of the keys, and what a place of it holds.
     pub laid: Vec<(TermId, Lay)>,
+    /// What each parameter of the function of each instance is: the copies
+    /// of held values that are dropped read it.
+    pub roles: Roles,
 }
 
 /// A definition C calls: the function its entry calls, and its C prototype.
@@ -1008,6 +1015,8 @@ struct Lowering<'a> {
     /// The `dereferenceable` facts of every function, which wait for the
     /// target.
     sized: Vec<Sized>,
+    /// What each parameter of the function of each instance is.
+    roles: Roles,
     /// What the body of each function says of the addresses it takes
     /// (`lang.md` 5).
     alias: alias::Table,
@@ -1658,6 +1667,25 @@ impl<'a> Lowering<'a> {
         } else {
             None
         };
+        // A held binder of a function of no cycle is a block nothing writes
+        // while the call runs; one of a cycle is in a slot the function
+        // writes the next value into.
+        let mut roles = Vec::new();
+        for (place, slots) in owned.iter().enumerate() {
+            let width = params.get(place).map_or(0, Vec::len);
+            if given.get(place).is_some_and(Option::is_some) {
+                roles.extend(std::iter::repeat_n(Role::InPlace, width));
+                continue;
+            }
+            for leaf in 0..width {
+                let held = slots.iter().any(|(at, _)| *at == leaf);
+                roles.push(match held && cycle.is_none() {
+                    true => Role::Held,
+                    false => Role::Other,
+                });
+            }
+        }
+        roles.extend(std::iter::repeat_n(Role::Out, outs.len()));
         for (place, slots) in owned.iter_mut().enumerate() {
             if cycle.is_none() || given.get(place).is_some_and(Option::is_some) {
                 slots.clear();
@@ -1674,6 +1702,7 @@ impl<'a> Lowering<'a> {
                 .collect(),
             _ => Vec::new(),
         };
+        roles.extend(std::iter::repeat_n(Role::Other, hidden.len()));
         if !hidden.is_empty() {
             params.push(vec![Ty::Ptr; hidden.len()]);
             kinds.push(
@@ -1687,6 +1716,7 @@ impl<'a> Lowering<'a> {
             .builder_mut()
             .declare_function(&name, results.clone())
             .map_err(|_| internal(origin, "the runtime IR refused the function of an instance"))?;
+        self.roles.insert(func, roles);
         Ok(Declared {
             func,
             params,
@@ -2050,6 +2080,9 @@ impl<'a> Lowering<'a> {
         })
         .map_err(refused)?;
         let mut params: Vec<Ty> = plain.iter().flatten().copied().collect();
+        let mut roles = vec![Role::Other; params.len()];
+        roles.extend(std::iter::repeat_n(Role::Out, plain_outs.len()));
+        self.roles.insert(made, roles);
         params.extend(plain_outs.iter().map(|_| Ty::Ptr));
         let (mut w, values) = Walk::new(leaves, body, &params, Lvl(0), results, None, origin)?;
         let short = || internal(origin, "fewer leaves than the binders take");

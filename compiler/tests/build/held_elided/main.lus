@@ -1,0 +1,43 @@
+// A copy of an array held in memory is dropped where the two blocks can be
+// one (lang.md 5). `[e; n]` and the result of a call are made in the slot
+// the caller passes for the result, a cell written once from a block that
+// nothing writes is that block, and a cell filled by the last use of a
+// slot is that slot. A cell that is written after it is filled, from a
+// block read after, is a copy of its own.
+
+(Host, puts) = std.effects;
+
+first = function (values: Array(u64, 5000)) -> u64 { values[0] };
+
+last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
+
+// Made straight in the caller's slot.
+made = function (n: u64) -> Array(u64, 5000) { [n; 5000] };
+
+// The caller's slot goes on to `made`.
+passed = function (n: u64) -> Array(u64, 5000) { made(n) };
+
+// The cell is written, so it is a block of its own.
+changed = function (n: u64) -> Array(u64, 5000) {
+    copy: Array(u64, 5000) = [n; 5000];
+    mut copy[0] = 9;
+    copy
+};
+
+// What is made depends on `n`, so each call runs.
+checks = function (host: Host, n: u64) -> (host) {
+    data = passed(n);
+    other = changed(n);
+    match last(values = data) == 4 { .Yes { puts(text = "an array made in the caller's slot holds its words"); } .No { puts(text = "the array made is wrong"); } };
+    match first(values = other) == 9 { .Yes { puts(text = "the copy has the word written"); } .No { puts(text = "the copy is wrong"); } };
+    match last(values = other) == 4 { .Yes { puts(text = "and the others it was made with"); } .No { puts(text = "the rest of the copy is wrong"); } };
+    kept: Array(u64, 5000) = [n; 5000];
+    local: Array(u64, 5000) = kept;
+    mut local[0] = 7;
+    match first(values = local) == 7 { .Yes { puts(text = "a local written after it is filled is a copy of its own"); } .No { puts(text = "the local is wrong"); } };
+    match first(values = kept) == 4 { .Yes { puts(text = "and the array it was filled from keeps its words"); } .No { puts(text = "the array filled from is wrong"); } };
+};
+
+main = function (host: Host) -> (host) {
+    checks(n = 4);
+};

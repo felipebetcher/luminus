@@ -1,0 +1,180 @@
+variant Dec { Yes; No; }
+variant ptr_test { equal; differ; }
+symbol memcpy(ptr, const ptr, i64) -> ptr
+symbol puts(const ptr) -> int
+string s0 = "an array made in the caller's slot holds its words"
+string s1 = "the array made is wrong"
+string s2 = "the copy has the word written"
+string s3 = "the copy is wrong"
+string s4 = "and the others it was made with"
+string s5 = "the rest of the copy is wrong"
+string s6 = "a local written after it is filled is a copy of its own"
+string s7 = "the local is wrong"
+string s8 = "and the array it was filled from keeps its words"
+string s9 = "the array filled from is wrong"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 4
+    call main_dchecks(v0)
+    return
+}
+
+function main_dchecks(v0: i64) -> () total {
+b0(v0: i64):
+    v1 = slot [i64; 5000]
+    call main_dpassed(v0, v1)
+    v5 = slot [i64; 5000]
+    call main_dchanged(v0, v5)
+    v12 = call main_dlast(v1)
+    v13 = const 4
+    v14 = compare eq i64 v12, v13 : Dec
+    switch v14 { Yes => b1, No => b2 }
+b1():
+    v15 = string s0
+    v16 = callsymbol puts(v15)
+    jump b3()
+b2():
+    v17 = string s1
+    v18 = callsymbol puts(v17)
+    jump b3()
+b3():
+    v22 = call main_dfirst(v5)
+    v23 = const 9
+    v24 = compare eq i64 v22, v23 : Dec
+    switch v24 { Yes => b4, No => b5 }
+b4():
+    v25 = string s2
+    v26 = callsymbol puts(v25)
+    jump b6()
+b5():
+    v27 = string s3
+    v28 = callsymbol puts(v27)
+    jump b6()
+b6():
+    v32 = call main_dlast(v5)
+    v33 = const 4
+    v34 = compare eq i64 v32, v33 : Dec
+    switch v34 { Yes => b7, No => b8 }
+b7():
+    v35 = string s4
+    v36 = callsymbol puts(v35)
+    jump b9()
+b8():
+    v37 = string s5
+    v38 = callsymbol puts(v37)
+    jump b9()
+b9():
+    v39 = slot [i64; 5000]
+    v40 = const 0
+    jump b10(v40)
+b10(v41: i64):
+    v42 = elemaddr inbounds v39, i64, v41
+    store v42, v0
+    v43 = const 1
+    v44 = int addnuw i64 v41, v43
+    v45 = const 5000
+    v46 = compare eq i64 v44, v45 : ptr_test
+    switch v46 { equal => b12, differ => b11 }
+b11():
+    jump b10(v44)
+b12():
+    v50 = slot [i64; 5000]
+    v51 = sizeof [i64; 5000]
+    v52 = callsymbol memcpy(v50, v39, v51)
+    v53 = const 0
+    v54 = const 7
+    v55 = elemaddr inbounds v50, i64, v53
+    store v55, v54
+    v59 = call main_dfirst(v50)
+    v60 = const 7
+    v61 = compare eq i64 v59, v60 : Dec
+    switch v61 { Yes => b13, No => b14 }
+b13():
+    v62 = string s6
+    v63 = callsymbol puts(v62)
+    jump b15()
+b14():
+    v64 = string s7
+    v65 = callsymbol puts(v64)
+    jump b15()
+b15():
+    v69 = call main_dfirst(v39)
+    v70 = const 4
+    v71 = compare eq i64 v69, v70 : Dec
+    switch v71 { Yes => b16, No => b17 }
+b16():
+    v72 = string s8
+    v73 = callsymbol puts(v72)
+    jump b18()
+b17():
+    v74 = string s9
+    v75 = callsymbol puts(v74)
+    jump b18()
+b18():
+    return
+}
+
+function main_dpassed(v0: i64, v1: ptr nonnull deref 40000) -> () total {
+b0(v0: i64, v1: ptr):
+    call main_dmade(v0, v1)
+    return
+}
+
+function main_dchanged(v0: i64, v1: ptr nonnull deref 40000) -> () total {
+b0(v0: i64, v1: ptr):
+    v3 = const 0
+    jump b1(v3)
+b1(v4: i64):
+    v5 = elemaddr inbounds v1, i64, v4
+    store v5, v0
+    v6 = const 1
+    v7 = int addnuw i64 v4, v6
+    v8 = const 5000
+    v9 = compare eq i64 v7, v8 : ptr_test
+    switch v9 { equal => b3, differ => b2 }
+b2():
+    jump b1(v7)
+b3():
+    v10 = const 0
+    v11 = const 9
+    v12 = elemaddr inbounds v1, i64, v10
+    store v12, v11
+    return
+}
+
+function main_dlast(v0: ptr) -> (i64) total {
+b0(v0: ptr):
+    v4 = const 4999
+    v5 = elemaddr inbounds v0, i64, v4
+    v6 = load v5 : i64
+    return v6
+}
+
+function main_dfirst(v0: ptr) -> (i64) total {
+b0(v0: ptr):
+    v4 = const 0
+    v5 = elemaddr inbounds v0, i64, v4
+    v6 = load v5 : i64
+    return v6
+}
+
+function main_dmade(v0: i64, v1: ptr nonnull deref 40000) -> () total {
+b0(v0: i64, v1: ptr):
+    v3 = const 0
+    jump b1(v3)
+b1(v4: i64):
+    v5 = elemaddr inbounds v1, i64, v4
+    store v5, v0
+    v6 = const 1
+    v7 = int addnuw i64 v4, v6
+    v8 = const 5000
+    v9 = compare eq i64 v7, v8 : ptr_test
+    switch v9 { equal => b3, differ => b2 }
+b2():
+    jump b1(v7)
+b3():
+    return
+}
+
+main = main_dmain
