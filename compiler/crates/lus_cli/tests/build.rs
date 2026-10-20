@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use lus_backend::driver::{BuildJob, Clang, OptLevel, RunResult, ir_path, run};
 use lus_backend::layout::Target;
-use lus_backend::rir::interp::{Steps, Strict, run_with_threads};
+use lus_backend::rir::interp::{Steps, Strict, run_with, run_with_threads};
 use lus_backend::rir::parse::parse_program;
 use lus_testkit::{expectations, repo_root, snapshot};
 
@@ -474,6 +474,32 @@ fn a_program_where_no_thread_can_be_made_ends_as_it_does_with_threads() {
             read(format!("{name}.expected")),
             "{name}, with no thread"
         );
+    }
+}
+
+/// The programs that hold an array of more leaves than a value lists in a
+/// slot of the frame and move it by `memcpy` (`lang.md` 5).
+const HELD: &[&str] = &["held_argument", "held_copy", "held_repeat"];
+
+#[test]
+fn a_held_array_runs_in_the_interpreter_as_it_runs_built() {
+    // The interpreter refuses a `memcpy` between two ranges that overlap, a
+    // load from a slot whose frame is gone, and a fact that does not hold,
+    // which a block shared by two values would break.
+    let target = Target::host().unwrap_or_else(|| panic!("this machine is no target"));
+    for name in HELD {
+        let read = |file: String| {
+            let path = cases_dir().join(file);
+            fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+        };
+        let program = parse_program(&read(format!("{name}.rir")))
+            .unwrap_or_else(|errors| panic!("{name}.rir does not read: {errors:?}"));
+        let outcome = run_with(&program, target, Steps::DEFAULT, Strict::Yes)
+            .unwrap_or_else(|error| panic!("{name} stopped in the interpreter: {error}"));
+        let mut said = String::from_utf8_lossy(&outcome.output).into_owned();
+        said.push_str(&format!("exit {}\n", outcome.exit));
+        assert_eq!(said, read(format!("{name}.expected")), "{name}");
     }
 }
 
