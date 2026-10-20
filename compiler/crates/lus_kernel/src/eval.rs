@@ -55,9 +55,9 @@ impl Depth {
 }
 
 /// What `whnf` has computed, by term and environment identity, and the
-/// counters of the limits. It lives for the check of one global and is the
-/// only cache of the kernel: a cache of conversion could close a relation
-/// that is not transitive.
+/// counters of the limits. It lives for the check of one global, but for the
+/// count of variables of closures, and is the only cache of the kernel: a
+/// cache of conversion could close a relation that is not transitive.
 #[derive(Debug, Default)]
 pub struct Cache {
     /// The weak head normal form of a term under an environment, keyed by
@@ -78,7 +78,14 @@ pub struct Cache {
     /// how much work a check was, the same on every run.
     work: u64,
     /// How many variables of closures have been handed out. It is never
-    /// reset, so two closures never share one.
+    /// reset, so two closures never share one. A value typing made outlives
+    /// the check of its global and the clearing of the cache: the kernel
+    /// keeps it in `refinements` and `tracked_functions`, and the rules of
+    /// recursion of a cycle read it beside values made under another global.
+    /// Handed out again, one variable could stand for two binders, and
+    /// conversion would equate what differs. So the count spans the whole
+    /// program, and running out of them, at 2^31, refuses with `Why::Limit`,
+    /// a limit of the compiler as the others are.
     placeholders: u32,
     /// True once the variables of closures ran out. Every step of the kernel
     /// then refuses with `Why::Limit`, since a closure could share a variable
@@ -103,7 +110,9 @@ impl Cache {
         Cache::default()
     }
 
-    /// Forgets everything, when the check of a global ends.
+    /// Forgets everything, when the check of a global ends, but the count of
+    /// variables of closures handed out, which values kept past this still
+    /// hold (see `placeholders`).
     pub fn clear(&mut self) {
         self.whnf.clear();
         self.depth = 0;
@@ -2291,6 +2300,8 @@ mod tests {
         let next = cache.placeholders(1);
         assert_eq!(first, Lvl(FIRST_PLACEHOLDER));
         assert_eq!(next, Lvl(FIRST_PLACEHOLDER + 3));
+        // The next global goes on from there: values made under this one
+        // are still read.
         cache.clear();
         assert_eq!(cache.placeholders(1), Lvl(FIRST_PLACEHOLDER + 4));
     }
