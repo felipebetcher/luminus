@@ -1029,7 +1029,14 @@ pub fn closed_computations(
     if let Some(found) = named_by_loop {
         origin = found;
     }
+    // A closed block is named by the block (`lang.md` 2.15): `const { a = 3;
+    // a + 4 }` is the fix, and `3` is a value form.
+    let named_by_block = ctx.block_started_by(origin);
+    if let Some(found) = named_by_block {
+        origin = found;
+    }
     while named_by_loop.is_none()
+        && named_by_block.is_none()
         && let Some(Term::Let(id)) = ctx.cx().store().term(at)
         && let Some(data) = ctx.cx().store().let_data(id)
     {
@@ -1048,9 +1055,10 @@ pub fn closed_computations(
     let text = source_text(ctx, loc);
     // `const` binds tighter than an operator (`lang.md` 2.15), so a sum takes
     // braces to be computed whole.
-    let written = if [" + ", " - ", " / ", " < ", " == "]
-        .iter()
-        .any(|operator| text.contains(operator))
+    let written = if !text.starts_with('{')
+        && [" + ", " - ", " / ", " < ", " == "]
+            .iter()
+            .any(|operator| text.contains(operator))
     {
         format!("const {{ {text} }}")
     } else {
