@@ -12,11 +12,11 @@
 use std::collections::BTreeSet;
 
 use lus_core::check::Kind;
-use lus_core::ids::{Class, GlobalId, Origin, TermId};
+use lus_core::ids::{Class, GlobalId, Ix, Lvl, Origin, TermId};
 use lus_core::term::{FixKind, Form, Term};
 
 use crate::eval::{binder_type, binders, eval, whnf};
-use crate::typing::{self, Context};
+use crate::typing::{self, Closedness, Context};
 use crate::value::{Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, class, ending, forms};
 
@@ -198,44 +198,116 @@ fn called_by(kernel: &Kernel, id: GlobalId) -> Result<BTreeSet<GlobalId>, Refusa
     Ok(called)
 }
 
-/// True when a part of `term` names an action: a function value made of it
-/// may be one.
-fn holds_action(kernel: &Kernel, term: TermId) -> bool {
+/// True when a part of `term`, typed already in `cx`, holds an action: a
+/// function value made of it may be one (rule 6 of `lang.md` 1.3). The name
+/// of an action holds one. A name is read through the value it stands for:
+/// a global that is no function, as a record constant of the program, and a
+/// local bound to a value (2.7, 2.15). A key is a closed value that is not
+/// known here, so it is read by its type: it holds an action where a value
+/// of the type of the part read off it may hold one.
+fn holds_action(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool, Refusal> {
     let store = kernel.store;
-    let mut seen: BTreeSet<TermId> = BTreeSet::new();
-    let mut todo = vec![term];
-    while let Some(at) = todo.pop() {
-        if !seen.insert(at) {
+    let signature = kernel.signature;
+    // Each entry is a term, how many locals of `cx` it stands among, and how
+    // many binders of its own are around it.
+    let mut todo: Vec<(TermId, Lvl, u32)> = vec![(term, cx.depth(), 0)];
+    let mut seen: BTreeSet<(TermId, Lvl, u32)> = BTreeSet::new();
+    while let Some((at, depth, under)) = todo.pop() {
+        if !seen.insert((at, depth, under)) {
             continue;
         }
         let Some(node) = store.term(at) else {
-            return true;
+            return Ok(true);
         };
-        if let Term::Global(id) = node
-            && kernel.signature.is_action(id)
-        {
-            return true;
+        match node {
+            Term::Global(id) => {
+                if signature.is_action(id) {
+                    return Ok(true);
+                }
+                // A function that is no action holds none: what it calls
+                // would make it one. Any other global is read through.
+                if let Some(body) = signature.global(id).and_then(|decl| decl.body)
+                    && !matches!(store.term(body), Some(Term::Lam(..) | Term::Fix(_)))
+                {
+                    todo.push((body, Lvl(0), 0));
+                }
+                continue;
+            }
+            Term::Var(ix) => {
+                let Some(outer) = ix.0.checked_sub(under) else {
+                    continue;
+                };
+                let Some(lvl) = Lvl::of_index(depth, Ix(outer)) else {
+                    return Err(kernel.refuse_at(at, Why::Malformed));
+                };
+                let Some(local) = cx.at_level(lvl) else {
+                    return Err(kernel.refuse_at(at, Why::Malformed));
+                };
+                let ty = local.ty.clone();
+                // A value held at `0` holds no code address of the program:
+                // it is only mentioned (`lang.md` 1.2, 2.15).
+                if cx.zero_at(lvl) || class::class_of(kernel, cx, &ty)? == class::Class4::Zero {
+                    continue;
+                }
+                match cx.closedness(lvl) {
+                    Closedness::As(value, below) => todo.push((value, below, 0)),
+                    Closedness::Key => {
+                        if class::may_hold_action(kernel, cx, &ty)? {
+                            return Ok(true);
+                        }
+                    }
+                    Closedness::ByType | Closedness::Closed => {}
+                }
+                continue;
+            }
+            // A part read off a key has the type of that part: the other
+            // fields of the key are not read.
+            Term::Proj(..) if under == 0 && depth == cx.depth() && off_a_key(kernel, cx, at) => {
+                let ty = typing::type_of(kernel, cx, at)?;
+                if class::may_hold_action(kernel, cx, &ty)? {
+                    return Ok(true);
+                }
+                continue;
+            }
+            // The checker runs the term of a `const`: the body holds its value
+            // form only (`lang.md` 2.15).
+            Term::Const(_, form) => {
+                todo.push((form, depth, under));
+                continue;
+            }
+            _ => {}
         }
-        // The checker runs the term of a `const`: the body holds its value
-        // form only (`lang.md` 2.15).
-        if let Term::Const(_, form) = node {
-            todo.push(form);
-            continue;
-        }
-        match ending::parts(store, kernel.signature, node) {
+        match ending::parts(store, signature, node) {
             Some(parts) => todo.extend(
                 parts
                     .iter()
                     .filter(|part| part.edge != ending::Edge::Closed)
-                    .map(|part| part.term),
+                    .map(|part| (part.term, depth, under.saturating_add(part.under))),
             ),
-            None => return true,
+            None => return Ok(true),
         }
     }
-    false
+    Ok(false)
+}
+
+/// True when `term`, among the locals of `cx`, is a projection of a
+/// projection, and so on, of a key of `cx`.
+fn off_a_key(kernel: &Kernel, cx: &Context, term: TermId) -> bool {
+    let mut at = term;
+    loop {
+        match kernel.store.term(at) {
+            Some(Term::Proj(base, _, _)) => at = base,
+            Some(Term::Var(ix)) => {
+                return Lvl::of_index(cx.depth(), ix)
+                    .is_some_and(|lvl| cx.closedness(lvl) == Closedness::Key);
+            }
+            _ => return false,
+        }
+    }
 }
 
 /// True when the loop of body `body` and of type `ty`, in `cx`, is an action.
+/// The body stands in `body_cx`.
 /// A loop is a function called where it is written (`lang.md` 2.14), so it
 /// is one as a definition is (rule 6 of 1.3): its type takes or gives a
 /// value used once, or its body calls an action or binds a local with an
@@ -243,10 +315,11 @@ fn holds_action(kernel: &Kernel, term: TermId) -> bool {
 pub(crate) fn loop_acts(
     kernel: &mut Kernel,
     cx: &Context,
+    body_cx: &Context,
     body: TermId,
     ty: &Value,
 ) -> Result<bool, Refusal> {
-    if holds_action(kernel, body) || binds_cell_in(kernel, body)? {
+    if holds_action(kernel, body_cx, body)? || binds_cell_in(kernel, body)? {
         return Ok(true);
     }
     if class::kind_of_function(kernel, cx, ty)? == Some(Kind::Erased) {
@@ -289,7 +362,7 @@ pub(crate) fn is_term(
         }
         // A function written where it is called is known.
         Some(Term::Lam(..)) => {
-            if holds_action(kernel, fun) {
+            if holds_action(kernel, cx, fun)? {
                 return Ok(false);
             }
         }
@@ -302,7 +375,7 @@ pub(crate) fn is_term(
             }
         }
         _ => {
-            if holds_action(kernel, fun) {
+            if holds_action(kernel, cx, fun)? {
                 return Ok(false);
             }
             // A function value held at `0` is closed, whatever it is read
@@ -342,7 +415,7 @@ pub(crate) fn is_term(
         let class = class::counting(kernel, cx, binder.written, &ty)?;
         let in_program = matches!(class, Class::One | Class::Many);
         if in_program && class::holds_code(kernel, cx, &ty)? {
-            if holds_action(kernel, arg) {
+            if holds_action(kernel, cx, arg)? {
                 return Ok(false);
             }
             if !typing::is_closed(kernel, cx, arg)? {

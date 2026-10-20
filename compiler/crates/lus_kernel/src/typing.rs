@@ -164,6 +164,13 @@ impl Context {
         self
     }
 
+    /// Whether the local at `lvl` is held at `0` though its type may be in
+    /// the program: a binding written `0`, or a name a pattern binds from a
+    /// field that is erased or in an erased position.
+    pub(crate) fn zero_at(&self, lvl: Lvl) -> bool {
+        self.zero.get(lvl.0 as usize) == Some(&true)
+    }
+
     /// Whether the local at `lvl` is held in the program: no binder written
     /// `0`, no key's closed stand-in, no erased function's parameter, and a
     /// type that is in the program (`lang.md` 1.2, 2.10). Its value is then
@@ -2530,7 +2537,7 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
     let body_cx = inner.push_as(local, closedness);
     // A loop that is an action never unfolds (rule 6 of `lang.md` 1.3). It
     // is said before its body is read, since a loop inside it may call it.
-    if !function && action::loop_acts(kernel, cx, data.body, &pi)? {
+    if !function && action::loop_acts(kernel, cx, &body_cx, data.body, &pi)? {
         kernel.action_loops.insert(id);
     }
     check(kernel, &body_cx, data.body, &result)?;
