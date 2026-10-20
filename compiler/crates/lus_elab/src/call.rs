@@ -154,22 +154,6 @@ fn call(
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(not_a_function(ctx, callee, &fun_ty));
     };
-    // An `alloca` in a loop body would grow the frame at every turn
-    // (`lang.md` 4.2).
-    if crate::block::innermost_loop(ctx).is_some() && is_alloca(ctx, fun) {
-        let loc = ctx.expr_loc(expr);
-        return Err(ElabError::of(
-            Diagnostic::new(
-                codes::ALLOCA_IN_A_LOOP,
-                loc,
-                "the frame would grow at every turn: allocate before the loop",
-            )
-            .with_data(
-                "call",
-                Data::str(callee_name(ctx, callee).unwrap_or_default()),
-            ),
-        ));
-    }
     // A function whose result is `const U` runs in the checker: its call is
     // computed where it stands (`lang.md` 2.15). `memory.static` is the one
     // that is not run: it stands as the value of a definition at the top
@@ -1521,16 +1505,6 @@ struct Plan {
     first: Vec<(usize, Written)>,
     /// A `_` given by name to a binder that runs, with the binder.
     runtime_holes: Vec<(usize, ExprId)>,
-}
-
-/// Whether a callee is `alloca` of `memory.lus`, read through what its name
-/// stands for (`lang.md` 4.2).
-fn is_alloca(ctx: &mut Ctx, fun: TermId) -> bool {
-    let Some(alloca) = ctx.cx().signature().builtins().alloca else {
-        return false;
-    };
-    let head = ctx.eval(fun).and_then(|head| ctx.force(&head)).ok();
-    matches!(head, Some(Value::Rigid(Head::Global(id), ref spine)) if id == alloca && spine.is_empty())
 }
 
 /// Reads the entries of a call against the roles of the binders, and
