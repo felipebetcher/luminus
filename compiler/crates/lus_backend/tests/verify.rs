@@ -489,10 +489,16 @@ fn a_variant_holds_four_thousand_scalars() {
     clean(&nested_variants(11, 2));
 }
 
+/// The text with a function that takes a value of the variant `name`, so
+/// that a value holds it in registers.
+fn held_by(text: &str, name: &str) -> String {
+    format!("{text}\nfunction take(v0: {name}) -> () {{\nb0(v0: {name}):\n    return\n}}\n")
+}
+
 #[test]
 fn a_variant_does_not_hold_more_scalars_than_the_limit() {
     assert_eq!(
-        one(&nested_variants(12, 2)),
+        one(&held_by(&nested_variants(12, 2), "L12")),
         at(
             None,
             None,
@@ -508,7 +514,7 @@ fn a_chain_that_doubles_eighty_times_is_answered_at_once() {
     // variant once. Every level from 12 up is too big and every level from 64
     // up is too deep as well, the depth before the count.
     let started = std::time::Instant::now();
-    let found = errors(&nested_variants(80, 2));
+    let found = errors(&held_by(&nested_variants(80, 2), "L80"));
     let took = started.elapsed();
     let mut want = Vec::new();
     for level in 12..=80u32 {
@@ -529,6 +535,16 @@ fn a_chain_that_doubles_eighty_times_is_answered_at_once() {
     }
     assert_eq!(found, want, "{}", shown(&found));
     assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}
+
+#[test]
+fn a_variant_no_value_holds_is_a_layout_and_has_no_count() {
+    // The place in memory of a type held whole (`lang.md` 5) is a variant no
+    // value holds in registers: the emitter makes no slots for it.
+    clean(&nested_variants(12, 2));
+    // A value of the level below holds less, and the level above it is
+    // still held by none.
+    clean(&held_by(&nested_variants(12, 2), "L11"));
 }
 
 #[test]
@@ -570,7 +586,7 @@ fn the_scalars_of_a_variant_count_every_constructor_and_the_tag() {
     clean(&nested_variants(5, 4));
     // `L6` is 1365 * 4 + 1, which is 5461, and crosses it.
     assert_eq!(
-        one(&nested_variants(6, 4)),
+        one(&held_by(&nested_variants(6, 4), "L6")),
         at(
             None,
             None,

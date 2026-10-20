@@ -1,0 +1,5 @@
+the array of a held option ends in 7
+an empty held option gives 0
+a held option read out of its cell ends in 9
+a held option that is a constant ends in 5
+exit 0
