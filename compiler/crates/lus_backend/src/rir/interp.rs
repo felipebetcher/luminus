@@ -744,7 +744,7 @@ impl Memory {
 
     /// The address a number names, when it is the number of an exposed
     /// address whose block is still there.
-    fn from_exposed(&self, number: u64) -> Result<u64, InterpError> {
+    fn exposed_at(&self, number: u64) -> Result<u64, InterpError> {
         let gone = InterpError::NotExposed { number };
         if !self.exposed.contains(&number) {
             return Err(gone);
@@ -1624,7 +1624,7 @@ impl<'a> Machine<'a> {
                     .wrapping_add(self.word(base, *by)?),
             ),
             Op::FromExposed { number } => {
-                Value::Ptr(self.memory.from_exposed(self.word(base, *number)?)?)
+                Value::Ptr(self.memory.exposed_at(self.word(base, *number)?)?)
             }
             Op::ThreadCreate { handle, entry, arg } => {
                 if self.ended.len() >= self.most_threads {
