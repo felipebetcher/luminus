@@ -600,6 +600,119 @@ fn a_generic_read_takes_the_premise_and_passes_it_on() {
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
 
+// ---- an array read whole (`lang.md` 3.5) -----------------------------------------
+
+/// `main` reads the whole of a declared value of type `ty`, after the
+/// declarations `more`.
+fn read_whole(more: &str, ty: &str) -> Out {
+    run(&format!(
+        "{more}pub extern BUF: Ref({ty});\n\
+         pub main = function (host: Host) -> (host) {{\n\
+         \x20   got = device.read(at = BUF).got;\n\
+         }};\n"
+    ))
+}
+
+/// The proof of `Plain` at an array is `plain_array` of the proof at its
+/// element: the cell is read once, under the two binders of `Plain`, and no
+/// cell of the array is written out.
+#[test]
+fn an_array_is_plain_by_the_proof_at_its_element() {
+    let out = passes(
+        "an_array_is_plain_by_the_proof_at_its_element",
+        "pub extern REGS: Ref(Array(u64, 4));\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   got = device.read(at = REGS).got;\n\
+         };\n",
+    );
+    assert!(out.dump.contains("plain_array(u64, 4, "), "{}", out.dump);
+    assert_eq!(
+        out.dump.matches("read_numbers_at(").count(),
+        1,
+        "{}",
+        out.dump
+    );
+}
+
+/// The proof does not grow with the count: five thousand cells are one
+/// call of the lemma.
+#[test]
+fn an_array_of_many_cells_is_plain() {
+    let out = read_whole("", "Array(u64, 5000)");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    assert!(out.dump.contains("plain_array(u64, 5000, "), "{}", out.dump);
+    assert_eq!(
+        out.dump.matches("read_numbers_at(").count(),
+        1,
+        "{}",
+        out.dump
+    );
+}
+
+/// At an array of arrays the proof at the element is `plain_array` again.
+#[test]
+fn an_array_of_arrays_is_plain_by_the_proof_at_the_inner_element() {
+    let out = read_whole("", "Array(Array(u8, 3), 1000)");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    assert!(
+        out.dump.contains("plain_array(Array(u8, 3), 1000, "),
+        "{}",
+        out.dump
+    );
+    assert!(out.dump.contains("plain_array(u8, 3, "), "{}", out.dump);
+    assert_eq!(
+        out.dump.matches("read_numbers_at(").count(),
+        1,
+        "{}",
+        out.dump
+    );
+}
+
+/// At an array of records of integers the proof at the element reads each
+/// field once.
+#[test]
+fn an_array_of_records_of_integers_is_plain() {
+    let out = read_whole(
+        "pub Point = type { pub Point(x: u32, y: u16, z: u8) };\n",
+        "Array(Point, 1000)",
+    );
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    assert!(
+        out.dump.contains("plain_array(Point, 1000, "),
+        "{}",
+        out.dump
+    );
+    assert_eq!(
+        out.dump.matches("read_numbers_at(").count(),
+        3,
+        "{}",
+        out.dump
+    );
+}
+
+/// An array of addresses is not read, whatever its count, and the error
+/// says what its element asks.
+#[test]
+fn an_array_of_addresses_is_not_read() {
+    let out = fails(
+        "an_array_of_addresses_is_not_read",
+        "LUS3005",
+        "pub extern LINKS: Ref(Array(Ref(u64), 5000));\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   got = device.read(at = LINKS).got;\n\
+         };\n",
+    );
+    assert!(
+        out.text
+            .contains("the type asks the eight pieces of one address"),
+        "{}",
+        out.text
+    );
+}
+
 // ---- a `Device` cut and mended by range and by cell (`lang.md` 4.6) -------------
 
 /// An array of four registers behind one declared value.

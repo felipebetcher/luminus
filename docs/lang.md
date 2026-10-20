@@ -5802,6 +5802,13 @@ generic function takes it as a premise, and a fact of that type in scope is
 passed by name. It is what a source of bits that the program does not control
 owes: `device.read` takes it (section 4.2).
 
+At an array, `Valid(Array(E, n), contents(numbers(values)))`, the proof is
+`plain_array(E, n, sized, each)(values, long)`, with `plain_array` proved in
+`bytes.lus` by recursion over `n`: `each` is the proof at `E`, this same hole
+under the two binders of `Plain(E)`, and `sized`, `Lt(0, size(E))`, and
+`long` are goals of 3.1, so no cell is written out, whatever `n` is. An array
+of cells of no size has no cell, and is written out.
+
 **The length.** The hole owes `Eq(length(bytes), size(T))` first, a goal of
 3.1 with the hypotheses in scope: a list that is short or long fails there,
 and so does one whose length 3.1 does not decide. The length is read off the
