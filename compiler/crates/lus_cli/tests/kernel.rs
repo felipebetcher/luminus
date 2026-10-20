@@ -1278,3 +1278,40 @@ fn a_proof_bound_in_a_block_is_read_by_its_declared_type() {
          };\n",
     );
 }
+
+/// A field of a value held at `0` is held at `0` too, and is no name in
+/// hand (rule 5 of `lang.md` 1.3, and 2.10): the cells of an array in it
+/// are not known full, whether the checker takes the value apart for a cut
+/// or the program matches on it.
+#[test]
+fn a_field_of_a_value_held_at_zero_is_not_in_hand() {
+    let cut = lus_testkit::with_big_stack(|| {
+        codes_over_the_library(
+            "field_of_zero_cut",
+            "memory = std.memory;\n\
+             (Ref, Access) = std.memory;\n\
+             Buf = type { pub Buf(cap: u64, data: Array(u64, 4)) };\n\
+             demo = function (p: Ref(Buf), held: 0 Buf, access: Access(p, held)) -> (access, got: u64) {\n\
+             \x20   a = p.data.ref;\n\
+             \x20   (got = g) = memory.read(at = a);\n\
+             \x20   (got = 0)\n\
+             };\n",
+        )
+    });
+    assert_eq!(cut, vec!["LUS4005".to_string()]);
+    let matched = lus_testkit::with_big_stack(|| {
+        codes_over_the_library(
+            "field_of_zero_match",
+            "Buf = type { pub Buf(cap: u64, data: Array(u64, 4)) };\n\
+             demo = function (held: 0 Buf) -> u64 {\n\
+             \x20   match held {\n\
+             \x20       .Buf(cap, data) {\n\
+             \x20           f: Filled(data) = _;\n\
+             \x20           0\n\
+             \x20       }\n\
+             \x20   }\n\
+             };\n",
+        )
+    });
+    assert_eq!(matched, vec!["LUS4005".to_string()]);
+}
