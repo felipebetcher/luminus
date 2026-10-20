@@ -324,14 +324,17 @@ fn orders_admitted(
         }
         let instruction = ctx.text_of(ctx.cx().signature().global(global).ok_or(CoreError::BadId)?.name);
         let listed: Vec<String> = orders.iter().map(|one| format!("`.{one}`")).collect();
+        let shown = match listed.split_last() {
+            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+            None => String::new(),
+        };
         let loc = ctx.expr_loc(expr);
         return Err(ElabError::of(
             Diagnostic::new(
                 codes::ORDER_NOT_ADMITTED,
                 loc,
                 format!(
-                    "`{instruction}` takes `{name}` at {}, and this call gives `.{order}`",
-                    listed.join(", ")
+                    "`{instruction}` takes `{name}` at {shown}, and this call gives `.{order}`"
                 ),
             )
             .with_data("instruction", Data::str(instruction))
