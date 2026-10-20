@@ -2,11 +2,11 @@
 //! `alloc` and `alloc_array` make a cell, or the cells of an array, empty,
 //! and give its address, the access to it and its `Alloc`: three symbols.
 //! The `Alloc` ends the cell, as a frame mark ends the cell of a local, so
-//! `free` and `free_array` end the cell their `Alloc` made. The `Heap` they
-//! take and give back is the token it was. An allocation never fails here:
-//! the bound on the memory is a limit of the compiler, not a `.None`.
-//!
-//! `resize_array` has no equation yet: a call of it is stuck at its extern.
+//! `free` and `free_array` end the cell their `Alloc` made. `resize_array`
+//! ends the array its `Alloc` made and makes one of the new count, with the
+//! cells kept and the ones added empty. The `Heap` they take and give back
+//! is the token it was. An allocation never fails here: the bound on the
+//! memory is a limit of the compiler, not a `.None` or an `.Error`.
 
 use lus_core::ids::{GlobalId, Origin};
 use lus_core::library::Known;
@@ -28,6 +28,8 @@ enum Call {
     Free,
     /// `free_array(T, n, state, at, access, alloc)`.
     FreeArray,
+    /// `resize_array(T, n, state, at, cells, count, spare, access, alloc)`.
+    Resize,
 }
 
 impl Machine<'_, '_, '_> {
@@ -40,6 +42,9 @@ impl Machine<'_, '_, '_> {
             (Known::MemoryFree, Call::Free),
             (Known::MemoryFreeArray, Call::FreeArray),
         ];
+        if signature.builtins().resize_array == Some(id) {
+            return Some(Call::Resize);
+        }
         table
             .iter()
             .find(|(known, _)| signature.known_global(*known) == Some(id))
@@ -62,6 +67,7 @@ impl Machine<'_, '_, '_> {
             Call::AllocArray => 3,
             Call::Free => 5,
             Call::FreeArray => 6,
+            Call::Resize => 9,
         };
         if args.len() != arity {
             return Err(self.kernel.refuse(at, Why::Arity));
@@ -74,6 +80,7 @@ impl Machine<'_, '_, '_> {
                 };
                 self.allocate(id, args, Some(*count), at).map(Some)
             }
+            Call::Resize => self.resize(id, args, at).map(Some),
             Call::Free | Call::FreeArray => {
                 let (state, alloc) = match call {
                     Call::Free => (&args[1], &args[4]),
@@ -115,25 +122,15 @@ impl Machine<'_, '_, '_> {
         let (Some(cell), Some(mark)) = (address(&place), address(&alloc)) else {
             return Err(self.malformed(at));
         };
-        // The cell keeps its type: an array of `count` cells for
-        // `alloc_array`.
-        let elem = &args[0];
-        let ty = match count {
-            None => elem.clone(),
-            Some(count) => Value::new(ValueKind::Array(
-                elem.clone(),
-                Value::new(ValueKind::Nat(count.into())),
-            )),
-        };
-        let opened = self.memory.open(cell, mark, ty).and_then(|()| match count {
+        let opened = self.memory.open(cell, mark).and_then(|()| match count {
             None => Ok(()),
             Some(count) => {
-                if count > crate::memory::MAX_SLOTS {
+                let count = usize::try_from(count).map_err(|_| Fault::Limit)?;
+                if u64::try_from(count).unwrap_or(u64::MAX) > crate::memory::MAX_SLOTS {
                     return Err(Fault::Limit);
                 }
-                let count = usize::try_from(count).map_err(|_| Fault::Limit)?;
-                let cells = Content::Array(elem.clone(), vec![Content::Empty; count]);
-                self.memory.put(cell, &[], cells).map(|_| ())
+                let cells = Content::Array(vec![Content::Empty; count]);
+                self.memory.put(cell, cells).map(|_| ())
             }
         });
         match opened {
@@ -146,12 +143,90 @@ impl Machine<'_, '_, '_> {
         Ok(Next::Go(Control::Return(given)))
     }
 
+    /// `resize_array`: the array its `Alloc` made ends, and a new one of
+    /// `count` cells holds the first of its cells, the ones past its end
+    /// empty. It gives the `Heap` back and `.Ok` of the new address, access
+    /// and `Alloc`.
+    fn resize(&mut self, id: GlobalId, args: &[Value], at: Origin) -> Result<Next, Refusal> {
+        let stuck = |machine: &Self| Ok(Next::Stuck(machine.waiting(id, args.to_vec())));
+        let ValueKind::Integer(_, count) = args[5].kind() else {
+            return stuck(self);
+        };
+        let count = *count;
+        let Some(mark) = address(&args[8]) else {
+            return stuck(self);
+        };
+        if count > crate::memory::MAX_SLOTS {
+            return Err(self.kernel.refuse(at, Why::Limit));
+        }
+        let Ok(wanted) = usize::try_from(count) else {
+            return Err(self.kernel.refuse(at, Why::Limit));
+        };
+        let old = match self.memory.close(mark) {
+            Ok(old) => old,
+            Err(Fault::Limit) => return Err(self.kernel.refuse(at, Why::Limit)),
+            Err(Fault::Wrong) => return stuck(self),
+        };
+        self.tick()?;
+        self.spend(count)?;
+        let mut cells = match old {
+            Content::Array(cells) => cells,
+            Content::Empty => Vec::new(),
+            other => {
+                let mut held = Vec::new();
+                other.values_into(&mut held);
+                discard(held);
+                return Ok(Next::Stuck(super::Stuck::Other));
+            }
+        };
+        let dropped: Vec<Content> = cells.drain(wanted.min(cells.len())..).collect();
+        let mut held = Vec::new();
+        for cell in dropped {
+            cell.values_into(&mut held);
+        }
+        discard(held);
+        cells.resize(wanted, Content::Empty);
+        let place = eval::new_value(self.kernel, at)?;
+        let access = eval::new_value(self.kernel, at)?;
+        let alloc = eval::new_value(self.kernel, at)?;
+        let (Some(cell), Some(made_mark)) = (address(&place), address(&alloc)) else {
+            return Err(self.malformed(at));
+        };
+        let opened = self
+            .memory
+            .open(cell, made_mark)
+            .and_then(|()| self.memory.put(cell, Content::Array(cells)).map(|_| ()));
+        match opened {
+            Ok(()) => {}
+            Err(Fault::Limit) => return Err(self.kernel.refuse(at, Why::Limit)),
+            Err(Fault::Wrong) => return Err(self.malformed(at)),
+        }
+        let made = self.first_of(id, args, 2, vec![place, access, alloc], at)?;
+        let given = Value::new(ValueKind::Tuple(vec![args[2].clone(), made]));
+        Ok(Next::Go(Control::Return(given)))
+    }
+
     /// `.Some` of the tuple of `parts`, at the type the result of `id` on
     /// `args` gives the field `made`.
     fn some(
         &mut self,
         id: GlobalId,
         args: &[Value],
+        parts: Vec<Value>,
+        at: Origin,
+    ) -> Result<Value, Refusal> {
+        self.first_of(id, args, 1, parts, at)
+    }
+
+    /// The first constructor of one field of the type the result of `id` on
+    /// `args` gives the field `made`, after the `Heap` that is the argument
+    /// at `state`, given the tuple of `parts`: `.Some` of an `Option`, `.Ok`
+    /// of a `Result`.
+    fn first_of(
+        &mut self,
+        id: GlobalId,
+        args: &[Value],
+        state: usize,
         parts: Vec<Value>,
         at: Origin,
     ) -> Result<Value, Refusal> {
@@ -169,7 +244,7 @@ impl Machine<'_, '_, '_> {
             let Some(made) = list.get(1) else {
                 return Ok(None);
             };
-            let made = eval::binder_type(kernel, telescope, made, &[args[1].clone()])?;
+            let made = eval::binder_type(kernel, telescope, made, &[args[state].clone()])?;
             eval::whnf(kernel, &made).map(Some)
         })?;
         let Some(made) = made else {

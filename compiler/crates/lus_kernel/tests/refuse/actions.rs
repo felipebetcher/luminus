@@ -67,6 +67,136 @@ fn an_action_by_its_body_in_the_table_passes() {
     calls_an_action(true).0.accepted();
 }
 
+/// `noisy` is an action, `apply = function (f: function (x: u64) -> u64, n:
+/// u64) -> u64 { f(n) }` is none, and `bound = function (a: u64) -> u64 {
+/// apply(noisy, a) }`. `bound` calls no action at the head of a call, but it
+/// mentions `noisy` where it runs and hands it to `apply`, which calls it:
+/// a mention is enough, so `bound` is an action.
+fn hands_an_action_on(listed: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let noisy = word_function(&mut tk, true);
+    let apply = apply(&mut tk);
+    let a = tk.plain("a", u64);
+    let (given, arg) = (tk.t.b.global(noisy), tk.var(0));
+    let body = tk.call(apply, &[given, arg]);
+    let bound = tk.function("bound", &[a], u64, body, Kind::Runs);
+    if listed {
+        tk.action(bound);
+    }
+    (tk, bound)
+}
+
+#[test]
+fn a_definition_that_hands_an_action_on_is_an_action() {
+    hands_an_action_on(true).0.accepted();
+    let (tk, bound) = hands_an_action_on(false);
+    tk.refused_for(bound, Why::Actions(bound));
+}
+
+/// `look = function (f: 0 function (x: u64) -> u64, n: u64) -> u64 { n }` and
+/// `quiet = function (a: u64) -> u64 { look(noisy, a) }`: an argument for an
+/// erased binder is only mentioned, so `quiet` is no action.
+#[test]
+fn a_mention_of_an_action_in_an_erased_argument_makes_no_action() {
+    let build = |listed: bool| {
+        let mut tk = Tk::new();
+        let u64 = tk.t.u64_ty;
+        let noisy = word_function(&mut tk, true);
+        let x = tk.plain("x", u64);
+        let f_ty = tk.t.b.pi(&[x], u64);
+        let f = tk.ghost("f", f_ty);
+        let n = tk.plain("n", u64);
+        let body = tk.var(0);
+        let look = tk.function("look", &[f, n], u64, body, Kind::Runs);
+        let a = tk.plain("a", u64);
+        let (given, arg) = (tk.t.b.global(noisy), tk.var(0));
+        let body = tk.call(look, &[given, arg]);
+        let quiet = tk.function("quiet", &[a], u64, body, Kind::Runs);
+        if listed {
+            tk.action(quiet);
+        }
+        (tk, quiet)
+    };
+    build(false).0.accepted();
+    let (tk, quiet) = build(true);
+    tk.refused_for(quiet, Why::Actions(quiet));
+}
+
+/// `pick = function (a: u64) -> Option(function (x: u64) -> u64) {
+/// Some(noisy) }`: the name of a definition given as a field of a
+/// constructor is held there and runs nothing, in a function as in an
+/// instance of a trait. So `pick` is no action.
+fn gives_an_action(listed: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let noisy = word_function(&mut tk, true);
+    let x = tk.plain("x", u64);
+    let f_ty = tk.t.b.pi(&[x], u64);
+    let result = tk.t.option_of(f_ty);
+    let a = tk.plain("a", u64);
+    let given = tk.t.b.global(noisy);
+    let body = tk.some_of(f_ty, given);
+    let pick = tk.function("pick", &[a], result, body, Kind::Runs);
+    if listed {
+        tk.action(pick);
+    }
+    (tk, pick)
+}
+
+#[test]
+fn a_function_that_gives_an_action_held_in_a_constructor_is_no_action() {
+    gives_an_action(false).0.accepted();
+    let (tk, pick) = gives_an_action(true);
+    tk.refused_for(pick, Why::Actions(pick));
+}
+
+/// `pick = function (a: u64) -> Option(function (x: u64) -> u64) {
+/// Some(<noisy or same>) }`, `apply_opt = function (o: Option(function (x:
+/// u64) -> u64), n: u64) -> u64 { n }` and `held: Eq(u64, apply_opt(pick(1),
+/// 1), apply_opt(pick(1), 1)) = Refl;`. `pick` holds the name in a field and
+/// is no action, so `pick(1)` is a term. A closed argument is read as it
+/// computes: `pick(1)` is `Some(noisy)` there, and holds `noisy`.
+fn given_what_a_call_computes(action: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let named = word_function(&mut tk, action);
+    let f_ty = |tk: &mut Tk| {
+        let x = tk.plain("x", u64);
+        tk.t.b.pi(&[x], u64)
+    };
+    let held_ty = f_ty(&mut tk);
+    let result = tk.t.option_of(held_ty);
+    let a = tk.plain("a", u64);
+    let given = tk.t.b.global(named);
+    let body = tk.some_of(held_ty, given);
+    let pick = tk.function("pick", &[a], result, body, Kind::Runs);
+    let held_ty = f_ty(&mut tk);
+    let o_ty = tk.t.option_of(held_ty);
+    let o = tk.plain("o", o_ty);
+    let n = tk.plain("n", u64);
+    let body = tk.var(0);
+    let apply_opt = tk.function("apply_opt", &[o, n], u64, body, Kind::Runs);
+    let held = same_call(&mut tk, &|tk| {
+        let one = tk.lit(1);
+        let picked = tk.call(pick, &[one]);
+        let one = tk.lit(1);
+        tk.call(apply_opt, &[picked, one])
+    });
+    (tk, held)
+}
+
+#[test]
+fn a_call_given_a_closed_argument_that_computes_to_an_action_is_no_term() {
+    let (tk, held) = given_what_a_call_computes(true);
+    tk.refused(held, Why::Action);
+}
+
+#[test]
+fn a_call_given_a_closed_argument_that_computes_to_no_action_is_a_term() {
+    given_what_a_call_computes(false).0.accepted();
+}
+
 /// `same = function (x: u64) -> u64 { x }`: it takes and gives nothing used
 /// once and calls nothing, so it is a function of its argument.
 fn takes_a_word(listed: bool) -> (Tk, GlobalId) {
@@ -988,6 +1118,160 @@ fn a_call_that_is_given_an_action_is_no_term() {
     let proof = tk.refl_of(u64, witness);
     let held = tk.define("held", proof_ty, proof, Kind::Erased);
     tk.refused(held, Why::Action);
+}
+
+/// `noisy = function (n: u64) -> u64 { spend(fresh()) }`, an action whose
+/// type is that of a function of its argument, or `same = function (x: u64)
+/// -> u64 { x }`, which is no action.
+fn word_function(tk: &mut Tk, action: bool) -> GlobalId {
+    let u64 = tk.t.u64_ty;
+    let n = tk.plain("n", u64);
+    if action {
+        let token = tk.call(tk.fresh, &[]);
+        let body = tk.call(tk.t.spend, &[token]);
+        let noisy = tk.function("noisy", &[n], u64, body, Kind::Runs);
+        tk.action(noisy);
+        noisy
+    } else {
+        let body = tk.var(0);
+        tk.function("same", &[n], u64, body, Kind::Runs)
+    }
+}
+
+/// `held: Eq(u64, <call>, <call>) = Refl;`, with `call` built afresh for each
+/// side and for the witness.
+fn same_call(tk: &mut Tk, call: &dyn Fn(&mut Tk) -> TermId) -> GlobalId {
+    let u64 = tk.t.u64_ty;
+    let left = call(tk);
+    let left = tk.here(left);
+    let right = call(tk);
+    let proof_ty = tk.eq_of(u64, left, right);
+    let witness = call(tk);
+    let proof = tk.refl_of(u64, witness);
+    tk.define("held", proof_ty, proof, Kind::Erased)
+}
+
+/// `kept: function (x: u64) -> u64 = <noisy or same>;` and `held: Eq(u64,
+/// apply(kept, 1), apply(kept, 1)) = Refl;`. With `noisy`, `kept` mentions
+/// an action where it runs, so it is one, and the argument `kept` holds it.
+fn given_a_name(action: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let named = word_function(&mut tk, action);
+    let x = tk.plain("x", u64);
+    let f_ty = tk.t.b.pi(&[x], u64);
+    let value = tk.t.b.global(named);
+    let kept = tk.define("kept", f_ty, value, Kind::Runs);
+    if action {
+        tk.action(kept);
+    }
+    let apply = apply(&mut tk);
+    let held = same_call(&mut tk, &|tk| {
+        let (given, one) = (tk.t.b.global(kept), tk.lit(1));
+        tk.call(apply, &[given, one])
+    });
+    (tk, held)
+}
+
+#[test]
+fn a_call_given_a_constant_that_names_an_action_is_no_term() {
+    let (tk, held) = given_a_name(true);
+    tk.refused(held, Why::Action);
+}
+
+#[test]
+fn a_call_given_a_constant_that_names_a_function_of_its_arguments_is_a_term() {
+    given_a_name(false).0.accepted();
+}
+
+/// `holds: Option(function (x: u64) -> u64) = Some(<noisy or same>);`, `g =
+/// function (k: const Option(function (x: u64) -> u64), a: u64) -> u64 { a
+/// };` and `held: Eq(u64, g(holds, 1), g(holds, 1)) = Refl;`: a record
+/// constant that holds the name of an action, given for a key, holds that
+/// action.
+fn key_given_a_record(action: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let named = word_function(&mut tk, action);
+    let x = tk.plain("x", u64);
+    let f_ty = tk.t.b.pi(&[x], u64);
+    let record_ty = tk.t.option_of(f_ty);
+    let value = tk.t.b.global(named);
+    let value = tk.some_of(f_ty, value);
+    let holds = tk.define("holds", record_ty, value, Kind::Runs);
+    let mut k = tk.plain("k", record_ty);
+    k.key = true;
+    let a = tk.plain("a", u64);
+    let body = tk.var(0);
+    let g = tk.function("g", &[k, a], u64, body, Kind::Runs);
+    let held = same_call(&mut tk, &|tk| {
+        let (given, one) = (tk.t.b.global(holds), tk.lit(1));
+        tk.call(g, &[given, one])
+    });
+    (tk, held)
+}
+
+#[test]
+fn a_key_given_a_record_constant_that_holds_an_action_is_no_term() {
+    let (tk, held) = key_given_a_record(true);
+    tk.refused(held, Why::Action);
+}
+
+#[test]
+fn a_key_given_a_record_constant_of_functions_of_their_arguments_is_a_term() {
+    key_given_a_record(false).0.accepted();
+}
+
+/// `peek = function (o: Option(<f>), n: u64) -> u64 { n };` and `g = function
+/// (k: const Option(<f>), same: Eq(u64, peek(k, 1), peek(k, 1))) -> u64 { 0
+/// }`, where `<f>` is `function (heap: Heap) -> u64` or `function (x: u64) ->
+/// u64`. A key is not known in the body, so it is read by its type: with
+/// the first, a function in it takes a token and is an action at any value
+/// of the key.
+fn key_passed_on(takes_a_token: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let f_ty = |tk: &mut Tk| {
+        let taken = if takes_a_token {
+            let heap_ty = tk.t.heap_ty;
+            tk.plain("heap", heap_ty)
+        } else {
+            tk.plain("x", u64)
+        };
+        let f_ty = tk.t.b.pi(&[taken], u64);
+        tk.t.option_of(f_ty)
+    };
+    let o_ty = f_ty(&mut tk);
+    let o = tk.plain("o", o_ty);
+    let n = tk.plain("n", u64);
+    let body = tk.var(0);
+    let peek = tk.function("peek", &[o, n], u64, body, Kind::Runs);
+    let k_ty = f_ty(&mut tk);
+    let mut k = tk.plain("k", k_ty);
+    k.key = true;
+    let call = |tk: &mut Tk, here: bool| {
+        let (key, one) = (tk.var(0), tk.lit(1));
+        let call = tk.call(peek, &[key, one]);
+        if here { tk.here(call) } else { call }
+    };
+    let left = call(&mut tk, true);
+    let right = call(&mut tk, false);
+    let same_ty = tk.eq_of(u64, left, right);
+    let same = tk.ghost("same", same_ty);
+    let body = tk.lit(0);
+    let g = tk.function("g", &[k, same], u64, body, Kind::Runs);
+    (tk, g)
+}
+
+#[test]
+fn a_call_given_a_key_whose_type_holds_an_action_is_no_term() {
+    let (tk, g) = key_passed_on(true);
+    tk.refused(g, Why::Action);
+}
+
+#[test]
+fn a_call_given_a_key_of_functions_of_their_arguments_is_a_term() {
+    key_passed_on(false).0.accepted();
 }
 
 /// `g = function (f: <0> function (x: u64) -> u64, same: Eq(u64, f(1), f(1)))

@@ -1994,13 +1994,14 @@ fn indexing(fx: &mut Fx) -> (GlobalId, GlobalId) {
 }
 
 #[test]
-fn index_gives_the_address_its_type_says_or_stops_where_it_owes_what_fails() {
-    // `index(at, i).cell` is `at_cell(at, nat(i))` (`lang.md` 2.10): an
-    // address, which no value form is, so the run gives it back stuck at
-    // `at_cell`. With `i` not below `n` the run stops at `index`, which
-    // gives no address past the end (`lang.md` 2.15).
+fn index_at_an_address_that_is_no_cell_of_the_run_is_stuck_at_index() {
+    // `index` has its equation in the checker's memory: it gives a place
+    // inside a cell the run made (`lang.md` 2.15). `64` is no such cell, so
+    // the run stops at `index` whatever `i` is, and gives no address, past
+    // the end or not. An address the run made is read through in
+    // `tests/memory.rs`.
     let mut fx = Fx::new();
-    let (at_cell, index) = indexing(&mut fx);
+    let (_, index) = indexing(&mut fx);
     let call = |fx: &mut Fx, i: u64| {
         let word = fx.word();
         let four = fx.b.nat_lit(4);
@@ -2016,14 +2017,111 @@ fn index_gives_the_address_its_type_says_or_stops_where_it_owes_what_fails() {
     let info = CheckInfo::default();
     let mut kernel = kernel(&fx.b, &info);
     let ty = fx.word_value();
-    let outcome = strict::normalize(&mut kernel, &Context::new(), inside, &ty);
+    for term in [inside, past] {
+        let outcome = strict::normalize(&mut kernel, &Context::new(), term, &ty);
+        assert!(
+            matches!(outcome, Ok(Outcome::Stuck(Stuck::Extern(id))) if id == index),
+            "{outcome:?}"
+        );
+    }
+}
+
+// ---- what is tracked -------------------------------------------------------------
+
+/// `{ h = checker_heap(); g = spin(h); 7 }` with `spin = tracked function
+/// (t: Heap) -> Heap { spin(t) }` written in place, which typing read as
+/// tracked when `tracked` says so.
+fn spinning(tracked: bool) -> Result<Outcome, Why> {
+    let mut fx = Fx::new();
+    let heaps = heaps(&mut fx);
+    let seven = fx.lit(7);
+    let b = &mut fx.b;
+    // spin = function (t: Heap) -> Heap { spin(t) }: under t, then itself.
+    let t = b.tracked("t", heaps.heap);
+    let itself = b.var(0);
+    let arg = b.var(1);
+    let body = b.app(itself, &[arg]);
+    let spin = b.fix("spin", &[t], heaps.heap, body, Unfold::Transparent);
+    // Under `h`.
+    let h = b.var(0);
+    let called = b.app(spin, &[h]);
+    let block = b.let_in("g", heaps.heap, called, seven);
+    let head = b.global(heaps.checker_heap);
+    let opened = b.app(head, &[]);
+    let term = b.let_in("h", heaps.heap, opened, block);
+    let info = CheckInfo::default();
+    let mut kernel = kernel(&fx.b, &info);
+    if tracked {
+        let global = kernel.global;
+        kernel
+            .tracked_functions
+            .push((global, spin, Context::new()));
+    }
+    let ty = fx.word_value();
+    strict::normalize_within(&mut kernel, &Context::new(), term, &ty, 10_000)
+        .map_err(|refusal| refusal.why)
+}
+
+#[test]
+fn a_call_of_a_tracked_local_function_gives_tokens_and_runs_nothing() {
+    // `lang.md` 2.5, 2.8, 2.15: a tracked function emits no code, so a call
+    // of one gives the tokens its type names, and it ends whatever it
+    // calls. Its body is not run: `spin` would turn for ever.
+    let outcome = spinning(true);
     assert!(
-        matches!(outcome, Ok(Outcome::Stuck(Stuck::Extern(id))) if id == at_cell),
+        matches!(&outcome, Ok(Outcome::Value(v)) if word_of(v) == Some(7)),
         "{outcome:?}"
     );
-    let outcome = strict::normalize(&mut kernel, &Context::new(), past, &ty);
+    // A function that runs is run, and this one turns until the limit.
+    assert_eq!(spinning(false).err(), Some(Why::Limit));
+}
+
+/// `{ done: 0 u64 = loop { puts(1) }; 7 }`, with the loop an action when
+/// `acts` says so.
+fn erased_loop(acts: bool) -> Result<Outcome, Why> {
+    let mut fx = Fx::new();
+    let word = fx.word();
+    let one = fx.lit(1);
+    let seven = fx.lit(7);
+    let puts = fx.puts;
+    let b = &mut fx.b;
+    let head = b.global(puts);
+    let body = b.app(head, &[one]);
+    let looping = b.fix_of_kind("loop", FixKind::Loop, &[], word, body, Unfold::Transparent);
+    let Some(Term::Fix(id)) = b.store.term(looping) else {
+        panic!("a loop is a fix");
+    };
+    let name = b.name("done");
+    let binding = b.store.add_let(LetData {
+        name,
+        ty: word,
+        written: Written::Ghost,
+        value: looping,
+        body: seven,
+    });
+    let term = b.add(Term::Let(binding));
+    let info = CheckInfo::default();
+    let mut kernel = kernel(&fx.b, &info);
+    if acts {
+        kernel.action_loops.insert(id);
+    }
+    let ty = fx.word_value();
+    strict::normalize(&mut kernel, &Context::new(), term, &ty).map_err(|refusal| refusal.why)
+}
+
+#[test]
+fn a_loop_that_is_an_action_runs_where_it_is_bound_even_to_an_erased_name() {
+    // `lang.md` 2.15, rule 6 of 1.3: a call that is no term runs in the
+    // order of its block, so the loop runs, and stops at `puts`. A loop that
+    // is no action and is bound to an erased name is not run.
+    let outcome = erased_loop(true);
     assert!(
-        matches!(outcome, Ok(Outcome::Stuck(Stuck::Extern(id))) if id == index),
+        matches!(&outcome, Ok(Outcome::Stuck(Stuck::Extern(_)))),
+        "{outcome:?}"
+    );
+    let outcome = erased_loop(false);
+    assert!(
+        matches!(&outcome, Ok(Outcome::Value(v)) if word_of(v) == Some(7)),
         "{outcome:?}"
     );
 }

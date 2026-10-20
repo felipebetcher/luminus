@@ -661,11 +661,13 @@ fn judged_over(prelude: &str, text: &str) -> Result<Vec<(String, Why)>, Vec<Stri
         ("lib/shelf.lus", SHELF),
         ("main.lus", &main),
     ]);
-    judged(map)
+    judged(map, false)
 }
 
-/// What the kernel says of `main.lus` holding `text` over the library of
-/// the repository, as [`kernel_says`] does over the small one.
+/// What the kernel says of the definitions of `main.lus` holding `text`
+/// over the library of the repository, as [`kernel_says`] does over the
+/// small one. The library is checked on its own, so what the kernel says of
+/// it is left out here.
 fn kernel_says_over_the_library(text: &str) -> Vec<(String, Why)> {
     let std = lus_testkit::repo_root().join("std");
     let mut map = MemoryFiles::new();
@@ -681,15 +683,16 @@ fn kernel_says_over_the_library(text: &str) -> Vec<(String, Why)> {
         }
     }
     map.insert("main.lus", text);
-    match judged(map) {
+    match judged(map, true) {
         Ok(refused) => refused,
         Err(shown) => panic!("{}", shown.join("\n")),
     }
 }
 
 /// What the kernel refuses of `main.lus` over the library under `lib`, or
-/// what the elaborator and the passes over the core report.
-fn judged(map: MemoryFiles) -> Result<Vec<(String, Why)>, Vec<String>> {
+/// what the elaborator and the passes over the core report. With `own`,
+/// only the refusals of the definitions of `main.lus` are kept.
+fn judged(map: MemoryFiles, own: bool) -> Result<Vec<(String, Why)>, Vec<String>> {
     let roots = vec![("std".to_string(), "lib".to_string())];
     let inputs = vec!["main.lus".to_string()];
     lus_testkit::with_big_stack(|| {
@@ -709,6 +712,12 @@ fn judged(map: MemoryFiles) -> Result<Vec<(String, Why)>, Vec<String>> {
         let globals: Vec<GlobalId> = run
             .declared()
             .iter()
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .collect();
+        let owned: Vec<GlobalId> = run
+            .declared()
+            .iter()
+            .filter(|declared| session.path_of(declared.module).ends_with("main.lus"))
             .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
             .collect();
         let ctx = run.ctx();
@@ -735,6 +744,7 @@ fn judged(map: MemoryFiles) -> Result<Vec<(String, Why)>, Vec<String>> {
             .err()
             .unwrap_or_default()
             .iter()
+            .filter(|refusal| !own || owned.contains(&refusal.global))
             .map(|refusal| {
                 let name = cx
                     .signature()
@@ -1582,15 +1592,8 @@ known = function (T: tracked Type, x: 0 T, plain: Objective(T))
     -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
 field = function (T: tracked Type, x: 0 T, keeps: Keeps(T))
     -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
-copied = function (T: 1 Type, item: 0 T)
-    -> Eq(function (y: u64) -> T { item }, function (y: u64) -> T { item }) { .Refl };
 ";
-    // `T: 1 Type` holds no type of class `0`, so `item: T` is no fact and
-    // the rule does not read it.
-    assert_eq!(
-        kernel_says_of_own(text, &["known", "field", "copied"]),
-        Vec::new()
-    );
+    assert_eq!(kernel_says_of_own(text, &["known", "field"]), Vec::new());
 }
 
 #[test]
@@ -1625,4 +1628,67 @@ pub fits = function (T: Type, items: List(T), len: u64, cap: u64, bigger: u64,
 };
 ";
     assert_eq!(kernel_says_of_own(text, &["fits"]), Vec::new());
+}
+
+#[test]
+fn a_depth_is_computed_wherever_it_stands_in_a_goal() {
+    // `lang.md` 3.6: outside `Lt(depth(P), level)`, `depth(P)` is `0` when
+    // `P` reaches no bound, that bound when it reaches one, and the larger
+    // of the bounds when it reaches several, an unknown tied to each pair by
+    // two guarded facts. On a type variable it is an atom, which the fact
+    // in scope speaks of.
+    let text = "\
+(Trade) = std.trade;
+Two = tracked type { Two(a: Trade(Unit, Unit, 3), b: Trade(Unit, Unit, 9)) };
+Three = tracked type {
+    Three(a: Trade(Unit, Unit, 2), b: Trade(Unit, Unit, 7), c: Trade(Unit, Unit, 5))
+};
+One = tracked type { One(a: Trade(Unit, Unit, 4)) };
+both = function (n: Nat) -> Le(depth(Two), 9) { _ };
+three = function (n: Nat) -> Eq(depth(Three), 7) { _ };
+single = function (n: Nat) -> Eq(depth(One), 4) { _ };
+none = function (n: Nat) -> Eq(depth(Unit), 0) { _ };
+sum = function (n: Nat) -> Le(add(depth(Two), depth(One)), 13) { _ };
+generic = function (T: tracked Type, deep: Lt(depth(T), 5)) -> Le(depth(T), 4) { _ };
+";
+    let names = ["both", "three", "single", "none", "sum", "generic"];
+    assert_eq!(kernel_says_of_own(text, &names), Vec::new());
+}
+
+#[test]
+fn a_call_through_an_erased_function_read_off_a_record_is_a_term() {
+    // `lang.md` 1.2, rule 6 of 1.3: `stays` gives a fact and takes nothing
+    // used once, so it is an erased function, and a value of its type is
+    // held at `0`. Such a value is closed, so a call through it is a term,
+    // and stands in an erased field as it stands bound in front.
+    let text = "\
+Facts = type { Facts(n: u64, stays: function (k: u64) -> Eq(k, k)) };
+same_of = function (k: u64) -> Eq(k, k) { .Refl };
+make = function (n: u64) -> Facts { .Facts(n, stays = same_of) };
+uses = function (n: u64) -> (k: u64, same: Eq(n, n)) {
+    facts = make(n);
+    (k = facts.n, same = facts.stays(k = n))
+};
+";
+    assert_eq!(kernel_says_of_own(text, &["uses"]), Vec::new());
+}
+
+#[test]
+fn a_definition_that_hands_an_action_to_a_call_is_an_action() {
+    // Rule 6 of `lang.md` 1.3, read as 2.8 reads what may not end: a body
+    // that mentions an action where it runs calls one, at the head of a
+    // call or not. `boxed` binds a local with an address, so it is an
+    // action. `bound` and `nested` hand it to `twice`, which calls it, so
+    // both are actions too, and the table the checker gives says so.
+    let text = "\
+memory = std.memory;
+(Ref, Access) = std.memory;
+pub boxed = function (a: u64) -> u64 { c: u64 = a; p = c.ref; p.deref };
+pub twice = function (f: function (x: u64) -> u64, n: u64) -> u64 { f(x = f(x = n)) };
+pub id = function (v: u64) -> u64 { v };
+pub bound = function (a: u64) -> u64 { y = twice(f = boxed, n = a); y };
+pub nested = function (a: u64) -> u64 { id(v = twice(f = boxed, n = a)) };
+";
+    let names = ["boxed", "twice", "id", "bound", "nested"];
+    assert_eq!(kernel_says_of_own(text, &names), Vec::new());
 }

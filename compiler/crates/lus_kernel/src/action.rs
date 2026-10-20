@@ -1,7 +1,9 @@
 //! Actions (rule 6 of `lang.md` 1.3). A definition is an action when it runs
 //! or is tracked and takes or gives a value used once, or when its body calls
-//! an action or binds a local with an address (2.10). A call of one is no term: it never reduces, and what it gives
-//! is a new value that only its result type speaks of. The signature carries
+//! an action or binds a local with an address (2.10). A body calls an action
+//! when it mentions one in a position that runs or is tracked. A call of one
+//! is no term: it never reduces, and what it gives is a new value that only
+//! its result type speaks of. The signature carries
 //! the table of actions, since evaluation reads it; the table is checked
 //! here, entry by entry, as the table of what may not end is.
 //!
@@ -12,18 +14,18 @@
 use std::collections::BTreeSet;
 
 use lus_core::check::Kind;
-use lus_core::ids::{Class, FixId, GlobalId, Origin, TermId};
+use lus_core::ids::{Class, FixId, GlobalId, Ix, Lvl, Origin, TermId};
 use lus_core::term::{FixKind, Form, Term};
 
 use crate::eval::{binder_type, binders, eval, whnf};
-use crate::typing::{self, Context};
+use crate::typing::{self, Closedness, Context};
 use crate::value::{Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, class, ending, forms};
 
 /// Checks the entry of the global `id` in the table of actions
 /// (`Why::Actions`). The table is the least one closed under the rule: an
 /// entry is true when the type of its definition makes it an action, or when
-/// its body calls a true entry. So a cycle of definitions that call each
+/// its body mentions a true entry where it runs. So a cycle of definitions that call each
 /// other is a cycle of actions only when one of them has a reason of its
 /// own.
 pub fn check_action(
@@ -172,14 +174,35 @@ fn binds_cell_in(kernel: &Kernel, body: TermId) -> Result<bool, Refusal> {
     Ok(false)
 }
 
-/// The globals the body of `id` calls: each global that stands as the head
-/// of a call somewhere in the body. A declaration calls nothing.
+/// The globals the body of `id` mentions where it runs, as typing met
+/// them. A mention is enough and a call is not needed: `twice(f = boxed, n
+/// = a)` hands `boxed` to `twice`, which calls it (rule 6 of `lang.md` 1.3,
+/// as 2.8 reads what may not end). A mention runs unless it stands in an
+/// erased position (1.1): a type, an argument for a binder held at `0`, the
+/// value of a binding written `0`. The name of a definition given as a
+/// field of a constructor or a tuple is held there and runs nothing, as in
+/// an instance of a trait. A declaration has no body and mentions nothing.
 fn called_by(kernel: &Kernel, id: GlobalId) -> Result<BTreeSet<GlobalId>, Refusal> {
-    let store = kernel.store;
-    let mut called = BTreeSet::new();
-    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
-        return Ok(called);
+    let Some(mentions) = kernel.running_mentions.get(&id) else {
+        return Ok(BTreeSet::new());
     };
+    let held = match kernel.signature.global(id).and_then(|decl| decl.body) {
+        Some(body) => held_names(kernel, body)?,
+        None => BTreeSet::new(),
+    };
+    Ok(mentions
+        .iter()
+        .filter(|(_, term)| !held.contains(term))
+        .map(|(global, _)| *global)
+        .collect())
+}
+
+/// The bare names of globals that stand as fields of a constructor or of a
+/// tuple in `body`: each is held there.
+fn held_names(kernel: &Kernel, body: TermId) -> Result<BTreeSet<TermId>, Refusal> {
+    let store = kernel.store;
+    let signature = kernel.signature;
+    let mut held = BTreeSet::new();
     let mut seen: BTreeSet<TermId> = BTreeSet::new();
     let mut todo = vec![body];
     while let Some(at) = todo.pop() {
@@ -189,68 +212,160 @@ fn called_by(kernel: &Kernel, id: GlobalId) -> Result<BTreeSet<GlobalId>, Refusa
         let Some(term) = store.term(at) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
-        if let Term::App(head, _) = term
-            && let Some(Term::Global(callee)) = store.term(head)
-        {
-            called.insert(callee);
-        }
-        // The checker runs the term of a `const`: the body holds its value
-        // form only (`lang.md` 2.15).
-        if let Term::Const(_, form) = term {
-            todo.push(form);
-            continue;
-        }
-        let Some(parts) = ending::parts(store, kernel.signature, term) else {
+        let fields: &[TermId] = match term {
+            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+                store.terms(args)
+            }
+            Term::Tuple(_, fields) => store.terms(fields),
+            _ => &[],
+        };
+        held.extend(
+            fields
+                .iter()
+                .copied()
+                .filter(|&field| matches!(store.term(field), Some(Term::Global(_)))),
+        );
+        let Some(parts) = ending::parts(store, signature, term) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
-        todo.extend(
-            parts
-                .iter()
-                .filter(|part| part.edge != ending::Edge::Closed)
-                .map(|part| part.term),
-        );
+        todo.extend(parts.iter().map(|part| part.term));
     }
-    Ok(called)
+    Ok(held)
 }
 
-/// True when a part of `term` names an action: a function value made of it
-/// may be one.
-fn holds_action(kernel: &Kernel, term: TermId) -> bool {
+/// True when a part of `term`, typed already in `cx`, holds an action: a
+/// function value made of it may be one (rule 6 of `lang.md` 1.3). The name
+/// of an action holds one. A name is read through the value it stands for:
+/// a global that is no function, as a record constant of the program, and a
+/// local bound to a value (2.7, 2.15). A key is a closed value that is not
+/// known here, so it is read by its type: it holds an action where a value
+/// of the type of the part read off it may hold one.
+fn holds_action(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool, Refusal> {
     let store = kernel.store;
-    let mut seen: BTreeSet<TermId> = BTreeSet::new();
-    let mut todo = vec![term];
-    while let Some(at) = todo.pop() {
-        if !seen.insert(at) {
+    let signature = kernel.signature;
+    // Each entry is a term, how many locals of `cx` it stands among, and how
+    // many binders of its own are around it.
+    let mut todo: Vec<(TermId, Lvl, u32)> = vec![(term, cx.depth(), 0)];
+    let mut seen: BTreeSet<(TermId, Lvl, u32)> = BTreeSet::new();
+    while let Some((at, depth, under)) = todo.pop() {
+        if !seen.insert((at, depth, under)) {
             continue;
         }
         let Some(node) = store.term(at) else {
-            return true;
+            return Ok(true);
         };
-        if let Term::Global(id) = node
-            && kernel.signature.is_action(id)
-        {
-            return true;
+        match node {
+            Term::Global(id) => {
+                if signature.is_action(id) {
+                    return Ok(true);
+                }
+                // A function that is no action holds none: what it calls
+                // would make it one. Any other global is read through.
+                if let Some(body) = signature.global(id).and_then(|decl| decl.body)
+                    && !matches!(store.term(body), Some(Term::Lam(..) | Term::Fix(_)))
+                {
+                    todo.push((body, Lvl(0), 0));
+                }
+                continue;
+            }
+            Term::Var(ix) => {
+                let Some(outer) = ix.0.checked_sub(under) else {
+                    continue;
+                };
+                let Some(lvl) = Lvl::of_index(depth, Ix(outer)) else {
+                    return Err(kernel.refuse_at(at, Why::Malformed));
+                };
+                let Some(local) = cx.at_level(lvl) else {
+                    return Err(kernel.refuse_at(at, Why::Malformed));
+                };
+                let ty = local.ty.clone();
+                // A value held at `0` holds no code address of the program:
+                // it is only mentioned (`lang.md` 1.2, 2.15).
+                if cx.zero_at(lvl) || class::class_of(kernel, cx, &ty)? == class::Class4::Zero {
+                    continue;
+                }
+                match cx.closedness(lvl) {
+                    Closedness::As(value, below) => todo.push((value, below, 0)),
+                    Closedness::Key => {
+                        if class::may_hold_action(kernel, cx, &ty)? {
+                            return Ok(true);
+                        }
+                    }
+                    Closedness::ByType | Closedness::Closed => {}
+                }
+                continue;
+            }
+            // A part read off a key has the type of that part: the other
+            // fields of the key are not read.
+            Term::Proj(..) if under == 0 && depth == cx.depth() && off_a_key(kernel, cx, at) => {
+                let ty = typing::type_of(kernel, cx, at)?;
+                if class::may_hold_action(kernel, cx, &ty)? {
+                    return Ok(true);
+                }
+                continue;
+            }
+            // The checker runs the term of a `const`: the body holds its value
+            // form only (`lang.md` 2.15).
+            Term::Const(_, form) => {
+                todo.push((form, depth, under));
+                continue;
+            }
+            _ => {}
         }
-        // The checker runs the term of a `const`: the body holds its value
-        // form only (`lang.md` 2.15).
-        if let Term::Const(_, form) = node {
-            todo.push(form);
-            continue;
-        }
-        match ending::parts(store, kernel.signature, node) {
+        match ending::parts(store, signature, node) {
             Some(parts) => todo.extend(
                 parts
                     .iter()
                     .filter(|part| part.edge != ending::Edge::Closed)
-                    .map(|part| part.term),
+                    .map(|part| (part.term, depth, under.saturating_add(part.under))),
             ),
-            None => return true,
+            None => return Ok(true),
         }
     }
-    false
+    Ok(false)
+}
+
+/// True when the value of a closed argument holds an action as it
+/// computes (rule 6 of `lang.md` 1.3): in weak head normal form it is the
+/// name of an action, or a constructor or a tuple with a field that holds
+/// one. `pick(1)`, with `pick = function (a: u64) -> Option(Step) {
+/// .Some(noisy) }`, computes to `.Some(noisy)` and holds `noisy`. A function
+/// value holds nothing this way: the name of a function that is no action
+/// holds none, and a lambda written in the argument is read by what it
+/// names ([`holds_action`]).
+fn computes_to_action(kernel: &mut Kernel, value: &Value) -> Result<bool, Refusal> {
+    let mut todo = vec![value.clone()];
+    while let Some(at) = todo.pop() {
+        let normal = whnf(kernel, &at)?;
+        match normal.kind() {
+            ValueKind::Global(id, _) if kernel.signature.is_action(*id) => return Ok(true),
+            ValueKind::Ctor(_, fields) | ValueKind::Tuple(fields) => {
+                todo.extend(fields.iter().cloned());
+            }
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
+/// True when `term`, among the locals of `cx`, is a projection of a
+/// projection, and so on, of a key of `cx`.
+fn off_a_key(kernel: &Kernel, cx: &Context, term: TermId) -> bool {
+    let mut at = term;
+    loop {
+        match kernel.store.term(at) {
+            Some(Term::Proj(base, _, _)) => at = base,
+            Some(Term::Var(ix)) => {
+                return Lvl::of_index(cx.depth(), ix)
+                    .is_some_and(|lvl| cx.closedness(lvl) == Closedness::Key);
+            }
+            _ => return false,
+        }
+    }
 }
 
 /// True when the loop of body `body` and of type `ty`, in `cx`, is an action.
+/// The body stands in `body_cx`.
 /// A loop is a function called where it is written (`lang.md` 2.14), so it
 /// is one as a definition is (rule 6 of 1.3): its type takes or gives a
 /// value used once, or its body calls an action or binds a local with an
@@ -258,10 +373,11 @@ fn holds_action(kernel: &Kernel, term: TermId) -> bool {
 pub(crate) fn loop_acts(
     kernel: &mut Kernel,
     cx: &Context,
+    body_cx: &Context,
     body: TermId,
     ty: &Value,
 ) -> Result<bool, Refusal> {
-    if holds_action(kernel, body) || binds_cell_in(kernel, body)? {
+    if holds_action(kernel, body_cx, body)? || binds_cell_in(kernel, body)? {
         return Ok(true);
     }
     if class::kind_of_function(kernel, cx, ty)? == Some(Kind::Erased) {
@@ -323,6 +439,18 @@ fn loop_is_action(
     Ok(kernel.action_loops.contains(&id))
 }
 
+/// True when the value `fun`, typed already in `cx`, is a function of an
+/// erased function type: a value of it is of class `0`, held at `0`
+/// wherever it stands (`lang.md` 1.2).
+fn held_at_zero(kernel: &mut Kernel, cx: &Context, fun: TermId) -> Result<bool, Refusal> {
+    let fun_ty = typing::type_of(kernel, cx, fun)?;
+    let fun_ty = whnf(kernel, &fun_ty)?;
+    if !matches!(fun_ty.kind(), ValueKind::Pi(..)) {
+        return Ok(false);
+    }
+    Ok(class::kind_of_function(kernel, cx, &fun_ty)? == Some(Kind::Erased))
+}
+
 /// True when the call of `fun` with `args`, typed already in `cx`, is a term
 /// (rule 6 of `lang.md` 1.3): its callee is no action, and every argument
 /// that holds a code address is closed and holds no action. A call through a
@@ -345,7 +473,7 @@ pub(crate) fn is_term(
         }
         // A function written where it is called is known.
         Some(Term::Lam(..)) => {
-            if holds_action(kernel, fun) {
+            if holds_action(kernel, cx, fun)? {
                 return Ok(false);
             }
         }
@@ -358,10 +486,14 @@ pub(crate) fn is_term(
             }
         }
         _ => {
-            if holds_action(kernel, fun) {
+            if holds_action(kernel, cx, fun)? {
                 return Ok(false);
             }
-            if !typing::is_closed(kernel, cx, fun)? {
+            // A function value held at `0` is closed, whatever it is read
+            // off: a field of a record in the program included. A value of
+            // an erased function type is of class `0` (`lang.md` 1.2), so
+            // it is held at `0` (rule 6 of 1.3).
+            if !typing::is_closed(kernel, cx, fun)? && !held_at_zero(kernel, cx, fun)? {
                 return Ok(false);
             }
         }
@@ -396,15 +528,18 @@ pub(crate) fn is_term(
         let ty = binder_type(kernel, telescope, binder, &values)?;
         let class = class::counting(kernel, cx, binder.written, &ty)?;
         let in_program = matches!(class, Class::One | Class::Many);
+        let value = eval(kernel, cx.env(), arg)?;
         if in_program && class::holds_code(kernel, cx, &ty)? {
-            if holds_action(kernel, arg) {
-                return Ok(false);
-            }
             if !typing::is_closed(kernel, cx, arg)? {
                 return Ok(false);
             }
+            // A closed argument is read as it computes, and then by what it
+            // names (rule 6 of `lang.md` 1.3).
+            if computes_to_action(kernel, &value)? || holds_action(kernel, cx, arg)? {
+                return Ok(false);
+            }
         }
-        values.push(eval(kernel, cx.env(), arg)?);
+        values.push(value);
     }
     Ok(true)
 }

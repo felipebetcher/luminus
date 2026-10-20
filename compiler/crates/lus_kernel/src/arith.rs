@@ -1221,6 +1221,11 @@ enum Kind {
     Sub(Value, Value),
     /// `half(t)`.
     Half(Value),
+    /// `depth(P)` of a `P` that reaches several bounds: the larger of them,
+    /// the last of the unknowns its bounds are folded into.
+    Depth(Value),
+    /// The larger of two bounds of a `depth`, folded into the next one.
+    Larger,
     /// A value of type `Part` the fragment does not interpret, compared by
     /// conversion.
     Part(Value),
@@ -1360,7 +1365,13 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
                     work.problem.facts.push(bound);
                 }
             }
-            Kind::Sub(..) | Kind::Half(_) | Kind::Int(_) | Kind::Minus | Kind::Quotient(..) => {}
+            Kind::Sub(..)
+            | Kind::Half(_)
+            | Kind::Depth(_)
+            | Kind::Larger
+            | Kind::Int(_)
+            | Kind::Minus
+            | Kind::Quotient(..) => {}
         }
     }
     work.problem.unknowns = u32::try_from(work.kinds.len()).unwrap_or(u32::MAX);
@@ -1847,6 +1858,7 @@ impl Translation {
                             return self.floored(kernel, value, x, m, Share::Remainder);
                         }
                         [of] if id == builtins.size => return self.size(kernel, value, of),
+                        [of] if id == builtins.depth => return self.depth(kernel, value, of),
                         [_] if id == builtins.align => return self.align(kernel, value),
                         // `nat` of a literal is that literal, and of anything
                         // else an atom with the bound of its type.
@@ -2483,6 +2495,72 @@ impl Translation {
             then: vec![d.clone(), Lin::default().minus(&d)],
         });
         Ok(d)
+    }
+
+    /// `depth(P)`, where it stands in a goal and is no goal form of its own
+    /// (`lang.md` 3.6): `0` when `P` reaches no bound, that bound when it
+    /// reaches one, and the larger of the bounds when it reaches several.
+    /// The bounds are read in order, and folded from the first: each next
+    /// one makes an unknown `m` of the larger so far `a` and it, `b`, with
+    /// `m = a` when `a - b >= 0` and `m = b` when `b - a - 1 >= 0`, as a
+    /// truncated `sub` is read. A part of `P` that nothing computes, and a
+    /// bound that is a binder inside `P`, leave `depth(P)` an atom. A
+    /// `depth` of a type convertible with an earlier one is that one's
+    /// unknown, and its bounds are still read.
+    fn depth(&mut self, kernel: &mut Kernel, value: &Value, of: &Value) -> Result<Lin, Refusal> {
+        let Some(depth) = kernel.signature.builtins().depth else {
+            return self.atom(kernel, value);
+        };
+        let reached = depth::reaches(kernel, &self.cx, of)?;
+        let mut bounds = Vec::with_capacity(reached.len());
+        for (cx, bound) in reached {
+            let normal = whnf(kernel, &bound)?;
+            let uncomputed = matches!(normal.kind(), ValueKind::Global(id, _) if *id == depth);
+            // A bound under binders of `P` that names one of them.
+            let inside = cx.depth() != self.cx.depth() && !normal.reach().within(self.cx.depth());
+            if inside || uncomputed {
+                return self.atom(kernel, value);
+            }
+            bounds.push(bound);
+        }
+        let mut terms = Vec::with_capacity(bounds.len());
+        for bound in &bounds {
+            terms.push(self.term(kernel, bound)?);
+        }
+        let mut terms = terms.into_iter();
+        let Some(mut larger) = terms.next() else {
+            return Ok(Lin::default());
+        };
+        let rest: Vec<Lin> = terms.collect();
+        if rest.is_empty() {
+            return Ok(larger);
+        }
+        for (number, kind) in self.kinds.iter().enumerate() {
+            if let Kind::Depth(earlier) = kind
+                && crate::conv::conv(kernel, self.depth, earlier, of)?
+            {
+                return Ok(Lin::unknown(unknown_number(number)));
+            }
+        }
+        let last = rest.len() - 1;
+        for (at, next) in rest.into_iter().enumerate() {
+            let kind = if at == last {
+                Kind::Depth(of.clone())
+            } else {
+                Kind::Larger
+            };
+            let m = Lin::unknown(self.fresh(kind));
+            self.problem.guarded.push(Guarded {
+                guard: larger.minus(&next),
+                then: vec![m.minus(&larger), larger.minus(&m)],
+            });
+            self.problem.guarded.push(Guarded {
+                guard: next.minus(&larger).shifted(-1),
+                then: vec![m.minus(&next), next.minus(&m)],
+            });
+            larger = m;
+        }
+        Ok(larger)
     }
 
     /// `half(t)`: an unknown `h` with `t - 2h >= 0` and `2h + 1 - t >= 0`. A

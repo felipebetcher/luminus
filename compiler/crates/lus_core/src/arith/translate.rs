@@ -118,9 +118,13 @@ impl Translated {
                 let lowest = BigInt::from(1u8) << (width.bits() - 1);
                 Some(own.add(&Rational::from(-lowest)))
             }
-            Kind::Sub | Kind::Half | Kind::Quotient | Kind::Floor | Kind::Towards | Kind::Below => {
-                None
-            }
+            Kind::Sub
+            | Kind::Half
+            | Kind::Quotient
+            | Kind::Floor
+            | Kind::Towards
+            | Kind::Below
+            | Kind::Max => None,
         }
     }
 }
@@ -342,6 +346,10 @@ pub enum Kind {
     /// the rational sort, above zero. The problem says nothing of what it is
     /// a product of.
     Product,
+    /// The larger of two terms, which the guarded facts of the problem
+    /// describe: how `depth(P)` is read where `P` reaches more than one
+    /// bound (`lang.md` 3.6).
+    Max,
 }
 
 impl Kind {
@@ -884,11 +892,24 @@ impl<'a> Translation<'a> {
                         jobs.push(Job::Floor(call, args, by, Which::Remainder));
                         jobs.push(Job::ReadInt(of));
                     }
-                    Shape::Atom(atom) => {
-                        let args = vec![atom.clone()];
-                        let (unknown, _) = self.name(cx, Kind::Atom, &args, atom)?;
-                        done.push(Linear::unknown(unknown));
-                    }
+                    Shape::Atom(atom) => match self.depth_bounds(cx, &atom)? {
+                        // `depth(P)` is the largest bound `P` reaches, and
+                        // `0` where it reaches none (`lang.md` 3.6).
+                        Some(bounds) if bounds.is_empty() => {
+                            done.push(Linear::constant(BigInt::ZERO));
+                        }
+                        Some(bounds) => {
+                            jobs.push(Job::Max(atom, bounds.clone()));
+                            for bound in bounds.into_iter().rev() {
+                                jobs.push(Job::Read(bound));
+                            }
+                        }
+                        None => {
+                            let args = vec![atom.clone()];
+                            let (unknown, _) = self.name(cx, Kind::Atom, &args, atom)?;
+                            done.push(Linear::unknown(unknown));
+                        }
+                    },
                 },
                 Job::ReadInt(value) => match int_shape(cx, &self.builtins, &value)? {
                     IntShape::NonNeg(inner) => jobs.push(Job::Read(inner)),
@@ -1011,6 +1032,27 @@ impl<'a> Translation<'a> {
                     }
                     done.push(Linear::unknown(unknown));
                 }
+                Job::Max(call, bounds) => {
+                    let at = done
+                        .len()
+                        .checked_sub(bounds.len())
+                        .ok_or(CoreError::Malformed)?;
+                    let terms = done.split_off(at);
+                    let mut terms = terms.into_iter();
+                    let mut larger = terms.next().ok_or(CoreError::Malformed)?;
+                    // The larger of the first `k` bounds is one unknown, named
+                    // by those bounds, so that two calls of `depth` on types
+                    // that reach the same bounds read as one.
+                    for (k, term) in (2..).zip(terms) {
+                        let args = bounds.get(..k).ok_or(CoreError::Malformed)?.to_vec();
+                        let (unknown, fresh) = self.name(cx, Kind::Max, &args, call.clone())?;
+                        if fresh {
+                            self.larger(unknown, &larger, &term);
+                        }
+                        larger = Linear::unknown(unknown);
+                    }
+                    done.push(larger);
+                }
                 Job::Half(call, args) => {
                     let inner = done.pop().ok_or(CoreError::Malformed)?;
                     let (unknown, fresh) = self.name(cx, Kind::Half, &args, call)?;
@@ -1038,6 +1080,59 @@ impl<'a> Translation<'a> {
             guard: shifted(&minus(right, left), -1),
             then: vec![named.clone(), named.negate()],
         });
+    }
+
+    /// What the larger `m` of `a` and `b` means: it is `a` when `a` is at
+    /// least `b`, and `b` otherwise. Neither case is a fact on its own, so
+    /// each one is a guard with what holds under it, as for `sub`.
+    fn larger(&mut self, unknown: Unknown, left: &Linear, right: &Linear) {
+        let named = Linear::unknown(unknown);
+        self.guarded.push(Guarded {
+            guard: minus(left, right),
+            then: vec![minus(&named, left), minus(left, &named)],
+        });
+        self.guarded.push(Guarded {
+            guard: shifted(&minus(right, left), -1),
+            then: vec![minus(&named, right), minus(right, &named)],
+        });
+    }
+
+    /// The bounds a `depth(P)` is the largest of, read off `P` as `lang.md`
+    /// 3.6 computes them, in the order the type gives. `None` where the value
+    /// is no call of `depth`, and where `depth(P)` is an atom: `P` is a part
+    /// that nothing computes, or a bound is a binder inside `P`, which no
+    /// level is above.
+    fn depth_bounds(
+        &mut self,
+        cx: &mut Cx,
+        value: &Value,
+    ) -> Result<Option<Vec<Value>>, CoreError> {
+        let Some(of) = crate::depth::depth_of(cx, value, 0)? else {
+            return Ok(None);
+        };
+        let none = |_: Lvl| None;
+        let locals = crate::class::Locals::Lookup(self.depth, &none);
+        let found = crate::depth::reaches(cx, self.levels, locals, &of)?;
+        // A bound may stand under the fields before its own, as in a tuple
+        // type; one that names any of them is a binder inside `P`.
+        for reach in &found {
+            let inner = count(reach.under.len())?;
+            if inner == 0 {
+                continue;
+            }
+            let under = Lvl(self.depth.0.saturating_add(inner));
+            let term = quote(cx, under, &reach.bound, QuoteMode::Folded)?;
+            if variables_named(cx, term)?.iter().any(|ix| *ix < inner) {
+                return Ok(None);
+            }
+        }
+        if let [only] = found.as_slice()
+            && !only.computed
+            && self.convertible(cx, &only.ty, &of)?
+        {
+            return Ok(None);
+        }
+        Ok(Some(found.into_iter().map(|reach| reach.bound).collect()))
     }
 
     /// What the quotient `q` of `t` by a literal `k` above zero, rounded
@@ -1376,6 +1471,9 @@ enum Job {
     Sub(Value, Vec<Value>),
     /// Take the argument of this `half` call and name its result.
     Half(Value, Vec<Value>),
+    /// Take the terms of the bounds this `depth` call is the largest of,
+    /// and leave the larger of them.
+    Max(Value, Vec<Value>),
     /// Take the size of a cell and the length of the array this `size` call
     /// is of, and name its result.
     Sized(Value),

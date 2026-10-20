@@ -755,6 +755,7 @@ impl Builder {
                 fields,
                 result_indices,
                 number: 0,
+                visible: crate::signature::Visible::Everywhere,
             })
             .unwrap_or(CtorId::new(0))
     }

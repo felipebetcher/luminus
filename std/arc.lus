@@ -6,7 +6,11 @@
 // makes one handle more, `get` reads the value through a handle, and `drop`
 // gives a handle up: the handle that leaves the count at zero frees the block.
 // T is copyable: `get` leaves the value in its cell, and the block is freed
-// with the value in it.
+// with the value in it. T is objective too: every handle holds a part of the
+// access to the value, and a handle goes to another thread, so the value says
+// the same to every thread that reads it (lang.md 3.8). `new`, `clone` and
+// `drop` owe it, as do the tracked steps whose lambdas speak of the value
+// (lang.md 2.5), and a call at a known T leaves it to the checker.
 //
 //   .Some(value = shared) = arc.new(value = 7).made else { .None { ... } };
 //   (first, second) = arc.clone(arc = shared);
@@ -636,7 +640,8 @@ Seed = function (T: * Type, block: Ref(Block(T)), handles: Name) -> tracked Type
 // to the cell of the count, which holds 1, and the shell of the block. It
 // gives the fact of the invariant, the one handle of the count, the whole
 // Stake and the whole Seen. `plain` says that T mentions no Mask, which the
-// content of the invariant owes (lang.md 4.8). Nothing here runs.
+// content of the invariant owes (lang.md 4.8), and `objective` that the value
+// the handles share is objective. Nothing here runs.
 start = tracked function (
     T: * Type,
     block: Ref(Block(T)),
@@ -645,6 +650,7 @@ start = tracked function (
     bound: Nat,
     shallow: Lt(depth(T), 1),
     plain: NoMask(T),
+    objective: Objective(T),
     above: Lt(1, bound),
     access: Access(block.count.ref, 1),
     shell: Shell(block, .Uninit),
@@ -689,8 +695,9 @@ start = tracked function (
 };
 
 // Allocation can fail, so `new` can: `.None` means no memory, and the value is
-// dropped, since it is copyable. `shallow` says that T reaches no Mask, and
-// `plain` that it mentions none, which the checker decides at each T.
+// dropped, since it is copyable. `shallow` says that T reaches no Mask,
+// `plain` that it mentions none, and `objective` that it holds no fact of one
+// thread, which the checker decides at each T.
 pub new = function (
     T: * Type,
     value: T,
@@ -699,6 +706,7 @@ pub new = function (
     bound: Nat,
     shallow: Lt(depth(T), 1),
     plain: NoMask(T),
+    objective: Objective(T),
     above: Lt(1, bound),
     mask: Mask(thread, bound),
 ) -> (state, mask, made: Option(Arc(value))) {
@@ -746,6 +754,7 @@ pub get = function (
 // and the two handles come out.
 one_more = tracked function (
     T: * Type,
+    objective: Objective(T),
     block: 0 Ref(Block(T)),
     id: Name,
     handles: Name,
@@ -849,6 +858,7 @@ one_more = tracked function (
 // it found for the next turn.
 pub clone = function (
     T: * Type,
+    objective: Objective(T),
     value: 0 T,
     arc: Arc(value),
     thread: ThreadId,
@@ -963,6 +973,7 @@ Mine = function (
 // comes out of it: a fact is objective.
 alive = tracked function (
     T: * Type,
+    objective: Objective(T),
     block: 0 Ref(Block(T)),
     id: Name,
     handles: Name,
@@ -1016,6 +1027,7 @@ Out = tracked type (T: * Type, block: Ref(Block(T)), id: Name, name: Name, value
 // Otherwise its parts stay with those of the handles gone before it.
 one_less = tracked function (
     T: * Type,
+    objective: Objective(T),
     block: 0 Ref(Block(T)),
     id: Name,
     handles: Name,
@@ -1137,6 +1149,7 @@ claim = tracked function (
 // The count was not 1: the subtract left this thread nothing.
 not_last = tracked function (
     T: * Type,
+    objective: Objective(T),
     block: 0 Ref(Block(T)),
     id: Name,
     name: Name,
@@ -1194,6 +1207,7 @@ finish = tracked function (
 // that is not atomic, and frees the block.
 pub drop = function (
     T: * Type,
+    objective: Objective(T),
     value: 0 T,
     arc: Arc(value),
     state: Heap,

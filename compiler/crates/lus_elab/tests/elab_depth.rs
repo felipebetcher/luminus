@@ -309,3 +309,45 @@ fn a_bound_that_a_field_gives_is_below_no_level() {
     assert_eq!(codes, vec!["LUS3006".to_string()], "{shown}");
     assert!(shown.contains("whose bound a field gives"), "{shown}");
 }
+
+// ---- `depth` in any goal of 3.1 ---------------------------------------------
+
+/// `depth(P)` is computed wherever it stands in a goal of 3.1 (`lang.md`
+/// 3.6): the largest bound `P` reaches, and `0` where it reaches none, from
+/// above and from below.
+#[test]
+fn depth_is_computed_in_any_goal_of_arithmetic() {
+    passes(
+        "one = function (t: ThreadId) -> Le(3, depth(Mask(t, 3))) { _ };\n\
+         none = function () -> Le(depth(Token), 0) { _ };\n\
+         most = function (t: ThreadId) -> Le(depth((a: Mask(t, 2), b: Mask(t, 5))), 5) { _ };\n\
+         least = function (t: ThreadId) -> Le(5, depth((a: Mask(t, 2), b: Mask(t, 5)))) { _ };\n\
+         either = function (t: ThreadId, k: Nat, m: Nat)\n\
+         \x20   -> Le(k, depth((a: Mask(t, k), b: Mask(t, m)))) { _ };\n\
+         below = function (t: ThreadId, k: Nat, m: Nat, small: Le(k, 4), smaller: Le(m, 4))\n\
+         \x20   -> Le(depth((a: Mask(t, k), b: Mask(t, m))), 4) { _ };\n",
+    );
+}
+
+/// The larger of two bounds is no more than what the hypotheses say of
+/// each: with nothing said of `m`, `depth` of a pair that holds `Mask(t, m)`
+/// is not below 4.
+#[test]
+fn the_depth_of_two_bounds_is_their_larger() {
+    fails(
+        "LUS3001",
+        "open = function (t: ThreadId, k: Nat, m: Nat, small: Le(k, 4))\n\
+         \x20   -> Le(depth((a: Mask(t, k), b: Mask(t, m))), 4) { _ };\n",
+    );
+}
+
+/// On a type variable `depth(P)` is an atom, as it is in `Lt(depth(P),
+/// level)`.
+#[test]
+fn depth_of_a_type_variable_is_an_atom_in_any_goal() {
+    fails(
+        "LUS3001",
+        "open = function (P: tracked Type) -> Le(depth(P), 0) { _ };\n",
+    );
+    passes("same = function (P: tracked Type) -> Le(depth(P), depth(P)) { _ };\n");
+}

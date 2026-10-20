@@ -256,6 +256,11 @@ pub fn infer_function_of_class(
     ctx.take_rebinds(0);
     let body = body?;
     ctx.truncate_locals(outer);
+    // A local function whose result is `const U` runs in the checker at
+    // every call, as a top-level one does (`lang.md` 2.15).
+    if checker_runs && self_as == SelfAs::Local {
+        ctx.note_checker_function(signature.telescope);
+    }
     let term = ctx.add(Term::Lam(signature.telescope, body), origin);
     Ok((term, pi_value))
 }

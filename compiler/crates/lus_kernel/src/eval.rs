@@ -89,9 +89,18 @@ pub struct Cache {
     pub(crate) levels: Vec<(Level, Level)>,
     /// How many conversions are running, one inside the other.
     pub(crate) conv_nesting: u32,
-    /// True while the arguments of two calls of one function are compared
-    /// in full before the calls unfold.
-    pub(crate) in_arguments: bool,
+    /// The definitional height of each global asked so far: 0 for one that
+    /// does not unfold, and one more than the highest global its body names
+    /// for one that does. The top level does not change during a check, so
+    /// it is kept across globals.
+    heights: BTreeMap<GlobalId, u32>,
+    /// What each decided hole applied to so many arguments names of its
+    /// locals, as the rule of capture reads it. The goal of a hole is
+    /// closed, so it is kept across globals.
+    pub(crate) held: BTreeMap<(DecidedId, usize), Option<crate::typing::Held>>,
+    /// True while conversion compares what two calls of one head unfold
+    /// to, after their arguments were found to differ.
+    pub(crate) arguments_differ: bool,
     /// The place that asked for the conversion running, which the level
     /// constraints it finds name.
     pub(crate) place: Origin,
@@ -111,7 +120,7 @@ impl Cache {
         self.busy = 0;
         self.levels.clear();
         self.conv_nesting = 0;
-        self.in_arguments = false;
+        self.arguments_differ = false;
         self.place = Origin::CHECKER;
     }
 
@@ -1261,7 +1270,7 @@ pub(crate) fn unfold_once_to(
 ) -> Result<Option<Value>, Refusal> {
     enter(kernel, Origin::CHECKER)?;
     begin(kernel);
-    let found = match head_step(kernel, value) {
+    let found = match unfold_once(kernel, value) {
         Ok(Some(next)) => unfold_head(kernel, next, heads).map(Some),
         other => other,
     };
@@ -1283,17 +1292,18 @@ fn unfold_head(
         {
             return Ok(value);
         }
-        let Some(next) = head_step(kernel, &value)? else {
-            return Ok(value);
-        };
-        value = next;
+        match unfold_once(kernel, &value)? {
+            Some(next) => value = next,
+            None => return Ok(value),
+        }
     }
 }
 
-/// One step at the head of `value`: a rule of a builtin, of a machine
-/// extern, of a layout or of a list kept as calls, or else the body of a
-/// transparent global or `Fix`. `None` when the head takes none.
-fn head_step(kernel: &mut Kernel, value: &Value) -> Result<Option<Value>, Refusal> {
+/// The head of `value` unfolded once: a call of a transparent global or
+/// `Fix` to its body, or a call a literal, machine or layout rule computes
+/// to what it computes. `None` when the head does not change: `value` is in
+/// weak head normal form.
+pub(crate) fn unfold_once(kernel: &mut Kernel, value: &Value) -> Result<Option<Value>, Refusal> {
     let next = match value.kind() {
         ValueKind::Global(id, spine) => {
             if let Some(computed) = machine_rule(kernel, *id, spine)? {
@@ -1318,12 +1328,79 @@ fn head_step(kernel: &mut Kernel, value: &Value) -> Result<Option<Value>, Refusa
         _ => return Ok(None),
     };
     // A body that gives its own call back under one more elimination
-    // unfolds without end, and each turn copies a longer spine: the spine
-    // is held to the depth of a term.
+    // unfolds without end, and each turn copies a longer spine: the spine is
+    // held to the depth of a term.
     if spine_len(&next) > MAX_DEPTH as usize {
         return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
     }
     Ok(Some(next))
+}
+
+/// The definitional height of the head of `value`, as Coq and Lean read
+/// it: a call of a global or of a `Fix` that unfolds is one higher than the
+/// highest global its body names, and any other head is 0. Conversion
+/// unfolds the higher of two heads first, since it unfolds toward the
+/// lower.
+pub(crate) fn height(kernel: &mut Kernel, value: &Value) -> Result<u32, Refusal> {
+    match value.kind() {
+        ValueKind::Global(id, _) => global_height(kernel, *id),
+        ValueKind::Fix(id, ..) => {
+            let Some(data) = kernel.store.fix_data(*id) else {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+            };
+            Ok(term_height(kernel, data.body)?.saturating_add(1))
+        }
+        _ => Ok(0),
+    }
+}
+
+/// The definitional height of the global `id`.
+fn global_height(kernel: &mut Kernel, id: GlobalId) -> Result<u32, Refusal> {
+    if let Some(&known) = kernel.cache.heights.get(&id) {
+        return Ok(known);
+    }
+    let body = match kernel.signature.global(id) {
+        Some(decl) if unfoldable(kernel, id) => decl.body,
+        _ => None,
+    };
+    let Some(body) = body else {
+        kernel.cache.heights.insert(id, 0);
+        return Ok(0);
+    };
+    // A body that names its own global, through a forward declaration,
+    // reads it as 0 while it is read.
+    kernel.cache.heights.insert(id, 0);
+    let height = term_height(kernel, body)?.saturating_add(1);
+    kernel.cache.heights.insert(id, height);
+    Ok(height)
+}
+
+/// The highest definitional height of the globals the term `term` names.
+fn term_height(kernel: &mut Kernel, term: TermId) -> Result<u32, Refusal> {
+    let store = kernel.store;
+    let mut highest = 0;
+    let mut waiting = vec![term];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(at) = waiting.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(node) = store.term(at) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        if let Term::Global(id) = node {
+            enter(kernel, Origin::CHECKER)?;
+            let found = global_height(kernel, id);
+            leave(kernel);
+            highest = highest.max(found?);
+            continue;
+        }
+        let Ok(children) = lus_core::children::children(store, kernel.signature, node) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        waiting.extend(children.iter().map(|child| child.term));
+    }
+    Ok(highest)
 }
 
 /// A call of a transparent global with a body, unfolded once; `None` when the

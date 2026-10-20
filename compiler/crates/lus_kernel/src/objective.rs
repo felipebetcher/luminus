@@ -4,12 +4,12 @@
 //!
 //! The judgment looks at the type, by the walk of [`crate::formation`].
 //! What its rules do not decide is objective when a fact in scope says so
-//! of that very type.
+//! of that very type. What a lambda captures is read held at `0` (2.5).
 
 use lus_core::library::Known;
 
 use crate::eval::whnf;
-use crate::formation::{Judgment, Walk};
+use crate::formation::{Held, Judgment, Walk};
 use crate::typing::Context;
 use crate::value::{Elim, Value, ValueKind};
 use crate::{Kernel, Refusal};
@@ -77,5 +77,19 @@ pub fn objective(
     ty: &Value,
     known: &[Value],
 ) -> Result<bool, Refusal> {
-    Walk::new(Judgment::Objective(known)).read(kernel, cx, ty)
+    Walk::new(Judgment::Objective(known, Held::AsIs)).read(kernel, cx, ty)
+}
+
+/// True when a lambda may capture a value of the type `ty`, under the locals
+/// of `cx` (`lang.md` 2.5): [`objective`] with the value held at `0`, where
+/// a part whose type is a declared type of class `tracked` counts as
+/// objective. A type of fields is still read through them, and a type
+/// variable still needs its fact in `known`.
+pub fn captured(
+    kernel: &mut Kernel,
+    cx: &Context,
+    ty: &Value,
+    known: &[Value],
+) -> Result<bool, Refusal> {
+    Walk::new(Judgment::Objective(known, Held::AtZero)).read(kernel, cx, ty)
 }

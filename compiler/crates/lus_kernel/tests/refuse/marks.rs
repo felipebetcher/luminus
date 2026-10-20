@@ -8,7 +8,7 @@
 use lus_core::check::Kind;
 use lus_core::ids::{Class, GlobalId, Mark, TermId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, PiClass, SortClass, Unfold, Written};
+use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_kernel::Why;
 
 use crate::fixture::{Case, Fx};
@@ -1497,6 +1497,16 @@ fn a_tracked_function_given_as_an_argument_counts_its_tokens() {
 
 #[test]
 fn a_tracked_function_given_as_an_argument_takes_no_token_from_outside() {
-    let (tk, g) = tracked_lambda(Given::Captures);
-    tk.refused(g, Why::Capture);
+    // What a lambda captures is held at `0`, so a `Heap` there is no fact
+    // of its thread (`lang.md` 2.5): whether or not the token is objective
+    // (3.8), the lambda that mentions `heap` is refused for the token it
+    // takes from outside.
+    for objective in [false, true] {
+        let (mut tk, g) = tracked_lambda(Given::Captures);
+        let Some(Term::Global(heap)) = tk.t.b.store.term(tk.t.heap_ty) else {
+            panic!("the fixture declares `Heap`");
+        };
+        tk.t.b.signature.set_objective(heap, objective);
+        tk.refused(g, Why::Capture);
+    }
 }

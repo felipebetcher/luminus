@@ -28,13 +28,15 @@
 //! 2.15, rule 6 of 1.3): a binding whose value is one is never erased. The
 //! machine has memory of its own for it (`memory`): the cell of a local with
 //! an address, an array in it, the cells the allocators of `memory.lus` make
-//! on the `Heap` of `checker_heap` (`heap`), and the reads and writes of
-//! `memory.lus`, whole and at an index, at a cell or at the cell of a field
-//! or of an element inside one (`places`). A cell and a token are symbols:
-//! variables of the kernel's own, which no value form holds. A function that
-//! is tracked emits no code, so a call of one gives tokens and runs nothing.
-//! A read or a write at an address that is no cell of this memory is stuck
-//! at its extern.
+//! on the `Heap` of `checker_heap` (`heap`), `alloca`, and the reads and
+//! writes of `memory.lus`, whole and at an index, through a cell or a place
+//! inside one: the address of a field, of a cell `index` gives or of a range
+//! `slice` gives. The cut of a record gives its tokens, and its mend puts
+//! them back. An address and a token are symbols: variables of the kernel's
+//! own, which no value form holds. A function that is tracked
+//! emits no code, so a call of one gives tokens and runs nothing. A read or
+//! a write at an address that is no cell of this memory is stuck at its
+//! extern.
 //!
 //! One step is one reduction: a function called on its arguments, a global
 //! unfolded, a `match` that takes a branch, a projection, a rule on literals.
@@ -63,7 +65,6 @@ use crate::{Kernel, Refusal, Why};
 
 mod cells;
 mod heap;
-mod places;
 
 /// How many steps one strict evaluation may take (`lang.md` 2.15). A `const`
 /// cut short there is refused with `Why::Limit`: a limit of the compiler, not
@@ -132,6 +133,8 @@ pub fn normalize_within(
         classes: BTreeMap::new(),
         tracked: BTreeMap::new(),
         memory: Memory::default(),
+        places: BTreeMap::new(),
+        shells: BTreeMap::new(),
         steps: 0,
         limit,
         at,
@@ -563,6 +566,12 @@ struct Machine<'k, 'a, 'c> {
     tracked: BTreeMap<GlobalId, bool>,
     /// The cells the run made.
     memory: Memory,
+    /// The places inside a cell that `index` and `slice` gave, each by the
+    /// symbol that stands for its address: the cell and the path to it.
+    places: BTreeMap<Lvl, (Lvl, Vec<crate::memory::Step>)>,
+    /// The shell each cut of a record gave, by its symbol: the cell and
+    /// the path of the record, and its type. The mend reads it.
+    shells: BTreeMap<Lvl, (Lvl, Vec<crate::memory::Step>, Value)>,
     steps: u64,
     limit: u64,
     /// Where a refusal of the whole evaluation stands.
@@ -666,18 +675,22 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                     return Err(self.malformed(at));
                 };
                 let ty = self.lazy(&env, data.ty)?;
-                // The cut of an access by field is bound at the tuple type
-                // of what it gives, all tokens (`lang.md` 2.10).
-                let cut = matches!(store.term(data.value), Some(Term::Form(form))
-                    if matches!(store.form(form), Some(Form::Cut(_))));
-                if cut {
-                    self.tick()?;
-                    let tokens = self.tokens_of(&ty, at)?;
-                    return Ok(Next::Go(Control::Eval(data.body, env.push(tokens))));
+                // The cut of a record gives the pieces its binding names.
+                if let Some(Term::Form(form)) = store.term(data.value)
+                    && let Some(Form::Cut(_)) = store.form(form)
+                {
+                    return match self.cut_record(&ty, at)? {
+                        Some(pieces) => Ok(Next::Go(Control::Eval(data.body, env.push(pieces)))),
+                        None => Ok(Next::Stuck(Stuck::Other)),
+                    };
                 }
                 // A call that is no term runs where it is written, whatever
-                // it gives (`lang.md` 2.15).
-                if !self.acts(data.value) && self.erased(data.written, data.ty, &ty)? {
+                // it gives (`lang.md` 2.15): an action, and a loop that is
+                // one.
+                if !self.acts(data.value)
+                    && !self.loop_acts(data.value)
+                    && self.erased(data.written, data.ty, &ty)?
+                {
                     // A binding whose value may not end runs where it is
                     // written whatever its class, so it is not erased, and
                     // what reaches it is stuck there (`lang.md` 2.8).
@@ -754,8 +767,11 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                 Control::Eval(item, env)
             }
             Term::Form(id) => match store.form(id) {
-                Some(Form::Cell(ty)) => return self.cell(ty, &env, at),
+                Some(Form::Cell(_)) => return self.cell(at),
                 Some(Form::End(frame, _)) => return self.end(frame, &env, at),
+                Some(Form::Mend(_, parts)) => return self.mend_record(parts, &env, at),
+                // A cut stands where a binding names its pieces.
+                Some(Form::Cut(_)) => return Ok(Next::Stuck(Stuck::Other)),
                 Some(_) => Control::Return(self.lazy(&env, term)?),
                 None => return Err(self.malformed(at)),
             },
@@ -1201,6 +1217,13 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
     /// call in tail position takes no room on the stack.
     fn apply(&mut self, fun: Value, args: Vec<Value>, at: Origin) -> Result<Next, Refusal> {
         let store = self.kernel.store;
+        // A tracked function emits no code, a local one as a declared one:
+        // what a call of it gives is tokens (`lang.md` 2.5, 2.15).
+        if let Some(ty) = self.tracked_type(&fun, at)? {
+            self.tick()?;
+            let tokens = self.tokens(&ty, &args, at)?;
+            return Ok(Next::Go(Control::Return(tokens)));
+        }
         match fun.kind() {
             ValueKind::Lam(telescope, Closure::Term { env, term }) => {
                 let count = eval::binders(self.kernel, telescope, at)?.len();
@@ -1259,6 +1282,9 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             return Ok(next);
         }
         if let Some(next) = self.heap_call(id, &args, at)? {
+            return Ok(next);
+        }
+        if let Some(next) = self.place_call(id, &args, at)? {
             return Ok(next);
         }
         // `checker_heap` gives the `Heap` of the checker's memory, a token
@@ -1328,6 +1354,69 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         }
         self.push(Frame::Unfold { id, args, at })?;
         Ok(Next::Go(Control::Eval(body, Env::new())))
+    }
+
+    /// True when `term` is a loop that is an action, called where it is
+    /// written or, with no state, standing as its result: it is no term, and
+    /// runs where it is written (rule 6 of `lang.md` 1.3, 2.14). Typing said
+    /// which loops are actions.
+    fn loop_acts(&self, term: TermId) -> bool {
+        let store = self.kernel.store;
+        let head = match store.term(term) {
+            Some(Term::App(fun, _)) => fun,
+            _ => term,
+        };
+        matches!(store.term(head), Some(Term::Fix(id)) if self.kernel.action_loops.contains(&id))
+    }
+
+    /// The type of `fun` when it is a function written in place that typing
+    /// read as tracked (`lang.md` 2.5): a lambda or a local function. `None`
+    /// for any other value.
+    fn tracked_type(&mut self, fun: &Value, at: Origin) -> Result<Option<Value>, Refusal> {
+        let store = self.kernel.store;
+        let written = |term: TermId| store.term(term);
+        match fun.kind() {
+            ValueKind::Fix(id, env, spine) if spine.is_empty() => {
+                let id = *id;
+                let tracked = self
+                    .kernel
+                    .tracked_functions
+                    .iter()
+                    .any(|(_, term, _)| written(*term) == Some(Term::Fix(id)));
+                if !tracked {
+                    return Ok(None);
+                }
+                let Some(data) = store.fix_data(id) else {
+                    return Err(self.malformed(at));
+                };
+                Ok(Some(Value::new(ValueKind::Pi(
+                    Telescope::of_term(env.clone(), data.telescope),
+                    Closure::Term {
+                        env: env.clone(),
+                        term: data.result,
+                    },
+                    lus_core::term::PiClass::Tracked,
+                ))))
+            }
+            ValueKind::Lam(telescope, Closure::Term { term: body, .. }) => {
+                let found = self
+                    .kernel
+                    .tracked_functions
+                    .iter()
+                    .find(|(_, term, _)| written(*term) == Some(Term::Lam(telescope.id, *body)))
+                    .map(|(_, term, cx)| (*term, cx.clone()));
+                let Some((term, cx)) = found else {
+                    return Ok(None);
+                };
+                // Typed again where typing met it, for what it gives.
+                let ty = apart(self.kernel, |kernel| {
+                    let ty = crate::typing::type_of(kernel, &cx, term)?;
+                    eval::whnf(kernel, &ty)
+                })?;
+                Ok(Some(ty))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// The head that stops a call of the global `id` on `args` that no rule
@@ -1489,14 +1578,19 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                         || eval::is_literal_builtin(kernel, *id);
                     // An extern with no equation is named, but a variable
                     // among its arguments is the better name for what stops
-                    // it.
+                    // it. A symbol of the run, an address or a token, is no
+                    // variable of the program: what is stuck on it is the
+                    // extern (`lang.md` 2.15).
                     let waiting = match spine.first() {
-                        Some(Elim::App(args)) if computed => {
-                            args.iter().find(|arg| stuck_value(arg)).cloned()
-                        }
+                        Some(Elim::App(args)) if computed => args
+                            .iter()
+                            .find(|arg| stuck_value(arg) && symbol(arg).is_none())
+                            .cloned(),
                         Some(Elim::App(args)) if decl.body.is_none() => args
                             .iter()
-                            .find(|arg| matches!(arg.kind(), ValueKind::Var(..)))
+                            .find(|arg| {
+                                matches!(arg.kind(), ValueKind::Var(..)) && symbol(arg).is_none()
+                            })
                             .cloned(),
                         _ => None,
                     };

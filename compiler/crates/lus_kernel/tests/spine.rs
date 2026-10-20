@@ -1551,6 +1551,95 @@ fn two_chains_of_calls_that_differ_at_the_bottom_are_different_at_once() {
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
 }
 
+/// `k3(a, b, c)`, declared with no body, `h(x) = k3(x, x, x)` and `id(x) =
+/// x`: a call of `h` holds its argument three times.
+fn h_and_id(f: &mut Fixture) -> (GlobalId, GlobalId) {
+    let nat = f.nat();
+    let a = f.b().binder(Mark::Many, "a", nat);
+    let b = f.b().binder(Mark::Many, "b", nat);
+    let c = f.b().binder(Mark::Many, "c", nat);
+    let ty = f.b().pi(&[a, b, c], nat);
+    let k3 = f.b().declare("k3", ty);
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let ty = f.b().pi(&[x], nat);
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let var = f.b().var(0);
+    let body = f.p.call(k3, &[var, var, var]);
+    let body = f.b().lam(&[x], body);
+    let h = f.b().define("h", ty, body);
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let ty = f.b().pi(&[x], nat);
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let var = f.b().var(0);
+    let body = f.b().lam(&[x], var);
+    let id = f.b().define("id", ty, body);
+    (h, id)
+}
+
+/// `h` applied `times` times to `inner`.
+fn h_times(f: &mut Fixture, h: GlobalId, times: u32, inner: TermId) -> TermId {
+    let mut term = inner;
+    for _ in 0..times {
+        term = f.p.call(h, &[term]);
+    }
+    term
+}
+
+#[test]
+fn nested_calls_whose_operands_differ_by_unfolding_are_equal_at_any_nesting() {
+    // Conversion unfolds definitions (`lang.md` 1.3). Two calls of `h` are
+    // compared by their arguments before either unfolds, so the three
+    // copies of each argument in the body are never compared.
+    for times in [12, 16, 40] {
+        let mut f = Fixture::new();
+        let (h, id) = h_and_id(&mut f);
+        let seven = f.b().nat_lit(7);
+        let wrapped = f.p.call(id, &[seven]);
+        let left = h_times(&mut f, h, times, wrapped);
+        let seven = f.b().nat_lit(7);
+        let right = h_times(&mut f, h, times, seven);
+        let eight = f.b().nat_lit(8);
+        let other = h_times(&mut f, h, times, eight);
+        let info = CheckInfo::default();
+        let mut k = kernel(&f.p.b, &info);
+        assert!(convertible(&mut k, left, right), "{times}");
+        let (Ok(one), Ok(two)) = (
+            eval(&mut k, &Env::new(), left),
+            eval(&mut k, &Env::new(), other),
+        ) else {
+            panic!("the terms evaluate");
+        };
+        assert_eq!(conv(&mut k, Lvl(0), &one, &two), Ok(false), "{times}");
+    }
+}
+
+#[test]
+fn the_head_of_greater_height_unfolds_first() {
+    // `g(x) = h(h(x))` is higher than `h`, so `g(7)` against `h(h(id(7)))`
+    // unfolds `g` and meets two calls of `h` that its arguments decide.
+    let mut f = Fixture::new();
+    let (h, id) = h_and_id(&mut f);
+    let nat = f.nat();
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let ty = f.b().pi(&[x], nat);
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let var = f.b().var(0);
+    let body = h_times(&mut f, h, 2, var);
+    let body = f.b().lam(&[x], body);
+    let g = f.b().define("g", ty, body);
+    let seven = f.b().nat_lit(7);
+    let mut left = seven;
+    let mut right = f.b().nat_lit(7);
+    right = f.p.call(id, &[right]);
+    for _ in 0..20 {
+        left = f.p.call(g, &[left]);
+        right = h_times(&mut f, h, 2, right);
+    }
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(convertible(&mut k, left, right));
+}
+
 // ---- the limit of steps --------------------------------------------------------
 
 #[test]

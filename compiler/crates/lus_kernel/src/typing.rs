@@ -12,7 +12,7 @@
 //! tracked (`lang.md` 1.1, 1.3). It says which calls are terms, and refuses a
 //! call that is none where no code is (rule 6 of 1.3).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use lus_core::check::Kind;
@@ -210,6 +210,15 @@ impl Context {
             last.zero = true;
         }
         self
+    }
+
+    /// Whether the local at `lvl` is held at `0` though its type may be in
+    /// the program: a binding written `0`, or a name a pattern binds from a
+    /// field that is erased or in an erased position.
+    pub(crate) fn zero_at(&self, lvl: Lvl) -> bool {
+        self.entries
+            .get(lvl.0 as usize)
+            .is_some_and(|entry| entry.zero)
     }
 
     /// Whether the local at `lvl` is held in the program: no binder written
@@ -562,6 +571,14 @@ fn type_of_term(
         },
         Term::Global(id) => {
             ending::mention_in(kernel, cx, id, at)?;
+            if cx.position() != Position::Erased && kernel.in_const == 0 {
+                let global = kernel.global;
+                kernel
+                    .running_mentions
+                    .entry(global)
+                    .or_default()
+                    .insert((id, term));
+            }
             global_type(kernel, id, at)
         }
         Term::TypeCon(id) => type_con_type(kernel, id, at),
@@ -1206,22 +1223,16 @@ fn ctor_type(kernel: &mut Kernel, id: CtorId, at: Origin) -> Result<Value, Refus
     )))
 }
 
-/// A function: its binders are types, its body is typed under them, and its
-/// type is the `Pi` of the binders to the type of the body.
-///
-/// The type of the body is a value under the binders, and the kernel makes no
-/// term, so the `Pi` holds that value with each binder's variable renamed to
-/// one of the closure's own.
 /// How deep the fields of a local are read for the facts `Objective` they
 /// hold: a record of records of facts is read this far.
 const FACT_DEPTH: u32 = 4;
 
 /// Refuses a lambda or a local function, the node `node` in `cx`, that
-/// mentions a variable of `cx` whose type is of class `0` or of a class not
-/// known and is not objective (`lang.md` 2.5, 3.8). What `Objective` does
-/// not decide by looking is read from the facts in scope: the erased
-/// variables of type `Objective(X)`, and the fields of that type of the
-/// variables in scope.
+/// mentions a variable of `cx` whose type is not objective, whatever its
+/// class (`lang.md` 2.5, 3.8). What is captured is held at `0`, so a token
+/// in it counts as objective. What `Objective` does not decide by looking
+/// is read from the facts in scope: the variables of type `Objective(X)`,
+/// and the fields of that type of the variables in scope.
 fn objective_captures(
     kernel: &mut Kernel,
     cx: &Context,
@@ -1231,109 +1242,247 @@ fn objective_captures(
     if kernel.in_evidence > 0 {
         return Ok(());
     }
-    let mut memo = BTreeMap::new();
-    let named = forms::free_indices(kernel, node, &mut memo)?;
+    let mut named = BTreeSet::new();
+    captured_paths(kernel, node, 0, &mut named, &mut BTreeSet::new())?;
     let mut facts: Option<Vec<Value>> = None;
-    for ix in named {
-        let Some(ty) = cx.at_index(Ix(ix)).map(|local| local.ty.clone()) else {
+    for (ix, path) in named {
+        let Some(lvl) = Lvl::of_index(cx.depth(), Ix(ix)) else {
             continue;
         };
-        // The rule reads a variable whose type may be of class `0`: of
-        // class `0`, or of a class not known that rests on a part whose sort
-        // holds types of class `0` (`lang.md` 2.5, rule 2 of 1.3).
-        let read = match class::class_of(kernel, cx, &ty)? {
-            class::Class4::Zero | class::Class4::Absent => true,
-            class::Class4::Unknown => may_be_zero(kernel, cx, &ty, FACT_DEPTH * 4)?,
-            _ => false,
-        };
-        if !read {
+        let Some(ty) = path_type(kernel, cx, lvl, &path)? else {
             continue;
-        }
+        };
         let facts = match &mut facts {
             Some(facts) => facts,
             None => facts.insert(facts_in_scope(kernel, cx)?),
         };
-        if !crate::objective::objective(kernel, cx, &ty, facts)? {
+        if !crate::objective::captured(kernel, cx, &ty, facts)? {
             return Err(kernel.refuse(at, Why::Subjective));
         }
     }
     Ok(())
 }
 
-/// True when the type `ty`, of a class not known, may be of class `0` at an
-/// instance (`lang.md` 2.5, rule 2 of 1.3): its class rests on a type
-/// variable, an application of one, or a part the rules do not decide,
-/// whose sort is `Type`, `tracked Type` or `0 Type`. One that rests only on
-/// variables of sort `1 Type` or `* Type` may not: those sorts hold no type
-/// of class `0`. Past `depth` it may.
-fn may_be_zero(kernel: &mut Kernel, cx: &Context, ty: &Value, depth: u32) -> Result<bool, Refusal> {
-    let Some(depth) = depth.checked_sub(1) else {
-        return Ok(true);
-    };
-    let normal = whnf(kernel, ty)?;
-    let parts: Vec<Value> = match normal.kind() {
-        ValueKind::Var(lvl, spine) => {
-            let Some(mut head) = cx.at_level(*lvl).map(|local| local.ty.clone()) else {
-                return Ok(true);
+/// The paths of the scope that the node `node`, standing under `under`
+/// binders of its own, mentions: each a de Bruijn index counted from the
+/// scope and the fields read off it. A lambda that mentions `v.len`
+/// captures that field and not `v` (`lang.md` 2.10).
+fn captured_paths(
+    kernel: &mut Kernel,
+    node: Term,
+    under: u32,
+    out: &mut BTreeSet<(u32, Vec<u32>)>,
+    seen: &mut BTreeSet<(TermId, u32)>,
+) -> Result<(), Refusal> {
+    let store = kernel.store;
+    if let Some((ix, path)) = path_of(kernel, node)? {
+        if let Some(outer) = ix.checked_sub(under) {
+            out.insert((outer, path));
+        }
+        return Ok(());
+    }
+    // A decided hole mentions what its goal and the hypotheses it holds
+    // mention, and nothing else of the scope (`lang.md` 2.5): an argument
+    // for a local of the hole that neither names is no mention, and one
+    // whose fields alone they name is a mention of those fields.
+    if let Term::App(head, args) = node
+        && let Some(Term::Decided(id)) = store.term(head)
+    {
+        let args = store.terms(args).to_vec();
+        let held = held_paths(kernel, id, args.len())?;
+        for (number, arg) in args.into_iter().enumerate() {
+            let Some(term) = store.term(arg) else {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
             };
-            for elim in spine {
-                let Elim::App(args) = elim else {
-                    return Ok(true);
-                };
-                let head_normal = whnf(kernel, &head)?;
-                let ValueKind::Pi(_, closure, _) = head_normal.kind() else {
-                    return Ok(true);
-                };
-                head = open(kernel, closure, args, Origin::CHECKER)?;
-            }
-            let head = whnf(kernel, &head)?;
-            return Ok(match head.kind() {
-                ValueKind::Sort(_, sort) => !matches!(sort, SortClass::One | SortClass::Many),
-                // A value, not a type: an argument of a former.
-                _ => false,
-            });
-        }
-        ValueKind::Sort(..)
-        | ValueKind::Pi(..)
-        | ValueKind::Nat(_)
-        | ValueKind::Integer(..)
-        | ValueKind::Ctor(..) => return Ok(false),
-        ValueKind::Array(elem, len) => vec![elem.clone(), len.clone()],
-        ValueKind::TypeCon(_, args) => args.clone(),
-        ValueKind::Global(id, spine)
-            if kernel.signature.global(*id).map(|decl| decl.kind)
-                == Some(lus_core::signature::GlobalKind::Extern) =>
-        {
-            match spine.as_slice() {
-                [] => return Ok(false),
-                [Elim::App(args)] => args.clone(),
-                _ => return Ok(true),
-            }
-        }
-        ValueKind::TupleTy(telescope, _) => {
-            let list = eval::binders(kernel, telescope, Origin::CHECKER)?;
-            let (inner, vars) = class::open_binders(kernel, cx, telescope)?;
-            for (number, binder) in list.iter().enumerate() {
-                let earlier = vars.get(..number).unwrap_or(&[]);
-                let field = eval::binder_type(kernel, telescope, binder, earlier)?;
-                if may_be_zero(kernel, &inner, &field, depth)? {
-                    return Ok(true);
+            let paths = match &held {
+                Some(held) => match held.get(&number) {
+                    Some(paths) => Some(paths),
+                    None => continue,
+                },
+                None => None,
+            };
+            let given = path_of(kernel, term)?;
+            if let (Some(paths), Some((ix, base))) = (paths, given)
+                && !paths.contains(&Vec::new())
+            {
+                if let Some(outer) = ix.checked_sub(under) {
+                    for path in paths {
+                        out.insert((outer, base.iter().chain(path).copied().collect()));
+                    }
                 }
+                continue;
             }
-            return Ok(false);
+            if !seen.insert((arg, under)) {
+                continue;
+            }
+            enter(kernel, Origin::CHECKER)?;
+            let walked = captured_paths(kernel, term, under, out, seen);
+            leave(kernel);
+            walked?;
         }
-        // A call that does not reduce, a `match` that waits, a projection.
-        _ => return Ok(true),
+        return Ok(());
+    }
+    let Ok(children) = lus_core::children::children(store, kernel.signature, node) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    for part in &parts {
+    for child in children {
+        let deeper = under.saturating_add(child.binders);
+        if !seen.insert((child.term, deeper)) {
+            continue;
+        }
+        let Some(term) = store.term(child.term) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
         enter(kernel, Origin::CHECKER)?;
-        let found = may_be_zero(kernel, cx, part, depth);
+        let walked = captured_paths(kernel, term, deeper, out, seen);
         leave(kernel);
-        if found? {
-            return Ok(true);
+        walked?;
+    }
+    Ok(())
+}
+
+/// The variable the node `node` is, or reads fields of, by its de Bruijn
+/// index, with the fields read off it in order.
+fn path_of(kernel: &mut Kernel, node: Term) -> Result<Option<(u32, Vec<u32>)>, Refusal> {
+    let store = kernel.store;
+    let mut path = Vec::new();
+    let mut at = node;
+    while let Term::Proj(base, field, _) = at {
+        path.push(field);
+        match store.term(base) {
+            Some(next) => at = next,
+            None => return Err(kernel.refuse(Origin::CHECKER, Why::Malformed)),
         }
     }
-    Ok(false)
+    let Term::Var(ix) = at else {
+        return Ok(None);
+    };
+    path.reverse();
+    Ok(Some((ix.0, path)))
+}
+
+/// The paths a decided hole names of each of its locals, by the number of
+/// the local.
+pub(crate) type Held = BTreeMap<usize, BTreeSet<Vec<u32>>>;
+
+/// What a decided hole `id`, applied to `count` arguments, names of each of
+/// its locals, by the number of the local: the paths its conclusion and
+/// its hypotheses name, the empty one for the whole local, and what the
+/// type of a local named names in turn. `None` where the goal is no `Pi`
+/// over `count` locals, and every argument is read whole.
+fn held_paths(kernel: &mut Kernel, id: DecidedId, count: usize) -> Result<Option<Held>, Refusal> {
+    // A goal is closed, so what it names of its locals is read once: a hole
+    // inside another hole's goal is met again at every lambda around both.
+    if let Some(known) = kernel.cache.held.get(&(id, count)) {
+        return Ok(known.clone());
+    }
+    let found = read_held_paths(kernel, id, count)?;
+    kernel.cache.held.insert((id, count), found.clone());
+    Ok(found)
+}
+
+/// [`held_paths`], read from the goal.
+fn read_held_paths(
+    kernel: &mut Kernel,
+    id: DecidedId,
+    count: usize,
+) -> Result<Option<Held>, Refusal> {
+    let store = kernel.store;
+    let Some(data) = store.decided(id) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let Some(Term::Pi(telescope, result, _)) = store.term(data.goal) else {
+        return Ok(None);
+    };
+    let Some(binders) = store.telescope(telescope) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    if binders.len() != count {
+        return Ok(None);
+    }
+    let types: Vec<TermId> = binders.iter().map(|binder| binder.ty).collect();
+    // The paths `term`, under the first `under` locals, names of them.
+    let named = |kernel: &mut Kernel, term: TermId, under: usize| {
+        let Some(node) = store.term(term) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let mut found = BTreeSet::new();
+        captured_paths(kernel, node, 0, &mut found, &mut BTreeSet::new())?;
+        Ok(found
+            .into_iter()
+            .filter_map(|(ix, path)| {
+                let number = under
+                    .checked_sub(1)?
+                    .checked_sub(usize::try_from(ix).ok()?)?;
+                Some((number, path))
+            })
+            .collect::<Vec<(usize, Vec<u32>)>>())
+    };
+    let mut held = Held::new();
+    let mut waiting = named(kernel, result, count)?;
+    for &hypothesis in store.terms(data.hypotheses) {
+        waiting.extend(named(kernel, hypothesis, count)?);
+    }
+    let mut typed = BTreeSet::new();
+    while let Some((number, path)) = waiting.pop() {
+        held.entry(number).or_default().insert(path);
+        if typed.insert(number)
+            && let Some(&ty) = types.get(number)
+        {
+            waiting.extend(named(kernel, ty, number)?);
+        }
+    }
+    Ok(Some(held))
+}
+
+/// The type of the path `path` of the local at `lvl` in `cx`: the type of
+/// the local, then of each field read off it. `None` where a step reads a
+/// field of what is no record.
+fn path_type(
+    kernel: &mut Kernel,
+    cx: &Context,
+    lvl: Lvl,
+    path: &[u32],
+) -> Result<Option<Value>, Refusal> {
+    let Some(mut ty) = cx.at_level(lvl).map(|local| local.ty.clone()) else {
+        return Ok(None);
+    };
+    let mut value = Value::var(lvl);
+    for &field in path {
+        let normal = whnf(kernel, &ty)?;
+        let telescope = match normal.kind() {
+            ValueKind::TupleTy(telescope, _) => telescope.clone(),
+            ValueKind::TypeCon(id, args) => {
+                let store = kernel.store;
+                let Some(decl) = kernel.signature.type_con(*id) else {
+                    return Ok(None);
+                };
+                let &[only] = decl.ctors.as_slice() else {
+                    return Ok(None);
+                };
+                let count = store.telescope_len(decl.params) as usize;
+                let (Some(params), Some(fields)) = (
+                    args.get(..count),
+                    kernel.signature.ctor(only).map(|data| data.fields),
+                ) else {
+                    return Ok(None);
+                };
+                Telescope::of_term(Env::new().extend(params), fields)
+            }
+            _ => return Ok(None),
+        };
+        let list = eval::binders(kernel, &telescope, Origin::CHECKER)?;
+        let Some(binder) = list.get(field as usize) else {
+            return Ok(None);
+        };
+        let mut before = Vec::with_capacity(field as usize);
+        for number in 0..field {
+            before.push(eval::project(kernel, &value, number, Origin::CHECKER)?);
+        }
+        ty = eval::binder_type(kernel, &telescope, binder, &before)?;
+        value = eval::project(kernel, &value, field, Origin::CHECKER)?;
+    }
+    Ok(Some(ty))
 }
 
 /// The types of the locals of `cx`, and of their fields, as far as
@@ -1399,6 +1548,12 @@ fn fields_of_local(
     Ok(())
 }
 
+/// A function: its binders are types, its body is typed under them, and its
+/// type is the `Pi` of the binders to the type of the body.
+///
+/// The type of the body is a value under the binders, and the kernel makes no
+/// term, so the `Pi` holds that value with each binder's variable renamed to
+/// one of the closure's own.
 fn lam_type(
     kernel: &mut Kernel,
     cx: &Context,
@@ -2042,7 +2197,10 @@ fn const_type(
 ) -> Result<Value, Refusal> {
     // The checker runs the term as the program would, so a call that is no
     // term stands in it (`lang.md` 2.15, rule 6 of 1.3).
-    let ty = type_of(kernel, &cx.with_position(Position::Runtime), written)?;
+    kernel.in_const = kernel.in_const.saturating_add(1);
+    let ty = type_of(kernel, &cx.with_position(Position::Runtime), written);
+    kernel.in_const = kernel.in_const.saturating_sub(1);
+    let ty = ty?;
     check(kernel, cx, form, &ty)?;
     if let (Some(Term::Var(term)), Some(Term::Var(carried))) =
         (kernel.store.term(written), kernel.store.term(form))
@@ -2455,7 +2613,7 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
     let body_cx = inner.push_as(local, closedness);
     // A loop that is an action never unfolds (rule 6 of `lang.md` 1.3). It
     // is said before its body is read, since a loop inside it may call it.
-    if !function && action::loop_acts(kernel, cx, data.body, &pi)? {
+    if !function && action::loop_acts(kernel, cx, &body_cx, data.body, &pi)? {
         kernel.action_loops.insert(id);
     }
     check(kernel, &body_cx, data.body, &result)?;
