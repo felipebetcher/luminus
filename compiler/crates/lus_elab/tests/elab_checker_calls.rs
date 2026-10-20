@@ -451,24 +451,48 @@ s = sum();
 
 #[test]
 fn alloca_is_computed_in_the_checker() {
-    // The checker reads the `}` of an `alloca` apart from its run: what is
-    // asked here is that the call is computed, and not stuck at `alloca`.
+    // The cell of an `alloca` is the cell of a local of `Array(T, n)`,
+    // empty, and written cell by cell (`lang.md` 4.2).
     let (errors, computed) = own("(Ref) = std.memory;
 memory = std.memory;
 
 stack = function () -> const u64 {
     (at) = memory.alloca(count = 4, T = u64);
     mut at[0] = 3;
-    at[0]
+    mut at[2] = 5;
+    at[0] ^ at[2]
 };
 
 s = stack();
 ");
-    assert!(
-        errors.iter().all(|error| !error.starts_with("LUS2029")),
-        "{errors:?}"
-    );
-    assert_eq!(value_of(&computed, "stack()"), "3");
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "stack()"), "6");
+}
+
+#[test]
+fn the_cell_of_an_alloca_ends_at_the_end_of_its_block() {
+    // Twenty turns each take an `alloca` of a million cells apart: past the
+    // bound of the checker's memory, two to the twenty-fourth cells, if the
+    // cell of a turn did not end at the `}` of its body.
+    let (errors, computed) = own("(Ref) = std.memory;
+memory = std.memory;
+
+churn = function () -> const u64 {
+    loop (i: u64 = 0, last: u64 = 0) {
+        .Yes = i < 20 else {
+            .No { last }
+        };
+        (at) = memory.alloca(count = 1000000, T = u64);
+        mut at[7] = i;
+        got = at[7];
+        self(i = i + 1, last = got)
+    }
+};
+
+s = churn();
+");
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "churn()"), "19");
 }
 
 /// A loop whose body writes a local of a thousand cells whole, `turns`

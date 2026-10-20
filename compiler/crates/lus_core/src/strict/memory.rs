@@ -1,7 +1,8 @@
 //! The checker's memory (`lang.md` 2.15): the cells a strict evaluation
 //! makes, and the functions of `memory.lus` that have their equations here:
-//! the reads and the writes, `index` and `slice`, the allocators,
-//! `move_array` and `alloca`.
+//! the reads and the writes, `index` and `slice`, the allocators and
+//! `move_array`. The cell of an `alloca` is the cell of a local, as the
+//! elaborator writes it.
 //!
 //! **An address is a symbol and a path.** The address of a cell the run made
 //! is a variable that no scope binds, one for each cell. Nothing is known of
@@ -107,7 +108,6 @@ pub(super) enum Op {
     Free,
     FreeArray,
     MoveArray,
-    Alloca,
 }
 
 impl Op {
@@ -122,7 +122,7 @@ impl Op {
             Op::MoveOutAt | Op::SetAt => 8,
             Op::Index | Op::Free => 5,
             Op::Slice | Op::FreeArray => 6,
-            Op::Alloc | Op::Alloca => 2,
+            Op::Alloc => 2,
             Op::AllocArray => 3,
         }
     }
@@ -375,7 +375,6 @@ impl Run<'_, '_> {
             (b.free, Op::Free),
             (b.free_array, Op::FreeArray),
             (b.move_array, Op::MoveArray),
-            (b.alloca, Op::Alloca),
         ]
         .into_iter()
         .find(|(global, _)| *global == Some(id))?;
@@ -535,6 +534,18 @@ impl Run<'_, '_> {
         }
     }
 
+    /// The type of the elements of an array type and its length, a number
+    /// the run knows.
+    fn empty_cells(&self, ty: &Value) -> Result<(Value, usize), Stop> {
+        let Value::Array(parts) = force(self.cx, ty.clone())? else {
+            return Err(Stop::Core(CoreError::Malformed));
+        };
+        let (elem, length) = (parts.0.clone(), parts.1.clone());
+        let length = eval::number_of(self.cx, length, 0)?.ok_or(CoreError::Malformed)?;
+        let length = usize::try_from(length).map_err(|_| Stop::CutShort)?;
+        Ok((elem, length))
+    }
+
     /// The type of field `field` of a record built as `record`, under the
     /// fields before it as they are held.
     fn field_type(&self, record: &Record, items: &[Content], field: usize) -> Result<Value, Stop> {
@@ -660,7 +671,7 @@ impl Run<'_, '_> {
             // read in place, so a step into a large array costs no copy.
             let split = match (node_in(&self.memory, cell, &path)?, step) {
                 (Content::Whole(value), _) => Some(Some(value.clone())),
-                (Content::Empty, Step::Field(_)) => Some(None),
+                (Content::Empty, _) => Some(None),
                 (Content::Fields(record, items), Step::Field(field)) => {
                     let through = match record {
                         Record::Tuple(tuple) => self.some_type(&tuple.get(self.cx, 0)?)?.is_some(),
@@ -716,12 +727,23 @@ impl Run<'_, '_> {
                     let (elem, items) = self.list_parts(value)?;
                     self.put(cell, &path, Content::Cells(elem, items))?;
                 }
-                (Some(None), _) => {
+                (Some(None), Step::Field(_)) => {
                     let (record, fields) = self.shape(&ty)?;
                     self.put(
                         cell,
                         &path,
                         Content::Fields(record, vec![Content::Empty; fields]),
+                    )?;
+                }
+                // An empty array is as many empty cells as its type says:
+                // the cell of an `alloca`, written cell by cell (`lang.md`
+                // 2.10, 4.2).
+                (Some(None), Step::Element(_) | Step::Range(..)) => {
+                    let (elem, count) = self.empty_cells(&ty)?;
+                    self.put(
+                        cell,
+                        &path,
+                        Content::Cells(elem, vec![Content::Empty; count]),
                     )?;
                 }
             }
@@ -984,7 +1006,6 @@ impl Run<'_, '_> {
             Op::Free => self.free_cell(id, &args, 2)?,
             Op::FreeArray => self.free_cell(id, &args, 3)?,
             Op::MoveArray => self.move_array(id, &args)?,
-            Op::Alloca => self.alloca(id, &args)?,
             _ => return Err(Stop::Core(CoreError::Malformed)),
         };
         self.result(id, &args, fields)
@@ -1194,16 +1215,6 @@ impl Run<'_, '_> {
         let cell = vec![at, self.symbol()?.1, self.symbol()?.1];
         let some = self.cx.signature().builtins().options[1];
         Ok(vec![state, self.made_of(made, some, cell)?])
-    }
-
-    /// `alloca(T, count)`: the cell of a local, of `count` empty cells, and
-    /// its access (`lang.md` 4.2).
-    fn alloca(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
-        let elem = self.argument(args, 0)?;
-        let count = self.count_of(id, Self::ready(args, 1)?)?;
-        self.step()?;
-        let at = self.new_array(elem, count)?;
-        Ok(vec![at, self.symbol()?.1])
     }
 
     /// The cell a whole allocation is at: an address inside one is no
