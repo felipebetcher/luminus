@@ -2008,7 +2008,7 @@ fn does_not_fit(ctx: &mut Ctx, at: Loc, from: &Value, to: &Value) -> ElabError {
         Diagnostic::new(
             codes::MUT_TYPE_DOES_NOT_FIT,
             at,
-            format!("`{to}` does not fit the cell of `{from}`"),
+            format!("`{to}` has another layout than `{from}`, the type of the local"),
         )
         .with_data("from", Data::str(from))
         .with_data("to", Data::str(to)),
