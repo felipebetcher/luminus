@@ -129,10 +129,11 @@ pub enum FormValue {
     ConstantRef(GlobalId),
     /// The fact `Frozen` of the address of a constant.
     ConstantFrozen(GlobalId),
-    /// The address of a closed value in read-only static data.
-    ValueRef(Value),
+    /// The address of a closed value in read-only static data: its type,
+    /// then the value.
+    ValueRef(Value, Value),
     /// The fact `Frozen` of the address of a closed value.
-    ValueFrozen(Value),
+    ValueFrozen(Value, Value),
     /// A list given for an array, with the proof of its length. Forcing it
     /// gives the list.
     Sized(Value, Value),
@@ -147,7 +148,9 @@ impl FormValue {
             | FormValue::Frozen(_)
             | FormValue::ConstantRef(_)
             | FormValue::ConstantFrozen(_) => Vec::new(),
-            FormValue::ValueRef(value) | FormValue::ValueFrozen(value) => vec![value.clone()],
+            FormValue::ValueRef(ty, value) | FormValue::ValueFrozen(ty, value) => {
+                vec![ty.clone(), value.clone()]
+            }
             FormValue::Cell(part)
             | FormValue::Frame(part)
             | FormValue::Field(part, ..)

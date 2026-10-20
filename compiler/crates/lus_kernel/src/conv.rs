@@ -1,20 +1,25 @@
 //! Conversion: whether two values are equal by the rules of the core. It
 //! compares weak head normal forms, with eta for functions and none for
-//! tuples (`lang.md` 2.10: no rule makes a value equal to its projections).
-//! It keeps no cache.
+//! tuples (`lang.md` 2.10: no rule makes a value equal to its projections),
+//! and unfolds when the heads differ. It keeps no cache.
 //!
-//! Heads are unfolded lazily, as Coq and Lean do. Two calls of one constant
-//! are compared by their arguments first, and unfolded only when those do
-//! not show them equal: two calls of one function are equal when their
-//! arguments are, whatever its body is, and a body may hold an argument many
-//! times. Where the heads differ, the head of greater definitional height
-//! is unfolded one step, both where the heights are equal, and the two are
-//! compared again: the higher head unfolds toward the lower one. The
-//! equalities of levels found on the way reach the level graph only when the
-//! whole comparison says yes, so a try that failed leaves nothing behind.
+//! Heads are unfolded lazily, as Coq and Lean do. Two calls of one
+//! transparent global or of one `Fix` are compared by their arguments
+//! first, in a mode that unfolds nothing and then, where that cannot tell,
+//! in full. They are unfolded only when that does not show them equal: two
+//! calls of one function are equal when their arguments are, whatever its
+//! body is, and a body may hold an argument many times. Where the heads
+//! differ, the head of greater definitional height is unfolded one step,
+//! both where the heights are equal, and the two are compared again: the
+//! higher head unfolds toward the lower one. The mode is an order of work
+//! and not a rule: the answer is the same either way. The equalities of
+//! levels found on the way reach the level graph only when the whole
+//! comparison says yes, so a try that failed leaves nothing behind.
 //!
 //! Every comparison is a step, counted with the reductions against the one
 //! limit of an outermost `conv` (`eval::MAX_STEPS`).
+
+use std::collections::BTreeSet;
 
 use lus_core::ids::{CtorId, DecidedId, FixId, Lvl, MatchId, Origin};
 use lus_core::term::Unfold;
@@ -51,16 +56,52 @@ pub fn conv(kernel: &mut Kernel, depth: Lvl, left: &Value, right: &Value) -> Res
     answer
 }
 
+/// How a comparison may go about its work.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    /// Unfold globals and `Fix`es where the heads ask for it. The answer is
+    /// `Equal` or `Different`.
+    Unfold,
+    /// Unfold nothing. Two heads that differ where one could unfold may still
+    /// be equal, so the answer is then `Unknown`.
+    Rigid,
+}
+
+/// What a comparison found.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Answer {
+    Equal,
+    Different,
+    /// Only unfolding could tell. A comparison that unfolds does not give it.
+    Unknown,
+}
+
+impl Answer {
+    fn of(equal: bool) -> Answer {
+        if equal {
+            Answer::Equal
+        } else {
+            Answer::Different
+        }
+    }
+}
+
 /// The full comparison, inside one `conv`.
 fn same(kernel: &mut Kernel, depth: Lvl, left: &Value, right: &Value) -> Result<bool, Refusal> {
-    compare(kernel, depth, left, right)
+    Ok(compare(kernel, depth, left, right, Mode::Unfold)? == Answer::Equal)
 }
 
 /// One comparison: one step and one level deeper.
-fn compare(kernel: &mut Kernel, depth: Lvl, left: &Value, right: &Value) -> Result<bool, Refusal> {
+fn compare(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     enter(kernel, Origin::CHECKER)?;
     let answer = match eval::step(kernel, Origin::CHECKER) {
-        Ok(()) => compare_values(kernel, depth, left, right),
+        Ok(()) => compare_values(kernel, depth, left, right, mode),
         Err(refusal) => Err(refusal),
     };
     leave(kernel);
@@ -72,33 +113,71 @@ fn compare_values(
     depth: Lvl,
     left: &Value,
     right: &Value,
-) -> Result<bool, Refusal> {
-    let before = kernel.cache.arguments_differ;
-    let answer = unfold_lazily(kernel, depth, left.clone(), right.clone());
-    kernel.cache.arguments_differ = before;
-    answer
+    mode: Mode,
+) -> Result<Answer, Refusal> {
+    if left.same(right) {
+        return Ok(Answer::Equal);
+    }
+    // Two closed repeats, or writes at closed indices over them, are
+    // compared by their calls in either mode: their types, copies and
+    // contents written are compared in full, which costs what they are and
+    // not what their cells would. A list built from a repeat, as `rep_cells`
+    // builds one, then stops at it and does not peel its cells. Here the
+    // calls are read as they stand, and nothing is unfolded to find them.
+    if let Some(answer) = repeats(kernel, depth, left, right, false)? {
+        return Ok(answer);
+    }
+    let one_call = same_call(kernel, left, right);
+    match mode {
+        Mode::Rigid => {
+            // A builtin that a literal rule computes, `nat` among them, does
+            // not unfold, but two calls of it are still equal by their
+            // arguments.
+            let one_global = matches!(
+                (left.kind(), right.kind()),
+                (ValueKind::Global(one, _), ValueKind::Global(other, _)) if one == other
+            );
+            if one_call || one_global {
+                // The arguments differ, or could only be told apart by
+                // unfolding; the call itself could still unfold or compute to
+                // one value.
+                return Ok(match call_args(kernel, depth, left, right, Mode::Rigid)? {
+                    Answer::Equal => Answer::Equal,
+                    Answer::Different | Answer::Unknown => Answer::Unknown,
+                });
+            }
+            if eval::reducible(kernel, left) || eval::reducible(kernel, right) {
+                return Ok(Answer::Unknown);
+            }
+            structural(kernel, depth, left, right, Mode::Rigid)
+        }
+        Mode::Unfold => {
+            let before = kernel.cache.arguments_differ;
+            let answer = unfold_lazily(kernel, depth, left.clone(), right.clone());
+            kernel.cache.arguments_differ = before;
+            answer
+        }
+    }
 }
 
-/// Two values, their heads unfolded one step at a time until they are
-/// found equal or neither unfolds.
+/// Two values, their heads unfolded one step at a time until they are found
+/// equal or neither unfolds. A list kept as calls, a call of `replicate` or
+/// `update`, is read off them, and unfolded only when the other side is no
+/// such list.
 fn unfold_lazily(
     kernel: &mut Kernel,
     depth: Lvl,
     mut left: Value,
     mut right: Value,
-) -> Result<bool, Refusal> {
+) -> Result<Answer, Refusal> {
     // A side whose head was found not to change: a call of a builtin whose
     // arguments are no literals is reducible and yet stays as it is.
     let (mut left_rests, mut right_rests) = (false, false);
     loop {
         if left.same(&right) {
-            return Ok(true);
+            return Ok(Answer::Equal);
         }
-        // Two closed repeats are compared by their calls: their types and
-        // copies are compared in full, which costs what they are and not
-        // what their cells would. A list built from a repeat, as `rep_cells`
-        // builds one, then stops at it and does not peel its cells.
-        if let Some(answer) = repeats(kernel, depth, &left, &right)? {
+        if let Some(answer) = repeats(kernel, depth, &left, &right, false)? {
             return Ok(answer);
         }
         // Once the arguments of two calls are found to differ, the bodies
@@ -107,22 +186,19 @@ fn unfold_lazily(
         // compare the same arguments again at each level.
         if !kernel.cache.arguments_differ && same_call(kernel, &left, &right) {
             let mark = kernel.cache.levels.len();
-            if call_args(kernel, depth, &left, &right)? {
-                return Ok(true);
+            let mut found = call_args(kernel, depth, &left, &right, Mode::Rigid)?;
+            if found == Answer::Unknown {
+                kernel.cache.levels.truncate(mark);
+                found = call_args(kernel, depth, &left, &right, Mode::Unfold)?;
+            }
+            if found == Answer::Equal {
+                return Ok(Answer::Equal);
             }
             kernel.cache.levels.truncate(mark);
             kernel.cache.arguments_differ = true;
         }
-        let left_height = if !left_rests && eval::reducible(kernel, &left) {
-            Some(eval::height(kernel, &left)?)
-        } else {
-            None
-        };
-        let right_height = if !right_rests && eval::reducible(kernel, &right) {
-            Some(eval::height(kernel, &right)?)
-        } else {
-            None
-        };
+        let left_height = unfold_height(kernel, &left, left_rests)?;
+        let right_height = unfold_height(kernel, &right, right_rests)?;
         let (unfold_left, unfold_right) = match (left_height, right_height) {
             (None, None) => break,
             (Some(one), Some(other)) => (one >= other, other >= one),
@@ -142,71 +218,137 @@ fn unfold_lazily(
             }
         }
     }
-    structural(kernel, depth, &left, &right)
+    if let Some(answer) = repeats(kernel, depth, &left, &right, true)? {
+        return Ok(answer);
+    }
+    let left = unfold_repeat(kernel, left)?;
+    let right = unfold_repeat(kernel, right)?;
+    if left.same(&right) {
+        return Ok(Answer::Equal);
+    }
+    let answer = structural(kernel, depth, &left, &right, Mode::Unfold)?;
+    // Both sides are as far unfolded as they go, so nothing is left that
+    // only unfolding could tell.
+    Ok(match answer {
+        Answer::Unknown => Answer::Different,
+        known => known,
+    })
 }
 
-/// The type, the count and the copy of `value` when it is a call of
-/// `replicate` with a closed count.
-fn closed_repeat(kernel: &mut Kernel, value: &Value) -> Result<Option<Repeat>, Refusal> {
-    let ValueKind::Global(id, spine) = value.kind() else {
-        return Ok(None);
-    };
-    if kernel.signature.builtins().replicate != Some(*id) {
+/// The definitional height of the head of `value` when the lazy walk may
+/// unfold it one step: it is reducible, was not found to stay as it is, and
+/// is no call of `replicate` or `update`, which is read as a list kept as
+/// calls first.
+fn unfold_height(kernel: &mut Kernel, value: &Value, rests: bool) -> Result<Option<u32>, Refusal> {
+    if rests || kept_head(kernel, value) || !eval::reducible(kernel, value) {
         return Ok(None);
     }
-    let [Elim::App(args)] = spine.as_slice() else {
-        return Ok(None);
-    };
-    let [of, count, item] = args.as_slice() else {
-        return Ok(None);
-    };
-    Ok(eval::closed_number(kernel, count)?.map(|count| Repeat {
-        of: of.clone(),
-        count,
-        item: item.clone(),
-    }))
+    eval::height(kernel, value).map(Some)
 }
 
-/// `replicate(T, n, e)` with a closed `n`.
-struct Repeat {
-    of: Value,
-    count: BigUint,
-    item: Value,
+/// True when `value` is a call of `replicate` or `update`.
+fn kept_head(kernel: &Kernel, value: &Value) -> bool {
+    let builtins = kernel.signature.builtins();
+    matches!(value.kind(), ValueKind::Global(id, _)
+        if builtins.replicate == Some(*id) || builtins.update == Some(*id))
 }
 
-/// Two closed repeats compared by their calls, never by their cells
-/// (`lang.md` 2.11): different where their counts are, and otherwise equal
-/// where their types are and, past a count of zero, their copies. `None`
-/// when either side is no closed repeat.
+/// Two lists kept as calls, closed repeats under writes at closed indices,
+/// compared by their calls and never by their cells (`lang.md` 2.11).
+/// Different where their counts are. Otherwise equal where their types
+/// are and, below the count, their contents at each index either side
+/// wrote, and their copies where some index is written on neither side:
+/// cell by cell that is every cell, each read in one step. `None` when
+/// either side is no such list, or a write of a type that is not the
+/// repeat's own, where the cells are compared as they are. `read` says
+/// whether the lists under the writes are read by `whnf_to`.
 fn repeats(
     kernel: &mut Kernel,
     depth: Lvl,
     left: &Value,
     right: &Value,
-) -> Result<Option<bool>, Refusal> {
-    let Some(one) = closed_repeat(kernel, left)? else {
+    read: bool,
+) -> Result<Option<Answer>, Refusal> {
+    let Some(one) = eval::kept_list(kernel, left, read)? else {
         return Ok(None);
     };
-    let Some(other) = closed_repeat(kernel, right)? else {
+    let Some(other) = eval::kept_list(kernel, right, read)? else {
         return Ok(None);
     };
     if one.count != other.count {
-        return Ok(Some(false));
+        return Ok(Some(Answer::Different));
     }
-    let types = compare(kernel, depth, &one.of, &other.of)?;
-    if !types || one.count == BigUint::ZERO {
+    // Each cell of a written list is a `.Cons` of `Content(T)` of the
+    // write that made it, so those types are the repeat's on each side.
+    for kept in [&one, &other] {
+        if !writes_fit(kernel, depth, kept)? {
+            return Ok(None);
+        }
+    }
+    let types = compare(kernel, depth, &one.of, &other.of, Mode::Unfold)?;
+    if types != Answer::Equal || one.count == BigUint::ZERO {
         return Ok(Some(types));
     }
-    compare(kernel, depth, &one.item, &other.item).map(Some)
+    let written: BTreeSet<&BigUint> = one
+        .writes
+        .iter()
+        .chain(&other.writes)
+        .map(|(_, index, _)| index)
+        .filter(|index| **index < one.count)
+        .collect();
+    for index in &written {
+        let found = compare(
+            kernel,
+            depth,
+            one.below(index),
+            other.below(index),
+            Mode::Unfold,
+        )?;
+        if found != Answer::Equal {
+            return Ok(Some(found));
+        }
+    }
+    if BigUint::from(written.len()) == one.count {
+        return Ok(Some(Answer::Equal));
+    }
+    compare(kernel, depth, &one.item, &other.item, Mode::Unfold).map(Some)
 }
 
-/// True when both values are calls of one global that could unfold or
-/// compute, or of `Fix`es that unfold, so their arguments are worth
-/// comparing before either is unfolded.
+/// True when every write of `kept` is of `Content(T)` with that type the
+/// type of the repeat it is over.
+fn writes_fit(kernel: &mut Kernel, depth: Lvl, kept: &eval::Kept) -> Result<bool, Refusal> {
+    if kept.writes.is_empty() {
+        return Ok(true);
+    }
+    let Some(content) = kernel.signature.builtins().content else {
+        return Ok(false);
+    };
+    for (of, _, _) in &kept.writes {
+        let cell = Value::new(ValueKind::TypeCon(content, vec![of.clone()]));
+        if compare(kernel, depth, &cell, &kept.of, Mode::Unfold)? != Answer::Equal {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `value` in weak head normal form, when the lazy walk left it at a call
+/// of `replicate` or `update`: any other value is as far unfolded as it
+/// goes already.
+fn unfold_repeat(kernel: &mut Kernel, value: Value) -> Result<Value, Refusal> {
+    if kept_head(kernel, &value) {
+        return whnf(kernel, &value);
+    }
+    Ok(value)
+}
+
+/// True when both values are calls of one transparent global, or of `Fix`es
+/// that unfold, so their arguments are worth comparing before either is
+/// unfolded.
 fn same_call(kernel: &Kernel, left: &Value, right: &Value) -> bool {
     match (left.kind(), right.kind()) {
         (ValueKind::Global(one, _), ValueKind::Global(other, _)) => {
-            one == other && eval::reducible(kernel, left)
+            one == other && eval::unfoldable(kernel, *one)
         }
         (ValueKind::Fix(one, ..), ValueKind::Fix(other, ..)) => {
             fix_unfolds(kernel, *one) && fix_unfolds(kernel, *other)
@@ -215,22 +357,25 @@ fn same_call(kernel: &Kernel, left: &Value, right: &Value) -> bool {
     }
 }
 
-/// The heads and arguments of two calls, with neither call unfolded.
+/// The heads and arguments of two calls, compared as `mode` says and with
+/// neither call unfolded.
 fn call_args(
     kernel: &mut Kernel,
     depth: Lvl,
     left: &Value,
     right: &Value,
-) -> Result<bool, Refusal> {
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     match (left.kind(), right.kind()) {
-        (ValueKind::Global(_, s), ValueKind::Global(_, t)) => spines(kernel, depth, s, t),
+        (ValueKind::Global(_, s), ValueKind::Global(_, t)) => spines(kernel, depth, s, t, mode),
         (ValueKind::Fix(one, e, s), ValueKind::Fix(other, f, t)) => {
-            if !fixes(kernel, depth, (*one, e), (*other, f))? {
-                return Ok(false);
+            let heads = fixes(kernel, depth, (*one, e), (*other, f), mode)?;
+            if heads != Answer::Equal {
+                return Ok(heads);
             }
-            spines(kernel, depth, s, t)
+            spines(kernel, depth, s, t, mode)
         }
-        _ => Ok(false),
+        _ => Ok(Answer::Unknown),
     }
 }
 
@@ -242,45 +387,48 @@ fn fix_unfolds(kernel: &Kernel, id: FixId) -> bool {
         .is_some_and(|data| data.unfold == Unfold::Transparent)
 }
 
-/// Two values whose heads do not unfold.
+/// Two values whose heads are as far unfolded as `mode` goes.
 fn structural(
     kernel: &mut Kernel,
     depth: Lvl,
     left: &Value,
     right: &Value,
-) -> Result<bool, Refusal> {
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     use ValueKind as V;
     match (left.kind(), right.kind()) {
         (V::Lam(one, c), V::Lam(other, d)) => {
-            let (found, vars) = telescopes(kernel, depth, one, other, Roles::Compared)?;
-            if !found {
-                return Ok(false);
+            let (found, vars) = telescopes(kernel, depth, one, other, Roles::Compared, mode)?;
+            if found != Answer::Equal {
+                return Ok(found);
             }
             let inner = deeper(depth, vars.len());
             let body = eval::open(kernel, c, &vars, Origin::CHECKER)?;
             let other_body = eval::open(kernel, d, &vars, Origin::CHECKER)?;
-            compare(kernel, inner, &body, &other_body)
+            compare(kernel, inner, &body, &other_body, mode)
         }
-        (V::Lam(telescope, closure), _) => eta(kernel, depth, telescope, closure, right),
-        (_, V::Lam(telescope, closure)) => eta(kernel, depth, telescope, closure, left),
-        (V::Tuple(one), V::Tuple(other)) => values(kernel, depth, one, other),
+        (V::Lam(telescope, closure), _) => eta(kernel, depth, telescope, closure, right, mode),
+        (_, V::Lam(telescope, closure)) => eta(kernel, depth, telescope, closure, left, mode),
+        (V::Tuple(one), V::Tuple(other)) => values(kernel, depth, one, other, mode),
         // Two function types are one only with the same class: `0 function`
         // is no code and `tracked function` emits none (`lang.md` 2.5).
-        (V::Pi(_, _, one_class), V::Pi(_, _, other_class)) if one_class != other_class => Ok(false),
+        (V::Pi(_, _, one_class), V::Pi(_, _, other_class)) if one_class != other_class => {
+            Ok(Answer::Different)
+        }
         (V::Pi(one, c, _), V::Pi(other, d, _)) => {
-            let (found, vars) = telescopes(kernel, depth, one, other, Roles::Compared)?;
-            if !found {
-                return Ok(false);
+            let (found, vars) = telescopes(kernel, depth, one, other, Roles::Compared, mode)?;
+            if found != Answer::Equal {
+                return Ok(found);
             }
             let inner = deeper(depth, vars.len());
             let result = eval::open(kernel, c, &vars, Origin::CHECKER)?;
             let other_result = eval::open(kernel, d, &vars, Origin::CHECKER)?;
-            compare(kernel, inner, &result, &other_result)
+            compare(kernel, inner, &result, &other_result, mode)
         }
         // A class written in front of a tuple type is part of the type, as the
         // class of a function type is (`lang.md` 2.13).
         (V::TupleTy(_, one_class), V::TupleTy(_, other_class)) if one_class != other_class => {
-            Ok(false)
+            Ok(Answer::Different)
         }
         // A some-type is told from a record by the name of its value, and a
         // cell of one is cut through to the fields of that value, where a
@@ -290,14 +438,14 @@ fn structural(
             if crate::forms::is_some_type(kernel, one)?
                 != crate::forms::is_some_type(kernel, other)? =>
         {
-            Ok(false)
+            Ok(Answer::Different)
         }
         // The fields are compared by mark and by type. Whether a field is
         // found, named or implicit follows from its mark and the class of its
         // type, and is no part of the type: `(left: P, right: Q)` at a fact
         // for `Q` is the tuple type written with that fact (`lang.md` 2.13).
         (V::TupleTy(one, _), V::TupleTy(other, _)) => {
-            Ok(telescopes(kernel, depth, one, other, Roles::Left)?.0)
+            Ok(telescopes(kernel, depth, one, other, Roles::Left, mode)?.0)
         }
         // Two sorts are compared by level alone: the class of a sort selects
         // types and is never a matter of conversion (`lang.md` 1.4).
@@ -305,80 +453,89 @@ fn structural(
             if one != other {
                 kernel.cache.levels.push((*one, *other));
             }
-            Ok(true)
+            Ok(Answer::Equal)
         }
         (V::TypeCon(one, a), V::TypeCon(other, b)) => {
             if one != other {
-                return Ok(false);
+                return Ok(Answer::Different);
             }
-            values(kernel, depth, a, b)
+            values(kernel, depth, a, b, mode)
         }
-        (V::Ctor(one, a), V::Ctor(other, b)) if one == other => values(kernel, depth, a, b),
-        (V::Nat(one), V::Nat(other)) => Ok(one == other),
+        (V::Ctor(one, a), V::Ctor(other, b)) if one == other => values(kernel, depth, a, b, mode),
+        (V::Nat(one), V::Nat(other)) => Ok(Answer::of(one == other)),
         (V::Nat(number), V::Ctor(id, args)) | (V::Ctor(id, args), V::Nat(number)) => {
-            peel(kernel, depth, number, *id, args)
+            peel(kernel, depth, number, *id, args, mode)
         }
-        (V::Ctor(..), V::Ctor(..)) => Ok(false),
+        (V::Ctor(..), V::Ctor(..)) => Ok(Answer::Different),
         // Two literals of an integer type are one when their types and
         // their bits are (`lang.md` 2.11).
-        (V::Integer(ty, one), V::Integer(also, other)) => Ok(ty == also && one == other),
-        (V::Str(one), V::Str(other)) => Ok(one == other),
+        (V::Integer(ty, one), V::Integer(also, other)) => {
+            Ok(Answer::of(ty == also && one == other))
+        }
+        (V::Str(one), V::Str(other)) => Ok(Answer::of(one == other)),
         (V::Var(one, s), V::Var(other, t)) => {
             if one != other {
-                return Ok(false);
+                return Ok(Answer::Different);
             }
-            spines(kernel, depth, s, t)
+            spines(kernel, depth, s, t, mode)
         }
         (V::Global(one, s), V::Global(other, t)) => {
             if one != other {
-                return Ok(false);
+                return Ok(Answer::Different);
             }
-            spines(kernel, depth, s, t)
+            spines(kernel, depth, s, t, mode)
         }
         (V::Fix(one, e, s), V::Fix(other, f, t)) => {
-            let heads = fixes(kernel, depth, (*one, e), (*other, f))?;
-            if !heads {
-                return Ok(false);
+            let heads = fixes(kernel, depth, (*one, e), (*other, f), mode)?;
+            if heads != Answer::Equal {
+                return Ok(heads);
             }
-            spines(kernel, depth, s, t)
+            spines(kernel, depth, s, t, mode)
         }
         (V::Decided(one, s), V::Decided(other, t)) => {
-            decided(kernel, depth, (*one, s), (*other, t))
+            decided(kernel, depth, (*one, s), (*other, t), mode)
         }
         (V::Array(one, n), V::Array(other, m)) => {
-            let elems = compare(kernel, depth, one, other)?;
-            if !elems {
-                return Ok(false);
+            let elems = compare(kernel, depth, one, other, mode)?;
+            if elems != Answer::Equal {
+                return Ok(elems);
             }
-            compare(kernel, depth, n, m)
+            compare(kernel, depth, n, m, mode)
         }
         // Two `Part` literals are equal when their fractions are, and both
         // are in lowest terms (`lang.md` 2.11).
-        (V::Frame(one), V::Frame(other)) => compare(kernel, depth, one, other),
+        (V::Frame(one), V::Frame(other)) => compare(kernel, depth, one, other, mode),
         // The address of a field is that field of that record (`lang.md`
         // 2.10).
         (V::FieldAt(one, field), V::FieldAt(other, other_field)) => {
             if field != other_field {
-                return Ok(false);
+                return Ok(Answer::Different);
             }
-            compare(kernel, depth, one, other)
+            compare(kernel, depth, one, other, mode)
         }
         // Equal literals share one id in the store.
         (V::Bytes(one), V::Bytes(other)) | (V::FrozenStr(one), V::FrozenStr(other)) => {
-            Ok(one == other)
+            Ok(Answer::of(one == other))
         }
         // Two mentions of `.ref` of one constant are one address
         // (`lang.md` 2.15).
         (V::ConstantAt(one), V::ConstantAt(other))
-        | (V::FrozenConstant(one), V::FrozenConstant(other)) => Ok(one == other),
-        // Two addresses of closed values are one where the values are
-        // (`lang.md` 2.15).
-        (V::ValueAt(one), V::ValueAt(other)) | (V::FrozenValue(one), V::FrozenValue(other)) => {
-            compare(kernel, depth, one, other)
+        | (V::FrozenConstant(one), V::FrozenConstant(other)) => Ok(Answer::of(one == other)),
+        // Two addresses of closed values are one where the types and the
+        // values are: one value of one type is one address (`lang.md` 2.15).
+        // The type says what the value is laid out as in static data, which
+        // a list literal alone does not say, so it is compared too.
+        (V::ValueAt(one_ty, one), V::ValueAt(other_ty, other))
+        | (V::FrozenValue(one_ty, one), V::FrozenValue(other_ty, other)) => {
+            let types = compare(kernel, depth, one_ty, other_ty, mode)?;
+            if types != Answer::Equal {
+                return Ok(types);
+            }
+            compare(kernel, depth, one, other, mode)
         }
         // A tuple against anything but a tuple is not equal: there is no eta
         // for tuples (`lang.md` 2.10).
-        _ => Ok(false),
+        _ => Ok(Answer::Different),
     }
 }
 
@@ -411,27 +568,28 @@ fn telescopes(
     one: &Telescope,
     other: &Telescope,
     roles: Roles,
-) -> Result<(bool, Vec<Value>), Refusal> {
+    mode: Mode,
+) -> Result<(Answer, Vec<Value>), Refusal> {
     let left = binders(kernel, one, Origin::CHECKER)?;
     let right = binders(kernel, other, Origin::CHECKER)?;
     if left.len() != right.len() {
-        return Ok((false, Vec::new()));
+        return Ok((Answer::Different, Vec::new()));
     }
     let vars = fresh(depth, left.len());
     for (at, (a, b)) in left.iter().zip(&right).enumerate() {
         let role = roles == Roles::Left || a.implicit == b.implicit;
         if a.written != b.written || !role || a.key != b.key {
-            return Ok((false, vars));
+            return Ok((Answer::Different, vars));
         }
         let earlier = vars.get(..at).unwrap_or(&[]);
         let a_ty = binder_type(kernel, one, a, earlier)?;
         let b_ty = binder_type(kernel, other, b, earlier)?;
-        let found = compare(kernel, deeper(depth, at), &a_ty, &b_ty)?;
-        if !found {
-            return Ok((false, vars));
+        let found = compare(kernel, deeper(depth, at), &a_ty, &b_ty, mode)?;
+        if found != Answer::Equal {
+            return Ok((found, vars));
         }
     }
-    Ok((true, vars))
+    Ok((Answer::Equal, vars))
 }
 
 /// Eta for functions: a function against a value that is not one compares
@@ -442,15 +600,16 @@ fn eta(
     telescope: &Telescope,
     closure: &Closure,
     other: &Value,
-) -> Result<bool, Refusal> {
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     if !callable(kernel, other) {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
     let count = binders(kernel, telescope, Origin::CHECKER)?.len();
     let vars = fresh(depth, count);
     let body = open(kernel, closure, &vars, Origin::CHECKER)?;
     let called = eval::apply(kernel, other, vars, Origin::CHECKER)?;
-    compare(kernel, deeper(depth, count), &body, &called)
+    compare(kernel, deeper(depth, count), &body, &called, mode)
 }
 
 /// True when a value in weak head normal form can be called: a stuck head,
@@ -480,23 +639,24 @@ fn peel(
     number: &BigUint,
     id: CtorId,
     args: &[Value],
-) -> Result<bool, Refusal> {
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     let builtins = kernel.signature.builtins();
     if builtins.zero == Some(id) {
-        return Ok(args.is_empty() && *number == BigUint::ZERO);
+        return Ok(Answer::of(args.is_empty() && *number == BigUint::ZERO));
     }
     if builtins.succ != Some(id) || *number == BigUint::ZERO {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
     let [pred] = args else {
-        return Ok(false);
+        return Ok(Answer::Different);
     };
     // A chain of `.Succ` against a number is read in a loop, one `.Succ`
     // for one less: the closed length of a long list is a chain as long as
     // the list, and its depth is no depth of the term.
     let mut less = number - 1u32;
     let mut pred = pred.clone();
-    while less > BigUint::ZERO {
+    while mode == Mode::Unfold && less > BigUint::ZERO {
         eval::step(kernel, Origin::CHECKER)?;
         let next = eval::whnf(kernel, &pred)?;
         let inner = match next.kind() {
@@ -510,7 +670,7 @@ fn peel(
         pred = inner;
     }
     let less = Value::new(ValueKind::Nat(less));
-    compare(kernel, depth, &less, &pred)
+    compare(kernel, depth, &less, &pred, mode)
 }
 
 /// Two lists of values, pairwise. The first pair that is not equal gives the
@@ -520,48 +680,63 @@ fn values(
     depth: Lvl,
     one: &[Value],
     other: &[Value],
-) -> Result<bool, Refusal> {
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     if one.len() != other.len() {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
     for (a, b) in one.iter().zip(other) {
-        let found = compare(kernel, depth, a, b)?;
-        if !found {
-            return Ok(false);
+        let found = compare(kernel, depth, a, b, mode)?;
+        if found != Answer::Equal {
+            return Ok(found);
         }
     }
-    Ok(true)
+    Ok(Answer::Equal)
 }
 
 /// Two environments, variable by variable.
-fn envs(kernel: &mut Kernel, depth: Lvl, one: &Env, other: &Env) -> Result<bool, Refusal> {
+fn envs(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    one: &Env,
+    other: &Env,
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     if one.same(other) {
-        return Ok(true);
+        return Ok(Answer::Equal);
     }
     if one.len() != other.len() {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
-    values(kernel, depth, &one.values(), &other.values())
+    values(kernel, depth, &one.values(), &other.values(), mode)
 }
 
 /// Two spines, elimination by elimination.
-fn spines(kernel: &mut Kernel, depth: Lvl, one: &[Elim], other: &[Elim]) -> Result<bool, Refusal> {
+fn spines(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    one: &[Elim],
+    other: &[Elim],
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     if one.len() != other.len() {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
     for (a, b) in one.iter().zip(other) {
         let found = match (a, b) {
-            (Elim::App(x), Elim::App(y)) => values(kernel, depth, x, y)?,
-            (Elim::Proj(x), Elim::Proj(y)) => x == y,
-            (Elim::Match(x, e), Elim::Match(y, f)) if x == y => envs(kernel, depth, e, f)?,
-            (Elim::Match(x, e), Elim::Match(y, f)) => matches(kernel, depth, (*x, e), (*y, f))?,
-            _ => false,
+            (Elim::App(x), Elim::App(y)) => values(kernel, depth, x, y, mode)?,
+            (Elim::Proj(x), Elim::Proj(y)) => Answer::of(x == y),
+            (Elim::Match(x, e), Elim::Match(y, f)) if x == y => envs(kernel, depth, e, f, mode)?,
+            (Elim::Match(x, e), Elim::Match(y, f)) => {
+                matches(kernel, depth, (*x, e), (*y, f), mode)?
+            }
+            _ => Answer::Different,
         };
-        if !found {
-            return Ok(false);
+        if found != Answer::Equal {
+            return Ok(found);
         }
     }
-    Ok(true)
+    Ok(Answer::Equal)
 }
 
 /// Two local functions: the same `Fix` in convertible environments, or two
@@ -576,34 +751,35 @@ fn fixes(
     depth: Lvl,
     (one, e): (FixId, &Env),
     (other, f): (FixId, &Env),
-) -> Result<bool, Refusal> {
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     if one == other {
-        return envs(kernel, depth, e, f);
+        return envs(kernel, depth, e, f, mode);
     }
     let store = kernel.store;
     let (Some(a), Some(b)) = (store.fix_data(one), store.fix_data(other)) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     if a.kind != b.kind || a.unfold != b.unfold {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
     let left = Telescope::of_term(e.clone(), a.telescope);
     let right = Telescope::of_term(f.clone(), b.telescope);
-    let (found, vars) = telescopes(kernel, depth, &left, &right, Roles::Compared)?;
-    if !found {
-        return Ok(false);
+    let (found, vars) = telescopes(kernel, depth, &left, &right, Roles::Compared, mode)?;
+    if found != Answer::Equal {
+        return Ok(found);
     }
     let inner = deeper(depth, vars.len());
     let result = eval::eval(kernel, &e.extend(&vars), a.result)?;
     let other_result = eval::eval(kernel, &f.extend(&vars), b.result)?;
-    let found = compare(kernel, inner, &result, &other_result)?;
-    if !found {
-        return Ok(false);
+    let found = compare(kernel, inner, &result, &other_result, mode)?;
+    if found != Answer::Equal {
+        return Ok(found);
     }
     let itself = Value::var(inner);
     let body = eval::eval(kernel, &e.extend(&vars).push(itself.clone()), a.body)?;
     let other_body = eval::eval(kernel, &f.extend(&vars).push(itself), b.body)?;
-    compare(kernel, deeper(inner, 1), &body, &other_body)
+    compare(kernel, deeper(inner, 1), &body, &other_body, mode)
 }
 
 /// Two stuck `match`es of different ids on the same scrutinee: one term
@@ -614,28 +790,29 @@ fn matches(
     depth: Lvl,
     (one, e): (MatchId, &Env),
     (other, f): (MatchId, &Env),
-) -> Result<bool, Refusal> {
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     let store = kernel.store;
     let (Some(a), Some(b)) = (store.match_data(one), store.match_data(other)) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     if a.type_con != b.type_con {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
     let var = fresh(depth, 1);
     let motive = eval::eval(kernel, &e.extend(&var), a.motive)?;
     let other_motive = eval::eval(kernel, &f.extend(&var), b.motive)?;
-    let found = compare(kernel, deeper(depth, 1), &motive, &other_motive)?;
-    if !found {
-        return Ok(false);
+    let found = compare(kernel, deeper(depth, 1), &motive, &other_motive, mode)?;
+    if found != Answer::Equal {
+        return Ok(found);
     }
     let (left, right) = (store.branches(a.branches), store.branches(b.branches));
     if left.len() != right.len() {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
     for (x, y) in left.iter().zip(right) {
         if x.ctor != y.ctor {
-            return Ok(false);
+            return Ok(Answer::Different);
         }
         // A constructor's branch binds its fields; the branch of a tuple
         // binds one variable for each name it gives.
@@ -646,7 +823,7 @@ fn matches(
             },
             None => {
                 if x.names.len() != y.names.len() {
-                    return Ok(false);
+                    return Ok(Answer::Different);
                 }
                 x.names.len() as usize
             }
@@ -658,25 +835,25 @@ fn matches(
             store.telescope_len(y.hypotheses),
         );
         if mine != theirs {
-            return Ok(false);
+            return Ok(Answer::Different);
         }
         let count = count.saturating_add(mine as usize);
         let vars = fresh(depth, count);
         let body = eval::eval(kernel, &e.extend(&vars), x.body)?;
         let other_body = eval::eval(kernel, &f.extend(&vars), y.body)?;
-        let found = compare(kernel, deeper(depth, count), &body, &other_body)?;
-        if !found {
-            return Ok(false);
+        let found = compare(kernel, deeper(depth, count), &body, &other_body, mode)?;
+        if found != Answer::Equal {
+            return Ok(found);
         }
     }
     match (a.default, b.default) {
-        (None, None) => Ok(true),
+        (None, None) => Ok(Answer::Equal),
         (Some(x), Some(y)) => {
             let body = eval::eval(kernel, e, x)?;
             let other_body = eval::eval(kernel, f, y)?;
-            compare(kernel, depth, &body, &other_body)
+            compare(kernel, depth, &body, &other_body, mode)
         }
-        _ => Ok(false),
+        _ => Ok(Answer::Different),
     }
 }
 
@@ -693,22 +870,23 @@ fn decided(
     depth: Lvl,
     (one, s): (DecidedId, &[Elim]),
     (other, t): (DecidedId, &[Elim]),
-) -> Result<bool, Refusal> {
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     let goal = decided_goal(kernel, one, s)?;
     let other_goal = decided_goal(kernel, other, t)?;
     let (Some((goal, rest)), Some((other_goal, other_rest))) = (goal, other_goal) else {
         // A term that has no type at its arguments is one term only with
         // itself.
         if one != other {
-            return Ok(false);
+            return Ok(Answer::Different);
         }
-        return spines(kernel, depth, s, t);
+        return spines(kernel, depth, s, t, mode);
     };
-    let goals = compare(kernel, depth, &goal, &other_goal)?;
-    if !goals {
-        return Ok(false);
+    let goals = compare(kernel, depth, &goal, &other_goal, mode)?;
+    if goals != Answer::Equal {
+        return Ok(goals);
     }
-    spines(kernel, depth, rest, other_rest)
+    spines(kernel, depth, rest, other_rest, mode)
 }
 
 /// The goal of the decided term `id` at `spine`: its type at the arguments

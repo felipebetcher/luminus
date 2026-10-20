@@ -76,26 +76,78 @@ pub enum Closedness {
     As(TermId, Lvl),
 }
 
+/// One local in scope, with how the walk stands to it.
+#[derive(Clone, Debug)]
+struct Entry {
+    local: Local,
+    /// How the local stands to the rule of closed terms.
+    closedness: Closedness,
+    /// Whether a branch of an enclosing `match` gave the local its
+    /// definition.
+    refined: bool,
+    /// Whether the local is held at `0` though its type may be in the
+    /// program: a binding written `0`, a name a pattern binds from a field
+    /// that is erased or in an erased position (`lang.md` 1.2, 2.10). A value
+    /// it names is no value in hand.
+    zero: bool,
+}
+
+/// How many entries a chunk of [`Entries`] holds.
+const CHUNK: usize = 16;
+
+/// The entries of a context, the first bound first, in chunks that the
+/// contexts made from one another share. A context is pushed once for each
+/// binder it goes under, and the walk changes its position at every erased
+/// argument, so a copy of the whole list there would make a body of `n`
+/// bindings cost `n` squared. A push copies the last chunk and the list of
+/// chunks; a change of one entry copies its chunk.
+#[derive(Clone, Debug, Default)]
+struct Entries {
+    chunks: Vec<Rc<Vec<Entry>>>,
+    len: usize,
+}
+
+impl Entries {
+    fn get(&self, at: usize) -> Option<&Entry> {
+        self.chunks.get(at / CHUNK)?.get(at % CHUNK)
+    }
+
+    /// The entry at `at`, to change in this list alone.
+    fn get_mut(&mut self, at: usize) -> Option<&mut Entry> {
+        Rc::make_mut(self.chunks.get_mut(at / CHUNK)?).get_mut(at % CHUNK)
+    }
+
+    fn last_mut(&mut self) -> Option<&mut Entry> {
+        let last = self.len.checked_sub(1)?;
+        self.get_mut(last)
+    }
+
+    fn push(&mut self, entry: Entry) {
+        match self.chunks.last_mut() {
+            Some(chunk) if chunk.len() < CHUNK => Rc::make_mut(chunk).push(entry),
+            _ => {
+                let mut chunk = Vec::with_capacity(CHUNK);
+                chunk.push(entry);
+                self.chunks.push(Rc::new(chunk));
+            }
+        }
+        self.len = self.len.saturating_add(1);
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Entry> {
+        self.chunks.iter().flat_map(|chunk| chunk.iter())
+    }
+}
+
 /// The locals in scope, the first bound first, and the kind of position the
 /// walk stands in. A local's de Bruijn level is its place in the list.
 #[derive(Clone, Debug, Default)]
 pub struct Context {
-    locals: Vec<Rc<Local>>,
+    entries: Entries,
     /// The value of each local, the last bound first: its definition, or the
     /// variable of its level. Terms under this context evaluate in it.
     env: Env,
     position: Position,
-    /// How each local stands to the rule of closed terms, the first bound
-    /// first.
-    closedness: Vec<Closedness>,
-    /// Whether a branch of an enclosing `match` gave each local its
-    /// definition, the first bound first.
-    refined: Vec<bool>,
-    /// Whether each local, the first bound first, is held at `0` though its
-    /// type may be in the program: a binding written `0`, a name a pattern
-    /// binds from a field that is erased or in an erased position
-    /// (`lang.md` 1.2, 2.10). A value it names is no value in hand.
-    zero: Vec<bool>,
     /// True inside the body of a tracked function, which emits no code and
     /// ends (`lang.md` 2.5, 2.8).
     tracked_function: bool,
@@ -119,21 +171,17 @@ impl Context {
             Some(value) => value.clone(),
             None => Value::var(self.depth()),
         };
-        let mut locals = self.locals.clone();
-        locals.push(Rc::new(local));
-        let mut closedness = self.closedness.clone();
-        closedness.push(Closedness::ByType);
-        let mut refined = self.refined.clone();
-        refined.push(false);
-        let mut zero = self.zero.clone();
-        zero.push(false);
+        let mut entries = self.entries.clone();
+        entries.push(Entry {
+            local,
+            closedness: Closedness::ByType,
+            refined: false,
+            zero: false,
+        });
         Context {
-            locals,
+            entries,
             env: self.env.push(value),
             position: self.position,
-            closedness,
-            refined,
-            zero,
             tracked_function: self.tracked_function,
             opens: None,
             asked: None,
@@ -142,15 +190,15 @@ impl Context {
 
     /// The locals in scope, the first bound first.
     pub fn locals(&self) -> impl Iterator<Item = &Local> {
-        self.locals.iter().map(|local| &**local)
+        self.entries.iter().map(|entry| &entry.local)
     }
 
     /// This context with one more local, bound last, that stands to the rule
     /// of closed terms as `closedness` says.
     pub fn push_as(&self, local: Local, closedness: Closedness) -> Self {
         let mut cx = self.push(local);
-        if let Some(last) = cx.closedness.last_mut() {
-            *last = closedness;
+        if let Some(last) = cx.entries.last_mut() {
+            last.closedness = closedness;
         }
         cx
     }
@@ -158,8 +206,8 @@ impl Context {
     /// The same context, with its last local held at `0` (`lang.md` 1.2):
     /// it names no value the program has in hand.
     pub(crate) fn last_held_at_zero(mut self) -> Self {
-        if let Some(last) = self.zero.last_mut() {
-            *last = true;
+        if let Some(last) = self.entries.last_mut() {
+            last.zero = true;
         }
         self
     }
@@ -173,7 +221,10 @@ impl Context {
             return Ok(false);
         };
         let (ty, definition) = (local.ty.clone(), local.definition.clone());
-        let held = self.zero.get(lvl.0 as usize) == Some(&false)
+        let held = self
+            .entries
+            .get(lvl.0 as usize)
+            .is_some_and(|entry| !entry.zero)
             && !matches!(self.closedness(lvl), Closedness::Closed)
             && matches!(
                 class::class_of(kernel, self, &ty)?,
@@ -192,10 +243,9 @@ impl Context {
     /// How the local at `lvl` stands to the rule of closed terms. A level out
     /// of scope is read by its type, which then refuses it.
     pub fn closedness(&self, lvl: Lvl) -> Closedness {
-        self.closedness
+        self.entries
             .get(lvl.0 as usize)
-            .copied()
-            .unwrap_or(Closedness::ByType)
+            .map_or(Closedness::ByType, |entry| entry.closedness)
     }
 
     /// This context, with each of its locals standing to the rule of closed
@@ -203,14 +253,15 @@ impl Context {
     /// read again under new definitions keeps.
     pub fn closedness_of(&self, other: &Context) -> Self {
         let mut cx = self.clone();
-        for (at, closedness) in cx.closedness.iter_mut().enumerate() {
-            if let Some(&found) = other.closedness.get(at) {
-                *closedness = found;
-            }
-        }
-        for (at, zero) in cx.zero.iter_mut().enumerate() {
-            if let Some(&found) = other.zero.get(at) {
-                *zero = found;
+        for at in 0..cx.entries.len.min(other.entries.len) {
+            let (Some(found), Some(entry)) = (other.entries.get(at), cx.entries.get(at)) else {
+                continue;
+            };
+            if (found.closedness, found.zero) != (entry.closedness, entry.zero)
+                && let Some(entry) = cx.entries.get_mut(at)
+            {
+                entry.closedness = found.closedness;
+                entry.zero = found.zero;
             }
         }
         cx
@@ -221,7 +272,9 @@ impl Context {
     /// context, and is no variable a later branch defines again (`lang.md`
     /// 2.6).
     pub fn refined(&self, lvl: Lvl) -> bool {
-        self.refined.get(lvl.0 as usize).copied().unwrap_or(false)
+        self.entries
+            .get(lvl.0 as usize)
+            .is_some_and(|entry| entry.refined)
     }
 
     /// This context, with the locals at `levels` marked as defined by a
@@ -229,8 +282,8 @@ impl Context {
     pub(crate) fn with_refined(&self, levels: impl IntoIterator<Item = Lvl>) -> Self {
         let mut cx = self.clone();
         for lvl in levels {
-            if let Some(slot) = cx.refined.get_mut(lvl.0 as usize) {
-                *slot = true;
+            if let Some(entry) = cx.entries.get_mut(lvl.0 as usize) {
+                entry.refined = true;
             }
         }
         cx
@@ -238,12 +291,12 @@ impl Context {
 
     /// How many locals are in scope: the level the next one gets.
     pub fn depth(&self) -> Lvl {
-        Lvl(u32::try_from(self.locals.len()).unwrap_or(u32::MAX))
+        Lvl(u32::try_from(self.entries.len).unwrap_or(u32::MAX))
     }
 
     /// The local at the level `lvl`, or `None` when it is not in scope.
     pub fn at_level(&self, lvl: Lvl) -> Option<&Local> {
-        self.locals.get(lvl.0 as usize).map(|local| &**local)
+        self.entries.get(lvl.0 as usize).map(|entry| &entry.local)
     }
 
     /// The local that the index `ix` means, or `None` when it reaches past
@@ -351,8 +404,8 @@ impl Context {
     /// closed terms as `closedness` says.
     pub(crate) fn with_closedness(&self, lvl: Lvl, closedness: Closedness) -> Self {
         let mut cx = self.clone();
-        if let Some(slot) = cx.closedness.get_mut(lvl.0 as usize) {
-            *slot = closedness;
+        if let Some(entry) = cx.entries.get_mut(lvl.0 as usize) {
+            entry.closedness = closedness;
         }
         cx
     }
@@ -1637,7 +1690,10 @@ fn app_type(
     let counted = cx.position() != Position::Erased;
     let kind = match (callee, fun_ty.kind()) {
         (Callee::Function, ValueKind::Pi(_, _, PiClass::Tracked)) => Some(Kind::Tracked),
-        (Callee::Function, _) => class::kind_of_function(kernel, cx, &fun_ty)?,
+        (Callee::Function, _) => match store.term(fun) {
+            Some(Term::Global(id)) => class::kind_of_global(kernel, id, at)?,
+            _ => class::kind_of_function(kernel, cx, &fun_ty)?,
+        },
         _ => None,
     };
     let holder = match kind {
@@ -2198,7 +2254,7 @@ pub fn is_value_form(
             Term::Form(id)
                 if matches!(
                     store.form(id),
-                    Some(Form::ConstantRef(_) | Form::ValueRef(_))
+                    Some(Form::ConstantRef(_) | Form::ValueRef(..))
                 ) => {}
             // An array literal of value forms is the value form of an array
             // (`lang.md` 2.15).

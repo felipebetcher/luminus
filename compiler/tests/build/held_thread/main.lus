@@ -1,0 +1,29 @@
+// A thread whose result holds an array of more than 4096 leaves (lang.md 4.2
+// and 5). The function the thread runs gives it back as any function value
+// does, in a slot its caller passes: the entry of the thread passes the
+// place of the result in the block `spawn` allocated. `join` copies it out
+// of that block into a new slot of its frame before the block is freed.
+
+(Host, puts, exit) = std.effects;
+threads = std.threads;
+(ThreadId, RootMask) = std.invariant;
+
+Rows = function (state: u64) -> Type { Array(u64, 5000) };
+
+last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
+
+fill = function (state: u64, thread: ThreadId, host: Host, root: RootMask(thread))
+    -> (host, root, result: Rows(state)) {
+    rows: Array(u64, 5000) = [7; 5000];
+    (result = rows)
+};
+
+main = function (host: Host) -> (host) {
+    match threads.spawn(state = 7, run = fill) {
+        .Ok(value = worker) {
+            rows = threads.join(thread = worker);
+            match last(values = rows) == 7 { .Yes { puts(text = "a thread gives back 5000 words"); } .No { puts(text = "the thread's words are wrong"); } };
+        }
+        .Error { puts(text = "no thread was made"); }
+    };
+};

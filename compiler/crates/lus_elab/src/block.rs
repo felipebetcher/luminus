@@ -1198,7 +1198,7 @@ fn written_outside(
         let Some(sym) = ctx
             .locals()
             .iter()
-            .find(|local| local.level == level)
+            .find(|local| local.kind.binds() && local.level == level)
             .and_then(|local| local.sym)
         else {
             continue;
@@ -1224,7 +1224,7 @@ fn written_outside(
                 let ty = ctx
                     .locals()
                     .iter()
-                    .find(|local| local.level == level)
+                    .find(|local| local.kind.binds() && local.level == level)
                     .map(|local| local.ty.clone())
                     .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?;
                 (ty, Value::var(level), None)
@@ -1849,10 +1849,10 @@ fn one_statement(
             };
             let text = ctx.name(bound.sym);
             let ty = ctx.quote(&scrutinee_ty)?;
-            let made = ctx.eval(scrutinee)?;
+            let written_value = ctx.eval(scrutinee)?;
             // A binding is its value, and a literal where a type names it
             // is the list of its full cells (`lang.md` 2.10).
-            let made = crate::content::as_named(ctx, &scrutinee_ty, made)?;
+            let made = crate::content::as_named(ctx, &scrutinee_ty, written_value.clone())?;
             bring(ctx, Some(bound.sym), text, scrutinee_ty, scrutinee, made)?;
             if written == Written::Ghost {
                 ctx.mark_erased();
@@ -1860,7 +1860,7 @@ fn one_statement(
             // A constant has no cell in code that runs: each mention is its
             // value (`lang.md` 2.15).
             if ty_declares_a_constant(ctx, stmt) {
-                ctx.mark_constant();
+                ctx.mark_constant(written_value);
                 let body = statements(ctx, block, rest, tail, expected)?;
                 return Ok(binding_term(
                     ctx, text, ty, written, scrutinee, body, origin,
@@ -1952,9 +1952,16 @@ fn one_statement(
             let text = ctx.name(base.sym);
             let ty = ctx.quote(&scrutinee_ty)?;
             let made = ctx.eval(scrutinee)?;
-            bring(ctx, Some(base.sym), text, scrutinee_ty, scrutinee, made)?;
+            bring(
+                ctx,
+                Some(base.sym),
+                text,
+                scrutinee_ty,
+                scrutinee,
+                made.clone(),
+            )?;
             if constant {
-                ctx.mark_constant();
+                ctx.mark_constant(made);
             }
             let body = statements(ctx, block, rest, tail, expected)?;
             Ok(binding_term(
@@ -2041,7 +2048,7 @@ fn writes_a_constant(ctx: &Ctx, target: ExprId) -> bool {
     };
     ctx.lookup_local(name.sym)
         .and_then(|at| ctx.local(at))
-        .is_some_and(|local| local.constant || local.key)
+        .is_some_and(|local| local.constant.is_some() || local.key)
 }
 
 /// The new value of a constant: closed, and computed by the checker, on a

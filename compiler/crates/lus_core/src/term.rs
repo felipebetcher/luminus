@@ -216,10 +216,13 @@ pub enum Form {
     ConstantFrozen(GlobalId),
     /// `.ref` of a key or of a local constant: the address of that closed
     /// value in read-only static data, which each copy of the body holds
-    /// (`lang.md` 2.15). Two of one value are one address.
-    ValueRef(TermId),
-    /// The fact `Frozen` that holds of the address of such a value.
-    ValueFrozen(TermId),
+    /// (`lang.md` 2.15). The type of the constant, then the value, which is
+    /// checked against it: the value form of an array is a list. Two of one
+    /// value are one address.
+    ValueRef(TermId, TermId),
+    /// The fact `Frozen` that holds of the address of such a value: the type
+    /// and the value, as the address has them.
+    ValueFrozen(TermId, TermId),
     /// A list given for an array, with the proof that it is as long as the
     /// array: the list, then a proof of `Eq(length(list), n)` (`lang.md`
     /// 2.10). It stands in an erased position only, and is the list: the

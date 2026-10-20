@@ -1,0 +1,319 @@
+variant ptr_test { equal; differ; }
+variant Dec { Yes; No; }
+layout tuple = struct { [i64; 5000], i64 }
+layout tuple_1 = struct { [i64; 5000] }
+symbol memcpy(ptr, const ptr, i64) -> ptr
+symbol puts(const ptr) -> int
+string s0 = "5000 words come back in the caller's slot"
+string s1 = "the words returned are wrong"
+string s2 = "a record gives its array back in a slot"
+string s3 = "the record is wrong"
+string s4 = "and its word in a register"
+string s5 = "the count is wrong"
+string s6 = "a function value gives its array back in a slot"
+string s7 = "the function value is wrong"
+string s8 = "so does one that gives a parameter back in place"
+string s9 = "the one in place is wrong"
+
+function main_dmain() -> () {
+b0():
+    call main_dreturned()
+    call main_drecord()
+    call main_dvalue()
+    return
+}
+
+function main_dreturned() -> () total {
+b0():
+    v0 = const 7
+    v1 = slot [i64; 5000]
+    v2 = const 0
+    jump b1(v2)
+b1(v3: i64):
+    v4 = elemaddr inbounds v1, i64, v3
+    store v4, v0
+    v5 = const 1
+    v6 = int addnuw i64 v3, v5
+    v7 = const 5000
+    v8 = compare eq i64 v6, v7 : ptr_test
+    switch v8 { equal => b3, differ => b2 }
+b2():
+    jump b1(v6)
+b3():
+    v9 = slot [i64; 5000]
+    v10 = sizeof [i64; 5000]
+    v11 = callsymbol memcpy(v9, v1, v10)
+    v12 = slot [i64; 5000]
+    call main_dagain(v9, v12)
+    v13 = slot [i64; 5000]
+    v14 = sizeof [i64; 5000]
+    v15 = callsymbol memcpy(v13, v12, v14)
+    v16 = slot [i64; 5000]
+    v17 = sizeof [i64; 5000]
+    v18 = callsymbol memcpy(v16, v13, v17)
+    v19 = call main_dlast(v16)
+    v20 = const 7
+    v21 = compare eq i64 v19, v20 : Dec
+    switch v21 { Yes => b4, No => b5 }
+b4():
+    v22 = string s0
+    v23 = callsymbol puts(v22)
+    jump b6()
+b5():
+    v24 = string s1
+    v25 = callsymbol puts(v24)
+    jump b6()
+b6():
+    return
+}
+
+function main_drecord() -> () total {
+b0():
+    v0 = const 8
+    v1 = slot [i64; 5000]
+    v2 = const 0
+    jump b1(v2)
+b1(v3: i64):
+    v4 = elemaddr inbounds v1, i64, v3
+    store v4, v0
+    v5 = const 1
+    v6 = int addnuw i64 v3, v5
+    v7 = const 5000
+    v8 = compare eq i64 v6, v7 : ptr_test
+    switch v8 { equal => b3, differ => b2 }
+b2():
+    jump b1(v6)
+b3():
+    v9 = slot [i64; 5000]
+    v10 = sizeof [i64; 5000]
+    v11 = callsymbol memcpy(v9, v1, v10)
+    v12 = slot [i64; 5000]
+    v13 = sizeof [i64; 5000]
+    v14 = callsymbol memcpy(v12, v9, v13)
+    v15 = call main_dcounted(v12)
+    v16 = slot [i64; 5000]
+    v17 = sizeof [i64; 5000]
+    v18 = callsymbol memcpy(v16, v12, v17)
+    v19 = slot [i64; 5000]
+    v20 = sizeof [i64; 5000]
+    v21 = callsymbol memcpy(v19, v16, v20)
+    v22 = slot [i64; 5000]
+    v23 = sizeof [i64; 5000]
+    v24 = callsymbol memcpy(v22, v19, v23)
+    v25 = call main_dlast(v22)
+    v26 = const 8
+    v27 = compare eq i64 v25, v26 : Dec
+    switch v27 { Yes => b4, No => b5 }
+b4():
+    v28 = string s2
+    v29 = callsymbol puts(v28)
+    jump b6()
+b5():
+    v30 = string s3
+    v31 = callsymbol puts(v30)
+    jump b6()
+b6():
+    v32 = const 5000
+    v33 = compare eq i64 v15, v32 : Dec
+    switch v33 { Yes => b7, No => b8 }
+b7():
+    v34 = string s4
+    v35 = callsymbol puts(v34)
+    jump b9()
+b8():
+    v36 = string s5
+    v37 = callsymbol puts(v36)
+    jump b9()
+b9():
+    return
+}
+
+function main_dvalue() -> () {
+b0():
+    v0 = const 9
+    v1 = slot [i64; 5000]
+    v2 = const 0
+    jump b1(v2)
+b1(v3: i64):
+    v4 = elemaddr inbounds v1, i64, v3
+    store v4, v0
+    v5 = const 1
+    v6 = int addnuw i64 v3, v5
+    v7 = const 5000
+    v8 = compare eq i64 v6, v7 : ptr_test
+    switch v8 { equal => b3, differ => b2 }
+b2():
+    jump b1(v6)
+b3():
+    v9 = slot [i64; 5000]
+    v10 = sizeof [i64; 5000]
+    v11 = callsymbol memcpy(v9, v1, v10)
+    v12 = code main_dcopy
+    v13 = call main_dthrough(v12, v9)
+    v14 = const 9
+    v15 = compare eq i64 v13, v14 : Dec
+    switch v15 { Yes => b4, No => b5 }
+b4():
+    v16 = string s6
+    v17 = callsymbol puts(v16)
+    jump b6()
+b5():
+    v18 = string s7
+    v19 = callsymbol puts(v18)
+    jump b6()
+b6():
+    v20 = slot [i64; 5000]
+    v21 = sizeof [i64; 5000]
+    v22 = callsymbol memcpy(v20, v1, v21)
+    v23 = code main_dsame_dcode
+    v24 = call main_dthrough__in__place(v23, v20)
+    v25 = const 9
+    v26 = compare eq i64 v24, v25 : Dec
+    switch v26 { Yes => b7, No => b8 }
+b7():
+    v27 = string s8
+    v28 = callsymbol puts(v27)
+    jump b9()
+b8():
+    v29 = string s9
+    v30 = callsymbol puts(v29)
+    jump b9()
+b9():
+    return
+}
+
+function main_dagain(v0: ptr, v1: ptr nonnull deref 40000) -> () total {
+b0(v0: ptr, v1: ptr):
+    v2 = slot [i64; 5000]
+    v3 = sizeof [i64; 5000]
+    v4 = callsymbol memcpy(v2, v0, v3)
+    v5 = slot [i64; 5000]
+    v6 = sizeof [i64; 5000]
+    v7 = callsymbol memcpy(v5, v2, v6)
+    v8 = slot [i64; 5000]
+    call main_dcopy(v5, v8)
+    v9 = slot [i64; 5000]
+    v10 = sizeof [i64; 5000]
+    v11 = callsymbol memcpy(v9, v8, v10)
+    v12 = slot [i64; 5000]
+    v13 = sizeof [i64; 5000]
+    v14 = callsymbol memcpy(v12, v9, v13)
+    v15 = sizeof [i64; 5000]
+    v16 = callsymbol memcpy(v1, v12, v15)
+    return
+}
+
+function main_dlast(v0: ptr) -> (i64) total {
+b0(v0: ptr):
+    v1 = slot [i64; 5000]
+    v2 = sizeof [i64; 5000]
+    v3 = callsymbol memcpy(v1, v0, v2)
+    v4 = const 4999
+    v5 = elemaddr inbounds v1, i64, v4
+    v6 = load v5 : i64
+    return v6
+}
+
+function main_dcounted(v0: ptr nonnull deref 40000) -> (i64) total {
+b0(v0: ptr):
+    v1 = slot [i64; 5000]
+    v2 = slot [i64; 5000]
+    v3 = sizeof [i64; 5000]
+    v4 = callsymbol memcpy(v2, v0, v3)
+    v5 = sizeof [i64; 5000]
+    v6 = callsymbol memcpy(v1, v2, v5)
+    v7 = slot [i64; 5000]
+    v8 = sizeof [i64; 5000]
+    v9 = callsymbol memcpy(v7, v1, v8)
+    v10 = slot [i64; 5000]
+    call main_dcopy(v7, v10)
+    v11 = const 5000
+    v12 = sizeof [i64; 5000]
+    v13 = callsymbol memcpy(v0, v10, v12)
+    return v11
+}
+
+function main_dthrough(v0: code, v1: ptr) -> (i64) {
+b0(v0: code, v1: ptr):
+    v2 = slot [i64; 5000]
+    v3 = sizeof [i64; 5000]
+    v4 = callsymbol memcpy(v2, v1, v3)
+    v5 = slot [i64; 5000]
+    v6 = sizeof [i64; 5000]
+    v7 = callsymbol memcpy(v5, v2, v6)
+    v8 = slot [i64; 5000]
+    callcode v0(v5, v8) : (ptr, ptr) -> ()
+    v9 = slot [i64; 5000]
+    v10 = sizeof [i64; 5000]
+    v11 = callsymbol memcpy(v9, v8, v10)
+    v12 = slot [i64; 5000]
+    v13 = sizeof [i64; 5000]
+    v14 = callsymbol memcpy(v12, v9, v13)
+    v15 = call main_dlast(v12)
+    return v15
+}
+
+function main_dcopy(v0: ptr, v1: ptr nonnull deref 40000) -> () total {
+b0(v0: ptr, v1: ptr):
+    v2 = slot [i64; 5000]
+    v3 = sizeof [i64; 5000]
+    v4 = callsymbol memcpy(v2, v0, v3)
+    v5 = slot [i64; 5000]
+    v6 = sizeof [i64; 5000]
+    v7 = callsymbol memcpy(v5, v2, v6)
+    v8 = sizeof [i64; 5000]
+    v9 = callsymbol memcpy(v1, v5, v8)
+    return
+}
+
+function main_dthrough__in__place(v0: code, v1: ptr) -> (i64) {
+b0(v0: code, v1: ptr):
+    v2 = slot [i64; 5000]
+    v3 = sizeof [i64; 5000]
+    v4 = callsymbol memcpy(v2, v1, v3)
+    v5 = slot [i64; 5000]
+    v6 = sizeof [i64; 5000]
+    v7 = callsymbol memcpy(v5, v2, v6)
+    v8 = slot [i64; 5000]
+    callcode v0(v5, v8) : (ptr, ptr) -> ()
+    v9 = slot [i64; 5000]
+    v10 = sizeof [i64; 5000]
+    v11 = callsymbol memcpy(v9, v8, v10)
+    v12 = slot [i64; 5000]
+    v13 = sizeof [i64; 5000]
+    v14 = callsymbol memcpy(v12, v9, v13)
+    v15 = call main_dlast(v12)
+    return v15
+}
+
+function main_dsame(v0: ptr nonnull deref 40000) -> () total {
+b0(v0: ptr):
+    v1 = slot [i64; 5000]
+    v2 = slot [i64; 5000]
+    v3 = sizeof [i64; 5000]
+    v4 = callsymbol memcpy(v2, v0, v3)
+    v5 = sizeof [i64; 5000]
+    v6 = callsymbol memcpy(v1, v2, v5)
+    v7 = slot [i64; 5000]
+    v8 = sizeof [i64; 5000]
+    v9 = callsymbol memcpy(v7, v1, v8)
+    v10 = sizeof [i64; 5000]
+    v11 = callsymbol memcpy(v0, v7, v10)
+    return
+}
+
+function main_dsame_dcode(v0: ptr, v1: ptr) -> () total {
+b0(v0: ptr, v1: ptr):
+    v2 = slot [i64; 5000]
+    v3 = sizeof [i64; 5000]
+    v4 = callsymbol memcpy(v2, v0, v3)
+    call main_dsame(v2)
+    v5 = slot [i64; 5000]
+    v6 = sizeof [i64; 5000]
+    v7 = callsymbol memcpy(v5, v2, v6)
+    v8 = sizeof [i64; 5000]
+    v9 = callsymbol memcpy(v1, v5, v8)
+    return
+}
+
+main = main_dmain

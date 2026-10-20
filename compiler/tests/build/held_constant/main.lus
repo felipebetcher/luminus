@@ -1,0 +1,31 @@
+// A constant of more leaves than a value lists is in read-only static data,
+// as every value form whose address the program takes is (lang.md 2.15 and
+// 5). Nothing writes it, so a mention of it is the address of its place
+// there, the block of a held array, and no copy is made: `last` reads it
+// where it stands, and `.ref` is the same address.
+
+(Host, puts) = std.effects;
+
+sevens: Array(u64, 5000) = [7; 5000];
+
+// A record of a held array and a word: the array is its place in the data,
+// the word a load.
+counted: (values: Array(u64, 5000), count: u64) = (values = [9; 5000], count = 5000);
+
+last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
+
+count_of = function (pair: (values: Array(u64, 5000), count: u64)) -> u64 { pair.count };
+
+mentioned = function (host: Host) -> (host) {
+    match last(values = sevens) == 7 { .Yes { puts(text = "a constant of 5000 words is read in its data"); } .No { puts(text = "the constant is wrong"); } };
+};
+
+record = function (host: Host) -> (host) {
+    match last(values = counted.values) == 9 { .Yes { puts(text = "so is the array of a record"); } .No { puts(text = "the record's array is wrong"); } };
+    match count_of(pair = counted) == 5000 { .Yes { puts(text = "and its word is loaded"); } .No { puts(text = "the record's word is wrong"); } };
+};
+
+main = function (host: Host) -> (host) {
+    mentioned();
+    record();
+};

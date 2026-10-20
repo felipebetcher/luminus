@@ -391,14 +391,16 @@ impl Builder {
         self.form(Form::ConstantFrozen(global))
     }
 
-    /// `.ref` of a closed value: its address in read-only static data.
-    pub fn value_ref(&mut self, value: TermId) -> TermId {
-        self.form(Form::ValueRef(value))
+    /// `.ref` of a closed value of type `ty`: its address in read-only
+    /// static data.
+    pub fn value_ref(&mut self, ty: TermId, value: TermId) -> TermId {
+        self.form(Form::ValueRef(ty, value))
     }
 
-    /// The fact `Frozen` that holds of the address of a closed value.
-    pub fn value_frozen(&mut self, value: TermId) -> TermId {
-        self.form(Form::ValueFrozen(value))
+    /// The fact `Frozen` that holds of the address of a closed value of
+    /// type `ty`.
+    pub fn value_frozen(&mut self, ty: TermId, value: TermId) -> TermId {
+        self.form(Form::ValueFrozen(ty, value))
     }
 
     /// `[items]` with elements of type `elem`.

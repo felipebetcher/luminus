@@ -37,7 +37,7 @@ pub fn is_address_form(kernel: &mut Kernel, term: TermId) -> Result<bool, Refusa
             Ok(points_to(kernel, id)?.is_some())
         }
         Some(Term::Form(form)) => match store.form(form) {
-            Some(lus_core::term::Form::ConstantRef(_) | lus_core::term::Form::ValueRef(_)) => {
+            Some(lus_core::term::Form::ConstantRef(_) | lus_core::term::Form::ValueRef(..)) => {
                 Ok(true)
             }
             Some(lus_core::term::Form::Field(record, ..)) => is_address_form(kernel, record),

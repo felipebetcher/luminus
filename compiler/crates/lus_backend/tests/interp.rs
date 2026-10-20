@@ -1565,3 +1565,57 @@ b0(v0: ptr):
     );
     assert_eq!(found.map(|(values, _)| values), Ok(vec![Value::I64(4096)]));
 }
+
+#[test]
+fn an_exposed_address_comes_back_from_its_number() {
+    let text = with_digit(
+        "
+function start() -> () {
+b0():
+    v0 = slot i64
+    v1 = const 7
+    store v0, v1
+    v2 = expose v0
+    v3 = fromexposed v2
+    v4 = load v3 : i64
+    callsymbol exit(v4)
+    unreachable
+}
+",
+    );
+    assert_eq!(outcome(&text).exit, 7);
+}
+
+#[test]
+fn a_number_that_was_never_exposed_names_no_cell() {
+    let text = with_digit(
+        "
+function start() -> () {
+b0():
+    v0 = slot i64
+    v1 = address v0
+    v2 = fromexposed v1
+    return
+}
+",
+    );
+    assert!(matches!(failure(&text), InterpError::NotExposed { .. }));
+}
+
+#[test]
+fn the_number_of_a_freed_cell_names_no_cell() {
+    let text = with_digit(
+        "
+function start() -> () {
+b0():
+    v0 = const 8
+    v1 = callsymbol malloc(v0)
+    v2 = expose v1
+    callsymbol free(v1)
+    v3 = fromexposed v2
+    return
+}
+",
+    );
+    assert!(matches!(failure(&text), InterpError::NotExposed { .. }));
+}

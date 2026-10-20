@@ -305,6 +305,11 @@ pub struct Kernel<'a> {
     /// the formers asked about so far. It reads the signature only, which the
     /// kernel never changes, so it holds for the whole run.
     pub formulas: class::Formulas,
+    /// The kind of the type of each global called so far: whether it is
+    /// erased, tracked or runs (`lang.md` 1.2, 2.5). The type of a global
+    /// is closed and the signature never changes, so it holds for the whole
+    /// run.
+    pub function_kinds: BTreeMap<GlobalId, Option<lus_core::check::Kind>>,
     /// What typing learned in each branch of a `match`: the locals the
     /// branch defines, by the body of the branch and the depth of the context
     /// it stands in. The rules of recursion read it, since an equation of
@@ -395,6 +400,7 @@ impl<'a> Kernel<'a> {
             cache: eval::Cache::new(),
             global: GlobalId::new(0),
             formulas: BTreeMap::new(),
+            function_kinds: BTreeMap::new(),
             refinements: BTreeMap::new(),
             tracked_functions: Vec::new(),
             code_bindings: BTreeSet::new(),

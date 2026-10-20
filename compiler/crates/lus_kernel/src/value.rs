@@ -183,10 +183,11 @@ fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Optio
             visit(Part::Value(elem));
             visit(Part::Value(len));
         }
-        ValueKind::Frame(at)
-        | ValueKind::FieldAt(at, _)
-        | ValueKind::ValueAt(at)
-        | ValueKind::FrozenValue(at) => visit(Part::Value(at)),
+        ValueKind::Frame(at) | ValueKind::FieldAt(at, _) => visit(Part::Value(at)),
+        ValueKind::ValueAt(ty, at) | ValueKind::FrozenValue(ty, at) => {
+            visit(Part::Value(ty));
+            visit(Part::Value(at));
+        }
     }
     None
 }
@@ -343,10 +344,13 @@ pub enum ValueKind {
     /// (`lang.md` 4.6).
     FrozenConstant(GlobalId),
     /// `.ref` of a key or of a local constant: the address of that closed
-    /// value in read-only static data (`lang.md` 2.15).
-    ValueAt(Value),
-    /// The fact `Frozen` that holds of the address of such a value.
-    FrozenValue(Value),
+    /// value in read-only static data, with the type of the constant beside
+    /// the value (`lang.md` 2.15). The value of an array is a list, whose own
+    /// type says no length, so the address keeps the type it was checked at.
+    ValueAt(Value, Value),
+    /// The fact `Frozen` that holds of the address of such a value: the
+    /// type and the value, as the address has them.
+    FrozenValue(Value, Value),
 }
 
 /// The eliminations waiting on a stuck head, first one first.
@@ -572,15 +576,16 @@ impl Env {
 
 impl Value {
     /// The values a memory value holds directly, apart from its spine: the
-    /// parts of an `Array`, the type of a frame mark, or the address of a
-    /// field. Any other value has none.
+    /// parts of an `Array`, the type of a frame mark, the address of a
+    /// field, or the type and the value of the address of a closed value.
+    /// Any other value has none.
     pub fn memory_parts(&self) -> Vec<Value> {
         match self.kind() {
             ValueKind::Array(elem, len) => vec![elem.clone(), len.clone()],
-            ValueKind::Frame(at)
-            | ValueKind::FieldAt(at, _)
-            | ValueKind::ValueAt(at)
-            | ValueKind::FrozenValue(at) => vec![at.clone()],
+            ValueKind::Frame(at) | ValueKind::FieldAt(at, _) => vec![at.clone()],
+            ValueKind::ValueAt(ty, at) | ValueKind::FrozenValue(ty, at) => {
+                vec![ty.clone(), at.clone()]
+            }
             _ => Vec::new(),
         }
     }

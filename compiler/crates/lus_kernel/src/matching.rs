@@ -369,61 +369,21 @@ fn ctor_branch(
         return Err(kernel.refuse(at, Why::Malformed));
     }
     let depth = cx.depth();
-    let mut map: BTreeMap<Lvl, Value> = BTreeMap::new();
-    for (lvl, value) in solution.bindings {
-        map.insert(lvl, value);
-    }
-    let stuck = !solution.open.is_empty();
-    let fields: Vec<Value> = fresh(depth, field_binders.len())
-        .into_iter()
-        .enumerate()
-        .map(|(at, var)| {
-            let lvl = Lvl(depth.0.saturating_add(count(at)));
-            map.get(&lvl).cloned().unwrap_or(var)
-        })
-        .collect();
-    let mut params_now = Vec::with_capacity(params.len());
-    for param in params {
-        params_now.push(eval::substitute(kernel, param, &map)?);
-    }
-    let mut ctor_args = params_now.clone();
-    ctor_args.extend(fields.iter().cloned());
-    let mut taken = eval::apply(
-        kernel,
-        &Value::new(ValueKind::Ctor(ctor, Vec::new())),
-        ctor_args,
-        at,
-    )?;
-    // A scrutinee that is a binding of a constructor application
-    // (`lang.md` 2.7) is not defined again: the branch takes its fields to be
-    // the arguments of that value. A name an enclosing branch refined
-    // reduces to a constructor too, but there the fields stay free
-    // (`lang.md` 2.6). Where the pattern is another constructor the branch
-    // cannot run, and the scrutinee is defined as below.
-    let mut known = false;
-    if !stuck && is_binding(kernel, cx, data) {
-        let limit = Lvl(depth.0.saturating_add(count(field_binders.len())));
-        let solvable = |lvl: Lvl| lvl >= depth && lvl < limit;
-        let value = whnf(kernel, scrutinee)?;
-        let value = eval::substitute(kernel, &value, &map)?;
-        if let Unified::Solved(found) =
-            unify(kernel, limit, vec![(value, taken.clone())], &solvable)?
-            && found.open.is_empty()
-        {
-            known = true;
-            for (lvl, value) in found.bindings {
-                bind(kernel, &mut map, lvl, value)?;
-            }
-            taken = eval::substitute(kernel, &taken, &map)?;
-        }
-    }
-    // The scrutinee is this constructor for the extent of the branch, when it
-    // is a variable of the context: a binding teaches the checker that `v` is
-    // its constructor applied to its fields (`lang.md` 2.10). Not where an
-    // equation stayed open: the two have types with different indices.
-    if !stuck && !known {
-        define_scrutinee(kernel, cx, data, scrutinee, &taken, &mut map)?;
-    }
+    let piece = Piece::Ctor {
+        ctor,
+        params,
+        fields: field_telescope,
+        solution,
+    };
+    let TakenApart {
+        telescope,
+        fields,
+        map,
+        taken,
+        open,
+        ..
+    } = take_apart(kernel, cx, data, scrutinee, piece, field_binders.len(), at)?;
+    let stuck = !open.is_empty();
     learned(kernel, branch.body, depth, &map);
     let outer = refine(kernel, cx, &map)?;
     let scrutinee_now = eval::substitute(kernel, scrutinee, &map)?;
@@ -438,10 +398,9 @@ fn ctor_branch(
     // that names it says so (`lang.md` 2.6).
     let as_named = eval(kernel, outer.env(), data.scrutinee)?;
     let mut inner = outer;
-    let env = Env::new().extend(&params_now);
     for (at_field, binder) in field_binders.iter().enumerate() {
         let before = fields.get(..at_field).unwrap_or(&[]);
-        let ty = eval(kernel, &env.extend(before), binder.ty)?;
+        let ty = eval::binder_type(kernel, &telescope, binder, before)?;
         let ty = eval::substitute(kernel, &ty, &map)?;
         let lvl = Lvl(depth.0.saturating_add(count(at_field)));
         let solved = map.contains_key(&lvl);
@@ -467,8 +426,8 @@ fn ctor_branch(
         // before the first equation whose two sides have types that do not
         // convert, and drops every one after it (`lang.md` 2.6).
         let top = Lvl(depth.0.saturating_add(count(field_binders.len())));
-        let mut owed = Vec::with_capacity(solution.open.len());
-        for equation in solution.open {
+        let mut owed = Vec::with_capacity(open.len());
+        for equation in open {
             if let Some((left_ty, right_ty)) = &equation.types
                 && !crate::conv::conv(kernel, top, left_ty, right_ty)?
             {
@@ -646,28 +605,14 @@ fn tuple_match(
         return Err(kernel.refuse(at, Why::Malformed));
     }
     let depth = cx.depth();
-    let fields = fresh(depth, list.len());
-    let mut tuple = Value::new(ValueKind::Tuple(fields.clone()));
-    let mut map = BTreeMap::new();
-    // A binding of a tuple (`lang.md` 2.7) is not defined again: each name
-    // is the field of that value it stands at.
-    let mut known = false;
-    if is_binding(kernel, cx, data) {
-        let value = whnf(kernel, scrutinee)?;
-        if let ValueKind::Tuple(elements) = value.kind()
-            && elements.len() == list.len()
-        {
-            known = true;
-            for (at_field, element) in elements.iter().enumerate() {
-                let lvl = Lvl(depth.0.saturating_add(count(at_field)));
-                bind(kernel, &mut map, lvl, element.clone())?;
-            }
-            tuple = eval::substitute(kernel, &tuple, &map)?;
-        }
-    }
-    if !known {
-        define_scrutinee(kernel, cx, data, scrutinee, &tuple, &mut map)?;
-    }
+    let piece = Piece::Tuple(telescope);
+    let TakenApart {
+        fields,
+        map,
+        taken: tuple,
+        known,
+        ..
+    } = take_apart(kernel, cx, data, scrutinee, piece, list.len(), at)?;
     learned(kernel, branch.body, depth, &map);
     let outer = refine(kernel, cx, &map)?;
     let expected = eval(kernel, &outer.env().push(tuple.clone()), data.motive)?;
@@ -702,6 +647,143 @@ fn tuple_match(
     let inner = hypotheses(kernel, &inner, branch.hypotheses, owed, at)?;
     let expected = asked_sort(kernel, asked, expected)?;
     typing::check(kernel, &inner, branch.body, &expected)
+}
+
+/// What a branch takes the scrutinee apart into.
+enum Piece<'t> {
+    /// A constructor: the parameters of the scrutinee's type, the telescope
+    /// of the constructor's fields, and what the unification of its indices
+    /// left.
+    Ctor {
+        ctor: CtorId,
+        params: &'t [Value],
+        fields: TelescopeId,
+        solution: Solution,
+    },
+    /// The fields of a tuple, by the telescope of its type.
+    Tuple(&'t Telescope),
+}
+
+/// What a branch that takes the scrutinee apart binds and defines, before
+/// its fields stand in the context.
+struct TakenApart {
+    /// The telescope of the fields: a constructor's under the parameters as
+    /// the branch reads them, or the tuple type's.
+    telescope: Telescope,
+    /// Each field: what the unification bound it to, or the variable at its
+    /// level right after the context.
+    fields: Vec<Value>,
+    /// What the branch defines: the locals and the fields the unification
+    /// bound, the fields of a binding, and the scrutinee.
+    map: BTreeMap<Lvl, Value>,
+    /// The constructor applied to the parameters and the fields, or the
+    /// tuple of the fields.
+    taken: Value,
+    /// The equations the unification of the indices left open, in order.
+    /// Where one is, the scrutinee is not refined.
+    open: Vec<Equation>,
+    /// True when the scrutinee is a binding whose value gave the fields.
+    known: bool,
+}
+
+/// What a branch that takes the scrutinee apart into `piece`, of `length`
+/// fields, binds and defines (`lang.md` 2.6, 2.7). Typing and every walk
+/// over a checked body read a branch by it, so they read it alike.
+fn take_apart(
+    kernel: &mut Kernel,
+    cx: &Context,
+    data: &MatchData,
+    scrutinee: &Value,
+    piece: Piece<'_>,
+    length: usize,
+    at: Origin,
+) -> Result<TakenApart, Refusal> {
+    let depth = cx.depth();
+    let level = |number: usize| Lvl(depth.0.saturating_add(count(number)));
+    let mut map: BTreeMap<Lvl, Value> = BTreeMap::new();
+    let tuple = matches!(piece, Piece::Tuple(_));
+    let (telescope, fields, mut taken, open) = match piece {
+        Piece::Ctor {
+            ctor,
+            params,
+            fields: field_telescope,
+            solution,
+        } => {
+            map.extend(solution.bindings);
+            let fields: Vec<Value> = fresh(depth, length)
+                .into_iter()
+                .enumerate()
+                .map(|(number, var)| map.get(&level(number)).cloned().unwrap_or(var))
+                .collect();
+            let mut params_now = Vec::with_capacity(params.len());
+            for param in params {
+                params_now.push(eval::substitute(kernel, param, &map)?);
+            }
+            let telescope = Telescope::of_term(Env::new().extend(&params_now), field_telescope);
+            let mut args = params_now;
+            args.extend(fields.iter().cloned());
+            let head = Value::new(ValueKind::Ctor(ctor, Vec::new()));
+            let taken = eval::apply(kernel, &head, args, at)?;
+            (telescope, fields, taken, solution.open)
+        }
+        Piece::Tuple(telescope) => {
+            let fields = fresh(depth, length);
+            let taken = Value::new(ValueKind::Tuple(fields.clone()));
+            (telescope.clone(), fields, taken, Vec::new())
+        }
+    };
+    let stuck = !open.is_empty();
+    // A scrutinee that is a binding of a constructor application or of a
+    // tuple (`lang.md` 2.7) is not defined again: the branch takes its
+    // fields to be the parts of that value. A name an enclosing branch
+    // refined reduces to a constructor too, but there the fields stay free
+    // (`lang.md` 2.6). Where the pattern is another constructor the branch
+    // cannot run, and the scrutinee is defined as below.
+    let mut known = false;
+    if !stuck && is_binding(kernel, cx, data) {
+        let value = whnf(kernel, scrutinee)?;
+        if tuple {
+            if let ValueKind::Tuple(elements) = value.kind()
+                && elements.len() == length
+            {
+                known = true;
+                for (number, element) in elements.iter().enumerate() {
+                    bind(kernel, &mut map, level(number), element.clone())?;
+                }
+                taken = eval::substitute(kernel, &taken, &map)?;
+            }
+        } else {
+            let limit = level(length);
+            let solvable = |lvl: Lvl| lvl >= depth && lvl < limit;
+            let value = eval::substitute(kernel, &value, &map)?;
+            if let Unified::Solved(found) =
+                unify(kernel, limit, vec![(value, taken.clone())], &solvable)?
+                && found.open.is_empty()
+            {
+                known = true;
+                for (lvl, value) in found.bindings {
+                    bind(kernel, &mut map, lvl, value)?;
+                }
+                taken = eval::substitute(kernel, &taken, &map)?;
+            }
+        }
+    }
+    // The scrutinee is what the branch takes for the extent of the branch,
+    // when it is a variable of the context: a binding teaches the checker
+    // that `v` is its constructor applied to its fields (`lang.md` 2.10).
+    // Not where an equation stayed open: the two have types with different
+    // indices.
+    if !stuck && !known {
+        define_scrutinee(kernel, cx, data, scrutinee, &taken, &mut map)?;
+    }
+    Ok(TakenApart {
+        telescope,
+        fields,
+        map,
+        taken,
+        open,
+        known,
+    })
 }
 
 /// True when the scrutinee is a local that a binding gave its value, and no
@@ -846,75 +928,46 @@ pub(crate) fn branch_scope(
     taking: Option<(CtorId, &[Value])>,
     at: Origin,
 ) -> Result<BranchScope, Refusal> {
-    let depth = cx.depth();
     let scrutinee = eval(kernel, cx.env(), data.scrutinee)?;
-    let mut map: BTreeMap<Lvl, Value> = BTreeMap::new();
-    let mut stuck = false;
-    let mut params_now = Vec::new();
-    let telescope = match (taking, ty.kind()) {
+    let (piece, list) = match (taking, ty.kind()) {
         (Some((ctor, params)), ValueKind::TypeCon(..)) => {
             let Some(solution) = unify_ctor(kernel, cx, ty, ctor)? else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
-            stuck = !solution.open.is_empty();
-            map.extend(solution.bindings);
             let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
-            for param in params {
-                params_now.push(eval::substitute(kernel, param, &map)?);
-            }
-            Telescope::of_term(Env::new().extend(&params_now), fields)
+            let list = binders(kernel, &Telescope::of_term(Env::new(), fields), at)?;
+            let piece = Piece::Ctor {
+                ctor,
+                params,
+                fields,
+                solution,
+            };
+            (piece, list)
         }
-        (None, ValueKind::TupleTy(telescope, _)) => telescope.clone(),
+        (None, ValueKind::TupleTy(telescope, _)) => {
+            (Piece::Tuple(telescope), binders(kernel, telescope, at)?)
+        }
         _ => return Err(kernel.refuse(at, Why::Malformed)),
     };
-    let list = binders(kernel, &telescope, at)?;
-    let level = |number: usize| Lvl(depth.0.saturating_add(count(number)));
-    let limit = level(list.len());
-    let fields: Vec<Value> = (0..list.len())
-        .map(|number| {
-            let lvl = level(number);
-            map.get(&lvl).cloned().unwrap_or_else(|| Value::var(lvl))
-        })
-        .collect();
-    let mut taken = match taking {
-        Some((ctor, _)) => {
-            let mut args = params_now;
-            args.extend(fields.iter().cloned());
-            let head = Value::new(ValueKind::Ctor(ctor, Vec::new()));
-            eval::apply(kernel, &head, args, at)?
-        }
-        None => Value::new(ValueKind::Tuple(fields.clone())),
-    };
-    let mut known = false;
-    if !stuck && is_binding(kernel, cx, data) {
-        let value = whnf(kernel, &scrutinee)?;
-        let value = eval::substitute(kernel, &value, &map)?;
-        let solvable = |lvl: Lvl| lvl >= depth && lvl < limit;
-        if let Unified::Solved(found) =
-            unify(kernel, limit, vec![(value, taken.clone())], &solvable)?
-            && found.open.is_empty()
-        {
-            known = true;
-            for (lvl, value) in found.bindings {
-                bind(kernel, &mut map, lvl, value)?;
-            }
-            taken = eval::substitute(kernel, &taken, &map)?;
-        }
-    }
-    if !stuck && !known {
-        define_scrutinee(kernel, cx, data, &scrutinee, &taken, &mut map)?;
-    }
+    let TakenApart {
+        telescope,
+        fields,
+        map,
+        ..
+    } = take_apart(kernel, cx, data, &scrutinee, piece, list.len(), at)?;
     let outer = refine(kernel, cx, &map)?;
+    let depth = cx.depth();
     let mut out = Vec::with_capacity(list.len());
     for (number, binder) in list.iter().enumerate() {
         let before = fields.get(..number).unwrap_or(&[]);
         let ty = eval::binder_type(kernel, &telescope, binder, before)?;
+        let lvl = Lvl(depth.0.saturating_add(count(number)));
         out.push(BranchField {
             written: binder.written,
             ty: eval::substitute(kernel, &ty, &map)?,
-            definition: map.get(&level(number)).cloned(),
+            definition: map.get(&lvl).cloned(),
         });
     }
     Ok(BranchScope { outer, fields: out })
@@ -1414,8 +1467,8 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                     ValueKind::Array(..)
                     | ValueKind::Frame(_)
                     | ValueKind::FieldAt(..)
-                    | ValueKind::ValueAt(_)
-                    | ValueKind::FrozenValue(_) => {
+                    | ValueKind::ValueAt(..)
+                    | ValueKind::FrozenValue(..) => {
                         stack.extend(value.memory_parts().into_iter().map(Item::Value));
                     }
                     ValueKind::Fix(_, env, spine) => {

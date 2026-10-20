@@ -1,0 +1,99 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "through the address"
+string s1 = "wrong"
+string s2 = "in place"
+string s3 = "wrong"
+string s4 = "at a closed index"
+string s5 = "wrong"
+data d0: [i64; 3] = { 1, 2, 3 }
+data d1: [i64; 3] = { 10, 20, 30 }
+data d2: [i64; 3] = { 4, 5, 6 }
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 2
+    v1 = slot [i64; 1]
+    v2 = const 0
+    v3 = elemaddr inbounds v1, i64, v2
+    store v3, v0
+    v4 = const 0
+    v5 = elemaddr inbounds v1, i64, v4
+    v6 = load v5 : i64
+    v7 = call main_dat__ref(v6)
+    v8 = const 3
+    v9 = compare eq i64 v7, v8 : Dec
+    switch v9 { Yes => b1, No => b2 }
+b1():
+    v10 = string s0
+    v11 = callsymbol puts(v10)
+    jump b3()
+b2():
+    v12 = string s1
+    v13 = callsymbol puts(v12)
+    jump b3()
+b3():
+    v14 = call main_din__place(v6)
+    v15 = const 30
+    v16 = compare eq i64 v14, v15 : Dec
+    switch v16 { Yes => b4, No => b5 }
+b4():
+    v17 = string s2
+    v18 = callsymbol puts(v17)
+    jump b6()
+b5():
+    v19 = string s3
+    v20 = callsymbol puts(v19)
+    jump b6()
+b6():
+    v21 = call main_dclosed(v6)
+    v22 = const 6
+    v23 = compare eq i64 v21, v22 : Dec
+    switch v23 { Yes => b7, No => b8 }
+b7():
+    v24 = string s4
+    v25 = callsymbol puts(v24)
+    jump b9()
+b8():
+    v26 = string s5
+    v27 = callsymbol puts(v26)
+    jump b9()
+b9():
+    return
+}
+
+function main_dat__ref(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 1
+    v2 = const 2
+    v3 = const 3
+    v4 = data d0
+    v5 = elemaddr inbounds v4, i64, v0
+    v6 = load v5 : i64
+    return v6
+}
+
+function main_din__place(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 10
+    v2 = const 20
+    v3 = const 30
+    v4 = data d1
+    v5 = elemaddr inbounds v4, i64, v0
+    v6 = load v5 : i64
+    return v6
+}
+
+function main_dclosed(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 4
+    v2 = const 5
+    v3 = const 6
+    v4 = data d2
+    v5 = const 2
+    v6 = elemaddr inbounds v4, i64, v5
+    v7 = load v6 : i64
+    return v7
+}
+
+main = main_dmain

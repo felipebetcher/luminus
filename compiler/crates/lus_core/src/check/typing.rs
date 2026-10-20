@@ -609,8 +609,9 @@ fn class4_at(cx: &Cx, locals: &Locals, ty: &Value) -> Result<Class4, CoreError> 
     class_of(cx, class::Locals::Lookup(depth, &lookup), ty)
 }
 
-/// Checks that a term has the type `expected`, by conversion.
-fn of_type(
+/// Checks that a term has the type `expected`, by conversion: a list
+/// literal fits an array of its length (`lang.md` 2.10).
+pub(crate) fn of_type(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: &mut Locals,

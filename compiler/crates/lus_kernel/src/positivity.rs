@@ -387,8 +387,8 @@ impl Walker<'_, '_> {
             ValueKind::Array(..)
             | ValueKind::Frame(_)
             | ValueKind::FieldAt(..)
-            | ValueKind::ValueAt(_)
-            | ValueKind::FrozenValue(_) => self.occurs_values(&value.memory_parts()),
+            | ValueKind::ValueAt(..)
+            | ValueKind::FrozenValue(..) => self.occurs_values(&value.memory_parts()),
         }
     }
 

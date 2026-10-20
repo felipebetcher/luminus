@@ -325,7 +325,10 @@ pub(crate) fn is_term(
     // or a tracked one, has no binder in the program (`lang.md` 1.2, 2.5):
     // each is held at `0` or `tracked`, so no argument of it is a code
     // address that the call could run.
-    let kind = class::kind_of_function(kernel, cx, &fun_ty)?;
+    let kind = match store.term(fun) {
+        Some(Term::Global(id)) => class::kind_of_global(kernel, id, Origin::CHECKER)?,
+        _ => class::kind_of_function(kernel, cx, &fun_ty)?,
+    };
     // A function that runs or is tracked and takes or gives a value known
     // to be used once is an action by its type, whatever names it: a
     // definition, a field of a key, a parameter.

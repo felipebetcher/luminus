@@ -1099,6 +1099,61 @@ fn two_long_repeats_are_equal_by_their_counts_and_copies() {
     );
 }
 
+// A write at a closed index over a closed repeat, and a write over such a
+// write, is kept as that call: `length` of it is the count, `content_at` of
+// it at a closed index is the last content written there, or the copy where
+// nothing was, and `.Uninit` from the count on, and `contents` of a repeat
+// is the repeat of `.Init` of its copy (`lang.md` 2.11).
+
+#[test]
+fn a_cell_written_over_a_long_repeat_is_the_last_content_written_there() {
+    accepted(
+        "pub last = function (e: Content(u64), v: Content(u64), w: Content(u64))\n\
+         \x20   -> Eq(content_at(update(update(replicate(1099511627776, e), 1099511627775, v),\n\
+         \x20       1099511627775, w), 1099511627775), w) {\n\
+         \x20   .Refl\n\
+         };\n\
+         pub other = function (e: Content(u64), v: Content(u64), w: Content(u64))\n\
+         \x20   -> Eq(content_at(update(update(replicate(1099511627776, e), 1099511627775, v),\n\
+         \x20       3, w), 1099511627775), v) {\n\
+         \x20   .Refl\n\
+         };\n\
+         pub copy = function (e: Content(u64), v: Content(u64))\n\
+         \x20   -> Eq(content_at(update(replicate(1099511627776, e), 1099511627775, v), 4), e) {\n\
+         \x20   .Refl\n\
+         };\n\
+         pub past = function (e: Content(u64), v: Content(u64))\n\
+         \x20   -> Eq(content_at(update(replicate(1099511627776, e), 1099511627775, v),\n\
+         \x20       1099511627776), .Uninit) {\n\
+         \x20   .Refl\n\
+         };\n\
+         pub long = function (e: Content(u64), v: Content(u64))\n\
+         \x20   -> Eq(length(update(replicate(1099511627776, e), 1099511627775, v)), 1099511627776) {\n\
+         \x20   .Refl\n\
+         };\n\
+         pub full = function (e: u64)\n\
+         \x20   -> Eq(contents(replicate(1099511627776, e)), replicate(1099511627776, .Init(e))) {\n\
+         \x20   .Refl\n\
+         };\n",
+    );
+}
+
+#[test]
+fn a_cell_written_at_the_end_of_a_long_local_array_is_read_back() {
+    // `data` holds `[.Init(7); 100000]` and then that list written at its
+    // last cell: the read owes that cell full, and gives its content, each
+    // found off the calls and not the `100000` cells.
+    let refused = kernel_says_over_the_library(
+        "(Host, exit) = std.effects;\n\
+         main = function (host: Host) -> (host) {\n\
+         \x20   data: Array(u64, 100000) = [7; 100000];\n\
+         \x20   mut data[99999] = 3;\n\
+         \x20   exit(status = data[99999]);\n\
+         };\n",
+    );
+    assert_eq!(refused, Vec::new());
+}
+
 #[test]
 fn a_local_array_of_many_cells_costs_what_one_of_four_does() {
     // The content of `xs` is `[.Init(0); 100000]` until the write, and then

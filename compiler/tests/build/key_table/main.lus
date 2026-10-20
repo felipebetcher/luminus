@@ -1,0 +1,34 @@
+// A key given an array literal, read at an index that runs.
+//
+// A key is compiled into each copy of the function that takes it (lang.md
+// 2.15): `pick` is built once for each table, and each copy holds its table
+// in read-only static data, where `table[i]` reads it. The two tables here
+// make two copies.
+//
+// The program sums every element of both tables and exits with the sum:
+// 1 + 2 + 3 and 10 + 20 + 30, 66.
+
+(Host, exit, abort) = std.effects;
+
+pick = function (i: u64, table: const Array(u32, 3), in_range: Lt(nat(i), 3)) -> u32 {
+    table[i]
+};
+
+main = function (host: Host) -> (host) {
+    total: u32 = loop (i: u64 = 0, sum: u32 = 0) {
+        .Yes = i < 3 else {
+            .No { sum }
+        };
+        low = pick(i, table = [1, 2, 3]);
+        high = pick(i, table = [10, 20, 30]);
+        .Ok(value = (sum = some)) = add_checked(a = sum, b = low) else {
+            .Error { match abort(status = 1) { } }
+        };
+        .Ok(value = (sum = more)) = add_checked(a = some, b = high) else {
+            .Error { match abort(status = 1) { } }
+        };
+        self(i = i + 1, sum = more)
+    };
+    (to = wide) = convert(x = total, sign = .Unsigned, width = .W64);
+    exit(status = wide);
+};

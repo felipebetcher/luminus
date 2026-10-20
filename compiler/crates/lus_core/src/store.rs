@@ -319,13 +319,13 @@ impl TermStore {
             Form::Bytes(_) | Form::Frozen(_) | Form::ConstantRef(_) | Form::ConstantFrozen(_) => {
                 Vec::new()
             }
-            Form::Cell(part)
-            | Form::Frame(part)
-            | Form::Field(part, ..)
-            | Form::Cut(part)
-            | Form::ValueRef(part)
-            | Form::ValueFrozen(part) => vec![part],
-            Form::End(frame, access) | Form::Sized(frame, access) => vec![frame, access],
+            Form::Cell(part) | Form::Frame(part) | Form::Field(part, ..) | Form::Cut(part) => {
+                vec![part]
+            }
+            Form::End(frame, access)
+            | Form::Sized(frame, access)
+            | Form::ValueRef(frame, access)
+            | Form::ValueFrozen(frame, access) => vec![frame, access],
             Form::Mend(content, parts) => {
                 let mut found = vec![content];
                 found.extend_from_slice(self.terms(parts));
@@ -349,8 +349,8 @@ impl TermStore {
             (Form::Frame(_), [part]) => Form::Frame(*part),
             (Form::Field(_, field, name), [part]) => Form::Field(*part, field, name),
             (Form::Cut(_), [part]) => Form::Cut(*part),
-            (Form::ValueRef(_), [part]) => Form::ValueRef(*part),
-            (Form::ValueFrozen(_), [part]) => Form::ValueFrozen(*part),
+            (Form::ValueRef(..), [ty, value]) => Form::ValueRef(*ty, *value),
+            (Form::ValueFrozen(..), [ty, value]) => Form::ValueFrozen(*ty, *value),
             (Form::End(..), [frame, access]) => Form::End(*frame, *access),
             (Form::Sized(..), [list, proof]) => Form::Sized(*list, *proof),
             (Form::Mend(_, before), [content, rest @ ..])
@@ -372,8 +372,8 @@ impl TermStore {
             | Form::ConstantRef(_)
             | Form::ConstantFrozen(_)
             // The value is chosen in each copy, and is no code there.
-            | Form::ValueRef(_)
-            | Form::ValueFrozen(_)
+            | Form::ValueRef(..)
+            | Form::ValueFrozen(..)
             | Form::Cell(_)
             | Form::Frame(_)
             | Form::Sized(..) => Vec::new(),

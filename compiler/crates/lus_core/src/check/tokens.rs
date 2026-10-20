@@ -1368,8 +1368,16 @@ impl At<'_> {
     /// `.ref` of a key or of a local constant, and its `Frozen` (`lang.md`
     /// 2.15): the value is of class `1` or `*` and no function, as the value
     /// of a top-level constant is, and its address holds it, read-only.
-    fn closed_value(&mut self, form: Form, term: TermId) -> Result<Judged, CoreError> {
-        let ty = self.type_of(term)?;
+    ///
+    /// The form carries the type of the constant, and the value is checked
+    /// against it: the value form of an array is a list, whose own type is
+    /// no array.
+    fn closed_value(&mut self, form: Form, ty: TermId, term: TermId) -> Result<Judged, CoreError> {
+        let sort = self.type_of(ty)?;
+        if !matches!(force_at(self.cx, sort, self.rec)?, Value::Sort(..)) {
+            return Err(CoreError::Malformed);
+        }
+        let ty = self.value(ty)?;
         let forced = force_at(self.cx, ty.clone(), self.rec)?;
         if matches!(forced, Value::Pi(..)) {
             return Err(CoreError::Malformed);
@@ -1377,13 +1385,14 @@ impl At<'_> {
         if !matches!(self.class(&ty)?, Class4::One | Class4::Many) {
             return Err(CoreError::Malformed);
         }
+        crate::check::typing::of_type(self.cx, self.levels, self.locals, term, &ty, self.rec)?;
         let value = self.value(term)?;
-        let at = form_value(FormValue::ValueRef(value.clone()));
+        let at = form_value(FormValue::ValueRef(ty.clone(), value.clone()));
         match form {
-            Form::ValueRef(_) => {
+            Form::ValueRef(..) => {
                 return applied(self.cx, self.names.ref_type, vec![ty], self.rec).map(Ok);
             }
-            Form::ValueFrozen(_) => {}
+            Form::ValueFrozen(..) => {}
             _ => return Err(CoreError::Malformed),
         }
         let builtins = *self.cx.signature().builtins();
@@ -1469,7 +1478,9 @@ pub fn form_type_owing(
         }
         Form::Bytes(_) | Form::Frozen(_) => at.literal(form),
         Form::ConstantRef(global) | Form::ConstantFrozen(global) => at.constant(form, global),
-        Form::ValueRef(value) | Form::ValueFrozen(value) => at.closed_value(form, value),
+        Form::ValueRef(ty, value) | Form::ValueFrozen(ty, value) => {
+            at.closed_value(form, ty, value)
+        }
         // A list with the proof of its length is typed with the terms.
         Form::Sized(..) => return Err(CoreError::Malformed),
     }?;

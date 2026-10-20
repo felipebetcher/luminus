@@ -276,9 +276,11 @@ pub struct Local {
     /// True for a parameter that is a key (`lang.md` 2.15): closed, though
     /// it is a variable.
     pub key: bool,
-    /// True for a local of type `const T` (`lang.md` 2.15): a constant,
-    /// which a write gives a new value in the checker.
-    pub constant: bool,
+    /// For a local of type `const T` (`lang.md` 2.15), a constant, which a
+    /// write gives a new value in the checker: its value as written, before
+    /// a literal where a type names it is the list of its full cells
+    /// (2.10). `.ref` of it is the address of that value.
+    pub constant: Option<Value>,
     /// True for a variable of the program: a binder held at `1` or `*` and
     /// no key (`lang.md` 2.15). Evaluation is told of each, since a function
     /// value stuck on one is not closed (rule 6 of `lang.md` 1.3).
@@ -665,9 +667,11 @@ pub struct Checkpoint {
     /// The requests that wait are taken out when they are answered, so they
     /// are kept whole.
     requests: Vec<crate::tokens::Request>,
+    /// The calls whose proof of `Full` or unit binder waits are taken out
+    /// when they are decided, so they are kept whole too.
+    pending_full: Vec<(crate::call::Applied, Origin)>,
+    pending_units: Vec<(Value, Value, Origin)>,
     /// The locals with an address go with the locals.
-    pending_full: usize,
-    pending_units: usize,
     memory: crate::memory::State,
 }
 
@@ -1211,10 +1215,11 @@ impl<'s> Ctx<'s> {
         }
     }
 
-    /// Marks the innermost local as a constant (`lang.md` 2.15).
-    pub fn mark_constant(&mut self) {
+    /// Marks the innermost local as a constant of that value as written
+    /// (`lang.md` 2.15).
+    pub fn mark_constant(&mut self, written: Value) {
         if let Some(local) = self.locals.last_mut() {
-            local.constant = true;
+            local.constant = Some(written);
         }
     }
 
@@ -1400,7 +1405,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::Bound,
             anonymous: None,
             key: false,
-            constant: false,
+            constant: None,
             in_program,
             in_hand: in_program,
             tracked,
@@ -1513,7 +1518,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::Defined(value),
             anonymous: None,
             key: false,
-            constant: false,
+            constant: None,
             in_program: false,
             in_hand: false,
             tracked,
@@ -1544,7 +1549,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::SelfFunction(what),
             anonymous: None,
             key: false,
-            constant: false,
+            constant: None,
             in_program: false,
             in_hand: false,
             tracked: false,
@@ -1577,7 +1582,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::SelfLoop(data),
             anonymous: None,
             key: false,
-            constant: false,
+            constant: None,
             in_program: false,
             in_hand: false,
             tracked: false,
@@ -1603,7 +1608,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::FromModule(target),
             anonymous: None,
             key: false,
-            constant: false,
+            constant: None,
             in_program: false,
             in_hand: false,
             tracked: false,
@@ -3654,8 +3659,8 @@ impl<'s> Ctx<'s> {
             absent: self.absent.clone(),
             replaced: self.replaced.len(),
             requests: self.requests.clone(),
-            pending_full: self.pending_full.len(),
-            pending_units: self.pending_units.len(),
+            pending_full: self.pending_full.clone(),
+            pending_units: self.pending_units.clone(),
             memory: self.memory.clone(),
         }
     }
@@ -3725,8 +3730,8 @@ impl<'s> Ctx<'s> {
             memory,
         } = checkpoint;
         self.requests = requests;
-        self.pending_full.truncate(pending_full);
-        self.pending_units.truncate(pending_units);
+        self.pending_full = pending_full;
+        self.pending_units = pending_units;
         self.memory = memory;
         // A term or an unknown that what is kept names is handed out again.
         self.hole_reads.clear();

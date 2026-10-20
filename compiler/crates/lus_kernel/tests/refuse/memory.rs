@@ -565,8 +565,8 @@ fn the_address_of_a_runtime_value_is_no_closed_value() {
     let id = fm.function(
         "address",
         &[plain("x", u.clone())],
-        fm.ref_of(u),
-        here(E::ValueRef(Box::new(v("x")))),
+        fm.ref_of(u.clone()),
+        here(E::ValueRef(Box::new(u), Box::new(v("x")))),
     );
     fm.refused(id, Why::Const);
 }
@@ -577,9 +577,10 @@ fn the_fact_of_a_closed_value_says_what_it_holds() {
     let mut fm = Fm::new();
     let u = fm.u64();
     let content = fm.init(u.clone(), lit(21));
-    let address = E::ValueRef(Box::new(lit(20)));
-    let goal = call(E::Global(fm.c.frozen), &[u, address, content]);
-    let id = fm.fact("content", goal, here(E::ValueFrozen(Box::new(lit(20)))));
+    let address = E::ValueRef(Box::new(u.clone()), Box::new(lit(20)));
+    let goal = call(E::Global(fm.c.frozen), &[u.clone(), address, content]);
+    let frozen = E::ValueFrozen(Box::new(u), Box::new(lit(20)));
+    let id = fm.fact("content", goal, here(frozen));
     fm.refused(id, Why::Mismatch);
 }
 

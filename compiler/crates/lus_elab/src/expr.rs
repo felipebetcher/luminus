@@ -930,8 +930,11 @@ fn local_value(
     };
     let ty = local.ty.clone();
     let level = local.level;
+    let binds = local.kind.binds();
     // A local with an address is read through its access (`lang.md` 2.10).
-    if let Some(found) = crate::memory::name_read(ctx, origin, level)? {
+    // One that binds nothing, as the self name of a definition, carries the
+    // level of the binder after it, and has no cell.
+    if binds && let Some(found) = crate::memory::name_read(ctx, origin, level)? {
         return Ok(found);
     }
     let (term, _) = ctx.local_use(at, origin)?;
