@@ -1248,6 +1248,28 @@ pub fn whnf_term(kernel: &mut Kernel, env: &Env, term: TermId) -> Result<Value, 
     Ok(value)
 }
 
+/// `value` computed one step at its head, and from there as `whnf_to`
+/// computes it, no further than a call of one of `heads`. A call of one of
+/// `heads`, which `whnf_to` gives back as it stands, takes that one step
+/// too. `None` when the head takes no step: no definition, no rule, or a
+/// value that is no call. It is how a call that no rule of 3.1 reads is
+/// read through its definition (`lang.md` 3.1).
+pub(crate) fn unfold_once_to(
+    kernel: &mut Kernel,
+    value: &Value,
+    heads: &[Option<GlobalId>],
+) -> Result<Option<Value>, Refusal> {
+    enter(kernel, Origin::CHECKER)?;
+    begin(kernel);
+    let found = match head_step(kernel, value) {
+        Ok(Some(next)) => unfold_head(kernel, next, heads).map(Some),
+        other => other,
+    };
+    end(kernel);
+    leave(kernel);
+    found
+}
+
 fn unfold_head(
     kernel: &mut Kernel,
     value: Value,
@@ -1255,42 +1277,53 @@ fn unfold_head(
 ) -> Result<Value, Refusal> {
     let mut value = value;
     loop {
-        let next = match value.kind() {
-            ValueKind::Global(id, spine)
-                if heads.contains(&Some(*id)) && matches!(spine.as_slice(), [Elim::App(_)]) =>
-            {
-                return Ok(value);
-            }
-            ValueKind::Global(id, spine) => {
-                if let Some(computed) = machine_rule(kernel, *id, spine)? {
-                    computed
-                } else if let Some(computed) = literal_rule(kernel, *id, spine)? {
-                    computed
-                } else if let Some(computed) = layout_rule(kernel, *id, spine)? {
-                    computed
-                } else if let Some(computed) = repeat_rule(kernel, *id, spine)? {
-                    computed
-                } else {
-                    match unfold_global(kernel, *id, spine)? {
-                        Some(unfolded) => unfolded,
-                        None => return Ok(value),
-                    }
-                }
-            }
-            ValueKind::Fix(id, env, spine) => match unfold_fix(kernel, *id, env, spine)? {
-                Some(unfolded) => unfolded,
-                None => return Ok(value),
-            },
-            _ => return Ok(value),
-        };
-        // A body that gives its own call back under one more elimination
-        // unfolds without end, and each turn copies a longer spine: the
-        // spine is held to the depth of a term.
-        if spine_len(&next) > MAX_DEPTH as usize {
-            return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+        if let ValueKind::Global(id, spine) = value.kind()
+            && heads.contains(&Some(*id))
+            && matches!(spine.as_slice(), [Elim::App(_)])
+        {
+            return Ok(value);
         }
+        let Some(next) = head_step(kernel, &value)? else {
+            return Ok(value);
+        };
         value = next;
     }
+}
+
+/// One step at the head of `value`: a rule of a builtin, of a machine
+/// extern, of a layout or of a list kept as calls, or else the body of a
+/// transparent global or `Fix`. `None` when the head takes none.
+fn head_step(kernel: &mut Kernel, value: &Value) -> Result<Option<Value>, Refusal> {
+    let next = match value.kind() {
+        ValueKind::Global(id, spine) => {
+            if let Some(computed) = machine_rule(kernel, *id, spine)? {
+                computed
+            } else if let Some(computed) = literal_rule(kernel, *id, spine)? {
+                computed
+            } else if let Some(computed) = layout_rule(kernel, *id, spine)? {
+                computed
+            } else if let Some(computed) = repeat_rule(kernel, *id, spine)? {
+                computed
+            } else {
+                match unfold_global(kernel, *id, spine)? {
+                    Some(unfolded) => unfolded,
+                    None => return Ok(None),
+                }
+            }
+        }
+        ValueKind::Fix(id, env, spine) => match unfold_fix(kernel, *id, env, spine)? {
+            Some(unfolded) => unfolded,
+            None => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
+    // A body that gives its own call back under one more elimination
+    // unfolds without end, and each turn copies a longer spine: the spine
+    // is held to the depth of a term.
+    if spine_len(&next) > MAX_DEPTH as usize {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+    }
+    Ok(Some(next))
 }
 
 /// A call of a transparent global with a body, unfolded once; `None` when the
