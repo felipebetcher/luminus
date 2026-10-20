@@ -19,17 +19,18 @@
 //! former is checked before anything that mentions it.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use crate::check::{CheckCode, CheckError, CheckInfo, Datum};
+use crate::children::children;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, OpenBinder, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope,
 };
-use crate::ids::{FixId, GlobalId, IdHash, Lvl, MatchId, Name, TelescopeId, TypeConId};
-use crate::term::Binder;
+use crate::ids::{FixId, GlobalId, IdHash, Lvl, MatchId, Name, TelescopeId, TermId, TypeConId};
+use crate::term::{Binder, Term};
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// Checks every constructor of every type former of one group and fills
@@ -298,6 +299,10 @@ struct Read {
     /// The number of the stack the walk stands inside at each depth, the
     /// innermost last.
     path: Vec<u32>,
+    /// What [`Run::may_hold`] said of each global it was asked about.
+    holds: HashMap<GlobalId, bool, IdHash>,
+    /// What [`Run::names_of`] read in the body of each global.
+    names: HashMap<GlobalId, (bool, Vec<GlobalId>), IdHash>,
 }
 
 impl Read {
@@ -549,6 +554,16 @@ impl Run<'_> {
             // head instead: the opening above walked its body, and all this
             // call changes is the arguments.
             Value::Unfold(head, spine, work) => {
+                // What the call opens to is made of what its definition
+                // names and of what it is given: a definition that names
+                // nothing the run looks for, and is given nothing that
+                // holds it, opens to nothing that holds it.
+                if let UnfoldHead::Global(id) = &head
+                    && !self.may_hold(*id)?
+                    && self.occurs_in_spine(&spine, at)?.is_none()
+                {
+                    return Ok(None);
+                }
                 if !self.enter(Opened::of(&head)) {
                     return self.occurs_in_spine(&spine, at);
                 }
@@ -690,6 +705,72 @@ impl Run<'_> {
             opened.push(what);
             value = work.get(self.cx, depth)?;
         }
+    }
+
+    /// Whether the body of a global, or of a global it names, through every
+    /// name, may give what the run looks for. Evaluation makes a type
+    /// former only where a term names it, and a body names no variable
+    /// outside it, so a global for which this is false holds an occurrence
+    /// only in what it is given. An unknown the elaborator left is taken to
+    /// name anything.
+    fn may_hold(&self, id: GlobalId) -> Result<bool, CoreError> {
+        let Looking::Types(_) = self.look else {
+            return Ok(false);
+        };
+        if let Some(&known) = self.read.borrow().holds.get(&id) {
+            return Ok(known);
+        }
+        let mut seen: HashSet<GlobalId, IdHash> = HashSet::default();
+        seen.insert(id);
+        let mut todo = vec![id];
+        let mut found = false;
+        while let Some(at) = todo.pop() {
+            let (names_one, named) = self.names_of(at)?;
+            if names_one {
+                found = true;
+                break;
+            }
+            todo.extend(named.into_iter().filter(|other| seen.insert(*other)));
+        }
+        self.read.borrow_mut().holds.insert(id, found);
+        Ok(found)
+    }
+
+    /// Whether the body of a global names a type former the run looks for,
+    /// or an unknown, and the globals it names, read once for the run.
+    fn names_of(&self, id: GlobalId) -> Result<(bool, Vec<GlobalId>), CoreError> {
+        if let Some(known) = self.read.borrow().names.get(&id) {
+            return Ok(known.clone());
+        }
+        let store = self.cx.store();
+        let body = self.cx.signature().global(id).ok_or(CoreError::BadId)?.body;
+        let mut names_one = false;
+        let mut named = Vec::new();
+        let mut seen: HashSet<TermId, IdHash> = HashSet::default();
+        let mut todo: Vec<TermId> = body.into_iter().collect();
+        while let Some(at) = todo.pop() {
+            if !seen.insert(at) {
+                continue;
+            }
+            let node = store.term(at).ok_or(CoreError::BadId)?;
+            match node {
+                Term::TypeCon(former) if self.look.has_type(former) => names_one = true,
+                Term::Meta(_) => names_one = true,
+                Term::Global(other) => named.push(other),
+                _ => {}
+            }
+            if names_one {
+                break;
+            }
+            todo.extend(
+                children(store, self.cx.signature(), node)?
+                    .iter()
+                    .map(|child| child.term),
+            );
+        }
+        let known = (names_one, named);
+        self.read.borrow_mut().names.insert(id, known.clone());
+        Ok(known)
     }
 
     /// What `occurs` found in a shared part when it read it before, under
