@@ -286,6 +286,61 @@ fn a_reach_that_does_not_end_stops_at_the_limit_of_the_kernel() {
     assert_eq!(reached("far-on", &far(".Succ(n)")), Err(Why::Limit));
 }
 
+/// `Grow(n)` holds a `Grow` at `.Succ(n)`, and `Wide(T)` a `Wide` at a pair
+/// of `T`: each holds itself at a bigger argument at each level, so no
+/// instance met again is `Self`. Every other field is clear.
+const GROWING: &str = "\
+Grow = tracked type (n: Nat) {
+    Next(here: Unit, rest: Self(.Succ(n))),
+};
+Wide = tracked type (T: tracked Type) {
+    Next(here: T, rest: Self((a: T, b: T))),
+};
+Data = type (n: Nat) {
+    Next(here: u64, rest: Self(.Succ(n))),
+};
+";
+
+#[test]
+fn a_type_whose_arguments_grow_at_each_level_is_never_found_clear() {
+    // `lang.md` 3.6, 3.7, 3.8, 4.8: a reach that does not end stops at a
+    // limit of the compiler, and the hole is not decided (LUS9002). Each
+    // judgment that reads the fields refuses, and none says yes.
+    for (tag, ty) in [("grow", "Grow(n)"), ("wide", "Wide(Unit)")] {
+        let text = format!("{GROWING}probe = function (n: Nat) -> tracked Type {{ {ty} }};\n");
+        assert_eq!(
+            objective(&format!("{tag}-objective"), &text),
+            Err(Why::Limit),
+            "{ty}"
+        );
+        assert_eq!(
+            splits(&format!("{tag}-splits"), &text),
+            Err(Why::Limit),
+            "{ty}"
+        );
+        assert_eq!(
+            no_mask(&format!("{tag}-mask"), &text),
+            Err(Why::Limit),
+            "{ty}"
+        );
+        assert_eq!(
+            reached(&format!("{tag}-depth"), &text),
+            Err(Why::Limit),
+            "{ty}"
+        );
+    }
+    // A value of `Data` is in the program, so whether it holds a code
+    // address reads its fields.
+    let text = format!("{GROWING}probe = function (n: Nat) -> Type {{ Data(n) }};\n");
+    assert_eq!(code("data-code", &text), Err(Why::Limit));
+    // Nor has it a layout, so it is never found to have no size (3.3,
+    // section 5: a record that holds itself has none).
+    let sized = probing("data-size", &text, |kernel, cx, ty| {
+        lus_kernel::size::no_byte(kernel, cx, ty).map_err(|refusal| refusal.why)
+    });
+    assert_eq!(sized, Ok(false));
+}
+
 /// `probe` over `t: ThreadId` and `n: Name`, giving `ty`.
 fn masked(ty: &str) -> String {
     format!(

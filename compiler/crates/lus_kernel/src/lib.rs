@@ -221,6 +221,9 @@ pub enum Why {
     /// it whose type is of class `0` or of a class not known, and is not
     /// objective (`lang.md` 2.5, 3.8, LUS4028).
     Subjective,
+    /// A record is cut, mended or reached by a path where its constructor
+    /// is not visible (`lang.md` 2.9, 2.10, 4.1, LUS4022).
+    Hidden,
 }
 
 impl fmt::Display for Why {
@@ -275,6 +278,7 @@ impl fmt::Display for Why {
             Why::Table => "a declared type of class `*` or `1` is not in the backend's table",
             Why::Stored => "a field of a type holds a mask or an open invariant",
             Why::Subjective => "a lambda captures a fact that is not objective",
+            Why::Hidden => "a record is opened where its constructor is not visible",
         };
         out.write_str(text)
     }
@@ -330,9 +334,11 @@ pub struct Kernel<'a> {
     pub action_loops: BTreeSet<FixId>,
     /// How many terms of the checker's evidence are being typed around the
     /// term at hand: the proof of the length of a list given for an array,
-    /// and the hypotheses a decided hole holds. A lambda in one is the
-    /// checker's, and mentions what the goal it decides mentions: it is no
-    /// capture of the program (`lang.md` 2.5, 2.10, 3).
+    /// and the hypotheses a decided hole holds. A decided hole mentions what
+    /// its goal and its hypotheses mention, and nothing else of the scope,
+    /// so a lambda in one of these terms is part of the hole and no lambda
+    /// of the program: it is read for no capture of its own (`lang.md` 2.5,
+    /// 2.10, 3).
     pub in_evidence: u32,
     /// The `match`es being checked where a sort with a class is expected,
     /// each with that class: every branch of one is checked against the
@@ -368,6 +374,15 @@ pub struct Kernel<'a> {
     /// The decided holes whose goal was found a type once, over its own
     /// binders (`lang.md` 3): a goal that is one there is one at every site.
     pub(crate) goals: BTreeSet<lus_core::ids::DecidedId>,
+    /// The globals the body of each global mentions in a position that
+    /// runs or is tracked, as typing met them, each with the term that
+    /// names it. A mention of an action there makes the global one, a call
+    /// or not: `apply(act)` hands `act` to someone who calls it (rule 6 of
+    /// `lang.md` 1.3).
+    pub(crate) running_mentions: BTreeMap<GlobalId, BTreeSet<(GlobalId, TermId)>>,
+    /// How many terms under `const` are being typed. The checker runs them,
+    /// so what they mention is not in the body (`lang.md` 2.15).
+    pub(crate) in_const: u32,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -409,6 +424,8 @@ impl<'a> Kernel<'a> {
             readings: None,
             decided: BTreeSet::new(),
             goals: BTreeSet::new(),
+            running_mentions: BTreeMap::new(),
+            in_const: 0,
         }
     }
 
@@ -869,6 +886,7 @@ mod tests {
             Why::Table,
             Why::Stored,
             Why::Subjective,
+            Why::Hidden,
         ];
         let mut counted = 0;
         for why in &all {
@@ -912,10 +930,11 @@ mod tests {
                 | Why::Device
                 | Why::Table
                 | Why::Stored
-                | Why::Subjective => 1,
+                | Why::Subjective
+                | Why::Hidden => 1,
             };
         }
-        assert_eq!(counted, 40);
+        assert_eq!(counted, 41);
         all
     }
 

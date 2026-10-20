@@ -81,10 +81,11 @@ pub enum E {
     /// The fact `Frozen` that holds of the address of a constant.
     ConstantFrozen(GlobalId),
     /// `.ref` of a key or of a local constant: the address of that closed
-    /// value in static data.
-    ValueRef(Box<E>),
-    /// The fact `Frozen` that holds of the address of such a value.
-    ValueFrozen(Box<E>),
+    /// value in static data, with the type of the constant, then the value.
+    ValueRef(Box<E>, Box<E>),
+    /// The fact `Frozen` that holds of the address of such a value: the
+    /// type and the value.
+    ValueFrozen(Box<E>, Box<E>),
     /// The term, at `HERE`.
     Here(Box<E>),
 }
@@ -578,13 +579,15 @@ impl Fm {
             E::Frozen(text) => b.str_frozen(text),
             E::ConstantRef(global) => b.constant_ref(*global),
             E::ConstantFrozen(global) => b.constant_frozen(*global),
-            E::ValueRef(value) => {
+            E::ValueRef(ty, value) => {
+                let ty = self.term(scope, ty);
                 let value = self.term(scope, value);
-                self.c.b.value_ref(value)
+                self.c.b.value_ref(ty, value)
             }
-            E::ValueFrozen(value) => {
+            E::ValueFrozen(ty, value) => {
+                let ty = self.term(scope, ty);
                 let value = self.term(scope, value);
-                self.c.b.value_frozen(value)
+                self.c.b.value_frozen(ty, value)
             }
             E::Here(inner) => {
                 let term = self.term(scope, inner);
@@ -1721,8 +1724,14 @@ pub fn proof_of_whole(how: Proof) -> Certificate {
 /// `Eq(q, 1)` is decided from them: its problem is `q - 1 >= 0`,
 /// `1 - q >= 0`, the difference `q - 1` and `q > 0` (`lang.md` 3.1), and
 /// its certificate ends at the difference with the two facts in hand.
+///
+/// The family of the cast mentions `old`, and a lambda captures no value
+/// whose type is not objective (`lang.md` 2.5), so the token a `Keeper`
+/// holds is objective here, as an `Invariant` is (3.8). It has no part all
+/// the same.
 pub fn whole_by_proof(how: Proof) -> (Fm, GlobalId) {
     let mut fm = Fm::new();
+    fm.c.b.signature.set_objective(fm.heap_token, true);
     let part_le = fm.part_le();
     let cast = fm.cast();
     let u = fm.u64();

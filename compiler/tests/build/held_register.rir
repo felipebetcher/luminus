@@ -1,0 +1,44 @@
+variant ptr_test { equal; differ; }
+symbol exit(int)
+symbol block_last() -> i64
+declared BLOCK: [i64; 5000]
+
+function main_dmain() -> () {
+b0():
+    v0 = declared BLOCK
+    v1 = const 7
+    v2 = slot [i64; 5000]
+    v3 = const 0
+    jump b1(v3)
+b1(v4: i64):
+    v5 = elemaddr inbounds v2, i64, v4
+    store v5, v1
+    v6 = const 1
+    v7 = int addnuw i64 v4, v6
+    v8 = const 5000
+    v9 = compare eq i64 v7, v8 : ptr_test
+    switch v9 { equal => b3, differ => b2 }
+b2():
+    jump b1(v7)
+b3():
+    v11 = const 0
+    jump b4(v11)
+b4(v10: i64):
+    v12 = elemaddr inbounds v0, i64, v10
+    v13 = elemaddr inbounds v2, i64, v10
+    v14 = load v13 : i64
+    store volatile v12, v14
+    v15 = const 1
+    v16 = int addnuw i64 v10, v15
+    v17 = const 5000
+    v18 = compare ult i64 v16, v17 : ptr_test
+    switch v18 { equal => b5, differ => b6 }
+b5():
+    jump b4(v16)
+b6():
+    v19 = callsymbol block_last()
+    callsymbol exit(v19)
+    unreachable
+}
+
+main = main_dmain

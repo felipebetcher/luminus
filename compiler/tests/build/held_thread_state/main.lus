@@ -1,0 +1,31 @@
+// A thread whose state holds an array of more than 4096 leaves (lang.md 4.2
+// and 5): `spawn` copies it into the block of the thread, and the thread
+// reads it there, since nothing writes that block while it runs. Where no
+// thread is made the state comes back in a `Result`, which is then held
+// whole in memory as well, and the work is done where `spawn` was called.
+
+(Host, puts) = std.effects;
+threads = std.threads;
+(ThreadId, RootMask) = std.invariant;
+
+last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
+
+Last = function (state: Array(u64, 5000)) -> Type { u64 };
+
+read = function (state: Array(u64, 5000), thread: ThreadId, host: Host, root: RootMask(thread))
+    -> (host, root, result: Last(state)) {
+    (result = last(values = state))
+};
+
+main = function (host: Host) -> (host) {
+    data: Array(u64, 5000) = [9; 5000];
+    match threads.spawn(state = data, run = read) {
+        .Ok(value = worker) {
+            seen = threads.join(thread = worker);
+            match seen == 9 { .Yes { puts(text = "a thread reads the 5000 words of its state"); } .No { puts(text = "the thread's state is wrong"); } };
+        }
+        .Error(reason = (back)) {
+            match last(values = back) == 9 { .Yes { puts(text = "a thread reads the 5000 words of its state"); } .No { puts(text = "the state given back is wrong"); } };
+        }
+    };
+};

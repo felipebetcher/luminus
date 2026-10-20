@@ -73,7 +73,38 @@ pub fn objective(
     ty: &Value,
     known: &[Value],
 ) -> Result<Objective, CoreError> {
-    let mut walk = Walk::new(cx, levels, locals, Judge { known });
+    let mut walk = Walk::new(
+        cx,
+        levels,
+        locals,
+        Judge {
+            known,
+            held_at_zero: false,
+        },
+    );
+    walk.judge(ty.clone(), 0)
+}
+
+/// Whether a value of the type `ty`, captured by a lambda, is objective
+/// there (`lang.md` 2.5): as [`objective`], but the value is held at `0`,
+/// and a token held at `0` is no resource and gives no fact, so a declared
+/// type of class `tracked` counts as objective.
+pub fn objective_captured(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: Locals<'_>,
+    ty: &Value,
+    known: &[Value],
+) -> Result<Objective, CoreError> {
+    let mut walk = Walk::new(
+        cx,
+        levels,
+        locals,
+        Judge {
+            known,
+            held_at_zero: true,
+        },
+    );
     walk.judge(ty.clone(), 0)
 }
 
@@ -86,6 +117,8 @@ pub fn objective_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, Core
 /// The rules of `Objective`: the type of each fact of its form in scope.
 struct Judge<'k> {
     known: &'k [Value],
+    /// Whether the value is held at `0`, as what a lambda captures is.
+    held_at_zero: bool,
 }
 
 /// A part of the type where the walk stands.
@@ -124,6 +157,10 @@ impl Rules for Judge<'_> {
         whole: Value,
         _: u32,
     ) -> Result<Objective, CoreError> {
+        // A token held at `0` is no resource and gives no fact.
+        if walk.rules.held_at_zero && walk.class(&whole)? == Class4::Tracked {
+            return Ok(Objective::Yes);
+        }
         // What the library says by name comes before the class: an `Access`
         // is not objective, and neither is what holds one.
         let signature = walk.cx.signature();

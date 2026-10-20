@@ -6,7 +6,9 @@
 //! A case may be one of those whole programs: `NAME.example` holds its path
 //! from the repository root, and the program is built from where it is.
 //! What it prints and the status it ends with are its `NAME.expected`. What
-//! `lus dump rir` prints of it is its `NAME.rir`.
+//! `lus dump rir` prints of it is its `NAME.rir`. A case with a `NAME.c`
+//! beside it declares symbols that file defines: the command writes the IR,
+//! and the IR is built with the C file at the level the command builds.
 //!
 //! `clang` is never skipped. A machine with no `clang` fails these tests with
 //! the driver's message, which says where to put one.
@@ -179,13 +181,42 @@ fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, Bui
     if !attributes {
         args.push("--no-attributes");
     }
+    let c_file = cases_dir().join(format!("{name}.c"));
+    let with_c = c_file.is_file();
+    // The command links what it builds, and the symbols of the C file are
+    // not there yet: the IR it writes is built again with the file.
+    if with_c {
+        args.push("--emit-ir");
+        let _ = fs::remove_file(ir_path(&out));
+    }
     args.push(file.as_str());
     let (status, _, err) = call(&args);
-    if status != 0 {
+    let linked = status == 0 || (with_c && status == 2 && ir_path(&out).is_file());
+    if !linked {
         return Err(BuildFailed {
             code: first_code(&err),
             said: format!("{name} ({variant}) did not build, status {status}:\n{err}"),
         });
+    }
+    if with_c {
+        let ir = fs::read_to_string(ir_path(&out)).map_err(|error| BuildFailed {
+            code: "no code".to_string(),
+            said: format!("{name} ({variant}) wrote no IR: {error}"),
+        })?;
+        let clang = Clang::find().unwrap_or_else(|error| panic!("{error}"));
+        let target = Target::host().unwrap_or_else(|| panic!("this machine is no target"));
+        let job = BuildJob {
+            ir: &ir,
+            extra_c: std::slice::from_ref(&c_file),
+            out: out.clone(),
+            target,
+            opt: OptLevel::O2,
+            object_only: false,
+        };
+        clang.build(&job).map_err(|error| BuildFailed {
+            code: "no code".to_string(),
+            said: format!("{name} ({variant}) did not link with {name}.c: {error}"),
+        })?;
     }
     let ran = run(&out, LIMIT).map_err(|error| BuildFailed {
         code: "no code".to_string(),
@@ -447,9 +478,16 @@ fn dump_rir_of_every_program_is_its_snapshot() {
 }
 
 /// The programs that spawn a thread and have a path of their own where no
-/// thread can be made: `halves` sums both halves in `main`, and the others
-/// go through `threads.start`, which runs the work in the thread that asked.
-const WITHOUT_THREADS: &[&str] = &["halves", "flag", "mutex_counter", "arc_shared"];
+/// thread can be made: `halves` sums both halves in `main`,
+/// `held_thread_state` reads the state it is given back, and the others go
+/// through `threads.start`, which runs the work in the thread that asked.
+const WITHOUT_THREADS: &[&str] = &[
+    "halves",
+    "flag",
+    "mutex_counter",
+    "arc_shared",
+    "held_thread_state",
+];
 
 #[test]
 fn a_program_where_no_thread_can_be_made_ends_as_it_does_with_threads() {
@@ -479,7 +517,17 @@ fn a_program_where_no_thread_can_be_made_ends_as_it_does_with_threads() {
 
 /// The programs that hold an array of more leaves than a value lists in a
 /// slot of the frame and move it by `memcpy` (`lang.md` 5).
-const HELD: &[&str] = &["held_argument", "held_copy", "held_repeat"];
+const HELD: &[&str] = &[
+    "held_argument",
+    "held_copy",
+    "held_repeat",
+    "held_result",
+    "held_state",
+    "held_constant",
+    "held_thread",
+    "held_thread_state",
+    "held_variant",
+];
 
 #[test]
 fn a_held_array_runs_in_the_interpreter_as_it_runs_built() {
@@ -655,11 +703,11 @@ fn the_two_roots_name_no_module_twice_and_no_module_main() {
 }
 
 /// A value outside a cell holds at most 4096 leaves. An array past it is
-/// held in a slot of the frame (`lang.md` 5), but a variant lays its leaves
-/// out itself and holds no such array: an `Option` of 5000 words passed by
-/// value is past the limit. That is a limit of the compiler, LUS9002 of
-/// `lang.md` 8, and the error names the limit; it is not LUS9001, which says
-/// that something is not built yet.
+/// held in a slot of the frame (`lang.md` 5), but a record of two arrays of
+/// 3000 words is not: each array is a value, and the record lists 6000
+/// leaves. That is a limit of the compiler, LUS9002 of `lang.md` 8, and the
+/// error names the limit; it is not LUS9001, which says that something is
+/// not built yet.
 #[test]
 fn a_value_of_more_leaves_than_the_compiler_lowers_is_a_limit() {
     let dir = scratch("too_many_leaves");
@@ -667,11 +715,11 @@ fn a_value_of_more_leaves_than_the_compiler_lowers_is_a_limit() {
     fs::write(
         &main,
         "(Host) = std.effects;\n\
-         first = function (xs: Option(Array(u64, 5000))) -> u64 {\n    \
+         first = function (xs: (a: Array(u64, 3000), b: Array(u64, 3000))) -> u64 {\n    \
              7\n\
          };\n\
          pub main = function (host: Host) -> (host) {\n    \
-             y = first(xs = .Some(value = [0; 5000]));\n\
+             y = first(xs = (a = [0; 3000], b = [1; 3000]));\n\
          };\n",
     )
     .unwrap_or_else(|error| panic!("cannot write main.lus: {error}"));

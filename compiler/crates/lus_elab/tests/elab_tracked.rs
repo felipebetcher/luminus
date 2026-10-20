@@ -1091,6 +1091,40 @@ fn a_call_given_a_record_that_holds_an_action_is_no_term() {
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
 
+/// A closed argument is read as it computes (rule 6 of `lang.md` 1.3):
+/// `pick(a = 1)` is a term, since `pick` is no action, and it gives the
+/// name of `burn` in a field, so a call given it holds `burn` and stands in
+/// no type. Given a value that computes to `calm`, the call is a term.
+#[test]
+fn a_closed_argument_holds_the_action_it_computes_to() {
+    for (picked, codes) in [("burn", vec!["LUS4021".to_string()]), ("calm", Vec::new())] {
+        let out = run(&format!(
+            "{OPS}\
+             pick = function (a: u64) -> Ops {{ .Ops(run = {picked}) }};\n\
+             apply = function (y: u64, k: Ops) -> u64 {{ k.run(x = y) }};\n\
+             typed = function (y: u64) -> u64 {{\n\
+             \x20   proof: Is(apply(y, k = pick(a = 1))) = .Is;\n\
+             \x20   y\n\
+             }};\n"
+        ));
+        assert_eq!(out.codes, codes, "{picked}: {}", out.text);
+        let out = run(&format!(
+            "{OPS}\
+             Maybe = type (T: Type) {{ Nothing, Just(value: T) }};\n\
+             Step = function (x: u64) -> u64;\n\
+             pick = function (a: u64) -> Maybe(Step) {{ .Just(value = {picked}) }};\n\
+             apply_opt = function (f: Maybe(Step), y: u64) -> u64 {{\n\
+             \x20   match f {{ .Just(value = g) {{ g(x = y) }} .Nothing {{ y }} }}\n\
+             }};\n\
+             typed = function (y: u64) -> u64 {{\n\
+             \x20   proof: Is(apply_opt(f = pick(a = 1), y)) = .Is;\n\
+             \x20   y\n\
+             }};\n"
+        ));
+        assert_eq!(out.codes, codes, "{picked}: {}", out.text);
+    }
+}
+
 /// A call through a parameter whose type is a tracked function type that
 /// takes a token counts that token, so it is no term either: it stands in
 /// no type.

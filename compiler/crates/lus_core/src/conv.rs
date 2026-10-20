@@ -437,6 +437,26 @@ impl Conversion<'_> {
             if at.mode == ConvMode::Rigid {
                 return Ok(attempt);
             }
+            // Two calls of one constant are compared by their arguments
+            // before either unfolds, each argument as far as it takes: an
+            // argument that differs only by unfolding is unfolded there, and
+            // a body that names its argument twice never doubles the work.
+            // Where an unknown stands in them the arguments are not compared
+            // so, since an equation solved there would hold whether the
+            // calls are the same or not.
+            if !holds_unknown(self.cx, &left, at.rec)? && !holds_unknown(self.cx, &right, at.rec)? {
+                let mark = self.pending.len();
+                let full = self.glued(
+                    at,
+                    (&left, &right),
+                    (left_head, left_spine),
+                    (right_head, right_spine),
+                )?;
+                if full.is_equal() {
+                    return Ok(Conv::Equal);
+                }
+                self.pending.truncate(mark);
+            }
             return self.unfolded(at, &left, &right);
         }
         if matches!(left, Value::Unfold(..)) || matches!(right, Value::Unfold(..)) {
@@ -536,7 +556,13 @@ impl Conversion<'_> {
                 }
                 (Value::Flex(..), _) => return self.values(at, &forced, right),
                 (_, Value::Flex(..)) => return self.values(at, left, &other),
-                _ => return self.values(at, &forced, right),
+                // The higher of two constants unfolds first: the lower may be
+                // what the higher unfolds to, and is then met as it is. Two of
+                // one height unfold one after the other, the left first.
+                _ => match self.higher(left, right) {
+                    Some(false) => return self.values(at, left, &other),
+                    _ => return self.values(at, &forced, right),
+                },
             }
         }
         if left_glued {
@@ -545,6 +571,30 @@ impl Conversion<'_> {
         }
         let forced = force_at_with(self.cx, right.clone(), at.rec, Unfolding::All)?;
         self.values(at, left, &forced)
+    }
+
+    /// Which of two glued calls of two constants is the higher: `Some(true)`
+    /// for the left, `Some(false)` for the right, `None` for one height or
+    /// for a call that is no constant's.
+    fn higher(&self, left: &Value, right: &Value) -> Option<bool> {
+        let (
+            Value::Unfold(UnfoldHead::Global(left_id), _, _),
+            Value::Unfold(UnfoldHead::Global(right_id), _, _),
+        ) = (left, right)
+        else {
+            return None;
+        };
+        let store = self.cx.store();
+        let signature = self.cx.signature();
+        let (left, right) = (
+            signature.height(store, *left_id),
+            signature.height(store, *right_id),
+        );
+        match left.cmp(&right) {
+            std::cmp::Ordering::Greater => Some(true),
+            std::cmp::Ordering::Less => Some(false),
+            std::cmp::Ordering::Equal => None,
+        }
     }
 
     /// Two glued calls of the same thing, compared without unfolding: what the
@@ -1011,8 +1061,8 @@ impl Conversion<'_> {
             | (FormValue::Mend(..), FormValue::Mend(..))
             // The address of a closed value is one address for one value
             // (`lang.md` 2.15).
-            | (FormValue::ValueRef(_), FormValue::ValueRef(_))
-            | (FormValue::ValueFrozen(_), FormValue::ValueFrozen(_)) => true,
+            | (FormValue::ValueRef(..), FormValue::ValueRef(..))
+            | (FormValue::ValueFrozen(..), FormValue::ValueFrozen(..)) => true,
             _ => false,
         };
         let (mine, theirs) = (left.values(), right.values());

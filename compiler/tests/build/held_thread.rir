@@ -1,0 +1,128 @@
+variant Result_ptr_i64 { Ok(ptr); Error(i64); }
+variant ptr_test { equal; differ; }
+variant Dec { Yes; No; }
+layout tuple = struct { [i64; 5000] }
+layout thread = struct { i64, tuple, code, i64 }
+layout thread_head = struct { i64, [i64; 5000] }
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+symbol memcpy(ptr, const ptr, i64) -> ptr
+symbol puts(const ptr) -> int
+string s0 = "a thread gives back 5000 words"
+string s1 = "the thread's words are wrong"
+string s2 = "no thread was made"
+
+function main_dmain() -> () {
+b0():
+    v0 = const 7
+    v1 = code main_dfill
+    v3 = sizeof thread
+    v4 = callsymbol malloc(v3)
+    v5 = null
+    v6 = equal v4, v5 : ptr_test
+    switch v6 { equal => b4, differ => b1 }
+b1():
+    v7 = fieldaddr v4, thread, 2
+    store v7, v1
+    v8 = fieldaddr v4, thread, 3
+    store v8, v0
+    v9 = threadcreate v4, thread_entry, v4
+    v10 = const 0
+    v11 = compare eq i64 v9, v10 : ptr_test
+    switch v11 { equal => b3, differ => b2 }
+b2():
+    callsymbol free(v4)
+    jump b4()
+b3():
+    v12 = make Result_ptr_i64.Ok(v4)
+    jump b5(v12)
+b4():
+    v13 = make Result_ptr_i64.Error(v0)
+    jump b5(v13)
+b5(v2: Result_ptr_i64):
+    switch v2 { Ok => b6, Error => b7 }
+b6(v14: ptr):
+    v16 = load v14 : i64
+    threadjoin v16
+    v17 = fieldaddr v14, thread_head, 1
+    v18 = slot [i64; 5000]
+    v19 = sizeof [i64; 5000]
+    v20 = callsymbol memcpy(v18, v17, v19)
+    callsymbol free(v14)
+    v21 = slot [i64; 5000]
+    v22 = sizeof [i64; 5000]
+    v23 = callsymbol memcpy(v21, v18, v22)
+    v24 = slot [i64; 5000]
+    v25 = sizeof [i64; 5000]
+    v26 = callsymbol memcpy(v24, v21, v25)
+    v27 = call main_dlast(v24)
+    v28 = const 7
+    v29 = compare eq i64 v27, v28 : Dec
+    switch v29 { Yes => b8, No => b9 }
+b7(v15: i64):
+    v34 = string s2
+    v35 = callsymbol puts(v34)
+    jump b11()
+b8():
+    v30 = string s0
+    v31 = callsymbol puts(v30)
+    jump b10()
+b9():
+    v32 = string s1
+    v33 = callsymbol puts(v32)
+    jump b10()
+b10():
+    jump b11()
+b11():
+    return
+}
+
+function thread_entry(v0: ptr) -> () {
+b0(v0: ptr):
+    v1 = fieldaddr v0, thread, 2
+    v2 = load v1 : code
+    v3 = fieldaddr v0, thread, 3
+    v4 = load v3 : i64
+    v5 = fieldaddr v0, thread, 1
+    v6 = fieldaddr v5, tuple, 0
+    callcode v2(v4, v6) : (i64, ptr) -> ()
+    return
+}
+
+function main_dfill(v0: i64, v1: ptr nonnull deref 40000) -> () total {
+b0(v0: i64, v1: ptr):
+    v2 = const 7
+    v3 = slot [i64; 5000]
+    v4 = const 0
+    jump b1(v4)
+b1(v5: i64):
+    v6 = elemaddr inbounds v3, i64, v5
+    store v6, v2
+    v7 = const 1
+    v8 = int addnuw i64 v5, v7
+    v9 = const 5000
+    v10 = compare eq i64 v8, v9 : ptr_test
+    switch v10 { equal => b3, differ => b2 }
+b2():
+    jump b1(v8)
+b3():
+    v11 = slot [i64; 5000]
+    v12 = sizeof [i64; 5000]
+    v13 = callsymbol memcpy(v11, v3, v12)
+    v14 = sizeof [i64; 5000]
+    v15 = callsymbol memcpy(v1, v11, v14)
+    return
+}
+
+function main_dlast(v0: ptr) -> (i64) total {
+b0(v0: ptr):
+    v1 = slot [i64; 5000]
+    v2 = sizeof [i64; 5000]
+    v3 = callsymbol memcpy(v1, v0, v2)
+    v4 = const 4999
+    v5 = elemaddr inbounds v1, i64, v4
+    v6 = load v5 : i64
+    return v6
+}
+
+main = main_dmain

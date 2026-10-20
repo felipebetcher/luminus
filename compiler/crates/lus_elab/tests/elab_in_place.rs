@@ -534,9 +534,13 @@ pub probe = function (i: u64) -> u64 {
         }
         other => panic!("{other:#?}"),
     }
-    // Line 6 fixes `m`, so at the end the hole rests on `known`.
+    // Line 6 fixes `m`, so at the end the hole rests on `known`, held
+    // under the type its binding declares (`lang.md` section 3).
     let filled = out.filled_at(5).decided.as_deref().expect("a decided term");
-    assert!(filled.contains("hypotheses: small(#0, 12)"), "{filled}");
+    assert!(
+        filled.contains("hypotheses: { _: Lt(nat(W64, #0), 12) = small(#0, 12); _; }"),
+        "{filled}"
+    );
     snapshot(&snapshot_path("set_aside.txt"), &out.answers());
 }
 

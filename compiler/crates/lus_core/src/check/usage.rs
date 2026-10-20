@@ -68,14 +68,14 @@ use super::tokens::{form_type, is_frame};
 use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
 use super::typing::{type_of_at, typed_against};
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
-use crate::class::{self, Class4, class_of, known_class_of};
+use crate::class;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope, project_at};
 use crate::ids::{Class, FixId, FormId, GlobalId, LetId, Lvl, Mark, MatchId, Name, Origin};
 use crate::ids::{TelescopeId, TermId};
 use crate::level::LevelGraph;
-use crate::objective::{Objective, objective};
-use crate::strict::{lambdas_in, mentions_outside};
+use crate::objective::{Objective, objective_captured};
+use crate::strict::{HolePaths, lambdas_in, mentions_outside};
 use crate::term::{BranchData, FixData, FixKind, Form, MatchData, PiClass};
 use crate::term::{Range, Term, Written};
 use crate::value::{Elim, Env, Head, Value};
@@ -203,10 +203,15 @@ pub fn check_global(
     id: GlobalId,
 ) -> Result<Vec<UsageError>, CoreError> {
     let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
-    match decl.body {
+    // The body sees the constructors of its own module and the exported
+    // ones (`lang.md` 2.9).
+    let before = cx.set_here(cx.signature().module(id));
+    let checked = match decl.body {
         Some(body) => check_typed(cx, levels, info, body, Some(decl.ty)),
         None => Ok(Vec::new()),
-    }
+    };
+    cx.set_here(before);
+    checked
 }
 
 /// LUS4028 in the body of an erased definition. Nothing of it is counted,
@@ -222,10 +227,12 @@ pub fn captures_in_erased(
     let Some(body) = decl.body else {
         return Ok(Vec::new());
     };
+    let before = cx.set_here(cx.signature().module(id));
     let mut walk = Walk::new(cx, levels, info);
     let walked = walk.facts_in(body, 0);
     let errors = walk.errors;
     cx.leave_program(Lvl(0));
+    cx.set_here(before);
     walked?;
     Ok(errors)
 }
@@ -372,6 +379,9 @@ struct Walk<'a> {
     /// the `RootMask` of the first thread: that token may be left at the
     /// `}` (`lang.md` 4.2). A lambda written there is no part of it.
     in_main: bool,
+    /// The paths each decided hole read so far names, so that a hole that
+    /// stands inside many lambdas is read once (`lang.md` 2.5).
+    holes: HolePaths,
 }
 
 impl<'a> Walk<'a> {
@@ -392,6 +402,7 @@ impl<'a> Walk<'a> {
             ending: false,
             seen: Seen::default(),
             in_main: false,
+            holes: HolePaths::default(),
         }
     }
 
@@ -678,7 +689,7 @@ impl<'a> Walk<'a> {
             }
             // The value of a key or of a local constant is chosen in each
             // copy: it is mentioned, and nothing of it runs (`lang.md` 2.15).
-            Form::Frame(_) | Form::ValueRef(_) | Form::ValueFrozen(_) | Form::Sized(..) => {
+            Form::Frame(_) | Form::ValueRef(..) | Form::ValueFrozen(..) | Form::Sized(..) => {
                 return self.erased_position(term, rec);
             }
             // The cell of a local is the value of a binding, which
@@ -2092,13 +2103,14 @@ impl<'a> Walk<'a> {
         self.count_captures(&captured, rec)
     }
 
-    /// LUS4028 for each variable bound outside a lambda that its body
-    /// mentions and whose type is of class `0` and is not objective: an `In`,
-    /// an `Acquires`, a `Releases`, or a type that holds one (`lang.md` 2.5
-    /// and 3.8). Every mention counts, in a lambda that runs, in one for a
-    /// tracked function type and in an erased one. Where `Objective` is not
-    /// decided for the type, the capture needs the fact `Objective` of the
-    /// part that is not decided in scope.
+    /// LUS4028 for each variable bound outside a lambda that its term
+    /// mentions and whose type may be of class `0` and is not objective: an
+    /// `In`, an `Acquires`, a `Releases`, or a type that holds one (`lang.md`
+    /// 2.5 and 3.8). Every mention counts, in its body and in the type of a
+    /// binder, in a lambda that runs, in one for a tracked function type and
+    /// in an erased one. Where `Objective` is not decided for the type, the
+    /// capture needs the fact `Objective` of the part that is not decided in
+    /// scope.
     ///
     /// The lambda stands under `here` variables of the scope and then under
     /// `past` binders of the term the walk does not open: a variable those
@@ -2110,8 +2122,44 @@ impl<'a> Walk<'a> {
         origin: Origin,
         rec: u32,
     ) -> Result<(), CoreError> {
-        let under = self.cx.store().telescope_len(telescope);
+        let under = self.binder_facts(telescope, (here, past), origin, rec)?;
         self.facts_mentioned((under, body), (here, past), origin, rec)
+    }
+
+    /// The same for the types of the binders of a telescope, each under the
+    /// binders before it. It gives how many binders the telescope has.
+    fn binder_facts(
+        &mut self,
+        telescope: TelescopeId,
+        (here, past): (usize, u32),
+        origin: Origin,
+        rec: u32,
+    ) -> Result<u32, CoreError> {
+        let binders = self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        for (before, binder) in (0u32..).zip(&binders) {
+            self.facts_mentioned((before, binder.ty), (here, past), origin, rec)?;
+        }
+        Ok(count(binders.len()))
+    }
+
+    /// The same for a local function: the types of its binders, its result
+    /// type under them, and its body under them and its own name.
+    fn fix_facts(
+        &mut self,
+        data: &FixData,
+        here: usize,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let under = self.binder_facts(data.telescope, (here, 0), origin, rec)?;
+        self.facts_mentioned((under, data.result), (here, 0), origin, rec)?;
+        let body = (under.saturating_add(1), data.body);
+        self.facts_mentioned(body, (here, 0), origin, rec)
     }
 
     /// The same for a body that stands under `under` binders of its own.
@@ -2122,7 +2170,7 @@ impl<'a> Walk<'a> {
         origin: Origin,
         rec: u32,
     ) -> Result<(), CoreError> {
-        for (ix, at) in mentions_outside(self.cx, body, under)? {
+        for ((ix, path), at) in mentions_outside(self.cx, body, under, &mut self.holes)? {
             let Some(ix) = ix.checked_sub(past) else {
                 continue;
             };
@@ -2136,27 +2184,17 @@ impl<'a> Walk<'a> {
             }
             let ty = self.locals.ty(Lvl(count(level))).cloned();
             let ty = ty.ok_or(CoreError::BadId)?;
+            // A path names its field and not all of the variable (`lang.md`
+            // 2.10): what is captured is that field, of its type.
+            let (ty, fields) = self.path_type(Lvl(count(level)), ty, &path, rec)?;
             let known = self.objective_facts(rec)?;
+            // The type is read whatever its class (`lang.md` 2.5): a
+            // `(n: u64, seen: In(v))` holds a fact of one thread as an
+            // `In(v)` does.
             let found = {
                 let lookup = |level: Lvl| self.locals.ty(level).cloned();
                 let seen = class::Locals::Lookup(self.locals.depth(), &lookup);
-                // Only a type that may be of class `0` is read (`lang.md`
-                // 2.5): one of class `0`, or one whose class rests on a
-                // variable of sort `Type`, `tracked Type` or `0 Type` and
-                // is `0` with what it rests on left out. A call may give
-                // such a variable an `In`. `1 Type` and `* Type` hold no
-                // type of class `0`.
-                let may_be_zero = match class_of(self.cx, seen, &ty)? {
-                    Class4::Zero => true,
-                    Class4::Unknown | Class4::Tracked => {
-                        known_class_of(self.cx, seen, &ty)? == Class::Zero
-                    }
-                    Class4::One | Class4::Many => false,
-                };
-                if !may_be_zero {
-                    continue;
-                }
-                objective(self.cx, self.levels, seen, &ty, &known)?
+                objective_captured(self.cx, self.levels, seen, &ty, &known)?
             };
             let (decided, part) = match found {
                 Objective::Yes => continue,
@@ -2184,7 +2222,8 @@ impl<'a> Walk<'a> {
             if let Some(head) = self.head_of(&part.ty) {
                 error = error.with("part", head);
             }
-            if let Some((first, rest)) = part.path.split_first() {
+            let field: Vec<Name> = fields.iter().chain(&part.path).copied().collect();
+            if let Some((first, rest)) = field.split_first() {
                 error = error.with("field", Datum::Path(*first, rest.to_vec()));
             }
             if !origin.is_checker() && origin != stands {
@@ -2193,6 +2232,32 @@ impl<'a> Walk<'a> {
             self.push_error(UsageError { error, kind: None });
         }
         Ok(())
+    }
+
+    /// The type of the path `path` read off the variable at `level`, of type
+    /// `ty`, and the names of its fields. A field this cannot type, the
+    /// path stops before it, and the part of the variable read so far is
+    /// what is captured.
+    fn path_type(
+        &self,
+        level: Lvl,
+        ty: Value,
+        path: &[(u32, Name)],
+        rec: u32,
+    ) -> Result<(Value, Vec<Name>), CoreError> {
+        let (mut base, mut ty) = (Value::var(level), ty);
+        let mut names = Vec::with_capacity(path.len());
+        for &(field, name) in path {
+            let Ok((_, field_ty)) =
+                crate::check::typing::field_type_at(self.cx, &base, &ty, field, rec)
+            else {
+                break;
+            };
+            base = crate::eval::project(self.cx, base, field, name)?;
+            ty = field_ty;
+            names.push(name);
+        }
+        Ok((ty, names))
     }
 
     /// LUS4028 for each lambda and local function in a term that nothing
@@ -2251,9 +2316,7 @@ impl<'a> Walk<'a> {
                 let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
                 let here = self.locals.len();
                 if data.kind == FixKind::Function {
-                    let under = self.cx.store().telescope_len(data.telescope);
-                    let body = (under.saturating_add(1), data.body);
-                    self.facts_mentioned(body, (here, 0), origin, rec)?;
+                    self.fix_facts(&data, here, origin, rec)?;
                 }
                 let self_ty = self.self_type(&data, rec)?;
                 self.open_types(data.telescope, origin, rec)?;
@@ -2420,9 +2483,10 @@ impl<'a> Walk<'a> {
                 let Some(given) = args.get(..params) else {
                     return Ok(());
                 };
-                // A constructor that refines an index takes no path
-                // (`lang.md` 2.10).
-                if !ctor.result_indices.is_empty() {
+                // A constructor that refines an index takes no path, and
+                // nor does one the definition does not see (`lang.md` 2.10
+                // and 2.9).
+                if !ctor.result_indices.is_empty() || !self.cx.sees(*only) {
                     return Ok(());
                 }
                 (Env::empty().extend(given.iter().cloned()), ctor.fields)
@@ -2670,8 +2734,7 @@ impl<'a> Walk<'a> {
         // not objective, as a lambda captures none (`lang.md` 2.5). Its body
         // stands under its binders and its own name.
         if data.kind == FixKind::Function {
-            let under = self.cx.store().telescope_len(data.telescope);
-            self.facts_mentioned((under.saturating_add(1), data.body), (here, 0), origin, rec)?;
+            self.fix_facts(data, here, origin, rec)?;
         }
         let classes = self.open_telescope(data.telescope, origin, rec)?;
         if self.watches() {

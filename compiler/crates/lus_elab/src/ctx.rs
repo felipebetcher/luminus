@@ -284,9 +284,11 @@ pub struct Local {
     /// True for a parameter that is a key (`lang.md` 2.15): closed, though
     /// it is a variable.
     pub key: bool,
-    /// True for a local of type `const T` (`lang.md` 2.15): a constant,
-    /// which a write gives a new value in the checker.
-    pub constant: bool,
+    /// For a local of type `const T` (`lang.md` 2.15), a constant, which a
+    /// write gives a new value in the checker: its value as written, before
+    /// a literal where a type names it is the list of its full cells
+    /// (2.10). `.ref` of it is the address of that value.
+    pub constant: Option<Value>,
     /// True for a variable of the program: a binder held at `1` or `*` and
     /// no key (`lang.md` 2.15). Evaluation is told of each, since a function
     /// value stuck on one is not closed (rule 6 of `lang.md` 1.3).
@@ -673,9 +675,11 @@ pub struct Checkpoint {
     /// The requests that wait are taken out when they are answered, so they
     /// are kept whole.
     requests: Vec<crate::tokens::Request>,
+    /// The calls whose proof of `Full` or unit binder waits are taken out
+    /// when they are decided, so they are kept whole too.
+    pending_full: Vec<(crate::call::Applied, Origin)>,
+    pending_units: Vec<(Value, Value, Origin)>,
     /// The locals with an address go with the locals.
-    pending_full: usize,
-    pending_units: usize,
     memory: crate::memory::State,
 }
 
@@ -791,6 +795,10 @@ pub struct Ctx<'s> {
     inside_const: u32,
     /// True in the body of a function the checker runs (`lang.md` 2.15).
     checker_body: bool,
+    /// The binders of each local function of the definition whose result
+    /// is `const U`: a call of it runs in the checker (`lang.md` 2.15). Its
+    /// type is a function type of those binders, so a call finds it there.
+    checker_functions: BTreeSet<TelescopeId>,
     /// How many values made in a walk that is then undone were kept past
     /// it: each stands on terms of the store made in the walk. It is no part
     /// of a checkpoint.
@@ -969,6 +977,7 @@ impl<'s> Ctx<'s> {
             key_sites: Vec::new(),
             inside_const: 0,
             checker_body: false,
+            checker_functions: BTreeSet::new(),
             kept_terms: 0,
             branches_on_input: 0,
             static_site: None,
@@ -1214,10 +1223,11 @@ impl<'s> Ctx<'s> {
         }
     }
 
-    /// Marks the innermost local as a constant (`lang.md` 2.15).
-    pub fn mark_constant(&mut self) {
+    /// Marks the innermost local as a constant of that value as written
+    /// (`lang.md` 2.15).
+    pub fn mark_constant(&mut self, written: Value) {
         if let Some(local) = self.locals.last_mut() {
-            local.constant = true;
+            local.constant = Some(written);
         }
     }
 
@@ -1403,7 +1413,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::Bound,
             anonymous: None,
             key: false,
-            constant: false,
+            constant: None,
             in_program,
             in_hand: in_program,
             tracked,
@@ -1516,7 +1526,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::Defined(value),
             anonymous: None,
             key: false,
-            constant: false,
+            constant: None,
             in_program: false,
             in_hand: false,
             tracked,
@@ -1547,7 +1557,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::SelfFunction(what),
             anonymous: None,
             key: false,
-            constant: false,
+            constant: None,
             in_program: false,
             in_hand: false,
             tracked: false,
@@ -1580,7 +1590,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::SelfLoop(data),
             anonymous: None,
             key: false,
-            constant: false,
+            constant: None,
             in_program: false,
             in_hand: false,
             tracked: false,
@@ -1606,7 +1616,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::FromModule(target),
             anonymous: None,
             key: false,
-            constant: false,
+            constant: None,
             in_program: false,
             in_hand: false,
             tracked: false,
@@ -3305,6 +3315,17 @@ impl<'s> Ctx<'s> {
         self.checker_body
     }
 
+    /// Says that the local function of these binders runs in the checker.
+    pub fn note_checker_function(&mut self, binders: TelescopeId) {
+        self.checker_functions.insert(binders);
+    }
+
+    /// True when a function type of these binders is that of a local
+    /// function the checker runs.
+    pub fn is_checker_function(&self, binders: TelescopeId) -> bool {
+        self.checker_functions.contains(&binders)
+    }
+
     /// Says where the source wrote the type of the parameter at that level.
     pub fn set_written_at(&mut self, level: Lvl, origin: Origin) {
         if let Some(local) = self
@@ -3653,8 +3674,8 @@ impl<'s> Ctx<'s> {
             absent: self.absent.clone(),
             replaced: self.replaced.len(),
             requests: self.requests.clone(),
-            pending_full: self.pending_full.len(),
-            pending_units: self.pending_units.len(),
+            pending_full: self.pending_full.clone(),
+            pending_units: self.pending_units.clone(),
             memory: self.memory.clone(),
         }
     }
@@ -3724,8 +3745,8 @@ impl<'s> Ctx<'s> {
             memory,
         } = checkpoint;
         self.requests = requests;
-        self.pending_full.truncate(pending_full);
-        self.pending_units.truncate(pending_units);
+        self.pending_full = pending_full;
+        self.pending_units = pending_units;
         self.memory = memory;
         // A term or an unknown that what is kept names is handed out again.
         self.hole_reads.clear();
@@ -3877,6 +3898,7 @@ impl<'s> Ctx<'s> {
         self.body_runs = true;
         self.in_body = false;
         self.checker_body = false;
+        self.checker_functions.clear();
         self.branches_on_input = 0;
         self.parameters = None;
         self.in_code.clear();
@@ -3932,6 +3954,12 @@ impl<'s> Ctx<'s> {
     /// Declares a global and links it to the item that writes it.
     pub fn declare_global(&mut self, item: Option<ItemRef>, decl: GlobalDecl) -> GlobalId {
         let global = self.cx.signature_mut().add_global(decl);
+        // The constructors a definition sees are those of its module and the
+        // ones exported (`lang.md` 2.9).
+        let _ = self
+            .cx
+            .signature_mut()
+            .set_module(global, self.module.index());
         // A function that takes or gives a token is an action by its type
         // alone (rule 6 of `lang.md` 1.3), and a call of it is no term from
         // here on: in its own body, and in whatever is elaborated after it.

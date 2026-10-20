@@ -532,6 +532,13 @@ pub fn holds_code(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<bool,
     Ok(!formation::Walk::new(Judgment::NoCode).read(kernel, cx, ty)?)
 }
 
+/// True when a value of the type `ty` may hold an action by its type: `ty`
+/// is a function type that runs or is tracked and takes or gives a value
+/// used once, or has such a field in the program (rule 6 of `lang.md` 1.3).
+pub fn may_hold_action(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<bool, Refusal> {
+    Ok(!formation::Walk::new(Judgment::NoAction).read(kernel, cx, ty)?)
+}
+
 /// Goes under the binders of a telescope: each is a local of its type, a
 /// variable of the next level. It gives the context with them in scope and
 /// their variables.
@@ -821,8 +828,8 @@ impl Walk<'_, '_> {
             | ValueKind::FrozenStr(_)
             | ValueKind::ConstantAt(_)
             | ValueKind::FrozenConstant(_)
-            | ValueKind::ValueAt(_)
-            | ValueKind::FrozenValue(_) => Err(self.refuse(Why::Malformed)),
+            | ValueKind::ValueAt(..)
+            | ValueKind::FrozenValue(..) => Err(self.refuse(Why::Malformed)),
         }
     }
 

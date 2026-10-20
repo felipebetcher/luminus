@@ -60,6 +60,8 @@ enum X {
     Field(Box<X>, u32),
     /// The list with the proof of its length.
     Sized(Box<X>, Box<X>),
+    /// `Array(u64, length)`.
+    Array(Box<X>),
 }
 
 fn v(level: u32) -> X {
@@ -276,6 +278,11 @@ impl Lists {
                 let list = self.term(list, depth);
                 let proof = self.term(proof, depth);
                 self.m.fx.b.form(Form::Sized(list, proof))
+            }
+            X::Array(length) => {
+                let word = self.m.word();
+                let length = self.term(length, depth);
+                self.m.fx.b.array(word, length)
             }
         }
     }
@@ -615,6 +622,83 @@ fn a_list_at_the_end_of_a_block_owes_its_length_under_the_bindings_of_the_block(
         let binders = over_cells(&l, vec![]);
         let case = l.gives(&binders, &asked, Some(fact), &given);
         if right {
+            case.accepted();
+        } else {
+            case.refused(Why::Mismatch);
+        }
+    }
+}
+
+#[test]
+fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
+    // `m: Nat`, `a: 0 Array(u64, m)`. In an erased position the array is
+    // the list of the contents of its cells, so `append(cells, a)` is a
+    // list, and its length is carried as any list's (`lang.md` 2.10).
+    carried(|l| {
+        let more = vec![X::Nat, X::Array(Box::new(v(A)))];
+        let given = X::Call(l.append, vec![cell(), v(CELLS), v(B)]);
+        (more, given, X::Call(l.add, vec![v(N), v(A)]))
+    });
+}
+
+#[test]
+fn an_array_in_scope_given_at_another_length_is_cast_by_the_checker() {
+    // `m: Nat`, `a: 0 Array(u64, m)`, `same: Eq(m, n)`. Two array types
+    // are one by conversion only: where 3.1 proves their lengths equal, the
+    // checker writes the cast (`lang.md` 3.4), and a term without it is no
+    // value of the other type.
+    let l = Lists::new();
+    let binders = over_cells(&l, vec![X::Nat, X::Array(Box::new(v(A))), eq(v(A), v(N))]);
+    wrong(l, &binders, &v(N), &v(B));
+    // At its own length it is the array asked.
+    let l = Lists::new();
+    let binders = over_cells(&l, vec![X::Nat, X::Array(Box::new(v(A)))]);
+    right(l, &binders, &v(A), &v(B));
+}
+
+#[test]
+fn a_list_literal_bound_as_an_array_is_the_contents_of_its_items_in_a_type() {
+    // `lang.md` 2.10: an `Array(T, n)` in a type is the list of the contents
+    // of its cells, and a literal of it is `contents` of its items.
+    // f = function () -> Unit {
+    //     x: Array(u64, 2) = [1, 2];
+    //     fact: 0 Eq(List(Content(u64)), x, contents(u64, [1, second])) = .Refl;
+    //     ()
+    // };
+    for (second, accepted) in [(2, true), (3, false)] {
+        let mut l = Lists::new();
+        let word = l.m.word();
+        let two = l.m.fx.lit(2);
+        let array = l.m.fx.b.array(word, two);
+        let (one, two) = (l.m.fx.u64_lit(1), l.m.fx.u64_lit(2));
+        let literal = l.m.fx.b.list(word, &[one, two]);
+        let cell = l.m.content_of(word);
+        let cells = l.m.list_of(cell);
+        let x = l.m.fx.var(0);
+        let (one, other) = (l.m.fx.u64_lit(1), l.m.fx.u64_lit(second));
+        let items = l.m.fx.b.list(word, &[one, other]);
+        let named = l.m.fx.call(l.contents, &[word, items]);
+        let fact = l.m.fx.eq_of(cells, x, named);
+        let Some(refl) =
+            l.m.fx
+                .b
+                .signature
+                .builtins()
+                .eq
+                .and_then(|eq| l.m.fx.b.signature.type_con(eq))
+                .and_then(|decl| decl.ctors.first().copied())
+        else {
+            panic!("the fixture has Eq");
+        };
+        let proof = l.m.fx.ctor_app(refl, &[cells, x]);
+        let proof = l.m.fx.here(proof);
+        let unit = l.m.unit_value();
+        let inner = l.m.fx.binding("fact", Written::Ghost, fact, proof, unit);
+        let body = l.m.fx.binding("x", Written::None, array, literal, inner);
+        let unit_ty = l.m.unit();
+        let f = l.m.func("f", &[], unit_ty, body, false);
+        let case = l.m.case(f);
+        if accepted {
             case.accepted();
         } else {
             case.refused(Why::Mismatch);
