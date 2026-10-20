@@ -9470,7 +9470,12 @@ stopped: a limit of the compiler".
 **What a run reports.** Every syntax error of every file. A file with a
 syntax error is not checked further, and neither is a module that reaches
 it. In a module that is checked, each top-level definition gives at most one
-error, the first one in it. A definition that failed keeps its declared
+error, the first one the checker meets in it. The checker reads the
+definition in order, and then judges what needs all of it: the holes of
+section 3, and the closed computations of section 2.15 (LUS2028). A cast
+of section 3.4 that stands before an error is judged before that error is
+reported, and the error of the cast is the one reported when it has one.
+A definition that failed keeps its declared
 type, so the ones that mention it are still checked. A `type` declares its
 type with its parameters: one that failed after them keeps the type they
 give, with no body and no constructor, and a constructor of it is unknown
