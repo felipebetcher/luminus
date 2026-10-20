@@ -5410,9 +5410,10 @@ fn mentioned(
     read: &Unfolded,
 ) -> Result<Vec<Lvl>, CoreError> {
     let found = mentioned_at_once(cx, depth, term, read)?;
+    // The check writes terms, so it runs on every call: a run makes the
+    // same terms whatever ran before it in the same thread.
     debug_assert!(
-        !crate::tokens::tried()
-            || mentioned_by_each(cx, depth, term, &read.open).is_ok_and(|each| each == found),
+        mentioned_by_each(cx, depth, term, &read.open).is_ok_and(|each| each == found),
         "the locals a term mentions are not the ones each read finds"
     );
     Ok(found)
