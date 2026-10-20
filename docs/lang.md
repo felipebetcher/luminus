@@ -4768,9 +4768,12 @@ unknown.
 The procedure always ends. `sub` is truncated, so each `sub` in play is two
 cases, and in the worst case the work doubles with each one. Two things keep it
 small, and neither loses a proof. A `sub` is split only when the goal is not
-decided without it. And the hypotheses that share no atom with the goal,
-directly or through other hypotheses, are set aside and only checked for a
-contradiction among themselves. `half(n)` costs one unknown `h` with `2h <= n
+decided without it. And the problem is cut into components: two statements
+are in one when they share an unknown, directly or through other
+statements, and each component is decided alone. The goal holds when the
+component of the negated goal has no solution, or when another component
+has none, since hypotheses that contradict each other prove anything.
+`half(n)` costs one unknown `h` with `2h <= n
 <= 2h + 1`, and no case. A fact with no name is a hypothesis like the others,
 so it is never free: a `Not(Eq)` or a truncated `sub` in it is a case split in
 whichever group it lands. The repair for a slow goal is a lemma. The language

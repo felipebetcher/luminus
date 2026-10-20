@@ -48,8 +48,7 @@ use lus_core::arith::certificate::{Certificate, EndAt, FactRef, check};
 use lus_core::arith::problem::Problem;
 use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{
-    Kind, NotInFragment, Reading, Translated, int_order, is_int, is_part, translate,
-    translate_empty, translate_terms,
+    self, Kind, NotInFragment, Reading, Translated, int_order, is_int, is_part, translate_terms,
 };
 use lus_core::check::nosize::is_fact_of;
 use lus_core::check::nosize::{NoSize, SizeReason, covered_by, is_hypothesis, no_size};
@@ -355,6 +354,26 @@ fn same_value(cx: &mut Cx, depth: Lvl, kept: &Value, term: TermId) -> bool {
             let now = written(cx, &now);
             now.is_none() || now == written(cx, kept)
         }
+        // A read the limit of work cuts short says nothing.
+        Err(_) => true,
+    };
+    cx.set_work(left);
+    cx.store_mut().rewind(mark);
+    same
+}
+
+/// Whether a term written again with every solution is the term that was
+/// kept for it, as the two are printed. The work and the terms it writes are
+/// taken back.
+fn same_zonk(cx: &mut Cx, depth: Lvl, term: TermId, kept: TermId) -> bool {
+    let left = cx.work_left();
+    let mark = cx.store().mark();
+    let printed = |cx: &Cx, term: TermId| {
+        let names = |name: Name| name.0.to_string();
+        lus_core::print::print_term(cx.store(), cx.signature(), &names, term)
+    };
+    let same = match zonk(cx, depth, term) {
+        Ok(now) => printed(cx, now) == printed(cx, kept),
         // A read the limit of work cuts short says nothing.
         Err(_) => true,
     };
@@ -774,6 +793,10 @@ struct Fact {
     /// Which local of the scope it is, when what is read of its type is
     /// kept by that local.
     local: Option<u64>,
+    /// Whether its proof, written with every solution, was kept with that
+    /// local: its proof and its type hold no unknown, and the reading of
+    /// its type may be kept for the holes after this one.
+    once: bool,
 }
 
 impl Decide<'_> {
@@ -1005,7 +1028,7 @@ impl Decide<'_> {
                     // decision and the core that stores it is fully explicit,
                     // so it is written again with every unknown solved, and a
                     // fact whose proof still holds one is not read at all.
-                    let term = zonk(cx, arity, hypothesis.term)?;
+                    let (term, once) = self.solved_proof(cx, arity, hypothesis, held)?;
                     if let Some(unknown) = has_unsolved_meta(cx, term) {
                         scope.set_aside.push(SetAside {
                             hypothesis: hypothesis.text.clone(),
@@ -1020,6 +1043,7 @@ impl Decide<'_> {
                         value,
                         ty,
                         local: held.map(|held| held.local),
+                        once,
                     });
                 }
             }
@@ -1049,6 +1073,7 @@ impl Decide<'_> {
                         value: Value::var(here),
                         ty: value,
                         local: None,
+                        once: false,
                     });
                 }
             }
@@ -1059,6 +1084,108 @@ impl Decide<'_> {
         // (`lang.md` 3.1, "Numbering").
         self.under_the_parameters(cx, &mut scope)?;
         Ok(scope)
+    }
+
+    /// The proof of a hypothesis written again with every solution, under
+    /// the `arity` binders of the hole.
+    ///
+    /// Each hole reads the proof of every hypothesis in scope, and a hole
+    /// decided earlier in the body is a solution in that proof, which only
+    /// writing it again applies. Once that gives a term with no unknown,
+    /// another hole under as many binders gives the same term, so it is kept
+    /// with what the hypothesis holds and written once. It is kept only
+    /// when the type holds no unknown either, and the second answer says it
+    /// was: the reading of that type may then be kept too.
+    fn solved_proof(
+        &self,
+        cx: &mut Cx,
+        arity: Lvl,
+        hypothesis: &crate::hypotheses::Hypothesis,
+        held: Option<&Rc<crate::tokens::FactKept>>,
+    ) -> Result<(TermId, bool), CoreError> {
+        let keeps = self.kept(cx).zip(held);
+        if let Some((reads, held)) = keeps
+            && let Some(term) = reads.proof(held, arity)
+        {
+            debug_assert!(
+                !crate::tokens::tried() || same_zonk(cx, arity, hypothesis.term, term),
+                "what was kept of the proof of a hypothesis is not its proof"
+            );
+            return Ok((term, true));
+        }
+        let term = zonk(cx, arity, hypothesis.term)?;
+        if let Some((reads, held)) = keeps
+            && has_unsolved_meta(cx, term).is_none()
+            && fixed(cx, arity, &held.ty)
+        {
+            reads.keep_proof(held, arity, term);
+            return Ok((term, true));
+        }
+        Ok((term, false))
+    }
+
+    /// The problem of a goal under these facts, as [`translate_goal`] reads
+    /// it. The hypotheses of the scope that come first and whose reading
+    /// may be kept are read on from what the holes before this one read of
+    /// them, so each is read once along a body (`lang.md` 3.1).
+    fn translate_held(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        goal: &Value,
+        facts: &Facts,
+    ) -> Result<Result<Translated, NotInFragment>, CoreError> {
+        let read = read_of(scope, facts);
+        let Some(reads) = self.kept(cx) else {
+            return translate_goal(cx, levels, scope.depth, goal, &read, None);
+        };
+        // A hypothesis is known by its local and by the term of its proof,
+        // which is written once for the values kept with that local.
+        let keys: Vec<(u64, TermId)> = scope
+            .facts
+            .iter()
+            .take(scope.held)
+            .zip(read.iter())
+            .map_while(|(fact, (term, _))| match fact.local {
+                Some(local) if fact.once && fact.term == *term => Some((local, *term)),
+                _ => None,
+            })
+            .collect();
+        let mut kept = reads.reading(scope.depth, &keys);
+        let made = translate_goal(
+            cx,
+            levels,
+            scope.depth,
+            goal,
+            &read,
+            Some((&mut kept, keys.len())),
+        );
+        reads.keep_reading(scope.depth, keys, kept);
+        debug_assert!(
+            !crate::tokens::tried() || {
+                let left = cx.work_left();
+                let mark = cx.store().mark();
+                let again = translate_goal(cx, levels, scope.depth, goal, &read, None);
+                cx.set_work(left);
+                cx.store_mut().rewind(mark);
+                match (&made, &again) {
+                    (Ok(Ok(one)), Ok(Ok(other))) => {
+                        one.problem == other.problem
+                            && one.facts == other.facts
+                            && one.differ_from == other.differ_from
+                            && one.guarded_from == other.guarded_from
+                            && one.goal == other.goal
+                            && one.kinds == other.kinds
+                    }
+                    (Ok(Err(_)), Ok(Err(_))) => true,
+                    // A read the limit of work cuts short says nothing.
+                    _ => true,
+                }
+            },
+            "the reading gone on from a kept one is not the reading of the hypotheses"
+        );
+        made
     }
 
     /// The steps of the contents (`lang.md` 3.1, "Contents"), taken before
@@ -1182,6 +1309,7 @@ impl Decide<'_> {
                             value,
                             ty,
                             local: None,
+                            once: false,
                         },
                     );
                     scope.held = scope.held.saturating_add(1);
@@ -1192,6 +1320,7 @@ impl Decide<'_> {
                     value,
                     ty,
                     local: None,
+                    once: false,
                 }),
             }
         }
@@ -1242,6 +1371,7 @@ impl Decide<'_> {
                 value: Value::var(level),
                 ty: binder.ty.clone(),
                 local: None,
+                once: false,
             });
         }
         scope.goal = close_body(cx, &closure, &fresh, 0)?;
@@ -2693,7 +2823,7 @@ impl Decide<'_> {
         }
         let mut facts = self.held_facts(cx, scope)?;
         facts.extend(extra);
-        let first = match translate_goal(cx, levels, scope.depth, goal, &read_of(scope, &facts))? {
+        let first = match self.translate_held(cx, levels, scope, goal, &facts)? {
             Ok(found) => found,
             Err(NotInFragment::Goal(reason)) => {
                 return Ok(Refuted::Failed(
@@ -2710,7 +2840,7 @@ impl Decide<'_> {
             true => first,
             false => {
                 facts.extend(added);
-                match translate_goal(cx, levels, scope.depth, goal, &read_of(scope, &facts))? {
+                match self.translate_held(cx, levels, scope, goal, &facts)? {
                     Ok(found) => found,
                     // The second reading gave nothing, so the certificate is
                     // about the first problem and only the facts that problem
@@ -2783,7 +2913,7 @@ impl Decide<'_> {
         goal: &Value,
         facts: Facts,
     ) -> Result<Refuted, CoreError> {
-        match translate_goal(cx, levels, scope.depth, goal, &read_of(scope, &facts))? {
+        match translate_goal(cx, levels, scope.depth, goal, &read_of(scope, &facts), None)? {
             Ok(translated) => self.settle(cx, scope, goal, &translated, facts),
             Err(NotInFragment::Goal(reason)) => Ok(Refuted::Failed(
                 self.not_arithmetic(cx, scope, goal, reason)?,
@@ -2833,7 +2963,11 @@ impl Decide<'_> {
         } else {
             translated.goal.clone()
         };
-        match decide_within(&translated.problem, &hint, self.budget) {
+        let decision = match self.reads {
+            Some(reads) => reads.decide(&translated.problem, &hint, self.budget),
+            None => decide_within(&translated.problem, &hint, self.budget),
+        };
+        match decision {
             Decision::Proved(certificate) => {
                 // The checker of a certificate is the trusted side, so what is
                 // about to be stored goes through it once more.
@@ -5881,19 +6015,25 @@ pub(crate) fn is_empty_type(cx: &Cx, forced: &Value) -> bool {
 /// The problem of a goal of 3.1 under `facts`, as `translate` reads it. The
 /// goal `Empty` has nothing to negate, and its problem is the hypotheses
 /// alone (`lang.md` 3.1), numbered as the kernel numbers the problem of
-/// `Empty`.
+/// `Empty`. A reading kept of the first facts is gone on from, and left
+/// holding the reading of as many as it is given.
 fn translate_goal(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     depth: Lvl,
     goal: &Value,
     facts: &[(TermId, Value)],
+    kept: Option<(&mut translate::Kept, usize)>,
 ) -> Result<Result<Translated, NotInFragment>, CoreError> {
     let forced = force_at_with(cx, goal.clone(), 0, Unfolding::Yes)?;
+    let mut none = translate::Kept::default();
+    let kept = kept.unwrap_or((&mut none, 0));
     if is_empty_type(cx, &forced) {
-        return Ok(Ok(translate_empty(cx, levels, depth, facts)?));
+        return Ok(Ok(translate::translate_empty_kept(
+            cx, levels, depth, facts, kept,
+        )?));
     }
-    translate(cx, levels, depth, goal, facts)
+    translate::translate_kept(cx, levels, depth, goal, facts, kept)
 }
 
 /// The kind of a goal whose head is an inductive type.
@@ -6364,6 +6504,7 @@ impl Decide<'_> {
                         value,
                         ty,
                         local: None,
+                        once: false,
                     },
                 );
                 scope.held = scope.held.saturating_add(1);

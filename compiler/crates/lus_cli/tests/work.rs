@@ -148,30 +148,76 @@ fn decided(count: usize) -> String {
 
 /// The most calls each statement of [`decided`] may take, at twenty, forty,
 /// one hundred and sixty and three hundred and twenty statements. One
-/// hundred and sixty take about 340 each and three hundred and twenty about
-/// 580; twenty and forty take less than the definition of the library that
-/// takes the most, which is what the count of a run is.
+/// hundred and sixty and three hundred and twenty take about 105 each;
+/// twenty and forty take less than the definition of the library that takes
+/// the most, which is what the count of a run is.
 ///
 /// A decided hole holds the hypotheses its certificate names and the locals
 /// they mention (`lang.md` section 3), so what is stored for a statement
 /// does not grow with the function. A hole is decided under every
-/// hypothesis in scope (`lang.md` 3.1): reading each costs about a call and
-/// a half, so the work of one statement grows with the scope by that much.
-/// What it reads of one is kept: its proof and its type under the binders
-/// of the hole with the local it is, and the text of its type and whether
-/// it holds a read of a content by that local. What is read again for each
-/// hole is the proof of each hypothesis, written with what its hole was
-/// decided to: about three calls for each, where reading all of it again
-/// took about eighteen and three hundred and twenty statements took 1,930
-/// calls each.
-const CALLS_PER_HOLE: [(usize, u64); 4] = [(20, 650), (40, 450), (160, 450), (320, 650)];
+/// hypothesis in scope (`lang.md` 3.1), and what it reads of one is read
+/// once along the body: its proof and its type under the binders of the
+/// hole are kept with the local it is, and by that local the text of its
+/// type, whether it holds a read of a content, its proof written with what
+/// its hole was decided to, and its reading as a problem of 3.1. So the
+/// work of one statement does not grow with the scope. Writing the proof of
+/// each hypothesis again for each hole took about three calls for each, and
+/// three hundred and twenty statements took 580 calls each; reading all of
+/// a hypothesis again took about eighteen, and 1,930 calls each.
+const CALLS_PER_HOLE: [(usize, u64); 4] = [(20, 650), (40, 450), (160, 150), (320, 150)];
 
-/// Three hundred and twenty statements with a hole at each check, and the work of one
-/// statement grows with the hypotheses it reads and no faster.
+/// Three hundred and twenty statements with a hole at each check, and the
+/// work of one statement does not grow with the hypotheses before it.
 #[test]
 fn a_hole_costs_what_it_reads_and_not_what_the_scope_holds() {
     for (count, most) in CALLS_PER_HOLE {
         let run = check(&decided(count));
+        assert_eq!(run.codes, Vec::<String>::new(), "{count} statements");
+        let each = run.work / u64::try_from(count).unwrap_or(1);
+        assert!(
+            each <= most,
+            "{count} statements took {} calls, {each} for each",
+            run.work
+        );
+    }
+}
+
+/// A function of `count` statements that each bind a fact and ask for one
+/// more bound of `start`. A `mul` of two terms that are not literals is an
+/// atom of its own (`lang.md` 3.1), so the fact of a statement shares no
+/// atom with the goal of any hole, nor with the fact of another statement.
+fn apart(count: usize) -> String {
+    let mut text =
+        String::from("steps = function (start: u64, small: Lt(nat(start), 1000)) -> u64 {\n");
+    for at in 1..=count {
+        text.push_str(&format!(
+            "    q{at} = le_zero(n = mul(nat(start), add(nat(start), {at})));\n"
+        ));
+        text.push_str(&format!("    p{at}: Lt(nat(start), {}) = _;\n", 1000 + at));
+    }
+    text.push_str("    start\n};\n");
+    text
+}
+
+/// The most calls each statement of [`apart`] may take, at one hundred and
+/// sixty and three hundred and twenty statements. Both take about 260.
+///
+/// A hole reads every hypothesis in scope (`lang.md` 3.1), and what it
+/// reads of one is kept with its local: the hypothesis as the hole writes
+/// it, its proof written with every solution, and its reading as a problem
+/// of 3.1. Reading the value of each local and writing its proof again for
+/// each hole took about three calls for each, and three hundred and twenty
+/// statements took 1,050 calls each. Reading each type again as a problem
+/// counts no call, but it compared every atom with every other at each
+/// hole, and the same statements took two minutes where they take seconds.
+const CALLS_PER_HOLE_APART: [(usize, u64); 2] = [(160, 300), (320, 300)];
+
+/// The facts in scope that share no atom with the goal of a hole add
+/// nothing to the work of each hole: they are read once along the body.
+#[test]
+fn a_hole_costs_nothing_for_the_facts_that_share_no_atom_with_its_goal() {
+    for (count, most) in CALLS_PER_HOLE_APART {
+        let run = check(&apart(count));
         assert_eq!(run.codes, Vec::<String>::new(), "{count} statements");
         let each = run.work / u64::try_from(count).unwrap_or(1);
         assert!(

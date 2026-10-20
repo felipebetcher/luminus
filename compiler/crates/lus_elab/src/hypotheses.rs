@@ -260,11 +260,17 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
         if local.name == ctx.no_name() {
             continue;
         }
+        let text = ctx.text_of(local.name);
+        let is = crate::tokens::is_goal_form(ctx, at, &local, &defs);
+        // A hypothesis kept with its local is written from what was kept,
+        // and the value of the local is not read again for each hole.
+        if is && let Some(hypothesis) = kept_hypothesis(ctx, site, &text, (at, &local, &defs)) {
+            found.hypotheses.push(hypothesis);
+            continue;
+        }
         let Some((term, value)) = root_of(ctx, site, &local) else {
             continue;
         };
-        let text = ctx.text_of(local.name);
-        let is = crate::tokens::is_goal_form(ctx, at, &local, &defs);
         let root = Root::of(is, at, &local, &defs);
         let at = (term, &value, &local.ty);
         gather(ctx, site, &mut found, at, text, root);
@@ -720,6 +726,38 @@ fn moved(
         term,
         ty,
         kept,
+    })
+}
+
+/// The hypothesis a local is, written from what was kept with it under the
+/// binders of this hole: [`moved`] with no read of the value of the local.
+fn kept_hypothesis(
+    ctx: &mut Ctx,
+    site: &HoleSite,
+    text: &str,
+    (at, local, defs): (usize, &Local, &crate::tokens::Defs),
+) -> Option<Hypothesis> {
+    let places = site.binders.partition_point(|level| *level <= local.level);
+    let kept = crate::tokens::kept_fact(ctx, at, local, defs, places)?;
+    let term = written_under(ctx, site, &kept.value)?;
+    let ty = written_under(ctx, site, &kept.ty)?;
+    debug_assert!(
+        !crate::tokens::tried() || {
+            let left = ctx.cx().work_left();
+            let mark = ctx.cx().store().mark();
+            let same = root_of(ctx, site, local)
+                .is_none_or(|(_, value)| same_terms(ctx, site, (&value, &local.ty), (term, ty)));
+            ctx.cx().set_work(left);
+            ctx.cx_mut().store_mut().rewind(mark);
+            same
+        },
+        "what was kept of a hypothesis is not what the scope holds"
+    );
+    Some(Hypothesis {
+        text: text.to_string(),
+        term,
+        ty,
+        kept: Some(kept),
     })
 }
 
