@@ -41,6 +41,7 @@
 //! Nothing here is trusted. A term it builds has the type of its goal, and the
 //! checker reads it like any other term.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use lus_core::check::typing::{Locals, field_type_at, type_of_at};
@@ -129,6 +130,34 @@ pub struct Terms {
     /// what it computes to. One table is read one way throughout, so that two
     /// values of one run are never cut at different places.
     folded: bool,
+    /// The number each bare name already took. A name met again takes the
+    /// same one: comparing is deterministic and the leaves before that
+    /// number never change, so the first leaf it is convertible with is the
+    /// one it found.
+    named: BTreeMap<Named, u32>,
+}
+
+/// A head that is a bare name: the same name compares the same way with every
+/// leaf of a table.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Named {
+    Global(GlobalId),
+    Ctor(CtorId),
+    TypeCon(TypeConId),
+    Var(Lvl),
+}
+
+impl Named {
+    /// The name a head is, when it is a bare one.
+    fn of(value: &Value) -> Option<Named> {
+        match value {
+            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => Some(Named::Global(*id)),
+            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(Named::Var(*level)),
+            Value::Ctor(id, held) if held.is_empty() => Some(Named::Ctor(*id)),
+            Value::TypeCon(id, held) if held.is_empty() => Some(Named::TypeCon(*id)),
+            _ => None,
+        }
+    }
 }
 
 impl Terms {
@@ -242,6 +271,10 @@ impl Terms {
         value: &Value,
         kind: HeadKind,
     ) -> Result<u32, CoreError> {
+        let named = Named::of(value);
+        if let Some(number) = named.and_then(|name| self.named.get(&name)) {
+            return Ok(*number);
+        }
         let at = ConvAt {
             depth,
             mode: ConvMode::Full,
@@ -252,10 +285,17 @@ impl Terms {
                 continue;
             };
             if convert(cx, levels, at, value, &known, &mut NoSolving)?.is_equal() {
-                return Ok(u32::try_from(number).unwrap_or(u32::MAX));
+                let number = u32::try_from(number).unwrap_or(u32::MAX);
+                if let Some(name) = named {
+                    self.named.insert(name, number);
+                }
+                return Ok(number);
             }
         }
         let number = u32::try_from(self.leaves.len()).map_err(|_| CoreError::BadId)?;
+        if let Some(name) = named {
+            self.named.insert(name, number);
+        }
         let congruent = congruent_positions(cx, kind)?;
         self.leaves.push(Leaf {
             value: Some(value.clone()),
