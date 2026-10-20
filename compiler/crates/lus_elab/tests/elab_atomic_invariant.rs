@@ -310,6 +310,42 @@ fn a_call_that_runs_is_refused() {
     stands_at(&shown, "work(a = cell)");
 }
 
+/// A local function of no binder is a function value: its body runs where
+/// it is called, and such a call runs as any other does.
+#[test]
+fn a_call_of_a_local_function_of_no_binder_is_refused() {
+    let shown = fails(&format!(
+        "read = function ({}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   later = function () -> u64 {{ work(a = 1) }};\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (value = found, inside = after) = load(at = cell, inside = held);\n\
+         \x20   got = later();\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+         \x20   (value = got, mask = back)\n\
+         }};\n",
+        binders(".Atomic")
+    ));
+    assert!(shown.contains("a call that runs"), "{shown}");
+    stands_at(&shown, "later()");
+}
+
+/// Writing a local function down runs nothing, while the invariant is open
+/// too: only a call of it runs its body.
+#[test]
+fn a_local_function_written_while_the_invariant_is_open_passes() {
+    passes(&format!(
+        "read = function ({}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   later = function () -> u64 {{ work(a = 1) }};\n\
+         \x20   (value = found, inside = after) = load(at = cell, inside = held);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+         \x20   got = later();\n\
+         \x20   (value = got, mask = back)\n\
+         }};\n",
+        binders(".Atomic")
+    ));
+}
+
 /// The first statement that breaks the rule is the error, and no later one.
 #[test]
 fn only_the_first_statement_that_breaks_the_rule_is_refused() {

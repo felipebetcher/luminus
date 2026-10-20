@@ -21,6 +21,7 @@ use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::arith::problem::Problem;
 use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId};
+use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::store::{Evidence, Refutation};
 use lus_core::term::{SOME_VALUE, SortClass};
@@ -1506,7 +1507,9 @@ pub power = function (k: Nat, n: Nat, h: Le(pow2(.Succ(k)), n)) -> Le(pow2(.Succ
 
 /// The fixture with `Objective` of the prelude and two declared tokens the
 /// list of `lang.md` 3.8 names: `Stake`, which is objective, and `Access`,
-/// which is not.
+/// which is not. Both are of class `tracked`, so only the list says that a
+/// `Stake` is. They are known by name, and the elaborator's table of what
+/// the list answers is left empty: the kernel reads the list itself.
 struct Tokens {
     ar: Arith,
     objective: GlobalId,
@@ -1533,8 +1536,8 @@ fn tokens() -> Tokens {
         .fx
         .declare("Objective", former, None, GlobalKind::Extern, true);
     let signature = &mut ar.fx.b.signature;
-    signature.set_objective(stake, true);
-    signature.set_objective(access, false);
+    signature.set_known(Known::InvariantStake, Found::Global(stake));
+    signature.set_known(Known::MemoryAccess, Found::Global(access));
     signature.builtins_mut().objective = Some(objective);
     Tokens {
         ar,
@@ -1578,6 +1581,29 @@ fn a_tuple_is_objective_when_each_field_is_and_an_access_is_not() {
     let lemma = tk.ar.lemma(goal, &[], Some(Evidence::Objective));
     tk.ar.accepted(lemma);
     let mut tk = tokens();
+    let goal = tk.of_pair(tk.stake, tk.access);
+    let lemma = tk.ar.lemma(goal, &[], Some(Evidence::Objective));
+    tk.ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
+fn the_list_of_objective_types_is_the_kernels_own() {
+    // The elaborator's table says the opposite of 3.8 of both tokens. The
+    // kernel answers by the list of 3.8, so a wrong entry there does not
+    // fool it.
+    let wrong = |tk: &mut Tokens| {
+        let (stake, access) = (tk.stake, tk.access);
+        let signature = &mut tk.ar.fx.b.signature;
+        signature.set_objective(stake, false);
+        signature.set_objective(access, true);
+    };
+    let mut tk = tokens();
+    wrong(&mut tk);
+    let goal = tk.of_pair(tk.stake, tk.stake);
+    let lemma = tk.ar.lemma(goal, &[], Some(Evidence::Objective));
+    tk.ar.accepted(lemma);
+    let mut tk = tokens();
+    wrong(&mut tk);
     let goal = tk.of_pair(tk.stake, tk.access);
     let lemma = tk.ar.lemma(goal, &[], Some(Evidence::Objective));
     tk.ar.refused(lemma, Why::Evidence);

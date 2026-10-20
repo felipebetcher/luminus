@@ -206,10 +206,18 @@ impl Lowering<'_> {
         let leaves = match form {
             // What the cell gives is its address, its access and its frame
             // mark, and only the address is in the program: the slot.
-            Form::Cell(ty) => {
-                let lay = self.cell_lay(w.leaves, ty, origin)?;
-                w.one(Op::Slot(lay), origin)?
-            }
+            Form::Cell(ty) => match self.cell_lay(w.leaves, ty, origin) {
+                Ok(lay) => w.one(Op::Slot(lay), origin)?,
+                // An array whose length runs, `alloca` of `memory.lus`: a
+                // variable-length array where the cell stands, which its
+                // block frees where control leaves it, each turn of a loop
+                // included (`lang.md` 4.2 and 5).
+                Err(LowerError::NoLayout {
+                    why: NoLayout::LengthRuns(_),
+                    ..
+                }) => self.cell_of_length(w, ty, origin, rec)?,
+                Err(error) => return Err(error),
+            },
             Form::Field(at, field, _) => {
                 let found = self.field_in(w.leaves, at, field, origin)?;
                 let base = self.lower(w, at, Tail::No, rec)?;
@@ -319,6 +327,34 @@ impl Lowering<'_> {
             }) => Ok(Lay::array(Lay::Leaf(Ty::I64), 0)),
             Err(error) => Err(error),
         }
+    }
+
+    /// The cell of a local `Array(T, nat(count))` whose `count` runs: an
+    /// `alloca` of `count` cells of `T`. The count is the `u64` that the
+    /// length is the number of, lowered where the cell stands.
+    fn cell_of_length(
+        &mut self,
+        w: &mut Walk<'_>,
+        ty: TermId,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let runs = || internal(origin, "a cell whose length runs and is no `nat` of a word");
+        let store = self.cx.store();
+        let Some(Term::Array(elem, length)) = store.term(ty) else {
+            return Err(runs());
+        };
+        let count = match store.term(length) {
+            Some(Term::App(_, args)) => store.terms(args).last().copied().ok_or_else(runs)?,
+            _ => return Err(runs()),
+        };
+        let of = self.cell_lay(w.leaves, elem, origin)?;
+        let count = self.lower(w, count, Tail::No, rec)?;
+        if !w.live {
+            return Ok(Vec::new());
+        }
+        let count = one_of(count, origin)?;
+        w.one(Op::Alloca { of, count }, origin)
     }
 
     /// Where the cell of a field sits in the record the address `at` points
