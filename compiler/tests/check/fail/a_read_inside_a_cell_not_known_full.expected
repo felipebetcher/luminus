@@ -1,0 +1,8 @@
+error[LUS4005]: a read of a cell that is not full: `values[1]` is not known to be full: `access` asks a value in the cell, and it holds `content_at(cells, 1)`
+  --> compiler/tests/check/fail/a_read_inside_a_cell_not_known_full/main.lus:13:11
+   |
+13 |     got = values[1][0];   //~ ERROR LUS4005
+   |           ^^^^^^^^^^^^
+   = path: values[1]
+   = content: content_at(cells, 1)
+1 error
