@@ -722,6 +722,71 @@ pub fn repeat_of(
     Ok(number_of(cx, count.clone(), depth)?.map(|count| (elem.clone(), count, item.clone())))
 }
 
+/// A list read as it is written: a repeat of a closed count, with the
+/// writes at closed indices that `update` made over it, the last first.
+pub struct Cells {
+    /// How many cells the list has.
+    pub count: BigUint,
+    /// What each cell holds that no write reached.
+    pub item: Value,
+    /// Each write, its index and the content written, the last first.
+    pub writes: Vec<(BigUint, Value)>,
+}
+
+impl Cells {
+    /// The content at a closed index: the last write there, or the copy,
+    /// and `None` past the end, where `content_at` gives `.Uninit`.
+    pub fn at(&self, index: &BigUint) -> Option<Value> {
+        if *index >= self.count {
+            return None;
+        }
+        let written = self.writes.iter().find(|(at, _)| at == index);
+        Some(written.map_or_else(|| self.item.clone(), |(_, content)| content.clone()))
+    }
+}
+
+/// The cells of a call `update(T, c, i, v)` with `i` a closed number, over a
+/// list whose cells are read the same way, down to a repeat of a closed
+/// count (`lang.md` 2.11). No call is unfolded, so a long list with a write
+/// in it is never its cells.
+pub fn cells_of(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Cells>, CoreError> {
+    let Some(update) = cx.signature.builtins().update else {
+        return Ok(repeat_of(cx, value, depth)?.map(|(_, count, item)| Cells {
+            count,
+            item,
+            writes: Vec::new(),
+        }));
+    };
+    let mut writes = Vec::new();
+    let mut current = value.clone();
+    loop {
+        if let Some((_, count, item)) = repeat_of(cx, &current, depth)? {
+            return Ok(Some(Cells {
+                count,
+                item,
+                writes,
+            }));
+        }
+        let Value::Unfold(UnfoldHead::Global(id), spine, _) =
+            force_at_with(cx, current, depth, Unfolding::No)?
+        else {
+            return Ok(None);
+        };
+        let [Elim::App(args)] = spine.as_slice() else {
+            return Ok(None);
+        };
+        let (true, [_, under, index, content]) = (id == update, args.as_ref()) else {
+            return Ok(None);
+        };
+        let Some(index) = number_of(cx, index.clone(), depth)? else {
+            return Ok(None);
+        };
+        cx.spend()?;
+        writes.push((index, content.clone()));
+        current = under.clone();
+    }
+}
+
 // ---- eliminations ----------------------------------------------------------
 
 /// A function applied to every argument. The arguments are shared, so a
@@ -1188,29 +1253,49 @@ fn builtin_call(
             .and_then(|width| nat::pow2(&width))
             .map(Value::Nat));
     }
-    // A repeat of a closed count is kept as the call, and `length` and
-    // `content_at` read it as their bodies would, without one cell
-    // (`lang.md` 2.11).
+    // A repeat of a closed count, and writes at closed indices over one,
+    // are kept as the calls, and `length`, `content_at` and `contents` read
+    // them as their bodies would, without one cell (`lang.md` 2.11).
     if builtins.length == Some(id) {
         let [_, items] = args else {
             return Ok(None);
         };
-        return Ok(repeat_of(cx, items, depth)?.map(|(_, count, _)| Value::Nat(count)));
+        return Ok(cells_of(cx, items, depth)?.map(|cells| Value::Nat(cells.count)));
     }
     if builtins.content_at == Some(id) {
         let ([elem, cells, index], Some(uninit)) = (args, builtins.uninit) else {
             return Ok(None);
         };
-        let Some((_, count, item)) = repeat_of(cx, cells, depth)? else {
+        let Some(cells) = cells_of(cx, cells, depth)? else {
             return Ok(None);
         };
         let Some(index) = number_of(cx, index.clone(), depth)? else {
             return Ok(None);
         };
-        return Ok(Some(match index < count {
-            true => item,
-            false => Value::Ctor(uninit, Args::from(vec![elem.clone()])),
+        return Ok(Some(match cells.at(&index) {
+            Some(content) => content,
+            None => Value::Ctor(uninit, Args::from(vec![elem.clone()])),
         }));
+    }
+    if builtins.contents == Some(id) {
+        let ([elem, items], Some(content), Some(init), Some(replicate)) =
+            (args, builtins.content, builtins.init, builtins.replicate)
+        else {
+            return Ok(None);
+        };
+        let Some((_, count, item)) = repeat_of(cx, items, depth)? else {
+            return Ok(None);
+        };
+        let cell = Value::TypeCon(content, Args::from(vec![elem.clone()]));
+        let full = Value::Ctor(init, Args::from(vec![elem.clone(), item]));
+        let head = global_value(cx, replicate)?;
+        return apply_at(
+            cx,
+            head,
+            Args::from(vec![cell, Value::Nat(count), full]),
+            depth,
+        )
+        .map(Some);
     }
     // `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as
     // an `Int` (`lang.md` 2.11). The literal is the last argument: the keys

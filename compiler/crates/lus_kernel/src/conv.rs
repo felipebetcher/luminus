@@ -18,6 +18,8 @@
 //! Every comparison is a step, counted with the reductions against the one
 //! limit of an outermost `conv` (`eval::MAX_STEPS`).
 
+use std::collections::BTreeSet;
+
 use lus_core::ids::{CtorId, DecidedId, FixId, Lvl, MatchId, Origin};
 use lus_core::term::Unfold;
 use num_bigint::BigUint;
@@ -115,11 +117,13 @@ fn compare_values(
     if left.same(right) {
         return Ok(Answer::Equal);
     }
-    // Two closed repeats are compared by their calls in either mode: their
-    // types and copies are compared in full, which costs what they are and
+    // Two closed repeats, or writes at closed indices over them, are
+    // compared by their calls in either mode: their types, copies and
+    // contents written are compared in full, which costs what they are and
     // not what their cells would. A list built from a repeat, as `rep_cells`
-    // builds one, then stops at it and does not peel its cells.
-    if let Some(answer) = repeats(kernel, depth, left, right)? {
+    // builds one, then stops at it and does not peel its cells. Here the
+    // calls are read as they stand, and nothing is unfolded to find them.
+    if let Some(answer) = repeats(kernel, depth, left, right, false)? {
         return Ok(answer);
     }
     let one_call = same_call(kernel, left, right);
@@ -169,12 +173,13 @@ fn compare_values(
                 }
                 kernel.cache.levels.truncate(mark);
             }
-            // A closed repeat is read off its call, and unfolded only when
-            // the other side is no closed repeat.
-            let heads = [kernel.signature.builtins().replicate];
+            // A list kept as calls is read off them, and unfolded only when
+            // the other side is no such list.
+            let builtins = kernel.signature.builtins();
+            let heads = [builtins.replicate, builtins.update];
             let left = eval::whnf_to(kernel, left, &heads)?;
             let right = eval::whnf_to(kernel, right, &heads)?;
-            if let Some(answer) = repeats(kernel, depth, &left, &right)? {
+            if let Some(answer) = repeats(kernel, depth, &left, &right, true)? {
                 return Ok(answer);
             }
             let left = unfold_repeat(kernel, left)?;
@@ -193,66 +198,93 @@ fn compare_values(
     }
 }
 
-/// The type, the count and the copy of `value` when it is a call of
-/// `replicate` with a closed count.
-fn closed_repeat(kernel: &mut Kernel, value: &Value) -> Result<Option<Repeat>, Refusal> {
-    let ValueKind::Global(id, spine) = value.kind() else {
-        return Ok(None);
-    };
-    if kernel.signature.builtins().replicate != Some(*id) {
-        return Ok(None);
-    }
-    let [Elim::App(args)] = spine.as_slice() else {
-        return Ok(None);
-    };
-    let [of, count, item] = args.as_slice() else {
-        return Ok(None);
-    };
-    Ok(eval::closed_number(kernel, count)?.map(|count| Repeat {
-        of: of.clone(),
-        count,
-        item: item.clone(),
-    }))
-}
-
-/// `replicate(T, n, e)` with a closed `n`.
-struct Repeat {
-    of: Value,
-    count: BigUint,
-    item: Value,
-}
-
-/// Two closed repeats compared by their calls, never by their cells
-/// (`lang.md` 2.11): different where their counts are, and otherwise equal
-/// where their types are and, past a count of zero, their copies. `None`
-/// when either side is no closed repeat.
+/// Two lists kept as calls, closed repeats under writes at closed indices,
+/// compared by their calls and never by their cells (`lang.md` 2.11).
+/// Different where their counts are. Otherwise equal where their types
+/// are and, below the count, their contents at each index either side
+/// wrote, and their copies where some index is written on neither side:
+/// cell by cell that is every cell, each read in one step. `None` when
+/// either side is no such list, or a write of a type that is not the
+/// repeat's own, where the cells are compared as they are. `read` says
+/// whether the lists under the writes are read by `whnf_to`.
 fn repeats(
     kernel: &mut Kernel,
     depth: Lvl,
     left: &Value,
     right: &Value,
+    read: bool,
 ) -> Result<Option<Answer>, Refusal> {
-    let Some(one) = closed_repeat(kernel, left)? else {
+    let Some(one) = eval::kept_list(kernel, left, read)? else {
         return Ok(None);
     };
-    let Some(other) = closed_repeat(kernel, right)? else {
+    let Some(other) = eval::kept_list(kernel, right, read)? else {
         return Ok(None);
     };
     if one.count != other.count {
         return Ok(Some(Answer::Different));
     }
+    // Each cell of a written list is a `.Cons` of `Content(T)` of the
+    // write that made it, so those types are the repeat's on each side.
+    for kept in [&one, &other] {
+        if !writes_fit(kernel, depth, kept)? {
+            return Ok(None);
+        }
+    }
     let types = compare(kernel, depth, &one.of, &other.of, Mode::Unfold)?;
     if types != Answer::Equal || one.count == BigUint::ZERO {
         return Ok(Some(types));
     }
+    let written: BTreeSet<&BigUint> = one
+        .writes
+        .iter()
+        .chain(&other.writes)
+        .map(|(_, index, _)| index)
+        .filter(|index| **index < one.count)
+        .collect();
+    for index in &written {
+        let found = compare(
+            kernel,
+            depth,
+            one.below(index),
+            other.below(index),
+            Mode::Unfold,
+        )?;
+        if found != Answer::Equal {
+            return Ok(Some(found));
+        }
+    }
+    if BigUint::from(written.len()) == one.count {
+        return Ok(Some(Answer::Equal));
+    }
     compare(kernel, depth, &one.item, &other.item, Mode::Unfold).map(Some)
 }
 
+/// True when every write of `kept` is of `Content(T)` with that type the
+/// type of the repeat it is over.
+fn writes_fit(kernel: &mut Kernel, depth: Lvl, kept: &eval::Kept) -> Result<bool, Refusal> {
+    if kept.writes.is_empty() {
+        return Ok(true);
+    }
+    let Some(content) = kernel.signature.builtins().content else {
+        return Ok(false);
+    };
+    for (of, _, _) in &kept.writes {
+        let cell = Value::new(ValueKind::TypeCon(content, vec![of.clone()]));
+        if compare(kernel, depth, &cell, &kept.of, Mode::Unfold)? != Answer::Equal {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// `value` in weak head normal form, when `whnf_to` left it at a call of
-/// `replicate`: any other value is in that form already.
+/// `replicate` or `update`: any other value is in that form already.
 fn unfold_repeat(kernel: &mut Kernel, value: Value) -> Result<Value, Refusal> {
+    let builtins = kernel.signature.builtins();
     match value.kind() {
-        ValueKind::Global(id, _) if kernel.signature.builtins().replicate == Some(*id) => {
+        ValueKind::Global(id, _)
+            if builtins.replicate == Some(*id) || builtins.update == Some(*id) =>
+        {
             whnf(kernel, &value)
         }
         _ => Ok(value),
