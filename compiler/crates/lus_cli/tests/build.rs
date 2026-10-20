@@ -515,11 +515,14 @@ fn a_program_where_no_thread_can_be_made_ends_as_it_does_with_threads() {
     }
 }
 
-/// The programs that hold an array of more leaves than a value lists in a
+/// The programs that hold a value of more leaves than a value lists in a
 /// slot of the frame and move it by `memcpy` (`lang.md` 5).
 const HELD: &[&str] = &[
     "held_argument",
     "held_copy",
+    "held_cycle",
+    "held_elided",
+    "held_record",
     "held_repeat",
     "held_result",
     "held_state",
@@ -700,37 +703,6 @@ fn the_two_roots_name_no_module_twice_and_no_module_main() {
     let both: Vec<&String> = std.intersection(&examples).collect();
     assert!(both.is_empty(), "{both:?}");
     assert!(!std.contains("main") && !examples.contains("main"));
-}
-
-/// A value outside a cell holds at most 4096 leaves. An array past it is
-/// held in a slot of the frame (`lang.md` 5), but a record of two arrays of
-/// 3000 words is not: each array is a value, and the record lists 6000
-/// leaves. That is a limit of the compiler, LUS9002 of `lang.md` 8, and the
-/// error names the limit; it is not LUS9001, which says that something is
-/// not built yet.
-#[test]
-fn a_value_of_more_leaves_than_the_compiler_lowers_is_a_limit() {
-    let dir = scratch("too_many_leaves");
-    let main = dir.join("main.lus");
-    fs::write(
-        &main,
-        "(Host) = std.effects;\n\
-         first = function (xs: (a: Array(u64, 3000), b: Array(u64, 3000))) -> u64 {\n    \
-             7\n\
-         };\n\
-         pub main = function (host: Host) -> (host) {\n    \
-             y = first(xs = (a = [0; 3000], b = [1; 3000]));\n\
-         };\n",
-    )
-    .unwrap_or_else(|error| panic!("cannot write main.lus: {error}"));
-    let std = std_arg();
-    let out = dir.join("too_many_leaves").to_string_lossy().into_owned();
-    let main = main.to_string_lossy().into_owned();
-    let (status, _, err) = call(&["build", "--root", &std, "-o", &out, &main]);
-    assert_eq!(status, 1, "{err}");
-    assert_eq!(first_code(&err), "LUS9002", "{err}");
-    assert!(err.contains("more than 4096 leaves"), "{err}");
-    assert!(!err.contains("LUS9001"), "{err}");
 }
 
 #[test]

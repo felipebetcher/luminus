@@ -1,0 +1,6 @@
+an array made in the caller's slot holds its words
+the copy has the word written
+and the others it was made with
+a local written after it is filled is a copy of its own
+and the array it was filled from keeps its words
+exit 0
