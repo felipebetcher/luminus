@@ -1237,7 +1237,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 4.9 Ghost state
 
-**Ghost state is an algebra.** What is trusted is six externs over any algebra. `Law` is a record of the library over them, so a new kind of ghost state adds nothing to trust. It is the ghost state of Iris. The model has three instances of it and not the algebra in general: a count of handles, a token held once, and the stake.
+**Ghost state is an algebra.** What is trusted is six externs over any algebra. `Law` is a record of the library over them, so a new kind of ghost state adds nothing to trust. It is the ghost state of Iris. The model has three instances of it and not the algebra in general: a count of handles, a token held once, and the stake. Rejected: `Token(name, value)` and `Law(name)` built in, as first proposed, which make each kind of ghost state a part of what is trusted.
 
 **`valid` owes that what it gives is objective.** An `Own` is objective, so it goes to any thread as it is: in a content, or under any stamp. `valid` gives `algebra.Valid(value)` to whoever holds the `Own`. With an algebra whose `Valid` is an `In(v)`, a thread that has not seen `v` would get the fact that it has. So the fact that comes out has to be true at every view, and `valid` owes `Objective(algebra.Valid(value))`.
 
@@ -1257,7 +1257,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`step` and `trade.use` give a tuple, `(get: Get)`.** A token that is found has no name, and no expression names it, so a body could not give a bare `Get` as its value. A field of a result of class `tracked` is found where the body ends (2.5). Rejected: a bare `Get` as the result, which no body could give.
 
-**A `Trade` shows the depth of what it keeps.** A `Trade` is a closure in erased code, so it counts in the depth of a type (3.6). Its kept part is not in its type, so a parameter of the `Trade` bounds it, which `trade.make` owes, and the depth is read off the type.
+**A `Trade` shows the depth of what it keeps.** A `Trade` is a closure in erased code, so it counts in the depth of a type (3.6). Its kept part is not in its type, so a parameter of the `Trade` bounds it, which `trade.make` owes, and the depth is read off the type. Rejected: leaving the kept part out of the depth. The model says it need not count, but no `Trade` of the model has a function that takes a mask, so the stricter rule stays.
 
 **"At most `bound`" is written `Lt(depth(Kept), .Succ(bound))`, and `bound` has the default 0.** `Lt(depth(P), level)` is the one goal form over a depth (3.6), so `trade.make` states its premise in it, and no second form is added. `bound` is 0 where it is not written, in `trade.make` as in the type `Trade(Give, Get)`: most kept parts reach no `Mask`. Where the kept part holds cells of a type parameter, as in `lend` of `vec.lus`, the bound is the depth of that type, written once in the `Trade`; `lend` does not ask its `T` to be flat, since an element that holds a `Mask` is as much a cell to lend as any other. Rejected: a second goal form over a depth.
 
@@ -1299,7 +1299,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The order is a key.** It chooses the instruction (5), so it is closed at every call.
 
-**Every instruction takes the `Mask` of its thread.** The `thread` of a signature is an erased binder, and nothing else ties it to the thread that runs. Without the `Mask` a `Pending(P, other)` sent to another thread could be fenced there, and `released_view` could give this thread the `In` of what another released. A thread holds one `Mask`, so the token is the thread.
+**Every instruction takes the `Mask` of its thread.** The `thread` of a signature is an erased binder, and nothing else ties it to the thread that runs. Without the `Mask` a `Pending(P, other)` sent to another thread could be fenced there, and `released_view` could give this thread the `In` of what another released. A thread holds one `Mask`, so the token is the thread. Rejected: instructions that take no `Mask`, as first proposed.
 
 **What an instruction gives by its order is a named former.** `Did`, `Carries`, `Acquired` and `Exchanged` are each a `match` on a key, written once and named in the signatures of five instructions, and a tracked function that takes the outcome of a compare and exchange apart names `Exchanged` in its own signature. Rejected: the `match` written again in each signature.
 
