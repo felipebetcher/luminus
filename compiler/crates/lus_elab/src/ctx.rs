@@ -665,9 +665,11 @@ pub struct Checkpoint {
     /// The requests that wait are taken out when they are answered, so they
     /// are kept whole.
     requests: Vec<crate::tokens::Request>,
+    /// The calls whose proof of `Full` or unit binder waits are taken out
+    /// when they are decided, so they are kept whole too.
+    pending_full: Vec<(crate::call::Applied, Origin)>,
+    pending_units: Vec<(Value, Value, Origin)>,
     /// The locals with an address go with the locals.
-    pending_full: usize,
-    pending_units: usize,
     memory: crate::memory::State,
 }
 
@@ -3638,8 +3640,8 @@ impl<'s> Ctx<'s> {
             absent: self.absent.clone(),
             replaced: self.replaced.len(),
             requests: self.requests.clone(),
-            pending_full: self.pending_full.len(),
-            pending_units: self.pending_units.len(),
+            pending_full: self.pending_full.clone(),
+            pending_units: self.pending_units.clone(),
             memory: self.memory.clone(),
         }
     }
@@ -3709,8 +3711,8 @@ impl<'s> Ctx<'s> {
             memory,
         } = checkpoint;
         self.requests = requests;
-        self.pending_full.truncate(pending_full);
-        self.pending_units.truncate(pending_units);
+        self.pending_full = pending_full;
+        self.pending_units = pending_units;
         self.memory = memory;
         // A term or an unknown that what is kept names is handed out again.
         self.hole_reads.clear();

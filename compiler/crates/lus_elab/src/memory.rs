@@ -270,12 +270,21 @@ pub fn sized_meta(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<(Ter
     else {
         return Ok(None);
     };
-    let (list, list_value) = ctx.fresh_meta(ty, origin)?;
-    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
-    let long = applied(ctx, length, vec![cell, list_value.clone()])?;
-    let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
-    let fact = Value::TypeCon(eq, Rc::from(vec![nat, long, parts.1.clone()]));
-    let (proof, proof_value) = ctx.fresh_meta(&fact, origin)?;
+    // Both stand in an erased position, also in the body of a function
+    // that does not run, where the position says nothing: the proof is a
+    // hole decided at the end of the definition.
+    let was = ctx.set_erased(ErasedAs::Argument);
+    let made: Elab<_> = (|ctx: &mut Ctx| {
+        let (list, list_value) = ctx.fresh_meta(ty, origin)?;
+        let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
+        let long = applied(ctx, length, vec![cell, list_value.clone()])?;
+        let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
+        let fact = Value::TypeCon(eq, Rc::from(vec![nat, long, parts.1.clone()]));
+        let (proof, proof_value) = ctx.fresh_meta(&fact, origin)?;
+        Ok((list, list_value, proof, proof_value, fact))
+    })(ctx);
+    ctx.set_position(was);
+    let (list, list_value, proof, proof_value, fact) = made?;
     ctx.hole_for_left_out(&proof_value, &fact, origin)?;
     let form = ctx.cx_mut().store_mut().add_form(Form::Sized(list, proof));
     let term = ctx.add(Term::Form(form), origin);

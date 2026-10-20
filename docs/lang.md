@@ -4447,8 +4447,11 @@ what it reads and nothing else of the scope.
   that the type of one of these mentions, and so on. They keep the order of
   the scope. A local is mentioned when the term, computed, still names it. A
   local that a branch defined (section 2.6) is read as its definition and is
-  no binder. A hole whose goal and hypotheses mention no local is the term
-  alone, applied to nothing.
+  no binder. A proof bound in a block is no binder either: a hypothesis that
+  is one is its value under the type its binding declares, `let h: P = v;
+  h` in the term, so whoever checks it reads `P` as the checker did and not
+  the type `v` alone has. A hole whose goal and hypotheses mention no local
+  is the term alone, applied to nothing.
 - **Who checks it** reads a certificate of 3.1 once, over the binders of
   the goal, the type of each hypothesis under the same binders, and the
   certificate against those. It finds the goal a type once too, over its
