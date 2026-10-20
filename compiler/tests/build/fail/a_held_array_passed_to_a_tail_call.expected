@@ -1,0 +1,7 @@
+error[LUS9001]: this compiler cannot check this yet: a call in tail position inside a recursion cycle that takes an array of more than 4096 leaves, held in the frame the call ends: keep the array in a cell and pass its address
+  --> compiler/tests/build/fail/a_held_array_passed_to_a_tail_call/main.lus:11:15
+   |
+11 |         .No { down(values = [n; 5000], n = n - 1) }   //~ ERROR LUS9001
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = what: a call in tail position inside a recursion cycle that takes an array of more than 4096 leaves, held in the frame the call ends: keep the array in a cell and pass its address
+1 error
