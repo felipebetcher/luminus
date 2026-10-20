@@ -167,7 +167,19 @@ fn a_tuple_type_where_a_value_is_expected_is_an_error() {
     assert_eq!(out.codes(), vec!["LUS2023"]);
     assert_eq!(
         out.field("reason"),
-        vec!["a tuple value writes a runtime field as `name = value`"]
+        vec!["a tuple value writes a field as `name = value`"]
+    );
+}
+
+#[test]
+fn a_tuple_value_where_a_type_is_expected_is_an_error() {
+    // A tuple type names its fields, so `(u64, u64)` where a type is asked
+    // is a tuple value (`lang.md` 2.13).
+    let out = written("pub f = function (x: u64) -> u64 { p: (u64, u64) = (a = x, b = x); x };\n");
+    assert_eq!(out.codes(), vec!["LUS2036"]);
+    assert_eq!(
+        out.field("reason"),
+        vec!["a tuple type names its fields: `(a: u64, b: u64)`"]
     );
 }
 
