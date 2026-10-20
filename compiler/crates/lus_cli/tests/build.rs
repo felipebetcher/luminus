@@ -738,3 +738,34 @@ fn an_extern_of_a_file_of_the_program_named_like_one_of_the_library_is_its_own()
     assert_eq!(status, 0, "{err}");
     assert_ne!(first_code(&err), "LUS9003", "{err}");
 }
+
+/// The lines of the body of the function of that name in the IR.
+fn body_of<'a>(ir: &'a str, function: &str) -> Vec<&'a str> {
+    let wanted = format!("@f.main_d{function}(");
+    ir.lines()
+        .skip_while(|line| !(line.starts_with("define ") && line.contains(&wanted)))
+        .skip(1)
+        .take_while(|line| *line != "}")
+        .collect()
+}
+
+#[test]
+fn a_call_in_tail_position_after_the_cells_of_its_frame_is_a_jump() {
+    require_clang();
+    let dir = scratch("held-cycle-ir");
+    let ir = ir_of(&dir, "held_cycle", true);
+    // The cell of `values` in `pong` ends before the call to `ping`, which
+    // passes a new array: the call comes after every cell of the frame has
+    // ended, so it is a jump (`lang.md` 2.10, 2.14).
+    for (function, callee) in [("pong", "ping"), ("ping", "pong")] {
+        let callee = format!("@f.main_d{callee}(");
+        let calls: Vec<&str> = body_of(&ir, function)
+            .into_iter()
+            .filter(|line| line.contains(" call ") && line.contains(&callee))
+            .collect();
+        assert!(!calls.is_empty(), "{function} calls no {callee} in\n{ir}");
+        for call in calls {
+            assert!(call.contains("musttail call"), "{function}: {call}");
+        }
+    }
+}
