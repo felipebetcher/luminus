@@ -6140,18 +6140,24 @@ runs is C99's variable-length array:
 
 ```
 pub extern alloca: function (T: 1 Type, count: u64)
-    -> (at: Ref(Array(T, nat(count))), access: Access(at, [.Uninit; nat(count)]));
+    -> (at: Ref(Array(T, nat(count))), access: Access(at, .Uninit));
 ```
 
-The cell it gives is the cell of a local with an address (section 2.10)
-whose length runs. It comes with its whole access and with no `Alloc`:
-nothing frees it. It ends at the `}` of the block that called `alloca`, as
-the cell of a local does and under the same conditions: there the access has
-to be whole and in scope (LUS4019), and the content `.Uninit` or of class
-`*` (LUS4006). The end uses the access. The address may outlive the cell, as
-any `Ref` may. `alloca` inside a loop body is an error (LUS4014): the frame
-would grow at every turn. The block that calls `alloca` saves the stack
-pointer and restores it at its `}` (section 5).
+A call of `alloca` in code that runs is the cell of a local with an address
+(section 2.10) of type `Array(T, nat(count))`, whose length runs: the
+checker writes the call as that cell, so no call of `alloca` runs. The cell
+is bound in front of the statement the call stands in, as a call that is no
+term is (section 2.7), and its scope is the rest of the block. What the call
+gives is the address and the whole access of the cell, empty, which 2.10
+reads as `[.Uninit; nat(count)]` where that is asked; the frame mark stays
+with the cell. There is no `Alloc`: nothing frees it. It ends at the `}` of
+that block, as the cell of a local does and under the same conditions: there
+the access has to be whole and in scope (LUS4019), and the content `.Uninit`
+or of class `*` (LUS4006). The end uses the access. The address may outlive
+the cell, as any `Ref` may. In a loop body the cell ends at the end of each
+turn, before `self(...)`, as the cell of any block of the body does. The
+block saves the stack pointer where the cell starts and restores it at its
+`}` (section 5), so the frame does not grow from turn to turn.
 
 **C's memory.** `libc` is the identity of memory that C allocated and that
 C's `free` takes back. Nothing allocates in it from Luminus, so it has a
@@ -8796,6 +8802,16 @@ definition and every tracked function. After that:
   nothing loads or stores through it, since no access to it is left. A field
   path on a record in a register is a register or a move. Taking a record
   apart and putting it back produce nothing;
+- an array value of more than 4096 leaves is held in memory: its leaf is the
+  address of a slot of the frame that holds it. A read of it from a cell is
+  a new slot and a `memcpy` into it, a write of it into a cell a `memcpy`
+  from its slot, and a call passes the address. Nothing writes the slot after
+  the instruction that makes it. A function gives one back only in the cell
+  of a parameter given back in place (below), and a function value gives
+  none back. The state of a `loop`, an argument of a tail call that is a
+  jump, a thread's state and result, and a read or a write of a register
+  hold none (LUS9001); a field of a type of two constructors or more and a
+  constant hold none either (LUS9002);
 - a parameter in the program that the result names, a bare name after `->`,
   is given back in place: in registers when it has at most two words,
   through its address when it has more. Nobody else sees a value used once
@@ -8816,8 +8832,8 @@ definition and every tracked function. After that:
   produce nothing;
 - `[e; n]` in the program is a loop of `n` stores of `e`, and a call of
   `memset` where `e` is a literal whose bytes are one byte. It is written
-  into the cell it fills, so it may hold more leaves than a value holds.
-  `[.Uninit; n]` is nothing;
+  into the cell it fills, or, as a value of more than 4096 leaves, into a new
+  slot of the frame. `[.Uninit; n]` is nothing;
 - a function value is a code address. A lambda (section 2.5) is a closed
   top-level function and its value is the address of that function; there is
   no struct of captures, and nothing is allocated;
@@ -8847,9 +8863,11 @@ definition and every tracked function. After that:
   symbol of its own: the C name is the symbol;
 - `device.read` is one volatile load for each leaf of its type, and
   `device.write` one volatile store for each (section 4.2);
-- `alloca` is a variable-length array. The block that contains it saves the
-  stack pointer where it starts and restores it at its `}`, so the cells end
-  with the block, as the cell of a local does (section 4.2);
+- `alloca` is a variable-length array: the cell of a local whose length
+  runs. The block that contains it saves the stack pointer where the cell
+  starts and restores it at its `}`, in a loop body at the end of each turn,
+  so the cells end with the block, as the cell of a local does (section
+  4.2);
 - an atomic instruction of `atomic.lus` is the instruction of the target for
   its order (section 4.10), on the cell of a `u64` at its address. `share`
   and `unshare` are tracked functions, so an atomic cell has the layout of
@@ -9262,7 +9280,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4011 | retired | Was "a `mut` leaves with a content it did not promise". The content a cell is left with is in the access the function gives back (section 2.10). |
 | LUS4012 | retired | Was "a cell is used while it is lent". A cell is used through its access, and an access that went away is LUS4018. |
 | LUS4013 | retired | Was "a stack address or a lend of a local leaves its frame". The access to the cell of a local ends at its `}` (section 2.10): LUS4018 and LUS4019. |
-| LUS4014 | `alloca` inside a loop body | The `alloca` and the loop. |
+| LUS4014 | retired | Was "`alloca` inside a loop body". The cell of an `alloca` ends at the `}` of its block, in a loop body at the end of each turn, so the frame does not grow (section 4.2). |
 | LUS4015 | retired | Was "a lend of something that is not a cell of the right kind". `.ref` of what is no place is LUS2038. |
 | LUS4016 | the `U` of a `mut` does not fit the cell | A write `mut x = e` on a local with no address whose `e` has another layout than the local: the two types, "`U` does not fit the cell of `T`" (section 2.10). |
 | LUS4017 | retired | Was "a lend type names no cell where it must". There are no lend types (section 2.10). |

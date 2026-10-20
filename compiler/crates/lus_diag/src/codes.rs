@@ -189,8 +189,6 @@ codes! {
     /// Two addresses, or two indices of one array, that the checker proves
     /// neither the same nor apart.
     INDICES_NEITHER_EQUAL_NOR_APART = 4008, "two addresses neither the same nor apart";
-    /// An `alloca` whose block is a loop body.
-    ALLOCA_IN_A_LOOP = 4014, "`alloca` inside a loop body";
     /// A write `mut x = e` on a local with no address whose `e` has another
     /// layout than the local.
     MUT_TYPE_DOES_NOT_FIT = 4016, "the `U` of a `mut` does not fit the cell";
@@ -276,8 +274,8 @@ codes! {
 /// in the table of `lang.md` section 8, marked retired, and no constant may
 /// take its number again.
 pub const RETIRED: &[u16] = &[
-    6, 1001, 1008, 2004, 2005, 2007, 3004, 4007, 4009, 4010, 4011, 4012, 4013, 4015, 4017, 6003,
-    6007, 9004,
+    6, 1001, 1008, 2004, 2005, 2007, 3004, 4007, 4009, 4010, 4011, 4012, 4013, 4014, 4015, 4017,
+    6003, 6007, 9004,
 ];
 
 /// The "Error" column of the row of a retired code.
