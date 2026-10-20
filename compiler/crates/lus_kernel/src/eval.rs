@@ -1206,7 +1206,14 @@ fn subst_env(kernel: &mut Kernel, work: &mut Substitution<'_>, env: &Env) -> Res
 /// eliminations run as far as the rules of evaluation go. More than
 /// `MAX_STEPS` steps refuse with `Why::Limit`.
 pub fn whnf(kernel: &mut Kernel, value: &Value) -> Result<Value, Refusal> {
-    whnf_to(kernel, value, &[])
+    // A value and what `whnf` reads never change, so the form found is kept
+    // with the value: a value asked again costs nothing.
+    if let Some(known) = value.known_normal() {
+        return Ok(known);
+    }
+    let found = whnf_to(kernel, value, &[])?;
+    value.keep_normal(&found);
+    Ok(found)
 }
 
 /// The head of `value` unfolded as `whnf` unfolds it, but no further than
