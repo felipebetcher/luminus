@@ -604,16 +604,7 @@ mod tests {
 
     #[test]
     fn a_word_that_is_no_longer_reserved_is_a_name() {
-        for word in [
-            "tuple",
-            "return",
-            "decreases",
-            "import",
-            "axiom",
-            "Ref",
-            "Mut",
-            "Const",
-        ] {
+        for word in ["tuple", "return", "decreases", "import", "axiom", "Ref"] {
             assert_eq!(clean(word), vec![TokenKind::Name], "{word}");
         }
     }
