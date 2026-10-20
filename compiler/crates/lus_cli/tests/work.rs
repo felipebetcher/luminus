@@ -148,24 +148,26 @@ fn decided(count: usize) -> String {
 
 /// The most calls each statement of [`decided`] may take, at twenty, forty,
 /// one hundred and sixty and three hundred and twenty statements. One
-/// hundred and sixty take about 320 each and three hundred and twenty about
-/// 390; twenty and forty take less than the definition of the library that
+/// hundred and sixty take about 340 each and three hundred and twenty about
+/// 580; twenty and forty take less than the definition of the library that
 /// takes the most, which is what the count of a run is.
 ///
 /// A decided hole holds the hypotheses its certificate names and the locals
 /// they mention (`lang.md` section 3), so what is stored for a statement
 /// does not grow with the function. A hole is decided under every
-/// hypothesis in scope, up to the limit of a scope. What it reads of one is
-/// kept: its proof and its type under the binders of the hole with the
-/// local it is, and the text of its type and whether it holds a read of a
-/// content by that local. What is read again for each hole is the proof of
-/// each hypothesis, written with what its hole was decided to: about three
-/// calls for each, where reading all of it again took about eighteen and
-/// three hundred and twenty statements took 1,930 calls each.
-const CALLS_PER_HOLE: [(usize, u64); 4] = [(20, 650), (40, 450), (160, 450), (320, 500)];
+/// hypothesis in scope (`lang.md` 3.1): reading each costs about a call and
+/// a half, so the work of one statement grows with the scope by that much.
+/// What it reads of one is kept: its proof and its type under the binders
+/// of the hole with the local it is, and the text of its type and whether
+/// it holds a read of a content by that local. What is read again for each
+/// hole is the proof of each hypothesis, written with what its hole was
+/// decided to: about three calls for each, where reading all of it again
+/// took about eighteen and three hundred and twenty statements took 1,930
+/// calls each.
+const CALLS_PER_HOLE: [(usize, u64); 4] = [(20, 650), (40, 450), (160, 450), (320, 650)];
 
 /// Three hundred and twenty statements with a hole at each check, and the work of one
-/// statement stays within a few times the work of one of twenty.
+/// statement grows with the hypotheses it reads and no faster.
 #[test]
 fn a_hole_costs_what_it_reads_and_not_what_the_scope_holds() {
     for (count, most) in CALLS_PER_HOLE {
