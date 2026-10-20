@@ -1305,3 +1305,77 @@ fn a_proof_bound_in_a_block_is_read_by_its_declared_type() {
          };\n",
     );
 }
+
+/// A field of a value held at `0` is held at `0` too, and is no name in
+/// hand (rule 5 of `lang.md` 1.3, and 2.10): the cells of an array in it
+/// are not known full, whether the checker takes the value apart for a cut
+/// or the program matches on it.
+#[test]
+fn a_field_of_a_value_held_at_zero_is_not_in_hand() {
+    let cut = lus_testkit::with_big_stack(|| {
+        codes_over_the_library(
+            "field_of_zero_cut",
+            "memory = std.memory;\n\
+             (Ref, Access) = std.memory;\n\
+             Buf = type { pub Buf(cap: u64, data: Array(u64, 4)) };\n\
+             demo = function (p: Ref(Buf), held: 0 Buf, access: Access(p, held)) -> (access, got: u64) {\n\
+             \x20   a = p.data.ref;\n\
+             \x20   (got = g) = memory.read(at = a);\n\
+             \x20   (got = 0)\n\
+             };\n",
+        )
+    });
+    assert_eq!(cut, vec!["LUS4005".to_string()]);
+    let matched = lus_testkit::with_big_stack(|| {
+        codes_over_the_library(
+            "field_of_zero_match",
+            "Buf = type { pub Buf(cap: u64, data: Array(u64, 4)) };\n\
+             demo = function (held: 0 Buf) -> u64 {\n\
+             \x20   match held {\n\
+             \x20       .Buf(cap, data) {\n\
+             \x20           f: Filled(data) = _;\n\
+             \x20           0\n\
+             \x20       }\n\
+             \x20   }\n\
+             };\n",
+        )
+    });
+    assert_eq!(matched, vec!["LUS4005".to_string()]);
+}
+
+/// A goal waits on an unknown only when it reads one: in itself, or in the
+/// type of a binder it mentions. A local whose type still holds an unknown
+/// holds back no goal that does not read it (`lang.md` 4.6).
+#[test]
+fn a_goal_waits_only_on_an_unknown_it_reads() {
+    accepted_over_the_library(
+        "goal_waits_on_what_it_reads",
+        "(Ref, Access) = std.memory;\n\
+         pick = function (T: * Type, n: u64) -> Option(T) { match n == 0 { .Yes { .None } .No { .None } } };\n\
+         take = function (o: u64, k: u64) -> u64 { k };\n\
+         get = function (v: Ref(u64), w: Ref(u64), same: Eq(v, w), x: 0 u64, access: Access(w, x), n: u64)\n\
+         \x20   -> (y: u64, access: Access(w, x)) {\n\
+         \x20   .Some(value = got) = pick(n) else { .None { (y = 0) } };\n\
+         \x20   y = v.deref;\n\
+         \x20   z = take(o = got, k = y);\n\
+         \x20   (y = z)\n\
+         };\n",
+    );
+}
+
+/// The body of a function that calls itself is a function's body when the
+/// checker reads it with a fuel: a call in it that binds in front of its
+/// statement stands in code, not at the top level (`lang.md` 2.2 and 2.14).
+#[test]
+fn a_call_in_the_body_of_a_recursive_function_stands_in_code() {
+    accepted_over_the_library(
+        "call_in_a_recursive_body",
+        "(Ref) = std.memory;\n\
+         last = function (values: Array(u64, 2)) -> u64 { values[1] };\n\
+         down: function (n: u64, values: Array(u64, 2)) -> u64;\n\
+         down = function (n: u64, values: Array(u64, 2)) -> u64 {\n\
+         \x20   .Yes = n == 0 else { .No { down(n = n - 1, values) } };\n\
+         \x20   last(values)\n\
+         };\n",
+    );
+}

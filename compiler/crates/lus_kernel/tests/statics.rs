@@ -347,24 +347,24 @@ pub main = function (host: Host) -> (host) {
 };
 ";
 
-/// `main` is lent a record that is in no cell of static memory, and cuts
+/// `main` is given a record that is in no cell of static memory, and cuts
 /// the access to it the same way.
 const LEAVES_OUTSIDE: &str = "\
-extern lend: function () -> (at: Ref(Pair), access: Access(at, .Pair(left = 1, right = 2)));
+extern give: function () -> (at: Ref(Pair), access: Access(at, .Pair(left = 1, right = 2)));
 
 pub main = function (host: Host) -> (host) {
-    (at) = lend();
+    (at) = give();
     mut at.left = 9;
 };
 ";
 
-/// `main` is lent a cell that is no cell of static memory, and keeps the
+/// `main` is given a cell that is no cell of static memory, and keeps the
 /// access to it.
 const LEAVES_A_CELL_OUTSIDE: &str = "\
-extern lend: function () -> (at: Ref(u64), access: Access(at, 7));
+extern give: function () -> (at: Ref(u64), access: Access(at, 7));
 
 pub main = function (host: Host) -> (host) {
-    (at) = lend();
+    (at) = give();
 };
 ";
 

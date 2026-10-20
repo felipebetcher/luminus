@@ -1223,6 +1223,15 @@ impl<'s> Ctx<'s> {
         }
     }
 
+    /// Takes the innermost local out of the program and out of hand: a
+    /// field of a value held at `0` (rule 5 of `lang.md` 1.3, and 2.10).
+    pub fn hold_out_of_hand(&mut self) {
+        if let Some(local) = self.locals.last_mut() {
+            local.in_program = false;
+            local.in_hand = false;
+        }
+    }
+
     /// Marks the innermost local as a constant of that value as written
     /// (`lang.md` 2.15).
     pub fn mark_constant(&mut self, written: Value) {
@@ -3155,14 +3164,18 @@ impl<'s> Ctx<'s> {
     /// types of the context; a solution is renamed in `unify/rename.rs`.
     fn rename(&mut self, value: &Value, abstraction: &Abstraction, depth: Lvl) -> Elab<TermId> {
         let here = self.depth;
-        let term = quote(&mut self.cx, here, value, QuoteMode::Folded)?;
         // The new variables are numbered from zero, and so are the locals a
         // branch defined. Under those definitions a new variable would read
         // as the local of the same number and take its value, so the type is
-        // moved and written with none in force (`lang.md` 2.6).
+        // written, moved and written again with none in force (`lang.md`
+        // 2.6). Written with them, a local a branch defined would be its
+        // definition, which holds in that branch alone, and the type is kept
+        // for the binder outside it too.
         let defs = self.cx.swap_defs(SavedDefs::default());
-        let written = eval(&self.cx, &abstraction.env, term)
-            .and_then(|moved| quote(&mut self.cx, depth, &moved, QuoteMode::Folded));
+        let written = quote(&mut self.cx, here, value, QuoteMode::Folded).and_then(|term| {
+            let moved = eval(&self.cx, &abstraction.env, term)?;
+            quote(&mut self.cx, depth, &moved, QuoteMode::Folded)
+        });
         self.cx.swap_defs(defs);
         Ok(written?)
     }

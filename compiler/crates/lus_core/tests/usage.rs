@@ -163,8 +163,8 @@ struct Setup {
     boxed: TypeConId,
     box_of: CtorId,
     box_ty: TermId,
-    /// `Twin = type { twin(first: Heap, spare: Heap); };`
-    twin_ty: TermId,
+    /// `Pair = type { pair(first: Heap, spare: Heap); };`
+    pair_ty: TermId,
     /// `Opt = type { none; some(value: Heap); };`, of class `1`.
     opt: TypeConId,
     none: CtorId,
@@ -237,11 +237,11 @@ impl Setup {
         let tag = b.written(Written::None, "tag", num);
         let box_of = b.declare_ctor(boxed, "box", &[field, tag], &[]);
 
-        let twin = b.declare_type("Twin", &[], &[]);
-        let twin_ty = b.type_con(twin);
+        let pair = b.declare_type("Pair", &[], &[]);
+        let pair_ty = b.type_con(pair);
         let first = b.written(Written::None, "first", heap);
         let spare = b.written(Written::None, "spare", heap);
-        let _twin_of = b.declare_ctor(twin, "twin", &[first, spare], &[]);
+        let _pair_of = b.declare_ctor(pair, "pair", &[first, spare], &[]);
 
         let opt = b.declare_type("Opt", &[], &[]);
         let opt_ty = b.type_con(opt);
@@ -378,7 +378,7 @@ impl Setup {
             boxed,
             box_of,
             box_ty,
-            twin_ty,
+            pair_ty,
             opt,
             none,
             some,
@@ -689,19 +689,19 @@ fn a_copyable_field_that_no_path_reaches_is_no_error() {
 #[test]
 fn an_owned_field_that_no_path_reaches_is_refused_at_the_binder() {
     let mut s = Setup::new();
-    let ty = s.twin_ty;
+    let ty = s.pair_ty;
     let ty = {
         // The binder stands where its type is written.
         let id = match s.b.store.term(ty) {
             Some(Term::TypeCon(id)) => id,
-            _ => panic!("the fixture holds `Twin` as a type former"),
+            _ => panic!("the fixture holds `Pair` as a type former"),
         };
         s.b.add_at(Term::TypeCon(id), Origin(10))
     };
-    let twin = s.b.written(Written::None, "t", ty);
+    let pair = s.b.written(Written::None, "t", ty);
     let base = var(&mut s.b, 0, 2);
     let body = proj_at(&mut s.b, 2, base, 0, "first");
-    let body = s.b.lam(&[twin], body);
+    let body = s.b.lam(&[pair], body);
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
@@ -3992,7 +3992,7 @@ fn a_runtime_read_of_an_erased_field_is_still_refused() {
     assert_eq!(shows(error, "count"), &Datum::Text("once"));
 }
 
-// ---- cells and lends ---------------------------------------------------------
+// ---- cells of locals ---------------------------------------------------------
 
 /// The memory fixture of `lus_core::testing`, with `Unit`, the type of a
 /// write.

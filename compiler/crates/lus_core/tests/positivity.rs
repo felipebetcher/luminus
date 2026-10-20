@@ -498,7 +498,7 @@ fn rule_6_a_type_argument_of_a_declared_former_passes() {
     let t = b.erased("T", sort);
     let sort = b.sort();
     let ptr_ty = b.pi(&[t], sort);
-    let ptr = b.declare("Ptr", ptr_ty);
+    let ptr = b.declare("Ref", ptr_ty);
     let ptr_term = b.global(ptr);
     let id = b.declare_type("Node", &[], &[]);
     let ty = b.type_con(id);

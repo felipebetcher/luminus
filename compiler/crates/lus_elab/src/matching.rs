@@ -62,7 +62,7 @@ const MAX_PATH: u32 = 256;
 pub(crate) type Body<'b> = &'b mut dyn FnMut(&mut Ctx) -> Elab<TermId>;
 
 /// That body as it is handed down the walk. It is a reference to the slot and
-/// not the body itself, so that each step can lend it on for as long as it
+/// not the body itself, so that each step can pass it on for as long as it
 /// needs and no longer.
 pub(crate) type Rest<'a, 'b> = &'a mut Option<Body<'b>>;
 
@@ -1494,7 +1494,7 @@ fn same_type(ctx: &mut Ctx, origin: Origin, equation: &OpenEquation) -> Elab<boo
 }
 
 /// Index unification needs the terms and the universe levels at once, and
-/// `Ctx` lends them one at a time. The graph is taken out and put back with
+/// `Ctx` gives them out one at a time. The graph is taken out and put back with
 /// nothing in between that can return, so no edge is lost.
 fn unify_in(ctx: &mut Ctx, origin: Origin, equations: &[(Value, Value)]) -> Elab<Indices> {
     let depth = ctx.depth();
@@ -1533,7 +1533,15 @@ fn branch(
         }
         let env = Env::empty().extend(params.iter().cloned());
         let path = shape.text.as_deref();
-        let opened = open_fields(ctx, &binders, env, &pats, pat, (Shown::Ctor(ctor), path))?;
+        let erased = subject_at_zero(ctx, shape.subject.term);
+        let opened = open_fields(
+            ctx,
+            (&binders, erased),
+            env,
+            &pats,
+            pat,
+            (Shown::Ctor(ctor), path),
+        )?;
         hold_fields(ctx, shape, &binders, &opened.values, pat)?;
         keep_left_out(ctx, shape, &opened.left)?;
         left_out_under_as(ctx, &opened.left, as_name);
@@ -1639,6 +1647,12 @@ pub(crate) fn open_token(
     };
     let depth = ctx.depth();
     let path = path_chain(ctx, scrutinee, depth, 0);
+    // A field of a value held at `0` is no name in hand (rule 5 of
+    // `lang.md` 1.3, and 2.10). A token in it stays the token it is.
+    let erased = match &path {
+        Some((root, _)) => ctx.local_at(*root).is_some_and(held_at_zero),
+        None => ctx.stands_erased(),
+    };
     // The motive, under one binder: the token, which the type of the rest
     // does not mention.
     let motive_name = ctx.no_name();
@@ -1669,6 +1683,9 @@ pub(crate) fn open_token(
             let field = ctx.text_of(binder.name);
             let name = ctx.made_name(&format!("{text}.{field}"));
             let level = ctx.push_bound(None, name, field_ty.clone(), Some(binder.mark_shim()));
+            if erased {
+                ctx.hold_out_of_hand();
+            }
             ctx.set_anonymous(Anonymous::Pattern {
                 field: binder.name,
                 at: loc,
@@ -1786,6 +1803,10 @@ pub(crate) fn checker_branch<T>(
     let params: Vec<Value> = applied.iter().take(arity).cloned().collect();
     let indices: Vec<Value> = applied.iter().skip(arity).cloned().collect();
     let text = ctx.text_of(local.name);
+    // A field of a value held at `0` is no name in hand (rule 5 of
+    // `lang.md` 1.3, and 2.10): nothing says its cells are full. A token in
+    // it stays the token it is.
+    let erased = held_at_zero(&local);
     let here = ctx.locals_len();
     let defs = ctx.cx().def_count();
     let loc = ctx.loc(at);
@@ -1799,6 +1820,9 @@ pub(crate) fn checker_branch<T>(
             let field = ctx.text_of(binder.name);
             let name = ctx.made_name(&format!("{text}.{field}"));
             let level = ctx.push_bound(None, name, field_ty, Some(binder.mark_shim()));
+            if erased {
+                ctx.hold_out_of_hand();
+            }
             let field_value = Value::var(level);
             env = env.push(field_value.clone());
             values.push(field_value);
@@ -1951,6 +1975,26 @@ fn left_out_under_as(ctx: &mut Ctx, left: &[(usize, Lvl)], as_name: Option<Ident
 
 /// The local a path term starts at and the numbers of the fields it goes
 /// through, the one nearest the root first. The term stands at `depth`.
+/// Whether a local is held at `0`: marked so, or a binder that is no
+/// variable of the program, no key in hand and no token (`lang.md` 1.2 and
+/// 2.10). A binding is held as its value is, which its definition says.
+fn held_at_zero(local: &crate::ctx::Local) -> bool {
+    local.mark == Some(Mark::Erased)
+        || (matches!(local.kind, crate::ctx::LocalKind::Bound)
+            && !local.in_hand
+            && !local.in_program
+            && !local.tracked)
+}
+
+/// Whether a scrutinee is a path of a local held at `0`. Any other term
+/// keeps the marks its fields declare.
+fn subject_at_zero(ctx: &Ctx, term: TermId) -> bool {
+    let depth = ctx.depth();
+    path_chain(ctx, term, depth, 0)
+        .and_then(|(root, _)| ctx.local_at(root))
+        .is_some_and(held_at_zero)
+}
+
 fn path_chain(ctx: &Ctx, term: TermId, depth: Lvl, rec: u32) -> Option<(Lvl, Vec<u32>)> {
     if rec >= MAX_PATH {
         return None;
@@ -2952,9 +2996,10 @@ fn tuple_branch(
         let written = ctx
             .ast()
             .map_or(Vec::new(), |ast| ast.field_pats(pats).to_vec());
+        let erased = subject_at_zero(ctx, shape.subject.term);
         let opened = open_fields(
             ctx,
-            binders,
+            (binders, erased),
             closure.env.clone(),
             &written,
             pat,
@@ -3107,7 +3152,7 @@ pub(crate) enum Shown {
 /// stays in the value (`lang.md` 2.6).
 fn open_fields(
     ctx: &mut Ctx,
-    binders: &[Binder],
+    (binders, erased): (&[Binder], bool),
     outer: Env,
     written: &[FieldPat],
     pat: PatId,
@@ -3145,6 +3190,11 @@ fn open_fields(
             BoundAs::Nested(_) => (None, ctx.no_name()),
         };
         let level = ctx.push_bound(sym, name, ty.clone(), Some(binder.mark_shim()));
+        // A field of a value held at `0` is no name in hand (rule 5 of
+        // `lang.md` 1.3, and 2.10).
+        if erased {
+            ctx.hold_out_of_hand();
+        }
         // A field matched with `_` or left out is still a fact a hole reads
         // (`lang.md` 3.1), named by where the pattern is.
         if let BoundAs::Variable(None, _) = &bound {

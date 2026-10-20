@@ -1346,21 +1346,21 @@ fn the_address_of_a_field_is_a_ref_of_the_type_of_its_cell() {
 // ---- a token that comes out below part 1 -------------------------------------------
 
 /// ```text
-/// Lent = type (at: Ref(u64)) { Lent(n: u64, value: 0 u64, access: Access(at, value, <held>)) };
+/// Holder = type (at: Ref(u64)) { Holder(n: u64, value: 0 u64, access: Access(at, value, <held>)) };
 ///
-/// parts = function (at: Ref(u64), p: Ref(Lent(at)), old: 0 Lent(at), q: 0 Part,
+/// parts = function (at: Ref(u64), p: Ref(Holder(at)), old: 0 Holder(at), q: 0 Part,
 ///                   access: Access(p, old, <part>)) -> Access(p, old, <part>) {
 ///     c: (shell: Shell(p, old, <part>), n: Access(p.n, old.n, <part>),
 ///         access: Access(at, old.value, <inside>)) = cut(access);
 ///     mend(old, c.shell, c.n, c.access)
 /// };
 /// ```
-fn lent(held: E, part: E, inside: E) -> (Fm, GlobalId) {
+fn holder(held: E, part: E, inside: E) -> (Fm, GlobalId) {
     let mut fm = Fm::new();
     let u = fm.u64();
     let token = fm.access(u.clone(), v("at"), fm.init(u.clone(), v("value")), held);
-    let (lent, _) = fm.record(
-        "Lent",
+    let (holder, _) = fm.record(
+        "Holder",
         &[ghost("at", fm.ref_of(u.clone()))],
         &[
             plain("n", u.clone()),
@@ -1368,7 +1368,7 @@ fn lent(held: E, part: E, inside: E) -> (Fm, GlobalId) {
             plain("access", token),
         ],
     );
-    let ty = call(E::Con(lent), &[v("at")]);
+    let ty = call(E::Con(holder), &[v("at")]);
     let old = fm.init(ty.clone(), v("old"));
     let out = fm.access(u.clone(), v("at"), fm.init(u.clone(), of("old", 1)), inside);
     let pieces = tuple_ty(&[
@@ -1414,19 +1414,26 @@ fn a_token_held_at_a_part_comes_out_at_the_product_of_the_two_parts() {
     let held = || E::Part(2, 3);
     let cell = || E::Part(3, 4);
     // At part 1 it comes out as itself.
-    both_accept(lent(held(), whole(), held()));
-    both_accept(lent(held(), whole(), E::Part(4, 6)));
+    both_accept(holder(held(), whole(), held()));
+    both_accept(holder(held(), whole(), E::Part(4, 6)));
     // Below it at the product, however each part is written.
-    both_accept(lent(held(), cell(), product(cell(), held())));
-    both_accept(lent(held(), cell(), product(E::Part(6, 8), E::Part(4, 6))));
-    both_accept(lent(whole(), held(), product(held(), whole())));
-    both_refuse(lent(held(), cell(), held()), Why::Mismatch);
-    both_refuse(lent(held(), cell(), cell()), Why::Mismatch);
+    both_accept(holder(held(), cell(), product(cell(), held())));
+    both_accept(holder(
+        held(),
+        cell(),
+        product(E::Part(6, 8), E::Part(4, 6)),
+    ));
+    both_accept(holder(whole(), held(), product(held(), whole())));
+    both_refuse(holder(held(), cell(), held()), Why::Mismatch);
+    both_refuse(holder(held(), cell(), cell()), Why::Mismatch);
     // A product with a part that is no literal stays a product, the part
     // of the cell first.
-    both_accept(lent(held(), v("q"), product(v("q"), held())));
-    both_refuse(lent(held(), v("q"), product(held(), v("q"))), Why::Mismatch);
-    both_refuse(lent(held(), v("q"), v("q")), Why::Mismatch);
+    both_accept(holder(held(), v("q"), product(v("q"), held())));
+    both_refuse(
+        holder(held(), v("q"), product(held(), v("q"))),
+        Why::Mismatch,
+    );
+    both_refuse(holder(held(), v("q"), v("q")), Why::Mismatch);
 }
 
 // ---- the fixture -------------------------------------------------------------

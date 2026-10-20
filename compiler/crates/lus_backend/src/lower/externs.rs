@@ -1185,10 +1185,14 @@ impl Externs {
             let Some(ctype) = ask.ctype(&arg.ty)? else {
                 continue;
             };
+            ask.no_held_across(ctype, &arg.ty)?;
             ctypes.push(ctype);
             params.push((operand, ctype));
         }
         let result = ask.ctype(ask.call.result)?;
+        if let Some(ctype) = result {
+            ask.no_held_across(ctype, ask.call.result)?;
+        }
         let symbol = self.declare(ask, &name, ctypes, result)?;
         Ok(Kind::Symbol { symbol, params })
     }
@@ -1624,6 +1628,29 @@ impl Ask<'_, '_> {
             .leaves
             .leaves_of(self.cx, self.levels, self.names, self.call.depth, ty);
         found.map_err(|error| self.leaf_error(error, ty))
+    }
+
+    /// LUS9001 when a struct that crosses to C holds a value held in memory
+    /// (`lang.md` 5): C reads the struct's own bytes, and the value is the
+    /// address of a block.
+    fn no_held_across(&mut self, ctype: CType, ty: &Value) -> Result<(), LowerError> {
+        if !matches!(ctype, CType::Struct(_)) {
+            return Ok(());
+        }
+        let held = self
+            .leaves
+            .held_leaves(self.cx, self.levels, self.names, self.call.depth, ty);
+        if held
+            .map_err(|error| self.leaf_error(error, ty))?
+            .contains(&true)
+        {
+            return Err(LowerError::NotBuilt {
+                origin: self.call.origin,
+                what: "a struct that crosses to C and holds a value of more leaves than a value \
+                       lists",
+            });
+        }
+        Ok(())
     }
 
     fn lay_of(&mut self, ty: &Value) -> Result<Lay, LowerError> {

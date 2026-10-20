@@ -405,6 +405,15 @@ fn a_list_whose_length_a_fact_in_scope_states_is_the_content_of_an_array() {
 }
 
 #[test]
+fn a_list_whose_length_nothing_decides_is_no_content_of_an_array() {
+    // `n: Nat` and `cells: List(Content(u64))`, and no fact of the length
+    // of `cells`: nothing decides it equal to `n` (`lang.md` 2.10).
+    let l = Lists::new();
+    let binders = vec![X::Nat, list(cell())];
+    wrong(l, &binders, &v(N), &v(CELLS));
+}
+
+#[test]
 fn an_erased_field_of_a_tuple_in_scope_states_the_length_of_a_list() {
     // `n: Nat`, `pair: (cells: List(Content(u64)), whole: Eq(length(cells), n))`.
     // The fact is a field of `pair`, and the list is the field before it

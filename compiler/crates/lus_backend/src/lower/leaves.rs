@@ -43,7 +43,9 @@
 //! the runtime IR lists is held in memory: as a value it is one leaf, the
 //! address of a block of the frame that holds it, and [`Leaves::held_leaves`]
 //! says which leaves are such addresses. A record may hold one, since its
-//! fields are its leaves in a row. A type of two constructors or more one
+//! fields are its leaves in a row, up to what a value lists: a record of
+//! more is held whole, one address of a block laid out as its struct. A
+//! type of two constructors or more one
 //! of which holds one is held whole: its value is one address too, of a
 //! block that holds its tag and the fields of its constructor as the layout
 //! says. Its place in memory is a variant of its own, made from every leaf
@@ -246,6 +248,9 @@ pub struct Leaves {
     /// Which leaves of each type are the address of a held array, once
     /// computed.
     held: BTreeMap<TypeKey, Vec<bool>>,
+    /// How many leaves each type lists, and whether it is a record held
+    /// whole, once computed.
+    whole: BTreeMap<TypeKey, (u64, bool)>,
     /// Why a type has no layout, once found.
     refused: BTreeMap<TypeKey, NoLayout>,
     /// What a place in memory of each type holds.
@@ -536,6 +541,22 @@ impl Leaves {
         let mut ask = Ask { cx, levels, names };
         self.stack.clear();
         self.walk::<AskHeld>(&mut ask, depth, ty)
+    }
+
+    /// Whether a type under `depth` variables is a record whose fields
+    /// have more leaves than a value lists, held whole in memory
+    /// (`lang.md` 5). Nothing is laid out to say so.
+    pub fn held_whole(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        names: &dyn Fn(Name) -> String,
+        depth: Lvl,
+        ty: &Value,
+    ) -> Result<bool, LeafError> {
+        let mut ask = Ask { cx, levels, names };
+        self.stack.clear();
+        Ok(self.walk::<AskWhole>(&mut ask, depth, ty)?.1)
     }
 
     /// What a variant made for a type held whole in memory is, or `None` for
@@ -1209,7 +1230,12 @@ impl Answer for AskLeaves {
         _: Option<TypeConId>,
         members: Vec<Option<Vec<Ty>>>,
     ) -> Result<Vec<Ty>, LeafError> {
-        Ok(members.into_iter().flatten().flatten().collect())
+        let all: Vec<Ty> = members.into_iter().flatten().flatten().collect();
+        // Past what a value lists, the record is held whole in memory.
+        Ok(match past_the_bound(all.len()) {
+            true => vec![Ty::Ptr],
+            false => all,
+        })
     }
 
     /// One leaf, the variant of the former with the leaves of each
@@ -1370,7 +1396,11 @@ impl Answer for AskFacts {
         _: Option<TypeConId>,
         members: Vec<Option<Vec<LeafFact>>>,
     ) -> Result<Vec<LeafFact>, LeafError> {
-        Ok(members.into_iter().flatten().flatten().collect())
+        let all: Vec<LeafFact> = members.into_iter().flatten().flatten().collect();
+        Ok(match past_the_bound(all.len()) {
+            true => vec![LeafFact::None],
+            false => all,
+        })
     }
 
     /// Which constructor holds a leaf is known only at runtime.
@@ -1427,7 +1457,11 @@ impl Answer for AskHeld {
         _: Option<TypeConId>,
         members: Vec<Option<Vec<bool>>>,
     ) -> Result<Vec<bool>, LeafError> {
-        Ok(members.into_iter().flatten().flatten().collect())
+        let all: Vec<bool> = members.into_iter().flatten().flatten().collect();
+        Ok(match past_the_bound(all.len()) {
+            true => vec![true],
+            false => all,
+        })
     }
 
     /// A variant is one leaf, the address of its block when it is held
@@ -1440,6 +1474,79 @@ impl Answer for AskHeld {
         ctors: Vec<(CtorId, Vec<Field>)>,
     ) -> Result<Vec<bool>, LeafError> {
         Ok(vec![table.holds_held(ask, depth, &ctors)?])
+    }
+}
+
+/// How many leaves a type lists, and whether it is a record held whole: a
+/// record of more leaves than a value lists is one leaf, as [`AskLeaves`]
+/// gives it.
+struct AskWhole;
+
+impl Answer for AskWhole {
+    type Out = (u64, bool);
+
+    fn kept(table: &mut Leaves) -> &mut BTreeMap<TypeKey, (u64, bool)> {
+        &mut table.whole
+    }
+
+    fn no_size() -> Result<(u64, bool), LeafError> {
+        Ok((0, false))
+    }
+
+    fn scalar(_: Ty, _: LeafFact) -> (u64, bool) {
+        (1, false)
+    }
+
+    fn times(
+        ask: &mut Ask<'_>,
+        depth: Lvl,
+        one: (u64, bool),
+        length: &Value,
+    ) -> Result<(u64, bool), LeafError> {
+        if one.0 == 0 {
+            return Ok((0, false));
+        }
+        let count = count_of(ask, depth, length)?;
+        let total = one
+            .0
+            .checked_mul(count)
+            .filter(|total| *total <= MOST_LEAVES)
+            .ok_or(LeafError::TooMany)?;
+        Ok((total, false))
+    }
+
+    fn held() -> Result<(u64, bool), LeafError> {
+        Ok((1, false))
+    }
+
+    fn unaligned(of: (u64, bool)) -> (u64, bool) {
+        of
+    }
+
+    fn record(
+        _: &mut Leaves,
+        _: &mut Ask<'_>,
+        _: Option<TypeConId>,
+        members: Vec<Option<(u64, bool)>>,
+    ) -> Result<(u64, bool), LeafError> {
+        let all = members
+            .into_iter()
+            .flatten()
+            .fold(0u64, |sum, (count, _)| sum.saturating_add(count));
+        Ok(match all > MOST_LEAVES {
+            true => (1, true),
+            false => (all, false),
+        })
+    }
+
+    fn variant(
+        _: &mut Leaves,
+        _: &mut Ask<'_>,
+        _: Lvl,
+        _: TypeConId,
+        _: Vec<(CtorId, Vec<Field>)>,
+    ) -> Result<(u64, bool), LeafError> {
+        Ok((1, false))
     }
 }
 
@@ -1468,6 +1575,12 @@ fn repeated<T: Clone>(
         found.extend_from_slice(&one);
     }
     Ok(found)
+}
+
+/// Whether a record of this many leaves is past what a value lists, and so
+/// held whole in memory (`lang.md` 5).
+fn past_the_bound(leaves: usize) -> bool {
+    u64::try_from(leaves).map_or(true, |count| count > MOST_LEAVES)
 }
 
 /// What a closed value of `Sign` or of `Width` of `machine.lus` says: its

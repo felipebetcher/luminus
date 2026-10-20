@@ -16,6 +16,7 @@ use crate::rir::verify::verify;
 use crate::rir::{CType, DataId, Lay, Program};
 
 pub mod body;
+pub mod elide;
 pub mod erase;
 pub mod externs;
 pub mod facts;
@@ -109,7 +110,9 @@ pub fn lower_entries_laid(
     target: Target,
 ) -> Result<(Program, Vec<DataId>, Laid), Vec<LowerError>> {
     let lowered = body::lower_program(cx, levels, info, names, global_name, entries, target)?;
-    let program = settled(lowered.program, &lowered.sized, target)?;
+    let mut program = lowered.program;
+    elide::elide(&mut program, &lowered.roles);
+    let program = settled(program, &lowered.sized, target)?;
     Ok((program, lowered.data, lowered.laid))
 }
 

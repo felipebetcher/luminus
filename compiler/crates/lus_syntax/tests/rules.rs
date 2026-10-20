@@ -934,13 +934,11 @@ fn place_words_are_reserved() {
     // The near words are names.
     same("Refs = 1;", "(def Refs (number 1))");
     same("derefs = Mutt;", "(def derefs (name Mutt))");
-    // `Ref`, `Mut` and `Const` are names.
+    // `Ref` is a name, the type former of `memory.lus`.
     same("Ref = 1;", "(def Ref (number 1))");
-    same("Mut = 1;", "(def Mut (number 1))");
-    same("Const = 1;", "(def Const (number 1))");
     same(
-        "a = f(Mut = 1);",
-        "(def a (call (name f) (arg Mut (number 1))))",
+        "a = f(Ref = 1);",
+        "(def a (call (name f) (arg Ref (number 1))))",
     );
 }
 

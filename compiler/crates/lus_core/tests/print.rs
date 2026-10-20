@@ -1081,9 +1081,9 @@ fn a_type_former_leaves_its_implicit_parameters_out() {
     assert_eq!(shown, "Vec(Nat, items)");
 }
 
-/// `Ptr = type (T: * Type, id: Nat = heap, whole: Nat = id)`: two defaulted
+/// `Owned = type (T: * Type, id: Nat = heap, whole: Nat = id)`: two defaulted
 /// binders, the second one's default under the first.
-fn declare_ptr(prelude: &mut Prelude) -> (TypeConId, GlobalId, GlobalId) {
+fn declare_owned(prelude: &mut Prelude) -> (TypeConId, GlobalId, GlobalId) {
     let b = &mut prelude.builder;
     let nat_ty = b.type_con(prelude.nat);
     let heap = b.declare("heap", nat_ty);
@@ -1096,14 +1096,14 @@ fn declare_ptr(prelude: &mut Prelude) -> (TypeConId, GlobalId, GlobalId) {
     let id_var = b.var(0);
     let whole_binder = b.erased("whole", nat_ty);
     let whole_param = with_role(whole_binder, Role::Defaulted, Some(id_var));
-    let ptr = b.declare_type("Ptr", &[t_param, id_param, whole_param], &[]);
+    let ptr = b.declare_type("Owned", &[t_param, id_param, whole_param], &[]);
     (ptr, heap, other)
 }
 
 #[test]
 fn a_default_that_stands_is_left_out_and_every_later_entry_is_named() {
     let mut prelude = Prelude::new();
-    let (ptr, heap, other) = declare_ptr(&mut prelude);
+    let (ptr, heap, other) = declare_owned(&mut prelude);
     let b = &mut prelude.builder;
     let head = b.type_con(ptr);
     let nat_ty = b.type_con(prelude.nat);
@@ -1118,22 +1118,22 @@ fn a_default_that_stands_is_left_out_and_every_later_entry_is_named() {
         cases,
         vec![
             // Both are their defaults.
-            "Ptr(Nat)",
+            "Owned(Nat)",
             // `whole` is its default, which is `id` whatever `id` is.
-            "Ptr(Nat, other)",
+            "Owned(Nat, other)",
             // `whole` is not `id`, and `id` is written, so `whole` is by
             // position.
-            "Ptr(Nat, other, heap)",
+            "Owned(Nat, other, heap)",
             // `id` is left out, so `whole` comes by name.
-            "Ptr(Nat, whole = other)",
+            "Owned(Nat, whole = other)",
         ]
     );
 }
 
 #[test]
 fn a_key_binder_is_written_with_const_before_its_type() {
-    // `Const` is a type former (`lang.md` 2.15): the key stands at the head
-    // of its type, after the class of its binder.
+    // `const` stands at the head of the type of a key (`lang.md` 2.15),
+    // after the class of its binder.
     let mut prelude = Prelude::new();
     let nat = prelude.nat;
     let b = &mut prelude.builder;

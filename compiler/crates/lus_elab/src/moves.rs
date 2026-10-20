@@ -694,9 +694,23 @@ fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> E
     }
 }
 
-/// The local variable an address is, or the text of the address.
+/// The local variable an address is, or the text of the address. The cell
+/// of a local is written by the name of the local, as the source writes
+/// its address, `cell.ref`: the other locals of that name, its value and
+/// the token its write gave, are no part of an address.
 fn address_text(ctx: &mut Ctx, at: &Value) -> String {
-    let names = ctx.names();
+    let mut names = ctx.names().to_vec();
+    let hidden = ctx.no_name();
+    for (_, cell) in crate::memory::cell_levels(ctx) {
+        let Some(&name) = names.get(cell.0 as usize) else {
+            continue;
+        };
+        for (level, slot) in names.iter_mut().enumerate() {
+            if *slot == name && level != cell.0 as usize {
+                *slot = hidden;
+            }
+        }
+    }
     ctx.show(at, &names)
 }
 

@@ -8957,20 +8957,40 @@ definition and every tracked function. After that:
   frame for the whole loop, which every jump to the top writes the next
   value into: by `memmove` where one is written, and through a new slot
   each first where several are. A function of a recursion cycle takes such
-  a binder in a slot its caller owns: an ordinary call copies the array
-  into a new slot, and a tail call to the same function writes the next
-  value into the slot it was given, as a loop does. A thread gives one back
-  in its block: the entry passes the place of the result there as the slot,
-  and `join` copies it into a new slot before it frees the block; `spawn`
-  copies one of the state into the block, where the thread reads it. An
-  argument of a tail call to another function of the cycle holds none
-  (LUS9001). A constant that holds one is in read-only
+  a binder in a slot that the frame which entered the cycle owns, and after
+  its binders the slots of the binders of the other functions of the cycle:
+  a call that enters the cycle copies the array into a new slot and makes
+  the others, and a tail call writes the next value into the slot of the
+  function it goes to, as a loop does. Where a function of the cycle has a
+  `Type` binder or a key, an argument of a tail call to another function of
+  it holds none (LUS9001). A thread gives one back in its block: the entry
+  passes the place of the result there as the slot, and `join` copies it
+  into a new slot before it frees the block; `spawn` copies one of the
+  state into the block, where the thread reads it. A constant that holds one
+  is in read-only
   static data with every leaf, and a mention of it is its place there, which
   nothing writes. A type of two constructors or more one of whose
   constructors holds one is held whole the same way: its value is the
   address of a block that holds its tag and its fields as its layout says. A
   `match` on it loads the tag from the start of the block, and a field is
-  read from the block, a held array where it lies;
+  read from the block, a held array where it lies. A record whose fields
+  together have more than 4096 leaves is held whole too: its value is the
+  address of a block laid out as its struct, the record value makes it by a
+  store of each field at its offset, and a field is read at its offset. A
+  struct that C takes or gives back holds none of these (LUS9001).
+  A copy of such a block is dropped where the two blocks can be one. A
+  copy into a slot that nothing writes after it, from a block that nothing
+  writes while the slot is read, makes the slot that block: a cell filled
+  once and only read is the block it was filled from, and a read of it is
+  the cell. A copy that is the last use of a slot of the frame makes the
+  slot it fills that slot. A copy of a slot of the frame into the slot of
+  the result, the only one given back there, makes the slot the caller's
+  from the start: `[e; n]`, a record or the result of a call is made where
+  the caller reads it. A block is known not to change where it is static
+  data, a held parameter, which nothing writes while the call runs, or the
+  cell of a binder given back in place or a slot of the frame whose
+  address the function hands to nothing that may keep it, and where no
+  write of the function touches it in between;
 - a parameter in the program that the result names, a bare name after `->`,
   is given back in place: in registers when it has at most two words,
   through its address when it has more. Nobody else sees a value used once
@@ -9469,7 +9489,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `* Type` or `1 Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `0 Type`, held behind a `Ref` (section 2.2). Every run reports it, whether or not the program holds a value of the type. |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
-| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: a record, a tuple or an array passed or kept by value, or an `[e; n]` that no cell holds (section 5). A cell holds any number of them. |
+| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value. |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
 | LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit: 10,000,000 steps, 2,000 calls nested that are not in tail position, or 2^24 cells and elements in the checker's memory. |

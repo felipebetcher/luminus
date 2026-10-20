@@ -876,6 +876,15 @@ fn paths_into(
             }
             out.push((prefix.clone(), *ty));
         }
+        // A record of more leaves than a value lists is held whole.
+        Lay::Struct(id) if held_struct(leaves, *id, rec, origin)? => {
+            if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MOST_LEAVES {
+                return Err(LowerError::TooLarge { origin });
+            }
+            prefix.push(Access::Held(lay.clone()));
+            out.push((prefix.clone(), Ty::Ptr));
+            prefix.pop();
+        }
         Lay::Struct(id) => {
             let fields = leaves
                 .builder()
@@ -940,6 +949,10 @@ pub(in crate::lower) fn value_places(
             first.saturating_add(1)
         }
         Lay::Unaligned(of) => value_places(leaves, of, first, out, next, origin)?,
+        Lay::Struct(id) if held_struct(leaves, *id, next, origin)? => {
+            out.push((first, Ty::Ptr, Some(lay.clone())));
+            first.saturating_add(every_leaf(leaves, lay, origin)?.len())
+        }
         Lay::Struct(id) => {
             let fields = leaves
                 .builder()
@@ -984,6 +997,66 @@ fn is_held(
         .is_none_or(|total| total > MOST_LEAVES))
 }
 
+/// How many leaves the fields of a struct have together as a value, a held
+/// array or record counted as one.
+fn fields_width(
+    leaves: &Leaves,
+    id: LayoutId,
+    rec: u32,
+    origin: Origin,
+) -> Result<u64, LowerError> {
+    let fields = leaves
+        .builder()
+        .program()
+        .layout(id)
+        .map(|def| def.fields.clone())
+        .ok_or_else(|| internal(origin, "a struct the program does not hold"))?;
+    let mut total = 0u64;
+    for field in &fields {
+        total = total.saturating_add(width(leaves, field, rec, origin)?);
+    }
+    Ok(total)
+}
+
+/// Whether a record laid out as this struct is held whole in memory: its
+/// fields have more leaves than a value lists (`lang.md` 5).
+pub(in crate::lower) fn held_struct(
+    leaves: &Leaves,
+    id: LayoutId,
+    rec: u32,
+    origin: Origin,
+) -> Result<bool, LowerError> {
+    if rec >= MAX_DEPTH {
+        return Err(LowerError::TooDeep { origin });
+    }
+    Ok(fields_width(leaves, id, rec.saturating_add(1), origin)? > MOST_LEAVES)
+}
+
+/// Where each leaf of the fields of a record held whole sits in its block:
+/// the paths of its struct, the record itself not taken as one leaf.
+pub(in crate::lower) fn inner_paths(
+    leaves: &Leaves,
+    id: LayoutId,
+    origin: Origin,
+) -> Result<LeafPaths, LowerError> {
+    let fields = leaves
+        .builder()
+        .program()
+        .layout(id)
+        .map(|def| def.fields.clone())
+        .ok_or_else(|| internal(origin, "a struct the program does not hold"))?;
+    // Each field is a value of its own, of no more leaves than a value
+    // lists; together they are past it.
+    let mut out = Vec::new();
+    for (number, field) in fields.iter().enumerate() {
+        let mut prefix = vec![Access::Field(id, count(number))];
+        let mut one = Vec::new();
+        paths_into(leaves, field, &mut prefix, &mut one, 1, origin)?;
+        out.extend(one);
+    }
+    Ok(out)
+}
+
 /// How many leaves a value of what this layout holds has, a held array
 /// counted as one, or `u64::MAX` past that.
 fn width(leaves: &Leaves, lay: &Lay, rec: u32, origin: Origin) -> Result<u64, LowerError> {
@@ -995,17 +1068,8 @@ fn width(leaves: &Leaves, lay: &Lay, rec: u32, origin: Origin) -> Result<u64, Lo
         Lay::Leaf(_) => 1,
         Lay::Unaligned(of) => width(leaves, of, next, origin)?,
         Lay::Struct(id) => {
-            let fields = leaves
-                .builder()
-                .program()
-                .layout(*id)
-                .map(|def| def.fields.clone())
-                .ok_or_else(|| internal(origin, "a struct the program does not hold"))?;
-            let mut total = 0u64;
-            for field in &fields {
-                total = total.saturating_add(width(leaves, field, next, origin)?);
-            }
-            total
+            let total = fields_width(leaves, *id, next, origin)?;
+            if total > MOST_LEAVES { 1 } else { total }
         }
         Lay::Array { of, count: many } => {
             if is_held(leaves, of, *many, next, origin)? {
@@ -1169,7 +1233,7 @@ pub(in crate::lower) fn held_parts(
             let start = *offsets
                 .get(first)
                 .ok_or_else(|| internal(origin, "a leaf past its constructor"))?;
-            if let Some(held @ Lay::Array { .. }) = &held {
+            if let Some(held @ (Lay::Array { .. } | Lay::Struct(_))) = &held {
                 let inside = layouts
                     .leaf_offsets(program, held, usize::MAX)
                     .ok_or_else(|| internal(origin, "an array with no layout"))?;
