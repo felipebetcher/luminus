@@ -724,7 +724,7 @@ impl<'b> Walk<'b> {
                         .get(leaf..leaf.saturating_add(1))
                         .ok_or_else(|| internal(origin, "a leaf past the cell that holds it"))?
                         .to_vec();
-                    memory::store_all(self, back.address, &one, &[value], false, origin)?;
+                    memory::store_all(self, back.address, &one, &[value], origin)?;
                 }
                 return self.end(End::Return(returned), origin);
             }
@@ -1786,7 +1786,7 @@ impl<'a> Lowering<'a> {
                 return Err(internal(origin, "an address that is not one leaf"));
             };
             self.ready_copy(&mut w, &back.slot.paths, origin)?;
-            memory::store_all(&mut w, *address, &back.slot.paths, own, false, origin)?;
+            memory::store_all(&mut w, *address, &back.slot.paths, own, origin)?;
             args.push(*address);
             cells.push((back.start, *address, back));
         }
@@ -1801,13 +1801,7 @@ impl<'a> Lowering<'a> {
             value.extend_from_slice(taken);
             rest = others;
             at = start.saturating_add(back.len());
-            value.extend(memory::load_all(
-                &mut w,
-                address,
-                &back.slot.paths,
-                false,
-                origin,
-            )?);
+            value.extend(memory::load_all(&mut w, address, &back.slot.paths, origin)?);
         }
         value.extend_from_slice(rest);
         w.end(End::Return(value), origin)?;
@@ -2590,7 +2584,7 @@ impl<'a> Lowering<'a> {
                 .get(leaf..leaf.saturating_add(1))
                 .ok_or_else(|| internal(origin, "a leaf past the cell that holds it"))?
                 .to_vec();
-            memory::store_all(w, address, &one, &[value], false, origin)?;
+            memory::store_all(w, address, &one, &[value], origin)?;
         }
         if tail_call {
             w.end(End::TailCall { func, args: flat }, origin)?;
@@ -2638,7 +2632,7 @@ impl<'a> Lowering<'a> {
                 .copied()
                 .flatten()
                 .ok_or_else(|| internal(origin, "a binder given back in place with no cell"))?;
-            let read = memory::load_all(w, address, &back.slot.paths, false, origin)?;
+            let read = memory::load_all(w, address, &back.slot.paths, origin)?;
             if let Some(Hand::On(cell)) = hand
                 && let Some(level) = w.backs.get(cell).map(|ours| ours.level)
             {
@@ -3180,7 +3174,7 @@ impl<'a> Lowering<'a> {
                 .ok_or_else(|| internal(origin, "a field past the leaves of its record"))?
                 .to_vec();
             self.ready_copy(w, &part, origin)?;
-            let leaves = memory::load_all(w, address, &part, false, origin)?;
+            let leaves = memory::load_all(w, address, &part, origin)?;
             w.note_read(level, start, &leaves);
             return self.finish_value(w, tail, leaves, origin);
         }

@@ -6,7 +6,9 @@
 //! A case may be one of those whole programs: `NAME.example` holds its path
 //! from the repository root, and the program is built from where it is.
 //! What it prints and the status it ends with are its `NAME.expected`. What
-//! `lus dump rir` prints of it is its `NAME.rir`.
+//! `lus dump rir` prints of it is its `NAME.rir`. A case with a `NAME.c`
+//! beside it declares symbols that file defines: the command writes the IR,
+//! and the IR is built with the C file at the level the command builds.
 //!
 //! `clang` is never skipped. A machine with no `clang` fails these tests with
 //! the driver's message, which says where to put one.
@@ -179,13 +181,42 @@ fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, Bui
     if !attributes {
         args.push("--no-attributes");
     }
+    let c_file = cases_dir().join(format!("{name}.c"));
+    let with_c = c_file.is_file();
+    // The command links what it builds, and the symbols of the C file are
+    // not there yet: the IR it writes is built again with the file.
+    if with_c {
+        args.push("--emit-ir");
+        let _ = fs::remove_file(ir_path(&out));
+    }
     args.push(file.as_str());
     let (status, _, err) = call(&args);
-    if status != 0 {
+    let linked = status == 0 || (with_c && status == 2 && ir_path(&out).is_file());
+    if !linked {
         return Err(BuildFailed {
             code: first_code(&err),
             said: format!("{name} ({variant}) did not build, status {status}:\n{err}"),
         });
+    }
+    if with_c {
+        let ir = fs::read_to_string(ir_path(&out)).map_err(|error| BuildFailed {
+            code: "no code".to_string(),
+            said: format!("{name} ({variant}) wrote no IR: {error}"),
+        })?;
+        let clang = Clang::find().unwrap_or_else(|error| panic!("{error}"));
+        let target = Target::host().unwrap_or_else(|| panic!("this machine is no target"));
+        let job = BuildJob {
+            ir: &ir,
+            extra_c: std::slice::from_ref(&c_file),
+            out: out.clone(),
+            target,
+            opt: OptLevel::O2,
+            object_only: false,
+        };
+        clang.build(&job).map_err(|error| BuildFailed {
+            code: "no code".to_string(),
+            said: format!("{name} ({variant}) did not link with {name}.c: {error}"),
+        })?;
     }
     let ran = run(&out, LIMIT).map_err(|error| BuildFailed {
         code: "no code".to_string(),

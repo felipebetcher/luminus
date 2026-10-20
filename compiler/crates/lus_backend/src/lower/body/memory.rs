@@ -168,7 +168,7 @@ impl Lowering<'_> {
             return Ok(None);
         };
         self.ready_copy(w, &paths, origin)?;
-        load_all(w, address, &paths, false, origin).map(Some)
+        load_all(w, address, &paths, origin).map(Some)
     }
 
     /// Declares `memcpy` for the function when a value at these paths holds
@@ -567,7 +567,7 @@ impl Lowering<'_> {
             )?,
             origin,
         )?;
-        store_all(w, at, &paths, &repeat.item, false, origin)?;
+        store_all(w, at, &paths, &repeat.item, origin)?;
         let step = one_of(w.one(Op::ConstI64(1), origin)?, origin)?;
         let next = one_of(
             w.one(
@@ -655,7 +655,7 @@ impl Lowering<'_> {
                 )?,
                 origin,
             )?;
-            store_all(w, at, &paths, item, false, origin)?;
+            store_all(w, at, &paths, item, origin)?;
         }
         Ok(slot)
     }
@@ -955,16 +955,12 @@ pub(super) fn load_all(
     w: &mut Walk<'_>,
     base: ValueId,
     paths: &LeafPaths,
-    volatile: bool,
     origin: Origin,
 ) -> Result<Vec<ValueId>, LowerError> {
     let mut out = Vec::with_capacity(paths.len());
     for (path, ty) in paths {
         let at = leaf_address(w, base, path, origin)?;
         if let Some(lay) = held_at(path) {
-            if volatile {
-                return Err(not_volatile(origin));
-            }
             let slot = one_of(w.one(Op::Slot(lay.clone()), origin)?, origin)?;
             copy_held(w, slot, at, lay, origin)?;
             out.push(slot);
@@ -975,7 +971,7 @@ pub(super) fn load_all(
                 Op::Load {
                     from: at,
                     ty: *ty,
-                    volatile,
+                    volatile: false,
                     unaligned: is_unaligned(path),
                 },
                 origin,
@@ -986,23 +982,12 @@ pub(super) fn load_all(
     Ok(out)
 }
 
-/// The error of a held array read or written as a register of the
-/// hardware: `memcpy` is no volatile access.
-pub(in crate::lower) fn not_volatile(origin: Origin) -> LowerError {
-    LowerError::NotBuilt {
-        origin,
-        what: "a volatile read or write of an array of more than 4096 leaves: \
-               read and write its elements",
-    }
-}
-
 /// A store of each leaf, in order. A held array is copied from its block.
 pub(super) fn store_all(
     w: &mut Walk<'_>,
     base: ValueId,
     paths: &LeafPaths,
     leaves: &[ValueId],
-    volatile: bool,
     origin: Origin,
 ) -> Result<(), LowerError> {
     if leaves.len() != paths.len() {
@@ -1014,9 +999,6 @@ pub(super) fn store_all(
     for ((path, _), value) in paths.iter().zip(leaves.iter()) {
         let at = leaf_address(w, base, path, origin)?;
         if let Some(lay) = held_at(path) {
-            if volatile {
-                return Err(not_volatile(origin));
-            }
             copy_held(w, at, *value, lay, origin)?;
             continue;
         }
@@ -1024,7 +1006,7 @@ pub(super) fn store_all(
             Op::Store {
                 to: at,
                 value: *value,
-                volatile,
+                volatile: false,
                 unaligned: is_unaligned(path),
             },
             origin,

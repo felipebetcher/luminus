@@ -784,8 +784,7 @@ In the lowering:
 - an array of empty cells outside a cell;
 - an array of more than 4,096 leaves that a function gives back other than
   in place, that is the state of a `loop`, an argument of a tail call that
-  is a jump, the state or the result of a thread, or read or written as a
-  register.
+  is a jump, or the state or the result of a thread.
 
 Five more sites fire only in a library that lacks a declaration `std/` has:
 the operators other than `+`, `-`, `/ 2`, `<`, `==` in a library that
