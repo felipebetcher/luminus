@@ -2545,9 +2545,18 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
         Some(within) => format!("`{name}` of {within}"),
         None => format!("`{name}`"),
     };
-    let message = match went.is_empty() {
-        true => format!("no `{ty}` is in scope for {asks}"),
-        false => format!("no `{ty}` is in scope for {asks}: {}", went.join(", ")),
+    // A cell ends before a call in tail position, and its accesses with
+    // it (`lang.md` 2.10).
+    let ended = match went.is_empty() {
+        true => crate::memory::ended_at(ctx, asked).ok().flatten(),
+        false => None,
+    };
+    let message = match (went.is_empty(), ended) {
+        (true, Some(local)) => format!(
+            "no `{ty}` is in scope for {asks}: the cell of `{local}` ends before a call in tail position, and its accesses with it; bind what the call gives first, `x = f(...);`, and give `x`"
+        ),
+        (true, None) => format!("no `{ty}` is in scope for {asks}"),
+        (false, _) => format!("no `{ty}` is in scope for {asks}: {}", went.join(", ")),
     };
     let mut diagnostic = Diagnostic::new(codes::NO_ACCESS_HERE, loc, message)
         .with_data("binder", Data::str(name))
