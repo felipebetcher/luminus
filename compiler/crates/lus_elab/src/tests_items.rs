@@ -387,9 +387,9 @@ fn a_pattern_on_a_module_takes_each_named_field_in_any_order() {
     let mut session = with(
         &[(
             "src/memory.lus",
-            "pub Ptr = Type;\npub Heap = Type;\npub read = Type;\n",
+            "pub Ref = Type;\npub Heap = Type;\npub read = Type;\n",
         )],
-        "(read = rd, Heap, Ptr) = src.memory;\n",
+        "(read = rd, Heap, Ref) = src.memory;\n",
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
@@ -397,7 +397,7 @@ fn a_pattern_on_a_module_takes_each_named_field_in_any_order() {
         vec![
             ("rd".to_string(), false),
             ("Heap".to_string(), false),
-            ("Ptr".to_string(), false)
+            ("Ref".to_string(), false)
         ]
     );
     assert_eq!(

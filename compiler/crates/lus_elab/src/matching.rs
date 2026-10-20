@@ -62,7 +62,7 @@ const MAX_PATH: u32 = 256;
 pub(crate) type Body<'b> = &'b mut dyn FnMut(&mut Ctx) -> Elab<TermId>;
 
 /// That body as it is handed down the walk. It is a reference to the slot and
-/// not the body itself, so that each step can lend it on for as long as it
+/// not the body itself, so that each step can pass it on for as long as it
 /// needs and no longer.
 pub(crate) type Rest<'a, 'b> = &'a mut Option<Body<'b>>;
 
@@ -1494,7 +1494,7 @@ fn same_type(ctx: &mut Ctx, origin: Origin, equation: &OpenEquation) -> Elab<boo
 }
 
 /// Index unification needs the terms and the universe levels at once, and
-/// `Ctx` lends them one at a time. The graph is taken out and put back with
+/// `Ctx` gives them out one at a time. The graph is taken out and put back with
 /// nothing in between that can return, so no edge is lost.
 fn unify_in(ctx: &mut Ctx, origin: Origin, equations: &[(Value, Value)]) -> Elab<Indices> {
     let depth = ctx.depth();
