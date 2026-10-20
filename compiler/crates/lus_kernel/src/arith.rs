@@ -1764,8 +1764,8 @@ impl Translation {
 
     /// A value of type `Nat` as a linear term: literals, `zero`, `succ`,
     /// `add`, `sub`, `half`, `nat` of a literal, and `mul`, `div`, `rem`
-    /// and `int_mod` by a literal are read; anything else is an atom
-    /// (`lang.md` 3.1).
+    /// and `int_mod` by a literal are read, and `pow2` at a closed `w` is a
+    /// number; anything else is an atom (`lang.md` 3.1).
     fn term(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Lin, Refusal> {
         enter(kernel, Origin::CHECKER)?;
         let found = self.read_term(kernel, value);
@@ -2147,6 +2147,13 @@ impl Translation {
                     let y = self.int(kernel, y)?;
                     return Ok(x.plus(&y));
                 }
+                // `int_sub(x, y)` is read by its rule, `x - y`, and not
+                // through its body (`lang.md` 3.1).
+                [x, y] if id == builtins.int_sub => {
+                    let x = self.int(kernel, x)?;
+                    let y = self.int(kernel, y)?;
+                    return Ok(x.minus(&y));
+                }
                 [x, y] if id == builtins.int_mul => return self.int_times(kernel, value, x, y),
                 [x, k] if id == builtins.int_div => {
                     return self.towards_zero(kernel, value, x, k, Share::Quotient);
@@ -2171,6 +2178,7 @@ impl Translation {
             builtins.int_diff,
             builtins.int_neg,
             builtins.int_add,
+            builtins.int_sub,
             builtins.int_mul,
             builtins.int_div,
             builtins.int_rem,
@@ -2377,12 +2385,16 @@ impl Translation {
     /// The highest value of the type of `x` when `value` computes to
     /// `nat(x)` of `machine.lus`: `pow2` of the bits of its width, less
     /// one. A width that is not closed gives no number, and no bound.
+    ///
+    /// The atom is computed as a term of 3.1 is, as far as a function the
+    /// table names and no further: an atom `mul(a, b)` or `bitwise(..)` is
+    /// that call, and no `nat(x)` its body might reach (`lang.md` 3.1).
     fn machine_bound(&self, kernel: &mut Kernel, value: &Value) -> Result<Option<BigInt>, Refusal> {
         let builtins = *kernel.signature.builtins();
         let Some(nat_of_u64) = builtins.nat_of_u64 else {
             return Ok(None);
         };
-        let normal = whnf(kernel, value)?;
+        let normal = whnf_to(kernel, value, &rule_heads(&builtins))?;
         let ValueKind::Global(id, spine) = normal.kind() else {
             return Ok(None);
         };
@@ -2839,8 +2851,10 @@ fn floor_div(value: &BigInt, by: &BigInt) -> BigInt {
 }
 
 /// The heads of `Nat` that a rule of 3.1 reads, which a term is computed
-/// as far as and no further (`lang.md` 3.1).
-fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 11] {
+/// as far as and no further (`lang.md` 3.1). A call of one of them is read
+/// by its rule whatever body the function has, and is one atom where no
+/// rule fits it: its body is never read.
+fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 12] {
     [
         builtins.add,
         builtins.sub,
@@ -2852,6 +2866,9 @@ fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 11
         builtins.size,
         builtins.align,
         builtins.nat_of_u64,
+        // `pow2(w)` is a closed number at a closed `w` and one atom at any
+        // other: `pow2(.Succ(k))` is not the sum its body gives.
+        builtins.pow2,
         // A `bitwise` is an atom at any width (`lang.md` 3.1): its body
         // counts down a closed width and would be read as a sum of bits, so
         // the call is kept where it stands.

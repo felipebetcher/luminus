@@ -1188,8 +1188,8 @@ pub(crate) fn whnf_to(
 
 /// True when `whnf` could change the head of `value`: a call of a transparent
 /// global with a body, a call of a builtin that a literal rule computes or of
-/// a machine extern that has an equation, a call of `length` or
-/// `content_at`, which compute on a closed repeat, or a
+/// a machine extern that has an equation, a call of `length`, `content_at`
+/// or `contents`, which compute on a list kept as calls, or a
 /// transparent `Fix` that is called or is a loop with no binder. Conversion
 /// never calls two such values different without unfolding them.
 pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
@@ -1199,7 +1199,8 @@ pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
                 || (builtin(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
                 || (machine(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
                 || (layout_primitive(kernel, *id) && matches!(spine.first(), Some(Elim::App(_))))
-                || (reads_repeat(kernel, *id) && matches!(spine.first(), Some(Elim::App(_))))
+                || (reads_kept(kernel, *id).is_some()
+                    && matches!(spine.first(), Some(Elim::App(_))))
         }
         ValueKind::Fix(id, _, spine) => {
             kernel
@@ -1399,41 +1400,55 @@ fn layout_rule(
     }
 }
 
-/// A call of `length` or `content_at` of the prelude with its list read
-/// first, as both bodies read it, and no further than a call of
-/// `replicate`. A closed `replicate(n, e)` is kept as that call and its `n`
-/// cells are never made (`lang.md` 2.11): `length` of it is `n`, and
-/// `content_at` of it at a closed index is `e` below `n` and `.Uninit` from
-/// `n` on, each in one step, with the rest of the spine run on the result.
-/// On any other list the call unfolds through its body with the list as it
-/// was read, so the list is not read twice. `None` when the global is
-/// neither, or is not given all its arguments.
+/// What a call of `length`, `content_at` or `contents` of the prelude reads
+/// off a list kept as calls.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reads {
+    Length,
+    ContentAt,
+    Contents,
+}
+
+/// A call of `length`, `content_at` or `contents` of the prelude with its
+/// list read first, as each body reads it, and no further than a call of
+/// `replicate` or `update`. A closed `replicate(n, e)` is kept as that call
+/// and its `n` cells are never made, and so is a write at a closed index
+/// over one, to any depth (`lang.md` 2.11). On such a list, in one step and
+/// with the rest of the spine run on the result:
+///
+/// - `length` is `n`;
+/// - `content_at` at a closed index is the content the outermost write at
+///   that index wrote, or `e` where none did, below `n`, and `.Uninit` from
+///   `n` on;
+/// - `contents` of a closed repeat of `e` is the repeat of `.Init(e)`.
+///
+/// Each is what the body of the prelude computes cell by cell. On any other
+/// list the call unfolds through its body with the list as it was read, so
+/// the list is not read twice. `None` when the global is none of the three,
+/// or is not given all its arguments.
 fn repeat_rule(
     kernel: &mut Kernel,
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
     let builtins = *kernel.signature.builtins();
-    let Some(replicate) = builtins.replicate else {
-        return Ok(None);
-    };
-    let reads_index = if builtins.length == Some(id) {
-        false
-    } else if builtins.content_at == Some(id) {
-        true
-    } else {
+    let Some(reads) = reads_kept(kernel, id) else {
         return Ok(None);
     };
     let Some((Elim::App(args), rest)) = spine.split_first() else {
         return Ok(None);
     };
-    let (of, list, index) = match (reads_index, args.as_slice()) {
-        (false, [of, list]) => (of, list, None),
-        (true, [of, list, index]) => (of, list, Some(index)),
+    let (of, list, index) = match (reads, args.as_slice()) {
+        (Reads::Length | Reads::Contents, [of, list]) => (of, list, None),
+        (Reads::ContentAt, [of, list, index]) => (of, list, Some(index)),
         _ => return Ok(None),
     };
-    let list = whnf_to(kernel, list, &[Some(replicate)])?;
-    if let Some(computed) = of_repeat(kernel, replicate, of, &list, index)? {
+    let list = whnf_to(kernel, list, &[builtins.replicate, builtins.update])?;
+    let computed = match kept_list(kernel, &list, true)? {
+        Some(kept) => of_kept(kernel, reads, of, &kept, index)?,
+        None => None,
+    };
+    if let Some(computed) = computed {
         step(kernel, Origin::CHECKER)?;
         return replay(kernel, computed, rest, Origin::CHECKER).map(Some);
     }
@@ -1446,53 +1461,148 @@ fn repeat_rule(
     unfold_global(kernel, id, &spine)
 }
 
-/// True for `length` and `content_at`, which compute on a closed repeat
-/// with or without a body (`lang.md` 2.11).
-fn reads_repeat(kernel: &Kernel, id: GlobalId) -> bool {
+/// Which of `length`, `content_at` and `contents` this global is: each
+/// computes on a list kept as calls with or without a body (`lang.md`
+/// 2.11).
+fn reads_kept(kernel: &Kernel, id: GlobalId) -> Option<Reads> {
     let builtins = kernel.signature.builtins();
-    builtins.length == Some(id) || builtins.content_at == Some(id)
+    if builtins.length == Some(id) {
+        Some(Reads::Length)
+    } else if builtins.content_at == Some(id) {
+        Some(Reads::ContentAt)
+    } else if builtins.contents == Some(id) {
+        Some(Reads::Contents)
+    } else {
+        None
+    }
 }
 
-/// What `length` (no `index`) or `content_at` of the element type `of`
-/// gives on `list` when `list` is `replicate(U, n, e)` with a closed `n`,
-/// and the index, when there is one, is closed: `n`, or `e` below `n` and
-/// `.Uninit` of `of` from `n` on. `None` on any other list or index.
-fn of_repeat(
+/// A list the checker keeps as calls (`lang.md` 2.11): `replicate(of,
+/// count, item)` with a closed `count`, under writes at closed indices.
+pub(crate) struct Kept {
+    /// The type of the copies, `Content(T)` under a write.
+    pub(crate) of: Value,
+    pub(crate) count: BigUint,
+    pub(crate) item: Value,
+    /// Each `update(T, _, index, value)`, outermost first, as `(T, index,
+    /// value)`.
+    pub(crate) writes: Vec<(Value, BigUint, Value)>,
+}
+
+impl Kept {
+    /// The content at `index`, below the count: what the outermost write at
+    /// `index` wrote, or the copy where none did. A write at an index from
+    /// the count on changes nothing, as `update` of the prelude does not,
+    /// and is never found here.
+    pub(crate) fn below(&self, index: &BigUint) -> &Value {
+        self.writes
+            .iter()
+            .find(|(_, at, _)| at == index)
+            .map_or(&self.item, |(_, _, value)| value)
+    }
+}
+
+/// `list` read as a list kept as calls; `None` when it is none. `list` is
+/// taken as it stands, and the list each write is over is read no further
+/// than a call of `replicate` or `update`, or, where `read` is false, taken
+/// as it stands too. Only the calls are read, never a cell, so the cost is
+/// the number of writes.
+pub(crate) fn kept_list(
     kernel: &mut Kernel,
-    replicate: GlobalId,
-    of: &Value,
     list: &Value,
+    read: bool,
+) -> Result<Option<Kept>, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let Some(replicate) = builtins.replicate else {
+        return Ok(None);
+    };
+    let heads = [Some(replicate), builtins.update];
+    let mut writes = Vec::new();
+    let mut at = list.clone();
+    loop {
+        let ValueKind::Global(head, spine) = at.kind() else {
+            return Ok(None);
+        };
+        let [Elim::App(args)] = spine.as_slice() else {
+            return Ok(None);
+        };
+        if *head == replicate {
+            let [of, count, item] = args.as_slice() else {
+                return Ok(None);
+            };
+            let Some(count) = closed_number(kernel, count)? else {
+                return Ok(None);
+            };
+            return Ok(Some(Kept {
+                of: of.clone(),
+                count,
+                item: item.clone(),
+                writes,
+            }));
+        }
+        if builtins.update != Some(*head) {
+            return Ok(None);
+        }
+        let [of, inner, index, value] = args.as_slice() else {
+            return Ok(None);
+        };
+        let Some(index) = closed_number(kernel, index)? else {
+            return Ok(None);
+        };
+        writes.push((of.clone(), index, value.clone()));
+        at = if read {
+            whnf_to(kernel, inner, &heads)?
+        } else {
+            inner.clone()
+        };
+    }
+}
+
+/// What `reads`, of the element type `of`, gives on the kept list `kept`
+/// at `index`, when there is one and it is closed. `None` when the index is
+/// not closed, or for `contents` of a list that was written.
+fn of_kept(
+    kernel: &mut Kernel,
+    reads: Reads,
+    of: &Value,
+    kept: &Kept,
     index: Option<&Value>,
 ) -> Result<Option<Value>, Refusal> {
-    let ValueKind::Global(head, spine) = list.kind() else {
-        return Ok(None);
-    };
-    if *head != replicate {
-        return Ok(None);
+    let builtins = *kernel.signature.builtins();
+    match reads {
+        Reads::Length => Ok(Some(Value::new(ValueKind::Nat(kept.count.clone())))),
+        Reads::Contents => {
+            let (Some(replicate), Some(content), Some(init)) =
+                (builtins.replicate, builtins.content, builtins.init)
+            else {
+                return Ok(None);
+            };
+            if !kept.writes.is_empty() {
+                return Ok(None);
+            }
+            let cell = Value::new(ValueKind::TypeCon(content, vec![of.clone()]));
+            let full = Value::new(ValueKind::Ctor(init, vec![of.clone(), kept.item.clone()]));
+            let count = Value::new(ValueKind::Nat(kept.count.clone()));
+            Ok(Some(Value::new(ValueKind::Global(
+                replicate,
+                vec![Elim::App(vec![cell, count, full])],
+            ))))
+        }
+        Reads::ContentAt => {
+            let Some(index) = index else {
+                return Ok(None);
+            };
+            let Some(index) = closed_number(kernel, index)? else {
+                return Ok(None);
+            };
+            if index < kept.count {
+                return Ok(Some(kept.below(&index).clone()));
+            }
+            Ok(builtins
+                .uninit
+                .map(|uninit| Value::new(ValueKind::Ctor(uninit, vec![of.clone()]))))
+        }
     }
-    let [Elim::App(args)] = spine.as_slice() else {
-        return Ok(None);
-    };
-    let [_, count, item] = args.as_slice() else {
-        return Ok(None);
-    };
-    let Some(count) = closed_number(kernel, count)? else {
-        return Ok(None);
-    };
-    let Some(index) = index else {
-        return Ok(Some(Value::new(ValueKind::Nat(count))));
-    };
-    let Some(index) = closed_number(kernel, index)? else {
-        return Ok(None);
-    };
-    if index < count {
-        return Ok(Some(item.clone()));
-    }
-    Ok(kernel
-        .signature
-        .builtins()
-        .uninit
-        .map(|uninit| Value::new(ValueKind::Ctor(uninit, vec![of.clone()]))))
 }
 
 /// True for `layout` and `rep`, which compute by the rules of `lang.md`
