@@ -332,6 +332,10 @@ pub struct Kernel<'a> {
     /// value used once, calls an action or binds a local with an address
     /// never unfolds (rule 6 of 1.3). Evaluation reads it.
     pub action_loops: BTreeSet<FixId>,
+    /// The loops whose body typing has read: whether one of them is an
+    /// action is in `action_loops` for good. A loop that runs a loop that is
+    /// an action is one, and that is known only once its body is read.
+    pub loops_read: BTreeSet<FixId>,
     /// How many terms of the checker's evidence are being typed around the
     /// term at hand: the proof of the length of a list given for an array,
     /// and the hypotheses a decided hole holds. A decided hole mentions what
@@ -415,6 +419,7 @@ impl<'a> Kernel<'a> {
             code_bindings: BTreeSet::new(),
             given: BTreeMap::new(),
             action_loops: BTreeSet::new(),
+            loops_read: BTreeSet::new(),
             in_evidence: 0,
             sorts_asked: BTreeMap::new(),
             some_value: &no_name,

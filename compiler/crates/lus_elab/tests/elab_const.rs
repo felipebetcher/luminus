@@ -708,3 +708,140 @@ pub probe = function (x: u64) -> u64 {
 ";
     assert_eq!(own_errors(text), Vec::<String>::new());
 }
+
+#[test]
+fn a_function_the_checker_runs_reads_and_writes_through_the_address_of_an_element() {
+    // `cells[2].ref` is `index`, whose address is the cell at 2 of the
+    // array: a read and a write through it are a read and a write of that
+    // element (`lang.md` 2.10 and 2.15).
+    let text = "\
+(Ref) = std.memory;
+f = function () -> const u64 {
+    cells: Array(u64, 4) = [1, 2, 3, 4];
+    e = cells[2].ref;
+    v = e.deref;
+    v
+};
+k = f();
+seen: Eq(k, 3) = .Refl;
+g = function () -> const u64 {
+    cells: Array(u64, 3) = [1, 2, 3];
+    e = cells[1].ref;
+    mut e.deref = 9;
+    cells[0] + cells[1] + cells[2]
+};
+m = g();
+written: Eq(m, 13) = .Refl;
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+}
+
+#[test]
+fn a_function_the_checker_runs_reads_and_writes_through_the_address_of_a_field() {
+    // `pt.y.ref` is the cell of the field `y` inside the cell of `pt`
+    // (`lang.md` 2.10): a write through it leaves the other field as it was.
+    let text = "\
+(Ref) = std.memory;
+Point = type { Point(x: u64, y: u64) };
+f = function () -> const u64 {
+    pt: Point = .Point(x = 1, y = 2);
+    q = pt.y.ref;
+    v = q.deref;
+    v
+};
+k = f();
+seen: Eq(k, 2) = .Refl;
+g = function () -> const u64 {
+    pt: Point = .Point(x = 1, y = 2);
+    q = pt.x.ref;
+    mut q.deref = 5;
+    .Point(x, y) = pt;
+    x * 10 + y
+};
+m = g();
+written: Eq(m, 52) = .Refl;
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+}
+
+#[test]
+fn a_function_the_checker_runs_reads_a_field_whose_type_names_another() {
+    // The cell of `buf` holds the some-type of `cap` and `buf`, and a read
+    // of it gives that (`lang.md` 2.10).
+    let text = "\
+(Ref) = std.memory;
+Block = type { Block(cap: u64, buf: Ref(Array(u64, nat(cap)))) };
+f = function () -> const u64 {
+    cells: Array(u64, 2) = [5, 6];
+    block: Block = .Block(cap = 2, buf = cells.ref);
+    q = block.buf.ref;
+    held = q.deref;
+    block.cap
+};
+k = f();
+seen: Eq(k, 2) = .Refl;
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+}
+
+#[test]
+fn a_read_past_what_a_cell_holds_is_refused() {
+    // The checker refuses the read, as it refuses one of a cell that holds
+    // nothing (`lang.md` 2.10).
+    let text = "\
+(Ref) = std.memory;
+f = function () -> const u64 {
+    cells: Array(u64, 4) = [1, 2, 3, 4];
+    v = cells[4];
+    v
+};
+k = f();
+";
+    let errors = own_errors(text);
+    assert!(
+        errors
+            .first()
+            .is_some_and(|error| error.starts_with("LUS4005")),
+        "{errors:?}"
+    );
+    // Given an `inside` that does not hold, the run stops at `index`, whose
+    // number does not meet what it owes, and gives no address past the end
+    // (`lang.md` 2.15).
+    let text = "\
+memory = std.memory;
+pub extern past: function (i: u64) -> Lt(nat(i), 4);
+f = function () -> const u64 {
+    cells: Array(u64, 4) = [1, 2, 3, 4];
+    e = memory.index(at = cells.ref, i = 4, inside = past(4)).cell;
+    5
+};
+k = f();
+";
+    let errors = own_errors(text);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("LUS2029") && errors[0].contains("stuck at `index`"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_const_that_asks_the_number_of_an_address_of_the_checker_is_stuck_at_address() {
+    // An address of the checker's memory has no number, and the symbol
+    // that stands for it is no variable of the program (`lang.md` 2.15).
+    let text = "\
+memory = std.memory;
+f = function () -> const u64 {
+    x: u64 = 1;
+    memory.address(at = x.ref)
+};
+k = f();
+";
+    let errors = own_errors(text);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("LUS2029")
+            && errors[0].contains("stuck at `address`, an extern with no equation"),
+        "{errors:?}"
+    );
+}

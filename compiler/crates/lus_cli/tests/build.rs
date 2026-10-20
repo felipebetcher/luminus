@@ -522,6 +522,7 @@ const HELD: &[&str] = &[
     "held_copy",
     "held_cycle",
     "held_elided",
+    "held_generic_cycle",
     "held_record",
     "held_repeat",
     "held_result",

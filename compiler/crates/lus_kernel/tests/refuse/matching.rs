@@ -881,3 +881,96 @@ fn a_lex_case_that_owes_a_false_goal_is_refused() {
 fn the_lex_case_that_holds_passes() {
     lex_case(false).accepted();
 }
+
+// ---- a field bound from a value held at `0` is no value in hand -----------------
+
+/// `Word = Array(Byte, 8)`, `Pair = type { Pair(data: Word) }` and `f =
+/// function (p: <mark> Pair) -> u64 { match p { Pair(data) => { proof:
+/// Filled(Word, data) = held(Word, data); 0 } } }`. Held in the program, `p` is
+/// a value in hand, and so is its field `data`: `held` proves it filled.
+/// Held at `0`, nothing the pattern binds from it is in the program (rule 5
+/// of `lang.md` 1.3): `data` is held at `0`, no value in hand, and a list of
+/// contents nothing is known of (2.10). `held` is refused there.
+fn held_of_a_field(written: lus_core::term::Written) -> (crate::tokens::Tk, GlobalId) {
+    use lus_core::check::Kind;
+    use lus_core::ids::Class;
+    use lus_core::signature::GlobalKind;
+    use lus_core::term::{SortClass, Unfold, Written};
+    let mut tk = crate::tokens::Tk::new();
+    let u64 = tk.t.u64_ty;
+    let b = &mut tk.t.b;
+    let many = b.sort_of(SortClass::Many);
+    let byte = b.declare_global("Byte", many, None, Unfold::Transparent, GlobalKind::Extern);
+    let byte_ty = b.global(byte);
+    // Filled: function (T: Type, value: T) -> 0 Type
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let of = b.var(0);
+    let value = b.erased("value", of);
+    let zero = b.sort_of(SortClass::Zero);
+    let ty = b.pi(&[t, value], zero);
+    let filled = b.declare_global("Filled", ty, None, Unfold::Transparent, GlobalKind::Extern);
+    // held: function (T: Type, value: T) -> Filled(T, value)
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let of = b.var(0);
+    let value = b.erased("value", of);
+    let head = b.global(filled);
+    let (of, given) = (b.var(1), b.var(0));
+    let said = b.app(head, &[of, given]);
+    let ty = b.pi(&[t, value], said);
+    let held = b.declare("held", ty);
+    // Nat = type { Zero, Succ(pred: Self) }, the length of an array.
+    let nat = b.declare_type("Nat", &[], &[]);
+    let nat_ty = b.type_con(nat);
+    let zero = b.declare_ctor(nat, "Zero", &[], &[]);
+    let pred = b.written(Written::None, "pred", nat_ty);
+    let succ = b.declare_ctor(nat, "Succ", &[pred], &[]);
+    let builtins = b.signature.builtins_mut();
+    builtins.nat = Some(nat);
+    builtins.zero = Some(zero);
+    builtins.succ = Some(succ);
+    builtins.byte = Some(byte);
+    builtins.filled = Some(filled);
+    builtins.held = Some(held);
+    tk.kind(held, Kind::Erased);
+    // Pair = type { Pair(data: Array(Byte, 8)) };
+    // `Word = Array(Byte, 8)`, a definition the branch names.
+    let b = &mut tk.t.b;
+    let eight = b.nat_lit(8);
+    let array = b.array(byte_ty, eight);
+    let sort = b.sort();
+    let word = tk.define("Word", sort, array, Kind::Erased);
+    let b = &mut tk.t.b;
+    let word = b.global(word);
+    let pair = b.declare_type_of("Pair", &[], &[], Some(Class::Many));
+    let data = b.written(Written::None, "data", word);
+    let pair_of = b.declare_ctor(pair, "Pair", &[data], &[]);
+    let pair_ty = b.type_con(pair);
+    // The branch stands under [p, data], its rest under [p, data, proof].
+    let head = b.global(filled);
+    let field = b.var(0);
+    let proof_ty = b.app(head, &[word, field]);
+    let head = b.global(held);
+    let field = b.var(0);
+    let proof = b.app(head, &[word, field]);
+    let proof = tk.here(proof);
+    let rest = tk.lit(0);
+    let branch = tk.binding(Written::None, "proof", proof_ty, proof, rest);
+    let scrutinee = tk.var(0);
+    let body = tk.match_on(scrutinee, pair, pair_ty, u64, &[(pair_of, branch)]);
+    let p = tk.t.b.written(written, "p", pair_ty);
+    let f = tk.function("f", &[p], u64, body, Kind::Runs);
+    (tk, f)
+}
+
+#[test]
+fn held_of_a_field_of_a_value_in_hand_passes() {
+    held_of_a_field(lus_core::term::Written::None).0.accepted();
+}
+
+#[test]
+fn held_of_a_field_bound_from_a_value_held_at_zero_is_refused() {
+    let (tk, f) = held_of_a_field(lus_core::term::Written::Ghost);
+    tk.refused(f, Why::Evidence);
+}

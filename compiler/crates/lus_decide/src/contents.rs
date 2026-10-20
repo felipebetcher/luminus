@@ -268,6 +268,8 @@ pub struct Scope<'a> {
     /// How a condition decided under the binders the scope was made with is
     /// written, when the caller closes its decided terms itself.
     close: Option<Close<'a>>,
+    /// What 3.1 makes of the hypotheses, when the caller reads them so.
+    made: Option<Made>,
     /// The pairs of indices of a read that took more than [`MAX_SPLITS`]
     /// splits, when one did: the caller reports the limit and not a cell
     /// that is not full.
@@ -286,6 +288,22 @@ pub struct Scope<'a> {
 /// who knows the definitions closes the goal over the binders it needs.
 pub type Close<'a> =
     &'a mut dyn FnMut(&mut Cx, &Value, &[TermId], Evidence) -> Result<TermId, CoreError>;
+
+/// The hypotheses 3.1 makes of the ones a goal is read under (`lang.md`
+/// 3.1): of the values that differ, of the values that are literals, and of
+/// the atoms the closure of 3.2 proves equal. It is given the binders, how
+/// many of them the goal stands under, the goal and the hypotheses, and
+/// gives each made hypothesis as a term under those binders with the type it
+/// proves. The rule lives with who decides a hole of 3.1, so a condition of
+/// a step and such a hole read one set of hypotheses.
+pub type Made = fn(
+    &mut Cx,
+    &mut LevelGraph,
+    &Locals,
+    Lvl,
+    &Value,
+    &[(TermId, Value)],
+) -> Result<Vec<(TermId, Value)>, CoreError>;
 
 impl<'a> Scope<'a> {
     /// A scope over `locals`, with the hypotheses given as a proof term of
@@ -311,6 +329,7 @@ impl<'a> Scope<'a> {
             outer,
             outer_facts,
             close: None,
+            made: None,
             limit: None,
             failed: None,
         })
@@ -333,6 +352,13 @@ impl<'a> Scope<'a> {
     /// The same scope, whose decided terms the caller writes.
     pub fn closed_by(mut self, close: Close<'a>) -> Scope<'a> {
         self.close = Some(close);
+        self
+    }
+
+    /// The same scope, whose conditions read the hypotheses 3.1 makes of the
+    /// ones in scope as well.
+    pub fn made_by(mut self, made: Made) -> Scope<'a> {
+        self.made = Some(made);
         self
     }
 
@@ -1200,11 +1226,40 @@ impl Run<'_, '_> {
                 hypotheses.push((term, ty));
             }
         }
-        let Ok(translated) = translate(self.cx, self.scope.levels, depth, goal, &hypotheses)?
+        let Ok(mut translated) = translate(self.cx, self.scope.levels, depth, goal, &hypotheses)?
         else {
             return Ok(None);
         };
-        let Decision::Proved(certificate) = decide(&translated.problem, &translated.goal) else {
+        let mut decision = decide(&translated.problem, &translated.goal);
+        // The hypotheses 3.1 makes of the others are read after them
+        // (`lang.md` 3.1): `Eq(nat(k), nat(j))` of an `Eq(k, j)` at `u64` is
+        // what a write at `j` and a read at `k` are decided the same cell by.
+        // They are made only for a condition that does not hold without
+        // them, so a decided term holds them only where it needs them.
+        if !matches!(decision, Decision::Proved(_))
+            && let Some(made) = self.scope.made
+        {
+            let more = made(
+                self.cx,
+                self.scope.levels,
+                self.scope.locals,
+                depth,
+                goal,
+                &hypotheses,
+            )?;
+            if !more.is_empty() {
+                let read = hypotheses.len();
+                hypotheses.extend(more);
+                match translate(self.cx, self.scope.levels, depth, goal, &hypotheses)? {
+                    Ok(again) => {
+                        decision = decide(&again.problem, &again.goal);
+                        translated = again;
+                    }
+                    Err(_) => hypotheses.truncate(read),
+                }
+            }
+        }
+        let Decision::Proved(certificate) = decision else {
             return Ok(None);
         };
         let terms: Vec<TermId> = hypotheses.iter().map(|(term, _)| *term).collect();
