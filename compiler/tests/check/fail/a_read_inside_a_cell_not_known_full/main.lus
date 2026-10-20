@@ -1,0 +1,15 @@
+// A read of `values[1][0]` asks the cell `values[1]` to hold `.Init` of an
+// array. Its content is `content_at(cells, 1)`: `cells` is an erased array of
+// which nothing is known, so no step brings the content to `.Init` and it is
+// not known to be full (lang.md 3.1, 4.6).
+
+(Access, Ref) = std.memory;
+
+corner = function (
+    cells: 0 Array(Array(u64, 2), 2),
+    values: Ref(Array(Array(u64, 2), 2)),
+    read: Access(values, cells),
+) -> (got: u64, read) {
+    got = values[1][0];   //~ ERROR LUS4005
+    (got)
+};

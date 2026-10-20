@@ -1963,6 +1963,28 @@ fn access_answers(
         // the content and of the part is found from it by unification.
         if !crate::equal_types::is_known(ctx, &wanted)? {
             let _ = last;
+            // `.Init` of something open, asked of a content that is no
+            // constructor: the content is brought to that form first, a move
+            // of its own (`lang.md` 4.6).
+            if place == 2
+                && let Value::Ctor(asked, _) = &wanted
+                && Some(*asked) == ctx.cx().signature().builtins().init
+                && !matches!(ctx.force(has)?, Value::Ctor(..))
+                && crate::equal_types::is_known(ctx, has)?
+                && crate::equal_types::is_known(ctx, cell)?
+            {
+                let names = ctx.names();
+                let shown = (ctx.show(has, &names), ctx.show(&wanted, &names));
+                // A content no step brings to `.Init` and not known to be
+                // full holds no value to read inside (`lang.md` 3.1).
+                fit.trouble = Some(
+                    match crate::memory::opening(ctx, cell, has, request.origin)? {
+                        Some(_) => crate::memory::Trouble::Open(shown.0, shown.1),
+                        None => crate::memory::Trouble::NotFull(shown.0),
+                    },
+                );
+                return Ok(Answer::Chosen);
+            }
             // A content that is asked full, whatever it holds, is not one
             // that is `.Uninit`, and the other way.
             if let (2, Value::Ctor(asked, _), Value::Ctor(found, _)) =

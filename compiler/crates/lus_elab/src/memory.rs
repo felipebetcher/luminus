@@ -378,6 +378,65 @@ pub struct State {
     /// The cells that ended before what is being elaborated, innermost
     /// last, by the level of each cell and the name of its local.
     ended: Vec<(Lvl, Name)>,
+    /// The contents brought to `.Init` of a value whose scope is open,
+    /// innermost last (`lang.md` 4.6).
+    opened: Vec<Opened>,
+}
+
+/// A content of a cell brought to `.Init` of a value (`lang.md` 4.6): the
+/// type of the cell, what the cell held, what it holds from there on, and
+/// the proof that the two are equal. A mend that finds the cell still
+/// holding the second gives back the first.
+#[derive(Clone)]
+pub(crate) struct Opened {
+    pub cell: Value,
+    pub held: Value,
+    pub now: Value,
+    pub proof: Value,
+}
+
+/// Notes an opening for the scope that `body` makes.
+pub(crate) fn while_opened(
+    ctx: &mut Ctx,
+    opened: Opened,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    ctx.memory().opened.push(opened);
+    let made = body(ctx);
+    ctx.memory().opened.pop();
+    made
+}
+
+/// The proof of `Eq(now, held)`, where an opening in scope brought the
+/// content `held` of a cell to `now`. `None` where none did.
+pub(crate) fn opened_back(
+    ctx: &mut Ctx,
+    now: &Value,
+    held: &Value,
+    origin: Origin,
+) -> Elab<Option<TermId>> {
+    let Some(sym) = ctx.cx().signature().builtins().sym else {
+        return Ok(None);
+    };
+    let openings = ctx.memory().opened.clone();
+    for opened in openings.iter().rev() {
+        if !crate::call::converts_as_is(ctx, now, &opened.now)?
+            || !crate::call::converts_as_is(ctx, held, &opened.held)?
+        {
+            continue;
+        }
+        let content = ctx.cx().signature().builtins().content;
+        let content = content.ok_or(ElabError::Core(CoreError::BadId))?;
+        let ty = Value::TypeCon(content, Rc::from(vec![opened.cell.clone()]));
+        let mut terms = Vec::with_capacity(4);
+        for part in [&ty, &opened.held, &opened.now, &opened.proof] {
+            terms.push(ctx.quote(part)?);
+        }
+        let head = ctx.add(Term::Global(sym), origin);
+        let range = ctx.cx_mut().store_mut().add_terms(&terms);
+        return Ok(Some(ctx.add(Term::App(head, range), origin)));
+    }
+    Ok(None)
 }
 
 /// One read through a `Frozen` (`lang.md` 4.6): what `thaw` gave, which is
@@ -2066,7 +2125,7 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             return ctx.unify(origin, &proof, &unknown);
         }
     }
-    if let Some(proof) = full_in_hand(ctx, &goal, origin)? {
+    if let Some(proof) = full_in_hand(ctx, &goal, origin, true)? {
         return ctx.unify(origin, &proof, &unknown);
     }
     if let Some(pairs) = limit {
@@ -2133,7 +2192,10 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
 /// `held` of it among others, and the bound of the index. `None` where the
 /// content is no cell of a list whose type is an array, or where either
 /// premise is not decided.
-fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<Option<Value>> {
+///
+/// `wait` lets a goal that waits on an unknown be a hole; without it such a
+/// goal gives no proof.
+fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin, wait: bool) -> Elab<Option<Value>> {
     let builtins = *ctx.cx().signature().builtins();
     let (
         Some(full),
@@ -2197,8 +2259,8 @@ fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<Option<Valu
     let owed = |ctx: &mut Ctx, goal: &Value| -> Elab<Option<TermId>> {
         Ok(match ctx.ask(goal, origin)? {
             Asked::Proved(proof) => Some(proof),
-            Asked::Waits(_) => Some(ctx.hole(goal, origin)?.0),
-            Asked::Refuted(_) => None,
+            Asked::Waits(_) if wait => Some(ctx.hole(goal, origin)?.0),
+            Asked::Waits(_) | Asked::Refuted(_) => None,
         })
     };
     let all_goal = applied(ctx, filled, vec![array, cells.clone()])?;
@@ -2220,6 +2282,55 @@ fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<Option<Valu
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let proof = ctx.add(Term::App(head, range), origin);
     Ok(Some(ctx.eval(proof)?))
+}
+
+/// The proof that a content of a cell of `cell`, no constructor, is full,
+/// which `full_parts` of the prelude takes apart to bring it to `.Init` of a
+/// value (`lang.md` 4.6). The steps of 3.1 are tried first, with `Filled`
+/// of the value they reach; then a cell of an array in hand. `None` for a
+/// constructor, and where neither is decided now: nothing waits on an
+/// unknown here.
+pub(crate) fn opening(
+    ctx: &mut Ctx,
+    cell: &Value,
+    content: &Value,
+    origin: Origin,
+) -> Elab<Option<TermId>> {
+    if matches!(ctx.force(content)?, Value::Ctor(..))
+        || !crate::equal_types::is_known(ctx, cell)?
+        || !crate::equal_types::is_known(ctx, content)?
+    {
+        return Ok(None);
+    }
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(full), Some(filled)) = (builtins.full, builtins.filled) else {
+        return Ok(None);
+    };
+    let goal = Value::TypeCon(full, Rc::from(vec![cell.clone(), content.clone()]));
+    if let Some(names) = lus_decide::contents::ContentNames::from_builtins(&builtins) {
+        let facts = hypotheses_in_scope(ctx)?;
+        let found = {
+            let mut locals = ctx.scope_locals();
+            let (cx, levels) = ctx.core_mut();
+            let mut scope =
+                lus_decide::contents::Scope::new(cx, &names, levels, &mut locals, &facts)?
+                    .made_by(crate::holes::made_hypotheses);
+            lus_decide::full::decide(cx, &mut scope, &goal)?
+        };
+        if let Some(found) = found {
+            let filled_goal = applied(ctx, filled, vec![found.ty.clone(), found.value.clone()])?;
+            if let Asked::Proved(filled) = ctx.ask(&filled_goal, origin)?
+                && let Some(proof) = lus_decide::full::proof(ctx.cx_mut(), &found, Some(filled))?
+            {
+                return Ok(Some(proof));
+            }
+            return Ok(None);
+        }
+    }
+    match full_in_hand(ctx, &goal, origin, false)? {
+        Some(proof) => Ok(Some(ctx.quote(&proof)?)),
+        None => Ok(None),
+    }
 }
 
 /// A case of a split by case where a content is not full.
@@ -3704,6 +3815,7 @@ pub fn gives_back(by: Option<&str>) -> bool {
                     "forget",
                     crate::moves::CUT,
                     crate::moves::MEND,
+                    crate::moves::OPEN_CONTENT,
                     crate::moves::SPLIT,
                     crate::moves::JOIN,
                     "split_alloc",
@@ -3826,6 +3938,14 @@ pub enum Trouble {
     /// `.Uninit` is asked and the candidate holds a value used once, which
     /// nothing may forget: the type of the cell, as a message writes it.
     CannotDie(String),
+    /// `.Init` of a value is asked and the candidate holds a content that is
+    /// no constructor, which is brought to that form first. The two
+    /// contents, as a message writes them.
+    Open(String, String),
+    /// `.Init` of a value is asked and the candidate holds a content that is
+    /// no constructor and is not known to be full: the content, as a
+    /// message writes it.
+    NotFull(String),
 }
 
 /// An argument of a request for an `Access` after its address, the content
@@ -4018,6 +4138,37 @@ pub fn in_the_way(
             )
             .with_data("binder", Data::str(name)),
         })),
+        Trouble::Open(held, asked) => ElabError::Move(Box::new(crate::moves::Move {
+            kind: crate::moves::Kind::OpenContent {
+                token: crate::moves::Token {
+                    root,
+                    steps: steps.to_vec(),
+                },
+            },
+            at: request.origin,
+            binder: name.clone(),
+            otherwise: Diagnostic::new(
+                codes::EQUALITY_HOLE_FAILS,
+                loc,
+                format!(
+                    "`{name}` asks the cell to hold `{asked}`, and `{text}` says it holds `{held}`"
+                ),
+            )
+            .with_data("left", Data::str(held))
+            .with_data("right", Data::str(asked)),
+        })),
+        Trouble::NotFull(held) => ElabError::of(
+            Diagnostic::new(
+                codes::CELL_NOT_FULL,
+                loc,
+                format!(
+                    "`{text}` is not known to be full: `{name}` asks a value in the cell, and \
+                     it holds `{held}`"
+                ),
+            )
+            .with_data("path", Data::str(text))
+            .with_data("content", Data::str(held)),
+        ),
         Trouble::Content(held, asked) => ElabError::of(
             Diagnostic::new(
                 codes::EQUALITY_HOLE_FAILS,

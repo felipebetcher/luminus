@@ -543,6 +543,10 @@ pub struct Builtins {
     /// `filled_at` of the prelude: a cell of full cells, at an index inside
     /// them, is full (`lang.md` 3.1).
     pub filled_at: Option<GlobalId>,
+    /// `full_parts` of the prelude: a full content taken apart into its
+    /// value, the proof that the value is filled, and the equation with
+    /// `.Init` of it (`lang.md` 4.6).
+    pub full_parts: Option<GlobalId>,
     /// `.Unit` of the prelude, the value of a record with no field seen so.
     pub unit_value: Option<CtorId>,
     /// `.None` and `.Some` of `Option` of the prelude.

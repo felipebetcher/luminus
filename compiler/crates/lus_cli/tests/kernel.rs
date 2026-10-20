@@ -1415,6 +1415,56 @@ fn a_function_with_an_inferred_measure_passes_its_keys_unchanged() {
     );
 }
 
+/// A cell of an array in hand holds a content that no step brings to
+/// `.Init`, and a read inside it asks that form: the proof that the content
+/// is full is taken apart by `full_parts`, and the access is cast to `.Init`
+/// of its value (`lang.md` 4.6). The read of a row, of a cell of a row at an
+/// index that is not known, and of a field of a record in a cell each go
+/// through it.
+#[test]
+fn a_read_inside_a_cell_of_an_array_in_hand_opens_its_content() {
+    accepted_over_the_library(
+        "read_inside_a_cell_in_hand",
+        "(Ref) = std.memory;\n\
+         pub P = type { pub P(x: u64, y: u64) };\n\
+         pub last = function (rows: Array(Array(u64, 4), 2)) -> u64 { rows[1][3] };\n\
+         pub at = function (i: u64, inside: Lt(nat(i), 2), rows: Array(Array(u64, 4), 2)) -> u64 {\n\
+         \x20   rows[i][3]\n\
+         };\n\
+         pub second = function (ps: Array(P, 2)) -> u64 { ps[1].y };\n",
+    );
+}
+
+/// The access to an array of arrays is given back as it was after a read
+/// inside one of its cells: the cell still holds the value the content was
+/// brought to, so the mend gives the content as it was cut, whether the
+/// content was a value in hand or `contents(items)` (`lang.md` 2.10, 4.6).
+#[test]
+fn an_array_read_inside_a_cell_is_given_back_as_it_was() {
+    accepted_over_the_library(
+        "read_inside_a_cell_given_back",
+        "(Ref, Access) = std.memory;\n\
+         pub held = function (\n\
+         \x20   cells: Array(Array(u64, 2), 2),\n\
+         \x20   values: Ref(Array(Array(u64, 2), 2)),\n\
+         \x20   read: Access(values, cells),\n\
+         ) -> (got: u64, read) {\n\
+         \x20   got = values[1][0];\n\
+         \x20   (got)\n\
+         };\n\
+         pub listed = function (\n\
+         \x20   items: List(Array(u64, 2)),\n\
+         \x20   values: Ref(Array(Array(u64, 2), length(items))),\n\
+         \x20   read: Access(values, contents(items)),\n\
+         \x20   big: Lt(1, length(items)),\n\
+         \x20   solid: Solid(Array(u64, 2)),\n\
+         ) -> (got: u64, read) {\n\
+         \x20   got = values[1][0];\n\
+         \x20   (got)\n\
+         };\n",
+    );
+}
+
 /// The default of a binder goes in where the statement of its call ends,
 /// after the hypothesis that answers a proposition of the call fixed the
 /// binder: `k` makes `n` 5, and the default 0 is not taken (`lang.md` 2.3).
