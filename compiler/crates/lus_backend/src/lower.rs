@@ -275,23 +275,6 @@ pub enum LowerError {
     },
 }
 
-impl LowerError {
-    /// The number of the error's row in `lang.md` section 8.
-    pub fn code(&self) -> u16 {
-        match self {
-            LowerError::NoLayout { .. } => 6002,
-            LowerError::PolymorphicRecursion { .. } | LowerError::GrowingChain { .. } => 6004,
-            LowerError::WrongMain { .. } => 6005,
-            LowerError::SymbolHasTwoTypes { .. } => 6006,
-            LowerError::ErasedAtInstance { .. } => 6008,
-            LowerError::ArrayToC { .. } => 6010,
-            LowerError::NotBuilt { .. } => 9001,
-            LowerError::TooDeep { .. } | LowerError::TooLarge { .. } => 9002,
-            LowerError::ErasedBinder { .. } | LowerError::Internal { .. } => 9003,
-        }
-    }
-}
-
 /// How a generic body uses a binder its instance erases.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ErasedUse {
@@ -413,78 +396,6 @@ mod tests {
         };
         assert_eq!(errors.len(), 1);
         assert!(matches!(errors.first(), Some(LowerError::Internal { .. })));
-        assert_eq!(errors.first().map(LowerError::code), Some(9003));
-    }
-
-    #[test]
-    fn each_error_has_its_code() {
-        let term = TermId::new(0);
-        let instance = Instance {
-            global: GlobalId::new(0),
-            args: vec![InstanceArg::Plain],
-        };
-        let no_layout = LowerError::NoLayout {
-            origin: Origin(1),
-            ty: term,
-            why: NoLayout::TypeInAField,
-        };
-        let recursion = LowerError::PolymorphicRecursion {
-            call: Origin(1),
-            building: instance.clone(),
-            asked: instance.clone(),
-            building_text: String::new(),
-            asked_text: String::new(),
-        };
-        let chain = LowerError::GrowingChain {
-            call: Origin(1),
-            first: instance.clone(),
-            asked: instance,
-            first_text: String::new(),
-            asked_text: String::new(),
-        };
-        let deep = LowerError::TooDeep { origin: Origin(1) };
-        assert_eq!(LowerError::TooLarge { origin: Origin(1) }.code(), 9002);
-        let main = LowerError::WrongMain {
-            origin: Origin(1),
-            found: term,
-            found_text: String::new(),
-            expected: instance::MAIN_TYPE,
-        };
-        let internal = LowerError::Internal {
-            origin: Origin::CHECKER,
-            what: "test",
-        };
-        let symbol = LowerError::SymbolHasTwoTypes {
-            origin: Origin(1),
-            declared: GlobalId::new(0),
-            symbol: "puts".to_string(),
-            first: (vec![CType::Leaf(crate::rir::Ty::Ptr)], Some(CType::Int)),
-            second: (vec![CType::Leaf(crate::rir::Ty::Ptr)], None),
-        };
-        assert_eq!(no_layout.code(), 6002);
-        assert_eq!(recursion.code(), 6004);
-        assert_eq!(chain.code(), 6004);
-        assert_eq!(deep.code(), 9002);
-        assert_eq!(main.code(), 6005);
-        assert_eq!(symbol.code(), 6006);
-        let erased = LowerError::ErasedAtInstance {
-            origin: Origin(1),
-            definition: GlobalId::new(0),
-            argument: "Lt(0, 1)".to_string(),
-            binder: "T".to_string(),
-        };
-        assert_eq!(erased.code(), 6008);
-        let not_built = LowerError::NotBuilt {
-            origin: Origin(1),
-            what: "test",
-        };
-        assert_eq!(not_built.code(), 9001);
-        assert_eq!(internal.code(), 9003);
-        let read = LowerError::ErasedBinder {
-            origin: Origin(1),
-            used: ErasedUse::Read,
-        };
-        assert_eq!(read.code(), 9003);
     }
 
     #[test]

@@ -199,7 +199,7 @@ pub(crate) fn diagnostic(
     global_name: &dyn Fn(GlobalId) -> String,
     error: &LowerError,
 ) -> Diagnostic {
-    let code = Code(error.code());
+    let code = code_of(error);
     let at = |origin: Origin| place(run, origin, main);
     let internal = |at: Loc, what: &'static str| {
         Diagnostic::new(
@@ -322,6 +322,28 @@ pub(crate) fn diagnostic(
     }
 }
 
+/// The code of `lang.md` section 8 that an error of the lowering is. The
+/// lowering answers with data and names no code, so each of its errors is
+/// given its code here and nowhere else.
+pub(crate) fn code_of(error: &LowerError) -> Code {
+    match error {
+        LowerError::NoLayout { .. } => codes::RUNTIME_BINDER_HAS_NO_LAYOUT,
+        LowerError::PolymorphicRecursion { .. } | LowerError::GrowingChain { .. } => {
+            codes::DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE
+        }
+        LowerError::WrongMain { .. } => codes::MAIN_HAS_THE_WRONG_TYPE,
+        LowerError::SymbolHasTwoTypes { .. } => codes::EXTERN_SYMBOL_HAS_TWO_C_TYPES,
+        LowerError::ErasedAtInstance { .. } => codes::ERASED_AT_AN_INSTANCE,
+        LowerError::ArrayToC { .. } => codes::ARRAY_TO_C_BY_VALUE,
+        LowerError::NotBuilt { .. } => codes::NOT_BUILT_YET,
+        LowerError::TooDeep { .. } | LowerError::TooLarge { .. } => codes::TERM_TOO_DEEP,
+        // A generic body that reads a binder no argument of class `0` erases
+        // is one the checker should have refused: a defect, not the
+        // program's fault (`lang.md` 5).
+        LowerError::ErasedBinder { .. } | LowerError::Internal { .. } => codes::INTERNAL_ERROR,
+    }
+}
+
 /// LUS9003 for a type that the checker's `layout` and the backend lay out
 /// apart (`lang.md` section 5): no proof may speak of another layout than
 /// the one that runs, so nothing is built.
@@ -329,7 +351,7 @@ pub(crate) fn layouts_apart(run: &Elaboration, main: Loc, ty: TermId) -> Diagnos
     let ty = term(run, ty);
     let what = "the checker and the backend give a type two layouts";
     Diagnostic::new(
-        Code(9003),
+        codes::INTERNAL_ERROR,
         main,
         format!("the compiler found its own data wrong: {what}: `{ty}`"),
     )
@@ -504,14 +526,14 @@ pub flip = function (b: Bit) -> Bit {
         let session = session_in(&dir);
         let mut run = lus_elab::elaborate(&session);
         let passes = lus_elab::passes::run(&mut run);
-        let codes: Vec<u16> = session
+        let found: Vec<Code> = session
             .diagnostics()
             .iter()
             .chain(run.diagnostics())
             .chain(&passes)
-            .map(|diag| diag.code.0)
+            .map(|diag| diag.code)
             .collect();
-        assert_eq!(codes, [2001, 4001]);
+        assert_eq!(found, [codes::TYPE_MISMATCH, codes::USAGE_DOES_NOT_MATCH]);
         assert!(crate::kernel(&session, &run, &passes).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
 
@@ -629,7 +651,7 @@ pub flip = function (b: Bit) -> Bit {
             why: NoLayout::LengthRuns(ty),
         };
         let made = diagnostic(&run, main, &names, &length);
-        assert_eq!(made.code.0, 6002);
+        assert_eq!(made.code, codes::RUNTIME_BINDER_HAS_NO_LAYOUT);
         assert!(
             made.message.ends_with("runs; allocate it"),
             "{}",
@@ -642,7 +664,7 @@ pub flip = function (b: Bit) -> Bit {
             why: NoLayout::BareStr,
         };
         let made = diagnostic(&run, main, &names, &bare);
-        assert_eq!(made.code.0, 6002);
+        assert_eq!(made.code, codes::RUNTIME_BINDER_HAS_NO_LAYOUT);
         assert!(made.message.contains("behind a `Ref`"), "{}", made.message);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -674,7 +696,7 @@ pub flip = function (b: Bit) -> Bit {
             expected,
         };
         let made = diagnostic(&run, main, &names, &wrong);
-        assert_eq!(made.code.0, 6005);
+        assert_eq!(made.code, codes::MAIN_HAS_THE_WRONG_TYPE);
         assert_eq!(
             made.data,
             vec![
@@ -683,10 +705,114 @@ pub flip = function (b: Bit) -> Bit {
             ]
         );
         let none = no_main(main.file, expected);
-        assert_eq!(none.code.0, 6005);
+        assert_eq!(none.code, codes::MAIN_HAS_THE_WRONG_TYPE);
         assert_eq!(none.data, vec![("expected", Data::str(expected))]);
         assert_eq!(MAIN_TYPE, "function (host: Host) -> (host)");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn each_error_of_the_lowering_has_its_code() {
+        use lus_backend::lower::instance::MAIN_TYPE;
+        use lus_backend::lower::{ErasedUse, Instance, InstanceArg};
+
+        let term = TermId::new(0);
+        let instance = Instance {
+            global: GlobalId::new(0),
+            args: vec![InstanceArg::Plain],
+        };
+        let at = Origin(1);
+        let cases = [
+            (
+                LowerError::NoLayout {
+                    origin: at,
+                    ty: term,
+                    why: NoLayout::TypeInAField,
+                },
+                codes::RUNTIME_BINDER_HAS_NO_LAYOUT,
+            ),
+            (
+                LowerError::PolymorphicRecursion {
+                    call: at,
+                    building: instance.clone(),
+                    asked: instance.clone(),
+                    building_text: String::new(),
+                    asked_text: String::new(),
+                },
+                codes::DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE,
+            ),
+            (
+                LowerError::GrowingChain {
+                    call: at,
+                    first: instance.clone(),
+                    asked: instance,
+                    first_text: String::new(),
+                    asked_text: String::new(),
+                },
+                codes::DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE,
+            ),
+            (
+                LowerError::WrongMain {
+                    origin: at,
+                    found: term,
+                    found_text: String::new(),
+                    expected: MAIN_TYPE,
+                },
+                codes::MAIN_HAS_THE_WRONG_TYPE,
+            ),
+            (
+                LowerError::SymbolHasTwoTypes {
+                    origin: at,
+                    declared: GlobalId::new(0),
+                    symbol: "puts".to_string(),
+                    first: (vec![CType::Leaf(Ty::Ptr)], Some(CType::Int)),
+                    second: (vec![CType::Leaf(Ty::Ptr)], None),
+                },
+                codes::EXTERN_SYMBOL_HAS_TWO_C_TYPES,
+            ),
+            (
+                LowerError::ErasedAtInstance {
+                    origin: at,
+                    definition: GlobalId::new(0),
+                    argument: "Lt(0, 1)".to_string(),
+                    binder: "T".to_string(),
+                },
+                codes::ERASED_AT_AN_INSTANCE,
+            ),
+            (
+                LowerError::ArrayToC {
+                    origin: at,
+                    declared: GlobalId::new(0),
+                },
+                codes::ARRAY_TO_C_BY_VALUE,
+            ),
+            (
+                LowerError::NotBuilt {
+                    origin: at,
+                    what: "test",
+                },
+                codes::NOT_BUILT_YET,
+            ),
+            (LowerError::TooDeep { origin: at }, codes::TERM_TOO_DEEP),
+            (LowerError::TooLarge { origin: at }, codes::TERM_TOO_DEEP),
+            (
+                LowerError::ErasedBinder {
+                    origin: at,
+                    used: ErasedUse::Read,
+                },
+                codes::INTERNAL_ERROR,
+            ),
+            (
+                LowerError::Internal {
+                    origin: Origin::CHECKER,
+                    what: "test",
+                },
+                codes::INTERNAL_ERROR,
+            ),
+        ];
+        for (error, code) in cases {
+            assert_eq!(code_of(&error), code, "{error:?}");
+        }
     }
 
     #[test]

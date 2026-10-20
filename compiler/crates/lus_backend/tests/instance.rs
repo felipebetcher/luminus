@@ -584,7 +584,6 @@ fn a_swap_that_grows_one_side_is_refused() {
         matches!(found, Err(LowerError::PolymorphicRecursion { .. })),
         "{found:?}"
     );
-    assert_eq!(found.err().map(|error| error.code()), Some(6004));
 }
 
 #[test]
