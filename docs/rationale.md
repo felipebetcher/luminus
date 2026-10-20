@@ -181,7 +181,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A default is inferred at the declaration and checked at each call.** `memory.malloc` is an `Allocator(heap)`, and the binder of `Vec` is `A: Allocator(id)`, with `id` known only at a call. A default that does not fit there is LUS2022. Rejected: the check at the declaration, which refuses that default, or makes every `Vec` one of `malloc`.
 
-**A defaulted binder of an erased callee is positional too.** A former is written with its default in its place, `Alloc(at, libc)`, far more often than a call skips one default among several.
+**A defaulted binder of an erased callee is positional too.** A former is written with its default in its place, `Alloc(at, libc)`, far more often than a call skips one default among several. Rejected: a defaulted binder left out and written by name after the positional entries, as an implicit binder is.
 
 **An implicit binder may have a default, and unification comes first.** A binder that a type mentions under one key and not under another has nothing to fix it at half of its calls: under `.Acquire` no type of a call of `fence` mentions `Q`. The default is what the call gets there, in the place of "cannot infer". Where a type of the call fixes the binder, that is what the call means, so the default never overrides it. Rejected: the call writing `Q = Unit` for a binder that it does not use.
 
@@ -211,7 +211,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **Pattern unification, plus one step on stuck calls for erased unknowns: taken last, in source order, never undone.** `vec.lus` needs `append(left, right)` solved against a known `append`. Picking one solution among several is harmless where nothing runs. A fixed order gives one solution or one error that names the equation. Rejected: backtracking, which makes the result depend on the search; any order on which two checkers could disagree.
 
-**An unknown in the program never takes that step, and is solved only by what holds where it stands.** Otherwise what runs depends on how an equation was spelled: where `b` is `a`, `?m = .Succ(a)` and `?m = .Succ(b)` are one equation inside the branch and two programs outside it. The elaborator makes such an unknown for every named argument before it checks it, so the rule does not depend on a hole that runs.
+**An unknown in the program never takes that step, and is solved only by what holds where it stands.** Otherwise what runs depends on how an equation was spelled: where `b` is `a`, `?m = .Succ(a)` and `?m = .Succ(b)` are one equation inside the branch and two programs outside it. The elaborator makes such an unknown for every named argument before it checks it, so the rule does not depend on a hole that runs. Rejected: dropping the rule with the hole that runs, which was taken for its only source.
 
 **A `match` and a `loop` whose type is unknown are checked after the other arguments.** They take their type from where they stand, as a constructor and a lambda do.
 
