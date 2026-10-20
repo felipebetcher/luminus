@@ -215,7 +215,7 @@ is the goal is the proof.
 | `Filled(value)` (3.1) | `lus_core::filled` | a term: lemmas of the prelude, `held` of a value in hand, computation |
 | `NoSize(T)` (3.3) | `lus_core::check::nosize` | a term: `.Refl` where `size(T)` computes to 0, or a fact in scope read at the arguments that make `T` |
 | `Lex` (2.8) | one of its two cases | a term: the constructor of the case and its proof |
-| `Valid(T, bytes)`, `Kept(T, bytes, part)` (3.5) | `lus_core::valid` says yes or why not; `lus_core::valid_proof` writes the proof | a term: the value the bytes are and a proof of each field |
+| `Valid(T, bytes)`, `Kept(T, bytes, part)` (3.5) | `lus_core::valid` says yes or why not; `lus_core::valid_proof` writes the proof, and at an array over numbers the hole writes `plain_array` of the proof at the element, under the binders of `Plain` | a term: the value the bytes are and a proof of each field |
 | `Splits` (3.7), `Objective` (3.8), `NoMask` (4.8) | a walk over the type, in `lus_core` | nothing: whoever checks it walks again |
 | `Lt(depth(P), level)` (3.6) | `lus_core::depth`, then 3.1 for each bound | one evidence for each bound |
 

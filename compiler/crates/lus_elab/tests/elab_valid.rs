@@ -145,6 +145,47 @@ fn numbers_are_an_integer() {
     );
 }
 
+/// At an array the numbers are read by `plain_array` of the proof at the
+/// element, under the two binders of `Plain`: no cell is written out.
+#[test]
+fn numbers_are_an_array_by_the_proof_at_its_element() {
+    let out = run(&hole(
+        "values: List(u8), long: Eq(length(bytes.numbers(values)), 6)",
+        "Array(u16, 3)",
+        "contents(bytes.numbers(values))",
+    ));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    assert!(out.dump.contains("plain_array(u16, 3, "), "{}", out.dump);
+    assert_eq!(
+        out.dump.matches("read_numbers_at(").count(),
+        1,
+        "{}",
+        out.dump
+    );
+}
+
+/// The length of the numbers is owed at an array as at any type.
+#[test]
+fn numbers_of_another_length_are_no_array() {
+    refused(
+        "values: List(u8), long: Eq(length(bytes.numbers(values)), 4)",
+        "Array(u16, 3)",
+        "contents(bytes.numbers(values))",
+        &["these bytes are not known to be as many as `Array(u16, 3)` has"],
+    );
+}
+
+/// An empty array of cells of no size is written out: it has no cell.
+#[test]
+fn numbers_are_an_empty_array_of_cells_of_no_size() {
+    accepted(
+        "values: List(u8), long: Eq(length(bytes.numbers(values)), 0)",
+        "Array(Array(u8, 0), 0)",
+        "contents(bytes.numbers(values))",
+    );
+}
+
 /// The hole owes `Eq(length(bytes), size(T))` first (`lang.md` 3.5, "The
 /// length"), and nothing in scope says how many the numbers are.
 #[test]
