@@ -106,10 +106,10 @@ roles with_address_back(T implicit, at implicit, a positional, b positional, fir
 with_address_back = function (T: Type, at: Ref(T), a: u64, b: u64, first: Not(Eq(Nat, nat(W64, a), 0)), first_fits: Lt(add(nat(W64, a), size(T)), pow2(64)), second: Not(Eq(Nat, nat(W64, b), 0)), second_fits: Lt(add(nat(W64, b), size(T)), pow2(64)), same: Eq(Nat, nat(W64, b), nat(W64, address(T, at)))) { { nat_inj(same): 0 Eq(Integer(Unsigned, W64), b, address(T, at)) = nat_inj(W64, b, address(T, at), same); match nat_inj(same) as _ return Eq(Ref(T), with_address(T, with_address(T, at, a, first, first_fits).to, b, second, second_fits).to, at) { Refl with (_: 0 Eq(Eq(Integer(Unsigned, W64), b, address(T, at)), nat_inj(W64, b, address(T, at), same), Refl(Integer(Unsigned, W64), b))) => trans(Ref(T), with_address(T, with_address(T, at, a, first, first_fits).to, b, second, second_fits).to, with_address(T, at, address(T, at), second, second_fits).to, at, with_address_twice(T, at, a, b, first, first_fits, second, second_fits), with_address_same(T, at, second, second_fits)), }; }; }
 extern Exposed erased : function (T: Type, at: Ref(T)) -> 0 Type
 roles Exposed(T implicit, at positional)
-extern expose : function (T: Type, at: Ref(T), content: Content(T), part: Part, access: Access(T, at, content, part)) -> (number: u64, same: Eq(u64, number, address(T, at)), exposed: Exposed(T, at), access'1: Access(T, at, content, part))
-roles expose(T implicit, at named, content implicit, part implicit, access found)
-extern from_exposed : function (T: Type, a: u64, at: 0 Ref(T), exposed: Exposed(T, at), same: Eq(Nat, nat(W64, a), nat(W64, address(T, at)))) -> (back: Ref(T), is: Eq(Ref(T), back, at))
-roles from_exposed(T implicit, a named, at implicit, exposed implicit, same implicit)
+extern expose : function (T: Type, at: Ref(T), content: Content(T), part: Part, sized: Lt(0, size(T)), access: Access(T, at, content, part)) -> (number: u64, same: Eq(u64, number, address(T, at)), exposed: Exposed(T, at), access'1: Access(T, at, content, part))
+roles expose(T implicit, at named, content implicit, part implicit, sized implicit, access found)
+extern from_exposed : function (T: Type, a: u64, at: 0 Ref(T), content: Content(T), part: Part, exposed: Exposed(T, at), same: Eq(Nat, nat(W64, a), nat(W64, address(T, at))), access: Access(T, at, content, part)) -> (back: Ref(T), is: Eq(Ref(T), back, at), access'1: Access(T, at, content, part))
+roles from_exposed(T implicit, a named, at implicit, content implicit, part implicit, exposed implicit, same implicit, access found)
 Region erased : Type
 Region = Region
 heap erased : Region
@@ -153,7 +153,7 @@ roles close_checker_heap(heap found)
 close_checker_heap = function (heap: Heap) { match heap as _ return Unit { Heap with (_: 0 Eq(Heap, heap, Heap)) => Unit, }; }
 extern static : function (T: 1 Type, value: const T) -> Ref(T)
 roles static(T implicit, value named)
-extern alloca : function (T: 1 Type, count: u64) -> (at: Ref(Array(T, nat(W64, count))), access: Access(Array(T, nat(W64, count)), at, Init(Array(T, nat(W64, count)), [Uninit(T); nat(W64, count)]), 1))
+extern alloca : function (T: 1 Type, count: u64) -> (at: Ref(Array(T, nat(W64, count))), access: Access(Array(T, nat(W64, count)), at, Uninit(Array(T, nat(W64, count))), 1))
 roles alloca(T implicit, count named)
 extern forget : tracked function (T: * Type, at: Ref(T), content: Content(T), access: Access(T, at, content, 1)) -> (access'1: Access(T, at, Uninit(T), 1))
 roles forget(T implicit, at named, content implicit, access found)

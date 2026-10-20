@@ -177,6 +177,11 @@ impl Hand {
     fn lower(mut self, roots: &[GlobalId]) -> Program {
         let mut levels = self.b.level_graph();
         let mut cx = self.b.take_cx();
+        // A definition no test marked runs, as the checker would find.
+        let count = cx.signature().global_count() as usize;
+        if self.info.erased.len() < count {
+            self.info.erased.resize(count, Kind::Runs);
+        }
         let b = &self.b;
         let names = |name: Name| b.text(name);
         let qualified = self.names.clone();

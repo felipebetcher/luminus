@@ -37,7 +37,8 @@
 //                  (ptrtoint), from_exposed (inttoptr)
 //   a call to C    alloc, alloc_array (malloc), resize_array (realloc),
 //                  free, free_array and free_libc (free), move_array (memmove)
-//   the frame      alloca grows it, and its block saves and restores the stack
+//   the frame      alloca grows it, and its block saves and restores the stack,
+//                  in a loop body at each turn
 //   the checker    static, checker_heap and close_checker_heap run in the
 //                  checker only; under const the allocators, the reads and the
 //                  writes have equations there (lang.md 2.15)
@@ -510,28 +511,35 @@ pub extern Exposed: function (T: Type, at: Ref(T)) -> 0 Type;
 
 // Gives the number and the fact. It takes any part of the access to the cell
 // and gives it back: it is no function of its argument, so it takes a token
-// (lang.md 1.3, rule 6).
+// (lang.md 1.3, rule 6). The cell has a size, `sized`: a cell of no size is at
+// any address, so the access tells no address of a number from another, and
+// the number would give back no one address (lang.md 2.10).
 pub extern expose: function (
     T: Type,
     at: Ref(T),
     content: Content(T),
     part: Part,
+    sized: Lt(0, size(T)),
     access: Access(at, content, part),
 ) -> (number: u64, same: Eq(number, address(at)), exposed: Exposed(at), access);
 
 // The only way from a number to an address: the number of an address that was
 // exposed gives that address back. `at` is erased, and the call names it.
-// It owes no bound of the number: `expose` took an access at `at`, so `at` is
-// the address of a cell, which is not null and ends below 2^64 (`placed`
-// below), and `back` is `at`. The cell may be gone by then, and its bound is
-// still the bound of the address.
+// It takes any part of the access to the cell and gives it back, as `expose`
+// does: the cell is still there. The number of a cell that was freed may be
+// the number of a cell allocated since, so it names no one address. The
+// access also gives the bound of the number: `at` is not null and ends below
+// 2^64 (`placed` below), and `back` is `at`.
 pub extern from_exposed: function (
     T: Type,
     a: u64,
     at: 0 Ref(T),
+    content: Content(T),
+    part: Part,
     exposed: Exposed(at),
     same: Eq(nat(a), nat(address(at))),
-) -> (back: Ref(T), is: Eq(back, at));
+    access: Access(at, content, part),
+) -> (back: Ref(T), is: Eq(back, at), access);
 
 // ---- The right to free -----------------------------------------------------
 // An identity names who gave a piece of memory, so that only its own `free`
@@ -800,14 +808,14 @@ pub extern static: function (T: 1 Type, value: const T) -> const Ref(T);
 
 // ---- The stack -------------------------------------------------------------
 // An array in the frame whose length arrives when the program runs is C99's
-// variable-length array. Its cell is the cell of a local with an address: it
-// comes with its whole access and with no Alloc, since nothing frees it, and it
-// ends at the `}` of the block that called alloca, where the access has to be
-// whole and in scope (lang.md 4.2). Inside a loop body it is an error: the
-// frame would grow at every turn.
+// variable-length array. The checker writes a call of alloca as the cell of a
+// local with an address, so no call of it runs: it comes with its whole access,
+// empty, and with no Alloc, since nothing frees it, and it ends at the `}` of
+// the block that called alloca, where the access has to be whole and in scope
+// (lang.md 4.2). In a loop body it ends at the end of each turn.
 
 pub extern alloca: function (T: 1 Type, count: u64)
-    -> (at: Ref(Array(T, nat(count))), access: Access(at, [.Uninit; nat(count)]));
+    -> (at: Ref(Array(T, nat(count))), access: Access(at, .Uninit));
 
 // ---- The moves of the checker ----------------------------------------------
 // The checker cuts a token that covers what a request asks, and mends the

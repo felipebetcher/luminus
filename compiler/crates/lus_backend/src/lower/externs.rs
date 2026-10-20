@@ -61,9 +61,11 @@
 //! store of each, and their forms at an index the same at the address of
 //! cell `i`, marked in bounds since the call owes `Lt(nat(i), n)`. A leaf
 //! of a cell of `Unaligned(T)`, or under a field of that type, is loaded and
-//! stored as one whose address may be any. `index` and `slice` are that
-//! address alone. The one of `index` is in bounds, and the one of `slice`
-//! may be one past the end.
+//! stored as one whose address may be any. A leaf that is the address of an
+//! array held in memory is a `memcpy` of the array: into a new slot, which is
+//! the value read, or out of its block into the cell (`lang.md` 5). `index`
+//! and `slice` are that address alone. The one of `index` is in bounds, and
+//! the one of `slice` may be one past the end.
 //!
 //! **Variants.** A decision (`Dec`), an `Option` and a `Result` are the
 //! variants that the table of leaves makes for the result type at this call,
@@ -94,7 +96,8 @@
 //! **Devices** (`lang.md` 4.2 and 5). `read` and `write` of `device.lus` are
 //! a load and a store of each leaf of `T` at `at`, each volatile: the
 //! hardware changes the cell, so none is dropped, merged with another or
-//! moved over another. The part and the `Device` are not in the program.
+//! moved over another. The part and the `Device` are not in the program. An
+//! array held in memory is no such access, and is refused (LUS9001).
 //!
 //! **Prophecies** (`lang.md` 4.9 and 5). `resolve` of `prophecy.lus` is a
 //! row that writes nothing. Its `value` is an argument in the program, so
@@ -154,7 +157,9 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::value::Value;
 
-use super::body::memory::{Access, LeafPaths, is_unaligned, leaf_paths};
+use super::body::memory::{
+    Access, LeafPaths, held_at, holds_held, is_unaligned, leaf_paths, not_volatile,
+};
 use super::erase::{Presence, open_fields};
 use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
 use super::{LowerError, NoLayout};
@@ -558,6 +563,18 @@ pub struct Lowered {
     pub ended: bool,
 }
 
+/// The error of a thread whose state or result holds an array held in
+/// memory (`lang.md` 5): the thread is entered from C with the leaves of its
+/// state, and the state comes back in a variant when no thread is made,
+/// where a held array has no place.
+fn held_in_thread(origin: Origin) -> LowerError {
+    LowerError::NotBuilt {
+        origin,
+        what: "a thread whose state or result holds an array of more than 4096 leaves: \
+               pass the address of a cell that holds it",
+    }
+}
+
 /// The table of externs of one program: which extern is which row, and the
 /// symbols and variants the table declared in the program.
 #[derive(Clone, Default, Debug)]
@@ -665,30 +682,24 @@ impl Externs {
 
     /// What a loop that fills a cell with `[e; n]` needs of the program: the
     /// variant of the test that ends it, and `memset` when the bytes of `e`
-    /// are one.
+    /// are one. `declared` is the extern or the definition that fills it,
+    /// at `origin`.
     pub fn fill(
         &mut self,
-        cx: &mut Cx,
-        levels: &mut LevelGraph,
-        names: &dyn Fn(Name) -> String,
         leaves: &mut Leaves,
-        call: &ExternCall<'_>,
+        origin: Origin,
+        declared: GlobalId,
         memset: bool,
     ) -> Result<Fill, LowerError> {
-        let mut ask = Ask {
-            cx,
-            levels,
-            names,
-            leaves,
-            call,
+        let test = self.test_in(leaves, origin)?;
+        let memset = match memset {
+            true => {
+                let (name, params, result) = Fixed::Memset.signature();
+                Some(self.declare_in(leaves, (origin, declared), name, params, result)?)
+            }
+            false => None,
         };
-        Ok(Fill {
-            test: self.test(&mut ask)?,
-            memset: match memset {
-                true => Some(self.fixed(&mut ask, Fixed::Memset)?),
-                false => None,
-            },
-        })
+        Ok(Fill { test, memset })
     }
 
     /// The row of an extern, or `None` when it is a symbol.
@@ -733,12 +744,14 @@ impl Externs {
     /// The plan of a row of the table.
     fn plan_row(&mut self, ask: &mut Ask<'_, '_>, row: Row) -> Result<Kind, LowerError> {
         Ok(match row {
-            Row::Read => ask.load(false, false)?,
-            Row::ReadAt => ask.load(true, false)?,
-            Row::Write => ask.store(false, false)?,
-            Row::WriteAt => ask.store(true, false)?,
-            Row::DeviceRead => ask.load(false, true)?,
-            Row::DeviceWrite => ask.store(false, true)?,
+            Row::Read | Row::ReadAt | Row::DeviceRead => {
+                let load = ask.load(row == Row::ReadAt, row == Row::DeviceRead)?;
+                self.moves(ask, load)?
+            }
+            Row::Write | Row::WriteAt | Row::DeviceWrite => {
+                let store = ask.store(row == Row::WriteAt, row == Row::DeviceWrite)?;
+                self.moves(ask, store)?
+            }
             Row::ProphecyResolve => Kind::Nothing,
             Row::Index | Row::Slice => Kind::Cell {
                 of: ask.cell_lay()?,
@@ -855,6 +868,9 @@ impl Externs {
                 let result = ask.element()?;
                 let lay = ask.sized_lay(ask.call.depth, &result)?;
                 let paths = ask.cell_paths(lay.as_ref())?;
+                if holds_held(&paths) {
+                    return Err(held_in_thread(ask.call.origin));
+                }
                 let head = match lay {
                     Some(lay) => Some(self.thread_head(ask, lay)?),
                     None => None,
@@ -866,6 +882,33 @@ impl Externs {
                 }
             }
         })
+    }
+
+    /// A load or a store with `memcpy` declared when the value holds an
+    /// array held in memory, which is copied whole (`lang.md` 5). A register
+    /// of the hardware is read and written by volatile accesses, and
+    /// `memcpy` is none.
+    fn moves(&mut self, ask: &mut Ask<'_, '_>, mut kind: Kind) -> Result<Kind, LowerError> {
+        if let Kind::Load {
+            paths,
+            volatile,
+            copy,
+            ..
+        }
+        | Kind::Store {
+            paths,
+            volatile,
+            copy,
+            ..
+        } = &mut kind
+            && holds_held(paths)
+        {
+            if *volatile {
+                return Err(not_volatile(ask.call.origin));
+            }
+            *copy = Some(self.fixed(ask, Fixed::Memcpy)?);
+        }
+        Ok(kind)
     }
 
     /// The plan of a row of the integers: the instruction its keys choose,
@@ -949,6 +992,9 @@ impl Externs {
             return Err(ask.internal("what a thread runs does not take its state alone"));
         }
         let result_paths = ask.cell_paths(code.result_lay.as_ref())?;
+        if holds_held(&state_paths) || holds_held(&result_paths) {
+            return Err(held_in_thread(ask.call.origin));
+        }
         let (ok, error) = match ask.result_ctors()? {
             (id, ctors)
                 if ctors.len() == 2
@@ -1123,41 +1169,59 @@ impl Externs {
         params: Vec<CType>,
         result: Option<CType>,
     ) -> Result<SymbolId, LowerError> {
+        let at = (ask.call.origin, ask.call.extern_id);
+        self.declare_in(ask.leaves, at, name, params, result)
+    }
+
+    /// The same, for the extern `declared` called at `origin`, or the
+    /// definition whose body asks for the symbol.
+    fn declare_in(
+        &mut self,
+        leaves: &mut Leaves,
+        (origin, declared): (Origin, GlobalId),
+        name: &str,
+        params: Vec<CType>,
+        result: Option<CType>,
+    ) -> Result<SymbolId, LowerError> {
         if let Some(id) = self.symbols.get(name).copied() {
-            let same = ask
-                .leaves
-                .builder()
-                .program()
-                .symbol(id)
-                .is_some_and(|symbol| symbol.params == params && symbol.result == result);
-            if same {
+            let found = leaves.builder().program().symbol(id);
+            if found.is_some_and(|symbol| symbol.params == params && symbol.result == result) {
                 return Ok(id);
             }
-            let first = ask
-                .leaves
-                .builder()
-                .program()
-                .symbol(id)
+            let first = found
                 .map(|symbol| (symbol.params.clone(), symbol.result))
                 .unwrap_or_default();
             return Err(LowerError::SymbolHasTwoTypes {
-                origin: ask.call.origin,
-                declared: ask.call.extern_id,
+                origin,
+                declared,
                 symbol: name.to_string(),
                 first,
                 second: (params, result),
             });
         }
+        let internal = |what| LowerError::Internal { origin, what };
         if !is_name(name) {
-            return Err(ask.internal("an extern has a name that is no C symbol"));
+            return Err(internal("an extern has a name that is no C symbol"));
         }
-        let id = ask
-            .leaves
+        let id = leaves
             .builder_mut()
             .symbol(name, params, result)
-            .map_err(|error| ask.built(&error))?;
+            .map_err(|_| internal("the runtime IR refused what the table of externs declared"))?;
         self.symbols.insert(name.to_string(), id);
         Ok(id)
+    }
+
+    /// `memcpy`, which moves an array held in memory (`lang.md` 5),
+    /// declared once for the program. `declared` is the definition whose
+    /// body moves one, at `origin`.
+    pub fn memcpy(
+        &mut self,
+        leaves: &mut Leaves,
+        origin: Origin,
+        declared: GlobalId,
+    ) -> Result<SymbolId, LowerError> {
+        let (name, params, result) = Fixed::Memcpy.signature();
+        self.declare_in(leaves, (origin, declared), name, params, result)
     }
 
     /// The variant a checked operation at an integer type gives back. The
@@ -1189,6 +1253,11 @@ impl Externs {
 
     /// The variant the test of two words or two addresses gives back.
     fn test(&mut self, ask: &mut Ask<'_, '_>) -> Result<VariantId, LowerError> {
+        self.test_in(ask.leaves, ask.call.origin)
+    }
+
+    /// The same, asked at `origin`.
+    fn test_in(&mut self, leaves: &mut Leaves, origin: Origin) -> Result<VariantId, LowerError> {
         if let Some(id) = self.test {
             return Ok(id);
         }
@@ -1202,7 +1271,7 @@ impl Externs {
                 fields: Vec::new(),
             },
         ];
-        let id = declare_variant(ask, "ptr_test", ctors)?;
+        let id = declare_variant_in(leaves, origin, "ptr_test", ctors)?;
         self.test = Some(id);
         Ok(id)
     }
@@ -1215,7 +1284,17 @@ fn declare_variant(
     base: &str,
     ctors: Vec<CtorDef>,
 ) -> Result<VariantId, LowerError> {
-    let builder = ask.leaves.builder_mut();
+    declare_variant_in(ask.leaves, ask.call.origin, base, ctors)
+}
+
+/// The same, asked at `origin`.
+fn declare_variant_in(
+    leaves: &mut Leaves,
+    origin: Origin,
+    base: &str,
+    ctors: Vec<CtorDef>,
+) -> Result<VariantId, LowerError> {
+    let builder = leaves.builder_mut();
     let number = builder.program().variants.len();
     let mut name = base.to_string();
     while type_name_taken(builder, &name) {
@@ -1223,7 +1302,10 @@ fn declare_variant(
     }
     builder
         .variant(&name, ctors)
-        .map_err(|error| ask.built(&error))
+        .map_err(|_| LowerError::Internal {
+            origin,
+            what: "the runtime IR refused what the table of externs declared",
+        })
 }
 
 /// Declares a struct of the table's own under a name that no variant or
@@ -1535,6 +1617,7 @@ impl Ask<'_, '_> {
             of,
             paths,
             volatile,
+            copy: None,
         })
     }
 
@@ -1548,6 +1631,7 @@ impl Ask<'_, '_> {
             of,
             paths,
             volatile,
+            copy: None,
         })
     }
 
@@ -1916,6 +2000,9 @@ enum Kind {
         paths: LeafPaths,
         /// Every load is kept as it is written: the cell is a register.
         volatile: bool,
+        /// `memcpy`, when the value holds a held array: it is copied into a
+        /// new slot, which is its value.
+        copy: Option<SymbolId>,
     },
     /// A store of each leaf of the last operand into a cell.
     Store {
@@ -1924,6 +2011,9 @@ enum Kind {
         paths: LeafPaths,
         /// Every store is kept as it is written: the cell is a register.
         volatile: bool,
+        /// `memcpy`, when the value holds a held array: it is copied from
+        /// its block.
+        copy: Option<SymbolId>,
     },
     /// No instruction: the arguments were computed, and none is used.
     Nothing,
@@ -2097,6 +2187,7 @@ impl Plan {
                 of,
                 paths,
                 volatile,
+                copy,
             } => {
                 let cell = match indexed {
                     true => {
@@ -2111,6 +2202,12 @@ impl Plan {
                 let mut leaves = Vec::with_capacity(paths.len());
                 for (path, ty) in paths {
                     let from = out.leaf_address(cell, path)?;
+                    if let Some(lay) = held_at(path) {
+                        let slot = out.value(Op::Slot(lay.clone()))?;
+                        out.copy_held(*copy, slot, from, lay)?;
+                        leaves.push(slot);
+                        continue;
+                    }
                     leaves.push(out.value(Op::Load {
                         from,
                         ty: *ty,
@@ -2125,6 +2222,7 @@ impl Plan {
                 of,
                 paths,
                 volatile,
+                copy,
             } => {
                 let (cell, leaves) = match indexed {
                     true => {
@@ -2144,6 +2242,10 @@ impl Plan {
                 }
                 for ((path, _), leaf) in paths.iter().zip(leaves) {
                     let to = out.leaf_address(cell, path)?;
+                    if let Some(lay) = held_at(path) {
+                        out.copy_held(*copy, to, *leaf, lay)?;
+                        continue;
+                    }
                     out.op(Op::Store {
                         to,
                         value: *leaf,
@@ -2509,10 +2611,29 @@ impl<'a> Emit<'_, 'a> {
                         in_bounds: true,
                     })?
                 }
-                Access::Unaligned => at,
+                Access::Unaligned | Access::Held(_) => at,
             };
         }
         Ok(at)
+    }
+
+    /// A `memcpy` of a held array of this layout from one block to another
+    /// (`lang.md` 5).
+    fn copy_held(
+        &mut self,
+        memcpy: Option<SymbolId>,
+        to: ValueId,
+        from: ValueId,
+        lay: &Lay,
+    ) -> Result<(), LowerError> {
+        let memcpy =
+            memcpy.ok_or_else(|| self.internal("a held array moved with no `memcpy` declared"))?;
+        let size = self.value(Op::SizeOf(lay.clone()))?;
+        self.op(Op::CallSymbol {
+            symbol: memcpy,
+            args: vec![CArg::Leaf(to), CArg::Leaf(from), CArg::Leaf(size)],
+        })?;
+        Ok(())
     }
 
     /// A load of each leaf of a cell, in order.

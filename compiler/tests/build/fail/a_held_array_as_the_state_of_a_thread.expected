@@ -1,0 +1,7 @@
+error[LUS9001]: this compiler cannot check this yet: a thread whose state or result holds an array of more than 4096 leaves: pass the address of a cell that holds it
+  --> compiler/tests/build/fail/a_held_array_as_the_state_of_a_thread/main.lus:19:11
+   |
+19 |     match threads.spawn(state = data, run = count) {   //~ ERROR LUS9001
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = what: a thread whose state or result holds an array of more than 4096 leaves: pass the address of a cell that holds it
+1 error

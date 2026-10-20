@@ -78,6 +78,71 @@
                     (name n))))))
           (arg
             (name n)))))))
+(extern (pub) value_piece
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder of
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (binder k
+        (type
+          (name Nat)))
+      (binder below
+        (type
+          (call
+            (name Lt)
+            (arg
+              (name k))
+            (arg
+              (number 8)))))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (call
+                  (name value)
+                  (arg b
+                    (call
+                      (name piece)
+                      (arg
+                        (name of))
+                      (arg
+                        (name k))))))))
+          (arg
+            (call
+              (name rem)
+              (arg
+                (call
+                  (name div)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (call
+                          (name address)
+                          (arg at
+                            (name of))))))
+                  (arg
+                    (call
+                      (name pow2)
+                      (arg
+                        (call
+                          (name mul)
+                          (arg
+                            (number 8))
+                          (arg
+                            (name k))))))))
+              (arg
+                (number 256)))))))))
 (extern (pub) low_byte
   (type
     (mark 0
@@ -15891,6 +15956,77 @@
                             (name number)
                             (arg n
                               (name k)))))))))))
+          (binder pieces
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder T
+                  (type
+                    (type)))
+                (binder of
+                  (type
+                    (call
+                      (name Ref)
+                      (arg
+                        (name T)))))
+                (binder k
+                  (type
+                    (name Nat)))
+                (binder was
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name content_at)
+                          (arg
+                            (name cells))
+                          (arg
+                            (name i))))
+                      (arg
+                        (call
+                          (ctor Init)
+                          (arg
+                            (call
+                              (name piece)
+                              (arg
+                                (name of))
+                              (arg
+                                (name k)))))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name content_at)
+                        (arg
+                          (call
+                            (name contents)
+                            (arg
+                              (call
+                                (name numbers)
+                                (arg
+                                  (name values))))))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (ctor Init)
+                        (arg
+                          (call
+                            (name number)
+                            (arg n
+                              (call
+                                (name value)
+                                (arg b
+                                  (call
+                                    (name piece)
+                                    (arg
+                                      (name of))
+                                    (arg
+                                      (name k)))))))))))))))
           (binder access
             (type
               (call
@@ -16091,6 +16227,63 @@
                     (name item))))))
           (arg
             (name item)))))))
+(def (pub) to_bytes_pack
+  (function
+    (binder T
+      (type
+        (mark *
+          (type))))
+    (binder item
+      (type
+        (name T)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name to_bytes)
+            (arg
+              (call
+                (name pack)
+                (arg
+                  (name item))))))
+        (arg
+          (call
+            (name to_bytes)
+            (arg
+              (name item))))))
+    (body
+      (block
+        (tail
+          (call
+            (name fit_fit)
+            (arg
+              (call
+                (name serialize)
+                (arg
+                  (call
+                    (name layout)
+                    (arg
+                      (name T))))
+                (arg
+                  (call
+                    (name rep)
+                    (arg
+                      (name item))))
+                (arg
+                  (number 0))))
+            (arg
+              (hole))
+            (arg m
+              (call
+                (name size)
+                (arg
+                  (name T))))
+            (arg n
+              (call
+                (name size)
+                (arg
+                  (name T))))))))))
 (def (pub) unaligned_at
   (function
     (binder T

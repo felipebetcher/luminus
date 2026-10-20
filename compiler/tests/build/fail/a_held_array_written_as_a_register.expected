@@ -1,0 +1,7 @@
+error[LUS9001]: this compiler cannot check this yet: a volatile read or write of an array of more than 4096 leaves: read and write its elements
+  --> compiler/tests/build/fail/a_held_array_written_as_a_register/main.lus:12:5
+   |
+12 |     device.write(at = BLOCK, value = [0; 5000]);   //~ ERROR LUS9001
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = what: a volatile read or write of an array of more than 4096 leaves: read and write its elements
+1 error

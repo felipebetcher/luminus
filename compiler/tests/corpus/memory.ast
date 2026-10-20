@@ -2457,6 +2457,17 @@
       (binder part
         (type
           (name Part)))
+      (binder sized
+        (type
+          (call
+            (name Lt)
+            (arg
+              (number 0))
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name T)))))))
       (binder access
         (type
           (call
@@ -2506,6 +2517,15 @@
               (name Ref)
               (arg
                 (name T))))))
+      (binder content
+        (type
+          (call
+            (name Content)
+            (arg
+              (name T)))))
+      (binder part
+        (type
+          (name Part)))
       (binder exposed
         (type
           (call
@@ -2529,6 +2549,16 @@
                     (name address)
                     (arg
                       (name at)))))))))
+      (binder access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name at))
+            (arg
+              (name content))
+            (arg
+              (name part)))))
       (result
         (tuple_type
           (binder back
@@ -2544,7 +2574,8 @@
                 (arg
                   (name back))
                 (arg
-                  (name at))))))))))
+                  (name at)))))
+          (given access))))))
 (def (pub) Region
   (mark 0
     (type_def
@@ -3619,12 +3650,7 @@
                 (arg
                   (name at))
                 (arg
-                  (repeat
-                    (ctor Uninit)
-                    (call
-                      (name nat)
-                      (arg
-                        (name count)))))))))))))
+                  (ctor Uninit))))))))))
 (extern (pub) forget
   (type
     (mark tracked

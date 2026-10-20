@@ -46,9 +46,10 @@ impl Lowering<'_> {
             .global(global)
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
         let ty = self.eval_closed(decl.ty, origin)?;
+        let runs = decl.kind == GlobalKind::Def && self.runs(global, origin)?;
         let value = match (decl.kind, &ty, decl.body) {
             (GlobalKind::Def, Value::Pi(..), _) => None,
-            (GlobalKind::Def, _, Some(body)) if self.runs(global) => Some(body),
+            (GlobalKind::Def, _, Some(body)) if runs => Some(body),
             _ => None,
         };
         let Some(value) = value else {
@@ -259,6 +260,12 @@ impl Lowering<'_> {
         let depth = self.scope.depth();
         let lay = self.constant_lay(leaves, depth, ty, origin)?;
         let results = self.leaves_of(leaves, depth, ty, origin)?;
+        // A value form is operands, and an array held in memory is a slot of
+        // a frame: a constant of more leaves than a value lists is past what
+        // the compiler lowers.
+        if self.holds_held(leaves, depth, ty, origin)? {
+            return Err(LowerError::TooLarge { origin });
+        }
 
         // The value is written into blocks of no function.
         let (mut w, _) = Walk::new(

@@ -43,7 +43,7 @@ use lus_backend::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Function, IntOp, Lay, Op, Order,
     Program, Ty, ValueId, VariantId, Wrap,
 };
-use lus_core::check::CheckInfo;
+use lus_core::check::{CheckInfo, Kind};
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
@@ -352,7 +352,11 @@ impl Hand {
     fn lower(mut self, roots: &[GlobalId]) -> Program {
         let mut levels = self.b.level_graph();
         let mut cx = self.b.take_cx();
-        let info = CheckInfo::default();
+        // Every definition written here runs, as the checker would find.
+        let info = CheckInfo {
+            erased: vec![Kind::Runs; cx.signature().global_count() as usize],
+            ..CheckInfo::default()
+        };
         let b = &self.b;
         let names = |name: Name| b.text(name);
         let qualified = self.names.clone();
@@ -2454,7 +2458,7 @@ struct Numbers {
     /// `(number: u64, same, exposed, access)`.
     exposed: TermId,
     from_exposed: GlobalId,
-    /// `(back: Ref(u64), is)`, what `from_exposed` gives at `u64`.
+    /// `(back: Ref(u64), is, access)`, what `from_exposed` gives at `u64`.
     back: TermId,
     eq_ref: GlobalId,
     /// `.Unsigned` and `.W64`, the keys of `u64`.
@@ -2505,11 +2509,12 @@ impl Numbers {
         let cell = hand.ref_of(hand.word);
 
         // pub extern expose: function (T: Type, at: Ref(T), content: Content(T),
-        //     part: Part, access: Access(at, content, part))
+        //     part: Part, sized: Lt(0, size(T)), access: Access(at, content, part))
         //     -> (number: u64, same: Eq(number, address(at)), exposed: Exposed(at), access);
         let mut binders = with_cell(hand, "at", false);
         binders.push(hand.binder("content", Erased));
         binders.push(hand.binder("part", Erased));
+        binders.push(hand.binder("sized", Erased));
         binders.push(hand.binder("access", Token));
         let exposed = hand.tuple_ty(&[
             ("number", Word),
@@ -2520,24 +2525,30 @@ impl Numbers {
         let expose = hand.declare_of("memory.expose", &binders, exposed);
 
         // pub extern from_exposed: function (T: Type, a: u64, at: 0 Ref(T),
-        //     exposed: Exposed(at), same: Eq(nat(a), nat(address(at))))
-        //     -> (back: Ref(T), is: Eq(back, at));
+        //     content: Content(T), part: Part, exposed: Exposed(at),
+        //     same: Eq(nat(a), nat(address(at))), access: Access(at, content, part))
+        //     -> (back: Ref(T), is: Eq(back, at), access);
         let sort = hand.b.sort();
         let mut binders = vec![hand.b.written(Written::None, "T", sort)];
         binders.push(hand.binder("a", Word));
         let under = hand.b.var(1);
         let at = hand.ref_of(under);
         binders.push(hand.b.written(Written::Ghost, "at", at));
+        binders.push(hand.binder("content", Erased));
+        binders.push(hand.binder("part", Erased));
         binders.push(hand.binder("exposed", Erased));
         binders.push(hand.binder("same", Erased));
-        // Under `T`, `a`, `at`, `exposed` and `same`.
-        let under = hand.b.var(4);
+        binders.push(hand.binder("access", Token));
+        // Under `T`, `a`, `at`, `content`, `part`, `exposed`, `same` and
+        // `access`.
+        let under = hand.b.var(7);
         let back = hand.ref_of(under);
         let back = hand.b.written(Written::None, "back", back);
         let is = hand.binder("is", Erased);
-        let result = hand.b.tuple_ty(&[back, is]);
-        let from_exposed = hand.function_of("memory.from_exposed", &binders, result);
-        let back = hand.tuple_ty(&[("back", Is::Of(cell)), ("is", Erased)]);
+        let access = hand.binder("access", Token);
+        let result = hand.b.tuple_ty(&[back, is, access]);
+        let from_exposed = hand.declare_of("memory.from_exposed", &binders, result);
+        let back = hand.tuple_ty(&[("back", Is::Of(cell)), ("is", Erased), ("access", Token)]);
 
         // eq_ref: function (T: Type, a: Ref(T), b: Ref(T))
         //     -> Dec(Eq(address(a), address(b)));
@@ -2669,8 +2680,8 @@ impl Hand {
         let tagged = self.define("tagged", body, result, value);
 
         // there = function (at: Ref(u64), held: Token) -> u64 {
-        //     seen = expose(at);
-        //     back = from_exposed(seen.number, at).back;
+        //     seen = expose(at, held);
+        //     back = from_exposed(seen.number, at, seen.access).back;
         //     atomic.load(back).got
         // }
         let mut body = Body::default();
@@ -2679,6 +2690,7 @@ impl Hand {
         let args = [
             self.word,
             self.v(&body, "at"),
+            self.erased(),
             self.erased(),
             self.erased(),
             self.v(&body, "held"),
@@ -2691,6 +2703,9 @@ impl Hand {
             self.v(&body, "at"),
             self.erased(),
             self.erased(),
+            self.erased(),
+            self.erased(),
+            self.field(&body, "seen", 3),
         ];
         let call = self.call(numbers.from_exposed, &args);
         self.bind(&mut body, "found", numbers.back, call);

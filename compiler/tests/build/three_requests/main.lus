@@ -1,0 +1,49 @@
+// One access asked three times in one call, at an open part each.
+//
+// The three requests take a half of what is left each, in the order of the
+// call, and the last takes what is left: 1/2, 1/4 and 1/4 (lang.md 4.6). Each
+// comes back, the three are joined, and the write after the call has the
+// whole access again.
+//
+// The program prints what the three reads found and exits with what it
+// wrote.
+
+(Host, puts, exit) = std.effects;
+(Ref, Access) = std.memory;
+
+// A cell of each of three arrays. Each access is read and given back.
+three = function (
+    a: Ref(Array(u64, 2)),
+    b: Ref(Array(u64, 2)),
+    c: Ref(Array(u64, 2)),
+    x: List(u64),
+    y: List(u64),
+    z: List(u64),
+    long_x: Eq(length(x), 2),
+    long_y: Eq(length(y), 2),
+    long_z: Eq(length(z), 2),
+    first: Access(a, x, part = _),
+    second: Access(b, y, part = _),
+    third: Access(c, z, part = _),
+) -> (one: u64, two: u64, last: u64, first, second, third) {
+    (one = a[0], two = b[1], last = c[0])
+};
+
+main = function (host: Host) -> (host) {
+    data: Array(u64, 2) = [1, 2];
+    (one, two, last) = three(a = data.ref, b = data.ref, c = data.ref);
+    match one == 1 {
+        .Yes { puts(text = "the first read found 1"); }
+        .No { puts(text = "the first read found another number"); }
+    };
+    match two == 2 {
+        .Yes { puts(text = "the second read found 2"); }
+        .No { puts(text = "the second read found another number"); }
+    };
+    match last == 1 {
+        .Yes { puts(text = "the third read found 1"); }
+        .No { puts(text = "the third read found another number"); }
+    };
+    mut data[1] = 4;
+    exit(status = data[1]);
+};

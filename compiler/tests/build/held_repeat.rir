@@ -1,0 +1,162 @@
+variant ptr_test { equal; differ; }
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+symbol memset(ptr, int, i64) -> ptr
+symbol memcpy(ptr, const ptr, i64) -> ptr
+string s0 = "the last of 5000 sevens is 7"
+string s1 = "the sevens are wrong"
+string s2 = "the last of 5000 zeros is 0"
+string s3 = "the zeros are wrong"
+string s4 = "the second of two rows of 5000 ends in 2"
+string s5 = "the rows are wrong"
+
+function main_dmain() -> () total {
+b0():
+    call main_dsevens()
+    call main_dzeros()
+    call main_drows()
+    return
+}
+
+function main_dsevens() -> () total {
+b0():
+    v0 = const 7
+    v1 = slot [i64; 5000]
+    v2 = const 0
+    jump b1(v2)
+b1(v3: i64):
+    v4 = elemaddr inbounds v1, i64, v3
+    store v4, v0
+    v5 = const 1
+    v6 = int addnuw i64 v3, v5
+    v7 = const 5000
+    v8 = compare eq i64 v6, v7 : ptr_test
+    switch v8 { equal => b3, differ => b2 }
+b2():
+    jump b1(v6)
+b3():
+    v9 = call main_dlast(v1)
+    v10 = const 7
+    v11 = compare eq i64 v9, v10 : Dec
+    switch v11 { Yes => b4, No => b5 }
+b4():
+    v12 = string s0
+    v13 = callsymbol puts(v12)
+    jump b6()
+b5():
+    v14 = string s1
+    v15 = callsymbol puts(v14)
+    jump b6()
+b6():
+    return
+}
+
+function main_dzeros() -> () total {
+b0():
+    v0 = const 0
+    v1 = slot [i64; 5000]
+    v2 = sizeof [i64; 5000]
+    v3 = const 0
+    v4 = callsymbol memset(v1, v3, v2)
+    v5 = call main_dlast(v1)
+    v6 = const 0
+    v7 = compare eq i64 v5, v6 : Dec
+    switch v7 { Yes => b1, No => b2 }
+b1():
+    v8 = string s2
+    v9 = callsymbol puts(v8)
+    jump b3()
+b2():
+    v10 = string s3
+    v11 = callsymbol puts(v10)
+    jump b3()
+b3():
+    return
+}
+
+function main_drows() -> () total {
+b0():
+    v0 = const 1
+    v1 = slot [i64; 5000]
+    v2 = const 0
+    jump b1(v2)
+b1(v3: i64):
+    v4 = elemaddr inbounds v1, i64, v3
+    store v4, v0
+    v5 = const 1
+    v6 = int addnuw i64 v3, v5
+    v7 = const 5000
+    v8 = compare eq i64 v6, v7 : ptr_test
+    switch v8 { equal => b3, differ => b2 }
+b2():
+    jump b1(v6)
+b3():
+    v9 = const 2
+    v10 = slot [i64; 5000]
+    v11 = const 0
+    jump b4(v11)
+b4(v12: i64):
+    v13 = elemaddr inbounds v10, i64, v12
+    store v13, v9
+    v14 = const 1
+    v15 = int addnuw i64 v12, v14
+    v16 = const 5000
+    v17 = compare eq i64 v15, v16 : ptr_test
+    switch v17 { equal => b6, differ => b5 }
+b5():
+    jump b4(v15)
+b6():
+    v18 = call main_dsecond(v1, v10)
+    v19 = const 2
+    v20 = compare eq i64 v18, v19 : Dec
+    switch v20 { Yes => b7, No => b8 }
+b7():
+    v21 = string s4
+    v22 = callsymbol puts(v21)
+    jump b9()
+b8():
+    v23 = string s5
+    v24 = callsymbol puts(v23)
+    jump b9()
+b9():
+    return
+}
+
+function main_dlast(v0: ptr) -> (i64) total {
+b0(v0: ptr):
+    v1 = slot [i64; 5000]
+    v2 = sizeof [i64; 5000]
+    v3 = callsymbol memcpy(v1, v0, v2)
+    v4 = const 4999
+    v5 = elemaddr inbounds v1, i64, v4
+    v6 = load v5 : i64
+    return v6
+}
+
+function main_dsecond(v0: ptr, v1: ptr) -> (i64) total {
+b0(v0: ptr, v1: ptr):
+    v2 = slot [[i64; 5000]; 2]
+    v3 = const 0
+    v4 = elemaddr inbounds v2, [i64; 5000], v3
+    v5 = sizeof [i64; 5000]
+    v6 = callsymbol memcpy(v4, v0, v5)
+    v7 = const 1
+    v8 = elemaddr inbounds v2, [i64; 5000], v7
+    v9 = sizeof [i64; 5000]
+    v10 = callsymbol memcpy(v8, v1, v9)
+    v11 = const 1
+    v12 = elemaddr inbounds v2, [i64; 5000], v11
+    v13 = slot [i64; 5000]
+    v14 = sizeof [i64; 5000]
+    v15 = callsymbol memcpy(v13, v12, v14)
+    v16 = slot [i64; 5000]
+    v17 = sizeof [i64; 5000]
+    v18 = callsymbol memcpy(v16, v13, v17)
+    v19 = slot [i64; 5000]
+    v20 = sizeof [i64; 5000]
+    v21 = callsymbol memcpy(v19, v16, v20)
+    v22 = call main_dlast(v19)
+    return v22
+}
+
+main = main_dmain
