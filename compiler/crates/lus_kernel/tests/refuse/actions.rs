@@ -554,6 +554,98 @@ fn loop_that_gives_its_state(ty: TermId) -> (Tk, GlobalId) {
     (tk, f)
 }
 
+/// Where the body of a loop names the action `noisy`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Named {
+    /// `look(noisy, s)`, with `look = function (f: 0 function (x: u64) ->
+    /// u64, n: u64) -> u64 { n }`: an argument for a binder held at `0`.
+    Erased,
+    /// `{ held: Option(function (x: u64) -> u64) = Some(noisy); s }`: a
+    /// field of a constructor.
+    Held,
+    /// `apply(noisy, s)`: an argument that runs.
+    Runs,
+}
+
+/// `f = function (x: u64) -> u64 { a: u64 = loop (s: u64 = x) { <body> };
+/// same: Eq(u64, a, x) = Refl; a }`, where the body names `noisy` as
+/// `named` says and gives `s`. A loop is an action as a definition is: by
+/// what its body mentions where it runs (rule 6 of `lang.md` 1.3, 2.14).
+fn loop_naming(named: Named) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let noisy = word_function(&mut tk, true);
+    let x = tk.plain("x", u64);
+    let f_ty = tk.t.b.pi(&[x], u64);
+    let f = tk.ghost("f", f_ty);
+    let n = tk.plain("n", u64);
+    let given = tk.var(0);
+    let look = tk.function("look", &[f, n], u64, given, Kind::Runs);
+    let apply = apply(&mut tk);
+    let x = tk.plain("x", u64);
+    let s = tk.plain("s", u64);
+    // The body of the loop stands under [x, start, s, once].
+    let named_noisy = tk.t.b.global(noisy);
+    let body = match named {
+        Named::Erased => {
+            let state = tk.var(1);
+            tk.call(look, &[named_noisy, state])
+        }
+        Named::Held => {
+            let x_of = tk.plain("x", u64);
+            let held_ty = tk.t.b.pi(&[x_of], u64);
+            let option = tk.t.option_of(held_ty);
+            let held = tk.some_of(held_ty, named_noisy);
+            // Under [x, start, s, once, held].
+            let state = tk.var(2);
+            tk.binding(Written::None, "held", option, held, state)
+        }
+        Named::Runs => {
+            let state = tk.var(1);
+            tk.call(apply, &[named_noisy, state])
+        }
+    };
+    let once =
+        tk.t.b
+            .fix_of_kind("once", FixKind::Loop, &[s], u64, body, Unfold::Transparent);
+    // Under [x, start].
+    let start = tk.var(0);
+    let looped = tk.t.b.app(once, &[start]);
+    let from = tk.var(0);
+    let looped = tk.binding(Written::None, "start", u64, from, looped);
+    // Under [x, a].
+    let (left, right) = (tk.var(0), tk.var(1));
+    let proof_ty = tk.eq_of(u64, left, right);
+    let witness = tk.var(0);
+    let proof = tk.refl_of(u64, witness);
+    let proof = tk.here(proof);
+    // Under [x, a, same].
+    let rest = tk.var(1);
+    let body = tk.binding(Written::None, "same", proof_ty, proof, rest);
+    let body = tk.binding(Written::None, "a", u64, looped, body);
+    let f = tk.function("f", &[x], u64, body, Kind::Runs);
+    if named == Named::Runs {
+        tk.action(f);
+    }
+    (tk, f)
+}
+
+#[test]
+fn a_loop_that_names_an_action_in_an_erased_argument_is_a_term_and_unfolds() {
+    loop_naming(Named::Erased).0.accepted();
+}
+
+#[test]
+fn a_loop_that_holds_an_action_in_a_field_is_a_term_and_unfolds() {
+    loop_naming(Named::Held).0.accepted();
+}
+
+#[test]
+fn a_loop_that_names_an_action_where_it_runs_is_an_action() {
+    let (tk, f) = loop_naming(Named::Runs);
+    tk.refused(f, Why::Mismatch);
+}
+
 /// A loop over a number is a function of its states: it unfolds, and what
 /// it gives is the state it was started with.
 #[test]

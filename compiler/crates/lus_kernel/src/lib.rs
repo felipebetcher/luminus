@@ -34,6 +34,7 @@ pub mod memory;
 pub mod objective;
 pub mod positivity;
 pub mod reading;
+pub mod running;
 pub mod size;
 pub mod statics;
 pub mod strict;
@@ -328,8 +329,9 @@ pub struct Kernel<'a> {
     /// program has in hand (`lang.md` 2.10).
     pub given: BTreeMap<lus_core::ids::Lvl, Option<value::Value>>,
     /// What the body of each loop asked about says of it whatever the loop
-    /// closes over: whether it names an action or binds a local with an
-    /// address, and the locals of the scope it names. A loop that is an
+    /// closes over: whether it mentions an action where it runs or binds a
+    /// local with an address, and the locals of the scope it names there. A
+    /// loop that is an
     /// action never unfolds (rule 6 of `lang.md` 1.3, 2.14). It is read off
     /// the term when first asked, so no order of typing changes it.
     pub(crate) loop_bodies: BTreeMap<FixId, (bool, Vec<u32>)>,
@@ -375,15 +377,6 @@ pub struct Kernel<'a> {
     /// The decided holes whose goal was found a type once, over its own
     /// binders (`lang.md` 3): a goal that is one there is one at every site.
     pub(crate) goals: BTreeSet<lus_core::ids::DecidedId>,
-    /// The globals the body of each global mentions in a position that
-    /// runs or is tracked, as typing met them, each with the term that
-    /// names it. A mention of an action there makes the global one, a call
-    /// or not: `apply(act)` hands `act` to someone who calls it (rule 6 of
-    /// `lang.md` 1.3).
-    pub(crate) running_mentions: BTreeMap<GlobalId, BTreeSet<(GlobalId, TermId)>>,
-    /// How many terms under `const` are being typed. The checker runs them,
-    /// so what they mention is not in the body (`lang.md` 2.15).
-    pub(crate) in_const: u32,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -425,8 +418,6 @@ impl<'a> Kernel<'a> {
             readings: None,
             decided: BTreeSet::new(),
             goals: BTreeSet::new(),
-            running_mentions: BTreeMap::new(),
-            in_const: 0,
         }
     }
 

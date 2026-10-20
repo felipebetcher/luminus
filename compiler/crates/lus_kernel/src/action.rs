@@ -20,7 +20,7 @@ use lus_core::term::{FixKind, Form, PiClass, Term};
 use crate::eval::{binder_type, binders, eval, whnf};
 use crate::typing::{self, Closedness, Context};
 use crate::value::{Env, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, class, ending, forms};
+use crate::{Kernel, Refusal, Why, class, ending, forms, running};
 
 /// Checks the entry of the global `id` in the table of actions
 /// (`Why::Actions`). The table is the least one closed under the rule: an
@@ -159,63 +159,19 @@ fn binds_cell_in(kernel: &Kernel, body: TermId) -> Result<bool, Refusal> {
     Ok(false)
 }
 
-/// The globals the body of `id` mentions where it runs, as typing met
-/// them. A mention is enough and a call is not needed: `twice(f = boxed, n
-/// = a)` hands `boxed` to `twice`, which calls it (rule 6 of `lang.md` 1.3,
-/// as 2.8 reads what may not end). A mention runs unless it stands in an
-/// erased position (1.1): a type, an argument for a binder held at `0`, the
-/// value of a binding written `0`. The name of a definition given as a
-/// field of a constructor or a tuple is held there and runs nothing, as in
-/// an instance of a trait. A declaration has no body and mentions nothing.
-fn called_by(kernel: &Kernel, id: GlobalId) -> Result<BTreeSet<GlobalId>, Refusal> {
-    let Some(mentions) = kernel.running_mentions.get(&id) else {
+/// The globals the body of `id` mentions where it runs (see
+/// [`running::mentions`]): `twice(f = boxed, n = a)` hands `boxed` to
+/// `twice`, which calls it (rule 6 of `lang.md` 1.3, as 2.8 reads what may
+/// not end). A definition erased by its type runs nothing, and a
+/// declaration has no body.
+fn called_by(kernel: &mut Kernel, id: GlobalId) -> Result<BTreeSet<GlobalId>, Refusal> {
+    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
         return Ok(BTreeSet::new());
     };
-    let held = match kernel.signature.global(id).and_then(|decl| decl.body) {
-        Some(body) => held_names(kernel, body)?,
-        None => BTreeSet::new(),
-    };
-    Ok(mentions
-        .iter()
-        .filter(|(_, term)| !held.contains(term))
-        .map(|(global, _)| *global)
-        .collect())
-}
-
-/// The bare names of globals that stand as fields of a constructor or of a
-/// tuple in `body`: each is held there.
-fn held_names(kernel: &Kernel, body: TermId) -> Result<BTreeSet<TermId>, Refusal> {
-    let store = kernel.store;
-    let signature = kernel.signature;
-    let mut held = BTreeSet::new();
-    let mut seen: BTreeSet<TermId> = BTreeSet::new();
-    let mut todo = vec![body];
-    while let Some(at) = todo.pop() {
-        if !seen.insert(at) {
-            continue;
-        }
-        let Some(term) = store.term(at) else {
-            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-        };
-        let fields: &[TermId] = match term {
-            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
-                store.terms(args)
-            }
-            Term::Tuple(_, fields) => store.terms(fields),
-            _ => &[],
-        };
-        held.extend(
-            fields
-                .iter()
-                .copied()
-                .filter(|&field| matches!(store.term(field), Some(Term::Global(_)))),
-        );
-        let Some(parts) = ending::parts(store, signature, term) else {
-            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-        };
-        todo.extend(parts.iter().map(|part| part.term));
+    if kernel.info.erased.get(id.index() as usize) == Some(&Kind::Erased) {
+        return Ok(BTreeSet::new());
     }
-    Ok(held)
+    Ok(running::mentions(kernel, body, 0, &[])?.globals)
 }
 
 /// True when a part of `term`, typed already in `cx`, holds an action: a
@@ -352,10 +308,10 @@ fn off_a_key(kernel: &Kernel, cx: &Context, term: TermId) -> bool {
 /// True when the loop `id`, closed over `env`, is an action. A loop is a
 /// function called where it is written (`lang.md` 2.14), so it is one as a
 /// definition is (rule 6 of 1.3): its type takes or gives a value used once,
-/// or its body names an action, or binds a local with an address. It is
-/// read off the term and what the loop closes over, wherever the loop is
-/// met: typing, evaluation and the strict evaluator ask the same of it, in
-/// any order.
+/// or its body mentions an action where it runs, or binds a local with an
+/// address. It is read off the term and what the loop closes over, wherever
+/// the loop is met: typing, evaluation and the strict evaluator ask the
+/// same of it, in any order.
 pub(crate) fn loop_acts_at(kernel: &mut Kernel, id: FixId, env: &Env) -> Result<bool, Refusal> {
     let Some(data) = kernel.store.fix_data(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
@@ -366,7 +322,7 @@ pub(crate) fn loop_acts_at(kernel: &mut Kernel, id: FixId, env: &Env) -> Result<
     let (named, outside) = match kernel.loop_bodies.get(&id) {
         Some(known) => known.clone(),
         None => {
-            let read = read_loop_body(kernel, data.body, data.telescope)?;
+            let read = read_loop_body(kernel, data.body, data.telescope, env.len())?;
             kernel.loop_bodies.insert(id, read.clone());
             read
         }
@@ -394,78 +350,34 @@ pub(crate) fn loop_acts_at(kernel: &mut Kernel, id: FixId, env: &Env) -> Result<
 }
 
 /// What the body of a loop says of it whatever the loop closes over: true
-/// when it names an action or a global that holds one, or binds a local
-/// with an address; and the locals of the scope it names, each by its
-/// index in what the loop closes over. The body stands under the state
-/// binders of the loop, `telescope`, and its own name.
+/// when it mentions an action where it runs (see [`running::mentions`]) or
+/// binds a local with an address; and the locals of the scope it names
+/// where it runs, each by its index in what the loop closes over, `outer`
+/// of them. The body stands under the states of the loop and its own name.
 fn read_loop_body(
-    kernel: &Kernel,
+    kernel: &mut Kernel,
     body: TermId,
     telescope: TelescopeId,
+    outer: u32,
 ) -> Result<(bool, Vec<u32>), Refusal> {
     if binds_cell_in(kernel, body)? {
         return Ok((true, Vec::new()));
     }
-    let store = kernel.store;
+    let Some(states) = kernel.store.telescope(telescope) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let mut own: Vec<Option<(TermId, u32)>> = states
+        .iter()
+        .zip(outer..)
+        .map(|(state, depth)| Some((state.ty, depth)))
+        .collect();
+    own.push(None);
+    let found = running::mentions(kernel, body, outer, &own)?;
     let signature = kernel.signature;
-    let own = store.telescope_len(telescope).saturating_add(1);
-    let mut outside: BTreeSet<u32> = BTreeSet::new();
-    let mut todo: Vec<(TermId, u32)> = vec![(body, own)];
-    let mut seen: BTreeSet<(TermId, u32)> = BTreeSet::new();
-    while let Some((at, under)) = todo.pop() {
-        if !seen.insert((at, under)) {
-            continue;
-        }
-        let Some(node) = store.term(at) else {
-            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-        };
-        match node {
-            Term::Global(id) => {
-                if signature.is_action(id) {
-                    return Ok((true, Vec::new()));
-                }
-                // A function that is no action holds none; any other global
-                // is read through, at no local of the loop.
-                if let Some(body) = signature.global(id).and_then(|decl| decl.body)
-                    && !matches!(store.term(body), Some(Term::Lam(..) | Term::Fix(_)))
-                {
-                    todo.push((body, u32::MAX));
-                }
-                continue;
-            }
-            Term::Var(ix) => {
-                if under != u32::MAX
-                    && let Some(outer) = ix.0.checked_sub(under)
-                {
-                    outside.insert(outer);
-                }
-                continue;
-            }
-            // The checker runs the term of a `const`: the body holds its
-            // value form only (2.15).
-            Term::Const(_, form) => {
-                todo.push((form, under));
-                continue;
-            }
-            _ => {}
-        }
-        let Some(parts) = ending::parts(store, signature, node) else {
-            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-        };
-        todo.extend(
-            parts
-                .iter()
-                .filter(|part| part.edge != ending::Edge::Closed)
-                .map(|part| {
-                    let deeper = match under {
-                        u32::MAX => u32::MAX,
-                        under => under.saturating_add(part.under),
-                    };
-                    (part.term, deeper)
-                }),
-        );
+    if found.globals.iter().any(|id| signature.is_action(*id)) {
+        return Ok((true, Vec::new()));
     }
-    Ok((false, outside.into_iter().collect()))
+    Ok((false, found.outside.into_iter().collect()))
 }
 
 /// True when the value `fun`, typed already in `cx`, is a function of an
