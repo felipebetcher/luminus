@@ -44,9 +44,12 @@
 //! refused.
 //!
 //! An address is its number, so `address` and `expose` give the word of
-//! the address, and `fromexposed` the address of a word: which numbers were
-//! exposed is not kept, so a `fromexposed` of a number that names no
-//! exposed cell that is there is not caught.
+//! the address, and `fromexposed` the address of a word. `expose` keeps the
+//! address among the exposed ones, and `fromexposed` stops the run unless
+//! its word is one of them and the block it is in is still there: the
+//! number of an address that was never exposed, or of a cell that ended,
+//! names no cell (`lang.md` 2.10). No block is ever made again at an address
+//! that ended, so a number never names a cell made after.
 //!
 //! A thread runs to its end where it is made: `threadcreate` writes the
 //! handle, calls the entry on the stack of the thread that made it, and gives
@@ -71,7 +74,7 @@
 //! when the frame returns or makes a tail call. A use of one that ended is a
 //! use after free.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::int;
@@ -291,6 +294,12 @@ pub enum InterpError {
         /// The word.
         handle: u64,
     },
+    /// A `fromexposed` of a word that is the address of no exposed cell that
+    /// is there.
+    NotExposed {
+        /// The word.
+        number: u64,
+    },
     /// The program is broken in a way the verifier should have refused.
     Broken(String),
 }
@@ -412,6 +421,10 @@ impl fmt::Display for InterpError {
             InterpError::NoThread { handle } => write!(
                 out,
                 "a `threadjoin` of {handle:#x}, which is no thread left to join"
+            ),
+            InterpError::NotExposed { number } => write!(
+                out,
+                "a `fromexposed` of {number:#x}, which is the address of no exposed cell that is there"
             ),
             InterpError::Broken(what) => write!(out, "a broken program: {what}"),
         }
@@ -625,6 +638,8 @@ struct Region {
 struct Memory {
     bytes: Vec<u8>,
     blocks: BTreeMap<u64, Region>,
+    /// The addresses `expose` gave the number of.
+    exposed: BTreeSet<u64>,
 }
 
 impl Memory {
@@ -632,6 +647,7 @@ impl Memory {
         Memory {
             bytes: vec![0; FIRST_ADDRESS as usize],
             blocks: BTreeMap::new(),
+            exposed: BTreeSet::new(),
         }
     }
 
@@ -724,6 +740,19 @@ impl Memory {
 
     fn write_word(&mut self, address: u64, word: u64) -> Result<(), InterpError> {
         self.write(address, &word.to_le_bytes())
+    }
+
+    /// The address a number names, when it is the number of an exposed
+    /// address whose block is still there.
+    fn from_exposed(&self, number: u64) -> Result<u64, InterpError> {
+        let gone = InterpError::NotExposed { number };
+        if !self.exposed.contains(&number) {
+            return Err(gone);
+        }
+        match self.blocks.range(..=number).next_back() {
+            Some((_, region)) if region.kind != Kind::Freed => Ok(number),
+            _ => Err(gone),
+        }
     }
 
     /// Ends a block of the stack. Nothing may touch it after.
@@ -1584,12 +1613,19 @@ impl<'a> Machine<'a> {
                 Value::Byte(bits) => Value::Byte(*bits),
                 _ => return Err(broken("a `byte` was expected")),
             },
-            Op::Address { of } | Op::Expose { of } => Value::I64(self.address(base, *of)?),
+            Op::Address { of } => Value::I64(self.address(base, *of)?),
+            Op::Expose { of } => {
+                let address = self.address(base, *of)?;
+                self.memory.exposed.insert(address);
+                Value::I64(address)
+            }
             Op::Offset { base: from, by } => Value::Ptr(
                 self.address(base, *from)?
                     .wrapping_add(self.word(base, *by)?),
             ),
-            Op::FromExposed { number } => Value::Ptr(self.word(base, *number)?),
+            Op::FromExposed { number } => {
+                Value::Ptr(self.memory.from_exposed(self.word(base, *number)?)?)
+            }
             Op::ThreadCreate { handle, entry, arg } => {
                 if self.ended.len() >= self.most_threads {
                     return self.results(base, inst, vec![Value::I64(NO_ROOM)]);
