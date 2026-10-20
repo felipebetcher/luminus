@@ -2452,6 +2452,15 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
         kernel.action_loops.insert(id);
     }
     check(kernel, &body_cx, data.body, &result)?;
+    // A loop whose body runs a loop that is an action calls an action, so it
+    // is one too (rule 6 of `lang.md` 1.3): the loops of the body are known
+    // only now that it is read.
+    if !function && action::runs_action_loop(kernel, data.body)? {
+        kernel.action_loops.insert(id);
+    }
+    if !function {
+        kernel.loops_read.insert(id);
+    }
     if data.unfold == Unfold::Opaque {
         let global = kernel.global;
         let may_not_end = kernel.info.may_not_end.get(global.index() as usize) == Some(&true);
@@ -2460,6 +2469,11 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
         }
     }
     let stateless = data.kind == FixKind::Loop && kernel.store.telescope_len(data.telescope) == 0;
+    // A loop with no state is called where it is written, so one that is an
+    // action stands where code does only (rule 6 of `lang.md` 1.3).
+    if stateless && cx.position() == Position::Erased && kernel.action_loops.contains(&id) {
+        return Err(kernel.refuse(at, Why::Action));
+    }
     Ok(if stateless { result } else { pi })
 }
 

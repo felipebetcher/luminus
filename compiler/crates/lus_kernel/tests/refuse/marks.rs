@@ -241,6 +241,11 @@ fn state_twice(broken: bool) -> Case {
     let zero = fx.u64_lit(0);
     let value = fx.b.app(fix, &[zero, zero]);
     let g = fx.define("g", u64, value, false);
+    // A loop that takes a value used once is an action, and so is what runs
+    // it (rule 6 of `lang.md` 1.3, 2.14).
+    if broken {
+        fx.action(g);
+    }
     let mut info = fx.info();
     set(&mut info.may_not_end, g, true);
     fx.case(info, g)

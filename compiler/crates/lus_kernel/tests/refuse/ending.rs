@@ -672,6 +672,11 @@ fn ghost_binding_of_a_loop(owned: bool) -> Case {
     let bound = fx.here(bound);
     let word = fx.u64_ty();
     let g = fx.define("g", word, bound, false);
+    // A loop that gives a value used once is an action, and so is what runs
+    // it (rule 6 of `lang.md` 1.3, 2.14).
+    if owned {
+        fx.action(g);
+    }
     let mut info = fx.info();
     set(&mut info.may_not_end, g, true);
     fx.case(info, g)

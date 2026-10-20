@@ -397,6 +397,7 @@ fn ctor_branch(
     // a name the branch refines is the constructor there, and a hypothesis
     // that names it says so (`lang.md` 2.6).
     let as_named = eval(kernel, outer.env(), data.scrutinee)?;
+    let held_at_zero = held_at_zero(kernel, cx, scrutinee)?;
     let mut inner = outer;
     for (at_field, binder) in field_binders.iter().enumerate() {
         let before = fields.get(..at_field).unwrap_or(&[]);
@@ -404,9 +405,11 @@ fn ctor_branch(
         let ty = eval::substitute(kernel, &ty, &map)?;
         let lvl = Lvl(depth.0.saturating_add(count(at_field)));
         let solved = map.contains_key(&lvl);
-        // A name of a field that is erased, or of a match that is, is held
-        // at `0`: it names no value in hand (`lang.md` 2.10).
+        // A name of a field that is erased, of a match that is, or of a
+        // value held at `0` is held at `0`: it names no value in hand
+        // (`lang.md` 2.10, rule 5 of 1.3).
         let zero = cx.position() != Position::Runtime
+            || held_at_zero
             || crate::size::is_erased(kernel, &inner, binder, &ty)?;
         let local = Local {
             ty,
@@ -573,6 +576,22 @@ pub(crate) fn proofs(
     Ok(out)
 }
 
+/// True when the scrutinee is a name, or a path of one, that is no value in
+/// hand: a name held at `0` or `tracked`, or a field of one that is not in
+/// the program. Nothing a pattern binds from it is in the program (rule 5 of
+/// `lang.md` 1.3), so each field it binds is held at `0` and is no value in
+/// hand either (2.10). Any other scrutinee is read by its fields alone.
+fn held_at_zero(kernel: &mut Kernel, cx: &Context, scrutinee: &Value) -> Result<bool, Refusal> {
+    let normal = whnf(kernel, scrutinee)?;
+    let ValueKind::Var(_, spine) = normal.kind() else {
+        return Ok(false);
+    };
+    if !spine.iter().all(|elim| matches!(elim, Elim::Proj(_))) {
+        return Ok(false);
+    }
+    Ok(!crate::cells::in_hand(kernel, cx, &normal)?)
+}
+
 /// A `match` on a tuple: one branch, which binds every field, checked against
 /// the motive at the tuple of its fields.
 fn tuple_match(
@@ -622,15 +641,18 @@ fn tuple_match(
         left: vec![eval::substitute(kernel, scrutinee, &map)?, as_named],
         right: tuple,
     }];
+    let held_at_zero = held_at_zero(kernel, cx, scrutinee)?;
     let mut inner = outer;
     for (at_field, binder) in list.iter().enumerate() {
         let before = fields.get(..at_field).unwrap_or(&[]);
         let ty = eval::binder_type(kernel, telescope, binder, before)?;
         let ty = eval::substitute(kernel, &ty, &map)?;
         let lvl = Lvl(depth.0.saturating_add(count(at_field)));
-        // A name of a field that is erased, or of a match that is, is held
-        // at `0`: it names no value in hand (`lang.md` 2.10).
+        // A name of a field that is erased, of a match that is, or of a
+        // value held at `0` is held at `0`: it names no value in hand
+        // (`lang.md` 2.10, rule 5 of 1.3).
         let zero = cx.position() != Position::Runtime
+            || held_at_zero
             || crate::size::is_erased(kernel, &inner, binder, &ty)?;
         let local = Local {
             ty,

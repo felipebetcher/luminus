@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 
 use lus_core::check::Kind;
-use lus_core::ids::{Class, GlobalId, Origin, TermId};
+use lus_core::ids::{Class, FixId, GlobalId, Origin, TermId};
 use lus_core::term::{FixKind, Form, Term};
 
 use crate::eval::{binder_type, binders, eval, whnf};
@@ -60,7 +60,11 @@ fn is_action(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Resu
         let outside = called
             .iter()
             .any(|callee| !cycle.contains(callee) && kernel.signature.is_action(*callee));
-        if outside || acts_by_type(kernel, member)? || binds_cell(kernel, member)? {
+        if outside
+            || acts_by_type(kernel, member)?
+            || binds_cell(kernel, member)?
+            || runs_loop_that_acts(kernel, member)?
+        {
             actions.insert(member);
         }
         calls.push((member, called));
@@ -121,6 +125,17 @@ fn binds_cell(kernel: &Kernel, id: GlobalId) -> Result<bool, Refusal> {
         return Ok(false);
     };
     binds_cell_in(kernel, body)
+}
+
+/// True when the body of the global `id` runs a loop that is an action: a
+/// loop is a function called where it is written (`lang.md` 2.14), so the
+/// body calls an action (rule 6 of 1.3). Typing has read every loop of a
+/// global before its entry in the table is checked.
+fn runs_loop_that_acts(kernel: &Kernel, id: GlobalId) -> Result<bool, Refusal> {
+    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
+        return Ok(false);
+    };
+    runs_action_loop(kernel, body)
 }
 
 /// True when `body` binds a local with an address (`lang.md` 2.10).
@@ -255,6 +270,59 @@ pub(crate) fn loop_acts(
     class::takes_or_gives_once_in(kernel, cx, ty)
 }
 
+/// True when `body` runs a loop that is an action: a loop of it that typing
+/// has found one (`lang.md` 2.14, rule 6 of 1.3). The loops of `body` are
+/// read already.
+pub(crate) fn runs_action_loop(kernel: &Kernel, body: TermId) -> Result<bool, Refusal> {
+    let store = kernel.store;
+    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    let mut todo = vec![body];
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(term) = store.term(at) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        if let Term::Fix(id) = term
+            && kernel.action_loops.contains(&id)
+        {
+            return Ok(true);
+        }
+        // The checker runs the term of a `const`: the body holds its value
+        // form only (`lang.md` 2.15).
+        if let Term::Const(_, form) = term {
+            todo.push(form);
+            continue;
+        }
+        let Some(parts) = ending::parts(store, kernel.signature, term) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        todo.extend(
+            parts
+                .iter()
+                .filter(|part| part.edge != ending::Edge::Closed)
+                .map(|part| part.term),
+        );
+    }
+    Ok(false)
+}
+
+/// True when the loop `id`, the term `term` in `cx`, is an action. Typing
+/// says so once it has read the body, since a loop the body runs may be one
+/// (`lang.md` 2.14): a loop whose body is not read yet is typed first.
+fn loop_is_action(
+    kernel: &mut Kernel,
+    cx: &Context,
+    term: TermId,
+    id: FixId,
+) -> Result<bool, Refusal> {
+    if !kernel.loops_read.contains(&id) {
+        typing::type_of(kernel, cx, term)?;
+    }
+    Ok(kernel.action_loops.contains(&id))
+}
+
 /// True when the call of `fun` with `args`, typed already in `cx`, is a term
 /// (rule 6 of `lang.md` 1.3): its callee is no action, and every argument
 /// that holds a code address is closed and holds no action. A call through a
@@ -283,9 +351,9 @@ pub(crate) fn is_term(
         }
         // A loop is a function called where it is written (`lang.md` 2.14),
         // and its name is called in its own body only. So it is known, and
-        // typing said whether it is an action.
+        // typing says whether it is an action.
         Some(Term::Fix(id)) if store.fix_data(id).map(|data| data.kind) == Some(FixKind::Loop) => {
-            if kernel.action_loops.contains(&id) {
+            if loop_is_action(kernel, cx, fun, id)? {
                 return Ok(false);
             }
         }
@@ -351,6 +419,13 @@ pub(crate) fn is_action_call(
 ) -> Result<bool, Refusal> {
     if forms::form_of(kernel, term).is_some_and(Form::acts) {
         return Ok(true);
+    }
+    // A loop with no state is called where it is written: the term is the
+    // call (`lang.md` 2.14).
+    if let Some(Term::Fix(id)) = kernel.store.term(term)
+        && crate::eval::is_stateless_loop(kernel, id)
+    {
+        return loop_is_action(kernel, cx, term, id);
     }
     let Some(Term::App(fun, args)) = kernel.store.term(term) else {
         return Ok(false);
