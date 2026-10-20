@@ -412,19 +412,33 @@ fn check_group(
     found: &mut Found,
 ) -> Result<Vec<Inner>, CoreError> {
     let mut fixes = Vec::new();
-    let mut calls = Vec::new();
-    for at in 0..group.members.len() {
-        let mut walk = Walk::new(cx, levels, group, at, true, gather, None)?;
-        walk.run()?;
-        let (errors, inner, made) = walk.take();
-        found.errors.extend(errors);
-        fixes.extend(inner);
-        calls.push(made);
+    // For each member, the calls of one walk for each run of at most
+    // `TRIED` of its parameters: each argument says of which of them it is a
+    // piece. A member with no parameter has one walk that tries none.
+    let mut walks: Vec<Vec<Vec<Call>>> = Vec::new();
+    for (at, member) in group.members.iter().enumerate() {
+        let mut runs: Vec<&[Lvl]> = member.params.chunks(TRIED).collect();
+        if runs.is_empty() {
+            runs.push(&[]);
+        }
+        let mut made = Vec::new();
+        // The first walk reports and gathers; the others would say the same
+        // thing again.
+        for (run, tried) in runs.into_iter().enumerate() {
+            let first = run == 0;
+            let mut walk = Walk::new(cx, levels, group, at, first, first && gather, tried)?;
+            walk.run()?;
+            let (errors, inner, calls) = walk.take();
+            found.errors.extend(errors);
+            fixes.extend(inner);
+            made.push(calls);
+        }
+        walks.push(made);
     }
     // An `unbounded` loop is the one recursion the core takes on trust
     // (`lang.md` 2.14), so no parameter has to decrease in it.
     if !group.opaque
-        && let Some(error) = structural(cx, levels, group, &calls)?
+        && let Some(error) = structural(group, &walks)
     {
         found.errors.push(error);
         match group.term {
@@ -439,6 +453,10 @@ fn check_group(
 
 // ---- the choice of the parameter that decreases ------------------------------
 
+/// How many parameters one walk tries at once: one bit of a [`Rank`] for
+/// each.
+const TRIED: usize = 64;
+
 /// One call of a name of the group.
 #[derive(Clone)]
 struct Call {
@@ -448,50 +466,64 @@ struct Call {
     term: TermId,
     /// Where it stands.
     origin: Origin,
-    /// Each argument, and whether it is a piece of the parameter being tried.
-    args: Vec<(TermId, bool)>,
+    /// Each argument, and the parameters the walk tried that it is a piece
+    /// of, one bit for each.
+    args: Vec<(TermId, u64)>,
 }
 
-/// Whether the argument at `position` is a piece.
-fn passes(call: &Call, position: usize) -> bool {
-    call.args.get(position).is_some_and(|&(_, piece)| piece)
+/// One parameter a member may recurse on: the calls of the walk that tried
+/// it, and its bit there. A member with no parameter has one choice, with
+/// no bit, under which no call passes.
+#[derive(Clone, Copy)]
+struct Choice<'a> {
+    calls: &'a [Call],
+    bit: Option<u32>,
+}
+
+/// Whether the argument at `position` is a piece of the parameter `bit`
+/// says.
+fn passes(call: &Call, position: usize, bit: Option<u32>) -> bool {
+    let Some(bit) = bit else {
+        return false;
+    };
+    call.args
+        .get(position)
+        .is_some_and(|&(_, pieces)| pieces >> bit & 1 == 1)
 }
 
 /// The error when no parameter of the group works, and nothing when one does.
-/// `found` holds the calls of each member as the first walk met them, which is
-/// what says whether the group recurses at all.
-fn structural(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    group: &Group,
-    found: &[Vec<Call>],
-) -> Result<Option<CheckError>, CoreError> {
-    if found.iter().all(|calls| calls.is_empty()) {
-        return Ok(None);
-    }
-    if group.members.len() as u64 >= u64::from(MAX_DEPTH) {
-        return Err(CoreError::TooDeep);
+/// `walks` holds the calls of each member's walks, as [`check_group`] made
+/// them; the first walk of each says whether the group recurses at all.
+fn structural(group: &Group, walks: &[Vec<Vec<Call>>]) -> Option<CheckError> {
+    let first = |made: &Vec<Vec<Call>>| made.first().is_none_or(|calls| calls.is_empty());
+    if walks.iter().all(first) {
+        return None;
     }
     // For each member, the calls it makes under each parameter it could
-    // recurse on. A member with no parameter has one choice that never passes.
-    let mut tables: Vec<Vec<Vec<Call>>> = Vec::new();
-    for (at, member) in group.members.iter().enumerate() {
+    // recurse on, in the order of its parameters.
+    let mut tables: Vec<Vec<Choice>> = Vec::new();
+    for (member, made) in group.members.iter().zip(walks) {
         let mut under = Vec::new();
         if member.params.is_empty() {
-            under.push(found.get(at).cloned().unwrap_or_default());
+            under.extend(made.first().map(|calls| Choice {
+                calls: calls.as_slice(),
+                bit: None,
+            }));
         }
-        for &level in &member.params {
-            let mut walk = Walk::new(cx, levels, group, at, false, false, Some(level))?;
-            walk.run()?;
-            let (_, _, made) = walk.take();
-            under.push(made);
+        for (calls, tried) in made.iter().zip(member.params.chunks(TRIED)) {
+            for bit in 0..tried.len() {
+                under.push(Choice {
+                    calls: calls.as_slice(),
+                    bit: u32::try_from(bit).ok(),
+                });
+            }
         }
         tables.push(under);
     }
     let mut choice = Vec::new();
     let mut budget = MAX_CHOICES;
     if search(&tables, &mut choice, 0, &mut budget) {
-        return Ok(None);
+        return None;
     }
     // The last choice the order would have tried: the last parameter of every
     // member (`lang.md` 2.8).
@@ -499,13 +531,13 @@ fn structural(
         .iter()
         .map(|under| under.len().saturating_sub(1))
         .collect();
-    Ok(first_failure(group, &tables, &last))
+    first_failure(group, &tables, &last)
 }
 
 /// True when a parameter for each member from `at` on makes every call pass.
 /// The choices are tried in order, the parameters of the first member first,
 /// and a choice is dropped as soon as two members that have one disagree.
-fn search(tables: &[Vec<Vec<Call>>], choice: &mut Vec<usize>, at: usize, budget: &mut u32) -> bool {
+fn search(tables: &[Vec<Choice>], choice: &mut Vec<usize>, at: usize, budget: &mut u32) -> bool {
     let Some(under) = tables.get(at) else {
         return true;
     };
@@ -526,22 +558,22 @@ fn search(tables: &[Vec<Vec<Call>>], choice: &mut Vec<usize>, at: usize, budget:
 
 /// Every call between the members chosen so far passes, `at` being the one
 /// just chosen.
-fn fits(tables: &[Vec<Vec<Call>>], choice: &[usize], at: usize) -> bool {
+fn fits(tables: &[Vec<Choice>], choice: &[usize], at: usize) -> bool {
     let taken = |member: usize| choice.get(member).copied();
     for (from, under) in tables.iter().enumerate().take(at.saturating_add(1)) {
         let Some(at_from) = taken(from) else {
             return false;
         };
-        let Some(calls) = under.get(at_from) else {
+        let Some(made) = under.get(at_from) else {
             return false;
         };
-        for call in calls {
+        for call in made.calls {
             let Some(at_callee) = taken(call.callee) else {
                 // The callee is not chosen yet: its calls are looked at when
                 // it is.
                 continue;
             };
-            if !passes(call, at_callee) {
+            if !passes(call, at_callee, made.bit) {
                 return false;
             }
         }
@@ -551,12 +583,12 @@ fn fits(tables: &[Vec<Vec<Call>>], choice: &[usize], at: usize) -> bool {
 
 /// The first call that fails under `choice`, as LUS5001. Nothing when that
 /// choice happens to work, which only the budget of `search` leaves open.
-fn first_failure(group: &Group, tables: &[Vec<Vec<Call>>], choice: &[usize]) -> Option<CheckError> {
+fn first_failure(group: &Group, tables: &[Vec<Choice>], choice: &[usize]) -> Option<CheckError> {
     for (from, under) in tables.iter().enumerate() {
-        let calls = choice.get(from).and_then(|&taken| under.get(taken))?;
-        for call in calls {
+        let made = choice.get(from).and_then(|&taken| under.get(taken))?;
+        for call in made.calls {
             let position = choice.get(call.callee).copied().unwrap_or(0);
-            if passes(call, position) {
+            if passes(call, position, made.bit) {
                 continue;
             }
             let mut error = CheckError::new(call.origin, CheckCode::NotStructural)
@@ -583,16 +615,49 @@ fn first_failure(group: &Group, tables: &[Vec<Vec<Call>>], choice: &[usize]) -> 
 
 // ---- the walk ----------------------------------------------------------------
 
-/// What a term is worth for the parameter being tried (`lang.md` 2.8).
+/// What a term is worth for each parameter the walk tries (`lang.md` 2.8),
+/// one bit for each: in `same` when it is the parameter itself, or a path on
+/// it, and in `piece` when it is a piece of it: what a pattern bound while
+/// taking the parameter or a piece of it apart, or such a piece applied. A
+/// bit in neither is neither. The bits do not meet, so one walk answers for
+/// every parameter it tries as a walk for each one alone would.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Rank {
-    /// Neither the parameter nor a piece of it.
-    Plain,
-    /// The parameter itself, or a path on it.
-    Same,
-    /// A piece of it: what a pattern bound while taking the parameter or a
-    /// piece of it apart, or such a piece applied.
-    Piece,
+struct Rank {
+    same: u64,
+    piece: u64,
+}
+
+impl Rank {
+    /// Neither a parameter nor a piece of one.
+    const PLAIN: Rank = Rank { same: 0, piece: 0 };
+
+    /// What taking it apart, or reading a field of it, gives: a piece of
+    /// each parameter it is or is a piece of.
+    fn taken_apart(self) -> Rank {
+        Rank {
+            same: 0,
+            piece: self.same | self.piece,
+        }
+    }
+
+    /// What applying it gives: a piece of function type applied is a piece,
+    /// and a parameter itself applied is not.
+    fn applied(self) -> Rank {
+        Rank {
+            same: 0,
+            piece: self.piece,
+        }
+    }
+
+    /// This, with what `other` says for each parameter this says nothing
+    /// of.
+    fn or_where_plain(self, other: Rank) -> Rank {
+        let free = !(self.same | self.piece);
+        Rank {
+            same: self.same | (other.same & free),
+            piece: self.piece | (other.piece & free),
+        }
+    }
 }
 
 /// What a branch found when it was entered, so that leaving it puts the scope
@@ -637,8 +702,9 @@ struct Walk<'a> {
     report: bool,
     /// True in the pass that gathers the `Fix`es of the definition.
     gather: bool,
-    /// The parameter being tried, when one is.
-    parameter: Option<Lvl>,
+    /// The parameters being tried, at most [`TRIED`]: the one at place `i`
+    /// is bit `i` of a [`Rank`].
+    tried: &'a [Lvl],
     /// The rank of every variable in scope, the outermost first.
     ranks: Vec<Rank>,
     /// How many lambdas the walk stands inside. A lambda body is never a tail
@@ -660,7 +726,7 @@ impl<'a> Walk<'a> {
         at: usize,
         report: bool,
         gather: bool,
-        parameter: Option<Lvl>,
+        tried: &'a [Lvl],
     ) -> Result<Walk<'a>, CoreError> {
         let member = group.members.get(at).ok_or(CoreError::BadId)?;
         Ok(Walk {
@@ -674,7 +740,7 @@ impl<'a> Walk<'a> {
             self_level: member.self_level,
             report,
             gather,
-            parameter,
+            tried,
             ranks: Vec::new(),
             lambdas: 0,
             errors: Vec::new(),
@@ -705,14 +771,17 @@ impl<'a> Walk<'a> {
         Lvl(u32::try_from(self.ranks.len()).unwrap_or(u32::MAX))
     }
 
-    /// What a binder at this level is worth: the parameter the pass is trying,
-    /// or nothing.
+    /// What a binder at this level is worth: one of the parameters the walk
+    /// tries, or nothing.
     fn rank_of_binder(&self, level: Lvl) -> Rank {
-        if self.parameter == Some(level) {
-            Rank::Same
-        } else {
-            Rank::Plain
-        }
+        let same = self
+            .tried
+            .iter()
+            .take(TRIED)
+            .enumerate()
+            .filter(|(_, tried)| **tried == level)
+            .fold(0u64, |bits, (bit, _)| bits | 1u64 << bit);
+        Rank { same, piece: 0 }
     }
 
     /// Brings in a binder that the scope already holds, which is what the body
@@ -793,12 +862,12 @@ impl<'a> Walk<'a> {
     /// the definition around this one, which is no piece of anything here.
     fn rank(&self, ix: Ix) -> Rank {
         let Some(level) = Lvl::of_index(self.depth(), ix) else {
-            return Rank::Plain;
+            return Rank::PLAIN;
         };
         self.ranks
             .get(level.0 as usize)
             .copied()
-            .unwrap_or(Rank::Plain)
+            .unwrap_or(Rank::PLAIN)
     }
 
     // ---- what is a piece ---------------------------------------------------
@@ -812,17 +881,11 @@ impl<'a> Walk<'a> {
         let rank = match self.cx.store().term(id).ok_or(CoreError::BadId)? {
             Term::Var(ix) => self.rank(ix),
             // A field of the parameter, or of a piece of it, is a piece.
-            Term::Proj(base, _, _) => match self.classify(base, next)? {
-                Rank::Plain => Rank::Plain,
-                _ => Rank::Piece,
-            },
+            Term::Proj(base, _, _) => self.classify(base, next)?.taken_apart(),
             // A piece of function type applied is a piece (`lang.md` 2.8); the
             // parameter itself applied is not.
-            Term::App(fun, _) => match self.classify(fun, next)? {
-                Rank::Piece => Rank::Piece,
-                _ => Rank::Plain,
-            },
-            _ => Rank::Plain,
+            Term::App(fun, _) => self.classify(fun, next)?.applied(),
+            _ => Rank::PLAIN,
         };
         Ok(rank)
     }
@@ -919,7 +982,7 @@ impl<'a> Walk<'a> {
         origin: Origin,
         member: usize,
         tail: Tail,
-        args: Vec<(TermId, bool)>,
+        args: Vec<(TermId, u64)>,
     ) {
         if self.group.kind == FixKind::Loop
             && let Tail::No(after) = tail
@@ -1029,7 +1092,7 @@ impl<'a> Walk<'a> {
                 self.telescope(data.telescope, next)?;
                 self.term(data.result, after, next)?;
                 // The body stands under the binders and then the function.
-                self.push_value(Rank::Plain, name_type);
+                self.push_value(Rank::PLAIN, name_type);
                 // The body of an inner function is never in tail position. A
                 // `loop` in tail position is the one exception: its body's
                 // tail positions are tail positions of the body around it, so
@@ -1115,7 +1178,7 @@ impl<'a> Walk<'a> {
                     let mut recorded = Vec::with_capacity(args.len());
                     for &arg in &args {
                         let rank = self.classify(arg, depth)?;
-                        recorded.push((arg, rank == Rank::Piece));
+                        recorded.push((arg, rank.piece));
                     }
                     self.full_call(id, origin, member, tail, recorded);
                 }
@@ -1160,15 +1223,12 @@ impl<'a> Walk<'a> {
         let mark = self.ranks.len();
         // The motive stands under one binder: the scrutinee.
         let subject = self.type_of(data.scrutinee, depth);
-        self.push_value(Rank::Plain, subject);
+        self.push_value(Rank::PLAIN, subject);
         self.term(data.motive, after, depth)?;
         self.truncate(mark);
         // Taking the parameter, or a piece of it, apart gives pieces
         // (`lang.md` 2.6 and 2.8).
-        let field = match self.classify(data.scrutinee, depth)? {
-            Rank::Plain => Rank::Plain,
-            _ => Rank::Piece,
-        };
+        let field = self.classify(data.scrutinee, depth)?.taken_apart();
         for branch in self.cx.store().branches(data.branches).to_vec() {
             let outside = self.enter(&data, &branch, field, depth)?;
             self.term(branch.body, tail, depth)?;
@@ -1225,7 +1285,7 @@ impl<'a> Walk<'a> {
                 self.locals = held;
                 return Err(error);
             }
-            self.push(Rank::Plain);
+            self.push(Rank::PLAIN);
         }
         self.locals = held;
         if replayed.is_some() {
@@ -1266,15 +1326,12 @@ impl<'a> Walk<'a> {
                 let Some(value) = self.cx.def(Lvl(count(place))).cloned() else {
                     continue;
                 };
-                let here = self.ranks.get(place).copied().unwrap_or(Rank::Plain);
+                let here = self.ranks.get(place).copied().unwrap_or(Rank::PLAIN);
                 let there = self.rank_of_value(&value);
-                if here == Rank::Plain && there != Rank::Plain {
-                    changed |= self.set_rank(place, there);
-                }
+                changed |= self.set_rank(place, there);
                 // The value is the whole of another variable, so what one of
                 // them is worth the other is worth.
-                if here != Rank::Plain
-                    && let Value::Rigid(Head::Var(other), spine) = &value
+                if let Value::Rigid(Head::Var(other), spine) = &value
                     && spine.is_empty()
                 {
                     changed |= self.set_rank(other.0 as usize, here);
@@ -1286,15 +1343,18 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Gives a variable a rank it did not have. True when that changed
-    /// something, which is what says the walk has to look again.
+    /// Gives a variable the rank `rank` gives it for each parameter it had
+    /// none for. True when that changed something, which is what says the
+    /// walk has to look again.
     fn set_rank(&mut self, place: usize, rank: Rank) -> bool {
         match self.ranks.get_mut(place) {
-            Some(slot) if *slot == Rank::Plain => {
-                *slot = rank;
-                true
+            Some(slot) => {
+                let grown = slot.or_where_plain(rank);
+                let changed = grown != *slot;
+                *slot = grown;
+                changed
             }
-            _ => false,
+            None => false,
         }
     }
 
@@ -1303,21 +1363,21 @@ impl<'a> Walk<'a> {
     /// can be a piece.
     fn rank_of_value(&self, value: &Value) -> Rank {
         let Value::Rigid(Head::Var(level), spine) = value else {
-            return Rank::Plain;
+            return Rank::PLAIN;
         };
         let mut rank = self
             .ranks
             .get(level.0 as usize)
             .copied()
-            .unwrap_or(Rank::Plain);
+            .unwrap_or(Rank::PLAIN);
         for elim in spine {
             rank = match elim {
                 // A field of the parameter, or of a piece of it, is a piece.
-                Elim::Proj(_, _) if rank != Rank::Plain => Rank::Piece,
+                Elim::Proj(_, _) => rank.taken_apart(),
                 // A piece of function type applied is a piece; the parameter
                 // itself applied is not.
-                Elim::App(_) if rank == Rank::Piece => Rank::Piece,
-                _ => Rank::Plain,
+                Elim::App(_) => rank.applied(),
+                Elim::Match(..) => Rank::PLAIN,
             };
         }
         rank
