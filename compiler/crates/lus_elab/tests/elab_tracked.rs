@@ -1041,6 +1041,90 @@ fn a_call_through_a_field_of_a_key_is_a_term_by_the_type_of_the_field() {
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
 
+/// A record of one function that takes and gives no token, an action that
+/// fits it, `burn`, and a function that is none, `calm`. `burned` and
+/// `calmed` are records of the two.
+const OPS: &str = "Ops = * type { Ops(run: function (x: u64) -> u64) };\n\
+     burn = function (x: u64) -> u64 {\n\
+     \x20   (token = made) = make();\n\
+     \x20   spend(x, token = made)\n\
+     };\n\
+     calm = function (x: u64) -> u64 { x };\n\
+     burned: Ops = .Ops(run = burn);\n\
+     calmed: Ops = .Ops(run = calm);\n\
+     Is = type (x: u64) { Is };\n";
+
+/// A call is a term only when what it is given for a binder in the program
+/// that holds a code address holds no action (rule 6 of `lang.md` 1.3). A
+/// key is such a binder: the definition runs what the key holds. And the
+/// name of a record stands for the record, so it holds the action the
+/// record holds, as the record written out does.
+#[test]
+fn a_call_given_a_record_that_holds_an_action_is_no_term() {
+    for (binder, given) in [
+        ("k: const Ops", "burned"),
+        ("k: const Ops", ".Ops(run = burn)"),
+        ("k: Ops", "burned"),
+    ] {
+        let out = run(&format!(
+            "{OPS}\
+             apply = function (y: u64, {binder}) -> u64 {{ k.run(x = y) }};\n\
+             typed = function (y: u64) -> u64 {{\n\
+             \x20   proof: Is(apply(y, k = {given})) = .Is;\n\
+             \x20   y\n\
+             }};\n"
+        ));
+        assert_eq!(out.codes, vec!["LUS4021".to_string()], "{}", out.text);
+        assert!(out.text.contains("stands in a type"), "{}", out.text);
+    }
+    // In code the call is bound, and a record of a function that is no
+    // action is a term in a type.
+    let out = run(&format!(
+        "{OPS}\
+         apply = function (y: u64, k: const Ops) -> u64 {{ k.run(x = y) }};\n\
+         bound = function (y: u64) -> u64 {{ z = apply(y, k = burned); z }};\n\
+         typed = function (y: u64) -> u64 {{\n\
+         \x20   proof: Is(apply(y, k = calmed)) = .Is;\n\
+         \x20   y\n\
+         }};\n"
+    ));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
+
+/// A closed argument is read as it computes (rule 6 of `lang.md` 1.3):
+/// `pick(a = 1)` is a term, since `pick` is no action, and it gives the
+/// name of `burn` in a field, so a call given it holds `burn` and stands in
+/// no type. Given a value that computes to `calm`, the call is a term.
+#[test]
+fn a_closed_argument_holds_the_action_it_computes_to() {
+    for (picked, codes) in [("burn", vec!["LUS4021".to_string()]), ("calm", Vec::new())] {
+        let out = run(&format!(
+            "{OPS}\
+             pick = function (a: u64) -> Ops {{ .Ops(run = {picked}) }};\n\
+             apply = function (y: u64, k: Ops) -> u64 {{ k.run(x = y) }};\n\
+             typed = function (y: u64) -> u64 {{\n\
+             \x20   proof: Is(apply(y, k = pick(a = 1))) = .Is;\n\
+             \x20   y\n\
+             }};\n"
+        ));
+        assert_eq!(out.codes, codes, "{picked}: {}", out.text);
+        let out = run(&format!(
+            "{OPS}\
+             Maybe = type (T: Type) {{ Nothing, Just(value: T) }};\n\
+             Step = function (x: u64) -> u64;\n\
+             pick = function (a: u64) -> Maybe(Step) {{ .Just(value = {picked}) }};\n\
+             apply_opt = function (f: Maybe(Step), y: u64) -> u64 {{\n\
+             \x20   match f {{ .Just(value = g) {{ g(x = y) }} .Nothing {{ y }} }}\n\
+             }};\n\
+             typed = function (y: u64) -> u64 {{\n\
+             \x20   proof: Is(apply_opt(f = pick(a = 1), y)) = .Is;\n\
+             \x20   y\n\
+             }};\n"
+        ));
+        assert_eq!(out.codes, codes, "{picked}: {}", out.text);
+    }
+}
+
 /// A call through a parameter whose type is a tracked function type that
 /// takes a token counts that token, so it is no term either: it stands in
 /// no type.

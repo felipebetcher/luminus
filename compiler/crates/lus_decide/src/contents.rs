@@ -625,7 +625,7 @@ impl Run<'_, '_> {
                 if let Some(found) = self.read_step(current, t, content, index, path)? {
                     return Ok(Some(found));
                 }
-                let ty = self.cell_ty(t)?;
+                let ty = self.content_ty(t)?;
                 self.computation(current, path, ty)
             }
             Callee::Global(id) if id == n.length => {
@@ -658,7 +658,7 @@ impl Run<'_, '_> {
         path: &[u32],
     ) -> Result<Option<Value>, CoreError> {
         let n = *self.scope.names;
-        let cell_ty = self.cell_ty(t)?;
+        let content_ty = self.content_ty(t)?;
         let Some((Callee::Global(id), inner)) = parts(self.cx, content, 0)? else {
             return Ok(None);
         };
@@ -676,7 +676,7 @@ impl Run<'_, '_> {
                     sides,
                     path,
                     current,
-                    cell_ty,
+                    content_ty,
                     instance,
                 );
             }
@@ -712,15 +712,15 @@ impl Run<'_, '_> {
                     &[t.clone(), content.clone(), k.clone()],
                 )?;
                 let family = self.family(current, &[2], &nat)?;
-                let lifted = self.cong((&nat, &cell_ty), family, (index, k), same_proof)?;
-                self.trans(&cell_ty, (current, &moved, w), lifted, at_k)?
+                let lifted = self.cong((&nat, &content_ty), family, (index, k), same_proof)?;
+                self.trans(&content_ty, (current, &moved, w), lifted, at_k)?
             };
             return self.record(
                 Rule::Lemma(Lemma::ContentAtUpdateSame),
                 sides,
                 path,
                 current,
-                cell_ty,
+                content_ty,
                 instance,
             );
         }
@@ -739,7 +739,7 @@ impl Run<'_, '_> {
                     sides,
                     path,
                     current,
-                    cell_ty,
+                    content_ty,
                     instance,
                 );
             }
@@ -753,7 +753,7 @@ impl Run<'_, '_> {
                     sides,
                     path,
                     current,
-                    cell_ty,
+                    content_ty,
                     instance,
                 );
             }
@@ -781,7 +781,7 @@ impl Run<'_, '_> {
                 sides,
                 path,
                 current,
-                cell_ty,
+                content_ty,
                 instance,
             );
         }
@@ -804,7 +804,7 @@ impl Run<'_, '_> {
                 sides,
                 path,
                 current,
-                cell_ty,
+                content_ty,
                 instance,
             );
         }
@@ -826,7 +826,7 @@ impl Run<'_, '_> {
                 sides,
                 path,
                 current,
-                cell_ty,
+                content_ty,
                 instance,
             );
         }
@@ -840,7 +840,7 @@ impl Run<'_, '_> {
                 Vec::new(),
                 path,
                 current,
-                cell_ty,
+                content_ty,
                 instance,
             );
         }
@@ -1011,8 +1011,8 @@ impl Run<'_, '_> {
             return Ok(None);
         };
         let instance = self.lemma(Lemma::SetNthAppend, &[t, items, spare, i, &v], &[proof])?;
-        let cell_ty = self.cell_ty(t)?;
-        let ty = self.list_ty(&cell_ty)?;
+        let content_ty = self.content_ty(t)?;
+        let ty = self.list_ty(&content_ty)?;
         let sides = vec![Side {
             goal: in_range,
             proof,
@@ -1315,7 +1315,7 @@ impl Run<'_, '_> {
         self.value(Term::TypeCon(nat), &[])
     }
 
-    fn cell_ty(&mut self, t: &Value) -> Result<Value, CoreError> {
+    fn content_ty(&mut self, t: &Value) -> Result<Value, CoreError> {
         let cell = self.scope.names.content;
         self.value(Term::TypeCon(cell), std::slice::from_ref(t))
     }
@@ -1327,9 +1327,9 @@ impl Run<'_, '_> {
 
     /// `length(cells)` of a content whose element type is `T`.
     fn length_of(&mut self, cells: &Value, t: &Value) -> Result<Value, CoreError> {
-        let cell_ty = self.cell_ty(t)?;
+        let content_ty = self.content_ty(t)?;
         let length = self.scope.names.length;
-        self.value(Term::Global(length), &[cell_ty, cells.clone()])
+        self.value(Term::Global(length), &[content_ty, cells.clone()])
     }
 
     fn lt(&mut self, a: &Value, b: &Value) -> Result<Value, CoreError> {
@@ -2288,9 +2288,9 @@ fn under<T>(
 
 // ---- a read -----------------------------------------------------------------------
 
-/// A read of cell `i` of `twin` (`lang.md` 3.1): when the 3.2 closure of
-/// `content_at(twin, i)`, after the steps, holds `.Init(v)`, the value `v` and a
-/// term of `Eq(Content(T), content_at(twin, i), .Init(v))`.
+/// A read of cell `i` of `cells` (`lang.md` 3.1): when the 3.2 closure of
+/// `content_at(cells, i)`, after the steps, holds `.Init(v)`, the value `v` and a
+/// term of `Eq(Content(T), content_at(cells, i), .Init(v))`.
 ///
 /// A read that needs a split is full when every side gives `.Init` of one
 /// value, and the proof is then the `match` of [`join`]. A read whose value
@@ -2298,21 +2298,21 @@ fn under<T>(
 pub fn full(
     cx: &mut Cx,
     scope: &mut Scope<'_>,
-    twin: &Value,
+    cells: &Value,
     i: &Value,
 ) -> Result<Option<(Value, TermId)>, CoreError> {
     let names = *scope.names;
-    let list_ty = type_of_value(cx, scope, twin)?;
+    let list_ty = type_of_value(cx, scope, cells)?;
     let Value::TypeCon(list, args) = force_at(cx, list_ty, 0)? else {
         return Ok(None);
     };
-    let [cell_ty] = args.as_ref() else {
+    let [content_ty] = args.as_ref() else {
         return Ok(None);
     };
     if list != names.list {
         return Ok(None);
     }
-    let Value::TypeCon(cell, args) = force_at(cx, cell_ty.clone(), 0)? else {
+    let Value::TypeCon(cell, args) = force_at(cx, content_ty.clone(), 0)? else {
         return Ok(None);
     };
     let [t] = args.as_ref() else {
@@ -2322,16 +2322,16 @@ pub fn full(
         return Ok(None);
     }
     let t = quote(cx, scope, t)?;
-    let twin = quote(cx, scope, twin)?;
+    let cells = quote(cx, scope, cells)?;
     let index = quote(cx, scope, i)?;
-    let read = app(cx, Term::Global(names.content_at), &[t, twin, index]);
+    let read = app(cx, Term::Global(names.content_at), &[t, cells, index]);
     let read = eval_at(cx, scope.locals.env(), read, 0)?;
-    full_cell(cx, scope, &read)
+    full_content(cx, scope, &read)
 }
 
-/// The same for a content that is one cell: the twin of a pointee, or a
+/// The same for one content: the content of a pointee, or a
 /// `content_at` already written out.
-pub fn full_cell(
+pub fn full_content(
     cx: &mut Cx,
     scope: &mut Scope<'_>,
     content: &Value,

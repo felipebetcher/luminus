@@ -188,8 +188,8 @@ fn one_group(run: &mut Elaboration, group: &[GlobalId], found: &mut Vec<Found>) 
     // cycle is asked as a whole: one member is an action by what another
     // runs.
     {
-        let (ctx, info) = run.checking();
-        if let Err(error) = fill_actions(ctx.cx_mut(), group, info) {
+        let (ctx, _) = run.checking();
+        if let Err(error) = fill_actions(ctx.cx_mut(), group) {
             found.push(Found {
                 item: member,
                 at,

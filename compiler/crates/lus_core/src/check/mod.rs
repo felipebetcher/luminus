@@ -40,9 +40,6 @@ pub struct CheckInfo {
     pub erased: Vec<Kind>,
     /// Whether each global may not end, by `GlobalId`.
     pub may_not_end: Vec<bool>,
-    /// Whether each global is an action, by `GlobalId` (rule 6 of
-    /// `lang.md` 1.3).
-    pub action: Vec<bool>,
     /// For each type former, by `TypeConId`, whether each of its parameters is
     /// only used strictly positively.
     pub positive_params: Vec<Vec<bool>>,
