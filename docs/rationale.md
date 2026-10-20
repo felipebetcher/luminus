@@ -721,9 +721,9 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A materialized value holds no token.** It is pasted into every place it stands, the `!` of linear logic, and a copied token is a resource from nothing (LUS2031). A constant of class `1` with no token is allowed, fresh at each mention: its copy duplicates nothing that exists. A constructor of a `tracked type` is a token, with fields or with none, so an empty `Stack`, which holds the `.Nil` of `Holds`, is no constant: copied, it would be a token that its module did not make. Inside what the checker runs nothing is copied, and a token is fine.
 
-**Two constants with equal values may share an address.** Read-only data with equal bytes is merged by a compiler and a linker, as C allows for two string literals. Nothing in the language says otherwise: a constant has no access, only its `Frozen`, and the fact that two accesses are apart is of two accesses whose parts sum above 1 (4.6), which no reader of a constant ever holds.
+**Two constants with equal values may share an address.** Read-only data with equal bytes is merged by a compiler and a linker, as C allows for two string literals. Nothing in the language says otherwise: a constant has no access, only its `Frozen`, and the fact that two accesses are apart is of two accesses whose parts sum above 1 (4.6), which no reader of a constant ever holds. Rejected: two equal constants kept at two addresses, as the backend first emitted strings so that a comparison of addresses told them apart.
 
-**`0` does not change.** `const` is not looked at in a type or a proof, and a mention of a `const` value does not make a definition erased.
+**`0` does not change.** `const` is not looked at in a type or a proof, and a mention of a `const` value does not make a definition erased. Rejected: `0` as the mark of a constant, since a value of class `0` may depend on the input (1.1).
 
 **Other precedents.** Rust's `const` is inlined and has no address, unlike `static`. Zig's `const` is comptime-known, and Zig has no code before `main`. C 6.6 and C23 `constexpr` evaluate during translation. Go's untyped constants have arbitrary precision, and Ada's static expressions are "evaluated at compile time, exactly". Lean's kernel reduces a definition.
 
