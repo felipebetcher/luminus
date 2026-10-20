@@ -8800,18 +8800,22 @@ definition and every tracked function. After that:
   arguments do;
 - the type of every binder of class `1` or `*` has a layout once the `Type`
   arguments and the keys are known, and it is an error when it does not
-  (LUS6002). Four shapes have none: a type that is stuck on an erased value,
+  (LUS6002). Five shapes have none: a type that is stuck on an erased value,
   like `Slot(n)` where `Slot` matches on a `n: Nat` to choose between two
   types; a field in the program whose type mentions a `Type` that the same
   constructor or tuple binds, like `value` in `Any(T: Type, value: T)`; an
   `Array(T, n)` as a local, a field or a tuple entry whose `n` is not
   closed, "`Array(u64, nat(count))` has no layout here: `count` runs;
-  allocate it"; and a type that holds a value of itself, or of a type of its
+  allocate it"; a type that holds a value of itself, or of a type of its
   cycle of forward declarations, in a field in the program that is not
   behind a `Ref`, like `List(T)` or `Nat` in the program: a record holds the
   address of its own type and never the type. The same holds of a type that
   holds itself at a larger type, `Nest(T)` holding `Nest(Pair(T))`: its
-  layout would never end. A declared type of class `*` or `1` has the layout
+  layout would never end; and a type whose size is `2^64` bytes or more,
+  like `Array(u64, pow2(61))`: no cell of it ends below `2^64` (section
+  2.10), so a `Ref` to it has no value. Such a type is refused wherever the
+  build lays it out, behind a `Ref` too: a field step into it needs the
+  offsets of its layout. A declared type of class `*` or `1` has the layout
   the backend's table gives it (section 2.2): `Integer`, `Byte`, `Ref`,
   `Array`, `Unaligned` and `Thread` are in it, and `Str` is in it with no
   size of its own. No other declared type is in it. This is also what lets
@@ -9356,7 +9360,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS5004 | a type mentions itself where it is not strictly positive | The field, the occurrence, and the function type or the former that puts it there. |
 | LUS5005 | cannot prove that it ends | What was tried: the parameters for structural recursion, then each measure of section 2.14 with the counterexample of the best one. And the two ways out: write a `fuel`, or `unbounded` on a loop. |
 | LUS6001 | a `0 function` written to run handles a value with a size | The parameter or result, and why its type has a size. |
-| LUS6002 | a runtime binder has no layout | The binder in the program, and the erased value its type is stuck on, or the length that runs: "`Array(u64, nat(count))` has no layout here: `count` runs; allocate it". |
+| LUS6002 | a runtime binder has no layout | The binder in the program, or the step that lays the type out, and the erased value its type is stuck on, the length that runs, or that the type takes `2^64` bytes or more: "`Array(u64, nat(count))` has no layout here: `count` runs; allocate it". |
 | LUS6003 | retired | Was "a recursive call needs a new lambda type at every turn". A lambda captures no runtime variable (section 2.5). |
 | LUS6004 | a definition calls itself at a larger type | The call, and the two instances, with their `Type` arguments and keys: the one being built and the larger one it asks for. A chain of instances of one cycle that grows past 256 is the same error: that depth is a limit of the compiler. |
 | LUS6005 | `main` has the wrong type | Its type, and the one it has to have: `function (host: Host) -> (host)`. |

@@ -330,6 +330,9 @@ pub enum NoLayout {
     /// `Str` bare: it has no size of its own and is held behind a `Ref`
     /// (`lang.md` 5).
     BareStr,
+    /// The type takes `2^64` bytes or more, so no cell of it ends below
+    /// `2^64` (`lang.md` 2.10 and 5).
+    TooLarge,
 }
 
 /// One closed instance of a definition: the global and a closed argument for

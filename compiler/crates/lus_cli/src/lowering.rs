@@ -381,6 +381,9 @@ fn no_layout_message(
             term(run, what_runs(run, *length))
         ),
         NoLayout::BareStr => "`Str` has no size of its own: hold it behind a `Ref`".to_string(),
+        NoLayout::TooLarge => {
+            "the type takes `2^64` bytes or more, so no cell of it ends below `2^64`".to_string()
+        }
     }
 }
 
