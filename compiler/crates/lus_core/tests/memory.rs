@@ -245,7 +245,7 @@ fn two_types_have_one_layout_once_their_erased_indices_are_removed() {
     };
     assert!(fits(&mut run, &first, &second));
     assert!(fits(&mut run, &short, &short));
-    // Outside a `Ptr` an array length is part of the layout.
+    // Outside a `Ref` an array length is part of the layout.
     assert!(!fits(&mut run, &short, &long));
     assert!(!fits(&mut run, &first, &heap));
 }
