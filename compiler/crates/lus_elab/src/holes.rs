@@ -748,6 +748,8 @@ struct Unfolded {
     unfold: Env,
     /// The locals no branch defines.
     open: Vec<Lvl>,
+    /// The locals that the definition of a branch names.
+    named_by_defs: BTreeSet<Lvl>,
     /// For the proof of a hypothesis, by its term: the proof with every
     /// definition unfolded, whether it names a parameter of the goal, and
     /// the locals it mentions.
@@ -5292,10 +5294,118 @@ fn env_of(values: &[Value]) -> Env {
         .fold(Env::empty(), |env, value| env.push(value.clone()))
 }
 
-/// The locals among `open` that a term at `depth` mentions. A local is
-/// mentioned when reading the term with that one local moved out of the scope
-/// cannot be written back.
-fn mentioned(cx: &mut Cx, depth: Lvl, term: TermId, open: &[Lvl]) -> Result<Vec<Lvl>, CoreError> {
+/// The levels a term at `depth` names, from the indices it names them by.
+fn levels_named(cx: &Cx, depth: Lvl, term: TermId) -> Result<BTreeSet<Lvl>, CoreError> {
+    Ok(variables_named(cx, term)?
+        .into_iter()
+        .filter_map(|ix| depth.0.checked_sub(ix.saturating_add(1)).map(Lvl))
+        .collect())
+}
+
+/// The locals below `depth` that the definition of a branch names.
+fn named_by_defs(cx: &mut Cx, depth: Lvl) -> Result<BTreeSet<Lvl>, CoreError> {
+    let mut found = BTreeSet::new();
+    for at in 0..depth.0 {
+        let Some(value) = cx.def(Lvl(at)).cloned() else {
+            continue;
+        };
+        let term = quote(cx, depth, &value, QuoteMode::Folded)?;
+        found.extend(levels_named(cx, depth, term)?);
+    }
+    Ok(found)
+}
+
+/// The locals among the open ones of `read` that a term at `depth`
+/// mentions. A local is mentioned when reading the term with that one local
+/// moved out of the scope cannot be written back.
+fn mentioned(
+    cx: &mut Cx,
+    depth: Lvl,
+    term: TermId,
+    read: &Unfolded,
+) -> Result<Vec<Lvl>, CoreError> {
+    let found = mentioned_at_once(cx, depth, term, read)?;
+    debug_assert!(
+        !crate::tokens::tried()
+            || mentioned_by_each(cx, depth, term, &read.open).is_ok_and(|each| each == found),
+        "the locals a term mentions are not the ones each read finds"
+    );
+    Ok(found)
+}
+
+/// The same, read once for every local where that gives the same answer.
+///
+/// Evaluation looks a local up and computes the same on any variable that
+/// has no definition: so the term read with every local as itself and
+/// written back names a local exactly when reading it with that local moved
+/// out cannot be written back. Where the reading reaches a local a branch
+/// defined, the definition is read in its place, and a local the definition
+/// names shows there, though moving that local out of the scope does not
+/// move it out of the definition. So when the term names a defined local,
+/// or a definition stands past `depth` where the term opens its own
+/// binders, each local a definition names is read alone.
+///
+/// A local moved out of the scope is no variable of the program either, so
+/// a call given it may be a term where it was none (rule 6 of `lang.md`
+/// 1.3). A call that stays folded names the local both ways; one that
+/// stands for a binding that gives a new value may name it here alone, and
+/// then the goal is closed over one more local than it needs.
+fn mentioned_at_once(
+    cx: &mut Cx,
+    depth: Lvl,
+    term: TermId,
+    read: &Unfolded,
+) -> Result<Vec<Lvl>, CoreError> {
+    if read.open.is_empty() {
+        return Ok(Vec::new());
+    }
+    let value = eval_at(cx, &fresh_env(depth), term, 0)?;
+    let written = match quote(cx, depth, &value, QuoteMode::Folded) {
+        Ok(written) => written,
+        Err(CoreError::BadId) => return mentioned_by_each(cx, depth, term, &read.open),
+        Err(error) => return Err(error),
+    };
+    let named = levels_named(cx, depth, written)?;
+    let reaches_a_def = match levels_named(cx, depth, term) {
+        Ok(in_term) => cx
+            .defs_in_force()
+            .any(|(level, _)| level.0 >= depth.0 || in_term.contains(&level)),
+        Err(_) => true,
+    };
+    let alone: Vec<Lvl> = match reaches_a_def {
+        true => read
+            .open
+            .iter()
+            .copied()
+            .filter(|level| read.named_by_defs.contains(level))
+            .collect(),
+        false => Vec::new(),
+    };
+    let alone = match alone.is_empty() {
+        true => Vec::new(),
+        false => mentioned_by_each(cx, depth, term, &alone)?,
+    };
+    Ok(read
+        .open
+        .iter()
+        .copied()
+        .filter(
+            |level| match reaches_a_def && read.named_by_defs.contains(level) {
+                true => alone.contains(level),
+                false => named.contains(level),
+            },
+        )
+        .collect())
+}
+
+/// The same, read once for each local the term names and once for all the
+/// others.
+fn mentioned_by_each(
+    cx: &mut Cx,
+    depth: Lvl,
+    term: TermId,
+    open: &[Lvl],
+) -> Result<Vec<Lvl>, CoreError> {
     // A local the term does not name is never looked up, so reading the
     // term gives one answer for all of those: it is asked once for them,
     // and once for each local the term names.
@@ -5450,9 +5560,11 @@ fn closing(
                 .map(Lvl)
                 .filter(|level| cx.def(*level).is_none())
                 .collect();
+            let named_by_defs = named_by_defs(cx, depth)?;
             let read = Rc::new(Unfolded {
                 unfold,
                 open,
+                named_by_defs,
                 proofs: RefCell::new(BTreeMap::new()),
                 types: RefCell::new(BTreeMap::new()),
             });
@@ -5460,14 +5572,14 @@ fn closing(
             read
         }
     };
-    let (unfold, open) = (&read.unfold, &read.open);
+    let unfold = &read.unfold;
     let goal_term = unfolded(cx, depth, unfold, goal)?;
     // The parameters of the goal, which a proof may name, stay as they are.
     let inner = Lvl(scope.depth.0.max(depth.0));
     let unfold_inner =
         (depth.0..inner.0).fold(unfold.clone(), |env, at| env.push(Value::var(Lvl(at))));
     let mut proofs = Vec::with_capacity(hypotheses.len());
-    let mut waiting = mentioned(cx, depth, goal_term, open)?;
+    let mut waiting = mentioned(cx, depth, goal_term, &read)?;
     for &term in hypotheses {
         let known = read.proofs.borrow().get(&term).cloned();
         if let Some((written, names_parameter, mentions)) = known {
@@ -5516,7 +5628,7 @@ fn closing(
             }
             _ => written,
         };
-        let mentions = mentioned(cx, at, written, open)?;
+        let mentions = mentioned(cx, at, written, &read)?;
         waiting.extend(mentions.iter().copied());
         read.proofs
             .borrow_mut()
@@ -5533,7 +5645,7 @@ fn closing(
             Err(error) => return Err(error),
         };
         let at = if names_parameter { inner } else { depth };
-        waiting.extend(mentioned(cx, at, written, open)?);
+        waiting.extend(mentioned(cx, at, written, &read)?);
         proofs.push((written, names_parameter));
     }
     // What each binder kept needs, found from the goal and the proofs and then
@@ -5554,7 +5666,7 @@ fn closing(
                     .ok_or(CoreError::BadId)?
                     .clone();
                 let ty = unfolded(cx, depth, unfold, &ty)?;
-                let mentions = mentioned(cx, depth, ty, open)?;
+                let mentions = mentioned(cx, depth, ty, &read)?;
                 read.types
                     .borrow_mut()
                     .insert(level, (ty, mentions.clone()));
