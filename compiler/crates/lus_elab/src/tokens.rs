@@ -2573,12 +2573,37 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
         true => crate::memory::ended_at(ctx, asked).ok().flatten(),
         false => None,
     };
-    let message = match (went.is_empty(), ended) {
-        (true, Some(local)) => format!(
+    // A range is named with the count its cut left (`lang.md` 3.2): a piece
+    // at the address asked with another count is no other address, and the
+    // error says which count to write.
+    let recount = match (went.is_empty(), &ended) {
+        (true, None) => scan
+            .candidates
+            .iter()
+            .filter(|candidate| candidate.used.is_none())
+            .find_map(|candidate| {
+                other_count(ctx, asked, &candidate.ty)
+                    .ok()
+                    .flatten()
+                    .map(|count| (candidate, count))
+            }),
+        _ => None,
+    };
+    let recount = recount.map(|(candidate, count)| {
+        let names = ctx.names();
+        let count = ctx.show(&count, &names);
+        let path = path_text(ctx, candidate.root, &candidate.steps);
+        (path, count)
+    });
+    let message = match (went.is_empty(), ended, recount) {
+        (true, None, Some((path, count))) => format!(
+            "no `{ty}` is in scope for {asks}: `{path}` is at that address with `{count}` cells, the count its cut left, and a range is named with that count"
+        ),
+        (true, Some(local), _) => format!(
             "no `{ty}` is in scope for {asks}: the cell of `{local}` ends before a call in tail position, and its accesses with it; bind what the call gives first, `x = f(...);`, and give `x`"
         ),
-        (true, None) => format!("no `{ty}` is in scope for {asks}"),
-        (false, _) => format!("no `{ty}` is in scope for {asks}: {}", went.join(", ")),
+        (true, None, None) => format!("no `{ty}` is in scope for {asks}"),
+        (false, _, _) => format!("no `{ty}` is in scope for {asks}: {}", went.join(", ")),
     };
     let mut diagnostic = Diagnostic::new(codes::NO_ACCESS_HERE, loc, message)
         .with_data("binder", Data::str(name))
@@ -2590,6 +2615,53 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
         );
     }
     ElabError::of(diagnostic)
+}
+
+/// The count of the range a candidate holds, where it is the range the
+/// request asks with another count: the same `at_offset` of the same array
+/// and the same start, which names one address only at one count (`lang.md`
+/// 3.2). `None` for any other candidate.
+fn other_count(ctx: &mut Ctx, asked: &Value, held: &Value) -> Elab<Option<Value>> {
+    let Some(at_offset) = ctx.cx().signature().builtins().at_offset else {
+        return Ok(None);
+    };
+    let address = |ctx: &mut Ctx, ty: &Value| -> Elab<Option<Vec<Value>>> {
+        let Value::Rigid(Head::Global(_), spine) = ctx.force(ty)? else {
+            return Ok(None);
+        };
+        let [Elim::App(args)] = spine.as_slice() else {
+            return Ok(None);
+        };
+        let Some(at) = args.get(1) else {
+            return Ok(None);
+        };
+        Ok(match ctx.force(at)? {
+            Value::Rigid(Head::Global(id), spine) if id == at_offset => match spine.as_slice() {
+                [Elim::App(parts)] => Some(parts.to_vec()),
+                _ => None,
+            },
+            _ => None,
+        })
+    };
+    let (Some(wanted), Some(found)) = (address(ctx, asked)?, address(ctx, held)?) else {
+        return Ok(None);
+    };
+    let ([wanted_parts @ .., wanted_count], [found_parts @ .., found_count]) =
+        (wanted.as_slice(), found.as_slice())
+    else {
+        return Ok(None);
+    };
+    if wanted_parts.len() != found_parts.len()
+        || crate::call::converts_as_is(ctx, wanted_count, found_count)?
+    {
+        return Ok(None);
+    }
+    for (one, other) in wanted_parts.iter().zip(found_parts) {
+        if !crate::call::converts_as_is(ctx, one, other)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(found_count.clone()))
 }
 
 /// LUS4020: several candidates answer a request (`lang.md` 4.6). The call
