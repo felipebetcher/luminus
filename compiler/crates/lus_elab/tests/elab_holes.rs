@@ -147,9 +147,15 @@ fn shown(value: &Data) -> String {
     }
 }
 
-/// One source of a test, elaborated against the real library. The holes the
-/// library itself has are left out: a test reads its own.
+/// One source of a test, elaborated against the real library, with a
+/// report of every hole. The holes the library itself has are left out: a
+/// test reads its own.
 fn run(text: &str) -> Out {
+    run_reporting(text, true)
+}
+
+/// The same, with the report of every hole asked or not.
+fn run_reporting(text: &str, reports: bool) -> Out {
     let from = library_decided();
     lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
@@ -162,7 +168,11 @@ fn run(text: &str) -> Out {
         let mut session = load(&files, &[("std".to_string(), library)], &[path]);
         collect(&mut session);
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
-        let mut elaboration = top::elaborate_with(&session, |ctx| ctx.report_holes());
+        let mut elaboration = top::elaborate_with(&session, |ctx| {
+            if reports {
+                ctx.report_holes();
+            }
+        });
         diagnostics.extend(elaboration.diagnostics().iter().cloned());
         let module = session.modules().iter().find(|module| {
             session
@@ -870,6 +880,48 @@ pub probe = function (a: Nat, b: Nat) -> u64 {{
     assert_eq!(
         out.field("hypotheses"),
         "the `proof` that `.Yes` leaves out at line 5"
+    );
+}
+
+/// With no report asked, a hole that is decided is not written out, and
+/// one that is not is written out as a report writes it: the same goal,
+/// hypotheses and error.
+#[test]
+fn a_hole_is_written_out_without_a_report_only_when_it_is_not_decided() {
+    let source = format!(
+        "{A_DECISION}
+pub good = function (a: Nat, b: Nat) -> u64 {{
+    .Yes = decide_le(a = a, b = b) else {{ .No {{ 0 }} }};
+    lemma(a = a, b = b)
+}};
+
+pub probe = function (a: Nat, b: Nat) -> u64 {{
+    .Yes = decide_le(a = a, b = b) else {{ .No {{ 0 }} }};
+    lemma(a = b, b = a)
+}};
+"
+    );
+    let reported = run_reporting(&source, true);
+    let quiet = run_reporting(&source, false);
+    assert_eq!(reported.holes.len(), 2, "{:#?}", reported.holes);
+    assert_eq!(quiet.holes.len(), 2, "{:#?}", quiet.holes);
+    assert_eq!(reported.diagnostics, quiet.diagnostics);
+    let (Some(decided), Some(failed)) = (quiet.holes.first(), quiet.holes.get(1)) else {
+        panic!("two holes");
+    };
+    assert!(decided.failed.is_none(), "{decided:#?}");
+    assert_eq!(decided.goal, "");
+    assert!(decided.hypotheses.is_empty(), "{decided:#?}");
+    assert!(failed.failed.is_some(), "{failed:#?}");
+    let Some(written) = reported.holes.get(1) else {
+        panic!("two holes");
+    };
+    assert_eq!(failed.goal, written.goal);
+    assert_eq!(failed.hypotheses, written.hypotheses);
+    assert_eq!(failed.failed, written.failed);
+    assert_ne!(
+        reported.holes.first().map(|hole| hole.goal.as_str()),
+        Some("")
     );
 }
 
