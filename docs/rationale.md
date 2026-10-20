@@ -369,7 +369,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The checker tries structural recursion, then an inferred fuel, then refuses.** The first searches nothing. The second is a finite list of decided checks, a hole like any other. The error shows what was tried, so a missing proof is never silent. Rejected: the inferred measure for loops only, when the fuel is erased, a function runs the same with it, and its one consequence, that the checker does not unfold the function past the fuel, is that of a written fuel; an inferred measure across a cycle of functions, one expression over the parameters of every member with a map from each call's arguments, which the fixed list does not give and only an open-ended search finds. Such a cycle writes its fuel.
 
-**A fuel found for a function is not part of its type.** A caller sees the declared parameters, and the found fuel belongs to an inner recursion. A written fuel is there to be read.
+**A fuel found for a function is not part of its type.** A caller sees the declared parameters, and the found fuel belongs to an inner recursion. A written fuel is there to be read. Rejected: a written fuel kept out of the type too, as `decreases m` kept it.
 
 **What may not end is never erased, as an expression too, and a mention counts like a call.** Proofs are erased and never run, so `function bad() -> Empty` with a loop that never leaves would prove anything. Each gap gives the same closed proof of `Empty`: an `unbounded` loop in a binding that never runs, and `apply(spin)`.
 
