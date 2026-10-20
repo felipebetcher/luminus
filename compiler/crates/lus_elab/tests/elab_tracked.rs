@@ -1125,6 +1125,38 @@ fn a_closed_argument_holds_the_action_it_computes_to() {
     }
 }
 
+/// A field read off a closed value is the name it holds there (rule 6 of
+/// `lang.md` 1.3, read where it reduces): `burned.run` mentions `burn`, so
+/// a definition that calls it is an action and a call of it stands in no
+/// type. A name held in a field that is not read runs nothing: one that
+/// gives `burned` along is no action, and neither is one that calls
+/// `calmed.run`.
+#[test]
+fn a_field_read_off_a_closed_record_mentions_the_name_it_holds() {
+    let typed = |body: &str, call: &str| {
+        run(&format!(
+            "{OPS}\
+             give = function (o: Ops, y: u64) -> u64 {{ y }};\n\
+             under = function (y: u64) -> u64 {{ {body} }};\n\
+             typed = function (y: u64) -> u64 {{\n\
+             \x20   proof: Is({call}) = .Is;\n\
+             \x20   y\n\
+             }};\n"
+        ))
+    };
+    let out = typed("burned.run(x = y)", "under(y)");
+    assert_eq!(out.codes, vec!["LUS4021".to_string()], "{}", out.text);
+    assert!(
+        out.text.contains("`under(y)` stands in a type"),
+        "{}",
+        out.text
+    );
+    for body in ["give(o = burned, y)", "calmed.run(x = y)"] {
+        let out = typed(body, "under(y)");
+        assert_eq!(out.codes, Vec::<String>::new(), "{body}: {}", out.text);
+    }
+}
+
 /// A call through a parameter whose type is a tracked function type that
 /// takes a token counts that token, so it is no term either: it stands in
 /// no type.
