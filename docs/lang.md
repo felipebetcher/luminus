@@ -8781,6 +8781,16 @@ definition and every tracked function. After that:
   nothing loads or stores through it, since no access to it is left. A field
   path on a record in a register is a register or a move. Taking a record
   apart and putting it back produce nothing;
+- an array value of more than 4096 leaves is held in memory: its leaf is the
+  address of a slot of the frame that holds it. A read of it from a cell is
+  a new slot and a `memcpy` into it, a write of it into a cell a `memcpy`
+  from its slot, and a call passes the address. Nothing writes the slot after
+  the instruction that makes it. A function gives one back only in the cell
+  of a parameter given back in place (below), and a function value gives
+  none back. The state of a `loop`, an argument of a tail call that is a
+  jump, a thread's state and result, and a read or a write of a register
+  hold none (LUS9001); a field of a type of two constructors or more and a
+  constant hold none either (LUS9002);
 - a parameter in the program that the result names, a bare name after `->`,
   is given back in place: in registers when it has at most two words,
   through its address when it has more. Nobody else sees a value used once
@@ -8801,8 +8811,8 @@ definition and every tracked function. After that:
   produce nothing;
 - `[e; n]` in the program is a loop of `n` stores of `e`, and a call of
   `memset` where `e` is a literal whose bytes are one byte. It is written
-  into the cell it fills, so it may hold more leaves than a value holds.
-  `[.Uninit; n]` is nothing;
+  into the cell it fills, or, as a value of more than 4096 leaves, into a new
+  slot of the frame. `[.Uninit; n]` is nothing;
 - a function value is a code address. A lambda (section 2.5) is a closed
   top-level function and its value is the address of that function; there is
   no struct of captures, and nothing is allocated;

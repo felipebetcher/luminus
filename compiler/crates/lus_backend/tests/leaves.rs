@@ -118,6 +118,17 @@ impl Asked {
         table.lay_of(cx, levels, &names, Lvl(SCOPE), ty)
     }
 
+    fn held(&mut self, ty: &Value) -> Result<Vec<bool>, LeafError> {
+        let Asked {
+            hand,
+            cx,
+            levels,
+            table,
+        } = self;
+        let names = |name: Name| hand.p.b.text(name);
+        table.held_leaves(cx, levels, &names, Lvl(SCOPE), ty)
+    }
+
     fn index(&mut self, ty: &Value, field: u32) -> Option<u32> {
         let Asked {
             hand,
@@ -207,13 +218,17 @@ fn a_record_holds_an_array_in_place() {
         vec![Lay::Leaf(Ty::I64), Lay::array(Lay::Leaf(Ty::I64), 4)]
     );
     assert_eq!(run.index(&v[0], 1), Some(1));
-    // A list of a million values is past what a value outside a cell holds.
-    assert_eq!(run.leaves(&v[1]), Err(LeafError::TooMany));
+    // A list of a million values is past what a value lists: the array is
+    // held in memory, and its value is the address of the block.
+    assert_eq!(run.leaves(&v[1]), Ok(vec![Ty::Ptr]));
+    assert_eq!(run.held(&v[1]), Ok(vec![true]));
     assert_eq!(
         run.lay(&v[1]),
         Ok(Lay::array(Lay::Leaf(Ty::I64), 1_000_000))
     );
-    assert_eq!(run.leaves(&v[2]), Err(LeafError::TooMany));
+    assert_eq!(run.leaves(&v[2]), Ok(vec![Ty::I64, Ty::Ptr]));
+    assert_eq!(run.held(&v[2]), Ok(vec![false, true]));
+    assert_eq!(run.held(&v[0]), Ok(vec![false; 5]));
     assert!(matches!(run.lay(&v[2]), Ok(Lay::Struct(_))));
     assert_eq!(run.index(&v[2], 1), Some(1));
     assert_eq!(verify(run.table.builder().program()), Ok(()));
