@@ -97,3 +97,54 @@ fn a_repeat_of_a_hundred_thousand_cells_is_passed_by_value() {
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
+
+/// A write at the last cell of a long local is read back where it was
+/// written, and the cells nothing wrote are the copy (`lang.md` 2.11).
+#[test]
+fn a_write_at_the_last_cell_of_a_long_local_is_read_back() {
+    let out = run_main(
+        "(Host, exit) = std.effects;\n\
+         \n\
+         main = function (host: Host) -> (host) {\n\
+         \x20   data: Array(u64, 100000) = [7; 100000];\n\
+         \x20   mut data[99999] = 3;\n\
+         \x20   mut data[5] = 4;\n\
+         \x20   mut data[99999] = 2;\n\
+         \x20   (sum = some) = add_wrap(a = data[99999], b = data[5]);\n\
+         \x20   (sum = status) = add_wrap(a = some, b = data[6]);\n\
+         \x20   exit(status);\n\
+         };\n",
+    );
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
+/// A function that gives back a long repeat: what it gave is read at its
+/// last cell.
+#[test]
+fn a_long_repeat_given_back_is_read_at_its_last_cell() {
+    let out = run_main(
+        "(Host, exit) = std.effects;\n\
+         \n\
+         make = function (seed: u64) -> Array(u64, 5000) {\n\
+         \x20   [7; 5000]\n\
+         };\n\
+         \n\
+         main = function (host: Host) -> (host) {\n\
+         \x20   inputs: Array(u64, 2) = [1, 2];\n\
+         \x20   data: Array(u64, 5000) = make(seed = inputs[0]);\n\
+         \x20   exit(status = data[4999]);\n\
+         };\n",
+    );
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
+/// The cell written last is not the copy any more.
+#[test]
+fn a_written_cell_is_not_the_copy() {
+    let out = run("cell: Content(Nat) = .Init(7);\n\
+         other: Content(Nat) = .Init(3);\n\
+         written: Eq(content_at(update(replicate(100000, cell), 99999, other), 99999), cell) = .Refl;\n");
+    assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
+}
