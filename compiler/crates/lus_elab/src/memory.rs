@@ -20,7 +20,7 @@ use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::integer::{IntegerType, integer_type_value};
 use lus_core::nat::BigUint;
 use lus_core::term::{
-    Binder, BranchData, CELL_AT, CELL_FRAME, Form, LetData, MatchData, Term, Written,
+    Binder, BranchData, CELL_ACCESS, CELL_AT, CELL_FRAME, Form, LetData, MatchData, Term, Written,
 };
 use lus_core::value::{Elim, FormValue, Head, Lazy, Value};
 use lus_diag::codes;
@@ -2639,7 +2639,8 @@ pub fn writes_a_cell(ctx: &Ctx, target: ExprId) -> bool {
 
 /// Whether a hoist point binds this expression in front of its statement as
 /// a form of memory: a read through an address, an address that a call or a
-/// read makes, or a string literal with its `Frozen` (`lang.md` 2.10, 2.11).
+/// read makes, a string literal with its `Frozen`, or the cell of an
+/// `alloca` (`lang.md` 2.10, 2.11, 4.2).
 pub fn binds(ctx: &mut Ctx, expr: ExprId) -> bool {
     if !addresses_are_values(ctx) {
         return false;
@@ -2657,8 +2658,115 @@ pub fn binds(ctx: &mut Ctx, expr: ExprId) -> bool {
             is_memory(ctx, expr) || names_constant_address(ctx, expr).is_some()
         }
         Expr::Deref(_) | Expr::Index { .. } => is_memory(ctx, expr),
+        Expr::Call { .. } => is_alloca(ctx, expr),
         _ => false,
     }
+}
+
+/// Whether `expr` is a call of `alloca` in code that runs: it makes the
+/// cell of a local (`lang.md` 4.2).
+fn is_alloca(ctx: &Ctx, expr: ExprId) -> bool {
+    let Expr::Call { head, .. } = ctx.expr(expr) else {
+        return false;
+    };
+    let alloca = ctx.cx().signature().builtins().alloca;
+    ctx.position() == Position::Runtime
+        && !ctx.at_top_level()
+        && alloca.is_some()
+        && crate::names::global_named(ctx, head) == alloca
+}
+
+/// `alloca(T, count)` in code that runs (`lang.md` 4.2): the cell of a
+/// local of `Array(T, nat(count))`. The cell is bound in front of the
+/// statement and its scope is the rest of the innermost block, at whose `}`
+/// it ends as the cell of any local does. What the call gives is the
+/// address and the access of the cell; the frame mark stays in the cell for
+/// its end.
+fn bind_alloca(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> Elab<TermId> {
+    let bad = || ElabError::Core(CoreError::BadId);
+    let origin = ctx.origin_of_expr(expr);
+    let block = crate::block::innermost_block(ctx).ok_or_else(bad)?;
+    // The call is read as any call is, for the type of the cell; it stands
+    // in code, where its cell is bound.
+    ctx.stand_in_code(expr);
+    let (call, result) = infer(ctx, expr)?;
+    let name = crate::tokens::name_of_call(ctx, expr, call);
+    let here = ctx.locals_len();
+    let known = ctx.memory_now().cells.len();
+    let made: Elab<TermId> = (|ctx: &mut Ctx| {
+        // `Array(T, nat(count))`, read off the address the call gives.
+        let Value::TupleTy(fields, _) = ctx.force(&result)? else {
+            return Err(bad());
+        };
+        let declared = ctx
+            .cx()
+            .store()
+            .telescope(fields.telescope)
+            .ok_or_else(bad)?
+            .to_vec();
+        let first = declared.first().ok_or_else(bad)?;
+        let at_ty = ctx.eval_in(&fields.env, first.ty)?;
+        let array = pointee(ctx, &at_ty)?.ok_or_else(bad)?;
+        let array_term = ctx.quote(&array)?;
+        let form = Form::Cell(array_term);
+        let cell_ty = form_type(ctx, form)?;
+        let form = ctx.cx_mut().store_mut().add_form(form);
+        let cell_term = ctx.add(Term::Form(form), origin);
+        let cell_ty_term = ctx.quote(&cell_ty)?;
+        let cell = ctx.push_bound(None, name, cell_ty.clone(), None);
+        let leaves = scope_leaves(ctx, block);
+        ctx.memory().cells.push(CellLocal {
+            name,
+            value: cell,
+            cell,
+            ty: array,
+            leaves,
+        });
+        // The access moves out of the cell into what the call gives.
+        let at = cell_field(ctx, cell, CELL_AT, origin)?;
+        let access = cell_field(ctx, cell, CELL_ACCESS, origin)?;
+        crate::tokens::used(ctx, access, ctx.loc(origin));
+        let whole = ctx.quote(&cell_ty)?;
+        let Some(Term::TupleTy(telescope, class)) = ctx.cx().store().term(whole) else {
+            return Err(bad());
+        };
+        let binders = ctx
+            .cx()
+            .store()
+            .telescope(telescope)
+            .ok_or_else(bad)?
+            .to_vec();
+        // The fields of the cell but its frame mark, under the names the
+        // call declares.
+        let mut given = binders.get(..CELL_FRAME as usize).ok_or_else(bad)?.to_vec();
+        for (field, named) in given.iter_mut().zip(&declared) {
+            field.name = named.name;
+        }
+        let given = ctx.cx_mut().store_mut().add_telescope(&given);
+        let given_term = ctx.add(Term::TupleTy(given, class), origin);
+        let given_ty = ctx.eval(given_term)?;
+        let fields = ctx.cx_mut().store_mut().add_terms(&[at, access]);
+        let tuple = ctx.add(Term::Tuple(given_term, fields), origin);
+        // Defined, so that the address it gives is the address of the cell,
+        // which the access names.
+        let tuple_value = ctx.eval(tuple)?;
+        let gave = ctx.push_defined(None, name, given_ty.clone(), tuple_value);
+        ctx.set_in_front(expr, Some(InFront::Part(gave, given_ty)));
+        let body = crate::moves::retried(ctx, expected, rest)?;
+        let body = binding(ctx, name, given_term, Written::None, tuple, body, origin);
+        Ok(binding(
+            ctx,
+            name,
+            cell_ty_term,
+            Written::None,
+            cell_term,
+            body,
+            origin,
+        ))
+    })(ctx);
+    ctx.memory().cells.truncate(known);
+    ctx.truncate_locals(here);
+    made
 }
 
 /// The constant whose value a top-level name is an address inside of, when
@@ -2686,6 +2794,7 @@ fn names_constant_address(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
 /// follows.
 pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> Elab<TermId> {
     match ctx.expr(expr) {
+        Expr::Call { .. } => bind_alloca(ctx, expr, expected, rest),
         Expr::Str(_) => frozen_literal(ctx, expr, expected, rest),
         Expr::Name(_) | Expr::Path { .. }
             if !is_memory(ctx, expr)
