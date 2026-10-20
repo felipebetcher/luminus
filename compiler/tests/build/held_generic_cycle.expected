@@ -1,0 +1,4 @@
+a jump between two instances at u64 writes their slots
+and at u32 their own
+a jump to the same function at other type arguments writes its slot
+exit 0
