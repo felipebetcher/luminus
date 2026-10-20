@@ -1329,6 +1329,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A C symbol has one type, LUS6006.** The linker binds one name to one prototype, and two are a call with the wrong arguments somewhere, which C leaves undefined. A generic `extern` at two layouts is the same fact; an erased or a tracked function is no symbol.
 
+**An array crosses to C by value in no way, LUS6010.** C has no array by value: a parameter written `T a[n]` is a `T *`, and a function returns no array. Passing the address instead would make a call that copies into one that shares, so a callee that writes its parameter would write the caller's array: the program would mean something else. Passing it as a struct of one array would match no prototype C can write for it. So the program says which it means: the address, `Ref(Array(T, n))`, or the array in a record, which C writes as a struct. Rust's `improper_ctypes` lint warns of the same type. Rejected: the address in its place, and a struct around it.
+
 **A generic `pub` definition of the root module is not a symbol.** It has as many C types as instances, or none when nothing calls it. Rejected: exporting one chosen instance, which picks for the program; an error, which forbids a generic helper beside `main`.
 
 **`main` has one type, LUS6005.** Every effect takes the `Host`, and the C runtime has nothing else to give.
