@@ -1857,10 +1857,13 @@ says to add a `;`, or a `-> T` on the function (LUS2027).
 `{ x = e; rest }` binds `x` for the rest of the block. The binding is
 transparent: the checker may unfold it. A binding whose value is a call that
 is no term is the exception: its name is a new value, and only the result
-type of the call speaks of it (rule 6 of 1.3). A binding is not recursive,
-and it only creates: when `x` is already a local or a parameter in scope, `x
-= e;` is the error "`x` already exists: write `mut x = e`" (LUS2032). There
-is no shadowing of a local. A local may take the name of a top-level
+type of the call speaks of it (rule 6 of 1.3). So is a binding whose value
+runs such a call at any depth: a block or a branch that binds one, or a
+tuple built of one. `p = { a = g(x = 1); (left = a, right = a) };` with `g`
+a function value gives `p` a new value, and only its type speaks of it. A
+binding is not recursive, and it only creates: when `x` is already a local
+or a parameter in scope, `x = e;` is the error "`x` already exists: write
+`mut x = e`" (LUS2032). There is no shadowing of a local. A local may take the name of a top-level
 definition, which it hides for the rest of the block. Evaluation order is
 textual order, and this is the only sequencing construct: `puts(text = "a");
 puts(text = "b");` prints `a` first.

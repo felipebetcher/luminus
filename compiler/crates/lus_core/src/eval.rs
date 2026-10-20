@@ -916,10 +916,71 @@ fn arguments_are_known(
 }
 
 /// Whether the value of a binding gives a new value: it runs an action on
-/// its way, or it is a call that is no term, of a global or through a
-/// function value that is not known (`lang.md` 2.7 and rule 6 of 1.3). Such
-/// a binding has no definition. The value is a term of `env`.
+/// its way, or it runs a call that is no term, of a global or through a
+/// function value that is not known, at any depth: a block that binds one,
+/// a branch that does, a tuple or a constructor built of one (`lang.md` 2.7
+/// and rule 6 of 1.3). Such a binding has no definition: unfolding it would
+/// write the call again at each mention. The value is a term of `env`.
 pub fn gives_a_new_value(cx: &Cx, env: &Env, value: TermId, depth: u32) -> Result<bool, CoreError> {
+    if depth >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = depth.saturating_add(1);
+    let any = |parts: &[TermId], env: &Env| -> Result<bool, CoreError> {
+        for &part in parts {
+            if gives_a_new_value(cx, env, part, next)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    match cx.store.term(value).ok_or(CoreError::BadId)? {
+        Term::Let(id) => {
+            let data = cx.store.let_data(id).ok_or(CoreError::BadId)?;
+            if gives_a_new_value(cx, env, data.value, next)? {
+                return Ok(true);
+            }
+            let bound = eval_at(cx, env, data.value, next)?;
+            return gives_a_new_value(cx, &env.push(bound), data.body, next);
+        }
+        Term::Tuple(_, fields) => return any(cx.store.terms(fields), env),
+        Term::App(fun, args) if matches!(cx.store.term(fun), Some(Term::Ctor(_))) => {
+            return any(cx.store.terms(args), env);
+        }
+        Term::Match(id) => {
+            let data = cx.store.match_data(id).ok_or(CoreError::BadId)?;
+            if gives_a_new_value(cx, env, data.scrutinee, next)? {
+                return Ok(true);
+            }
+            for branch in cx.store.branches(data.branches) {
+                let fields = crate::children::branch_fields(&cx.store, &cx.signature, branch)?;
+                let under = fields.saturating_add(cx.store.telescope_len(branch.hypotheses));
+                let mut inner = env.clone();
+                for _ in 0..under {
+                    inner = inner.push(Value::var(inner.level()));
+                }
+                if gives_a_new_value(cx, &inner, branch.body, next)? {
+                    return Ok(true);
+                }
+            }
+            if let Some(default) = data.default {
+                return gives_a_new_value(cx, env, default, next);
+            }
+            return Ok(false);
+        }
+        _ => {}
+    }
+    call_gives_a_new_value(cx, env, value, depth)
+}
+
+/// The head of [`gives_a_new_value`]: the value runs an action on its way,
+/// or it is itself a call that is no term.
+fn call_gives_a_new_value(
+    cx: &Cx,
+    env: &Env,
+    value: TermId,
+    depth: u32,
+) -> Result<bool, CoreError> {
     // A form that makes or takes a token gives a new value where it stands,
     // whatever the signature holds (`lang.md` 2.10).
     if let Some(Term::Form(id)) = cx.store.term(value)
