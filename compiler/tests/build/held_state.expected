@@ -1,0 +1,5 @@
+a state kept for three turns ends in 7
+a state renewed each turn ends in 2
+two states swapped three times end in 2
+a jump to the same function writes its slot in place
+exit 0

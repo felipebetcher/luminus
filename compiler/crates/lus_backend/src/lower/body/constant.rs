@@ -14,7 +14,10 @@
 //! The leaves of a value come in the order of the leaves of its layout: a
 //! field of a record after the one before it, an element of an array after
 //! the one before it, which is the order a store of the value whole writes
-//! them in.
+//! them in. An array held in memory is its leaves here, however many: the
+//! walk lowers an array literal so while it writes a constant, and a mention
+//! of such a constant is the place of its data, which nothing writes
+//! (`lang.md` 5).
 
 use std::collections::BTreeMap;
 
@@ -26,7 +29,7 @@ use lus_core::value::Value;
 use super::super::erase::core_error;
 use super::super::leaves::Leaves;
 use super::super::{LowerError, NoLayout};
-use super::{Lowering, Tail, Walk, alias_target, alias_target_once, internal};
+use super::{Lowering, Tail, Walk, alias_target, alias_target_once, internal, memory};
 use crate::rir::build::Body;
 use crate::rir::{Block, DataId, Datum, End, Lay, Op, Ty};
 
@@ -264,13 +267,14 @@ impl Lowering<'_> {
         let defs = self.cx.def_count();
         let depth = self.scope.depth();
         let lay = self.constant_lay(leaves, depth, ty, origin)?;
-        let results = self.leaves_of(leaves, depth, ty, origin)?;
-        // A value form is operands, and an array held in memory is a slot of
-        // a frame: a constant of more leaves than a value lists is past what
-        // the compiler lowers.
-        if self.holds_held(leaves, depth, ty, origin)? {
-            return Err(LowerError::TooLarge { origin });
-        }
+        // An array held in memory is a slot of a frame as a value. In data
+        // it is its leaves, however many: the value form is lowered so, and
+        // read back leaf by leaf (`lang.md` 5).
+        let unbounded = self.holds_held(leaves, depth, ty, origin)?;
+        let results = match unbounded {
+            true => memory::every_leaf(leaves, &lay, origin)?,
+            false => self.leaves_of(leaves, depth, ty, origin)?,
+        };
 
         // The value is written into blocks of no function.
         let (mut w, _) = Walk::new(
@@ -282,7 +286,10 @@ impl Lowering<'_> {
             None,
             origin,
         )?;
+        let outside = self.unbounded;
+        self.unbounded = unbounded || outside;
         let lowered = self.lower(&mut w, value, Tail::To(0), rec);
+        self.unbounded = outside;
         self.scope.truncate(len);
         self.cx.truncate_defs(defs);
         lowered?;

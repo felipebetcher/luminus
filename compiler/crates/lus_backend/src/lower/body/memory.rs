@@ -84,6 +84,16 @@ impl Repeat {
         Some(out)
     }
 
+    /// The leaves of the whole value however many they are, as static data
+    /// holds them: `e` `n` times.
+    pub(super) fn every_leaf(&self) -> Vec<ValueId> {
+        let mut out = Vec::new();
+        for _ in 0..self.times {
+            out.extend_from_slice(&self.item);
+        }
+        out
+    }
+
     /// True when the write of it is `memset`.
     pub(super) fn is_bytes(&self) -> bool {
         self.byte.is_some()
@@ -168,7 +178,57 @@ impl Lowering<'_> {
             return Ok(None);
         };
         self.ready_copy(w, &paths, origin)?;
-        load_all(w, address, &paths, false, origin).map(Some)
+        load_all(w, address, &paths, origin).map(Some)
+    }
+
+    /// Writes each new value of a held array into the slot it follows in
+    /// (`lang.md` 5): a state of a loop, or a binder of a function that a
+    /// jump to it hands on. A value that is its slot already is left. One
+    /// write is a `memmove`, since the value may be the slot by a way the
+    /// walk does not see; several go through a new slot each first, since
+    /// one may read a slot another writes, as two states that swap do.
+    pub(super) fn write_in_place(
+        &mut self,
+        w: &mut Walk<'_>,
+        mut writes: Vec<(ValueId, ValueId, Lay)>,
+        origin: Origin,
+    ) -> Result<(), LowerError> {
+        writes.retain(|(slot, value, _)| slot != value);
+        match writes.as_slice() {
+            [] => Ok(()),
+            [(slot, value, lay)] => {
+                if w.moves.is_none() {
+                    w.moves = Some(self.externs.memmove(w.leaves, origin, self.current)?);
+                }
+                let memmove = w
+                    .moves
+                    .ok_or_else(|| internal(origin, "a held array moved with no `memmove`"))?;
+                let size = one_of(w.one(Op::SizeOf(lay.clone()), origin)?, origin)?;
+                w.op(
+                    Op::CallSymbol {
+                        symbol: memmove,
+                        args: vec![CArg::Leaf(*slot), CArg::Leaf(*value), CArg::Leaf(size)],
+                    },
+                    origin,
+                )?;
+                Ok(())
+            }
+            _ => {
+                if w.copy.is_none() {
+                    w.copy = Some(self.externs.memcpy(w.leaves, origin, self.current)?);
+                }
+                let mut kept = Vec::with_capacity(writes.len());
+                for (slot, value, lay) in &writes {
+                    let between = one_of(w.one(Op::Slot(lay.clone()), origin)?, origin)?;
+                    copy_held(w, between, *value, lay, origin)?;
+                    kept.push((*slot, between, lay));
+                }
+                for (slot, between, lay) in kept {
+                    copy_held(w, slot, between, lay, origin)?;
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Declares `memcpy` for the function when a value at these paths holds
@@ -567,7 +627,7 @@ impl Lowering<'_> {
             )?,
             origin,
         )?;
-        store_all(w, at, &paths, &repeat.item, false, origin)?;
+        store_all(w, at, &paths, &repeat.item, origin)?;
         let step = one_of(w.one(Op::ConstI64(1), origin)?, origin)?;
         let next = one_of(
             w.one(
@@ -655,7 +715,7 @@ impl Lowering<'_> {
                 )?,
                 origin,
             )?;
-            store_all(w, at, &paths, item, false, origin)?;
+            store_all(w, at, &paths, item, origin)?;
         }
         Ok(slot)
     }
@@ -687,7 +747,7 @@ impl Lowering<'_> {
                     }
                 }
                 let total = each.iter().map(Vec::len).sum::<usize>();
-                if u64::try_from(total).unwrap_or(u64::MAX) > MOST_LEAVES {
+                if u64::try_from(total).unwrap_or(u64::MAX) > MOST_LEAVES && !self.unbounded {
                     self.held_list(w, elem, &each, origin)?
                 } else {
                     each.into_iter().flatten().collect()
@@ -722,6 +782,7 @@ impl Lowering<'_> {
                 };
                 match repeat.leaves() {
                     Some(leaves) => leaves,
+                    None if self.unbounded => repeat.every_leaf(),
                     None => self.held_repeat(w, &repeat, origin)?,
                 }
             }
@@ -759,7 +820,7 @@ fn ref_pointee(cx: &Cx, forced: &Value) -> Option<Value> {
 }
 
 /// The one value of a list, or a defect.
-fn one_of(values: Vec<ValueId>, origin: Origin) -> Result<ValueId, LowerError> {
+pub(super) fn one_of(values: Vec<ValueId>, origin: Origin) -> Result<ValueId, LowerError> {
     match values.as_slice() {
         [one] => Ok(*one),
         _ => Err(internal(
@@ -928,7 +989,7 @@ fn leaf_address(
 }
 
 /// A `memcpy` of a held array of this layout from one block to another.
-fn copy_held(
+pub(super) fn copy_held(
     w: &mut Walk<'_>,
     to: ValueId,
     from: ValueId,
@@ -955,16 +1016,12 @@ pub(super) fn load_all(
     w: &mut Walk<'_>,
     base: ValueId,
     paths: &LeafPaths,
-    volatile: bool,
     origin: Origin,
 ) -> Result<Vec<ValueId>, LowerError> {
     let mut out = Vec::with_capacity(paths.len());
     for (path, ty) in paths {
         let at = leaf_address(w, base, path, origin)?;
         if let Some(lay) = held_at(path) {
-            if volatile {
-                return Err(not_volatile(origin));
-            }
             let slot = one_of(w.one(Op::Slot(lay.clone()), origin)?, origin)?;
             copy_held(w, slot, at, lay, origin)?;
             out.push(slot);
@@ -975,7 +1032,7 @@ pub(super) fn load_all(
                 Op::Load {
                     from: at,
                     ty: *ty,
-                    volatile,
+                    volatile: false,
                     unaligned: is_unaligned(path),
                 },
                 origin,
@@ -986,14 +1043,84 @@ pub(super) fn load_all(
     Ok(out)
 }
 
-/// The error of a held array read or written as a register of the
-/// hardware: `memcpy` is no volatile access.
-pub(in crate::lower) fn not_volatile(origin: Origin) -> LowerError {
-    LowerError::NotBuilt {
-        origin,
-        what: "a volatile read or write of an array of more than 4096 leaves: \
-               read and write its elements",
+/// Each leaf of what the place at `base` holds, read where it stands: a
+/// load, or for a held array its address. Only a place nothing writes, as
+/// read-only static data, is read so (`lang.md` 5).
+pub(super) fn read_in_place(
+    w: &mut Walk<'_>,
+    base: ValueId,
+    paths: &LeafPaths,
+    origin: Origin,
+) -> Result<Vec<ValueId>, LowerError> {
+    let mut out = Vec::with_capacity(paths.len());
+    for (path, ty) in paths {
+        let at = leaf_address(w, base, path, origin)?;
+        if held_at(path).is_some() {
+            out.push(at);
+            continue;
+        }
+        out.push(one_of(
+            w.one(
+                Op::Load {
+                    from: at,
+                    ty: *ty,
+                    volatile: false,
+                    unaligned: is_unaligned(path),
+                },
+                origin,
+            )?,
+            origin,
+        )?);
     }
+    Ok(out)
+}
+
+/// The scalar of every leaf of what a place of this layout holds, in order,
+/// however many: as static data holds them.
+pub(super) fn every_leaf(
+    leaves: &Leaves,
+    lay: &Lay,
+    origin: Origin,
+) -> Result<Vec<Ty>, LowerError> {
+    let mut out = Vec::new();
+    every_leaf_into(leaves, lay, &mut out, 0, origin)?;
+    Ok(out)
+}
+
+fn every_leaf_into(
+    leaves: &Leaves,
+    lay: &Lay,
+    out: &mut Vec<Ty>,
+    rec: u32,
+    origin: Origin,
+) -> Result<(), LowerError> {
+    if rec >= MAX_DEPTH {
+        return Err(LowerError::TooDeep { origin });
+    }
+    let next = rec.saturating_add(1);
+    match lay {
+        Lay::Leaf(ty) => out.push(*ty),
+        Lay::Unaligned(of) => every_leaf_into(leaves, of, out, next, origin)?,
+        Lay::Struct(id) => {
+            let fields = leaves
+                .builder()
+                .program()
+                .layout(*id)
+                .map(|def| def.fields.clone())
+                .ok_or_else(|| internal(origin, "a struct the program does not hold"))?;
+            for field in &fields {
+                every_leaf_into(leaves, field, out, next, origin)?;
+            }
+        }
+        Lay::Array { of, count } => {
+            let mut one = Vec::new();
+            every_leaf_into(leaves, of, &mut one, next, origin)?;
+            for _ in 0..*count {
+                out.extend_from_slice(&one);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A store of each leaf, in order. A held array is copied from its block.
@@ -1002,7 +1129,6 @@ pub(super) fn store_all(
     base: ValueId,
     paths: &LeafPaths,
     leaves: &[ValueId],
-    volatile: bool,
     origin: Origin,
 ) -> Result<(), LowerError> {
     if leaves.len() != paths.len() {
@@ -1014,9 +1140,6 @@ pub(super) fn store_all(
     for ((path, _), value) in paths.iter().zip(leaves.iter()) {
         let at = leaf_address(w, base, path, origin)?;
         if let Some(lay) = held_at(path) {
-            if volatile {
-                return Err(not_volatile(origin));
-            }
             copy_held(w, at, *value, lay, origin)?;
             continue;
         }
@@ -1024,7 +1147,7 @@ pub(super) fn store_all(
             Op::Store {
                 to: at,
                 value: *value,
-                volatile,
+                volatile: false,
                 unaligned: is_unaligned(path),
             },
             origin,

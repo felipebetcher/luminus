@@ -17,7 +17,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
 use lus_core::term::Term;
 use lus_core::value::Value;
-use lus_decide::cells::{ContentNames, Scope, full, normalize, proof_of};
+use lus_decide::contents::{ContentNames, Scope, full, normalize, proof_of};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, top};
 

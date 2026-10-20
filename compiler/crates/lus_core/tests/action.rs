@@ -10,9 +10,7 @@
 //! kind of each global in the order they were declared, and reads what came
 //! back: the table, what a term evaluates to, and the errors of a body.
 
-use lus_core::check::action::{
-    action_by_type, binds_a_new_value, call_in_erased, fill_actions, global_is_action,
-};
+use lus_core::check::action::{action_by_type, binds_a_new_value, call_in_erased, fill_actions};
 use lus_core::check::erased::check_group;
 use lus_core::check::nosize::SizeReason;
 use lus_core::check::typing::{Locals, type_of};
@@ -188,7 +186,7 @@ impl World {
         let no_size =
             |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
         for group in groups {
-            ok(fill_actions(&mut cx, group, &mut info));
+            ok(fill_actions(&mut cx, group));
             errors.extend(ok(check_group(
                 &mut cx,
                 &mut levels,
@@ -225,12 +223,7 @@ struct Checked {
 
 impl Checked {
     fn is_action(&self, id: GlobalId) -> bool {
-        // The table and the signature say the same.
-        assert_eq!(
-            global_is_action(&self.info, id),
-            self.cx.signature().is_action(id)
-        );
-        global_is_action(&self.info, id)
+        self.cx.signature().is_action(id)
     }
 
     fn kind(&self, id: GlobalId) -> Kind {
@@ -466,13 +459,12 @@ fn a_cycle_that_reaches_an_action_is_made_of_actions() {
     groups.push(vec![ping, pong]);
     groups.push(vec![quiet]);
     let mut cx = w.t.b.take_cx();
-    let mut info = CheckInfo::default();
     for group in &groups {
-        ok(fill_actions(&mut cx, group, &mut info));
+        ok(fill_actions(&mut cx, group));
     }
-    assert!(global_is_action(&info, ping));
-    assert!(global_is_action(&info, pong));
-    assert!(!global_is_action(&info, quiet));
+    assert!(cx.signature().is_action(ping));
+    assert!(cx.signature().is_action(pong));
+    assert!(!cx.signature().is_action(quiet));
 }
 
 /// A binder or a result declared `1` makes an action, and so does one

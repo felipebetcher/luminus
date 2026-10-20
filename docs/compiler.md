@@ -211,7 +211,7 @@ is the goal is the proof.
 |---|---|---|
 | `Le`, `Lt`, `Eq` over numbers, parts and sizes, and `Not` of one (3.1) | `lus_core::arith::translate` reads the problem; `lus_decide::omega` and `fourier` search | the certificate with the problem it was found for |
 | `Eq(T, ..)` at another `T` (3.2) | `lus_decide::closure`, then `proof` | a term of `trans`, `sym` and `cong` |
-| `Full(content)`, contents of arrays (3.1) | `lus_decide::cells`, `full` | a term over lemmas of the prelude |
+| `Full(content)`, contents of arrays (3.1) | `lus_decide::contents`, `full` | a term over lemmas of the prelude |
 | `Filled(value)` (3.1) | `lus_core::filled` | a term: lemmas of the prelude, `held` of a value in hand, computation |
 | `NoSize(T)` (3.3) | `lus_core::check::nosize` | a term: `.Refl` where `size(T)` computes to 0, or a fact in scope read at the arguments that make `T` |
 | `Lex` (2.8) | one of its two cases | a term: the constructor of the case and its proof |
@@ -398,7 +398,7 @@ the target.
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime: by its class and its size. A token is erased |
 | `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type with no layout is LUS6002. `in_table` says whether a declared type has a layout, which `lus_cli` asks of every declaration (LUS6009) |
 | `lower/body` | The body of one instance, in one walk: a `match` is a switch, a `loop` a block and a jump, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields |
-| `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists is held in a slot of the frame, its address its one leaf, and moved by `memcpy` |
+| `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists is held in a slot of the frame, its address its one leaf, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion |
 | `lower/body/constant` | The value of a constant in read-only static data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/externs` | The table of externs that are instructions |
 | `lower/facts` | The facts of a function, and the ones settled once the program is whole: whether it returns, and what each address it takes is |
@@ -739,12 +739,12 @@ a rule of the language.
 | Depth of the fields of a record read for hypotheses | 3 | `lus_elab::hypotheses` | deeper fields are not read, and the error of the hole says so in a note |
 | Work of the Omega search | 100,000,000 facts read | `lus_decide::omega` | LUS9003 |
 | Work of the search over rationals | 10,000,000 facts read | `lus_decide::fourier` | LUS9003 |
-| Splits on an undecided index in one content | 8 | `lus_decide::cells` | LUS9006 at a read |
+| Splits on an undecided index in one content | 8 | `lus_decide::contents` | LUS9006 at a read |
 | Builds nested in one request for a token | 8 | `lus_elab::tokens` | LUS9006 |
 | Moves written for one statement | 64 | `lus_elab::moves` | the request is the error it would be with no move, with a note that says the limit was met; a fact of two tokens left unstated is LUS9006. Freeing a block of more than about 40 full cells meets LUS9002 first |
 | Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
 | Types nested by value | 256 | `lus_backend::lower::leaves` | LUS9002 |
-| Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it is held in a slot of the frame; a variant or a constant past it is LUS9002 |
+| Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it is held in a slot of the frame, or in static data for a constant; a variant past it is LUS9002 |
 | Formers open in one walk over the formation of a type | 256 | `lus_core::walk` | LUS9002; where a field is asked whether it stores a mask, a reach that does not end is no mention |
 | Cells of a value read for `Filled`, and stretches of bytes read for `Valid` | 2^16 | `lus_core::filled`, `valid` | the hole is not decided |
 | Scrutinees of an address that is a `match` | 8 | `lus_elab::cases` | LUS9006 |
@@ -782,10 +782,8 @@ In the lowering:
 - a declared value with a size whose type is not a `Ref`;
 - an array value whose length is not closed: it has to be allocated;
 - an array of empty cells outside a cell;
-- an array of more than 4,096 leaves that a function gives back other than
-  in place, that is the state of a `loop`, an argument of a tail call that
-  is a jump, the state or the result of a thread, or read or written as a
-  register.
+- an array of more than 4,096 leaves that is an argument of a tail call to
+  another function of the recursion cycle, or the state of a thread.
 
 Five more sites fire only in a library that lacks a declaration `std/` has:
 the operators other than `+`, `-`, `/ 2`, `<`, `==` in a library that
