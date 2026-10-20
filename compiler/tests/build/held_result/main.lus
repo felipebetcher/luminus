@@ -1,0 +1,70 @@
+// An array of more leaves than a value lists is held in a slot of the frame,
+// and the return ends the frame (lang.md 5). So it goes back as C's `sret`
+// does: the caller makes a slot and passes its address after the
+// arguments, the function copies the array there, and the value of the call
+// is the caller's slot. A function value takes the slots too, and so does
+// the function of the plain convention made for one that gives a parameter
+// back in place.
+
+(Host, puts) = std.effects;
+
+last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
+
+copy = function (values: Array(u64, 5000)) -> Array(u64, 5000) { values };
+
+// What `copy` gives back goes straight on to the caller of `again`.
+again = function (values: Array(u64, 5000)) -> Array(u64, 5000) {
+    got = copy(values);
+    got
+};
+
+// A record of a held array and a word: the array goes back in a slot, the
+// word in a register.
+counted = function (values: Array(u64, 5000)) -> (values: Array(u64, 5000), count: u64) {
+    (values = copy(values), count = 5000)
+};
+
+same = function (values: Array(u64, 5000)) -> (values) { (values) };
+
+through = function (
+    run: function (values: Array(u64, 5000)) -> Array(u64, 5000),
+    values: Array(u64, 5000),
+) -> u64 {
+    got = run(values);
+    last(values = got)
+};
+
+through_in_place = function (
+    run: function (values: Array(u64, 5000)) -> (values: Array(u64, 5000)),
+    values: Array(u64, 5000),
+) -> u64 {
+    (values = got) = run(values);
+    last(values = got)
+};
+
+// Each check is a function of its own: what one reads is no state of
+// another.
+returned = function (host: Host) -> (host) {
+    data: Array(u64, 5000) = [7; 5000];
+    got = again(values = data);
+    match last(values = got) == 7 { .Yes { puts(text = "5000 words come back in the caller's slot"); } .No { puts(text = "the words returned are wrong"); } };
+};
+
+record = function (host: Host) -> (host) {
+    data: Array(u64, 5000) = [8; 5000];
+    (values, count) = counted(values = data);
+    match last(values) == 8 { .Yes { puts(text = "a record gives its array back in a slot"); } .No { puts(text = "the record is wrong"); } };
+    match count == 5000 { .Yes { puts(text = "and its word in a register"); } .No { puts(text = "the count is wrong"); } };
+};
+
+value = function (host: Host) -> (host) {
+    data: Array(u64, 5000) = [9; 5000];
+    match through(run = copy, values = data) == 9 { .Yes { puts(text = "a function value gives its array back in a slot"); } .No { puts(text = "the function value is wrong"); } };
+    match through_in_place(run = same, values = data) == 9 { .Yes { puts(text = "so does one that gives a parameter back in place"); } .No { puts(text = "the one in place is wrong"); } };
+};
+
+main = function (host: Host) -> (host) {
+    returned();
+    record();
+    value();
+};

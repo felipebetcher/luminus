@@ -1,0 +1,7 @@
+error[LUS9001]: this compiler cannot check this yet: a call in tail position to another function of its recursion cycle that takes an array of more than 4096 leaves: keep the array in a cell and pass its address
+  --> compiler/tests/build/fail/a_held_array_passed_to_another_function_of_its_cycle/main.lus:15:15
+   |
+15 |         .No { pong(values = [n; 5000], n = n - 1, fuel = fuel.below(_)) }   //~ ERROR LUS9001
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = what: a call in tail position to another function of its recursion cycle that takes an array of more than 4096 leaves: keep the array in a cell and pass its address
+1 error

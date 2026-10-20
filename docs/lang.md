@@ -8813,12 +8813,27 @@ definition and every tracked function. After that:
   address of a slot of the frame that holds it. A read of it from a cell is
   a new slot and a `memcpy` into it, a write of it into a cell a `memcpy`
   from its slot, and a call passes the address. Nothing writes the slot after
-  the instruction that makes it. A function gives one back only in the cell
-  of a parameter given back in place (below), and a function value gives
-  none back. The state of a `loop`, an argument of a tail call that is a
-  jump, a thread's state and result, and a read or a write of a register
-  hold none (LUS9001); a field of a type of two constructors or more and a
-  constant hold none either (LUS9002);
+  the instruction that makes it. A read or a write of a register is a loop of
+  one load and one store for each leaf, in order, volatile on the side of
+  the register (section 4.2). A function gives one back as C's `sret` does:
+  the caller makes a slot for each such leaf of the result and passes its
+  address after the arguments, the function copies the array into it, and
+  the value of the call holds the caller's slot. One in a parameter given
+  back in place stays in its cell (below). A call through a function value
+  is the same. The held array of a state of a `loop` is in one slot of the
+  frame for the whole loop, which every jump to the top writes the next
+  value into: by `memmove` where one is written, and through a new slot
+  each first where several are. A function of a recursion cycle takes such
+  a binder in a slot its caller owns: an ordinary call copies the array
+  into a new slot, and a tail call to the same function writes the next
+  value into the slot it was given, as a loop does. A thread gives one back
+  in its block: the entry passes the place of the result there as the slot,
+  and `join` copies it into a new slot before it frees the block. An
+  argument of a tail call to another function of the cycle, and a thread's
+  state, hold none (LUS9001); a field of a type of two constructors or more
+  holds none either (LUS9002). A constant that holds one is in read-only static
+  data with every leaf, and a mention of it is its place there, which
+  nothing writes;
 - a parameter in the program that the result names, a bare name after `->`,
   is given back in place: in registers when it has at most two words,
   through its address when it has more. Nobody else sees a value used once
