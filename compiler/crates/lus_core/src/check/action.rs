@@ -217,6 +217,16 @@ pub fn runs_an_action(
     let next = rec.saturating_add(1);
     let store = cx.store();
     let node = store.term(term).ok_or(CoreError::BadId)?;
+    // A field read off a closed value is the term the value holds there,
+    // where it is read: `ops.run`, with `ops = .Ops(run = boxed)`, mentions
+    // `boxed` (rule 6 of `lang.md` 1.3, read where it reduces as 3.1 reads a
+    // closed call). A name held in a field that nothing projects runs
+    // nothing.
+    // The term held is the body of a global, which stands under no variable.
+    if let Some(held) = projected(store, cx.signature(), term, next)? {
+        return Ok(runs_an_action(cx, &Env::empty(), acts, held, next)?
+            .map(|_| store.origin(term).unwrap_or(Origin::CHECKER)));
+    }
     let here = match node {
         Term::Global(id) => acts(id),
         // A form that makes or takes a token is an action where it stands:
@@ -321,6 +331,57 @@ fn erased_arguments(cx: &Cx, id: GlobalId) -> Result<Vec<bool>, CoreError> {
         reading.enter(open.ty);
     }
     Ok(found)
+}
+
+/// The term a projection of a closed value holds in its field: the value is
+/// a global with a body, or a projection of one, and the body is a
+/// constructor or a tuple written out. `None` for any other term, and for
+/// a value whose field is not written out there.
+fn projected(
+    store: &TermStore,
+    signature: &Signature,
+    term: TermId,
+    rec: u32,
+) -> Result<Option<TermId>, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let Some(Term::Proj(base, field, _)) = store.term(term) else {
+        return Ok(None);
+    };
+    let value = match store.term(base).ok_or(CoreError::BadId)? {
+        Term::Global(id) => {
+            let decl = signature.global(id).ok_or(CoreError::BadId)?;
+            match (decl.kind, decl.body) {
+                (GlobalKind::Def, Some(body)) if !signature.is_action(id) => body,
+                _ => return Ok(None),
+            }
+        }
+        Term::Proj(..) => match projected(store, signature, base, rec.saturating_add(1))? {
+            Some(held) => held,
+            None => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
+    let mut value = value;
+    // What a `const` stands for is its value form.
+    while let Some(Term::Const(_, computed)) = store.term(value) {
+        value = computed;
+    }
+    let fields = match store.term(value).ok_or(CoreError::BadId)? {
+        Term::Tuple(_, fields) => store.terms(fields).to_vec(),
+        Term::App(head, args) => {
+            let Some(Term::Ctor(ctor)) = store.term(head) else {
+                return Ok(None);
+            };
+            let decl = signature.ctor(ctor).ok_or(CoreError::BadId)?;
+            let owner = signature.type_con(decl.type_con).ok_or(CoreError::BadId)?;
+            let params = store.telescope_len(owner.params) as usize;
+            store.terms(args).iter().skip(params).copied().collect()
+        }
+        _ => return Ok(None),
+    };
+    Ok(fields.get(field as usize).copied())
 }
 
 /// Whether a `Fix` is a loop that is an action by its type where it

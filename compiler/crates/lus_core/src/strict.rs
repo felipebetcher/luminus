@@ -96,11 +96,24 @@ pub enum Stuck {
 pub enum Stop {
     /// It stopped at a head.
     Stuck(Stuck),
-    /// It took more steps than the limit, or nested deeper than the machine
-    /// stack allows.
-    CutShort,
+    /// It reached a limit of the checker.
+    CutShort(Limit),
     /// The core found its own data wrong.
     Core(CoreError),
+}
+
+/// The limit a strict evaluation reached (`lang.md` 2.15, section 8).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Limit {
+    /// More steps than the scope allows, [`STEP_LIMIT`] for a `const`.
+    Steps,
+    /// More than [`NESTING_LIMIT`] calls nested that are not in tail
+    /// position.
+    Calls,
+    /// More cells and elements in the checker's memory than it holds.
+    Cells,
+    /// A term or a path nested deeper than the checker reads.
+    Depth,
 }
 
 impl From<CoreError> for Stop {
@@ -108,7 +121,9 @@ impl From<CoreError> for Stop {
         match error {
             // A lazy part nested past the depth of the core is a limit of the
             // compiler too.
-            CoreError::TooDeep => Stop::CutShort,
+            // The core gives up at its budget of work, or at its depth:
+            // both are the steps of the run.
+            CoreError::TooDeep => Stop::CutShort(Limit::Steps),
             other => Stop::Core(other),
         }
     }
@@ -386,7 +401,7 @@ impl<'c, 's> Run<'c, 's> {
     fn spend(&mut self, steps: u64) -> Result<(), Stop> {
         self.steps = self.steps.saturating_add(steps);
         if self.steps > self.scope.limit {
-            return Err(Stop::CutShort);
+            return Err(Stop::CutShort(Limit::Steps));
         }
         Ok(())
     }
@@ -591,7 +606,7 @@ impl<'c, 's> Run<'c, 's> {
 
     fn erased_by_head_at(&mut self, ty: TermId, rec: u32) -> Result<Option<bool>, Stop> {
         if rec >= MAX_DEPTH {
-            return Err(Stop::CutShort);
+            return Err(Stop::CutShort(Limit::Depth));
         }
         let store = self.cx.store();
         let node = store.term(ty).ok_or(CoreError::BadId)?;
@@ -715,7 +730,7 @@ impl<'c, 's> Run<'c, 's> {
     /// iteration.
     fn eval(&mut self, vars: &Vars, term: TermId) -> Result<Value, Stop> {
         if self.nesting >= NESTING_LIMIT {
-            return Err(Stop::CutShort);
+            return Err(Stop::CutShort(Limit::Calls));
         }
         self.nesting = self.nesting.saturating_add(1);
         let answer = self.eval_nested(vars, term);
@@ -915,7 +930,7 @@ impl<'c, 's> Run<'c, 's> {
             values.push(self.whnf(value)?);
         }
         // Each cell built is a step (`lang.md` 2.15).
-        self.spend(u64::try_from(values.len()).map_err(|_| Stop::CutShort)?)?;
+        self.spend(u64::try_from(values.len()).map_err(|_| Stop::CutShort(Limit::Steps))?)?;
         self.list_of(elem, values)
     }
 
@@ -935,7 +950,7 @@ impl<'c, 's> Run<'c, 's> {
         let Some(count) = eval::number_of(self.cx, count, 0)? else {
             return self.lazy(vars, term);
         };
-        let count = usize::try_from(count).map_err(|_| Stop::CutShort)?;
+        let count = usize::try_from(count).map_err(|_| Stop::CutShort(Limit::Cells))?;
         let item = self.eval(vars, item)?;
         let item = self.whnf(item)?;
         self.repeated(elem, item, count)
@@ -1543,7 +1558,7 @@ impl<'c, 's> Run<'c, 's> {
                 other => return Ok(other),
             }
         }
-        Err(Stop::CutShort)
+        Err(Stop::CutShort(Limit::Depth))
     }
 
     /// One elimination of a spine, run strictly.
@@ -1840,7 +1855,7 @@ impl Parts {
 pub(crate) fn names(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
     free_variables(cx, vec![(term, 0)]).map_err(|stop| match stop {
         Stop::Core(error) => error,
-        Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
+        Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
     })
 }
 
@@ -1853,7 +1868,7 @@ pub(crate) fn match_names(cx: &Cx, id: MatchId) -> Result<BTreeSet<u32>, CoreErr
     let parts = roots(cx, Term::Match(id))?;
     free_variables(cx, parts.into_iter().skip(1).collect()).map_err(|stop| match stop {
         Stop::Core(error) => error,
-        Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
+        Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
     })
 }
 
@@ -1890,7 +1905,7 @@ pub(crate) fn lambdas_in(
         parts.clear();
         parts.of_term(cx, term).map_err(|stop| match stop {
             Stop::Core(error) => error,
-            Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
+            Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
         })?;
         for child in &parts.terms {
             todo.push((child.term, under.saturating_add(child.binders)));
@@ -1995,7 +2010,7 @@ fn paths_named(
         parts.clear();
         parts.of_term(cx, term).map_err(|stop| match stop {
             Stop::Core(error) => error,
-            Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
+            Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
         })?;
         for child in &parts.terms {
             todo.push((child.term, under.saturating_add(child.binders)));
@@ -2114,7 +2129,7 @@ pub fn decided_reads(cx: &Cx, term: TermId) -> Result<Option<Vec<bool>>, CoreErr
     let named = |roots: Vec<(TermId, u32)>| {
         free_variables(cx, roots).map_err(|stop| match stop {
             Stop::Core(error) => error,
-            Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
+            Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
         })
     };
     let mut roots = vec![(result, 0)];
@@ -2136,7 +2151,7 @@ pub fn decided_reads(cx: &Cx, term: TermId) -> Result<Option<Vec<bool>>, CoreErr
 pub fn variables_named(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
     free_variables(cx, vec![(term, 0)]).map_err(|stop| match stop {
         Stop::Core(error) => error,
-        Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
+        Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
     })
 }
 

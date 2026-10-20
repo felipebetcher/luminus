@@ -2413,7 +2413,7 @@ impl<'a> Lowering<'a> {
             },
             // Nothing could compute it, so it runs as written (`lang.md`
             // 2.15); and what runs computes the same value.
-            Err(Stop::Stuck(_) | Stop::CutShort) => Ok(None),
+            Err(Stop::Stuck(_) | Stop::CutShort(_)) => Ok(None),
             Err(Stop::Core(error)) => Err(fail(error)),
         }
     }

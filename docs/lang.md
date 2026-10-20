@@ -9557,7 +9557,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4013 | retired | Was "a stack address or a lend of a local leaves its frame". The access to the cell of a local ends at its `}` (section 2.10): LUS4018 and LUS4019. |
 | LUS4014 | retired | Was "`alloca` inside a loop body". The cell of an `alloca` ends at the `}` of its block, in a loop body at the end of each turn, so the frame does not grow (section 4.2). |
 | LUS4015 | retired | Was "a lend of something that is not a cell of the right kind". `.ref` of what is no place is LUS2038. |
-| LUS4016 | the `U` of a `mut` does not fit the cell | A write `mut x = e` on a local with no address whose `e` has another layout than the local: the two types, "`U` does not fit the cell of `T`" (section 2.10). |
+| LUS4016 | a `mut` writes a value of another layout | A write `mut x = e` on a local with no address whose `e` has another layout than the local: the two types, "`U` has another layout than `T`, the type of the local" (section 2.10). |
 | LUS4017 | retired | Was "a lend type names no cell where it must". There are no lend types (section 2.10). |
 | LUS4018 | there is no access here | The request, and where the token went: "there is no access to `b` here: `read_b` went to `spawn` at line 12, and comes back at the `join`". An access to the cell of a local that the result asks: "it went to the `}` of `x`" (section 2.10). A token of any other type that no candidate answers is the same error. So are a read through an address and a second `free`, after a `free` (section 4.6). So is a record asked whole one of whose fields is not here, and a cell asked `.Uninit` that holds a value. |
 | LUS4019 | an access is not whole | The address, the part that is asked, and where each part went: "`data` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 8". The cell of a local whose access is not whole at its `}`. A content that is cut below 1 and holds a token with no part, and a split by part of an access whose type does not split: "the content holds a `Prophecy`" (sections 2.10, 3.7 and 4.6). Any other token that has a part and is asked whole: `unshare` asks the whole `Seen` (section 4.10). An empty cell taken as its bytes, or empty bytes taken as the cell, below part 1 (section 4.6). |
@@ -9589,7 +9589,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
-| LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit: 10,000,000 steps, 2,000 calls nested that are not in tail position, or 2^24 cells and elements in the checker's memory. |
+| LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit that stopped it: 10,000,000 steps, 2,000 calls nested that are not in tail position, 2^24 cells and elements in the checker's memory, or a depth of 10,000. |
 | LUS9006 | a goal or a request taken apart or built more than eight times | The goal of a read, and the pairs of indices whose equality was not decided, the last one being the ninth (section 3.1); or the request, and the scrutinees its address is stuck on; or the request, and the builds nested in it, when they are more than eight (section 4.6). Eight is a limit of the compiler; a lemma, a test that decides the indices, or a `match` on a scrutinee removes a split, and a constructor written at the call removes a build. A fact of two tokens that a goal reads and that the checker could not state in front of the statement, where it writes at most 64 moves, is under this code too. |
 
 A failed hole also says what asked for it: the program wrote `_`, an operator
@@ -9606,7 +9606,12 @@ stopped: a limit of the compiler".
 **What a run reports.** Every syntax error of every file. A file with a
 syntax error is not checked further, and neither is a module that reaches
 it. In a module that is checked, each top-level definition gives at most one
-error, the first one in it. A definition that failed keeps its declared
+error, the first one the checker meets in it. The checker reads the
+definition in order, and then judges what needs all of it: the holes of
+section 3, and the closed computations of section 2.15 (LUS2028). A cast
+of section 3.4 that stands before an error is judged before that error is
+reported, and the error of the cast is the one reported when it has one.
+A definition that failed keeps its declared
 type, so the ones that mention it are still checked. A `type` declares its
 type with its parameters: one that failed after them keeps the type they
 give, with no body and no constructor, and a constructor of it is unknown

@@ -534,8 +534,11 @@ fn code_of(code: CheckCode) -> Code {
         }
         CheckCode::CapturesAFact => codes::CAPTURES_A_FACT_NOT_OBJECTIVE,
         CheckCode::NotOfSequentialInvariant => codes::NOT_AN_INSTRUCTION_OF_A_SEQUENTIAL_INVARIANT,
+        // The elaborator refuses these itself, before the passes run, and
+        // the core reads the same forms: a pass that refuses one found the
+        // elaborator and the core apart, a defect of the compiler.
         CheckCode::NoPlace | CheckCode::ContentDiffers | CheckCode::AccessNotWhole => {
-            unreachable!("no pass over the core raises this code: the elaborator reports it")
+            codes::INTERNAL_ERROR
         }
         CheckCode::NotStructural => codes::RECURSION_NOT_STRUCTURAL,
         CheckCode::NotInTailPosition => codes::LOOP_NAME_NOT_IN_TAIL_POSITION,
@@ -931,5 +934,23 @@ fn global_text(ctx: &Ctx, id: GlobalId) -> String {
     match ctx.cx().signature().global(id) {
         Some(decl) => ctx.text_of(decl.name),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A refusal the elaborator gives before the passes is a defect of the
+    /// compiler when a pass gives it: LUS9003, never a panic.
+    #[test]
+    fn a_refusal_the_elaborator_gives_first_is_a_defect_in_a_pass() {
+        for code in [
+            CheckCode::NoPlace,
+            CheckCode::ContentDiffers,
+            CheckCode::AccessNotWhole,
+        ] {
+            assert_eq!(code_of(code), codes::INTERNAL_ERROR);
+        }
     }
 }

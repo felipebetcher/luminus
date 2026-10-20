@@ -562,7 +562,9 @@ pub fn apply(
         _ if is_bare_action(kernel, fun) => new_value(kernel, at),
         // So does a loop that is an action: it is a function called where it
         // is written (`lang.md` 2.14).
-        ValueKind::Fix(id, _, spine) if spine.is_empty() && kernel.action_loops.contains(id) => {
+        ValueKind::Fix(id, env, spine)
+            if spine.is_empty() && crate::action::loop_acts_at(kernel, *id, env)? =>
+        {
             new_value(kernel, at)
         }
         _ => match push_elim(fun, Elim::App(args)) {

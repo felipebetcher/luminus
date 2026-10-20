@@ -1377,6 +1377,71 @@ fn a_const_array_is_named_as_the_contents_of_its_cells() {
     );
 }
 
+/// A `const` whose term is closed is computed where it stands, so a read
+/// of the local it fills knows its value there: the copy of the array and
+/// the read of a cell take it apart by that value (`lang.md` 2.10, 2.15).
+#[test]
+fn a_const_array_is_read_where_it_is_computed() {
+    accepted_over_the_library(
+        "const_array_read",
+        "(Ref) = std.memory;\n\
+         (Host, exit) = std.effects;\n\
+         make = function () -> Array(u64, 4) { [7; 4] };\n\
+         copied = function (host: Host) -> (host) { data: Array(u64, 4) = const make(); x = data; };\n\
+         main = function (host: Host) -> (host) {\n\
+         \x20   data: Array(u64, 4) = const make();\n\
+         \x20   exit(status = data[3]);\n\
+         };\n",
+    );
+}
+
+/// A function that gives nothing and takes no token is erased (`lang.md`
+/// 1.2). A call in its body that gives an array is a value of the array
+/// the binding declares, and not the list of its contents (`lang.md` 2.10).
+#[test]
+fn a_call_that_gives_an_array_in_an_erased_function_is_that_array() {
+    accepted_over_the_library(
+        "array_call_in_erased_function",
+        "make = function (k: u64) -> Array(u64, 4) { [k; 4] };\n\
+         g = function (k: u64) { data: Array(u64, 4) = make(k); x: u64 = 1; };\n",
+    );
+}
+
+/// A function whose measure the checker infers calls itself through the
+/// loop of its fuel, and passes every key and every type unchanged
+/// (`lang.md` 2.15): `k = .Succ(k)` and a larger `T` are LUS6004 at the
+/// call, `k = k` is accepted by the checker and the kernel, and a key left
+/// out is not inferred.
+#[test]
+fn a_function_with_an_inferred_measure_passes_its_keys_unchanged() {
+    let head = "Pair = type (T: * Type) { Pair(a: T, b: T) };\n\
+                f: function (T: * Type, x: u64, k: const Nat, v: T) -> T;\n\
+                f = function (T: * Type, x: u64, k: const Nat, v: T) -> T {\n\
+                \x20   match x == 0 { .Yes { v } .No { CALL } }\n\
+                };\n";
+    let codes = |name: &str, call: &str| {
+        let main = head.replace("CALL", call);
+        let name = name.to_string();
+        lus_testkit::with_big_stack(move || codes_over_the_library(&name, &main))
+    };
+    assert_eq!(
+        codes("key_kept", "f(x = x - 1, v, k = k)"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        codes("key_grown", "f(x = x - 1, v, k = .Succ(k))"),
+        vec!["LUS6004"]
+    );
+    assert_eq!(codes("key_left_out", "f(x = x - 1, v)"), vec!["LUS2002"]);
+    assert_eq!(
+        codes(
+            "type_grown",
+            "f(x = x - 1, v = Pair.Pair(a = v, b = v), k = k).a"
+        ),
+        vec!["LUS6004"]
+    );
+}
+
 /// The default of a binder goes in where the statement of its call ends,
 /// after the hypothesis that answers a proposition of the call fixed the
 /// binder: `k` makes `n` 5, and the default 0 is not taken (`lang.md` 2.3).

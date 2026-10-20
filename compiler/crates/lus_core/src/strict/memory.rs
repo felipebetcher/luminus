@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 
 use num_bigint::BigUint;
 
-use super::{Next, Run, Slot, Stop, Stuck};
+use super::{Limit, Next, Run, Slot, Stop, Stuck};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{self, force};
 use crate::ids::{CtorId, GlobalId, Lvl, TermId};
@@ -282,9 +282,11 @@ impl Run<'_, '_> {
     /// A new symbol.
     fn symbol(&mut self) -> Result<(u32, Value), Stop> {
         let number = self.memory.symbols;
-        let level = SYMBOL_BASE.checked_add(number).ok_or(Stop::CutShort)?;
+        let level = SYMBOL_BASE
+            .checked_add(number)
+            .ok_or(Stop::CutShort(Limit::Cells))?;
         if level == u32::MAX {
-            return Err(Stop::CutShort);
+            return Err(Stop::CutShort(Limit::Cells));
         }
         self.memory.symbols = number.saturating_add(1);
         Ok((number, Value::var(Lvl(level))))
@@ -430,13 +432,13 @@ impl Run<'_, '_> {
     fn count_of(&mut self, id: GlobalId, value: Value) -> Result<usize, Stop> {
         match self.whnf(value)? {
             Value::Integer(IntegerType::U64, number) => {
-                usize::try_from(number).map_err(|_| Stop::CutShort)
+                usize::try_from(number).map_err(|_| Stop::CutShort(Limit::Cells))
             }
             Value::Rigid(Head::Var(level), _) if !is_symbol(level) => {
                 Err(Stop::Stuck(Stuck::Var(level)))
             }
             other => match eval::number_of(self.cx, other, 0)? {
-                Some(number) => usize::try_from(number).map_err(|_| Stop::CutShort),
+                Some(number) => usize::try_from(number).map_err(|_| Stop::CutShort(Limit::Cells)),
                 None => Err(Stop::Stuck(Stuck::Extern(id))),
             },
         }
@@ -490,7 +492,7 @@ impl Run<'_, '_> {
                 _ => return Err(Stop::Stuck(Stuck::Extern(id))),
             }
         }
-        Err(Stop::CutShort)
+        Err(Stop::CutShort(Limit::Depth))
     }
 
     /// The tuple type, and its binders, of a some-type: a tuple type whose
@@ -546,7 +548,7 @@ impl Run<'_, '_> {
         };
         let (elem, length) = (parts.0.clone(), parts.1.clone());
         let length = eval::number_of(self.cx, length, 0)?.ok_or(CoreError::Malformed)?;
-        let length = usize::try_from(length).map_err(|_| Stop::CutShort)?;
+        let length = usize::try_from(length).map_err(|_| Stop::CutShort(Limit::Cells))?;
         Ok((elem, length))
     }
 
@@ -703,7 +705,7 @@ impl Run<'_, '_> {
         while let Some(&step) = steps.get(at) {
             turns = turns.saturating_add(1);
             if turns > MAX_DEPTH.saturating_mul(4) {
-                return Err(Stop::CutShort);
+                return Err(Stop::CutShort(Limit::Depth));
             }
             // What is taken apart is cloned; what is only walked through is
             // read in place, so a step into a large array costs no copy.
@@ -800,7 +802,7 @@ impl Run<'_, '_> {
     /// (`lang.md` 2.10).
     fn rebuild(&mut self, id: GlobalId, content: Content, rec: u32) -> Result<Value, Stop> {
         if rec >= MAX_DEPTH {
-            return Err(Stop::CutShort);
+            return Err(Stop::CutShort(Limit::Depth));
         }
         match content {
             Content::Empty => Err(Stop::Stuck(Stuck::Owes(id))),
@@ -1335,7 +1337,7 @@ impl Run<'_, '_> {
         self.step()?;
         // Each cell moved is one step, whatever it holds (`lang.md` 2.15):
         // its content moves as it is, so it is not read or written whole.
-        self.spend(u64::try_from(count).map_err(|_| Stop::CutShort)?)?;
+        self.spend(u64::try_from(count).map_err(|_| Stop::CutShort(Limit::Steps))?)?;
         let mut moved = Vec::with_capacity(count);
         for element in 0..count {
             let steps = normalized(from_steps.iter().copied().chain([Step::Element(element)]));
@@ -1355,7 +1357,7 @@ impl Run<'_, '_> {
     fn hold(&mut self, more: u64) -> Result<(), Stop> {
         self.memory.held = self.memory.held.saturating_add(more);
         if self.memory.held > CELL_LIMIT {
-            return Err(Stop::CutShort);
+            return Err(Stop::CutShort(Limit::Cells));
         }
         Ok(())
     }
@@ -1387,11 +1389,11 @@ impl Run<'_, '_> {
         item: Value,
         count: usize,
     ) -> Result<Value, Stop> {
-        let count_held = u64::try_from(count).map_err(|_| Stop::CutShort)?;
+        let count_held = u64::try_from(count).map_err(|_| Stop::CutShort(Limit::Cells))?;
         // Each cell built is a step (`lang.md` 2.15).
         self.spend(count_held)?;
         if self.memory.held.saturating_add(count_held) > CELL_LIMIT {
-            return Err(Stop::CutShort);
+            return Err(Stop::CutShort(Limit::Cells));
         }
         self.list_of(elem, vec![item; count])
     }

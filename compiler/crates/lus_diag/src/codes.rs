@@ -191,7 +191,7 @@ codes! {
     INDICES_NEITHER_EQUAL_NOR_APART = 4008, "two addresses neither the same nor apart";
     /// A write `mut x = e` on a local with no address whose `e` has another
     /// layout than the local.
-    MUT_TYPE_DOES_NOT_FIT = 4016, "the `U` of a `mut` does not fit the cell";
+    MUT_TYPE_DOES_NOT_FIT = 4016, "a `mut` writes a value of another layout";
     /// A request for a token that no candidate in scope answers.
     NO_ACCESS_HERE = 4018, "there is no access here";
     /// Part 1 of an access asked where less is held, at a write, at the end

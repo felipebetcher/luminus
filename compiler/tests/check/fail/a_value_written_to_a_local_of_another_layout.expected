@@ -1,4 +1,4 @@
-error[LUS4016]: the `U` of a `mut` does not fit the cell: `(low: u64, high: u64)` does not fit the cell of `u64`
+error[LUS4016]: a `mut` writes a value of another layout: `(low: u64, high: u64)` has another layout than `u64`, the type of the local
  --> compiler/tests/check/fail/a_value_written_to_a_local_of_another_layout/main.lus:7:13
   |
 7 |     mut x = y;   //~ ERROR LUS4016
