@@ -5348,56 +5348,25 @@ fn env_of(values: &[Value]) -> Env {
 /// The locals among `open` that a term at `depth` mentions. A local is
 /// mentioned when reading the term with that one local moved out of the scope
 /// cannot be written back.
+///
+/// The locals of `open` have no definition, so reading the term never looks
+/// one up: it reads each as a variable whatever its level. Moving one out
+/// therefore fails exactly where that variable is left in the term read with
+/// every local in place, and the term is read and written back once, and its
+/// variables are taken from what is written.
 fn mentioned(cx: &mut Cx, depth: Lvl, term: TermId, open: &[Lvl]) -> Result<Vec<Lvl>, CoreError> {
-    // A local the term does not name is never looked up, so reading the
-    // term gives one answer for all of those: it is asked once for them,
-    // and once for each local the term names.
-    let named: Option<Vec<Lvl>> = match variables_named(cx, term) {
-        Ok(found) => Some(
-            found
-                .into_iter()
-                .filter_map(|ix| depth.0.checked_sub(ix.saturating_add(1)).map(Lvl))
-                .collect(),
-        ),
-        Err(_) => None,
-    };
-    let mut others: Option<bool> = None;
-    let mut found = Vec::new();
-    for &level in open {
-        let is_named = named.as_ref().is_none_or(|named| named.contains(&level));
-        let mentions = match (is_named, others) {
-            (false, Some(known)) => known,
-            _ => {
-                let mentions = mentions_one(cx, depth, term, level)?;
-                if !is_named {
-                    others = Some(mentions);
-                }
-                mentions
-            }
-        };
-        if mentions {
-            found.push(level);
-        }
-    }
-    Ok(found)
-}
-
-/// Whether reading a term at `depth` with one local moved out of the scope
-/// cannot be written back.
-fn mentions_one(cx: &mut Cx, depth: Lvl, term: TermId, level: Lvl) -> Result<bool, CoreError> {
-    // A level no scope reaches, so that it is never taken for a binder the
-    // value opens itself.
-    let away = Value::var(Lvl(1 << 30));
-    let mut values: Vec<Value> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
-    if let Some(slot) = values.get_mut(level.0 as usize) {
-        *slot = away;
-    }
-    let moved = eval_at(cx, &env_of(&values), term, 0)?;
-    match quote(cx, depth, &moved, QuoteMode::Folded) {
-        Ok(_) => Ok(false),
-        Err(CoreError::BadId) => Ok(true),
-        Err(error) => Err(error),
-    }
+    let locals: Vec<Value> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
+    let read = eval_at(cx, &env_of(&locals), term, 0)?;
+    let written = quote(cx, depth, &read, QuoteMode::Folded)?;
+    let named: Vec<Lvl> = variables_named(cx, written)?
+        .into_iter()
+        .filter_map(|ix| depth.0.checked_sub(ix.saturating_add(1)).map(Lvl))
+        .collect();
+    Ok(open
+        .iter()
+        .copied()
+        .filter(|level| named.contains(level))
+        .collect())
 }
 
 /// A value at `depth`, read with every definition of a branch unfolded and
