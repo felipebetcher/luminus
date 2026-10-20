@@ -643,13 +643,13 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`self` is callable in tail position only, and that is checked.** Constant stack is what makes it a loop, so the reader must not have to check it. No destructor runs after a call, so a syntactic tail call is a real one.
 
-**The last statement of a block with no value is a tail position.** Otherwise a loop that writes a cell and goes around, which has no value, could not go around, and a function with no value could not end in a jump. Nothing runs after that statement either.
+**The last statement of a block with no value is a tail position.** Otherwise a loop that writes a cell and goes around, which has no value, could not go around, and a function with no value could not end in a jump. Nothing runs after that statement either. Rejected: the last expression alone as a tail position, the earlier rule, which left that loop no way around.
 
 **An inner loop in tail position may jump to the outer one.** Both are join points in GHC's sense (Maurer, Downen, Ariola and Peyton Jones, *Compiling without continuations*, 2017), where a jump to an enclosing join point is allowed from one declared in its tail. The core gains nothing: two functions that only tail-call each other are a cycle, which section 5 compiles as jumps. So `break` and `continue` stay out: a labelled `continue` is that call, and a `break` is a value in tail position. Rejected: `break` and `continue`.
 
 **A `loop` has no result type; an invariant is a state.** Rejected: `-> T` on a loop, which read as its type and was an invariant, since `T` could mention the states; it owed a conversion at every call where a state owes the invariant.
 
-**The start value of a state sees the states before it.** A fuel over a state needs it. A state's own name there is still the outer one, so `vector` is `vector = vector`.
+**The start value of a state sees the states before it.** A fuel over a state needs it. A state's own name there is still the outer one, so `vector` is `vector = vector`. Rejected: every start value read outside the loop, the earlier rule, under which no fuel could be stated over a state.
 
 **A loop state writes its type only where the type is the invariant.** Nothing is inferred (1.2): the type of the first value is right whenever it mentions no other state. A wrong guess is a type error at the first call, never unsound.
 
