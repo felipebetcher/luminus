@@ -2830,9 +2830,16 @@ impl<'s> Ctx<'s> {
                 reports_holes,
                 hole_reads,
                 texts,
+                session,
+                module,
+                items,
+                types,
                 ..
             } = self;
             let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+                .naming(crate::print::ModulePrefixes::of(
+                    session, *module, items, types,
+                ))
                 .within(*hole_budget)
                 .reporting(*reports_holes)
                 .keeping(hole_reads);
@@ -2898,9 +2905,16 @@ impl<'s> Ctx<'s> {
             reports_holes,
             hole_reads,
             texts,
+            session,
+            module,
+            items,
+            types,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+            .naming(crate::print::ModulePrefixes::of(
+                session, *module, items, types,
+            ))
             .within(*hole_budget)
             .reporting(*reports_holes)
             .keeping(hole_reads);
@@ -3483,9 +3497,16 @@ impl<'s> Ctx<'s> {
             reports_holes,
             hole_reads,
             texts,
+            session,
+            module,
+            items,
+            types,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+            .naming(crate::print::ModulePrefixes::of(
+                session, *module, items, types,
+            ))
             .within(*hole_budget)
             .reporting(*reports_holes)
             .keeping(hole_reads);
@@ -3561,9 +3582,16 @@ impl<'s> Ctx<'s> {
             reports_holes,
             hole_reads,
             texts,
+            session,
+            module,
+            items,
+            types,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+            .naming(crate::print::ModulePrefixes::of(
+                session, *module, items, types,
+            ))
             .within(*hole_budget)
             .reporting(*reports_holes)
             .keeping(hole_reads);
@@ -3645,9 +3673,16 @@ impl<'s> Ctx<'s> {
             reports_holes,
             hole_reads,
             texts,
+            session,
+            module,
+            items,
+            types,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+            .naming(crate::print::ModulePrefixes::of(
+                session, *module, items, types,
+            ))
             .within(*hole_budget)
             .reporting(*reports_holes)
             .keeping(hole_reads);
@@ -4076,6 +4111,12 @@ impl<'s> Ctx<'s> {
     }
 
     /// The item a global comes from.
+    /// The tables a message reads the module of a definition off
+    /// (`lang.md` 2.9).
+    pub fn module_tables(&self) -> (&BTreeMap<GlobalId, ItemRef>, &BTreeMap<TypeConId, TypeInfo>) {
+        (&self.items, &self.types)
+    }
+
     pub fn item_of_global(&self, global: GlobalId) -> Option<ItemRef> {
         self.items.get(&global).copied()
     }

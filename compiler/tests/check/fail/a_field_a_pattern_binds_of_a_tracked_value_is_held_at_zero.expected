@@ -1,0 +1,9 @@
+error[LUS4001]: usage of `name` does not match its type: `n` is used more than once, and its binder says `0`
+  --> compiler/tests/check/fail/a_field_a_pattern_binds_of_a_tracked_value_is_held_at_zero/main.lus:12:11
+   |
+12 |     got = n & 255;   //~ ERROR LUS4001
+   |           ^
+   = path: n
+   = mark: 0
+   = count: more than once
+1 error

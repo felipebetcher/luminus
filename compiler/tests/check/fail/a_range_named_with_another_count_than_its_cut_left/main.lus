@@ -1,0 +1,19 @@
+// A callee asks the cell at `k` and the range after it, with the count of the
+// range written `sub(n, add(k, 1))`. The cut around the cell leaves the range
+// with `sub(sub(n, k), 1)` cells. The two counts are one number, but a range
+// is named with the count its cut left (lang.md 3.2, "The same address"), so
+// the request is not answered, and the error says which count to write.
+
+(Ref, Access, at_cell, at_offset) = std.memory;
+
+pub extern look: function (
+    n: Nat, at: Ref(Array(u64, n)), k: Nat, inside: Lt(k, n),
+    c: Content(u64), d: 0 Array(u64, sub(n, add(k, 1))),
+    cell: Access(at_cell(at, k), c),
+    rest: Access(at_offset(at, add(k, 1), count = sub(n, add(k, 1))), d),
+) -> (cell, rest);
+
+pub f = function (n: Nat, at: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(at, cells), k: Nat, inside: Lt(k, n))
+    -> (now: 0 Array(u64, n), access: Access(at, now)) {
+    look(at, k = k);   //~ ERROR LUS4018
+};

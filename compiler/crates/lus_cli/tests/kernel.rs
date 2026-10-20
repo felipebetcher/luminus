@@ -1462,6 +1462,121 @@ fn a_read_inside_a_cell_of_an_array_in_hand_opens_its_content() {
     );
 }
 
+/// A part that only the call fixes, by unifying `Mark(p)` with the type of
+/// `m`, asks the access to be split (`lang.md` 4.6). The statement is undone
+/// before the split, which unsolves `p`: the part the split asks is written
+/// with what `p` was solved to, so the split is at 1/2 and the halves are
+/// joined back into the whole access the function gives.
+#[test]
+fn a_part_the_call_fixes_is_split_after_its_statement_is_undone() {
+    accepted_over_the_library(
+        "part_fixed_by_the_call",
+        "(Ref, Access, Part, part_half) = std.memory;\n\
+         pub Mark = type (p: Part) { pub Mark };\n\
+         peek = function (at: Ref(u64), v: 0 u64, p: Part, mark: Mark(p), access: Access(at, .Init(v), p))\n\
+         \x20   -> (got: u64, access) {\n\
+         \x20   got = at.deref;\n\
+         \x20   (got)\n\
+         };\n\
+         pub f = function (at: Ref(u64), v: 0 u64, access: Access(at, .Init(v))) -> (got: u64, access) {\n\
+         \x20   m: Mark(part_half(1)) = .Mark;\n\
+         \x20   (got) = peek(at, mark = m);\n\
+         \x20   (got)\n\
+         };\n",
+    );
+}
+
+/// An index is a call of `std.memory`, so a file that writes one reaches
+/// that module with no import (`lang.md` 2.9). The edge puts none of its
+/// names in scope: `Ref` written in a type is still an unknown name.
+#[test]
+fn a_file_that_indexes_reaches_memory_with_no_name_in_scope() {
+    accepted_over_the_library(
+        "index_with_no_import",
+        "pub first = function (x: u64) -> u64 {\n\
+         \x20   cells: Array(u64, 2) = [x, 2];\n\
+         \x20   cells[0]\n\
+         };\n",
+    );
+    let codes = lus_testkit::with_big_stack(|| {
+        codes_over_the_library(
+            "index_names_ref",
+            "pub first = function (x: u64, at: Ref(u64)) -> u64 {\n\
+             \x20   cells: Array(u64, 2) = [x, 2];\n\
+             \x20   cells[0]\n\
+             };\n",
+        )
+    });
+    assert_eq!(codes, vec!["LUS1004".to_string()]);
+}
+
+/// A range at an `at_offset`, cut by hand at `k`, is given back whole: the
+/// checker mends the two pieces at the range they were cut from, though no
+/// token covers the array around it (`lang.md` 4.6).
+#[test]
+fn a_range_based_at_an_offset_is_mended_where_it_is_asked() {
+    accepted_over_the_library(
+        "range_mended_at_an_offset",
+        "(Ref, Access, Part, at_offset) = std.memory;\n\
+         memory = std.memory;\n\
+         pub again = tracked function (\n\
+         \x20   T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat, m: Nat, k: Nat, within: Le(k, m),\n\
+         \x20   x: 0 Array(T, m), p: Part,\n\
+         \x20   left: Access(at_offset(at, i, count = m), x, p),\n\
+         ) -> (left) {\n\
+         \x20   (left = front, right = rest) = memory.cut(at = at_offset(at, i, count = m), cells = x, part = p, k = k, access = left);\n\
+         };\n",
+    );
+}
+
+/// After writes at `i` and at `j`, the cell at `i` holds 2 where `i` is `j`
+/// and 1 where it is not: each side holds a value, so the read is full by
+/// cases, a `match` on the split with `.Full` in each branch (`lang.md`
+/// 3.1).
+#[test]
+fn a_read_whose_sides_hold_two_values_is_full() {
+    accepted_over_the_library(
+        "read_of_two_sides",
+        "(Ref, Access) = std.memory;\n\
+         pub two = function (\n\
+         \x20   at: Ref(Array(u64, 4)),\n\
+         \x20   cells: 0 Array(u64, 4),\n\
+         \x20   access: Access(at, cells),\n\
+         \x20   i: u64, j: u64,\n\
+         \x20   ii: Lt(nat(i), 4), jj: Lt(nat(j), 4),\n\
+         ) -> (got: u64, now: 0 Array(u64, 4), access: Access(at, now)) {\n\
+         \x20   mut at[i] = 1;\n\
+         \x20   mut at[j] = 2;\n\
+         \x20   got = at[i];\n\
+         \x20   (got)\n\
+         };\n",
+    );
+}
+
+/// Two indices that are fields of tuples, with their bounds as fields
+/// beside them: the steps of the contents read those bounds as the
+/// hypotheses of a hole are read, through the fields (`lang.md` 3.1), and
+/// the read at `a.i` holds on both sides of `Eq(a.i, b.i)`.
+#[test]
+fn a_bound_in_a_field_is_a_fact_of_the_steps_of_the_contents() {
+    accepted_over_the_library(
+        "bound_in_a_field",
+        "(Ref, Access) = std.memory;\n\
+         pub two = function (\n\
+         \x20   at: Ref(Array(u64, 4)),\n\
+         \x20   cells: 0 Array(u64, 4),\n\
+         \x20   access: Access(at, cells),\n\
+         \x20   a: (i: u64, ok: Lt(nat(i), 4)),\n\
+         \x20   b: (i: u64, ok: Lt(nat(i), 4)),\n\
+         ) -> (got: u64, now: 0 Array(u64, 4), access: Access(at, now)) {\n\
+         \x20   mut at[a.i] = 1;\n\
+         \x20   mut at[b.i] = 1;\n\
+         \x20   got = at[a.i];\n\
+         \x20   (got)\n\
+         };\n",
+    );
+}
+
 /// The access to an array of arrays is given back as it was after a read
 /// inside one of its cells: the cell still holds the value the content was
 /// brought to, so the mend gives the content as it was cut, whether the

@@ -1,0 +1,14 @@
+// A pattern binds the fields of a value held `tracked` at the class the value
+// is held at, not at the class each field declares (lang.md 1.2, 2.4): `n`,
+// declared `*`, is held at `0`. Building the entry again only mentions it,
+// and the `&` uses it where the program runs: an error of usage.
+
+(Ref, Access) = std.memory;
+
+pub Entry = type { pub Entry(n: u64, at: Ref(u64), v: 0 u64, access: Access(at, .Init(v))) };
+
+pub f = function (e: tracked Entry) -> (got: u64, e: tracked Entry) {
+    .Entry(n, at) = e;
+    got = n & 255;   //~ ERROR LUS4001
+    (got, e = .Entry(n, at))
+};

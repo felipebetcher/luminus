@@ -1,0 +1,9 @@
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Le(atomic.time_at(v, n), 3)`, and these numbers break it
+ --> compiler/tests/holes/fail/a_goal_writes_a_definition_of_another_module_behind_it/main.lus:8:66
+  |
+8 | bad: function (v: View, n: Nat) -> Le(atomic.time_at(v, n), 3) = _;   //~ ERROR LUS3001
+  |                                                                  ^
+  = goal: Le(atomic.time_at(v, n), 3)
+  = hypotheses: 
+  = counterexample: atomic.time_at(v, n) = 4
+1 error

@@ -2933,6 +2933,36 @@ fn inside(ctx: &mut Ctx, at: &Value) -> Elab<Inside> {
     })
 }
 
+/// The count of the range at `held`, where it is the range at `asked`
+/// with a count that is another term: one array, starts that 3.1 proves
+/// the same, and counts that do not convert. Such a range is named with the
+/// count its cut left (`lang.md` 3.2). `None` for any other two addresses.
+pub(crate) fn other_count(
+    ctx: &mut Ctx,
+    asked: &Value,
+    held: &Value,
+    origin: Origin,
+) -> Elab<Option<Value>> {
+    let (one, other) = (inside(ctx, asked)?, inside(ctx, held)?);
+    let (Some(wanted), Some(found)) = (&one.count, &other.count) else {
+        return Ok(None);
+    };
+    if !crate::call::converts_as_is(ctx, &one.root, &other.root)?
+        || crate::call::converts_as_is(ctx, wanted, found)?
+    {
+        return Ok(None);
+    }
+    if !crate::call::converts_as_is(ctx, &one.start, &other.start)? {
+        for (low, high) in [(&one.start, &other.start), (&other.start, &one.start)] {
+            let goal = order(ctx, false, low, high)?;
+            if !proved(ctx, &goal, origin)? {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(found.clone()))
+}
+
 /// Whether a goal of `lang.md` 3.1 is proved where the checker stands.
 fn proved(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<bool> {
     Ok(matches!(
@@ -3100,6 +3130,27 @@ pub fn array_move(
                     },
                 }));
             }
+        }
+    }
+    // A range a cut took apart is mended where it is asked, from the pieces
+    // the cut left at it: the array around it may be held by nobody here.
+    let asked_at = written(ctx, at)?;
+    for (token, _, _) in &pieces {
+        let Some(args) = arguments_of(ctx, &token.ty, former, taken.arity())? else {
+            continue;
+        };
+        let Some(address) = args.get(1) else {
+            continue;
+        };
+        let base = match step_of(ctx, &written(ctx, address)?)? {
+            Some(Step::Range { base, .. } | Step::Cell { base, .. }) => written(ctx, &base)?,
+            None => continue,
+        };
+        if asked.steps > 0 && crate::call::converts_as_is(ctx, &base, &asked_at)? {
+            return Ok(Some(Kind::MendArray {
+                taken,
+                at: asked_at,
+            }));
         }
     }
     // No one token covers what is asked: the pieces are mended first.

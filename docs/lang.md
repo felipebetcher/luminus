@@ -2252,8 +2252,12 @@ A pattern of one entry takes one name, `(max) = std.ord;`, as the definition
 
 **The graph.** The graph of modules comes from name resolution, which needs
 no types: a path whose head resolves to a root is an edge from the file to
-the file the path ends in. A module is loaded when it is first reached. A
-module reached while it is still loading is a cycle, and the error lists the
+the file the path ends in. A file that writes a step of section 2.10, an
+index, `.ref`, `.deref`, a string literal or a write to a path, has an edge
+to `std.memory` too, though no path names it: each step is a call of that
+module. That edge puts none of its names in scope, so `Ref` is still named
+by a path or a pattern on the module. A module is loaded when it is first
+reached. A module reached while it is still loading is a cycle, and the error lists the
 modules along it (LUS1003). A file that names itself through its root is a
 cycle of one. A local or a definition named like a root hides it, and the
 path is then a field path, not an edge. There is no rule on where in the
@@ -5264,8 +5268,12 @@ pub Full = 0 type (T: Type, content: Content(T)) {
 
 It is a goal form, and a read asks it with no word (section 2.10). It holds
 when the closure of 3.2 over the content, after the steps above, holds a term
-`.Init(v)`, and `Filled(v)` holds; then `v` is what the read gives. Where no
-step reaches a constructor, the content `content_at(cells, i)` is full when
+`.Init(v)`, and `Filled(v)` holds; then `v` is what the read gives. Where
+the steps split on an equality of indices and each side holds `.Init` of a
+value of its own, it holds when `Filled` holds of each: the proof is the
+`match` of the split, with `.Full` of the value of the side in each branch,
+and the read gives a value of which the equation it states is all that is
+known. Where no step reaches a constructor, the content `content_at(cells, i)` is full when
 `cells` is a list of cells of a type `Array(U, n)`, `Filled` of it holds, and
 3.1 decides `Lt(i, length(cells))`: an array in hand at an index that is not
 known (section 2.10). The proof is `filled_at` of the prelude, which takes the
@@ -8170,7 +8178,8 @@ pub Order = 0 type { pub Relaxed, pub Acquire, pub Release, pub AcquireRelease, 
 
 `order`, `success` and `failure` are keys, `order: const Order` (section
 2.15): the order is closed at every call, and it chooses the instruction. An
-order that its instruction does not admit is an error at the call. Two
+order that its instruction does not admit is an error at the call
+(LUS4026). Two
 functions say what an order has in it:
 
 ```
@@ -9590,6 +9599,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, a binding with a pattern that one constructor fits, a list literal, `x.ref` of a local and the address of a field are not refused. A machine operation in an argument of the instruction is a call that runs (section 4.8). |
 | LUS4025 | a mask or an open invariant is stored | The type of a field of a `type` that mentions a `Mask`, a `RootMask`, an `Above` or an `Opened`. A hole of `NoMask(S)` that fails, as the one `spawn` owes of its state, `invariant.create` of its content and `trade.make` of its kept part: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
+| LUS4026 | an order that its instruction does not admit | The instruction, the order the call gives, and the orders the instruction admits (section 4.10): a load or the `failure` of a compare and exchange at `.Release` or `.AcquireRelease`, a store at `.Acquire` or `.AcquireRelease`, a fence at `.Relaxed`. An order that is a key of the function the call stands in is judged where that function is called. |
 | LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A captured variable whose type `Objective` refutes or does not decide, of any class, is an `In`, an `Acquires`, a `Releases`, or a type that holds one in a field: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
 | LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add` or `seq_fetch_sub` at an address that `cells` lists (section 4.8). |
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |

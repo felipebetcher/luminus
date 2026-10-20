@@ -1,0 +1,8 @@
+// A failed hole writes its goal as every message writes a term: a definition
+// of another module behind the last name of its module (lang.md 2.9). The goal
+// shows `atomic.time_at`, as the source names it, and not a bare `time_at`.
+
+(View) = std.atomic;
+atomic = std.atomic;
+
+bad: function (v: View, n: Nat) -> Le(atomic.time_at(v, n), 3) = _;   //~ ERROR LUS3001
