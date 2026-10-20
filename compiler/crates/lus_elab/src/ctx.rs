@@ -1210,6 +1210,15 @@ impl<'s> Ctx<'s> {
         }
     }
 
+    /// Takes the innermost local out of the program and out of hand: a
+    /// field of a value held at `0` (rule 5 of `lang.md` 1.3, and 2.10).
+    pub fn hold_out_of_hand(&mut self) {
+        if let Some(local) = self.locals.last_mut() {
+            local.in_program = false;
+            local.in_hand = false;
+        }
+    }
+
     /// Marks the innermost local as a constant of that value as written
     /// (`lang.md` 2.15).
     pub fn mark_constant(&mut self, written: Value) {

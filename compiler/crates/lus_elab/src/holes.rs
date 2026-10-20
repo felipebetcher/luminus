@@ -1000,7 +1000,12 @@ impl Decide<'_> {
                     // so it is written again with every unknown solved, and a
                     // fact whose proof still holds one is not read at all.
                     let term = zonk(cx, arity, hypothesis.term)?;
-                    if let Some(unknown) = has_unsolved_meta(cx, term) {
+                    // So is a fact whose type still holds one: what it says
+                    // is not known yet (`lang.md` 4.6).
+                    let stated = zonk(cx, arity, hypothesis.ty)?;
+                    let unknown =
+                        has_unsolved_meta(cx, term).or_else(|| has_unsolved_meta(cx, stated));
+                    if let Some(unknown) = unknown {
                         scope.set_aside.push(SetAside {
                             hypothesis: hypothesis.text.clone(),
                             unknown,
@@ -5139,7 +5144,8 @@ fn unfolded(cx: &mut Cx, depth: Lvl, unfold: &Env, value: &Value) -> Result<Term
 /// The first unknown a goal closed over `arity` binders reads: one in the
 /// goal itself, or in the type of a binder the goal mentions, or of one
 /// that such a type mentions in turn. The type of a binder nothing reads
-/// does not hold the goal back.
+/// does not hold the goal back, and a hypothesis that mentions an unknown
+/// is set aside where it is read.
 fn unknown_read(cx: &Cx, closed: TermId, arity: u32) -> Result<Option<MetaId>, CoreError> {
     let (types, goal) = match (arity, cx.store().term(closed)) {
         (0, _) => (Vec::new(), closed),
@@ -5158,6 +5164,7 @@ fn unknown_read(cx: &Cx, closed: TermId, arity: u32) -> Result<Option<MetaId>, C
         .into_iter()
         .filter_map(|ix| level_of(depth, ix))
         .collect();
+
     let mut read = BTreeSet::new();
     while let Some(level) = todo.pop() {
         if !read.insert(level) {

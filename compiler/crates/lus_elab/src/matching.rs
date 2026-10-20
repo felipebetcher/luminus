@@ -1647,8 +1647,8 @@ pub(crate) fn open_token(
     };
     let depth = ctx.depth();
     let path = path_chain(ctx, scrutinee, depth, 0);
-    // A field of a value held at `0` is held at `0` too, and is no name in
-    // hand (rule 5 of `lang.md` 1.3, and 2.10).
+    // A field of a value held at `0` is no name in hand (rule 5 of
+    // `lang.md` 1.3, and 2.10). A token in it stays the token it is.
     let erased = match &path {
         Some((root, _)) => ctx.local_at(*root).is_some_and(held_at_zero),
         None => ctx.stands_erased(),
@@ -1682,11 +1682,10 @@ pub(crate) fn open_token(
             let field_ty = ctx.eval_in(&env, binder.ty)?;
             let field = ctx.text_of(binder.name);
             let name = ctx.made_name(&format!("{text}.{field}"));
-            let mark = match erased {
-                true => Mark::Erased,
-                false => binder.mark_shim(),
-            };
-            let level = ctx.push_bound(None, name, field_ty.clone(), Some(mark));
+            let level = ctx.push_bound(None, name, field_ty.clone(), Some(binder.mark_shim()));
+            if erased {
+                ctx.hold_out_of_hand();
+            }
             ctx.set_anonymous(Anonymous::Pattern {
                 field: binder.name,
                 at: loc,
@@ -1804,9 +1803,9 @@ pub(crate) fn checker_branch<T>(
     let params: Vec<Value> = applied.iter().take(arity).cloned().collect();
     let indices: Vec<Value> = applied.iter().skip(arity).cloned().collect();
     let text = ctx.text_of(local.name);
-    // A field of a value held at `0` is held at `0` too, and is no name in
-    // hand (rule 5 of `lang.md` 1.3, and 2.10): nothing says its cells are
-    // full.
+    // A field of a value held at `0` is no name in hand (rule 5 of
+    // `lang.md` 1.3, and 2.10): nothing says its cells are full. A token in
+    // it stays the token it is.
     let erased = held_at_zero(&local);
     let here = ctx.locals_len();
     let defs = ctx.cx().def_count();
@@ -1820,11 +1819,10 @@ pub(crate) fn checker_branch<T>(
             let field_ty = ctx.eval_in(&env, binder.ty)?;
             let field = ctx.text_of(binder.name);
             let name = ctx.made_name(&format!("{text}.{field}"));
-            let mark = match erased {
-                true => Some(Mark::Erased),
-                false => Some(binder.mark_shim()),
-            };
-            let level = ctx.push_bound(None, name, field_ty, mark);
+            let level = ctx.push_bound(None, name, field_ty, Some(binder.mark_shim()));
+            if erased {
+                ctx.hold_out_of_hand();
+            }
             let field_value = Value::var(level);
             env = env.push(field_value.clone());
             values.push(field_value);
@@ -3191,13 +3189,12 @@ fn open_fields(
             BoundAs::Variable(sym, name) => (sym, name),
             BoundAs::Nested(_) => (None, ctx.no_name()),
         };
-        // A field of a value held at `0` is held at `0` too (rule 5 of
+        let level = ctx.push_bound(sym, name, ty.clone(), Some(binder.mark_shim()));
+        // A field of a value held at `0` is no name in hand (rule 5 of
         // `lang.md` 1.3, and 2.10).
-        let mark = match erased {
-            true => Mark::Erased,
-            false => binder.mark_shim(),
-        };
-        let level = ctx.push_bound(sym, name, ty.clone(), Some(mark));
+        if erased {
+            ctx.hold_out_of_hand();
+        }
         // A field matched with `_` or left out is still a fact a hole reads
         // (`lang.md` 3.1), named by where the pattern is.
         if let BoundAs::Variable(None, _) = &bound {
