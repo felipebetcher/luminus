@@ -8829,8 +8829,11 @@ definition and every tracked function. After that:
   a call that enters the cycle copies the array into a new slot and makes
   the others, and a tail call writes the next value into the slot of the
   function it goes to, as a loop does. Where a function of the cycle has a
-  `Type` binder or a key, an argument of a tail call to another function of
-  it holds none (LUS9001). A thread gives one back in its block: the entry
+  `Type` binder or a key, each instance is a function of its own (section
+  2.15), and the other functions an instance takes the slots of are the
+  instances it reaches by tail calls, at whatever type arguments: the
+  program is walked once to meet them, and lowered with them known. A
+  thread gives one back in its block: the entry
   passes the place of the result there as the slot, and `join` copies it
   into a new slot before it frees the block; `spawn` copies one of the
   state into the block, where the thread reads it. A constant that holds one

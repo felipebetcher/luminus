@@ -1,0 +1,46 @@
+// A call in tail position inside a recursion cycle with a `Type` binder
+// writes a held array the same way as in a cycle with none (lang.md 5).
+// Each instance is a function of its own, and it takes the slots of the
+// instances it reaches by calls in tail position: `ping` at `u64` takes
+// those of `pong` at `u64`, and `ping` at `u32` those of `pong` at `u32`.
+// `swap` reaches itself at its two type arguments the other way round, a
+// function of its own too, whose slot it takes the same way.
+
+(Host, puts) = std.effects;
+
+ping: function (T: * Type, seed: T, values: Array(T, 5000), n: u64, fuel: Acc(Lt, nat(n))) -> T;
+pong: function (T: * Type, seed: T, values: Array(T, 6000), n: u64, fuel: Acc(Lt, nat(n))) -> T;
+
+ping = function (T: * Type, seed: T, values: Array(T, 5000), n: u64, fuel: Acc(Lt, nat(n))) -> T {
+    match n == 0 {
+        .Yes { values[4999] }
+        .No { pong(seed, values = [seed; 6000], n = n - 1, fuel = fuel.below(_)) }
+    }
+};
+
+pong = function (T: * Type, seed: T, values: Array(T, 6000), n: u64, fuel: Acc(Lt, nat(n))) -> T {
+    match n == 0 {
+        .Yes { values[5999] }
+        .No { ping(seed, values = [seed; 5000], n = n - 1, fuel = fuel.below(_)) }
+    }
+};
+
+swap: function (A: * Type, B: * Type, values: Array(A, 5000), other: B, n: u64, fuel: Acc(Lt, nat(n))) -> u64;
+
+swap = function (A: * Type, B: * Type, values: Array(A, 5000), other: B, n: u64, fuel: Acc(Lt, nat(n))) -> u64 {
+    match n == 0 {
+        .Yes { n }
+        .No { swap(values = [other; 5000], other = values[0], n = n - 1, fuel = fuel.below(_)) }
+    }
+};
+
+main = function (host: Host) -> (host) {
+    wide: u64 = ping(seed = 7, values = [7; 5000], n = 4, fuel = wf_nat());
+    match wide == 7 { .Yes { puts(text = "a jump between two instances at u64 writes their slots"); } .No { puts(text = "the instances at u64 are wrong"); } };
+    narrow: u32 = ping(seed = 3, values = [3; 5000], n = 3, fuel = wf_nat());
+    match narrow == 3 { .Yes { puts(text = "and at u32 their own"); } .No { puts(text = "the instances at u32 are wrong"); } };
+    one: u64 = 1;
+    two: u32 = 2;
+    swapped: u64 = swap(values = [one; 5000], other = two, n = 5, fuel = wf_nat());
+    match swapped == 0 { .Yes { puts(text = "a jump to the same function at other type arguments writes its slot"); } .No { puts(text = "the swap is wrong"); } };
+};
