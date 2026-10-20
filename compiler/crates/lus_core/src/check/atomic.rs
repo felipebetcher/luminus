@@ -575,8 +575,9 @@ impl Follow<'_> {
         Ok(())
     }
 
-    /// A loop runs where it is written, and so does a local function of no
-    /// binder (`lang.md` 2.5). Any other local function is a function value.
+    /// A loop runs where it is written (`lang.md` 2.14). A local function is
+    /// a function value, of no binder too: it waits for its `()` (`lang.md`
+    /// 2.3), and its body runs where it is called.
     fn fix(&mut self, id: FixId, open: &mut Held, rec: u32) -> Result<(), CoreError> {
         let seen = self.seen;
         let Some(origin) = seen.fixes.get(&id).copied() else {
@@ -586,9 +587,6 @@ impl Follow<'_> {
         match data.kind {
             FixKind::Loop => {
                 self.refuse(open, origin, LOOP);
-                self.term(data.body, open, rec)
-            }
-            FixKind::Function if self.cx.store().telescope_len(data.telescope) == 0 => {
                 self.term(data.body, open, rec)
             }
             FixKind::Function => self.function(data.body, rec),

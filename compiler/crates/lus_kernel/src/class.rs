@@ -464,6 +464,25 @@ pub fn kind_of_function(
         .map(Some)
 }
 
+/// The kind of the type of the global `id`, as [`kind_of_function`] finds
+/// it. The type is closed, so the kind is found once, in the empty context.
+pub fn kind_of_global(
+    kernel: &mut Kernel,
+    id: GlobalId,
+    at: Origin,
+) -> Result<Option<Kind>, Refusal> {
+    if let Some(&known) = kernel.function_kinds.get(&id) {
+        return Ok(known);
+    }
+    let Some(decl) = kernel.signature.global(id).copied() else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let ty = crate::eval::eval(kernel, &Env::new(), decl.ty)?;
+    let kind = kind_of_function(kernel, &Context::new(), &ty)?;
+    kernel.function_kinds.insert(id, kind);
+    Ok(kind)
+}
+
 /// True when the function type `ty`, written `0 function`, would be erased
 /// with nothing written: the mark says what the result says already
 /// (`lang.md` 1.2).

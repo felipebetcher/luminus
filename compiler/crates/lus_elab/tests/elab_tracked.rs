@@ -294,6 +294,22 @@ fn a_tracked_binder_at_a_copyable_instance_only_mentions_the_value() {
     );
 }
 
+/// A field of a result written `tracked` is read at each instance as a
+/// binder is (`lang.md` 1.2): where its type is of class `*`, it holds the
+/// value at `0`. So the call leaves no token, and `y` is still in hand
+/// after it.
+#[test]
+fn a_tracked_result_field_at_a_copyable_instance_leaves_no_token() {
+    accepted(
+        "a_tracked_result_field_at_a_copyable_instance_leaves_no_token",
+        "keep = tracked function (T: Type, x: tracked T) -> (x: tracked T) { };\n\
+         copyable = function (y: 1 u64) -> u64 {\n\
+         \x20   keep(T = u64, x = y);\n\
+         \x20   y\n\
+         };\n",
+    );
+}
+
 /// `1` on a type of a class not known is checked at each instance: there
 /// the type is in the program (`lang.md` 1.2), and a token or an erased
 /// value is LUS2019 at the call.
