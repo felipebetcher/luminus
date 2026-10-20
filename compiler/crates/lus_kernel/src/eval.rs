@@ -742,6 +742,21 @@ pub fn binders(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<Vec
     Ok(all)
 }
 
+/// The declared type of the global `id`, evaluated. The type is closed and
+/// the signature never changes, so it is evaluated once for the run and the
+/// same value is given at every mention.
+pub fn declared_type(kernel: &mut Kernel, id: GlobalId, at: Origin) -> Result<Value, Refusal> {
+    if let Some(known) = kernel.declared_types.get(&id) {
+        return Ok(known.clone());
+    }
+    let Some(decl) = kernel.signature.global(id).copied() else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let ty = eval(kernel, &Env::new(), decl.ty)?;
+    kernel.declared_types.insert(id, ty.clone());
+    Ok(ty)
+}
+
 /// How many binders a telescope has, its second part included, as
 /// [`binders`] gives them, without making the list.
 pub fn binder_count(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<usize, Refusal> {

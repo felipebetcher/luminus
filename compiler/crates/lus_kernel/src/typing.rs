@@ -481,10 +481,7 @@ pub(crate) fn checked_type(
             Some(local) => Ok(local.ty.clone()),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
-        Term::Global(id) => match kernel.signature.global(id) {
-            Some(decl) => eval(kernel, &Env::new(), decl.ty),
-            None => Err(kernel.refuse(at, Why::Malformed)),
-        },
+        Term::Global(id) => eval::declared_type(kernel, id, at),
         Term::App(fun, args) => {
             let fun_ty = match store.term(fun) {
                 // A bare constructor or type former is typed without a
@@ -1133,7 +1130,7 @@ pub(crate) fn global_type(kernel: &mut Kernel, id: GlobalId, at: Origin) -> Resu
     if decl.kind == GlobalKind::Def && decl.body.is_none() {
         return Err(kernel.refuse(at, Why::NoBody));
     }
-    eval(kernel, &Env::new(), decl.ty)
+    eval::declared_type(kernel, id, at)
 }
 
 /// The `Pi` of a type former's parameters and indices to `Type` at its level,
