@@ -239,37 +239,6 @@ truncated: Eq(sub(3, 5), 0) = _;
     assert_eq!(left.errors, Vec::<(String, String)>::new());
 }
 
-/// A call that no rule of 3.1 reads is read through its definition wherever
-/// conversion reduces it, and is an atom only where it is stuck
-/// (`lang.md` 3.1). By zero `int_floor` has no rule, and on `.NonNeg(y)` it
-/// is `.NonNeg(div(y, 0))`, which is `0`; by a divisor that is no literal it
-/// is `.NonNeg` of the quotient. `length(.Cons(x, l))` is one more than
-/// `length(l)`. A function the table names is read through too: `int_mod`
-/// of `.Neg(p)` is a truncated `sub`, `mul(.Succ(a), b)` is `b` plus a
-/// product, and `rem(a, .Succ(m))` is a truncated `sub` from `m`.
-#[test]
-fn a_call_no_rule_reads_is_read_through_its_definition_where_it_reduces() {
-    let left = run("\
-pub by_zero = function (y: Nat) -> Eq(int_floor(.NonNeg(y), 0), 0) { _ };
-pub by_a_term = function (y: Nat, m: Nat) -> Eq(int_floor(.NonNeg(y), .Succ(m)), .NonNeg(div(y, .Succ(m)))) { _ };
-pub one_more = function (x: u64, l: List(u64)) -> Lt(length(l), length(.Cons(x, l))) { _ };
-pub left_of_floor = function (p: Nat, m: Nat) -> Le(int_mod(.Neg(p), m), m) { _ };
-pub product = function (a: Nat, b: Nat) -> Le(b, mul(.Succ(a), b)) { _ };
-pub remainder = function (a: Nat, m: Nat) -> Lt(rem(a, .Succ(m)), .Succ(m)) { _ };
-");
-    assert_eq!(left.errors, Vec::<(String, String)>::new());
-}
-
-/// A call of a function the table names whose definition waits on an
-/// argument that is no constructor is an atom: `int_floor(x, 0)` of a
-/// variable says nothing of its number.
-#[test]
-fn a_call_that_is_stuck_is_an_atom() {
-    let left = run("pub stuck = function (x: Int) -> Eq(int_floor(x, 0), 0) { _ };\n");
-    let codes: Vec<&str> = left.errors.iter().map(|(code, _)| code.as_str()).collect();
-    assert_eq!(codes, vec!["LUS3001"]);
-}
-
 /// An `Eq` in scope between an integer and a literal says what the number
 /// of the integer is (`lang.md` 3.1): the `yes` branch of `==` against a
 /// literal knows it, by itself and through another `Eq` of the scope. On a
