@@ -544,6 +544,38 @@ pub probe = function (i: u64) -> u64 {
     snapshot(&snapshot_path("set_aside.txt"), &out.answers());
 }
 
+/// `made` is bound by a call that is no term, and its type holds the unknown
+/// `T` until line 10 fixes it. The goals at lines 8 and 9 do not mention it
+/// (`lang.md` 4.6): each is proved from `same`, with `made` set aside, and
+/// the read at line 9 finds the access to `b`.
+const UNDER_AN_UNKNOWN_BINDER: &str = "\
+(Host) = std.effects;
+(Ref, Access) = std.memory;
+pub extern fresh: function (T: Type, host: Host) -> (host, made: Option(T));
+pub extern keep: function (o: Option(u64)) -> u64;
+pub probe = function (host: Host, at: Ref(u64), b: Ref(u64), same: Eq(at, b), v: 0 u64,
+                      access: Access(b, .Init(v))) -> (host, got: u64, access) {
+    (made) = fresh();
+    back: Eq(b, at) = _;
+    got = at.deref;
+    kept = keep(o = made);
+    (got)
+};
+";
+
+#[test]
+fn a_goal_that_does_not_mention_the_unknown_of_a_binder_is_proved_without_it() {
+    let out = run(UNDER_AN_UNKNOWN_BINDER);
+    assert_eq!(out.errors(), Vec::<String>::new());
+    assert_eq!(out.proved_at(8).term, "sym(Ref(u64), #14, #13, #12)");
+}
+
+#[test]
+fn a_read_under_a_binder_whose_type_is_not_known_yet_finds_its_access() {
+    let out = run_with(UNDER_AN_UNKNOWN_BINDER, false, None);
+    assert_eq!(out.errors(), Vec::<String>::new());
+}
+
 // ---- in place and at the end -------------------------------------------------
 
 #[test]

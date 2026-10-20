@@ -651,21 +651,14 @@ pub(crate) fn arguments_of(
 
 /// The type of a built-in form of memory where the checker stands.
 fn form_type(ctx: &mut Ctx, form: Form) -> Elab<Value> {
-    let mut locals = ctx.scope_locals();
-    let (cx, levels) = ctx.core_mut();
-    lus_core::check::tokens::form_type(cx, levels, &mut locals, form, 0)?
-        .map_err(|_| ElabError::Core(CoreError::Malformed))
+    form_judged(ctx, form)?.map_err(|_| ElabError::Core(CoreError::Malformed))
 }
 
-/// The same, and with a refusal for a part the equation between two parts
-/// that would let the form through.
-pub(crate) fn form_type_owing(
-    ctx: &mut Ctx,
-    form: Form,
-) -> Elab<lus_core::check::tokens::JudgedOwing> {
+/// The same, or why the core refuses the form there.
+pub(crate) fn form_judged(ctx: &mut Ctx, form: Form) -> Elab<lus_core::check::tokens::Judged> {
     let mut locals = ctx.scope_locals();
     let (cx, levels) = ctx.core_mut();
-    Ok(lus_core::check::tokens::form_type_owing(
+    Ok(lus_core::check::tokens::form_type(
         cx,
         levels,
         &mut locals,

@@ -1,0 +1,10 @@
+error[LUS9002]: a term is too deep for the checker: a limit of the checker kept this hole from reading what it needs: the goal is neither proved nor refuted
+  --> compiler/tests/holes/fail/a_constructor_past_the_limit_decides_nothing/main.lus:21:5
+   |
+21 |     _   //~ ERROR LUS9002
+   |     ^
+   = left: a
+   = right: b
+note: the fields of an equation between constructors were not read: a hole takes apart 64 such equations
+  --> compiler/tests/holes/fail/a_constructor_past_the_limit_decides_nothing/main.lus:21:5
+1 error

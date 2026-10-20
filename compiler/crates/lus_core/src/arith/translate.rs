@@ -160,10 +160,39 @@ pub fn translate(
     goal: &Value,
     hypotheses: &[(TermId, Value)],
 ) -> Result<Result<Translated, NotInFragment>, CoreError> {
-    let mut run = Translation::new(cx, levels, depth);
+    translate_kept(
+        cx,
+        levels,
+        depth,
+        goal,
+        hypotheses,
+        (&mut Kept::default(), 0),
+    )
+}
+
+/// [`translate`], going on from the reading `kept` holds of the first
+/// hypotheses, and leaving in it the reading of the first `keep` of them.
+///
+/// The caller vouches that `kept` was read from the first `kept.read()`
+/// hypotheses of this list, the same values, and that no unknown in them
+/// was solved since. A reading made at another depth is dropped, and so is
+/// what it holds past `keep`. The problem is the one [`translate`] reads:
+/// the kept reading is where reading the same hypotheses again would come
+/// to, so each hypothesis is read once (`lang.md` 3.1).
+pub fn translate_kept(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    goal: &Value,
+    hypotheses: &[(TermId, Value)],
+    (kept, keep): (&mut Kept, usize),
+) -> Result<Result<Translated, NotInFragment>, CoreError> {
+    let mut run = Translation::resume(cx, levels, depth, kept, keep);
     // The hypotheses come first so that the facts of the problem are read in
     // the order the scope was written, and the negated goal is what is left.
-    run.read_hypotheses(cx, hypotheses)?;
+    run.read_hypotheses(cx, hypotheses, keep)?;
+    *kept = run.kept();
+    run.read_hypotheses(cx, hypotheses, hypotheses.len())?;
     let first = count(run.facts.len())?;
     let Some(read) = run.read_prop(cx, goal)? else {
         return Ok(Err(NotInFragment::Goal(why_not(cx, &run.builtins, goal)?)));
@@ -189,10 +218,88 @@ pub fn translate_empty(
     depth: Lvl,
     hypotheses: &[(TermId, Value)],
 ) -> Result<Translated, CoreError> {
-    let mut run = Translation::new(cx, levels, depth);
-    run.read_hypotheses(cx, hypotheses)?;
+    translate_empty_kept(cx, levels, depth, hypotheses, (&mut Kept::default(), 0))
+}
+
+/// [`translate_empty`], going on from a kept reading of the first
+/// hypotheses as [`translate_kept`] does.
+pub fn translate_empty_kept(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    hypotheses: &[(TermId, Value)],
+    (kept, keep): (&mut Kept, usize),
+) -> Result<Translated, CoreError> {
+    let mut run = Translation::resume(cx, levels, depth, kept, keep);
+    run.read_hypotheses(cx, hypotheses, keep)?;
+    *kept = run.kept();
+    run.read_hypotheses(cx, hypotheses, hypotheses.len())?;
     run.state_built_in()?;
     run.finish()
+}
+
+/// The reading of the first hypotheses of a list, kept so that a goal read
+/// under the same hypotheses, or under those and more after them, reads only
+/// what is new. It is the state of the reading once those hypotheses are
+/// read, with what each of them added, so that it can be cut back to fewer.
+#[derive(Clone, Default)]
+pub struct Kept {
+    /// How many binders every value stands under, once something is read.
+    depth: Option<Lvl>,
+    named: Vec<Named>,
+    facts: Vec<Linear>,
+    strict: BTreeSet<u32>,
+    from_each: Vec<Option<u32>>,
+    differ: Vec<Linear>,
+    differ_from: Vec<Option<u32>>,
+    guarded: Vec<Guarded>,
+    guarded_from: BTreeMap<u32, u32>,
+    /// For each hypothesis read, how long each list was before it.
+    marks: Vec<Mark>,
+    /// The bound an unknown had before a later hypothesis met it again and
+    /// narrowed it, in the order of the changes.
+    narrowed: Vec<(usize, Option<Width>)>,
+}
+
+/// How long each list of a reading was before one hypothesis was read.
+#[derive(Clone, Copy, Default)]
+struct Mark {
+    named: usize,
+    facts: usize,
+    differ: usize,
+    guarded: usize,
+    narrowed: usize,
+}
+
+impl Kept {
+    /// How many hypotheses it read.
+    pub fn read(&self) -> usize {
+        self.marks.len()
+    }
+
+    /// Cuts the reading back to its first `count` hypotheses: what is left
+    /// is what reading those alone gives.
+    pub fn truncate(&mut self, count: usize) {
+        let Some(mark) = self.marks.get(count).copied() else {
+            return;
+        };
+        let undone: Vec<(usize, Option<Width>)> = self.narrowed.drain(mark.narrowed..).collect();
+        for (at, was) in undone.into_iter().rev() {
+            if let Some(named) = self.named.get_mut(at) {
+                named.bounded = was;
+            }
+        }
+        self.named.truncate(mark.named);
+        self.facts.truncate(mark.facts);
+        self.from_each.truncate(mark.facts);
+        self.strict.retain(|at| (*at as usize) < mark.facts);
+        self.differ.truncate(mark.differ);
+        self.differ_from.truncate(mark.differ);
+        self.guarded.truncate(mark.guarded);
+        self.guarded_from
+            .retain(|at, _| (*at as usize) < mark.guarded);
+        self.marks.truncate(count);
+    }
 }
 
 /// The hypotheses in scope as a problem, with terms read after them: each
@@ -216,7 +323,7 @@ pub fn translate_terms(
     terms: &[Value],
 ) -> Result<Option<(Translated, Vec<Reading>)>, CoreError> {
     let mut run = Translation::new(cx, levels, depth);
-    run.read_hypotheses(cx, hypotheses)?;
+    run.read_hypotheses(cx, hypotheses, hypotheses.len())?;
     let mut readings = Vec::with_capacity(terms.len());
     for prop in terms {
         let Some(read) = run.read_prop(cx, prop)? else {
@@ -361,6 +468,7 @@ impl Kind {
 }
 
 /// One unknown: what it names, and what says two of them are the same.
+#[derive(Clone)]
 struct Named {
     /// Which rule made it.
     kind: Kind,
@@ -405,6 +513,10 @@ struct Translation<'a> {
     /// The levels of the run, where comparing two atoms records what its
     /// answer rests on.
     levels: &'a mut LevelGraph,
+    /// For each hypothesis read, how long each list was before it.
+    marks: Vec<Mark>,
+    /// The bound an unknown had before a later hypothesis narrowed it.
+    narrowed: Vec<(usize, Option<Width>)>,
 }
 
 impl<'a> Translation<'a> {
@@ -422,6 +534,53 @@ impl<'a> Translation<'a> {
             guarded_from: BTreeMap::new(),
             from: None,
             levels,
+            marks: Vec::new(),
+            narrowed: Vec::new(),
+        }
+    }
+
+    /// A reading that goes on from a kept one, which it takes. A reading
+    /// at another depth is not taken, and nothing past `keep` hypotheses is.
+    fn resume(
+        cx: &Cx,
+        levels: &'a mut LevelGraph,
+        depth: Lvl,
+        kept: &mut Kept,
+        keep: usize,
+    ) -> Translation<'a> {
+        let mut run = Translation::new(cx, levels, depth);
+        let mut kept = std::mem::take(kept);
+        if kept.depth != Some(depth) {
+            return run;
+        }
+        kept.truncate(keep);
+        run.named = kept.named;
+        run.facts = kept.facts;
+        run.strict = kept.strict;
+        run.from_each = kept.from_each;
+        run.differ = kept.differ;
+        run.differ_from = kept.differ_from;
+        run.guarded = kept.guarded;
+        run.guarded_from = kept.guarded_from;
+        run.marks = kept.marks;
+        run.narrowed = kept.narrowed;
+        run
+    }
+
+    /// The reading so far, to go on from.
+    fn kept(&self) -> Kept {
+        Kept {
+            depth: Some(self.depth),
+            named: self.named.clone(),
+            facts: self.facts.clone(),
+            strict: self.strict.clone(),
+            from_each: self.from_each.clone(),
+            differ: self.differ.clone(),
+            differ_from: self.differ_from.clone(),
+            guarded: self.guarded.clone(),
+            guarded_from: self.guarded_from.clone(),
+            marks: self.marks.clone(),
+            narrowed: self.narrowed.clone(),
         }
     }
 
@@ -471,14 +630,24 @@ impl<'a> Translation<'a> {
         })
     }
 
-    /// States every hypothesis of a goal form, in the order of the scope, each
-    /// fact marked with the hypothesis it came from.
+    /// States every hypothesis of a goal form that is not read yet, up to
+    /// the first `upto`, in the order of the scope, each fact marked with
+    /// the hypothesis it came from.
     fn read_hypotheses(
         &mut self,
         cx: &mut Cx,
         hypotheses: &[(TermId, Value)],
+        upto: usize,
     ) -> Result<(), CoreError> {
-        for (at, (_, ty)) in hypotheses.iter().enumerate() {
+        let from = self.marks.len();
+        for (at, (_, ty)) in hypotheses.iter().enumerate().take(upto).skip(from) {
+            self.marks.push(Mark {
+                named: self.named.len(),
+                facts: self.facts.len(),
+                differ: self.differ.len(),
+                guarded: self.guarded.len(),
+                narrowed: self.narrowed.len(),
+            });
             let at = u32::try_from(at).map_err(|_| CoreError::TooDeep)?;
             let Some(read) = self.read_prop(cx, ty)? else {
                 // A function type from one goal form to another is a
@@ -1285,6 +1454,7 @@ impl<'a> Translation<'a> {
                     _ => None,
                 };
                 if let Some(named) = self.named.get_mut(at) {
+                    self.narrowed.push((at, named.bounded));
                     named.bounded = match (named.bounded, bounded) {
                         (Some(one), Some(other)) => Some(one.min(other)),
                         (one, other) => one.or(other),

@@ -120,8 +120,10 @@ position, and a position **runs**, **is tracked** or **is erased**:
 
 A use in an erased position counts 0. A use in a position that runs or is
 tracked counts 1. A variable that flows into a binder held at `*` is counted
-`*` there (section 2.7). Counts add across the body and multiply by the
-position:
+`*` there (section 2.7). The result of a function is no binder: a use as the
+result counts 1 whatever its class, and so does a use as a field of the
+tuple written as the result (section 1.2). Counts add across the body and
+multiply by the position:
 
 ```
  +  | 0  1  *          x  | 0  1  *
@@ -218,6 +220,19 @@ is an error: `Option(0 Thread(R))` is written `0 Option(Thread(R))`. At the
 head of a result `0` and `tracked` are errors too: `0 function` and `tracked
 function` say that. A field of a result tuple takes a mark as any binder
 does.
+
+The fields of the tuple written as the result of a function, the value its
+body ends in at an exit, stand where the result stands. The result leaves the function, and what it holds is the
+caller's, at the class of the result (section 4.4). So a field in the
+program counts 1 there, as the result does, whatever its class:
+`function (v: 1 u64) -> (out: u64) { (out = v) }` uses `v` once, as
+`function (v: 1 u64) -> u64 { v }` does. A field of class `0` is erased
+there, a `tracked` one is counted once, and the fields of the result of a
+tracked function are held as below. A loop is a function (section 2.14), and
+a tuple it exits with is its result. Any other value built in the body holds
+its fields at their classes, a constructor or a tuple inside the result
+too: `function (v: 1 u64) -> Option(u64) { .Some(value = v) }` copies `v`
+into a field held at `*`, and uses it more than once (LUS4001).
 
 A mark before `Type`, `type` or `function` is not a mark of a binder. It
 selects a set of types (rule 2 of 1.3), states the class of a `type`
@@ -423,7 +438,14 @@ position that runs or is tracked is reported at the mention (LUS4002).
    declared `tracked`, `x: tracked T`, is one whatever `T` is, `T: Type`
    included: the mark says that it is used once. A
    definition is an **action** when its type is such a type, or when its
-   body calls an action or binds a local with an address (section 2.10). A
+   body mentions an action where it runs or binds a local with an address
+   (section 2.10). A mention is enough, a call is not needed:
+   `twice(f = boxed, n = a)` hands `boxed` to `twice`, which calls it, as
+   `apply(spin)` hands on what may not end (section 2.8). A mention runs
+   unless it stands in an erased position (section 1.1): a type, an
+   argument for a binder held at `0`, the value of a binding written `0`.
+   The name of a definition given as a field of a constructor or a tuple is
+   held there and runs nothing, as in an instance of a trait (below). A
    call under `const` is not in the body: the checker runs it, and the body
    holds its value form (section 2.15). A
    binder or a result of a type that is not known to be used once makes no
@@ -4156,11 +4178,29 @@ fit", "stuck at `div_exact`, whose divisor is zero". That is the one error: the
 hole of the operation, which would show the same fault with the same numbers,
 is not reported beside it. The evaluation has a limit
 of 10,000,000 steps, and a `const` cut short there is a limit of the compiler,
-not of the language (LUS9005). A cell of an array that is built, read or
-written whole is a step, at every depth of an array of arrays, and so is a
-cell that `move_array` moves. An allocation of empty cells builds no value and
-is one step: the checker's memory (below) is bounded, and a `const` that asks
-for more is cut short the same way.
+not of the language (LUS9005). The checker and the kernel that checks it
+again (LUS7001) count the same steps. One step is each of these:
+
+- a function or a loop called on its arguments, a global unfolded, a `match`
+  that takes a branch, a projection;
+- a call of an `extern` that has an equation there: an operation of
+  `machine.lus` on its literals, `checker_heap`, `close_checker_heap`, an
+  allocator, `free`, `index`, `slice`, `move_array`, and a read or a write
+  of a cell. An allocation of empty cells builds no value, so it is that one
+  step;
+- each cell of an array that `[a, b, c]` or `[e; n]` builds, and each cell of
+  an array that a read or a write moves: the array read or written whole, or
+  the element at an index when it is an array. In an array of arrays each
+  cell of each element counts too. Each cell that `move_array` moves is one
+  step, whatever it holds: its content moves as it is, and is not read;
+- the cell of a local made, and the same cell ended.
+
+Nothing else is a step: building a constructor or a tuple, binding a value,
+reading a variable, and a call of a tracked function, which runs nothing. A
+call that is no term runs where it is written, in the order of its block,
+whatever its binder, a binder at `0` too, so its steps are counted there. The
+checker's memory (below) is bounded as well: a `const` that asks for more is
+cut short the same way.
 
 **In code that runs.** A value of `const T` that code that runs receives is
 materialized, and the code receives the value form:
@@ -4711,12 +4751,21 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   4.6); and the hypotheses of each branch: its `Eq(e, .C(fields))` and the
   index equations that unification left open (section 2.6).
 
-  The compiler reads at most 128 hypotheses for one hole, in the order of
-  the scope, and the fields of a record at most three deep. Both are limits
-  of the compiler, not of the language. A hypothesis that is not read can
-  only leave a goal undecided, never decide one that does not hold. A hole
-  that fails where a limit was met says so in a note (section 8): its
-  counterexample may break a hypothesis that was not read.
+  Every hypothesis in scope is read, however many there are: a hole sets
+  no bound on them. The compiler has two limits here, limits of the
+  compiler and not of the language. It reads the fields of a record at most
+  three deep, since a type may hold itself at other indices and a path into
+  it would have no end. That limit bites where a field it did not read is
+  of a goal form, or is a record whose fields could be, at any depth: a
+  record met again inside itself counts as one that could. And it reads no
+  value that computes deeper than the checker goes (LUS9002): the closure
+  of 3.2 leaves such a value out, and the reading modulo evaluation
+  (below) does not make such a call equal to a value. A limit never answers
+  that a goal does not hold. A goal proved from what was read holds, since
+  a proof from fewer facts is a proof. A goal not proved where a limit bit
+  is not decided: the error is LUS9002, with a note for each limit, and no
+  counterexample, which might break what the limit kept from the reading
+  (section 8).
 
   The steps of the contents (below) are hypotheses too. For each `content_at`
   and each `length` of a content that the goal or a hypothesis of the scope
@@ -4751,7 +4800,30 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   scope, `Eq(nat(a), nat(b))` is one. An `int(x)` of a signed type counts as
   an atom of type `Int` here. The pairs are taken in the order of the number
   of `s`, then of `t`. The two atoms stay two unknowns, and the hypothesis is
-  the two facts of an `Eq`. The problem is then read again with them, and
+  the two facts of an `Eq`.
+
+  The same group then has the atoms that are values. For them the closure is
+  read modulo evaluation. A call whose arguments the closure proves equal to
+  terms written with a constructor or a literal is equal to the call on
+  those terms, by congruence. Where the call on them computes to a closed
+  value, the closure makes the call equal to that value. A closed value is
+  written with constructors and literals and names no local, and only the
+  call has to be closed: `length([x, 2])` is `2`. An argument is replaced
+  only at a position where 3.2 takes congruence, and a field `e.f` is a call
+  of one argument. What a call is made equal to is read again, so with `a`
+  equal to `[1, 2]` and `b` to `[3]`, `append(a, b)` is `[1, 2, 3]` and
+  `length(append(a, b))` is `3`. Then, for each atom of that reading, of
+  type `Nat` or of type `Int`, that the closure proves equal to a closed
+  value, `Eq(atom, k)` is a hypothesis, with `k` the first such value the
+  closure holds, in the order it met them. Its proof is the chain of the
+  closure: `cong` at each argument replaced, and `refl` of a call where the
+  call is its value by computation. They come after the pairs, in the order
+  of the number of the atom: with `Eq(p.items, [1, 2, 3, 4])` in scope,
+  `Eq(length(p.items), 4)` is one. Only this group reads the closure modulo
+  evaluation: a goal of 3.2 is brought to normal form before the closure
+  reads it.
+
+  The problem is then read again with the hypotheses of this group, and
   that reading is the problem.
 
   A hypothesis the checker makes is a term under the names in scope at the
@@ -4800,9 +4872,12 @@ unknown.
 The procedure always ends. `sub` is truncated, so each `sub` in play is two
 cases, and in the worst case the work doubles with each one. Two things keep it
 small, and neither loses a proof. A `sub` is split only when the goal is not
-decided without it. And the hypotheses that share no atom with the goal,
-directly or through other hypotheses, are set aside and only checked for a
-contradiction among themselves. `half(n)` costs one unknown `h` with `2h <= n
+decided without it. And the problem is cut into components: two statements
+are in one when they share an unknown, directly or through other
+statements, and each component is decided alone. The goal holds when the
+component of the negated goal has no solution, or when another component
+has none, since hypotheses that contradict each other prove anything.
+`half(n)` costs one unknown `h` with `2h <= n
 <= 2h + 1`, and no case. A fact with no name is a hypothesis like the others,
 so it is never free: a `Not(Eq)` or a truncated `sub` in it is a case split in
 whichever group it lands. The repair for a slow goal is a lemma. The language
@@ -5292,7 +5367,9 @@ scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
 - Both sides and every hypothesis are first brought to normal form by
   computation. Computation includes the externs of `machine.lus` on literals
   (section 2.15), and the steps of the contents of 3.1. The closure itself does
-  not compute.
+  not compute. A value whose normal form is deeper than the checker goes is
+  left out, a limit of 3.1: a goal not proved where one was left out is
+  LUS9002, with no difference shown.
 - `a` and `b` are equal when the hypotheses say so up to symmetry, transitivity
   and congruence: equal functions applied to equal arguments.
 - Two `Nat` arguments in the same position count as equal when 3.1 decides
@@ -5346,6 +5423,10 @@ scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
 - Both hold of what the closure makes equal: where the hypotheses say
   `Eq(e, .Some(a))` and `Eq(e, .Some(b))`, the two values written with a
   constructor are equal, and their equation is read as a hypothesis is.
+  This is read again until it gives no new equation. The compiler takes
+  apart at most 64 equations between constructors for one reading, a limit
+  of the compiler and not of the language: a goal not proved where it bit
+  is LUS9002 with a note, as at a limit of 3.1, and never a difference.
 - Both are of a `type` with no index, and of no other term. `Nat` and `Int`
   are read by 3.1, which knows their constructors as numbers. A function
   call is not injective: `Eq(f(a), f(b))` says nothing of `a` and `b`.
@@ -8908,18 +8989,22 @@ definition and every tracked function. After that:
   arguments do;
 - the type of every binder of class `1` or `*` has a layout once the `Type`
   arguments and the keys are known, and it is an error when it does not
-  (LUS6002). Four shapes have none: a type that is stuck on an erased value,
+  (LUS6002). Five shapes have none: a type that is stuck on an erased value,
   like `Slot(n)` where `Slot` matches on a `n: Nat` to choose between two
   types; a field in the program whose type mentions a `Type` that the same
   constructor or tuple binds, like `value` in `Any(T: Type, value: T)`; an
   `Array(T, n)` as a local, a field or a tuple entry whose `n` is not
   closed, "`Array(u64, nat(count))` has no layout here: `count` runs;
-  allocate it"; and a type that holds a value of itself, or of a type of its
+  allocate it"; a type that holds a value of itself, or of a type of its
   cycle of forward declarations, in a field in the program that is not
   behind a `Ref`, like `List(T)` or `Nat` in the program: a record holds the
   address of its own type and never the type. The same holds of a type that
   holds itself at a larger type, `Nest(T)` holding `Nest(Pair(T))`: its
-  layout would never end. A declared type of class `*` or `1` has the layout
+  layout would never end; and a type whose size is `2^64` bytes or more,
+  like `Array(u64, pow2(61))`: no cell of it ends below `2^64` (section
+  2.10), so a `Ref` to it has no value. Such a type is refused wherever the
+  build lays it out, behind a `Ref` too: a field step into it needs the
+  offsets of its layout. A declared type of class `*` or `1` has the layout
   the backend's table gives it (section 2.2): `Integer`, `Byte`, `Ref`,
   `Array`, `Unaligned` and `Thread` are in it, and `Str` is in it with no
   size of its own. No other declared type is in it. This is also what lets
@@ -9513,7 +9598,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS5004 | a type mentions itself where it is not strictly positive | The field, the occurrence, and the function type or the former that puts it there. |
 | LUS5005 | cannot prove that it ends | What was tried: the parameters for structural recursion, then each measure of section 2.14 with the counterexample of the best one. And the two ways out: write a `fuel`, or `unbounded` on a loop. |
 | LUS6001 | a `0 function` written to run handles a value with a size | The parameter or result, and why its type has a size. |
-| LUS6002 | a runtime binder has no layout | The binder in the program, and the erased value its type is stuck on, or the length that runs: "`Array(u64, nat(count))` has no layout here: `count` runs; allocate it". |
+| LUS6002 | a runtime binder has no layout | The binder in the program, or the step that lays the type out, and the erased value its type is stuck on, the length that runs, or that the type takes `2^64` bytes or more: "`Array(u64, nat(count))` has no layout here: `count` runs; allocate it". |
 | LUS6003 | retired | Was "a recursive call needs a new lambda type at every turn". A lambda captures no runtime variable (section 2.5). |
 | LUS6004 | a definition calls itself at a larger type | The call, and the two instances, with their `Type` arguments and keys: the one being built and the larger one it asks for. A chain of instances of one cycle that grows past 256 is the same error: that depth is a limit of the compiler. |
 | LUS6005 | `main` has the wrong type | Its type, and the one it has to have: `function (host: Host) -> (host)`. A file built with no `main`: "the file has no `main`", at the start of the file. |
@@ -9524,7 +9609,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6010 | an array crosses to C by value | The call and the `extern`: "pass its address, a `Ref(Array(..))`, or put the array in a record". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
-| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
+| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
 | LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit that stopped it: 10,000,000 steps, 2,000 calls nested that are not in tail position, 2^24 cells and elements in the checker's memory, or a depth of 10,000. |
@@ -9532,10 +9617,11 @@ that is retired keeps its row, marked retired, with what it was.
 
 A failed hole also says what asked for it: the program wrote `_`, an operator
 left it (with the operator), a loop owes the decrease of its measure, or the
-checker tried a cast of 3.4. Where a limit of the compiler kept it from
-reading a hypothesis (section 3.1), a note says which: "the hypotheses after
-the 128th were not read", "the fields of `v.a.b.c` were not read: a path is
-read 3 fields deep". The error of a request that the moves of one statement
+checker tried a cast of 3.4. A hole that a limit of the compiler kept from
+reading a hypothesis or a value (section 3.1) is LUS9002, even where a cast
+asked for it, and a note says which limit: "the fields of `v.a.b.c` were
+not read: a path is read 3 fields deep", "the value `f(x)` could not be
+brought to normal form, so the closure did not read it". The error of a request that the moves of one statement
 left unanswered at their limit (section 4.6) has the note "the checker wrote
 64 moves in front of this statement, the most it writes for one, and
 stopped: a limit of the compiler".

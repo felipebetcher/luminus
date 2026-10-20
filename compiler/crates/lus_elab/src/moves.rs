@@ -27,7 +27,7 @@ use crate::call::{Binders, Entry, apply_binders};
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::memory::{
-    Along, Rest, Rest4, applied, arguments_of, binding, form_type_owing, held_value, is_uninit,
+    Along, Rest, Rest4, applied, arguments_of, binding, form_judged, held_value, is_uninit,
     is_whole, same_by_proof, with_tuple,
 };
 use crate::tokens::Unused;
@@ -1121,7 +1121,7 @@ fn cut(
         (Err(_), _) => return Err(made.error()),
     }
     let form = Form::Cut(term);
-    let Ok(cut_ty) = form_type_owing(ctx, form)? else {
+    let Ok(cut_ty) = form_judged(ctx, form)? else {
         return Err(made.error());
     };
     crate::tokens::used_by(ctx, path, loc, CUT);
@@ -1534,7 +1534,7 @@ fn mend(
     };
     let range = ctx.cx_mut().store_mut().add_terms(&parts);
     let form = Form::Mend(head, range);
-    let Ok(made_ty) = form_type_owing(ctx, form)? else {
+    let Ok(made_ty) = form_judged(ctx, form)? else {
         return Err(made.error());
     };
     for path in taken_paths {

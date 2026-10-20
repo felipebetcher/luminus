@@ -22,15 +22,21 @@
 //! type names (`lang.md` 1.1). A `match` on a value of a type of class `0`
 //! with one constructor, the fuel of a loop, takes that branch without
 //! running its scrutinee, and each field is delayed too (`lang.md` 1.3).
+//! A binding whose value is a call that is no term, or the end of the cell
+//! of a local, is never erased: it runs where it is written, in the order of
+//! its block, as `close_checker_heap` does (rule 6 of 1.3, 2.15).
 //!
 //! **One step is one reduction**: a function called on its arguments, a
 //! global unfolded, a `match` that takes a branch, a projection, a rule of a
-//! builtin on its literals. Building a constructor or a tuple, binding a
-//! value and reading a variable take none. Past the limit the evaluation is
-//! cut short, which is a limit of the compiler and not an error of the
-//! program (LUS9005). A head that stops the evaluation is named: a runtime
-//! variable, an `extern` with no equation, a definition that may not end, a
-//! function that needs a cell.
+//! builtin on its literals. A cell of an array that is built, read or
+//! written whole is a step too, at every depth of an array of arrays
+//! (`lang.md` 2.15), and so is the cell of a local made or ended. Building
+//! a constructor or a tuple, binding a value, reading a variable and
+//! calling a tracked function, which runs nothing, take none. Past the
+//! limit the evaluation is cut short, which is a limit of the compiler and
+//! not an error of the program (LUS9005). A head that stops the evaluation
+//! is named: a runtime variable, an `extern` with no equation, a definition
+//! that may not end, a function that needs a cell.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -547,6 +553,17 @@ impl<'c, 's> Run<'c, 's> {
         Ok(self.erased(written, ty, vars)? && !self.token(written, ty, vars)?)
     }
 
+    /// True when `term` is a call of an action, a call that is no term: it
+    /// runs where it is written, whatever its binder (rule 6 of `lang.md`
+    /// 1.3, 2.15).
+    fn acts(&self, term: TermId) -> bool {
+        let store = self.cx.store();
+        let Some(Term::App(fun, _)) = store.term(term) else {
+            return false;
+        };
+        matches!(store.term(fun), Some(Term::Global(id)) if self.cx.signature().is_action(id))
+    }
+
     /// True when a value of the type `ty` is erased.
     fn erased_value(&self, ty: &Value) -> Result<bool, Stop> {
         let class = class_of(self.cx, Locals::Types(self.scope.types), ty)?;
@@ -765,10 +782,13 @@ impl<'c, 's> Run<'c, 's> {
                     self.end_of_let(&vars, data.value)?;
                     let slot = if let Some(cell) = self.cell_of_let(&vars, data.value, data.ty)? {
                         cell
-                    } else if self.waits(data.written, data.ty, &vars)? {
-                        // A binding whose value may not end runs where it is
-                        // written, whatever its class, so it is not erased,
-                        // and what reaches it is stuck there (`lang.md` 2.8).
+                    } else if !self.acts(data.value) && self.waits(data.written, data.ty, &vars)? {
+                        // A call that is no term runs where it is written,
+                        // whatever it gives (`lang.md` 2.15), so it is never
+                        // erased. A binding whose value may not end runs where
+                        // it is written, whatever its class, so it is not
+                        // erased, and what reaches it is stuck there
+                        // (`lang.md` 2.8).
                         if let Some(stuck) = self.never_ends(data.value)? {
                             return Err(Stop::Stuck(stuck));
                         }
@@ -875,8 +895,9 @@ impl<'c, 's> Run<'c, 's> {
     }
 
     /// The end of the cell of a local, when the value of a binding is one:
-    /// the cell leaves the checker's memory (`lang.md` 2.10 and 2.15). The
-    /// binding itself is taken as any other.
+    /// the cell leaves the checker's memory (`lang.md` 2.10 and 2.15), a
+    /// step, as its making is. It runs whatever the binder. The binding
+    /// itself is taken as any other.
     #[inline(never)]
     fn end_of_let(&mut self, vars: &Vars, value: TermId) -> Result<(), Stop> {
         let Some(Term::Form(form)) = self.cx.store().term(value) else {
@@ -885,7 +906,10 @@ impl<'c, 's> Run<'c, 's> {
         let Some(crate::term::Form::End(frame, _)) = self.cx.store().form(form) else {
             return Ok(());
         };
-        let frame = self.eval(vars, frame)?;
+        self.step()?;
+        // The frame mark is read, not run: its reading is no step of its
+        // own.
+        let frame = self.lazy(vars, frame)?;
         let frame = self.whnf(frame)?;
         self.end_frame(&frame)
     }

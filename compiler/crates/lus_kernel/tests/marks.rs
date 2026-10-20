@@ -1425,6 +1425,70 @@ fn a_copyable_generic_value_written_once_used_twice_is_refused() {
     assert_eq!(fx.check(f), refused(f, Why::Marks));
 }
 
+/// `function (v: 1 u64, c: Bool) -> tuple (out: u64) { match c { yes =>
+/// (out = v), no => (out = v) } }`: the tuple a body ends in is the result,
+/// which leaves the function, so its field counts once whatever its class,
+/// as `-> u64 { v }` does (`lang.md` 1.2).
+#[test]
+fn a_field_of_the_result_tuple_counts_once() {
+    let mut fx = Fx::new();
+    let u64 = fx.u64_ty();
+    let bool_ty = fx.b.type_con(fx.boolean);
+    let v = fx.once("v", u64);
+    let c = fx.plain("c", bool_ty);
+    let out = fx.plain("out", u64);
+    let result = fx.b.tuple_ty(&[out]);
+    let v_use = fx.var(1);
+    let yes = fx.b.tuple(result, &[v_use]);
+    let v_use = fx.var(1);
+    let no = fx.b.tuple(result, &[v_use]);
+    let scrutinee = fx.var(0);
+    let body = fx.by_cases(scrutinee, result, yes, no);
+    let f = fx.function("f", &[v, c], result, body);
+    assert_eq!(fx.check(f), Ok(()));
+}
+
+/// `function (v: 1 u64) -> tuple (out: u64) { loop again(s: 1 u64 = v)
+/// unbounded { (out = s) } }`: a loop is a function, and the tuple it exits with is its
+/// result (`lang.md` 1.2, 2.14).
+#[test]
+fn a_field_of_the_tuple_a_loop_exits_with_counts_once() {
+    let mut fx = Fx::new();
+    let u64 = fx.u64_ty();
+    let v = fx.once("v", u64);
+    let s = fx.once("s", u64);
+    let out = fx.plain("out", u64);
+    let result = fx.b.tuple_ty(&[out]);
+    // Under [v, s, again].
+    let s_use = fx.var(1);
+    let body = fx.b.tuple(result, &[s_use]);
+    let first = fx.var(0);
+    let value = fx.run_loop(&[s], result, body, &[first]);
+    let f = fx.function("f", &[v], result, value);
+    fx.may_not_end.push(f);
+    assert_eq!(fx.check(f), Ok(()));
+}
+
+/// `function (v: 1 u64) -> tuple (pair: tuple (a: u64)) { (pair = (a = v))
+/// }`: a value built inside the result holds its fields at their classes,
+/// so `a` copies `v` (`lang.md` 1.2).
+#[test]
+fn a_tuple_inside_the_result_counts_its_fields_at_their_classes() {
+    let mut fx = Fx::new();
+    let u64 = fx.u64_ty();
+    let v = fx.once("v", u64);
+    let a = fx.plain("a", u64);
+    let inner = fx.b.tuple_ty(&[a]);
+    let pair = fx.plain("pair", inner);
+    let result = fx.b.tuple_ty(&[pair]);
+    let v_use = fx.var(0);
+    let v_use = fx.at(v_use, HERE);
+    let built = fx.b.tuple(inner, &[v_use]);
+    let body = fx.b.tuple(result, &[built]);
+    let f = fx.function("f", &[v], result, body);
+    assert_eq!(fx.check(f), refused(f, Why::Marks));
+}
+
 /// `function (t: Token, b: Bool) -> u64 { loop again(a: Token = t) unbounded
 /// { match b { yes => eat(a), no => again(a) } } }`: the state is used once
 /// on each path, by a call or by the next turn.

@@ -89,15 +89,21 @@ fn named(ctx: &mut Ctx, ty: &Value, value: &Value, depth: u32) -> Elab<Option<Va
     }
     let deeper = depth.saturating_add(1);
     let forced = ctx.force(ty)?;
-    // Only a value written out has fields to name, and a value of a type
-    // of class `0` is no value the program has: a list there is no array.
-    if matches!(forced, Value::TypeCon(..) | Value::TupleTy(..)) {
-        if !matches!(written(ctx, value)?, Value::Ctor(..) | Value::Tuple(..)) {
-            return Ok(None);
-        }
-        if crate::roles::class_here(ctx, &forced)? == lus_core::class::Class4::Zero {
-            return Ok(None);
-        }
+    // A value of a type of class `0` is no value the program has: a list
+    // there is no array.
+    let record = matches!(forced, Value::TypeCon(..) | Value::TupleTy(..));
+    if !record && !matches!(forced, Value::Array(_)) {
+        return Ok(None);
+    }
+    if record && crate::roles::class_here(ctx, &forced)? == lus_core::class::Class4::Zero {
+        return Ok(None);
+    }
+    if let Some(cast) = named_cast(ctx, value, deeper)? {
+        return Ok(Some(cast));
+    }
+    // Only a value written out has fields to name.
+    if record && !matches!(written(ctx, value)?, Value::Ctor(..) | Value::Tuple(..)) {
+        return Ok(None);
     }
     match forced {
         Value::Array(parts) => named_cells(ctx, &parts.0, value, deeper),
@@ -116,6 +122,51 @@ fn named(ctx: &mut Ctx, ty: &Value, value: &Value, depth: u32) -> Elab<Option<Va
         }
         _ => Ok(None),
     }
+}
+
+/// A `cast` or a `cast_with` whose value is named, or `None` when `value`
+/// is neither or what it wraps stands as it is. The checker gives a value
+/// the type its place asks by a cast (`lang.md` 3.4), and a type names the
+/// cast as the call it is. The value it wraps is given at `Family(from)`,
+/// so it is named at that type, as an argument of any other call is
+/// (`lang.md` 2.10): `[a, b]` cast to `Array(T, n)` is the cast of
+/// `contents([a, b])`.
+fn named_cast(ctx: &mut Ctx, value: &Value, depth: u32) -> Elab<Option<Value>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let seen = lus_core::eval::force_at_with(ctx.cx(), value.clone(), 0, Unfolding::No)?;
+    let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
+        &seen
+    else {
+        return Ok(None);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    // Where the value wrapped is among the arguments, and the family with
+    // what it is applied to there.
+    let (at, family, family_args) = if builtins.cast == Some(*id)
+        && let [_, from, _, family, _, _] = args.as_ref()
+    {
+        (4, family, vec![from.clone()])
+    } else if builtins.cast_with == Some(*id)
+        && let [_, _, family, held, from, _, _, _] = args.as_ref()
+    {
+        (6, family, vec![held.clone(), from.clone()])
+    } else {
+        return Ok(None);
+    };
+    let ty = lus_core::eval::apply(ctx.cx(), family.clone(), Args::from(family_args))?;
+    let Some(wrapped) = args.get(at) else {
+        return Ok(None);
+    };
+    let Some(wrapped) = named(ctx, &ty, wrapped, depth)? else {
+        return Ok(None);
+    };
+    let mut args = args.to_vec();
+    if let Some(slot) = args.get_mut(at) {
+        *slot = wrapped;
+    }
+    Ok(Some(apply(ctx, *id, &args)?))
 }
 
 /// A value as it is written, a constant read as its value: a call is not

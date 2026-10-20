@@ -1,0 +1,49 @@
+// A limit of the reading of a hole never answers that a goal does not hold
+// (lang.md 3.1). The goals marked LUS9002 are true, and what proves each is
+// past a limit: the hole is not decided, with a note that says which limit
+// bit, and no counterexample.
+
+(Nat, Eq, Le, List) = std.prelude;
+
+// The fact is a field of a field of a field of a field: a path is read three
+// fields deep.
+pub Four = type (limit: Nat) { pub Four(fits: Le(5, limit)) };
+pub Three = type (limit: Nat) { pub Three(down: Four(limit)) };
+pub Two = type (limit: Nat) { pub Two(down: Three(limit)) };
+pub One = type (limit: Nat) { pub One(down: Two(limit)) };
+
+past_the_fields = function (limit: Nat, box: One(limit)) -> Le(5, limit) {
+    _   //~ ERROR LUS9002
+};
+
+// Four fields deep there are only numbers, so the limit cut no fact, and a
+// goal that is false is refuted as it is anywhere.
+pub Plain = type { pub Plain(count: u64) };
+pub Wrap3 = type { pub Wrap3(down: Plain) };
+pub Wrap2 = type { pub Wrap2(down: Wrap3) };
+pub Wrap1 = type { pub Wrap1(down: Wrap2) };
+
+only_numbers_past_the_fields = function (limit: Nat, box: Wrap1) -> Le(5, limit) {
+    _   //~ ERROR LUS3001
+};
+
+// `deep([1])` is `20000` by computation, and `items` is `[1]`, but the
+// call goes deeper than the checker goes, so the closure read modulo
+// evaluation does not make `deep(items)` that number.
+count = function (n: Nat) -> Nat {
+    match n {
+        .Zero { .Zero }
+        .Succ(m) { .Succ(self(m)) }
+    }
+};
+
+deep = function (items: List(u64)) -> Nat {
+    match items {
+        .Nil { .Zero }
+        .Cons(_, _) { count(20000) }
+    }
+};
+
+past_the_depth = function (items: List(u64), same: Eq(items, [1])) -> Eq(deep(items), 20000) {
+    _   //~ ERROR LUS9002
+};
