@@ -4625,12 +4625,12 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   4.6); and the hypotheses of each branch: its `Eq(e, .C(fields))` and the
   index equations that unification left open (section 2.6).
 
-  The compiler reads at most 128 hypotheses for one hole, in the order of
-  the scope, and the fields of a record at most three deep. Both are limits
-  of the compiler, not of the language. A hypothesis that is not read can
-  only leave a goal undecided, never decide one that does not hold. A hole
-  that fails where a limit was met says so in a note (section 8): its
-  counterexample may break a hypothesis that was not read.
+  Every hypothesis in scope is read, however many there are: a hole sets
+  no bound on them. The compiler reads the fields of a record at most three
+  deep, a limit of the compiler and not of the language. A hypothesis that
+  is not read can only leave a goal undecided, never decide one that does
+  not hold. A hole that fails where that limit was met says so in a note
+  (section 8): its counterexample may break a hypothesis that was not read.
 
   The steps of the contents (below) are hypotheses too. For each `content_at`
   and each `length` of a content that the goal or a hypothesis of the scope
@@ -9359,9 +9359,8 @@ that is retired keeps its row, marked retired, with what it was.
 A failed hole also says what asked for it: the program wrote `_`, an operator
 left it (with the operator), a loop owes the decrease of its measure, or the
 checker tried a cast of 3.4. Where a limit of the compiler kept it from
-reading a hypothesis (section 3.1), a note says which: "the hypotheses after
-the 128th were not read", "the fields of `v.a.b.c` were not read: a path is
-read 3 fields deep". The error of a request that the moves of one statement
+reading a hypothesis (section 3.1), a note says which: "the fields of
+`v.a.b.c` were not read: a path is read 3 fields deep". The error of a request that the moves of one statement
 left unanswered at their limit (section 4.6) has the note "the checker wrote
 64 moves in front of this statement, the most it writes for one, and
 stopped: a limit of the compiler".

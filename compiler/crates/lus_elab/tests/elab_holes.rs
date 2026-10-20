@@ -1141,13 +1141,31 @@ pub use_it = function (
 // ---- what a limit leaves out (lang.md 3.1) ----------------------------------
 
 #[test]
-fn a_hole_that_read_only_the_first_hypotheses_says_so() {
-    // A scope larger than the limit is read up to it. That can only fail to
-    // prove a goal, never prove one that does not hold, but the
-    // counterexample it leaves may satisfy fewer hypotheses than the scope
-    // really has, so the error names the limit.
+fn a_hole_reads_every_hypothesis_of_its_scope() {
+    // Every hypothesis in scope is read, however many there are
+    // (`lang.md` 3.1): the one that decides the goal comes after three
+    // hundred that say nothing of it.
     let mut binders = String::new();
-    for at in 0..140 {
+    for at in 0..300 {
+        binders.push_str(&format!(", h{at}: Le(a, a)"));
+    }
+    let out = run(&format!(
+        "{LE}
+pub use_it = function (a: Nat, b: Nat{binders}, known: Le(a, b)) -> u64 {{
+    lemma(a = a, b = b)
+}};
+"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+}
+
+#[test]
+fn a_hole_with_every_hypothesis_read_has_no_note() {
+    // A counterexample over a large scope satisfies every hypothesis of it,
+    // so the error has nothing to say of a limit.
+    let mut binders = String::new();
+    for at in 0..300 {
         binders.push_str(&format!(", h{at}: Le(a, a)"));
     }
     let out = run(&format!(
@@ -1158,13 +1176,7 @@ pub use_it = function (a: Nat, b: Nat{binders}) -> u64 {{
 "
     ));
     assert_eq!(out.only().code.to_string(), "LUS3001");
-    assert!(
-        out.notes()
-            .iter()
-            .any(|note| note.contains("after the 128th were not read")),
-        "{:?}",
-        out.notes()
-    );
+    assert!(out.notes().is_empty(), "{:?}", out.notes());
 }
 
 #[test]

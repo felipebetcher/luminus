@@ -180,17 +180,14 @@ pub(crate) fn quoted(ctx: &Ctx, at: Loc) -> Option<String> {
 /// holds itself would have no end.
 const MAX_FIELDS: u32 = 3;
 
-/// How many hypotheses one hole reads. A scope larger than this says nothing
-/// more about a goal of a few atoms, and the search is over pairs of them.
-const MAX_HYPOTHESES: usize = 128;
-
 /// What a hole may read, and what a limit kept it from reading.
 ///
-/// A limit is a bound on work and never a wrong answer: fewer facts can only
-/// fail to prove a goal, never prove one that does not hold. But `lang.md`
-/// 3.1 promises a certificate or a counterexample, and a counterexample found
-/// under a limit may satisfy fewer hypotheses than the scope really has, so
-/// the error says which limit was reached.
+/// Every hypothesis of the scope is read, however many there are (`lang.md`
+/// 3.1): each is read once, the atoms are sorted into the classes of the
+/// closure, and the search has its budget. The one limit here is the depth
+/// of a path into a record, and a counterexample found under it may satisfy
+/// fewer hypotheses than the scope really has, so the error says it was
+/// reached.
 #[derive(Clone, Debug, Default)]
 pub struct InScope {
     /// The facts, in scope order.
@@ -537,12 +534,6 @@ fn gather(
     root: Root<'_>,
 ) {
     let Root { depth, is, local } = root;
-    if out.hypotheses.len() >= MAX_HYPOTHESES {
-        out.note(format!(
-            "the hypotheses after the {MAX_HYPOTHESES}th were not read"
-        ));
-        return;
-    }
     let (term, value, ty) = at;
     if is.unwrap_or_else(|| decides_a_hole(ctx.cx(), ty, 0).is_some()) {
         // A proof holds no field a hole would read, so this is the leaf.
