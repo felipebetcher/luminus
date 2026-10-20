@@ -1983,9 +1983,7 @@ impl<'a> Lowering<'a> {
         let (Some(cons), Some(nil)) = (builtins.cons, builtins.nil) else {
             return Ok(form);
         };
-        let is = |store: &lus_core::store::TermStore, head: TermId, ctor| {
-            matches!(store.term(head), Some(Term::Ctor(found)) if found == ctor)
-        };
+        let is = |store: &lus_core::store::TermStore, head: TermId, ctor| matches!(store.term(head), Some(Term::Ctor(found)) if found == ctor);
         let mut items = Vec::new();
         let mut at = form;
         loop {
