@@ -104,7 +104,11 @@ fn settle_one(ctx: &mut Ctx, table: &mut Table, site: &ConstSite) -> Elab<Option
         Ok(value) => {
             let written = strict::write_back(ctx.cx_mut(), depth, &value).map_err(stop_error)?;
             let written = array_form(ctx, written, &site.ty)?;
+            // The types after the `const` name its value as they name any
+            // array written out: the list of the contents of its cells
+            // (`lang.md` 2.10).
             let value = ctx.eval(written)?;
+            let value = crate::content::as_named(ctx, &site.ty, value)?;
             ctx.unify(origin, &site.stands_for, &value)?;
             // The core keeps the term and its value form: the value form
             // runs, and the term is what the kernel checks it against.

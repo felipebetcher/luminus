@@ -79,6 +79,38 @@ pub fn point(
     point_of(ctx, roots, (names, Root::Expected), None, expected, body)
 }
 
+/// The same for an expression in tail position: the last expression of a
+/// block or the body of a branch, through blocks with no statement. A call
+/// there is in code where it stands, as the call a statement binds itself
+/// is: what it gives is the value of the block. So it is not bound in front,
+/// and the cells that end before the value is given end before the call
+/// (`lang.md` 2.10, 2.14).
+pub fn tail_point(
+    ctx: &mut Ctx,
+    tail: ExprId,
+    expected: Option<&Value>,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let mut own = tail;
+    for _ in 0..lus_core::error::MAX_DEPTH {
+        match ctx.expr(own) {
+            Expr::Block {
+                stmts,
+                tail: Some(inner),
+            } if ctx.stmt_list(stmts).is_empty() => own = inner,
+            _ => break,
+        }
+    }
+    point_of(
+        ctx,
+        &[tail],
+        (None, Root::Expected),
+        Some(own),
+        expected,
+        body,
+    )
+}
+
 /// What gives the type of the value of a point, which an arithmetic operator
 /// that is that value, or an operand of one that is, is expected to have
 /// (`lang.md` 2.12).

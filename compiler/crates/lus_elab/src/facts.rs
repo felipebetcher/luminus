@@ -754,7 +754,7 @@ fn reading(ctx: &mut Ctx, left: &Held, right: &Held) -> Elab<Option<Reading>> {
 }
 
 /// The variables that these values name.
-fn levels_of(ctx: &mut Ctx, values: &[Value]) -> Elab<Vec<Lvl>> {
+pub(crate) fn levels_of(ctx: &mut Ctx, values: &[Value]) -> Elab<Vec<Lvl>> {
     let depth = ctx.depth();
     let mut found = Vec::new();
     for value in values {

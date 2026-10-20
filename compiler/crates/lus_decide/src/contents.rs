@@ -11,7 +11,8 @@
 //!
 //! When 3.1 decides neither `Eq(i, j)` nor its negation at a read over a
 //! write, [`reach`] checks the goal twice, once under each, and it holds when
-//! both sides give the constructor it needs. More than [`MAX_SPLITS`] such
+//! both sides give the constructor it needs. A read in a goal of another
+//! shape is the value both sides give, when they give one. More than [`MAX_SPLITS`] such
 //! splits is a limit of the compiler, not of the language. The proof of a
 //! split is an erased `match` on `eq_nat(i, j)` of the prelude, whose two
 //! branches are the two sides, each under its hypothesis ([`join`]).
@@ -1262,7 +1263,10 @@ impl Run<'_, '_> {
             return Ok(None);
         };
         let terms: Vec<TermId> = hypotheses.iter().map(|(term, _)| *term).collect();
+        // The caller writes its term in the scope it made, so not under the
+        // binders of a split.
         if depth == self.scope.outer
+            && self.scope.depth() == self.scope.outer
             && let Some(close) = self.scope.close.as_mut()
         {
             let evidence = Evidence::Refuted(Box::new(Refutation {
@@ -1832,14 +1836,33 @@ pub fn equations(
         }
         seen.push(read.clone());
         let normal = normalize(cx, scope, &read)?;
-        if normal.steps.is_empty() {
-            continue;
-        }
-        let Some(proof) = proof_of(cx, scope, &normal)? else {
-            continue;
+        // A read over a write at an index 3.1 decides neither equal nor
+        // apart is checked on both sides, and when both give one value the
+        // read is that value (`lang.md` 3.1).
+        let joined = match normal.undecided {
+            Some(_) => match reach_joined(cx, scope, &read, None)? {
+                Reach::Holds {
+                    joined: Some(joined),
+                    ..
+                } => Some(joined),
+                _ => None,
+            },
+            None => None,
+        };
+        let (term, proof) = match joined {
+            Some(joined) => (joined.term, joined.proof),
+            None => {
+                if normal.steps.is_empty() {
+                    continue;
+                }
+                let Some(proof) = proof_of(cx, scope, &normal)? else {
+                    continue;
+                };
+                (normal.term, proof)
+            }
         };
         let ty = type_of_value(cx, scope, &read)?;
-        let equation = Value::TypeCon(eq, vec![ty, read.clone(), normal.term].into());
+        let equation = Value::TypeCon(eq, vec![ty, read.clone(), term].into());
         found.push((read, equation, proof));
     }
     Ok(found)
@@ -1986,6 +2009,17 @@ pub fn reach(
     scope: &mut Scope<'_>,
     term: &Value,
     want: CtorId,
+) -> Result<Reach, CoreError> {
+    reach_joined(cx, scope, term, Some(want))
+}
+
+/// [`reach`], or with no constructor wanted, the term brought as far as the
+/// steps take it on every side, with no equality left undecided.
+fn reach_joined(
+    cx: &mut Cx,
+    scope: &mut Scope<'_>,
+    term: &Value,
+    want: Option<CtorId>,
 ) -> Result<Reach, CoreError> {
     let mut cases = Vec::new();
     let mut splits = 0;
@@ -2265,12 +2299,18 @@ fn reach_at(
     cx: &mut Cx,
     scope: &mut Scope<'_>,
     term: &Value,
-    want: CtorId,
+    want: Option<CtorId>,
     cases: &mut Vec<(Value, Value, bool)>,
     splits: &mut u32,
 ) -> Result<Reach, CoreError> {
     let normal = normalize(cx, scope, term)?;
-    if matches!(parts(cx, &normal.term, 0)?, Some((Callee::Ctor(id), _)) if id == want) {
+    let reached = match want {
+        Some(want) => {
+            matches!(parts(cx, &normal.term, 0)?, Some((Callee::Ctor(id), _)) if id == want)
+        }
+        None => normal.undecided.is_none(),
+    };
+    if reached {
         return Ok(match proof_of(cx, scope, &normal)? {
             Some(proof) => Reach::Holds {
                 tree: Tree::Leaf { normal, proof },
