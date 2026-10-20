@@ -19,7 +19,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::value::{Env, Value};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::files::{DiskFiles, Files, ReadError};
-use lus_elab::{ReportedHole, collect, dump, holes, load, top};
+use lus_elab::{Ctx, ReportedHole, collect, dump, holes, load, top};
 
 /// The disk with one file that is not on it, so that the silent
 /// `import prelude` finds `std/prelude.lus` and nothing of `std/`
@@ -162,7 +162,7 @@ fn run(text: &str) -> Out {
         let mut session = load(&files, &[("std".to_string(), library)], &[path]);
         collect(&mut session);
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
-        let mut elaboration = top::elaborate(&session);
+        let mut elaboration = top::elaborate_with(&session, |ctx| ctx.report_holes());
         diagnostics.extend(elaboration.diagnostics().iter().cloned());
         let module = session.modules().iter().find(|module| {
             session
@@ -1244,7 +1244,7 @@ fn every_hole_of_the_binary_search_loop_is_decided() {
             .iter()
             .find(|module| session.path_of(module.id).ends_with("binary_search.lus"))
             .map(|module| module.file);
-        let mut elaboration = top::elaborate(&session);
+        let mut elaboration = top::elaborate_with(&session, |ctx| ctx.report_holes());
         let holes = holes::reported(elaboration.ctx_mut());
         holes
             .into_iter()

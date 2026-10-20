@@ -294,6 +294,9 @@ pub struct Decide<'a> {
     /// What the holes decided before this one read of the scope, when it is
     /// kept.
     reads: Option<&'a crate::reads::Reads>,
+    /// Whether every hole is written out with its goal and its hypotheses,
+    /// and not only one that is not decided.
+    reporting: bool,
 }
 
 /// What the steps of the contents read of one hypothesis, added to `read`:
@@ -421,7 +424,15 @@ impl<'a> Decide<'a> {
             budget: lus_decide::omega::BUDGET,
             by_origin: RefCell::new(Vec::new()),
             reads: None,
+            reporting: false,
         }
+    }
+
+    /// The same solver, which writes out every hole it decides when
+    /// `reporting` is set, as a report of the holes asks.
+    pub fn reporting(mut self, reporting: bool) -> Decide<'a> {
+        self.reporting = reporting;
+        self
     }
 
     /// The same solver, which keeps what it reads of the scope of a hole
@@ -790,6 +801,45 @@ struct Unfolded {
 /// parameter of the goal, and the locals it mentions.
 type Mentions = (TermId, bool, Vec<Lvl>);
 
+/// What a hole is written out from, read off its scope before the steps of
+/// the contents add to it: a report lists the hypotheses of the scope.
+struct Unshown {
+    /// The binders of the metavariable, which the goal stands under.
+    arity: Lvl,
+    /// Their names.
+    arity_names: Vec<Name>,
+    /// The goal as it was written.
+    written: Value,
+    /// The binders the hypotheses stand under, and their names.
+    depth: Lvl,
+    names: Vec<Name>,
+    /// Each hypothesis: how a reader names it, its type, and the local it
+    /// is, when it is one.
+    facts: Vec<(String, Value, Option<u64>)>,
+    /// The work that was left where the hole was taken up. Writing the
+    /// hole out is given that much and counts none of it, so the decision
+    /// has the same work whether the hole is written out or not.
+    work: u64,
+}
+
+impl Unshown {
+    fn of(scope: &Scope, arity_names: &[Name], work: u64) -> Unshown {
+        Unshown {
+            arity: scope.arity,
+            arity_names: arity_names.to_vec(),
+            written: scope.written.clone(),
+            depth: scope.depth,
+            names: scope.names.clone(),
+            facts: scope
+                .facts
+                .iter()
+                .map(|fact| (fact.text.clone(), fact.ty.clone(), fact.local))
+                .collect(),
+            work,
+        }
+    }
+}
+
 /// A closure that is kept, with the limits its reading met.
 struct Read {
     run: Run,
@@ -894,13 +944,13 @@ impl Decide<'_> {
         let mut scope = self.scope(cx, parts, site)?;
         *self.by_origin.borrow_mut() = self.origins(cx, parts, site);
         // A goal asked where its statement stands is answered with a proof
-        // or an error, and the text of the hole is read by nobody.
-        let (goal, hypotheses) = match shown {
-            true => (
-                self.show_at(cx, scope.arity, &parts.names, &scope.written)?,
-                self.shown_facts(cx, &scope)?,
-            ),
-            false => (String::new(), Vec::new()),
+        // or an error, and the text of the hole is read by nobody. Another
+        // is written out now when every hole is reported, and otherwise
+        // only if it is not decided, from the scope as it is now.
+        let mut unshown = shown.then(|| Unshown::of(&scope, &parts.names, cx.work_left()));
+        let (goal, hypotheses) = match unshown.take_if(|_| self.reporting) {
+            Some(unshown) => self.written_out(cx, &unshown)?,
+            None => (String::new(), Vec::new()),
         };
         // The hypotheses a report lists are those of the scope. What the
         // steps of the contents make of them comes after.
@@ -967,8 +1017,18 @@ impl Decide<'_> {
             }
             // The type is no goal form after all: nothing here decides it, and
             // the unknown is reported as the unknown it is (`lang.md` 2.2).
-            None => return Ok((None, hole)),
+            None => {
+                if let Some(unshown) = &unshown {
+                    (hole.goal, hole.hypotheses) = self.written_out(cx, unshown)?;
+                }
+                return Ok((None, hole));
+            }
         };
+        if made.is_err()
+            && let Some(unshown) = &unshown
+        {
+            (hole.goal, hole.hypotheses) = self.written_out(cx, unshown)?;
+        }
         match made {
             Ok(value) => Ok((Some(value), hole)),
             Err(error) => {
@@ -4107,7 +4167,7 @@ impl Decide<'_> {
     /// in, where no branch defines a variable, no binder is written by the
     /// fact it holds, and no two binders share a name: a print tells a
     /// name that a later binder hides from that binder's.
-    fn shown_facts(&self, cx: &mut Cx, scope: &Scope) -> Result<Vec<String>, CoreError> {
+    fn shown_facts(&self, cx: &mut Cx, scope: &Unshown) -> Result<Vec<String>, CoreError> {
         let plain = self.by_origin.borrow().iter().all(Option::is_none) && {
             let mut names: Vec<Name> = scope.names.clone();
             names.sort();
@@ -4116,10 +4176,9 @@ impl Decide<'_> {
         let kept = self.kept(cx).filter(|_| plain);
         let mut found = Vec::with_capacity(scope.facts.len());
         for at in 0..scope.facts.len() {
-            let Some(fact) = scope.facts.get(at) else {
+            let Some((text, ty, local)) = scope.facts.get(at).cloned() else {
                 continue;
             };
-            let (text, ty, local) = (fact.text.clone(), fact.ty.clone(), fact.local);
             let shown = match kept.zip(local) {
                 Some((reads, local)) => match reads.fact(local).shown {
                     Some(shown) => {
@@ -4127,7 +4186,7 @@ impl Decide<'_> {
                             !crate::tokens::tried() || {
                                 let left = cx.work_left();
                                 let mark = cx.store().mark();
-                                let now = self.show(cx, scope, &ty);
+                                let now = self.show_at(cx, scope.depth, &scope.names, &ty);
                                 cx.set_work(left);
                                 cx.store_mut().rewind(mark);
                                 now.map_or(true, |now| now == shown)
@@ -4137,18 +4196,36 @@ impl Decide<'_> {
                         shown
                     }
                     None => {
-                        let shown = self.show(cx, scope, &ty)?;
+                        let shown = self.show_at(cx, scope.depth, &scope.names, &ty)?;
                         if fixed(cx, scope.depth, &ty) {
                             reads.keep_fact(local, |read| read.shown = Some(shown.clone()));
                         }
                         shown
                     }
                 },
-                None => self.show(cx, scope, &ty)?,
+                None => self.show_at(cx, scope.depth, &scope.names, &ty)?,
             };
             found.push(format!("{text}: {shown}"));
         }
         Ok(found)
+    }
+
+    /// The goal of a hole and its hypotheses, as a report writes them. The
+    /// writing is given the work that was left where the hole was taken up,
+    /// and the work left after it is what it was before.
+    fn written_out(
+        &self,
+        cx: &mut Cx,
+        unshown: &Unshown,
+    ) -> Result<(String, Vec<String>), CoreError> {
+        let left = cx.set_work(unshown.work);
+        let goal = self.show_at(cx, unshown.arity, &unshown.arity_names, &unshown.written);
+        let hypotheses = match goal {
+            Ok(_) => self.shown_facts(cx, unshown),
+            Err(_) => Ok(Vec::new()),
+        };
+        cx.set_work(left);
+        Ok((goal?, hypotheses?))
     }
 
     /// The goal as an error shows it, and whether that is the goal as the

@@ -741,6 +741,9 @@ pub struct Ctx<'s> {
     /// The work the search of one goal of 3.1 may do, where a test lowers
     /// it: a goal that passes it is LUS9003 (`lang.md` 3.1).
     hole_budget: Option<u64>,
+    /// Whether a report of every hole is asked: then each hole is written
+    /// out as it is decided, and otherwise only one that is not decided.
+    reports_holes: bool,
     /// What the decisions of the holes read of their scopes
     /// (`lang.md` 3.1).
     hole_reads: crate::reads::Reads,
@@ -963,6 +966,7 @@ impl<'s> Ctx<'s> {
             asks_holes_in_place: false,
             asked_in_place: Vec::new(),
             hole_budget: None,
+            reports_holes: false,
             hole_reads: crate::reads::Reads::default(),
             most_work: Cell::new(0),
             pushes: 0,
@@ -2812,12 +2816,14 @@ impl<'s> Ctx<'s> {
                 hole_sites,
                 found_holes,
                 hole_budget,
+                reports_holes,
                 hole_reads,
                 texts,
                 ..
             } = self;
             let mut holes = Decide::new(hole_sites, found_holes, texts, base)
                 .within(*hole_budget)
+                .reporting(*reports_holes)
                 .keeping(hole_reads);
             let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
             self.enter_scope(here);
@@ -2878,12 +2884,14 @@ impl<'s> Ctx<'s> {
             hole_sites,
             found_holes,
             hole_budget,
+            reports_holes,
             hole_reads,
             texts,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
             .within(*hole_budget)
+            .reporting(*reports_holes)
             .keeping(hole_reads);
         let answered = holes.ask(cx, levels, closed, &site);
         self.enter_scope(here);
@@ -2932,6 +2940,15 @@ impl<'s> Ctx<'s> {
     /// in a time a test can take.
     pub fn set_hole_budget(&mut self, work: u64) {
         self.hole_budget = Some(work);
+    }
+
+    /// Asks for a report of every hole the run decides, as a dump of the
+    /// holes shows them: each one is written out with its goal and its
+    /// hypotheses as it is decided. Without it, only a hole that is not
+    /// decided is written out, and [`Ctx::found_holes`] gives the others
+    /// with no text.
+    pub fn report_holes(&mut self) {
+        self.reports_holes = true;
     }
 
     /// What each hole answered where it was made, in the order they were
@@ -3437,12 +3454,14 @@ impl<'s> Ctx<'s> {
             hole_sites,
             found_holes,
             hole_budget,
+            reports_holes,
             hole_reads,
             texts,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
             .within(*hole_budget)
+            .reporting(*reports_holes)
             .keeping(hole_reads);
         Ok(holes.attempt(cx, levels, sites)?)
     }
@@ -3513,12 +3532,14 @@ impl<'s> Ctx<'s> {
             hole_sites,
             found_holes,
             hole_budget,
+            reports_holes,
             hole_reads,
             texts,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
             .within(*hole_budget)
+            .reporting(*reports_holes)
             .keeping(hole_reads);
         let ended = unifier.decide(cx, levels, &mut holes);
         // A hole that was not decided leaves its metavariable unsolved, so the
@@ -3595,12 +3616,14 @@ impl<'s> Ctx<'s> {
             hole_sites,
             found_holes,
             hole_budget,
+            reports_holes,
             hole_reads,
             texts,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
             .within(*hole_budget)
+            .reporting(*reports_holes)
             .keeping(hole_reads);
         for meta in metas {
             if cx.metas().is_solved(meta) {

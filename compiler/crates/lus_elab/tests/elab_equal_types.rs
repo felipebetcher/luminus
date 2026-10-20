@@ -10,7 +10,7 @@ mod std_lib;
 
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::files::{DiskFiles, Files, ReadError};
-use lus_elab::{ReportedHole, collect, dump, holes, load, top};
+use lus_elab::{Ctx, ReportedHole, collect, dump, holes, load, top};
 
 /// The disk with one file that is not on it, so that the silent
 /// `import prelude` finds `std/prelude.lus` and nothing of `std/` is
@@ -166,7 +166,7 @@ fn run(text: &str) -> Out {
         let mut session = load(&files, &[("std".to_string(), library)], &[path]);
         collect(&mut session);
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
-        let mut elaboration = top::elaborate(&session);
+        let mut elaboration = top::elaborate_with(&session, |ctx| ctx.report_holes());
         diagnostics.extend(elaboration.diagnostics().iter().cloned());
         // A module of the library is named under its root (`lang.md` 2.9).
         let module = session.module_by_name("std.one_cast_of_a_test");
