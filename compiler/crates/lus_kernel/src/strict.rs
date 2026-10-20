@@ -28,9 +28,12 @@
 //! 2.15, rule 6 of 1.3): a binding whose value is one is never erased. The
 //! machine has memory of its own for it (`memory`): the cell of a local with
 //! an address, an array in it, the cells the allocators of `memory.lus` make
-//! on the `Heap` of `checker_heap` (`heap`), and the reads and writes of
-//! `memory.lus`, whole and at an index. An address and a token are symbols: variables of
-//! the kernel's own, which no value form holds. A function that is tracked
+//! on the `Heap` of `checker_heap` (`heap`), `alloca`, and the reads and
+//! writes of `memory.lus`, whole and at an index, through a cell or a place
+//! inside one: the address of a field, of a cell `index` gives or of a range
+//! `slice` gives. The cut of a record gives its tokens, and its mend puts
+//! them back. An address and a token are symbols: variables of the kernel's
+//! own, which no value form holds. A function that is tracked
 //! emits no code, so a call of one gives tokens and runs nothing. A read or
 //! a write at an address that is no cell of this memory is stuck at its
 //! extern.
@@ -130,6 +133,8 @@ pub fn normalize_within(
         classes: BTreeMap::new(),
         tracked: BTreeMap::new(),
         memory: Memory::default(),
+        places: BTreeMap::new(),
+        shells: BTreeMap::new(),
         steps: 0,
         limit,
         at,
@@ -561,6 +566,12 @@ struct Machine<'k, 'a, 'c> {
     tracked: BTreeMap<GlobalId, bool>,
     /// The cells the run made.
     memory: Memory,
+    /// The places inside a cell that `index` and `slice` gave, each by the
+    /// symbol that stands for its address: the cell and the path to it.
+    places: BTreeMap<Lvl, (Lvl, Vec<crate::memory::Step>)>,
+    /// The shell each cut of a record gave, by its symbol: the cell and
+    /// the path of the record, and its type. The mend reads it.
+    shells: BTreeMap<Lvl, (Lvl, Vec<crate::memory::Step>, Value)>,
     steps: u64,
     limit: u64,
     /// Where a refusal of the whole evaluation stands.
@@ -664,6 +675,15 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                     return Err(self.malformed(at));
                 };
                 let ty = self.lazy(&env, data.ty)?;
+                // The cut of a record gives the pieces its binding names.
+                if let Some(Term::Form(form)) = store.term(data.value)
+                    && let Some(Form::Cut(_)) = store.form(form)
+                {
+                    return match self.cut_record(&ty, at)? {
+                        Some(pieces) => Ok(Next::Go(Control::Eval(data.body, env.push(pieces)))),
+                        None => Ok(Next::Stuck(Stuck::Other)),
+                    };
+                }
                 // A call that is no term runs where it is written, whatever
                 // it gives (`lang.md` 2.15): an action, and a loop that is
                 // one.
@@ -749,6 +769,9 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             Term::Form(id) => match store.form(id) {
                 Some(Form::Cell(_)) => return self.cell(at),
                 Some(Form::End(frame, _)) => return self.end(frame, &env, at),
+                Some(Form::Mend(_, parts)) => return self.mend_record(parts, &env, at),
+                // A cut stands where a binding names its pieces.
+                Some(Form::Cut(_)) => return Ok(Next::Stuck(Stuck::Other)),
                 Some(_) => Control::Return(self.lazy(&env, term)?),
                 None => return Err(self.malformed(at)),
             },
@@ -1259,6 +1282,9 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             return Ok(next);
         }
         if let Some(next) = self.heap_call(id, &args, at)? {
+            return Ok(next);
+        }
+        if let Some(next) = self.place_call(id, &args, at)? {
             return Ok(next);
         }
         // `checker_heap` gives the `Heap` of the checker's memory, a token
