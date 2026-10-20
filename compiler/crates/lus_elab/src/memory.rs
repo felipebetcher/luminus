@@ -2826,11 +2826,11 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
         }
         Expr::AddressOf(inner) if is_local_constant(ctx, inner) => {
             let value = local_constant_value(ctx, inner)?;
-            frozen_fact(ctx, expr, Form::ValueFrozen(value), expected, rest)
+            frozen_fact(ctx, expr, Form::ValueFrozen(value.0, value.1), expected, rest)
         }
         Expr::AddressOf(inner) if let Some(root) = in_local_constant(ctx, inner) => {
             let value = local_constant_value(ctx, root)?;
-            frozen_fact(ctx, expr, Form::ValueFrozen(value), expected, &mut |ctx| {
+            frozen_fact(ctx, expr, Form::ValueFrozen(value.0, value.1), expected, &mut |ctx| {
                 bind_address(ctx, expr, inner, expected, &mut *rest)
             })
         }
@@ -2862,7 +2862,10 @@ fn constant_frozen(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<Form>> {
         return Ok(Some(Form::ConstantFrozen(global)));
     }
     match in_local_constant(ctx, expr) {
-        Some(root) => Ok(Some(Form::ValueFrozen(local_constant_value(ctx, root)?))),
+        Some(root) => {
+            let (ty, value) = local_constant_value(ctx, root)?;
+            Ok(Some(Form::ValueFrozen(ty, value)))
+        }
         None => Ok(None),
     }
 }
@@ -3024,8 +3027,8 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
     // A key and a local constant are constants: `.ref` of one is the
     // address of its value in read-only static data (`lang.md` 2.15).
     if is_local_constant(ctx, inner) {
-        let value = local_constant_value(ctx, inner)?;
-        let form = Form::ValueRef(value);
+        let (ty, value) = local_constant_value(ctx, inner)?;
+        let form = Form::ValueRef(ty, value);
         let ty = form_type(ctx, form)?;
         let form = ctx.cx_mut().store_mut().add_form(form);
         let origin = ctx.origin_of_expr(expr);
@@ -3169,7 +3172,10 @@ fn in_local_constant(ctx: &mut Ctx, expr: ExprId) -> Option<ExprId> {
 fn constant_place(ctx: &mut Ctx, expr: ExprId, text: String) -> Elab<Option<Place>> {
     let form = match constant_of(ctx, expr) {
         Some(global) => Form::ConstantRef(global),
-        None if is_local_constant(ctx, expr) => Form::ValueRef(local_constant_value(ctx, expr)?),
+        None if is_local_constant(ctx, expr) => {
+            let (ty, value) = local_constant_value(ctx, expr)?;
+            Form::ValueRef(ty, value)
+        }
         None => return Ok(None),
     };
     let at_ty = form_type(ctx, form)?;
@@ -3217,7 +3223,7 @@ fn is_local_constant(ctx: &mut Ctx, expr: ExprId) -> bool {
     let Some(local) = ctx.lookup_local(name.sym).and_then(|at| ctx.local(at)) else {
         return false;
     };
-    if !local.key && !local.constant {
+    if !local.key && local.constant.is_none() {
         return false;
     }
     let ty = local.ty.clone();
@@ -3230,18 +3236,21 @@ fn is_local_constant(ctx: &mut Ctx, expr: ExprId) -> bool {
     )
 }
 
-/// The value of the key or the local constant `expr` names: the key
-/// itself, which each copy gives, or the value form the constant holds
-/// there, which is no local of the program (`lang.md` 2.15).
-fn local_constant_value(ctx: &mut Ctx, expr: ExprId) -> Elab<TermId> {
+/// The type and the value of the key or the local constant `expr` names:
+/// the key itself, which each copy gives, or the value form the constant
+/// holds there as it is written, which is no local of the program
+/// (`lang.md` 2.15). The form of its address carries the type, which the
+/// value form of an array, a list, does not have.
+fn local_constant_value(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, TermId)> {
     if let Expr::Name(name) = ctx.expr(expr)
         && let Some(local) = ctx.lookup_local(name.sym).and_then(|at| ctx.local(at))
-        && local.constant
-        && let LocalKind::Defined(value) = local.kind.clone()
+        && let Some(written) = local.constant.clone()
     {
-        return ctx.quote(&value);
+        let ty = local.ty.clone();
+        return Ok((ctx.quote(&ty)?, ctx.quote(&written)?));
     }
-    crate::expr::infer(ctx, expr).map(|(term, _)| term)
+    let (value, ty) = crate::expr::infer(ctx, expr)?;
+    Ok((ctx.quote(&ty)?, value))
 }
 
 /// The one reading behind both: `named` admits a declared name with no body.

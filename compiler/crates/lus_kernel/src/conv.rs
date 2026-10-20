@@ -438,9 +438,16 @@ fn structural(
         // (`lang.md` 2.15).
         (V::ConstantAt(one), V::ConstantAt(other))
         | (V::FrozenConstant(one), V::FrozenConstant(other)) => Ok(Answer::of(one == other)),
-        // Two addresses of closed values are one where the values are
-        // (`lang.md` 2.15).
-        (V::ValueAt(one), V::ValueAt(other)) | (V::FrozenValue(one), V::FrozenValue(other)) => {
+        // Two addresses of closed values are one where the types and the
+        // values are: one value of one type is one address (`lang.md` 2.15).
+        // The type says what the value is laid out as in static data, which
+        // a list literal alone does not say, so it is compared too.
+        (V::ValueAt(one_ty, one), V::ValueAt(other_ty, other))
+        | (V::FrozenValue(one_ty, one), V::FrozenValue(other_ty, other)) => {
+            let types = compare(kernel, depth, one_ty, other_ty, mode)?;
+            if types != Answer::Equal {
+                return Ok(types);
+            }
             compare(kernel, depth, one, other, mode)
         }
         // A tuple against anything but a tuple is not equal: there is no eta

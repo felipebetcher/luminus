@@ -1003,7 +1003,7 @@ fn outer_rebinds(ctx: &mut Ctx, data: &LoopData, depth: Lvl) -> Elab<()> {
         let Some(local) = ctx.lookup_local(name.sym).and_then(|at| ctx.local(at)) else {
             continue;
         };
-        if !local.kind.binds() || local.level >= depth || local.constant || local.key {
+        if !local.kind.binds() || local.level >= depth || local.constant.is_some() || local.key {
             continue;
         }
         let (level, ty) = (local.level, local.ty.clone());

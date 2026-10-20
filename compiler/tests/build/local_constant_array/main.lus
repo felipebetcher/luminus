@@ -1,0 +1,39 @@
+// A local constant array is a value in read-only static data (lang.md
+// 2.15): `.ref` of it is its address, and an element of it is read in place,
+// at an index that runs and at a closed one.
+
+(Host, puts) = std.effects;
+
+at_ref = function (index: u64, inside: Lt(nat(index), 3)) -> u64 {
+    table: const Array(u64, 3) = [1, 2, 3];
+    entry = table.ref;
+    entry[index]
+};
+
+in_place = function (index: u64, inside: Lt(nat(index), 3)) -> u64 {
+    table: const Array(u64, 3) = [10, 20, 30];
+    table[index]
+};
+
+closed = function (x: u64) -> u64 {
+    table: const Array(u64, 3) = [4, 5, 6];
+    entry = table.ref;
+    entry[2]
+};
+
+main = function (host: Host) -> (host) {
+    inputs: Array(u64, 1) = [2];
+    i = inputs[0];
+    match at_ref(index = i) == 3 {
+        .Yes { puts(text = "through the address"); }
+        .No { puts(text = "wrong"); }
+    };
+    match in_place(index = i) == 30 {
+        .Yes { puts(text = "in place"); }
+        .No { puts(text = "wrong"); }
+    };
+    match closed(x = i) == 6 {
+        .Yes { puts(text = "at a closed index"); }
+        .No { puts(text = "wrong"); }
+    };
+};

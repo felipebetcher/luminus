@@ -1134,8 +1134,14 @@ impl Rewrite<'_> {
             Form::Frame(at) => one(run, at)?.map(Form::Frame),
             Form::Field(at, field, name) => one(run, at)?.map(|at| Form::Field(at, field, name)),
             Form::Cut(access) => one(run, access)?.map(Form::Cut),
-            Form::ValueRef(value) => one(run, value)?.map(Form::ValueRef),
-            Form::ValueFrozen(value) => one(run, value)?.map(Form::ValueFrozen),
+            Form::ValueRef(ty, value) => match (one(run, ty)?, one(run, value)?) {
+                (Some(ty), Some(value)) => Some(Form::ValueRef(ty, value)),
+                _ => None,
+            },
+            Form::ValueFrozen(ty, value) => match (one(run, ty)?, one(run, value)?) {
+                (Some(ty), Some(value)) => Some(Form::ValueFrozen(ty, value)),
+                _ => None,
+            },
             Form::End(frame, access) => match (one(run, frame)?, one(run, access)?) {
                 (Some(frame), Some(access)) => Some(Form::End(frame, access)),
                 _ => None,
