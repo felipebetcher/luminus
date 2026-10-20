@@ -173,6 +173,10 @@ pub struct SelfLoopData {
     /// telescope holds it. It is an `Acc`, whose third parameter is the
     /// measure the next turn has to go below.
     pub fuel: Option<TermId>,
+    /// The state as the turn found it, a variable for each state binder. A
+    /// key and a type keep it at every call of a function the checker
+    /// gives a fuel (`lang.md` 2.15).
+    pub entry: Vec<Value>,
 }
 
 impl LocalKind {
