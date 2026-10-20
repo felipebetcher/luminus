@@ -585,17 +585,196 @@ impl Value {
     }
 }
 
-// A long environment dropped by the default recursive `Drop` would use one
-// frame of stack for each variable, so the list is taken apart in a loop.
-impl Drop for Env {
-    fn drop(&mut self) {
-        let mut next = self.0.take();
-        while let Some(cell) = next {
-            match Rc::try_unwrap(cell) {
-                Ok(mut cell) => next = cell.rest.0.take(),
-                Err(_) => break,
+// The default `Drop` of a value or an environment drops what it holds
+// recursively: one frame of stack for each level of a deep value, such as a
+// long `.Cons` chain, a long spine or a long environment. So a value or an
+// environment held by nothing else is taken apart here instead, its parts
+// kept on a list of the drop's own, and each part dropped with nothing left
+// in it. A part still shared elsewhere, or one that holds nothing, is dropped
+// in place: that costs one count and no frame.
+
+/// A value or an environment held by nothing else, whose parts are still to
+/// be taken out before it is dropped.
+enum Unique {
+    Value(Value),
+    Env(Rc<EnvCell>),
+}
+
+/// The parts still to be taken apart. The first waits outside the list, so
+/// a chain where each level holds one part to take apart needs no list.
+#[derive(Default)]
+struct Dismantle {
+    next: Option<Unique>,
+    more: Vec<Unique>,
+}
+
+impl Dismantle {
+    /// Keeps `value` to take apart when nothing else holds it and it has
+    /// parts; drops it otherwise.
+    fn value(&mut self, mut value: Value) {
+        if Rc::get_mut(&mut value.0).is_some_and(|node| holds_parts(&node.kind)) {
+            self.keep(Unique::Value(value));
+        }
+    }
+
+    /// Keeps the first variable of `env` to take apart when nothing else
+    /// holds it; drops it otherwise.
+    fn env(&mut self, mut env: Env) {
+        self.cell(env.0.take());
+    }
+
+    /// The same for a variable taken out of an environment. The cell, not an
+    /// `Env`, is dropped when it is shared, so this drop does not call itself.
+    fn cell(&mut self, cell: Option<Rc<EnvCell>>) {
+        if let Some(cell) = cell.filter(|cell| Rc::strong_count(cell) == 1) {
+            self.keep(Unique::Env(cell));
+        }
+    }
+
+    fn keep(&mut self, unique: Unique) {
+        match self.next {
+            None => self.next = Some(unique),
+            Some(_) => self.more.push(unique),
+        }
+    }
+
+    fn spine(&mut self, spine: Spine) {
+        for elim in spine {
+            match elim {
+                Elim::App(args) => args.into_iter().for_each(|arg| self.value(arg)),
+                Elim::Proj(_) => {}
+                Elim::Match(_, env) => self.env(env),
             }
         }
+    }
+
+    fn telescope(&mut self, telescope: Telescope) {
+        self.env(telescope.env);
+        if let Some(made) = telescope.made.and_then(|made| Rc::try_unwrap(made).ok()) {
+            made.types.into_iter().for_each(|ty| self.value(ty));
+        }
+    }
+
+    fn closure(&mut self, closure: Closure) {
+        match closure {
+            Closure::Term { env, .. } => self.env(env),
+            Closure::Value { value, .. } => self.value(value),
+        }
+    }
+
+    /// Takes the parts out of `kind`, which is left holding none.
+    fn kind(&mut self, kind: &mut ValueKind) {
+        match std::mem::replace(kind, EMPTIED) {
+            ValueKind::Var(_, spine)
+            | ValueKind::Global(_, spine)
+            | ValueKind::Decided(_, spine) => self.spine(spine),
+            ValueKind::Sort(..)
+            | ValueKind::Nat(_)
+            | ValueKind::Integer(..)
+            | ValueKind::Str(_)
+            | ValueKind::Bytes(_)
+            | ValueKind::FrozenStr(_)
+            | ValueKind::ConstantAt(_)
+            | ValueKind::FrozenConstant(_) => {}
+            ValueKind::Pi(telescope, closure, _) | ValueKind::Lam(telescope, closure) => {
+                self.telescope(telescope);
+                self.closure(closure);
+            }
+            ValueKind::TupleTy(telescope, _) => self.telescope(telescope),
+            ValueKind::Tuple(args) | ValueKind::TypeCon(_, args) | ValueKind::Ctor(_, args) => {
+                args.into_iter().for_each(|arg| self.value(arg));
+            }
+            ValueKind::Fix(_, env, spine) => {
+                self.env(env);
+                self.spine(spine);
+            }
+            ValueKind::Frame(at) | ValueKind::FieldAt(at, _) => self.value(at),
+            ValueKind::Array(one, two)
+            | ValueKind::ValueAt(one, two)
+            | ValueKind::FrozenValue(one, two) => {
+                self.value(one);
+                self.value(two);
+            }
+        }
+    }
+
+    /// Takes apart every part kept, and the parts they hold, until none is
+    /// left. Each one is dropped once it holds nothing, so no drop nests.
+    fn run(&mut self) {
+        while let Some(unique) = self.next.take().or_else(|| self.more.pop()) {
+            match unique {
+                Unique::Value(mut value) => {
+                    if let Some(node) = Rc::get_mut(&mut value.0) {
+                        self.kind(&mut node.kind);
+                    }
+                }
+                Unique::Env(cell) => {
+                    if let Ok(EnvCell { value, rest, .. }) = Rc::try_unwrap(cell) {
+                        self.value(value);
+                        self.env(rest);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What a value taken apart holds once its parts are out: a shape with
+/// nothing to drop.
+const EMPTIED: ValueKind = ValueKind::Integer(IntegerType::U64, 0);
+
+/// False when a value of this shape holds no other value and no
+/// environment, so dropping it frees no part.
+fn holds_parts(kind: &ValueKind) -> bool {
+    match kind {
+        ValueKind::Var(_, spine) | ValueKind::Global(_, spine) | ValueKind::Decided(_, spine) => {
+            !spine.is_empty()
+        }
+        ValueKind::Tuple(args) | ValueKind::TypeCon(_, args) | ValueKind::Ctor(_, args) => {
+            !args.is_empty()
+        }
+        ValueKind::Sort(..)
+        | ValueKind::Nat(_)
+        | ValueKind::Integer(..)
+        | ValueKind::Str(_)
+        | ValueKind::Bytes(_)
+        | ValueKind::FrozenStr(_)
+        | ValueKind::ConstantAt(_)
+        | ValueKind::FrozenConstant(_) => false,
+        ValueKind::Pi(..)
+        | ValueKind::Lam(..)
+        | ValueKind::TupleTy(..)
+        | ValueKind::Fix(..)
+        | ValueKind::Array(..)
+        | ValueKind::Frame(_)
+        | ValueKind::FieldAt(..)
+        | ValueKind::ValueAt(..)
+        | ValueKind::FrozenValue(..) => true,
+    }
+}
+
+impl Drop for Value {
+    fn drop(&mut self) {
+        let Some(node) = Rc::get_mut(&mut self.0) else {
+            return;
+        };
+        if !holds_parts(&node.kind) {
+            return;
+        }
+        let mut dismantle = Dismantle::default();
+        dismantle.kind(&mut node.kind);
+        dismantle.run();
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let Some(cell) = self.0.take() else {
+            return;
+        };
+        let mut dismantle = Dismantle::default();
+        dismantle.cell(Some(cell));
+        dismantle.run();
     }
 }
 
@@ -734,5 +913,93 @@ mod tests {
         }
         assert_eq!(env.len(), 200_000);
         drop(env);
+    }
+
+    /// A value a million levels deep, each level holding the one below in a
+    /// different kind of part: an argument of a constructor, an argument in a
+    /// spine, a closure's environment, a closure's value, a computed
+    /// telescope, a part of a memory value, a `match` in a spine. It is
+    /// dropped on a thread whose stack holds a few thousand frames at most.
+    #[test]
+    fn a_deep_value_is_dropped_without_a_deep_stack() {
+        let dropped = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                let mut value = number(0);
+                for n in 0..1_000_000u32 {
+                    let below = value;
+                    value = Value::new(match n % 8 {
+                        0 => ValueKind::Ctor(CtorId::new(0), vec![number(1), below]),
+                        1 => ValueKind::Var(Lvl(0), vec![Elim::Proj(0), Elim::App(vec![below])]),
+                        2 => ValueKind::Lam(
+                            Telescope::of_term(Env::new(), TelescopeId::new(0)),
+                            Closure::Term {
+                                env: Env::new().push(number(2)).push(below),
+                                term: TermId::new(0),
+                            },
+                        ),
+                        3 => ValueKind::Pi(
+                            Telescope::of_term(Env::new().push(below), TelescopeId::new(0)),
+                            Closure::Value {
+                                first: Lvl(FIRST_PLACEHOLDER),
+                                count: 0,
+                                value: number(3),
+                            },
+                            PiClass::Computed,
+                        ),
+                        4 => ValueKind::TupleTy(
+                            Telescope::of_made(Made {
+                                binders: Vec::new(),
+                                first: Lvl(FIRST_PLACEHOLDER),
+                                types: vec![number(4), below],
+                                some: false,
+                            }),
+                            None,
+                        ),
+                        5 => ValueKind::ValueAt(number(5), below),
+                        6 => ValueKind::Global(
+                            GlobalId::new(0),
+                            vec![Elim::Match(MatchId::new(0), Env::new().push(below))],
+                        ),
+                        _ => ValueKind::Lam(
+                            Telescope::of_term(Env::new(), TelescopeId::new(0)),
+                            Closure::Value {
+                                first: Lvl(FIRST_PLACEHOLDER),
+                                count: 1,
+                                value: below,
+                            },
+                        ),
+                    });
+                }
+                drop(value);
+            })
+            .and_then(|thread| thread.join().map_err(|_| std::io::Error::other("panicked")));
+        assert!(dropped.is_ok());
+    }
+
+    /// A value whose parts are shared keeps them when it is dropped.
+    #[test]
+    fn dropping_a_value_keeps_the_parts_still_shared() {
+        let shared = Value::new(ValueKind::Tuple(vec![number(7), number(8)]));
+        let env = Env::new().push(shared.clone());
+        let outer = Value::new(ValueKind::Ctor(
+            CtorId::new(0),
+            vec![
+                shared.clone(),
+                Value::new(ValueKind::Fix(FixId::new(0), env.clone(), Vec::new())),
+            ],
+        ));
+        drop(outer);
+        match shared.kind() {
+            ValueKind::Tuple(fields) => assert_eq!(read(fields.get(1)), Some(8)),
+            _ => panic!("the shared value lost its shape"),
+        }
+        assert_eq!(
+            read(env.get(Ix(0)).and_then(|v| match v.kind() {
+                ValueKind::Tuple(fields) => fields.first(),
+                _ => None,
+            })),
+            Some(7)
+        );
     }
 }
