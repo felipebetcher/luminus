@@ -1502,6 +1502,30 @@ fn a_range_based_at_an_offset_is_mended_where_it_is_asked() {
     );
 }
 
+/// After writes at `i` and at `j`, the cell at `i` holds 2 where `i` is `j`
+/// and 1 where it is not: each side holds a value, so the read is full by
+/// cases, a `match` on the split with `.Full` in each branch (`lang.md`
+/// 3.1).
+#[test]
+fn a_read_whose_sides_hold_two_values_is_full() {
+    accepted_over_the_library(
+        "read_of_two_sides",
+        "(Ref, Access) = std.memory;\n\
+         pub two = function (\n\
+         \x20   at: Ref(Array(u64, 4)),\n\
+         \x20   cells: 0 Array(u64, 4),\n\
+         \x20   access: Access(at, cells),\n\
+         \x20   i: u64, j: u64,\n\
+         \x20   ii: Lt(nat(i), 4), jj: Lt(nat(j), 4),\n\
+         ) -> (got: u64, now: 0 Array(u64, 4), access: Access(at, now)) {\n\
+         \x20   mut at[i] = 1;\n\
+         \x20   mut at[j] = 2;\n\
+         \x20   got = at[i];\n\
+         \x20   (got)\n\
+         };\n",
+    );
+}
+
 /// The access to an array of arrays is given back as it was after a read
 /// inside one of its cells: the cell still holds the value the content was
 /// brought to, so the mend gives the content as it was cut, whether the

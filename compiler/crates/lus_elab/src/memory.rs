@@ -2125,6 +2125,12 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             return ctx.unify(origin, &proof, &unknown);
         }
     }
+    // A split may give each side `.Init` of a value of its own: the cell is
+    // full when each value is filled, and the read gives no one value
+    // (`lang.md` 3.1).
+    if let Some(proof) = full_by_sides(ctx, made, &goal, origin)? {
+        return ctx.unify(origin, &proof, &unknown);
+    }
     if let Some(proof) = full_in_hand(ctx, &goal, origin, true)? {
         return ctx.unify(origin, &proof, &unknown);
     }
@@ -2183,6 +2189,54 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             .with_data("content", Data::str(side.content));
     }
     Err(ElabError::of(diagnostic))
+}
+
+/// The proof of the goal `Full(T, content)` where the steps of the contents
+/// split on an equality of indices and each side holds `.Init` of a value of
+/// its own (`lang.md` 3.1): `Filled` of each value is decided here, and the
+/// proof is the `match` of the split. `None` where a side gives no `.Init`
+/// or its value is not known to be filled.
+fn full_by_sides(
+    ctx: &mut Ctx,
+    made: &Applied,
+    goal: &Value,
+    origin: Origin,
+) -> Elab<Option<Value>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(names), Some(filled)) = (
+        lus_decide::contents::ContentNames::from_builtins(&builtins),
+        builtins.filled,
+    ) else {
+        return Ok(None);
+    };
+    let mut facts = hypotheses_in_scope(ctx)?;
+    facts.extend(length_of_cells(ctx, made, origin)?);
+    let sides = {
+        let mut locals = ctx.scope_locals();
+        let (cx, levels) = ctx.core_mut();
+        let mut scope = lus_decide::contents::Scope::new(cx, &names, levels, &mut locals, &facts)?
+            .made_by(crate::holes::made_hypotheses);
+        lus_decide::full::side_values(cx, &mut scope, goal)?
+    };
+    let Some((ty, values)) = sides else {
+        return Ok(None);
+    };
+    let mut proofs = Vec::with_capacity(values.len());
+    for value in &values {
+        let asked = applied(ctx, filled, vec![ty.clone(), value.clone()])?;
+        let Asked::Proved(proof) = ctx.ask(&asked, origin)? else {
+            return Ok(None);
+        };
+        proofs.push(ctx.eval(proof)?);
+    }
+    let proof = {
+        let mut locals = ctx.scope_locals();
+        let (cx, levels) = ctx.core_mut();
+        let mut scope = lus_decide::contents::Scope::new(cx, &names, levels, &mut locals, &facts)?
+            .made_by(crate::holes::made_hypotheses);
+        lus_decide::full::by_sides(cx, &mut scope, goal, &proofs)?
+    };
+    proof.map(|proof| ctx.eval(proof)).transpose()
 }
 
 /// The proof that a cell of a filled array is full, where the steps of the

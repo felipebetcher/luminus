@@ -127,6 +127,77 @@ pub fn proof(
     Ok(Some(app(cx, Term::Global(cast), &args)))
 }
 
+/// The value each side of a split of the goal `Full(T, content)` holds, in
+/// the order [`by_sides`] reads them, with `T`: what every side gives where
+/// the steps reach `.Init` on each side, though not of one value (`lang.md`
+/// 3.1). `None` where a side gives no `.Init`.
+pub fn side_values(
+    cx: &mut Cx,
+    scope: &mut Scope<'_>,
+    goal: &Value,
+) -> Result<Option<(Value, Vec<Value>)>, CoreError> {
+    let Some((ty, content)) = full_goal(cx, goal)? else {
+        return Ok(None);
+    };
+    let names = *scope.names;
+    let tree = match contents::reach(cx, scope, &content, names.init)? {
+        contents::Reach::Holds { tree, .. } => tree,
+        _ => return Ok(None),
+    };
+    let mut values = Vec::new();
+    let found = contents::by_sides(cx, scope, &tree, goal, &mut |cx, _, normal, same| {
+        let Some(value) = contents::init_value(cx, &names, &normal.term)? else {
+            return Ok(None);
+        };
+        values.push(value);
+        // What is built here is thrown away: it only says that every side
+        // gave a value.
+        Ok(Some(same))
+    })?;
+    Ok(found.map(|_| (ty, values)))
+}
+
+/// A proof of the goal `Full(T, content)` where a split gives each side
+/// `.Init` of a value of its own (`lang.md` 3.1): the `match` of the split,
+/// with `.Full` of the side's value in each branch, cast along the steps of
+/// that side. `filled` holds the proof of `Filled(T, v)` of the value `v` of
+/// each side, in the order [`side_values`] gave them, as a value of the
+/// scope of the question.
+pub fn by_sides(
+    cx: &mut Cx,
+    scope: &mut Scope<'_>,
+    goal: &Value,
+    filled: &[Value],
+) -> Result<Option<TermId>, CoreError> {
+    let Some((ty, content)) = full_goal(cx, goal)? else {
+        return Ok(None);
+    };
+    let names = *scope.names;
+    let tree = match contents::reach(cx, scope, &content, names.init)? {
+        contents::Reach::Holds { tree, .. } => tree,
+        _ => return Ok(None),
+    };
+    let mut proofs = filled.iter();
+    contents::by_sides(cx, scope, &tree, goal, &mut |cx, scope, normal, same| {
+        let (Some(value), Some(proof)) = (
+            contents::init_value(cx, &names, &normal.term)?,
+            proofs.next(),
+        ) else {
+            return Ok(None);
+        };
+        let depth = scope.depth();
+        let filled = quote_at(cx, depth, proof, QuoteMode::Folded, 0)?;
+        let found = Found {
+            ty: ty.clone(),
+            content: content.clone(),
+            value,
+            same,
+            depth,
+        };
+        self::proof(cx, &found, Some(filled))
+    })
+}
+
 /// A head applied to every argument.
 fn app(cx: &mut Cx, head: Term, args: &[TermId]) -> TermId {
     let head = cx.store_mut().add(head, Origin::CHECKER);

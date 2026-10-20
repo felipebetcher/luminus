@@ -2126,6 +2126,59 @@ pub fn join(
     .map(Some)
 }
 
+/// A term of `goal`, a type of the scope of the question that names nothing
+/// a split binds, built side by side over `tree`: at a split the `match` on
+/// `eq_nat(left, right)` that [`join`] writes, and at each leaf what `leaf`
+/// gives under the hypotheses of the splits above it, from the steps of the
+/// leaf and their proof (`lang.md` 3.1). `None` where a leaf gives nothing.
+pub fn by_sides(
+    cx: &mut Cx,
+    scope: &mut Scope<'_>,
+    tree: &Tree,
+    goal: &Value,
+    leaf: &mut dyn FnMut(
+        &mut Cx,
+        &mut Scope<'_>,
+        &Normal,
+        TermId,
+    ) -> Result<Option<TermId>, CoreError>,
+) -> Result<Option<TermId>, CoreError> {
+    let (left, right, same, other) = match tree {
+        Tree::Leaf { normal, proof } => return leaf(cx, scope, normal, *proof),
+        Tree::Split {
+            left,
+            right,
+            same,
+            other,
+        } => (left, right, same, other),
+    };
+    let (decision, branches) = decision_of(cx, scope, left, right)?;
+    let mut bodies = Vec::with_capacity(2);
+    for (holds, side) in [(true, same), (false, other)] {
+        let leaf = &mut *leaf;
+        let body = under_split(cx, scope, (left, right), holds, |cx, scope| {
+            by_sides(cx, scope, side, goal, leaf)
+        })?;
+        let Some(body) = body else {
+            return Ok(None);
+        };
+        bodies.push(body);
+    }
+    let [yes_body, no_body] = bodies.as_slice() else {
+        return Err(CoreError::Malformed);
+    };
+    let scrutinee = quote_at(cx, scope.depth(), &decision, QuoteMode::Folded, 0)?;
+    decision_match(
+        cx,
+        scope,
+        scrutinee,
+        goal,
+        &branches,
+        (*yes_body, *no_body),
+    )
+    .map(Some)
+}
+
 /// `eq_nat(left, right)`, the decision a split takes apart, and the two
 /// branches of the `match` on it.
 fn decision_of(
@@ -2472,7 +2525,11 @@ pub fn full_content(
 }
 
 /// `v` when the value is `.Init(v)`.
-fn init_value(cx: &Cx, names: &ContentNames, value: &Value) -> Result<Option<Value>, CoreError> {
+pub(crate) fn init_value(
+    cx: &Cx,
+    names: &ContentNames,
+    value: &Value,
+) -> Result<Option<Value>, CoreError> {
     Ok(match parts(cx, value, 0)? {
         Some((Callee::Ctor(id), args)) if id == names.init => match args.as_slice() {
             [_, v] => Some(v.clone()),

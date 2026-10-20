@@ -5193,8 +5193,12 @@ pub Full = 0 type (T: Type, content: Content(T)) {
 
 It is a goal form, and a read asks it with no word (section 2.10). It holds
 when the closure of 3.2 over the content, after the steps above, holds a term
-`.Init(v)`, and `Filled(v)` holds; then `v` is what the read gives. Where no
-step reaches a constructor, the content `content_at(cells, i)` is full when
+`.Init(v)`, and `Filled(v)` holds; then `v` is what the read gives. Where
+the steps split on an equality of indices and each side holds `.Init` of a
+value of its own, it holds when `Filled` holds of each: the proof is the
+`match` of the split, with `.Full` of the value of the side in each branch,
+and the read gives a value of which the equation it states is all that is
+known. Where no step reaches a constructor, the content `content_at(cells, i)` is full when
 `cells` is a list of cells of a type `Array(U, n)`, `Filled` of it holds, and
 3.1 decides `Lt(i, length(cells))`: an array in hand at an index that is not
 known (section 2.10). The proof is `filled_at` of the prelude, which takes the
