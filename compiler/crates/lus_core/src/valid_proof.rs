@@ -77,7 +77,6 @@ struct Names {
     nat: crate::ids::TypeConId,
     content: crate::ids::TypeConId,
     contents: GlobalId,
-    numbers: GlobalId,
     number: GlobalId,
     piece: GlobalId,
     take: GlobalId,
@@ -118,7 +117,6 @@ impl Names {
             nat: b.nat?,
             content: b.content?,
             contents: b.contents?,
-            numbers: b.numbers?,
             number: b.byte_number?,
             piece: b.byte_piece?,
             take: b.take?,
@@ -350,25 +348,9 @@ impl Build<'_> {
         Ok(Some(read))
     }
 
-    /// `values` where `list` is `contents(numbers(values))`, as it is written
-    /// or once the calls that hold it, as `append` of no entry, unfold.
+    /// `values` where `list` is `contents(numbers(values))`.
     fn numbers_of(&mut self, list: &Value) -> Result<Option<Value>, CoreError> {
-        let mut current = list.clone();
-        for _ in 0..MAX_DEPTH {
-            let folded = self.force(&current, Unfolding::No)?;
-            if let Some((id, [_, of])) = call_of(&folded)
-                && id == self.names.contents
-                && let Some((numbers, [values])) = call_of(&self.force(of, Unfolding::No)?)
-                && numbers == self.names.numbers
-            {
-                return Ok(Some(values.clone()));
-            }
-            match folded {
-                Value::Unfold(_, _, work) => current = work.get(self.cx, 0)?,
-                _ => return Ok(None),
-            }
-        }
-        Ok(None)
+        numbers_of(self.cx, list)
     }
 
     /// The byte at `at`, where it is written out and full.
@@ -709,15 +691,7 @@ impl Build<'_> {
 
     /// The element type and the length of an array type.
     fn array_of(&self, forced: &Value) -> Result<Option<(Value, Value)>, CoreError> {
-        if let Value::Array(parts) = forced {
-            return Ok(Some((parts.0.clone(), parts.1.clone())));
-        }
-        Ok(self
-            .declared_args(forced, self.cx.signature().builtins().array)
-            .and_then(|args| match args.as_slice() {
-                [elem, length] => Some((elem.clone(), length.clone())),
-                _ => None,
-            }))
+        Ok(array_of(self.cx, forced))
     }
 
     /// `u8`, the type of the numbers of bytes.
@@ -1306,6 +1280,68 @@ impl Build<'_> {
             return Err(CoreError::BadId);
         };
         self.global(id, vec![to.clone()])
+    }
+}
+
+/// The element type, the count and the numbers where `Valid(ty, bytes)` is
+/// `Valid(Array(E, n), contents(numbers(values)))`: the goal that
+/// `plain_array` of `bytes.lus` proves from a proof of `Plain(E)`
+/// (`lang.md` 3.5).
+pub fn array_over_numbers(
+    cx: &Cx,
+    ty: &Value,
+    bytes: &Value,
+) -> Result<Option<(Value, Value, Value)>, CoreError> {
+    let forced = force_at_with(cx, ty.clone(), 0, Unfolding::Yes)?;
+    let Some((element, count)) = array_of(cx, &forced) else {
+        return Ok(None);
+    };
+    Ok(numbers_of(cx, bytes)?.map(|values| (element, count, values)))
+}
+
+/// `values` where `list` is `contents(numbers(values))`, as it is written
+/// or once the calls that hold it, as `append` of no entry, unfold.
+fn numbers_of(cx: &Cx, list: &Value) -> Result<Option<Value>, CoreError> {
+    let builtins = cx.signature().builtins();
+    let (Some(contents), Some(numbers)) = (builtins.contents, builtins.numbers) else {
+        return Ok(None);
+    };
+    let mut current = list.clone();
+    for _ in 0..MAX_DEPTH {
+        let folded = force_at_with(cx, current, 0, Unfolding::No)?;
+        if let Some((id, [_, of])) = call_of(&folded)
+            && id == contents
+            && let Some((made, [values])) =
+                call_of(&force_at_with(cx, of.clone(), 0, Unfolding::No)?)
+            && made == numbers
+        {
+            return Ok(Some(values.clone()));
+        }
+        match folded {
+            Value::Unfold(_, _, work) => current = work.get(cx, 0)?,
+            _ => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
+/// The element type and the length of a forced array type.
+fn array_of(cx: &Cx, forced: &Value) -> Option<(Value, Value)> {
+    if let Value::Array(parts) = forced {
+        return Some((parts.0.clone(), parts.1.clone()));
+    }
+    let Value::Rigid(Head::Global(found), spine) = forced else {
+        return None;
+    };
+    if Some(*found) != cx.signature().builtins().array {
+        return None;
+    }
+    match spine.as_slice() {
+        [Elim::App(args)] => match args.as_ref() {
+            [elem, length] => Some((elem.clone(), length.clone())),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
