@@ -204,6 +204,7 @@ pub fn lower_program(
         sized: Vec::new(),
         alias: alias::Table::new(),
         target,
+        unbounded: false,
     };
     let origin = first.map_or(Origin::CHECKER, |first| lowering.origin_of_global(first));
     let printer = lowering.printer();
@@ -992,6 +993,10 @@ struct Lowering<'a> {
     /// The machine the program is for: how many bytes a word and a value
     /// take there says which binders are given back through an address.
     target: Target,
+    /// True while the value of a constant is lowered into static data: an
+    /// array literal is its leaves then, however many, since data holds
+    /// any number (`lang.md` 5).
+    unbounded: bool,
 }
 
 impl<'a> Lowering<'a> {
@@ -2362,6 +2367,21 @@ impl<'a> Lowering<'a> {
                 let pi = pi.clone();
                 self.function_address(w, global, &pi, origin, tail)
             }
+            // A value form that holds an array held in memory is in
+            // read-only static data, which nothing writes: such an array is
+            // its place there, and every other leaf a load (`lang.md` 5).
+            (GlobalKind::Def, _, Some(_))
+                if !self.unbounded
+                    && self.holds_held(w.leaves, self.scope.depth(), &ty, origin)? =>
+            {
+                let depth = self.scope.depth();
+                let data = self.constant_data(w.leaves, global, origin, rec)?;
+                let lay = self.constant_lay(w.leaves, depth, &ty, origin)?;
+                let paths = memory::leaf_paths(w.leaves, &lay, origin)?;
+                let base = memory::one_of(w.one(Op::ConstData(data), origin)?, origin)?;
+                let leaves = memory::read_in_place(w, base, &paths, origin)?;
+                self.finish_value(w, tail, leaves, origin)
+            }
             // Any other definition is a value form, or a `const` the checker
             // computed to one (`lang.md` 2.15). It is closed, so it stands
             // in any scope as it is.
@@ -3408,11 +3428,18 @@ impl<'a> Lowering<'a> {
             .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
         let mut sizes = Vec::with_capacity(fields.len());
         for field in fields {
-            sizes.push(if field.presence == Presence::Leaves {
-                self.leaves_of(leaves, above, &field.ty, origin)?.len()
-            } else {
-                0
-            });
+            if field.presence != Presence::Leaves {
+                sizes.push(0);
+                continue;
+            }
+            // In static data a held array is its leaves, however many.
+            if self.unbounded && self.holds_held(leaves, above, &field.ty, origin)? {
+                let ty = self.close_erased(above, &field.ty, origin)?;
+                let lay = self.lay_here(leaves, above, &ty, origin)?;
+                sizes.push(memory::every_leaf(leaves, &lay, origin)?.len());
+                continue;
+            }
+            sizes.push(self.leaves_of(leaves, above, &field.ty, origin)?.len());
         }
         Ok(sizes)
     }

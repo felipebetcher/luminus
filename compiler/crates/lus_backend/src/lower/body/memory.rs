@@ -84,6 +84,16 @@ impl Repeat {
         Some(out)
     }
 
+    /// The leaves of the whole value however many they are, as static data
+    /// holds them: `e` `n` times.
+    pub(super) fn every_leaf(&self) -> Vec<ValueId> {
+        let mut out = Vec::new();
+        for _ in 0..self.times {
+            out.extend_from_slice(&self.item);
+        }
+        out
+    }
+
     /// True when the write of it is `memset`.
     pub(super) fn is_bytes(&self) -> bool {
         self.byte.is_some()
@@ -737,7 +747,7 @@ impl Lowering<'_> {
                     }
                 }
                 let total = each.iter().map(Vec::len).sum::<usize>();
-                if u64::try_from(total).unwrap_or(u64::MAX) > MOST_LEAVES {
+                if u64::try_from(total).unwrap_or(u64::MAX) > MOST_LEAVES && !self.unbounded {
                     self.held_list(w, elem, &each, origin)?
                 } else {
                     each.into_iter().flatten().collect()
@@ -772,6 +782,7 @@ impl Lowering<'_> {
                 };
                 match repeat.leaves() {
                     Some(leaves) => leaves,
+                    None if self.unbounded => repeat.every_leaf(),
                     None => self.held_repeat(w, &repeat, origin)?,
                 }
             }
@@ -1030,6 +1041,86 @@ pub(super) fn load_all(
         )?);
     }
     Ok(out)
+}
+
+/// Each leaf of what the place at `base` holds, read where it stands: a
+/// load, or for a held array its address. Only a place nothing writes, as
+/// read-only static data, is read so (`lang.md` 5).
+pub(super) fn read_in_place(
+    w: &mut Walk<'_>,
+    base: ValueId,
+    paths: &LeafPaths,
+    origin: Origin,
+) -> Result<Vec<ValueId>, LowerError> {
+    let mut out = Vec::with_capacity(paths.len());
+    for (path, ty) in paths {
+        let at = leaf_address(w, base, path, origin)?;
+        if held_at(path).is_some() {
+            out.push(at);
+            continue;
+        }
+        out.push(one_of(
+            w.one(
+                Op::Load {
+                    from: at,
+                    ty: *ty,
+                    volatile: false,
+                    unaligned: is_unaligned(path),
+                },
+                origin,
+            )?,
+            origin,
+        )?);
+    }
+    Ok(out)
+}
+
+/// The scalar of every leaf of what a place of this layout holds, in order,
+/// however many: as static data holds them.
+pub(super) fn every_leaf(
+    leaves: &Leaves,
+    lay: &Lay,
+    origin: Origin,
+) -> Result<Vec<Ty>, LowerError> {
+    let mut out = Vec::new();
+    every_leaf_into(leaves, lay, &mut out, 0, origin)?;
+    Ok(out)
+}
+
+fn every_leaf_into(
+    leaves: &Leaves,
+    lay: &Lay,
+    out: &mut Vec<Ty>,
+    rec: u32,
+    origin: Origin,
+) -> Result<(), LowerError> {
+    if rec >= MAX_DEPTH {
+        return Err(LowerError::TooDeep { origin });
+    }
+    let next = rec.saturating_add(1);
+    match lay {
+        Lay::Leaf(ty) => out.push(*ty),
+        Lay::Unaligned(of) => every_leaf_into(leaves, of, out, next, origin)?,
+        Lay::Struct(id) => {
+            let fields = leaves
+                .builder()
+                .program()
+                .layout(*id)
+                .map(|def| def.fields.clone())
+                .ok_or_else(|| internal(origin, "a struct the program does not hold"))?;
+            for field in &fields {
+                every_leaf_into(leaves, field, out, next, origin)?;
+            }
+        }
+        Lay::Array { of, count } => {
+            let mut one = Vec::new();
+            every_leaf_into(leaves, of, &mut one, next, origin)?;
+            for _ in 0..*count {
+                out.extend_from_slice(&one);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A store of each leaf, in order. A held array is copied from its block.

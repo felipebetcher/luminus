@@ -516,6 +516,7 @@ const HELD: &[&str] = &[
     "held_repeat",
     "held_result",
     "held_state",
+    "held_constant",
 ];
 
 #[test]

@@ -744,7 +744,7 @@ a rule of the language.
 | Moves written for one statement | 64 | `lus_elab::moves` | the request is the error it would be with no move, with a note that says the limit was met; a fact of two tokens left unstated is LUS9006. Freeing a block of more than about 40 full cells meets LUS9002 first |
 | Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
 | Types nested by value | 256 | `lus_backend::lower::leaves` | LUS9002 |
-| Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it is held in a slot of the frame; a variant or a constant past it is LUS9002 |
+| Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it is held in a slot of the frame, or in static data for a constant; a variant past it is LUS9002 |
 | Formers open in one walk over the formation of a type | 256 | `lus_core::walk` | LUS9002; where a field is asked whether it stores a mask, a reach that does not end is no mention |
 | Cells of a value read for `Filled`, and stretches of bytes read for `Valid` | 2^16 | `lus_core::filled`, `valid` | the hole is not decided |
 | Scrutinees of an address that is a `match` | 8 | `lus_elab::cases` | LUS9006 |

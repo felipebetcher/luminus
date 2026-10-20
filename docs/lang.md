@@ -8816,8 +8816,10 @@ definition and every tracked function. After that:
   into a new slot, and a tail call to the same function writes the next
   value into the slot it was given, as a loop does. An argument of a tail
   call to another function of the cycle, and a thread's state and result,
-  hold none (LUS9001); a field of a type of two constructors or more and a
-  constant hold none either (LUS9002);
+  hold none (LUS9001); a field of a type of two constructors or more holds
+  none either (LUS9002). A constant that holds one is in read-only static
+  data with every leaf, and a mention of it is its place there, which
+  nothing writes;
 - a parameter in the program that the result names, a bare name after `->`,
   is given back in place: in registers when it has at most two words,
   through its address when it has more. Nobody else sees a value used once
