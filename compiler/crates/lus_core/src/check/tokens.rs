@@ -1411,7 +1411,9 @@ pub fn form_type_owing(
         }
         Form::Bytes(_) | Form::Frozen(_) => at.literal(form),
         Form::ConstantRef(global) | Form::ConstantFrozen(global) => at.constant(form, global),
-        Form::ValueRef(ty, value) | Form::ValueFrozen(ty, value) => at.closed_value(form, ty, value),
+        Form::ValueRef(ty, value) | Form::ValueFrozen(ty, value) => {
+            at.closed_value(form, ty, value)
+        }
         // A list with the proof of its length is typed with the terms.
         Form::Sized(..) => return Err(CoreError::Malformed),
     }?;

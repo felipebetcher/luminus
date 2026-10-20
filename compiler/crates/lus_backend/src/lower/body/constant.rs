@@ -23,8 +23,8 @@ use lus_core::ids::{GlobalId, Lvl, Origin, TermId};
 use lus_core::signature::{GlobalKind, StaticCell};
 use lus_core::value::Value;
 
-use super::super::leaves::Leaves;
 use super::super::erase::core_error;
+use super::super::leaves::Leaves;
 use super::super::{LowerError, NoLayout};
 use super::{Lowering, Tail, Walk, alias_target, alias_target_once, internal};
 use crate::rir::build::Body;

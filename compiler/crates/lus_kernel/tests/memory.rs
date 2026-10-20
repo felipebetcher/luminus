@@ -192,7 +192,11 @@ fn the_address_of_a_closed_value_is_a_value_form_and_comes_with_its_fact() {
     fm.fact("same", same, fm.refl(place, address()));
     let content = fm.init(u.clone(), lit(20));
     let frozen = call(E::Global(fm.c.frozen), &[u.clone(), address(), content]);
-    fm.fact("frozen", frozen, E::ValueFrozen(Box::new(u), Box::new(lit(20))));
+    fm.fact(
+        "frozen",
+        frozen,
+        E::ValueFrozen(Box::new(u), Box::new(lit(20))),
+    );
     fm.accepted();
 }
 

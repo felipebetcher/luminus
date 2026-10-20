@@ -2826,13 +2826,23 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
         }
         Expr::AddressOf(inner) if is_local_constant(ctx, inner) => {
             let value = local_constant_value(ctx, inner)?;
-            frozen_fact(ctx, expr, Form::ValueFrozen(value.0, value.1), expected, rest)
+            frozen_fact(
+                ctx,
+                expr,
+                Form::ValueFrozen(value.0, value.1),
+                expected,
+                rest,
+            )
         }
         Expr::AddressOf(inner) if let Some(root) = in_local_constant(ctx, inner) => {
             let value = local_constant_value(ctx, root)?;
-            frozen_fact(ctx, expr, Form::ValueFrozen(value.0, value.1), expected, &mut |ctx| {
-                bind_address(ctx, expr, inner, expected, &mut *rest)
-            })
+            frozen_fact(
+                ctx,
+                expr,
+                Form::ValueFrozen(value.0, value.1),
+                expected,
+                &mut |ctx| bind_address(ctx, expr, inner, expected, &mut *rest),
+            )
         }
         // A place inside a constant: the `Frozen` of the constant holds
         // where the address is made, and a read goes through it.
@@ -3247,7 +3257,16 @@ fn local_constant_value(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, TermId)> {
         && let Some(written) = local.constant.clone()
     {
         let ty = local.ty.clone();
-        return Ok((ctx.quote(&ty)?, ctx.quote(&written)?));
+        let depth = ctx.depth();
+        let value = lus_core::quote::quote_constant(
+            ctx.cx_mut(),
+            depth,
+            &ty,
+            &written,
+            lus_core::quote::QuoteMode::Folded,
+            0,
+        )?;
+        return Ok((ctx.quote(&ty)?, value));
     }
     let (value, ty) = crate::expr::infer(ctx, expr)?;
     Ok((ctx.quote(&ty)?, value))

@@ -1945,7 +1945,14 @@ fn one_statement(
             let text = ctx.name(base.sym);
             let ty = ctx.quote(&scrutinee_ty)?;
             let made = ctx.eval(scrutinee)?;
-            bring(ctx, Some(base.sym), text, scrutinee_ty, scrutinee, made.clone())?;
+            bring(
+                ctx,
+                Some(base.sym),
+                text,
+                scrutinee_ty,
+                scrutinee,
+                made.clone(),
+            )?;
             if constant {
                 ctx.mark_constant(made);
             }
