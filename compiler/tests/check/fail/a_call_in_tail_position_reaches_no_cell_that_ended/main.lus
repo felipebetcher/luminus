@@ -1,0 +1,15 @@
+// The cell of a local ends at the `}` of its scope, before a call in tail
+// position, so that the call is a jump (lang.md 2.10, 2.14). The access to
+// `cell.first` ends with the cell, and `eat`, called in tail position, asks
+// for it after that.
+
+(Ref, Access) = std.memory;
+
+Pair = type { Pair(first: u64, second: u64) };
+
+extern eat: function (v: Ref(u64), x: 0 u64, access: Access(v, x)) -> u64;
+
+f = function (n: u64) -> u64 {
+    cell: Pair = .Pair(first = n, second = n);
+    eat(v = cell.first.ref)   //~ ERROR LUS4018
+};

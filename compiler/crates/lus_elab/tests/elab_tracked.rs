@@ -496,6 +496,8 @@ fn a_call_of_an_action_known_only_by_a_later_body_is_bound_in_front() {
 /// A value of class `1` makes an action as a token does (rule 6 of `lang.md`
 /// 1.3): a call that takes or gives one is bound in front of its statement
 /// as an argument, as the head of a path and as the scrutinee of a `match`.
+/// A call in tail position stands where it is, after what is bound in front
+/// of it (`lang.md` 2.14).
 #[test]
 fn a_call_that_gives_a_value_of_class_one_is_bound_in_front() {
     let out = accepted(
@@ -513,8 +515,8 @@ fn a_call_that_gives_a_value_of_class_one_is_bound_in_front() {
     for bound in [
         "{ open(x): Handle = open(x);",
         "{ both(x): (h: Handle, n: u64) = both(x);",
-        "close(h = open(x)): u64 = close(open(x));",
-        "close(h = both(x).h): u64 = close(both(x).h);",
+        "{ open(x): Handle = open(x); close(open(x)); }",
+        "close(both(x).h); }",
     ] {
         assert!(out.dump.contains(bound), "{bound}\n{}", out.dump);
     }

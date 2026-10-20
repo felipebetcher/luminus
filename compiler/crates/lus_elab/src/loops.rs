@@ -1276,10 +1276,16 @@ fn ends(
         let floor = ctx.request_floor();
         crate::tokens::settle_statement(ctx, floor)?;
     }
+    // What each frame holds once the value is made, before a frame around
+    // takes what its paths leave.
+    let made = befores(ctx, frames, meets)?;
+    // A value that never returns leaves nothing, and one that holds no
+    // token used up the tokens it took (`lang.md` 2.14).
+    let holds = !meets || never_returns(ctx, value) || meets::may_hold(ctx, value)?;
     let mut value = value;
-    for (frame, before) in frames.iter().zip(before).rev() {
+    for ((frame, before), made) in frames.iter().zip(before).zip(&made).rev() {
         let tokens = match meets {
-            true => meets::after_value(ctx, frame, before, origin)?,
+            true => meets::after_value(ctx, frame, (before, made), holds, origin)?,
             false => Vec::new(),
         };
         if frame.wraps {
@@ -1287,6 +1293,28 @@ fn ends(
         }
     }
     Ok(value)
+}
+
+/// Whether a value never returns: a `match` with no branch, under the
+/// bindings in front of it (`lang.md` 2.6).
+fn never_returns(ctx: &Ctx, value: TermId) -> bool {
+    let store = ctx.cx().store();
+    let mut at = value;
+    for _ in 0..lus_core::error::MAX_DEPTH {
+        match store.term(at) {
+            Some(Term::Let(id)) => match store.let_data(id) {
+                Some(data) => at = data.body,
+                None => return false,
+            },
+            Some(Term::Match(id)) => {
+                return store
+                    .match_data(id)
+                    .is_some_and(|data| data.branches.is_empty() && data.default.is_none());
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// The loops with hidden states the expression leaves, innermost first: each

@@ -1,6 +1,6 @@
 argument : function (x: u64) -> u64
 roles argument(x named)
-argument = function (x: u64) { { make(): (token: Token) = make(); { spend(x, token = make().token): u64 = spend(make().token, x); spend(x, token = make().token); }; }; }
+argument = function (x: u64) { { make(): (token: Token) = make(); spend(make().token, x); }; }
 scrutinee : function (x: u64) -> u64
 roles scrutinee(x named)
-scrutinee = function (x: u64) { { make(): (token: Token) = make(); match make() as _ return u64 { (held) with (_: 0 Eq((token: Token), make(), (held))) => { spend(x, token = held): u64 = spend(held, x); spend(x, token = held); }, }; }; }
+scrutinee = function (x: u64) { { make(): (token: Token) = make(); match make() as _ return u64 { (held) with (_: 0 Eq((token: Token), make(), (held))) => spend(held, x), }; }; }
