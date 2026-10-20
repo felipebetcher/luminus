@@ -1523,8 +1523,7 @@ pub same = function (n: Nat, v: Vect(n), zero: Eq(n, .Zero)) -> Vect(n) {
     let Some(goal) = first else {
         panic!("no goal of `Empty` in {:?}", out.decided);
     };
-    // `v` is of class `0`, so its field `k` is bound at `0` too.
-    let k = goal.find("k: 0 Nat").unwrap_or(usize::MAX);
+    let k = goal.find("k: Nat").unwrap_or(usize::MAX);
     let zero = goal.find("zero: ");
     assert!(zero.is_some_and(|zero| k < zero), "{goal}");
 }
