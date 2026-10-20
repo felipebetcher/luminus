@@ -1615,9 +1615,10 @@ impl Ask<'_, '_> {
             LeafError::TooDeep => LowerError::TooDeep {
                 origin: self.call.origin,
             },
-            LeafError::TooMany => LowerError::TooLarge {
-                origin: self.call.origin,
-            },
+            // No value lists more leaves than a value lists: an array or a
+            // record past it is held in memory (`lang.md` 5).
+            LeafError::TooMany => self
+                .internal("a value of more leaves than a value lists that is not held in memory"),
         }
     }
 

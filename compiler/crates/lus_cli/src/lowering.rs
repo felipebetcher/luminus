@@ -307,15 +307,6 @@ pub(crate) fn diagnostic(
             at(*origin),
             "this definition is deeper than the compiler goes to lower it",
         ),
-        LowerError::TooLarge { origin } => Diagnostic::new(
-            code,
-            at(*origin),
-            format!(
-                "this value holds more than {} leaves outside a cell, more than the compiler \
-                 lowers: keep it in a cell and pass its address",
-                lus_backend::rir::MOST_LEAVES
-            ),
-        ),
         LowerError::Internal { origin, what } => internal(at(*origin), what),
         LowerError::ErasedBinder { origin, used } => internal(at(*origin), used.what()),
     }
@@ -354,7 +345,7 @@ pub(crate) fn code_of(error: &LowerError) -> Code {
         LowerError::ErasedAtInstance { .. } => codes::ERASED_AT_AN_INSTANCE,
         LowerError::ArrayToC { .. } => codes::ARRAY_TO_C_BY_VALUE,
         LowerError::NotBuilt { .. } => codes::NOT_BUILT_YET,
-        LowerError::TooDeep { .. } | LowerError::TooLarge { .. } => codes::TERM_TOO_DEEP,
+        LowerError::TooDeep { .. } => codes::TERM_TOO_DEEP,
         // A generic body that reads a binder no argument of class `0` erases
         // is one the checker should have refused: a defect, not the
         // program's fault (`lang.md` 5).
@@ -821,7 +812,6 @@ pub flip = function (b: Bit) -> Bit {
                 codes::NOT_BUILT_YET,
             ),
             (LowerError::TooDeep { origin: at }, codes::TERM_TOO_DEEP),
-            (LowerError::TooLarge { origin: at }, codes::TERM_TOO_DEEP),
             (
                 LowerError::ErasedBinder {
                     origin: at,

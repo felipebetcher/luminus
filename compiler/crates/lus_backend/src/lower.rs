@@ -269,14 +269,6 @@ pub enum LowerError {
         /// The term or definition where the limit was reached.
         origin: Origin,
     },
-    /// LUS9002: a value holds more leaves than the runtime IR lists, outside
-    /// a cell: a record, a tuple or an array passed or kept by value, or an
-    /// array value `[e; n]` that no cell holds. It is a limit of the
-    /// compiler, not a fault of the program.
-    TooLarge {
-        /// The term or definition where the limit was reached.
-        origin: Origin,
-    },
     /// LUS9003: the lowering found the checked core in a shape a checked
     /// program cannot have. It is a defect of the compiler.
     Internal {

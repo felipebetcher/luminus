@@ -5289,7 +5289,12 @@ impl<'a> Lowering<'a> {
                 no_layout(self.cx, self.names, (depth, &scope), origin, ty, why)
             }
             LeafError::TooDeep => LowerError::TooDeep { origin },
-            LeafError::TooMany => LowerError::TooLarge { origin },
+            // An array or a record past the leaves a value lists is held in
+            // memory (`lang.md` 5), so no value lists more.
+            LeafError::TooMany => internal(
+                origin,
+                "a value of more leaves than a value lists that is not held in memory",
+            ),
             LeafError::Core(_) => internal(origin, "the core refused a type the lowering asked"),
             LeafError::Build(_) => internal(origin, "the runtime IR refused the layout of a type"),
             LeafError::Internal(what) => internal(origin, what),
