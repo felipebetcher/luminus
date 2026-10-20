@@ -581,7 +581,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`[a, b]` and `[e; n]` are typed by the expected type, and `[e; n]` needs `e` copyable or `.Uninit`.** One literal serves `List` and `Array`, as a number serves `Nat` and `u64`. `n` copies of a value of class `1` would be `n` copies of one resource.
 
-**A string literal is a `Ref(Str)` with its `Frozen`.** It is static data read in place. Nobody holds its whole access, so nobody writes or frees it, and the fact says so to every reader (4.6).
+**A string literal is a `Ref(Str)` with its `Frozen`.** It is static data read in place. Nobody holds its whole access, so nobody writes or frees it, and the fact says so to every reader (4.6). Rejected: `Str` as the address, which cannot say who frees a C string; `Str` is the bytes.
 
 ### 2.12 Operators
 
