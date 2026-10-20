@@ -223,7 +223,7 @@ no larger than a range of one, holds (`cell_fits`).
 | `free_array` | call to C | `free_array` | `heap.v` | same | |
 | `free_libc` | call to C | `free_libc` | `heap.v` | same | |
 | `move_array` | call to C | `move_array` | `heap.v` | same | |
-| `alloca` | instruction | `alloca`, ended by `local_end` | `builtin.v` | same | |
+| `alloca` | instruction | `alloca`: the cell of a local of `Array(T, nat(count))`, empty, ended by `local_end` | `builtin.v` | same | |
 | `forget` | move | `forget` | `access.v` | same | `T: * Type` |
 | `spread` | move | `spread` | `access.v` | same | |
 | `gather` | move | `gather` | `access.v` | same | |

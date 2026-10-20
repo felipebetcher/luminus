@@ -54,21 +54,19 @@ Section builtin.
     iIntros "!> _". by iApply "Post".
   Qed.
 
-  (** [alloca]: a local whose length arrives when the program runs. It is
-      an array of [count] empty cells with its frame mark, and it ends as
-      a local does. *)
+  (** [alloca]: a local whose length arrives when the program runs, the
+      cell of a local of [Array(T, nat(count))] ([lang.md] 4.2). It is
+      empty, with its frame mark, and it ends as a local does: at the end
+      of its block, or of each turn of a loop. *)
   Lemma alloca T tid E (count : nat) :
     ↑histN ⊆ E →
     {{{ True }}}
       new_at (ty_align T) [ #(count * ty_size T)%nat ] @ tid; E
-    {{{ l, RET #l;
-        access (array T count) l (Init (replicate count Uninit)) 1 ∗
-        frame (array T count) l }}}.
+    {{{ l, RET #l; access (array T count) l Uninit 1 ∗ frame (array T count) l }}}.
   Proof.
-    iIntros (? Φ) "_ Post". iApply wp_fupd.
+    iIntros (? Φ) "_ Post".
     iApply (local_begin (array T count) with "[//]"); [done|].
-    iIntros "!>" (l) "[Hl Hb]". iMod (spread with "Hl") as "Hl".
-    iModIntro. iApply "Post". iFrame.
+    iIntros "!>" (l) "[Hl Hb]". iApply "Post". iFrame.
   Qed.
 
   (** * The address of a field *)
