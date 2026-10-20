@@ -1358,6 +1358,78 @@ fn a_tuple_field_that_a_pattern_binding_drops_is_refused_at_the_binding() {
     assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
 }
 
+/// The type of a hypothesis stands under the fields and the hypotheses
+/// before it (`lang.md` 2.6), and is read there, not under the hypothesis
+/// itself. Here it calls `g`, a function held at `0`, which is closed, so
+/// the call is a term (rule 6 of `lang.md` 1.3). Read one binder too deep,
+/// the callee would be the field `f`, a function the program holds and does
+/// not know, whose call stands in code only.
+#[test]
+fn the_type_of_a_hypothesis_is_read_under_the_binders_before_it() {
+    // Eq = type (T: Type, left: T) { Refl: Self(left, left) };
+    // Coder = type { coder(f: function (y: u64) -> u64); };
+    // first = function (T: Type, k: u64) -> Type { T };
+    // function (o: Coder, x: u64, g: 0 function (y: u64) -> u64) -> u64 {
+    //     match o { coder(f), h: Eq(first(Coder, g(x)), o, coder(f)) => x }
+    // }
+    let mut s = Setup::new();
+    let sort = s.b.sort();
+    let param = s.b.erased("T", sort);
+    let under_t = s.b.var(0);
+    let left = s.b.written(Written::None, "left", under_t);
+    let under_left = s.b.var(1);
+    let right = s.b.written(Written::None, "right", under_left);
+    let eq = s.b.declare_type("Eq", &[param, left], &[right]);
+    let same = s.b.var(0);
+    s.b.declare_ctor(eq, "Refl", &[], &[same]);
+    s.b.signature.builtins_mut().eq = Some(eq);
+
+    let coder = s.b.declare_type("Coder", &[], &[]);
+    let coder_ty = s.b.type_con(coder);
+    let y = s.b.written(Written::None, "y", s.num);
+    let code_ty = s.b.pi(&[y], s.num);
+    let field = s.b.written(Written::None, "f", code_ty);
+    let coder_of = s.b.declare_ctor(coder, "coder", &[field], &[]);
+
+    let sort = s.b.sort();
+    let t = s.b.written(Written::None, "T", sort);
+    let k = s.b.written(Written::None, "k", s.num);
+    let result = s.b.sort();
+    let ty = s.b.pi(&[t, k], result);
+    let kept = s.b.var(1);
+    let body = s.b.lam(&[t, k], kept);
+    let first = s.b.define("first", ty, body);
+
+    let o = s.b.written(Written::None, "o", coder_ty);
+    let x = s.b.written(Written::None, "x", s.num);
+    let g = s.b.erased("g", code_ty);
+    // The type of `h` stands under `o`, `x`, `g` and `f`.
+    let callee = var(&mut s.b, 1, 2);
+    let given = var(&mut s.b, 2, 3);
+    let called = app_at(&mut s.b, 4, callee, &[given]);
+    let of = call(&mut s.b, first, &[coder_ty, called]);
+    let taken = var(&mut s.b, 3, 5);
+    let f = var(&mut s.b, 0, 6);
+    let head = s.b.ctor(coder_of);
+    let made = s.b.app(head, &[f]);
+    let eq_head = s.b.type_con(eq);
+    let equation = s.b.app(eq_head, &[of, taken, made]);
+    let h = s.b.erased("h", equation);
+    // The body stands under `h` too: `x` is index 3.
+    let body = var(&mut s.b, 3, 7);
+    let scrutinee = var(&mut s.b, 2, 8);
+    let cases = [Case {
+        ctor: Some(coder_of),
+        names: &["f"],
+        body,
+    }];
+    let term = match_at(&mut s.b, 9, scrutinee, Some(coder), s.num, &cases, None);
+    let term = s.b.with_hypotheses(term, 0, &[h]);
+    let body = s.b.lam(&[o, x, g], term);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
+}
+
 /// A branch that ends in a `match` with no branch, with the owned name used
 /// `how_many` times before it. The binding is owned because its value holds an
 /// `unbounded` loop (`lang.md` 2.8), so the value is really counted.
