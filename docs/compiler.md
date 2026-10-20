@@ -841,6 +841,7 @@ A missing `clang` fails a test and never skips it.
 | `lus_backend` | `llvm`, `facts`, `exports` | Snapshots of the LLVM IR, with the facts on and off, each handed to the real `clang` |
 | `lus_backend` | `erase`, `leaves`, `instance`, `tracked`, `body_tokens`, `instructions`, `integers`, `widths`, `alias` | The lowering on core terms built by hand |
 | `lus_cli` | `cli`, `check`, `erased_states`, `backend` | The command: arguments, output, status |
+| `lus_cli` | `reference` | The code blocks of `lang.md`. A block marked `lus` is checked as a whole file, and reports exactly the errors its comments mark, by line and code. A `pub` definition in any other block is the text of the definition of that name in `std/` or `examples/` |
 | `lus_cli` | `differential` | Programs written from a seed by `lus_testkit::generate`, each built with the facts and without them, run, and interpreted from its runtime IR with the facts checked: a wrong fact or a wrong lowering shows as a run that differs |
 | `lus_cli` | `robustness` | Every file of the repository cut at every token boundary, and 2,000 texts of tokens from a fixed seed. Nothing may panic |
 | `lus_cli` | `kernel` | `lus check` over the library, the examples, the build cases, the decided holes and the ladder: the kernel refuses nothing the checker accepts |
