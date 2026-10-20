@@ -1,0 +1,21 @@
+// The cell of a local array whose length runs, made by `alloca`.
+//
+// `alloca` gives the cell of a local whose length is a number the program
+// computes (lang.md 4.2). It is a variable-length array where it stands: the
+// stack grows by `n` cells there, and shrinks back where the block ends
+// (lang.md 5). `last` writes the last cell and reads it back.
+//
+// The program exits with what it read, 9.
+
+(Host, exit) = std.effects;
+(alloca) = std.memory;
+
+last = function (n: u64, some: Lt(0, nat(n))) -> u64 {
+    (at, access) = alloca(count = n, T = u64);
+    mut at[n - 1] = 9;
+    at[n - 1]
+};
+
+main = function (host: Host) -> (host) {
+    exit(status = last(n = 5));
+};

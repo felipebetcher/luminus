@@ -1,0 +1,29 @@
+// A loop that makes an array on the stack at every turn.
+//
+// The cell `alloca` makes in a loop body ends at the end of the turn, before
+// `self(...)`, as the cell of any block of the body does (lang.md 4.2), and
+// the stack pointer goes back there (lang.md 5). So the stack does not grow
+// from turn to turn. Each turn here takes 80,000 bytes, and 100,000 turns
+// would take 8 GB of a stack that grew: the program ends only if it does not.
+//
+// The program exits with what the last turn read, 99,999, which is 159 as an
+// exit status.
+
+(Host, exit) = std.effects;
+(alloca) = std.memory;
+
+turns = function (n: u64, some: Lt(0, nat(n))) -> u64 {
+    loop (i: u64 = 0, seen: u64 = 0) {
+        .Yes = i < 100000 else {
+            .No { seen }
+        };
+        (at, access) = alloca(count = n, T = u64);
+        mut at[n - 1] = i;
+        got = at[n - 1];
+        self(i = i + 1, seen = got)
+    }
+};
+
+main = function (host: Host) -> (host) {
+    exit(status = turns(n = 10000));
+};
