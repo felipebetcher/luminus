@@ -94,6 +94,10 @@ pub struct Cache {
     /// for one that does. The top level does not change during a check, so
     /// it is kept across globals.
     heights: BTreeMap<GlobalId, u32>,
+    /// What each decided hole applied to so many arguments names of its
+    /// locals, as the rule of capture reads it. The goal of a hole is
+    /// closed, so it is kept across globals.
+    pub(crate) held: BTreeMap<(DecidedId, usize), Option<crate::typing::Held>>,
     /// True while conversion compares what two calls of one head unfold
     /// to, after their arguments were found to differ.
     pub(crate) arguments_differ: bool,

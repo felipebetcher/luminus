@@ -1293,7 +1293,7 @@ fn path_of(kernel: &mut Kernel, node: Term) -> Result<Option<(u32, Vec<u32>)>, R
 
 /// The paths a decided hole names of each of its locals, by the number of
 /// the local.
-type Held = BTreeMap<usize, BTreeSet<Vec<u32>>>;
+pub(crate) type Held = BTreeMap<usize, BTreeSet<Vec<u32>>>;
 
 /// What a decided hole `id`, applied to `count` arguments, names of each of
 /// its locals, by the number of the local: the paths its conclusion and
@@ -1301,6 +1301,22 @@ type Held = BTreeMap<usize, BTreeSet<Vec<u32>>>;
 /// type of a local named names in turn. `None` where the goal is no `Pi`
 /// over `count` locals, and every argument is read whole.
 fn held_paths(kernel: &mut Kernel, id: DecidedId, count: usize) -> Result<Option<Held>, Refusal> {
+    // A goal is closed, so what it names of its locals is read once: a hole
+    // inside another hole's goal is met again at every lambda around both.
+    if let Some(known) = kernel.cache.held.get(&(id, count)) {
+        return Ok(known.clone());
+    }
+    let found = read_held_paths(kernel, id, count)?;
+    kernel.cache.held.insert((id, count), found.clone());
+    Ok(found)
+}
+
+/// [`held_paths`], read from the goal.
+fn read_held_paths(
+    kernel: &mut Kernel,
+    id: DecidedId,
+    count: usize,
+) -> Result<Option<Held>, Refusal> {
     let store = kernel.store;
     let Some(data) = store.decided(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
