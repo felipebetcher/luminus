@@ -4054,8 +4054,10 @@ the first of these that holds:
    leaves; `nat(x)` for each state or parameter of an unsigned type; `x`
    for each `Nat` one; `length(x)` for each `List` one. The fuel is then
    made by the translation below. The list is finite and each check is
-   decided, so this is a hole like any other. It is tried for one function
-   or one loop: a cycle of two or more forward-declared functions that no
+   decided, so this is a hole like any other. A candidate whose decrease a
+   limit of the checker kept from being decided is not ruled out (section
+   3.1): where no candidate goes down and one stopped at a limit, the error
+   is the LUS9002 of that one. It is tried for one function or one loop: a cycle of two or more forward-declared functions that no
    parameter proves writes its fuel.
 3. **Error.** "Cannot prove that it ends" (LUS5005): what was tried, the
    counterexample of the best candidate, and the two ways out, a written
@@ -7289,8 +7291,9 @@ access to `p` for `peek`, and mends it after `peek` gave its piece back.
 
 The checker writes at most 64 moves in front of one statement. It is a
 limit of the compiler, not of the language. A request that is not answered
-when the limit is met is the error it would be with no move, with a note
-that says the limit was met: the moves that answer it may be past it.
+when the limit is met is not decided, since the moves that answer it may be
+past it: the error is LUS9002, with what the request would be with no move
+and a note that says the limit was met.
 
 ### 4.7 Traits and instances
 
@@ -9619,7 +9622,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6010 | an array crosses to C by value | The call and the `extern`: "pass its address, a `Ref(Array(..))`, or put the array in a record". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
-| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
+| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
 | LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit that stopped it: 10,000,000 steps, 2,000 calls nested that are not in tail position, 2^24 cells and elements in the checker's memory, or a depth of 10,000. |

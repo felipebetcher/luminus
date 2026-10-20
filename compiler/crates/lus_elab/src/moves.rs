@@ -32,17 +32,21 @@ use crate::memory::{
 };
 use crate::tokens::Unused;
 
-/// How many moves one statement takes. A request that asks more is the
-/// error it would be with no move.
+/// How many moves one statement takes. A request that asks more is not
+/// decided: LUS9002, with the error it would be with no move.
 const MAX_MOVES: u32 = 64;
 
 /// The error of a request that the moves of one statement did not answer
-/// before their limit, with a note that says the limit was met: the moves
-/// that would answer it may be past it (`lang.md` 4.6).
+/// before their limit: the moves that would answer it may be past it, so it
+/// decides nothing, and it is LUS9002 with the error the request would be
+/// with no move and a note that says the limit was met (`lang.md` 4.6).
 fn at_the_most_moves(error: ElabError) -> ElabError {
     match error {
-        ElabError::Plain(diagnostic) if diagnostic.code != codes::CONTENT_SPLIT_TOO_OFTEN => {
+        ElabError::Plain(mut diagnostic)
+            if diagnostic.code != codes::CONTENT_SPLIT_TOO_OFTEN =>
+        {
             let loc = diagnostic.loc;
+            diagnostic.code = codes::TERM_TOO_DEEP;
             ElabError::Plain(Box::new(diagnostic.with_note(
                 loc,
                 format!(
