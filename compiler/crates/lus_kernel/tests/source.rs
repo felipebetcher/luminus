@@ -1579,3 +1579,21 @@ generic = function (T: tracked Type, deep: Lt(depth(T), 5)) -> Le(depth(T), 4) {
     let names = ["both", "three", "single", "none", "sum", "generic"];
     assert_eq!(kernel_says_of_own(text, &names), Vec::new());
 }
+
+#[test]
+fn a_call_through_an_erased_function_read_off_a_record_is_a_term() {
+    // `lang.md` 1.2, rule 6 of 1.3: `stays` gives a fact and takes nothing
+    // used once, so it is an erased function, and a value of its type is
+    // held at `0`. Such a value is closed, so a call through it is a term,
+    // and stands in an erased field as it stands bound in front.
+    let text = "\
+Facts = type { Facts(n: u64, stays: function (k: u64) -> Eq(k, k)) };
+same_of = function (k: u64) -> Eq(k, k) { .Refl };
+make = function (n: u64) -> Facts { .Facts(n, stays = same_of) };
+uses = function (n: u64) -> (k: u64, same: Eq(n, n)) {
+    facts = make(n);
+    (k = facts.n, same = facts.stays(k = n))
+};
+";
+    assert_eq!(kernel_says_of_own(text, &["uses"]), Vec::new());
+}
