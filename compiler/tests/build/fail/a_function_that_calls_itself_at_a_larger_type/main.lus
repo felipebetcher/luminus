@@ -1,0 +1,23 @@
+// Each turn of `grow` asks for the instance at `Pair(T)`, larger than the one
+// it builds, so monomorphization would never end (lang.md section 5). The
+// recursion itself ends: it goes down a written fuel.
+
+(Host, exit) = std.effects;
+
+Pair = * type (T: * Type) {
+    Pair(left: T, right: T),
+};
+
+extern byte_in: function () -> u8;
+
+grow = function (T: * Type, n: u64, x: T, fuel: Acc(Lt, nat(n)) = wf_nat()) -> u64 {
+    .Yes = 0 < n else {
+        .No { 0 }
+    };
+    self(n = n - 1, x = .Pair(left = x, right = x), T = Pair(T), fuel = fuel.below(_))   //~ ERROR LUS6004
+};
+
+pub main = function (host: Host) -> (host) {
+    first: u8 = byte_in();
+    exit(status = grow(n = 3, x = first, T = u8))
+};
