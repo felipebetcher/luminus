@@ -845,6 +845,15 @@ A missing `clang` fails a test and never skips it.
 | `lus_cli` | `kernel_library` | The kernel over `std/` and `examples/`, file by file, on every declaration the checker accepted, whatever the rest of the file did. A list of known refusals and of files that do not end in 120 s is compared exactly. Both lists are empty |
 | `lus_cli` | `work` | How many calls the checking of one definition evaluates, which is what LUS9002 limits. It pins three bounds: a statement is checked once whatever the branches before it; a hole costs what it reads and not what the scope holds; a definition with many facts in scope stays within 2,500,000 calls |
 
+**The table of mutants.** The `mutants` test makes each mutation that
+breaks a rule once in each definition where it applies. Every mutant of
+every mutation, those that may give another well-typed program too, takes
+hours, so it is a tool and not a test: the same file is the example
+`mutants`. `cargo run --release -p lus_kernel --example mutants` prints the
+table, refused, accepted and convertible, accepted and different, for each
+mutation, and exits with status 1 after naming each mutant that breaks a
+rule and passes.
+
 **Parity with C.** `parity.rs` compares the hot loop of
 `examples/binary_search.lus` with the one of `examples/binary_search.c`, in
 the assembly `clang -O2` makes of each, on both targets. The hot loop is the

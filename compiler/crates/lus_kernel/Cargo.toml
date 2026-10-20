@@ -17,3 +17,9 @@ num-bigint = { workspace = true }
 lus_core = { workspace = true, features = ["testing"] }
 lus_elab = { workspace = true }
 lus_testkit = { workspace = true }
+
+# The whole table of mutants takes hours: the file of the test is also a
+# tool run by hand, `cargo run --release -p lus_kernel --example mutants`.
+[[example]]
+name = "mutants"
+path = "tests/mutants.rs"
