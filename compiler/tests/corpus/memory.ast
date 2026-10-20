@@ -3619,12 +3619,7 @@
                 (arg
                   (name at))
                 (arg
-                  (repeat
-                    (ctor Uninit)
-                    (call
-                      (name nat)
-                      (arg
-                        (name count)))))))))))))
+                  (ctor Uninit))))))))))
 (extern (pub) forget
   (type
     (mark tracked
