@@ -181,6 +181,7 @@ Print Assumptions foresee_safe.
 
 (** Prophecies are erased: a safe program is safe with them taken out, and
     so is a program proved with the lemmas of the model. *)
+Print Assumptions erase_mem_expr.
 Print Assumptions prophecy_erasure.
 Print Assumptions soundness_erased.
 
