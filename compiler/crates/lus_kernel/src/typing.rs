@@ -216,7 +216,9 @@ impl Context {
     /// the program: a binding written `0`, or a name a pattern binds from a
     /// field that is erased or in an erased position.
     pub(crate) fn zero_at(&self, lvl: Lvl) -> bool {
-        self.zero.get(lvl.0 as usize) == Some(&true)
+        self.entries
+            .get(lvl.0 as usize)
+            .is_some_and(|entry| entry.zero)
     }
 
     /// Whether the local at `lvl` is held in the program: no binder written
