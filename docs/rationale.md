@@ -253,7 +253,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A result with nothing to name is found, and the body has no value.** Every field of a result of class `tracked` is found, as a found binder is at a call, so a tuple written at the end of the body would have no entry.
 
-**A function type carries the marks of its binders.** A mark changes what a call gives: `x: 0 u64` takes nothing where `x: u64` takes a word. Two lambdas are compared with their marks for the same reason (2.3).
+**A function type carries the marks of its binders.** A mark changes what a call gives: `x: 0 u64` takes nothing where `x: u64` takes a word. Two lambdas are compared with their marks for the same reason (2.3). Rejected: a function type with no mark on its binders, compared binder for binder under renaming, the earlier rule, under which a binder `x: 0 u64` and a binder `x: u64` gave one function type.
 
 **A `function` without `->` has no value.** A function that keeps what it takes, as `free_libc` does, has nothing to give back.
 
