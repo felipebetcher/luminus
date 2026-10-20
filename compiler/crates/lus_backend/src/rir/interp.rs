@@ -45,7 +45,8 @@
 //!
 //! An address is its number, so `address` and `expose` give the word of
 //! the address, and `fromexposed` the address of a word: which numbers were
-//! exposed is not kept.
+//! exposed is not kept, so a `fromexposed` of a number that names no
+//! exposed cell that is there is not caught.
 //!
 //! A thread runs to its end where it is made: `threadcreate` writes the
 //! handle, calls the entry on the stack of the thread that made it, and gives

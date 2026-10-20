@@ -738,6 +738,72 @@ Proof.
   split; [by apply NUM|by intros ->].
 Qed.
 
+(** [expose:] of an address whose cell is there gives its number, and the
+    address is exposed. *)
+Lemma wp_expose tid E (l : loc) q P Φ (SUB: ↑histN ⊆ E):
+  (P ⊢ l ↦{q} ?) →
+  (P ⊢ ▷ (⎡ exposed_own l ⎤ -∗ Φ #(addr l))) →
+  P ⊢ WP expose: #l @ tid; E {{ Φ }}.
+Proof.
+  iIntros (Hl Hpost). iStartProof (iProp _).
+  iIntros (?) "HP". rewrite wp_eq /wp_def. iIntros (𝓥 ->) "H𝓥 _".
+  iApply wp_lift_atomic_base_step_no_fork; [done|].
+  iIntros ([σ1 ps xs] ns κ κs nt) "(Hσ & Ht & Hp & Hx & %NUM)".
+  iAssert ((l ↦{q} ? ∧ ▷ (⎡ exposed_own l ⎤ -∗ Φ #(addr l))) 𝓥.(cur))%I
+    with "[HP]" as "HP".
+  { iSplit; [by iApply Hl|by iApply Hpost]. }
+  clear Hl Hpost.
+  iMod (hist_interp_open with "Hσ") as "[Hσ HClose]"; [done|].
+  iAssert (⌜live σ1.(mem) l⌝)%I with "[#]" as %[NE ND].
+  { setoid_rewrite own_loc_own_loc_prim. setoid_rewrite own_loc_prim_hist.
+    iDestruct "HP" as "[Hl _]". iDestruct "Hl" as (C) "Hl".
+    iDestruct (hist_ctx_hist_cut with "Hσ Hl") as %(?&?&?&_&_&_&?&?&_).
+    done. }
+  iMod ("HClose" with "Hσ") as "Hσ". iModIntro. iSplit.
+  { iPureIntro. eexists [], _, _, []. apply nopro_lang.expose_step.
+    by apply memory_loc_elem_of_dom. }
+  iNext. iIntros (e2 ρ2 efs Hstep) "_".
+  apply expose_proph_step in Hstep as (-> & -> & -> & ->). simpl.
+  iMod (time_interp_step with "Ht") as "Ht".
+  iMod (exposed_interp_add _ l with "Hx") as "[Hx Hl]".
+  iModIntro. iSplit; [done|]. iFrame (NUM) "Hσ Ht Hp Hx". simpl. iFrame "H𝓥".
+  iDestruct "HP" as "[_ HΦ]". rewrite monPred_at_wand.
+  iApply ("HΦ" with "[//]"). by rewrite monPred_at_embed.
+Qed.
+
+(** [fromexposed:] of the number of an address that was exposed and whose
+    cell is there gives that address: two live cells have two numbers, so
+    no other address has that number. *)
+Lemma wp_from_exposed tid E (l : loc) q P Φ (SUB: ↑histN ⊆ E):
+  (P ⊢ l ↦{q} ?) →
+  (P ⊢ ▷ Φ #l) →
+  ⎡ exposed_own l ⎤ ∗ P ⊢ WP fromexposed: #(addr l) @ tid; E {{ Φ }}.
+Proof.
+  iIntros (Hl Hpost). iStartProof (iProp _).
+  iIntros (?) "[#He HP]". rewrite wp_eq /wp_def. iIntros (𝓥 ->) "H𝓥 _".
+  iApply wp_lift_atomic_base_step_no_fork; [done|].
+  iIntros ([σ1 ps xs] ns κ κs nt) "(Hσ & Ht & Hp & Hx & %NUM)".
+  iAssert ((l ↦{q} ? ∧ ▷ Φ #l) 𝓥.(cur))%I with "[HP]" as "HP".
+  { iSplit; [by iApply Hl|by iApply Hpost]. }
+  clear Hl Hpost.
+  iDestruct (exposed_own_elem_of with "Hx He") as %Hin.
+  iMod (hist_interp_open with "Hσ") as "[Hσ HClose]"; [done|].
+  iAssert (⌜live σ1.(mem) l⌝)%I with "[#]" as %LIVE.
+  { setoid_rewrite own_loc_own_loc_prim. setoid_rewrite own_loc_prim_hist.
+    iDestruct "HP" as "[Hl _]". iDestruct "Hl" as (C) "Hl".
+    iDestruct (hist_ctx_hist_cut with "Hσ Hl") as %(?&?&?&_&_&_&?&?&_).
+    done. }
+  iMod ("HClose" with "Hσ") as "Hσ". iModIntro. iSplit.
+  { iPureIntro. eexists [], _, _, []. by apply nopro_lang.from_exposed_step. }
+  iNext. iIntros (e2 ρ2 efs Hstep) "_".
+  apply from_exposed_proph_step in Hstep
+    as (l' & -> & -> & -> & -> & EqA & _ & LIVE'). simpl in *.
+  have <- : l' = l by apply NUM.
+  iMod (time_interp_step with "Ht") as "Ht".
+  iModIntro. iSplit; [done|]. iFrame (NUM) "Hσ Ht Hp Hx". simpl. iFrame "H𝓥".
+  iDestruct "HP" as "[_ HΦ]". done.
+Qed.
+
 (** Proof rules for working on the n-ary argument list. *)
 Lemma wp_app_ind tid E f
   (el : list expr) (Ql : vec (val → vProp Σ) (length el)) vs Φ

@@ -176,7 +176,7 @@ Lemma eq_op_bytes M a b r :
   ∃ n1 n2, byte_num a = Some n1 ∧ byte_num b = Some n2 ∧
     r = lit_of_bool (bool_decide (n1 = n2)).
 Proof.
-  intros Ha Hb He. inversion He as [| | | | | |?? Heq|?? Hne| | | | | | | | | | | | | | |];
+  intros Ha Hb He. inversion He as [| | | | | |?? Heq|?? Hne| | | | | | | | | | | | | |];
     subst; [inversion Heq|inversion Hne]; subst; try done; simpl in Ha, Hb.
   - eexists _, _. rewrite !byte_num_int; [|done..].
     by rewrite bool_decide_true.

@@ -303,23 +303,18 @@ fn callee_global(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Option<GlobalId> {
     let Expr::Call { head, .. } = *ast.expr(call) else {
         return None;
     };
-    let resolved = match *ast.expr(head) {
-        Expr::Name(name) => crate::names::resolve(ctx, name).ok(),
-        Expr::SelfFn => ctx.lookup_self().map(Resolved::Local),
-        Expr::Path { base, field } => match crate::names::module_of(ctx, base) {
-            Ok(Some(module)) => crate::names::member(ctx, module, field).ok(),
-            _ => None,
-        },
+    let local = match *ast.expr(head) {
+        Expr::SelfFn => ctx.lookup_self(),
+        Expr::Name(name) => ctx.lookup_local(name.sym),
         _ => None,
     };
-    match resolved {
-        Some(Resolved::Global(global)) => Some(global),
-        Some(Resolved::Local(at)) => match ctx.local(at).map(|local| &local.kind) {
-            Some(LocalKind::SelfFunction(SelfFunction::Definition(global))) => Some(*global),
-            _ => None,
-        },
-        None => None,
+    if let Some(at) = local
+        && let Some(LocalKind::SelfFunction(SelfFunction::Definition(global))) =
+            ctx.local(at).map(|local| &local.kind)
+    {
+        return Some(*global);
     }
+    crate::names::global_named(ctx, head)
 }
 
 /// The names of the keys of the definition a call names by its callee, and
@@ -330,17 +325,7 @@ fn key_names(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Vec<(String, bool)> {
     let Expr::Call { head, .. } = *ast.expr(call) else {
         return Vec::new();
     };
-    let checkpoint = ctx.checkpoint();
-    let resolved = match *ast.expr(head) {
-        Expr::Name(name) => crate::names::resolve(ctx, name).ok(),
-        Expr::Path { base, field } => match crate::names::module_of(ctx, base) {
-            Ok(Some(module)) => crate::names::member(ctx, module, field).ok(),
-            _ => None,
-        },
-        _ => None,
-    };
-    ctx.rewind(checkpoint);
-    let Some(Resolved::Global(global)) = resolved else {
+    let Some(global) = crate::names::global_named(ctx, head) else {
         return Vec::new();
     };
     let Some(ty) = ctx.cx().signature().global(global).map(|decl| decl.ty) else {
