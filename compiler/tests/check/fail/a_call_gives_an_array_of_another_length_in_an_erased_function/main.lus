@@ -1,0 +1,10 @@
+// `g` gives nothing and takes no token, so it is erased (lang.md 1.2), and
+// its body stands in erased positions. A call there that gives an array is
+// a value of that array, compared with the array the binding declares:
+// `make` gives five cells and `data` asks for four.
+
+make = function (k: u64) -> Array(u64, 5) { [k; 5] };
+
+g = function (k: u64) {
+    data: Array(u64, 4) = make(k);   //~ ERROR LUS2001
+};

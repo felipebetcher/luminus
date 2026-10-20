@@ -94,12 +94,19 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
     // owe its length (`lang.md` 2.10). The value of a block is its last
     // expression and the value of a `match` is that of a branch: each is
     // given there, and owes the length with the facts in scope there.
+    // A call that gives an array is a value of the array: one that is no
+    // list is checked against the array as it is.
     if matches!(ctx.expr(expr), Expr::Ctor(_) | Expr::Call { .. })
         && let Some((cells, len)) = crate::memory::content_of_array(ctx, expected)?
     {
         let origin = ctx.origin_of_expr(expr);
-        let term = check(ctx, expr, &cells)?;
-        return array_of_length(ctx, term, &cells, &len, expected, origin);
+        let call = matches!(ctx.expr(expr), Expr::Call { .. });
+        let checkpoint = ctx.checkpoint();
+        match check(ctx, expr, &cells) {
+            Ok(term) => return array_of_length(ctx, term, &cells, &len, expected, origin),
+            Err(ElabError::Mismatch(_)) if call => ctx.rewind(checkpoint),
+            Err(error) => return Err(error),
+        }
     }
     // A value of `T` where a `Content(T)` is asked is its `.Init`, and so is
     // a constructor of `T` there (`lang.md` 2.10).

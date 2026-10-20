@@ -1368,6 +1368,18 @@ fn a_const_array_is_read_where_it_is_computed() {
     );
 }
 
+/// A function that gives nothing and takes no token is erased (`lang.md`
+/// 1.2). A call in its body that gives an array is a value of the array
+/// the binding declares, and not the list of its contents (`lang.md` 2.10).
+#[test]
+fn a_call_that_gives_an_array_in_an_erased_function_is_that_array() {
+    accepted_over_the_library(
+        "array_call_in_erased_function",
+        "make = function (k: u64) -> Array(u64, 4) { [k; 4] };\n\
+         g = function (k: u64) { data: Array(u64, 4) = make(k); x: u64 = 1; };\n",
+    );
+}
+
 /// The default of a binder goes in where the statement of its call ends,
 /// after the hypothesis that answers a proposition of the call fixed the
 /// binder: `k` makes `n` 5, and the default 0 is not taken (`lang.md` 2.3).
