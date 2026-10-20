@@ -721,12 +721,12 @@ The type is what the checker assumes, so every `extern` is the trust
 boundary. The type also says what exists when the program runs:
 
 - a function that runs is a call or an instruction: `puts(text = "hello")`;
-- a tracked function produces no code: `open_heap()`;
+- a tracked function produces no code: `memory.leak(at = table)`;
 - an erased function produces nothing, and stands in erased positions only:
   `nat`;
 - a type of class `*` or `1` has the layout the backend's table gives it:
   `u64` has eight bytes;
-- a type of class `tracked` or `0` has no bytes: `Heap`, `Region`.
+- a type of class `tracked` or `0` has no bytes: `Host`, `Frozen`.
 
 **Declared functions.** A declared function is of one of the three kinds of
 section 1.2.
@@ -799,8 +799,8 @@ writes. What a symbol holds is declared by its address, `extern ticks:
 Ref(u64);`, and read as `ticks.deref`. A declared value of class `1` or
 `tracked`, `extern token: Heap;`, is an error (LUS2031): it would be a value
 used once from nothing. A declared value of class `0` is an erased constant:
-`extern heap: Region;` is the identity of the `malloc` allocator. A
-declaration takes no mark: a number that only the checker reads is a `Nat`,
+`extern pool: Region;` is the identity of an allocator that a program
+declares (section 4.2). A declaration takes no mark: a number that only the checker reads is a `Nat`,
 `extern limit: Nat;`, as no erased function gives a value with a size
 (section 3.3).
 
@@ -6241,7 +6241,7 @@ C's `free` takes back. Nothing allocates in it from Luminus, so it has a
 `free` and no `Allocator`:
 
 ```
-pub extern libc: Region;
+pub libc: Region = .Libc;
 pub extern free_libc: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at, libc));
 ```
 
