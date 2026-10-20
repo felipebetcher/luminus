@@ -199,6 +199,15 @@ pub enum LowerError {
         /// The C types the call gives it.
         second: (Vec<CType>, Option<CType>),
     },
+    /// LUS6010: an argument or the result of an `extern` symbol is an array
+    /// by value. C has no array by value: a parameter written `T a[n]` is a
+    /// `T *` (`lang.md` 5).
+    ArrayToC {
+        /// The call.
+        origin: Origin,
+        /// The extern.
+        declared: GlobalId,
+    },
     /// LUS6005: `main` has another type than its own (`lang.md` 4.2).
     WrongMain {
         /// Where `main` is defined.
@@ -275,6 +284,7 @@ impl LowerError {
             LowerError::WrongMain { .. } => 6005,
             LowerError::SymbolHasTwoTypes { .. } => 6006,
             LowerError::ErasedAtInstance { .. } => 6008,
+            LowerError::ArrayToC { .. } => 6010,
             LowerError::NotBuilt { .. } => 9001,
             LowerError::TooDeep { .. } | LowerError::TooLarge { .. } => 9002,
             LowerError::ErasedBinder { .. } | LowerError::Internal { .. } => 9003,

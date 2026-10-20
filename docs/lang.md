@@ -8895,8 +8895,11 @@ definition and every tracked function. After that:
   a call that enters the cycle copies the array into a new slot and makes
   the others, and a tail call writes the next value into the slot of the
   function it goes to, as a loop does. Where a function of the cycle has a
-  `Type` binder or a key, an argument of a tail call to another function of
-  it holds none (LUS9001). A thread gives one back in its block: the entry
+  `Type` binder or a key, each instance is a function of its own (section
+  2.15), and the other functions an instance takes the slots of are the
+  instances it reaches by tail calls, at whatever type arguments: the
+  program is walked once to meet them, and lowered with them known. A
+  thread gives one back in its block: the entry
   passes the place of the result there as the slot, and `join` copies it
   into a new slot before it frees the block; `spawn` copies one of the
   state into the block, where the thread reads it. A constant that holds one
@@ -9072,7 +9075,11 @@ definition and every tracked function. After that:
     unsigned integer of `N` bits is `uintN_t`, a signed one `intN_t`, and a
     `Byte` an `unsigned char`. A `Ref(T)` is `T *`, and a `Ref(Str)` is
     `char *`. An `Unaligned(T)` by value crosses as `T`, and a record with
-    such a field as the packed C struct. Tokens and erased
+    such a field as the packed C struct. An array by value crosses in no
+    way: C has none, and a parameter written `T a[n]` is a `T *`. A binder
+    in the program or a result of type `Array(T, n)` is an error
+    (LUS6010): the program passes the address, or the array in a record,
+    which crosses as a C struct. Tokens and erased
     binders are absent. So `extern fill: function (n: u64, buffer:
     Ref(Array(u64, nat(n))), old: 0 Array(u64, nat(n)), access:
     Access(buffer, old), value: u64) -> (access: Access(buffer, [value;
@@ -9420,6 +9427,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6007 | retired | Was "a function value with captures is stored or returned". A function value is a code address (section 5). |
 | LUS6008 | an instance erases a binder the generic body reads or matches on | The definition, the argument and the binder: "give `T` the class `*` or `1`, or match on a type with a tag". |
 | LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `* Type` or `1 Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `0 Type`, held behind a `Ref` (section 2.2). Every run reports it, whether or not the program holds a value of the type. |
+| LUS6010 | an array crosses to C by value | The call and the `extern`: "pass its address, a `Ref(Array(..))`, or put the array in a record". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. The lowering stops at types nested 256 deep by value. |
