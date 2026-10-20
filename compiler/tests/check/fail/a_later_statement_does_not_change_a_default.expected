@@ -1,0 +1,13 @@
+error[LUS2001]: type mismatch: expected `Is(5)`, found `Is(0)`
+  --> compiler/tests/check/fail/a_later_statement_does_not_change_a_default/main.lus:11:5
+   |
+11 |     w   //~ ERROR LUS2001
+   |     ^
+   = expected: Is(5)
+   = found: Is(0)
+   = difference: at = argument 0, expected = 5, found = 0
+note: the equation section 3.4 could not prove: `Eq(0, 5)`
+  --> compiler/tests/check/fail/a_later_statement_does_not_change_a_default/main.lus:11:5
+note: this hole has to prove `Eq(0, 5)`, which is false as it stands
+  --> compiler/tests/check/fail/a_later_statement_does_not_change_a_default/main.lus:11:5
+1 error

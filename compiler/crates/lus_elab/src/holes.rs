@@ -78,7 +78,7 @@ use lus_core::term::{
 use lus_core::valid::{
     Bound, Fails, Found, Leaf, Length, Placed, Valid, Why, kept, kept_goal, valid, valid_of,
 };
-use lus_core::valid_proof::{Unread, kept_proof, valid_proof};
+use lus_core::valid_proof::{Unread, array_over_numbers, kept_proof, valid_proof};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::closure::{Closure, Node, Reason};
@@ -2151,8 +2151,7 @@ impl Decide<'_> {
 
     /// A goal `Valid(T, bytes)` (`lang.md` 3.5): a fact in scope that is the
     /// goal, or the value the bytes are with the proofs `Valid` asks of it,
-    /// written as a term. The type is read first, then the bytes: a reading
-    /// that fails says why.
+    /// written as a term.
     fn valid_hole(
         &self,
         cx: &mut Cx,
@@ -2176,6 +2175,22 @@ impl Decide<'_> {
                 return Ok(Ok(decided_given(cx, scope, closed, &[], &fact.value)?));
             }
         }
+        Ok(match self.valid_body(cx, levels, scope, (ty, bytes))? {
+            Ok(body) => Ok(meta_of_body(cx, scope, body)?),
+            Err(error) => Err(error),
+        })
+    }
+
+    /// The proof of `Valid(T, bytes)` as a term under the binders of the
+    /// scope, or why there is none. The type is read first, then the bytes:
+    /// a reading that fails says why.
+    fn valid_body(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        (ty, bytes): (&Value, &Value),
+    ) -> Result<Result<TermId, Box<HoleError>>, CoreError> {
         let locals = lus_core::class::Locals::Types(&scope.types);
         let program = Self::held_in_program(scope);
         let mut read = valid(cx, levels, locals, &program, ty, bytes, false)?;
@@ -2214,13 +2229,16 @@ impl Decide<'_> {
         }
         let (decided, fails) = match read {
             Valid::Yes => {
+                if let Some(made) = self.plain_array(cx, levels, scope, (ty, bytes))? {
+                    return Ok(made);
+                }
                 let mut prover = Proves {
                     decide: self,
                     scope,
                 };
                 let depth = (scope.depth.0, scope.arity);
                 return match valid_proof(cx, levels, &mut prover, depth, ty, bytes)? {
-                    Ok(body) => Ok(Ok(meta_of_body(cx, scope, body)?)),
+                    Ok(body) => Ok(Ok(body)),
                     Err(why) => Ok(Err(self.unread_error(cx, scope, (ty, bytes), &why)?)),
                 };
             }
@@ -2237,6 +2255,176 @@ impl Decide<'_> {
             (decided, false),
             &fails,
         )?))
+    }
+
+    /// The proof at an array over numbers, `Valid(Array(E, n),
+    /// contents(numbers(values)))` (`lang.md` 3.5): `plain_array(E, n, sized,
+    /// each)(values, long)`. `sized` and `long` are goals of 3.1, and
+    /// `each`, of `Plain(E)`, is the proof of `Valid` at `E` under the two
+    /// binders of `Plain`, which comes back here at an array of arrays. No
+    /// cell is written out, so the proof does not grow with the count.
+    /// `None` where the goal is no such goal, and where the cells have no
+    /// size: the array then has no cell, since its layout is whole.
+    fn plain_array(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        (ty, bytes): (&Value, &Value),
+    ) -> Result<Option<Result<TermId, Box<HoleError>>>, CoreError> {
+        let builtins = *cx.signature().builtins();
+        let (Some(plain_array), Some(unit)) = (builtins.plain_array, builtins.unit_value) else {
+            return Ok(None);
+        };
+        // The binders of `each` are written after those of the scope, so the
+        // goal stands under the binders of the hole and under no parameter
+        // of its own.
+        if scope.depth != scope.arity {
+            return Ok(None);
+        }
+        let Some((element, count, values)) = array_over_numbers(cx, ty, bytes)? else {
+            return Ok(None);
+        };
+        let unit = Value::Ctor(unit, [].into());
+        let args = [element.clone(), count.clone(), unit.clone(), unit.clone()];
+        let (params, result) = signature_at(cx, plain_array, &args)?;
+        let [_, _, sized_goal, plain] = params.as_slice() else {
+            return Err(CoreError::Malformed);
+        };
+        let sized = match self.prove(cx, levels, scope, sized_goal)? {
+            Ok((evidence, facts)) => {
+                decided_body(cx, scope, sized_goal, &terms_of(&facts), evidence)?
+            }
+            Err(_) => return Ok(None),
+        };
+        let Value::Pi(closure, _) = force_at_with(cx, result, 0, Unfolding::Yes)? else {
+            return Err(CoreError::Malformed);
+        };
+        let opened = open_telescope(cx, &closure, &[values.clone(), unit], 0)?;
+        let long_goal = match opened.as_slice() {
+            [_, long] => long.ty.clone(),
+            _ => return Err(CoreError::Malformed),
+        };
+        let long = match self.prove(cx, levels, scope, &long_goal)? {
+            Ok((evidence, facts)) => {
+                decided_body(cx, scope, &long_goal, &terms_of(&facts), evidence)?
+            }
+            Err(why) => {
+                return Ok(Some(Err(self.length_error(
+                    cx,
+                    scope,
+                    (ty, bytes),
+                    *why,
+                )?)));
+            }
+        };
+        let Some(inner) = self.under_plain(cx, levels, scope, plain)? else {
+            return Err(CoreError::Malformed);
+        };
+        let Some((of, held)) = valid_of(cx, &inner.goal, 0)? else {
+            return Err(CoreError::Malformed);
+        };
+        let body = match self.valid_body(cx, levels, &inner, (&of, &held))? {
+            Ok(body) => body,
+            Err(mut error) => {
+                error.notes.extend(inner.notes.take());
+                return Ok(Some(Err(error)));
+            }
+        };
+        let mut binders = Vec::with_capacity(2);
+        for at in scope.depth.0..inner.depth.0 {
+            let ty = inner.types.get(at as usize).ok_or(CoreError::BadId)?;
+            let ty = quote(cx, Lvl(at), ty, QuoteMode::Folded)?;
+            binders.push(binder_of(&inner, at, ty));
+        }
+        let telescope = cx.store_mut().add_telescope(&binders);
+        let each = cx
+            .store_mut()
+            .add(Term::Lam(telescope, body), Origin::CHECKER);
+        let mut first = Vec::with_capacity(4);
+        for arg in [&element, &count] {
+            first.push(quote(cx, scope.arity, arg, QuoteMode::Folded)?);
+        }
+        first.extend([sized, each]);
+        let head = cx
+            .store_mut()
+            .add(Term::Global(plain_array), Origin::CHECKER);
+        let range = cx.store_mut().add_terms(&first);
+        let lemma = cx.store_mut().add(Term::App(head, range), Origin::CHECKER);
+        let values = quote(cx, scope.arity, &values, QuoteMode::Folded)?;
+        let range = cx.store_mut().add_terms(&[values, long]);
+        Ok(Some(Ok(cx
+            .store_mut()
+            .add(Term::App(lemma, range), Origin::CHECKER))))
+    }
+
+    /// The scope of the proof at the element of an array over numbers: the
+    /// scope under the two binders of `plain`, a `Plain(E)`, the numbers of
+    /// one cell and their length, which is a fact. The proof stands under
+    /// them, so they are binders of the hole as the others are, and the goal
+    /// is `Valid` at `E` (`lang.md` 3.5).
+    fn under_plain(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        plain: &Value,
+    ) -> Result<Option<Scope>, CoreError> {
+        let facts = scope
+            .facts
+            .iter()
+            .map(|fact| Fact {
+                text: fact.text.clone(),
+                term: fact.term,
+                value: fact.value.clone(),
+                ty: fact.ty.clone(),
+                local: None,
+                once: false,
+            })
+            .collect();
+        let mut inner = Scope {
+            depth: scope.depth,
+            names: scope.names.clone(),
+            marks: scope.marks.clone(),
+            program: scope.program.clone(),
+            types: scope.types.clone(),
+            goal: plain.clone(),
+            written: plain.clone(),
+            arity: scope.arity,
+            opened: false,
+            facts,
+            held: scope.held,
+            set_aside: scope.set_aside.clone(),
+            notes: RefCell::new(Vec::new()),
+            differ: RefCell::new(None),
+            fixed: RefCell::new(None),
+            mixed: Cell::new(false),
+            atoms: RefCell::new([None, None]),
+            noting: RefCell::new(None),
+            unfolded: RefCell::new(BTreeMap::new()),
+            unexplained: Cell::new(scope.unexplained.get()),
+        };
+        let outer = scope.facts.len();
+        if !self.under_one_telescope(cx, &mut inner)? {
+            return Ok(None);
+        }
+        // The proofs of the facts were written under the binders of the
+        // scope, and are written again under the two new ones.
+        for at in 0..outer {
+            let Some(value) = inner.facts.get(at).map(|fact| fact.value.clone()) else {
+                continue;
+            };
+            let term = quote(cx, inner.depth, &value, QuoteMode::Folded)?;
+            if let Some(fact) = inner.facts.get_mut(at) {
+                fact.term = term;
+            }
+        }
+        inner.arity = inner.depth;
+        inner.written = inner.goal.clone();
+        inner.held = inner.facts.len();
+        self.content_steps(cx, levels, &mut inner)?;
+        self.constructor_steps(cx, levels, &mut inner, false)?;
+        Ok(Some(inner))
     }
 
     /// A goal `Kept(T, bytes, part)` (`lang.md` 3.5): the bytes of a filled
@@ -5172,6 +5360,25 @@ fn pair_of(cx: &mut Cx, value: &Value) -> Result<Option<(Value, Value)>, CoreErr
         return Ok(None);
     };
     Ok(Some((first.clone(), second.clone())))
+}
+
+/// The types of the parameters of the global `id` at `args`, one for each,
+/// and the type of its result there.
+fn signature_at(
+    cx: &mut Cx,
+    id: GlobalId,
+    args: &[Value],
+) -> Result<(Vec<Value>, Value), CoreError> {
+    let ty = cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
+    let ty = eval_at(cx, &Env::empty(), ty, 0)?;
+    let Value::Pi(closure, _) = force_at_with(cx, ty, 0, Unfolding::Yes)? else {
+        return Err(CoreError::Malformed);
+    };
+    let params = open_telescope(cx, &closure, args, 0)?
+        .into_iter()
+        .map(|binder| binder.ty)
+        .collect();
+    Ok((params, close_body(cx, &closure, args, 0)?))
 }
 
 /// A function value applied to its arguments.

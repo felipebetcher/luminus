@@ -660,6 +660,8 @@ pub struct Checkpoint {
     /// A call drains the casts its arguments made, so they are kept whole.
     deferred: Vec<DeferredCast>,
     literals: usize,
+    /// A statement puts in the defaults of its calls, so they are kept whole.
+    defaults: Vec<crate::call::DeferredDefault>,
     /// A search gains the sites of its loop's calls, so they are kept whole.
     searches: Vec<Search>,
     class_checks: usize,
@@ -775,6 +777,10 @@ pub struct Ctx<'s> {
     /// The literals whose integer type waits for an unknown, oldest first,
     /// settled at the end of the definition (`lang.md` 2.3, 2.11).
     literals: Vec<DeferredLiteral>,
+    /// The defaults of erased binders that calls left out and that nothing
+    /// fixed yet, oldest first, put in where the statement of each call ends
+    /// (`lang.md` 2.3).
+    defaults: Vec<crate::call::DeferredDefault>,
     /// The searches for the measure of a recursion of the definition being
     /// elaborated, in the order their `loop`s and functions were met
     /// (`lang.md` 2.14).
@@ -974,6 +980,7 @@ impl<'s> Ctx<'s> {
             casts: Vec::new(),
             deferred: Vec::new(),
             literals: Vec::new(),
+            defaults: Vec::new(),
             searches: Vec::new(),
             fuelled: BTreeMap::new(),
             class_checks: Vec::new(),
@@ -3067,6 +3074,21 @@ impl<'s> Ctx<'s> {
         std::mem::take(&mut self.literals)
     }
 
+    /// Puts off the default of a binder that nothing fixed yet.
+    pub fn defer_default(&mut self, default: crate::call::DeferredDefault) {
+        self.defaults.push(default);
+    }
+
+    /// The defaults that wait.
+    pub fn deferred_defaults(&self) -> &[crate::call::DeferredDefault] {
+        &self.defaults
+    }
+
+    /// The defaults that waited, taken off the list.
+    pub fn take_deferred_defaults(&mut self) -> Vec<crate::call::DeferredDefault> {
+        std::mem::take(&mut self.defaults)
+    }
+
     /// How many casts wait, which is what a call notes before it checks its
     /// arguments so that it drains only its own.
     pub fn deferred_casts(&self) -> usize {
@@ -3625,6 +3647,11 @@ impl<'s> Ctx<'s> {
             .within(*hole_budget)
             .reporting(*reports_holes)
             .keeping(hole_reads);
+        // The error may leave a `match` branch with what it defined still in
+        // force. The casts are decided as at the end of the definition, with
+        // no such definition: what a branch says holds in it alone
+        // (`lang.md` 2.6).
+        let held = cx.swap_defs(SavedDefs::default());
         for meta in metas {
             if cx.metas().is_solved(meta) {
                 continue;
@@ -3635,6 +3662,7 @@ impl<'s> Ctx<'s> {
                 break;
             }
         }
+        cx.swap_defs(held);
         let at = self
             .found_holes
             .iter()
@@ -3701,6 +3729,7 @@ impl<'s> Ctx<'s> {
             casts: self.casts.len(),
             deferred: self.deferred.clone(),
             literals: self.literals.len(),
+            defaults: self.defaults.clone(),
             searches: self.searches.clone(),
             class_checks: self.class_checks.len(),
             const_sites: self.const_sites.len(),
@@ -3767,6 +3796,7 @@ impl<'s> Ctx<'s> {
             casts,
             deferred,
             literals,
+            defaults,
             searches,
             class_checks,
             const_sites,
@@ -3839,6 +3869,7 @@ impl<'s> Ctx<'s> {
         self.casts.truncate(casts);
         self.deferred = deferred;
         self.literals.truncate(literals);
+        self.defaults = defaults;
         self.searches = searches;
         self.class_checks.truncate(class_checks);
         self.const_sites.truncate(const_sites);
@@ -3954,6 +3985,7 @@ impl<'s> Ctx<'s> {
         // that definition and is reported with it.
         self.deferred.clear();
         self.literals.clear();
+        self.defaults.clear();
         // So is a search for a measure: it belongs to the definition that met
         // its loop.
         self.searches.clear();

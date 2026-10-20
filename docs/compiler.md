@@ -215,7 +215,7 @@ is the goal is the proof.
 | `Filled(value)` (3.1) | `lus_core::filled` | a term: lemmas of the prelude, `held` of a value in hand, computation |
 | `NoSize(T)` (3.3) | `lus_core::check::nosize` | a term: `.Refl` where `size(T)` computes to 0, or a fact in scope read at the arguments that make `T` |
 | `Lex` (2.8) | one of its two cases | a term: the constructor of the case and its proof |
-| `Valid(T, bytes)`, `Kept(T, bytes, part)` (3.5) | `lus_core::valid` says yes or why not; `lus_core::valid_proof` writes the proof | a term: the value the bytes are and a proof of each field |
+| `Valid(T, bytes)`, `Kept(T, bytes, part)` (3.5) | `lus_core::valid` says yes or why not; `lus_core::valid_proof` writes the proof, and at an array over numbers the hole writes `plain_array` of the proof at the element, under the binders of `Plain` | a term: the value the bytes are and a proof of each field |
 | `Splits` (3.7), `Objective` (3.8), `NoMask` (4.8) | a walk over the type, in `lus_core` | nothing: whoever checks it walks again |
 | `Lt(depth(P), level)` (3.6) | `lus_core::depth`, then 3.1 for each bound | one evidence for each bound |
 
@@ -841,6 +841,7 @@ A missing `clang` fails a test and never skips it.
 | `lus_backend` | `llvm`, `facts`, `exports` | Snapshots of the LLVM IR, with the facts on and off, each handed to the real `clang` |
 | `lus_backend` | `erase`, `leaves`, `instance`, `tracked`, `body_tokens`, `instructions`, `integers`, `widths`, `alias` | The lowering on core terms built by hand |
 | `lus_cli` | `cli`, `check`, `erased_states`, `backend` | The command: arguments, output, status |
+| `lus_cli` | `reference` | The code blocks of `lang.md`. A block marked `lus` is checked as a whole file, and reports exactly the errors its comments mark, by line and code. A `pub` definition in any other block is the text of the definition of that name in `std/` or `examples/` |
 | `lus_cli` | `differential` | Programs written from a seed by `lus_testkit::generate`, each built with the facts and without them, run, and interpreted from its runtime IR with the facts checked: a wrong fact or a wrong lowering shows as a run that differs |
 | `lus_cli` | `robustness` | Every file of the repository cut at every token boundary, and 2,000 texts of tokens from a fixed seed. Nothing may panic |
 | `lus_cli` | `kernel` | `lus check` over the library, the examples, the build cases, the decided holes and the ladder: the kernel refuses nothing the checker accepts |

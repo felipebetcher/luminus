@@ -1,0 +1,15 @@
+// The write to `at.y` cuts the access to `at` into its fields (lang.md 2.10).
+// `touch` asks the whole access, so the record is mended from its cells where
+// it is asked, and the content the call writes is compared with what they
+// hold: `y` holds 9, and the call says 8.
+
+(Access, Ref) = std.memory;
+
+Point = type { Point(x: u64, y: u64) };
+
+touch = function (T: Type, at: Ref(T), v: 0 T, access: Access(at, v)) -> (access) { };
+
+poke = function (at: Ref(Point), p: 0 Point, access: Access(at, p)) -> (access: Access(at, _)) {
+    mut at.y = 9;
+    touch(at, v = .Point(x = p.x, y = 8));   //~ ERROR LUS3002
+};

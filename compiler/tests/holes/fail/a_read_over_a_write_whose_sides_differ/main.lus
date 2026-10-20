@@ -1,0 +1,6 @@
+// A read over a write at an undecided index is `.Init(y)` where the indices
+// are equal and `.Init(x)` where they are not (lang.md 3.1). It has no single
+// value, so the equation does not hold.
+
+pub differ = function (x: u64, y: u64, i: Nat, j: Nat, ii: Lt(i, 4), jj: Lt(j, 4))
+    -> Eq(content_at(update([.Init(x); 4], j, .Init(y)), i), .Init(x)) { _ };   //~ ERROR LUS3002

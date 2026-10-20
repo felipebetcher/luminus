@@ -1,0 +1,17 @@
+error[LUS2001]: type mismatch: expected `Span(0, 0)`, found `Span(n, n)`
+  --> compiler/tests/check/fail/a_cast_before_an_error_in_a_branch_is_decided_outside_it/main.lus:19:18
+   |
+19 |     w = width_of(s, c = .Zero, d = .Zero);   //~ ERROR LUS2001
+   |                  ^
+   = expected: Span(0, 0)
+   = found: Span(n, n)
+   = difference: at = argument 0, expected = 0, found = n
+note: the equation section 3.4 could not prove: `Eq(n, 0)`
+  --> compiler/tests/check/fail/a_cast_before_an_error_in_a_branch_is_decided_outside_it/main.lus:19:18
+note: this hole has to prove `Eq(n, 0)`, and these numbers break it
+  --> compiler/tests/check/fail/a_cast_before_an_error_in_a_branch_is_decided_outside_it/main.lus:19:18
+note: counterexample: n = 1
+  --> compiler/tests/check/fail/a_cast_before_an_error_in_a_branch_is_decided_outside_it/main.lus:19:18
+note: the expected type keeps this scrutinee: read as the constructor of the branch, it does not check, so it is not refined
+  --> compiler/tests/check/fail/a_cast_before_an_error_in_a_branch_is_decided_outside_it/main.lus:20:11
+1 error

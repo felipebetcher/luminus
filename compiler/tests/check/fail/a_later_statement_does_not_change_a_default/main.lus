@@ -1,0 +1,12 @@
+// A default goes in where the statement of its call ends (lang.md 2.3).
+// `mk()` fixes nothing of `n`, so `w` is an `Is(0)`, and the `Is(5)` the
+// result asks for later does not change what the call took.
+
+pub Is = 0 type (n: Nat) { Mk };
+
+mk = function (n: Nat = 0) -> Is(n) { .Mk };
+
+five = function (k: Nat) -> Is(5) {
+    w = mk();
+    w   //~ ERROR LUS2001
+};

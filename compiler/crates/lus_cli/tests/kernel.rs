@@ -1363,6 +1363,65 @@ fn a_goal_waits_only_on_an_unknown_it_reads() {
     );
 }
 
+/// The value of a `const` of an array type is named in the types after it
+/// as any array written out is, the list of the contents of its cells
+/// (`lang.md` 2.10 and 2.15): the cell of the local holds that list, which
+/// the kernel reads as the array.
+#[test]
+fn a_const_array_is_named_as_the_contents_of_its_cells() {
+    accepted_over_the_library(
+        "const_array_named",
+        "(Host) = std.effects;\n\
+         make = function () -> Array(u64, 4) { [7; 4] };\n\
+         g = function (host: Host) -> (host) { data: Array(u64, 4) = const make(); };\n",
+    );
+}
+
+/// The default of a binder goes in where the statement of its call ends,
+/// after the hypothesis that answers a proposition of the call fixed the
+/// binder: `k` makes `n` 5, and the default 0 is not taken (`lang.md` 2.3).
+#[test]
+fn a_hypothesis_fixes_a_binder_before_its_default() {
+    accepted_over_the_library(
+        "hypothesis_before_default",
+        "pub P = 0 type (n: Nat) { Mk };\n\
+         f = function (n: Nat = 0, h: P(n), x: u64) -> u64 { x };\n\
+         g = function (k: P(5), x: u64) -> u64 { f(x) };\n",
+    );
+}
+
+/// A token whose type is stuck on an unknown is asked after the
+/// propositions of its call: `s` fixes `b`, and `held` is then `Unit`
+/// (`lang.md` 2.3).
+#[test]
+fn a_token_stuck_on_an_unknown_waits_for_the_propositions() {
+    accepted_over_the_library(
+        "token_after_propositions",
+        "pub Q = 1 type { Q };\n\
+         pub Says = 0 type (b: Bool) { Mk };\n\
+         extern f5: function (b: Bool, held: tracked match b { .Yes { Q } .No { Unit } }, h: Says(b), x: u64) -> u64;\n\
+         by_hypothesis = function (s: Says(.No), x: u64) -> u64 { f5(x) };\n",
+    );
+}
+
+/// A content a call writes for an access is elaborated again with the call,
+/// after the record cut by a write is mended where the access is asked: the
+/// mend compares the cells with what the call writes, not with what an
+/// undone reading of it solved (`lang.md` 2.10).
+#[test]
+fn a_content_written_in_the_call_mends_the_record_it_asks() {
+    accepted_over_the_library(
+        "content_written_in_the_call",
+        "(Access, Ref) = std.memory;\n\
+         Point = type { Point(x: u64, y: u64) };\n\
+         touch = function (T: Type, at: Ref(T), v: 0 T, access: Access(at, v)) -> (access) { };\n\
+         poke = function (at: Ref(Point), p: 0 Point, access: Access(at, p)) -> (access: Access(at, _)) {\n\
+         \x20   mut at.y = 9;\n\
+         \x20   touch(at, v = .Point(x = p.x, y = 9));\n\
+         };\n",
+    );
+}
+
 /// The body of a function that calls itself is a function's body when the
 /// checker reads it with a fuel: a call in it that binds in front of its
 /// statement stands in code, not at the top level (`lang.md` 2.2 and 2.14).

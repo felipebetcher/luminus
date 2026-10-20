@@ -487,15 +487,39 @@ module std.bytes
   item pub bounded_smaller def after 108
   item pub freeze_bytes extern after 109
   item pub Plain def after 110
-  item pub Unaligned extern after 111
-  item pub unaligned_size def after 112
-  item pub unaligned_align def after 113
-  item pub pack extern after 114
-  item pub unpack extern after 115
-  item pub unpack_pack extern after 116
-  item pub pack_unpack extern after 117
-  item pub to_bytes_pack def after 118
-  item pub unaligned_at def after 119
+  item pub same_take def after 111
+  item pub same_skip def after 112
+  item pub same_move def after 113
+  item pub cells_same def after 114
+  item pub room_split def after 115
+  item pub place_shift def after 116
+  item pub part_fits def after 117
+  item pub part_split def after 118
+  item pub part_inside def after 119
+  item pub split_at def after 120
+  item pub past_both def after 121
+  item pub reads_same def after 122
+  item pub rep_cells_len def after 123
+  item pub room_head def after 124
+  item pub room_tail def after 125
+  item pub window_inside def after 126
+  item pub as_long def after 127
+  item pub numbers_cells def after 128
+  item pub when_sized def after 129
+  item pub when_sized_yes def after 130
+  item pub whole_array def after 131
+  item pub all_room def after 132
+  item pub valid_cells def after 133
+  item pub plain_array def after 134
+  item pub Unaligned extern after 135
+  item pub unaligned_size def after 136
+  item pub unaligned_align def after 137
+  item pub pack extern after 138
+  item pub unpack extern after 139
+  item pub unpack_pack extern after 140
+  item pub pack_unpack extern after 141
+  item pub to_bytes_pack def after 142
+  item pub unaligned_at def after 143
 module std.chain
   path std/chain.lus
   state ok
