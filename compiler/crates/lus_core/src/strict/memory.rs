@@ -21,11 +21,12 @@
 
 use std::collections::BTreeMap;
 
-use super::{Next, Run, Slot, Stop, Stuck};
+use super::{Next, Run, Slot, Stop, Stuck, Vars};
 use crate::error::CoreError;
 use crate::eval;
 use crate::ids::{GlobalId, Lvl, TermId};
 use crate::integer::IntegerType;
+use crate::term::{Form, Term};
 use crate::value::{Args, Env, Head, Lazy, Value};
 
 /// The level of the first symbol. No scope is that deep.
@@ -54,6 +55,8 @@ pub(super) struct Memory {
     symbols: u32,
     /// What each cell holds, by the number of its address.
     cells: BTreeMap<u32, Content>,
+    /// The cell of a local each frame mark ends, by the numbers of the two.
+    frames: BTreeMap<u32, u32>,
     /// How many values the cells hold, counted against the limit.
     held: u64,
 }
@@ -112,10 +115,52 @@ impl Run<'_, '_> {
         self.step()?;
         let (number, at) = self.symbol()?;
         let (_, access) = self.symbol()?;
-        let (_, frame) = self.symbol()?;
+        let (mark, frame) = self.symbol()?;
         self.memory.cells.insert(number, Content::Empty);
+        self.memory.frames.insert(mark, number);
         let ty = Lazy::new(move |cx, depth| eval::eval_at(cx, &env, ty, depth));
         Ok(Value::Tuple(ty, Args::from(vec![at, access, frame])))
+    }
+
+    /// The end of the cell of a local, `term`, by its frame mark: the cell is
+    /// gone, a step, as its making is. It gives what the lazy evaluator
+    /// gives of `term`, which only the checker reads.
+    pub(super) fn end_cell(
+        &mut self,
+        vars: &Vars,
+        term: TermId,
+        frame: TermId,
+    ) -> Result<Value, Stop> {
+        self.step()?;
+        let mark = self.lazy(vars, frame)?;
+        match self.whnf(mark)? {
+            Value::Rigid(Head::Var(level), spine) if spine.is_empty() && is_symbol(level) => {
+                let mark = level.0.saturating_sub(SYMBOL_BASE);
+                let cell = self
+                    .memory
+                    .frames
+                    .remove(&mark)
+                    .ok_or(CoreError::Malformed)?;
+                self.memory.cells.remove(&cell);
+            }
+            other => return Err(Stop::Stuck(self.stuck_at(&other)?)),
+        }
+        self.lazy(vars, term)
+    }
+
+    /// True when `term` is a call that is no term, or a form of memory that
+    /// makes or takes a token: it runs where it is written, whatever its
+    /// binder (rule 6 of `lang.md` 1.3, 2.15).
+    pub(super) fn acts(&self, term: TermId) -> bool {
+        let store = self.cx.store();
+        match store.term(term) {
+            Some(Term::Form(id)) => store.form(id).is_some_and(Form::acts),
+            Some(Term::App(fun, _)) => match store.term(fun) {
+                Some(Term::Global(id)) => self.cx.signature().is_action(id),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     /// What a call of `checker_heap` or `close_checker_heap` gives (`lang.md`
@@ -229,6 +274,13 @@ impl Run<'_, '_> {
         if index.is_some() {
             self.empty_elements(id, cell, &args)?;
         }
+        // The first argument is the type of what is read or written, the
+        // whole or one element: each cell of an array in it is a step.
+        let ty = self.values(args.get(..1).unwrap_or(&[]))?;
+        let ty = ty.first().cloned().ok_or(CoreError::Arity)?;
+        if let Some(value) = &written {
+            self.array_cells(&ty, value)?;
+        }
         let got = match (index, written) {
             (None, None) => Some(self.read_whole(cell, op == Op::MoveOut)?),
             (None, Some(value)) => {
@@ -241,6 +293,9 @@ impl Run<'_, '_> {
                 None
             }
         };
+        if let Some(value) = &got {
+            self.array_cells(&ty, value)?;
+        }
         // The type of the result is read under every argument, so the
         // erased ones are made for it. Its erased fields and its tokens are
         // names.
@@ -291,14 +346,42 @@ impl Run<'_, '_> {
         Ok(list)
     }
 
+    /// Counts a step for each cell of an array in `value`, of type `ty`, at
+    /// every depth: what a read or a write of it whole moves (`lang.md`
+    /// 2.15). A value of a type that is no array has none.
+    fn array_cells(&mut self, ty: &Value, value: &Value) -> Result<(), Stop> {
+        let builtins = *self.cx.signature().builtins();
+        let Value::Array(of) = eval::force(self.cx, ty.clone())? else {
+            return Ok(());
+        };
+        let elem = of.0.clone();
+        let mut rest = value.clone();
+        loop {
+            match self.whnf(rest)? {
+                Value::Ctor(id, args) if Some(id) == builtins.cons && args.len() == 3 => {
+                    self.step()?;
+                    let (Some(item), Some(tail)) = (args.get(1), args.get(2)) else {
+                        return Err(Stop::Core(CoreError::Malformed));
+                    };
+                    self.array_cells(&elem, item)?;
+                    rest = tail.clone();
+                }
+                // What is no list is stuck where it is read.
+                _ => return Ok(()),
+            }
+        }
+    }
+
     /// The list of `count` times `item`. It is as long as the source says,
-    /// so it is counted against the limit of the memory.
+    /// so it is counted against the limit of the memory, and each of its
+    /// cells is a step (`lang.md` 2.15).
     pub(super) fn repeated(
         &mut self,
         elem: Value,
         item: Value,
         count: usize,
     ) -> Result<Value, Stop> {
+        self.steps_of(u64::try_from(count).map_err(|_| Stop::CutShort)?)?;
         self.hold(count)?;
         self.list_of(elem, vec![item; count])
     }
