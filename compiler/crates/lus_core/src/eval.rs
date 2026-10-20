@@ -932,8 +932,11 @@ pub fn gives_a_new_value(cx: &Cx, env: &Env, value: TermId, depth: u32) -> Resul
             return Ok(true);
         }
     }
+    // A loop that takes or gives a value used once is an action where it
+    // stands, as a function of its type is (`lang.md` 2.14): this finds it
+    // too, inside the bindings of a block as at the head.
     let acts = |id: GlobalId| cx.signature.is_action(id);
-    let runs = crate::check::action::runs_an_action(&cx.store, &cx.signature, &acts, value, depth)?;
+    let runs = crate::check::action::runs_an_action(cx, env, &acts, value, depth)?;
     if runs.is_some() {
         return Ok(true);
     }
@@ -1087,10 +1090,15 @@ fn code_in(cx: &Cx, value: &Value, depth: u32) -> Result<Code, CoreError> {
     if matches!(value, Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty()) {
         return Ok(Code::Closed);
     }
-    let runs = |body: TermId| -> Result<Code, CoreError> {
+    // The body stands under the environment the function was made in and
+    // `binders` more variables.
+    let runs = |made_in: &Env, binders: u32, body: TermId| -> Result<Code, CoreError> {
         let acts = |id: GlobalId| cx.signature.is_action(id);
-        let found =
-            crate::check::action::runs_an_action(&cx.store, &cx.signature, &acts, body, next)?;
+        let mut env = made_in.clone();
+        for _ in 0..binders {
+            env = env.push(Value::var(env.level()));
+        }
+        let found = crate::check::action::runs_an_action(cx, &env, &acts, body, next)?;
         Ok(match found {
             Some(_) => Code::Action,
             None => Code::Closed,
@@ -1099,9 +1107,16 @@ fn code_in(cx: &Cx, value: &Value, depth: u32) -> Result<Code, CoreError> {
     match force_at(cx, value.clone(), next)? {
         // A lambda captures erased variables only (`lang.md` 2.5), so its
         // code is closed.
-        Value::Lam(closure) => runs(closure.body),
-        Value::Unfold(UnfoldHead::Fix(id, _), spine, _) if spine.is_empty() => {
-            runs(cx.store.fix_data(id).ok_or(CoreError::BadId)?.body)
+        Value::Lam(closure) => {
+            let binders = cx.store.telescope_len(closure.telescope);
+            runs(&closure.env, binders, closure.body)
+        }
+        // The body of a local function stands under its binders and the
+        // function itself.
+        Value::Unfold(UnfoldHead::Fix(id, made_in), spine, _) if spine.is_empty() => {
+            let data = cx.store.fix_data(id).ok_or(CoreError::BadId)?;
+            let binders = cx.store.telescope_len(data.telescope).saturating_add(1);
+            runs(&made_in, binders, data.body)
         }
         Value::Rigid(Head::Global(id), spine) if cx.signature.is_action(id) || spine.is_empty() => {
             Ok(match cx.signature.is_action(id) {
