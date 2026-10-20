@@ -1,0 +1,10 @@
+error[LUS3002]: an equality hole fails: this hole has to prove `content_at(update(replicate(4, x), j, y), i)` equal to `x`
+ --> compiler/tests/holes/fail/a_read_over_a_write_whose_sides_differ/main.lus:6:74
+  |
+6 |     -> Eq(content_at(update([.Init(x); 4], j, .Init(y)), i), .Init(x)) { _ };   //~ ERROR LUS3002
+  |                                                                          ^
+  = left: content_at(update(replicate(4, x), j, y), i)
+  = right: x
+  = hypotheses: ii, jj
+  = difference: at = the whole type, left = match (match j { .Zero { Cons(y, replicate(3, x)) } .Succ(i1) { Cons(x, update(replicate(3, x), i1, y)) } }) { .Nil { Uninit } .Cons(head, tail) { match i { .Zero { head } .Succ(i1) { content_at(tail, i1) } } } }, right = x
+1 error

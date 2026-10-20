@@ -1,0 +1,5 @@
+hole compiler/tests/holes/ok/a_read_over_a_write_at_an_undecided_index/main.lus:7:74
+  goal Eq(content_at(update(replicate(4, x), j, x), i), x)
+  hypothesis ii: Lt(i, 4)
+  hypothesis jj: Lt(j, 4)
+  decided
