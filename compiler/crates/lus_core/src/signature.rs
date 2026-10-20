@@ -734,6 +734,10 @@ pub struct Builtins {
     /// `BoundedScalar`, `bytes_len`, `reads_to_bytes`, `number_at`,
     /// `read_number_at` and `exact_to_bytes` of `bytes.lus`.
     pub valid_steps: [Option<GlobalId>; 14],
+    /// `plain_array` of `bytes.lus`, the lemma that an array of a type of
+    /// which every list of numbers is a value is such a type too: the proof
+    /// of `Valid` at an array over numbers (`lang.md` 3.5).
+    pub plain_array: Option<GlobalId>,
     /// `Kept` of `bytes.lus`: bytes that an access at a part may become a
     /// cell of a type over, a type of two constructors (`lang.md` 3.5).
     pub kept: Option<TypeConId>,
