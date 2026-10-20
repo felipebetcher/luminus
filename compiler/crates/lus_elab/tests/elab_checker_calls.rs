@@ -471,31 +471,78 @@ s = stack();
     assert_eq!(value_of(&computed, "stack()"), "3");
 }
 
-#[test]
-fn the_cell_of_a_local_ends_at_the_end_of_its_scope() {
-    // Each turn takes a local of a thousand cells apart: twenty thousand
-    // turns would hold twenty million cells, past the bound of the checker's
-    // memory, if the cell of a turn did not end with it.
-    let (errors, computed) = own("(Ref) = std.memory;
+/// A loop whose body writes a local of a thousand cells whole, `turns`
+/// times.
+fn churn(turns: u64) -> String {
+    format!(
+        "(Ref) = std.memory;
 
 big: Array(u64, 1000) = [0; 1000];
 
-churn = function () -> const u64 {
-    loop (i: u64 = 0, last: u64 = 0) {
-        .Yes = i < 20000 else {
-            .No { last }
-        };
+churn = function () -> const u64 {{
+    loop (i: u64 = 0, last: u64 = 0) {{
+        .Yes = i < {turns} else {{
+            .No {{ last }}
+        }};
         cells: Array(u64, 1000) = big;
         mut cells[3] = i;
         got = cells[3];
         self(i = i + 1, last = got)
-    }
+    }}
+}};
+
+s = churn();
+"
+    )
+}
+
+#[test]
+fn a_cell_written_whole_is_a_step() {
+    // Each cell of an array written whole is a step (`lang.md` 2.15): four
+    // thousand writes of a thousand cells fit in the limit, and twenty
+    // thousand do not.
+    let (errors, computed) = own(&churn(4000));
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "churn()"), "3999");
+    let errors = own(&churn(20000)).0;
+    assert_eq!(
+        errors,
+        vec![
+            "LUS9005: the evaluation of this call, which the checker runs, was cut short at the limit of 10,000,000 steps"
+                .to_string()
+        ]
+    );
+}
+
+#[test]
+fn a_cell_of_the_heap_ends_at_its_free() {
+    // Twenty arrays of a million empty cells: past the bound of the
+    // checker's memory, two to the twenty-fourth cells, if a cell freed did
+    // not end. An empty cell allocated is built from no value, so it costs
+    // no step of its own.
+    let (errors, computed) = own("(Ref) = std.memory;
+memory = std.memory;
+
+churn = function () -> const u64 {
+    heap = memory.checker_heap();
+    turned = loop (i: u64 = 0) {
+        .Yes = i < 20 else {
+            .No { i }
+        };
+        .Some(value = (at)) = memory.alloc_array(count = 1000000, T = u64).made else {
+            .None { i }
+        };
+        memory.free_array(at);
+        self(i = i + 1)
+    };
+    memory.close_checker_heap();
+    turned
 };
 
 s = churn();
 ");
     assert_eq!(errors, Vec::<String>::new());
-    assert_eq!(value_of(&computed, "churn()"), "19999");
+    assert_eq!(value_of(&computed, "churn()"), "20");
 }
 
 #[test]

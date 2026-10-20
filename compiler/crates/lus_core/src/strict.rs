@@ -369,7 +369,13 @@ impl<'c, 's> Run<'c, 's> {
 
     /// Counts one reduction, and cuts the evaluation short past the limit.
     fn step(&mut self) -> Result<(), Stop> {
-        self.steps = self.steps.saturating_add(1);
+        self.spend(1)
+    }
+
+    /// Counts `steps` steps: a cell of an array built, read or written
+    /// whole is one (`lang.md` 2.15).
+    fn spend(&mut self, steps: u64) -> Result<(), Stop> {
+        self.steps = self.steps.saturating_add(steps);
         if self.steps > self.scope.limit {
             return Err(Stop::CutShort);
         }
@@ -881,6 +887,8 @@ impl<'c, 's> Run<'c, 's> {
             let value = self.eval(vars, term)?;
             values.push(self.whnf(value)?);
         }
+        // Each cell built is a step (`lang.md` 2.15).
+        self.spend(u64::try_from(values.len()).map_err(|_| Stop::CutShort)?)?;
         self.list_of(elem, values)
     }
 

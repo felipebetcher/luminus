@@ -4083,8 +4083,10 @@ hole of the operation, which would show the same fault with the same numbers,
 is not reported beside it. The evaluation has a limit
 of 10,000,000 steps, and a `const` cut short there is a limit of the compiler,
 not of the language (LUS9005). A cell of an array that is built, read or
-written whole is a step, and the checker's memory (below) is bounded: a `const`
-that asks for more is cut short the same way.
+written whole is a step, at every depth of an array of arrays, and so is a
+cell that `move_array` moves. An allocation of empty cells builds no value and
+is one step: the checker's memory (below) is bounded, and a `const` that asks
+for more is cut short the same way.
 
 **In code that runs.** A value of `const T` that code that runs receives is
 materialized, and the code receives the value form:

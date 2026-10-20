@@ -779,7 +779,10 @@ impl Run<'_, '_> {
                 if moves {
                     self.put(cell, &opened.path, Content::Empty)?;
                 }
-                self.rebuild(content, 0)
+                let value = self.rebuild(content, 0)?;
+                let cells = self.cells_of(&opened.ty, &value)?;
+                self.spend(cells)?;
+                Ok(value)
             }
             Some((from, count)) => {
                 let mut values = Vec::with_capacity(count);
@@ -790,7 +793,10 @@ impl Run<'_, '_> {
                     if moves {
                         self.put(cell, &path, Content::Empty)?;
                     }
-                    values.push(self.rebuild(content, 0)?);
+                    let value = self.rebuild(content, 0)?;
+                    let cells = self.cells_of(&opened.ty, &value)?;
+                    self.spend(cells.saturating_add(1))?;
+                    values.push(value);
                 }
                 self.list_of(opened.ty, values)
             }
@@ -801,13 +807,21 @@ impl Run<'_, '_> {
     fn write_place(&mut self, cell: u32, steps: &[Step], value: Value) -> Result<(), Stop> {
         let opened = self.open(cell, steps)?;
         match opened.range {
-            None => self.put(cell, &opened.path, Content::Whole(value)),
+            None => {
+                let cells = self.cells_of(&opened.ty, &value)?;
+                self.spend(cells)?;
+                self.put(cell, &opened.path, Content::Whole(value))
+            }
             Some((from, count)) => {
                 let (_, items) = self.list_parts(value)?;
                 if items.len() != count {
                     return Err(Stop::Core(CoreError::Malformed));
                 }
                 for (offset, item) in items.into_iter().enumerate() {
+                    if let Content::Whole(written) = &item {
+                        let cells = self.cells_of(&opened.ty, written)?;
+                        self.spend(cells.saturating_add(1))?;
+                    }
                     let mut path = opened.path.clone();
                     path.push(from.saturating_add(offset));
                     self.put(cell, &path, item)?;
@@ -815,6 +829,34 @@ impl Run<'_, '_> {
                 Ok(())
             }
         }
+    }
+
+    /// How many cells of arrays a value of the type `ty` holds, at every
+    /// depth: each is a step where the value is read or written whole
+    /// (`lang.md` 2.15). A value of any other type holds none.
+    fn cells_of(&mut self, ty: &Value, value: &Value) -> Result<u64, Stop> {
+        let builtins = *self.cx.signature().builtins();
+        let mut total = 0u64;
+        let mut todo = vec![(ty.clone(), value.clone())];
+        while let Some((ty, value)) = todo.pop() {
+            let Value::Array(parts) = force(self.cx, ty)? else {
+                continue;
+            };
+            let elem = parts.0.clone();
+            let mut rest = value;
+            loop {
+                match force(self.cx, rest)? {
+                    Value::Ctor(id, args) if Some(id) == builtins.cons && args.len() == 3 => {
+                        total = total.saturating_add(1);
+                        let item = args.get(1).cloned().ok_or(CoreError::Malformed)?;
+                        todo.push((elem.clone(), item));
+                        rest = args.get(2).cloned().ok_or(CoreError::Malformed)?;
+                    }
+                    _ => break,
+                }
+            }
+        }
+        Ok(total)
     }
 
     /// The value read at a field whose cell is a some-type that leaves other
@@ -1029,16 +1071,9 @@ impl Run<'_, '_> {
     }
 
     /// `Array(elem, count)`.
-    fn array_type(&self, elem: Value, count: usize) -> Result<Value, Stop> {
-        let array = self
-            .cx
-            .signature()
-            .builtins()
-            .array
-            .ok_or(CoreError::Malformed)?;
-        let head = eval::global_value(self.cx, array)?;
+    fn array_type(elem: Value, count: usize) -> Value {
         let count = Value::Nat(BigUint::from(count));
-        Ok(eval::apply(self.cx, head, Args::from(vec![elem, count]))?)
+        Value::Array(std::rc::Rc::new((elem, count)))
     }
 
     /// A read or a write, whole or at an index.
@@ -1143,7 +1178,7 @@ impl Run<'_, '_> {
 
     /// A new array of `count` empty cells.
     fn new_array(&mut self, elem: Value, count: usize) -> Result<Value, Stop> {
-        let ty = self.array_type(elem.clone(), count)?;
+        let ty = Self::array_type(elem.clone(), count);
         let (_, at) = self.make_cell(ty, Content::Cells(elem, vec![Content::Empty; count]))?;
         Ok(at)
     }
@@ -1197,7 +1232,7 @@ impl Run<'_, '_> {
         };
         items.resize(count, Content::Empty);
         self.end_cell(old)?;
-        let ty = self.array_type(elem.clone(), count)?;
+        let ty = Self::array_type(elem.clone(), count);
         let (_, to) = self.make_cell(ty, Content::Cells(elem, items))?;
         let state = self.symbol()?.1;
         let made = self.result_field_type(id, args, std::slice::from_ref(&state), 1)?;
@@ -1223,6 +1258,8 @@ impl Run<'_, '_> {
         let (from, from_steps) = self.place_of(id, &Self::ready(args, 5)?)?;
         let (to, to_steps) = self.place_of(id, &Self::ready(args, 6)?)?;
         self.step()?;
+        // Each cell moved is read and written: one step (`lang.md` 2.15).
+        self.spend(u64::try_from(count).map_err(|_| Stop::CutShort)?)?;
         let mut moved = Vec::with_capacity(count);
         for element in 0..count {
             let steps = normalized(from_steps.iter().copied().chain([Step::Element(element)]));
@@ -1272,6 +1309,8 @@ impl Run<'_, '_> {
         count: usize,
     ) -> Result<Value, Stop> {
         let count_held = u64::try_from(count).map_err(|_| Stop::CutShort)?;
+        // Each cell built is a step (`lang.md` 2.15).
+        self.spend(count_held)?;
         if self.memory.held.saturating_add(count_held) > CELL_LIMIT {
             return Err(Stop::CutShort);
         }
