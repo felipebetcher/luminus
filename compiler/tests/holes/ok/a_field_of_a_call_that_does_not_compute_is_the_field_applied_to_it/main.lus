@@ -1,0 +1,17 @@
+// A field of a call that does not compute is the field applied to the call
+// (lang.md 3.2). `make` waits on `n == 0`, so `make(n = x)` stays a call,
+// and its field `low` is the one of `make(n = y)` when `x` is `y`: by
+// congruence at the field, then at the argument.
+
+P = type { P(low: u64, high: u64) };
+
+make = function (n: u64) -> P {
+    match n == 0 {
+        .Yes { .P(low = 1, high = 2) }
+        .No { .P(low = n, high = n) }
+    }
+};
+
+f = function (x: u64, y: u64, same: Eq(x, y)) -> Eq(make(n = x).low, make(n = y).low) {
+    _
+};

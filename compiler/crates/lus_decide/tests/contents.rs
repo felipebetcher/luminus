@@ -17,9 +17,9 @@ use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::testing::Builder;
 use lus_core::value::Value;
-use lus_decide::cells::{
-    ContentNames, Lemma, MAX_SPLITS, Normal, Reach, Rule, Scope, Tree, full, full_cell, normalize,
-    proof_of, reach,
+use lus_decide::contents::{
+    ContentNames, Lemma, MAX_SPLITS, Normal, Reach, Rule, Scope, Tree, full, full_content,
+    normalize, proof_of, reach,
 };
 
 // ---- a small language of terms with names ----------------------------------------
@@ -1820,7 +1820,7 @@ fn a_pointee_full_on_entry_is_read_by_the_closure() {
         ],
     );
     let content = fx.value(&V("p_in"));
-    let got = fx.scoped(|cx, scope| full_cell(cx, scope, &content));
+    let got = fx.scoped(|cx, scope| full_content(cx, scope, &content));
     let Some((value, proof)) = got else {
         panic!("the pointee is not full");
     };
@@ -2042,7 +2042,7 @@ fn a_split_whose_sides_agree_has_one_proof_typed_by_the_core() {
     assert!(is_match(&fx, joined.proof));
     fx.typed(joined.proof, &read, &init_a);
 
-    let got = fx.scoped(|cx, scope| full_cell(cx, scope, &read));
+    let got = fx.scoped(|cx, scope| full_content(cx, scope, &read));
     let Some((value, proof)) = got else {
         panic!("the cell is not full");
     };
@@ -2078,7 +2078,7 @@ fn a_split_whose_sides_differ_has_no_single_value() {
         panic!("a side is not full: {answer:?}");
     };
     assert!(joined.is_none());
-    let got = fx.scoped(|cx, scope| full_cell(cx, scope, &read));
+    let got = fx.scoped(|cx, scope| full_content(cx, scope, &read));
     assert!(got.is_none());
 }
 
@@ -2224,7 +2224,7 @@ fn a_value_read_and_written_at_an_undecided_index_is_read_again() {
 // ---- the hypotheses in normal form ---------------------------------------------------------
 
 #[test]
-fn full_cell_reads_a_hypothesis_brought_to_normal_form() {
+fn full_content_reads_a_hypothesis_brought_to_normal_form() {
     let (s, w) = start();
     let mut fx = Fx::with(
         s,
@@ -2243,7 +2243,7 @@ fn full_cell_reads_a_hypothesis_brought_to_normal_form() {
     );
     // `x` is `content_at(cells(items), i)`, which is full only after a step.
     let x = fx.value(&V("x"));
-    let got = fx.scoped(|cx, scope| full_cell(cx, scope, &x));
+    let got = fx.scoped(|cx, scope| full_content(cx, scope, &x));
     let Some((value, proof)) = got else {
         panic!("the cell the hypothesis states is not full");
     };
@@ -2253,7 +2253,7 @@ fn full_cell_reads_a_hypothesis_brought_to_normal_form() {
 }
 
 #[test]
-fn full_cell_reads_a_hypothesis_whose_left_side_takes_a_step() {
+fn full_content_reads_a_hypothesis_whose_left_side_takes_a_step() {
     let (s, w) = start();
     let mut fx = Fx::with(
         s,
@@ -2280,7 +2280,7 @@ fn full_cell_reads_a_hypothesis_whose_left_side_takes_a_step() {
     // `h` says the cell written is `.Init(a)`; its left side is `v` after a
     // step, so `y`, which is `v`, is full.
     let y = fx.value(&V("y"));
-    let got = fx.scoped(|cx, scope| full_cell(cx, scope, &y));
+    let got = fx.scoped(|cx, scope| full_content(cx, scope, &y));
     let Some((value, proof)) = got else {
         panic!("the cell is not full");
     };

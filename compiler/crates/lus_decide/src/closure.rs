@@ -269,6 +269,17 @@ impl Closure {
         self.find(a.0) == self.find(b.0)
     }
 
+    /// The representative of the class of a node, or `None` when it is not a
+    /// node of this table. Two nodes have one representative exactly when
+    /// [`Closure::same`] says they are equal, so a caller sorts many nodes
+    /// into their classes with one call each, and no pair is asked.
+    pub fn class(&mut self, node: Node) -> Option<Node> {
+        if !self.is_node(node) {
+            return None;
+        }
+        Some(Node(self.find(node.0)))
+    }
+
     /// Why the two nodes are equal, or `None` when the closure does not say
     /// they are.
     ///
