@@ -1,0 +1,83 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "two blocks"
+string s1 = "two blocks lost the write"
+string s2 = "three blocks"
+string s3 = "three blocks lost the write"
+string s4 = "branches in a block"
+string s5 = "branches in a block lost the write"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 1
+    v1 = slot [i64; 1]
+    v2 = const 0
+    v3 = elemaddr inbounds v1, i64, v2
+    store v3, v0
+    v4 = const 0
+    v5 = elemaddr inbounds v1, i64, v4
+    v6 = load v5 : i64
+    v7 = const 0
+    v8 = const 1
+    v9 = int addnuw i64 v6, v8
+    v10 = const 2
+    v11 = const 1
+    v12 = int addnuw i64 v6, v11
+    v13 = compare eq i64 v10, v12 : Dec
+    switch v13 { Yes => b1, No => b2 }
+b1():
+    v14 = string s0
+    v15 = callsymbol puts(v14)
+    jump b3()
+b2():
+    v16 = string s1
+    v17 = callsymbol puts(v16)
+    jump b3()
+b3():
+    v18 = const 2
+    v19 = int addnuw i64 v6, v18
+    v20 = const 3
+    v21 = const 3
+    v22 = const 2
+    v23 = int addnuw i64 v6, v22
+    v24 = compare eq i64 v21, v23 : Dec
+    switch v24 { Yes => b4, No => b5 }
+b4():
+    v25 = string s2
+    v26 = callsymbol puts(v25)
+    jump b6()
+b5():
+    v27 = string s3
+    v28 = callsymbol puts(v27)
+    jump b6()
+b6():
+    v29 = const 1
+    v30 = compare eq i64 v6, v29 : Dec
+    switch v30 { Yes => b7, No => b8 }
+b7():
+    v31 = const 7
+    v32 = const 7
+    jump b9(v32)
+b8():
+    v34 = const 3
+    v35 = const 3
+    jump b9(v35)
+b9(v33: i64):
+    v36 = const 7
+    v37 = const 6
+    v38 = int addnuw i64 v6, v37
+    v39 = compare eq i64 v36, v38 : Dec
+    switch v39 { Yes => b10, No => b11 }
+b10():
+    v40 = string s4
+    v41 = callsymbol puts(v40)
+    jump b12()
+b11():
+    v42 = string s5
+    v43 = callsymbol puts(v42)
+    jump b12()
+b12():
+    return
+}
+
+main = main_dmain
