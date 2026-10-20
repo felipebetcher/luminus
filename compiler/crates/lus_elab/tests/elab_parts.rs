@@ -10,7 +10,7 @@
 mod elab_lib;
 
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_elab::{Ctx, ReportedHole, holes, top};
+use lus_elab::{ReportedHole, holes, top};
 
 /// The prelude of these tests: the two types every test library has, and
 /// `Eq`, `Empty` and `Not` as the library writes them.

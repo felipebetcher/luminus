@@ -9,7 +9,7 @@ mod elab_lib;
 
 use lus_diag::diagnostic::Diagnostic;
 use lus_elab::files::{DiskFiles, Files, ReadError};
-use lus_elab::{Ctx, ReportedHole, collect, dump, holes, load, top};
+use lus_elab::{ReportedHole, collect, dump, holes, load, top};
 
 /// The disk with one file that is not on it, so that the silent
 /// `import prelude` finds `std/prelude.lus` and nothing of `std/`
