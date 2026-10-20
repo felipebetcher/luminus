@@ -153,7 +153,6 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         }
         Expr::Call { head, args } => call::check_call(ctx, expr, head, args, expected),
         Expr::Block { stmts, tail } if !stmts.is_empty() => {
-            block::note_start(ctx, expr, stmts);
             let made = block::nested(ctx, expr, Some(expected), &mut |ctx| {
                 let term = block::check_block(ctx, expr, stmts, tail, expected)?;
                 Ok((term, expected.clone()))
@@ -698,7 +697,6 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         Expr::SelfType => infer_self(ctx, expr, true),
         Expr::Call { head, args } => call::infer_call(ctx, expr, head, args),
         Expr::Block { stmts, tail } if !stmts.is_empty() => {
-            block::note_start(ctx, expr, stmts);
             block::nested(ctx, expr, None, &mut |ctx| {
                 block::infer_block(ctx, expr, stmts, tail)
             })

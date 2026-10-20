@@ -923,10 +923,6 @@ pub struct Ctx<'s> {
     /// new value is not bound yet: a read of one here would see the old
     /// value, so it is refused (`lang.md` 2.7).
     stale: Vec<Stale>,
-    /// The block each first statement of a block stands in, by origin: a
-    /// closed block is named by the block, where `const` goes (`lang.md`
-    /// 2.15).
-    block_starts: BTreeMap<Origin, Origin>,
     types: BTreeMap<TypeConId, TypeInfo>,
     ctors_by_name: BTreeMap<Symbol, Vec<(TypeConId, CtorId)>>,
     globals: BTreeMap<ItemRef, GlobalId>,
@@ -1024,7 +1020,6 @@ impl<'s> Ctx<'s> {
             opened_roots: Vec::new(),
             rebinds: Vec::new(),
             stale: Vec::new(),
-            block_starts: BTreeMap::new(),
             types: BTreeMap::new(),
             ctors_by_name: BTreeMap::new(),
             globals: BTreeMap::new(),
@@ -1283,16 +1278,6 @@ impl<'s> Ctx<'s> {
     }
 
     /// The origin of a statement, made once for each node.
-    /// Notes that the block at `block` starts with the statement at `first`.
-    pub fn note_block_start(&mut self, first: Origin, block: Origin) {
-        self.block_starts.insert(first, block);
-    }
-
-    /// The block that starts with the statement at `first`, when one does.
-    pub fn block_started_by(&self, first: Origin) -> Option<Origin> {
-        self.block_starts.get(&first).copied()
-    }
-
     pub fn origin_of_stmt(&mut self, stmt: StmtId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.stmt_span(stmt));
         let key = (self.module.index(), 2, index_of(stmt.index()));

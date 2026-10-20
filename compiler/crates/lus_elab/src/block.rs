@@ -627,18 +627,6 @@ fn agreed(ctx: &mut Ctx, frame: &mut TupleFrame) -> Elab<()> {
     Ok(())
 }
 
-/// Notes where a block starts, so that a closed block is named by the
-/// block, where `const` goes, and not by the value of its first binding
-/// (`lang.md` 2.15).
-pub fn note_start(ctx: &mut Ctx, block: ExprId, stmts: Range<StmtId>) {
-    let Some(first) = ctx.stmt_list(stmts).first().copied() else {
-        return;
-    };
-    let first = ctx.origin_of_stmt(first);
-    let block = ctx.origin_of_expr(block);
-    ctx.note_block_start(first, block);
-}
-
 /// A block with statements, a `match` or a loop inside an expression
 /// (`lang.md` 2.7). It is elaborated where it stands. Where it changes a
 /// local from outside it, uses a token from outside it, gives a new value,
