@@ -1,0 +1,13 @@
+// C has no array by value: a parameter written `uint64_t values[3]` is a
+// `uint64_t *`. So an array argument of an `extern` has no C type, and the
+// call names the two forms C has: the address of the array, or the array in
+// a record, which crosses as a C struct (lang.md 5).
+
+(Host, exit) = std.effects;
+
+extern sum3: function (values: Array(u64, 3)) -> u64;
+
+pub main = function (host: Host) -> (host) {
+    data: Array(u64, 3) = [1, 2, 3];
+    exit(status = sum3(values = data));   //~ ERROR LUS6010
+};

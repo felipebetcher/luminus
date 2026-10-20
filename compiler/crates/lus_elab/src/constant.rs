@@ -469,22 +469,22 @@ fn describe(ctx: &Ctx, loc: Loc, stuck: Stuck) -> (String, String) {
 }
 
 /// What an operation of `machine.lus` owes that did not hold of the literals
-/// it was given, in words (`lang.md` 2.12).
+/// it was given, or a function of the checker's memory of its arguments, in
+/// words (`lang.md` 2.12, 2.15).
 fn owes(ctx: &Ctx, id: GlobalId) -> &'static str {
     use lus_core::integer::Operation;
-    let operation = match ctx.cx().signature().builtins().computed(id) {
-        Some(Computed::Operation(operation)) => Some(operation),
-        _ => None,
-    };
-    match operation {
-        Some(Operation::Add | Operation::Sub | Operation::Mul) => {
+    match ctx.cx().signature().builtins().computed(id) {
+        Some(Computed::Operation(Operation::Add | Operation::Sub | Operation::Mul)) => {
             "whose result does not fit the type of its operands"
         }
-        Some(Operation::Div | Operation::Rem) => {
+        Some(Computed::Operation(Operation::Div | Operation::Rem)) => {
             "whose divisor is zero, or whose quotient does not fit the type of its operands"
         }
-        Some(Operation::Shl | Operation::Shr) => "whose count is not below the width",
-        _ => "whose value does not fit the type it is converted to",
+        Some(Computed::Operation(Operation::Shl | Operation::Shr)) => {
+            "whose count is not below the width"
+        }
+        Some(_) => "whose value does not fit the type it is converted to",
+        None => "whose arguments do not meet what it owes",
     }
 }
 

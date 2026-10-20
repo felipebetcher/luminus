@@ -888,6 +888,26 @@ fn the_address_of_a_dependent_field_is_taken_alike_by_both_checkers() {
     );
 }
 
+#[test]
+fn a_read_through_the_address_of_a_dependent_field_is_accepted() {
+    // The cell of `data` is a some-type of `cap` and the field, `(cap: 0
+    // u64, self: Ref(Array(u64, nat(cap))))`, and its read asks it full.
+    // Its layout is known whatever `cap` is, so `Filled` of what it holds
+    // computes (`lang.md` 2.10, 3.1).
+    let refused = kernel_says_over_the_library(
+        "memory = std.memory;\n\
+         (Ref, Access) = std.memory;\n\
+         Buf = type { pub Buf(cap: u64, data: Ref(Array(u64, nat(cap)))) };\n\
+         demo = function (p: Ref(Buf), held: 0 Buf, access: Access(p, held))\n\
+         \x20   -> (access, got: u64) {\n\
+         \x20   a = p.data.ref;\n\
+         \x20   (got = g) = memory.read(at = a);\n\
+         \x20   (got = 0)\n\
+         };\n",
+    );
+    assert_eq!(refused, Vec::new());
+}
+
 // ---- an array in an erased position -----------------------------------------------
 
 #[test]

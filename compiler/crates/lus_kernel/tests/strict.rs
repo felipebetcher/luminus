@@ -1957,6 +1957,77 @@ fn an_allocation_in_the_checkers_memory_is_made_and_freed() {
     assert!(matches!(outcome, Ok(Outcome::Stuck(_))), "{outcome:?}");
 }
 
+// ---- the address of an element -----------------------------------------------------
+
+/// `index` and `at_cell` of `memory.lus`, at `u64` for the address: what a
+/// run reads of them is their names and the arguments `index` is given.
+fn indexing(fx: &mut Fx) -> (GlobalId, GlobalId) {
+    let b = &mut fx.b;
+    // extern at_cell: function (T: Type, n: Nat, at: u64, i: Nat) -> u64;
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let n = b.erased("n", fx.nat);
+    let word = {
+        let [sign, width] = [b.ctor(fx.unsigned), b.ctor(fx.w64)];
+        let head = b.global(fx.integer);
+        b.app(head, &[sign, width])
+    };
+    let at = b.binder(Mark::Many, "at", word);
+    let i = b.erased("i", fx.nat);
+    let ty = b.pi(&[t, n, at, i], word);
+    let at_cell = b.declare("at_cell", ty);
+    // extern index: function (T: Type, n: Nat, at: u64, i: u64, 0 inside: Nat)
+    //     -> (cell: u64, 0 same: Nat);
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let n = b.erased("n", fx.nat);
+    let at = b.binder(Mark::Many, "at", word);
+    let i = b.binder(Mark::Many, "i", word);
+    let inside = b.erased("inside", fx.nat);
+    let cell = b.binder(Mark::Many, "cell", word);
+    let same = b.erased("same", fx.nat);
+    let result = b.tuple_ty(&[cell, same]);
+    let ty = b.pi(&[t, n, at, i, inside], result);
+    let index = b.declare("index", ty);
+    let builtins = b.signature.builtins_mut();
+    builtins.at_cell = Some(at_cell);
+    builtins.index = Some(index);
+    (at_cell, index)
+}
+
+#[test]
+fn index_at_an_address_that_is_no_cell_of_the_run_is_stuck_at_index() {
+    // `index` has its equation in the checker's memory: it gives a place
+    // inside a cell the run made (`lang.md` 2.15). `64` is no such cell, so
+    // the run stops at `index` whatever `i` is, and gives no address, past
+    // the end or not. An address the run made is read through in
+    // `tests/memory.rs`.
+    let mut fx = Fx::new();
+    let (_, index) = indexing(&mut fx);
+    let call = |fx: &mut Fx, i: u64| {
+        let word = fx.word();
+        let four = fx.b.nat_lit(4);
+        let at = fx.lit(64);
+        let i = fx.lit(i);
+        let zero = fx.b.nat_lit(0);
+        let head = fx.b.global(index);
+        let call = fx.b.app(head, &[word, four, at, i, zero]);
+        fx.b.proj(call, 0, "cell")
+    };
+    let inside = call(&mut fx, 3);
+    let past = call(&mut fx, 4);
+    let info = CheckInfo::default();
+    let mut kernel = kernel(&fx.b, &info);
+    let ty = fx.word_value();
+    for term in [inside, past] {
+        let outcome = strict::normalize(&mut kernel, &Context::new(), term, &ty);
+        assert!(
+            matches!(outcome, Ok(Outcome::Stuck(Stuck::Extern(id))) if id == index),
+            "{outcome:?}"
+        );
+    }
+}
+
 // ---- what is tracked -------------------------------------------------------------
 
 /// How the spinning function of [`spinning`] is given its kind.

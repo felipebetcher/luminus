@@ -1841,7 +1841,8 @@ fn content_at_index(ctx: &mut Ctx, made: &Applied, origin: Origin) -> Elab<Optio
     let found = {
         let mut locals = ctx.scope_locals();
         let (cx, levels) = ctx.core_mut();
-        let mut scope = lus_decide::contents::Scope::new(cx, &names, levels, &mut locals, &facts)?;
+        let mut scope = lus_decide::contents::Scope::new(cx, &names, levels, &mut locals, &facts)?
+            .made_by(crate::holes::made_hypotheses);
         lus_decide::contents::full_content(cx, &mut scope, &held)?
     };
     let Some((value, steps)) = found else {
@@ -2029,7 +2030,8 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             let mut locals = ctx.scope_locals();
             let (cx, levels) = ctx.core_mut();
             let mut scope =
-                lus_decide::contents::Scope::new(cx, &names, levels, &mut locals, &facts)?;
+                lus_decide::contents::Scope::new(cx, &names, levels, &mut locals, &facts)?
+                    .made_by(crate::holes::made_hypotheses);
             let found = lus_decide::full::decide(cx, &mut scope, &goal)?;
             let failed = scope.failed_side().map(<[(Value, Value, bool)]>::to_vec);
             (found, scope.limit().map(<[(Value, Value)]>::to_vec), failed)

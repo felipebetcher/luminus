@@ -35,6 +35,10 @@ pub(crate) struct Mentions {
     /// The locals of the scope around the term that it names, each by its
     /// index among them, the last bound first.
     pub(crate) outside: BTreeSet<u32>,
+    /// True when it runs a loop that is an action by its type: a loop is a
+    /// function called where it is written (2.14). What makes a loop one by
+    /// its body is mentioned here too.
+    pub(crate) acting_loop: bool,
 }
 
 /// The type a binder is declared with, as a term among the binders before
@@ -140,6 +144,9 @@ pub(crate) fn mentions(
                 let Some(data) = store.fix_data(id) else {
                     return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
                 };
+                if crate::action::loop_acts_by_type(kernel, id, &variables(scope.depth()))? {
+                    found.acting_loop = true;
+                }
                 // The body stands under the states and the name of the
                 // function or loop itself.
                 let inner = bind_telescope(kernel, &scope, data.telescope)?.push(None);
@@ -264,8 +271,9 @@ fn variables(depth: u32) -> Env {
 
 /// True when the value `value` of a binding written `written`, of the type
 /// `ty` among the binders of `scope`, stands in an erased position: it is
-/// written `0`, or its type is of class `0` and it is no call that stands in
-/// code whatever it gives (rule 6 of `lang.md` 1.3, 2.8).
+/// written `0`, or its type is of class `0`, and it is no call that stands
+/// in code whatever it gives (rule 6 of `lang.md` 1.3). A value that may not
+/// end runs where it is written whatever its class, written `0` too (2.8).
 fn erased_binding(
     kernel: &mut Kernel,
     scope: &Scope,
@@ -273,6 +281,9 @@ fn erased_binding(
     ty: TermId,
     value: TermId,
 ) -> Result<bool, Refusal> {
+    if typing::may_not_end(kernel, value) {
+        return Ok(false);
+    }
     if written == Written::Ghost {
         return Ok(true);
     }

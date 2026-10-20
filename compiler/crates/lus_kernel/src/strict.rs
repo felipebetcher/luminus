@@ -1619,14 +1619,19 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                         || eval::is_literal_builtin(kernel, *id);
                     // An extern with no equation is named, but a variable
                     // among its arguments is the better name for what stops
-                    // it.
+                    // it. A symbol of the run, an address or a token, is no
+                    // variable of the program: what is stuck on it is the
+                    // extern (`lang.md` 2.15).
                     let waiting = match spine.first() {
-                        Some(Elim::App(args)) if computed => {
-                            args.iter().find(|arg| stuck_value(arg)).cloned()
-                        }
+                        Some(Elim::App(args)) if computed => args
+                            .iter()
+                            .find(|arg| stuck_value(arg) && symbol(arg).is_none())
+                            .cloned(),
                         Some(Elim::App(args)) if decl.body.is_none() => args
                             .iter()
-                            .find(|arg| matches!(arg.kind(), ValueKind::Var(..)))
+                            .find(|arg| {
+                                matches!(arg.kind(), ValueKind::Var(..)) && symbol(arg).is_none()
+                            })
                             .cloned(),
                         _ => None,
                     };

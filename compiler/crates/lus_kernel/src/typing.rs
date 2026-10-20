@@ -2410,6 +2410,13 @@ fn tuple_type(
     let ValueKind::TupleTy(telescope, _) = tuple_ty.kind() else {
         return Err(kernel.refuse_at(ty, Why::Mismatch));
     };
+    // The tuple types that typing computes, the type of a cut and of the
+    // cell of a field (`lang.md` 2.10), are types of terms and never values
+    // of one: evaluation types nothing, so no type written for a tuple
+    // evaluates to one. Its binders have no term to read.
+    if telescope.made.is_some() {
+        return Err(kernel.refuse_at(ty, Why::Malformed));
+    }
     let list = binders(kernel, telescope, at)?;
     let fields = store.terms(fields);
     if list.len() != fields.len() {
@@ -2602,6 +2609,12 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
         }
     }
     let stateless = data.kind == FixKind::Loop && kernel.store.telescope_len(data.telescope) == 0;
+    // A loop with no state is called where it is written, so one that is an
+    // action stands where code does only (rule 6 of `lang.md` 1.3).
+    if stateless && cx.position() == Position::Erased && action::loop_acts_at(kernel, id, cx.env())?
+    {
+        return Err(kernel.refuse(at, Why::Action));
+    }
     Ok(if stateless { result } else { pi })
 }
 

@@ -26,7 +26,7 @@ use lus_decide::omega::{Decision, decide};
 use num_bigint::{BigInt, BigUint};
 
 use crate::eval::{self, binder_type, binders, closed_number, enter, eval, fresh, leave, open};
-use crate::eval::{whnf, whnf_to};
+use crate::eval::{unfold_once_to, whnf, whnf_to};
 use crate::typing::{self, Context, Local};
 use crate::value::{Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, depth, formation, forms, integers, objective, size};
@@ -1776,7 +1776,9 @@ impl Translation {
     /// A value of type `Nat` as a linear term: literals, `zero`, `succ`,
     /// `add`, `sub`, `half`, `nat` of a literal, and `mul`, `div`, `rem`
     /// and `int_mod` by a literal are read, and `pow2` at a closed `w` is a
-    /// number; anything else is an atom (`lang.md` 3.1).
+    /// number. Anything else is read through its definition where
+    /// conversion reduces it, and is an atom where it is stuck
+    /// (`lang.md` 3.1).
     fn term(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Lin, Refusal> {
         enter(kernel, Origin::CHECKER)?;
         let found = self.read_term(kernel, value);
@@ -1874,31 +1876,57 @@ impl Translation {
             }
             _ => {}
         }
-        // No rule fits the head, so the term is computed, as far as a call
-        // of a function that has a rule. The result is read if it is a
-        // literal, a constructor or such a call; anything else stays the
-        // atom it is written as.
-        let heads = rule_heads(&builtins);
-        // A call of one of those that no rule read is as it stands.
-        if is_call_of(value, &heads) {
+        // A call of a function a rule reads that the rule did not read is
+        // read through its definition.
+        if is_call_of(value, &rule_heads(&builtins)) {
+            return self.through_definition(kernel, value);
+        }
+        // Any other term is computed as conversion computes it, as far as
+        // a call of a function a rule reads.
+        let normal = whnf_to(kernel, value, &rule_heads(&builtins))?;
+        self.computed(kernel, value, &normal)
+    }
+
+    /// A call of a function the table of 3.1 names, written as `value`, of
+    /// type `Nat`, that no rule of the table read. It is read through its
+    /// definition where conversion reduces it: one step of computation,
+    /// read again by its head. A `bitwise` takes no step: it is an atom
+    /// wherever it is not closed (`lang.md` 3.1).
+    fn through_definition(&mut self, kernel: &mut Kernel, value: &Value) -> Read {
+        let builtins = *kernel.signature.builtins();
+        if is_call_of(value, &[builtins.bitwise]) {
             return self.atom(kernel, value);
         }
-        let normal = whnf_to(kernel, value, &heads)?;
+        match unfold_once_to(kernel, value, &rule_heads(&builtins))? {
+            Some(normal) => self.computed(kernel, value, &normal),
+            None => self.atom(kernel, value),
+        }
+    }
+
+    /// `normal`, which `value` of type `Nat` computes to as far as a call of
+    /// a function a rule reads, read by its head: a literal, a `.Succ`, a
+    /// `.Zero` or such a call. Conversion computes nothing else further: a
+    /// `match` that waits on what is no constructor, or a variable or a
+    /// declared function at the head. Then the call is stuck, and is the
+    /// atom it was written as (`lang.md` 3.1).
+    fn computed(&mut self, kernel: &mut Kernel, value: &Value, normal: &Value) -> Read {
+        let builtins = *kernel.signature.builtins();
         match normal.kind() {
-            ValueKind::Nat(_) => self.term(kernel, &normal),
+            ValueKind::Nat(_) => self.term(kernel, normal),
             ValueKind::Ctor(id, args)
                 if (Some(*id) == builtins.succ && args.len() == 1)
                     || (Some(*id) == builtins.zero && args.is_empty()) =>
             {
-                self.term(kernel, &normal)
+                self.term(kernel, normal)
             }
-            _ if is_call_of(&normal, &heads) => self.term(kernel, &normal),
+            _ if is_call_of(normal, &rule_heads(&builtins)) => self.term(kernel, normal),
             _ => self.atom(kernel, value),
         }
     }
 
     /// `mul(a, b)`, written as `value`: with a literal on one side, the
-    /// term of the other side times it, and an atom with none
+    /// term of the other side times it. With none it is read through its
+    /// definition, and is an atom where `a` is no constructor
     /// (`lang.md` 3.1).
     fn times(&mut self, kernel: &mut Kernel, value: &Value, a: &Value, b: &Value) -> Read {
         if let Some(by) = number(kernel, &self.cx, a)? {
@@ -1907,15 +1935,16 @@ impl Translation {
         if let Some(by) = number(kernel, &self.cx, b)? {
             return Ok(self.term(kernel, a)?.times(&BigInt::from(by)));
         }
-        self.atom(kernel, value)
+        self.through_definition(kernel, value)
     }
 
     /// `div(a, k)` or `rem(a, k)`, written as `value`. By a literal above
     /// zero the two share one unknown `q` with `a - k*q >= 0` and
     /// `k*q - a + k - 1 >= 0`: the quotient is `q` and the remainder
     /// `a - k*q`. By zero the quotient is `0`, and `a` is not read, and the
-    /// remainder is the term of `a`. By what is no literal the call is an
-    /// atom (`lang.md` 3.1).
+    /// remainder is the term of `a`. By what is no literal the call is read
+    /// through its definition, and is an atom where that is stuck
+    /// (`lang.md` 3.1).
     fn divided(
         &mut self,
         kernel: &mut Kernel,
@@ -1925,7 +1954,7 @@ impl Translation {
         share: Share,
     ) -> Read {
         let Some(by) = number(kernel, &self.cx, k)? else {
-            return self.atom(kernel, value);
+            return self.through_definition(kernel, value);
         };
         if by == BigUint::ZERO {
             return match share {
@@ -2009,8 +2038,9 @@ impl Translation {
     /// `int_floor(x, m)` or `int_mod(x, m)`, written as `value`. By a
     /// literal above zero the two share one quotient `q`, of either sign,
     /// with the two facts of a `div`: the first is `q` and the second, a
-    /// `Nat`, is `x - m*q`. By zero, and by what is no literal, each is an
-    /// atom of its type (`lang.md` 3.1).
+    /// `Nat`, is `x - m*q`. By zero, and by what is no literal, no rule
+    /// reads either: each is read through its definition, and is an atom of
+    /// its type where `x` is no constructor (`lang.md` 3.1).
     fn floored(
         &mut self,
         kernel: &mut Kernel,
@@ -2023,8 +2053,8 @@ impl Translation {
             Some(by) if by != BigUint::ZERO => BigInt::from(by),
             _ => {
                 return match share {
-                    Share::Quotient => self.int_atom(kernel, value),
-                    Share::Remainder => self.atom(kernel, value),
+                    Share::Quotient => self.int_through_definition(kernel, value),
+                    Share::Remainder => self.through_definition(kernel, value),
                 };
             }
         };
@@ -2054,8 +2084,9 @@ impl Translation {
     /// `n*q - x >= 0` and `x - n*q + n - 1 >= 0`. The quotient is `q` by a
     /// literal above zero and `-q` by one below, and the remainder is
     /// `x - n*q`. By zero the quotient is `0`, and `x` is not read, and the
-    /// remainder is the term of `x`. By what is no literal the call is an
-    /// atom (`lang.md` 3.1).
+    /// remainder is the term of `x`. By what is no literal the call is read
+    /// through its definition, and is an atom where that is stuck
+    /// (`lang.md` 3.1).
     fn towards_zero(
         &mut self,
         kernel: &mut Kernel,
@@ -2065,7 +2096,7 @@ impl Translation {
         share: Share,
     ) -> Read {
         let Some(by) = closed_int(kernel, &self.cx, k)? else {
-            return self.int_atom(kernel, value);
+            return self.int_through_definition(kernel, value);
         };
         if by == BigInt::ZERO {
             return match share {
@@ -2105,8 +2136,9 @@ impl Translation {
     }
 
     /// `int_mul(x, y)`, written as `value`: with a literal on one side, of
-    /// either sign, the term of the other side times it, and an atom with
-    /// none (`lang.md` 3.1).
+    /// either sign, the term of the other side times it. With none it is
+    /// read through its definition, and is an atom where that is stuck
+    /// (`lang.md` 3.1).
     fn int_times(&mut self, kernel: &mut Kernel, value: &Value, x: &Value, y: &Value) -> Read {
         if let Some(by) = closed_int(kernel, &self.cx, x)? {
             return Ok(self.int(kernel, y)?.times(&by));
@@ -2114,14 +2146,16 @@ impl Translation {
         if let Some(by) = closed_int(kernel, &self.cx, y)? {
             return Ok(self.int(kernel, x)?.times(&by));
         }
-        self.int_atom(kernel, value)
+        self.int_through_definition(kernel, value)
     }
 
     /// A value of type `Int` as a linear term, which may be below zero: the
     /// literals, `.NonNeg(n)`, `int_diff`, `int_neg`, `int_add`, `int_sub`,
     /// `int_mul`, `int_div`, `int_rem` and `int_floor` by a literal, an
     /// `int_op` at a closed `op` and `int(x)` at a closed sign and width
-    /// are read; anything else is an atom (`lang.md` 3.1).
+    /// are read. Anything else is read through its definition where
+    /// conversion reduces it, and is an atom where it is stuck
+    /// (`lang.md` 3.1).
     fn int(&mut self, kernel: &mut Kernel, value: &Value) -> Read {
         enter(kernel, Origin::CHECKER)?;
         let found = self.read_int(kernel, value);
@@ -2182,31 +2216,40 @@ impl Translation {
                 _ => {}
             }
         }
-        // No rule fits the head, so the term is computed, as far as a call
-        // of a function that has a rule. The result is read if it is a
-        // literal, a constructor or such a call; anything else stays the
-        // atom it is written as.
-        let heads = [
-            builtins.int_diff,
-            builtins.int_neg,
-            builtins.int_add,
-            builtins.int_sub,
-            builtins.int_mul,
-            builtins.int_div,
-            builtins.int_rem,
-            builtins.int_floor,
-            builtins.int_of,
-        ];
-        // A call of one of those that no rule read is as it stands.
-        if is_call_of(value, &heads) {
-            return self.int_atom(kernel, value);
+        // A call of a function a rule reads that the rule did not read is
+        // read through its definition.
+        if is_call_of(value, &int_rule_heads(&builtins)) {
+            return self.int_through_definition(kernel, value);
         }
-        let normal = whnf_to(kernel, value, &heads)?;
-        if let Some(read) = self.int_ctor(kernel, &normal)? {
+        // Any other term is computed as conversion computes it, as far as
+        // a call of a function a rule reads.
+        let normal = whnf_to(kernel, value, &int_rule_heads(&builtins))?;
+        self.int_computed(kernel, value, &normal)
+    }
+
+    /// A call of a function the table of 3.1 names, written as `value`, of
+    /// type `Int`, that no rule of the table read: read through its
+    /// definition where conversion reduces it, as one of type `Nat` is
+    /// (`lang.md` 3.1).
+    fn int_through_definition(&mut self, kernel: &mut Kernel, value: &Value) -> Read {
+        let builtins = *kernel.signature.builtins();
+        match unfold_once_to(kernel, value, &int_rule_heads(&builtins))? {
+            Some(normal) => self.int_computed(kernel, value, &normal),
+            None => self.int_atom(kernel, value),
+        }
+    }
+
+    /// `normal`, which `value` of type `Int` computes to as far as a call
+    /// of a function a rule reads, read by its head: a constructor of `Int`
+    /// or such a call. Anything else is stuck, and the call is the atom it
+    /// was written as (`lang.md` 3.1).
+    fn int_computed(&mut self, kernel: &mut Kernel, value: &Value, normal: &Value) -> Read {
+        let builtins = *kernel.signature.builtins();
+        if let Some(read) = self.int_ctor(kernel, normal)? {
             return Ok(read);
         }
-        if is_call_of(&normal, &heads) {
-            return self.int(kernel, &normal);
+        if is_call_of(normal, &int_rule_heads(&builtins)) {
+            return self.int(kernel, normal);
         }
         self.int_atom(kernel, value)
     }
@@ -2930,8 +2973,9 @@ fn floor_div(value: &BigInt, by: &BigInt) -> BigInt {
 
 /// The heads of `Nat` that a rule of 3.1 reads, which a term is computed
 /// as far as and no further (`lang.md` 3.1). A call of one of them is read
-/// by its rule whatever body the function has, and is one atom where no
-/// rule fits it: its body is never read.
+/// by its rule whatever body the function has. Where no rule fits it, it is
+/// read through its body where that reduces, and is one atom where it is
+/// stuck.
 fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 12] {
     [
         builtins.add,
@@ -2944,13 +2988,30 @@ fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 12
         builtins.size,
         builtins.align,
         builtins.nat_of_u64,
-        // `pow2(w)` is a closed number at a closed `w` and one atom at any
-        // other: `pow2(.Succ(k))` is not the sum its body gives.
+        // `pow2(w)` is a closed number at a closed `w`. At any other it is
+        // read through its body: `pow2(.Succ(k))` is the sum the body gives,
+        // and `pow2(w)` of a variable is one atom.
         builtins.pow2,
-        // A `bitwise` is an atom at any width (`lang.md` 3.1): its body
-        // counts down a closed width and would be read as a sum of bits, so
-        // the call is kept where it stands.
+        // A `bitwise` that is not closed is an atom at any width (`lang.md`
+        // 3.1): its body counts down a closed width and would be read as a
+        // sum of bits, so the call is kept where it stands.
         builtins.bitwise,
+    ]
+}
+
+/// The heads of `Int` that a rule of 3.1 reads, as [`rule_heads`] are of
+/// `Nat`.
+fn int_rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 9] {
+    [
+        builtins.int_diff,
+        builtins.int_neg,
+        builtins.int_add,
+        builtins.int_sub,
+        builtins.int_mul,
+        builtins.int_div,
+        builtins.int_rem,
+        builtins.int_floor,
+        builtins.int_of,
     ]
 }
 

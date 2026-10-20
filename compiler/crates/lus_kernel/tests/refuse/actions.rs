@@ -7,7 +7,7 @@
 //! no action that runs.
 
 use lus_core::check::Kind;
-use lus_core::ids::{GlobalId, TermId};
+use lus_core::ids::{Class, CtorId, GlobalId, TermId, TypeConId};
 use lus_core::term::{FixKind, PiClass, Unfold, Written};
 use lus_kernel::Why;
 
@@ -740,10 +740,9 @@ fn a_loop_over_a_token_never_unfolds() {
 /// then `second = function (T: Type, x: T) -> T { loop (s: <mark> T = x) {
 /// s } }`. `first` is typed before `second`, and unfolds it. Written
 /// `tracked`, the state is used once whatever `T` is, so the loop is an
-/// action by its type, though `second` takes and gives nothing used once
-/// and is a term: the loop never unfolds, wherever it is met first (rule 6
-/// of `lang.md` 1.3, 2.14). With nothing written it is a function of its
-/// state.
+/// action by its type, wherever it is met first, and `second`, which runs
+/// it, is one too: its call stands in no type (rule 6 of `lang.md` 1.3,
+/// 2.14). With nothing written it is a function of its state.
 fn typed_before_its_loop(mark: Written) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
     // `first` comes first, over a stand-in for the call of `second`, which
@@ -781,6 +780,9 @@ fn typed_before_its_loop(mark: Written) -> (Tk, GlobalId) {
     let body = tk.t.b.app(once, &[start]);
     let result = tk.var(1);
     let second = tk.function("second", &[t, x], result, body, Kind::Runs);
+    if mark == Written::Tracked {
+        tk.action(second);
+    }
     // Under [T, x] of `first`.
     let (of_t, given) = (tk.var(1), tk.var(0));
     let call = tk.call(second, &[of_t, given]);
@@ -793,12 +795,450 @@ fn typed_before_its_loop(mark: Written) -> (Tk, GlobalId) {
 #[test]
 fn a_loop_that_is_an_action_never_unfolds_in_a_global_typed_before_it() {
     let (tk, first) = typed_before_its_loop(Written::Tracked);
-    tk.refused_for(first, Why::Mismatch);
+    tk.refused_for(first, Why::Action);
 }
 
 #[test]
 fn a_loop_over_plain_numbers_unfolds_in_a_global_typed_before_it() {
     typed_before_its_loop(Written::None).0.accepted();
+}
+
+/// `Pend = tracked type { Mk }`: a token the program makes with its
+/// constructor.
+fn pend(tk: &mut Tk) -> (TypeConId, CtorId, TermId) {
+    let pend =
+        tk.t.b
+            .declare_type_of("Pend", &[], &[], Some(Class::Tracked));
+    let mk = tk.t.b.declare_ctor(pend, "Mk", &[], &[]);
+    let ty = tk.t.b.type_con(pend);
+    (pend, mk, ty)
+}
+
+/// `f = function (x: u64) -> u64 { start = <first>; a = loop (s = start) { s
+/// }; same: Eq(<ty>, a, <first>) = Refl; <use a>; x }`, with the state a
+/// `u64` from `0`, or a `Pend` from `.Mk`, which is taken apart at the end.
+/// Nothing of the type of `f` is used once: what makes the loop an action is
+/// its own type, whatever stands around it (`lang.md` 2.14, rule 6 of 1.3).
+fn loop_inside_a_plain_function(token: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let (pend, mk, pend_ty) = pend(&mut tk);
+    let ty = if token { pend_ty } else { u64 };
+    let first = |tk: &mut Tk| {
+        if token { tk.t.b.ctor(mk) } else { tk.lit(0) }
+    };
+    let x = tk.plain("x", u64);
+    let s = tk.plain("s", ty);
+    // The body of the loop stands under [x, start, s, once].
+    let state = tk.var(1);
+    let once =
+        tk.t.b
+            .fix_of_kind("once", FixKind::Loop, &[s], ty, state, Unfold::Transparent);
+    // Under [x, start].
+    let start = tk.var(0);
+    let looped = tk.t.b.app(once, &[start]);
+    // Under [x, start, a].
+    let left = tk.var(0);
+    let right = first(&mut tk);
+    let proof_ty = tk.eq_of(ty, left, right);
+    let witness = first(&mut tk);
+    let proof = tk.refl_of(ty, witness);
+    let proof = tk.here(proof);
+    // Under [x, start, a, same].
+    let rest = if token {
+        let (scrutinee, x) = (tk.var(1), tk.var(3));
+        tk.match_on(scrutinee, pend, pend_ty, u64, &[(mk, x)])
+    } else {
+        tk.var(3)
+    };
+    let body = tk.binding(Written::None, "same", proof_ty, proof, rest);
+    let body = tk.binding(Written::None, "a", ty, looped, body);
+    let from = first(&mut tk);
+    let body = tk.binding(Written::None, "start", ty, from, body);
+    let f = tk.function("f", &[x], u64, body, Kind::Runs);
+    (tk, f)
+}
+
+#[test]
+fn a_loop_over_numbers_inside_a_plain_function_unfolds() {
+    loop_inside_a_plain_function(false).0.accepted();
+}
+
+/// The loop is an action by its type, so its body calls one, and so does
+/// the body of `f`.
+#[test]
+fn a_loop_over_a_tracked_type_inside_a_plain_function_never_unfolds() {
+    let (mut tk, f) = loop_inside_a_plain_function(true);
+    tk.action(f);
+    tk.refused(f, Why::Mismatch);
+}
+
+/// `g = function (same: Eq(u64, loop (s = <first>) { 0 }, 0)) -> u64 { 0 }`,
+/// with the state a `u64` from `0` or a `Pend` from `.Mk`. A loop over
+/// numbers is a term and reduces in a type. A loop whose state holds a token
+/// is an action by its type, and stands where code does only (rule 6 of
+/// `lang.md` 1.3).
+fn loop_in_a_type(token: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let (_, mk, pend_ty) = pend(&mut tk);
+    let (ty, first) = if token {
+        (pend_ty, tk.t.b.ctor(mk))
+    } else {
+        (u64, tk.lit(0))
+    };
+    let s = tk.plain("s", ty);
+    let zero = tk.lit(0);
+    let once =
+        tk.t.b
+            .fix_of_kind("once", FixKind::Loop, &[s], u64, zero, Unfold::Transparent);
+    let looped = tk.t.b.app(once, &[first]);
+    let looped = tk.here(looped);
+    let zero = tk.lit(0);
+    let same_ty = tk.eq_of(u64, looped, zero);
+    let same = tk.plain("same", same_ty);
+    let body = tk.lit(0);
+    let g = tk.function("g", &[same], u64, body, Kind::Runs);
+    (tk, g)
+}
+
+#[test]
+fn a_loop_over_numbers_in_a_type_passes() {
+    loop_in_a_type(false).0.accepted();
+}
+
+#[test]
+fn a_loop_over_a_tracked_type_in_a_type_is_refused() {
+    let (tk, g) = loop_in_a_type(true);
+    tk.refused(g, Why::Action);
+}
+
+/// `f = function (x: u64) -> u64 { r: u64 = loop (i: u64 = 0) { a: u64 =
+/// loop (s: <ty> = <first>) { <use s>; 0 }; i }; same: Eq(u64, r, 0) = Refl;
+/// x }`, with the inner state a `u64` from `0`, or a `Pend` from `.Mk` taken
+/// apart. The outer loop takes and gives numbers only; with a `Pend` the loop
+/// it runs is an action by its type, so its body calls an action and it is
+/// one too (rule 6 of `lang.md` 1.3, 2.14).
+fn loop_around_a_loop(token: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let (pend, mk, pend_ty) = pend(&mut tk);
+    let (ty, first) = if token {
+        (pend_ty, tk.t.b.ctor(mk))
+    } else {
+        (u64, tk.lit(0))
+    };
+    let x = tk.plain("x", u64);
+    // The inner body stands under [x, i, outer, s, inner].
+    let inner_body = if token {
+        let (scrutinee, zero) = (tk.var(1), tk.lit(0));
+        tk.match_on(scrutinee, pend, pend_ty, u64, &[(mk, zero)])
+    } else {
+        tk.lit(0)
+    };
+    let s = tk.plain("s", ty);
+    let inner = tk.t.b.fix_of_kind(
+        "inner",
+        FixKind::Loop,
+        &[s],
+        u64,
+        inner_body,
+        Unfold::Transparent,
+    );
+    let ran = tk.t.b.app(inner, &[first]);
+    // The outer body stands under [x, i, outer], and its rest under [x, i,
+    // outer, a].
+    let state = tk.var(2);
+    let outer_body = tk.binding(Written::None, "a", u64, ran, state);
+    let i = tk.plain("i", u64);
+    let outer = tk.t.b.fix_of_kind(
+        "outer",
+        FixKind::Loop,
+        &[i],
+        u64,
+        outer_body,
+        Unfold::Transparent,
+    );
+    let zero = tk.lit(0);
+    let looped = tk.t.b.app(outer, &[zero]);
+    // Under [x, r].
+    let (left, right) = (tk.var(0), tk.lit(0));
+    let proof_ty = tk.eq_of(u64, left, right);
+    let witness = tk.lit(0);
+    let proof = tk.refl_of(u64, witness);
+    let proof = tk.here(proof);
+    // Under [x, r, same].
+    let rest = tk.var(2);
+    let body = tk.binding(Written::None, "same", proof_ty, proof, rest);
+    let body = tk.binding(Written::None, "r", u64, looped, body);
+    let f = tk.function("f", &[x], u64, body, Kind::Runs);
+    (tk, f)
+}
+
+#[test]
+fn a_loop_that_runs_a_loop_over_numbers_unfolds() {
+    loop_around_a_loop(false).0.accepted();
+}
+
+#[test]
+fn a_loop_that_runs_a_loop_over_a_tracked_type_never_unfolds() {
+    let (mut tk, f) = loop_around_a_loop(true);
+    tk.action(f);
+    tk.refused(f, Why::Mismatch);
+}
+
+/// `f = function (x: u64) -> u64 { a: u64 = loop (s: Pend = .Mk) { <take s
+/// apart>; 0 }; x }`: nothing of the type of `f` is used once, and its body
+/// runs a loop whose state is a token. That loop is an action by its type,
+/// so `f` calls an action and is one (rule 6 of `lang.md` 1.3, 2.14).
+fn runs_a_loop_over_a_token(listed: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let (pend, mk, pend_ty) = pend(&mut tk);
+    let x = tk.plain("x", u64);
+    // The body of the loop stands under [x, s, once].
+    let (scrutinee, zero) = (tk.var(1), tk.lit(0));
+    let body = tk.match_on(scrutinee, pend, pend_ty, u64, &[(mk, zero)]);
+    let s = tk.plain("s", pend_ty);
+    let once =
+        tk.t.b
+            .fix_of_kind("once", FixKind::Loop, &[s], u64, body, Unfold::Transparent);
+    let first = tk.t.b.ctor(mk);
+    let ran = tk.t.b.app(once, &[first]);
+    // Under [x, a].
+    let rest = tk.var(1);
+    let body = tk.binding(Written::None, "a", u64, ran, rest);
+    let f = tk.function("f", &[x], u64, body, Kind::Runs);
+    if listed {
+        tk.action(f);
+    }
+    (tk, f)
+}
+
+#[test]
+fn a_definition_that_runs_a_loop_over_a_token_is_an_action() {
+    runs_a_loop_over_a_token(true).0.accepted();
+    let (tk, f) = runs_a_loop_over_a_token(false);
+    tk.refused_for(f, Why::Actions(f));
+}
+
+/// `g = function (x: u64) -> u64 { a: (n: u64, b: Pend) = loop (i: u64 = 0)
+/// { (n = i, b = .Mk) }; <take a.b apart>; x }`: the loop takes a number and
+/// gives a token, so it is an action by its result alone, and `g` is one.
+fn runs_a_loop_that_gives_a_token(listed: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let (pend, mk, pend_ty) = pend(&mut tk);
+    let x = tk.plain("x", u64);
+    let pair_ty = |tk: &mut Tk| {
+        let n = tk.plain("n", u64);
+        let b = tk.plain("b", pend_ty);
+        tk.t.b.tuple_ty(&[n, b])
+    };
+    // The body of the loop stands under [x, i, once].
+    let result = pair_ty(&mut tk);
+    let (state, made) = (tk.var(1), tk.t.b.ctor(mk));
+    let given = tk.t.b.tuple(result, &[state, made]);
+    let i = tk.plain("i", u64);
+    let once = tk.t.b.fix_of_kind(
+        "once",
+        FixKind::Loop,
+        &[i],
+        result,
+        given,
+        Unfold::Transparent,
+    );
+    let zero = tk.lit(0);
+    let ran = tk.t.b.app(once, &[zero]);
+    // Under [x, a].
+    let whole = tk.var(0);
+    let scrutinee = tk.t.b.proj(whole, 1, "b");
+    let rest = tk.var(1);
+    let rest = tk.match_on(scrutinee, pend, pend_ty, u64, &[(mk, rest)]);
+    let ty = pair_ty(&mut tk);
+    let body = tk.binding(Written::None, "a", ty, ran, rest);
+    let g = tk.function("g", &[x], u64, body, Kind::Runs);
+    if listed {
+        tk.action(g);
+    }
+    (tk, g)
+}
+
+#[test]
+fn a_definition_that_runs_a_loop_that_gives_a_token_is_an_action() {
+    runs_a_loop_that_gives_a_token(true).0.accepted();
+    let (tk, g) = runs_a_loop_that_gives_a_token(false);
+    tk.refused_for(g, Why::Actions(g));
+}
+
+/// `f = function (heap: Heap) -> u64 { pinned: <0> Eq(u64, 0, 0) = loop (i:
+/// u64 = 0) { a: u64 = loop (s: Pend = .Mk) { <take s apart>; 0 }; Refl };
+/// spend(heap) }`. The outer loop gives a fact, and it is an action since the loop it
+/// runs is one by its type. With nothing written the binding stands where
+/// it is written, as one of any call that is no term does (rule 6 of
+/// `lang.md` 1.3). Written `0`, it is erased, and the inner loop is refused
+/// there.
+fn zero_is_zero(tk: &mut Tk) -> TermId {
+    let (u64, left, right) = (tk.t.u64_ty, tk.lit(0), tk.lit(0));
+    tk.eq_of(u64, left, right)
+}
+
+fn binding_of_a_loop_that_runs_one(written: Written) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let (pend, mk, pend_ty) = pend(&mut tk);
+    let heap = tk.plain("heap", heap_ty);
+    // The inner body stands under [heap, i, outer, s, inner].
+    let (scrutinee, zero) = (tk.var(1), tk.lit(0));
+    let inner_body = tk.match_on(scrutinee, pend, pend_ty, u64, &[(mk, zero)]);
+    let s = tk.plain("s", pend_ty);
+    let inner = tk.t.b.fix_of_kind(
+        "inner",
+        FixKind::Loop,
+        &[s],
+        u64,
+        inner_body,
+        Unfold::Transparent,
+    );
+    let first = tk.t.b.ctor(mk);
+    let ran = tk.t.b.app(inner, &[first]);
+    let ran = tk.here(ran);
+    // The outer body stands under [heap, i, outer], its rest under [heap, i,
+    // outer, a].
+    let fact_ty = zero_is_zero(&mut tk);
+    let zero = tk.lit(0);
+    let given = tk.refl_of(u64, zero);
+    let outer_body = tk.binding(Written::None, "a", u64, ran, given);
+    let i = tk.plain("i", u64);
+    let outer = tk.t.b.fix_of_kind(
+        "outer",
+        FixKind::Loop,
+        &[i],
+        fact_ty,
+        outer_body,
+        Unfold::Transparent,
+    );
+    let zero = tk.lit(0);
+    let looped = tk.t.b.app(outer, &[zero]);
+    // Under [heap, pinned].
+    let token = tk.var(1);
+    let rest = tk.call(tk.t.spend, &[token]);
+    let fact_ty = zero_is_zero(&mut tk);
+    let body = tk.binding(written, "pinned", fact_ty, looped, rest);
+    let f = tk.function("f", &[heap], u64, body, Kind::Runs);
+    tk.action(f);
+    (tk, f)
+}
+
+#[test]
+fn a_binding_of_a_loop_that_runs_an_action_loop_stands_in_code() {
+    binding_of_a_loop_that_runs_one(Written::None).0.accepted();
+}
+
+#[test]
+fn a_loop_that_runs_an_action_loop_in_a_binding_written_zero_is_refused() {
+    let (tk, f) = binding_of_a_loop_that_runs_one(Written::Ghost);
+    tk.refused(f, Why::Action);
+}
+
+/// `f = function (x: <ty>) -> <result> { got: <ty> = loop () { x }; same:
+/// Eq(<ty>, got, x) = Refl; <use got> }`. A loop with no state is called
+/// where it is written. Over a number it unfolds to the value it captured;
+/// one that gives a token is an action by its type, and what it gives is a
+/// new value (rule 6 of `lang.md` 1.3, 2.14).
+fn stateless_loop(token: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let ty = if token { heap_ty } else { u64 };
+    let x = tk.plain("x", ty);
+    // The body stands under [x, once].
+    let captured = tk.var(1);
+    let once = tk.t.b.fix_of_kind(
+        "once",
+        FixKind::Loop,
+        &[],
+        ty,
+        captured,
+        Unfold::Transparent,
+    );
+    // Under [x, got].
+    let (left, right) = (tk.var(0), tk.var(1));
+    let proof_ty = tk.eq_of(ty, left, right);
+    let witness = tk.var(1);
+    let proof = tk.refl_of(ty, witness);
+    let proof = tk.here(proof);
+    // Under [x, got, same].
+    let got = tk.var(1);
+    let rest = if token {
+        tk.call(tk.t.spend, &[got])
+    } else {
+        got
+    };
+    let body = tk.binding(Written::None, "same", proof_ty, proof, rest);
+    let body = tk.binding(Written::None, "got", ty, once, body);
+    let f = tk.function("f", &[x], u64, body, Kind::Runs);
+    if token {
+        tk.action(f);
+    }
+    (tk, f)
+}
+
+#[test]
+fn a_loop_with_no_state_over_a_number_unfolds() {
+    stateless_loop(false).0.accepted();
+}
+
+#[test]
+fn a_loop_with_no_state_that_gives_a_token_never_unfolds() {
+    let (tk, f) = stateless_loop(true);
+    tk.refused(f, Why::Mismatch);
+}
+
+/// `g = function (x: <ty>, same: Eq(<ty>, loop () { x }, x)) -> u64 { <use
+/// x> }`: a loop with no state that gives a token is an action, and stands
+/// in no type.
+fn stateless_loop_in_a_type(token: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let ty = if token { heap_ty } else { u64 };
+    let x = tk.plain("x", ty);
+    // The body of the loop stands under [x, once].
+    let captured = tk.var(1);
+    let once = tk.t.b.fix_of_kind(
+        "once",
+        FixKind::Loop,
+        &[],
+        ty,
+        captured,
+        Unfold::Transparent,
+    );
+    let once = tk.here(once);
+    let right = tk.var(0);
+    let same_ty = tk.eq_of(ty, once, right);
+    let same = tk.plain("same", same_ty);
+    // Under [x, same].
+    let given = tk.var(1);
+    let body = if token {
+        tk.call(tk.t.spend, &[given])
+    } else {
+        given
+    };
+    let g = tk.function("g", &[x, same], u64, body, Kind::Runs);
+    if token {
+        tk.action(g);
+    }
+    (tk, g)
+}
+
+#[test]
+fn a_loop_with_no_state_over_a_number_in_a_type_passes() {
+    stateless_loop_in_a_type(false).0.accepted();
+}
+
+#[test]
+fn a_loop_with_no_state_that_gives_a_token_in_a_type_is_refused() {
+    let (tk, g) = stateless_loop_in_a_type(true);
+    tk.refused(g, Why::Action);
 }
 
 /// `noisy = function (n: u64) -> u64 { spend(fresh()) };` is an action by its

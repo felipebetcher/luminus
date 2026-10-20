@@ -250,6 +250,9 @@ codes! {
     ERASED_AT_AN_INSTANCE = 6008, "an instance erases a binder the generic body reads or matches on";
     /// A declared `* Type` or `1 Type` that the backend's table does not have.
     DECLARED_TYPE_UNKNOWN_TO_THE_BACKEND = 6009, "a declared type in the program that the backend does not know";
+    /// An `extern` symbol whose argument or result is an array by value,
+    /// which C has no form of.
+    ARRAY_TO_C_BY_VALUE = 6010, "an array crosses to C by value";
     /// A definition the checker accepted and the kernel, the second checker
     /// over the core, refused. It is a bug in the compiler.
     KERNEL_REFUSES_A_DEFINITION = 7001, "the kernel refuses a definition the checker accepted";

@@ -62,7 +62,11 @@ fn is_action(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Resu
         let outside = called
             .iter()
             .any(|callee| !cycle.contains(callee) && kernel.signature.is_action(*callee));
-        if outside || acts_by_type(kernel, member)? || binds_cell(kernel, member)? {
+        if outside
+            || acts_by_type(kernel, member)?
+            || binds_cell(kernel, member)?
+            || runs_loop_that_acts(kernel, member)?
+        {
             actions.insert(member);
         }
         calls.push((member, called));
@@ -123,6 +127,21 @@ fn binds_cell(kernel: &Kernel, id: GlobalId) -> Result<bool, Refusal> {
         return Ok(false);
     };
     binds_cell_in(kernel, body)
+}
+
+/// True when the body of the global `id` runs, where it runs, a loop that
+/// is an action by its type: a loop is a function called where it is
+/// written (`lang.md` 2.14), so the body calls an action (rule 6 of 1.3). A
+/// loop that is one by its body mentions what makes it one in the body of
+/// `id` too.
+fn runs_loop_that_acts(kernel: &mut Kernel, id: GlobalId) -> Result<bool, Refusal> {
+    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
+        return Ok(false);
+    };
+    if kernel.info.erased.get(id.index() as usize) == Some(&Kind::Erased) {
+        return Ok(false);
+    }
+    Ok(running::mentions(kernel, body, 0, &[])?.acting_loop)
 }
 
 /// True when `body` binds a local with an address (`lang.md` 2.10).
@@ -340,8 +359,25 @@ pub(crate) fn loop_acts_at(kernel: &mut Kernel, id: FixId, env: &Env) -> Result<
             return Ok(true);
         }
     }
-    // A type variable is of a class not known whatever its sort (rule 2 of
-    // 1.3), so the type is read in no context.
+    loop_acts_by_type(kernel, id, env)
+}
+
+/// True when the loop `id`, closed over `env`, is an action by its type: a
+/// state or its result is of a type known to be used once, as one that
+/// holds a token is (rule 6 of `lang.md` 1.3, 2.14). A type variable is of
+/// a class not known whatever its sort (rule 2), so the type is read in no
+/// context.
+pub(crate) fn loop_acts_by_type(
+    kernel: &mut Kernel,
+    id: FixId,
+    env: &Env,
+) -> Result<bool, Refusal> {
+    let Some(data) = kernel.store.fix_data(id) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    if data.kind != FixKind::Loop {
+        return Ok(false);
+    }
     let ty = typing::self_name_type(env, data.telescope, data.result, PiClass::Computed);
     if class::kind_of_function(kernel, &Context::new(), &ty)? == Some(Kind::Erased) {
         return Ok(false);
@@ -374,7 +410,7 @@ fn read_loop_body(
     own.push(None);
     let found = running::mentions(kernel, body, outer, &own)?;
     let signature = kernel.signature;
-    if found.globals.iter().any(|id| signature.is_action(*id)) {
+    if found.acting_loop || found.globals.iter().any(|id| signature.is_action(*id)) {
         return Ok((true, Vec::new()));
     }
     Ok((false, found.outside.into_iter().collect()))
@@ -495,6 +531,13 @@ pub(crate) fn is_action_call(
 ) -> Result<bool, Refusal> {
     if forms::form_of(kernel, term).is_some_and(Form::acts) {
         return Ok(true);
+    }
+    // A loop with no state is called where it is written: the term is the
+    // call (`lang.md` 2.14).
+    if let Some(Term::Fix(id)) = kernel.store.term(term)
+        && crate::eval::is_stateless_loop(kernel, id)
+    {
+        return loop_acts_at(kernel, id, cx.env());
     }
     let Some(Term::App(fun, args)) = kernel.store.term(term) else {
         return Ok(false);
