@@ -1180,10 +1180,11 @@ pub use_it = function (a: Nat, b: Nat{binders}) -> u64 {{
 }
 
 #[test]
-fn a_hole_that_did_not_look_deep_enough_into_a_record_says_so() {
-    // A path is read three fields deep: `lang.md` 2.10 names the paths, and
-    // nothing real goes deeper. So a proof under a fourth field is no
-    // hypothesis, and the error says which fields were left out.
+fn a_hole_that_did_not_look_deep_enough_into_a_record_is_not_decided() {
+    // A path is read three fields deep (`lang.md` 3.1), so a proof under a
+    // fourth field is no hypothesis. The limit may have cut what decides
+    // the goal, so the hole is LUS9002 with no counterexample, and the note
+    // says which fields were left out.
     let out = run(&format!(
         "{LE}
 pub Four = type (limit: Nat) {{ pub Four(fits: Le(0, limit)) }};
@@ -1196,7 +1197,15 @@ pub use_it = function (limit: Nat, box: One(limit)) -> u64 {{
 }};
 "
     ));
-    assert_eq!(out.only().code.to_string(), "LUS3001");
+    assert_eq!(out.only().code.to_string(), "LUS9002");
+    assert!(
+        !out.only()
+            .data
+            .iter()
+            .any(|(name, _)| *name == "counterexample"),
+        "{:?}",
+        out.only().data
+    );
     assert!(
         out.notes().iter().any(|note| note.contains("fields deep")),
         "{:?}",

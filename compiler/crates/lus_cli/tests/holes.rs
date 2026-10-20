@@ -220,7 +220,9 @@ fn every_failing_case_reaches_its_hole() {
         // stands at, with the equation under it. LUS6001 is the judgment of
         // 3.3 asked of an axiom, as a `NoSize` hole asks it of a type. LUS5005
         // is the measure of a loop or a function the checker did not find
-        // (lang.md 2.14), which a hole of `decreases _` used to ask.
+        // (lang.md 2.14), which a hole of `decreases _` used to ask. LUS9002
+        // is a hole that a limit of its reading kept from being decided
+        // (lang.md 3.1).
         let (_, out, err) = check(&case, &[]);
         let (_, own) = split(codes_of_text(&format!("{out}{err}")));
         for (_, _, code) in own {
@@ -228,7 +230,8 @@ fn every_failing_case_reaches_its_hole() {
                 code.starts_with("LUS3")
                     || code == "LUS2001"
                     || code == "LUS5005"
-                    || code == "LUS6001",
+                    || code == "LUS6001"
+                    || code == "LUS9002",
                 "{name} reports {code}, which is not about a hole:\n{out}{err}"
             );
         }

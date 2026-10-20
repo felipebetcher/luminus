@@ -487,7 +487,10 @@ impl HoleSolver for Decide<'_> {
         if let Some(asked) = hole.asked_by
             && let Some(error) = hole.error.as_mut()
         {
-            if let Some(said) = asked.message() {
+            // A limit says nothing of the goal, so it keeps its own words.
+            if let Some(said) = asked.message()
+                && !is_a_limit(error.code)
+            {
                 said.clone_into(&mut error.message);
             }
             error.data.insert(0, ("asked_by", Data::str(asked.name())));
@@ -688,10 +691,10 @@ struct Scope {
     /// unknown.
     set_aside: Vec<SetAside>,
     /// One sentence for each limit that was reached while the goal was
-    /// decided. A limit is a bound on work and never a wrong answer, but
-    /// `lang.md` 3.1 promises a certificate or a counterexample, and a
-    /// counterexample found under a limit may satisfy fewer hypotheses than
-    /// the scope really has. So the error of the hole says which limit bit.
+    /// decided. A limit never answers that a goal does not hold: a
+    /// counterexample found under one may break a fact the limit kept from
+    /// the reading. So a goal not proved under a limit is LUS9002, and its
+    /// error says which limit bit (`lang.md` 3.1).
     notes: RefCell<Vec<String>>,
     /// What every `Not(Eq(u64, a, b))` in scope says about numbers, read once
     /// so that every goal of the hole names the same proof terms.
@@ -865,8 +868,16 @@ impl Decide<'_> {
         };
         match made {
             Ok(value) => Ok((Some(value), hole)),
-            Err(mut error) => {
-                error.notes.extend(scope.notes.take());
+            Err(error) => {
+                let limits = scope.notes.take();
+                // A goal not proved where a limit bit is not decided: what
+                // the limit kept from the reading may be what proves it, so
+                // no counterexample is shown (`lang.md` 3.1, LUS9002).
+                let mut error = match limits.is_empty() || is_a_limit(error.code) {
+                    true => error,
+                    false => self.not_decided(&error),
+                };
+                error.notes.extend(limits);
                 for aside in &scope.set_aside {
                     error.notes.push(format!(
                         "the hypothesis `{}` was set aside: it mentions the unknown `{}`",
@@ -3999,6 +4010,26 @@ impl Decide<'_> {
             .unwrap_or_else(|| "_".to_string())
     }
 
+    /// LUS9002 for a goal that a limit of its reading kept from being
+    /// decided: the goal the failure showed, and nothing that says the goal
+    /// does not hold (`lang.md` 3.1).
+    fn not_decided(&self, failed: &HoleError) -> Box<HoleError> {
+        let data = failed
+            .data
+            .iter()
+            .filter(|(name, _)| *name == "goal")
+            .cloned()
+            .collect();
+        Box::new(HoleError {
+            code: codes::TERM_TOO_DEEP,
+            message: "a limit of the checker kept this hole from reading what it \
+                      needs: the goal is neither proved nor refuted"
+                .to_string(),
+            data,
+            notes: Vec::new(),
+        })
+    }
+
     /// LUS9003: the search itself went wrong.
     fn fault(&self, what: String) -> HoleError {
         HoleError {
@@ -6106,6 +6137,12 @@ fn report(ctx: &mut Ctx, hole: &FoundHole) -> ReportedHole {
         hypotheses: hole.hypotheses.clone(),
         failed: hole.error.as_ref().map(|error| diagnostic(loc, error)),
     }
+}
+
+/// Whether the error of a hole is a limit of the compiler, which says
+/// nothing of the program: its code starts with 9 (`lang.md` section 8).
+pub(crate) fn is_a_limit(code: Code) -> bool {
+    code.0 / 1000 == 9
 }
 
 /// The error of a hole the checker could not decide, at the place of the `_`.

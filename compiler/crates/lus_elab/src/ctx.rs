@@ -47,6 +47,14 @@ fn end_error(ended: Result<(), EndError>) -> Elab<()> {
     }
 }
 
+/// Whether a hole failed at a limit of the compiler, which is reported as it
+/// is and not as the mismatch of the cast that asked for it.
+fn hole_is_a_limit(hole: &FoundHole) -> bool {
+    hole.error
+        .as_ref()
+        .is_some_and(|error| crate::holes::is_a_limit(error.code))
+}
+
 /// A level no context holds. A value that is moved onto the binders of a
 /// metavariable and mentions a local that is no argument of it lands here, and
 /// quoting it says `BadId`. Only a `Defined` local is no argument, and the
@@ -2863,7 +2871,9 @@ impl<'s> Ctx<'s> {
         let proof = match answered? {
             crate::holes::Answer::Proved(proof) => proof,
             crate::holes::Answer::Refuted(error) => {
-                if error.code == lus_diag::codes::INTERNAL_ERROR {
+                // A limit says nothing of the goal, so no caller may read it
+                // as a goal that does not hold (`lang.md` section 8).
+                if crate::holes::is_a_limit(error.code) {
                     let loc = self.loc(origin);
                     return Err(ElabError::of(crate::holes::diagnostic(loc, &error)));
                 }
@@ -3491,8 +3501,10 @@ impl<'s> Ctx<'s> {
             // program wrote: what a reader wrote is the value whose type
             // differs, so the error is the ordinary type mismatch, with the
             // equation and what the decision showed as its notes.
+            // A limit says nothing of the two types, so it is no mismatch.
             if let Some(hole) = self.found_holes.get(at as usize)
                 && let Some(AskedBy::Cast(which)) = hole.asked_by
+                && !hole_is_a_limit(hole)
                 && let Some(mismatch) = self.cast(which).cloned()
             {
                 return Err(ElabError::CastFailed(Box::new(CastFailure {
@@ -3576,6 +3588,9 @@ impl<'s> Ctx<'s> {
         let Some(AskedBy::Cast(which)) = hole.asked_by else {
             return None;
         };
+        if hole_is_a_limit(hole) {
+            return Some(ElabError::Hole(at));
+        }
         let mismatch = self.cast(which).cloned()?;
         Some(ElabError::CastFailed(Box::new(CastFailure {
             mismatch: Box::new(mismatch),

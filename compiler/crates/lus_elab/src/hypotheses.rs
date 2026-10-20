@@ -177,17 +177,21 @@ pub(crate) fn quoted(ctx: &Ctx, at: Loc) -> Option<String> {
 
 /// How deep a record is looked into. A field of a field of a field is a path
 /// a program writes; deeper than that nothing real goes, and a type that
-/// holds itself would have no end.
+/// holds itself at other indices would have no end.
 const MAX_FIELDS: u32 = 3;
+
+/// How many fields the look past [`MAX_FIELDS`] reads. It only says whether
+/// a fact could stand there, and past this count it says that one could.
+const MAX_BEYOND: u32 = 256;
 
 /// What a hole may read, and what a limit kept it from reading.
 ///
 /// Every hypothesis of the scope is read, however many there are (`lang.md`
 /// 3.1): each is read once, the atoms are sorted into the classes of the
 /// closure, and the search has its budget. The one limit here is the depth
-/// of a path into a record, and a counterexample found under it may satisfy
-/// fewer hypotheses than the scope really has, so the error says it was
-/// reached.
+/// of a path into a record. A goal not proved under it is not decided,
+/// since a fact past it may be the one that proves the goal, so it is
+/// written down for the error of the hole (LUS9002).
 #[derive(Clone, Debug, Default)]
 pub struct InScope {
     /// The facts, in scope order.
@@ -549,7 +553,12 @@ fn gather(
         return;
     };
     if depth >= MAX_FIELDS {
-        if !fields.is_empty() {
+        let mut left = MAX_BEYOND;
+        let mut path = Vec::new();
+        if let Value::TypeCon(id, _) = &forced {
+            path.push(*id);
+        }
+        if could_hold_a_fact(ctx, site, (term, value), fields, &mut path, &mut left) {
             out.note(format!(
                 "the fields of `{text}` were not read: a path is read \
                  {MAX_FIELDS} fields deep"
@@ -574,6 +583,62 @@ fn gather(
             Root::field(depth.saturating_add(1)),
         );
     }
+}
+
+/// Whether one of the fields of a value that [`MAX_FIELDS`] cut off could
+/// hold a hypothesis: a field of a goal form, or a record whose fields
+/// could. Only then did the limit keep anything from the hole (`lang.md`
+/// 3.1). A record met again under itself, at whatever indices, could hold
+/// one, and so could what is past [`MAX_BEYOND`] fields: an answer that is
+/// not known is a limit, never a refutation.
+fn could_hold_a_fact(
+    ctx: &mut Ctx,
+    site: &HoleSite,
+    at: (TermId, &Value),
+    fields: Vec<Field>,
+    path: &mut Vec<TypeConId>,
+    left: &mut u32,
+) -> bool {
+    let (base, base_value) = at;
+    for field in fields {
+        let Some(after) = left.checked_sub(1) else {
+            return true;
+        };
+        *left = after;
+        let Some((term, field_ty)) = field_place(ctx, site, base, base_value, &field) else {
+            continue;
+        };
+        if decides_a_hole(ctx.cx(), &field_ty, 0).is_some() {
+            return true;
+        }
+        let Ok(forced) = ctx.force(&field_ty) else {
+            continue;
+        };
+        let Ok(field_value) = ctx.eval(term) else {
+            continue;
+        };
+        let Ok(Some(inner)) = fields_of(ctx, &forced, &field_value) else {
+            continue;
+        };
+        let record = match &forced {
+            Value::TypeCon(id, _) => Some(*id),
+            _ => None,
+        };
+        if let Some(id) = record {
+            if path.contains(&id) {
+                return true;
+            }
+            path.push(id);
+        }
+        let holds = could_hold_a_fact(ctx, site, (term, &field_value), inner, path, left);
+        if record.is_some() {
+            path.pop();
+        }
+        if holds {
+            return true;
+        }
+    }
+    false
 }
 
 /// Where one field stands and what its type is: the local a rebind put it in,

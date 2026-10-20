@@ -4631,11 +4631,20 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   index equations that unification left open (section 2.6).
 
   Every hypothesis in scope is read, however many there are: a hole sets
-  no bound on them. The compiler reads the fields of a record at most three
-  deep, a limit of the compiler and not of the language. A hypothesis that
-  is not read can only leave a goal undecided, never decide one that does
-  not hold. A hole that fails where that limit was met says so in a note
-  (section 8): its counterexample may break a hypothesis that was not read.
+  no bound on them. The compiler has two limits here, limits of the
+  compiler and not of the language. It reads the fields of a record at most
+  three deep, since a type may hold itself at other indices and a path into
+  it would have no end. That limit bites where a field it did not read is
+  of a goal form, or is a record whose fields could be, at any depth: a
+  record met again inside itself counts as one that could. And it reads no
+  value that computes deeper than the checker goes (LUS9002): the closure
+  of 3.2 leaves such a value out, and the reading modulo evaluation
+  (below) does not make such a call equal to a value. A limit never answers
+  that a goal does not hold. A goal proved from what was read holds, since
+  a proof from fewer facts is a proof. A goal not proved where a limit bit
+  is not decided: the error is LUS9002, with a note for each limit, and no
+  counterexample, which might break what the limit kept from the reading
+  (section 8).
 
   The steps of the contents (below) are hypotheses too. For each `content_at`
   and each `length` of a content that the goal or a hypothesis of the scope
@@ -5233,7 +5242,9 @@ scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
 - Both sides and every hypothesis are first brought to normal form by
   computation. Computation includes the externs of `machine.lus` on literals
   (section 2.15), and the steps of the contents of 3.1. The closure itself does
-  not compute.
+  not compute. A value whose normal form is deeper than the checker goes is
+  left out, a limit of 3.1: a goal not proved where one was left out is
+  LUS9002, with no difference shown.
 - `a` and `b` are equal when the hypotheses say so up to symmetry, transitivity
   and congruence: equal functions applied to equal arguments.
 - Two `Nat` arguments in the same position count as equal when 3.1 decides
@@ -9355,7 +9366,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `* Type` or `1 Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `0 Type`, held behind a `Ref` (section 2.2). Every run reports it, whether or not the program holds a value of the type. |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
-| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: a record, a tuple or an array passed or kept by value, or an `[e; n]` that no cell holds (section 5). A cell holds any number of them. |
+| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: a record, a tuple or an array passed or kept by value, or an `[e; n]` that no cell holds (section 5). A cell holds any number of them. |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
 | LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit: 10,000,000 steps, 2,000 calls nested that are not in tail position, or 2^24 cells and elements in the checker's memory. |
@@ -9363,9 +9374,11 @@ that is retired keeps its row, marked retired, with what it was.
 
 A failed hole also says what asked for it: the program wrote `_`, an operator
 left it (with the operator), a loop owes the decrease of its measure, or the
-checker tried a cast of 3.4. Where a limit of the compiler kept it from
-reading a hypothesis (section 3.1), a note says which: "the fields of
-`v.a.b.c` were not read: a path is read 3 fields deep". The error of a request that the moves of one statement
+checker tried a cast of 3.4. A hole that a limit of the compiler kept from
+reading a hypothesis or a value (section 3.1) is LUS9002, even where a cast
+asked for it, and a note says which limit: "the fields of `v.a.b.c` were
+not read: a path is read 3 fields deep", "the value `f(x)` could not be
+brought to normal form, so the closure did not read it". The error of a request that the moves of one statement
 left unanswered at their limit (section 4.6) has the note "the checker wrote
 64 moves in front of this statement, the most it writes for one, and
 stopped: a limit of the compiler".
