@@ -128,8 +128,8 @@ use super::{Entries, Exported, Instance, InstanceArg, LowerError};
 use crate::layout::{Layouts, Target};
 use crate::rir::build::Body;
 use crate::rir::{
-    BlockId, CType, DataId, Datum, End, FuncId, FunctionFacts, Lay, Op, Program, SymbolId, Ty,
-    ValueId,
+    BlockId, CType, DataId, Datum, End, FuncId, FunctionFacts, Lay, LayoutId, Op, Program,
+    SymbolId, Ty, ValueId,
 };
 
 mod constant;
@@ -3457,9 +3457,77 @@ impl<'a> Lowering<'a> {
                 },
                 origin,
             )?,
-            None => flat,
+            None => self.fold_record(w, &ty, flat, origin)?,
         };
         self.finish_value(w, tail, leaves, origin)
+    }
+
+    /// The layout of a record held whole in memory, or `None` for any other
+    /// type: its fields have more leaves than a value lists (`lang.md` 5).
+    fn held_record(
+        &mut self,
+        leaves: &mut Leaves,
+        ty: &Value,
+        origin: Origin,
+    ) -> Result<Option<LayoutId>, LowerError> {
+        let depth = self.scope.depth();
+        let whole = leaves
+            .held_whole(self.cx, self.levels, self.names, depth, ty)
+            .map_err(|error| self.leaf_error(error, origin, depth, ty))?;
+        if !whole {
+            return Ok(None);
+        }
+        let closed = self.close_erased(depth, ty, origin)?;
+        match self.lay_here(leaves, depth, &closed, origin)? {
+            Lay::Struct(id) => Ok(Some(id)),
+            _ => Err(internal(
+                origin,
+                "a record held whole that is laid out as no struct",
+            )),
+        }
+    }
+
+    /// The value of a record from the leaves of its fields: those leaves, or
+    /// for a record held whole a new slot they are stored in, by the offset
+    /// of each, its address the value (`lang.md` 5). While a constant is
+    /// written into static data, it is its leaves however many.
+    fn fold_record(
+        &mut self,
+        w: &mut Walk<'_>,
+        ty: &Value,
+        flat: Vec<ValueId>,
+        origin: Origin,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        if self.unbounded {
+            return Ok(flat);
+        }
+        let Some(id) = self.held_record(w.leaves, ty, origin)? else {
+            return Ok(flat);
+        };
+        let paths = memory::inner_paths(w.leaves, id, origin)?;
+        let slot = w.one(Op::Slot(Lay::Struct(id)), origin)?;
+        let block = memory::one_of(slot.clone(), origin)?;
+        self.ready_copy(w, &paths, origin)?;
+        memory::store_all(w, block, &paths, &flat, origin)?;
+        Ok(slot)
+    }
+
+    /// The leaves of the fields of a record from its value: the value, or
+    /// for a record held whole what its block holds, read where it lies,
+    /// since nothing writes the block (`lang.md` 5).
+    fn unfold_record(
+        &mut self,
+        w: &mut Walk<'_>,
+        ty: &Value,
+        value: Vec<ValueId>,
+        origin: Origin,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let Some(id) = self.held_record(w.leaves, ty, origin)? else {
+            return Ok(value);
+        };
+        let paths = memory::inner_paths(w.leaves, id, origin)?;
+        let block = memory::one_of(value, origin)?;
+        memory::read_in_place(w, block, &paths, origin)
     }
 
     /// A type held whole in memory, made of the constructor `number` and the
@@ -3606,6 +3674,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<Vec<ValueId>, LowerError> {
         let value = self.value_here(ty, origin)?;
         let forced = force(self.cx, value).map_err(|error| core_error(origin, error))?;
+        let value_of_tuple = forced.clone();
         let Value::TupleTy(closure, _) = forced else {
             return Err(internal(origin, "a tuple whose type is no tuple type"));
         };
@@ -3650,7 +3719,8 @@ impl<'a> Lowering<'a> {
             return Ok(Vec::new());
         }
         check_sizes(&lowered, &sizes, origin)?;
-        let flat = lowered.into_iter().flatten().collect();
+        let flat: Vec<ValueId> = lowered.into_iter().flatten().collect();
+        let flat = self.fold_record(w, &value_of_tuple, flat, origin)?;
         match tail {
             Tail::To(exit) if !kept.is_empty() => {
                 w.send_kept(exit, flat, &kept, origin)?;
@@ -3671,10 +3741,13 @@ impl<'a> Lowering<'a> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let (start, len) = self.field_place(w.leaves, base, field, origin)?;
+        let record = self.type_here(base, origin)?;
+        let whole = self.held_record(w.leaves, &record, origin)?.is_some();
         // A field of a binder given back in place is read where it sits in
         // the binder's cell: the leaves of the field, and no other
         // (`lang.md` 5).
-        if let Some(Term::Var(ix)) = self.cx.store().term(base)
+        if !whole
+            && let Some(Term::Var(ix)) = self.cx.store().term(base)
             && let Some(level) = Lvl::of_index(self.scope.depth(), ix)
             && w.back_at(level).is_some()
         {
@@ -3697,6 +3770,10 @@ impl<'a> Lowering<'a> {
         if !w.live {
             return Ok(Vec::new());
         }
+        let lowered = match whole {
+            true => self.unfold_record(w, &record, lowered, origin)?,
+            false => lowered,
+        };
         let leaves = lowered
             .get(start..start.saturating_add(len))
             .map(<[ValueId]>::to_vec)
@@ -3925,6 +4002,9 @@ impl<'a> Lowering<'a> {
                 if !w.live {
                     return Ok(Vec::new());
                 }
+                // A record held whole is taken apart where its block lies.
+                let ty = self.type_here(data.scrutinee, origin)?;
+                let leaves = self.unfold_record(w, &ty, leaves, origin)?;
                 let branches = self.cx.store().branches(data.branches).to_vec();
                 match (branches.first(), data.default) {
                     (Some(branch), _) => {
