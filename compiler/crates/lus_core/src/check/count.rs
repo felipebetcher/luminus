@@ -148,17 +148,11 @@ pub fn class_times(left: Class, right: Class) -> Class {
 /// the field's own class, a value held `tracked` holds nothing in the
 /// program, so a `*` field of it is only mentioned and a `1` field is held
 /// `tracked` in its turn, and every field of an erased value is erased.
-/// Building a value follows the same table.
-///
-/// One cell is not the table's. A value held at `*` holds a field of class
-/// `1` at `*`: no type of class `*` has a field that is known to be used
-/// once, so such a field is one whose class is not known where it is read,
-/// which counts as `1`, in a type that states `*`. `Dec(less(a, b))` with
-/// `less` a field of a record is one: its `proof` is copied with the tag.
+/// Building a value follows the same table, every cell of it: a field of
+/// class `1` in a value held at `*` is held at `1`, as the kernel holds it.
 pub fn held_in(holder: Class, field: Class) -> Class {
     match (holder, field) {
         (Class::Zero, _) | (_, Class::Zero) => Class::Zero,
-        (Class::Many, Class::One) => Class::Many,
         (Class::One | Class::Many, field) => field,
         (Class::Tracked, Class::Many) => Class::Zero,
         (Class::Tracked, Class::One | Class::Tracked) => Class::Tracked,
@@ -790,16 +784,14 @@ mod tests {
     }
 
     /// The table of `lang.md` 2.4, every pair: the rows are the class the
-    /// value is held at, the columns the class of the field. A field of
-    /// class `1` in a value held at `*` is one whose class is not known,
-    /// and is held at `*`.
+    /// value is held at, the columns the class of the field.
     #[test]
     fn a_field_is_held_by_the_table() {
         use Class::{Many, One, Tracked, Zero};
         let held = [Many, One, Tracked, Zero];
         let fields = [Many, One, Tracked, Zero];
         let table = [
-            [Many, Many, Tracked, Zero],
+            [Many, One, Tracked, Zero],
             [Many, One, Tracked, Zero],
             [Zero, Tracked, Tracked, Zero],
             [Zero, Zero, Zero, Zero],
