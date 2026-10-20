@@ -4,7 +4,7 @@ extern consume : function (a: 1 u64, b: u64) -> u64
 roles consume(a named, b named)
 copyable : function (y: 1 u64) -> u64
 roles copyable(y named)
-copyable = function (y: 1 u64) { { r: u64 = hold(u64, y); { consume(a = y, b = r): u64 = consume(y, r); consume(a = y, b = r); }; }; }
+copyable = function (y: 1 u64) { { r: u64 = hold(u64, y); consume(y, r); }; }
 erased : function (n: Nat) -> u64
 roles erased(n implicit)
-erased = function (n: Nat) { { hold(x = n): u64 = hold(Nat, n); hold(x = n); }; }
+erased = function (n: Nat) { hold(Nat, n); }

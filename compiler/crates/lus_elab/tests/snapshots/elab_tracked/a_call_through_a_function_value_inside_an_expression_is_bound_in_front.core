@@ -3,7 +3,7 @@ roles keep(a named, b named)
 keep = function (a: u64, b: u64) { a; }
 apply : function (f: function (y: u64) -> u64, v: u64) -> u64
 roles apply(f named, v named)
-apply = function (f: function (y: u64) -> u64, v: u64) { { f(y = v): u64 = f(v); f(y = v); }; }
+apply = function (f: function (y: u64) -> u64, v: u64) { f(v); }
 argument : function (f: function (y: u64) -> u64, v: u64) -> u64
 roles argument(f named, v named)
 argument = function (f: function (y: u64) -> u64, v: u64) { { f(y = v): u64 = f(v); { f(y = one): u64 = f(one); keep(f(y = v), f(y = one)); }; }; }

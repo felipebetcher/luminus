@@ -1053,7 +1053,11 @@ call leaves out, and that unification left open, is answered this way:
   innermost is taken. Finding one uses nothing.
 - A type that still holds an unknown waits for the end of its statement.
   There it is asked after the tokens (section 4.6): a hypothesis fixes only
-  what no argument, no token and no expected type fixed. The hypotheses that
+  what no argument, no token and no expected type fixed. A token whose type
+  is stuck on an unknown is asked after the propositions, since no token
+  answers it before that unknown is fixed: `held: tracked match b { .Yes { Q }
+  .No { Unit } }` is `Unit` once `h: Says(b)` is answered by `s:
+  Says(.No)`. The hypotheses that
   unify with the type answer when they all state one proposition, and that
   one fixes the unknown. Where they state several, nothing is chosen:
   "cannot infer `fits`: `k`, `h` are each a `Fits(_, _)`; write `fits =
@@ -1096,11 +1100,21 @@ it is implicit. The same holds for constructor fields, tuple fields, lambda
 binders and loop states.
 
 An implicit binder may have a default. Unification comes first: the default
-is what the call gets where nothing fixes the binder, and it is put in where
-"cannot infer" would be the error. `fence` declares `P: tracked Type = Unit`
-and `Q: tracked Type = Unit` (section 4.10): at `.Acquire` the `Pending` that
-is found fixes `P`, no type of the call mentions `Q`, and `Q` is `Unit`.
-`bound: Nat = 0` of `trade.make` is one too (section 4.9).
+is what the call gets where nothing in its statement fixes the binder, and it
+is put in where "cannot infer" would be the error. `fence` declares `P:
+tracked Type = Unit` and `Q: tracked Type = Unit` (section 4.10): at
+`.Acquire` the `Pending` that is found fixes `P`, no type of the call
+mentions `Q`, and `Q` is `Unit`. `bound: Nat = 0` of `trade.make` is one too
+(section 4.9).
+
+The default of an erased callee goes in once its entries and the expected
+type are in. The default of a counted callee goes in where its statement
+ends, once the tokens and the hypotheses that answer the propositions of the
+call fixed what they fix. What still waits on it is then asked again: the
+`state: A.State` that `vec.new` asks is found once `A` is `malloc`. A later
+statement never changes what a call took. With `mk = function (n: Nat = 0)
+-> Is(n)`, `w = mk();` gives `w` the type `Is(0)`, and a later `w` where an
+`Is(5)` is expected is a mismatch.
 
 A call from inside the definition's own body, through `self`, a label or a
 name of its cycle of forward declarations, that leaves out a binder with a
