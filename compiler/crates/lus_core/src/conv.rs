@@ -1844,7 +1844,7 @@ mod tests {
     fn nothing_compares_past_the_depth_limit() {
         let mut cx = Cx::default();
         let mut levels = LevelGraph::new();
-        // The twin that goes on from a caller's count, at the limit.
+        // The entry that goes on from a caller's count, at the limit.
         let answer = convert_at(
             &mut cx,
             &mut levels,

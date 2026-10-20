@@ -84,8 +84,7 @@ const IN_A_PARAMETER_OF_SELF: &str = "in a parameter of `D`, which is being defi
 
 /// Rule 6 for the array type: the occurrence is in the length of an array,
 /// which is no type.
-const NOT_AN_ELEMENT: &str =
-    "in the length of an array or the cell of a lend, which is not a `Type`";
+const NOT_AN_ELEMENT: &str = "in the length of an array, which is not a `Type`";
 
 /// Rule 7: the occurrence stands under something the checker cannot look
 /// through, a stuck `match` or a variable applied included.
@@ -361,7 +360,7 @@ impl Run<'_> {
     }
 
     /// Rule 6: a global with no body, applied. It is taken to be positive in
-    /// the arguments whose binder is a `Type`, which is what `Ptr(Self)`
+    /// the arguments whose binder is a `Type`, which is what `Ref(Self)`
     /// needs, and nothing may occur in the others.
     fn in_declared(
         &self,
@@ -422,8 +421,8 @@ impl Run<'_> {
     }
 
     /// The first thing the run looks for that occurs in a value. The check
-    /// opens what it meets, so `Const(Self)` holds no occurrence when `Const`
-    /// drops its argument. A definition the walk already stands inside is read
+    /// opens what it meets, so `Phantom(Self)` holds no occurrence when
+    /// `Phantom` drops its argument. A definition the walk already stands inside is read
     /// as its head instead: what it was applied to counts as occurring in it,
     /// which is what ends the walk on one that calls itself.
     ///

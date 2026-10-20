@@ -173,7 +173,7 @@ impl Run {
         entered
     }
 
-    /// The same, whatever the answer, through the twin that starts the count.
+    /// The same, whatever the answer, through the entry that starts the count.
     fn try_enter(&mut self, term: TermId, at: usize) -> Result<Entered, CoreError> {
         let (data, branches) = self.parts(term);
         let Some(branch) = branches.get(at).copied() else {

@@ -211,7 +211,7 @@ fn a_declared_type_in_no_table_has_no_size() {
 fn a_declared_type_in_the_table_has_a_size() {
     let mut b = Builder::new();
     let (byte_id, byte_ty) = extern_type(&mut b, "Byte");
-    let ptr = one_parameter(&mut b, "Ptr", true);
+    let ptr = one_parameter(&mut b, "Ref", true);
     let head = b.global(ptr);
     let applied = b.app(head, &[byte_ty]);
     let (mut cx, mut levels, values) = settle(b, &[byte_ty, applied], 0);
@@ -278,9 +278,9 @@ fn a_tuple_of_no_fields_has_no_size() {
 #[test]
 fn a_field_of_a_tuple_stands_under_the_fields_before_it() {
     let mut b = Builder::new();
-    let ptr = one_parameter(&mut b, "Ptr", true);
+    let ptr = one_parameter(&mut b, "Ref", true);
     let sort = b.sort();
-    // `tuple (T: Type, 1 p: Ptr(T))`: the second field reads the first.
+    // `tuple (T: Type, 1 p: Ref(T))`: the second field reads the first.
     let param = b.written(Written::Ghost, "T", sort);
     let head = b.global(ptr);
     let earlier = b.var(0);
@@ -1213,7 +1213,7 @@ fn a_meta_in_the_type_is_refused_where_the_subject_has_a_shape() {
     )));
 }
 
-// ---- arrays, lends, `Ptr` and `Str` -------------------------------------------
+// ---- arrays, `Ref` and `Str` --------------------------------------------------
 
 /// The types a test of the memory fixture asks about, each under one
 /// variable `a: Place`, judged in a context of one variable.
