@@ -125,7 +125,7 @@ use super::instance::{Instances, Printer, main_of};
 use super::leaves::{LeafError, Leaves};
 use super::names::rewrite;
 use super::types::{children, free_levels};
-use super::{Entries, Exported, Instance, InstanceArg, LowerError};
+use super::{Entries, ErasedUse, Exported, Instance, InstanceArg, LowerError};
 use crate::layout::{Layouts, Target};
 use crate::rir::build::Body;
 use crate::rir::{
@@ -2500,14 +2500,11 @@ impl<'a> Lowering<'a> {
         origin: Origin,
         matched: bool,
     ) -> LowerError {
-        let erased = match &error {
-            LowerError::ErasedBinder { .. } => true,
-            LowerError::Internal { .. } => matched,
-            _ => false,
+        let used = match &error {
+            LowerError::ErasedBinder { used, .. } => *used,
+            LowerError::Internal { .. } if matched => ErasedUse::Match,
+            _ => return error,
         };
-        if !erased {
-            return error;
-        }
         for (place, arg) in self.current_args.iter().enumerate() {
             let InstanceArg::Type(key) = arg else {
                 continue;
@@ -2529,6 +2526,7 @@ impl<'a> Lowering<'a> {
                 definition: self.current,
                 argument: self.instances.keys().text(self.cx, self.names, *key),
                 binder,
+                used,
             };
         }
         error

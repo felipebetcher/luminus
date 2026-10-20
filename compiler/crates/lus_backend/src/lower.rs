@@ -232,6 +232,8 @@ pub enum LowerError {
         argument: String,
         /// The type parameter that argument is given to.
         binder: String,
+        /// Whether the body reads the binder or matches on it.
+        used: ErasedUse,
     },
     /// A generic body reads or matches on a binder that its instance erases
     /// (`lang.md` 5). Where an argument of the instance is of class `0`, the

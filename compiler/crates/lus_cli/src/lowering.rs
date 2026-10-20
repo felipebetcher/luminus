@@ -5,7 +5,7 @@
 //! reason. Only the elaboration knows the places and the names, so the text
 //! of each error is made here.
 
-use lus_backend::lower::{LowerError, NoLayout};
+use lus_backend::lower::{ErasedUse, LowerError, NoLayout};
 use lus_backend::rir::{CType, Ty};
 use lus_core::ids::{GlobalId, Origin, TermId};
 use lus_core::signature::GlobalKind;
@@ -286,14 +286,11 @@ pub(crate) fn diagnostic(
             definition,
             argument,
             binder,
+            used,
         } => Diagnostic::new(
             code,
             at(*origin),
-            format!(
-                "`{}` at `{argument}` erases what it reads: give `{binder}` the class `*` or `1`, \
-                 or match on a type with a tag",
-                global_name(*definition)
-            ),
+            erased_at_instance_message(&global_name(*definition), argument, binder, *used),
         )
         .with_data("definition", Data::str(global_name(*definition)))
         .with_data("argument", Data::str(argument.clone()))
@@ -319,6 +316,25 @@ pub(crate) fn diagnostic(
         ),
         LowerError::Internal { origin, what } => internal(at(*origin), what),
         LowerError::ErasedBinder { origin, used } => internal(at(*origin), used.what()),
+    }
+}
+
+/// What LUS6008 says: what the body does with the binder the instance
+/// erases, and the way out. Only a `match` is helped by a type with a tag
+/// (`lang.md` 5).
+fn erased_at_instance_message(
+    definition: &str,
+    argument: &str,
+    binder: &str,
+    used: ErasedUse,
+) -> String {
+    let class = format!("give `{binder}` the class `*` or `1`");
+    match used {
+        ErasedUse::Read => format!("`{definition}` at `{argument}` erases what it reads: {class}"),
+        ErasedUse::Match => format!(
+            "`{definition}` at `{argument}` erases what it matches on: {class}, or match on a \
+             type with a tag"
+        ),
     }
 }
 
@@ -714,7 +730,7 @@ pub flip = function (b: Bit) -> Bit {
     #[test]
     fn each_error_of_the_lowering_has_its_code() {
         use lus_backend::lower::instance::MAIN_TYPE;
-        use lus_backend::lower::{ErasedUse, Instance, InstanceArg};
+        use lus_backend::lower::{Instance, InstanceArg};
 
         let term = TermId::new(0);
         let instance = Instance {
@@ -776,6 +792,7 @@ pub flip = function (b: Bit) -> Bit {
                     definition: GlobalId::new(0),
                     argument: "Lt(0, 1)".to_string(),
                     binder: "T".to_string(),
+                    used: ErasedUse::Read,
                 },
                 codes::ERASED_AT_AN_INSTANCE,
             ),
