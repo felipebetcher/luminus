@@ -1,0 +1,20 @@
+// At `T = Unit`, of class `0`, `Option(T)` is erased with what it holds, so
+// the instance has no tag to read where the generic body matches on `o`
+// (lang.md section 5). The checker accepts the body, since `T` may be in the
+// program; the instance is refused.
+
+(Host, exit) = std.effects;
+
+extern byte_in: function () -> u8;
+
+pick = function (T: Type, o: Option(T), d: u8) -> (kept: Option(T), n: u8) {
+    match o {   //~ ERROR LUS6008
+        .None { (kept = .None, n = d) }
+        .Some(value = v) { (kept = .Some(value = v), n = 0) }
+    }
+};
+
+pub main = function (host: Host) -> (host) {
+    picked = pick(o = .None, d = byte_in(), T = Unit);
+    exit(status = 0)
+};

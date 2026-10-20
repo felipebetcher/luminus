@@ -116,7 +116,7 @@ pub get = function (
     A: 0 Allocator(id),
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
-    read: Access(vector, held),
+    read: Access(vector, held, part = _),
     index: u64,
     in_bounds: Lt(nat(index), length(held.items)),
     solid: Solid(T),
