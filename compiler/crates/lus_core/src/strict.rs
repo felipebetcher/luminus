@@ -841,11 +841,12 @@ impl<'c, 's> Run<'c, 's> {
         let Some(Term::Form(form)) = self.cx.store().term(value) else {
             return Ok(None);
         };
-        if !matches!(self.cx.store().form(form), Some(crate::term::Form::Cell(_))) {
+        let Some(crate::term::Form::Cell(held)) = self.cx.store().form(form) else {
             return Ok(None);
-        }
+        };
         let env = self.env_for(vars, ty)?;
-        Ok(Some(Slot::Ready(self.new_cell(env, ty)?)))
+        let held_env = self.env_for(vars, held)?;
+        Ok(Some(Slot::Ready(self.new_cell(env, ty, held_env, held)?)))
     }
 
     /// `[a, b]` that runs: the list of its elements, each one run.
@@ -1116,6 +1117,11 @@ impl<'c, 's> Run<'c, 's> {
         if let Some(op) = self.memory_op(id) {
             return self.run_memory(op, id, args);
         }
+        if self.cx.signature().builtins().index == Some(id)
+            && let Some(next) = self.run_index(id, &args)?
+        {
+            return Ok(next);
+        }
         if let Some(value) = self.checker_heap(id)? {
             return Ok(Next::Done(value));
         }
@@ -1184,10 +1190,14 @@ impl<'c, 's> Run<'c, 's> {
             }
             _ => {
                 // An argument that is a variable of the scope is what stopped
-                // a machine operation, and it is the better name for it.
+                // a machine operation, and it is the better name for it. A
+                // symbol of the checker's memory is no variable of the
+                // program: what is stuck on it is the extern (`lang.md` 2.15).
                 for arg in &args {
                     match arg {
-                        Slot::Ready(Value::Rigid(Head::Var(level), _)) => {
+                        Slot::Ready(Value::Rigid(Head::Var(level), _))
+                            if !memory::is_symbol(*level) =>
+                        {
                             return Err(Stop::Stuck(Stuck::Var(*level)));
                         }
                         // A declared value is a symbol whose value only the
