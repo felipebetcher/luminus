@@ -135,9 +135,10 @@
 //! state comes back as the error. `join` waits, loads the result and frees
 //! the block. A held array of the result is written by the code address
 //! into its place in the block, which the entry passes as the slot of the
-//! result, and `join` copies it into a new slot before it frees the block;
-//! a held array of the state is refused, since a variant holds none
-//! (LUS9001).
+//! result, and `join` copies it into a new slot before it frees the block.
+//! A held array of the state is copied into the block, and the entry reads
+//! it there; the `Result` that gives such a state back is held whole in
+//! memory, made in a new slot.
 //!
 //! **Integers** (`lang.md` 2.11, 2.12 and 5). Each operation of
 //! `machine.lus` is declared once, generic in the sign and the width of its
@@ -163,10 +164,13 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::value::Value;
 
-use super::body::memory::{Access, LeafPaths, held_at, holds_held, is_unaligned, leaf_paths};
+use super::body::memory::{
+    Access, HeldParts, LeafPaths, held_at, held_parts, holds_held, is_unaligned, leaf_paths,
+};
 use super::erase::{Presence, open_fields};
 use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
 use super::{LowerError, NoLayout};
+use crate::layout::Target;
 use crate::rir::build::{Body, BuildError, Builder, is_name};
 use crate::rir::verify::crosses;
 use crate::rir::{
@@ -589,17 +593,6 @@ struct Walked {
     reads_register: bool,
 }
 
-/// The error of a thread whose state holds an array held in memory
-/// (`lang.md` 5): the state comes back in a variant when no thread is made,
-/// and a variant holds no held array.
-fn held_in_thread(origin: Origin) -> LowerError {
-    LowerError::NotBuilt {
-        origin,
-        what: "a thread whose state holds an array of more than 4096 leaves: pass the \
-               address of a cell that holds it",
-    }
-}
-
 /// The table of externs of one program: which extern is which row, and the
 /// symbols and variants the table declared in the program.
 #[derive(Clone, Default, Debug)]
@@ -618,6 +611,9 @@ pub struct Externs {
     threads: BTreeMap<ThreadShape, (LayoutId, FuncId)>,
     /// The head of the block of a thread, by what its result holds.
     heads: BTreeMap<Lay, LayoutId>,
+    /// The machine the program is for, where a type held whole in memory
+    /// is laid out.
+    target: Option<Target>,
 }
 
 /// What the block and the entry of a thread are made of: the fields of the
@@ -696,6 +692,11 @@ impl Externs {
             rows,
             ..Externs::default()
         }
+    }
+
+    /// Says which machine the program is for.
+    pub fn set_target(&mut self, target: Target) {
+        self.target = Some(target);
     }
 
     /// True when the extern is `write` or `set` of `memory.lus`: a store of
@@ -1021,25 +1022,73 @@ impl Externs {
             return Err(ask.internal("what a thread runs does not take its state alone"));
         }
         let result_paths = ask.cell_paths(code.result_lay.as_ref())?;
-        if holds_held(&state_paths) {
-            return Err(held_in_thread(ask.call.origin));
-        }
-        let (ok, error) = match ask.result_ctors()? {
-            (id, ctors)
-                if ctors.len() == 2
-                    && ctors.first().is_some_and(|ok| ok.as_slice() == [Ty::Ptr])
-                    && ctors.get(1) == Some(&state) =>
-            {
-                (
-                    Answer {
-                        variant: id,
-                        held: 0,
-                        empty: 1,
-                    },
-                    state.clone(),
-                )
+        // A `Result` that gives back a state holding a held array is held
+        // whole: it is made in a new slot (`lang.md` 5).
+        let answered = ask.call.result.clone();
+        let held_answer = match ask.leaves_of(&answered)?.as_slice() {
+            [Ty::Ptr] => {
+                let lay = ask.lay_of(&answered)?;
+                let target = self
+                    .target
+                    .ok_or_else(|| ask.internal("a thread spawned for no machine"))?;
+                held_parts(ask.leaves, lay, target, ask.call.origin)?
             }
-            _ => return Err(ask.internal("the result of an extern is not the variant it declares")),
+            _ => None,
+        };
+        let (ok, error) = match &held_answer {
+            Some(parts)
+                if parts.ctors.len() == 2
+                    && parts.ctors.first().is_some_and(|ok| {
+                        ok.iter().map(|(_, ty, _)| *ty).collect::<Vec<_>>() == [Ty::Ptr]
+                    }) =>
+            {
+                let error = parts
+                    .ctors
+                    .get(1)
+                    .map(|fields| fields.iter().map(|(_, ty, _)| *ty).collect::<Vec<_>>())
+                    .unwrap_or_default();
+                if error.len() != state.len() {
+                    return Err(
+                        ask.internal("the result of an extern is not the variant it declares")
+                    );
+                }
+                let answer = Answer {
+                    variant: parts.memory,
+                    held: 0,
+                    empty: 1,
+                };
+                (answer, state.clone())
+            }
+            Some(_) => {
+                return Err(ask.internal("the result of an extern is not the variant it declares"));
+            }
+            None => match ask.result_ctors()? {
+                (id, ctors)
+                    if ctors.len() == 2
+                        && ctors.first().is_some_and(|ok| ok.as_slice() == [Ty::Ptr])
+                        && ctors.get(1) == Some(&state) =>
+                {
+                    (
+                        Answer {
+                            variant: id,
+                            held: 0,
+                            empty: 1,
+                        },
+                        state.clone(),
+                    )
+                }
+                _ => {
+                    return Err(
+                        ask.internal("the result of an extern is not the variant it declares")
+                    );
+                }
+            },
+        };
+        // A held array of the state is copied into the block, and out of
+        // the operand into the `Result` where no thread is made.
+        let copy = match holds_held(&state_paths) {
+            true => Mover::Memcpy(self.fixed(ask, Fixed::Memcpy)?),
+            false => Mover::None,
         };
         if error.len() != state_paths.len() {
             return Err(ask.internal("a state with other leaves than its cell holds"));
@@ -1093,6 +1142,8 @@ impl Externs {
             free: self.fixed(ask, Fixed::Free)?,
             test: self.test(ask)?,
             answer: ok,
+            held_answer,
+            copy,
         })
     }
 
@@ -1480,14 +1531,14 @@ fn build_entry(ask: &mut Ask<'_, '_>, entry: &Entry) -> Result<FuncId, LowerErro
         args,
     })?;
     match (result_at, &entry.result) {
-        (Some(at), _) => out.store_leaves(at, &kept, &returned)?,
+        (Some(at), _) => out.store_leaves(at, &kept, &returned, Mover::None)?,
         (None, Some((field, paths))) => {
             let at = out.value(Op::FieldAddr {
                 base: *block,
                 of: entry.block,
                 field: *field,
             })?;
-            out.store_leaves(at, paths, &returned)?;
+            out.store_leaves(at, paths, &returned, Mover::None)?;
         }
         (None, None) => {}
     }
@@ -1950,6 +2001,11 @@ struct Spawn {
     /// The `Result`: `held` is `Ok` with the handle, `empty` is `Error`
     /// with the state.
     answer: Answer,
+    /// The `Result` when it is held whole in memory, for a state that holds
+    /// a held array (`lang.md` 5).
+    held_answer: Option<HeldParts>,
+    /// How a held array of the state is copied.
+    copy: Mover,
 }
 
 /// A variant of two constructors, one that holds the value and one that
@@ -2904,7 +2960,9 @@ impl<'a> Emit<'_, 'a> {
         Ok(leaves)
     }
 
-    /// A load of each leaf of a cell, in order.
+    /// A load of each leaf of a cell, in order. A held array is its place in
+    /// the cell: only the block of a thread is read so, which nothing writes
+    /// while the thread runs.
     fn load_leaves(
         &mut self,
         cell: ValueId,
@@ -2913,6 +2971,10 @@ impl<'a> Emit<'_, 'a> {
         let mut leaves = Vec::with_capacity(paths.len());
         for (path, ty) in paths {
             let from = self.leaf_address(cell, path)?;
+            if held_at(path).is_some() {
+                leaves.push(from);
+                continue;
+            }
             leaves.push(self.value(Op::Load {
                 from,
                 ty: *ty,
@@ -2929,12 +2991,17 @@ impl<'a> Emit<'_, 'a> {
         cell: ValueId,
         paths: &LeafPaths,
         leaves: &[ValueId],
+        copy: Mover,
     ) -> Result<(), LowerError> {
         if leaves.len() != paths.len() {
             return Err(self.internal("a value stored with other leaves than its cell holds"));
         }
         for ((path, _), leaf) in paths.iter().zip(leaves) {
             let to = self.leaf_address(cell, path)?;
+            if let Some(lay) = held_at(path) {
+                self.copy_into(to, *leaf, lay, copy)?;
+                continue;
+            }
             self.op(Op::Store {
                 to,
                 value: *leaf,
@@ -3031,7 +3098,11 @@ impl<'a> Emit<'_, 'a> {
         let (undo, _) = self.block(&[])?;
         let (made, _) = self.block(&[])?;
         let (failed, _) = self.block(&[])?;
-        let (join, result) = self.block(&[Ty::Variant(plan.answer.variant)])?;
+        let answer = match plan.held_answer {
+            Some(_) => Ty::Ptr,
+            None => Ty::Variant(plan.answer.variant),
+        };
+        let (join, result) = self.block(&[answer])?;
         self.at(at)?;
         let size = self.value(Op::SizeOf(Lay::Struct(plan.block)))?;
         let block = self.value(Op::CallSymbol {
@@ -3066,7 +3137,7 @@ impl<'a> Emit<'_, 'a> {
                 of: plan.block,
                 field,
             })?;
-            self.store_leaves(state_at, &plan.state_paths, &state)?;
+            self.store_leaves(state_at, &plan.state_paths, &state, plan.copy)?;
         }
         // The handle is the first word of the block.
         let status = self.value(Op::ThreadCreate {
@@ -3096,9 +3167,15 @@ impl<'a> Emit<'_, 'a> {
             args: Vec::new(),
         })?;
         self.at(made)?;
-        self.make(plan.answer.variant, plan.answer.held, vec![block], join)?;
+        match &plan.held_answer {
+            Some(parts) => self.make_held(parts, plan.answer.held, &[block], join, plan.copy)?,
+            None => self.make(plan.answer.variant, plan.answer.held, vec![block], join)?,
+        }
         self.at(failed)?;
-        self.make(plan.answer.variant, plan.answer.empty, state, join)?;
+        match &plan.held_answer {
+            Some(parts) => self.make_held(parts, plan.answer.empty, &state, join, plan.copy)?,
+            None => self.make(plan.answer.variant, plan.answer.empty, state, join)?,
+        }
         self.at(join)?;
         Ok(Lowered {
             leaves: result,
@@ -3323,6 +3400,81 @@ impl<'a> Emit<'_, 'a> {
 
     /// Makes a constructor of a variant in the open block and jumps with it
     /// to `join`.
+    /// The same for a type held whole in memory: a new slot with the tag at
+    /// its start and each leaf where the layout puts it, a held array copied
+    /// in, and its address given to `join` (`lang.md` 5).
+    fn make_held(
+        &mut self,
+        parts: &HeldParts,
+        ctor: u32,
+        fields: &[ValueId],
+        join: BlockId,
+        copy: Mover,
+    ) -> Result<(), LowerError> {
+        let places = parts
+            .ctors
+            .get(ctor as usize)
+            .ok_or_else(|| self.internal("a constructor past its variant"))?;
+        if places.len() != fields.len() {
+            return Err(self.internal("a constructor given other leaves than its fields hold"));
+        }
+        let slot = self.value(Op::Slot(parts.lay.clone()))?;
+        let tag = self.value(Op::Make {
+            variant: parts.tag,
+            ctor,
+            fields: Vec::new(),
+        })?;
+        self.op(Op::Store {
+            to: slot,
+            value: tag,
+            volatile: false,
+            unaligned: false,
+        })?;
+        for ((offset, _, held), value) in places.iter().zip(fields) {
+            let index = self.value(Op::ConstI64(*offset))?;
+            let at = self.value(Op::ElemAddr {
+                base: slot,
+                of: Lay::Leaf(Ty::Byte),
+                index,
+                in_bounds: true,
+            })?;
+            match held {
+                Some(lay) => self.copy_into(at, *value, lay, copy)?,
+                None => {
+                    self.op(Op::Store {
+                        to: at,
+                        value: *value,
+                        volatile: false,
+                        unaligned: false,
+                    })?;
+                }
+            }
+        }
+        self.end(End::Jump {
+            to: join,
+            args: vec![slot],
+        })
+    }
+
+    /// A `memcpy` of a held array of this layout from one block to another.
+    fn copy_into(
+        &mut self,
+        to: ValueId,
+        from: ValueId,
+        lay: &Lay,
+        copy: Mover,
+    ) -> Result<(), LowerError> {
+        let Mover::Memcpy(memcpy) = copy else {
+            return Err(self.internal("a held array moved with no `memcpy` declared"));
+        };
+        let size = self.value(Op::SizeOf(lay.clone()))?;
+        self.op(Op::CallSymbol {
+            symbol: memcpy,
+            args: vec![CArg::Leaf(to), CArg::Leaf(from), CArg::Leaf(size)],
+        })?;
+        Ok(())
+    }
+
     fn make(
         &mut self,
         variant: VariantId,

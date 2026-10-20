@@ -44,9 +44,11 @@ use super::super::erase::core_error;
 use super::super::leaves::Leaves;
 use super::super::{LowerError, NoLayout};
 use super::{Lowering, Tail, Walk, count, internal};
+use crate::layout::{Layouts, Target};
 use crate::lower::externs::Fill;
 use crate::rir::{
-    BlockId, CArg, Compare, End, IntOp, Lay, LayoutId, MOST_LEAVES, Op, Ty, ValueId, Wrap,
+    BlockId, CArg, Compare, End, IntOp, Lay, LayoutId, MOST_LEAVES, Op, Ty, ValueId, VariantId,
+    Wrap,
 };
 
 /// How many elements `[e; n]` has above which a write of it into a cell is
@@ -1110,6 +1112,90 @@ pub(super) fn load_all(
         )?);
     }
     Ok(out)
+}
+
+/// What the lowering needs of a type of several constructors held whole in
+/// memory (`lang.md` 5).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(in crate::lower) struct HeldParts {
+    /// What its block holds: its variant in memory.
+    pub(in crate::lower) lay: Lay,
+    /// That variant.
+    pub(in crate::lower) memory: VariantId,
+    /// The variant of its tag, which a load at the start of the block reads.
+    pub(in crate::lower) tag: VariantId,
+    /// Where each leaf of the value of each constructor sits in the block,
+    /// in bytes from its start, its scalar, and the layout of the held array
+    /// or type it is the address of.
+    pub(in crate::lower) ctors: Vec<Vec<(u64, Ty, Option<Lay>)>>,
+}
+
+/// What the lowering needs of the type whose place holds `lay`, or `None`
+/// when it is no type held whole in memory: the variants of its place and
+/// of its tag, and where each leaf of the value of each constructor sits in
+/// its block on `target`. A held array has to be in one piece there, as its
+/// leaves lie in the variant.
+pub(in crate::lower) fn held_parts(
+    leaves: &Leaves,
+    lay: Lay,
+    target: Target,
+    origin: Origin,
+) -> Result<Option<HeldParts>, LowerError> {
+    let Lay::Leaf(Ty::Variant(memory)) = lay else {
+        return Ok(None);
+    };
+    let Some(found) = leaves.memory_variant(memory).cloned() else {
+        return Ok(None);
+    };
+    let program = leaves.builder().program();
+    let layouts = Layouts::new(program, target)
+        .map_err(|_| internal(origin, "a program with no layout on its target"))?;
+    let laid = layouts
+        .of_variant(memory)
+        .ok_or_else(|| internal(origin, "a variant with no layout"))?;
+    let mut ctors = Vec::with_capacity(found.ctors.len());
+    for (number, lays) in found.ctors.iter().enumerate() {
+        let offsets = &laid
+            .ctor(count(number))
+            .ok_or_else(|| internal(origin, "a constructor with no layout"))?
+            .offsets;
+        let mut places = Vec::new();
+        let mut at = 0usize;
+        for lay in lays {
+            at = value_places(leaves, lay, at, &mut places, 0, origin)?;
+        }
+        let mut own = Vec::with_capacity(places.len());
+        for (first, leaf, held) in places {
+            let start = *offsets
+                .get(first)
+                .ok_or_else(|| internal(origin, "a leaf past its constructor"))?;
+            if let Some(held @ Lay::Array { .. }) = &held {
+                let inside = layouts
+                    .leaf_offsets(program, held, usize::MAX)
+                    .ok_or_else(|| internal(origin, "an array with no layout"))?;
+                let in_one_piece = inside.iter().enumerate().all(|(place, (offset, _))| {
+                    offsets
+                        .get(first.saturating_add(place))
+                        .is_some_and(|found| found.checked_sub(start) == Some(*offset))
+                });
+                if !in_one_piece {
+                    return Err(LowerError::NotBuilt {
+                        origin,
+                        what: "a type of several constructors whose array of more than 4096 \
+                               leaves is not in one piece in its constructor",
+                    });
+                }
+            }
+            own.push((laid.payload_offset.saturating_add(start), leaf, held));
+        }
+        ctors.push(own);
+    }
+    Ok(Some(HeldParts {
+        lay,
+        memory,
+        tag: found.tag,
+        ctors,
+    }))
 }
 
 /// The address `offset` bytes from `base`, inside the block it starts.

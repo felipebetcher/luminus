@@ -478,9 +478,16 @@ fn dump_rir_of_every_program_is_its_snapshot() {
 }
 
 /// The programs that spawn a thread and have a path of their own where no
-/// thread can be made: `halves` sums both halves in `main`, and the others
-/// go through `threads.start`, which runs the work in the thread that asked.
-const WITHOUT_THREADS: &[&str] = &["halves", "flag", "mutex_counter", "arc_shared"];
+/// thread can be made: `halves` sums both halves in `main`,
+/// `held_thread_state` reads the state it is given back, and the others go
+/// through `threads.start`, which runs the work in the thread that asked.
+const WITHOUT_THREADS: &[&str] = &[
+    "halves",
+    "flag",
+    "mutex_counter",
+    "arc_shared",
+    "held_thread_state",
+];
 
 #[test]
 fn a_program_where_no_thread_can_be_made_ends_as_it_does_with_threads() {
@@ -518,6 +525,7 @@ const HELD: &[&str] = &[
     "held_state",
     "held_constant",
     "held_thread",
+    "held_thread_state",
     "held_variant",
 ];
 

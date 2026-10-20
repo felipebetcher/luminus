@@ -127,13 +127,13 @@ use crate::layout::{Layouts, Target};
 use crate::rir::build::Body;
 use crate::rir::{
     BlockId, CType, DataId, Datum, End, FuncId, FunctionFacts, Lay, Op, Program, SymbolId, Ty,
-    ValueId, VariantId,
+    ValueId,
 };
 
 mod constant;
 pub(super) mod memory;
 
-use memory::{LeafPaths, Repeat, SlotPlan};
+use memory::{HeldParts, LeafPaths, Repeat, SlotPlan};
 
 /// Lowers every instance that a runtime position reaches from `main`, and
 /// from each of `roots`, each once, into one program. Every instance that
@@ -171,7 +171,8 @@ pub fn lower_program(
     }
     let main = main.map(|main| alias_target(cx, main));
     let instances = Instances::new(cx).map_err(|error| vec![error])?;
-    let externs = Externs::new(cx);
+    let mut externs = Externs::new(cx);
+    externs.set_target(target);
     let mut leaves = Leaves::new();
     leaves.declare_types(cx);
     let first = main.or_else(|| roots.first().copied());
@@ -391,21 +392,6 @@ struct Declared {
     /// The same among the leaves of the whole result: what a function of the
     /// plain convention takes a slot for.
     plain_outs: Outs,
-}
-
-/// What the walk needs of a type of several constructors held whole in
-/// memory (`lang.md` 5).
-struct HeldParts {
-    /// What its block holds: its variant in memory.
-    lay: Lay,
-    /// That variant.
-    memory: VariantId,
-    /// The variant of its tag, which a load at the start of the block reads.
-    tag: VariantId,
-    /// Where each leaf of the value of each constructor sits in the block,
-    /// in bytes from its start, its scalar, and the layout of the held array
-    /// or type it is the address of.
-    ctors: Vec<Vec<(u64, Ty, Option<Lay>)>>,
 }
 
 /// What a function of the plain convention, made to call another, takes and
@@ -3410,11 +3396,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// What the walk needs of a type held whole in memory, or `None` for any
-    /// other type: its layout, the variants of its place and of its tag, and
-    /// where each leaf of the value of each constructor sits in its block,
-    /// in bytes, with the layout of a held array or type there. The layout
-    /// of the target says where; a held array has to be in one piece there,
-    /// as its leaves lie in the variant.
+    /// other type ([`memory::held_parts`]).
     fn held_parts(
         &mut self,
         leaves: &mut Leaves,
@@ -3424,61 +3406,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<Option<HeldParts>, LowerError> {
         let closed = self.close_erased(depth, ty, origin)?;
         let lay = self.lay_here(leaves, depth, &closed, origin)?;
-        let Lay::Leaf(Ty::Variant(memory)) = lay else {
-            return Ok(None);
-        };
-        let Some(found) = leaves.memory_variant(memory).cloned() else {
-            return Ok(None);
-        };
-        let program = leaves.builder().program();
-        let layouts = Layouts::new(program, self.target)
-            .map_err(|_| internal(origin, "a program with no layout on its target"))?;
-        let laid = layouts
-            .of_variant(memory)
-            .ok_or_else(|| internal(origin, "a variant with no layout"))?;
-        let mut ctors = Vec::with_capacity(found.ctors.len());
-        for (number, lays) in found.ctors.iter().enumerate() {
-            let offsets = &laid
-                .ctor(count(number))
-                .ok_or_else(|| internal(origin, "a constructor with no layout"))?
-                .offsets;
-            let mut places = Vec::new();
-            let mut at = 0usize;
-            for lay in lays {
-                at = memory::value_places(leaves, lay, at, &mut places, 0, origin)?;
-            }
-            let mut own = Vec::with_capacity(places.len());
-            for (first, leaf, held) in places {
-                let start = *offsets
-                    .get(first)
-                    .ok_or_else(|| internal(origin, "a leaf past its constructor"))?;
-                if let Some(held @ Lay::Array { .. }) = &held {
-                    let inside = layouts
-                        .leaf_offsets(program, held, usize::MAX)
-                        .ok_or_else(|| internal(origin, "an array with no layout"))?;
-                    let in_one_piece = inside.iter().enumerate().all(|(place, (offset, _))| {
-                        offsets
-                            .get(first.saturating_add(place))
-                            .is_some_and(|found| found.checked_sub(start) == Some(*offset))
-                    });
-                    if !in_one_piece {
-                        return Err(LowerError::NotBuilt {
-                            origin,
-                            what: "a type of several constructors whose array of more than \
-                                   4096 leaves is not in one piece in its constructor",
-                        });
-                    }
-                }
-                own.push((laid.payload_offset.saturating_add(start), leaf, held));
-            }
-            ctors.push(own);
-        }
-        Ok(Some(HeldParts {
-            lay,
-            memory,
-            tag: found.tag,
-            ctors,
-        }))
+        memory::held_parts(leaves, lay, self.target, origin)
     }
 
     /// A tuple: the leaves of its fields that exist.

@@ -8816,9 +8816,10 @@ definition and every tracked function. After that:
   into a new slot, and a tail call to the same function writes the next
   value into the slot it was given, as a loop does. A thread gives one back
   in its block: the entry passes the place of the result there as the slot,
-  and `join` copies it into a new slot before it frees the block. An
-  argument of a tail call to another function of the cycle, and a thread's
-  state, hold none (LUS9001). A constant that holds one is in read-only
+  and `join` copies it into a new slot before it frees the block; `spawn`
+  copies one of the state into the block, where the thread reads it. An
+  argument of a tail call to another function of the cycle holds none
+  (LUS9001). A constant that holds one is in read-only
   static data with every leaf, and a mention of it is its place there, which
   nothing writes. A type of two constructors or more one of whose
   constructors holds one is held whole the same way: its value is the
