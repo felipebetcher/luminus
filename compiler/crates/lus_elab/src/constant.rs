@@ -18,7 +18,7 @@ use lus_core::ids::{GlobalId, Lvl, Mark, Origin, TermId};
 use lus_core::integer::IntegerType;
 use lus_core::signature::Computed;
 use lus_core::signature::GlobalKind;
-use lus_core::strict::{self, STEP_LIMIT, Scope, Stop, Stuck};
+use lus_core::strict::{self, Limit, STEP_LIMIT, Scope, Stop, Stuck};
 use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_core::zonk::zonk;
@@ -311,23 +311,27 @@ fn stopped(ctx: &Ctx, loc: Loc, stop: Stop, key: Subject<'_>) -> ElabError {
             ))
         }
         Stop::Stuck(stuck) => stuck_error(ctx, loc, stuck, key),
-        Stop::CutShort => {
+        Stop::CutShort(limit) => {
             let what = match key {
                 Subject::Key(name) => format!("the argument of the key `{name}`"),
                 Subject::Binding(name) => format!("the value of the constant `{name}`"),
                 Subject::Call => "this call, which the checker runs,".to_string(),
                 Subject::Const => "this `const`".to_string(),
             };
+            // The limit that stopped the run (`lang.md` section 8).
+            let limit = match limit {
+                Limit::Steps => "10,000,000 steps",
+                Limit::Calls => "2,000 calls nested that are not in tail position",
+                Limit::Cells => "2^24 cells and elements in the checker's memory",
+                Limit::Depth => "a depth of 10,000",
+            };
             ElabError::of(
                 Diagnostic::new(
                     codes::CONST_EVALUATION_CUT_SHORT,
                     loc,
-                    format!(
-                        "the evaluation of {what} was cut short at the limit of {} steps",
-                        "10,000,000"
-                    ),
+                    format!("the evaluation of {what} was cut short at the limit of {limit}"),
                 )
-                .with_data("limit", Data::str("10,000,000")),
+                .with_data("limit", Data::str(limit)),
             )
         }
         Stop::Core(error) => ElabError::Core(error),
