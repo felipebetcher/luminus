@@ -115,13 +115,13 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 2.1 Grammar
 
-**`;` ends a statement, `,` separates the entries of a list.** Two rules of punctuation cover the language.
+**`;` ends a statement, `,` separates the entries of a list.** Two rules of punctuation cover the language. Rejected: `;` after a constructor, which makes the body of a `type` read as a block (2.4).
 
 **The tokens are defined, with one spelling for each thing.** No block comment, no digit separator, no second base until bytes need one. Words the language dropped, `axiom`, `tuple`, `import`, `decreases` and `return`, are names, and get the ordinary syntax error. Rejected: a block comment, a digit separator and a second base, each a second spelling.
 
 **A mark is a prefix of a type.** One position for every form. `*` is a mark where an operand starts and the product after one, so the two never meet. Rejected: a mark after the type (1.1).
 
-**`match` joins the tokens after which `0` and `1` are marks.** A number followed by `match` is never an expression, so nothing is lost. A binder whose type is a `match` needs its mark, since the class of such a type is not known until its scrutinee is: `held: tracked match Writes(order) { ... }` (4.10). `tracked` was a mark there already, and `0` and `1` were read as numbers.
+**`match` joins the tokens after which `0` and `1` are marks.** A number followed by `match` is never an expression, so nothing is lost. A binder whose type is a `match` needs its mark, since the class of such a type is not known until its scrutinee is: `held: tracked match Writes(order) { ... }` (4.10). `tracked` was a mark there already, and `0` and `1` were read as numbers. Rejected: that earlier grammar, which left such a binder no mark but `tracked`.
 
 **Prefixes stand in one order, and a prefix that says nothing is an error.** One spelling. A redundant mark, `tracked Heap` or `* u64`, is the mark on the common case that classes on types remove.
 
