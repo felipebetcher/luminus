@@ -4125,7 +4125,11 @@ in read-only static data: `table.ref` with `table = const crc_table(poly =
 that is a value in the program, a key, or a local of type `const T`. The
 address comes with its `Frozen`: the fact `Frozen(table.ref, table)` holds
 wherever the address is made, so the value is read through the address and
-never written or freed (section 4.6). The value goes into static data once, and
+never written or freed (section 4.6). The address of a key or of a local
+constant carries the type of the constant beside the value, and the value is
+checked against it: the value form of an array is a list literal, whose own
+type is a `List`, and it fits `Array(T, n)` when its length is `n` (section
+2.10). The value goes into static data once, and
 every value form is emitted there. Two constants with equal values may share
 an address: nothing follows from the addresses of two constants being equal or
 apart. `.ref` of a constant is a value form, and it
@@ -4452,8 +4456,11 @@ what it reads and nothing else of the scope.
   that the type of one of these mentions, and so on. They keep the order of
   the scope. A local is mentioned when the term, computed, still names it. A
   local that a branch defined (section 2.6) is read as its definition and is
-  no binder. A hole whose goal and hypotheses mention no local is the term
-  alone, applied to nothing.
+  no binder. A proof bound in a block is no binder either: a hypothesis that
+  is one is its value under the type its binding declares, `let h: P = v;
+  h` in the term, so whoever checks it reads `P` as the checker did and not
+  the type `v` alone has. A hole whose goal and hypotheses mention no local
+  is the term alone, applied to nothing.
 - **Who checks it** reads a certificate of 3.1 once, over the binders of
   the goal, the type of each hypothesis under the same binders, and the
   certificate against those. It finds the goal a type once too, over its
@@ -8806,12 +8813,27 @@ definition and every tracked function. After that:
   address of a slot of the frame that holds it. A read of it from a cell is
   a new slot and a `memcpy` into it, a write of it into a cell a `memcpy`
   from its slot, and a call passes the address. Nothing writes the slot after
-  the instruction that makes it. A function gives one back only in the cell
-  of a parameter given back in place (below), and a function value gives
-  none back. The state of a `loop`, an argument of a tail call that is a
-  jump, a thread's state and result, and a read or a write of a register
-  hold none (LUS9001); a field of a type of two constructors or more and a
-  constant hold none either (LUS9002);
+  the instruction that makes it. A read or a write of a register is a loop of
+  one load and one store for each leaf, in order, volatile on the side of
+  the register (section 4.2). A function gives one back as C's `sret` does:
+  the caller makes a slot for each such leaf of the result and passes its
+  address after the arguments, the function copies the array into it, and
+  the value of the call holds the caller's slot. One in a parameter given
+  back in place stays in its cell (below). A call through a function value
+  is the same. The held array of a state of a `loop` is in one slot of the
+  frame for the whole loop, which every jump to the top writes the next
+  value into: by `memmove` where one is written, and through a new slot
+  each first where several are. A function of a recursion cycle takes such
+  a binder in a slot its caller owns: an ordinary call copies the array
+  into a new slot, and a tail call to the same function writes the next
+  value into the slot it was given, as a loop does. A thread gives one back
+  in its block: the entry passes the place of the result there as the slot,
+  and `join` copies it into a new slot before it frees the block. An
+  argument of a tail call to another function of the cycle, and a thread's
+  state, hold none (LUS9001); a field of a type of two constructors or more
+  holds none either (LUS9002). A constant that holds one is in read-only static
+  data with every leaf, and a mention of it is its place there, which
+  nothing writes;
 - a parameter in the program that the result names, a bare name after `->`,
   is given back in place: in registers when it has at most two words,
   through its address when it has more. Nobody else sees a value used once

@@ -195,14 +195,18 @@ fn the_address_of_a_constant_is_a_value_form_and_comes_with_its_fact() {
 fn the_address_of_a_closed_value_is_a_value_form_and_comes_with_its_fact() {
     let mut fm = Fm::new();
     let u = fm.u64();
-    let address = || E::ValueRef(Box::new(lit(20)));
+    let address = || E::ValueRef(Box::new(u.clone()), Box::new(lit(20)));
     fm.function("address", &[], fm.ref_of(u.clone()), address());
     let place = fm.ref_of(u.clone());
     let same = fm.eq(place.clone(), address(), address());
     fm.fact("same", same, fm.refl(place, address()));
     let content = fm.init(u.clone(), lit(20));
-    let frozen = call(E::Global(fm.c.frozen), &[u, address(), content]);
-    fm.fact("frozen", frozen, E::ValueFrozen(Box::new(lit(20))));
+    let frozen = call(E::Global(fm.c.frozen), &[u.clone(), address(), content]);
+    fm.fact(
+        "frozen",
+        frozen,
+        E::ValueFrozen(Box::new(u), Box::new(lit(20))),
+    );
     fm.accepted();
 }
 

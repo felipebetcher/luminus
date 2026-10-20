@@ -1,0 +1,6 @@
+5000 words come back in the caller's slot
+a record gives its array back in a slot
+and its word in a register
+a function value gives its array back in a slot
+so does one that gives a parameter back in place
+exit 0

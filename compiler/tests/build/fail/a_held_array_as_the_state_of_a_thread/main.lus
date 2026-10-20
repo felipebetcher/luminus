@@ -1,7 +1,6 @@
-// A thread is entered from C with the leaves of its state, and where no
-// thread is made the state comes back in a variant (lang.md 4.2 and 5). An
-// array of more leaves than a value lists is held in a slot of the frame and
-// has no place in either.
+// Where no thread is made, `spawn` gives the state back in a variant
+// (lang.md 4.2), and a variant holds no array of more leaves than a value
+// lists (lang.md 5).
 
 (Host, exit) = std.effects;
 threads = std.threads;

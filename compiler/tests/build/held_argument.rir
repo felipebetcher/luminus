@@ -1,5 +1,6 @@
 variant ptr_test { equal; differ; }
 variant Dec { Yes; No; }
+layout tuple = struct { [i64; 5000] }
 symbol memcpy(ptr, const ptr, i64) -> ptr
 symbol puts(const ptr) -> int
 string s0 = "the last of 5000 words passed is 7"

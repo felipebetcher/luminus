@@ -74,7 +74,7 @@ use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, Refutation};
 use lus_core::strict::variables_named;
 use lus_core::term::{
-    Binder, BranchData, DecidedData, MatchData, PiClass, SortClass, Term, Written,
+    Binder, BranchData, DecidedData, LetData, MatchData, PiClass, SortClass, Term, Written,
 };
 use lus_core::valid::{
     Bound, Fails, Found, Leaf, Length, Placed, Valid, Why, kept, kept_goal, valid, valid_of,
@@ -919,12 +919,16 @@ impl Decide<'_> {
         let written = eval_at(cx, &under, parts.result, 0)?;
         // Which binders of the metavariable are in hand, by the locals they
         // were where the hole stands: a variable of the program, or a key
-        // (`lang.md` 2.10).
+        // (`lang.md` 2.10). A local that binds nothing, as the self name of
+        // a definition, carries the level of the binder after it, and is not
+        // that binder.
         let program = (0..parts.names.len())
             .map(|at| {
                 site.and_then(|site| {
                     let level = site.binders.get(at)?;
-                    site.locals.iter().find(|local| local.level == *level)
+                    site.locals
+                        .iter()
+                        .find(|local| local.level == *level && local.kind.binds())
                 })
                 .is_some_and(|local| local.in_hand)
             })
@@ -5131,6 +5135,20 @@ fn unfolded(cx: &mut Cx, depth: Lvl, unfold: &Env, value: &Value) -> Result<Term
 /// names one is written under the kept locals and then the parameters, and
 /// any other under the kept locals alone, as each is where no branch defined
 /// a name.
+/// Whether a term is a variable, or fields of one: its type is the one its
+/// binder declares.
+fn is_a_path(cx: &Cx, term: TermId) -> bool {
+    let mut at = term;
+    for _ in 0..lus_core::error::MAX_DEPTH {
+        match cx.store().term(at) {
+            Some(Term::Var(_)) => return true,
+            Some(Term::Proj(base, ..)) => at = base,
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn closing(
     cx: &mut Cx,
     scope: &Scope,
@@ -5177,10 +5195,10 @@ fn closing(
             continue;
         }
         let held = scope.facts.iter().take(scope.held);
-        let proof = match held.into_iter().find(|fact| fact.term == term) {
-            Some(fact) => fact.value.clone(),
+        let (proof, declared) = match held.into_iter().find(|fact| fact.term == term) {
+            Some(fact) => (fact.value.clone(), Some(fact.ty.clone())),
             None => match value_of(cx, scope.arity, term) {
-                Some(value) => value,
+                Some(value) => (value, None),
                 None => return Ok(None),
             },
         };
@@ -5194,6 +5212,29 @@ fn closing(
             Err(error) => return Err(error),
         };
         let at = if names_parameter { inner } else { depth };
+        // A proof that a binding of a block defined is its value, and is
+        // read by the type the binding declares: the term holds the value
+        // under that type (`lang.md` section 3, "The locals").
+        let written = match declared {
+            Some(ty) if !is_a_path(cx, written) => {
+                let env = if names_parameter {
+                    &unfold_inner
+                } else {
+                    unfold
+                };
+                let ty = unfolded(cx, at, env, &ty)?;
+                let body = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
+                let id = cx.store_mut().add_let(LetData {
+                    name: NO_NAME,
+                    ty,
+                    written: Written::None,
+                    value: written,
+                    body,
+                });
+                cx.store_mut().add(Term::Let(id), Origin::CHECKER)
+            }
+            _ => written,
+        };
         let mentions = mentioned(cx, at, written, open)?;
         waiting.extend(mentions.iter().copied());
         read.proofs
@@ -5329,6 +5370,18 @@ fn moved_onto(
             true => (&places_inner, under_inner),
             false => (&places, under),
         };
+        // A proof held under its declared type is moved part by part: the
+        // binding is transparent, and moving it whole would unfold it.
+        if let Some(Term::Let(id)) = cx.store().term(proof) {
+            let data = cx.store().let_data(id).ok_or(CoreError::BadId)?;
+            let ty = eval_at(cx, places, data.ty, 0)?;
+            let ty = quote(cx, under, &ty, QuoteMode::Folded)?;
+            let value = eval_at(cx, places, data.value, 0)?;
+            let value = quote(cx, under, &value, QuoteMode::Folded)?;
+            let id = cx.store_mut().add_let(LetData { ty, value, ..data });
+            written.push(cx.store_mut().add(Term::Let(id), Origin::CHECKER));
+            continue;
+        }
         let moved = eval_at(cx, places, proof, 0)?;
         written.push(quote(cx, under, &moved, QuoteMode::Folded)?);
     }

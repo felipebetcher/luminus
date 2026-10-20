@@ -2116,7 +2116,7 @@ pub fn is_value_form(
             Term::Form(id)
                 if matches!(
                     store.form(id),
-                    Some(Form::ConstantRef(_) | Form::ValueRef(_))
+                    Some(Form::ConstantRef(_) | Form::ValueRef(..))
                 ) => {}
             // An array literal of value forms is the value form of an array
             // (`lang.md` 2.15).

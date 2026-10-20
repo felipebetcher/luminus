@@ -821,8 +821,8 @@ impl Walk<'_, '_> {
             | ValueKind::FrozenStr(_)
             | ValueKind::ConstantAt(_)
             | ValueKind::FrozenConstant(_)
-            | ValueKind::ValueAt(_)
-            | ValueKind::FrozenValue(_) => Err(self.refuse(Why::Malformed)),
+            | ValueKind::ValueAt(..)
+            | ValueKind::FrozenValue(..) => Err(self.refuse(Why::Malformed)),
         }
     }
 
