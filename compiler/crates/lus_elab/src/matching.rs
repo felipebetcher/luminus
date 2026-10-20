@@ -3892,17 +3892,19 @@ fn by_position(ctx: &mut Ctx, label: Ident, shown: Shown) -> ElabError {
     )
 }
 
-/// LUS2009: one field given twice.
+/// LUS2020: one field given twice: an entry is written once (`lang.md`
+/// 2.3 and section 8).
 fn given_twice(ctx: &mut Ctx, label: Ident) -> ElabError {
     let text = ctx.text(label.sym).to_string();
     let loc = ctx.loc_of_span(label.span);
     ElabError::of(
         Diagnostic::new(
-            codes::NO_IMPLICIT_PARAMETER,
+            codes::ENTRY_NOT_WRITTEN_AS_ASKED,
             loc,
-            format!("`{text}` is given twice"),
+            format!("`{text}` is given twice: write it once"),
         )
-        .with_data("name", Data::str(text)),
+        .with_data("entry", Data::str(text))
+        .with_data("rule", Data::str("once")),
     )
 }
 
