@@ -516,6 +516,14 @@ fn type_of_term(
         },
         Term::Global(id) => {
             ending::mention_in(kernel, cx, id, at)?;
+            if cx.position() != Position::Erased && kernel.in_const == 0 {
+                let global = kernel.global;
+                kernel
+                    .running_mentions
+                    .entry(global)
+                    .or_default()
+                    .insert((id, term));
+            }
             global_type(kernel, id, at)
         }
         Term::TypeCon(id) => type_con_type(kernel, id, at),
@@ -2131,7 +2139,10 @@ fn const_type(
 ) -> Result<Value, Refusal> {
     // The checker runs the term as the program would, so a call that is no
     // term stands in it (`lang.md` 2.15, rule 6 of 1.3).
-    let ty = type_of(kernel, &cx.with_position(Position::Runtime), written)?;
+    kernel.in_const = kernel.in_const.saturating_add(1);
+    let ty = type_of(kernel, &cx.with_position(Position::Runtime), written);
+    kernel.in_const = kernel.in_const.saturating_sub(1);
+    let ty = ty?;
     check(kernel, cx, form, &ty)?;
     if let (Some(Term::Var(term)), Some(Term::Var(carried))) =
         (kernel.store.term(written), kernel.store.term(form))

@@ -67,6 +67,90 @@ fn an_action_by_its_body_in_the_table_passes() {
     calls_an_action(true).0.accepted();
 }
 
+/// `noisy` is an action, `apply = function (f: function (x: u64) -> u64, n:
+/// u64) -> u64 { f(n) }` is none, and `bound = function (a: u64) -> u64 {
+/// apply(noisy, a) }`. `bound` calls no action at the head of a call, but it
+/// mentions `noisy` where it runs and hands it to `apply`, which calls it:
+/// a mention is enough, so `bound` is an action.
+fn hands_an_action_on(listed: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let noisy = word_function(&mut tk, true);
+    let apply = apply(&mut tk);
+    let a = tk.plain("a", u64);
+    let (given, arg) = (tk.t.b.global(noisy), tk.var(0));
+    let body = tk.call(apply, &[given, arg]);
+    let bound = tk.function("bound", &[a], u64, body, Kind::Runs);
+    if listed {
+        tk.action(bound);
+    }
+    (tk, bound)
+}
+
+#[test]
+fn a_definition_that_hands_an_action_on_is_an_action() {
+    hands_an_action_on(true).0.accepted();
+    let (tk, bound) = hands_an_action_on(false);
+    tk.refused_for(bound, Why::Actions(bound));
+}
+
+/// `look = function (f: 0 function (x: u64) -> u64, n: u64) -> u64 { n }` and
+/// `quiet = function (a: u64) -> u64 { look(noisy, a) }`: an argument for an
+/// erased binder is only mentioned, so `quiet` is no action.
+#[test]
+fn a_mention_of_an_action_in_an_erased_argument_makes_no_action() {
+    let build = |listed: bool| {
+        let mut tk = Tk::new();
+        let u64 = tk.t.u64_ty;
+        let noisy = word_function(&mut tk, true);
+        let x = tk.plain("x", u64);
+        let f_ty = tk.t.b.pi(&[x], u64);
+        let f = tk.ghost("f", f_ty);
+        let n = tk.plain("n", u64);
+        let body = tk.var(0);
+        let look = tk.function("look", &[f, n], u64, body, Kind::Runs);
+        let a = tk.plain("a", u64);
+        let (given, arg) = (tk.t.b.global(noisy), tk.var(0));
+        let body = tk.call(look, &[given, arg]);
+        let quiet = tk.function("quiet", &[a], u64, body, Kind::Runs);
+        if listed {
+            tk.action(quiet);
+        }
+        (tk, quiet)
+    };
+    build(false).0.accepted();
+    let (tk, quiet) = build(true);
+    tk.refused_for(quiet, Why::Actions(quiet));
+}
+
+/// `pick = function (a: u64) -> Option(function (x: u64) -> u64) {
+/// Some(noisy) }`: the name of a definition given as a field of a
+/// constructor is held there and runs nothing, in a function as in an
+/// instance of a trait. So `pick` is no action.
+fn gives_an_action(listed: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let noisy = word_function(&mut tk, true);
+    let x = tk.plain("x", u64);
+    let f_ty = tk.t.b.pi(&[x], u64);
+    let result = tk.t.option_of(f_ty);
+    let a = tk.plain("a", u64);
+    let given = tk.t.b.global(noisy);
+    let body = tk.some_of(f_ty, given);
+    let pick = tk.function("pick", &[a], result, body, Kind::Runs);
+    if listed {
+        tk.action(pick);
+    }
+    (tk, pick)
+}
+
+#[test]
+fn a_function_that_gives_an_action_held_in_a_constructor_is_no_action() {
+    gives_an_action(false).0.accepted();
+    let (tk, pick) = gives_an_action(true);
+    tk.refused_for(pick, Why::Actions(pick));
+}
+
 /// `same = function (x: u64) -> u64 { x }`: it takes and gives nothing used
 /// once and calls nothing, so it is a function of its argument.
 fn takes_a_word(listed: bool) -> (Tk, GlobalId) {
@@ -584,8 +668,8 @@ fn same_call(tk: &mut Tk, call: &dyn Fn(&mut Tk) -> TermId) -> GlobalId {
 }
 
 /// `kept: function (x: u64) -> u64 = <noisy or same>;` and `held: Eq(u64,
-/// apply(kept, 1), apply(kept, 1)) = Refl;`: the name `kept` is read through
-/// the value it stands for, so it holds an action when that value does.
+/// apply(kept, 1), apply(kept, 1)) = Refl;`. With `noisy`, `kept` mentions
+/// an action where it runs, so it is one, and the argument `kept` holds it.
 fn given_a_name(action: bool) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
     let u64 = tk.t.u64_ty;
@@ -594,6 +678,9 @@ fn given_a_name(action: bool) -> (Tk, GlobalId) {
     let f_ty = tk.t.b.pi(&[x], u64);
     let value = tk.t.b.global(named);
     let kept = tk.define("kept", f_ty, value, Kind::Runs);
+    if action {
+        tk.action(kept);
+    }
     let apply = apply(&mut tk);
     let held = same_call(&mut tk, &|tk| {
         let (given, one) = (tk.t.b.global(kept), tk.lit(1));

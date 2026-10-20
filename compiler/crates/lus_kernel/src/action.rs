@@ -1,7 +1,9 @@
 //! Actions (rule 6 of `lang.md` 1.3). A definition is an action when it runs
 //! or is tracked and takes or gives a value used once, or when its body calls
-//! an action or binds a local with an address (2.10). A call of one is no term: it never reduces, and what it gives
-//! is a new value that only its result type speaks of. The signature carries
+//! an action or binds a local with an address (2.10). A body calls an action
+//! when it mentions one in a position that runs or is tracked. A call of one
+//! is no term: it never reduces, and what it gives is a new value that only
+//! its result type speaks of. The signature carries
 //! the table of actions, since evaluation reads it; the table is checked
 //! here, entry by entry, as the table of what may not end is.
 //!
@@ -23,7 +25,7 @@ use crate::{Kernel, Refusal, Why, class, ending, forms};
 /// Checks the entry of the global `id` in the table of actions
 /// (`Why::Actions`). The table is the least one closed under the rule: an
 /// entry is true when the type of its definition makes it an action, or when
-/// its body calls a true entry. So a cycle of definitions that call each
+/// its body mentions a true entry where it runs. So a cycle of definitions that call each
 /// other is a cycle of actions only when one of them has a reason of its
 /// own.
 pub fn check_action(
@@ -157,14 +159,35 @@ fn binds_cell_in(kernel: &Kernel, body: TermId) -> Result<bool, Refusal> {
     Ok(false)
 }
 
-/// The globals the body of `id` calls: each global that stands as the head
-/// of a call somewhere in the body. A declaration calls nothing.
+/// The globals the body of `id` mentions where it runs, as typing met
+/// them. A mention is enough and a call is not needed: `twice(f = boxed, n
+/// = a)` hands `boxed` to `twice`, which calls it (rule 6 of `lang.md` 1.3,
+/// as 2.8 reads what may not end). A mention runs unless it stands in an
+/// erased position (1.1): a type, an argument for a binder held at `0`, the
+/// value of a binding written `0`. The name of a definition given as a
+/// field of a constructor or a tuple is held there and runs nothing, as in
+/// an instance of a trait. A declaration has no body and mentions nothing.
 fn called_by(kernel: &Kernel, id: GlobalId) -> Result<BTreeSet<GlobalId>, Refusal> {
-    let store = kernel.store;
-    let mut called = BTreeSet::new();
-    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
-        return Ok(called);
+    let Some(mentions) = kernel.running_mentions.get(&id) else {
+        return Ok(BTreeSet::new());
     };
+    let held = match kernel.signature.global(id).and_then(|decl| decl.body) {
+        Some(body) => held_names(kernel, body)?,
+        None => BTreeSet::new(),
+    };
+    Ok(mentions
+        .iter()
+        .filter(|(_, term)| !held.contains(term))
+        .map(|(global, _)| *global)
+        .collect())
+}
+
+/// The bare names of globals that stand as fields of a constructor or of a
+/// tuple in `body`: each is held there.
+fn held_names(kernel: &Kernel, body: TermId) -> Result<BTreeSet<TermId>, Refusal> {
+    let store = kernel.store;
+    let signature = kernel.signature;
+    let mut held = BTreeSet::new();
     let mut seen: BTreeSet<TermId> = BTreeSet::new();
     let mut todo = vec![body];
     while let Some(at) = todo.pop() {
@@ -174,28 +197,25 @@ fn called_by(kernel: &Kernel, id: GlobalId) -> Result<BTreeSet<GlobalId>, Refusa
         let Some(term) = store.term(at) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
-        if let Term::App(head, _) = term
-            && let Some(Term::Global(callee)) = store.term(head)
-        {
-            called.insert(callee);
-        }
-        // The checker runs the term of a `const`: the body holds its value
-        // form only (`lang.md` 2.15).
-        if let Term::Const(_, form) = term {
-            todo.push(form);
-            continue;
-        }
-        let Some(parts) = ending::parts(store, kernel.signature, term) else {
+        let fields: &[TermId] = match term {
+            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+                store.terms(args)
+            }
+            Term::Tuple(_, fields) => store.terms(fields),
+            _ => &[],
+        };
+        held.extend(
+            fields
+                .iter()
+                .copied()
+                .filter(|&field| matches!(store.term(field), Some(Term::Global(_)))),
+        );
+        let Some(parts) = ending::parts(store, signature, term) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
-        todo.extend(
-            parts
-                .iter()
-                .filter(|part| part.edge != ending::Edge::Closed)
-                .map(|part| part.term),
-        );
+        todo.extend(parts.iter().map(|part| part.term));
     }
-    Ok(called)
+    Ok(held)
 }
 
 /// True when a part of `term`, typed already in `cx`, holds an action: a

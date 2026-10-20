@@ -369,6 +369,15 @@ pub struct Kernel<'a> {
     /// The decided holes whose goal was found a type once, over its own
     /// binders (`lang.md` 3): a goal that is one there is one at every site.
     pub(crate) goals: BTreeSet<lus_core::ids::DecidedId>,
+    /// The globals the body of each global mentions in a position that
+    /// runs or is tracked, as typing met them, each with the term that
+    /// names it. A mention of an action there makes the global one, a call
+    /// or not: `apply(act)` hands `act` to someone who calls it (rule 6 of
+    /// `lang.md` 1.3).
+    pub(crate) running_mentions: BTreeMap<GlobalId, BTreeSet<(GlobalId, TermId)>>,
+    /// How many terms under `const` are being typed. The checker runs them,
+    /// so what they mention is not in the body (`lang.md` 2.15).
+    pub(crate) in_const: u32,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -409,6 +418,8 @@ impl<'a> Kernel<'a> {
             readings: None,
             decided: BTreeSet::new(),
             goals: BTreeSet::new(),
+            running_mentions: BTreeMap::new(),
+            in_const: 0,
         }
     }
 
