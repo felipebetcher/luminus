@@ -15,7 +15,7 @@
 //! out first, and the test reads the type of a form, what a form is refused
 //! for, and the errors of the count.
 
-use lus_core::check::action::{fill_actions, global_is_action};
+use lus_core::check::action::fill_actions;
 use lus_core::check::erased::check_group;
 use lus_core::check::nosize::{NoPart, NoSize, SizeReason, Splits, no_size, splits};
 use lus_core::check::tokens::{Refused, form_type, form_type_owing};
@@ -382,7 +382,7 @@ impl World {
         let no_size =
             |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
         for id in (0..cx.signature().global_count()).map(GlobalId::new) {
-            ok(fill_actions(&mut cx, &[id], &mut info));
+            ok(fill_actions(&mut cx, &[id]));
             errors.extend(ok(check_group(
                 &mut cx,
                 &mut levels,
@@ -391,13 +391,14 @@ impl World {
                 &no_size,
             )));
         }
-        Checked { info, errors }
+        Checked { cx, errors }
     }
 }
 
 /// A world whose tables are worked out.
 struct Checked {
-    info: CheckInfo,
+    /// The context, whose signature holds the actions.
+    cx: Cx,
     errors: Vec<(GlobalId, Vec<CheckError>)>,
 }
 
@@ -684,7 +685,7 @@ fn a_local_with_an_address_is_written_read_and_ended_through_its_access() {
     checked.accepts(demo);
     // A definition that binds a local with an address is an action, though
     // its type takes and gives nothing used once (rule 6 of `lang.md` 1.3).
-    assert!(global_is_action(&checked.info, demo));
+    assert!(checked.cx.signature().is_action(demo));
 }
 
 #[test]
@@ -934,7 +935,7 @@ fn the_cell_of_a_local_stands_as_the_value_of_a_binding_only() {
     let no_size =
         |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
     for id in (0..bare.index()).map(GlobalId::new) {
-        ok(fill_actions(&mut cx, &[id], &mut info));
+        ok(fill_actions(&mut cx, &[id]));
         ok(check_group(
             &mut cx,
             &mut levels,
@@ -943,7 +944,7 @@ fn the_cell_of_a_local_stands_as_the_value_of_a_binding_only() {
             &no_size,
         ));
     }
-    ok(fill_actions(&mut cx, &[bare], &mut info));
+    ok(fill_actions(&mut cx, &[bare]));
     let counted = check_group(&mut cx, &mut levels, &mut info, &[bare], &no_size);
     assert_eq!(counted.err(), Some(CoreError::Malformed));
 }

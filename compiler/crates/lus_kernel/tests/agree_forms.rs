@@ -84,7 +84,7 @@ fn checker_says_with(fm: &mut Fm, id: GlobalId, marks: Marks) -> Result<(), Stri
         let no_size =
             |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
         for global in (0..cx.signature().global_count()).map(GlobalId::new) {
-            fill_actions(cx, &[global], &mut info).map_err(|error| format!("{error:?}"))?;
+            fill_actions(cx, &[global]).map_err(|error| format!("{error:?}"))?;
             let counted = check_group(cx, levels, &mut info, &[global], &no_size)
                 .map_err(|error| format!("{error:?}"))?;
             for (counted, errors) in counted {
