@@ -260,6 +260,12 @@ impl Lowering<'_> {
         let depth = self.scope.depth();
         let lay = self.constant_lay(leaves, depth, ty, origin)?;
         let results = self.leaves_of(leaves, depth, ty, origin)?;
+        // A value form is operands, and an array held in memory is a slot of
+        // a frame: a constant of more leaves than a value lists is past what
+        // the compiler lowers.
+        if self.holds_held(leaves, depth, ty, origin)? {
+            return Err(LowerError::TooLarge { origin });
+        }
 
         // The value is written into blocks of no function.
         let (mut w, _) = Walk::new(
