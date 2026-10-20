@@ -6574,6 +6574,67 @@
                 (ctor Init)
                 (arg
                   (name value))))))))))
+(def (pub) full_parts
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder content
+      (type
+        (call
+          (name Content)
+          (arg
+            (name T)))))
+    (binder full
+      (type
+        (call
+          (name Full)
+          (arg
+            (name content)))))
+    (result
+      (tuple_type
+        (binder value
+          (type
+            (mark 0
+              (name T))))
+        (binder filled
+          (type
+            (call
+              (name Filled)
+              (arg
+                (name value)))))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name content))
+              (arg
+                (call
+                  (ctor Init)
+                  (arg
+                    (name value)))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name full)
+            (branch
+              (ctor Full
+                (fields
+                  (field_pat
+                    (name filled))
+                  (field_pat value
+                    (name value))))
+              (block
+                (tail
+                  (tuple
+                    (arg
+                      (name filled))
+                    (arg
+                      (ctor Refl))
+                    (arg value
+                      (name value))))))))))))
 (def (pub) contents
   (function
     (binder T

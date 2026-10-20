@@ -7,7 +7,9 @@
 use lus_core::check::CheckInfo;
 use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Operation};
-use lus_core::term::{Binder, FixKind, LetData, SOME_VALUE, SortClass, Term, Unfold, Written};
+use lus_core::term::{
+    Binder, FixKind, LetData, PiClass, SOME_VALUE, SortClass, Term, Unfold, Written,
+};
 use lus_core::testing::{Arm, Builder, Prelude};
 use lus_kernel::conv::conv;
 use lus_kernel::eval::{eval, whnf};
@@ -2028,35 +2030,78 @@ fn index_at_an_address_that_is_no_cell_of_the_run_is_stuck_at_index() {
 
 // ---- what is tracked -------------------------------------------------------------
 
-/// `{ h = checker_heap(); g = spin(h); 7 }` with `spin = tracked function
-/// (t: Heap) -> Heap { spin(t) }` written in place, which typing read as
-/// tracked when `tracked` says so.
-fn spinning(tracked: bool) -> Result<Outcome, Why> {
+/// How the spinning function of [`spinning`] is given its kind.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Given {
+    /// Bound by `step: <kind> function (t: Heap) -> Heap = spin;`, then
+    /// called: `g = step(h)`.
+    Bound,
+    /// Given to `apply_step = function (h: Heap, step: <kind> function (t:
+    /// Heap) -> Heap) -> Heap { step(h) }`, a global: `g = apply_step(h,
+    /// spin)`.
+    Argument,
+}
+
+/// `{ h = checker_heap(); <the call of spin>; 7 }` with `spin = function
+/// (t: Heap) -> Heap { spin(t) }` written in place, given as a `tracked
+/// function` when `tracked` says so and as a function that runs otherwise.
+/// No typing runs before the evaluation.
+fn spinning(given: Given, tracked: bool) -> Result<Outcome, Why> {
     let mut fx = Fx::new();
     let heaps = heaps(&mut fx);
     let seven = fx.lit(7);
     let b = &mut fx.b;
-    // spin = function (t: Heap) -> Heap { spin(t) }: under t, then itself.
+    let class = if tracked {
+        PiClass::Tracked
+    } else {
+        PiClass::Computed
+    };
+    let taken = b.tracked("t", heaps.heap);
+    let step_ty = b.pi_of(&[taken], heaps.heap, class);
+    // apply_step = function (h: Heap, step: <step_ty>) -> Heap { step(h) }.
+    let h = b.tracked("h", heaps.heap);
+    let step = b.binder(Mark::Many, "step", step_ty);
+    let apply_ty = b.pi(&[h, step], heaps.heap);
+    let (head, arg) = (b.var(0), b.var(1));
+    let body = b.app(head, &[arg]);
+    let lam = b.lam(&[h, step], body);
+    let apply_step = b.define("apply_step", apply_ty, lam);
+    // spin = function (t: Heap) -> Heap { spin(t) }: under t, then itself,
+    // and the whole under `h`.
     let t = b.tracked("t", heaps.heap);
     let itself = b.var(0);
     let arg = b.var(1);
     let body = b.app(itself, &[arg]);
     let spin = b.fix("spin", &[t], heaps.heap, body, Unfold::Transparent);
-    // Under `h`.
-    let h = b.var(0);
-    let called = b.app(spin, &[h]);
-    let block = b.let_in("g", heaps.heap, called, seven);
+    let block = match given {
+        Given::Bound => {
+            // Under [h, step].
+            let (head, token) = (b.var(0), b.var(1));
+            let called = b.app(head, &[token]);
+            let block = b.let_in("g", heaps.heap, called, seven);
+            let name = b.name("step");
+            let binding = b.store.add_let(LetData {
+                name,
+                ty: step_ty,
+                written: Written::None,
+                value: spin,
+                body: block,
+            });
+            b.add(Term::Let(binding))
+        }
+        Given::Argument => {
+            // Under [h].
+            let head = b.global(apply_step);
+            let token = b.var(0);
+            let called = b.app(head, &[token, spin]);
+            b.let_in("g", heaps.heap, called, seven)
+        }
+    };
     let head = b.global(heaps.checker_heap);
     let opened = b.app(head, &[]);
     let term = b.let_in("h", heaps.heap, opened, block);
     let info = CheckInfo::default();
     let mut kernel = kernel(&fx.b, &info);
-    if tracked {
-        let global = kernel.global;
-        kernel
-            .tracked_functions
-            .push((global, spin, Context::new()));
-    }
     let ty = fx.word_value();
     strict::normalize_within(&mut kernel, &Context::new(), term, &ty, 10_000)
         .map_err(|refusal| refusal.why)
@@ -2066,18 +2111,24 @@ fn spinning(tracked: bool) -> Result<Outcome, Why> {
 fn a_call_of_a_tracked_local_function_gives_tokens_and_runs_nothing() {
     // `lang.md` 2.5, 2.8, 2.15: a tracked function emits no code, so a call
     // of one gives the tokens its type names, and it ends whatever it
-    // calls. Its body is not run: `spin` would turn for ever.
-    let outcome = spinning(true);
-    assert!(
-        matches!(&outcome, Ok(Outcome::Value(v)) if word_of(v) == Some(7)),
-        "{outcome:?}"
-    );
-    // A function that runs is run, and this one turns until the limit.
-    assert_eq!(spinning(false).err(), Some(Why::Limit));
+    // calls. Its body is not run: `spin` would turn for ever. A function
+    // written in place is of the kind of the type it is given as, a binding
+    // or a binder of a function declared anywhere, and nothing typed it
+    // first.
+    for given in [Given::Bound, Given::Argument] {
+        let outcome = spinning(given, true);
+        assert!(
+            matches!(&outcome, Ok(Outcome::Value(v)) if word_of(v) == Some(7)),
+            "{given:?}: {outcome:?}"
+        );
+        // A function that runs is run, and this one turns until the limit.
+        assert_eq!(spinning(given, false).err(), Some(Why::Limit), "{given:?}");
+    }
 }
 
-/// `{ done: 0 u64 = loop { puts(1) }; 7 }`, with the loop an action when
-/// `acts` says so.
+/// `{ done: 0 u64 = loop { puts(1) }; 7 }`, with `puts` an action when
+/// `acts` says so: the loop names it, so the loop is one too (rule 6 of
+/// `lang.md` 1.3).
 fn erased_loop(acts: bool) -> Result<Outcome, Why> {
     let mut fx = Fx::new();
     let word = fx.word();
@@ -2088,9 +2139,6 @@ fn erased_loop(acts: bool) -> Result<Outcome, Why> {
     let head = b.global(puts);
     let body = b.app(head, &[one]);
     let looping = b.fix_of_kind("loop", FixKind::Loop, &[], word, body, Unfold::Transparent);
-    let Some(Term::Fix(id)) = b.store.term(looping) else {
-        panic!("a loop is a fix");
-    };
     let name = b.name("done");
     let binding = b.store.add_let(LetData {
         name,
@@ -2100,11 +2148,11 @@ fn erased_loop(acts: bool) -> Result<Outcome, Why> {
         body: seven,
     });
     let term = b.add(Term::Let(binding));
+    if acts && fx.b.signature.set_action(puts).is_err() {
+        panic!("the signature holds `puts`");
+    }
     let info = CheckInfo::default();
     let mut kernel = kernel(&fx.b, &info);
-    if acts {
-        kernel.action_loops.insert(id);
-    }
     let ty = fx.word_value();
     strict::normalize(&mut kernel, &Context::new(), term, &ty).map_err(|refusal| refusal.why)
 }

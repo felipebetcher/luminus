@@ -175,9 +175,52 @@ struct Postponed {
     /// of the definition, because only there is it asked for and only there is
     /// every solution in.
     metas: Vec<MetaId>,
+    /// What its last try read, or `None` when it was not tried since it was
+    /// made or let go.
+    read: Option<Read>,
+}
+
+/// What one try of a waiting equation read of the state it ran in. The try is
+/// a function of that state: tried again while none of it changed, it gives
+/// the same answer, so it waits without being tried.
+#[derive(Clone)]
+struct Read {
+    /// The metas it asked for and found with no solution.
+    metas: Vec<MetaId>,
+    /// How many edges the graph of levels had.
+    edges: u32,
+    /// How many solutions had been taken back.
+    taken_back: u64,
+}
+
+impl Read {
+    /// Opens the reading of one try.
+    fn begin(cx: &Cx) {
+        cx.metas().begin_reading();
+    }
+
+    /// Closes it, with what it read.
+    fn end(cx: &Cx, levels: &LevelGraph) -> Read {
+        Read {
+            metas: cx.metas().end_reading(),
+            edges: levels.edge_count(),
+            taken_back: cx.metas().taken_back(),
+        }
+    }
 }
 
 impl Postponed {
+    /// Whether a try could answer otherwise than the last one: something it
+    /// read has changed since, or it was never tried.
+    fn may_answer_otherwise(&self, cx: &Cx, levels: &LevelGraph) -> bool {
+        let Some(read) = &self.read else {
+            return true;
+        };
+        read.edges != levels.edge_count()
+            || read.taken_back != cx.metas().taken_back()
+            || read.metas.iter().any(|&meta| cx.metas().is_solved(meta))
+    }
+
     /// Where its comparison stands. An equation is always tried again whole,
     /// so it is always tried in `Full` mode.
     fn conv_at(&self) -> ConvAt {
@@ -297,14 +340,23 @@ impl Unifier {
             right: right.clone(),
             defs: cx.save_defs(),
             metas: Vec::new(),
+            read: None,
         };
+        let mut equation = equation;
         self.made = None;
         let mut solver = Solver::new(&self.runtime);
-        let answer = convert(cx, levels, equation.conv_at(), left, right, &mut solver)?;
+        Read::begin(cx);
+        let answer = convert(cx, levels, equation.conv_at(), left, right, &mut solver);
+        let answer = answer.inspect_err(|_| {
+            let _ = Read::end(cx, levels);
+        })?;
         let solved = solver.solved;
         match answer {
-            Conv::Equal => {}
+            Conv::Equal => {
+                let _ = Read::end(cx, levels);
+            }
             Conv::Stuck(_) => {
+                equation.read = Some(Read::end(cx, levels));
                 self.made = Some(equation.mark);
                 self.postponed.push(equation);
             }
@@ -320,7 +372,10 @@ impl Unifier {
                     path,
                     under,
                 };
-                if waits_on_an_argument(cx, &equation.at, &found)? {
+                let waits = waits_on_an_argument(cx, &equation.at, &found);
+                let read = Read::end(cx, levels);
+                if waits? {
+                    equation.read = Some(read);
                     self.made = Some(equation.mark);
                     self.postponed.push(equation);
                 } else {
@@ -454,6 +509,9 @@ impl Unifier {
         for equation in &mut self.postponed {
             if equation.mark == mark {
                 equation.held = held;
+                // A held equation answers otherwise than a free one, so the
+                // next pass tries it again.
+                equation.read = None;
             }
         }
     }
@@ -535,16 +593,18 @@ impl Unifier {
             let mut failure = None;
             let waiting = std::mem::take(&mut self.postponed);
             let mut kept = Vec::with_capacity(waiting.len());
-            for equation in waiting {
+            for mut equation in waiting {
                 // Once one equation failed the definition is over, and the
-                // rest are left as they are.
-                if failure.is_some() {
+                // rest are left as they are. An equation none of whose reads
+                // changed would give the answer it gave, and waits as it is.
+                if failure.is_some() || !equation.may_answer_otherwise(cx, levels) {
                     kept.push(equation);
                     continue;
                 }
                 let held = equation.held;
                 let mut solver = Solver::new(&self.runtime);
                 let saved = cx.swap_defs(equation.defs.clone());
+                Read::begin(cx);
                 let answer = convert(
                     cx,
                     levels,
@@ -586,9 +646,13 @@ impl Unifier {
                         }
                     }
                 };
+                let read = Read::end(cx, levels);
                 let _ = cx.swap_defs(saved);
                 match decided {
-                    Ok(true) => kept.push(equation),
+                    Ok(true) => {
+                        equation.read = Some(read);
+                        kept.push(equation);
+                    }
                     Ok(false) => {}
                     Err(error) => failure = Some(error),
                 }
@@ -638,6 +702,7 @@ impl Unifier {
                     right,
                     defs: equation.defs.clone(),
                     metas: Vec::new(),
+                    read: None,
                 })
                 .collect();
             // They take the place the equation had, so the order of the

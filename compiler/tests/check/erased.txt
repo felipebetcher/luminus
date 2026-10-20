@@ -113,6 +113,7 @@ std/prelude.lus
   Filled: erased
   Solid: erased
   Full: erased
+  full_parts: erased
   contents: erased
   content_at: erased
   update: erased

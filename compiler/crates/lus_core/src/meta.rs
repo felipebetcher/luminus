@@ -3,6 +3,8 @@
 //! it to them. Unification is in `lus_elab`; the store is here because `force`
 //! needs to see through a solved meta.
 
+use std::cell::RefCell;
+
 use crate::error::CoreError;
 use crate::ids::{MetaId, Origin};
 use crate::value::Value;
@@ -48,6 +50,10 @@ pub struct MetaStore {
     /// goes up, so what was read of the solutions stays true while it stays
     /// the same.
     changes: u64,
+    /// While a reading is open, each meta found with no solution. What was
+    /// read stays true while none of them is solved and nothing is taken
+    /// back.
+    reads: RefCell<Option<Vec<MetaId>>>,
 }
 
 /// A point in the history of a [`MetaStore`], which the store can be taken
@@ -163,7 +169,28 @@ impl MetaStore {
     /// The solution of a meta, or `None` when it has none or there is no such
     /// meta.
     pub fn lookup(&self, meta: MetaId) -> Option<&Value> {
-        self.metas.get(meta.index() as usize)?.solution.as_ref()
+        let solution = self.metas.get(meta.index() as usize)?.solution.as_ref();
+        if solution.is_none()
+            && let Some(reads) = self.reads.borrow_mut().as_mut()
+        {
+            reads.push(meta);
+        }
+        solution
+    }
+
+    /// Opens a reading: from here on each meta asked for and found with no
+    /// solution is written down, until [`MetaStore::end_reading`].
+    pub fn begin_reading(&self) {
+        *self.reads.borrow_mut() = Some(Vec::new());
+    }
+
+    /// Closes the reading and gives the metas it found with no solution,
+    /// each once, oldest first.
+    pub fn end_reading(&self) -> Vec<MetaId> {
+        let mut found = self.reads.borrow_mut().take().unwrap_or_default();
+        found.sort();
+        found.dedup();
+        found
     }
 
     /// The type of a meta.
@@ -337,5 +364,24 @@ mod tests {
         assert!(store.is_solved(first));
         assert!(!store.is_solved(second));
         assert_eq!(store.count(), 2);
+    }
+
+    #[test]
+    fn a_reading_gives_the_metas_it_found_with_no_solution() {
+        let mut store = MetaStore::new();
+        let solved = store.fresh(a_type(), MetaMode::Erased, Origin::CHECKER);
+        let open = store.fresh(a_type(), MetaMode::Erased, Origin::CHECKER);
+        let other = store.fresh(a_type(), MetaMode::Erased, Origin::CHECKER);
+        assert_eq!(store.solve(solved, Value::var(Lvl(0))), Ok(()));
+        // Nothing is written down outside a reading.
+        assert!(!store.is_solved(other));
+        store.begin_reading();
+        assert!(store.lookup(open).is_none());
+        assert!(store.is_solved(solved));
+        assert!(!store.is_solved(open));
+        assert_eq!(store.end_reading(), vec![open]);
+        // A closed reading gives nothing more.
+        assert!(!store.is_solved(other));
+        assert_eq!(store.end_reading(), Vec::new());
     }
 }
