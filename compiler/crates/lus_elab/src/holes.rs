@@ -85,7 +85,7 @@ use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::closure::{Closure, Node, Reason};
 use lus_decide::contents::{self, ContentNames};
 use lus_decide::omega::{Decision, decide_within};
-use lus_decide::proof::{Reasons, Terms, curry, proof};
+use lus_decide::proof::{Reasons, Terms, closed_members, curry, evaluate, proof};
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
@@ -3022,8 +3022,10 @@ impl Decide<'_> {
     }
 
     /// The `Eq(Nat, a, b)` facts that the closure proves between two atoms of
-    /// a problem, each with the proof term that stands behind it. Between two
-    /// atoms of type `Int` the fact is an `Eq(Int, a, b)`.
+    /// a problem, then those between an atom and the closed value the
+    /// closure read modulo evaluation proves it is, each with the proof term
+    /// that stands behind it. Of an atom of type `Int` the fact is an
+    /// `Eq(Int, a, b)`.
     fn identified_atoms(
         &self,
         cx: &mut Cx,
@@ -3034,7 +3036,7 @@ impl Decide<'_> {
         // Every atom is compared: an equality the closure proves and that
         // is not read would let a counterexample break it (`lang.md` 3.1).
         let atoms = atoms_of(translated);
-        if atoms.len() < 2 {
+        if atoms.is_empty() {
             return Ok(Vec::new());
         }
         // As for an equality goal: read computed, and read everything again
@@ -3141,6 +3143,61 @@ impl Decide<'_> {
                 _ => continue,
             };
             found.push((term, equation(cx, of, a, b)));
+        }
+        // Then the atoms that are numbers: the closure is read modulo
+        // evaluation, and an atom it proves equal to a closed value is
+        // that value, in the order of the atoms (`lang.md` 3.1).
+        let deep = evaluate(
+            cx,
+            levels,
+            &mut run.locals,
+            &mut run.closure,
+            &mut run.terms,
+            &mut run.reasons,
+            run.depth,
+        )?;
+        for call in deep {
+            let shown = self.show(cx, scope, &call)?;
+            scope.note(format!(
+                "the value of `{shown}` goes deeper than the checker goes, so \
+                 it was not read as a number"
+            ));
+        }
+        let values = closed_members(cx, &mut run.closure, &run.terms)?;
+        for (at, node) in nodes.iter().enumerate() {
+            let Some(node) = *node else {
+                continue;
+            };
+            let Some(member) = run
+                .closure
+                .class(node)
+                .and_then(|class| values.get(&class).copied())
+            else {
+                continue;
+            };
+            let (Some((atom, is_int)), Some(value)) =
+                (atoms.get(at), run.terms.value(member).cloned())
+            else {
+                continue;
+            };
+            let of = match (is_int, &int) {
+                (false, _) => &nat,
+                (true, Some(int)) => int,
+                (true, None) => continue,
+            };
+            let made = proof(
+                cx,
+                &mut run.closure,
+                &run.terms,
+                &run.reasons,
+                node,
+                member,
+                run.depth,
+            )?;
+            let Some(term) = made else {
+                continue;
+            };
+            found.push((term, equation(cx, of, atom, &value)));
         }
         Ok((found, run.cut()))
     }
@@ -3504,7 +3561,7 @@ impl Decide<'_> {
             return Ok(None);
         };
         let atoms = atoms_of(&first);
-        let (added, cut) = match atoms.len() < 2 {
+        let (added, cut) = match atoms.is_empty() {
             true => (Vec::new(), false),
             false => self.atoms_reading(cx, levels, scope, &atoms, Terms::new())?,
         };

@@ -4665,7 +4665,30 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   scope, `Eq(nat(a), nat(b))` is one. An `int(x)` of a signed type counts as
   an atom of type `Int` here. The pairs are taken in the order of the number
   of `s`, then of `t`. The two atoms stay two unknowns, and the hypothesis is
-  the two facts of an `Eq`. The problem is then read again with them, and
+  the two facts of an `Eq`.
+
+  The same group then has the atoms that are values. For them the closure is
+  read modulo evaluation. A call whose arguments the closure proves equal to
+  terms written with a constructor or a literal is equal to the call on
+  those terms, by congruence. Where the call on them computes to a closed
+  value, the closure makes the call equal to that value. A closed value is
+  written with constructors and literals and names no local, and only the
+  call has to be closed: `length([x, 2])` is `2`. An argument is replaced
+  only at a position where 3.2 takes congruence, and a field `e.f` is a call
+  of one argument. What a call is made equal to is read again, so with `a`
+  equal to `[1, 2]` and `b` to `[3]`, `append(a, b)` is `[1, 2, 3]` and
+  `length(append(a, b))` is `3`. Then, for each atom of that reading, of
+  type `Nat` or of type `Int`, that the closure proves equal to a closed
+  value, `Eq(atom, k)` is a hypothesis, with `k` the first such value the
+  closure holds, in the order it met them. Its proof is the chain of the
+  closure: `cong` at each argument replaced, and `refl` of a call where the
+  call is its value by computation. They come after the pairs, in the order
+  of the number of the atom: with `Eq(p.items, [1, 2, 3, 4])` in scope,
+  `Eq(length(p.items), 4)` is one. Only this group reads the closure modulo
+  evaluation: a goal of 3.2 is brought to normal form before the closure
+  reads it.
+
+  The problem is then read again with the hypotheses of this group, and
   that reading is the problem.
 
   A hypothesis the checker makes is a term under the names in scope at the

@@ -41,6 +41,7 @@
 //! Nothing here is trusted. A term it builds has the type of its goal, and the
 //! checker reads it like any other term.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use lus_core::check::typing::{Locals, field_type_at, type_of_at};
@@ -1497,6 +1498,297 @@ fn family_binder(run: &Proofs<'_>) -> (Mark, Name, bool) {
         Some(binder) => (binder.mark_shim(), binder.name, binder.implicit),
         None => fallback,
     }
+}
+
+// ---- evaluation --------------------------------------------------------------
+
+/// Reads the closure modulo evaluation, for the atoms of a goal of 3.1
+/// (`lang.md` 3.1, "Hypotheses").
+///
+/// A call whose arguments the closure proves equal to values written with a
+/// constructor is that call on those values, by congruence. When the call on
+/// them computes to a closed value, the two are merged, with `refl` of the
+/// call as the reason: the call is its value by computation. So
+/// `length(p.items)` with `p.items` equal to `[1, 2, 3, 4]` is merged with
+/// `4`. An argument is replaced only where congruence is taken, and each
+/// call of the table is computed again only when more of its arguments are
+/// replaced, so the reading ends. What a merge gives a class is read again:
+/// `length(tail(items))` is `3` once `tail(items)` is `[2, 3, 4]`.
+///
+/// It gives back each call whose value went deeper than the checker goes:
+/// that call is not merged.
+pub fn evaluate(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    closure: &mut Closure,
+    terms: &mut Terms,
+    reasons: &mut Reasons,
+    depth: Lvl,
+) -> Result<Vec<Value>, CoreError> {
+    let mut deep = Vec::new();
+    if terms.depth() != Some(depth) {
+        return Ok(deep);
+    }
+    let eq = cx.signature().builtins().eq;
+    let Some((refl, arity)) = refl_of(cx, eq) else {
+        return Ok(deep);
+    };
+    // Only the calls the table holds now are computed. A node this reading
+    // makes is a call on values, or a closed value, and has no argument to
+    // replace.
+    let made = closure.count();
+    let mut tried = vec![0usize; made as usize];
+    let mut run = Currying {
+        cx,
+        levels,
+        locals,
+        depth,
+    };
+    loop {
+        let written = written_members(closure, terms);
+        let closed = closed_members(run.cx, closure, terms)?;
+        let mut merged = false;
+        for at in 0..made {
+            let node = Node(at);
+            let Some(value) = terms.value(node) else {
+                continue;
+            };
+            if is_written(value) {
+                continue;
+            }
+            let Some(class) = closure.class(node) else {
+                continue;
+            };
+            if closed.contains_key(&class) {
+                continue;
+            }
+            let Some((head, args)) = uncurry(closure, node) else {
+                continue;
+            };
+            let mut replaced = 0usize;
+            let mut with = Vec::with_capacity(args.len());
+            for (arg, congruent) in args {
+                let member = closure
+                    .class(arg)
+                    .and_then(|class| written.get(&class).copied());
+                let own = terms.value(arg).is_some_and(is_written);
+                match member {
+                    Some(member) if congruent && !own && member != arg => {
+                        with.push((member, congruent));
+                        replaced = replaced.saturating_add(1);
+                    }
+                    _ => with.push((arg, congruent)),
+                }
+            }
+            let Some(slot) = tried.get_mut(at as usize) else {
+                continue;
+            };
+            if replaced <= *slot {
+                continue;
+            }
+            *slot = replaced;
+            let Some(term) = call_term(run.cx, closure, terms, head, &with)? else {
+                continue;
+            };
+            let call = eval_at(run.cx, &fresh_env(depth), term, 0)?;
+            let result = match closed_value(run.cx, &call) {
+                Ok(Some(result)) => result,
+                Ok(None) => continue,
+                Err(CoreError::TooDeep) => {
+                    deep.push(call);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            // The call on the values, with each argument at the place and
+            // with the flag it has in the call it stands for, so that the
+            // closure merges the two by congruence.
+            let mut built = head;
+            for (arg, congruent) in &with {
+                built = closure.node(Shape::Apply {
+                    fun: built,
+                    arg: *arg,
+                    congruent: *congruent,
+                });
+            }
+            if built == Node::NONE {
+                continue;
+            }
+            if terms.at(built).is_none() {
+                let ty = run.type_term(term, 0)?;
+                terms.record(
+                    built,
+                    Known {
+                        value: call,
+                        term,
+                        ty,
+                    },
+                );
+            }
+            let (Some(term), Some(ty)) = (terms.term(built), terms.ty(built)) else {
+                continue;
+            };
+            let target = match run.node(closure, terms, &result, 0) {
+                Ok(target) => target,
+                Err(CoreError::TooDeep) => continue,
+                Err(error) => return Err(error),
+            };
+            if target == Node::NONE || closure.same(built, target) {
+                continue;
+            }
+            // `refl` of the call proves it equal to what it computes to.
+            let mut given = vec![ty];
+            for _ in 1..arity {
+                given.push(term);
+            }
+            let head = run.cx.store_mut().add(Term::Ctor(refl), Origin::CHECKER);
+            let given = run.cx.store_mut().add_terms(&given);
+            let same = run
+                .cx
+                .store_mut()
+                .add(Term::App(head, given), Origin::CHECKER);
+            let reason = u32::try_from(reasons.hypotheses.len()).unwrap_or(u32::MAX);
+            reasons.hypotheses.push(same);
+            closure.merge(built, target, Reason::Hypothesis(reason));
+            merged = true;
+        }
+        if !merged {
+            return Ok(deep);
+        }
+    }
+}
+
+/// For each class of the closure, the first node of it that is a closed
+/// value: written with a constructor or a literal, and naming no local.
+/// These are what [`evaluate`] reads an atom as.
+pub fn closed_members(
+    cx: &mut Cx,
+    closure: &mut Closure,
+    terms: &Terms,
+) -> Result<BTreeMap<Node, Node>, CoreError> {
+    let mut found = BTreeMap::new();
+    for at in 0..closure.count() {
+        let node = Node(at);
+        let Some(value) = terms.value(node) else {
+            continue;
+        };
+        if !is_written(value) {
+            continue;
+        }
+        let Some(class) = closure.class(node) else {
+            continue;
+        };
+        if found.contains_key(&class) {
+            continue;
+        }
+        match quote_at(cx, Lvl(0), value, QuoteMode::Folded, 0) {
+            Ok(_) => {
+                found.insert(class, node);
+            }
+            Err(CoreError::BadId) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(found)
+}
+
+/// For each class of the closure, the first node of it written with a
+/// constructor or a literal, closed or not: `[x, 2]` is one, and the length
+/// of it is closed.
+fn written_members(closure: &mut Closure, terms: &Terms) -> BTreeMap<Node, Node> {
+    let mut found = BTreeMap::new();
+    for at in 0..closure.count() {
+        let node = Node(at);
+        if !terms.value(node).is_some_and(is_written) {
+            continue;
+        }
+        if let Some(class) = closure.class(node) {
+            found.entry(class).or_insert(node);
+        }
+    }
+    found
+}
+
+/// Whether a value is written with a constructor or a literal at its head.
+fn is_written(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::Ctor(..) | Value::Tuple(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_)
+    )
+}
+
+/// The term of a call of the table on other arguments, in the scope of the
+/// table: the head applied to them, or the field of the one argument.
+fn call_term(
+    cx: &mut Cx,
+    closure: &Closure,
+    terms: &Terms,
+    head: Node,
+    args: &[(Node, bool)],
+) -> Result<Option<TermId>, CoreError> {
+    let Some(depth) = terms.depth() else {
+        return Ok(None);
+    };
+    let Some(Shape::Const(leaf)) = closure.shape(head) else {
+        return Ok(None);
+    };
+    let mut given = Vec::with_capacity(args.len());
+    for (arg, _) in args {
+        let Some(term) = terms.term(*arg) else {
+            return Ok(None);
+        };
+        given.push(term);
+    }
+    if let Some((number, name)) = terms.field_of(leaf) {
+        let [base] = given.as_slice() else {
+            return Ok(None);
+        };
+        let term = cx
+            .store_mut()
+            .add(Term::Proj(*base, number, name), Origin::CHECKER);
+        return Ok(Some(term));
+    }
+    let Some(value) = terms.head_value(leaf) else {
+        return Ok(None);
+    };
+    let value = value.clone();
+    let head = quote_at(cx, depth, &value, QuoteMode::Folded, 0)?;
+    let given = cx.store_mut().add_terms(&given);
+    Ok(Some(
+        cx.store_mut().add(Term::App(head, given), Origin::CHECKER),
+    ))
+}
+
+/// What a value computes to, when that is a closed value: its full normal
+/// form names no local and is written with a constructor or a literal. The
+/// calls it may take are counted, as [`computed`] counts them.
+fn closed_value(cx: &mut Cx, value: &Value) -> Result<Option<Value>, CoreError> {
+    let allowed = cx.work_left();
+    let before = cx.set_work(allowed.min(MAX_CALLS));
+    let normal = quote_at(cx, Lvl(0), value, QuoteMode::Unfolded, 0);
+    let spent = allowed.min(MAX_CALLS).saturating_sub(cx.work_left());
+    cx.set_work(match before {
+        u64::MAX => u64::MAX,
+        left => left.saturating_sub(spent),
+    });
+    let normal = match normal {
+        Ok(normal) => normal,
+        Err(CoreError::BadId) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let result = eval_at(cx, &Env::empty(), normal, 0)?;
+    let result = force_at_with(cx, result, 0, Unfolding::No)?;
+    Ok(is_written(&result).then_some(result))
+}
+
+/// An environment of one variable for each of `depth` binders.
+fn fresh_env(depth: Lvl) -> Env {
+    let mut env = Env::empty();
+    for at in 0..depth.0 {
+        env = env.push(Value::var(Lvl(at)));
+    }
+    env
 }
 
 #[cfg(test)]
