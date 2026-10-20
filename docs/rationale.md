@@ -33,13 +33,13 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 1.2 Where marks are written
 
-**Marks are inferred nowhere.** The class comes from the type, so there is nothing to infer, and a binding used once with no use is the usage error at the binding.
+**Marks are inferred nowhere.** The class comes from the type, so there is nothing to infer, and a binding used once with no use is the usage error at the binding. Rejected: marks written on signatures only, with those of bindings, loop states and scrutinees inferred by counting, the earlier rule, which leaves nothing to infer once the class is the type's.
 
-**`0` is written on an erased value of a type that is not `0`.** The type alone cannot say it. A forgotten `0` is not unsound: the binder is then named or found, and every call fails with an argument or a token that is missing, which the message names.
+**`0` is written on an erased value of a type that is not `0`.** The type alone cannot say it. A forgotten `0` is not unsound: the binder is then named or found, and every call fails with an argument or a token that is missing, which the message names. Rejected: `0` never written and a binder with no mark erased, the earlier rule, when 264 of the 445 marks of the library were `0`: with the class on the type, a binder with no mark has the class of its type.
 
 **A function is erased, is tracked, or runs, and its text says which.** The result and the binders say it in one place, so an "only works erased" error in a function that runs is reported where it stands. A tracked function is a kind of its own: `freeze` counts the token it takes and `nth` counts nothing, and one word for both would hide which. Rejected: the kind inferred for every definition, where a function that returns a `u64` and calls a lemma at runtime turns erased without a word, then its caller, and so on up to `main`. `0 function` says "erased" where the result is a bare `T`, as for `nth`.
 
-**A function with a binder known to be used once is never erased by a result of class `0`, and a `0 function` writes `0` on a token.** An erased function counts nothing, so a token it took would be taken where nothing is counted. In Verus a permission taken that way proved `false` (4.6).
+**A function with a binder known to be used once is never erased by a result of class `0`, and a `0 function` writes `0` on a token.** An erased function counts nothing, so a token it took would be taken where nothing is counted. In Verus a permission taken that way proved `false` (4.6). Rejected: a result of class `0` erasing the function whatever its binders, the earlier rule, under which such a function took its tokens where nothing is counted.
 
 **A function whose result is a type is erased whatever its binders are.** No code makes a type, so "it runs" says nothing of such a function, and reading it so made `Read = function (state: Holder) -> Type` an error on a binder that nothing could use. It gives a type and no proof, so mentioning a value used once proves nothing with it, which is what the rule above guards. It is the rule a `type` already has for its value parameters (2.3), and a type former written as a function is the same thing (2.5). Rejected: asking `0 function (state: 0 Holder) -> Type`, two marks that say what the result says already.
 
