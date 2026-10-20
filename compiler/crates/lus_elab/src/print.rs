@@ -8,25 +8,44 @@
 //! the whole path, `std.vec.Vec`, when another module the file reaches has
 //! the same last name.
 
+use std::collections::BTreeMap;
+
 use lus_core::ids::{GlobalId, TypeConId};
 use lus_core::print::ModulePaths;
 
-use crate::ctx::Ctx;
-use crate::session::ModuleId;
+use crate::ctx::{Ctx, TypeInfo};
+use crate::items::ItemRef;
+use crate::session::{ModuleId, Session};
 
 /// The module paths of the definitions a message of the module `here`
 /// mentions.
-pub struct ModulePrefixes<'c, 's> {
-    ctx: &'c Ctx<'s>,
+#[derive(Clone, Copy)]
+pub struct ModulePrefixes<'c> {
+    session: &'c Session,
     here: ModuleId,
+    items: &'c BTreeMap<GlobalId, ItemRef>,
+    types: &'c BTreeMap<TypeConId, TypeInfo>,
 }
 
-impl<'c, 's> ModulePrefixes<'c, 's> {
+impl<'c> ModulePrefixes<'c> {
     /// The paths as the module being elaborated reads them.
-    pub fn new(ctx: &'c Ctx<'s>) -> Self {
+    pub fn new(ctx: &'c Ctx<'_>) -> Self {
+        let (items, types) = ctx.module_tables();
+        ModulePrefixes::of(ctx.session(), ctx.module(), items, types)
+    }
+
+    /// The same from the tables of a context that is borrowed in parts.
+    pub fn of(
+        session: &'c Session,
+        here: ModuleId,
+        items: &'c BTreeMap<GlobalId, ItemRef>,
+        types: &'c BTreeMap<TypeConId, TypeInfo>,
+    ) -> Self {
         ModulePrefixes {
-            ctx,
-            here: ctx.module(),
+            session,
+            here,
+            items,
+            types,
         }
     }
 
@@ -36,7 +55,7 @@ impl<'c, 's> ModulePrefixes<'c, 's> {
         if module == self.here {
             return None;
         }
-        let session = self.ctx.session();
+        let session = self.session;
         let current = session.module(self.here)?;
         // A silent import is one of the two modules every file has in scope,
         // and their names are read bare in the file (`lang.md` 2.9).
@@ -63,14 +82,14 @@ impl<'c, 's> ModulePrefixes<'c, 's> {
     }
 }
 
-impl ModulePaths for ModulePrefixes<'_, '_> {
+impl ModulePaths for ModulePrefixes<'_> {
     fn of_global(&self, id: GlobalId) -> Option<String> {
-        let item = self.ctx.item_of_global(id)?;
+        let item = self.items.get(&id)?;
         self.prefix(item.module)
     }
 
     fn of_type_con(&self, id: TypeConId) -> Option<String> {
-        let module = self.ctx.type_info(id)?.module;
+        let module = self.types.get(&id)?.module;
         self.prefix(module)
     }
 }

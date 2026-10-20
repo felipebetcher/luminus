@@ -68,7 +68,7 @@ use lus_core::integer::{Integer, Sign, Width, integer_at, nat_keys};
 use lus_core::level::LevelGraph;
 use lus_core::nat::BigUint;
 use lus_core::objective::{Objective, Part, objective, objective_of};
-use lus_core::print::{PrintOptions, print_open_term};
+use lus_core::print::{Hooks, PrintOptions, print_open_term_hooked};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, Refutation};
@@ -295,6 +295,10 @@ pub struct Decide<'a> {
     /// What the holes decided before this one read of the scope, when it is
     /// kept.
     reads: Option<&'a crate::reads::Reads>,
+    /// The module each definition a goal mentions is written behind, as
+    /// every message writes it (`lang.md` 2.9). With none, every name is
+    /// bare.
+    modules: Option<crate::print::ModulePrefixes<'a>>,
 }
 
 /// What the steps of the contents read of one hypothesis, added to `read`:
@@ -402,7 +406,15 @@ impl<'a> Decide<'a> {
             budget: lus_decide::omega::BUDGET,
             by_origin: RefCell::new(Vec::new()),
             reads: None,
+            modules: None,
         }
+    }
+
+    /// The same solver, which writes a definition of another module behind
+    /// its module.
+    pub fn naming(mut self, modules: crate::print::ModulePrefixes<'a>) -> Decide<'a> {
+        self.modules = Some(modules);
+        self
     }
 
     /// The same solver, which keeps what it reads of the scope of a hole
@@ -4205,7 +4217,22 @@ impl Decide<'_> {
             Some(origin) => origin.clone(),
             None => self.text_of(name),
         };
-        print_open_term(cx.store(), cx.signature(), &text, &shown, term, options)
+        let hooks = match &self.modules {
+            Some(modules) => Hooks {
+                modules,
+                ..Hooks::none()
+            },
+            None => Hooks::none(),
+        };
+        print_open_term_hooked(
+            cx.store(),
+            cx.signature(),
+            &text,
+            &shown,
+            term,
+            options,
+            hooks,
+        )
     }
 
     /// An unknown as an error writes it: numbered from the first one of the

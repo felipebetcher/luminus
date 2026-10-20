@@ -2817,9 +2817,14 @@ impl<'s> Ctx<'s> {
                 hole_budget,
                 hole_reads,
                 texts,
+                session,
+                module,
+                items,
+                types,
                 ..
             } = self;
             let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+                .naming(crate::print::ModulePrefixes::of(session, *module, items, types))
                 .within(*hole_budget)
                 .keeping(hole_reads);
             let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
@@ -2883,9 +2888,14 @@ impl<'s> Ctx<'s> {
             hole_budget,
             hole_reads,
             texts,
+            session,
+            module,
+            items,
+            types,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+            .naming(crate::print::ModulePrefixes::of(session, *module, items, types))
             .within(*hole_budget)
             .keeping(hole_reads);
         let answered = holes.ask(cx, levels, closed, &site);
@@ -3455,9 +3465,14 @@ impl<'s> Ctx<'s> {
             hole_budget,
             hole_reads,
             texts,
+            session,
+            module,
+            items,
+            types,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+            .naming(crate::print::ModulePrefixes::of(session, *module, items, types))
             .within(*hole_budget)
             .keeping(hole_reads);
         Ok(holes.attempt(cx, levels, sites)?)
@@ -3531,9 +3546,14 @@ impl<'s> Ctx<'s> {
             hole_budget,
             hole_reads,
             texts,
+            session,
+            module,
+            items,
+            types,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+            .naming(crate::print::ModulePrefixes::of(session, *module, items, types))
             .within(*hole_budget)
             .keeping(hole_reads);
         let ended = unifier.decide(cx, levels, &mut holes);
@@ -3611,9 +3631,14 @@ impl<'s> Ctx<'s> {
             hole_budget,
             hole_reads,
             texts,
+            session,
+            module,
+            items,
+            types,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+            .naming(crate::print::ModulePrefixes::of(session, *module, items, types))
             .within(*hole_budget)
             .keeping(hole_reads);
         // The error may leave a `match` branch with what it defined still in
@@ -4038,6 +4063,17 @@ impl<'s> Ctx<'s> {
     }
 
     /// The item a global comes from.
+    /// The tables a message reads the module of a definition off
+    /// (`lang.md` 2.9).
+    pub fn module_tables(
+        &self,
+    ) -> (
+        &BTreeMap<GlobalId, ItemRef>,
+        &BTreeMap<TypeConId, TypeInfo>,
+    ) {
+        (&self.items, &self.types)
+    }
+
     pub fn item_of_global(&self, global: GlobalId) -> Option<ItemRef> {
         self.items.get(&global).copied()
     }
