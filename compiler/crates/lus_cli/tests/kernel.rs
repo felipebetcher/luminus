@@ -1336,6 +1336,24 @@ fn a_goal_waits_only_on_an_unknown_it_reads() {
     );
 }
 
+/// A content a call writes for an access is elaborated again with the call,
+/// after the record cut by a write is mended where the access is asked: the
+/// mend compares the cells with what the call writes, not with what an
+/// undone reading of it solved (`lang.md` 2.10).
+#[test]
+fn a_content_written_in_the_call_mends_the_record_it_asks() {
+    accepted_over_the_library(
+        "content_written_in_the_call",
+        "(Access, Ref) = std.memory;\n\
+         Point = type { Point(x: u64, y: u64) };\n\
+         touch = function (T: Type, at: Ref(T), v: 0 T, access: Access(at, v)) -> (access) { };\n\
+         poke = function (at: Ref(Point), p: 0 Point, access: Access(at, p)) -> (access: Access(at, _)) {\n\
+         \x20   mut at.y = 9;\n\
+         \x20   touch(at, v = .Point(x = p.x, y = 9));\n\
+         };\n",
+    );
+}
+
 /// The body of a function that calls itself is a function's body when the
 /// checker reads it with a fuel: a call in it that binds in front of its
 /// statement stands in code, not at the top level (`lang.md` 2.2 and 2.14).
