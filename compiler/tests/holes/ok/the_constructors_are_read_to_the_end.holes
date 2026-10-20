@@ -1,0 +1,34 @@
+hole compiler/tests/holes/ok/the_constructors_are_read_to_the_end/main.lus:20:5
+  goal Eq(a, b)
+  hypothesis same: Eq(Cons(0, wrap(60, a)), Cons(0, wrap(60, b)))
+  decided
+hole compiler/tests/holes/ok/the_constructors_are_read_to_the_end/main.lus:36:6
+  goal Eq(a, b)
+  hypothesis h0: Eq(x, Cons(0, y1))
+  hypothesis k0: Eq(x, Cons(0, z1))
+  hypothesis h1: Eq(y1, Cons(0, y2))
+  hypothesis k1: Eq(z1, Cons(0, z2))
+  hypothesis h2: Eq(y2, Cons(0, y3))
+  hypothesis k2: Eq(z2, Cons(0, z3))
+  hypothesis h3: Eq(y3, Cons(0, y4))
+  hypothesis k3: Eq(z3, Cons(0, z4))
+  hypothesis h4: Eq(y4, Cons(0, y5))
+  hypothesis k4: Eq(z4, Cons(0, z5))
+  hypothesis h5: Eq(y5, Cons(a, Nil))
+  hypothesis k5: Eq(z5, Cons(b, Nil))
+  decided
+hole compiler/tests/holes/ok/the_constructors_are_read_to_the_end/main.lus:36:9
+  goal Le(nat(a), nat(b))
+  hypothesis h0: Eq(x, Cons(0, y1))
+  hypothesis k0: Eq(x, Cons(0, z1))
+  hypothesis h1: Eq(y1, Cons(0, y2))
+  hypothesis k1: Eq(z1, Cons(0, z2))
+  hypothesis h2: Eq(y2, Cons(0, y3))
+  hypothesis k2: Eq(z2, Cons(0, z3))
+  hypothesis h3: Eq(y3, Cons(0, y4))
+  hypothesis k3: Eq(z3, Cons(0, z4))
+  hypothesis h4: Eq(y4, Cons(0, y5))
+  hypothesis k4: Eq(z4, Cons(0, z5))
+  hypothesis h5: Eq(y5, Cons(a, Nil))
+  hypothesis k5: Eq(z5, Cons(b, Nil))
+  decided

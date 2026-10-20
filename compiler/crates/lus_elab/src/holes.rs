@@ -4145,13 +4145,14 @@ impl Decide<'_> {
     }
 
     /// LUS9002 for a goal that a limit of its reading kept from being
-    /// decided: the goal the failure showed, and nothing that says the goal
-    /// does not hold (`lang.md` 3.1).
+    /// decided: the goal the failure showed, as a goal of 3.1 or as the two
+    /// sides of an equation, and nothing that says the goal does not hold
+    /// (`lang.md` 3.1).
     fn not_decided(&self, failed: &HoleError) -> Box<HoleError> {
         let data = failed
             .data
             .iter()
-            .filter(|(name, _)| *name == "goal")
+            .filter(|(name, _)| matches!(*name, "goal" | "left" | "right"))
             .cloned()
             .collect();
         Box::new(HoleError {
@@ -6308,13 +6309,44 @@ pub(crate) fn error_of(ctx: &mut Ctx, at: u32) -> Option<Diagnostic> {
 
 // ---- constructors ------------------------------------------------------------
 
-/// How many equations the constructors of one scope give. A program has a
-/// handful.
+/// How many equations between constructors one reading takes apart. A
+/// program has a handful. Each is taken apart once, and the rounds of the
+/// closure stop when one adds nothing, so this is the one bound on the work.
+/// A goal not proved where it bit is not decided (`lang.md` 3.2, LUS9002).
 const MAX_CONSTRUCTOR_STEPS: usize = 64;
 
-/// How many times the closure is read for two constructors that the
-/// hypotheses make equal.
-const MAX_CONSTRUCTOR_ROUNDS: u32 = 4;
+/// The note of a hole where [`MAX_CONSTRUCTOR_STEPS`] bit.
+fn constructors_cut() -> String {
+    format!(
+        "the fields of an equation between constructors were not read: a hole \
+         takes apart {MAX_CONSTRUCTOR_STEPS} such equations"
+    )
+}
+
+/// Whether two values were already taken apart as an equation, by this
+/// reading: what they give is in scope, or was left out for a reason that
+/// still holds.
+fn taken_apart(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    taken: &[(Value, Value)],
+    built: &Built,
+) -> Result<bool, CoreError> {
+    let at = ConvAt {
+        depth,
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    for (left, right) in taken {
+        if convert(cx, levels, at, left, &built.left, &mut NoSolving)?.is_equal()
+            && convert(cx, levels, at, right, &built.right, &mut NoSolving)?.is_equal()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 /// An equation between two values written with a constructor, with its
 /// proof.
@@ -6327,12 +6359,13 @@ struct Built {
 
 impl Scope {
     /// Forgets what was read of the facts, after one was added: the next
-    /// goal reads them all again.
+    /// goal reads them all again. The limits already met stay: the scope of
+    /// the hole and the steps of its constructors met them, and the next
+    /// reading reads more, not less (`lang.md` 3.1).
     fn read_again(&self) {
         *self.atoms.borrow_mut() = [None, None];
         *self.differ.borrow_mut() = None;
         *self.fixed.borrow_mut() = None;
-        self.notes.borrow_mut().clear();
     }
 }
 
@@ -6401,7 +6434,10 @@ impl Decide<'_> {
         }
         let mut added = false;
         let mut made = 0usize;
-        for _ in 0..MAX_CONSTRUCTOR_ROUNDS {
+        // A round reads every fact again, and a pair it took apart before
+        // gives nothing new.
+        let mut taken: Vec<(Value, Value)> = Vec::new();
+        loop {
             // The equations whose two sides are written with a constructor.
             let mut queue: Vec<Built> = Vec::new();
             // The sides written with a constructor of an equation whose
@@ -6457,10 +6493,15 @@ impl Decide<'_> {
             }
             let mut found: Vec<(Value, TermId, String)> = Vec::new();
             while let Some(built) = queue.pop() {
+                if taken_apart(cx, levels, scope.depth, &taken, &built)? {
+                    continue;
+                }
                 if made >= MAX_CONSTRUCTOR_STEPS {
+                    scope.note(constructors_cut());
                     break;
                 }
                 made = made.saturating_add(1);
+                taken.push((built.left.clone(), built.right.clone()));
                 self.constructor_step(cx, levels, scope, built, &mut queue, &mut found)?;
             }
             // A fact the scope has already is said once.
@@ -6510,9 +6551,14 @@ impl Decide<'_> {
                 scope.held = scope.held.saturating_add(1);
             }
             // What the new equations make equal is read in the next round.
-            if !new || made >= MAX_CONSTRUCTOR_STEPS {
+            // A round goes on only after a new fact, which a new step made,
+            // so the steps bound the rounds. Once they are all made, the
+            // next round only says whether a step was left.
+            if !new {
                 break;
             }
+            // The closure the next round reads holds the new facts.
+            scope.read_again();
         }
         Ok(added)
     }
@@ -6606,15 +6652,23 @@ impl Decide<'_> {
         }
         let mut done = BTreeSet::new();
         let mut made = 0usize;
-        for _ in 0..MAX_CONSTRUCTOR_ROUNDS {
+        let mut taken: Vec<(Value, Value)> = Vec::new();
+        // A round goes on only after a merge, which a new step made, so the
+        // steps bound the rounds.
+        loop {
             let mut queue: Vec<Built> = Vec::new();
             equal_pairs(cx, run, &lone, &nodes, &mut done, &mut queue)?;
             let mut found: Vec<(Value, TermId, String)> = Vec::new();
             while let Some(built) = queue.pop() {
+                if taken_apart(cx, levels, scope.depth, &taken, &built)? {
+                    continue;
+                }
                 if made >= MAX_CONSTRUCTOR_STEPS {
+                    scope.note(constructors_cut());
                     break;
                 }
                 made = made.saturating_add(1);
+                taken.push((built.left.clone(), built.right.clone()));
                 self.constructor_step(cx, levels, scope, built, &mut queue, &mut found)?;
             }
             let mut merged = false;

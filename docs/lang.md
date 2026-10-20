@@ -5318,6 +5318,10 @@ scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
 - Both hold of what the closure makes equal: where the hypotheses say
   `Eq(e, .Some(a))` and `Eq(e, .Some(b))`, the two values written with a
   constructor are equal, and their equation is read as a hypothesis is.
+  This is read again until it gives no new equation. The compiler takes
+  apart at most 64 equations between constructors for one reading, a limit
+  of the compiler and not of the language: a goal not proved where it bit
+  is LUS9002 with a note, as at a limit of 3.1, and never a difference.
 - Both are of a `type` with no index, and of no other term. `Nat` and `Int`
   are read by 3.1, which knows their constructors as numbers. A function
   call is not injective: `Eq(f(a), f(b))` says nothing of `a` and `b`.

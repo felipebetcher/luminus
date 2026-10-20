@@ -1,0 +1,22 @@
+// A hole takes apart 64 equations between constructors, a limit of the
+// compiler (lang.md 3.2). The goal is true, and the equation that proves it
+// is the 66th: the hole is not decided, with a note that says which limit
+// bit, and no difference shown (lang.md 3.1).
+
+(Nat, Eq, List) = std.prelude;
+
+// `n` zeros, and then `x`.
+wrap = function (n: Nat, x: u64) -> List(u64) {
+    match n {
+        .Zero { .Cons(x, .Nil) }
+        .Succ(m) { .Cons(0, self(m, x)) }
+    }
+};
+
+past_the_steps = function (
+    a: u64,
+    b: u64,
+    same: Eq(List.Cons(0, wrap(64, a)), List.Cons(0, wrap(64, b))),
+) -> Eq(a, b) {
+    _   //~ ERROR LUS9002
+};
