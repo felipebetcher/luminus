@@ -946,8 +946,9 @@ pub fn code_given(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<C
 
 /// Which binders of a global may hold a code address, read off its declared
 /// type under fresh variables: a binder in the program whose type is a
-/// function type that runs, or holds one (`lang.md` 2.5). A key is closed at
-/// every call already (`lang.md` 2.15), so it is not read. A global whose
+/// function type that runs, or holds one (`lang.md` 2.5). A key is one: it
+/// is closed at every call already (`lang.md` 2.15), but what it is given
+/// may hold an action, and the definition runs it. A global whose
 /// type is no function type has none, and neither has one whose type is of
 /// class `0`: a type former, an erased function and a tracked one hold
 /// every binder out of the program (`lang.md` 1.2), and a function value
@@ -986,8 +987,7 @@ fn code_binders(cx: &Cx, id: GlobalId, depth: u32) -> Result<Vec<bool>, CoreErro
         };
         let under = Lvl(base.0.saturating_add(count(types.len())));
         let locals = crate::class::Locals::Lookup(under, &lookup);
-        let holds =
-            in_program && !binder.key && crate::class::holds_code_address(cx, locals, &open.ty)?;
+        let holds = in_program && crate::class::holds_code_address(cx, locals, &open.ty)?;
         found.push(holds);
         types.push(open.ty);
     }
@@ -1018,9 +1018,23 @@ fn code_in(cx: &Cx, value: &Value, depth: u32) -> Result<Code, CoreError> {
         return Err(CoreError::TooDeep);
     }
     let next = depth.saturating_add(1);
-    // A definition that is no action is glued, and an action never is.
+    // A definition that is no action is glued, and an action never is. Its
+    // name is closed, since top-level names are no variables (`lang.md`
+    // 2.15). A function is its code address. Any other value holds what
+    // its value form holds: the name of a record of functions stands for
+    // the record, and holds the actions it holds.
     if matches!(value, Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty()) {
-        return Ok(Code::Closed);
+        let forced = force_at(cx, value.clone(), next)?;
+        if matches!(
+            forced,
+            Value::Lam(_) | Value::Unfold(UnfoldHead::Fix(..), ..)
+        ) {
+            return Ok(Code::Closed);
+        }
+        return Ok(match code_in(cx, &forced, next)? {
+            Code::Action => Code::Action,
+            Code::Closed | Code::Open => Code::Closed,
+        });
     }
     let runs = |body: TermId| -> Result<Code, CoreError> {
         let acts = |id: GlobalId| cx.signature.is_action(id);
