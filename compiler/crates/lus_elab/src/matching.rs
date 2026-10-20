@@ -1977,10 +1977,15 @@ fn left_out_under_as(ctx: &mut Ctx, left: &[(usize, Lvl)], as_name: Option<Ident
 
 /// The local a path term starts at and the numbers of the fields it goes
 /// through, the one nearest the root first. The term stands at `depth`.
-/// Whether a local is held at `0`: no variable of the program, no key in
-/// hand and no token (`lang.md` 1.2 and 2.10).
+/// Whether a local is held at `0`: marked so, or a binder that is no
+/// variable of the program, no key in hand and no token (`lang.md` 1.2 and
+/// 2.10). A binding is held as its value is, which its definition says.
 fn held_at_zero(local: &crate::ctx::Local) -> bool {
-    !local.in_hand && !local.in_program && !local.tracked
+    local.mark == Some(Mark::Erased)
+        || (matches!(local.kind, crate::ctx::LocalKind::Bound)
+            && !local.in_hand
+            && !local.in_program
+            && !local.tracked)
 }
 
 /// Whether a scrutinee is a path of a local held at `0`. Any other term

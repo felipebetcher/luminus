@@ -1315,3 +1315,23 @@ fn a_field_of_a_value_held_at_zero_is_not_in_hand() {
     });
     assert_eq!(matched, vec!["LUS4005".to_string()]);
 }
+
+/// A goal waits on an unknown only when it reads one: in itself, or in the
+/// type of a binder it mentions. A local whose type still holds an unknown
+/// holds back no goal that does not read it (`lang.md` 4.6).
+#[test]
+fn a_goal_waits_only_on_an_unknown_it_reads() {
+    accepted_over_the_library(
+        "goal_waits_on_what_it_reads",
+        "(Ref, Access) = std.memory;\n\
+         pick = function (T: * Type, n: u64) -> Option(T) { match n == 0 { .Yes { .None } .No { .None } } };\n\
+         take = function (o: u64, k: u64) -> u64 { k };\n\
+         get = function (v: Ref(u64), w: Ref(u64), same: Eq(v, w), x: 0 u64, access: Access(w, x), n: u64)\n\
+         \x20   -> (y: u64, access: Access(w, x)) {\n\
+         \x20   .Some(value = got) = pick(n) else { .None { (y = 0) } };\n\
+         \x20   y = v.deref;\n\
+         \x20   z = take(o = got, k = y);\n\
+         \x20   (y = z)\n\
+         };\n",
+    );
+}
