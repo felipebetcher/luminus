@@ -29,11 +29,12 @@
 //! machine has memory of its own for it (`memory`): the cell of a local with
 //! an address, an array in it, the cells the allocators of `memory.lus` make
 //! on the `Heap` of `checker_heap` (`heap`), and the reads and writes of
-//! `memory.lus`, whole and at an index. An address and a token are symbols: variables of
-//! the kernel's own, which no value form holds. A function that is tracked
-//! emits no code, so a call of one gives tokens and runs nothing. A read or
-//! a write at an address that is no cell of this memory is stuck at its
-//! extern.
+//! `memory.lus`, whole and at an index, at a cell or at the cell of a field
+//! or of an element inside one (`places`). A cell and a token are symbols:
+//! variables of the kernel's own, which no value form holds. A function that
+//! is tracked emits no code, so a call of one gives tokens and runs nothing.
+//! A read or a write at an address that is no cell of this memory is stuck
+//! at its extern.
 //!
 //! One step is one reduction: a function called on its arguments, a global
 //! unfolded, a `match` that takes a branch, a projection, a rule on literals.
@@ -62,6 +63,7 @@ use crate::{Kernel, Refusal, Why};
 
 mod cells;
 mod heap;
+mod places;
 
 /// How many steps one strict evaluation may take (`lang.md` 2.15). A `const`
 /// cut short there is refused with `Why::Limit`: a limit of the compiler, not
@@ -664,6 +666,15 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                     return Err(self.malformed(at));
                 };
                 let ty = self.lazy(&env, data.ty)?;
+                // The cut of an access by field is bound at the tuple type
+                // of what it gives, all tokens (`lang.md` 2.10).
+                let cut = matches!(store.term(data.value), Some(Term::Form(form))
+                    if matches!(store.form(form), Some(Form::Cut(_))));
+                if cut {
+                    self.tick()?;
+                    let tokens = self.tokens_of(&ty, at)?;
+                    return Ok(Next::Go(Control::Eval(data.body, env.push(tokens))));
+                }
                 // A call that is no term runs where it is written, whatever
                 // it gives (`lang.md` 2.15).
                 if !self.acts(data.value) && self.erased(data.written, data.ty, &ty)? {
@@ -743,7 +754,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                 Control::Eval(item, env)
             }
             Term::Form(id) => match store.form(id) {
-                Some(Form::Cell(_)) => return self.cell(at),
+                Some(Form::Cell(ty)) => return self.cell(ty, &env, at),
                 Some(Form::End(frame, _)) => return self.end(frame, &env, at),
                 Some(_) => Control::Return(self.lazy(&env, term)?),
                 None => return Err(self.malformed(at)),

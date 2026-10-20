@@ -1,18 +1,21 @@
 //! What the strict evaluator does with memory (`lang.md` 2.10, 2.15): the
 //! cell of a local with an address, the arrays `[a, b]` and `[e; n]`, the
-//! reads and the writes of `memory.lus`, whole and at an index, and the
-//! tokens a tracked function gives.
+//! reads and the writes of `memory.lus`, whole and at an index, at a cell or
+//! at a cell inside one (`places`), the address of an element `index` gives,
+//! and the tokens a tracked function gives.
 //!
 //! An array that runs is the list of its elements. In a cell it is one cell
 //! for each element, so a write at an index changes one of them.
 
 use lus_core::ids::{GlobalId, Origin, TermId};
 use lus_core::term::{Form, Range, Term};
+use num_bigint::BigUint;
 
+use super::places::Source;
 use super::{Control, Frame, Kind, Machine, Next, Stuck, address, discard};
 use crate::eval::{self, apart};
-use crate::memory::{Content, Fault};
-use crate::value::{Env, Value, ValueKind};
+use crate::memory::{Content, Fault, Whole};
+use crate::value::{Elim, Env, Value, ValueKind};
 use crate::{Refusal, Why, class};
 
 /// Where the arguments of a read or a write of `memory.lus` stand.
@@ -148,17 +151,19 @@ impl Machine<'_, '_, '_> {
         }
     }
 
-    /// The cell of a local (`lang.md` 2.10): its address, the access to it,
-    /// and its frame mark, three symbols. The cell is empty.
-    pub(super) fn cell(&mut self, at: Origin) -> Result<Next, Refusal> {
+    /// The cell of a local of the type `ty` (`lang.md` 2.10): its address,
+    /// the access to it, and its frame mark, three symbols. The cell is
+    /// empty, and keeps its type: a path inside it is read along it.
+    pub(super) fn cell(&mut self, ty: TermId, env: &Env, at: Origin) -> Result<Next, Refusal> {
         self.tick()?;
+        let ty = self.lazy(env, ty)?;
         let place = self.token(at)?;
         let access = self.token(at)?;
         let frame = self.token(at)?;
         let (Some(cell), Some(mark)) = (address(&place), address(&frame)) else {
             return Err(self.malformed(at));
         };
-        if let Err(fault) = self.memory.open(cell, mark) {
+        if let Err(fault) = self.memory.open(cell, mark, ty) {
             return self.fault(fault, at);
         }
         let parts = vec![place, access, frame];
@@ -233,32 +238,73 @@ impl Machine<'_, '_, '_> {
             };
             rest = next;
         }
-        Ok(Some(Content::Array(cells)))
+        Ok(Some(Content::Array(elem, cells)))
     }
 
-    /// The value a read at the type `ty` gives of `content`. `None` when a
-    /// cell of it holds nothing.
-    fn load(&mut self, ty: &Value, content: &Content) -> Result<Option<Value>, Refusal> {
-        let cells = match content {
+    /// The value a read gives of `content`: an array is the list of its
+    /// cells, and a record its fields made back into it. `None` when a cell
+    /// of it holds nothing.
+    fn load(&mut self, content: &Content) -> Result<Option<Value>, Refusal> {
+        let (elem, cells) = match content {
             Content::Empty => return Ok(None),
             Content::Value(value) => return Ok(Some(value.clone())),
-            Content::Array(cells) => cells,
-        };
-        let Some(elem) = self.element(ty)? else {
-            return Ok(None);
+            Content::Array(elem, cells) => (Some(elem), cells),
+            Content::Record(_, cells) => (None, cells),
         };
         let at = self.at;
         let mut items = Vec::with_capacity(cells.len());
         for cell in cells {
             eval::enter(self.kernel, at)?;
-            let item = self.load(&elem, cell);
+            let item = self.load(cell);
             eval::leave(self.kernel);
             match item? {
                 Some(item) => items.push(item),
                 None => return Ok(None),
             }
         }
-        self.list(&elem, items, at).map(Some)
+        match (content, elem) {
+            (_, Some(elem)) => self.list(elem, items, at).map(Some),
+            (Content::Record(Whole::Ctor(ctor, params), _), None) => {
+                self.spend(items.len() as u64)?;
+                let mut args = params.clone();
+                args.extend(items);
+                Ok(Some(Value::new(ValueKind::Ctor(*ctor, args))))
+            }
+            _ => {
+                self.spend(items.len() as u64)?;
+                Ok(Some(Value::new(ValueKind::Tuple(items))))
+            }
+        }
+    }
+
+    /// What `index` gives (`lang.md` 2.10): the address of the cell at `i`
+    /// of the array at `at`, `at_cell(at, nat(i))`, as its type says, and a
+    /// symbol for the equation. A call whose `i` is not below `n` owes what
+    /// it cannot meet, and stops at `index` (`lang.md` 2.15): it gives no
+    /// address past the end.
+    fn index(&mut self, id: GlobalId, args: &[Value], at: Origin) -> Result<Next, Refusal> {
+        let [elem, len, array, index, _] = args else {
+            return Err(self.kernel.refuse(at, Why::Arity));
+        };
+        let count = apart(self.kernel, |kernel| eval::whnf(kernel, len))?;
+        let (ValueKind::Nat(count), ValueKind::Integer(_, number)) = (count.kind(), index.kind())
+        else {
+            return Ok(Next::Stuck(self.waiting(id, args.to_vec())));
+        };
+        if BigUint::from(*number) >= *count {
+            return Ok(Next::Stuck(Stuck::Extern(id)));
+        }
+        let Some(at_cell) = self.kernel.signature.builtins().at_cell else {
+            return Err(self.malformed(at));
+        };
+        self.tick()?;
+        let nat = Value::new(ValueKind::Nat(BigUint::from(*number)));
+        let place = vec![elem.clone(), len.clone(), array.clone(), nat];
+        let cell = Value::new(ValueKind::Global(at_cell, vec![Elim::App(place)]));
+        let same = self.token(at)?;
+        Ok(Next::Go(Control::Return(Value::new(ValueKind::Tuple(
+            vec![cell, same],
+        )))))
     }
 
     /// Where the arguments of `id` stand, when it is a read or a write of
@@ -288,16 +334,21 @@ impl Machine<'_, '_, '_> {
         Some(shape)
     }
 
-    /// A read or a write of `memory.lus` at a cell of this memory: one load
-    /// or one store, and the tokens it gives. `None` when `id` is none of
-    /// them. At an address that is no cell of this memory the call is stuck
-    /// at its extern.
+    /// A read or a write of `memory.lus` at a cell of this memory, or at a
+    /// cell inside one: one load or one store, and the tokens it gives, or
+    /// what `index` gives. `None` when `id` is none of them. At an address
+    /// that is no cell of this memory the call is stuck at its extern. At a
+    /// path outside what the cell holds, and at a cell that is not full for
+    /// a read, the run stops (`lang.md` 2.10, 2.15).
     pub(super) fn memory_call(
         &mut self,
         id: GlobalId,
         args: &[Value],
         at: Origin,
     ) -> Result<Option<Next>, Refusal> {
+        if Some(id) == self.kernel.signature.builtins().index {
+            return self.index(id, args, at).map(Some);
+        }
         let Some(shape) = self.shape(id) else {
             return Ok(None);
         };
@@ -305,42 +356,63 @@ impl Machine<'_, '_, '_> {
         let (Some(ty), Some(place)) = (args.get(shape.ty), args.get(shape.at)) else {
             return Err(self.kernel.refuse(at, Why::Arity));
         };
-        let Some(cell) = address(place) else {
+        let Some(mut place) = self.place_of(place)? else {
             return stuck(self);
         };
-        let index = match shape.index {
-            None => None,
-            Some((len, index)) => {
-                let (Some(len), Some(index)) = (args.get(len), args.get(index)) else {
-                    return Err(self.kernel.refuse(at, Why::Arity));
-                };
-                let len = apart(self.kernel, |kernel| eval::whnf(kernel, len))?;
-                let ValueKind::Nat(len) = len.kind() else {
-                    return stuck(self);
-                };
-                let index = match index.kind() {
-                    ValueKind::Integer(_, index) => *index,
-                    _ => return stuck(self),
-                };
-                // An array no word counts is past the bound on the memory.
-                let len = u64::try_from(len).unwrap_or(u64::MAX);
-                Some((len, index))
+        if let Some((len, index)) = shape.index {
+            let (Some(len), Some(index)) = (args.get(len), args.get(index)) else {
+                return Err(self.kernel.refuse(at, Why::Arity));
+            };
+            let len = apart(self.kernel, |kernel| eval::whnf(kernel, len))?;
+            let ValueKind::Nat(len) = len.kind() else {
+                return stuck(self);
+            };
+            let index = match index.kind() {
+                ValueKind::Integer(_, index) => *index,
+                _ => return stuck(self),
+            };
+            // `inside` owes `Lt(nat(i), n)`.
+            if BigUint::from(index) >= *len {
+                return Ok(Some(Next::Stuck(Stuck::Other)));
             }
-        };
+            place.steps.push(Source::Element(index));
+        }
         self.tick()?;
+        let reached = match self.reach(&place)? {
+            Ok(reached) => reached,
+            Err(stuck) => return Ok(Some(Next::Stuck(stuck))),
+        };
+        let (cell, path) = (reached.cell, reached.path.as_slice());
+        // The cell of a field that mentions others is of the some-type of
+        // them and of the field (`lang.md` 2.10).
+        if let Some(mentioned) = &reached.mentioned
+            && !self.is_some_of(ty, mentioned.len())?
+        {
+            return Ok(Some(Next::Stuck(Stuck::Other)));
+        }
         let done = match shape.value {
             Some(value) => {
                 let Some(value) = args.get(value) else {
                     return Err(self.kernel.refuse(at, Why::Arity));
                 };
-                let Some(content) = self.content(ty, value)? else {
-                    return Ok(Some(Next::Stuck(self.head(value))));
+                // What such a cell holds is the value of the some-type
+                // written, the field.
+                let value = match (&reached.mentioned, value.kind()) {
+                    (None, _) => value.clone(),
+                    (Some(mentioned), ValueKind::Tuple(parts))
+                        if parts.len() == mentioned.len() + 1 =>
+                    {
+                        match parts.last() {
+                            Some(field) => field.clone(),
+                            None => return Err(self.malformed(at)),
+                        }
+                    }
+                    (Some(_), _) => return Ok(Some(Next::Stuck(self.head(value)))),
                 };
-                let old = match index {
-                    None => self.memory.put(cell, content),
-                    Some((len, index)) => self.memory.put_at(cell, len, index, content),
+                let Some(content) = self.content(&reached.ty, &value)? else {
+                    return Ok(Some(Next::Stuck(self.head(&value))));
                 };
-                match old {
+                match self.memory.put(cell, path, content) {
                     Ok(old) => {
                         let mut held = Vec::new();
                         old.values_into(&mut held);
@@ -352,23 +424,23 @@ impl Machine<'_, '_, '_> {
                 vec![self.token(at)?]
             }
             None => {
-                let content = match index {
-                    None => self.memory.get(cell).cloned(),
-                    Some((_, index)) => self.memory.get_at(cell, index),
-                };
-                let content = match content {
-                    Ok(content) => content,
+                let content = match self.memory.get(cell, path) {
+                    Ok(content) => content.clone(),
                     Err(fault) => return self.fault(fault, at).map(Some),
                 };
-                let Some(got) = self.load(ty, &content)? else {
+                let Some(got) = self.load(&content)? else {
                     return Ok(Some(Next::Stuck(Stuck::Other)));
                 };
+                let got = match &reached.mentioned {
+                    None => got,
+                    Some(mentioned) => {
+                        let mut parts = mentioned.clone();
+                        parts.push(got);
+                        Value::new(ValueKind::Tuple(parts))
+                    }
+                };
                 let access = if shape.moves {
-                    let emptied = match index {
-                        None => self.memory.put(cell, Content::Empty),
-                        Some((len, index)) => self.memory.put_at(cell, len, index, Content::Empty),
-                    };
-                    if let Err(fault) = emptied {
+                    if let Err(fault) = self.memory.put(cell, path, Content::Empty) {
                         return self.fault(fault, at).map(Some);
                     }
                     self.token(at)?
@@ -415,11 +487,17 @@ impl Machine<'_, '_, '_> {
         let ValueKind::Pi(_, closure, _) = ty.kind() else {
             return self.token(at);
         };
-        let result = apart(self.kernel, |kernel| {
-            let result = eval::open(kernel, closure, args, at)?;
-            eval::whnf(kernel, &result)
-        })?;
-        let ValueKind::TupleTy(telescope, _) = result.kind() else {
+        let result = apart(self.kernel, |kernel| eval::open(kernel, closure, args, at))?;
+        self.tokens_of(&result, at)
+    }
+
+    /// Tokens of the type `ty`: a token, or a tuple of them when `ty` is a
+    /// tuple type. It is what the cut of an access by field gives, bound at
+    /// the tuple type of its shell and its pieces (`lang.md` 2.10): nothing
+    /// of it is in the program.
+    pub(super) fn tokens_of(&mut self, ty: &Value, at: Origin) -> Result<Value, Refusal> {
+        let ty = apart(self.kernel, |kernel| eval::whnf(kernel, ty))?;
+        let ValueKind::TupleTy(telescope, _) = ty.kind() else {
             return self.token(at);
         };
         let count = eval::binders(self.kernel, telescope, at)?.len();

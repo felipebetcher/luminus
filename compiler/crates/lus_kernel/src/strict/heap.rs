@@ -115,15 +115,25 @@ impl Machine<'_, '_, '_> {
         let (Some(cell), Some(mark)) = (address(&place), address(&alloc)) else {
             return Err(self.malformed(at));
         };
-        let opened = self.memory.open(cell, mark).and_then(|()| match count {
+        // The cell keeps its type: an array of `count` cells for
+        // `alloc_array`.
+        let elem = &args[0];
+        let ty = match count {
+            None => elem.clone(),
+            Some(count) => Value::new(ValueKind::Array(
+                elem.clone(),
+                Value::new(ValueKind::Nat(count.into())),
+            )),
+        };
+        let opened = self.memory.open(cell, mark, ty).and_then(|()| match count {
             None => Ok(()),
             Some(count) => {
-                let count = usize::try_from(count).map_err(|_| Fault::Limit)?;
-                if u64::try_from(count).unwrap_or(u64::MAX) > crate::memory::MAX_SLOTS {
+                if count > crate::memory::MAX_SLOTS {
                     return Err(Fault::Limit);
                 }
-                let cells = Content::Array(vec![Content::Empty; count]);
-                self.memory.put(cell, cells).map(|_| ())
+                let count = usize::try_from(count).map_err(|_| Fault::Limit)?;
+                let cells = Content::Array(elem.clone(), vec![Content::Empty; count]);
+                self.memory.put(cell, &[], cells).map(|_| ())
             }
         });
         match opened {
