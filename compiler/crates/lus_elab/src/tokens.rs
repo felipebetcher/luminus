@@ -235,10 +235,38 @@ pub fn settle_statement(ctx: &mut Ctx, from: usize) -> Elab<()> {
 
 fn settle(ctx: &mut Ctx, from: usize, last: bool) -> Elab<()> {
     if ctx.requests_len() <= from {
+        if last {
+            crate::call::put_in_defaults(ctx, from)?;
+        }
         return Ok(());
     }
-    // Taking one token may fix what another request asks, so the requests
-    // that one candidate answers are taken until none is left.
+    take_unique(ctx, from)?;
+    // The propositions are asked after the tokens: a hypothesis fixes only
+    // what no token fixed (`lang.md` 2.3).
+    if !last {
+        return ask_all(ctx, from, Pass::Rest);
+    }
+    // A default goes in where its statement ends, once the tokens and the
+    // hypotheses fixed what they fix (`lang.md` 2.3). Where what waits is
+    // not answered without the defaults, it is asked again with them.
+    if !crate::call::defaults_wait(ctx, from) {
+        return ask_all(ctx, from, Pass::Last);
+    }
+    let checkpoint = ctx.checkpoint();
+    match ask_all(ctx, from, Pass::Last) {
+        Ok(()) => crate::call::put_in_defaults(ctx, from),
+        Err(_) => {
+            ctx.rewind(checkpoint);
+            crate::call::put_in_defaults(ctx, from)?;
+            take_unique(ctx, from)?;
+            ask_all(ctx, from, Pass::Last)
+        }
+    }
+}
+
+/// Takes the requests that one candidate answers. Taking one token may fix
+/// what another request asks, so they are taken until none is left.
+fn take_unique(ctx: &mut Ctx, from: usize) -> Elab<()> {
     loop {
         let mut taken = false;
         let batch = ctx.take_requests(from);
@@ -251,23 +279,38 @@ fn settle(ctx: &mut Ctx, from: usize, last: bool) -> Elab<()> {
             }
         }
         if !taken {
-            break;
+            return Ok(());
         }
     }
-    let pass = match last {
-        true => Pass::Last,
-        false => Pass::Rest,
-    };
-    // The propositions are asked after the tokens: a hypothesis fixes only
-    // what no token fixed (`lang.md` 2.3).
+}
+
+/// Asks every request made since `from`, the propositions last.
+fn ask_all(ctx: &mut Ctx, from: usize, pass: Pass) -> Elab<()> {
     let mut batch = ctx.take_requests(from);
     batch.sort_by_key(|request| request.proposition);
-    for (at, request) in batch.iter().enumerate() {
-        let later = batch.get(at.saturating_add(1)..).unwrap_or_default();
-        let rivals = rivals(ctx, request, later, from)?;
-        match ask(ctx, request, pass, rivals)? {
-            Asked::Taken => {}
-            Asked::Waits => ctx.push_request(request.clone()),
+    // Where the statement ends, a token whose type is stuck on an unknown is
+    // asked after the propositions: no token answers it, and a hypothesis
+    // may fix that unknown (`lang.md` 2.3).
+    let propositions = batch.iter().any(|request| request.proposition);
+    let mut stuck = Vec::new();
+    if pass == Pass::Last && propositions {
+        let mut now = Vec::with_capacity(batch.len());
+        for request in batch {
+            match (request.proposition, ctx.force(&request.ty)?) {
+                (false, Value::Flex(..)) => stuck.push(request),
+                _ => now.push(request),
+            }
+        }
+        batch = now;
+    }
+    for list in [batch, stuck] {
+        for (at, request) in list.iter().enumerate() {
+            let later = list.get(at.saturating_add(1)..).unwrap_or_default();
+            let rivals = rivals(ctx, request, later, from)?;
+            match ask(ctx, request, pass, rivals)? {
+                Asked::Taken => {}
+                Asked::Waits => ctx.push_request(request.clone()),
+            }
         }
     }
     Ok(())

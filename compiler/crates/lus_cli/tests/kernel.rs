@@ -1336,6 +1336,33 @@ fn a_goal_waits_only_on_an_unknown_it_reads() {
     );
 }
 
+/// The default of a binder goes in where the statement of its call ends,
+/// after the hypothesis that answers a proposition of the call fixed the
+/// binder: `k` makes `n` 5, and the default 0 is not taken (`lang.md` 2.3).
+#[test]
+fn a_hypothesis_fixes_a_binder_before_its_default() {
+    accepted_over_the_library(
+        "hypothesis_before_default",
+        "pub P = 0 type (n: Nat) { Mk };\n\
+         f = function (n: Nat = 0, h: P(n), x: u64) -> u64 { x };\n\
+         g = function (k: P(5), x: u64) -> u64 { f(x) };\n",
+    );
+}
+
+/// A token whose type is stuck on an unknown is asked after the
+/// propositions of its call: `s` fixes `b`, and `held` is then `Unit`
+/// (`lang.md` 2.3).
+#[test]
+fn a_token_stuck_on_an_unknown_waits_for_the_propositions() {
+    accepted_over_the_library(
+        "token_after_propositions",
+        "pub Q = 1 type { Q };\n\
+         pub Says = 0 type (b: Bool) { Mk };\n\
+         extern f5: function (b: Bool, held: tracked match b { .Yes { Q } .No { Unit } }, h: Says(b), x: u64) -> u64;\n\
+         by_hypothesis = function (s: Says(.No), x: u64) -> u64 { f5(x) };\n",
+    );
+}
+
 /// A content a call writes for an access is elaborated again with the call,
 /// after the record cut by a write is mended where the access is asked: the
 /// mend compares the cells with what the call writes, not with what an
