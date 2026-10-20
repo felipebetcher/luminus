@@ -655,11 +655,13 @@ impl<'a> Printer<'a> {
                 self.global_name(id);
                 self.out.push_str(".ref)");
             }
-            Form::ValueRef(value) => {
+            // The type rides along for the checkers, and the source wrote
+            // the value alone.
+            Form::ValueRef(_, value) => {
                 self.term(value, Place::Head, depth);
                 self.out.push_str(".ref");
             }
-            Form::ValueFrozen(value) => {
+            Form::ValueFrozen(_, value) => {
                 self.out.push_str("Frozen(");
                 self.term(value, Place::Head, depth);
                 self.out.push_str(".ref)");

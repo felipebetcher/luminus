@@ -43,9 +43,12 @@
 //! the runtime IR lists is held in memory: as a value it is one leaf, the
 //! address of a block of the frame that holds it, and [`Leaves::held_leaves`]
 //! says which leaves are such addresses. A record may hold one, since its
-//! fields are its leaves in a row. A variant may not: a constructor's
-//! leaves are laid out by the variant itself, which would hold the address
-//! where the layout holds the array.
+//! fields are its leaves in a row. A type of two constructors or more one
+//! of which holds one is held whole: its value is one address too, of a
+//! block that holds its tag and the fields of its constructor as the layout
+//! says. Its place in memory is a variant of its own, made from every leaf
+//! of each constructor in memory, the arrays unrolled, which no value holds
+//! in registers ([`MemoryVariant`]).
 //!
 //! **Declared types** (`lang.md` 2.2 and 5). A declared type of class `*` or
 //! `1` has the layout the backend's table gives it. `Ref`, `Array` and
@@ -206,6 +209,19 @@ pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
     lus_core::layout::declared(cx, id).is_some()
 }
 
+/// The place in memory of a type of two constructors or more that holds an
+/// array held in memory, which is held whole (`lang.md` 5): a variant whose
+/// constructors list every leaf they hold in memory.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MemoryVariant {
+    /// The variant of the same constructors with no field, whose value is
+    /// the tag: a load of it at the address of the block reads the tag.
+    pub tag: VariantId,
+    /// What each field that exists of each constructor holds in memory, in
+    /// order.
+    pub ctors: Vec<Vec<Lay>>,
+}
+
 /// A variant as it is kept: its former, then each constructor with its
 /// leaves.
 type VariantEntry = (TypeConId, Vec<(CtorId, Vec<Ty>)>);
@@ -239,6 +255,10 @@ pub struct Leaves {
     indices: BTreeMap<TypeKey, Vec<Option<u32>>>,
     /// Every variant made, by what it is made of.
     variants: BTreeMap<VariantEntry, VariantId>,
+    /// Every variant made for a type held whole in memory, by what it is
+    /// made of, and what each is.
+    memory: BTreeMap<VariantEntry, VariantId>,
+    in_memory: BTreeMap<VariantId, MemoryVariant>,
     /// Every struct made, by what it is made of.
     structs: BTreeMap<StructEntry, LayoutId>,
     /// The records and variants whose leaves are being computed, outermost
@@ -516,6 +536,12 @@ impl Leaves {
         let mut ask = Ask { cx, levels, names };
         self.stack.clear();
         self.walk::<AskHeld>(&mut ask, depth, ty)
+    }
+
+    /// What a variant made for a type held whole in memory is, or `None` for
+    /// any other variant.
+    pub fn memory_variant(&self, id: VariantId) -> Option<&MemoryVariant> {
+        self.in_memory.get(&id)
     }
 
     /// The layout of the cell behind a `Ref(T)` under `depth` variables:
@@ -894,6 +920,105 @@ impl Leaves {
         Ok(out)
     }
 
+    /// Whether a field of a constructor holds an array held in memory.
+    fn holds_held(
+        &mut self,
+        ask: &mut Ask<'_>,
+        depth: Lvl,
+        ctors: &[(CtorId, Vec<Field>)],
+    ) -> Result<bool, LeafError> {
+        for (_, fields) in ctors {
+            let held = self.members::<AskHeld>(ask, depth, fields)?;
+            if held.into_iter().flatten().flatten().any(|one| one) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The variant in memory of a type held whole, made the first time a
+    /// type of this former with these leaves in memory is asked for, with
+    /// the variant of its tag beside it.
+    fn make_memory_variant(
+        &mut self,
+        ask: &mut Ask<'_>,
+        depth: Lvl,
+        former: TypeConId,
+        ctors: Vec<(CtorId, Vec<Field>)>,
+    ) -> Result<VariantId, LeafError> {
+        let mut found = Vec::with_capacity(ctors.len());
+        let mut lays = Vec::with_capacity(ctors.len());
+        for (ctor, fields) in ctors {
+            let members = self.members::<AskLay>(ask, depth, &fields)?;
+            let own: Vec<Lay> = members.into_iter().flatten().collect();
+            let mut leaves = Vec::new();
+            for lay in &own {
+                self.memory_leaves(lay, &mut leaves, 0)?;
+            }
+            found.push((ctor, leaves));
+            lays.push(own);
+        }
+        let entry = (former, found);
+        if let Some(id) = self.memory.get(&entry) {
+            return Ok(*id);
+        }
+        let base = rewrite(&former_text(ask, former)?);
+        let mut defs = Vec::with_capacity(entry.1.len());
+        let mut tags = Vec::with_capacity(entry.1.len());
+        for (ctor, leaves) in &entry.1 {
+            let decl = ask.cx.signature().ctor(*ctor).ok_or(CoreError::BadId)?;
+            let name = rewrite(&(ask.names)(decl.name));
+            tags.push(CtorDef {
+                name: name.clone(),
+                fields: Vec::new(),
+            });
+            defs.push(CtorDef {
+                name,
+                fields: leaves.clone(),
+            });
+        }
+        let name = self.free_name(&format!("{base}_held"));
+        let id = self.builder.variant(&name, defs)?;
+        let name = self.free_name(&format!("{base}_tag"));
+        let tag = self.builder.variant(&name, tags)?;
+        self.memory.insert(entry, id);
+        self.in_memory
+            .insert(id, MemoryVariant { tag, ctors: lays });
+        Ok(id)
+    }
+
+    /// Every leaf of what a place of this layout holds, in order, an array
+    /// unrolled: the leaves of a constructor in memory.
+    fn memory_leaves(&self, lay: &Lay, out: &mut Vec<Ty>, rec: usize) -> Result<(), LeafError> {
+        if rec >= MAX_NESTING {
+            return Err(LeafError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        match lay {
+            Lay::Leaf(ty) => out.push(*ty),
+            Lay::Unaligned(of) => self.memory_leaves(of, out, next)?,
+            Lay::Struct(id) => {
+                let fields = self
+                    .builder
+                    .program()
+                    .layout(*id)
+                    .map(|def| def.fields.clone())
+                    .ok_or(LeafError::Internal("a struct the program does not hold"))?;
+                for field in &fields {
+                    self.memory_leaves(field, out, next)?;
+                }
+            }
+            Lay::Array { of, count } => {
+                let mut one = Vec::new();
+                self.memory_leaves(of, &mut one, next)?;
+                for _ in 0..*count {
+                    out.extend_from_slice(&one);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The variant of a type of two constructors or more, made the first time
     /// a type of this former with these leaves is asked for.
     fn make_variant(
@@ -1096,15 +1221,13 @@ impl Answer for AskLeaves {
         former: TypeConId,
         ctors: Vec<(CtorId, Vec<Field>)>,
     ) -> Result<Vec<Ty>, LeafError> {
+        // The variant lays its leaves out itself, so one that holds a held
+        // array is held whole: its value is the address of its block.
+        if table.holds_held(ask, depth, &ctors)? {
+            return Ok(vec![Ty::Ptr]);
+        }
         let mut found = Vec::with_capacity(ctors.len());
         for (ctor, fields) in ctors {
-            // The variant lays its leaves out itself, so the address of a held
-            // array would stand where the layout holds the array: a value of
-            // it is past what the compiler lowers.
-            let held = table.members::<AskHeld>(ask, depth, &fields)?;
-            if held.into_iter().flatten().flatten().any(|one| one) {
-                return Err(LeafError::TooMany);
-            }
             let members = table.members::<AskLeaves>(ask, depth, &fields)?;
             found.push((ctor, members.into_iter().flatten().flatten().collect()));
         }
@@ -1165,7 +1288,8 @@ impl Answer for AskLay {
         }
     }
 
-    /// A variant is one leaf, which its leaves make.
+    /// A variant is one leaf, which its leaves make; one held whole is the
+    /// variant of its leaves in memory.
     fn variant(
         table: &mut Leaves,
         ask: &mut Ask<'_>,
@@ -1173,6 +1297,10 @@ impl Answer for AskLay {
         former: TypeConId,
         ctors: Vec<(CtorId, Vec<Field>)>,
     ) -> Result<Lay, LeafError> {
+        if table.holds_held(ask, depth, &ctors)? {
+            let id = table.make_memory_variant(ask, depth, former, ctors)?;
+            return Ok(Lay::Leaf(Ty::Variant(id)));
+        }
         match AskLeaves::variant(table, ask, depth, former, ctors)?.as_slice() {
             [one] => Ok(Lay::Leaf(*one)),
             _ => Err(LeafError::Internal("a variant is not one leaf")),
@@ -1302,15 +1430,16 @@ impl Answer for AskHeld {
         Ok(members.into_iter().flatten().flatten().collect())
     }
 
-    /// A variant is one leaf, and holds no held array.
+    /// A variant is one leaf, the address of its block when it is held
+    /// whole.
     fn variant(
-        _: &mut Leaves,
-        _: &mut Ask<'_>,
-        _: Lvl,
+        table: &mut Leaves,
+        ask: &mut Ask<'_>,
+        depth: Lvl,
         _: TypeConId,
-        _: Vec<(CtorId, Vec<Field>)>,
+        ctors: Vec<(CtorId, Vec<Field>)>,
     ) -> Result<Vec<bool>, LeafError> {
-        Ok(vec![false])
+        Ok(vec![table.holds_held(ask, depth, &ctors)?])
     }
 }
 

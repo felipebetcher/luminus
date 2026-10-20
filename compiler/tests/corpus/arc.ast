@@ -3183,6 +3183,12 @@
             (name NoMask)
             (arg
               (name T)))))
+      (binder objective
+        (type
+          (call
+            (name Objective)
+            (arg
+              (name T)))))
       (binder above
         (type
           (call
@@ -3466,6 +3472,12 @@
           (name NoMask)
           (arg
             (name T)))))
+    (binder objective
+      (type
+        (call
+          (name Objective)
+          (arg
+            (name T)))))
     (binder above
       (type
         (call
@@ -3624,6 +3636,12 @@
         (type
           (mark *
             (type))))
+      (binder objective
+        (type
+          (call
+            (name Objective)
+            (arg
+              (name T)))))
       (binder block
         (type
           (mark 0
@@ -4114,6 +4132,12 @@
       (type
         (mark *
           (type))))
+    (binder objective
+      (type
+        (call
+          (name Objective)
+          (arg
+            (name T)))))
     (binder value
       (type
         (mark 0
@@ -4461,6 +4485,12 @@
         (type
           (mark *
             (type))))
+      (binder objective
+        (type
+          (call
+            (name Objective)
+            (arg
+              (name T)))))
       (binder block
         (type
           (mark 0
@@ -4768,6 +4798,12 @@
         (type
           (mark *
             (type))))
+      (binder objective
+        (type
+          (call
+            (name Objective)
+            (arg
+              (name T)))))
       (binder block
         (type
           (mark 0
@@ -5416,6 +5452,12 @@
         (type
           (mark *
             (type))))
+      (binder objective
+        (type
+          (call
+            (name Objective)
+            (arg
+              (name T)))))
       (binder block
         (type
           (mark 0
@@ -5685,6 +5727,12 @@
       (type
         (mark *
           (type))))
+    (binder objective
+      (type
+        (call
+          (name Objective)
+          (arg
+            (name T)))))
     (binder value
       (type
         (mark 0

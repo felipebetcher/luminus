@@ -112,6 +112,9 @@ pub enum K {
     Sequential,
     /// `kind`, a parameter of the function.
     Param,
+    /// `pick(flag)`: `.Local` where `flag` is `.yes`, `.Atomic` where it is
+    /// `.no`.
+    Picked,
 }
 
 /// One statement of a block. Each one that gives a value binds `v`, and an
@@ -167,6 +170,7 @@ pub struct At {
     store: GlobalId,
     resolve: GlobalId,
     work: GlobalId,
+    pick: GlobalId,
 }
 
 impl At {
@@ -206,6 +210,7 @@ impl At {
             store: opened,
             resolve: opened,
             work: opened,
+            pick: opened,
         };
 
         // extern open: tracked function (kind: Kind) -> Opened(zero, kind,
@@ -238,6 +243,24 @@ impl At {
         at.store = at.runs("store", &["at", "value"]);
         at.resolve = at.runs("resolve", &["value"]);
         at.work = at.runs("work", &["a"]);
+
+        // pick = 0 function (b: Bool) -> Kind {
+        //     match b { .yes { .Local } .no { .Atomic } }
+        // };
+        let boolean = at.m.fx.boolean;
+        let bool_ty = at.m.fx.b.type_con(boolean);
+        let b = at.m.fx.many("b", bool_ty);
+        let kind_ty = at.m.fx.b.type_con(kind);
+        let ty = at.m.fx.b.pi(&[b], kind_ty);
+        let scrutinee = at.m.fx.var(0);
+        let motive = at.m.fx.b.type_con(kind);
+        let (yes, no) = (at.m.fx.ctor(local), at.m.fx.ctor(atomic));
+        let branches = [(at.m.fx.yes, yes), (at.m.fx.no, no)];
+        let matched = at.m.fx.b.match_on(scrutinee, boolean, motive, &branches);
+        let bool_ty = at.m.fx.b.type_con(boolean);
+        let body = at.m.fx.with_eq(matched, bool_ty);
+        let value = at.m.fx.b.lam(&[b], body);
+        at.pick = at.m.fx.define("pick", ty, value, true);
 
         let builtins = at.m.fx.b.signature.builtins_mut();
         builtins.opened = Some(opened);
@@ -294,6 +317,10 @@ impl At {
             K::Local => self.m.fx.ctor(self.local),
             K::Sequential => self.m.fx.ctor(self.sequential),
             K::Param => blk.var(&mut self.m, "kind"),
+            K::Picked => {
+                let flag = blk.var(&mut self.m, "flag");
+                self.m.fx.call(self.pick, &[flag])
+            }
         }
     }
 
@@ -415,6 +442,44 @@ impl At {
         };
         let f = self.m.func("f", &params, result, body);
         // It calls an action or holds a token, so it is one.
+        self.action(f);
+        self.m.case(f)
+    }
+}
+
+impl At {
+    /// `f = function (cell: u64, flag: Bool) -> u64 { v = match flag { .yes
+    /// { yes } .no { no } }; cell }`, with `stmts` then `cell` in the branch
+    /// `on_yes` names and `cell` alone in the other, and the statement of
+    /// the number `fault` at `HERE`.
+    fn branched(mut self, on_yes: bool, stmts: &[Stmt], fault: Option<usize>) -> Case {
+        let names = ["cell", "flag"];
+        let word = self.m.word();
+        let cell = self.m.fx.many("cell", word);
+        let boolean = self.m.fx.boolean;
+        let bool_ty = self.m.fx.b.type_con(boolean);
+        let flag = self.m.fx.many("flag", bool_ty);
+        let mut blk = Blk::new(&names);
+        for (number, &stmt) in stmts.iter().enumerate() {
+            self.stmt(&mut blk, stmt, fault == Some(number));
+        }
+        let tail = blk.var(&mut self.m, "cell");
+        let taken = blk.finish(&mut self.m, tail);
+        let left = Blk::new(&names).var(&mut self.m, "cell");
+        let (yes, no) = if on_yes { (taken, left) } else { (left, taken) };
+        let scrutinee = Blk::new(&names).var(&mut self.m, "flag");
+        let motive = self.m.word();
+        let branches = [(self.m.fx.yes, yes), (self.m.fx.no, no)];
+        let matched = self.m.fx.b.match_on(scrutinee, boolean, motive, &branches);
+        let bool_ty = self.m.fx.b.type_con(boolean);
+        let value = self.m.fx.with_eq(matched, bool_ty);
+        let mut outer = Blk::new(&names);
+        let word = self.m.word();
+        outer.bind("v", Written::None, word, value);
+        let tail = outer.var(&mut self.m, "cell");
+        let body = outer.finish(&mut self.m, tail);
+        let result = self.m.word();
+        let f = self.m.func("f", &[cell, flag], result, body);
         self.action(f);
         self.m.case(f)
     }
@@ -617,4 +682,21 @@ fn what_runs_before_the_open_is_not_under_the_invariant() {
         Stmt::Close(K::Atomic, "key"),
     ];
     plain(&stmts, None).accepted();
+}
+
+/// A branch reads what its `match` refines: under `.yes` the kind is
+/// `pick(.yes)`, `.Local`, whose `Opened` is held across two instructions,
+/// and under `.no` it is `.Atomic`, which admits one (`lang.md` 2.6, 4.8).
+#[test]
+fn the_kind_of_an_opened_is_read_where_a_branch_refines_it() {
+    let stmts = [
+        Stmt::Open(K::Picked, "key"),
+        Stmt::Load,
+        Stmt::Store,
+        Stmt::Close(K::Picked, "key"),
+    ];
+    At::new().branched(true, &stmts, None).accepted();
+    At::new()
+        .branched(false, &stmts, Some(2))
+        .refused(Why::Atomic);
 }

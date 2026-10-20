@@ -185,14 +185,18 @@ fn the_address_of_a_constant_is_a_value_form_and_comes_with_its_fact() {
 fn the_address_of_a_closed_value_is_a_value_form_and_comes_with_its_fact() {
     let mut fm = Fm::new();
     let u = fm.u64();
-    let address = || E::ValueRef(Box::new(lit(20)));
+    let address = || E::ValueRef(Box::new(u.clone()), Box::new(lit(20)));
     fm.function("address", &[], fm.ref_of(u.clone()), address());
     let place = fm.ref_of(u.clone());
     let same = fm.eq(place.clone(), address(), address());
     fm.fact("same", same, fm.refl(place, address()));
     let content = fm.init(u.clone(), lit(20));
-    let frozen = call(E::Global(fm.c.frozen), &[u, address(), content]);
-    fm.fact("frozen", frozen, E::ValueFrozen(Box::new(lit(20))));
+    let frozen = call(E::Global(fm.c.frozen), &[u.clone(), address(), content]);
+    fm.fact(
+        "frozen",
+        frozen,
+        E::ValueFrozen(Box::new(u), Box::new(lit(20))),
+    );
     fm.accepted();
 }
 
@@ -219,4 +223,162 @@ fn splits_of_a_type_variable_holds_by_a_fact_in_scope() {
     let hole = fm.decided(&locals, goal.clone(), Evidence::Splits, None);
     fm.lemma("generic", &locals, goal, call(hole, &[v("T"), v("known")]));
     fm.accepted();
+}
+
+// ---- what `const` computes of memory ----------------------------------------------
+
+/// What the strict evaluator of `const` gives for a call of the function
+/// `id` of no binder, which gives a `u64` (`lang.md` 2.15).
+fn computed(fm: &mut Fm, id: lus_core::ids::GlobalId) -> Result<Option<u64>, lus_kernel::Why> {
+    use lus_kernel::strict::{self, Outcome};
+    use lus_kernel::value::{Env, ValueKind};
+    let mut scope = lus_core::testing::Scope::new();
+    let term = fm.term(&mut scope, &call(E::Global(id), &[]));
+    let ty = fm.term(&mut scope, &fm.u64());
+    let info = fm.info();
+    let mut kernel = lus_kernel::Kernel::new(&fm.c.b.store, &fm.c.b.signature, &info);
+    let ty = lus_kernel::eval::eval(&mut kernel, &Env::new(), ty).map_err(|refusal| refusal.why)?;
+    let context = lus_kernel::typing::Context::new();
+    match strict::normalize(&mut kernel, &context, term, &ty).map_err(|refusal| refusal.why)? {
+        Outcome::Value(value) => match value.kind() {
+            ValueKind::Integer(_, number) => Ok(Some(*number)),
+            other => panic!("no number: {other:?}"),
+        },
+        Outcome::Stuck(_) => Ok(None),
+    }
+}
+
+#[test]
+fn a_local_cell_written_and_read_is_computed_by_const() {
+    // `lang.md` 2.15: the checker runs code as the program would, with
+    // memory of its own: the cell of a local among it.
+    let (mut fm, id) = forms::local(Local::Kept);
+    assert_eq!(computed(&mut fm, id), Ok(Some(7)));
+}
+
+/// ```text
+/// fielded = function () -> u64 {
+///     x = cell(Point);
+///     w = write(x.at, x.access, .Point(1, 2));
+///     c = cut(w.access);
+///     s = set(x.at.x, .Init(1), c.x, 9);
+///     m = mend(.Init(.Point(9, 2)), c.shell, s.access, c.y);
+///     r = read(x.at, m);
+///     done = end(x.frame, r.access);
+///     r.got.x
+/// };
+/// ```
+fn fielded() -> (Fm, lus_core::ids::GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let ty = E::Con(fm.point);
+    let point = |fm: &Fm, x: u64, y: u64| call(E::Ctor(fm.point_of), &[lit(x), lit(y)]);
+    let first = point(&fm, 1, 2);
+    let then = point(&fm, 9, 2);
+    let at = forms::of("x", 0);
+    let x_at = field(at.clone(), 0);
+    let y_at = field(at.clone(), 1);
+    let old = fm.init(ty.clone(), first.clone());
+    let pieces = forms::tuple_ty(&[
+        (
+            "#shell",
+            fm.shell(ty.clone(), at.clone(), old.clone(), whole()),
+        ),
+        (
+            "#x",
+            fm.access(u.clone(), x_at.clone(), fm.init(u.clone(), lit(1)), whole()),
+        ),
+        (
+            "#y",
+            fm.access(u.clone(), y_at, fm.init(u.clone(), lit(2)), whole()),
+        ),
+    ]);
+    let new = fm.init(ty.clone(), then.clone());
+    let bindings = [
+        ("x", fm.cell_ty(ty.clone()), forms::cell(ty.clone())),
+        (
+            "w",
+            fm.written(ty.clone(), at.clone(), first.clone()),
+            fm.write(ty.clone(), at.clone(), forms::of("x", 1), first),
+        ),
+        ("c", pieces, forms::cut(forms::of("w", 0))),
+        (
+            "s",
+            fm.written(u.clone(), x_at.clone(), lit(9)),
+            fm.set(
+                u.clone(),
+                x_at,
+                fm.init(u.clone(), lit(1)),
+                forms::of("c", 1),
+                lit(9),
+            ),
+        ),
+        (
+            "m",
+            fm.access(ty.clone(), at.clone(), new.clone(), whole()),
+            forms::mend(
+                new,
+                forms::of("c", 0),
+                &[forms::of("s", 0), forms::of("c", 2)],
+            ),
+        ),
+        (
+            "r",
+            fm.read_gives(ty.clone(), at.clone(), then.clone(), whole()),
+            fm.read(ty.clone(), at, then, whole(), v("m")),
+        ),
+        (
+            "done",
+            fm.unit(),
+            forms::end(forms::of("x", 2), forms::of("r", 2)),
+        ),
+    ];
+    let body = block(&bindings, forms::proj(forms::of("r", 0), 0));
+    let id = fm.acting("fielded", &[], u, body);
+    (fm, id)
+}
+
+#[test]
+fn a_field_of_a_local_record_written_through_a_cut_is_computed_by_const() {
+    // `lang.md` 2.10, 2.15: the address of a field is a place inside the
+    // cell of the record, the cut gives its pieces, and a write through the
+    // place reaches that field, which the mend leaves in place.
+    let (fm, _) = fielded();
+    fm.accepted();
+    let (mut fm, id) = fielded();
+    assert_eq!(computed(&mut fm, id), Ok(Some(9)));
+}
+
+#[test]
+fn a_view_of_a_cell_as_another_type_is_stuck_in_const() {
+    // `lang.md` 2.15: a cell of the checker's memory holds a value and not
+    // bytes, so `retype` has no equation there, and a `const` that reaches
+    // it is stuck at it.
+    // viewed = function () -> u64 {
+    //     x = cell(u64); p = retype(x.at); done = end(x.frame, x.access); 7
+    // };
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let retype = fm.declare(
+        "retype",
+        &[plain("at", fm.ref_of(u.clone()))],
+        fm.ref_of(u.clone()),
+        lus_core::term::PiClass::Computed,
+    );
+    let bindings = [
+        ("x", fm.cell_ty(u.clone()), forms::cell(u.clone())),
+        (
+            "p",
+            fm.ref_of(u.clone()),
+            call(E::Global(retype), &[forms::of("x", 0)]),
+        ),
+        (
+            "done",
+            fm.unit(),
+            forms::end(forms::of("x", 2), forms::of("x", 1)),
+        ),
+    ];
+    let body = block(&bindings, lit(7));
+    let id = fm.acting("viewed", &[], u, body);
+    assert_eq!(computed(&mut fm, id), Ok(None));
 }

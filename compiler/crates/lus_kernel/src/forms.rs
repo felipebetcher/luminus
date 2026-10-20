@@ -347,6 +347,29 @@ fn telescope_of(kernel: &Kernel, ty: &Value) -> Option<Telescope> {
     }
 }
 
+/// Refuses the record type `ty` where the global being checked does not see
+/// its constructor: its cell is not cut, mended or reached by a path there
+/// (`lang.md` 2.9, 2.10, 4.1). A tuple type is always opened.
+fn visible_here(kernel: &Kernel, ty: &Value, at: Origin) -> Result<(), Refusal> {
+    let ValueKind::TypeCon(id, _) = ty.kind() else {
+        return Ok(());
+    };
+    let signature = kernel.signature;
+    let here = signature.module(kernel.global);
+    let seen = signature.type_con(*id).is_none_or(|decl| {
+        decl.ctors.iter().all(|ctor| {
+            signature
+                .ctor(*ctor)
+                .is_none_or(|data| data.visible.from(here))
+        })
+    });
+    if seen {
+        Ok(())
+    } else {
+        Err(kernel.refuse(at, Why::Hidden))
+    }
+}
+
 /// The fields of the one constructor of a `type` given `given` arguments,
 /// when it has exactly one and that one refines no index.
 fn one_constructor(
@@ -387,8 +410,14 @@ fn some_type<'b>(
 }
 
 /// Reads the type of a cell as a record, or `None` when it has no fields.
-fn record_of(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<Record>, Refusal> {
+fn record_of(
+    kernel: &mut Kernel,
+    cx: &Context,
+    ty: &Value,
+    at: Origin,
+) -> Result<Option<Record>, Refusal> {
     let normal = whnf(kernel, ty)?;
+    visible_here(kernel, &normal, at)?;
     let mut inner = cx.clone();
     let mut outs = Vec::new();
     let mut telescope = match telescope_of(kernel, &normal) {
@@ -414,6 +443,7 @@ fn record_of(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<Rec
             }
             let value_ty = binder_type(kernel, some, last, &vars)?;
             let value_ty = whnf(kernel, &value_ty)?;
+            visible_here(kernel, &value_ty, at)?;
             // A value with no fields is no record: its cell is one cell.
             let Some(through) = telescope_of(kernel, &value_ty) else {
                 return Ok(None);
@@ -561,8 +591,8 @@ fn occurring_in(
         ValueKind::Array(..)
         | ValueKind::Frame(_)
         | ValueKind::FieldAt(..)
-        | ValueKind::ValueAt(_)
-        | ValueKind::FrozenValue(_) => {
+        | ValueKind::ValueAt(..)
+        | ValueKind::FrozenValue(..) => {
             for part in value.memory_parts() {
                 occurring(kernel, &part, range, depth, found)?;
             }
@@ -874,7 +904,7 @@ fn cutting(
         Some(_) => Taken::Access,
         None => Taken::Device(named(kernel, kernel.signature.builtins().device, origin)?),
     };
-    let Some(record) = record_of(kernel, cx, ty)? else {
+    let Some(record) = record_of(kernel, cx, ty, origin)? else {
         return Err(kernel.refuse(origin, unreadable));
     };
     let instance = match content {
@@ -1188,21 +1218,24 @@ pub(crate) fn type_of_form(
         }
         // `.ref` of a key or of a local constant is the address of its
         // value in read-only static data, with the same `Frozen` as the
-        // address of a top-level constant (`lang.md` 2.15, 4.6).
-        Form::ValueRef(value) => {
-            let ty = closed_value_type(kernel, cx, value, at)?;
+        // address of a top-level constant (`lang.md` 2.15, 4.6). Both are
+        // typed by the type the address carries, which the value is checked
+        // against: the own type of a list literal is a `List`, not the
+        // array it is the value of.
+        Form::ValueRef(ty, value) => {
+            let ty = closed_value_type(kernel, cx, ty, value, at)?;
             let ref_type = named(kernel, builtins.ref_type, at)?;
             Ok(applied_to(ref_type, vec![ty]))
         }
-        Form::ValueFrozen(value) => {
-            let ty = closed_value_type(kernel, cx, value, at)?;
+        Form::ValueFrozen(ty, value) => {
+            let ty = closed_value_type(kernel, cx, ty, value, at)?;
             let frozen = named(kernel, builtins.frozen, at)?;
             let held_value = eval(kernel, cx.env(), value)?;
             // A literal is the list of its full cells, and a key is a name
             // of an array, a list of contents already (`lang.md` 2.10).
             let held = crate::cells::named(kernel, cx, &held_value, &ty)?;
             let content = init(kernel, &ty, held, at)?;
-            let address = Value::new(ValueKind::ValueAt(held_value));
+            let address = Value::new(ValueKind::ValueAt(ty.clone(), held_value));
             Ok(applied_to(frozen, vec![ty, address, content]))
         }
         Form::Cut(access) => cut_type(kernel, cx, access, at),
@@ -1247,29 +1280,35 @@ fn constant_type(
     }
 }
 
-/// The type of the value `.ref` of a key or of a local constant names
-/// (`lang.md` 2.15): a value form in each copy of the body, a key or a
-/// value form over keys, so each copy has the value to put in static data;
-/// of class `1` or `*` and no function, as the value of a top-level constant
-/// is.
+/// The type `ty` that `.ref` of a key or of a local constant carries, as a
+/// value, once checked (`lang.md` 2.15). It is a type of class `1` or `*`
+/// and no function, as the type of a top-level constant is: what is erased
+/// is not in static data. The value is a value form in each copy of the
+/// body, a key or a value form over keys, so each copy has the value to put
+/// in static data, and it is checked against `ty`: a list literal is a value
+/// of `Array(T, n)` when its length is `n` (2.10).
 fn closed_value_type(
     kernel: &mut Kernel,
     cx: &Context,
+    ty: TermId,
     value: TermId,
     at: Origin,
 ) -> Result<Value, Refusal> {
     if !typing::is_value_form(kernel, cx, value, typing::Forms::Key)? {
         return Err(kernel.refuse(at, Why::Const));
     }
-    let ty = type_of(kernel, cx, value)?;
+    typing::is_type(kernel, &cx.erased(), ty)?;
+    let ty = eval(kernel, cx.env(), ty)?;
     let normal = whnf(kernel, &ty)?;
     if matches!(normal.kind(), ValueKind::Pi(..)) {
         return Err(kernel.refuse(at, Why::Mismatch));
     }
     match class::class_of(kernel, cx, &ty)? {
-        Class4::One | Class4::Many => Ok(ty),
-        _ => Err(kernel.refuse(at, Why::Class)),
+        Class4::One | Class4::Many => {}
+        _ => return Err(kernel.refuse(at, Why::Class)),
     }
+    check(kernel, cx, value, &ty)?;
+    Ok(ty)
 }
 
 /// The type of the cut by field of an access to a record (`lang.md` 2.10):
@@ -1563,7 +1602,7 @@ fn field_type(
     let [pointee] = args.as_slice() else {
         return Err(kernel.refuse_at(record, Why::Mismatch));
     };
-    let Some(read) = record_of(kernel, cx, pointee)? else {
+    let Some(read) = record_of(kernel, cx, pointee, at)? else {
         return Err(kernel.refuse(at, Why::Cell));
     };
     let number = field as usize;

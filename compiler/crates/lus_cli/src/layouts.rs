@@ -150,7 +150,8 @@ fn variant(laid: &Laid, id: VariantId, program: &Program, layouts: &Layouts) -> 
 }
 
 /// The leaves of one constructor of a variant, each with its offset from
-/// the start of the payload.
+/// the start of the payload. No more than [`MOST`] are listed, as on the
+/// side of the kernel.
 fn payload(found: &VariantLayout, number: usize, fields: &[Ty]) -> Option<Vec<(u64, Ty)>> {
     let offsets = &found.ctors.get(number)?.offsets;
     (offsets.len() == fields.len()).then(|| {
@@ -158,6 +159,7 @@ fn payload(found: &VariantLayout, number: usize, fields: &[Ty]) -> Option<Vec<(u
             .iter()
             .copied()
             .zip(fields.iter().copied())
+            .take(MOST)
             .collect()
     })
 }
@@ -280,6 +282,40 @@ mod tests {
         };
         assert!(agree(&one_word(1), &word, &program, &layouts));
         assert!(!agree(&one_word(0), &word, &program, &layouts));
+    }
+
+    #[test]
+    fn a_constructor_past_the_leaves_compared_is_compared_by_its_first() {
+        // A tag and a constructor of 5000 words: the kernel lists the first
+        // 4096 of them, and the backend's side as many.
+        let mut b = Builder::new();
+        let ctor = |name: &str, fields: Vec<Ty>| CtorDef {
+            name: name.to_string(),
+            fields,
+        };
+        let long = b
+            .variant(
+                "long",
+                vec![ctor("none", vec![]), ctor("some", vec![Ty::I64; 5000])],
+            )
+            .unwrap_or_else(|why| panic!("{why:?}"));
+        let program = b.finish().unwrap_or_else(|why| panic!("{why:?}"));
+        let layouts =
+            Layouts::new(&program, Target::X8664Linux).unwrap_or_else(|why| panic!("{why}"));
+        let none = Laid::Record(Vec::new(), numbers(0, 1));
+        let word = scalar(Scalar::Number(false), 8);
+        let words = Laid::Array(Box::new(word), BigUint::from(5000u32));
+        let some = Laid::Record(vec![at(0, words)], numbers(40000, 8));
+        let tagged = |size: u32| {
+            Laid::Tagged(
+                vec![none.clone(), some.clone()],
+                BigUint::from(8u32),
+                numbers(size, 8),
+            )
+        };
+        let lay = Lay::Leaf(Ty::Variant(long));
+        assert!(agree(&tagged(40008), &lay, &program, &layouts));
+        assert!(!agree(&tagged(40016), &lay, &program, &layouts));
     }
 
     /// Whether the core's layout of a type and the kernel's are one.

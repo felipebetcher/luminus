@@ -22,7 +22,7 @@
 use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::open_telescope;
-use crate::eval::{Cx, apply_spine, close_body, eval_at};
+use crate::eval::{Cx, Unfolding, apply_spine, close_body, eval_at, force_at, force_at_with};
 use crate::ids::{FixId, Ix, LetId, Lvl, MatchId, Origin, TelescopeId, TermId};
 use crate::term::{Binder, BranchData, FixData, Form, LetData, MatchData, Term};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine};
@@ -177,8 +177,14 @@ fn quote_form(
         FormValue::Frozen(id) => Form::Frozen(*id),
         FormValue::ConstantRef(id) => Form::ConstantRef(*id),
         FormValue::ConstantFrozen(id) => Form::ConstantFrozen(*id),
-        FormValue::ValueRef(value) => Form::ValueRef(quote_at(cx, depth, value, mode, rec)?),
-        FormValue::ValueFrozen(value) => Form::ValueFrozen(quote_at(cx, depth, value, mode, rec)?),
+        FormValue::ValueRef(ty, value) => Form::ValueRef(
+            quote_at(cx, depth, ty, mode, rec)?,
+            quote_constant(cx, depth, ty, value, mode, rec)?,
+        ),
+        FormValue::ValueFrozen(ty, value) => Form::ValueFrozen(
+            quote_at(cx, depth, ty, mode, rec)?,
+            quote_constant(cx, depth, ty, value, mode, rec)?,
+        ),
         FormValue::Sized(list, proof) => Form::Sized(
             quote_at(cx, depth, list, mode, rec)?,
             quote_at(cx, depth, proof, mode, rec)?,
@@ -186,6 +192,64 @@ fn quote_form(
     };
     let id = cx.store_mut().add_form(form);
     Ok(add(cx, Term::Form(id)))
+}
+
+/// The value of a constant whose address is taken, written back as the
+/// source writes it: the value form of an array is a list literal, `[a, b]`
+/// or `[e; n]` (`lang.md` 2.10 and 2.15), where the list its constructors
+/// build is typed as a `List` and is no value form of the array.
+pub fn quote_constant(
+    cx: &mut Cx,
+    depth: Lvl,
+    ty: &Value,
+    value: &Value,
+    mode: QuoteMode,
+    rec: u32,
+) -> Result<TermId, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let Value::Array(parts) = force_at(cx, ty.clone(), next)? else {
+        return quote_at(cx, depth, value, mode, rec);
+    };
+    let elem = parts.0.clone();
+    let builtins = *cx.signature().builtins();
+    // A repeat is read as it is written, before it unfolds.
+    let seen = force_at_with(cx, value.clone(), next, Unfolding::No)?;
+    if let Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) =
+        &seen
+        && builtins.replicate == Some(*id)
+        && let [Elim::App(args)] = spine.as_slice()
+        && let [_, count, item] = args.as_ref()
+    {
+        let elem_term = quote_at(cx, depth, &elem, mode, next)?;
+        let item = quote_constant(cx, depth, &elem, item, mode, next)?;
+        let count = quote_at(cx, depth, count, mode, next)?;
+        return Ok(add(cx, Term::Repeat(elem_term, item, count)));
+    }
+    let mut items = Vec::new();
+    let mut rest = force_at(cx, value.clone(), next)?;
+    loop {
+        match &rest {
+            Value::Ctor(id, args) if builtins.nil == Some(*id) && args.len() == 1 => break,
+            Value::Ctor(id, args) if builtins.cons == Some(*id) => {
+                let [_, head, tail] = args.as_ref() else {
+                    return quote_at(cx, depth, value, mode, rec);
+                };
+                items.push(head.clone());
+                rest = force_at(cx, tail.clone(), next)?;
+            }
+            _ => return quote_at(cx, depth, value, mode, rec),
+        }
+    }
+    let mut terms = Vec::with_capacity(items.len());
+    for item in &items {
+        terms.push(quote_constant(cx, depth, &elem, item, mode, next)?);
+    }
+    let elem_term = quote_at(cx, depth, &elem, mode, next)?;
+    let range = cx.store_mut().add_terms(&terms);
+    Ok(add(cx, Term::List(elem_term, range)))
 }
 
 fn add(cx: &mut Cx, term: Term) -> TermId {

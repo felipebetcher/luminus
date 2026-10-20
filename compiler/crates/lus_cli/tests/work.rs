@@ -97,11 +97,12 @@ fn compared(count: usize) -> String {
 
 /// The most calls each statement of [`compared`] may take, at twenty, forty,
 /// one hundred and sixty and three hundred and twenty statements. They take
-/// about 1,980, 1,310, 1,430 and 1,590. At twenty the most work is no more
+/// about 2,040, 1,310, 1,430 and 1,590. At twenty the most work is no more
 /// that of `main`: a definition of the library it imports takes about
-/// 37,500 calls, with the proofs of the lengths of the lists it gives for
-/// arrays (`lang.md` 2.10) and the families of its casts closed over what
-/// they would capture (3.4).
+/// 38,600 calls, with the proofs of the lengths of the lists it gives for
+/// arrays (`lang.md` 2.10), the families of its casts closed over what
+/// they would capture (3.4), and its proofs bound in a block held under
+/// their declared types (section 3).
 ///
 /// Each statement asks for the token of `host` again, and for the access to
 /// its literal. What is read of a local is kept with the local: the tokens
@@ -115,7 +116,7 @@ fn compared(count: usize) -> String {
 /// for an access that no candidate answers: where the address of each
 /// stands in its array is read again.
 const CALLS_PER_COMPARISON: [(usize, u64); 4] =
-    [(20, 2_000), (40, 1_400), (160, 1_550), (320, 1_750)];
+    [(20, 2_100), (40, 1_400), (160, 1_550), (320, 1_750)];
 
 /// Statements that each end in a `match` are checked one after the other,
 /// and not once for each path through the ones before: a check that read

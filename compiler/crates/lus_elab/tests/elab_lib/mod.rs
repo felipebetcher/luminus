@@ -308,6 +308,7 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
                 fields,
                 result_indices: CoreRange::empty(),
                 number: 0,
+                visible: lus_core::signature::Visible::Everywhere,
             })
             .ok()
     });
@@ -378,6 +379,7 @@ pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
             fields: empty,
             result_indices: CoreRange::empty(),
             number: 0,
+            visible: lus_core::signature::Visible::Everywhere,
         })
         .ok();
     let sort = ctx.add(Term::Sort(level, SortClass::Any), Origin::CHECKER);

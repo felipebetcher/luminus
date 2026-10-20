@@ -1,0 +1,61 @@
+// An array of more leaves than a value lists is held in a slot of the frame
+// (lang.md 5). Each turn of a loop makes the slots of its body again, so a
+// state that holds one is in one slot of the frame for the whole loop, and
+// every jump to the top writes the next value into it. Two states that swap
+// are each copied into a slot of their own first, since each reads the slot
+// the other writes.
+//
+// A call in tail position to the same function of a recursion cycle is a
+// jump that ends the frame: such a binder is in a slot its first caller
+// owns, and the jump writes the next value there the same way.
+
+(Host, puts) = std.effects;
+
+last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
+
+// The state goes round three times unchanged: nothing is written.
+kept = function (host: Host) -> (host) {
+    data: Array(u64, 5000) = [7; 5000];
+    total: u64 = loop (values: Array(u64, 5000) = data, i: u64 = 0) {
+        match i < 3 { .Yes { self(values, i = i + 1) } .No { last(values) } }
+    };
+    match total == 7 { .Yes { puts(text = "a state kept for three turns ends in 7"); } .No { puts(text = "the kept state is wrong"); } };
+};
+
+// Each turn gives the state a new array.
+renewed = function (host: Host) -> (host) {
+    data: Array(u64, 5000) = [7; 5000];
+    total: u64 = loop (values: Array(u64, 5000) = data, i: u64 = 0) {
+        match i < 3 { .Yes { self(values = [i; 5000], i = i + 1) } .No { last(values) } }
+    };
+    match total == 2 { .Yes { puts(text = "a state renewed each turn ends in 2"); } .No { puts(text = "the renewed state is wrong"); } };
+};
+
+// Two states swap three times.
+swapped = function (host: Host) -> (host) {
+    left: Array(u64, 5000) = [1; 5000];
+    right: Array(u64, 5000) = [2; 5000];
+    total: u64 = loop (a: Array(u64, 5000) = left, b: Array(u64, 5000) = right, i: u64 = 0) {
+        match i < 3 { .Yes { self(a = b, b = a, i = i + 1) } .No { last(values = a) } }
+    };
+    match total == 2 { .Yes { puts(text = "two states swapped three times end in 2"); } .No { puts(text = "the swapped states are wrong"); } };
+};
+
+down: function (values: Array(u64, 5000), n: u64) -> u64;
+down = function (values: Array(u64, 5000), n: u64) -> u64 {
+    match n == 0 {
+        .Yes { n }
+        .No { down(values = [n; 5000], n = n - 1) }
+    }
+};
+
+recursed = function (host: Host) -> (host) {
+    match down(values = [7; 5000], n = 3) == 0 { .Yes { puts(text = "a jump to the same function writes its slot in place"); } .No { puts(text = "the jump is wrong"); } };
+};
+
+main = function (host: Host) -> (host) {
+    kept();
+    renewed();
+    swapped();
+    recursed();
+};

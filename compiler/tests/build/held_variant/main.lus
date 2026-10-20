@@ -1,0 +1,48 @@
+// A type of two constructors or more that holds an array of more leaves
+// than a value lists is held whole in memory (lang.md 5): its value is the
+// address of a block that holds its tag and the fields of its constructor
+// as its layout says. Making one writes a new slot; a `match` loads the tag
+// from the start of the block, and a field that is an array is its place in
+// the block. A cell of one is written and read by `memcpy`, as a held array
+// is, and a constant of one is its place in read-only static data.
+
+(Host, puts) = std.effects;
+
+fives: Option(Array(u64, 5000)) = .Some(value = [5; 5000]);
+
+last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
+
+pick = function (rows: Option(Array(u64, 5000))) -> u64 {
+    match rows {
+        .Some(value = values) { last(values) }
+        .None { 0 }
+    }
+};
+
+// Each check is a function of its own: what one reads is no state of
+// another.
+some = function (host: Host) -> (host) {
+    data: Array(u64, 5000) = [7; 5000];
+    match pick(rows = .Some(value = data)) == 7 { .Yes { puts(text = "the array of a held option ends in 7"); } .No { puts(text = "the held option is wrong"); } };
+};
+
+none = function (host: Host) -> (host) {
+    match pick(rows = .None) == 0 { .Yes { puts(text = "an empty held option gives 0"); } .No { puts(text = "the empty option is wrong"); } };
+};
+
+kept = function (host: Host) -> (host) {
+    data: Array(u64, 5000) = [9; 5000];
+    rows: Option(Array(u64, 5000)) = .Some(value = data);
+    match pick(rows) == 9 { .Yes { puts(text = "a held option read out of its cell ends in 9"); } .No { puts(text = "the option in a cell is wrong"); } };
+};
+
+constant = function (host: Host) -> (host) {
+    match pick(rows = fives) == 5 { .Yes { puts(text = "a held option that is a constant ends in 5"); } .No { puts(text = "the constant option is wrong"); } };
+};
+
+main = function (host: Host) -> (host) {
+    some();
+    none();
+    kept();
+    constant();
+};

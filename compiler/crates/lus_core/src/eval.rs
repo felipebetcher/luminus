@@ -111,6 +111,10 @@ pub struct Cx {
     /// that is asked again inside its own layout holds itself, and has no
     /// layout (`lang.md` section 5).
     pub(crate) sizing: RefCell<Vec<TypeConId>>,
+    /// The module of the definition being checked, by its number in the run:
+    /// the constructors it sees are those of that module and the exported
+    /// ones (`lang.md` 2.9). `None` sees every constructor.
+    here: Option<u32>,
 }
 
 impl Cx {
@@ -127,7 +131,26 @@ impl Cx {
             next_number: Cell::new(0),
             program: Vec::new(),
             sizing: RefCell::new(Vec::new()),
+            here: None,
         }
+    }
+
+    /// Says which module the definition being checked is in, and gives the
+    /// one said before, for the caller to put back.
+    pub fn set_here(&mut self, here: Option<u32>) -> Option<u32> {
+        std::mem::replace(&mut self.here, here)
+    }
+
+    /// The module of the definition being checked, when one was said.
+    pub fn here(&self) -> Option<u32> {
+        self.here
+    }
+
+    /// Whether the definition being checked sees the constructor.
+    pub fn sees(&self, ctor: crate::ids::CtorId) -> bool {
+        self.signature
+            .ctor(ctor)
+            .is_none_or(|decl| decl.visible.from(self.here))
     }
 
     /// Says that the variable at a level is a variable of the program: a
@@ -472,8 +495,14 @@ fn form_parts(cx: &Cx, env: &Env, form: Form, depth: u32) -> Result<FormValue, C
         Form::Frozen(id) => FormValue::Frozen(id),
         Form::ConstantRef(id) => FormValue::ConstantRef(id),
         Form::ConstantFrozen(id) => FormValue::ConstantFrozen(id),
-        Form::ValueRef(value) => FormValue::ValueRef(eval_at(cx, env, value, depth)?),
-        Form::ValueFrozen(value) => FormValue::ValueFrozen(eval_at(cx, env, value, depth)?),
+        Form::ValueRef(ty, value) => FormValue::ValueRef(
+            eval_at(cx, env, ty, depth)?,
+            eval_at(cx, env, value, depth)?,
+        ),
+        Form::ValueFrozen(ty, value) => FormValue::ValueFrozen(
+            eval_at(cx, env, ty, depth)?,
+            eval_at(cx, env, value, depth)?,
+        ),
         Form::Sized(list, proof) => FormValue::Sized(
             eval_at(cx, env, list, depth)?,
             eval_at(cx, env, proof, depth)?,
