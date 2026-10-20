@@ -19,13 +19,16 @@
 //! former is checked before anything that mentions it.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 use crate::check::{CheckCode, CheckError, CheckInfo, Datum};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, OpenBinder, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope,
 };
-use crate::ids::{FixId, GlobalId, Lvl, MatchId, Name, TelescopeId, TypeConId};
+use crate::ids::{FixId, GlobalId, IdHash, Lvl, MatchId, Name, TelescopeId, TypeConId};
 use crate::term::Binder;
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
@@ -46,11 +49,13 @@ pub fn check(
     let mut errors = Vec::new();
     for &id in group {
         let opened = RefCell::new(Vec::new());
+        let read = RefCell::new(Read::default());
         let run = Run {
             cx,
             info,
             look: Looking::Types(group),
             opened: &opened,
+            read: &read,
         };
         for field in fields_of(cx, id)? {
             if let Some(reason) = run.positive(field.ty, field.at)? {
@@ -220,12 +225,92 @@ struct Run<'a> {
     /// The definitions the walk stands inside, so that one which opens to a
     /// call of itself is opened once and not for ever.
     opened: &'a RefCell<Vec<Opened>>,
+    /// What `occurs` found in the shared parts it read.
+    read: &'a RefCell<Read>,
+}
+
+/// A part of a value that copies share: a glued call, by what it calls and
+/// what it is given, or a stuck `match`, by its branches and its
+/// environment. Two parts are the same when they are made of the same
+/// pieces, which their addresses say: a call to the same definition with
+/// the same arguments opens to the same body. The key holds a copy of the
+/// pieces, so no other piece takes one of those addresses while it lives.
+#[derive(Clone)]
+enum Shared {
+    Call(UnfoldHead, Spine),
+    Match(MatchId, Env),
+}
+
+impl Shared {
+    /// What tells this part from every other one alive.
+    fn address(&self) -> Vec<usize> {
+        match self {
+            Shared::Call(head, spine) => {
+                let mut key = match head {
+                    UnfoldHead::Global(id) => vec![0, id.index() as usize],
+                    UnfoldHead::Fix(id, env) => vec![1, id.index() as usize, env.address()],
+                };
+                for elim in spine {
+                    key.extend(match elim {
+                        Elim::App(args) => [2, Rc::as_ptr(args).addr(), 0],
+                        Elim::Proj(field, _) => [3, *field as usize, 0],
+                        Elim::Match(id, env) => [4, id.index() as usize, env.address()],
+                    });
+                }
+                key
+            }
+            Shared::Match(id, env) => vec![5, id.index() as usize, env.address()],
+        }
+    }
+}
+
+impl PartialEq for Shared {
+    fn eq(&self, other: &Shared) -> bool {
+        self.address() == other.address()
+    }
+}
+
+impl Eq for Shared {}
+
+impl Hash for Shared {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.address().hash(state);
+    }
+}
+
+/// What `occurs` found in each shared part it read, with the definitions
+/// the walk stood inside then. A value is read with a fresh variable for
+/// each binder it opens, never the one looked for, so what it holds depends
+/// on the value, on what is looked for, which is the same for one run, and
+/// on the definitions the walk stands inside, which a definition met again
+/// is read as the head of. A copy of a value is read again only under other
+/// definitions: a type that holds a call twice, or a function called in
+/// many places, costs one reading.
+#[derive(Default)]
+struct Read {
+    /// What was found, by the part and the number of the stack of
+    /// definitions it was read inside.
+    found: HashMap<(Shared, u32), Option<Hit>, IdHash>,
+    /// The number of each stack of definitions the walk has stood inside,
+    /// by the stack under it and the definition on top. The empty stack is
+    /// `0`.
+    stacks: HashMap<(u32, Opened), u32, IdHash>,
+    /// The number of the stack the walk stands inside at each depth, the
+    /// innermost last.
+    path: Vec<u32>,
+}
+
+impl Read {
+    /// The number of the stack the walk stands inside.
+    fn stack(&self) -> u32 {
+        self.path.last().copied().unwrap_or(0)
+    }
 }
 
 /// A definition the walk has opened: a global with a body, or a local
 /// function. The environment a local function was made in is not part of it,
 /// since what the walk reads of it is the body, which is the same every time.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Opened {
     /// A global with a body.
     Global(GlobalId),
@@ -467,7 +552,13 @@ impl Run<'_> {
                 if !self.enter(Opened::of(&head)) {
                     return self.occurs_in_spine(&spine, at);
                 }
-                let found = self.occurs(work.get(self.cx, at.depth)?, at);
+                let shared = Shared::Call(head.clone(), spine.clone());
+                let found = match self.read_before(&shared) {
+                    Some(found) => Ok(found),
+                    None => {
+                        self.read_once(shared, |run| run.occurs(work.get(run.cx, at.depth)?, at))
+                    }
+                };
                 self.leave();
                 found
             }
@@ -531,6 +622,16 @@ impl Run<'_> {
     /// stands for, so it is not read, and neither are the hypotheses' types.
     fn occurs_in_match(&self, id: MatchId, env: &Env, at: At) -> Result<Option<Hit>, CoreError> {
         let at = at.deeper()?;
+        let shared = Shared::Match(id, env.clone());
+        if let Some(found) = self.read_before(&shared) {
+            return Ok(found);
+        }
+        self.read_once(shared, |run| run.occurs_in_branches(id, env, at))
+    }
+
+    /// The same, read the first time under the definitions the walk stands
+    /// inside.
+    fn occurs_in_branches(&self, id: MatchId, env: &Env, at: At) -> Result<Option<Hit>, CoreError> {
         let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
         let branches = self.cx.store().branches(data.branches).to_vec();
         for branch in branches {
@@ -591,6 +692,30 @@ impl Run<'_> {
         }
     }
 
+    /// What `occurs` found in a shared part when it read it before, under
+    /// the definitions the walk stands inside now.
+    fn read_before(&self, shared: &Shared) -> Option<Option<Hit>> {
+        let read = self.read.borrow();
+        read.found.get(&(shared.clone(), read.stack())).copied()
+    }
+
+    /// Reads a shared part, and keeps what it found when the reading rests
+    /// on no local definition: one a branch gave is not in force for the
+    /// whole run.
+    fn read_once(
+        &self,
+        shared: Shared,
+        read: impl FnOnce(&Self) -> Result<Option<Hit>, CoreError>,
+    ) -> Result<Option<Hit>, CoreError> {
+        let key = (shared, self.read.borrow().stack());
+        let reads = self.cx.def_reads();
+        let found = read(self)?;
+        if self.cx.def_reads() == reads {
+            self.read.borrow_mut().found.insert(key, found);
+        }
+        Ok(found)
+    }
+
     /// Takes the walk inside a definition, or says that it stands inside it
     /// already and the body is not to be read again.
     fn enter(&self, what: Opened) -> bool {
@@ -599,12 +724,18 @@ impl Run<'_> {
             return false;
         }
         opened.push(what);
+        let mut read = self.read.borrow_mut();
+        let under = read.stack();
+        let next = u32::try_from(read.stacks.len().saturating_add(1)).unwrap_or(u32::MAX);
+        let stack = *read.stacks.entry((under, what)).or_insert(next);
+        read.path.push(stack);
         true
     }
 
     /// Leaves the definition the walk just read.
     fn leave(&self) {
         self.opened.borrow_mut().pop();
+        self.read.borrow_mut().path.pop();
     }
 
     /// The binders of a closure, with a fresh variable for each one. The
@@ -712,11 +843,13 @@ fn fill_positive_params(
                     continue;
                 }
                 let opened = RefCell::new(Vec::new());
+                let read = RefCell::new(Read::default());
                 let run = Run {
                     cx,
                     info,
                     look: Looking::Param(Lvl(place)),
                     opened: &opened,
+                    read: &read,
                 };
                 if !uses_positively(&run, id)? {
                     set_flag(info, id, place)?;
