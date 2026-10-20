@@ -164,6 +164,16 @@ pub fn check_tuple(
             only.name = Some(name);
         }
     }
+    // A tuple value where a type is asked: a tuple type names its fields
+    // (`lang.md` 2.13).
+    if matches!(forced, Value::Sort(..)) {
+        let loc = ctx.expr_loc(expr);
+        let why = "a tuple type names its fields: `(a: u64, b: u64)`";
+        return Err(ElabError::of(
+            Diagnostic::new(codes::TUPLE_VALUE_WHERE_A_TYPE_IS_EXPECTED, loc, why)
+                .with_data("reason", Data::str(why)),
+        ));
+    }
     let Value::TupleTy(closure, class) = forced else {
         // A tuple takes its marks and its field types from the type its place
         // asks for, so anything else leaves it without one (`lang.md` 2.13).
@@ -227,7 +237,7 @@ pub fn check_tuple_type(
 ) -> Elab<TermId> {
     if !matches!(ctx.force(expected)?, Value::Sort(..) | Value::Flex(..)) {
         let loc = ctx.expr_loc(expr);
-        let why = "a tuple value writes a runtime field as `name = value`";
+        let why = "a tuple value writes a field as `name = value`";
         return Err(ElabError::of(
             Diagnostic::new(codes::TUPLE_TYPE_WHERE_A_VALUE_IS_EXPECTED, loc, why)
                 .with_data("reason", Data::str(why)),

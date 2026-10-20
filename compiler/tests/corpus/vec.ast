@@ -349,7 +349,9 @@
           (arg
             (name vector))
           (arg
-            (name held)))))
+            (name held))
+          (arg part
+            (hole)))))
     (binder index
       (type
         (name u64)))

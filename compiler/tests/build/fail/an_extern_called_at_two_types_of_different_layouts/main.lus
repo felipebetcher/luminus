@@ -1,0 +1,16 @@
+// A generic `extern` is one C symbol, and a C symbol has one prototype. At
+// `u8` and at `u64` its argument has two layouts, so `show` would need two
+// C types (lang.md section 5).
+
+(Host, exit) = std.effects;
+
+extern byte_in: function () -> u8;
+
+extern show: function (T: * Type, x: T) -> u64;
+
+pub main = function (host: Host) -> (host) {
+    small: u8 = byte_in();
+    first = show(x = small, T = u8);
+    second = show(x = first, T = u64);   //~ ERROR LUS6006
+    exit(status = second)
+};

@@ -34,6 +34,7 @@ pub mod memory;
 pub mod objective;
 pub mod positivity;
 pub mod reading;
+pub mod running;
 pub mod size;
 pub mod statics;
 pub mod strict;
@@ -327,15 +328,13 @@ pub struct Kernel<'a> {
     /// checked, each with the type a binding gave it: each is a value the
     /// program has in hand (`lang.md` 2.10).
     pub given: BTreeMap<lus_core::ids::Lvl, Option<value::Value>>,
-    /// The loops typing found to be actions: a loop is a function called
-    /// where it is written (`lang.md` 2.14), and one that takes or gives a
-    /// value used once, calls an action or binds a local with an address
-    /// never unfolds (rule 6 of 1.3). Evaluation reads it.
-    pub action_loops: BTreeSet<FixId>,
-    /// The loops whose body typing has read: whether one of them is an
-    /// action is in `action_loops` for good. A loop that runs a loop that is
-    /// an action is one, and that is known only once its body is read.
-    pub loops_read: BTreeSet<FixId>,
+    /// What the body of each loop asked about says of it whatever the loop
+    /// closes over: whether it mentions an action where it runs or binds a
+    /// local with an address, and the locals of the scope it names there. A
+    /// loop that is an
+    /// action never unfolds (rule 6 of `lang.md` 1.3, 2.14). It is read off
+    /// the term when first asked, so no order of typing changes it.
+    pub(crate) loop_bodies: BTreeMap<FixId, (bool, Vec<u32>)>,
     /// How many terms of the checker's evidence are being typed around the
     /// term at hand: the proof of the length of a list given for an array,
     /// and the hypotheses a decided hole holds. A decided hole mentions what
@@ -378,15 +377,6 @@ pub struct Kernel<'a> {
     /// The decided holes whose goal was found a type once, over its own
     /// binders (`lang.md` 3): a goal that is one there is one at every site.
     pub(crate) goals: BTreeSet<lus_core::ids::DecidedId>,
-    /// The globals the body of each global mentions in a position that
-    /// runs or is tracked, as typing met them, each with the term that
-    /// names it. A mention of an action there makes the global one, a call
-    /// or not: `apply(act)` hands `act` to someone who calls it (rule 6 of
-    /// `lang.md` 1.3).
-    pub(crate) running_mentions: BTreeMap<GlobalId, BTreeSet<(GlobalId, TermId)>>,
-    /// How many terms under `const` are being typed. The checker runs them,
-    /// so what they mention is not in the body (`lang.md` 2.15).
-    pub(crate) in_const: u32,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -418,8 +408,7 @@ impl<'a> Kernel<'a> {
             tracked_functions: Vec::new(),
             code_bindings: BTreeSet::new(),
             given: BTreeMap::new(),
-            action_loops: BTreeSet::new(),
-            loops_read: BTreeSet::new(),
+            loop_bodies: BTreeMap::new(),
             in_evidence: 0,
             sorts_asked: BTreeMap::new(),
             some_value: &no_name,
@@ -429,8 +418,6 @@ impl<'a> Kernel<'a> {
             readings: None,
             decided: BTreeSet::new(),
             goals: BTreeSet::new(),
-            running_mentions: BTreeMap::new(),
-            in_const: 0,
         }
     }
 
