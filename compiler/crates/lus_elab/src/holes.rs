@@ -82,8 +82,8 @@ use lus_core::valid::{
 use lus_core::valid_proof::{Unread, kept_proof, valid_proof};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
-use lus_decide::cells::{self, ContentNames};
 use lus_decide::closure::{Closure, Node, Reason};
+use lus_decide::contents::{self, ContentNames};
 use lus_decide::omega::{Decision, decide_within};
 use lus_decide::proof::{Reasons, Terms, curry, proof};
 use lus_diag::codes::{self, Code};
@@ -1089,7 +1089,7 @@ impl Decide<'_> {
                         let mark = cx.store().mark();
                         let mut now = Vec::new();
                         let read = read_of_a_fact(cx, &names, &known, &mut now)
-                            .and_then(|()| cells::reads_none(cx, &names, &now));
+                            .and_then(|()| contents::reads_none(cx, &names, &now));
                         cx.set_work(left);
                         cx.store_mut().rewind(mark);
                         read.unwrap_or(true)
@@ -1103,13 +1103,13 @@ impl Decide<'_> {
             if let Some((reads, local)) = keeps
                 && fixed(cx, scope.depth, &known)
             {
-                let none = cells::reads_none(cx, &names, read.get(from..).unwrap_or_default())?;
+                let none = contents::reads_none(cx, &names, read.get(from..).unwrap_or_default())?;
                 reads.keep_fact(local, |read| read.no_read = Some(none));
             }
         }
         // With no read in the goal or in a hypothesis, the steps prove
         // nothing.
-        if cells::reads_none(cx, &names, &read)? {
+        if contents::reads_none(cx, &names, &read)? {
             return Ok(());
         }
         let known: Vec<(TermId, Value)> = scope
@@ -1137,9 +1137,9 @@ impl Decide<'_> {
                         decided_term(cx, closed, terms, evidence, here.depth)
                     }
                 };
-            let mut under =
-                cells::Scope::new(cx, &names, levels, &mut locals, &known)?.closed_by(&mut close);
-            cells::equations(cx, &mut under, &read)?
+            let mut under = contents::Scope::new(cx, &names, levels, &mut locals, &known)?
+                .closed_by(&mut close);
+            contents::equations(cx, &mut under, &read)?
         };
         for (from, ty, term) in found {
             let Some(value) = value_of(cx, scope.depth, term) else {
