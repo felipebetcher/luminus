@@ -648,6 +648,33 @@ impl Decide<'_> {
     }
 }
 
+/// The hypotheses 3.1 makes of `hypotheses` (`lang.md` 3.1), for a goal that
+/// is no hole: the condition of a step of the contents. They are made as
+/// for a hole whose scope is the first `depth` binders of `locals` and whose
+/// facts are `hypotheses`: the first group of the scope, then the atoms the
+/// closure of 3.2 proves equal in the reading of the goal with what comes
+/// before. Each is a term under those binders with the type it proves.
+pub(crate) fn made_hypotheses(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &Locals,
+    depth: Lvl,
+    goal: &Value,
+    hypotheses: &[(TermId, Value)],
+) -> Result<Vec<(TermId, Value)>, CoreError> {
+    let mut found = Vec::new();
+    let decide = Decide::new(&[], &mut found, &[], 0);
+    let scope = Scope::of_hypotheses(cx, locals, depth, goal, hypotheses)?;
+    let mut made = decide.numbers_of_the_scope(cx, &scope)?;
+    let mut read: Facts = hypotheses.to_vec();
+    read.extend(made.iter().cloned());
+    let Ok(first) = translate_goal(cx, levels, depth, goal, &read)? else {
+        return Ok(made);
+    };
+    made.extend(decide.identified_atoms(cx, levels, &scope, &first)?);
+    Ok(made)
+}
+
 /// What the goal of one hole is made of, once the binders of the
 /// metavariable and the parameters of the written type are peeled.
 struct Scope {
@@ -745,6 +772,55 @@ struct Read {
 }
 
 impl Scope {
+    /// The scope of a goal that is no hole: the first `depth` binders of
+    /// `locals`, every one of them in scope at the goal, and `hypotheses`
+    /// its facts, each a proof term under them with its type.
+    fn of_hypotheses(
+        cx: &mut Cx,
+        locals: &Locals,
+        depth: Lvl,
+        goal: &Value,
+        hypotheses: &[(TermId, Value)],
+    ) -> Result<Scope, CoreError> {
+        let count = depth.0 as usize;
+        let mut types = Vec::with_capacity(count);
+        for level in 0..depth.0 {
+            types.push(locals.ty(Lvl(level)).cloned().ok_or(CoreError::BadId)?);
+        }
+        let mut facts = Vec::with_capacity(hypotheses.len());
+        for (term, ty) in hypotheses {
+            facts.push(Fact {
+                text: String::new(),
+                term: *term,
+                value: eval_at(cx, locals.env(), *term, 0)?,
+                ty: ty.clone(),
+                local: None,
+            });
+        }
+        Ok(Scope {
+            depth,
+            names: vec![NO_NAME; count],
+            marks: vec![Mark::Erased; count],
+            program: vec![false; count],
+            types,
+            goal: goal.clone(),
+            written: goal.clone(),
+            arity: depth,
+            opened: false,
+            held: facts.len(),
+            facts,
+            set_aside: Vec::new(),
+            notes: RefCell::new(Vec::new()),
+            differ: RefCell::new(None),
+            fixed: RefCell::new(None),
+            mixed: Cell::new(false),
+            atoms: RefCell::new([None, None]),
+            noting: RefCell::new(None),
+            unfolded: RefCell::new(BTreeMap::new()),
+            unexplained: Cell::new(false),
+        })
+    }
+
     /// Writes down a limit, once. One limit is reached by many values of one
     /// hole and says the same thing each time.
     fn note(&self, said: String) {
@@ -1142,7 +1218,8 @@ impl Decide<'_> {
                     }
                 };
             let mut under = contents::Scope::new(cx, &names, levels, &mut locals, &known)?
-                .closed_by(&mut close);
+                .closed_by(&mut close)
+                .made_by(made_hypotheses);
             contents::equations(cx, &mut under, &read)?
         };
         for (from, ty, term) in found {
@@ -2755,14 +2832,21 @@ impl Decide<'_> {
         let differ = match differ {
             Some(differ) => differ,
             None => {
-                let mut found = self.numbers_that_differ(cx, scope)?;
-                found.extend(self.numbers_of_literals(cx, scope)?);
+                let found = self.numbers_of_the_scope(cx, scope)?;
                 *scope.differ.borrow_mut() = Some(found.clone());
                 found
             }
         };
         facts.extend(differ);
         Ok(facts)
+    }
+
+    /// The first group of the hypotheses 3.1 makes of the scope (`lang.md`
+    /// 3.1): the values that differ, then the values that are literals.
+    fn numbers_of_the_scope(&self, cx: &mut Cx, scope: &Scope) -> Result<Facts, CoreError> {
+        let mut found = self.numbers_that_differ(cx, scope)?;
+        found.extend(self.numbers_of_literals(cx, scope)?);
+        Ok(found)
     }
 
     /// Refutes the negation of one goal under exactly these facts, adding

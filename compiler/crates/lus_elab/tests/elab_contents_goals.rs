@@ -186,3 +186,26 @@ fn the_block_of_a_record_with_items_is_not_empty_cells() {
     );
     assert!(out.text.contains("asks the cell to hold"), "{}", out.text);
 }
+
+/// Two contents of an array that differ in one cell, equal by the
+/// hypothesis on that cell: congruence at `.Init` is taken at the array
+/// its field declares, and the chain between the two lists of cells is
+/// brought there by `array_eq` (`lang.md` 2.10 and 3.2). A family over
+/// the bare list is no function `.Init` takes, and the kernel refuses it.
+#[test]
+fn two_contents_of_an_array_equal_cell_by_cell_are_equal_at_the_array() {
+    let out = passes(
+        "two_contents_of_an_array_equal_cell_by_cell_are_equal_at_the_array",
+        "same = function (a: u64, b: u64, c: u64, h: Eq(b, c))\n\
+         \x20   -> Eq([a, b], [a, c], T = Content(Array(u64, 2))) {\n\
+         \x20   _\n\
+         };\n",
+        &[],
+    );
+    assert!(out.dump.contains("array_eq(u64, 2,"), "{}", out.dump);
+    assert!(
+        out.dump.contains("function (x: Array(u64, 2)) { Init("),
+        "{}",
+        out.dump
+    );
+}
