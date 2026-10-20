@@ -3612,6 +3612,11 @@ impl<'s> Ctx<'s> {
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
             .within(*hole_budget)
             .keeping(hole_reads);
+        // The error may leave a `match` branch with what it defined still in
+        // force. The casts are decided as at the end of the definition, with
+        // no such definition: what a branch says holds in it alone
+        // (`lang.md` 2.6).
+        let held = cx.swap_defs(SavedDefs::default());
         for meta in metas {
             if cx.metas().is_solved(meta) {
                 continue;
@@ -3622,6 +3627,7 @@ impl<'s> Ctx<'s> {
                 break;
             }
         }
+        cx.swap_defs(held);
         let at = self
             .found_holes
             .iter()

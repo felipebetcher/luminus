@@ -1,0 +1,21 @@
+// A definition reports its first error (lang.md section 8), and the verdict
+// on a cast comes at the end of the definition. The error in the `.Here`
+// branch leaves while that branch says `n` is `.Zero`. The cast of `s` to a
+// `Span(0, 0)` stands before it, outside the branch, where nothing says so:
+// it is the error reported, and what the branch said is not read
+// (lang.md 2.6).
+
+pub Span = type (from: Nat, to: Nat) { Span(width: u64) };
+
+width_of = function (c: Nat, d: Nat, s: Span(c, d)) -> u64 { s.width };
+
+pub Pick = type (n: Nat) { Here: Self(.Zero), There(k: Nat): Self(.Succ(k)) };
+
+pub IsP = type (n: Nat, q: Pick(n)) { Mk };
+
+same = function (n: Nat, p: Pick(n)) -> Pick(n) { p };
+
+pub f = 0 function (n: Nat, p: Pick(n), i: IsP(same(p)), s: Span(n, n)) -> Eq(i, i) {
+    w = width_of(s, c = .Zero, d = .Zero);   //~ ERROR LUS2001
+    match same(p) { .Here { n } .There(k) { .Refl } }
+};
