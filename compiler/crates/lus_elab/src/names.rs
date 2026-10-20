@@ -340,13 +340,16 @@ fn local_module_name(ctx: &Ctx, at: usize) -> Option<FromModule> {
 /// or a field of a module that is itself a module (`lang.md` 2.9). Anything
 /// else is a value, and `None`.
 pub fn module_of(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<ModuleId>> {
-    let Some(ast) = ctx.ast() else {
-        return Ok(None);
-    };
+    Ok(module_named(ctx, expr))
+}
+
+/// The module a path names, read only.
+fn module_named(ctx: &Ctx, expr: ExprId) -> Option<ModuleId> {
+    let ast = ctx.ast()?;
     let session = ctx.session();
     let module = ctx.module();
     let at = ctx.statement();
-    let locals = &*ctx;
+    let locals = ctx;
     let mut scoped = |sym: Symbol| {
         if let Some(found) = locals.lookup_local(sym) {
             return match local_module_name(locals, found) {
@@ -360,7 +363,39 @@ pub fn module_of(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<ModuleId>> {
             None => Scoped::Outside,
         }
     };
-    Ok(module_of_path(session, module, ast, expr, &mut scoped))
+    module_of_path(session, module, ast, expr, &mut scoped)
+}
+
+/// The global that a name, or a path from a module, names: what `resolve`
+/// and `member` give, read only, with no error built for a name that names
+/// none. A caller that only asks whether a callee is a global, as a hoist
+/// does for every call it looks at, reads it here and leaves nothing behind.
+pub fn global_named(ctx: &Ctx, expr: ExprId) -> Option<GlobalId> {
+    match ctx.expr(expr) {
+        Expr::Name(name) => {
+            if let Some(at) = ctx.lookup_local(name.sym) {
+                return match local_module_name(ctx, at) {
+                    Some(FromModule::Global(global)) => Some(global),
+                    _ => None,
+                };
+            }
+            match ctx
+                .session()
+                .lookup(ctx.module(), ctx.statement(), name.sym)
+            {
+                Some(Head::Item(item)) => ctx.global_of_item(item),
+                _ => None,
+            }
+        }
+        Expr::Path { base, field } => {
+            let target = module_named(ctx, base)?;
+            match ctx.session().member(target, field.sym) {
+                Ok(Head::Item(item)) => ctx.global_of_item(item),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 /// LUS1010: a module where a type is asked. A module has no type that can be

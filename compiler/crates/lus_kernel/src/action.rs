@@ -255,6 +255,18 @@ pub(crate) fn loop_acts(
     class::takes_or_gives_once_in(kernel, cx, ty)
 }
 
+/// True when the value `fun`, typed already in `cx`, is a function of an
+/// erased function type: a value of it is of class `0`, held at `0`
+/// wherever it stands (`lang.md` 1.2).
+fn held_at_zero(kernel: &mut Kernel, cx: &Context, fun: TermId) -> Result<bool, Refusal> {
+    let fun_ty = typing::type_of(kernel, cx, fun)?;
+    let fun_ty = whnf(kernel, &fun_ty)?;
+    if !matches!(fun_ty.kind(), ValueKind::Pi(..)) {
+        return Ok(false);
+    }
+    Ok(class::kind_of_function(kernel, cx, &fun_ty)? == Some(Kind::Erased))
+}
+
 /// True when the call of `fun` with `args`, typed already in `cx`, is a term
 /// (rule 6 of `lang.md` 1.3): its callee is no action, and every argument
 /// that holds a code address is closed and holds no action. A call through a
@@ -293,7 +305,11 @@ pub(crate) fn is_term(
             if holds_action(kernel, fun) {
                 return Ok(false);
             }
-            if !typing::is_closed(kernel, cx, fun)? {
+            // A function value held at `0` is closed, whatever it is read
+            // off: a field of a record in the program included. A value of
+            // an erased function type is of class `0` (`lang.md` 1.2), so
+            // it is held at `0` (rule 6 of 1.3).
+            if !typing::is_closed(kernel, cx, fun)? && !held_at_zero(kernel, cx, fun)? {
                 return Ok(false);
             }
         }

@@ -3,7 +3,7 @@
    licence of gpfsl, in theories/gpfsl/LICENSE. The section "The machine" of
    model/README.md says what the model changed. *)
 From stdpp Require Import fin_maps coPset.
-From iris.algebra Require Import big_op gmap cmra_big_op auth.
+From iris.algebra Require Import big_op gmap gset cmra_big_op auth.
 From iris.algebra.lib Require Import excl_auth dfrac_agree.
 From iris.algebra Require Export frac.
 From iris.bi Require Import big_op fractional.
@@ -156,6 +156,47 @@ Notation "†{ q } l … n" := (hist_freeable l q n)
   (at level 20, q at level 50, format "†{ q } l … n") : bi_scope.
 Notation "† l … n" := (hist_freeable l 1 n) (at level 20) : bi_scope.
 
+(** The addresses the machine exposed, as an authoritative set: the state
+    holds the whole set, and a fragment of one address says that it is in
+    it. A fragment is never taken back, since the set only grows. *)
+Class exposedGS Σ := ExposedGS {
+  exposedGS_inG : inG Σ (authR (gsetUR loc));
+  exposed_name : gname;
+}.
+#[global] Existing Instance exposedGS_inG.
+
+Definition exposed_interp `{!exposedGS Σ} (xs : gset loc) : iProp Σ :=
+  own exposed_name (● xs).
+(* The address [l] was exposed. *)
+Definition exposed_own `{!exposedGS Σ} (l : loc) : iProp Σ :=
+  own exposed_name (◯ {[l]}).
+
+Global Instance exposed_own_persistent `{!exposedGS Σ} l :
+  Persistent (exposed_own l).
+Proof. apply _. Qed.
+Global Instance exposed_own_timeless `{!exposedGS Σ} l :
+  Timeless (exposed_own l).
+Proof. apply _. Qed.
+
+(* An address that was exposed is in the set the machine keeps. *)
+Lemma exposed_own_elem_of `{!exposedGS Σ} xs l :
+  exposed_interp xs -∗ exposed_own l -∗ ⌜l ∈ xs⌝.
+Proof.
+  iIntros "Hx Hl". iDestruct (own_valid_2 with "Hx Hl") as
+    %[Hsub%gset_included _]%auth_both_valid_discrete.
+  iPureIntro. set_solver.
+Qed.
+
+(* Exposing an address adds it to the set, and gives its fragment. *)
+Lemma exposed_interp_add `{!exposedGS Σ} xs l :
+  exposed_interp xs ==∗ exposed_interp ({[l]} ∪ xs) ∗ exposed_own l.
+Proof.
+  iIntros "Hx". rewrite -own_op. iApply (own_update with "Hx").
+  apply auth_update_alloc.
+  rewrite -{2}(right_id_L ∅ union {[l]}) -!gset_op.
+  by apply op_local_update_discrete.
+Qed.
+
 (** State interpretation *)
 (* Final bit of ghost state: we also need [ownPGS] for invariants ([invGS])
   and [ownP]. *)
@@ -165,11 +206,14 @@ Class noprolG Σ := NoProLG {
   noprolG_timeG : timeGS Σ;
   (* for the prophecies *)
   noprolG_prophG : proph_mapGS proph_id (val * val) Σ;
+  (* for the addresses exposed *)
+  noprolG_exposedG : exposedGS Σ;
 }.
 #[local] Existing Instance noprolG_ownpG.
 #[global] Existing Instance noprolG_histG.
 #[global] Existing Instance noprolG_timeG.
 #[global] Existing Instance noprolG_prophG.
+#[global] Existing Instance noprolG_exposedG.
 (* The state of the memory is owned as the state of the language of memory.
    The machine has one more thing in its state, the names of its prophecies,
    so the instance is named here: it is not found from the type alone. *)
@@ -196,16 +240,18 @@ Definition hist_interp `{!noprolG Σ} σ : iProp Σ :=
 Global Program Instance noprolG_irisG `{!noprolG Σ} : irisGS nopro_lang Σ := {
   iris_invGS := ownP_invG;
   (* The state of the memory, the prophecies: what the steps to come
-     resolve each name with, and that two live cells have two numbers. *)
+     resolve each name with, the addresses exposed, and that two live cells
+     have two numbers. *)
   state_interp ρ ns κs _ :=
     (hist_interp ρ.(pst) ∗ time_interp ns ∗
      proph_map_interp κs ρ.(used_proph) ∗
+     exposed_interp ρ.(exposed) ∗
      ⌜numbers_inv ρ.(pst).(mem)⌝)%I;
   num_laters_per_step n := n;
   fork_post := (λ _, True)%I;
 }.
 Next Obligation.
-  intros. iIntros "($ & Htime & $ & $)".
+  intros. iIntros "($ & Htime & $ & $ & $)".
   by iMod (time_interp_step with "Htime") as "$".
 Qed.
 

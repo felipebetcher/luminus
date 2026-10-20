@@ -928,3 +928,50 @@ fn the_frame_of_a_local_cell_is_refused_while_an_atomic_invariant_is_open() {
     fm.refused(id, Why::Atomic);
     framed(false).0.accepted();
 }
+
+// ---- a record whose constructor is not visible -------------------------------------
+
+#[test]
+fn a_record_is_cut_and_mended_only_where_its_constructor_is_visible() {
+    // `lang.md` 2.9, 2.10, 4.1, LUS4022: `Point` is private to the module
+    // that defines it. A function of that module cuts and mends its cell;
+    // one of another module does not.
+    use lus_core::signature::Visible;
+    for (module, visible) in [(1, true), (2, false)] {
+        let (mut fm, id) = forms::point(whole(), Point::Written);
+        let point_of = fm.point_of;
+        let signature = &mut fm.c.b.signature;
+        assert!(
+            signature
+                .set_ctor_visible(point_of, Visible::Module(1))
+                .is_ok()
+        );
+        assert!(signature.set_module(id, module).is_ok());
+        if visible {
+            fm.accepted();
+        } else {
+            fm.refused_for(id, Why::Hidden);
+        }
+    }
+}
+
+#[test]
+fn the_address_of_a_field_is_taken_only_where_its_constructor_is_visible() {
+    use lus_core::signature::Visible;
+    for (module, visible) in [(1, true), (2, false)] {
+        let (mut fm, id) = address(0);
+        let held_of = fm.held_of;
+        let signature = &mut fm.c.b.signature;
+        assert!(
+            signature
+                .set_ctor_visible(held_of, Visible::Module(1))
+                .is_ok()
+        );
+        assert!(signature.set_module(id, module).is_ok());
+        if visible {
+            fm.accepted();
+        } else {
+            fm.refused_for(id, Why::Hidden);
+        }
+    }
+}

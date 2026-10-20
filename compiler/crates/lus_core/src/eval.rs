@@ -714,6 +714,31 @@ pub(crate) fn number_of(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigU
     closed_number(cx, forced, depth)
 }
 
+/// The type, the count and the copy of a call `replicate(T, n, item)` with
+/// `n` a closed number, read as it is written: the call is not unfolded, so
+/// a long repeat is never its cells (`lang.md` 2.11).
+pub fn repeat_of(
+    cx: &Cx,
+    value: &Value,
+    depth: u32,
+) -> Result<Option<(Value, BigUint, Value)>, CoreError> {
+    let Some(replicate) = cx.signature.builtins().replicate else {
+        return Ok(None);
+    };
+    let Value::Unfold(UnfoldHead::Global(id), spine, _) =
+        force_at_with(cx, value.clone(), depth, Unfolding::No)?
+    else {
+        return Ok(None);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let (true, [elem, count, item]) = (id == replicate, args.as_ref()) else {
+        return Ok(None);
+    };
+    Ok(number_of(cx, count.clone(), depth)?.map(|count| (elem.clone(), count, item.clone())))
+}
+
 // ---- eliminations ----------------------------------------------------------
 
 /// A function applied to every argument. The arguments are shared, so a
@@ -1179,6 +1204,30 @@ fn builtin_call(
         return Ok(number_of(cx, only.clone(), depth)?
             .and_then(|width| nat::pow2(&width))
             .map(Value::Nat));
+    }
+    // A repeat of a closed count is kept as the call, and `length` and
+    // `content_at` read it as their bodies would, without one cell
+    // (`lang.md` 2.11).
+    if builtins.length == Some(id) {
+        let [_, items] = args else {
+            return Ok(None);
+        };
+        return Ok(repeat_of(cx, items, depth)?.map(|(_, count, _)| Value::Nat(count)));
+    }
+    if builtins.content_at == Some(id) {
+        let ([elem, cells, index], Some(uninit)) = (args, builtins.uninit) else {
+            return Ok(None);
+        };
+        let Some((_, count, item)) = repeat_of(cx, cells, depth)? else {
+            return Ok(None);
+        };
+        let Some(index) = number_of(cx, index.clone(), depth)? else {
+            return Ok(None);
+        };
+        return Ok(Some(match index < count {
+            true => item,
+            false => Value::Ctor(uninit, Args::from(vec![elem.clone()])),
+        }));
     }
     // `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as
     // an `Int` (`lang.md` 2.11). The literal is the last argument: the keys

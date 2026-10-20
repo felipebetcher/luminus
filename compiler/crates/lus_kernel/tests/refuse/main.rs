@@ -26,6 +26,7 @@ mod matching;
 mod memory;
 mod operations;
 mod positivity;
+mod repeats;
 mod root;
 #[allow(dead_code)]
 mod tokens;

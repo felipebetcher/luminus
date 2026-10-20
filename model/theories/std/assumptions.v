@@ -138,6 +138,7 @@ Print Assumptions luminus.std.memory.at_cell_retype.
 Print Assumptions luminus.std.bytes.number.
 Print Assumptions luminus.std.bytes.value.
 Print Assumptions luminus.std.bytes.value_number.
+Print Assumptions luminus.std.bytes.value_piece.
 Print Assumptions luminus.std.bytes.address_as_number.
 Print Assumptions luminus.std.bytes.address_as_pieces.
 Print Assumptions luminus.std.bytes.pack_spec.

@@ -50,7 +50,7 @@ use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with,
-    force_keeping_lengths_with,
+    force_keeping_lengths_with, repeat_of,
 };
 use crate::eval::{OpenBinder, open_telescope};
 use crate::ids::{
@@ -388,6 +388,22 @@ impl Conversion<'_> {
             && (holds_unknown(self.cx, &left, 0)? || holds_unknown(self.cx, &right, 0)?)
         {
             return self.spines(at, (&left, &right), left_spine, right_spine);
+        }
+        // Two repeats of closed counts are the same list when their counts
+        // are, and then their type and, past a count of zero, their copy:
+        // what `.Nil` and `.Cons` would compare, read off the calls with
+        // nothing unfolded (`lang.md` 2.11).
+        if let Some((left_elem, left_count, left_item)) = repeat_of(self.cx, &left, at.rec)?
+            && let Some((right_elem, right_count, right_item)) = repeat_of(self.cx, &right, at.rec)?
+        {
+            if left_count != right_count {
+                return Ok(self.different(&left, &right));
+            }
+            let (mine, theirs) = match left_count == BigUint::ZERO {
+                true => (vec![left_elem], vec![right_elem]),
+                false => (vec![left_elem, left_item], vec![right_elem, right_item]),
+            };
+            return self.list(at, (&left, &right), (&mine, &theirs), Step::Argument);
         }
         // `contents(x)`, with `x` unknown, against a list whose cells are
         // all `.Init` gives `x` as the list of their values (`lang.md` 2.3).

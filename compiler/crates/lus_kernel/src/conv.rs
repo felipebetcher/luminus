@@ -94,6 +94,13 @@ fn unfold_lazily(
         if left.same(&right) {
             return Ok(true);
         }
+        // Two closed repeats are compared by their calls: their types and
+        // copies are compared in full, which costs what they are and not
+        // what their cells would. A list built from a repeat, as `rep_cells`
+        // builds one, then stops at it and does not peel its cells.
+        if let Some(answer) = repeats(kernel, depth, &left, &right)? {
+            return Ok(answer);
+        }
         // Once the arguments of two calls are found to differ, the bodies
         // they unfold to hold those arguments, and the calls met inside are
         // unfolded at once: compared by their arguments first, they would
@@ -136,6 +143,61 @@ fn unfold_lazily(
         }
     }
     structural(kernel, depth, &left, &right)
+}
+
+/// The type, the count and the copy of `value` when it is a call of
+/// `replicate` with a closed count.
+fn closed_repeat(kernel: &mut Kernel, value: &Value) -> Result<Option<Repeat>, Refusal> {
+    let ValueKind::Global(id, spine) = value.kind() else {
+        return Ok(None);
+    };
+    if kernel.signature.builtins().replicate != Some(*id) {
+        return Ok(None);
+    }
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let [of, count, item] = args.as_slice() else {
+        return Ok(None);
+    };
+    Ok(eval::closed_number(kernel, count)?.map(|count| Repeat {
+        of: of.clone(),
+        count,
+        item: item.clone(),
+    }))
+}
+
+/// `replicate(T, n, e)` with a closed `n`.
+struct Repeat {
+    of: Value,
+    count: BigUint,
+    item: Value,
+}
+
+/// Two closed repeats compared by their calls, never by their cells
+/// (`lang.md` 2.11): different where their counts are, and otherwise equal
+/// where their types are and, past a count of zero, their copies. `None`
+/// when either side is no closed repeat.
+fn repeats(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+) -> Result<Option<bool>, Refusal> {
+    let Some(one) = closed_repeat(kernel, left)? else {
+        return Ok(None);
+    };
+    let Some(other) = closed_repeat(kernel, right)? else {
+        return Ok(None);
+    };
+    if one.count != other.count {
+        return Ok(Some(false));
+    }
+    let types = compare(kernel, depth, &one.of, &other.of)?;
+    if !types || one.count == BigUint::ZERO {
+        return Ok(Some(types));
+    }
+    compare(kernel, depth, &one.item, &other.item).map(Some)
 }
 
 /// True when both values are calls of one global that could unfold or

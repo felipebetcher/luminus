@@ -33,7 +33,7 @@ hole compiler/tests/holes/ok/the_bytes_of_a_value_read_as_that_value_through_a_s
   hypothesis placed(held).inside: Lt(add(nat(address(at = bytes_of(at))), size(Array(Byte, size(u64)))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/the_bytes_of_a_value_read_as_that_value_through_a_shared_access/main.lus:38:14
-  goal Eq(length(replicate(16, number(n = 0))), size(Padded))
+  goal Eq(16, size(Padded))
   hypothesis aligned: Aligned(Padded, raw)
   hypothesis placed(access).aligned: Aligned(Array(Byte, 16), raw)
   hypothesis placed(access).not_null: Not(Eq(nat(address(at = raw)), 0))

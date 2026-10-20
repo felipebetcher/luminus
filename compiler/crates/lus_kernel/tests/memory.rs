@@ -335,30 +335,29 @@ fn fielded() -> (Fm, lus_core::ids::GlobalId) {
 }
 
 #[test]
-fn a_field_of_a_local_record_written_through_a_cut_is_never_computed_wrong() {
-    // `lang.md` 2.15: the program is accepted, and what `const` gives of it
-    // is what it computes, 9, or nothing: never the value before the write.
+fn a_field_of_a_local_record_written_through_a_cut_is_computed_by_const() {
+    // `lang.md` 2.10, 2.15: the address of a field is a place inside the
+    // cell of the record, the cut gives its pieces, and a write through the
+    // place reaches that field, which the mend leaves in place.
     let (fm, _) = fielded();
     fm.accepted();
     let (mut fm, id) = fielded();
-    let found = computed(&mut fm, id);
-    assert!(matches!(found, Ok(Some(9) | None)), "{found:?}");
+    assert_eq!(computed(&mut fm, id), Ok(Some(9)));
 }
 
 #[test]
-fn an_address_inside_an_array_made_by_a_declared_function_is_stuck_in_const() {
-    // `lang.md` 2.15: the allocators and the reads and writes run in the
-    // checker's memory; any other declared function, as `index`, `slice`,
-    // `alloca` and `static`, has no equation there, and a `const` that
-    // reaches one is stuck at it.
-    // stepped = function () -> u64 {
-    //     x = cell(u64); p = index(x.at, 0); done = end(x.frame, x.access); 7
+fn a_view_of_a_cell_as_another_type_is_stuck_in_const() {
+    // `lang.md` 2.15: a cell of the checker's memory holds a value and not
+    // bytes, so `retype` has no equation there, and a `const` that reaches
+    // it is stuck at it.
+    // viewed = function () -> u64 {
+    //     x = cell(u64); p = retype(x.at); done = end(x.frame, x.access); 7
     // };
     let mut fm = Fm::new();
     let u = fm.u64();
-    let index = fm.declare(
-        "index",
-        &[plain("at", fm.ref_of(u.clone())), plain("i", u.clone())],
+    let retype = fm.declare(
+        "retype",
+        &[plain("at", fm.ref_of(u.clone()))],
         fm.ref_of(u.clone()),
         lus_core::term::PiClass::Computed,
     );
@@ -367,7 +366,7 @@ fn an_address_inside_an_array_made_by_a_declared_function_is_stuck_in_const() {
         (
             "p",
             fm.ref_of(u.clone()),
-            call(E::Global(index), &[forms::of("x", 0), lit(0)]),
+            call(E::Global(retype), &[forms::of("x", 0)]),
         ),
         (
             "done",
@@ -376,6 +375,6 @@ fn an_address_inside_an_array_made_by_a_declared_function_is_stuck_in_const() {
         ),
     ];
     let body = block(&bindings, lit(7));
-    let id = fm.acting("stepped", &[], u, body);
+    let id = fm.acting("viewed", &[], u, body);
     assert_eq!(computed(&mut fm, id), Ok(None));
 }

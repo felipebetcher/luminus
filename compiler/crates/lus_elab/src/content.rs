@@ -73,6 +73,15 @@ pub fn as_named(ctx: &mut Ctx, ty: &Value, value: Value) -> Elab<Value> {
     Ok(named(ctx, ty, &value, 0)?.unwrap_or(value))
 }
 
+/// [`as_named`] of a value whose type holds an array, or `None` when it
+/// stands as it is: a type with no array names nothing.
+pub fn named_cells_of(ctx: &mut Ctx, ty: &Value, value: &Value) -> Elab<Option<Value>> {
+    if ctx.cx().signature().builtins().contents.is_none() {
+        return Ok(None);
+    }
+    named(ctx, ty, value, 0)
+}
+
 /// [`as_named`], or `None` when the value stands as it is.
 fn named(ctx: &mut Ctx, ty: &Value, value: &Value, depth: u32) -> Elab<Option<Value>> {
     if depth >= lus_core::error::MAX_DEPTH {
