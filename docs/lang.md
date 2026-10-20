@@ -114,8 +114,10 @@ position, and a position **runs**, **is tracked** or **is erased**:
 
 A use in an erased position counts 0. A use in a position that runs or is
 tracked counts 1. A variable that flows into a binder held at `*` is counted
-`*` there (section 2.7). Counts add across the body and multiply by the
-position:
+`*` there (section 2.7). The result of a function is no binder: a use as the
+result counts 1 whatever its class, and so does a use as a field of the
+tuple written as the result (section 1.2). Counts add across the body and
+multiply by the position:
 
 ```
  +  | 0  1  *          x  | 0  1  *
@@ -212,6 +214,19 @@ is an error: `Option(0 Thread(R))` is written `0 Option(Thread(R))`. At the
 head of a result `0` and `tracked` are errors too: `0 function` and `tracked
 function` say that. A field of a result tuple takes a mark as any binder
 does.
+
+The fields of the tuple written as the result of a function, the value its
+body ends in at an exit, stand where the result stands. The result leaves the function, and what it holds is the
+caller's, at the class of the result (section 4.4). So a field in the
+program counts 1 there, as the result does, whatever its class:
+`function (v: 1 u64) -> (out: u64) { (out = v) }` uses `v` once, as
+`function (v: 1 u64) -> u64 { v }` does. A field of class `0` is erased
+there, a `tracked` one is counted once, and the fields of the result of a
+tracked function are held as below. A loop is a function (section 2.14), and
+a tuple it exits with is its result. Any other value built in the body holds
+its fields at their classes, a constructor or a tuple inside the result
+too: `function (v: 1 u64) -> Option(u64) { .Some(value = v) }` copies `v`
+into a field held at `*`, and uses it more than once (LUS4001).
 
 A mark before `Type`, `type` or `function` is not a mark of a binder. It
 selects a set of types (rule 2 of 1.3), states the class of a `type`

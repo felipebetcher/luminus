@@ -2514,6 +2514,49 @@ fn a_tuple_field_counts_at_the_class_the_earlier_fields_give_it() {
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
 }
 
+/// The tuple a function ends in is its result, which leaves the function
+/// (`lang.md` 1.2): `function (v: 1 u64, x: u64) -> (out: u64, two: u64) {
+/// y: u64 = x; (out = v, two = y) }` uses `v` once, as `-> u64 { v }` does.
+#[test]
+fn a_field_of_the_result_tuple_counts_once_whatever_its_class() {
+    let mut s = Setup::new();
+    let v = s.b.written(Written::Once, "v", s.num);
+    let x = s.b.written(Written::None, "x", s.num);
+    let out = s.b.written(Written::None, "out", s.num);
+    let two = s.b.written(Written::None, "two", s.num);
+    let ty = s.b.tuple_ty(&[out, two]);
+    let given = var(&mut s.b, 2, 2);
+    let copied = var(&mut s.b, 0, 3);
+    let tuple = s.b.tuple(ty, &[given, copied]);
+    let value = var(&mut s.b, 0, 4);
+    let body = let_at(&mut s.b, 5, "y", s.num, value, tuple);
+    let body = s.b.lam(&[v, x], body);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
+}
+
+/// A value built inside the result holds its fields at their classes
+/// (`lang.md` 1.2): in `function (v: 1 u64) -> (pair: (a: u64)) { (pair =
+/// (a = v)) }` the field `a` copies `v`.
+#[test]
+fn a_tuple_inside_the_result_counts_its_fields_at_their_classes() {
+    let mut s = Setup::new();
+    let v = s.b.written(Written::Once, "v", s.num);
+    let a = s.b.written(Written::None, "a", s.num);
+    let inner_ty = s.b.tuple_ty(&[a]);
+    let pair = s.b.written(Written::None, "pair", inner_ty);
+    let outer_ty = s.b.tuple_ty(&[pair]);
+    let given = var(&mut s.b, 0, 2);
+    let inner = s.b.tuple(inner_ty, &[given]);
+    let body = s.b.tuple(outer_ty, &[inner]);
+    let body = s.b.lam(&[v], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 2, None);
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+}
+
 #[test]
 fn an_owned_name_in_an_erased_field_of_a_tuple_is_not_used() {
     let mut s = Setup::new();

@@ -701,6 +701,19 @@ enum Holder {
     Built(Class),
 }
 
+/// Where a term stands against the value the body of its function ends in
+/// (`lang.md` 1.2).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Stands {
+    /// Not where the body ends.
+    Inside,
+    /// Where the body ends, which is the result: it leaves the function.
+    Result,
+    /// Where the body ends, when the result is of class `0`: the value is
+    /// erased, and the statements before it run.
+    Erased,
+}
+
 struct Walk<'k, 'a> {
     kernel: &'k mut Kernel<'a>,
     /// The kind of the function whose body is being counted: one that runs,
@@ -936,9 +949,33 @@ impl<'k, 'a> Walk<'k, 'a> {
         }
         let at = self.origin(term);
         enter(self.kernel, at)?;
-        let flow = self.count_term(scope, term, scale, at, false);
+        let flow = self.count_term(scope, term, scale, at, Stands::Inside);
         leave(self.kernel);
         flow
+    }
+
+    /// [`count`] of a term that stands as `stands` says.
+    fn count_at_end(
+        &mut self,
+        scope: &Scope,
+        term: TermId,
+        scale: Class,
+        stands: Stands,
+    ) -> Result<Flow, Refusal> {
+        match stands {
+            Stands::Inside => self.count(scope, term, scale),
+            Stands::Erased => self.count_tail(scope, term, scale),
+            Stands::Result => {
+                if scale == Class::Zero {
+                    return Ok(Flow::empty());
+                }
+                let at = self.origin(term);
+                enter(self.kernel, at)?;
+                let flow = self.count_term(scope, term, scale, at, Stands::Result);
+                leave(self.kernel);
+                flow
+            }
+        }
     }
 
     /// [`count`] of the value a body ends in, where the result of its
@@ -968,20 +1005,19 @@ impl<'k, 'a> Walk<'k, 'a> {
         }
         let at = self.origin(term);
         enter(self.kernel, at)?;
-        let flow = self.count_term(scope, term, scale, at, true);
+        let flow = self.count_term(scope, term, scale, at, Stands::Erased);
         leave(self.kernel);
         flow
     }
 
-    /// The counts of `term`; `tail` when it is the value a body ends in and
-    /// that value is erased.
+    /// The counts of `term`, which stands as `stands` says.
     fn count_term(
         &mut self,
         scope: &Scope,
         term: TermId,
         scale: Class,
         at: Origin,
-        tail: bool,
+        stands: Stands,
     ) -> Result<Flow, Refusal> {
         let store = self.kernel.store;
         let Some(node) = store.term(term) else {
@@ -1143,10 +1179,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                     }
                     self.leaves_root = true;
                 }
-                let mut body = match tail {
-                    true => self.count_tail(&inner, data.body, scale)?,
-                    false => self.count(&inner, data.body, scale)?,
-                };
+                let mut body = self.count_at_end(&inner, data.body, scale, stands)?;
                 // An owned binding that nothing uses is refused at the
                 // binding (`lang.md` 1.2).
                 self.check_binder(&inner, &mut body, lvl, Limit::of(class), at)?;
@@ -1173,16 +1206,23 @@ impl<'k, 'a> Walk<'k, 'a> {
                 };
                 let fields = store.terms(fields);
                 // Each field is counted at the class it is held at where the
-                // tuple is built (`lang.md` 2.4).
+                // tuple is built (`lang.md` 2.4). The tuple a body ends in is
+                // its result, and leaves the function: the caller holds a
+                // field at its class, and in the program the field counts
+                // once there, as a result does (`lang.md` 1.2).
                 let built = Holder::Built(Self::built_at(scale));
                 let classes = self.telescope_classes(scope, telescope, fields, built, at)?;
                 let mut flow = Flow::empty();
                 for (&field, &class) in fields.iter().zip(&classes) {
+                    let class = match (stands, class) {
+                        (Stands::Result, Class::Many) => Class::One,
+                        (_, class) => class,
+                    };
                     flow = flow.then(self.count(scope, field, times(scale, class))?);
                 }
                 Ok(flow)
             }
-            Term::Match(id) => self.count_match(scope, id, scale, at, tail),
+            Term::Match(id) => self.count_match(scope, id, scale, at, stands),
             Term::Fix(id) => {
                 let Some(data) = store.fix_data(id) else {
                     return Err(self.refuse(at, Why::Malformed));
@@ -1443,10 +1483,11 @@ impl<'k, 'a> Walk<'k, 'a> {
         // not counted, and its statements are (`lang.md` 1.2).
         let result = typing::checked_type(self.kernel, &inner.typing, body)?;
         let erased = class::class_of(self.kernel, &inner.typing, &result)? == class::Class4::Zero;
-        let mut flow = match erased {
-            true => self.count_tail(&inner, body, self.body_scale())?,
-            false => self.count(&inner, body, self.body_scale())?,
+        let stands = match erased {
+            true => Stands::Erased,
+            false => Stands::Result,
         };
+        let mut flow = self.count_at_end(&inner, body, self.body_scale(), stands)?;
         let mut recursive = false;
         if let Some(lvl) = itself {
             let (returns, never) = flow.take(lvl);
@@ -1507,7 +1548,9 @@ impl<'k, 'a> Walk<'k, 'a> {
         // exits or turns, and that is no `}` of `main`: a `RootMask` left
         // there is not left by `main` (`lang.md` 4.2).
         let leaves = std::mem::replace(&mut self.leaves_root, false);
-        let counted = self.count(&inner, data.body, self.body_scale());
+        // A loop is a function, and the value it exits with is its result
+        // (`lang.md` 2.14).
+        let counted = self.count_at_end(&inner, data.body, self.body_scale(), Stands::Result);
         let checked = counted.and_then(|mut flow| {
             flow.take(itself);
             self.check_binders(&inner, &mut flow, base, &classes, at)?;
@@ -1539,7 +1582,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         id: MatchId,
         scale: Class,
         at: Origin,
-        tail: bool,
+        stands: Stands,
     ) -> Result<Flow, Refusal> {
         let store = self.kernel.store;
         let signature = self.kernel.signature;
@@ -1658,10 +1701,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             };
             let base = scope.depth();
             let inner = self.open_hypotheses(&inner, branch.hypotheses, &mut classes)?;
-            let mut flow = match tail {
-                true => self.count_tail(&inner, branch.body, scale)?,
-                false => self.count(&inner, branch.body, scale)?,
-            };
+            let mut flow = self.count_at_end(&inner, branch.body, scale, stands)?;
             self.check_binders(&inner, &mut flow, base, &classes, at)?;
             self.leave_branch(scope, &mut flow, self.origin(branch.body))?;
             if takes_apart && let Root::Path(lvl, path) = &root {
@@ -1671,7 +1711,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             arms.push((flow, self.origin(branch.body)));
         }
         if let Some(default) = data.default {
-            let flow = self.count(scope, default, scale)?;
+            let flow = self.count_at_end(scope, default, scale, stands)?;
             arms.push((flow, self.origin(default)));
         }
         Ok(before.then(Flow::join(arms)))
