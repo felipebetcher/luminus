@@ -53,7 +53,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use lus_core::check::Kind;
 use lus_core::ids::{Class, FixId, GlobalId, Lvl, MatchId, Origin, TermId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Form, Range, Term, Unfold, Written};
+use lus_core::term::{Form, PiClass, Range, Term, Unfold, Written};
 use num_bigint::BigUint;
 
 use crate::class::{self, Class4};
@@ -132,6 +132,7 @@ pub fn normalize_within(
         types: BTreeMap::new(),
         classes: BTreeMap::new(),
         tracked: BTreeMap::new(),
+        tracked_values: BTreeMap::new(),
         memory: Memory::default(),
         places: BTreeMap::new(),
         shells: BTreeMap::new(),
@@ -564,6 +565,12 @@ struct Machine<'k, 'a, 'c> {
     classes: BTreeMap<TermId, bool>,
     /// Whether each global the run called is a tracked function.
     tracked: BTreeMap<GlobalId, bool>,
+    /// The functions written in place that the run gave to a binder, a
+    /// field or a binding of a tracked function type, by address, each with
+    /// that type: a call of one gives the tokens of its type and runs
+    /// nothing (`lang.md` 2.5). The value is kept, so its address is no
+    /// other value's.
+    tracked_values: BTreeMap<usize, (Value, Value)>,
     /// The cells the run made.
     memory: Memory,
     /// The places inside a cell that `index` and `slice` gave, each by the
@@ -589,6 +596,10 @@ impl Drop for Machine<'_, '_, '_> {
             frame.values(&mut envs, &mut values);
         }
         values.extend(std::mem::take(&mut self.globals).into_values());
+        for (value, ty) in std::mem::take(&mut self.tracked_values).into_values() {
+            values.push(value);
+            values.push(ty);
+        }
         self.memory.values_into(&mut values);
         discard(values);
     }
@@ -688,7 +699,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                 // it gives (`lang.md` 2.15): an action, and a loop that is
                 // one.
                 if !self.acts(data.value)
-                    && !self.loop_acts(data.value)
+                    && !self.loop_acts(data.value, &env)?
                     && self.erased(data.written, data.ty, &ty)?
                 {
                     // A binding whose value may not end runs where it is
@@ -698,6 +709,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                         return Ok(Next::Stuck(stuck));
                     }
                     let value = self.lazy(&env, data.value)?;
+                    self.note_tracked(&value, &ty)?;
                     Control::Eval(data.body, env.push(value))
                 } else {
                     self.push(Frame::Let {
@@ -1015,31 +1027,82 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
     /// to an erased binder: a parameter of a constructor's type, an argument
     /// of a type former, or a binder written `0` or of a type of class `0`.
     fn erased_arg(&mut self, fun: &Value, done: &[Value]) -> Result<bool, Refusal> {
+        if matches!(fun.kind(), ValueKind::TypeCon(..)) {
+            return Ok(true);
+        }
+        match self.binder_of(fun, done)? {
+            Some((telescope, at, earlier)) => self.erased_binder(&telescope, at, &earlier),
+            None => Ok(false),
+        }
+    }
+
+    /// The telescope the next argument of a call of `fun`, after `done`, is
+    /// given to, with the place of its binder there and the values before
+    /// it. `None` for a callee that has no binder of its own to read.
+    fn binder_of(
+        &mut self,
+        fun: &Value,
+        done: &[Value],
+    ) -> Result<Option<(Telescope, usize, Vec<Value>)>, Refusal> {
         let at = done.len();
-        match fun.kind() {
-            ValueKind::Lam(telescope, _) => self.erased_binder(telescope, at, done),
+        Ok(match fun.kind() {
+            ValueKind::Lam(telescope, _) => Some((telescope.clone(), at, done.to_vec())),
             ValueKind::Fix(id, env, spine) if spine.is_empty() => {
                 let Some(data) = self.kernel.store.fix_data(*id) else {
                     return Err(self.malformed(self.at));
                 };
                 let telescope = Telescope::of_term(env.clone(), data.telescope);
-                self.erased_binder(&telescope, at, done)
+                Some((telescope, at, done.to_vec()))
             }
             ValueKind::Global(id, spine) if spine.is_empty() => {
                 match self.global_type(*id)?.kind() {
-                    ValueKind::Pi(telescope, _, _) => self.erased_binder(telescope, at, done),
-                    _ => Ok(false),
+                    ValueKind::Pi(telescope, _, _) => Some((telescope.clone(), at, done.to_vec())),
+                    _ => None,
                 }
             }
             ValueKind::Ctor(ctor, taken) => {
                 let telescope = ctor_telescope(self.kernel, *ctor)?;
                 let mut earlier = taken.clone();
                 earlier.extend(done.iter().cloned());
-                self.erased_binder(&telescope, taken.len().saturating_add(at), &earlier)
+                Some((telescope, taken.len().saturating_add(at), earlier))
             }
-            ValueKind::TypeCon(..) => Ok(true),
-            _ => Ok(false),
+            _ => None,
+        })
+    }
+
+    /// Notes `value`, given as the next argument of a call of `fun` after
+    /// `done`, as a tracked function when its binder is of a tracked
+    /// function type.
+    fn note_arg(&mut self, fun: &Value, done: &[Value], value: &Value) -> Result<(), Refusal> {
+        if !written_function(value) {
+            return Ok(());
         }
+        if let Some((telescope, at, earlier)) = self.binder_of(fun, done)? {
+            let list = eval::binders(self.kernel, &telescope, self.at)?;
+            if let Some(binder) = list.get(at) {
+                let before = earlier.get(..at).unwrap_or(&earlier);
+                let ty = apart(self.kernel, |kernel| {
+                    eval::binder_type(kernel, &telescope, binder, before)
+                })?;
+                self.note_tracked(value, &ty)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Notes `value` as a tracked function when it is a function written in
+    /// place and `ty` is a tracked function type (`lang.md` 2.5): a function
+    /// is of the kind of the type it is given as.
+    fn note_tracked(&mut self, value: &Value, ty: &Value) -> Result<(), Refusal> {
+        if !written_function(value) {
+            return Ok(());
+        }
+        let ty = apart(self.kernel, |kernel| eval::whnf(kernel, ty))?;
+        if matches!(ty.kind(), ValueKind::Pi(_, _, PiClass::Tracked)) {
+            self.tracked_values
+                .insert(value.address(), (value.clone(), ty));
+        }
+        Ok(())
     }
 
     /// The next argument of a call of `fun`, after `done`: an erased one is
@@ -1060,6 +1123,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             };
             if self.erased_arg(&fun, &done)? {
                 let value = self.lazy(&env, term)?;
+                self.note_arg(&fun, &done, &value)?;
                 done.push(value);
                 continue;
             }
@@ -1097,6 +1161,15 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             };
             if erased {
                 let value = self.lazy(&env, term)?;
+                if let Some(telescope) = &shape {
+                    let list = eval::binders(self.kernel, telescope, self.at)?;
+                    if let Some(binder) = list.get(at) {
+                        let ty = apart(self.kernel, |kernel| {
+                            eval::binder_type(kernel, telescope, binder, &done)
+                        })?;
+                        self.note_tracked(&value, &ty)?;
+                    }
+                }
                 done.push(value);
                 continue;
             }
@@ -1121,6 +1194,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                 env,
                 at,
             } => {
+                self.note_arg(&fun, &done, &value)?;
                 done.push(value);
                 return self.next_arg(fun, done, args, env, at);
             }
@@ -1356,67 +1430,34 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         Ok(Next::Go(Control::Eval(body, Env::new())))
     }
 
-    /// True when `term` is a loop that is an action, called where it is
-    /// written or, with no state, standing as its result: it is no term, and
-    /// runs where it is written (rule 6 of `lang.md` 1.3, 2.14). Typing said
-    /// which loops are actions.
-    fn loop_acts(&self, term: TermId) -> bool {
+    /// True when `term`, under `env`, is a loop that is an action, called
+    /// where it is written or, with no state, standing as its result: it is
+    /// no term, and runs where it is written (rule 6 of `lang.md` 1.3, 2.14).
+    /// The loop is read off its term and what it closes over.
+    fn loop_acts(&mut self, term: TermId, env: &Env) -> Result<bool, Refusal> {
         let store = self.kernel.store;
         let head = match store.term(term) {
             Some(Term::App(fun, _)) => fun,
             _ => term,
         };
-        matches!(store.term(head), Some(Term::Fix(id)) if self.kernel.action_loops.contains(&id))
+        let Some(Term::Fix(id)) = store.term(head) else {
+            return Ok(false);
+        };
+        apart(self.kernel, |kernel| {
+            crate::action::loop_acts_at(kernel, id, env)
+        })
     }
 
-    /// The type of `fun` when it is a function written in place that typing
-    /// read as tracked (`lang.md` 2.5): a lambda or a local function. `None`
-    /// for any other value.
-    fn tracked_type(&mut self, fun: &Value, at: Origin) -> Result<Option<Value>, Refusal> {
-        let store = self.kernel.store;
-        let written = |term: TermId| store.term(term);
-        match fun.kind() {
-            ValueKind::Fix(id, env, spine) if spine.is_empty() => {
-                let id = *id;
-                let tracked = self
-                    .kernel
-                    .tracked_functions
-                    .iter()
-                    .any(|(_, term, _)| written(*term) == Some(Term::Fix(id)));
-                if !tracked {
-                    return Ok(None);
-                }
-                let Some(data) = store.fix_data(id) else {
-                    return Err(self.malformed(at));
-                };
-                Ok(Some(Value::new(ValueKind::Pi(
-                    Telescope::of_term(env.clone(), data.telescope),
-                    Closure::Term {
-                        env: env.clone(),
-                        term: data.result,
-                    },
-                    lus_core::term::PiClass::Tracked,
-                ))))
-            }
-            ValueKind::Lam(telescope, Closure::Term { term: body, .. }) => {
-                let found = self
-                    .kernel
-                    .tracked_functions
-                    .iter()
-                    .find(|(_, term, _)| written(*term) == Some(Term::Lam(telescope.id, *body)))
-                    .map(|(_, term, cx)| (*term, cx.clone()));
-                let Some((term, cx)) = found else {
-                    return Ok(None);
-                };
-                // Typed again where typing met it, for what it gives.
-                let ty = apart(self.kernel, |kernel| {
-                    let ty = crate::typing::type_of(kernel, &cx, term)?;
-                    eval::whnf(kernel, &ty)
-                })?;
-                Ok(Some(ty))
-            }
-            _ => Ok(None),
-        }
+    /// The type of `fun` when it is a function written in place that the
+    /// run gave to a binder, a field or a binding of a tracked function type
+    /// (`lang.md` 2.5): a lambda or a local function. `None` for any other
+    /// value.
+    fn tracked_type(&mut self, fun: &Value, _at: Origin) -> Result<Option<Value>, Refusal> {
+        Ok(self
+            .tracked_values
+            .get(&fun.address())
+            .filter(|(kept, _)| kept.same(fun))
+            .map(|(_, ty)| ty.clone()))
     }
 
     /// The head that stops a call of the global `id` on `args` that no rule
@@ -1763,5 +1804,15 @@ fn stuck_value(value: &Value) -> bool {
     matches!(
         value.kind(),
         ValueKind::Var(..) | ValueKind::Global(..) | ValueKind::Fix(..) | ValueKind::Decided(..)
+    )
+}
+
+/// True when `value` is a function written in place: a lambda or a local
+/// function, whose kind is the kind of the type it is given as (`lang.md`
+/// 2.5).
+fn written_function(value: &Value) -> bool {
+    matches!(
+        value.kind(),
+        ValueKind::Lam(_, Closure::Term { .. }) | ValueKind::Fix(..)
     )
 }

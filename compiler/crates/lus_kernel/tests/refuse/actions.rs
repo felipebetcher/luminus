@@ -554,6 +554,169 @@ fn loop_that_gives_its_state(ty: TermId) -> (Tk, GlobalId) {
     (tk, f)
 }
 
+/// Where the body of a loop names the action `noisy`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Named {
+    /// `look(noisy, s)`, with `look = function (f: 0 function (x: u64) ->
+    /// u64, n: u64) -> u64 { n }`: an argument for a binder held at `0`.
+    Erased,
+    /// `{ held: Option(function (x: u64) -> u64) = Some(noisy); s }`: a
+    /// field of a constructor.
+    Held,
+    /// `apply(noisy, s)`: an argument that runs.
+    Runs,
+}
+
+/// `f = function (x: u64) -> u64 { a: u64 = loop (s: u64 = x) { <body> };
+/// same: Eq(u64, a, x) = Refl; a }`, where the body names `noisy` as
+/// `named` says and gives `s`. A loop is an action as a definition is: by
+/// what its body mentions where it runs (rule 6 of `lang.md` 1.3, 2.14).
+fn loop_naming(named: Named) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let noisy = word_function(&mut tk, true);
+    let x = tk.plain("x", u64);
+    let f_ty = tk.t.b.pi(&[x], u64);
+    let f = tk.ghost("f", f_ty);
+    let n = tk.plain("n", u64);
+    let given = tk.var(0);
+    let look = tk.function("look", &[f, n], u64, given, Kind::Runs);
+    let apply = apply(&mut tk);
+    let x = tk.plain("x", u64);
+    let s = tk.plain("s", u64);
+    // The body of the loop stands under [x, start, s, once].
+    let named_noisy = tk.t.b.global(noisy);
+    let body = match named {
+        Named::Erased => {
+            let state = tk.var(1);
+            tk.call(look, &[named_noisy, state])
+        }
+        Named::Held => {
+            let x_of = tk.plain("x", u64);
+            let held_ty = tk.t.b.pi(&[x_of], u64);
+            let option = tk.t.option_of(held_ty);
+            let held = tk.some_of(held_ty, named_noisy);
+            // Under [x, start, s, once, held].
+            let state = tk.var(2);
+            tk.binding(Written::None, "held", option, held, state)
+        }
+        Named::Runs => {
+            let state = tk.var(1);
+            tk.call(apply, &[named_noisy, state])
+        }
+    };
+    let once =
+        tk.t.b
+            .fix_of_kind("once", FixKind::Loop, &[s], u64, body, Unfold::Transparent);
+    // Under [x, start].
+    let start = tk.var(0);
+    let looped = tk.t.b.app(once, &[start]);
+    let from = tk.var(0);
+    let looped = tk.binding(Written::None, "start", u64, from, looped);
+    // Under [x, a].
+    let (left, right) = (tk.var(0), tk.var(1));
+    let proof_ty = tk.eq_of(u64, left, right);
+    let witness = tk.var(0);
+    let proof = tk.refl_of(u64, witness);
+    let proof = tk.here(proof);
+    // Under [x, a, same].
+    let rest = tk.var(1);
+    let body = tk.binding(Written::None, "same", proof_ty, proof, rest);
+    let body = tk.binding(Written::None, "a", u64, looped, body);
+    let f = tk.function("f", &[x], u64, body, Kind::Runs);
+    if named == Named::Runs {
+        tk.action(f);
+    }
+    (tk, f)
+}
+
+#[test]
+fn a_loop_that_names_an_action_in_an_erased_argument_is_a_term_and_unfolds() {
+    loop_naming(Named::Erased).0.accepted();
+}
+
+#[test]
+fn a_loop_that_holds_an_action_in_a_field_is_a_term_and_unfolds() {
+    loop_naming(Named::Held).0.accepted();
+}
+
+#[test]
+fn a_loop_that_names_an_action_where_it_runs_is_an_action() {
+    let (tk, f) = loop_naming(Named::Runs);
+    tk.refused(f, Why::Mismatch);
+}
+
+/// How a definition uses `holds = (run = noisy)`, a constant that holds the
+/// name of an action in a field.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Uses {
+    /// `calls = function (n: u64) -> u64 { holds.run(n) }`.
+    Calls,
+    /// `hands = function (n: u64) -> u64 { pass(holds, n) }`, with `pass =
+    /// function (o: (run: function (x: u64) -> u64), n: u64) -> u64 { n }`.
+    Hands,
+}
+
+/// A definition that uses `holds` as `uses` says, in the table of actions
+/// when `listed` says so. A projection of a closed value is read where it
+/// reduces: `holds.run` is `noisy` there, so a call of it mentions `noisy`
+/// where it runs. `holds` given along holds `noisy` in a field, which runs
+/// nothing (rule 6 of `lang.md` 1.3).
+fn using_a_constant(uses: Uses, listed: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let noisy = word_function(&mut tk, true);
+    let record_ty = |tk: &mut Tk| {
+        let x = tk.plain("x", u64);
+        let run_ty = tk.t.b.pi(&[x], u64);
+        let run = tk.plain("run", run_ty);
+        tk.t.b.tuple_ty(&[run])
+    };
+    let ty = record_ty(&mut tk);
+    let named = tk.t.b.global(noisy);
+    let value = tk.t.b.tuple(ty, &[named]);
+    let ty = record_ty(&mut tk);
+    let holds = tk.define("holds", ty, value, Kind::Runs);
+    let n = tk.plain("n", u64);
+    let user = match uses {
+        Uses::Calls => {
+            let base = tk.t.b.global(holds);
+            let run = tk.t.b.proj(base, 0, "run");
+            let arg = tk.var(0);
+            let body = tk.t.b.app(run, &[arg]);
+            tk.function("calls", &[n], u64, body, Kind::Runs)
+        }
+        Uses::Hands => {
+            let o_ty = record_ty(&mut tk);
+            let o = tk.plain("o", o_ty);
+            let m = tk.plain("m", u64);
+            let given = tk.var(0);
+            let pass = tk.function("pass", &[o, m], u64, given, Kind::Runs);
+            let (record, arg) = (tk.t.b.global(holds), tk.var(0));
+            let body = tk.call(pass, &[record, arg]);
+            tk.function("hands", &[n], u64, body, Kind::Runs)
+        }
+    };
+    if listed {
+        tk.action(user);
+    }
+    (tk, user)
+}
+
+#[test]
+fn a_definition_that_calls_a_field_of_a_constant_holding_an_action_is_an_action() {
+    using_a_constant(Uses::Calls, true).0.accepted();
+    let (tk, calls) = using_a_constant(Uses::Calls, false);
+    tk.refused_for(calls, Why::Actions(calls));
+}
+
+#[test]
+fn a_definition_that_hands_a_constant_holding_an_action_along_is_no_action() {
+    using_a_constant(Uses::Hands, false).0.accepted();
+    let (tk, hands) = using_a_constant(Uses::Hands, true);
+    tk.refused_for(hands, Why::Actions(hands));
+}
+
 /// A loop over a number is a function of its states: it unfolds, and what
 /// it gives is the state it was started with.
 #[test]
@@ -571,6 +734,73 @@ fn a_loop_over_a_token_never_unfolds() {
     let (mut tk, f) = loop_that_gives_its_state(heap);
     tk.action(f);
     tk.refused(f, Why::Mismatch);
+}
+
+/// `first = function (T: Type, x: T) -> Eq(T, second(T, x), x) { Refl }`,
+/// then `second = function (T: Type, x: T) -> T { loop (s: <mark> T = x) {
+/// s } }`. `first` is typed before `second`, and unfolds it. Written
+/// `tracked`, the state is used once whatever `T` is, so the loop is an
+/// action by its type, wherever it is met first, and `second`, which runs
+/// it, is one too: its call stands in no type (rule 6 of `lang.md` 1.3,
+/// 2.14). With nothing written it is a function of its state.
+fn typed_before_its_loop(mark: Written) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    // `first` comes first, over a stand-in for the call of `second`, which
+    // takes its place once `second` is made. Under [T, x].
+    let sort = tk.t.b.sort();
+    let t = tk.plain("T", sort);
+    let of_t = tk.var(0);
+    let x = tk.plain("x", of_t);
+    let stand_in = tk.var(0);
+    let (of_t, given) = (tk.var(1), tk.var(0));
+    let proof_ty = tk.eq_of(of_t, stand_in, given);
+    let (of_t, given) = (tk.var(1), tk.var(0));
+    let proof = tk.refl_of(of_t, given);
+    let first = tk.function("first", &[t, x], proof_ty, proof, Kind::Erased);
+    let sort = tk.t.b.sort();
+    let t = tk.plain("T", sort);
+    let of_t = tk.var(0);
+    let x = tk.plain("x", of_t);
+    // The state stands under [T, x], the result under [T, x, s] and the
+    // body under [T, x, s, once].
+    let of_t = tk.var(1);
+    let s = tk.t.b.written(mark, "s", of_t);
+    let result = tk.var(2);
+    let state = tk.var(1);
+    let once = tk.t.b.fix_of_kind(
+        "once",
+        FixKind::Loop,
+        &[s],
+        result,
+        state,
+        Unfold::Transparent,
+    );
+    // Under [T, x].
+    let start = tk.var(0);
+    let body = tk.t.b.app(once, &[start]);
+    let result = tk.var(1);
+    let second = tk.function("second", &[t, x], result, body, Kind::Runs);
+    if mark == Written::Tracked {
+        tk.action(second);
+    }
+    // Under [T, x] of `first`.
+    let (of_t, given) = (tk.var(1), tk.var(0));
+    let call = tk.call(second, &[of_t, given]);
+    let node = tk.t.b.store.term(call).expect("the call is in the store");
+    let origin = tk.t.b.store.origin(call).expect("the call has a place");
+    assert!(tk.t.b.store.overwrite(stand_in, node, origin));
+    (tk, first)
+}
+
+#[test]
+fn a_loop_that_is_an_action_never_unfolds_in_a_global_typed_before_it() {
+    let (tk, first) = typed_before_its_loop(Written::Tracked);
+    tk.refused_for(first, Why::Action);
+}
+
+#[test]
+fn a_loop_over_plain_numbers_unfolds_in_a_global_typed_before_it() {
+    typed_before_its_loop(Written::None).0.accepted();
 }
 
 /// `Pend = tracked type { Mk }`: a token the program makes with its

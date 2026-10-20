@@ -571,14 +571,6 @@ fn type_of_term(
         },
         Term::Global(id) => {
             ending::mention_in(kernel, cx, id, at)?;
-            if cx.position() != Position::Erased && kernel.in_const == 0 {
-                let global = kernel.global;
-                kernel
-                    .running_mentions
-                    .entry(global)
-                    .or_default()
-                    .insert((id, term));
-            }
             global_type(kernel, id, at)
         }
         Term::TypeCon(id) => type_con_type(kernel, id, at),
@@ -2197,10 +2189,7 @@ fn const_type(
 ) -> Result<Value, Refusal> {
     // The checker runs the term as the program would, so a call that is no
     // term stands in it (`lang.md` 2.15, rule 6 of 1.3).
-    kernel.in_const = kernel.in_const.saturating_add(1);
-    let ty = type_of(kernel, &cx.with_position(Position::Runtime), written);
-    kernel.in_const = kernel.in_const.saturating_sub(1);
-    let ty = ty?;
+    let ty = type_of(kernel, &cx.with_position(Position::Runtime), written)?;
     check(kernel, cx, form, &ty)?;
     if let (Some(Term::Var(term)), Some(Term::Var(carried))) =
         (kernel.store.term(written), kernel.store.term(form))
@@ -2348,7 +2337,7 @@ pub fn is_value_form(
 
 /// The telescope of a constructor's type: the parameters of its former, read
 /// as erased, then its fields (`lang.md` 2.3).
-fn ctor_telescope(kernel: &Kernel, ctor: CtorId) -> Option<Telescope> {
+pub(crate) fn ctor_telescope(kernel: &Kernel, ctor: CtorId) -> Option<Telescope> {
     let decl = kernel.signature.ctor(ctor)?;
     let owner = kernel.signature.type_con(decl.type_con)?;
     Some(Telescope {
@@ -2611,21 +2600,7 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
         definition: None,
     };
     let body_cx = inner.push_as(local, closedness);
-    // A loop that is an action never unfolds (rule 6 of `lang.md` 1.3). It
-    // is said before its body is read, since a loop inside it may call it.
-    if !function && action::loop_acts(kernel, cx, &body_cx, data.body, &pi)? {
-        kernel.action_loops.insert(id);
-    }
     check(kernel, &body_cx, data.body, &result)?;
-    // A loop whose body runs a loop that is an action calls an action, so it
-    // is one too (rule 6 of `lang.md` 1.3): the loops of the body are known
-    // only now that it is read.
-    if !function && action::runs_action_loop(kernel, data.body)? {
-        kernel.action_loops.insert(id);
-    }
-    if !function {
-        kernel.loops_read.insert(id);
-    }
     if data.unfold == Unfold::Opaque {
         let global = kernel.global;
         let may_not_end = kernel.info.may_not_end.get(global.index() as usize) == Some(&true);
@@ -2636,7 +2611,8 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
     let stateless = data.kind == FixKind::Loop && kernel.store.telescope_len(data.telescope) == 0;
     // A loop with no state is called where it is written, so one that is an
     // action stands where code does only (rule 6 of `lang.md` 1.3).
-    if stateless && cx.position() == Position::Erased && kernel.action_loops.contains(&id) {
+    if stateless && cx.position() == Position::Erased && action::loop_acts_at(kernel, id, cx.env())?
+    {
         return Err(kernel.refuse(at, Why::Action));
     }
     Ok(if stateless { result } else { pi })
