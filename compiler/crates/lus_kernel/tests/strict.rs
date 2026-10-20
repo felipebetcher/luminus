@@ -373,7 +373,7 @@ impl Fx {
         self.applied(hole, &[sign, width, a, b])
     }
 
-    /// A binder `name: Const ty`.
+    /// A key, `name: const ty`.
     fn key(&mut self, name: &str, ty: TermId) -> Binder {
         let mut binder = self.b.binder(Mark::Many, name, ty);
         binder.key = true;
