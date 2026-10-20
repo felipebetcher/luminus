@@ -4116,9 +4116,26 @@ fit", "stuck at `div_exact`, whose divisor is zero". That is the one error: the
 hole of the operation, which would show the same fault with the same numbers,
 is not reported beside it. The evaluation has a limit
 of 10,000,000 steps, and a `const` cut short there is a limit of the compiler,
-not of the language (LUS9005). A cell of an array that is built, read or
-written whole is a step, and the checker's memory (below) is bounded: a `const`
-that asks for more is cut short the same way.
+not of the language (LUS9005). The checker and the kernel that checks it
+again (LUS7001) count the same steps. One step is each of these:
+
+- a function or a loop called on its arguments, a global unfolded, a `match`
+  that takes a branch, a projection;
+- a call of an `extern` that has an equation there: an operation of
+  `machine.lus` on its literals, `checker_heap`, `close_checker_heap`, an
+  allocator, and a read or a write of a cell;
+- each cell of an array that `[a, b, c]` or `[e; n]` builds, and each cell of
+  an array that a read or a write moves: the array read or written whole, or
+  the element at an index when it is an array. In an array of arrays each
+  cell of each element counts too;
+- the cell of a local made, and the same cell ended.
+
+Nothing else is a step: building a constructor or a tuple, binding a value,
+reading a variable, and a call of a tracked function, which runs nothing. A
+call that is no term runs where it is written, in the order of its block,
+whatever its binder, a binder at `0` too, so its steps are counted there. The
+checker's memory (below) is bounded as well: a `const` that asks for more is
+cut short the same way.
 
 **In code that runs.** A value of `const T` that code that runs receives is
 materialized, and the code receives the value form:
