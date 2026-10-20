@@ -2263,6 +2263,13 @@ fn tuple_type(
     let ValueKind::TupleTy(telescope, _) = tuple_ty.kind() else {
         return Err(kernel.refuse_at(ty, Why::Mismatch));
     };
+    // The tuple types that typing computes, the type of a cut and of the
+    // cell of a field (`lang.md` 2.10), are types of terms and never values
+    // of one: evaluation types nothing, so no type written for a tuple
+    // evaluates to one. Its binders have no term to read.
+    if telescope.made.is_some() {
+        return Err(kernel.refuse_at(ty, Why::Malformed));
+    }
     let list = binders(kernel, telescope, at)?;
     let fields = store.terms(fields);
     if list.len() != fields.len() {
