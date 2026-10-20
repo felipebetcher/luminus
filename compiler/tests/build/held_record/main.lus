@@ -1,0 +1,16 @@
+// A record whose fields together have more leaves than a value lists is
+// held whole in memory (lang.md 5): two arrays of 3000 words are 6000
+// leaves, though each field is a value of its own. Its value is the
+// address of a block laid out as its struct; making one stores each field
+// at its offset, and a field is read where it lies in the block.
+
+(Host, puts) = std.effects;
+
+Pair = (a: Array(u64, 3000), b: Array(u64, 3000));
+
+last = function (xs: Pair) -> u64 { xs.b[2999] };
+
+main = function (host: Host) -> (host) {
+    pair: Pair = (a = [0; 3000], b = [7; 3000]);
+    match last(xs = pair) == 7 { .Yes { puts(text = "a record of 6000 leaves gives its field"); } .No { puts(text = "the field is wrong"); } };
+};

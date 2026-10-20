@@ -38,35 +38,18 @@ b1(v3: i64):
 b2():
     jump b1(v6)
 b3():
-    v9 = slot [i64; 5000]
-    v10 = sizeof [i64; 5000]
-    v11 = callsymbol memcpy(v9, v1, v10)
     v12 = const 0
-    v13 = slot [i64; 5000]
-    v14 = sizeof [i64; 5000]
-    v15 = callsymbol memmove(v13, v9, v14)
     jump b4(v12)
 b4(v16: i64):
-    v17 = slot [i64; 5000]
-    v18 = sizeof [i64; 5000]
-    v19 = callsymbol memcpy(v17, v13, v18)
     v20 = const 3
     v21 = compare ult i64 v16, v20 : Dec
     switch v21 { Yes => b5, No => b6 }
 b5():
-    v22 = slot [i64; 5000]
-    v23 = sizeof [i64; 5000]
-    v24 = callsymbol memcpy(v22, v17, v23)
     v25 = const 1
     v26 = int addnuw i64 v16, v25
-    v27 = sizeof [i64; 5000]
-    v28 = callsymbol memmove(v13, v22, v27)
     jump b4(v26)
 b6():
-    v29 = slot [i64; 5000]
-    v30 = sizeof [i64; 5000]
-    v31 = callsymbol memcpy(v29, v17, v30)
-    v32 = call main_dlast(v29)
+    v32 = call main_dlast(v1)
     jump b7(v32)
 b7(v33: i64):
     v34 = const 7
@@ -101,18 +84,9 @@ b1(v3: i64):
 b2():
     jump b1(v6)
 b3():
-    v9 = slot [i64; 5000]
-    v10 = sizeof [i64; 5000]
-    v11 = callsymbol memcpy(v9, v1, v10)
     v12 = const 0
-    v13 = slot [i64; 5000]
-    v14 = sizeof [i64; 5000]
-    v15 = callsymbol memmove(v13, v9, v14)
     jump b4(v12)
 b4(v16: i64):
-    v17 = slot [i64; 5000]
-    v18 = sizeof [i64; 5000]
-    v19 = callsymbol memcpy(v17, v13, v18)
     v20 = const 3
     v21 = compare ult i64 v16, v20 : Dec
     switch v21 { Yes => b5, No => b6 }
@@ -123,10 +97,7 @@ b5():
     v25 = const 0
     jump b7(v25)
 b6():
-    v34 = slot [i64; 5000]
-    v35 = sizeof [i64; 5000]
-    v36 = callsymbol memcpy(v34, v17, v35)
-    v37 = call main_dlast(v34)
+    v37 = call main_dlast(v1)
     jump b10(v37)
 b7(v26: i64):
     v27 = elemaddr inbounds v24, i64, v26
@@ -140,7 +111,7 @@ b8():
     jump b7(v29)
 b9():
     v32 = sizeof [i64; 5000]
-    v33 = callsymbol memmove(v13, v24, v32)
+    v33 = callsymbol memmove(v1, v24, v32)
     jump b4(v23)
 b10(v38: i64):
     v39 = const 2
@@ -190,61 +161,25 @@ b4(v12: i64):
 b5():
     jump b4(v15)
 b6():
-    v18 = slot [i64; 5000]
-    v19 = sizeof [i64; 5000]
-    v20 = callsymbol memcpy(v18, v1, v19)
-    v21 = slot [i64; 5000]
-    v22 = sizeof [i64; 5000]
-    v23 = callsymbol memcpy(v21, v10, v22)
     v24 = const 0
-    v25 = slot [i64; 5000]
-    v26 = slot [i64; 5000]
-    v27 = slot [i64; 5000]
-    v28 = sizeof [i64; 5000]
-    v29 = callsymbol memcpy(v27, v18, v28)
-    v30 = slot [i64; 5000]
-    v31 = sizeof [i64; 5000]
-    v32 = callsymbol memcpy(v30, v21, v31)
-    v33 = sizeof [i64; 5000]
-    v34 = callsymbol memcpy(v25, v27, v33)
-    v35 = sizeof [i64; 5000]
-    v36 = callsymbol memcpy(v26, v30, v35)
     jump b7(v24)
 b7(v37: i64):
-    v38 = slot [i64; 5000]
-    v39 = sizeof [i64; 5000]
-    v40 = callsymbol memcpy(v38, v25, v39)
-    v41 = slot [i64; 5000]
-    v42 = sizeof [i64; 5000]
-    v43 = callsymbol memcpy(v41, v26, v42)
     v44 = const 3
     v45 = compare ult i64 v37, v44 : Dec
     switch v45 { Yes => b8, No => b9 }
 b8():
-    v46 = slot [i64; 5000]
-    v47 = sizeof [i64; 5000]
-    v48 = callsymbol memcpy(v46, v41, v47)
-    v49 = slot [i64; 5000]
-    v50 = sizeof [i64; 5000]
-    v51 = callsymbol memcpy(v49, v38, v50)
     v52 = const 1
     v53 = int addnuw i64 v37, v52
-    v54 = slot [i64; 5000]
-    v55 = sizeof [i64; 5000]
-    v56 = callsymbol memcpy(v54, v46, v55)
     v57 = slot [i64; 5000]
     v58 = sizeof [i64; 5000]
-    v59 = callsymbol memcpy(v57, v49, v58)
+    v59 = callsymbol memcpy(v57, v1, v58)
     v60 = sizeof [i64; 5000]
-    v61 = callsymbol memcpy(v25, v54, v60)
+    v61 = callsymbol memcpy(v1, v10, v60)
     v62 = sizeof [i64; 5000]
-    v63 = callsymbol memcpy(v26, v57, v62)
+    v63 = callsymbol memcpy(v10, v57, v62)
     jump b7(v53)
 b9():
-    v64 = slot [i64; 5000]
-    v65 = sizeof [i64; 5000]
-    v66 = callsymbol memcpy(v64, v38, v65)
-    v67 = call main_dlast(v64)
+    v67 = call main_dlast(v1)
     jump b10(v67)
 b10(v68: i64):
     v69 = const 2
@@ -298,11 +233,8 @@ b6():
 
 function main_dlast(v0: ptr) -> (i64) total {
 b0(v0: ptr):
-    v1 = slot [i64; 5000]
-    v2 = sizeof [i64; 5000]
-    v3 = callsymbol memcpy(v1, v0, v2)
     v4 = const 4999
-    v5 = elemaddr inbounds v1, i64, v4
+    v5 = elemaddr inbounds v0, i64, v4
     v6 = load v5 : i64
     return v6
 }

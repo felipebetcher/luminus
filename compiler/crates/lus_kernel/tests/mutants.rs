@@ -10,8 +10,18 @@
 //! The table is printed with `--nocapture`.
 //!
 //! The test that runs with the others makes each mutation that must be
-//! refused once in each definition where it applies; the whole table, every
-//! mutant of every mutation, is a test asked for by name.
+//! refused once in each definition where it applies. The whole table, every
+//! mutant of every mutation, takes hours, so it is a tool run by hand and
+//! not a test. This file is also the example `mutants`, whose `main` prints
+//! the table and exits with status 1 when a mutant that breaks a rule
+//! passes:
+//!
+//! ```text
+//! cargo run --release -p lus_kernel --example mutants
+//! ```
+//!
+//! What only the tests read is unused in the example.
+#![cfg_attr(not(test), allow(dead_code))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -2489,14 +2499,16 @@ fn every_mutant_that_breaks_a_rule_is_refused() {
 }
 
 /// Every mutant of the corpus, those that may be another well-typed program
-/// too, counted for a reader. It takes a long time, so it is asked for by
-/// name.
-#[test]
-#[ignore = "the whole table takes hours: run it by name with --ignored --nocapture"]
-fn the_table_of_every_mutant_of_the_corpus() {
+/// too, counted for a reader. The table is printed, then each mutant that
+/// breaks a rule and passes, and the status is 1 when there is one.
+#[cfg(not(test))]
+fn main() {
     let judged = judge_corpus(|_| true, false);
     println!("{}", table(&judged));
-    assert!(judged.1.is_empty(), "{}", judged.1.join("\n"));
+    if !judged.1.is_empty() {
+        eprintln!("{}", judged.1.join("\n"));
+        std::process::exit(1);
+    }
 }
 
 /// The mutants of the hypotheses of the branches of `global`, the one

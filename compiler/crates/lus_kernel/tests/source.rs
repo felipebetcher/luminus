@@ -756,26 +756,10 @@ fn judged(map: MemoryFiles, own: bool) -> Result<Vec<(String, Why)>, Vec<String>
     })
 }
 
-/// The instances of the library. The table of actions the checker gives
-/// lists each as an action, and the kernel refuses that entry.
-const INSTANCES: [&str; 3] = ["malloc", "plain", "odd"];
-
-/// What the kernel refuses of the program, beside the entries of the
-/// instances of the library in the table of actions.
-fn beside_the_instances(text: &str) -> Vec<(String, Why)> {
-    kernel_says(text)
-        .into_iter()
-        .filter(|(name, why)| {
-            !(INSTANCES.contains(&name.as_str()) && matches!(why, Why::Actions(_)))
-        })
-        .collect()
-}
-
-/// The kernel accepts every definition of the program, the table of
-/// actions of the instances apart.
+/// The kernel accepts every definition of the program.
 #[track_caller]
 fn accepted(text: &str) {
-    assert_eq!(beside_the_instances(text), Vec::new());
+    assert_eq!(kernel_says(text), Vec::new());
 }
 
 // ---- an action is not a term ----------------------------------------------------
@@ -786,21 +770,6 @@ fn the_kernel_lists_no_instance_as_an_action() {
     // calls nothing, so it is no action (rule 6 of `lang.md` 1.3), and both
     // checkers accept the library.
     assert_eq!(kernel_says(""), Vec::new());
-}
-
-#[test]
-#[ignore = "rule 6 of 1.3: the checker lists no instance as an action now, so the table it \
-            gives has no such entry for the kernel to refuse"]
-fn the_kernel_refuses_the_entry_of_an_instance_in_the_table_of_actions() {
-    // `.Keeper(touch = odd_touch)` is a constructor applied to the name of
-    // an action. It calls nothing, so the definition is no action (rule 6
-    // of `lang.md` 1.3), and an entry that says it is one is refused.
-    let refused: Vec<String> = kernel_says("")
-        .into_iter()
-        .filter(|(_, why)| matches!(why, Why::Actions(_)))
-        .map(|(name, _)| name)
-        .collect();
-    assert_eq!(refused, INSTANCES);
 }
 
 #[test]
@@ -952,22 +921,6 @@ fn a_repeat_of_a_count_that_is_no_number_is_the_content_of_an_array_of_that_leng
     );
 }
 
-#[test]
-#[ignore = "2.10: the checker refuses this program now, with LUS2001, so it gives the kernel \
-            nothing to refuse"]
-fn a_list_of_a_length_nothing_decides_is_no_content_of_an_array() {
-    // An `Array(T, n)` in an erased position is a list of contents of
-    // length `n` (`lang.md` 2.10): a list whose length nothing decides
-    // equal to `n` is not one.
-    assert_eq!(
-        beside_the_instances(
-            "pub extern stale: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)),\n\
-             \x20   cells: List(Content(T)), access: Access(at, cells)) -> (access);\n",
-        ),
-        vec![("stale".to_string(), Why::Mismatch)]
-    );
-}
-
 /// A declared function over `T`, `n` and a list `cells` of `n` contents of
 /// `T`, with `rest` for its other binders and its result.
 fn over_cells(rest: &str) -> String {
@@ -1004,12 +957,6 @@ fn wrong_length_over(prelude: &str, text: &str) {
             assert!(one, "{}", shown.join("\n"));
         }
         Ok(refused) => {
-            let refused: Vec<(String, Why)> = refused
-                .into_iter()
-                .filter(|(name, why)| {
-                    !(INSTANCES.contains(&name.as_str()) && matches!(why, Why::Actions(_)))
-                })
-                .collect();
             assert_eq!(refused, vec![("f".to_string(), Why::Mismatch)]);
         }
     }
@@ -1326,14 +1273,9 @@ fn a_list_a_function_the_checker_does_not_know_gives_has_no_length_but_by_a_fact
 }
 
 /// What the kernel refuses of the program over a library whose prelude is
-/// `prelude`, beside the entries of the instances in the table of actions.
+/// `prelude`.
 fn refused_over(prelude: &str, text: &str) -> Vec<(String, Why)> {
     kernel_says_over(prelude, text)
-        .into_iter()
-        .filter(|(name, why)| {
-            !(INSTANCES.contains(&name.as_str()) && matches!(why, Why::Actions(_)))
-        })
-        .collect()
 }
 
 #[test]
