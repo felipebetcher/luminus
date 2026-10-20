@@ -817,7 +817,7 @@ pub struct ExitFrame {
     /// The expressions in tail position of the body that leave the loop.
     leaves: Vec<ExprId>,
     /// The type of the value, under the states.
-    result: Value,
+    pub(crate) result: Value,
     /// The type of the tuple, under the states.
     tuple: Value,
     /// The hidden states, in order.
@@ -1276,10 +1276,13 @@ fn ends(
         let floor = ctx.request_floor();
         crate::tokens::settle_statement(ctx, floor)?;
     }
+    // What each frame holds once the value is made, before a frame around
+    // takes what its paths leave.
+    let made = befores(ctx, frames, meets)?;
     let mut value = value;
-    for (frame, before) in frames.iter().zip(before).rev() {
+    for ((frame, before), made) in frames.iter().zip(before).zip(&made).rev() {
         let tokens = match meets {
-            true => meets::after_value(ctx, frame, before, origin)?,
+            true => meets::after_value(ctx, frame, (before, made), origin)?,
             false => Vec::new(),
         };
         if frame.wraps {
