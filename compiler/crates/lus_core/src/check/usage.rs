@@ -59,6 +59,8 @@
 //! through every call into `typing` and `ends`, so a term nested past
 //! `MAX_DEPTH` is `CoreError::TooDeep` and never a deep stack.
 
+use std::rc::Rc;
+
 use super::action::{binds_a_new_value, call_in_erased};
 use super::atomic::{self, Binder, Call, Function, Runs, Seen, Taken, is_opened};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
@@ -383,6 +385,11 @@ struct Walk<'a> {
     /// The paths each decided hole read so far names, so that a hole that
     /// stands inside many lambdas is read once (`lang.md` 2.5).
     holes: HolePaths,
+    /// The facts `Objective` each local is or holds, by level, with the
+    /// number its binder was pushed with. They are read off its type alone,
+    /// so they stay good while that binder is in scope. Facts that read a
+    /// definition a branch gave are not kept: the next branch gives others.
+    facts: Vec<Option<(u64, Rc<[Value]>)>>,
 }
 
 impl<'a> Walk<'a> {
@@ -404,6 +411,7 @@ impl<'a> Walk<'a> {
             seen: Seen::default(),
             in_main: false,
             holes: HolePaths::default(),
+            facts: Vec::new(),
         }
     }
 
@@ -2114,17 +2122,20 @@ impl<'a> Walk<'a> {
         origin: Origin,
         rec: u32,
     ) -> Result<(), CoreError> {
-        let under = self.binder_facts(telescope, (here, past), origin, rec)?;
-        self.facts_mentioned((under, body), (here, past), origin, rec)
+        let mut known = None;
+        let under = self.binder_facts(telescope, (here, past), origin, &mut known, rec)?;
+        self.facts_mentioned((under, body), (here, past), origin, &mut known, rec)
     }
 
     /// The same for the types of the binders of a telescope, each under the
     /// binders before it. It gives how many binders the telescope has.
+    /// `known` is the facts `Objective` in scope, read once for the scope.
     fn binder_facts(
         &mut self,
         telescope: TelescopeId,
         (here, past): (usize, u32),
         origin: Origin,
+        known: &mut Option<Vec<Value>>,
         rec: u32,
     ) -> Result<u32, CoreError> {
         let binders = self
@@ -2134,7 +2145,7 @@ impl<'a> Walk<'a> {
             .ok_or(CoreError::BadId)?
             .to_vec();
         for (before, binder) in (0u32..).zip(&binders) {
-            self.facts_mentioned((before, binder.ty), (here, past), origin, rec)?;
+            self.facts_mentioned((before, binder.ty), (here, past), origin, known, rec)?;
         }
         Ok(count(binders.len()))
     }
@@ -2148,10 +2159,11 @@ impl<'a> Walk<'a> {
         origin: Origin,
         rec: u32,
     ) -> Result<(), CoreError> {
-        let under = self.binder_facts(data.telescope, (here, 0), origin, rec)?;
-        self.facts_mentioned((under, data.result), (here, 0), origin, rec)?;
+        let mut known = None;
+        let under = self.binder_facts(data.telescope, (here, 0), origin, &mut known, rec)?;
+        self.facts_mentioned((under, data.result), (here, 0), origin, &mut known, rec)?;
         let body = (under.saturating_add(1), data.body);
-        self.facts_mentioned(body, (here, 0), origin, rec)
+        self.facts_mentioned(body, (here, 0), origin, &mut known, rec)
     }
 
     /// The same for a body that stands under `under` binders of its own.
@@ -2160,6 +2172,7 @@ impl<'a> Walk<'a> {
         (under, body): (u32, TermId),
         (here, past): (usize, u32),
         origin: Origin,
+        known: &mut Option<Vec<Value>>,
         rec: u32,
     ) -> Result<(), CoreError> {
         for ((ix, path), at) in mentions_outside(self.cx, body, under, &mut self.holes)? {
@@ -2179,14 +2192,19 @@ impl<'a> Walk<'a> {
             // A path names its field and not all of the variable (`lang.md`
             // 2.10): what is captured is that field, of its type.
             let (ty, fields) = self.path_type(Lvl(count(level)), ty, &path, rec)?;
-            let known = self.objective_facts(rec)?;
+            // The facts in scope are the same for every mention: they are
+            // read once, at the first mention whose type asks for them.
+            let known = match known {
+                Some(known) => known,
+                None => known.insert(self.objective_facts(rec)?),
+            };
             // The type is read whatever its class (`lang.md` 2.5): a
             // `(n: u64, seen: In(v))` holds a fact of one thread as an
             // `In(v)` does.
             let found = {
                 let lookup = |level: Lvl| self.locals.ty(level).cloned();
                 let seen = class::Locals::Lookup(self.locals.depth(), &lookup);
-                objective_captured(self.cx, self.levels, seen, &ty, &known)?
+                objective_captured(self.cx, self.levels, seen, &ty, known)?
             };
             let (decided, part) = match found {
                 Objective::Yes => continue,
@@ -2437,12 +2455,39 @@ impl<'a> Walk<'a> {
     fn objective_facts(&mut self, rec: u32) -> Result<Vec<Value>, CoreError> {
         let mut known = Vec::new();
         for level in 0..self.locals.depth().0 {
-            let Some(ty) = self.locals.ty(Lvl(level)).cloned() else {
-                continue;
-            };
-            self.objective_facts_of(&Value::var(Lvl(level)), &ty, 0, &mut known, rec)?;
+            known.extend(self.facts_of_local(Lvl(level), rec)?.iter().cloned());
         }
         Ok(known)
+    }
+
+    /// The facts `Objective` the local at a level is or holds, read once
+    /// for as long as its binder stays in scope.
+    fn facts_of_local(&mut self, level: Lvl, rec: u32) -> Result<Rc<[Value]>, CoreError> {
+        let (Some(stamp), Some(ty)) = (self.locals.stamp(level), self.locals.ty(level).cloned())
+        else {
+            return Ok(Rc::from([]));
+        };
+        let at = level.0 as usize;
+        if let Some(Some((kept, facts))) = self.facts.get(at)
+            && *kept == stamp
+        {
+            return Ok(facts.clone());
+        }
+        let reads = self.cx.def_reads();
+        let mut found = Vec::new();
+        self.objective_facts_of(&Value::var(level), &ty, 0, &mut found, rec)?;
+        let facts: Rc<[Value]> = Rc::from(found);
+        // What read a definition in force holds under those definitions
+        // only, and is read again next time.
+        if self.cx.def_reads() == reads {
+            if self.facts.len() <= at {
+                self.facts.resize(at.saturating_add(1), None);
+            }
+            if let Some(slot) = self.facts.get_mut(at) {
+                *slot = Some((stamp, facts.clone()));
+            }
+        }
+        Ok(facts)
     }
 
     /// The facts `Objective` that the value `base` of type `ty` is or holds

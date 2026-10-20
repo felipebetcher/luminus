@@ -243,6 +243,13 @@ impl Env {
         self.0.is_none()
     }
 
+    /// The address of its first cell, `0` when it holds nothing: two copies
+    /// of one environment have the same one. No other environment has it
+    /// while a copy is alive, so whoever keys on it keeps a copy.
+    pub fn address(&self) -> usize {
+        self.0.as_ref().map_or(0, |node| Rc::as_ptr(node).addr())
+    }
+
     /// The level a new binder over this environment would have.
     pub fn level(&self) -> Lvl {
         Lvl(self.len())
@@ -418,6 +425,13 @@ impl<T: Clone + 'static> Lazy<T> {
 }
 
 impl<T: 'static> Lazy<T> {
+    /// The address of the cell every copy of this `Lazy` shares: two copies
+    /// of one value have the same one. No other `Lazy` has it while a copy
+    /// is alive, so whoever keys on it keeps a copy.
+    pub fn address(&self) -> usize {
+        Rc::as_ptr(&self.cell).addr()
+    }
+
     /// True when the cell holds a value, whatever it rests on. Only the
     /// `Debug` form asks.
     fn is_computed(&self) -> bool {

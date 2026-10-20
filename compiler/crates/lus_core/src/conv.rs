@@ -1292,7 +1292,7 @@ impl Conversion<'_> {
         }
         let named = crate::strict::match_names(self.cx, id)?;
         let mut places = Places::default();
-        for place in named {
+        for &place in named.iter() {
             let (Some(left), Some(right)) = (left.lookup(Ix(place)), right.lookup(Ix(place)))
             else {
                 // A term the `match` holds names a place its environment

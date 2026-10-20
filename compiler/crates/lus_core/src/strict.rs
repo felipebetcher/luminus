@@ -1825,12 +1825,22 @@ pub(crate) fn names(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
 /// catch-all name. The scrutinee is not among them: it is the value the
 /// `match` waits on. An entry of the environment that none of them names is
 /// one no branch ever reads.
-pub(crate) fn match_names(cx: &Cx, id: MatchId) -> Result<BTreeSet<u32>, CoreError> {
+///
+/// The answer rests on the terms of the `match` alone, so the store keeps
+/// it until one of them changes.
+pub(crate) fn match_names(cx: &Cx, id: MatchId) -> Result<Rc<BTreeSet<u32>>, CoreError> {
+    if let Some(named) = cx.store().match_names(id) {
+        return Ok(named);
+    }
     let parts = roots(cx, Term::Match(id))?;
-    free_variables(cx, parts.into_iter().skip(1).collect()).map_err(|stop| match stop {
-        Stop::Core(error) => error,
-        Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
-    })
+    let named =
+        free_variables(cx, parts.into_iter().skip(1).collect()).map_err(|stop| match stop {
+            Stop::Core(error) => error,
+            Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
+        })?;
+    let named = Rc::new(named);
+    cx.store().keep_match_names(id, named.clone());
+    Ok(named)
 }
 
 /// The terms a node holds, as roots of [`free_variables`].
