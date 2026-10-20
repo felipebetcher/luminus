@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use lus_backend::driver::{BuildJob, Clang, OptLevel, RunResult, ir_path, run};
 use lus_backend::layout::Target;
-use lus_backend::rir::interp::{Steps, Strict, run_with_threads};
+use lus_backend::rir::interp::{Steps, Strict, run_with, run_with_threads};
 use lus_backend::rir::parse::parse_program;
 use lus_testkit::{expectations, repo_root, snapshot};
 
@@ -477,6 +477,32 @@ fn a_program_where_no_thread_can_be_made_ends_as_it_does_with_threads() {
     }
 }
 
+/// The programs that hold an array of more leaves than a value lists in a
+/// slot of the frame and move it by `memcpy` (`lang.md` 5).
+const HELD: &[&str] = &["held_argument", "held_copy", "held_repeat"];
+
+#[test]
+fn a_held_array_runs_in_the_interpreter_as_it_runs_built() {
+    // The interpreter refuses a `memcpy` between two ranges that overlap, a
+    // load from a slot whose frame is gone, and a fact that does not hold,
+    // which a block shared by two values would break.
+    let target = Target::host().unwrap_or_else(|| panic!("this machine is no target"));
+    for name in HELD {
+        let read = |file: String| {
+            let path = cases_dir().join(file);
+            fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+        };
+        let program = parse_program(&read(format!("{name}.rir")))
+            .unwrap_or_else(|errors| panic!("{name}.rir does not read: {errors:?}"));
+        let outcome = run_with(&program, target, Steps::DEFAULT, Strict::Yes)
+            .unwrap_or_else(|error| panic!("{name} stopped in the interpreter: {error}"));
+        let mut said = String::from_utf8_lossy(&outcome.output).into_owned();
+        said.push_str(&format!("exit {}\n", outcome.exit));
+        assert_eq!(said, read(format!("{name}.expected")), "{name}");
+    }
+}
+
 /// Where the programs the build refuses are.
 fn fail_dir() -> PathBuf {
     cases_dir().join("fail")
@@ -628,8 +654,10 @@ fn the_two_roots_name_no_module_twice_and_no_module_main() {
     assert!(!std.contains("main") && !examples.contains("main"));
 }
 
-/// A value outside a cell holds at most 4096 leaves: an array of 5000 words
-/// passed by value is past it. That is a limit of the compiler, LUS9002 of
+/// A value outside a cell holds at most 4096 leaves. An array past it is
+/// held in a slot of the frame (`lang.md` 5), but a variant lays its leaves
+/// out itself and holds no such array: an `Option` of 5000 words passed by
+/// value is past the limit. That is a limit of the compiler, LUS9002 of
 /// `lang.md` 8, and the error names the limit; it is not LUS9001, which says
 /// that something is not built yet.
 #[test]
@@ -639,11 +667,11 @@ fn a_value_of_more_leaves_than_the_compiler_lowers_is_a_limit() {
     fs::write(
         &main,
         "(Host) = std.effects;\n\
-         first = function (xs: Array(u64, 5000)) -> u64 {\n    \
+         first = function (xs: Option(Array(u64, 5000))) -> u64 {\n    \
              7\n\
          };\n\
          pub main = function (host: Host) -> (host) {\n    \
-             y = first(xs = [0; 5000]);\n\
+             y = first(xs = .Some(value = [0; 5000]));\n\
          };\n",
     )
     .unwrap_or_else(|error| panic!("cannot write main.lus: {error}"));

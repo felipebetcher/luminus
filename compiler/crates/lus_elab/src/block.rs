@@ -245,6 +245,11 @@ pub struct BlockEnd {
     written: Vec<Symbol>,
 }
 
+/// The innermost block whose statements are being elaborated.
+pub fn innermost_block(ctx: &mut Ctx) -> Option<ExprId> {
+    ctx.block_ends().last().map(|end| end.block)
+}
+
 /// Notes, at an end of `block`, the locals from outside it that it wrote.
 /// Only the names: what a local holds is read where the block's tuple is
 /// built, and reading it here would count a use of it.

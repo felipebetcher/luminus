@@ -37,7 +37,8 @@
 //                  (ptrtoint), from_exposed (inttoptr)
 //   a call to C    alloc, alloc_array (malloc), resize_array (realloc),
 //                  free, free_array and free_libc (free), move_array (memmove)
-//   the frame      alloca grows it, and its block saves and restores the stack
+//   the frame      alloca grows it, and its block saves and restores the stack,
+//                  in a loop body at each turn
 //   the checker    static, checker_heap and close_checker_heap run in the
 //                  checker only; under const the allocators, the reads, the
 //                  writes, move_array, index, slice and alloca have equations
@@ -808,14 +809,14 @@ pub extern static: function (T: 1 Type, value: const T) -> const Ref(T);
 
 // ---- The stack -------------------------------------------------------------
 // An array in the frame whose length arrives when the program runs is C99's
-// variable-length array. Its cell is the cell of a local with an address: it
-// comes with its whole access and with no Alloc, since nothing frees it, and it
-// ends at the `}` of the block that called alloca, where the access has to be
-// whole and in scope (lang.md 4.2). Inside a loop body it is an error: the
-// frame would grow at every turn.
+// variable-length array. The checker writes a call of alloca as the cell of a
+// local with an address, so no call of it runs: it comes with its whole access,
+// empty, and with no Alloc, since nothing frees it, and it ends at the `}` of
+// the block that called alloca, where the access has to be whole and in scope
+// (lang.md 4.2). In a loop body it ends at the end of each turn.
 
 pub extern alloca: function (T: 1 Type, count: u64)
-    -> (at: Ref(Array(T, nat(count))), access: Access(at, [.Uninit; nat(count)]));
+    -> (at: Ref(Array(T, nat(count))), access: Access(at, .Uninit));
 
 // ---- The moves of the checker ----------------------------------------------
 // The checker cuts a token that covers what a request asks, and mends the

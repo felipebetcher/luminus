@@ -1062,3 +1062,123 @@ fn the_kernel_reads_the_erased_fields_of_a_record_in_scope() {
         assert_eq!(codes, Vec::<String>::new());
     }
 }
+
+/// `alloca` is the cell of a local whose length runs (`lang.md` 4.2): bound
+/// in front of its statement, by name, as a statement of its own, under a
+/// path and in a branch, it ends at the `}` of its block, and an address of
+/// it may outlive the cell. Both checkers accept each.
+#[test]
+fn an_alloca_is_the_cell_of_a_local_that_ends_with_its_block() {
+    accepted_over_the_library(
+        "alloca_ends_with_its_block",
+        "(alloca, Ref) = std.memory;\n\
+         pub bound = function (n: u64) -> u64 {\n\
+         \x20   (at, access) = alloca(count = n, T = u64);\n\
+         \x20   n\n\
+         };\n\
+         pub statement = function (n: u64) -> u64 {\n\
+         \x20   alloca(count = n / 2, T = u64);\n\
+         \x20   n\n\
+         };\n\
+         pub written = function (n: u64, some: Lt(0, nat(n))) -> u64 {\n\
+         \x20   (at) = alloca(count = n, T = u64);\n\
+         \x20   mut at[0] = 7;\n\
+         \x20   at[0]\n\
+         };\n\
+         pub branch = function (n: u64) -> u64 {\n\
+         \x20   match n == 0 {\n\
+         \x20       .Yes { 0 }\n\
+         \x20       .No {\n\
+         \x20           at = alloca(count = n, T = u64).at;\n\
+         \x20           n\n\
+         \x20       }\n\
+         \x20   }\n\
+         };\n\
+         pub outlives = function (n: u64) -> Ref(Array(u64, nat(n))) {\n\
+         \x20   alloca(count = n, T = u64).at\n\
+         };\n",
+    );
+}
+
+/// The core of an `alloca` is the cell of a local of `Array(T, nat(count))`
+/// and its end, and no call of the extern (`lang.md` 4.2).
+#[test]
+fn the_core_of_an_alloca_is_a_cell_and_its_end() {
+    let std = lus_testkit::repo_root().join("std");
+    let dir = std::env::temp_dir().join(format!("lus_alloca_core_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory for the file");
+    let path = dir.join("main.lus");
+    let main = "(alloca) = std.memory;\n\
+                pub bound = function (n: u64) -> u64 {\n\
+                \x20   (at, access) = alloca(count = n, T = u64);\n\
+                \x20   n\n\
+                };\n";
+    std::fs::write(&path, main).expect("the file to check");
+    let args = vec![
+        "dump".to_string(),
+        "core".to_string(),
+        "--root".to_string(),
+        format!("std={}", std.to_string_lossy()),
+        path.to_string_lossy().into_owned(),
+    ];
+    let (status, core) = lus_testkit::with_big_stack(move || {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let status = lus_cli::run(&args, &mut out, &mut err);
+        (status, String::from_utf8_lossy(&out).into_owned())
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(status, 0, "{core}");
+    assert!(core.contains("= cell(Array(u64, nat(W64, n)));"), "{core}");
+    assert!(
+        core.contains("= end(alloca(count = n, T = u64).frame,"),
+        "{core}"
+    );
+    assert!(!core.contains("= alloca("), "{core}");
+}
+
+/// An `alloca` in a loop body ends at the end of each turn, before
+/// `self(...)`, as the cell of any block of the body does, so the frame
+/// does not grow from turn to turn (`lang.md` 4.2).
+#[test]
+fn an_alloca_in_a_loop_body_ends_at_each_turn() {
+    accepted_over_the_library(
+        "alloca_in_a_loop_body",
+        "(alloca) = std.memory;\n\
+         pub turns = function (k: u64) -> u64 {\n\
+         \x20   loop (i: u64 = k) unbounded {\n\
+         \x20       alloca(count = 4, T = u64);\n\
+         \x20       self(i)\n\
+         \x20   }\n\
+         };\n",
+    );
+}
+
+/// The cell of an `alloca` ends as the cell of a local does: empty, it
+/// ends whatever its type, and holding a value that cannot be dropped it
+/// is LUS4006 (`lang.md` 2.10 and 4.2).
+#[test]
+fn the_cell_of_an_alloca_ends_under_the_rules_of_a_local() {
+    accepted_over_the_library(
+        "alloca_empty",
+        "(alloca) = std.memory;\n\
+         pub Lin = 1 type { Lin(x: u64) };\n\
+         pub empty = function (n: u64) -> u64 {\n\
+         \x20   (at, access) = alloca(count = n, T = Lin);\n\
+         \x20   n\n\
+         };\n",
+    );
+    let codes = lus_testkit::with_big_stack(|| {
+        codes_over_the_library(
+            "alloca_left_full",
+            "(alloca) = std.memory;\n\
+             pub Lin = 1 type { Lin(x: u64) };\n\
+             pub left = function (v: Lin) -> u64 {\n\
+             \x20   (at) = alloca(count = 1, T = Lin);\n\
+             \x20   mut at[0] = v;\n\
+             \x20   0\n\
+             };\n",
+        )
+    });
+    assert_eq!(codes, vec!["LUS4006".to_string()]);
+}

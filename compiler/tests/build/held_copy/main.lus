@@ -1,0 +1,12 @@
+// An array of more leaves than a value lists is held in memory (lang.md 5):
+// its value is the address of a slot of the frame. `other = data` reads the
+// cell of `data` into a new slot, and writes that slot into the cell of
+// `other`: two `memcpy`, and no load or store of a word.
+
+(Host, exit) = std.effects;
+
+main = function (host: Host) -> (host) {
+    data: Array(u64, 5000) = [7; 5000];
+    other: Array(u64, 5000) = data;
+    exit(status = other[4999]);
+};
