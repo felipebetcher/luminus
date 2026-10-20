@@ -401,7 +401,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A private alias of a `pub` name may stand in a `pub` signature.** A client can name its value from a root, and the printer prints that path. Rejected: refusing it, so that every file writes `std.memory.Heap` in full, or exports the alias.
 
-**No prefix on exported names; the module qualifies.** As in Go and Zig. A file takes the names it wants bare with a pattern.
+**No prefix on exported names; the module qualifies.** As in Go and Zig. A file takes the names it wants bare with a pattern. Rejected: a prefix on exported names, `rc_new` and `pool_new`, the earlier spelling, which `vec.lus` did not have, so `push` of two libraries collided.
 
 **The module is the namespace, and there are no methods.** Rejected: methods, designed in full, `Type(head).name = expr;` and `x.name(args)`. The calls read the same, the definitions repeat the parameters of the type, and what they buy, chaining, costs the most complicated chapter of the language; a pipeline operator would answer it. `.Ctor` and `Type.Ctor` name constructors, not functions, and stay.
 
