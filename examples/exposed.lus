@@ -10,9 +10,10 @@
 // Here the number is kept in a table of u64 and read back from it. The table
 // holds a number and nothing else: a cell of u64 holds no piece of an address.
 // `from_exposed` takes the number, the address it is the number of, which is
-// erased, and the two facts: that the address was exposed, found by its
-// address, and that the number is its number, decided from what `expose` gave
-// and from what the read gave.
+// erased, the two facts and the access to the cell: that the address was
+// exposed, found by its address; that the number is its number, decided from
+// what `expose` gave and from what the read gave; and that the cell is still
+// there, which names it among the cells that had that number.
 
 (Host, puts) = std.effects;
 memory = std.memory;

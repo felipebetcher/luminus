@@ -73,8 +73,9 @@ Proof.
   by iMod ("HClose" with "Hσ'") as "$".
 Qed.
 
-(** The same of a step of the machine: a step of memory, a new prophecy,
-    which changes no view, or a step of memory under a [Resolve]. *)
+(** The same of a step of the machine: a step of memory, a new prophecy or
+    a step on the addresses exposed, which change no view, or a step of
+    memory under a [Resolve]. *)
 Lemma hist_interp_proph_step_seen
   e e' efs 𝓥 𝓥' (ρ ρ' : pstate) κs E
   (IN: 𝓥 ∈ ρ.(mem)) (WF: Wf (pst ρ)) (SUB: ↑histN ⊆ E) :
@@ -86,6 +87,8 @@ Proof.
   - by eapply hist_interp_base_step_seen.
   - iIntros "$ #$". by iModIntro.
   - by eapply hist_interp_base_step_seen.
+  - iIntros "$ #$". by iModIntro.
+  - iIntros "$ #$". by iModIntro.
 Qed.
 
 Lemma wp_larger_view_post E e (Φ: nopro_lang.val → iProp Σ) 𝓥 :

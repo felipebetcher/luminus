@@ -264,7 +264,8 @@ fn the_addresses_inside_a_cell_ask_no_access() {
 }
 
 /// An address that went through a number comes back by `from_exposed` with
-/// no bound to prove: it is the address that was exposed.
+/// no bound to prove: it is the address that was exposed, and the access the
+/// call takes and gives back is at it.
 #[test]
 fn an_exposed_address_comes_back_with_no_bound_to_prove() {
     accepted(

@@ -4,6 +4,7 @@
 
 (size, align, Ref) = std.memory;
 (Unaligned) = std.bytes;
+(Thread) = std.threads;
 
 // A record with padding: three bytes after `small`, and four at the end.
 pub Padded = type { Padded(small: u8, middle: u32, wide: u64, last: u16) };
@@ -68,3 +69,12 @@ pub pick_align = function (wide: Bool) -> Eq(align(Pick(wide)), 8) { _ };
 // A function that runs is a code address, and a thread one word.
 pub code_size: Eq(size(function (x: u64) -> u64), 8) = _;
 pub address_any = function (T: Type) -> Eq(size(Ref(T)), 8) { _ };
+pub thread_size: Eq(size(Thread(u64)), 8) = _;
+pub thread_align: Eq(align(Thread(u64)), 8) = _;
+
+// A size is a `Nat` with no bound: an array of arrays whose size passes 64
+// bits has the exact number, and so does a record that holds it.
+pub Huge = type { Huge(cells: Array(Array(u64, 4294967296), 4294967296), last: u8) };
+pub huge_size: Eq(size(Array(Array(u64, 4294967296), 4294967296)), 147573952589676412928) = _;
+pub huge_record: Eq(size(Huge), 147573952589676412936) = _;
+pub huge_align: Eq(align(Huge), 8) = _;

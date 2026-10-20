@@ -2993,24 +2993,8 @@ fn top_address(ctx: &mut Ctx, expr: ExprId) -> Option<(Value, Value)> {
 /// The top-level name `expr` writes, bare or through a module, with its
 /// type: a term that is a global. `None` for a local and for anything else.
 fn top_global(ctx: &mut Ctx, expr: ExprId) -> Option<(TermId, Value)> {
-    use crate::names::Resolved;
-    let checkpoint = ctx.checkpoint();
-    let resolved = match ctx.expr(expr) {
-        Expr::Name(name) => crate::names::resolve(ctx, name),
-        Expr::Path { base, field } => match crate::names::module_of(ctx, base) {
-            Ok(Some(target)) => crate::names::member(ctx, target, field),
-            _ => return None,
-        },
-        _ => return None,
-    };
-    let Ok(Resolved::Global(global)) = resolved else {
-        ctx.rewind(checkpoint);
-        return None;
-    };
-    let Ok(ty) = crate::expr::global_type(ctx, global) else {
-        ctx.rewind(checkpoint);
-        return None;
-    };
+    let global = crate::names::global_named(ctx, expr)?;
+    let ty = crate::expr::global_type(ctx, global).ok()?;
     let origin = ctx.origin_of_expr(expr);
     Some((ctx.add(Term::Global(global), origin), ty))
 }

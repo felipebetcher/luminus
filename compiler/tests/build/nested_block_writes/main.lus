@@ -1,0 +1,29 @@
+// A write in a block inside a block reaches the block around both, and the
+// statement after it (lang.md 2.6, 2.7): a block is a `match` of one branch.
+(Host, puts) = std.effects;
+
+main = function (host: Host) -> (host) {
+    inputs: Array(u64, 1) = [1];
+    p = inputs[0];
+    buf: u64 = 0;
+    { { mut buf = p + 1; }; };
+    match buf == p + 1 {
+        .Yes { puts(text = "two blocks"); }
+        .No { puts(text = "two blocks lost the write"); }
+    };
+    { { { mut buf = p + 2; }; }; };
+    match buf == p + 2 {
+        .Yes { puts(text = "three blocks"); }
+        .No { puts(text = "three blocks lost the write"); }
+    };
+    {
+        match p == 1 {
+            .Yes { mut buf = 7; }
+            .No { mut buf = 3; }
+        };
+    };
+    match buf == p + 6 {
+        .Yes { puts(text = "branches in a block"); }
+        .No { puts(text = "branches in a block lost the write"); }
+    };
+};

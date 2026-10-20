@@ -672,3 +672,39 @@ fn a_literal_waits_for_the_type_the_rest_of_its_definition_fixes() {
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].starts_with("LUS2002"), "{errors:?}");
 }
+
+#[test]
+fn an_array_constant_in_a_type_is_the_list_of_the_contents_of_its_cells() {
+    // `table` in a type is `contents([1, 2, 3])`, and `rep` is
+    // `[.Init(7); 4]` (`lang.md` 2.10 and 2.15).
+    let text = "\
+table: Array(u64, 3) = [1, 2, 3];
+rep: Array(u64, 4) = [7; 4];
+first: Eq(content_at(table, 0), .Init(1)) = _;
+third: Eq(content_at(table, 2), .Init(3)) = _;
+long: Eq(length(table), 3) = _;
+some: Eq(content_at(rep, 3), .Init(7)) = _;
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+    let wrong = "\
+table: Array(u64, 3) = [1, 2, 3];
+first: Eq(content_at(table, 0), .Init(2)) = _;
+";
+    let errors = own_errors(wrong);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].starts_with("LUS3002"), "{errors:?}");
+}
+
+#[test]
+fn an_erased_local_array_has_no_cell() {
+    // A binding written `0` holds no value of the program, so it is no
+    // local with an address (`lang.md` 2.10).
+    let text = "\
+pub probe = function (x: u64) -> u64 {
+    items: 0 Array(u64, 8) = [0; 8];
+    same: Eq(items, items) = .Refl;
+    x
+};
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+}
