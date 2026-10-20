@@ -8,8 +8,12 @@
 
 use lus_core::check::CheckInfo;
 use lus_core::eval::Cx;
-use lus_core::ids::{GlobalId, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::print::{PrintOptions, print_open_term};
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::term::Term;
+use lus_core::value::Value;
 
 use crate::layout::{Layouts, Target};
 use crate::rir::verify::verify;
@@ -150,12 +154,18 @@ fn settled(
 pub enum LowerError {
     /// LUS6002: a runtime binder whose type has no layout at this instance.
     NoLayout {
-        /// The binder.
+        /// The binder, or the term whose type has no layout.
         origin: Origin,
         /// Its type, as it stands in the core.
         ty: TermId,
         /// Which of the shapes of `lang.md` 5 with no layout it is.
         why: NoLayout,
+        /// The type as the source writes it, with the names of its scope.
+        ty_text: String,
+        /// Written the same way, the erased value the type is stuck on, or
+        /// what runs in the length of the array: `count` of `nat(count)`.
+        /// Nothing for the other shapes.
+        why_text: Option<String>,
     },
     /// LUS6004: a definition that calls itself at a larger type: larger at
     /// every position and strictly larger at one.
@@ -300,6 +310,62 @@ impl ErasedUse {
                  match on a type with a tag"
             }
         }
+    }
+}
+
+/// LUS6002 for `ty`, a type standing under `depth` variables whose names
+/// are `scope`, outermost first, that has no layout for the reason `why`.
+/// The type is written as it stands, not unfolded, so the message shows
+/// `Slot(n)` where the source writes it and not the `match` it unfolds to.
+pub(crate) fn no_layout(
+    cx: &mut Cx,
+    names: &dyn Fn(Name) -> String,
+    (depth, scope): (Lvl, &[Name]),
+    origin: Origin,
+    ty: &Value,
+    why: NoLayout,
+) -> LowerError {
+    let Ok(term) = quote(cx, depth, ty, QuoteMode::Folded) else {
+        return LowerError::Internal {
+            origin,
+            what: "a type with no layout could not be written",
+        };
+    };
+    let shown = |cx: &Cx, term: TermId| {
+        print_open_term(
+            cx.store(),
+            cx.signature(),
+            names,
+            scope,
+            term,
+            PrintOptions::default(),
+        )
+    };
+    let why_text = match &why {
+        NoLayout::StuckOnErased(on) => Some(shown(cx, *on)),
+        NoLayout::LengthRuns(length) => Some(shown(cx, what_runs(cx, *length))),
+        _ => None,
+    };
+    LowerError::NoLayout {
+        origin,
+        ty: term,
+        ty_text: shown(cx, term),
+        why,
+        why_text,
+    }
+}
+
+/// What runs in the length of an array: the integer inside `nat(count)`, or
+/// the length itself when it is written another way (`lang.md` 2.10).
+fn what_runs(cx: &Cx, length: TermId) -> TermId {
+    let store = cx.store();
+    let nat = cx.signature().builtins().nat_of_u64;
+    let Some(Term::App(head, args)) = store.term(length) else {
+        return length;
+    };
+    match (store.term(head), store.terms(args)) {
+        (Some(Term::Global(id)), [_, count]) if Some(id) == nat => *count,
+        _ => length,
     }
 }
 

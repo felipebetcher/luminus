@@ -125,7 +125,7 @@ use super::instance::{Instances, Printer, main_of};
 use super::leaves::{LeafError, Leaves};
 use super::names::rewrite;
 use super::types::{children, free_levels};
-use super::{Entries, ErasedUse, Exported, Instance, InstanceArg, LowerError};
+use super::{Entries, ErasedUse, Exported, Instance, InstanceArg, LowerError, no_layout};
 use crate::layout::{Layouts, Target};
 use crate::rir::build::Body;
 use crate::rir::{
@@ -230,6 +230,7 @@ fn lower_walk(
         scope: Scope::new(),
         origins: BTreeMap::new(),
         binder_names: BTreeMap::new(),
+        refused: BTreeMap::new(),
         declared: BTreeMap::new(),
         wrappers: BTreeMap::new(),
         recursive: BTreeMap::new(),
@@ -311,7 +312,11 @@ fn lower_walk(
         }
         let done = lowering.instance_job(&mut leaves, at, &instance);
         lowering.instances.pop_stack();
-        if let Err(error) = done {
+        // An instance whose declaration failed fails again in each caller
+        // and in its own job, with the one error: it is reported once.
+        if let Err(error) = done
+            && !errors.contains(&error)
+        {
             errors.push(error);
         }
     }
@@ -1024,6 +1029,8 @@ struct Lowering<'a> {
     origins: BTreeMap<u32, Origin>,
     /// The name of the variable at each level, for the errors.
     binder_names: BTreeMap<u32, Name>,
+    /// The error of each instance, by its number, whose declaration failed.
+    refused: BTreeMap<u32, LowerError>,
     /// The function of each instance, by its number.
     declared: BTreeMap<u32, Declared>,
     /// The function that takes the address of a function of a cycle.
@@ -1180,10 +1187,13 @@ impl<'a> Lowering<'a> {
                 value: None,
             });
         }
+        let (binders, _, _) = self.signature_places(global);
+        let names = by_level(&binders, scope.depth());
         let call = ExternCall {
             extern_id: global,
             origin,
             depth: scope.depth(),
+            scope: &names,
             args: &args,
             result: &result,
         };
@@ -1272,7 +1282,9 @@ impl<'a> Lowering<'a> {
             .filter(|(_, arg)| matches!(arg, InstanceArg::Key(_)))
             .map(|(place, _)| count(place).saturating_add(1))
             .collect();
-        // The placeholder is at level 0, and the binders follow it.
+        // The placeholder is at level 0, and the binders follow it. No name
+        // of the instance walked before stays.
+        self.binder_names.clear();
         for (place, name) in names.iter().enumerate() {
             self.binder_names
                 .insert(count(place).saturating_add(1), *name);
@@ -1593,15 +1605,60 @@ impl<'a> Lowering<'a> {
         if let Some(found) = self.declared.get(&number) {
             return Ok(found.clone());
         }
+        // A declaration that failed fails again the same way, and its error
+        // is reported once, however many callers ask for it.
+        if let Some(error) = self.refused.get(&number) {
+            return Err(error.clone());
+        }
         // The instance's scope has levels of its own; what a branch of the
         // caller taught about its levels is not in force there.
         let saved = self.cx.save_defs();
         self.cx.truncate_defs(0);
+        // A type of the instance's scope is written with the names of the
+        // binders of its signature, not those of the caller being walked.
+        let (names, _, _) = self.signature_places(instance.global);
+        let outer = std::mem::replace(&mut self.binder_names, names);
         let made = self.declare_new(leaves, instance);
+        self.binder_names = outer;
         self.cx.swap_defs(saved);
-        let made = made?;
+        let made = made.inspect_err(|error| {
+            self.refused.insert(number, error.clone());
+        })?;
         self.declared.insert(number, made.clone());
         Ok(made)
+    }
+
+    /// What LUS6002 needs of the signature of a global: the names of its
+    /// binders by their level in the scope of an instance, the placeholder
+    /// of the keys being level 0; where each binder writes its type; and
+    /// where its result does. A part with no place of its own stands at the
+    /// definition.
+    fn signature_places(&self, global: GlobalId) -> (BTreeMap<u32, Name>, Vec<Origin>, Origin) {
+        let whole = self.origin_of_global(global);
+        let placed = |term: TermId| match self.origin(term) {
+            origin if origin.is_checker() => whole,
+            origin => origin,
+        };
+        let store = self.cx.store();
+        let pi = self
+            .cx
+            .signature()
+            .global(global)
+            .and_then(|decl| match store.term(decl.ty) {
+                Some(Term::Pi(telescope, result, _)) => Some((telescope, result)),
+                _ => None,
+            });
+        let Some((telescope, result)) = pi else {
+            return (BTreeMap::new(), Vec::new(), whole);
+        };
+        let binders = store.telescope(telescope).unwrap_or_default();
+        let names = binders
+            .iter()
+            .enumerate()
+            .map(|(place, binder)| (count(place).saturating_add(1), binder.name))
+            .collect();
+        let origins = binders.iter().map(|binder| placed(binder.ty)).collect();
+        (names, origins, placed(result))
     }
 
     fn declare_new(
@@ -1610,6 +1667,7 @@ impl<'a> Lowering<'a> {
         instance: &Instance,
     ) -> Result<Declared, LowerError> {
         let origin = self.origin_of_global(instance.global);
+        let (_, binder_origins, result_origin) = self.signature_places(instance.global);
         let (scope, result) =
             Scope::of_instance(self.cx, self.levels, self.instances.keys(), instance)?;
         let presences = scope.binder_presences();
@@ -1630,12 +1688,15 @@ impl<'a> Lowering<'a> {
                 .ty(level)
                 .cloned()
                 .ok_or_else(|| internal(origin, "a binder past its scope"))?;
-            params.push(self.leaves_raw(leaves, depth, &ty, origin)?);
-            owned.push(self.outs_raw(leaves, depth, &ty, origin)?);
+            // A binder whose type has no layout is refused where it is
+            // written (`lang.md` section 8, LUS6002).
+            let at = binder_origins.get(place).copied().unwrap_or(origin);
+            params.push(self.leaves_raw(leaves, depth, &ty, at)?);
+            owned.push(self.outs_raw(leaves, depth, &ty, at)?);
             kinds.push(
                 leaves
                     .leaf_facts(self.cx, self.levels, self.names, depth, &ty)
-                    .map_err(|error| self.leaf_error(error, origin, depth, &ty))?,
+                    .map_err(|error| self.leaf_error(error, at, depth, &ty))?,
             );
         }
         // What the body says of each binder that is one address
@@ -1668,7 +1729,7 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
-        let whole = self.leaves_raw(leaves, depth, &result, origin)?;
+        let whole = self.leaves_raw(leaves, depth, &result, result_origin)?;
         // A result whose kinds do not match its leaves gets no fact, which
         // is always sound.
         let mut result_kinds = leaves
@@ -1694,7 +1755,7 @@ impl<'a> Lowering<'a> {
         // return ends: it goes back in a slot of the caller, and one in the
         // cell of a binder given back in place is there already
         // (`lang.md` 5).
-        let plain_outs = self.outs_raw(leaves, depth, &result, origin)?;
+        let plain_outs = self.outs_raw(leaves, depth, &result, result_origin)?;
         let outs = outs_after_backs(&plain_outs, &given);
         let results = without(&results, &outs);
         if !result_kinds.is_empty() {
@@ -3247,10 +3308,12 @@ impl<'a> Lowering<'a> {
             }
             None => (Vec::new(), Vec::new(), ty),
         };
+        let names = self.scope_names(depth);
         let call = ExternCall {
             extern_id: global,
             origin,
             depth,
+            scope: &names,
             args: &extern_args,
             result: &result,
         };
@@ -5222,15 +5285,8 @@ impl<'a> Lowering<'a> {
     ) -> LowerError {
         match error {
             LeafError::NoLayout(why) => {
-                let forced = force(self.cx, ty.clone()).unwrap_or_else(|_| ty.clone());
-                match quote(self.cx, depth, &forced, QuoteMode::Folded) {
-                    Ok(term) => LowerError::NoLayout {
-                        origin,
-                        ty: term,
-                        why,
-                    },
-                    Err(_) => internal(origin, "a type with no layout could not be written"),
-                }
+                let scope = self.scope_names(depth);
+                no_layout(self.cx, self.names, (depth, &scope), origin, ty, why)
             }
             LeafError::TooDeep => LowerError::TooDeep { origin },
             LeafError::TooMany => LowerError::TooLarge { origin },
@@ -5239,6 +5295,13 @@ impl<'a> Lowering<'a> {
             LeafError::Internal(what) => internal(origin, what),
             LeafError::NotBuilt(what) => LowerError::NotBuilt { origin, what },
         }
+    }
+
+    /// The names of the variables of the scope up to `depth`, outermost
+    /// first, for printing a type of it. The placeholder of the keys and a
+    /// variable bound with no name are written `_`.
+    fn scope_names(&self, depth: Lvl) -> Vec<Name> {
+        by_level(&self.binder_names, depth)
     }
 
     /// The type of a term in the scope, forced.
@@ -5596,6 +5659,14 @@ fn backs_of(
     }
     backs.sort_by_key(|back| back.given.start);
     Ok(backs)
+}
+
+/// The names of the levels below `depth`, outermost first, from names by
+/// level. A level with none is written `_`.
+fn by_level(names: &BTreeMap<u32, Name>, depth: Lvl) -> Vec<Name> {
+    (0..depth.0)
+        .map(|level| names.get(&level).copied().unwrap_or(Name(u32::MAX)))
+        .collect()
 }
 
 /// A length as a `u32`. A term never has more of anything than that.

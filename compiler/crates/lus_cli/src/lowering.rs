@@ -210,21 +210,23 @@ pub(crate) fn diagnostic(
         .with_data("what", Data::str(what))
     };
     match error {
-        LowerError::NoLayout { origin, ty, why } => {
-            let ty = term(run, *ty);
+        LowerError::NoLayout {
+            origin,
+            why,
+            ty_text,
+            why_text,
+            ..
+        } => {
+            let on = why_text.as_deref().unwrap_or("_");
             let made = Diagnostic::new(
                 code,
                 at(*origin),
-                no_layout_message(run, global_name, &ty, why),
+                no_layout_message(run, global_name, ty_text, on, why),
             )
-            .with_data("type", Data::str(ty.clone()));
+            .with_data("type", Data::str(ty_text.clone()));
             match why {
-                NoLayout::StuckOnErased(value) => {
-                    made.with_data("stuck_on", Data::str(term(run, *value)))
-                }
-                NoLayout::LengthRuns(length) => {
-                    made.with_data("length", Data::str(term(run, *length)))
-                }
+                NoLayout::StuckOnErased(_) => made.with_data("stuck_on", Data::str(on)),
+                NoLayout::LengthRuns(_) => made.with_data("length", Data::str(on)),
                 _ => made,
             }
         }
@@ -392,15 +394,19 @@ fn term(run: &Elaboration, term: TermId) -> String {
 }
 
 /// What the message of LUS6002 says for each shape of `lang.md` 5 that has no
-/// layout.
+/// layout. `ty` is the type, and `on` the value it is stuck on or what runs
+/// in its length, as the lowering wrote them.
 fn no_layout_message(
     run: &Elaboration,
     global_name: &dyn Fn(GlobalId) -> String,
     ty: &str,
+    on: &str,
     why: &NoLayout,
 ) -> String {
     match why {
-        NoLayout::StuckOnErased(_) => "the type is stuck on an erased value".to_string(),
+        NoLayout::StuckOnErased(_) => {
+            format!("`{ty}` has no layout here: it is stuck on `{on}`, an erased value")
+        }
         NoLayout::TypeInAField => {
             "a runtime field's type mentions a `Type` that the same constructor or tuple binds"
                 .to_string()
@@ -424,28 +430,8 @@ fn no_layout_message(
         NoLayout::NoSize => {
             "the type has no size, so a value of it occupies no place in memory".to_string()
         }
-        NoLayout::LengthRuns(length) => format!(
-            "`{ty}` has no layout here: `{}` runs; allocate it",
-            term(run, what_runs(run, *length))
-        ),
+        NoLayout::LengthRuns(_) => format!("`{ty}` has no layout here: `{on}` runs; allocate it"),
         NoLayout::BareStr => "`Str` has no size of its own: hold it behind a `Ref`".to_string(),
-    }
-}
-
-/// What runs in the length of an array: the integer inside `nat(count)`, or the
-/// length itself when it is written another way (`lang.md` 2.10).
-fn what_runs(run: &Elaboration, length: TermId) -> TermId {
-    let cx = run.ctx().cx();
-    let store = cx.store();
-    let nat = cx.signature().builtins().nat_of_u64;
-    match store.term(length) {
-        Some(lus_core::term::Term::App(head, args)) => {
-            match (store.term(head), store.terms(args)) {
-                (Some(lus_core::term::Term::Global(id)), [_, count]) if Some(id) == nat => *count,
-                _ => length,
-            }
-        }
-        _ => length,
     }
 }
 
@@ -645,7 +631,7 @@ pub flip = function (b: Bit) -> Bit {
     }
 
     #[test]
-    fn a_length_that_runs_a_bare_string_and_ref_const_say_what_to_do() {
+    fn a_length_that_runs_a_stuck_type_and_a_bare_string_say_what_to_do() {
         let dir = written("no-layout", BIT);
         let session = session_in(&dir);
         let mut run = lus_elab::elaborate(&session);
@@ -665,19 +651,41 @@ pub flip = function (b: Bit) -> Bit {
             origin: Origin::CHECKER,
             ty,
             why: NoLayout::LengthRuns(ty),
+            ty_text: "Array(u64, nat(count))".to_string(),
+            why_text: Some("count".to_string()),
         };
         let made = diagnostic(&run, main, &names, &length);
         assert_eq!(made.code, codes::RUNTIME_BINDER_HAS_NO_LAYOUT);
-        assert!(
-            made.message.ends_with("runs; allocate it"),
-            "{}",
-            made.message
+        assert_eq!(
+            made.message,
+            "`Array(u64, nat(count))` has no layout here: `count` runs; allocate it"
         );
-        assert!(made.data.iter().any(|(key, _)| *key == "length"));
+        assert_eq!(
+            made.data,
+            vec![
+                ("type", Data::str("Array(u64, nat(count))")),
+                ("length", Data::str("count")),
+            ]
+        );
+        let stuck = LowerError::NoLayout {
+            origin: Origin::CHECKER,
+            ty,
+            why: NoLayout::StuckOnErased(ty),
+            ty_text: "Slot(n)".to_string(),
+            why_text: Some("n".to_string()),
+        };
+        let made = diagnostic(&run, main, &names, &stuck);
+        assert_eq!(
+            made.message,
+            "`Slot(n)` has no layout here: it is stuck on `n`, an erased value"
+        );
+        assert_eq!(made.data.get(1), Some(&("stuck_on", Data::str("n"))));
         let bare = LowerError::NoLayout {
             origin: Origin::CHECKER,
             ty,
             why: NoLayout::BareStr,
+            ty_text: "Str".to_string(),
+            why_text: None,
         };
         let made = diagnostic(&run, main, &names, &bare);
         assert_eq!(made.code, codes::RUNTIME_BINDER_HAS_NO_LAYOUT);
@@ -744,6 +752,8 @@ pub flip = function (b: Bit) -> Bit {
                     origin: at,
                     ty: term,
                     why: NoLayout::TypeInAField,
+                    ty_text: "T".to_string(),
+                    why_text: None,
                 },
                 codes::RUNTIME_BINDER_HAS_NO_LAYOUT,
             ),

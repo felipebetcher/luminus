@@ -160,7 +160,6 @@ use lus_core::eval::{Cx, close_body, force};
 use lus_core::ids::{GlobalId, Lvl, Name, Origin};
 use lus_core::level::LevelGraph;
 use lus_core::library::Known;
-use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::value::Value;
 
@@ -169,7 +168,7 @@ use super::body::memory::{
 };
 use super::erase::{Presence, open_fields};
 use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
-use super::{LowerError, NoLayout};
+use super::{LowerError, NoLayout, no_layout};
 use crate::layout::Target;
 use crate::rir::build::{Body, BuildError, Builder, is_name};
 use crate::rir::verify::crosses;
@@ -552,6 +551,8 @@ pub struct ExternCall<'a> {
     pub origin: Origin,
     /// How many variables are in scope at the call, for printing a type.
     pub depth: Lvl,
+    /// Their names, outermost first, for printing a type.
+    pub scope: &'a [Name],
     /// One entry for each binder of the extern, in order.
     pub args: &'a [ExternArg],
     /// The result type at this call.
@@ -1594,17 +1595,14 @@ impl Ask<'_, '_> {
     /// has no layout, and a defect of the compiler otherwise.
     fn leaf_error(&mut self, error: LeafError, ty: &Value) -> LowerError {
         match error {
-            LeafError::NoLayout(why) => {
-                let forced = force(self.cx, ty.clone()).unwrap_or_else(|_| ty.clone());
-                match quote(self.cx, self.call.depth, &forced, QuoteMode::Folded) {
-                    Ok(term) => LowerError::NoLayout {
-                        origin: self.call.origin,
-                        ty: term,
-                        why,
-                    },
-                    Err(_) => self.internal("a type with no layout could not be printed"),
-                }
-            }
+            LeafError::NoLayout(why) => no_layout(
+                self.cx,
+                self.names,
+                (self.call.depth, self.call.scope),
+                self.call.origin,
+                ty,
+                why,
+            ),
             LeafError::Core(_) => self.internal("the core refused a type an extern names"),
             LeafError::Build(_) => self.internal("the runtime IR refused the layout of a type"),
             LeafError::Internal(what) => self.internal(what),
