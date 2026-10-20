@@ -1589,13 +1589,50 @@ pub fn function_with_fuel_named(
     // is read.
     ctx.truncate_locals(outer);
     let pi = ctx.eval(signature.pi)?;
-    let Some(body) = data.body else {
-        // `function.rs` asks for a fuel only for a function with a body.
+    // `function.rs` asks for a fuel only for a function with a body.
+    if data.body.is_none() {
         return Err(ElabError::Core(CoreError::BadId));
-    };
+    }
     if !local {
         declare_signature(ctx, signature.pi)?;
     }
+    // The body is a function's body, wherever the checker reads it: what
+    // runs in it runs, and nothing in it stands at the top level
+    // (`lang.md` 2.2 and 2.15), as `function.rs` reads a body with no fuel.
+    let ran = ctx.set_body_runs(signature.runs);
+    let checker_runs = data.result.is_some_and(|result| {
+        ctx.ast()
+            .is_some_and(|ast| function::under_const(ast, result).is_some())
+    });
+    let checker_ran = ctx.set_checker_body(checker_runs || ctx.checker_body());
+    let around = ctx.enter_body(signature.tracked);
+    let made = fuelled_body(
+        ctx,
+        (expr, origin, loc),
+        &data,
+        &signature,
+        (local, forward),
+        pi,
+    );
+    ctx.leave_body(around);
+    ctx.set_body_runs(ran);
+    ctx.set_checker_body(checker_ran);
+    made
+}
+
+/// The rest of [`function_with_fuel_named`], inside the body.
+fn fuelled_body(
+    ctx: &mut Ctx,
+    (expr, origin, loc): (ExprId, Origin, Loc),
+    data: &lus_syntax::ast::FunctionData,
+    signature: &function::FunctionSignature,
+    (local, forward): (bool, Option<Symbol>),
+    pi: Value,
+) -> Elab<(TermId, Value)> {
+    let outer = signature.outer;
+    let Some(body) = data.body else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
     let base = ctx.env().clone();
     let written = ctx
         .cx()
@@ -1614,7 +1651,7 @@ pub fn function_with_fuel_named(
     // The measure stands with the declared binders in scope, as the result
     // does.
     let self_sym = data.label.map(|name| name.sym).or(forward);
-    function::open_signature(ctx, &signature);
+    function::open_signature(ctx, signature);
     let head = Head {
         self_name: self_sym,
         states: declared.iter().filter_map(|one| one.sym).collect(),

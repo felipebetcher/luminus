@@ -8,6 +8,6 @@ error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value
    = byte: 0
    = bound: Lt(add(nat(address(high)), 16), pow2(64))
    = goal: Lt(add(nat(address(at = high)), 16), 18446744073709551616)
-   = hypotheses: the fact `memory.expose(at = raw)` at line 22, placed(byte.access).aligned, placed(byte.access).inside, placed(slot.access).aligned, placed(slot.access).inside, placed(bytes_of(slot'1.ref)).aligned, placed(bytes_of(slot'1.ref)).inside
+   = hypotheses: the fact `memory.expose(at = raw)` at line 22, placed(byte.access).aligned, placed(byte.access).inside, placed(slot.access).aligned, placed(slot.access).inside, placed(bytes_of(slot.ref)).aligned, placed(bytes_of(slot.ref)).inside
    = counterexample: nat(address(at = bytes_of(at = slot'1.ref))) = 8, nat(address(at = byte'1.ref)) = 1, nat(address(at = slot'1.ref)) = 8, nat(address(at = high)) = 18446744073709551608
 1 error

@@ -866,7 +866,7 @@ fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKin
     Ok(())
 }
 
-/// A function whose result is written `Const U` runs in the checker at every
+/// A function whose result is written `const U` runs in the checker at every
 /// call (`lang.md` 2.15): its global says so, and a call of it is refused
 /// until the checker's memory is built.
 fn mark_checker_function(ctx: &mut Ctx, global: GlobalId, written: ExprId) -> Elab<()> {

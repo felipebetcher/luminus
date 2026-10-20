@@ -902,7 +902,7 @@ pub struct Signature {
     /// The module each global is defined in, by its number in the run, for
     /// the constructors it sees (`lang.md` 2.9).
     modules: BTreeMap<GlobalId, u32>,
-    /// The functions whose result is `Const U`: they run in the checker at
+    /// The functions whose result is `const U`: they run in the checker at
     /// every call (`lang.md` 2.15).
     checker_runs: BTreeSet<GlobalId>,
     /// The actions: a call of one is no term, so evaluation never unfolds
@@ -1107,7 +1107,7 @@ impl Signature {
     }
 
     /// Marks a function as one the checker runs, because its result is
-    /// written `Const U` (`lang.md` 2.15). The elaborator says so as it
+    /// written `const U` (`lang.md` 2.15). The elaborator says so as it
     /// declares the global, so a rewind to before the declaration takes it
     /// back with the global.
     pub fn set_runs_in_checker(&mut self, id: GlobalId) -> Result<(), CoreError> {
@@ -1118,7 +1118,7 @@ impl Signature {
         Ok(())
     }
 
-    /// True when the global is a function whose result is `Const U`.
+    /// True when the global is a function whose result is `const U`.
     pub fn runs_in_checker(&self, id: GlobalId) -> bool {
         self.checker_runs.contains(&id)
     }
