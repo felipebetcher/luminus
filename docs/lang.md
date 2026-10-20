@@ -3200,7 +3200,8 @@ byte of an address.
   a byte in a content.
 - `bytes.value(b)` is the number of any `Byte`, a `u8`: `n` for
   `bytes.number(n)`, which the law `value_number` states, and for a piece that
-  byte of the number of its address. It exposes nothing.
+  byte of the number of its address, which the law `value_piece` states
+  (section 3.5). It exposes nothing.
 - There is no arithmetic on a `Byte`: no operator takes one (section 2.12).
 - A byte that nothing defined is no `Byte`: it is the content `.Uninit` of its
   cell, as for every cell, and it is not read (LUS4005). So the bytes of memory
@@ -3271,8 +3272,8 @@ byte of an address.
   address.
 - `freeze_bytes` is a load, a `freeze` and a store, over a `Ref(Array(Byte,
   n))`. A byte that nothing defined becomes some number, which stays. A number
-  stays. A piece of an address becomes that byte of its number (section
-  3.5). What it leaves
+  stays. A piece of an address becomes that byte of its number: `pieces`
+  (section 3.5). What it leaves
   is numbers: `numbers(values)` is the bytes that a list of `u8` is, and the
   content it leaves is `contents(numbers(values))` for some `values`, as many
   as the bytes it was given: `long`. The lemma `numbers_len` says that
@@ -5703,7 +5704,9 @@ k)))` is `rem(div(nat(address(of)), pow2(mul(8, k))), 256)`: byte `k` of the
 number of the address, the lowest byte first, which is the order of every
 target the compiler has (section 0). `freeze_bytes` leaves that number where
 it was given a piece: the byte it leaves there is `bytes.number` of it
-(section 2.10). The equation exposes nothing, as `address` does not.
+(section 2.10). The law `value_piece` states the first, and the result
+`pieces` of `freeze_bytes` the second. The equation exposes nothing, as
+`address` does not.
 
 Below part 1, the numbers of a list that ends the bytes past a stretch whose
 count is no number are read as `Valid` reads them, and `same` holds only
@@ -6132,18 +6135,24 @@ runs is C99's variable-length array:
 
 ```
 pub extern alloca: function (T: 1 Type, count: u64)
-    -> (at: Ref(Array(T, nat(count))), access: Access(at, [.Uninit; nat(count)]));
+    -> (at: Ref(Array(T, nat(count))), access: Access(at, .Uninit));
 ```
 
-The cell it gives is the cell of a local with an address (section 2.10)
-whose length runs. It comes with its whole access and with no `Alloc`:
-nothing frees it. It ends at the `}` of the block that called `alloca`, as
-the cell of a local does and under the same conditions: there the access has
-to be whole and in scope (LUS4019), and the content `.Uninit` or of class
-`*` (LUS4006). The end uses the access. The address may outlive the cell, as
-any `Ref` may. `alloca` inside a loop body is an error (LUS4014): the frame
-would grow at every turn. The block that calls `alloca` saves the stack
-pointer and restores it at its `}` (section 5).
+A call of `alloca` in code that runs is the cell of a local with an address
+(section 2.10) of type `Array(T, nat(count))`, whose length runs: the
+checker writes the call as that cell, so no call of `alloca` runs. The cell
+is bound in front of the statement the call stands in, as a call that is no
+term is (section 2.7), and its scope is the rest of the block. What the call
+gives is the address and the whole access of the cell, empty, which 2.10
+reads as `[.Uninit; nat(count)]` where that is asked; the frame mark stays
+with the cell. There is no `Alloc`: nothing frees it. It ends at the `}` of
+that block, as the cell of a local does and under the same conditions: there
+the access has to be whole and in scope (LUS4019), and the content `.Uninit`
+or of class `*` (LUS4006). The end uses the access. The address may outlive
+the cell, as any `Ref` may. In a loop body the cell ends at the end of each
+turn, before `self(...)`, as the cell of any block of the body does. The
+block saves the stack pointer where the cell starts and restores it at its
+`}` (section 5), so the frame does not grow from turn to turn.
 
 **C's memory.** `libc` is the identity of memory that C allocated and that
 C's `free` takes back. Nothing allocates in it from Luminus, so it has a
@@ -8849,9 +8858,11 @@ definition and every tracked function. After that:
   symbol of its own: the C name is the symbol;
 - `device.read` is one volatile load for each leaf of its type, and
   `device.write` one volatile store for each (section 4.2);
-- `alloca` is a variable-length array. The block that contains it saves the
-  stack pointer where it starts and restores it at its `}`, so the cells end
-  with the block, as the cell of a local does (section 4.2);
+- `alloca` is a variable-length array: the cell of a local whose length
+  runs. The block that contains it saves the stack pointer where the cell
+  starts and restores it at its `}`, in a loop body at the end of each turn,
+  so the cells end with the block, as the cell of a local does (section
+  4.2);
 - an atomic instruction of `atomic.lus` is the instruction of the target for
   its order (section 4.10), on the cell of a `u64` at its address. `share`
   and `unshare` are tracked functions, so an atomic cell has the layout of
@@ -9030,7 +9041,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
-| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `to_bytes_pack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
+| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `value_piece`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `to_bytes_pack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`; the moves of the checker `split_device`, `join_device`, `cut_device`, `mend_device`, `as_cell_device` and `as_array_device` (sections 4.2 and 4.6) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |
@@ -9264,7 +9275,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4011 | retired | Was "a `mut` leaves with a content it did not promise". The content a cell is left with is in the access the function gives back (section 2.10). |
 | LUS4012 | retired | Was "a cell is used while it is lent". A cell is used through its access, and an access that went away is LUS4018. |
 | LUS4013 | retired | Was "a stack address or a lend of a local leaves its frame". The access to the cell of a local ends at its `}` (section 2.10): LUS4018 and LUS4019. |
-| LUS4014 | `alloca` inside a loop body | The `alloca` and the loop. |
+| LUS4014 | retired | Was "`alloca` inside a loop body". The cell of an `alloca` ends at the `}` of its block, in a loop body at the end of each turn, so the frame does not grow (section 4.2). |
 | LUS4015 | retired | Was "a lend of something that is not a cell of the right kind". `.ref` of what is no place is LUS2038. |
 | LUS4016 | the `U` of a `mut` does not fit the cell | A write `mut x = e` on a local with no address whose `e` has another layout than the local: the two types, "`U` does not fit the cell of `T`" (section 2.10). |
 | LUS4017 | retired | Was "a lend type names no cell where it must". There are no lend types (section 2.10). |

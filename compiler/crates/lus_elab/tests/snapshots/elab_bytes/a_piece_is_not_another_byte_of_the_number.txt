@@ -1,0 +1,14 @@
+error[LUS2001]: type mismatch: expected `Eq(nat(bytes.value(b = bytes.piece(p, 0))), rem(div(nat(memory.address(at = p)), 256), 256))`, found `Eq(nat(bytes.value(b = bytes.piece(p, 0))), rem(div(nat(memory.address(at = p)), 1), 256))`
+  --> main.lus:17:5
+   |
+17 |     bytes.value_piece(p, 0, _)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = expected: Eq(nat(bytes.value(b = bytes.piece(p, 0))), rem(div(nat(memory.address(at = p)), 256), 256))
+   = found: Eq(nat(bytes.value(b = bytes.piece(p, 0))), rem(div(nat(memory.address(at = p)), 1), 256))
+   = difference: at = argument 2, captured 0, expected = 255, found = 0
+note: the equation section 3.4 could not prove: `Eq(rem(div(nat(address(at = p)), 1), 256), rem(div(nat(address(at = p)), 256), 256))`
+  --> main.lus:17:5
+note: this hole has to prove `Eq(rem(div(nat(address(at = p)), 1), 256), rem(div(nat(address(at = p)), 256), 256))`, and these numbers break it
+  --> main.lus:17:5
+note: counterexample: nat(address(at = p)) = 256
+  --> main.lus:17:5

@@ -6,6 +6,8 @@ extern value : function (b: Byte) -> u8
 roles value(b named)
 extern value_number erased : function (n: u8) -> Eq(u8, value(number(n)), n)
 roles value_number(n implicit)
+extern value_piece erased : function (T: Type, of: Ref(T), k: Nat, below: Lt(k, 8)) -> Eq(Nat, nat(W8, value(piece(T, of, k))), rem(div(nat(W64, address(T, of)), pow2(mul(8, k))), 256))
+roles value_piece(T implicit, of positional, k positional, below positional)
 extern low_byte erased : 0 function (n: Nat) -> u8
 roles low_byte(n positional)
 extern nat_low_byte : function (n: Nat) -> Eq(Nat, nat(W8, low_byte(n)), rem(n, 256))
@@ -300,7 +302,7 @@ bounded_as = function (U: Type, T: Type, of: Ref(U), low: Lt(0, nat(W64, address
 bounded_smaller erased : function (U: Type, T: Type, of: Ref(U), bound: BoundedScalar(Address, address_rep(U, of)), fits: Le(size(T), size(U))) -> BoundedScalar(Address, address_rep(T, address_as(U, T, of)))
 roles bounded_smaller(U implicit, T positional, of positional, bound positional, fits positional)
 bounded_smaller = function (U: Type, T: Type, of: Ref(U), bound: BoundedScalar(Address, address_rep(U, of)), fits: Le(size(T), size(U))) { { same: Eq(Nat, nat(W64, address(T, address_as(U, T, of))), nat(W64, address(U, of))) = address_as_number(U, T, of); (_, _); }; }
-extern freeze_bytes : function (n: Nat, count: u64, same: Eq(Nat, nat(W64, count), n), cells: 0 Array(Byte, n), at: Ref(Array(Byte, n)), access: Access(Array(Byte, n), at, Init(Array(Byte, n), cells), 1)) -> (values: List(u8), long: Eq(Nat, length(Byte, numbers(values)), n), stays: function (i: Nat, k: u8, was: Eq(Content(Byte), content_at(Byte, cells, i), Init(Byte, number(k)))) -> Eq(Content(Byte), content_at(Byte, contents(Byte, numbers(values)), i), Init(Byte, number(k))), access'1: Access(Array(Byte, n), at, Init(Array(Byte, n), contents(Byte, numbers(values))), 1))
+extern freeze_bytes : function (n: Nat, count: u64, same: Eq(Nat, nat(W64, count), n), cells: 0 Array(Byte, n), at: Ref(Array(Byte, n)), access: Access(Array(Byte, n), at, Init(Array(Byte, n), cells), 1)) -> (values: List(u8), long: Eq(Nat, length(Byte, numbers(values)), n), stays: function (i: Nat, k: u8, was: Eq(Content(Byte), content_at(Byte, cells, i), Init(Byte, number(k)))) -> Eq(Content(Byte), content_at(Byte, contents(Byte, numbers(values)), i), Init(Byte, number(k))), pieces: function (i: Nat, T: Type, of: Ref(T), k: Nat, was: Eq(Content(Byte), content_at(Byte, cells, i), Init(Byte, piece(T, of, k)))) -> Eq(Content(Byte), content_at(Byte, contents(Byte, numbers(values)), i), Init(Byte, number(value(piece(T, of, k))))), access'1: Access(Array(Byte, n), at, Init(Array(Byte, n), contents(Byte, numbers(values))), 1))
 roles freeze_bytes(n implicit, count named, same implicit, cells implicit, at named, access found)
 Plain erased : function (T: Type) -> 0 Type
 roles Plain(T positional)

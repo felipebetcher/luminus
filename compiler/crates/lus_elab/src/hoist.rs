@@ -179,8 +179,9 @@ fn once(
     }
     kept.reverse();
     let mut found = kept;
-    // The call the statement binds itself is in code where it stands.
-    let own = own.filter(|own| is_a_call(ast, *own));
+    // The call the statement binds itself is in code where it stands, but
+    // for `alloca`, whose cell is bound in front of it (`lang.md` 4.2).
+    let own = own.filter(|own| is_a_call(ast, *own) && !crate::memory::binds(ctx, *own));
     // The value of a top-level definition is the checker's and nothing of it
     // runs (`lang.md` 2.2), so a call that is no term has no code to stand
     // in there. A `const` says what is stuck in it itself (`lang.md` 2.15).
@@ -418,6 +419,12 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut 
     if crate::memory::binds(ctx, expr) {
         match *ast.expr(expr) {
             Expr::AddressOf(inner) => place_parts(ctx, ast, inner, actions, found),
+            // The arguments of `alloca` run before its cell is made.
+            Expr::Call { args, .. } => {
+                for arg in ast.args(args) {
+                    operators(ctx, ast, arg.value, actions, found);
+                }
+            }
             _ => place_parts(ctx, ast, expr, actions, found),
         }
         found.push(expr);
