@@ -5804,7 +5804,13 @@ owes, a level above the depth of its content. A hole of that type is decided as
 one `Lt(bound, level)` for each bound that `P` reaches, each by 3.1, and `Lt(0,
 level)` when it reaches none. The bounds come in the order of the type: the
 fields in order, and the constructors in order. A bound that is a binder
-inside the type, the field `k` of `m: Mask(t, k)`, is never below a level. On
+inside the type, the field `k` of `m: Mask(t, k)`, is never below a level.
+Wherever else `depth(P)` stands in a goal of 3.1, it is computed: it is `0`
+when `P` reaches no bound, that bound when it reaches one, and the larger of
+the bounds when it reaches several, an unknown that two guarded facts tie to
+each pair, as the truncated `sub` is read. A part of `P` that nothing
+computes, and a bound that is a binder inside `P`, leave `depth(P)` an atom.
+On
 a type variable `depth(P)` is an atom of 3.1,
 and so is `depth(R(value))` on an application of a variable, and `depth` of a
 call of a definition that does not reduce. So a generic
