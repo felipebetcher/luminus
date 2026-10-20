@@ -75,7 +75,7 @@ use crate::ids::{Class, FixId, FormId, GlobalId, LetId, Lvl, Mark, MatchId, Name
 use crate::ids::{TelescopeId, TermId};
 use crate::level::LevelGraph;
 use crate::objective::{Objective, objective_captured};
-use crate::strict::{lambdas_in, mentions_outside};
+use crate::strict::{HolePaths, lambdas_in, mentions_outside};
 use crate::term::{BranchData, FixData, FixKind, Form, MatchData, PiClass};
 use crate::term::{Range, Term, Written};
 use crate::value::{Elim, Env, Head, Value};
@@ -380,6 +380,9 @@ struct Walk<'a> {
     /// the `RootMask` of the first thread: that token may be left at the
     /// `}` (`lang.md` 4.2). A lambda written there is no part of it.
     in_main: bool,
+    /// The paths each decided hole read so far names, so that a hole that
+    /// stands inside many lambdas is read once (`lang.md` 2.5).
+    holes: HolePaths,
 }
 
 impl<'a> Walk<'a> {
@@ -400,6 +403,7 @@ impl<'a> Walk<'a> {
             ending: false,
             seen: Seen::default(),
             in_main: false,
+            holes: HolePaths::default(),
         }
     }
 
@@ -2133,7 +2137,7 @@ impl<'a> Walk<'a> {
         origin: Origin,
         rec: u32,
     ) -> Result<(), CoreError> {
-        for ((ix, path), at) in mentions_outside(self.cx, body, under)? {
+        for ((ix, path), at) in mentions_outside(self.cx, body, under, &mut self.holes)? {
             let Some(ix) = ix.checked_sub(past) else {
                 continue;
             };
