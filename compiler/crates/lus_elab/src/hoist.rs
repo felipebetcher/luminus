@@ -101,7 +101,14 @@ pub fn tail_point(
             _ => break,
         }
     }
-    point_of(ctx, &[tail], (None, Root::Expected), Some(own), expected, body)
+    point_of(
+        ctx,
+        &[tail],
+        (None, Root::Expected),
+        Some(own),
+        expected,
+        body,
+    )
 }
 
 /// What gives the type of the value of a point, which an arithmetic operator
