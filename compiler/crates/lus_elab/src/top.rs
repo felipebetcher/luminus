@@ -529,7 +529,7 @@ fn actions_of(run: &mut Elaboration, item: ItemRef) -> Elab<()> {
     let Some(global) = run.ctx.global_of_item(item) else {
         return Ok(());
     };
-    fill_actions(run.ctx.cx_mut(), &[global], &mut run.check)?;
+    fill_actions(run.ctx.cx_mut(), &[global])?;
     Ok(())
 }
 

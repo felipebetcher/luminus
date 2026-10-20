@@ -47,14 +47,14 @@ use lus_core::check::typing::{Locals, field_type_at, type_of_at};
 use lus_core::children::children;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::{CoreError, MAX_DEPTH};
-use lus_core::eval::{Cx, Unfolding, call_is_term, cells_of, force_at_with};
+use lus_core::eval::{Cx, Unfolding, apply_spine, call_is_term, cells_of, eval_at, force_at_with};
 use lus_core::ids::{
     CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId,
 };
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote_at};
 use lus_core::term::{Binder, Term, Written};
-use lus_core::value::{Elim, Head, UnfoldHead, Value};
+use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
 
 use crate::closure::{Closure, Node, Reason, Shape, Step};
 
@@ -408,14 +408,29 @@ impl Currying<'_> {
     ///
     /// It is read by changing the base and comparing: a type that is the
     /// same under a variable nothing else names does not mention the base.
+    ///
+    /// A field of a call of a definition that does not compute is read the
+    /// same way: the base is the call as it is written, glued again to what
+    /// it unfolds to, so that the closure reads it as any other call.
     fn field(&mut self, forced: &Value, rec: u32) -> Result<Option<(Value, u32, Name)>, CoreError> {
-        let Value::Rigid(head, spine) = forced else {
-            return Ok(None);
+        let (number, name, base) = match forced {
+            Value::Rigid(head, spine) => {
+                let Some((Elim::Proj(number, name), before)) = spine.split_last() else {
+                    return Ok(None);
+                };
+                (number, name, Value::Rigid(head.clone(), before.to_vec()))
+            }
+            Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+                let Some((Elim::Proj(number, name), before)) = spine.split_last() else {
+                    return Ok(None);
+                };
+                let global = self.cx.store_mut().add(Term::Global(*id), Origin::CHECKER);
+                let head = eval_at(self.cx, &Env::empty(), global, rec)?;
+                let base = apply_spine(self.cx, head, before.to_vec(), rec)?;
+                (number, name, base)
+            }
+            _ => return Ok(None),
         };
-        let Some((Elim::Proj(number, name), before)) = spine.split_last() else {
-            return Ok(None);
-        };
-        let base = Value::Rigid(head.clone(), before.to_vec());
         let Ok(term) = quote_at(self.cx, self.depth, &base, QuoteMode::Folded, rec) else {
             return Ok(None);
         };
@@ -595,7 +610,8 @@ fn split(forced: &Value) -> (Value, HeadKind, Vec<Value>) {
                 args.to_vec(),
             ),
             // Anything else waiting on the call of a definition, such as a
-            // field of its result, is one leaf.
+            // field of its result whose type depends on that result, is one
+            // leaf (`lang.md` 3.2).
             _ => (forced.clone(), HeadKind::Opaque, Vec::new()),
         },
         // A decided hole is one leaf with what it is applied to: two of them
