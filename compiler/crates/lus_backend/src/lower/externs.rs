@@ -1233,6 +1233,19 @@ impl Externs {
         Ok(id)
     }
 
+    /// `memmove`, which writes an array held in memory into a slot it may
+    /// come from (`lang.md` 5), declared once for the program. `declared` is
+    /// the definition whose body writes one, at `origin`.
+    pub fn memmove(
+        &mut self,
+        leaves: &mut Leaves,
+        origin: Origin,
+        declared: GlobalId,
+    ) -> Result<SymbolId, LowerError> {
+        let (name, params, result) = Fixed::Memmove.signature();
+        self.declare_in(leaves, (origin, declared), name, params, result)
+    }
+
     /// `memcpy`, which moves an array held in memory (`lang.md` 5),
     /// declared once for the program. `declared` is the definition whose
     /// body moves one, at `origin`.

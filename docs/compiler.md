@@ -398,7 +398,7 @@ the target.
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime: by its class and its size. A token is erased |
 | `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type with no layout is LUS6002. `in_table` says whether a declared type has a layout, which `lus_cli` asks of every declaration (LUS6009) |
 | `lower/body` | The body of one instance, in one walk: a `match` is a switch, a `loop` a block and a jump, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields |
-| `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists is held in a slot of the frame, its address its one leaf, and moved by `memcpy` |
+| `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists is held in a slot of the frame, its address its one leaf, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion |
 | `lower/body/constant` | The value of a constant in read-only static data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/externs` | The table of externs that are instructions |
 | `lower/facts` | The facts of a function, and the ones settled once the program is whole: whether it returns, and what each address it takes is |
@@ -782,9 +782,9 @@ In the lowering:
 - a declared value with a size whose type is not a `Ref`;
 - an array value whose length is not closed: it has to be allocated;
 - an array of empty cells outside a cell;
-- an array of more than 4,096 leaves that a function gives back other than
-  in place, that is the state of a `loop`, an argument of a tail call that
-  is a jump, or the state or the result of a thread.
+- an array of more than 4,096 leaves that is an argument of a tail call to
+  another function of the recursion cycle, or the state or the result of a
+  thread.
 
 Five more sites fire only in a library that lacks a declaration `std/` has:
 the operators other than `+`, `-`, `/ 2`, `<`, `==` in a library that

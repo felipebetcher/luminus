@@ -68,6 +68,22 @@
 //! A function value, and what C calls, is a function of the plain
 //! convention that makes the slot and calls this one.
 //!
+//! **A held array in the result** (`lang.md` 5). An array of more leaves
+//! than a value lists is in a slot of the frame, which the return ends. So
+//! the caller makes a slot for each such leaf of the result, and passes its
+//! address after the arguments; the function copies the array there before
+//! it returns, and the value of the call holds the caller's slot. A call in
+//! tail position hands on the slots it was given. One in a binder given back
+//! in place is in that binder's cell already.
+//!
+//! **A held array that goes round.** Each turn of a loop makes the slots of
+//! its body again, so the held array of a state is in one slot made before
+//! the loop, and each jump to the top writes the next value into it. A
+//! function of a recursion cycle takes such a binder in a slot its caller
+//! owns: an ordinary call copies the array into a new slot, and a tail call
+//! to the same function, which ends the frame, writes the next value into
+//! the slot it was given (`lang.md` 5).
+//!
 //! **Aliases.** A definition whose value is another global, as a re-export
 //! `pub Vec = std.vec.Vec;` is, is that global: a mention or a call of it is
 //! one of the global it names, and it has no function of its own
@@ -360,13 +376,44 @@ struct Declared {
     whole: Vec<Ty>,
     /// The recursion cycle the function belongs to (`lang.md` 5).
     cycle: Option<u32>,
-    /// Whether the value of each binder holds an array held in memory, in
-    /// order (`lang.md` 5).
-    holds: Vec<bool>,
-    /// Whether its result as a value holds one: in the cell of a binder
-    /// given back in place alone, since no other result may.
-    whole_holds: bool,
+    /// The held arrays of each binder, in order, when the function is of a
+    /// recursion cycle: each is passed in a slot the caller owns and hands
+    /// over, which a call in tail position to the same function writes the
+    /// next value into (`lang.md` 5). Empty for any other function, and for
+    /// a binder given back in place.
+    owned: Vec<Outs>,
+    /// The leaves of the result, but those of the binders given back in
+    /// place, that are the address of a held array: the caller passes a
+    /// slot for each, after the binders, and the function writes the array
+    /// there (`lang.md` 5).
+    outs: Outs,
+    /// The same among the leaves of the whole result: what a function of the
+    /// plain convention takes a slot for.
+    plain_outs: Outs,
 }
+
+/// What a function of the plain convention, made to call another, takes and
+/// gives back (`lang.md` 5).
+#[derive(Clone, Copy)]
+struct Plain<'p> {
+    /// The leaves of each binder.
+    binders: &'p [Vec<Ty>],
+    /// How the function it calls takes each binder given back in place.
+    given: &'p [Option<Given>],
+    /// The leaves of the result.
+    whole: &'p [Ty],
+    /// The held arrays of the result, each in a slot of the caller.
+    outs: &'p Outs,
+    /// The held arrays of each binder that the function it calls takes in
+    /// a slot its caller owns.
+    owned: &'p [Outs],
+}
+
+/// The leaves of a result that are the address of an array held in memory,
+/// each by its place among the leaves and with the layout of the array: the
+/// caller makes a slot for each and passes its address, and the function
+/// writes the array there, as `sret` does in C (`lang.md` 5).
+type Outs = Vec<(usize, Lay)>;
 
 /// A binder given back in place: the function takes the address of a cell
 /// that holds it and leaves there the field of its result that names it
@@ -416,13 +463,18 @@ enum Hand {
 }
 
 /// A lambda or a local function built as a function of its own.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Closed {
     func: FuncId,
     /// The function whose address the value holds: `func` itself, or for a
     /// local function, which has a cycle of its own, a function without a
     /// cycle that calls it.
     address: FuncId,
+    /// The held arrays of each binder that `func` takes in a slot its
+    /// caller owns.
+    owned: Vec<Outs>,
+    /// The held arrays of its result, each in a slot of the caller.
+    outs: Outs,
 }
 
 /// The arms of a switch on a variant.
@@ -467,6 +519,9 @@ enum SelfCall {
         presences: Vec<Presence>,
         /// How many leaves each state has by its type.
         sizes: Vec<usize>,
+        /// The slot of each held array of the states, by its place among
+        /// their leaves.
+        slots: Vec<(usize, ValueId, Lay)>,
     },
     /// The name of a local function, inside its body and the lambdas written
     /// there.
@@ -475,8 +530,11 @@ enum SelfCall {
         presences: Vec<Presence>,
         cycle: Option<u32>,
         results: Vec<Ty>,
-        /// Whether each binder holds an array held in memory.
-        holds: Vec<bool>,
+        /// The held arrays of each binder, each in a slot the caller owns.
+        owned: Vec<Outs>,
+        /// The held arrays of its result, which go back in slots of the
+        /// caller.
+        outs: Outs,
     },
 }
 
@@ -530,6 +588,17 @@ struct Walk<'b> {
     /// `memcpy`, once the function moves an array held in memory
     /// (`lang.md` 5).
     copy: Option<SymbolId>,
+    /// The slots the caller passed for the held arrays of the result: the
+    /// place of each among the leaves the function returns, its address and
+    /// its layout.
+    outs: Vec<(usize, ValueId, Lay)>,
+    /// The slot of each held array of a binder that the caller owns, by the
+    /// binder and the place among its leaves.
+    owned: BTreeMap<(usize, usize), ValueId>,
+    /// The function being written, when it is one.
+    func: Option<FuncId>,
+    /// `memmove`, once a value is written into a slot it may come from.
+    moves: Option<SymbolId>,
 }
 
 impl<'b> Walk<'b> {
@@ -566,6 +635,10 @@ impl<'b> Walk<'b> {
             read_back: BTreeMap::new(),
             repeats: BTreeMap::new(),
             copy: None,
+            outs: Vec::new(),
+            owned: BTreeMap::new(),
+            func: None,
+            moves: None,
         };
         let (entry, values) = walk.new_block(params, origin)?;
         walk.resume(entry, origin)?;
@@ -713,6 +786,20 @@ impl<'b> Walk<'b> {
                     }
                 }
                 returned.extend_from_slice(rest);
+                // A held array of the result goes into the slot its caller
+                // passed, unless it was made there.
+                for (place, address, lay) in self.outs.clone() {
+                    let value = *returned.get(place).ok_or_else(wrong)?;
+                    if value != address {
+                        memory::copy_held(self, address, value, &lay, origin)?;
+                    }
+                }
+                let taken: Outs = self
+                    .outs
+                    .iter()
+                    .map(|(place, _, lay)| (*place, lay.clone()))
+                    .collect();
+                let returned = without(&returned, &taken);
                 if returned.len() != self.results.len() {
                     return Err(wrong());
                 }
@@ -1136,6 +1223,9 @@ impl<'a> Lowering<'a> {
             w.bind(level, leaves.clone());
             bound.push(leaves);
         }
+        self.take_outs(&mut w, &declared.outs, rest, origin)?;
+        w.func = Some(declared.func);
+        take_owned(&mut w, &declared.owned, &bound, origin)?;
         // Each binder given back in place lives in its cell, at the address
         // the function was handed (`lang.md` 5).
         w.backs = backs_of(&declared, &bound, origin)?;
@@ -1200,10 +1290,9 @@ impl<'a> Lowering<'a> {
         let result =
             close_body(self.cx, &pi, &fresh, 0).map_err(|error| core_error(origin, error))?;
         let under = Lvl(depth.0.saturating_add(arity));
-        let results = self.leaves_of(leaves, under, &result, origin)?;
-        if self.holds_held(leaves, under, &result, origin)? {
-            return Err(held_result(origin));
-        }
+        let whole = self.leaves_of(leaves, under, &result, origin)?;
+        let outs = self.outs_of(leaves, under, &result, origin)?;
+        let results = without(&whole, &outs);
         let cycle = match fix {
             Some(_) => {
                 let number = self
@@ -1222,17 +1311,23 @@ impl<'a> Lowering<'a> {
         // walked: a `self` in the body, or in a lambda written there, reads
         // them.
         let mut own: Vec<Vec<Ty>> = Vec::with_capacity(binders.len());
-        let mut holds = Vec::with_capacity(binders.len());
+        let mut owned: Vec<Outs> = Vec::with_capacity(binders.len());
         for (ty, _, presence) in &binders {
-            own.push(if *presence == Presence::Leaves {
+            let runs = *presence == Presence::Leaves;
+            own.push(if runs {
                 self.leaves_of(leaves, under, ty, origin)?
             } else {
                 Vec::new()
             });
-            holds
-                .push(*presence == Presence::Leaves && self.holds_held(leaves, under, ty, origin)?);
+            // A local function is a cycle of its own (`lang.md` 5).
+            owned.push(if runs && cycle.is_some() {
+                self.outs_of(leaves, under, ty, origin)?
+            } else {
+                Vec::new()
+            });
         }
-        let params: Vec<Ty> = own.iter().flatten().copied().collect();
+        let mut params: Vec<Ty> = own.iter().flatten().copied().collect();
+        params.extend(outs.iter().map(|_| Ty::Ptr));
         let enclosing = (self.global_name)(self.current);
         let name = rewrite(&format!("{enclosing}.lambda.{}", self.lambdas));
         self.lambdas = self.lambdas.saturating_add(1);
@@ -1241,14 +1336,16 @@ impl<'a> Lowering<'a> {
             .declare_function(&name, results.clone())
             .map_err(|_| internal(origin, "the runtime IR refused a lambda's function"))?;
         let address = match cycle {
-            Some(_) => self.wrapper(
-                leaves,
-                func,
-                std::slice::from_ref(&params),
-                &[],
-                &results,
-                origin,
-            )?,
+            Some(_) => {
+                let convention = Plain {
+                    binders: &own,
+                    given: &[],
+                    whole: &whole,
+                    outs: &outs,
+                    owned: &owned,
+                };
+                self.wrapper(leaves, func, &convention, origin)?
+            }
             None => func,
         };
         let own_self = fix.as_ref().map(|(ty, name)| {
@@ -1260,7 +1357,8 @@ impl<'a> Lowering<'a> {
                     presences: presences.clone(),
                     cycle,
                     results: results.clone(),
-                    holds,
+                    owned: owned.clone(),
+                    outs: outs.clone(),
                 },
             )
         });
@@ -1283,12 +1381,17 @@ impl<'a> Lowering<'a> {
             .map_err(|_| internal(origin, "the runtime IR refused the facts of a function"))?;
         let mut rest = values.as_slice();
         self.bind_binders(&binders, &names, origin);
+        let mut bound = Vec::with_capacity(binders.len());
         for (place, (_, _, presence)) in binders.iter().enumerate() {
             let level = Lvl(depth.0.saturating_add(count(place)));
             let size = own.get(place).map_or(0, Vec::len);
             let leaves = split(&mut rest, size, *presence, origin)?;
-            w.bind(level, leaves);
+            w.bind(level, leaves.clone());
+            bound.push(leaves);
         }
+        self.take_outs(&mut w, &outs, rest, origin)?;
+        w.func = Some(func);
+        take_owned(&mut w, &owned, &bound, origin)?;
         if let Some((ty, name, call)) = &own_self {
             let level = self.bind_self(ty, origin);
             self.binder_names.insert(level.0, *name);
@@ -1304,7 +1407,12 @@ impl<'a> Lowering<'a> {
         self.cx.truncate_defs(defs);
         lowered?;
         w.finish(origin)?;
-        Ok(Closed { func, address })
+        Ok(Closed {
+            func,
+            address,
+            owned,
+            outs,
+        })
     }
 
     /// Brings the name of a local function into scope inside its body. Its
@@ -1399,13 +1507,13 @@ impl<'a> Lowering<'a> {
         let depth = scope.depth();
         let mut params = Vec::with_capacity(presences.len());
         let mut kinds = Vec::with_capacity(presences.len());
-        let mut holds = Vec::with_capacity(presences.len());
+        let mut owned = Vec::with_capacity(presences.len());
         for (place, presence) in presences.iter().enumerate() {
             let level = Lvl(count(place).saturating_add(1));
             if *presence != Presence::Leaves {
                 params.push(Vec::new());
                 kinds.push(Vec::new());
-                holds.push(false);
+                owned.push(Vec::new());
                 continue;
             }
             let ty = scope
@@ -1414,7 +1522,7 @@ impl<'a> Lowering<'a> {
                 .cloned()
                 .ok_or_else(|| internal(origin, "a binder past its scope"))?;
             params.push(self.leaves_raw(leaves, depth, &ty, origin)?);
-            holds.push(self.held_raw(leaves, depth, &ty, origin)?.contains(&true));
+            owned.push(self.outs_raw(leaves, depth, &ty, origin)?);
             kinds.push(
                 leaves
                     .leaf_facts(self.cx, self.levels, self.names, depth, &ty)
@@ -1464,25 +1572,24 @@ impl<'a> Lowering<'a> {
         // A binder given back in place is the address of its cell, which is
         // there for the whole call, and its leaves are not returned.
         let mut results = whole.clone();
-        let mut held = self.held_raw(leaves, depth, &result, origin)?;
-        let whole_holds = held.contains(&true);
         let mut backs: Vec<&Given> = given.iter().flatten().collect();
         backs.sort_by_key(|back| std::cmp::Reverse(back.start));
         for back in backs {
             let range = back.start..back.start.saturating_add(back.len());
             results.drain(range.clone());
-            if held.len() == whole.len() {
-                held.drain(range.clone());
-            }
             if !result_kinds.is_empty() {
                 result_kinds.drain(range);
             }
         }
         // An array held in memory is in a slot of the frame, which the
-        // return ends; one in the cell of a binder given back in place is
-        // in the caller's frame (`lang.md` 5).
-        if held.contains(&true) {
-            return Err(held_result(origin));
+        // return ends: it goes back in a slot of the caller, and one in the
+        // cell of a binder given back in place is there already
+        // (`lang.md` 5).
+        let plain_outs = self.outs_raw(leaves, depth, &result, origin)?;
+        let outs = outs_after_backs(&plain_outs, &given);
+        let results = without(&results, &outs);
+        if !result_kinds.is_empty() {
+            result_kinds = without(&result_kinds, &outs);
         }
         for (place, back) in given.iter().enumerate() {
             let Some(back) = back else {
@@ -1495,12 +1602,27 @@ impl<'a> Lowering<'a> {
                 *slot = vec![LeafFact::Cell(back.slot.lay.clone())];
             }
         }
+        // The slots of the held arrays of the result come after the
+        // binders, each the address of a cell of its layout for the call.
+        if !outs.is_empty() {
+            params.push(vec![Ty::Ptr; outs.len()]);
+            kinds.push(
+                outs.iter()
+                    .map(|(_, lay)| LeafFact::Cell(lay.clone()))
+                    .collect(),
+            );
+        }
         let name = self.instances.name(self.global_name, instance);
         let cycle = if self.recursive(instance.global, origin)? {
             self.instances.group_of(instance.global)
         } else {
             None
         };
+        for (place, slots) in owned.iter_mut().enumerate() {
+            if cycle.is_none() || given.get(place).is_some_and(Option::is_some) {
+                slots.clear();
+            }
+        }
         let func = leaves
             .builder_mut()
             .declare_function(&name, results.clone())
@@ -1516,8 +1638,9 @@ impl<'a> Lowering<'a> {
             result_kinds,
             whole,
             cycle,
-            holds,
-            whole_holds,
+            owned,
+            outs,
+            plain_outs,
         })
     }
 
@@ -1715,19 +1838,14 @@ impl<'a> Lowering<'a> {
         if declared.cycle.is_none() && declared.given.iter().all(Option::is_none) {
             return Ok(declared.func);
         }
-        // The function of the plain convention gives the binder back as its
-        // leaves, out of a slot of its own frame.
-        if declared.whole_holds {
-            return Err(held_result(origin));
-        }
-        self.wrapper(
-            leaves,
-            declared.func,
-            &declared.plain,
-            &declared.given,
-            &declared.whole,
-            origin,
-        )
+        let convention = Plain {
+            binders: &declared.plain,
+            given: &declared.given,
+            whole: &declared.whole,
+            outs: &declared.plain_outs,
+            owned: &declared.owned,
+        };
+        self.wrapper(leaves, declared.func, &convention, origin)
     }
 
     /// The function without a cycle that takes the leaves of each binder of
@@ -1740,14 +1858,19 @@ impl<'a> Lowering<'a> {
         &mut self,
         leaves: &mut Leaves,
         func: FuncId,
-        plain: &[Vec<Ty>],
-        given: &[Option<Given>],
-        whole: &[Ty],
+        convention: &Plain<'_>,
         origin: Origin,
     ) -> Result<FuncId, LowerError> {
         if let Some(found) = self.wrappers.get(&func) {
             return Ok(*found);
         }
+        let Plain {
+            binders: plain,
+            given,
+            whole,
+            outs: plain_outs,
+            owned,
+        } = *convention;
         let name = leaves
             .builder()
             .program()
@@ -1755,9 +1878,10 @@ impl<'a> Lowering<'a> {
             .map(|function| format!("{}_dcode", function.name))
             .ok_or_else(|| internal(origin, "a function the program does not hold"))?;
         let refused = |_| internal(origin, "the runtime IR refused the address of a function");
+        let results = without(whole, plain_outs);
         let made = leaves
             .builder_mut()
-            .declare_function(&name, whole.to_vec())
+            .declare_function(&name, results.clone())
             .map_err(refused)?;
         let mut body = leaves.builder().open(made).map_err(refused)?;
         // It does nothing but call `func`, so it returns when `func` does:
@@ -1767,18 +1891,23 @@ impl<'a> Lowering<'a> {
             ..FunctionFacts::default()
         })
         .map_err(refused)?;
-        let params: Vec<Ty> = plain.iter().flatten().copied().collect();
-        let (mut w, values) =
-            Walk::new(leaves, body, &params, Lvl(0), whole.to_vec(), None, origin)?;
+        let mut params: Vec<Ty> = plain.iter().flatten().copied().collect();
+        params.extend(plain_outs.iter().map(|_| Ty::Ptr));
+        let (mut w, values) = Walk::new(leaves, body, &params, Lvl(0), results, None, origin)?;
         let short = || internal(origin, "fewer leaves than the binders take");
-        let mut rest = values.as_slice();
+        let (values, out_values) = values
+            .split_at_checked(values.len().saturating_sub(plain_outs.len()))
+            .ok_or_else(short)?;
+        self.take_outs(&mut w, plain_outs, out_values, origin)?;
+        let mut rest = values;
         let mut args = Vec::with_capacity(values.len());
         let mut cells: Vec<(usize, ValueId, &Given)> = Vec::new();
         for (place, tys) in plain.iter().enumerate() {
             let (own, others) = rest.split_at_checked(tys.len()).ok_or_else(short)?;
             rest = others;
             let Some(back) = given.get(place).and_then(Option::as_ref) else {
-                args.extend_from_slice(own);
+                let mine = owned.get(place).map_or(&[][..], Vec::as_slice);
+                args.extend(self.owned_slots(&mut w, own, mine, origin)?);
                 continue;
             };
             let slot = w.one(Op::Slot(back.slot.lay.clone()), origin)?;
@@ -1790,7 +1919,18 @@ impl<'a> Lowering<'a> {
             args.push(*address);
             cells.push((back.start, *address, back));
         }
+        // A held array of the result that is in no binder given back in
+        // place goes straight into the slot the caller of this function
+        // passed.
+        let outs = outs_after_backs(plain_outs, given);
+        let passed: Vec<(usize, ValueId)> = outs
+            .iter()
+            .zip(&w.outs)
+            .map(|((place, _), (_, address, _))| (*place, *address))
+            .collect();
+        args.extend(passed.iter().map(|(_, address)| *address));
         let returned = w.op(Op::Call { func, args }, origin)?;
+        let returned = with(&returned, &passed);
         cells.sort_by_key(|(start, _, _)| *start);
         let mut rest = returned.as_slice();
         let mut value = Vec::with_capacity(whole.len());
@@ -1804,7 +1944,7 @@ impl<'a> Lowering<'a> {
             value.extend(memory::load_all(&mut w, address, &back.slot.paths, origin)?);
         }
         value.extend_from_slice(rest);
-        w.end(End::Return(value), origin)?;
+        w.send(0, value, origin)?;
         w.finish(origin)?;
         self.wrappers.insert(func, made);
         Ok(made)
@@ -2456,7 +2596,8 @@ impl<'a> Lowering<'a> {
             results,
             whole,
             cycle,
-            holds,
+            owned,
+            outs,
             ..
         } = self.declare(w.leaves, number, &instance)?;
         let returning = matches!(tail, Tail::To(exit) if w.returns(exit));
@@ -2521,13 +2662,11 @@ impl<'a> Lowering<'a> {
                 *slot = Some(hand);
             }
         }
-        // A tail call ends the frame, so an array held in a slot of it
-        // cannot go with the call; one a binder given back in place holds
-        // goes in the caller's cell.
-        let moved = (0..presences.len()).any(|place| {
-            hands.get(place).copied().flatten().is_none() && holds.get(place) == Some(&true)
-        });
-        if tail_call && moved {
+        // A tail call ends the frame, so a held array of a binder goes in
+        // the slot the caller of this function owns, which is that of the
+        // same binder of the same function alone.
+        let owning = owned.iter().any(|slots| !slots.is_empty());
+        if tail_call && owning && w.func != Some(func) {
             return Err(held_in_tail_call(origin));
         }
         let lowered = self.lower_args(w, args, &lowered_as, origin, rec)?;
@@ -2539,11 +2678,17 @@ impl<'a> Lowering<'a> {
         let mut flat: Vec<ValueId> = Vec::new();
         let mut cells: Vec<Option<ValueId>> = vec![None; presences.len()];
         let mut stores: Vec<(ValueId, &memory::LeafPaths, usize, ValueId)> = Vec::new();
+        let mut writes: Vec<(ValueId, ValueId, Lay)> = Vec::new();
         for (place, leaves) in lowered.iter().enumerate() {
             let hand = hands.get(place).copied().flatten();
             let back = given.get(place).and_then(Option::as_ref);
             let (Some(hand), Some(back)) = (hand, back) else {
-                flat.extend_from_slice(leaves);
+                let mine = owned.get(place).map_or(&[][..], Vec::as_slice);
+                if tail_call {
+                    flat.extend(in_place(w, place, leaves, mine, &mut writes, origin)?);
+                } else {
+                    flat.extend(self.owned_slots(w, leaves, mine, origin)?);
+                }
                 continue;
             };
             self.ready_copy(w, &back.slot.paths, origin)?;
@@ -2586,11 +2731,19 @@ impl<'a> Lowering<'a> {
                 .to_vec();
             memory::store_all(w, address, &one, &[value], origin)?;
         }
+        // Every new value is read before the first is written over the one
+        // it follows.
+        self.write_in_place(w, writes, origin)?;
+        // The held arrays of the result go into slots of this frame, or, in
+        // a tail call, into the slots this function was given for its own.
+        let passed = self.out_slots(w, &outs, tail_call, origin)?;
+        flat.extend(passed.iter().map(|(_, address)| *address));
         if tail_call {
             w.end(End::TailCall { func, args: flat }, origin)?;
             return Ok(Vec::new());
         }
         let returned = w.op(Op::Call { func, args: flat }, origin)?;
+        let returned = with(&returned, &passed);
         // The value of the call: what came back in registers, and each
         // binder given back in place read from its cell where its field
         // stands. One the callee left in the very cell this function owes
@@ -2659,10 +2812,10 @@ impl<'a> Lowering<'a> {
         rec: u32,
     ) -> Result<Closed, LowerError> {
         if let Some(found) = w.built.get(&term) {
-            return Ok(*found);
+            return Ok(found.clone());
         }
         if let Some(found) = self.closed_lambdas.get(&term) {
-            return Ok(*found);
+            return Ok(found.clone());
         }
         let origin = self.origin(term);
         // A lambda under no variable, as the value of a top-level definition
@@ -2671,9 +2824,9 @@ impl<'a> Lowering<'a> {
             .map_err(|error| core_error(origin, error))?
             .is_empty();
         let closed = self.closed_job(w.leaves, term, rec)?;
-        w.built.insert(term, closed);
+        w.built.insert(term, closed.clone());
         if anywhere {
-            self.closed_lambdas.insert(term, closed);
+            self.closed_lambdas.insert(term, closed.clone());
         }
         Ok(closed)
     }
@@ -2904,10 +3057,12 @@ impl<'a> Lowering<'a> {
         }
         let result =
             close_body(self.cx, &pi, &fresh, 0).map_err(|error| core_error(origin, error))?;
-        let results = self.leaves_of(w.leaves, above, &result, origin)?;
-        if self.holds_held(w.leaves, above, &result, origin)? {
-            return Err(held_result(origin));
-        }
+        let whole = self.leaves_of(w.leaves, above, &result, origin)?;
+        // A function value has the plain convention: every held array of
+        // its result goes back in a slot of the caller (`lang.md` 5).
+        let outs = self.outs_of(w.leaves, above, &result, origin)?;
+        let results = without(&whole, &outs);
+        params.extend(outs.iter().map(|_| Ty::Ptr));
         let callee = self.lower(w, head, Tail::No, rec)?;
         if !w.live {
             return Ok(Vec::new());
@@ -2919,7 +3074,9 @@ impl<'a> Lowering<'a> {
         let [code] = callee.as_slice() else {
             return Err(internal(origin, "a function value that is not one address"));
         };
-        let flat: Vec<ValueId> = lowered.into_iter().flatten().collect();
+        let mut flat: Vec<ValueId> = lowered.into_iter().flatten().collect();
+        let passed = self.out_slots(w, &outs, false, origin)?;
+        flat.extend(passed.iter().map(|(_, address)| *address));
         let leaves = w.op(
             Op::CallCode {
                 code: *code,
@@ -2929,6 +3086,7 @@ impl<'a> Lowering<'a> {
             },
             origin,
         )?;
+        let leaves = with(&leaves, &passed);
         self.finish_value(w, tail, leaves, origin)
     }
 
@@ -2948,6 +3106,7 @@ impl<'a> Lowering<'a> {
                 header,
                 presences,
                 sizes,
+                slots,
             } => {
                 if tail == Tail::No {
                     return Err(internal(
@@ -2960,13 +3119,9 @@ impl<'a> Lowering<'a> {
                     return Ok(Vec::new());
                 }
                 check_sizes(&lowered, &sizes, origin)?;
-                w.end(
-                    End::Jump {
-                        to: header,
-                        args: lowered.into_iter().flatten().collect(),
-                    },
-                    origin,
-                )?;
+                let flat: Vec<ValueId> = lowered.into_iter().flatten().collect();
+                let args = self.write_states(w, &flat, &slots, origin)?;
+                w.end(End::Jump { to: header, args }, origin)?;
                 Ok(Vec::new())
             }
             SelfCall::Function {
@@ -2974,7 +3129,8 @@ impl<'a> Lowering<'a> {
                 presences,
                 cycle,
                 results,
-                holds,
+                owned,
+                outs,
             } => {
                 let tail_call = match tail {
                     Tail::To(exit) => {
@@ -2985,19 +3141,31 @@ impl<'a> Lowering<'a> {
                     }
                     Tail::No => false,
                 };
-                if tail_call && holds.contains(&true) {
-                    return Err(held_in_tail_call(origin));
-                }
                 let lowered = self.lower_args(w, args, &presences, origin, rec)?;
                 if !w.live {
                     return Ok(Vec::new());
                 }
-                let flat: Vec<ValueId> = lowered.into_iter().flatten().collect();
+                // The held arrays of the binders go in slots the caller
+                // owns: new ones, or in a jump the function's own.
+                let mut flat: Vec<ValueId> = Vec::new();
+                let mut writes = Vec::new();
+                for (place, leaves) in lowered.iter().enumerate() {
+                    let mine = owned.get(place).map_or(&[][..], Vec::as_slice);
+                    if tail_call {
+                        flat.extend(in_place(w, place, leaves, mine, &mut writes, origin)?);
+                    } else {
+                        flat.extend(self.owned_slots(w, leaves, mine, origin)?);
+                    }
+                }
+                self.write_in_place(w, writes, origin)?;
+                let passed = self.out_slots(w, &outs, tail_call, origin)?;
+                flat.extend(passed.iter().map(|(_, address)| *address));
                 if tail_call {
                     w.end(End::TailCall { func, args: flat }, origin)?;
                     return Ok(Vec::new());
                 }
                 let leaves = w.op(Op::Call { func, args: flat }, origin)?;
+                let leaves = with(&leaves, &passed);
                 self.finish_value(w, tail, leaves, origin)
             }
         }
@@ -3872,14 +4040,23 @@ impl<'a> Lowering<'a> {
                 self.finish_value(w, tail, leaves, origin)
             }
             (FixKind::Function, Some(args)) => {
-                let func = self.build_closed(w, term, rec)?.func;
+                let Closed {
+                    func, owned, outs, ..
+                } = self.build_closed(w, term, rec)?;
                 let presences = self.fix_presences(id, origin)?;
                 let lowered = self.lower_args(w, args, &presences, origin, rec)?;
                 if !w.live {
                     return Ok(Vec::new());
                 }
-                let flat: Vec<ValueId> = lowered.into_iter().flatten().collect();
+                let mut flat: Vec<ValueId> = Vec::new();
+                for (place, leaves) in lowered.iter().enumerate() {
+                    let mine = owned.get(place).map_or(&[][..], Vec::as_slice);
+                    flat.extend(self.owned_slots(w, leaves, mine, origin)?);
+                }
+                let passed = self.out_slots(w, &outs, false, origin)?;
+                flat.extend(passed.iter().map(|(_, address)| *address));
                 let leaves = w.op(Op::Call { func, args: flat }, origin)?;
+                let leaves = with(&leaves, &passed);
                 self.finish_value(w, tail, leaves, origin)
             }
         }
@@ -3933,17 +4110,20 @@ impl<'a> Lowering<'a> {
             None
         };
         let mut states = Vec::with_capacity(binders.len());
+        // The held arrays of the states, by their place among the leaves of
+        // all of them.
+        let mut held: Outs = Vec::new();
         for (ty, _, presence) in &binders {
+            let before: usize = states.iter().map(Vec::len).sum();
+            if *presence == Presence::Leaves {
+                let found = self.outs_of(w.leaves, above, ty, origin)?;
+                held.extend(found.into_iter().map(|(place, lay)| (before + place, lay)));
+            }
             states.push(if *presence == Presence::Leaves {
                 self.leaves_of(w.leaves, above, ty, origin)?
             } else {
                 Vec::new()
             });
-            // The slots of the body are made again by each turn, so the
-            // block of a state would be written while the state is read.
-            if *presence == Presence::Leaves && self.holds_held(w.leaves, above, ty, origin)? {
-                return Err(held_in_loop(origin));
-            }
         }
         let join = match result {
             Some(result) => Some(self.leaves_of(w.leaves, depth, &result, origin)?),
@@ -3960,16 +4140,26 @@ impl<'a> Lowering<'a> {
             (Tail::No, Some(types)) => w.join(types),
             _ => return Err(internal(origin, "a loop whose value goes nowhere")),
         };
-        let flat: Vec<Ty> = states.iter().flatten().copied().collect();
+        // Each held array of a state is in one slot of the frame for the
+        // whole loop, which every jump to the top writes the next value
+        // into: the slots of the body are made again by each turn
+        // (`lang.md` 5).
+        let mut slots: Vec<(usize, ValueId, Lay)> = Vec::with_capacity(held.len());
+        for (place, lay) in &held {
+            let slot = w.one(Op::Slot(lay.clone()), origin)?;
+            slots.push((*place, memory::one_of(slot, origin)?, lay.clone()));
+        }
+        let flat: Vec<Ty> = without(&states.iter().flatten().copied().collect::<Vec<_>>(), &held);
+        let first: Vec<ValueId> = first.into_iter().flatten().collect();
+        let args = self.write_states(w, &first, &slots, origin)?;
         let (header, values) = w.new_block(&flat, origin)?;
-        w.end(
-            End::Jump {
-                to: header,
-                args: first.into_iter().flatten().collect(),
-            },
-            origin,
-        )?;
+        w.end(End::Jump { to: header, args }, origin)?;
         w.resume(header, origin)?;
+        let at_slots: Vec<(usize, ValueId)> = slots
+            .iter()
+            .map(|(place, slot, _)| (*place, *slot))
+            .collect();
+        let values = with(&values, &at_slots);
         let len = self.scope.len();
         let names = self.telescope_names(data.telescope, origin)?;
         let mut rest = values.as_slice();
@@ -3991,6 +4181,7 @@ impl<'a> Lowering<'a> {
                 header,
                 presences,
                 sizes,
+                slots,
             },
         ));
         let body = self.lower(w, data.body, Tail::To(exit), rec);
@@ -4130,6 +4321,158 @@ impl<'a> Lowering<'a> {
         leaves
             .leaves_of(self.cx, self.levels, self.names, depth, ty)
             .map_err(|error| self.leaf_error(error, origin, depth, ty))
+    }
+
+    /// The leaves of a value of a type standing under `depth` variables, as
+    /// it is, that are the address of an array held in memory, each with the
+    /// layout of the array (`lang.md` 5).
+    fn outs_raw(
+        &mut self,
+        leaves: &mut Leaves,
+        depth: Lvl,
+        ty: &Value,
+        origin: Origin,
+    ) -> Result<Outs, LowerError> {
+        let held = self.held_raw(leaves, depth, ty, origin)?;
+        if !held.contains(&true) {
+            return Ok(Vec::new());
+        }
+        let lay = self.lay_here(leaves, depth, ty, origin)?;
+        let paths = memory::leaf_paths(leaves, &lay, origin)?;
+        if paths.len() != held.len() {
+            return Err(internal(
+                origin,
+                "a value with other leaves than its cell holds",
+            ));
+        }
+        Ok(paths
+            .iter()
+            .enumerate()
+            .filter_map(|(place, (path, _))| Some((place, memory::held_at(path)?.clone())))
+            .collect())
+    }
+
+    /// The same of a type of the scope, under variables up to `depth`.
+    fn outs_of(
+        &mut self,
+        leaves: &mut Leaves,
+        depth: Lvl,
+        ty: &Value,
+        origin: Origin,
+    ) -> Result<Outs, LowerError> {
+        let ty = self.close_erased(depth, ty, origin)?;
+        self.outs_raw(leaves, depth, &ty, origin)
+    }
+
+    /// Binds the slots the caller passed for the held arrays of the result,
+    /// the last parameters of the entry, and declares `memcpy`, which
+    /// writes them.
+    fn take_outs(
+        &mut self,
+        w: &mut Walk<'_>,
+        outs: &Outs,
+        values: &[ValueId],
+        origin: Origin,
+    ) -> Result<(), LowerError> {
+        if outs.len() != values.len() {
+            return Err(internal(
+                origin,
+                "a function given other slots than its result holds",
+            ));
+        }
+        w.outs = outs
+            .iter()
+            .zip(values)
+            .map(|((place, lay), address)| (*place, *address, lay.clone()))
+            .collect();
+        if !outs.is_empty() {
+            self.ready_memcpy(w, origin)?;
+        }
+        Ok(())
+    }
+
+    /// The leaves of an argument of an ordinary call, with each held array
+    /// that the binder takes in a slot the caller owns copied into a new
+    /// slot of this frame: the callee may write that slot (`lang.md` 5).
+    fn owned_slots(
+        &mut self,
+        w: &mut Walk<'_>,
+        leaves: &[ValueId],
+        slots: &[(usize, Lay)],
+        origin: Origin,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let mut out = leaves.to_vec();
+        for (leaf, lay) in slots {
+            let value = *out
+                .get(*leaf)
+                .ok_or_else(|| internal(origin, "a held array past the leaves of its binder"))?;
+            let slot = memory::one_of(w.one(Op::Slot(lay.clone()), origin)?, origin)?;
+            self.ready_memcpy(w, origin)?;
+            memory::copy_held(w, slot, value, lay, origin)?;
+            if let Some(at) = out.get_mut(*leaf) {
+                *at = slot;
+            }
+        }
+        Ok(out)
+    }
+
+    /// The leaves of a jump to the top of a loop, with the held arrays of
+    /// the states written into their slots and left out.
+    fn write_states(
+        &mut self,
+        w: &mut Walk<'_>,
+        flat: &[ValueId],
+        slots: &[(usize, ValueId, Lay)],
+        origin: Origin,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let mut writes = Vec::with_capacity(slots.len());
+        for (place, slot, lay) in slots {
+            let value = *flat
+                .get(*place)
+                .ok_or_else(|| internal(origin, "a held array past the leaves of the states"))?;
+            writes.push((*slot, value, lay.clone()));
+        }
+        self.write_in_place(w, writes, origin)?;
+        let taken: Outs = slots
+            .iter()
+            .map(|(place, _, lay)| (*place, lay.clone()))
+            .collect();
+        Ok(without(flat, &taken))
+    }
+
+    /// Declares `memcpy` for the function.
+    fn ready_memcpy(&mut self, w: &mut Walk<'_>, origin: Origin) -> Result<(), LowerError> {
+        if w.copy.is_none() {
+            w.copy = Some(self.externs.memcpy(w.leaves, origin, self.current)?);
+        }
+        Ok(())
+    }
+
+    /// The slot of each held array of a callee's result, by its place among
+    /// the leaves the callee returns: a new slot of this frame, or in a
+    /// tail call the slot this function was given for the same place.
+    fn out_slots(
+        &mut self,
+        w: &mut Walk<'_>,
+        outs: &Outs,
+        tail_call: bool,
+        origin: Origin,
+    ) -> Result<Vec<(usize, ValueId)>, LowerError> {
+        let mut passed = Vec::with_capacity(outs.len());
+        for (place, lay) in outs {
+            let address = if tail_call {
+                w.outs
+                    .iter()
+                    .find(|(ours, _, held)| ours == place && held == lay)
+                    .map(|(_, address, _)| *address)
+                    .ok_or_else(|| internal(origin, "a tail call whose result has other slots"))?
+            } else {
+                let slot = w.one(Op::Slot(lay.clone()), origin)?;
+                memory::one_of(slot, origin)?
+            };
+            passed.push((*place, address));
+        }
+        Ok(passed)
     }
 
     /// Which leaves of a type standing under `depth` variables, as it is, are
@@ -4387,38 +4730,115 @@ fn reads_only(op: &Op) -> bool {
     )
 }
 
-/// The error of a function that gives back an array held in memory other
-/// than in the cell of a binder given back in place: its block is in the
-/// frame the return ends (`lang.md` 5).
-fn held_result(origin: Origin) -> LowerError {
-    LowerError::NotBuilt {
-        origin,
-        what: "a result that holds an array of more than 4096 leaves, which lives in the \
-               frame the return ends: give back a parameter of that type in place, or write \
-               it into a cell whose address the caller passes",
-    }
+/// The held arrays of a result that are in no binder given back in place,
+/// each by its place among the leaves left once those binders are taken
+/// out. The cell of such a binder holds its arrays already.
+fn outs_after_backs(outs: &Outs, given: &[Option<Given>]) -> Outs {
+    let mut ranges: Vec<(usize, usize)> = given
+        .iter()
+        .flatten()
+        .map(|back| (back.start, back.len()))
+        .collect();
+    ranges.sort_unstable();
+    outs.iter()
+        .filter_map(|(place, lay)| {
+            let mut before = 0usize;
+            for (start, len) in &ranges {
+                if place >= start && *place < start.saturating_add(*len) {
+                    return None;
+                }
+                if place >= start {
+                    before = before.saturating_add(*len);
+                }
+            }
+            Some((place.checked_sub(before)?, lay.clone()))
+        })
+        .collect()
 }
 
-/// The error of a loop whose state holds an array held in memory: each turn
-/// makes the slots of the body again, and the state of the next turn is
-/// one of them (`lang.md` 5).
-fn held_in_loop(origin: Origin) -> LowerError {
-    LowerError::NotBuilt {
-        origin,
-        what: "a loop whose state holds an array of more than 4096 leaves: keep the array \
-               in a cell and pass its address",
-    }
+/// A list without the places of the held arrays of `outs`.
+fn without<T: Clone>(list: &[T], outs: &Outs) -> Vec<T> {
+    list.iter()
+        .enumerate()
+        .filter(|(place, _)| !outs.iter().any(|(out, _)| out == place))
+        .map(|(_, item)| item.clone())
+        .collect()
 }
 
-/// The error of a call in tail position that is a jump and takes an array
-/// held in memory: the call ends the frame that holds it (`lang.md` 5).
+/// The leaves a call returned, with the address of the slot of each held
+/// array put back at its place.
+fn with(returned: &[ValueId], passed: &[(usize, ValueId)]) -> Vec<ValueId> {
+    let mut out = Vec::with_capacity(returned.len().saturating_add(passed.len()));
+    let mut rest = returned.iter();
+    let total = returned.len().saturating_add(passed.len());
+    for place in 0..total {
+        match passed.iter().find(|(at, _)| *at == place) {
+            Some((_, address)) => out.push(*address),
+            None => out.extend(rest.next()),
+        }
+    }
+    out
+}
+
+/// The error of a call in tail position inside a recursion cycle that
+/// passes an array held in memory to another function of the cycle: the
+/// call ends the frame, and the slots the caller owns are those of its own
+/// binders, which the callee's need not match (`lang.md` 5).
 fn held_in_tail_call(origin: Origin) -> LowerError {
     LowerError::NotBuilt {
         origin,
-        what: "a call in tail position inside a recursion cycle that takes an array of more \
-               than 4096 leaves, held in the frame the call ends: keep the array in a cell \
-               and pass its address",
+        what: "a call in tail position to another function of its recursion cycle that \
+               takes an array of more than 4096 leaves: keep the array in a cell and pass \
+               its address",
     }
+}
+
+/// Binds the slot the caller owns of each held array of each binder, from
+/// the leaves each binder was bound to.
+fn take_owned(
+    w: &mut Walk<'_>,
+    owned: &[Outs],
+    bound: &[Option<Vec<ValueId>>],
+    origin: Origin,
+) -> Result<(), LowerError> {
+    for (place, slots) in owned.iter().enumerate() {
+        for (leaf, _) in slots {
+            let address = bound
+                .get(place)
+                .and_then(Option::as_ref)
+                .and_then(|leaves| leaves.get(*leaf))
+                .ok_or_else(|| internal(origin, "a held array of a binder with no slot"))?;
+            w.owned.insert((place, *leaf), *address);
+        }
+    }
+    Ok(())
+}
+
+/// The leaves of an argument of a jump to the same function, with each held
+/// array that the binder takes in a slot the caller owns given as that slot,
+/// and the write of the new value into it noted.
+fn in_place(
+    w: &Walk<'_>,
+    place: usize,
+    leaves: &[ValueId],
+    slots: &[(usize, Lay)],
+    writes: &mut Vec<(ValueId, ValueId, Lay)>,
+    origin: Origin,
+) -> Result<Vec<ValueId>, LowerError> {
+    let mut out = leaves.to_vec();
+    for (leaf, lay) in slots {
+        let slot = w
+            .owned
+            .get(&(place, *leaf))
+            .copied()
+            .ok_or_else(|| internal(origin, "a jump to a function with other binders"))?;
+        let value = out
+            .get_mut(*leaf)
+            .ok_or_else(|| internal(origin, "a held array past the leaves of its binder"))?;
+        writes.push((slot, *value, lay.clone()));
+        *value = slot;
+    }
+    Ok(out)
 }
 
 fn internal(origin: Origin, what: &'static str) -> LowerError {

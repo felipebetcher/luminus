@@ -171,6 +171,56 @@ impl Lowering<'_> {
         load_all(w, address, &paths, origin).map(Some)
     }
 
+    /// Writes each new value of a held array into the slot it follows in
+    /// (`lang.md` 5): a state of a loop, or a binder of a function that a
+    /// jump to it hands on. A value that is its slot already is left. One
+    /// write is a `memmove`, since the value may be the slot by a way the
+    /// walk does not see; several go through a new slot each first, since
+    /// one may read a slot another writes, as two states that swap do.
+    pub(super) fn write_in_place(
+        &mut self,
+        w: &mut Walk<'_>,
+        mut writes: Vec<(ValueId, ValueId, Lay)>,
+        origin: Origin,
+    ) -> Result<(), LowerError> {
+        writes.retain(|(slot, value, _)| slot != value);
+        match writes.as_slice() {
+            [] => Ok(()),
+            [(slot, value, lay)] => {
+                if w.moves.is_none() {
+                    w.moves = Some(self.externs.memmove(w.leaves, origin, self.current)?);
+                }
+                let memmove = w
+                    .moves
+                    .ok_or_else(|| internal(origin, "a held array moved with no `memmove`"))?;
+                let size = one_of(w.one(Op::SizeOf(lay.clone()), origin)?, origin)?;
+                w.op(
+                    Op::CallSymbol {
+                        symbol: memmove,
+                        args: vec![CArg::Leaf(*slot), CArg::Leaf(*value), CArg::Leaf(size)],
+                    },
+                    origin,
+                )?;
+                Ok(())
+            }
+            _ => {
+                if w.copy.is_none() {
+                    w.copy = Some(self.externs.memcpy(w.leaves, origin, self.current)?);
+                }
+                let mut kept = Vec::with_capacity(writes.len());
+                for (slot, value, lay) in &writes {
+                    let between = one_of(w.one(Op::Slot(lay.clone()), origin)?, origin)?;
+                    copy_held(w, between, *value, lay, origin)?;
+                    kept.push((*slot, between, lay));
+                }
+                for (slot, between, lay) in kept {
+                    copy_held(w, slot, between, lay, origin)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
     /// Declares `memcpy` for the function when a value at these paths holds
     /// an array held in memory, which is moved by it (`lang.md` 5).
     pub(super) fn ready_copy(
@@ -759,7 +809,7 @@ fn ref_pointee(cx: &Cx, forced: &Value) -> Option<Value> {
 }
 
 /// The one value of a list, or a defect.
-fn one_of(values: Vec<ValueId>, origin: Origin) -> Result<ValueId, LowerError> {
+pub(super) fn one_of(values: Vec<ValueId>, origin: Origin) -> Result<ValueId, LowerError> {
     match values.as_slice() {
         [one] => Ok(*one),
         _ => Err(internal(
@@ -928,7 +978,7 @@ fn leaf_address(
 }
 
 /// A `memcpy` of a held array of this layout from one block to another.
-fn copy_held(
+pub(super) fn copy_held(
     w: &mut Walk<'_>,
     to: ValueId,
     from: ValueId,

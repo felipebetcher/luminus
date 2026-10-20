@@ -510,7 +510,13 @@ fn a_program_where_no_thread_can_be_made_ends_as_it_does_with_threads() {
 
 /// The programs that hold an array of more leaves than a value lists in a
 /// slot of the frame and move it by `memcpy` (`lang.md` 5).
-const HELD: &[&str] = &["held_argument", "held_copy", "held_repeat"];
+const HELD: &[&str] = &[
+    "held_argument",
+    "held_copy",
+    "held_repeat",
+    "held_result",
+    "held_state",
+];
 
 #[test]
 fn a_held_array_runs_in_the_interpreter_as_it_runs_built() {
