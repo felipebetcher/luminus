@@ -1,6 +1,7 @@
 //! The identifiers of the core. Each one is a `NonZeroU32` over an
 //! index into a vector, so an `Option` of one is still four bytes.
 
+use std::hash::{BuildHasherDefault, Hasher};
 use std::num::NonZeroU32;
 
 /// Makes one `NonZeroU32` newtype for each name it is given. The number is the
@@ -63,6 +64,47 @@ define_id! {
     /// A form of memory the checker has built in (`lang.md` 2.10).
     FormId,
 }
+
+/// A hasher for keys made of ids and addresses: small numbers, which one
+/// multiply spreads well enough over a table. It is the hash rustc keeps
+/// its own tables with. The default hasher withstands keys chosen to
+/// collide, at a cost a walk that hashes every node it reads feels.
+#[derive(Clone, Copy, Default)]
+pub struct IdHasher(u64);
+
+impl IdHasher {
+    /// Mixes one word into the hash.
+    fn add(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.add(u64::from(byte));
+        }
+    }
+
+    fn write_u32(&mut self, word: u32) {
+        self.add(u64::from(word));
+    }
+
+    fn write_u64(&mut self, word: u64) {
+        self.add(word);
+    }
+
+    fn write_usize(&mut self, word: usize) {
+        self.add(word as u64);
+    }
+}
+
+/// What makes an [`IdHasher`] for a `HashMap` or a `HashSet`.
+pub type IdHash = BuildHasherDefault<IdHasher>;
 
 /// A name, given by the caller. The core never reads one: it carries it for
 /// printing, and the printer takes a function from `Name` to text.

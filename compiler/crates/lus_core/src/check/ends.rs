@@ -11,11 +11,11 @@
 //! what the rule says, and it is why a mention under a binder, inside a type
 //! or in an argument no caller ever passes counts like any other.
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use crate::children::{children, running_parts};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::ids::{GlobalId, Origin, TermId};
+use crate::ids::{GlobalId, IdHash, Origin, TermId};
 use crate::signature::Signature;
 use crate::store::TermStore;
 use crate::term::{Term, Unfold};
@@ -105,8 +105,8 @@ pub fn term_may_not_end_at(
     // reads a node it shares with another part once: what it finds there
     // does not depend on where it is met, and a node met again found
     // nothing the first time.
+    let mut seen: HashSet<TermId, IdHash> = HashSet::default();
     let mut todo = vec![(term, rec)];
-    let mut seen = BTreeSet::new();
     while let Some((at, depth)) = todo.pop() {
         if depth >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
@@ -146,8 +146,8 @@ pub fn runtime_may_not_end_at(
     rec: u32,
 ) -> Result<Option<Origin>, CoreError> {
     // As above, each shared node once, in the order the term is written.
+    let mut seen: HashSet<TermId, IdHash> = HashSet::default();
     let mut todo = vec![(term, rec)];
-    let mut seen = BTreeSet::new();
     while let Some((at, depth)) = todo.pop() {
         if depth >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
