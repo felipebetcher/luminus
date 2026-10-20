@@ -988,17 +988,21 @@ impl<'a, 'f> Walk<'a, 'f> {
     }
 
     /// What a field written `tracked` adds: `tracked`, and nothing where its
-    /// type is of class `0` here and holds nothing used once, since a mark
-    /// is read at each instance and the field holds a fact there (`lang.md`
-    /// 1.2).
+    /// type is of class `0` or `*` here. A mark is read at each instance:
+    /// at `0` the field holds a fact, and at `*` it only mentions a value
+    /// that has nothing to count (`lang.md` 1.2). A class that waits on a
+    /// parameter is not known to be either, and counts as `tracked`.
     fn marked_tracked(&mut self, ty: Value, rec: u32) -> Result<Sym, CoreError> {
         let around = std::mem::replace(&mut self.held, true);
         let found = self.class(ty, rec);
         self.held = around;
-        Ok(match found? == Sym::zero() {
-            true => Sym::zero(),
-            false => Sym::constant(Class4::Tracked),
-        })
+        let found = found?;
+        Ok(
+            match found == Sym::zero() || found == Sym::constant(Class4::Many) {
+                true => Sym::zero(),
+                false => Sym::constant(Class4::Tracked),
+            },
+        )
     }
 
     /// A type former applied to its arguments: its declared class, or what

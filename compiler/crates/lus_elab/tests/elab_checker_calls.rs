@@ -149,6 +149,27 @@ sum = total();
 }
 
 #[test]
+fn a_function_the_checker_runs_writes_at_an_index_of_an_array_moved_out() {
+    // The array moved out is `.Uninit`, which a write at an index reads as
+    // `[.Uninit; 3]` (`lang.md` 2.10): each element is written in its cell.
+    let (errors, computed) = own("memory = std.memory;
+
+refill = function () -> const u64 {
+    cells: Array(u64, 3) = [1, 2, 3];
+    memory.move_out(at = cells.ref, full = .Full(_));
+    memory.write_at(at = cells.ref, i = 0, value = 7);
+    memory.write_at(at = cells.ref, i = 1, value = 8);
+    mut cells[2] = 9;
+    cells[0] ^ cells[1] ^ cells[2]
+};
+
+mixed = refill();
+");
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(value_of(&computed, "refill()"), "6");
+}
+
+#[test]
 fn a_function_the_checker_runs_calls_another() {
     let (errors, computed) = own("half = function (n: const u64) -> const u64 { n / 2 };
 quarter = function (n: const u64) -> const u64 {

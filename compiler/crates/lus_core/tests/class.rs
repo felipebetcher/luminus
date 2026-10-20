@@ -318,6 +318,30 @@ fn a_field_written_zero_adds_nothing_and_one_written_one_adds_one() {
 }
 
 #[test]
+fn a_field_written_tracked_adds_tracked_only_where_its_type_is_counted() {
+    // A mark is read at each instance (`lang.md` 1.2): `(x: tracked u64)`
+    // only mentions a copyable value and `(x: tracked Lt(1, 2))` holds a
+    // fact, so both are `0`, while `(x: tracked Heap)` owns its `Heap`.
+    let mut f = Fixture::new();
+    let copyable = f.b.written(Written::Tracked, "x", f.u64);
+    let copyable = f.b.tuple_ty(&[copyable]);
+    let fact = f.fact();
+    let fact = f.b.written(Written::Tracked, "x", fact);
+    let fact = f.b.tuple_ty(&[fact]);
+    let owned = f.b.written(Written::Tracked, "x", f.heap_ty);
+    let owned = f.b.tuple_ty(&[owned]);
+    let a = f.b.binder(Mark::Many, "a", f.u64);
+    let x = f.b.written(Written::Tracked, "x", f.u64);
+    let data = f.b.tuple_ty(&[a, x]);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    assert_eq!(closed_class(&cx, copyable), Class4::Zero);
+    assert_eq!(closed_class(&cx, fact), Class4::Zero);
+    assert_eq!(closed_class(&cx, owned), Class4::Tracked);
+    assert_eq!(closed_class(&cx, data), Class4::Many);
+}
+
+#[test]
 fn a_later_field_of_a_tuple_type_may_have_an_earlier_one_as_its_type() {
     // `(T: * Type, x: T)`: `T` is a type, of class `0`, and `x` is `*`.
     let mut f = Fixture::new();
@@ -1345,15 +1369,11 @@ fn a_tuple_type_has_the_class_its_fields_give_and_needs_no_tag() {
     let heap = t.b.written(Written::None, "heap", t.heap_ty);
     let at = t.b.written(Written::None, "at", t.u64_ty);
     let mixed = t.b.tuple_ty(&[heap, at]);
-    // `tracked u64` adds `tracked`, whatever the class of `u64`.
-    let owned = t.b.tracked("owned", t.u64_ty);
-    let marked = t.b.tuple_ty(&[owned]);
     let at = t.b.written(Written::None, "at", t.u64_ty);
     let stated = t.b.tuple_ty_of(&[at], Some(Class::Tracked));
     let cx = t.b.take_cx();
     assert_eq!(closed_class(&cx, tokens), Class4::Tracked);
     assert_eq!(closed_class(&cx, mixed), Class4::One);
-    assert_eq!(closed_class(&cx, marked), Class4::Tracked);
     assert_eq!(closed_class(&cx, stated), Class4::Tracked);
 }
 
