@@ -769,7 +769,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The problem and its certificate are stated to the letter, and each sentence reads one way.** The second checker is written from the reference and not from the first (8). Where the text reads two ways, the two accept different certificates. So the text says what a term is as it is written, what sort a fact with no unknown has, what a step and an end may read, and where the depth starts. A certificate that names a fact it does not read is refused even where it multiplies it by zero: what a step may read is then one rule, with no case on the multiplier.
 
-**That a part is above zero is a fact of the problem, with a number.** An unknown of the integer sort carries `x >= 0`, since every such unknown is a natural number. An unknown of the rational sort carries nothing: a product of two parts and a difference of two parts are rationals too, and a derived fact may be of either sign. So the bound is stated for each `Part` atom and each product, as any fact is.
+**That a part is above zero is a fact of the problem, with a number.** An unknown of the integer sort carries `x >= 0`, since every such unknown is a natural number. An unknown of the rational sort carries nothing: a product of two parts and a difference of two parts are rationals too, and a derived fact may be of either sign. So the bound is stated for each `Part` atom and each product, as any fact is. Rejected: the bound built in with no number, the text before, which no step could name.
 
 **A fact over parts is multiplied by the least common multiple of its denominators, and by nothing else.** The terms of a problem then have whole coefficients in both sorts, and two readers of one fact state the same term.
 
@@ -795,7 +795,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The parameters of a hole of function type are read off the goal, and the `decided` term does not hold them.** The hypotheses a `decided` term holds are terms under the names in scope at the hole, and a parameter is under those and the parameters before it. Rejected: storing them with the others, which puts terms under two different scopes in one list, and says twice what the goal already says.
 
-**The bound of `nat(x)` and of `int(x)` is stated only at a closed width.** The bound is a literal to the procedure, and `pow2(bits(width))` at an open `width` is not one. An atom with no bound says less, which can lose a proof and cannot make one.
+**The bound of `nat(x)` and of `int(x)` is stated only at a closed width.** The bound is a literal to the procedure, and `pow2(bits(width))` at an open `width` is not one. An atom with no bound says less, which can lose a proof and cannot make one. Rejected: the bound of every atom whatever its width, the text before.
 
 **`nat_op` and `int_op` at a closed `op` are read as the function they name.** The operators state what they owe and give through them (2.11), and their `op` is written at each use. Read as atoms they would hide every sum and difference the operators leave behind. Rejected: reading them as atoms, which hides every sum the operators leave.
 
@@ -807,7 +807,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A fact matched by `_`, or left out, stays a hypothesis.** Operators already leave facts with no name. Rejected: dropping it, a trap, since `.Yes(_)` is what one writes for "I will not use this", and the arithmetic needs the fact; dropping it as a knob on the cost, when the knob is a lemma.
 
-**The index equation and the `Eq` of a branch are hypotheses.** 3.1 is what refutes an impossible branch.
+**The index equation and the `Eq` of a branch are hypotheses.** 3.1 is what refutes an impossible branch. Rejected: an open index equation as an error, LUS2005, the rule before, which sent the program to a helper function that takes the index as a parameter (2.6).
 
 **`nat_inj` and `int_inj` are assumed, and `Not(Eq(a, b))` is read as numbers.** Each is true of the machine and cannot be proved, since `Integer`, `nat` and `int` are declared. Without them the `.No` branch of `==` tells the arithmetic nothing: `nat_inj` says it of an unsigned type and `int_inj` of a signed one. Each reading is a hypothesis the checker makes, with its proof, so the problem is built from propositions alone and an `Eq` between two words merges no unknowns. `int_nat` is assumed the same way: it is what `int` means on an unsigned type. On an unsigned type `int_inj` follows from `int_nat` and `nat_inj`, so it is assumed at a signed type only, and `integer_inj`, the same at either sign, is a lemma: a third assumption would be one more thing to be true of the machine for nothing. Rejected: `integer_inj` assumed as a third law, where it is a lemma.
 
