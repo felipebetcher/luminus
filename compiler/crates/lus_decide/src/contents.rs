@@ -2126,6 +2126,11 @@ pub fn join(
     .map(Some)
 }
 
+/// What [`by_sides`] gives at one leaf: from the steps of the leaf and the
+/// proof of them, a term of the goal there, or nothing.
+pub type Leaf<'a> =
+    dyn FnMut(&mut Cx, &mut Scope<'_>, &Normal, TermId) -> Result<Option<TermId>, CoreError> + 'a;
+
 /// A term of `goal`, a type of the scope of the question that names nothing
 /// a split binds, built side by side over `tree`: at a split the `match` on
 /// `eq_nat(left, right)` that [`join`] writes, and at each leaf what `leaf`
@@ -2136,12 +2141,7 @@ pub fn by_sides(
     scope: &mut Scope<'_>,
     tree: &Tree,
     goal: &Value,
-    leaf: &mut dyn FnMut(
-        &mut Cx,
-        &mut Scope<'_>,
-        &Normal,
-        TermId,
-    ) -> Result<Option<TermId>, CoreError>,
+    leaf: &mut Leaf<'_>,
 ) -> Result<Option<TermId>, CoreError> {
     let (left, right, same, other) = match tree {
         Tree::Leaf { normal, proof } => return leaf(cx, scope, normal, *proof),
