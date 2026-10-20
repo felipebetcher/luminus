@@ -12,7 +12,7 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Operation};
 use lus_core::print::PrintOptions;
-use lus_core::strict::{self, NESTING_LIMIT, STEP_LIMIT, Scope, Stop, Stuck};
+use lus_core::strict::{self, Limit, NESTING_LIMIT, STEP_LIMIT, Scope, Stop, Stuck};
 use lus_core::term::{Binder, FixKind, SortClass, Term, Unfold};
 use lus_core::testing::{Builder, Prelude};
 use lus_core::value::{Env, Value};
@@ -710,7 +710,7 @@ fn a_recursion_deeper_than_the_nesting_limit_is_cut_short() {
         let cx = fx.b.take_cx();
         stop(At::closed().run(&cx, term))
     });
-    assert_eq!(stopped, Stop::CutShort);
+    assert_eq!(stopped, Stop::CutShort(Limit::Calls));
 }
 
 #[test]
@@ -1123,7 +1123,7 @@ fn a_run_past_its_limit_is_cut_short() {
     let cx = fx.b.take_cx();
     let mut at = At::of(&cx, &[fuel_ty]);
     at.limit = 7 * 1_000 + 2;
-    assert_eq!(stop(at.run(&cx, term)), Stop::CutShort);
+    assert_eq!(stop(at.run(&cx, term)), Stop::CutShort(Limit::Steps));
     at.limit = 7 * 1_000 + 3;
     assert_eq!(number(at.run(&cx, term)).0, 1_000 * 1_001 / 2);
 }

@@ -1,0 +1,13 @@
+error[LUS2001]: type mismatch: expected `Array(u64, 4)`, found `Array(u64, 5)`
+ --> compiler/tests/check/fail/a_call_gives_an_array_of_another_length_in_an_erased_function/main.lus:9:27
+  |
+9 |     data: Array(u64, 4) = make(k);   //~ ERROR LUS2001
+  |                           ^^^^^^^
+  = expected: Array(u64, 4)
+  = found: Array(u64, 5)
+  = difference: at = argument 1, expected = 4, found = 5
+note: the equation section 3.4 could not prove: `Eq(5, 4)`
+ --> compiler/tests/check/fail/a_call_gives_an_array_of_another_length_in_an_erased_function/main.lus:9:27
+note: this hole has to prove `Eq(5, 4)`, which is false as it stands
+ --> compiler/tests/check/fail/a_call_gives_an_array_of_another_length_in_an_erased_function/main.lus:9:27
+1 error

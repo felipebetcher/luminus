@@ -9504,7 +9504,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
-| LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit: 10,000,000 steps, 2,000 calls nested that are not in tail position, or 2^24 cells and elements in the checker's memory. |
+| LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit that stopped it: 10,000,000 steps, 2,000 calls nested that are not in tail position, 2^24 cells and elements in the checker's memory, or a depth of 10,000. |
 | LUS9006 | a goal or a request taken apart or built more than eight times | The goal of a read, and the pairs of indices whose equality was not decided, the last one being the ninth (section 3.1); or the request, and the scrutinees its address is stuck on; or the request, and the builds nested in it, when they are more than eight (section 4.6). Eight is a limit of the compiler; a lemma, a test that decides the indices, or a `match` on a scrutinee removes a split, and a constructor written at the call removes a build. A fact of two tokens that a goal reads and that the checker could not state in front of the statement, where it writes at most 64 moves, is under this code too. |
 
 A failed hole also says what asked for it: the program wrote `_`, an operator
@@ -9520,7 +9520,12 @@ stopped: a limit of the compiler".
 **What a run reports.** Every syntax error of every file. A file with a
 syntax error is not checked further, and neither is a module that reaches
 it. In a module that is checked, each top-level definition gives at most one
-error, the first one in it. A definition that failed keeps its declared
+error, the first one the checker meets in it. The checker reads the
+definition in order, and then judges what needs all of it: the holes of
+section 3, and the closed computations of section 2.15 (LUS2028). A cast
+of section 3.4 that stands before an error is judged before that error is
+reported, and the error of the cast is the one reported when it has one.
+A definition that failed keeps its declared
 type, so the ones that mention it are still checked. A `type` declares its
 type with its parameters: one that failed after them keeps the type they
 give, with no body and no constructor, and a constructor of it is unknown

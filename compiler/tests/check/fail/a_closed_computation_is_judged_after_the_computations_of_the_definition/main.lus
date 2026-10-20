@@ -1,0 +1,14 @@
+// A definition gives the first error the checker meets in it, and a closed
+// computation is judged once every `const` of the definition ran
+// (lang.md section 8). `make()` at line 11 is closed and has no `const`
+// (LUS2028), but the call of `ask` after it is stuck at an extern, and that
+// is the error the definition gives.
+
+make = function () -> u64 { 4 };
+extern mystery: function (n: u64) -> u64;
+ask = function (n: const u64) -> const u64 { mystery(n) };
+f = function (x: u64) -> u64 {
+    a = make();
+    b = ask(n = 4);   //~ ERROR LUS2029
+    x
+};
