@@ -1615,6 +1615,12 @@
           (name NoMask)
           (arg
             (name T)))))
+    (binder objective
+      (type
+        (call
+          (name Objective)
+          (arg
+            (name T)))))
     (result
       (tuple_type
         (binder element
