@@ -14,8 +14,8 @@
 use std::collections::BTreeSet;
 
 use lus_core::check::Kind;
-use lus_core::ids::{Class, GlobalId, Ix, Lvl, Origin, TermId};
-use lus_core::term::{FixKind, Form, Term};
+use lus_core::ids::{Class, FixId, GlobalId, Ix, Lvl, Origin, TelescopeId, TermId};
+use lus_core::term::{FixKind, Form, PiClass, Term};
 
 use crate::eval::{binder_type, binders, eval, whnf};
 use crate::typing::{self, Closedness, Context};
@@ -349,26 +349,123 @@ fn off_a_key(kernel: &Kernel, cx: &Context, term: TermId) -> bool {
     }
 }
 
-/// True when the loop of body `body` and of type `ty`, in `cx`, is an action.
-/// The body stands in `body_cx`.
-/// A loop is a function called where it is written (`lang.md` 2.14), so it
-/// is one as a definition is (rule 6 of 1.3): its type takes or gives a
-/// value used once, or its body calls an action or binds a local with an
-/// address. The type counts when the loop runs or is tracked.
-pub(crate) fn loop_acts(
-    kernel: &mut Kernel,
-    cx: &Context,
-    body_cx: &Context,
-    body: TermId,
-    ty: &Value,
-) -> Result<bool, Refusal> {
-    if holds_action(kernel, body_cx, body)? || binds_cell_in(kernel, body)? {
-        return Ok(true);
-    }
-    if class::kind_of_function(kernel, cx, ty)? == Some(Kind::Erased) {
+/// True when the loop `id`, closed over `env`, is an action. A loop is a
+/// function called where it is written (`lang.md` 2.14), so it is one as a
+/// definition is (rule 6 of 1.3): its type takes or gives a value used once,
+/// or its body names an action, or binds a local with an address. It is
+/// read off the term and what the loop closes over, wherever the loop is
+/// met: typing, evaluation and the strict evaluator ask the same of it, in
+/// any order.
+pub(crate) fn loop_acts_at(kernel: &mut Kernel, id: FixId, env: &Env) -> Result<bool, Refusal> {
+    let Some(data) = kernel.store.fix_data(id) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    if data.kind != FixKind::Loop {
         return Ok(false);
     }
-    class::takes_or_gives_once_in(kernel, cx, ty)
+    let (named, outside) = match kernel.loop_bodies.get(&id) {
+        Some(known) => known.clone(),
+        None => {
+            let read = read_loop_body(kernel, data.body, data.telescope)?;
+            kernel.loop_bodies.insert(id, read.clone());
+            read
+        }
+    };
+    if named {
+        return Ok(true);
+    }
+    // A local of the scope the body names stands for the value the loop
+    // closes over, read as it computes (2.7).
+    for ix in outside {
+        let Some(value) = env.get(Ix(ix)).cloned() else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        if computes_to_action(kernel, &value)? {
+            return Ok(true);
+        }
+    }
+    // A type variable is of a class not known whatever its sort (rule 2 of
+    // 1.3), so the type is read in no context.
+    let ty = typing::self_name_type(env, data.telescope, data.result, PiClass::Computed);
+    if class::kind_of_function(kernel, &Context::new(), &ty)? == Some(Kind::Erased) {
+        return Ok(false);
+    }
+    class::takes_or_gives_once(kernel, &ty)
+}
+
+/// What the body of a loop says of it whatever the loop closes over: true
+/// when it names an action or a global that holds one, or binds a local
+/// with an address; and the locals of the scope it names, each by its
+/// index in what the loop closes over. The body stands under the state
+/// binders of the loop, `telescope`, and its own name.
+fn read_loop_body(
+    kernel: &Kernel,
+    body: TermId,
+    telescope: TelescopeId,
+) -> Result<(bool, Vec<u32>), Refusal> {
+    if binds_cell_in(kernel, body)? {
+        return Ok((true, Vec::new()));
+    }
+    let store = kernel.store;
+    let signature = kernel.signature;
+    let own = store.telescope_len(telescope).saturating_add(1);
+    let mut outside: BTreeSet<u32> = BTreeSet::new();
+    let mut todo: Vec<(TermId, u32)> = vec![(body, own)];
+    let mut seen: BTreeSet<(TermId, u32)> = BTreeSet::new();
+    while let Some((at, under)) = todo.pop() {
+        if !seen.insert((at, under)) {
+            continue;
+        }
+        let Some(node) = store.term(at) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        match node {
+            Term::Global(id) => {
+                if signature.is_action(id) {
+                    return Ok((true, Vec::new()));
+                }
+                // A function that is no action holds none; any other global
+                // is read through, at no local of the loop.
+                if let Some(body) = signature.global(id).and_then(|decl| decl.body)
+                    && !matches!(store.term(body), Some(Term::Lam(..) | Term::Fix(_)))
+                {
+                    todo.push((body, u32::MAX));
+                }
+                continue;
+            }
+            Term::Var(ix) => {
+                if under != u32::MAX
+                    && let Some(outer) = ix.0.checked_sub(under)
+                {
+                    outside.insert(outer);
+                }
+                continue;
+            }
+            // The checker runs the term of a `const`: the body holds its
+            // value form only (2.15).
+            Term::Const(_, form) => {
+                todo.push((form, under));
+                continue;
+            }
+            _ => {}
+        }
+        let Some(parts) = ending::parts(store, signature, node) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        todo.extend(
+            parts
+                .iter()
+                .filter(|part| part.edge != ending::Edge::Closed)
+                .map(|part| {
+                    let deeper = match under {
+                        u32::MAX => u32::MAX,
+                        under => under.saturating_add(part.under),
+                    };
+                    (part.term, deeper)
+                }),
+        );
+    }
+    Ok((false, outside.into_iter().collect()))
 }
 
 /// True when the value `fun`, typed already in `cx`, is a function of an
@@ -411,9 +508,9 @@ pub(crate) fn is_term(
         }
         // A loop is a function called where it is written (`lang.md` 2.14),
         // and its name is called in its own body only. So it is known, and
-        // typing said whether it is an action.
+        // read off its term.
         Some(Term::Fix(id)) if store.fix_data(id).map(|data| data.kind) == Some(FixKind::Loop) => {
-            if kernel.action_loops.contains(&id) {
+            if loop_acts_at(kernel, id, cx.env())? {
                 return Ok(false);
             }
         }

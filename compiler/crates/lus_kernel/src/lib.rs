@@ -327,11 +327,12 @@ pub struct Kernel<'a> {
     /// checked, each with the type a binding gave it: each is a value the
     /// program has in hand (`lang.md` 2.10).
     pub given: BTreeMap<lus_core::ids::Lvl, Option<value::Value>>,
-    /// The loops typing found to be actions: a loop is a function called
-    /// where it is written (`lang.md` 2.14), and one that takes or gives a
-    /// value used once, calls an action or binds a local with an address
-    /// never unfolds (rule 6 of 1.3). Evaluation reads it.
-    pub action_loops: BTreeSet<FixId>,
+    /// What the body of each loop asked about says of it whatever the loop
+    /// closes over: whether it names an action or binds a local with an
+    /// address, and the locals of the scope it names. A loop that is an
+    /// action never unfolds (rule 6 of `lang.md` 1.3, 2.14). It is read off
+    /// the term when first asked, so no order of typing changes it.
+    pub(crate) loop_bodies: BTreeMap<FixId, (bool, Vec<u32>)>,
     /// How many terms of the checker's evidence are being typed around the
     /// term at hand: the proof of the length of a list given for an array,
     /// and the hypotheses a decided hole holds. A decided hole mentions what
@@ -414,7 +415,7 @@ impl<'a> Kernel<'a> {
             tracked_functions: Vec::new(),
             code_bindings: BTreeSet::new(),
             given: BTreeMap::new(),
-            action_loops: BTreeSet::new(),
+            loop_bodies: BTreeMap::new(),
             in_evidence: 0,
             sorts_asked: BTreeMap::new(),
             some_value: &no_name,

@@ -573,6 +573,71 @@ fn a_loop_over_a_token_never_unfolds() {
     tk.refused(f, Why::Mismatch);
 }
 
+/// `first = function (T: Type, x: T) -> Eq(T, second(T, x), x) { Refl }`,
+/// then `second = function (T: Type, x: T) -> T { loop (s: <mark> T = x) {
+/// s } }`. `first` is typed before `second`, and unfolds it. Written
+/// `tracked`, the state is used once whatever `T` is, so the loop is an
+/// action by its type, though `second` takes and gives nothing used once
+/// and is a term: the loop never unfolds, wherever it is met first (rule 6
+/// of `lang.md` 1.3, 2.14). With nothing written it is a function of its
+/// state.
+fn typed_before_its_loop(mark: Written) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    // `first` comes first, over a stand-in for the call of `second`, which
+    // takes its place once `second` is made. Under [T, x].
+    let sort = tk.t.b.sort();
+    let t = tk.plain("T", sort);
+    let of_t = tk.var(0);
+    let x = tk.plain("x", of_t);
+    let stand_in = tk.var(0);
+    let (of_t, given) = (tk.var(1), tk.var(0));
+    let proof_ty = tk.eq_of(of_t, stand_in, given);
+    let (of_t, given) = (tk.var(1), tk.var(0));
+    let proof = tk.refl_of(of_t, given);
+    let first = tk.function("first", &[t, x], proof_ty, proof, Kind::Erased);
+    let sort = tk.t.b.sort();
+    let t = tk.plain("T", sort);
+    let of_t = tk.var(0);
+    let x = tk.plain("x", of_t);
+    // The state stands under [T, x], the result under [T, x, s] and the
+    // body under [T, x, s, once].
+    let of_t = tk.var(1);
+    let s = tk.t.b.written(mark, "s", of_t);
+    let result = tk.var(2);
+    let state = tk.var(1);
+    let once = tk.t.b.fix_of_kind(
+        "once",
+        FixKind::Loop,
+        &[s],
+        result,
+        state,
+        Unfold::Transparent,
+    );
+    // Under [T, x].
+    let start = tk.var(0);
+    let body = tk.t.b.app(once, &[start]);
+    let result = tk.var(1);
+    let second = tk.function("second", &[t, x], result, body, Kind::Runs);
+    // Under [T, x] of `first`.
+    let (of_t, given) = (tk.var(1), tk.var(0));
+    let call = tk.call(second, &[of_t, given]);
+    let node = tk.t.b.store.term(call).expect("the call is in the store");
+    let origin = tk.t.b.store.origin(call).expect("the call has a place");
+    assert!(tk.t.b.store.overwrite(stand_in, node, origin));
+    (tk, first)
+}
+
+#[test]
+fn a_loop_that_is_an_action_never_unfolds_in_a_global_typed_before_it() {
+    let (tk, first) = typed_before_its_loop(Written::Tracked);
+    tk.refused_for(first, Why::Mismatch);
+}
+
+#[test]
+fn a_loop_over_plain_numbers_unfolds_in_a_global_typed_before_it() {
+    typed_before_its_loop(Written::None).0.accepted();
+}
+
 /// `noisy = function (n: u64) -> u64 { spend(fresh()) };` is an action by its
 /// body, and it never unfolds: `Eq(u64, noisy(1), <right>)` holds by `Refl`
 /// for no `right`, where the same over `same = function (x: u64) -> u64 { x
