@@ -1435,6 +1435,30 @@ fn a_read_inside_a_cell_of_an_array_in_hand_opens_its_content() {
     );
 }
 
+/// A part that only the call fixes, by unifying `Mark(p)` with the type of
+/// `m`, asks the access to be split (`lang.md` 4.6). The statement is undone
+/// before the split, which unsolves `p`: the part the split asks is written
+/// with what `p` was solved to, so the split is at 1/2 and the halves are
+/// joined back into the whole access the function gives.
+#[test]
+fn a_part_the_call_fixes_is_split_after_its_statement_is_undone() {
+    accepted_over_the_library(
+        "part_fixed_by_the_call",
+        "(Ref, Access, Part, part_half) = std.memory;\n\
+         pub Mark = type (p: Part) { pub Mark };\n\
+         peek = function (at: Ref(u64), v: 0 u64, p: Part, mark: Mark(p), access: Access(at, .Init(v), p))\n\
+         \x20   -> (got: u64, access) {\n\
+         \x20   got = at.deref;\n\
+         \x20   (got)\n\
+         };\n\
+         pub f = function (at: Ref(u64), v: 0 u64, access: Access(at, .Init(v))) -> (got: u64, access) {\n\
+         \x20   m: Mark(part_half(1)) = .Mark;\n\
+         \x20   (got) = peek(at, mark = m);\n\
+         \x20   (got)\n\
+         };\n",
+    );
+}
+
 /// The access to an array of arrays is given back as it was after a read
 /// inside one of its cells: the cell still holds the value the content was
 /// brought to, so the mend gives the content as it was cut, whether the
