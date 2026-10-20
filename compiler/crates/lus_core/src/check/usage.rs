@@ -59,6 +59,8 @@
 //! through every call into `typing` and `ends`, so a term nested past
 //! `MAX_DEPTH` is `CoreError::TooDeep` and never a deep stack.
 
+use std::rc::Rc;
+
 use super::action::{binds_a_new_value, call_in_erased};
 use super::atomic::{self, Binder, Call, Function, Runs, Seen, Taken, is_opened};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
@@ -383,6 +385,11 @@ struct Walk<'a> {
     /// The paths each decided hole read so far names, so that a hole that
     /// stands inside many lambdas is read once (`lang.md` 2.5).
     holes: HolePaths,
+    /// The facts `Objective` each local is or holds, by level, with the
+    /// number its binder was pushed with. They are read off its type alone,
+    /// so they stay good while that binder is in scope. Facts that read a
+    /// definition a branch gave are not kept: the next branch gives others.
+    facts: Vec<Option<(u64, Rc<[Value]>)>>,
 }
 
 impl<'a> Walk<'a> {
@@ -404,6 +411,7 @@ impl<'a> Walk<'a> {
             seen: Seen::default(),
             in_main: false,
             holes: HolePaths::default(),
+            facts: Vec::new(),
         }
     }
 
@@ -2447,12 +2455,39 @@ impl<'a> Walk<'a> {
     fn objective_facts(&mut self, rec: u32) -> Result<Vec<Value>, CoreError> {
         let mut known = Vec::new();
         for level in 0..self.locals.depth().0 {
-            let Some(ty) = self.locals.ty(Lvl(level)).cloned() else {
-                continue;
-            };
-            self.objective_facts_of(&Value::var(Lvl(level)), &ty, 0, &mut known, rec)?;
+            known.extend(self.facts_of_local(Lvl(level), rec)?.iter().cloned());
         }
         Ok(known)
+    }
+
+    /// The facts `Objective` the local at a level is or holds, read once
+    /// for as long as its binder stays in scope.
+    fn facts_of_local(&mut self, level: Lvl, rec: u32) -> Result<Rc<[Value]>, CoreError> {
+        let (Some(stamp), Some(ty)) = (self.locals.stamp(level), self.locals.ty(level).cloned())
+        else {
+            return Ok(Rc::from([]));
+        };
+        let at = level.0 as usize;
+        if let Some(Some((kept, facts))) = self.facts.get(at)
+            && *kept == stamp
+        {
+            return Ok(facts.clone());
+        }
+        let reads = self.cx.def_reads();
+        let mut found = Vec::new();
+        self.objective_facts_of(&Value::var(level), &ty, 0, &mut found, rec)?;
+        let facts: Rc<[Value]> = Rc::from(found);
+        // What read a definition in force holds under those definitions
+        // only, and is read again next time.
+        if self.cx.def_reads() == reads {
+            if self.facts.len() <= at {
+                self.facts.resize(at.saturating_add(1), None);
+            }
+            if let Some(slot) = self.facts.get_mut(at) {
+                *slot = Some((stamp, facts.clone()));
+            }
+        }
+        Ok(facts)
     }
 
     /// The facts `Objective` that the value `base` of type `ty` is or holds
