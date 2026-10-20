@@ -3,8 +3,8 @@
 // address of a block that holds its tag and the fields of its constructor
 // as its layout says. Making one writes a new slot; a `match` loads the tag
 // from the start of the block, and a field that is an array is its place in
-// the block. A cell of one is written and read by `memcpy`, as a held array
-// is, and a constant of one is its place in read-only static data.
+// the block. A cell of one is written and read as a held array's is, and
+// a constant of one is its place in read-only static data.
 
 (Host, puts) = std.effects;
 

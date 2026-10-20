@@ -1,0 +1,14 @@
+// A record of two arrays of 3000 words is held whole in memory (lang.md 5):
+// its value is the address of a block. C takes a struct by its own bytes,
+// which this compiler does not hand over from such a block yet.
+
+(Host, exit) = std.effects;
+
+Pair = (a: Array(u64, 3000), b: Array(u64, 3000));
+
+extern sum_pair: function (xs: Pair) -> u64;
+
+pub main = function (host: Host) -> (host) {
+    pair: Pair = (a = [0; 3000], b = [7; 3000]);
+    exit(status = sum_pair(xs = pair));   //~ ERROR LUS9001
+};

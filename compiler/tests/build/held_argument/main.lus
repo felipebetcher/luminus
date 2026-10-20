@@ -1,7 +1,7 @@
 // An array of more leaves than a value lists is passed by value as the
 // address of the slot that holds it (lang.md 5): the slot of the caller
-// lives across the call, and the callee copies it into a cell of its own
-// to read it.
+// lives across the call. The callee's cell of it is that slot, since
+// nothing writes the cell, and the callee reads the caller's slot.
 //
 // A parameter the result names is given back in place, so an array of any
 // size comes back in the cell the caller hands over, and the caller reads

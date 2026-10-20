@@ -32,10 +32,7 @@ b1(v3: i64):
 b2():
     jump b1(v6)
 b3():
-    v9 = slot [i64; 5000]
-    v10 = sizeof [i64; 5000]
-    v11 = callsymbol memcpy(v9, v1, v10)
-    v12 = call main_dlast(v9)
+    v12 = call main_dlast(v1)
     v13 = const 7
     v14 = compare eq i64 v12, v13 : Dec
     switch v14 { Yes => b4, No => b5 }
@@ -68,27 +65,9 @@ b1(v3: i64):
 b2():
     jump b1(v6)
 b3():
-    v9 = slot [i64; 5000]
-    v10 = sizeof [i64; 5000]
-    v11 = callsymbol memcpy(v9, v1, v10)
-    v12 = slot [i64; 5000]
-    v13 = sizeof [i64; 5000]
-    v14 = callsymbol memcpy(v12, v9, v13)
-    call main_dsame(v12)
-    v15 = slot [i64; 5000]
-    v16 = sizeof [i64; 5000]
-    v17 = callsymbol memcpy(v15, v12, v16)
-    v18 = slot [i64; 5000]
-    v19 = sizeof [i64; 5000]
-    v20 = callsymbol memcpy(v18, v15, v19)
-    v21 = slot [i64; 5000]
-    v22 = sizeof [i64; 5000]
-    v23 = callsymbol memcpy(v21, v18, v22)
-    v24 = slot [i64; 5000]
-    v25 = sizeof [i64; 5000]
-    v26 = callsymbol memcpy(v24, v21, v25)
+    call main_dsame(v1)
     v27 = const 4999
-    v28 = elemaddr inbounds v24, i64, v27
+    v28 = elemaddr inbounds v1, i64, v27
     v29 = load v28 : i64
     v30 = const 9
     v31 = compare eq i64 v29, v30 : Dec
@@ -107,28 +86,14 @@ b6():
 
 function main_dlast(v0: ptr) -> (i64) total {
 b0(v0: ptr):
-    v1 = slot [i64; 5000]
-    v2 = sizeof [i64; 5000]
-    v3 = callsymbol memcpy(v1, v0, v2)
     v4 = const 4999
-    v5 = elemaddr inbounds v1, i64, v4
+    v5 = elemaddr inbounds v0, i64, v4
     v6 = load v5 : i64
     return v6
 }
 
 function main_dsame(v0: ptr nonnull deref 40000) -> () total {
 b0(v0: ptr):
-    v1 = slot [i64; 5000]
-    v2 = slot [i64; 5000]
-    v3 = sizeof [i64; 5000]
-    v4 = callsymbol memcpy(v2, v0, v3)
-    v5 = sizeof [i64; 5000]
-    v6 = callsymbol memcpy(v1, v2, v5)
-    v7 = slot [i64; 5000]
-    v8 = sizeof [i64; 5000]
-    v9 = callsymbol memcpy(v7, v1, v8)
-    v10 = sizeof [i64; 5000]
-    v11 = callsymbol memcpy(v0, v7, v10)
     return
 }
 
