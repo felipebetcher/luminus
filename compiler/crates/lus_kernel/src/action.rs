@@ -310,6 +310,29 @@ fn holds_action(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool,
     Ok(false)
 }
 
+/// True when the value of a closed argument holds an action as it
+/// computes (rule 6 of `lang.md` 1.3): in weak head normal form it is the
+/// name of an action, or a constructor or a tuple with a field that holds
+/// one. `pick(1)`, with `pick = function (a: u64) -> Option(Step) {
+/// .Some(noisy) }`, computes to `.Some(noisy)` and holds `noisy`. A function
+/// value holds nothing this way: the name of a function that is no action
+/// holds none, and a lambda written in the argument is read by what it
+/// names ([`holds_action`]).
+fn computes_to_action(kernel: &mut Kernel, value: &Value) -> Result<bool, Refusal> {
+    let mut todo = vec![value.clone()];
+    while let Some(at) = todo.pop() {
+        let normal = whnf(kernel, &at)?;
+        match normal.kind() {
+            ValueKind::Global(id, _) if kernel.signature.is_action(*id) => return Ok(true),
+            ValueKind::Ctor(_, fields) | ValueKind::Tuple(fields) => {
+                todo.extend(fields.iter().cloned());
+            }
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
 /// True when `term`, among the locals of `cx`, is a projection of a
 /// projection, and so on, of a key of `cx`.
 fn off_a_key(kernel: &Kernel, cx: &Context, term: TermId) -> bool {
@@ -434,15 +457,18 @@ pub(crate) fn is_term(
         let ty = binder_type(kernel, telescope, binder, &values)?;
         let class = class::counting(kernel, cx, binder.written, &ty)?;
         let in_program = matches!(class, Class::One | Class::Many);
+        let value = eval(kernel, cx.env(), arg)?;
         if in_program && class::holds_code(kernel, cx, &ty)? {
-            if holds_action(kernel, cx, arg)? {
-                return Ok(false);
-            }
             if !typing::is_closed(kernel, cx, arg)? {
                 return Ok(false);
             }
+            // A closed argument is read as it computes, and then by what it
+            // names (rule 6 of `lang.md` 1.3).
+            if computes_to_action(kernel, &value)? || holds_action(kernel, cx, arg)? {
+                return Ok(false);
+            }
         }
-        values.push(eval(kernel, cx.env(), arg)?);
+        values.push(value);
     }
     Ok(true)
 }

@@ -151,6 +151,52 @@ fn a_function_that_gives_an_action_held_in_a_constructor_is_no_action() {
     tk.refused_for(pick, Why::Actions(pick));
 }
 
+/// `pick = function (a: u64) -> Option(function (x: u64) -> u64) {
+/// Some(<noisy or same>) }`, `apply_opt = function (o: Option(function (x:
+/// u64) -> u64), n: u64) -> u64 { n }` and `held: Eq(u64, apply_opt(pick(1),
+/// 1), apply_opt(pick(1), 1)) = Refl;`. `pick` holds the name in a field and
+/// is no action, so `pick(1)` is a term. A closed argument is read as it
+/// computes: `pick(1)` is `Some(noisy)` there, and holds `noisy`.
+fn given_what_a_call_computes(action: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let named = word_function(&mut tk, action);
+    let f_ty = |tk: &mut Tk| {
+        let x = tk.plain("x", u64);
+        tk.t.b.pi(&[x], u64)
+    };
+    let held_ty = f_ty(&mut tk);
+    let result = tk.t.option_of(held_ty);
+    let a = tk.plain("a", u64);
+    let given = tk.t.b.global(named);
+    let body = tk.some_of(held_ty, given);
+    let pick = tk.function("pick", &[a], result, body, Kind::Runs);
+    let held_ty = f_ty(&mut tk);
+    let o_ty = tk.t.option_of(held_ty);
+    let o = tk.plain("o", o_ty);
+    let n = tk.plain("n", u64);
+    let body = tk.var(0);
+    let apply_opt = tk.function("apply_opt", &[o, n], u64, body, Kind::Runs);
+    let held = same_call(&mut tk, &|tk| {
+        let one = tk.lit(1);
+        let picked = tk.call(pick, &[one]);
+        let one = tk.lit(1);
+        tk.call(apply_opt, &[picked, one])
+    });
+    (tk, held)
+}
+
+#[test]
+fn a_call_given_a_closed_argument_that_computes_to_an_action_is_no_term() {
+    let (tk, held) = given_what_a_call_computes(true);
+    tk.refused(held, Why::Action);
+}
+
+#[test]
+fn a_call_given_a_closed_argument_that_computes_to_no_action_is_a_term() {
+    given_what_a_call_computes(false).0.accepted();
+}
+
 /// `same = function (x: u64) -> u64 { x }`: it takes and gives nothing used
 /// once and calls nothing, so it is a function of its argument.
 fn takes_a_word(listed: bool) -> (Tk, GlobalId) {
