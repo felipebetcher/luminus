@@ -94,6 +94,36 @@ struct Leaf {
     /// What kind of head it is, which says where the types of its arguments
     /// are declared.
     kind: HeadKind,
+    /// The bucket of the index it is filed under.
+    key: HeadKey,
+}
+
+/// What a head is filed under in the index of the table: the constant it is,
+/// or the variable it reads, or neither. Two heads that are the same value
+/// have the same key, so the head a new one is convertible with is most
+/// often found in its own bucket.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum HeadKey {
+    Global(GlobalId),
+    Ctor(CtorId),
+    TypeCon(TypeConId),
+    Var(Lvl),
+    Other,
+}
+
+impl HeadKey {
+    /// The key of a head of this kind. A global, a constructor and a type
+    /// former head are the bare constant, one per id; an opaque head is
+    /// filed by the variable it reads, when it reads one.
+    fn of(kind: HeadKind, head: &Value) -> HeadKey {
+        match (kind, head) {
+            (HeadKind::Global(id), _) => HeadKey::Global(id),
+            (HeadKind::Ctor(id), _) => HeadKey::Ctor(id),
+            (HeadKind::TypeCon(id), _) => HeadKey::TypeCon(id),
+            (HeadKind::Opaque, Value::Rigid(Head::Var(level), _)) => HeadKey::Var(*level),
+            (HeadKind::Opaque, _) => HeadKey::Other,
+        }
+    }
 }
 
 /// What a node of the closure stands for, when it stands for a whole term.
@@ -122,10 +152,14 @@ pub struct Terms {
     /// (`lang.md` 2.3), so such a node has no term of its own.
     known: Vec<Option<Known>>,
     /// Every head and leaf the table has numbered, in the order they were
-    /// numbered. A new one takes the number of the first of these it is
+    /// numbered. A new one takes the number of the one of these it is
     /// convertible with, and a number of its own when it is convertible with
-    /// none.
+    /// none. At most one is: each was numbered convertible with none before
+    /// it.
     leaves: Vec<Leaf>,
+    /// The numbers of the heads with a value, by their key, each list in the
+    /// order of the numbers.
+    index: BTreeMap<HeadKey, Vec<u32>>,
     /// Whether every value goes in as it was written, with no call read as
     /// what it computes to. One table is read one way throughout, so that two
     /// values of one run are never cut at different places.
@@ -225,6 +259,7 @@ impl Terms {
             congruent: vec![true],
             field: Some((number, name)),
             kind: HeadKind::Opaque,
+            key: HeadKey::Other,
         });
         Ok(at)
     }
@@ -235,6 +270,11 @@ impl Terms {
     /// compute"), so the table asks it rather than keeping a second reading of
     /// its own. The table of the congruent positions of a new head is read
     /// once, here.
+    ///
+    /// The heads filed under the key of this one are asked first, as an
+    /// index of terms by their head symbol does, and the others after them.
+    /// Since at most one head is convertible with it, the order changes
+    /// only how many are asked, and a head that is new is asked of all.
     fn number(
         &mut self,
         cx: &mut Cx,
@@ -248,12 +288,27 @@ impl Terms {
             mode: ConvMode::Full,
             origin: Origin::CHECKER,
         };
+        let key = HeadKey::of(kind, value);
+        let own = self.index.get(&key).map_or(0, Vec::len);
+        for place in 0..own {
+            let number = self
+                .index
+                .get(&key)
+                .and_then(|numbers| numbers.get(place).copied());
+            if let Some(number) = number
+                && self.converts(cx, levels, at, value, number)?
+            {
+                return Ok(number);
+            }
+        }
         for number in 0..self.leaves.len() {
-            let Some(known) = self.leaves.get(number).and_then(|leaf| leaf.value.clone()) else {
-                continue;
-            };
-            if convert(cx, levels, at, value, &known, &mut NoSolving)?.is_equal() {
-                return Ok(u32::try_from(number).unwrap_or(u32::MAX));
+            let number = u32::try_from(number).map_err(|_| CoreError::BadId)?;
+            let filed_apart = self
+                .leaves
+                .get(number as usize)
+                .is_some_and(|leaf| leaf.key != key);
+            if filed_apart && self.converts(cx, levels, at, value, number)? {
+                return Ok(number);
             }
         }
         let number = u32::try_from(self.leaves.len()).map_err(|_| CoreError::BadId)?;
@@ -263,8 +318,30 @@ impl Terms {
             congruent,
             field: None,
             kind,
+            key,
         });
+        self.index.entry(key).or_default().push(number);
         Ok(number)
+    }
+
+    /// Whether a value is convertible with the head numbered `number`. A
+    /// field has no value, and is convertible with none.
+    fn converts(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        at: ConvAt,
+        value: &Value,
+        number: u32,
+    ) -> Result<bool, CoreError> {
+        let Some(known) = self
+            .leaves
+            .get(number as usize)
+            .and_then(|leaf| leaf.value.as_ref())
+        else {
+            return Ok(false);
+        };
+        Ok(convert(cx, levels, at, value, known, &mut NoSolving)?.is_equal())
     }
 
     /// Writes down what a node stands for, the first time it is seen.
