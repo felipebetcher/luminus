@@ -61,9 +61,12 @@
 //! Of the declarations of a program: a variant has two constructors or more,
 //! whether or not anything uses it, because one constructor is a record, which
 //! is flattened before the RIR, and none has no value; a variant nests at most
-//! `VARIANT_DEPTH_LIMIT` levels deep and holds at most `VARIANT_SCALAR_LIMIT`
-//! scalars, the limits the emitter enforces, each reported at the outermost
-//! variant, the depth before the count; and no C type of a
+//! `VARIANT_DEPTH_LIMIT` levels deep and, when a value of the program holds
+//! it in registers, at most `VARIANT_SCALAR_LIMIT` scalars, the limits the
+//! emitter enforces where it makes the slots of one, each reported at the
+//! outermost variant, the depth before the count. A variant no value holds
+//! is a layout of memory alone, as the one of a type held whole in memory
+//! is (`lang.md` 5); and no C type of a
 //! symbol holds a code address, straight, in the struct it names, or in a
 //! field of a constructor of a variant it holds, however deep. A variant
 //! crosses as its tag and the leaves of its largest constructor, so a `Code` in
@@ -463,6 +466,7 @@ fn check_variants(program: &Program, errors: &mut Vec<RirError>) {
     let edges = variant_edges(program);
     let cycles = on_a_cycle(&edges);
     let sizes = variant_sizes(program, &edges);
+    let held = in_registers(program, &edges);
     let at = Place::program();
     for (index, def) in program.variants.iter().enumerate() {
         let id = VariantId::new(as_index(index));
@@ -485,7 +489,7 @@ fn check_variants(program: &Program, errors: &mut Vec<RirError>) {
         if size.depth > VARIANT_DEPTH_LIMIT {
             report(errors, at, RirErrorKind::VariantTooDeep(id));
         }
-        if size.scalars > VARIANT_SCALAR_LIMIT {
+        if size.scalars > VARIANT_SCALAR_LIMIT && held.get(index).copied().unwrap_or(true) {
             report(errors, at, RirErrorKind::VariantTooBig(id));
         }
     }
@@ -504,6 +508,30 @@ struct Size {
 /// The depth and the scalars of each variant, or `None` for one that holds
 /// itself or holds one that does. The walk keeps its own stack and reads each
 /// variant once, so it is linear in the fields of the program.
+/// Which variants a value of the program holds in registers: the type of a
+/// value of a function, or a variant such a one holds by value.
+fn in_registers(program: &Program, edges: &[Vec<usize>]) -> Vec<bool> {
+    let mut held = vec![false; program.variants.len()];
+    let mut todo: Vec<usize> = Vec::new();
+    for function in &program.functions {
+        for ty in program.value_types(function).values() {
+            if let Ty::Variant(id) = ty {
+                todo.push(id.index() as usize);
+            }
+        }
+    }
+    while let Some(index) = todo.pop() {
+        match held.get_mut(index) {
+            Some(slot) if !*slot => *slot = true,
+            _ => continue,
+        }
+        if let Some(inner) = edges.get(index) {
+            todo.extend(inner.iter().copied());
+        }
+    }
+    held
+}
+
 fn variant_sizes(program: &Program, edges: &[Vec<usize>]) -> Vec<Option<Size>> {
     let count = edges.len();
     let own = own_scalars(program);
