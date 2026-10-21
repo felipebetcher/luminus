@@ -21,5 +21,50 @@ lus_kernel = { workspace = true }
 lus_syntax = { workspace = true }
 
 [dev-dependencies]
+libtest-mimic = { workspace = true }
 lus_testkit = { workspace = true }
 serde_json = { workspace = true }
+
+[[test]]
+name = "build"
+harness = false
+
+[[test]]
+name = "library"
+harness = false
+
+[[test]]
+name = "kernel_library"
+harness = false
+
+[[test]]
+name = "holes"
+harness = false
+
+[[test]]
+name = "check_fail"
+harness = false
+
+[[test]]
+name = "elab_fail"
+harness = false
+
+[[test]]
+name = "robustness"
+harness = false
+
+[[test]]
+name = "differential"
+harness = false
+
+[[test]]
+name = "reference"
+harness = false
+
+[[test]]
+name = "work"
+harness = false
+
+[[test]]
+name = "kernel"
+harness = false
