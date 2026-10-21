@@ -32,7 +32,7 @@ use crate::integer::{Integer, integer_at};
 use crate::level::LevelGraph;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::GlobalKind;
-use crate::term::{Binder, Written};
+use crate::term::{Binder, Unfold, Written};
 use crate::value::{Closure, Elim, Env, Head, Lazy, UnfoldHead, Value};
 use std::rc::Rc;
 
@@ -396,10 +396,32 @@ impl Types<'_> {
     }
 }
 
+/// The type of the top-level constant `id`: a definition with a body that
+/// unfolds, whose type is no function type and is of class `1` or `*`
+/// (`lang.md` 2.15). `None` for any other global.
+fn constant_type(cx: &Cx, id: GlobalId, rec: u32) -> Result<Option<Value>, CoreError> {
+    let Some(decl) = cx.signature().global(id) else {
+        return Ok(None);
+    };
+    let constant = decl.kind == GlobalKind::Def
+        && decl.body.is_some()
+        && decl.unfold == Unfold::Transparent
+        && !cx.signature().is_action(id);
+    if !constant {
+        return Ok(None);
+    }
+    let ty = eval_at(cx, &Env::empty(), decl.ty, rec)?;
+    if matches!(force_at(cx, ty.clone(), rec)?, Value::Pi(..)) {
+        return Ok(None);
+    }
+    let class = class_of(cx, crate::class::Locals::Types(&[]), &ty)?;
+    Ok(matches!(class, Class4::One | Class4::Many).then_some(ty))
+}
+
 /// Whether a value is one the program has in hand (`lang.md` 2.10): a
-/// variable held in the program, as `held` says by level, or a field in the
-/// program of one. An array in hand is `n` values, so every cell of it is
-/// full.
+/// variable held in the program, as `held` says by level, a top-level
+/// constant, or a field in the program of one. An array in hand is `n`
+/// values, so every cell of it is full.
 pub fn in_hand(
     cx: &Cx,
     locals: Locals<'_>,
@@ -407,18 +429,26 @@ pub fn in_hand(
     value: &Value,
     rec: u32,
 ) -> Result<bool, CoreError> {
-    let Value::Rigid(Head::Var(level), spine) =
-        force_at_with(cx, value.clone(), rec, Unfolding::No)?
-    else {
-        return Ok(false);
+    let (mut base, spine, mut ty) = match force_at_with(cx, value.clone(), rec, Unfolding::No)? {
+        Value::Rigid(Head::Var(level), spine) => {
+            if !held(level) {
+                return Ok(false);
+            }
+            let Some(ty) = locals.type_of(level) else {
+                return Ok(false);
+            };
+            (Value::Rigid(Head::Var(level), Vec::new()), spine, ty)
+        }
+        // A type keeps the name of a constant, and the name is a value in
+        // hand that is closed (`lang.md` 2.10).
+        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+            let Some(ty) = constant_type(cx, id, rec)? else {
+                return Ok(false);
+            };
+            (crate::eval::global_value(cx, id)?, spine, ty)
+        }
+        _ => return Ok(false),
     };
-    if !held(level) {
-        return Ok(false);
-    }
-    let Some(mut ty) = locals.type_of(level) else {
-        return Ok(false);
-    };
-    let mut base = Value::Rigid(Head::Var(level), Vec::new());
     for elim in &spine {
         let Elim::Proj(field, name) = elim else {
             return Ok(false);

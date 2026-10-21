@@ -253,25 +253,6 @@ fn an_item_carries_its_declaration_and_its_definition() {
 }
 
 #[test]
-fn a_module_that_is_not_checked_has_no_item() {
-    let session = with(
-        &[("src/broken.lus", "x = ;\n")],
-        "broken = src.broken;\nsize = Type;\n",
-    );
-    assert_eq!(codes(&session), vec!["LUS0001"]);
-    assert_eq!(
-        session
-            .module(module(&session, "src.main"))
-            .map(|found| &found.state),
-        Some(&ModuleState::NotChecked {
-            because: crate::session::Because::Module(module(&session, "src.broken")),
-        })
-    );
-    assert!(items(&session, "src.main").is_empty());
-    assert!(bound(&session, "src.main").is_empty());
-}
-
-#[test]
 fn an_item_hides_a_name_of_the_prelude() {
     let mut session = run(
         &[

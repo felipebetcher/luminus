@@ -1125,20 +1125,21 @@ fn a_glued_argument_is_forced_before_the_binary_rule() {
     let halved = p.call(p.half, &[base]);
 
     let mut cx = p.b.take_cx();
-    // Each of these unfolds `pow2_64` once and then does one step of
-    // arithmetic. Counting down in unary would be 2^64 steps, so the count is
+    // The first of these unfolds `pow2_64` once and then does one step of
+    // arithmetic, and the others reuse the value every mention of the global
+    // shares. Counting down in unary would be 2^64 steps, so the count is
     // what the test is about: the answer alone would not tell them apart.
     let cases = [
-        (difference, "18446744073709551615"),
-        (next, "18446744073709551617"),
-        (halved, "9223372036854775808"),
+        (difference, "18446744073709551615", 1),
+        (next, "18446744073709551617", 0),
+        (halved, "9223372036854775808", 0),
     ];
-    for (term, expected) in cases {
+    for (term, expected, unfolded) in cases {
         let before = cx.forces();
         let value = ok(eval(&cx, &Env::empty(), term));
         let forces = cx.forces().saturating_sub(before);
         assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), expected);
-        assert_eq!(forces, 1, "{expected}");
+        assert_eq!(forces, unfolded, "{expected}");
     }
 }
 

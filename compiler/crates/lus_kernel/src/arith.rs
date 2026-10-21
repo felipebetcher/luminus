@@ -22,6 +22,7 @@ use lus_core::integer::Sign;
 use lus_core::store::Evidence;
 
 use crate::reading::{Differs, From, Statement};
+use crate::value::few;
 use lus_decide::omega::{Decision, decide};
 use num_bigint::{BigInt, BigUint};
 
@@ -2391,7 +2392,7 @@ impl Translation {
             let n = self.term(kernel, &len)?;
             return Ok(n.times(&BigInt::from(laid.numbers().size)));
         }
-        let of_elem = Value::new(ValueKind::Global(size, vec![Elim::App(vec![elem])]));
+        let of_elem = Value::new(ValueKind::Global(size, few![Elim::App(few![elem])]));
         let e = self.term(kernel, &of_elem)?;
         let n = self.term(kernel, &len)?;
         let before = self.kinds.len();
@@ -2605,7 +2606,7 @@ fn either_sign(first: u32) -> Lin {
 /// The call of `function` on two arguments.
 fn call(function: GlobalId, first: &Value, second: &Value) -> Value {
     let args = vec![first.clone(), second.clone()];
-    Value::new(ValueKind::Global(function, vec![Elim::App(args)]))
+    Value::new(ValueKind::Global(function, few![Elim::App(args.into())]))
 }
 
 /// True when `value` is a call of one of `heads`.
@@ -2677,7 +2678,7 @@ fn read_number(
                 };
                 closed.push(Value::new(ValueKind::Nat(arg)));
             }
-            let call = Value::new(ValueKind::Global(*id, vec![Elim::App(closed)]));
+            let call = Value::new(ValueKind::Global(*id, few![Elim::App(closed.into())]));
             closed_number(kernel, &call)
         }
         _ => Ok(None),

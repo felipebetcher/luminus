@@ -9,7 +9,7 @@
 //! `Not`. The types of the cycle of the former are checked together: each of
 //! them is a "self" in the fields of every other.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
@@ -19,7 +19,9 @@ use lus_core::term::{Binder, Term};
 
 use crate::ending::{Edge, FormerTerm, Place, branch_fields, former_terms, parts};
 use crate::eval::{Depth, binders, eval, open, whnf};
+use crate::fx::FxSet;
 use crate::level::strong_components;
+use crate::value::Few;
 use crate::value::{Closure, Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -92,7 +94,7 @@ fn mentions(
     term: TermId,
     out: &mut Vec<Node>,
 ) -> Option<()> {
-    let mut seen: HashSet<TermId> = HashSet::new();
+    let mut seen: FxSet<TermId> = FxSet::default();
     let mut stack = vec![term];
     while let Some(at) = stack.pop() {
         if !seen.insert(at) {
@@ -221,7 +223,7 @@ impl Walker<'_, '_> {
 
     /// A variable no other one is.
     fn fresh(&mut self) -> Value {
-        let value = Value::new(ValueKind::Var(Lvl(self.next), Vec::new()));
+        let value = Value::new(ValueKind::Var(Lvl(self.next), Few::new()));
         self.next = self.next.saturating_add(1);
         value
     }
@@ -229,7 +231,7 @@ impl Walker<'_, '_> {
     /// The environment of `count` variables at the levels `0..count`.
     fn fresh_env(&self, count: u32) -> Env {
         (0..count).fold(Env::new(), |env, level| {
-            env.push(Value::new(ValueKind::Var(Lvl(level), Vec::new())))
+            env.push(Value::new(ValueKind::Var(Lvl(level), Few::new())))
         })
     }
 

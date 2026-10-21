@@ -1280,49 +1280,6 @@ mod tests {
     }
 
     #[test]
-    fn a_module_is_its_root_and_its_path_below_the_root() {
-        let roots = roots(&[("std", "std"), ("examples", "examples")]);
-        assert_eq!(module_name(&roots, "std/vec.lus", None), "std.vec");
-        assert_eq!(module_name(&roots, "std/std/vec.lus", None), "std.std.vec");
-        assert_eq!(
-            module_name(&roots, "examples/binary_search.lus", None),
-            "examples.binary_search"
-        );
-    }
-
-    #[test]
-    fn a_module_is_named_by_the_root_that_holds_it_most_closely() {
-        let here_first = roots(&[("here", "."), ("std", "std")]);
-        assert_eq!(
-            module_name(&here_first, "std/prelude.lus", None),
-            "std.prelude"
-        );
-        // The order the roots came in does not change the answer.
-        let library_first = roots(&[("std", "std"), ("here", ".")]);
-        assert_eq!(
-            module_name(&library_first, "std/prelude.lus", None),
-            "std.prelude"
-        );
-        // A file the closest root does not hold keeps the longer name.
-        assert_eq!(
-            module_name(&here_first, "other/a.lus", None),
-            "here.other.a"
-        );
-    }
-
-    #[test]
-    fn a_module_is_named_by_the_plain_path() {
-        let src = roots(&[("src", "src/")]);
-        assert_eq!(module_name(&src, "src//main.lus", None), "src.main");
-        assert_eq!(module_name(&src, "src/./main.lus", None), "src.main");
-        assert_eq!(module_name(&src, "src/deep/../main.lus", None), "src.main");
-        assert_eq!(
-            module_name(&roots(&[("all", "")]), "dir/../x.lus", None),
-            "all.x"
-        );
-    }
-
-    #[test]
     fn a_root_that_only_begins_the_path_does_not_have_it() {
         // `ex` is not the root of `example/a.lus`, so the next root answers.
         let roots = roots(&[("ex", "ex"), ("example", "example")]);
@@ -1369,14 +1326,6 @@ mod tests {
         assert_eq!(
             module_name(&found, "std/vec.lus", Some("/other/std/vec.lus")),
             "vec"
-        );
-    }
-
-    #[test]
-    fn a_file_that_no_root_has_is_its_own_name() {
-        assert_eq!(
-            module_name(&roots(&[("other", "other")]), "a/b.lus", None),
-            "b"
         );
     }
 

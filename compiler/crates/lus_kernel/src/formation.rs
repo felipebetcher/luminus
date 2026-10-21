@@ -31,6 +31,7 @@ use crate::class::{self, Class4};
 use crate::conv::conv;
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf};
 use crate::typing::{Context, Local};
+use crate::value::few;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, forms, objective};
 
@@ -195,7 +196,7 @@ impl<'f> Walk<'f> {
                 let Some(params) = args.get(..count).filter(|_| args.len() == arity) else {
                     return self.open(kernel, cx, ty, &normal);
                 };
-                let key = Value::new(ValueKind::TypeCon(*id, params.to_vec()));
+                let key = Value::new(ValueKind::TypeCon(*id, params.to_vec().into()));
                 let env = Env::new().extend(params);
                 self.again(kernel, cx, Head::Former(*id), key, |walk, kernel| {
                     for ctor in ctors {
@@ -548,8 +549,8 @@ impl<'f> Walk<'f> {
             // Nothing computes it: its depth is an atom of 3.1.
             Judgment::Depth => {
                 if let Some(depth) = kernel.signature.builtins().depth {
-                    let atom = Elim::App(vec![normal.clone()]);
-                    let atom = Value::new(ValueKind::Global(depth, vec![atom]));
+                    let atom = Elim::App(few![normal.clone()]);
+                    let atom = Value::new(ValueKind::Global(depth, few![atom]));
                     self.bounds.push((cx.clone(), atom));
                 }
                 return Ok(true);

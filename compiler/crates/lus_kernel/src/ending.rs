@@ -12,7 +12,7 @@
 //! of `a` mentions `b`". They are found once for the program, by `Cycles::of`,
 //! and each global is then checked against them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::Signature;
@@ -20,6 +20,7 @@ use lus_core::store::{Evidence, TermStore};
 use lus_core::term::{FixKind, Term, Unfold};
 
 use crate::eval::Depth;
+use crate::fx::FxSet;
 use crate::level::strong_components;
 use crate::typing::{Context, Position};
 use crate::value::{Elim, Value, ValueKind};
@@ -364,8 +365,8 @@ fn facts_of(store: &TermStore, signature: &Signature, body: TermId) -> Option<Fa
         body: Some(body),
         ..Facts::default()
     };
-    let mut seen_globals: HashSet<GlobalId> = HashSet::new();
-    let mut seen_terms: HashSet<TermId> = HashSet::new();
+    let mut seen_globals: FxSet<GlobalId> = FxSet::default();
+    let mut seen_terms: FxSet<TermId> = FxSet::default();
     let mut stack = vec![body];
     while let Some(at) = stack.pop() {
         if !seen_terms.insert(at) {

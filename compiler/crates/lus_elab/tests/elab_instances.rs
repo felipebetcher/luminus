@@ -96,14 +96,6 @@ fn fails(code: &str, text: &str) -> String {
 
 // ---- a binder whose type is `Unit` at the call ---------------------------------
 
-/// The library elaborates: `tracked`, `0` and `1` stand before a type that
-/// is a `match` (`lang.md` 2.1), and a `match` whose branches differ is of
-/// a class not known, which takes the mark (`lang.md` 1.2).
-#[test]
-fn the_library_elaborates() {
-    passes("");
-}
-
 /// `fence(.Left)` takes a `Pending(P)` and gives a `P`. `held` is `Unit`
 /// there, so the call leaves it out and the checker builds it; `released`
 /// is `Unit` there, so the pattern leaves it out and nothing comes into

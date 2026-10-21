@@ -13,6 +13,8 @@ use lus_core::term::Term;
 use crate::conv::conv;
 use crate::eval::{eval, whnf};
 use crate::typing::{self, Context, Forms};
+use crate::value::Few;
+use crate::value::few;
 use crate::value::{Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -170,7 +172,7 @@ pub(crate) fn check_cell(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<TermId
         let declared = eval(kernel, &Env::new(), decl.ty)?;
         let address = Value::new(ValueKind::Global(
             reference,
-            vec![Elim::App(vec![held.clone()])],
+            few![Elim::App(few![held.clone()])],
         ));
         if !conv(kernel, Lvl(0), &declared, &address)? {
             return Err(refuse(kernel));
@@ -195,12 +197,12 @@ pub(crate) fn check_cell(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<TermId
         // one full (`lang.md` 2.10).
         let value = eval(kernel, &Env::new(), cell.value)?;
         let value = crate::cells::named(kernel, &cx, &value, &held)?;
-        let content = Value::new(ValueKind::Ctor(init, vec![held.clone(), value]));
+        let content = Value::new(ValueKind::Ctor(init, few![held.clone(), value]));
         let whole = crate::forms::whole(kernel, Origin::CHECKER)?;
-        let at = Value::new(ValueKind::Global(id, Vec::new()));
+        let at = Value::new(ValueKind::Global(id, Few::new()));
         let expected = Value::new(ValueKind::Global(
             access,
-            vec![Elim::App(vec![held, at, content, whole])],
+            few![Elim::App(few![held, at, content, whole])],
         ));
         let found = eval(kernel, &Env::new(), token.ty)?;
         if !conv(kernel, Lvl(0), &found, &expected)? {

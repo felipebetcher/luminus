@@ -16,9 +16,6 @@ it.
   untyped too. The elaborator knows each callee's type at each call, so
   one way is for it to mark the action. Needs elab, backend, walk and
   kernel to agree.
-- L644e: a top-level constant kept folded in a type (2.10). The core's
-  side is on the branch `folded`; it lands with the kernel's
-  (`Form::ConstantFrozen`, the kernel's unfolding of a constant).
 - L651b: the `Frozen` fact of a constant names only the outer array. A
   nested array, or a record holding one, gives LUS7001 or LUS4005; a read
   `r = m[1]; r[1]` of a nested top-level constant gives LUS9003. Sites:
@@ -30,14 +27,34 @@ it.
   gives LUS9002 after 64 moves, in `lus_elab/src/memory.rs` (`bind`,
   `in_constant`, `frozen_fact`, `bind_address`). That is the backend's
   code; to settle with it.
-- L564b, from model on `09e7d2c`: `quote_bound` reads a bound call back as
-  `{ name = call; name }` under a fresh `LetId`, so evaluating the term again
-  gives another `Head::Bound`, which `conv` does not equate with the first.
-  It loses an equality and makes none, and no program reaches it yet: the
-  elaborator keeps such a local as a variable. A fix needs a term that names
-  the binding it came from under the values it was made in, since a fresh
-  id cannot; that is a core term, so the kernel and the printer read it
-  too. `lus_elab/src/unify/rename.rs` has the same pattern (elab's).
+
+- L471b, decided: rule 6 of 1.3 gains the clause both checkers follow for
+  erased functions. A call through a function value is a term only where
+  the value is held at `0`; a call through a parameter or a field of a key
+  is an action where its function type allows one. To do: the clause in
+  lang.md 1.3 and rationale.md 1.3, the core's action walk, the text to
+  kernel and elab, and backend's check that it lowers the same.
+- LUS4026 (left.md:25): the order an instruction admits (4.10) is checked
+  only in the elaborator; the core checks it too, and the kernel from the
+  text.
+- left.md:38: `x = const { memory.index(at = table.ref, i = 1) };` at the
+  top level is LUS9003.
+- L318d (left.md:40): LUS2028 names a subterm that is not maximal
+  (`lus_core/src/check/closed.rs`).
+- left.md:76: the core's rational step may read a derived integer fact
+  with no unknown, which 3.1 refuses. To settle, and fix if so.
+- left.md:84: `Builtins::nat_of_u64`; `Fact::name` and
+  `memory::gives_back` as strings; one path of an address (M4);
+  `Builtins` as a lookup (M7). Fix what simplifies, record the rest.
+
+## Moved to the next round
+
+- The cost of many reads of one constant: the fact of each read names the
+  constant (2.10), so a hole compares its goal with the fact of every read
+  before it, and twenty reads take about 1,157,000 calls. An index of the
+  hypotheses in scope by head and closed arguments in
+  `lus_decide/src/contents.rs` `Run::by_hypothesis` would cut it. Moved:
+  the language comes before the speed of the checker.
 
 ## Closed
 
@@ -55,3 +72,13 @@ it.
   literal per copy, checked against every type the keys can give, and
   `rationale.md` 2.11 rejects the goal of 3.1 the entry asked for. `0`,
   `1` and `255` at `Integer(.Unsigned, width)` pass; `256` is LUS2015.
+- L644e: a top-level constant kept folded in a type (2.10). Core: the
+  branch `folded`, merged in 4836f0d. Kernel: walk's df98a4a9, and
+  cc1ecd3, where a constant is a value in hand. Its value is shared across
+  mentions in a6485ce.
+- L564b is no defect, by 1.2 and rule 6 of 1.3. A call that gives a new
+  value is LUS4021 in a type, and an erased function holds its function
+  binders at `0`, so no bound value is read back into a type. The search
+  for it found that the core did not read the declared result type of a
+  function that runs, nor the type of a declared one: aa13ca7, with tests
+  in 26efe33.

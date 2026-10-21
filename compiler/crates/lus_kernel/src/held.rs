@@ -24,7 +24,10 @@ use lus_core::term::Term;
 use crate::conv::conv;
 use crate::ending::{FormerTerm, former_terms, parts_and_defaults};
 use crate::eval::{eval, whnf};
+use crate::fx::FxSet;
 use crate::statics::{check_cell, points_to};
+use crate::value::Few;
+use crate::value::few;
 use crate::value::{Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -115,7 +118,7 @@ fn start_of_main(
         return Ok(Vec::new());
     };
     let taken = eval(kernel, &Env::new(), only.ty)?;
-    let expected = Value::new(ValueKind::Global(host, Vec::new()));
+    let expected = Value::new(ValueKind::Global(host, Few::new()));
     if !conv(kernel, Lvl(0), &taken, &expected)? {
         return Ok(Vec::new());
     }
@@ -171,8 +174,8 @@ fn is_first_root(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Re
     let (Some(root_mask), Some(first)) = (builtins.root_mask, builtins.first) else {
         return Ok(false);
     };
-    let thread = Value::new(ValueKind::Global(first, Vec::new()));
-    let expected = Value::new(ValueKind::Global(root_mask, vec![Elim::App(vec![thread])]));
+    let thread = Value::new(ValueKind::Global(first, Few::new()));
+    let expected = Value::new(ValueKind::Global(root_mask, few![Elim::App(few![thread])]));
     conv(kernel, depth, ty, &expected)
 }
 
@@ -314,7 +317,7 @@ fn only_bound(
         return Err(kernel.refuse_at(at, why));
     }
     let mut bound: BTreeSet<GlobalId> = BTreeSet::new();
-    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    let mut seen: FxSet<TermId> = FxSet::default();
     let mut todo = terms;
     while let Some(holder) = todo.pop() {
         if !seen.insert(holder) {
@@ -433,10 +436,10 @@ fn check_device(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
         return Err(refuse(kernel));
     };
     let whole = crate::forms::whole(kernel, Origin::CHECKER)?;
-    let at = Value::new(ValueKind::Global(value, Vec::new()));
+    let at = Value::new(ValueKind::Global(value, Few::new()));
     let expected = Value::new(ValueKind::Global(
         device,
-        vec![Elim::App(vec![held, at, whole])],
+        few![Elim::App(few![held, at, whole])],
     ));
     let found = eval(kernel, &Env::new(), decl.ty)?;
     if !conv(kernel, Lvl(0), &found, &expected)? {
