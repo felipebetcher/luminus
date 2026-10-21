@@ -24,9 +24,12 @@ use lus_core::term::Written;
 use lus_core::term::{Binder, FixKind, Form, PiClass, Range, SortClass, Term, Unfold};
 
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
+use crate::fx::FxSet;
 use crate::level::Level;
 use crate::matching;
 use crate::strict;
+use crate::value::Few;
+use crate::value::few;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, action, arith, cells, class, ending, forms, integers};
 
@@ -122,16 +125,25 @@ impl Entries {
         self.get_mut(last)
     }
 
-    fn push(&mut self, entry: Entry) {
-        match self.chunks.last_mut() {
-            Some(chunk) if chunk.len() < CHUNK => Rc::make_mut(chunk).push(entry),
-            _ => {
-                let mut chunk = Vec::with_capacity(CHUNK);
-                chunk.push(entry);
-                self.chunks.push(Rc::new(chunk));
+    /// These entries and `entry` after them. The list of chunks and a
+    /// copied chunk are made at the size they end with, so a push grows
+    /// neither once it is made.
+    fn pushed(&self, entry: Entry) -> Self {
+        let mut chunks = Vec::with_capacity(self.chunks.len().saturating_add(1));
+        let mut fresh = Vec::with_capacity(CHUNK);
+        match self.chunks.split_last() {
+            Some((last, before)) if last.len() < CHUNK => {
+                chunks.extend_from_slice(before);
+                fresh.extend_from_slice(last);
             }
+            _ => chunks.extend_from_slice(&self.chunks),
         }
-        self.len = self.len.saturating_add(1);
+        fresh.push(entry);
+        chunks.push(Rc::new(fresh));
+        Entries {
+            chunks,
+            len: self.len.saturating_add(1),
+        }
     }
 
     fn iter(&self) -> impl Iterator<Item = &Entry> {
@@ -171,8 +183,7 @@ impl Context {
             Some(value) => value.clone(),
             None => Value::var(self.depth()),
         };
-        let mut entries = self.entries.clone();
-        entries.push(Entry {
+        let entries = self.entries.pushed(Entry {
             local,
             closedness: Closedness::ByType,
             refined: false,
@@ -621,7 +632,7 @@ fn type_of_term(
         Term::Match(id) => match_type(kernel, cx, id, at),
         Term::Fix(id) => fix_type(kernel, cx, id, at),
         Term::Nat(_) => match kernel.signature.builtins().nat {
-            Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Vec::new()))),
+            Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Few::new()))),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
         Term::Integer(ty, bits) => integer_type(kernel, ty, bits, at),
@@ -632,13 +643,13 @@ fn type_of_term(
             let Some(text) = builtins.str_type else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
-            let text = Value::new(ValueKind::Global(text, Vec::new()));
+            let text = Value::new(ValueKind::Global(text, Few::new()));
             let Some(reference) = builtins.ref_type else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             Ok(Value::new(ValueKind::Global(
                 reference,
-                vec![Elim::App(vec![text])],
+                few![Elim::App(few![text])],
             )))
         }
         Term::Decided(id) => decided_type(kernel, id, at),
@@ -1207,7 +1218,7 @@ fn ctor_type(kernel: &mut Kernel, id: CtorId, at: Origin) -> Result<Value, Refus
     for &index in store.terms(decl.result_indices) {
         args.push(eval(kernel, &env, index)?);
     }
-    let result = Value::new(ValueKind::TypeCon(decl.type_con, args));
+    let result = Value::new(ValueKind::TypeCon(decl.type_con, args.into()));
     if count == 0 {
         return Ok(result);
     }
@@ -1248,7 +1259,7 @@ fn objective_captures(
         return Ok(());
     }
     let mut named = BTreeSet::new();
-    captured_paths(kernel, node, 0, &mut named, &mut BTreeSet::new())?;
+    captured_paths(kernel, node, 0, &mut named, &mut FxSet::default())?;
     let mut facts: Option<Vec<Value>> = None;
     for (ix, path) in named {
         let Some(lvl) = Lvl::of_index(cx.depth(), Ix(ix)) else {
@@ -1277,7 +1288,7 @@ fn captured_paths(
     node: Term,
     under: u32,
     out: &mut BTreeSet<(u32, Vec<u32>)>,
-    seen: &mut BTreeSet<(TermId, u32)>,
+    seen: &mut FxSet<(TermId, u32)>,
 ) -> Result<(), Refusal> {
     let store = kernel.store;
     if let Some((ix, path)) = path_of(kernel, node)? {
@@ -1412,7 +1423,7 @@ fn read_held_paths(
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
         let mut found = BTreeSet::new();
-        captured_paths(kernel, node, 0, &mut found, &mut BTreeSet::new())?;
+        captured_paths(kernel, node, 0, &mut found, &mut FxSet::default())?;
         Ok(found
             .into_iter()
             .filter_map(|(ix, path)| {
@@ -2043,7 +2054,7 @@ pub(crate) fn may_not_end(kernel: &Kernel, term: TermId) -> bool {
     let store = kernel.store;
     let table = &kernel.info.may_not_end;
     let mut todo = vec![term];
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen: FxSet<TermId> = FxSet::default();
     while let Some(at) = todo.pop() {
         if !seen.insert(at) {
             continue;
@@ -2607,11 +2618,11 @@ fn integer_type(kernel: &Kernel, ty: IntegerType, bits: u64, at: Origin) -> Resu
     let (Some(integer), Some(sign), Some(width)) = (builtins.integer, sign, width) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let key = |ctor| Value::new(ValueKind::Ctor(ctor, Vec::new()));
+    let key = |ctor| Value::new(ValueKind::Ctor(ctor, Few::new()));
     let keys = vec![key(sign), key(width)];
     Ok(Value::new(ValueKind::Global(
         integer,
-        vec![Elim::App(keys)],
+        few![Elim::App(keys.into())],
     )))
 }
 

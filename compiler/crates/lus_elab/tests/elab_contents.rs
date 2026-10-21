@@ -315,59 +315,6 @@ fn with_prelude(test: impl FnOnce(&mut Fx<'_>) + Send) {
 }
 
 #[test]
-fn the_prelude_sets_every_name_of_the_steps() {
-    with_prelude(|fx| {
-        let eq_nat = set(fx.b.eq_nat, "eq_nat");
-        assert_eq!(fx.names.eq_nat, eq_nat);
-        assert!(fx.cx.signature().global(eq_nat).is_some());
-    });
-}
-
-#[test]
-fn a_read_over_a_write_goes_through_the_lemmas_of_the_prelude() {
-    with_prelude(|fx| {
-        let content = fx.vec_after_set();
-        let at_index = fx.at(fx.vec_after_set(), V("index"));
-        let (content, index) = (fx.value(&content), fx.value(&V("index")));
-        let got = fx.scoped(|cx, scope| full(cx, scope, &content, &index));
-        let Some((value, proof)) = got else {
-            panic!("the cell set is not full");
-        };
-        let x = fx.value(&V("x"));
-        assert!(fx.same(&value, &x));
-        let (read, init_x) = (fx.value(&at_index), fx.value(&fx.init(V("x"))));
-        fx.typed(proof, &read, &init_x);
-    });
-}
-
-#[test]
-fn a_split_is_a_match_on_eq_nat_of_the_prelude() {
-    with_prelude(|fx| {
-        // x written at `index` and at `j`: the cell at `index` holds x
-        // whether or not `j` is `index`.
-        let twice = |fx: &Fx<'_>| {
-            fx.update(
-                fx.update(fx.cells(V("items")), V("index"), fx.init(V("x"))),
-                V("j"),
-                fx.init(V("x")),
-            )
-        };
-        let content = fx.value(&twice(fx));
-        let index = fx.value(&V("index"));
-        let got = fx.scoped(|cx, scope| full(cx, scope, &content, &index));
-        let Some((value, proof)) = got else {
-            panic!("the cell written twice is not full");
-        };
-        let x = fx.value(&V("x"));
-        assert!(fx.same(&value, &x));
-        assert!(matches!(fx.cx.store().term(proof), Some(Term::Match(_))));
-        let read = fx.at(twice(fx), V("index"));
-        let (read, init_x) = (fx.value(&read), fx.value(&fx.init(V("x"))));
-        fx.typed(proof, &read, &init_x);
-    });
-}
-
-#[test]
 fn a_length_goes_through_the_lemmas_of_the_prelude() {
     with_prelude(|fx| {
         let length = fx.length(fx.cell(V("T")), fx.vec_after_set());

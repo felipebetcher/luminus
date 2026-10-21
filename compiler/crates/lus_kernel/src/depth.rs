@@ -10,6 +10,7 @@
 use crate::eval::whnf;
 use crate::formation::{Judgment, Walk};
 use crate::typing::Context;
+use crate::value::few;
 use crate::value::{Elim, Value, ValueKind};
 use crate::{Kernel, Refusal};
 
@@ -56,8 +57,8 @@ pub(crate) fn goal_on_depth(
 pub(crate) fn below(kernel: &Kernel, bound: Value, level: Value) -> Option<Value> {
     let builtins = kernel.signature.builtins();
     let (le, succ) = (builtins.le?, builtins.succ?);
-    let above = Value::new(ValueKind::Ctor(succ, vec![bound]));
-    Some(Value::new(ValueKind::TypeCon(le, vec![above, level])))
+    let above = Value::new(ValueKind::Ctor(succ, few![bound]));
+    Some(Value::new(ValueKind::TypeCon(le, few![above, level])))
 }
 
 /// The bounds the type `ty`, under the locals of `cx`, reaches by the rules

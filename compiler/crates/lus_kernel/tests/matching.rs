@@ -74,7 +74,7 @@ fn twice(fx: &mut Fx) -> (TypeConId, CtorId) {
 
 /// A context of `n` variables of type `Nat`.
 fn nats(fx: &Fx, n: u32) -> Context {
-    let nat = Value::new(ValueKind::TypeCon(fx.nat, Vec::new()));
+    let nat = Value::new(ValueKind::TypeCon(fx.nat, Vec::new().into()));
     let mut cx = Context::new();
     for _ in 0..n {
         cx = cx.push(Local {
@@ -99,7 +99,7 @@ fn nat_value(n: u32) -> Value {
 }
 
 fn succ_value(fx: &Fx, of: Value) -> Value {
-    Value::new(ValueKind::Ctor(fx.succ, vec![of]))
+    Value::new(ValueKind::Ctor(fx.succ, vec![of].into()))
 }
 
 // ---- which constructors fit -------------------------------------------------------
@@ -112,7 +112,7 @@ fn zero_does_not_fit_succ_and_succ_fits_succ_with_its_field_bound() {
     let cx = nats(&fx, 1);
     let ty = Value::new(ValueKind::TypeCon(
         count.ty,
-        vec![succ_value(&fx, Value::var(Lvl(0)))],
+        vec![succ_value(&fx, Value::var(Lvl(0)))].into(),
     ));
     assert!(matches!(fit(&fx, &cx, &ty, count.at_zero), Fit::NoFit));
     // `succ(k)` against `succ(n)`: the field `k`, at the level after the
@@ -137,10 +137,10 @@ fn a_literal_counts_as_zero_or_succ() {
     let mut fx = Fx::new();
     let count = count(&mut fx);
     let cx = Context::new();
-    let three = Value::new(ValueKind::TypeCon(count.ty, vec![nat_value(3)]));
+    let three = Value::new(ValueKind::TypeCon(count.ty, vec![nat_value(3)].into()));
     assert!(matches!(fit(&fx, &cx, &three, count.at_zero), Fit::NoFit));
     assert!(matches!(fit(&fx, &cx, &three, count.at_succ), Fit::Fits(_)));
-    let zero = Value::new(ValueKind::TypeCon(count.ty, vec![nat_value(0)]));
+    let zero = Value::new(ValueKind::TypeCon(count.ty, vec![nat_value(0)].into()));
     assert!(matches!(fit(&fx, &cx, &zero, count.at_zero), Fit::Fits(_)));
     assert!(matches!(fit(&fx, &cx, &zero, count.at_succ), Fit::NoFit));
 }
@@ -150,7 +150,10 @@ fn a_variable_index_fits_every_constructor() {
     let mut fx = Fx::new();
     let count = count(&mut fx);
     let cx = nats(&fx, 1);
-    let ty = Value::new(ValueKind::TypeCon(count.ty, vec![Value::var(Lvl(0))]));
+    let ty = Value::new(ValueKind::TypeCon(
+        count.ty,
+        vec![Value::var(Lvl(0))].into(),
+    ));
     for ctor in [count.at_zero, count.at_succ] {
         match fit(&fx, &cx, &ty, ctor) {
             // The variable of the context is what the unification binds.
@@ -169,10 +172,13 @@ fn a_variable_against_a_term_that_holds_it_under_a_constructor_does_not_fit() {
     // `Twice(x, x)` against `Twice(k, succ(k))`: `k := x`, then `x = succ(x)`.
     let cx = nats(&fx, 1);
     let x = Value::var(Lvl(0));
-    let same = Value::new(ValueKind::TypeCon(ty, vec![x.clone(), x.clone()]));
+    let same = Value::new(ValueKind::TypeCon(ty, vec![x.clone(), x.clone()].into()));
     assert!(matches!(fit(&fx, &cx, &same, ctor), Fit::NoFit));
     // `Twice(x, succ(x))` fits.
-    let next = Value::new(ValueKind::TypeCon(ty, vec![x.clone(), succ_value(&fx, x)]));
+    let next = Value::new(ValueKind::TypeCon(
+        ty,
+        vec![x.clone(), succ_value(&fx, x)].into(),
+    ));
     assert!(matches!(fit(&fx, &cx, &next, ctor), Fit::Fits(_)));
 }
 
@@ -183,8 +189,11 @@ fn an_equation_no_rule_decides_is_left_open_and_fits() {
     let cx = nats(&fx, 1);
     // `Count(f(n))` for a variable `f` applied: neither a variable nor a
     // constructor, so both constructors are kept.
-    let applied = Value::new(ValueKind::Var(Lvl(0), vec![Elim::App(vec![nat_value(1)])]));
-    let ty = Value::new(ValueKind::TypeCon(count.ty, vec![applied]));
+    let applied = Value::new(ValueKind::Var(
+        Lvl(0),
+        vec![Elim::App(vec![nat_value(1)].into())].into(),
+    ));
+    let ty = Value::new(ValueKind::TypeCon(count.ty, vec![applied].into()));
     for ctor in [count.at_zero, count.at_succ] {
         match fit(&fx, &cx, &ty, ctor) {
             Fit::Fits(bindings) => assert!(bindings.is_empty()),
@@ -206,8 +215,14 @@ fn count_of_applied_function(fx: &mut Fx, count: &Count, body: u32) -> Value {
         Telescope::of_term(held.clone(), telescope),
         Closure::Term { env: held, term },
     ));
-    let applied = Value::new(ValueKind::Var(Lvl(0), vec![Elim::App(vec![function])]));
-    Value::new(ValueKind::TypeCon(count.ty, vec![succ_value(fx, applied)]))
+    let applied = Value::new(ValueKind::Var(
+        Lvl(0),
+        vec![Elim::App(vec![function].into())].into(),
+    ));
+    Value::new(ValueKind::TypeCon(
+        count.ty,
+        vec![succ_value(fx, applied)].into(),
+    ))
 }
 
 #[test]
@@ -866,9 +881,12 @@ fn a_constructor_whose_first_equation_is_open_fits_whatever_follows() {
     let cx = nats(&fx, 1);
     let f_k = Value::new(ValueKind::Global(
         stuck.f,
-        vec![lus_kernel::value::Elim::App(vec![Value::var(Lvl(0))])],
+        vec![lus_kernel::value::Elim::App(
+            vec![Value::var(Lvl(0))].into(),
+        )]
+        .into(),
     ));
-    let ty = Value::new(ValueKind::TypeCon(stuck.ty, vec![f_k, nat_value(0)]));
+    let ty = Value::new(ValueKind::TypeCon(stuck.ty, vec![f_k, nat_value(0)].into()));
     for ctor in [stuck.d1, stuck.d2] {
         match fit(&fx, &cx, &ty, ctor) {
             Fit::Fits(bindings) => assert!(bindings.is_empty()),

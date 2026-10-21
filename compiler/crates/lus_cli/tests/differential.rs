@@ -150,13 +150,34 @@ fn try_seed(root: &Path, seed: u64) -> Option<String> {
     Some(format!("seed {seed}, {file}:\n{}", wrong.join("\n")))
 }
 
-#[test]
-fn every_generated_program_runs_alike_built_with_and_without_facts_and_interpreted() {
+/// The program of one seed runs alike built with and without facts and
+/// interpreted.
+fn runs_alike_built_with_and_without_facts_and_interpreted(seed: u64) {
     if let Err(error) = Clang::find() {
         panic!("{error}");
     }
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("differential");
-    let failures: Vec<String> =
-        lus_testkit::with_big_stack(|| seeds().filter_map(|seed| try_seed(&root, seed)).collect());
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    let failure = lus_testkit::with_big_stack(move || try_seed(&root, seed));
+    if let Some(failure) = failure {
+        panic!("{failure}");
+    }
+}
+
+/// One test for each seed, named
+/// `every_generated_program_runs_alike_built_with_and_without_facts_and_interpreted::<seed>`.
+fn main() {
+    let trials = seeds()
+        .map(|seed| {
+            libtest_mimic::Trial::test(
+                format!(
+                    "every_generated_program_runs_alike_built_with_and_without_facts_and_interpreted::{seed}"
+                ),
+                move || {
+                    runs_alike_built_with_and_without_facts_and_interpreted(seed);
+                    Ok(())
+                },
+            )
+        })
+        .collect();
+    libtest_mimic::run(&libtest_mimic::Arguments::from_args(), trials).exit();
 }

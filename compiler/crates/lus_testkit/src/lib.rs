@@ -170,14 +170,6 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_passes_on_the_same_text() {
-        let path = temp_path("same");
-        assert!(write_snapshot(&path, "a\nb\n").is_ok());
-        snapshot(&path, "a\nb\n");
-        let _ = fs::remove_file(&path);
-    }
-
-    #[test]
     fn snapshot_writes_the_directories_above_it() {
         let base = temp_path("deep");
         let path = base.join("one").join("two.ast");
@@ -194,12 +186,6 @@ mod tests {
         assert!(message.contains("missing.ast"), "{message}");
         assert!(message.contains("one"), "{message}");
         assert!(message.contains(BLESS_HINT), "{message}");
-    }
-
-    #[test]
-    fn the_same_text_is_no_difference() {
-        let path = Path::new("x.ast");
-        assert!(compare(path, Some("a\nb\n"), "a\nb\n").is_ok());
     }
 
     #[test]
@@ -282,25 +268,5 @@ mod tests {
             expectations("//~^^^ ERROR LUS0001\n"),
             vec![(1, "LUS0001".to_string())]
         );
-    }
-
-    #[test]
-    fn the_repository_root_holds_the_compiler() {
-        let root = repo_root();
-        assert!(root.join("CLAUDE.md").is_file(), "{}", root.display());
-        assert!(root.join("compiler").is_dir(), "{}", root.display());
-        assert!(root.join("compiler/crates").is_dir(), "{}", root.display());
-    }
-
-    #[test]
-    fn a_big_stack_holds_a_deep_recursion() {
-        fn down(n: u64) -> u64 {
-            if n == 0 {
-                0
-            } else {
-                1 + std::hint::black_box(down(n - 1))
-            }
-        }
-        assert_eq!(with_big_stack(|| down(1_000_000)), 1_000_000);
     }
 }

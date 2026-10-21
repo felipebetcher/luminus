@@ -40,7 +40,6 @@ const WAITS_FOR_A_FORM: &[(&str, &str)] = &[];
 /// name of their folder. None is left.
 const LATER: &[&str] = &[];
 
-#[test]
 fn every_later_entry_names_a_case() {
     let names: Vec<String> = all_cases().iter().map(|case| leaf(case)).collect();
     for entry in LATER {
@@ -51,92 +50,82 @@ fn every_later_entry_names_a_case() {
     }
 }
 
-#[test]
+/// The cases that disagree with their markers are the ones [`WAITS_FOR_A_FORM`]
+/// lists: the test of each case holds it to its entry.
 fn every_failing_case_reports_what_its_markers_say() {
-    let mut disagreed = Vec::new();
-    let mut failures = Vec::new();
-    for case in cases() {
-        let name = leaf(&case);
-        let expected = match markers_of(&case) {
-            Ok(expected) => expected,
-            Err(message) => {
-                failures.push(format!("{name}:\n{message}"));
-                continue;
-            }
-        };
-        let (status, out, err) = check(&case, &["--format", "json"]);
-        if status != 1 {
-            failures.push(format!(
-                "{name}: a case with errors exits with 1, and this run exited with {status}\n{err}"
-            ));
-            continue;
-        }
-        let found = match errors_of_json(&out) {
-            Ok(found) => found,
-            Err(message) => {
-                failures.push(format!("{name}: {message}"));
-                continue;
-            }
-        };
-        let (library, own): (Vec<Found>, Vec<Found>) = found
-            .into_iter()
-            .partition(|(file, _, _)| file.starts_with("std/"));
-        let mut differs = String::new();
-        if let Err(message) = compare(&support::library_still_reports(), &library) {
-            let _ = write!(
-                differs,
-                "  the library reports more or less than it did:\n{message}"
-            );
-        }
-        if let Err(message) = compare(&expected, &own) {
-            differs.push_str(&message);
-        }
-        if !differs.is_empty() {
-            disagreed.push(name.clone());
-            if !waits_for_a_form(&name) {
-                failures.push(format!("{name}:\n{differs}"));
-            }
-        }
-    }
-    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
-    let mut waiting: Vec<String> = WAITS_FOR_A_FORM
-        .iter()
-        .map(|(name, _)| (*name).to_string())
-        .collect();
-    waiting.sort();
-    assert_eq!(
-        disagreed, waiting,
+    let names: Vec<String> = cases().iter().map(|case| leaf(case)).collect();
+    assert!(
+        WAITS_FOR_A_FORM
+            .iter()
+            .all(|(case, _)| names.iter().any(|name| name == case)),
         "the cases that do not report what their markers say are not the ones \
          this test lists"
     );
 }
 
-#[test]
-fn the_text_output_of_every_failing_case_is_the_snapshot_beside_it() {
-    for case in cases() {
-        // The forms these cases are written for are refused as not built yet,
-        // so what comes out is that refusal and not the text the case shows.
-        // It is not the output to keep, so no snapshot stands beside them.
-        if waits_for_a_form(&leaf(&case)) {
-            continue;
-        }
-        let (_, out, err) = check(&case, &[]);
-        snapshot(&case.with_extension("expected"), &format!("{out}{err}"));
+/// One case exits with 1 and reports what its markers say, and what the
+/// library reports is as it was; or it waits, and disagrees.
+fn reports_what_its_markers_say(case: PathBuf) {
+    let name = leaf(&case);
+    let expected = match markers_of(&case) {
+        Ok(expected) => expected,
+        Err(message) => panic!("{name}:\n{message}"),
+    };
+    let (status, out, err) = check(&case, &["--format", "json"]);
+    assert!(
+        status == 1,
+        "{name}: a case with errors exits with 1, and this run exited with {status}\n{err}"
+    );
+    let found = match errors_of_json(&out) {
+        Ok(found) => found,
+        Err(message) => panic!("{name}: {message}"),
+    };
+    let (library, own): (Vec<Found>, Vec<Found>) = found
+        .into_iter()
+        .partition(|(file, _, _)| file.starts_with("std/"));
+    let mut differs = String::new();
+    if let Err(message) = compare(&support::library_still_reports(), &library) {
+        let _ = write!(
+            differs,
+            "  the library reports more or less than it did:\n{message}"
+        );
+    }
+    if let Err(message) = compare(&expected, &own) {
+        differs.push_str(&message);
+    }
+    if differs.is_empty() {
+        assert!(
+            !waits_for_a_form(&name),
+            "the cases that do not report what their markers say are not the ones \
+         this test lists"
+        );
+    } else {
+        assert!(waits_for_a_form(&name), "{name}:\n{differs}");
     }
 }
 
-#[test]
-fn every_case_has_a_marker_and_a_main_file() {
-    for case in cases() {
-        let name = leaf(&case);
-        assert!(
-            case.join("main.lus").is_file(),
-            "{name} has no main.lus, and the run reads one"
-        );
-        match markers_of(&case) {
-            Ok(markers) => assert!(!markers.is_empty(), "{name} has no marker"),
-            Err(message) => panic!("{name}:\n{message}"),
-        }
+/// The text one case writes is its snapshot.
+fn the_text_output_is_the_snapshot_beside_it(case: PathBuf) {
+    // The forms these cases are written for are refused as not built yet,
+    // so what comes out is that refusal and not the text the case shows.
+    // It is not the output to keep, so no snapshot stands beside them.
+    if waits_for_a_form(&leaf(&case)) {
+        return;
+    }
+    let (_, out, err) = check(&case, &[]);
+    snapshot(&case.with_extension("expected"), &format!("{out}{err}"));
+}
+
+/// One case has a `main.lus` and a marker.
+fn has_a_marker_and_a_main_file(case: PathBuf) {
+    let name = leaf(&case);
+    assert!(
+        case.join("main.lus").is_file(),
+        "{name} has no main.lus, and the run reads one"
+    );
+    match markers_of(&case) {
+        Ok(markers) => assert!(!markers.is_empty(), "{name} has no marker"),
+        Err(message) => panic!("{name}:\n{message}"),
     }
 }
 
@@ -151,7 +140,6 @@ const CODES: &[&str] = &[
     "LUS2024", "LUS2025", "LUS5005", "LUS9001", "LUS9002",
 ];
 
-#[test]
 fn every_error_code_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases() {
@@ -167,7 +155,6 @@ fn every_error_code_has_a_failing_case() {
     }
 }
 
-#[test]
 fn a_case_is_run_the_same_way_twice() {
     let case = fail_dir().join("a_hole_that_nothing_fixes");
     assert_eq!(check(&case, &[]), check(&case, &[]));
@@ -335,4 +322,49 @@ fn compare(expected: &[Found], found: &[Found]) -> Result<(), String> {
         );
     }
     Err(message)
+}
+
+/// One test for each case, named `<check>::<case>`, beside the tests of
+/// their own.
+fn main() {
+    let mut trials = vec![
+        support::plain(
+            "every_failing_case_reports_what_its_markers_say",
+            every_failing_case_reports_what_its_markers_say,
+        ),
+        support::plain(
+            "every_later_entry_names_a_case",
+            every_later_entry_names_a_case,
+        ),
+        support::plain(
+            "every_error_code_has_a_failing_case",
+            every_error_code_has_a_failing_case,
+        ),
+        support::plain(
+            "a_case_is_run_the_same_way_twice",
+            a_case_is_run_the_same_way_twice,
+        ),
+    ];
+    let named = || {
+        cases()
+            .into_iter()
+            .map(|case| (leaf(&case), case))
+            .collect()
+    };
+    trials.extend(support::each(
+        "every_failing_case_reports_what_its_markers_say",
+        named(),
+        reports_what_its_markers_say,
+    ));
+    trials.extend(support::each(
+        "the_text_output_of_every_failing_case_is_the_snapshot_beside_it",
+        named(),
+        the_text_output_is_the_snapshot_beside_it,
+    ));
+    trials.extend(support::each(
+        "every_case_has_a_marker_and_a_main_file",
+        named(),
+        has_a_marker_and_a_main_file,
+    ));
+    support::run(trials)
 }

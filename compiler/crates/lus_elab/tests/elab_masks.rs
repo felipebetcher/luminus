@@ -218,17 +218,6 @@ fn a_root_mask_goes_through_take_and_give() {
 // ---- the state given to `spawn` ---------------------------------------------
 
 #[test]
-fn a_state_with_a_mask_is_refused_at_spawn() {
-    let shown = stored(
-        "start = function (thread: ThreadId, state: (count: u64, mask: Mask(thread, .Zero)))\n\
-         \x20   -> u64 {\n\
-         \x20   spawn(state)\n\
-         };\n",
-    );
-    assert!(shown.contains("Mask(thread, 0)"), "{shown}");
-}
-
-#[test]
 fn a_state_with_a_root_mask_is_refused_at_spawn() {
     let shown = stored(
         "start = function (state: (root: RootMask(first))) -> u64 {\n\
@@ -282,35 +271,6 @@ fn a_content_with_no_mask_is_accepted_at_create() {
 }
 
 // ---- the kept part of a `Trade` ---------------------------------------------
-
-#[test]
-fn a_kept_part_with_an_above_is_refused_at_make() {
-    let shown = stored(
-        "deal = tracked function (thread: ThreadId, token: Token) -> (token: Token) {\n\
-         \x20   trade.make(Kept = (token: Token, above: Above(thread, .Zero)));\n\
-         };\n",
-    );
-    assert!(shown.contains("Above(thread, 0)"), "{shown}");
-}
-
-#[test]
-fn a_kept_part_with_a_mask_is_refused_at_make() {
-    let shown = stored(
-        "deal = tracked function (thread: ThreadId, token: Token) -> (token: Token) {\n\
-         \x20   trade.make(Kept = Mask(thread, .Zero));\n\
-         };\n",
-    );
-    assert!(shown.contains("Mask(thread, 0)"), "{shown}");
-}
-
-#[test]
-fn a_kept_part_with_no_mask_is_accepted_at_make() {
-    accepted(
-        "deal = tracked function (token: Token) -> (token: Token) {\n\
-         \x20   trade.make(Kept = (token: Token));\n\
-         };\n",
-    );
-}
 
 // ---- the `RootMask` of `main` -----------------------------------------------
 

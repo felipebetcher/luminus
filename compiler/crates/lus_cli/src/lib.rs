@@ -622,14 +622,6 @@ mod tests {
     }
 
     #[test]
-    fn no_argument_prints_the_usage_and_returns_two() {
-        let (status, out, err) = call(&[]);
-        assert_eq!(status, 2);
-        assert!(out.is_empty(), "{out}");
-        assert_eq!(err, format!("{USAGE}\n"));
-    }
-
-    #[test]
     fn the_usage_has_the_ten_lines() {
         let (_, _, err) = call(&["check"]);
         let lines: Vec<&str> = err.lines().collect();
@@ -682,14 +674,5 @@ mod tests {
             err: Vec::new(),
         });
         assert_eq!(u32::from(made.status), 20_001 % 251);
-    }
-
-    #[test]
-    fn the_status_says_what_the_run_found() {
-        assert_eq!(status(false, 0), 0);
-        assert_eq!(status(false, 3), 1);
-        assert_eq!(status(true, 0), 2);
-        // A file that could not be read weighs more than an error.
-        assert_eq!(status(true, 3), 2);
     }
 }

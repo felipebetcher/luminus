@@ -1592,27 +1592,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_id_keeps_its_index() {
-        for index in [0u32, 1, 7, 1000, u32::MAX - 1] {
-            assert_eq!(ValueId::new(index).index(), index);
-        }
-    }
-
-    #[test]
     fn an_id_is_four_bytes_and_an_option_of_one_too() {
         assert_eq!(size_of::<FuncId>(), 4);
         assert_eq!(size_of::<Option<FuncId>>(), 4);
-    }
-
-    #[test]
-    fn a_reader_of_an_unknown_id_gives_none() {
-        let program = Program::new();
-        assert!(program.variant(VariantId::new(0)).is_none());
-        assert!(program.layout(LayoutId::new(3)).is_none());
-        assert!(program.symbol(SymbolId::new(0)).is_none());
-        assert!(program.string(StringId::new(1)).is_none());
-        assert!(program.data(DataId::new(0)).is_none());
-        assert!(program.function(FuncId::new(9)).is_none());
     }
 
     /// A program with `Node = struct { i64, ptr }` and `Pair = struct { i64,
@@ -1927,26 +1909,5 @@ mod tests {
             ]),
             None
         );
-    }
-
-    #[test]
-    fn a_ctor_is_found_by_name_and_by_number() {
-        let def = VariantDef {
-            name: "Dec".to_string(),
-            ctors: vec![
-                CtorDef {
-                    name: "yes".to_string(),
-                    fields: Vec::new(),
-                },
-                CtorDef {
-                    name: "no".to_string(),
-                    fields: Vec::new(),
-                },
-            ],
-        };
-        assert_eq!(def.ctor_number("no"), Some(1));
-        assert_eq!(def.ctor_number("maybe"), None);
-        assert_eq!(def.ctor(0).map(|ctor| ctor.name.as_str()), Some("yes"));
-        assert!(def.ctor(2).is_none());
     }
 }

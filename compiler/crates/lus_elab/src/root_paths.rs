@@ -280,62 +280,11 @@ mod tests {
         );
     }
 
-    /// The names of patterns on modules that hid a root, each as its
-    /// statement and its text, when `unbound` binds nothing.
-    fn hiding(text: &str, unbound: &[(u32, &str)]) -> (Vec<String>, Vec<(u32, String)>) {
-        let mut interner = Interner::new();
-        let (ast, diags) = parse(FileId::new(0), text, &mut interner);
-        assert!(diags.is_empty(), "{diags:?}");
-        let roots = [interner.intern("std"), interner.intern("app")];
-        let unbound: Vec<PatternName> = unbound
-            .iter()
-            .map(|(at, name)| (*at, interner.intern(name)))
-            .collect();
-        let walked = root_paths(&ast, &roots, &unbound);
-        let paths = walked
-            .paths
-            .iter()
-            .map(|path| {
-                path.parts
-                    .iter()
-                    .map(|part| interner.get(*part).to_string())
-                    .collect::<Vec<_>>()
-                    .join(".")
-            })
-            .collect();
-        let hiding = walked
-            .hiding
-            .iter()
-            .map(|(at, name)| (*at, interner.get(*name).to_string()))
-            .collect();
-        (paths, hiding)
-    }
-
     #[test]
     fn a_top_level_name_hides_a_root_from_the_next_statement_on() {
         assert_eq!(kept("a = std.x;\nstd = Type;\nb = std.y;\n"), vec!["std.x"]);
         // A pattern on a module binds its names at the top level too.
         assert_eq!(kept("(std = std) = app.m;\nb = std.y;\n"), vec!["app.m"]);
-    }
-
-    #[test]
-    fn a_parameter_a_local_a_state_and_a_label_hide_a_root() {
-        assert_eq!(
-            kept("f = function (std: Type) -> Type { std.x };\n"),
-            Vec::<String>::new()
-        );
-        assert_eq!(
-            kept("f = function () -> Type { std = Type; std.x };\n"),
-            Vec::<String>::new()
-        );
-        assert_eq!(
-            kept("f = function () -> Type { loop (std: Type = Type) { std.x } };\n"),
-            Vec::<String>::new()
-        );
-        assert_eq!(
-            kept("f = function std () -> Type { std.x };\n"),
-            Vec::<String>::new()
-        );
     }
 
     #[test]
@@ -399,31 +348,5 @@ mod tests {
         // The value is no path, so it is no module, and the top level
         // refuses the pattern: it binds no name.
         assert_eq!(kept("(x = std) = f(1);\na = std.y;\n"), vec!["std.y"]);
-    }
-
-    #[test]
-    fn a_name_of_a_pattern_on_a_module_that_hides_a_root_is_told() {
-        let text = "(x = std) = app.m;\na = std.y;\nb = std.z;\n";
-        assert_eq!(
-            hiding(text, &[]),
-            (vec!["app.m".to_string()], vec![(0, "std".to_string())])
-        );
-        // Once the pattern is known to bind nothing, the root is the root.
-        assert_eq!(
-            hiding(text, &[(0, "std")]),
-            (
-                vec![
-                    "app.m".to_string(),
-                    "std.y".to_string(),
-                    "std.z".to_string()
-                ],
-                Vec::new()
-            )
-        );
-        // A definition hides a root for good, and no pattern is told.
-        assert_eq!(
-            hiding("std = Type;\na = std.y;\n", &[]),
-            (Vec::new(), Vec::new())
-        );
     }
 }

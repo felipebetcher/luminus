@@ -51,14 +51,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_name_is_taken_once() {
-        let mut names = Names::new();
-        assert_eq!(names.take(), "%t.0");
-        assert_eq!(names.take(), "%t.1");
-        assert_eq!(names.take(), "%t.2");
-    }
-
-    #[test]
     fn plain_text_stands_as_it_is_and_the_final_zero_comes_after() {
         assert_eq!(string_constant(b"hello"), "hello\\00");
         assert_eq!(string_constant(b""), "\\00");

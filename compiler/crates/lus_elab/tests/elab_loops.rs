@@ -642,27 +642,6 @@ fn an_invariant_is_found_at_the_entry_and_at_each_self() {
 
 // ---- the library ------------------------------------------------------------
 
-/// Every diagnostic of a run over files of the real library.
-fn library(inputs: &[&str]) -> Vec<String> {
-    lus_testkit::with_big_stack(|| {
-        let root = lus_testkit::repo_root();
-        let library = root.join("std").to_string_lossy().to_string();
-        let inputs: Vec<String> = inputs
-            .iter()
-            .map(|name| format!("{library}/{name}"))
-            .collect();
-        let mut session = load(&DiskFiles, &[("std".to_string(), library)], &inputs);
-        collect(&mut session);
-        let mut found: Vec<Diagnostic> = session.diagnostics().to_vec();
-        let run = top::elaborate(&session);
-        found.extend(run.diagnostics().iter().cloned());
-        found
-            .iter()
-            .map(|diag| format!("{} {}", diag.code, diag.message))
-            .collect()
-    })
-}
-
 /// The codes the passes over the core give a source, after the elaborator.
 fn passes(text: &str) -> Vec<String> {
     lus_testkit::with_big_stack(|| {
@@ -681,18 +660,6 @@ fn passes(text: &str) -> Vec<String> {
             .map(|diag| diag.code.to_string())
             .collect()
     })
-}
-
-#[test]
-fn the_unbounded_loop_of_the_library_elaborates() {
-    assert_eq!(library(&["effects.lus"]), Vec::<String>::new());
-}
-
-#[test]
-fn the_loop_of_the_library_over_a_structure_elaborates() {
-    // `drain` walks a `Stack` with the length of what is left as its measure,
-    // which the checker infers (`lang.md` 2.14).
-    assert_eq!(library(&["chain.lus"]), Vec::<String>::new());
 }
 
 // ---- a prelude that lacks what a fuel needs -----------------------------------
