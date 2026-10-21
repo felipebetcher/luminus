@@ -437,12 +437,7 @@ impl Unifier {
         while index < cx.metas().count() {
             let meta = MetaId::new(index);
             index = index.saturating_add(1);
-            if cx.metas().is_solved(meta) || cx.metas().mode(meta) != Some(MetaMode::Erased) {
-                continue;
-            }
-            if holes.solve(cx, levels, meta)? {
-                self.round(cx, levels)?;
-            }
+            self.decide_hole(cx, levels, holes, meta, 0)?;
         }
         // An equation that still waits is not a mismatch: nothing showed it
         // false, it waits on an unknown (`lang.md` 2.3). What is reported is
@@ -463,6 +458,53 @@ impl Unifier {
             return Err(EndError::Mismatch(first.mismatch(None)));
         }
         Ok(())
+    }
+
+    /// Decides the hole of `meta`, after the holes its goal holds: a goal
+    /// that still holds an unknown is not fixed, and is not decided
+    /// (`lang.md` 3.1, "When"). A hole made before one its goal holds, as
+    /// the proof of the length of a list given to an array and the proof of
+    /// the `cast` the list is, waits for that one.
+    fn decide_hole(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        holes: &mut dyn HoleSolver,
+        meta: MetaId,
+        rec: u32,
+    ) -> Result<(), EndError> {
+        if cx.metas().is_solved(meta) || cx.metas().mode(meta) != Some(MetaMode::Erased) {
+            return Ok(());
+        }
+        if rec < MAX_DEPTH {
+            for inner in self.holes_in_goal(cx, meta) {
+                self.decide_hole(cx, levels, holes, inner, rec.saturating_add(1))?;
+            }
+        }
+        if cx.metas().is_solved(meta) {
+            return Ok(());
+        }
+        if holes.solve(cx, levels, meta)? {
+            self.round(cx, levels)?;
+        }
+        Ok(())
+    }
+
+    /// The unknowns of this definition that the type of `meta` holds and
+    /// that are not solved, other than `meta` itself, oldest first.
+    fn holes_in_goal(&self, cx: &mut Cx, meta: MetaId) -> Vec<MetaId> {
+        let Some(ty) = cx.metas().ty(meta).cloned() else {
+            return Vec::new();
+        };
+        cx.metas().begin_reading();
+        let quoted = quote(cx, Lvl(0), &ty, QuoteMode::Folded);
+        let read = cx.metas().end_reading();
+        if quoted.is_err() {
+            return Vec::new();
+        }
+        read.into_iter()
+            .filter(|found| *found != meta && found.index() >= self.first_meta)
+            .collect()
     }
 
     /// How many equations wait.
