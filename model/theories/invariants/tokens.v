@@ -13,7 +13,7 @@
     [.Acquire] has seen [V], and takes the token out of the stamp. [Obj] is
     "at every view". *)
 
-From iris.bi Require Import monpred.
+From iris.bi Require Import monpred fractional.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.invariants Require Export weak props.
 From luminus.atomics Require Export cell.
@@ -24,33 +24,47 @@ From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
-(** * Codes of types *)
+(** * The stamps *)
 
-(** The types whose access a content may hold: a word of one cell, an
-    integer of [k] bytes, and an array. A value of the type is a value of
-    [tcar], which no logic is in. *)
-Inductive tcode : Type :=
-  | CWord (A : Type) (f : A → val) (Hf : Inj (=) (=) f)
-  | CInteger (signed : bool) (k : nat) (Hk : is_align k)
-  | CArray (T : tcode) (n : nat).
+Inductive stamp : Type :=
+  | At (V : view)
+  | Obj.
 
-Fixpoint tcar (T : tcode) : Type :=
-  match T with
-  | CWord A _ _ => A
-  | CInteger _ _ _ => Z
-  | CArray T _ => list (option (tcar T))
-  end.
+(** * Codes of types, and the tokens *)
 
-Definition CU8 : tcode := CInteger false 1 is_align_1.
-Definition CU64 : tcode := CInteger false 8 is_align_8.
+(** The types whose access a content may hold, the tokens of memory, and
+    what a field of no bits holds. An access names the code of its type,
+    and a field of a record may be a token, so the four are defined
+    together.
 
-(** * Tokens and stamps *)
-
-Inductive token : Type :=
+    A code of a type is indexed by the type of its values, [B], which no
+    logic is in: a content of [T : tcode A B] is an [option B]. [A] is the
+    type of the erased atoms of the program, so an erased value is a tree
+    over them, as the model has it. *)
+Inductive tcode (A : Type) : Type → Type :=
+  | CWord (B : Type) (f : B → val) (Hf : Inj (=) (=) f) : tcode A B
+  | CInteger (signed : bool) (k : nat) (Hk : is_align k) : tcode A Z
+  | CByte : tcode A byte
+  | CRef {B} (T : tcode A B) : tcode A loc
+  | COptionRef {B} (T : tcode A B) : tcode A (option loc)
+  | CUnaligned {B} (T : tcode A B) : tcode A B
+  | CArray {B} (T : tcode A B) (n : nat) : tcode A (list (option B))
+  | CRecord {Bs} (Ts : tcodes A Bs) : tcode A Bs
+  | CErased (B : Type) (f : B → gen_tree A) (Hf : Inj (=) (=) f) : tcode A B
+  (** A field that holds a token with a part: at the part [q] of the
+      cell, the token at the part [q * p]. *)
+  | CToken (t : ftoken A) (p : Qp) : tcode A unit
+  (** A field that holds a token with no part. *)
+  | CWhole (t : ftoken A) : tcode A unit
+(** The fields of a record, in the order they are declared. *)
+with tcodes (A : Type) : Type → Type :=
+  | CNil : tcodes A unit
+  | CCons {B Bs} (T : tcode A B) (Ts : tcodes A Bs) : tcodes A (B * Bs)
+with token (A : Type) : Type :=
   (** [Access(at, content, part)]; the content is [.Uninit] or a value. *)
-  | TAccess (T : tcode) (l : loc) (c : option (tcar T)) (q : Qp)
+  | TAccess {B} (T : tcode A B) (l : loc) (c : option B) (q : Qp)
   (** [Alloc(at, part)]. *)
-  | TAlloc (T : tcode) (l : loc) (q : Qp)
+  | TAlloc {B} (T : tcode A B) (l : loc) (q : Qp)
   (** The whole of an atomic cell: every write it ever had. *)
   | TAtomic (l : loc) (γ : gname) (ζ : absHist) (m : AtomicMode)
   (** Writes of an atomic cell that the thread has seen. *)
@@ -70,10 +84,81 @@ Inductive token : Type :=
   | TWrote (l : loc) (γ : cell_name) (t : time) (z : Z) (V : view)
   (** A count of handles, and one handle. *)
   | TCount (γ : gname) (o : option (Qp * positive))
-  | THandle (γ : gname) (q : Qp).
+  | THandle (γ : gname) (q : Qp)
+(** What a field of no bits holds: a token of memory, a [Stake] or a
+    [Permanent], the fact of an invariant, or a fact of logic. Each is
+    the code of [props.v] that a content holds ([ftoken_code]). *)
+with ftoken (A : Type) : Type :=
+  | FToken (a : token A)
+  | FStake (n : name) (dq : dfrac)
+  | FInv (n : name) (c : prop (token A) stamp)
+  | FPure (φ : Prop).
+
+Global Arguments CWord {_} _ _ _.
+Global Arguments CInteger {_} _ _ _.
+Global Arguments CByte {_}.
+Global Arguments CRef {_ _} _.
+Global Arguments COptionRef {_ _} _.
+Global Arguments CUnaligned {_ _} _.
+Global Arguments CArray {_ _} _ _.
+Global Arguments CRecord {_ _} _.
+Global Arguments CErased {_} _ _ _.
+Global Arguments CToken {_} _ _.
+Global Arguments CWhole {_} _.
+Global Arguments CNil {_}.
+Global Arguments CCons {_ _ _} _ _.
+Global Arguments TAccess {_ _} _ _ _ _.
+Global Arguments TAlloc {_ _} _ _ _.
+Global Arguments TAtomic {_} _ _ _ _.
+Global Arguments TSeen {_} _ _ _.
+Global Arguments TIn {_} _.
+Global Arguments TCell {_} _ _ _ _ _ _.
+Global Arguments TSeqCell {_} _ _ _.
+Global Arguments TShare {_} _ _ _.
+Global Arguments TTurn {_} _ _ _.
+Global Arguments TWrote {_} _ _ _ _ _.
+Global Arguments TCount {_} _ _.
+Global Arguments THandle {_} _ _.
+Global Arguments FToken {_} _.
+Global Arguments FStake {_} _ _.
+Global Arguments FInv {_} _ _.
+Global Arguments FPure {_} _.
+
+Definition CU8 {A} : tcode A Z := CInteger false 1 is_align_1.
+Definition CU64 {A} : tcode A Z := CInteger false 8 is_align_8.
+
+(** The part of a token, and the token at another part. A token with no
+    part is the same at every part: [Count], a handle, and a fact. *)
+Definition token_part {A} (a : token A) : Qp :=
+  match a with
+  | TAccess _ _ _ q | TAlloc _ _ q | TShare _ _ q => q
+  | _ => 1%Qp
+  end.
+
+Definition token_at {A} (a : token A) (q : Qp) : token A :=
+  match a with
+  | TAccess T l c _ => TAccess T l c q
+  | TAlloc T l _ => TAlloc T l q
+  | TShare l γ _ => TShare l γ q
+  | a => a
+  end.
+
+Definition ftoken_part {A} (t : ftoken A) : Qp :=
+  match t with
+  | FToken a => token_part a
+  | FStake _ (DfracOwn q) => q
+  | _ => 1%Qp
+  end.
+
+Definition ftoken_at {A} (t : ftoken A) (q : Qp) : ftoken A :=
+  match t with
+  | FToken a => FToken (token_at a q)
+  | FStake n (DfracOwn _) => FStake n (DfracOwn q)
+  | t => t
+  end.
 
 (** The tokens that do not depend on what a thread has seen. *)
-Definition token_objective (a : token) : Prop :=
+Definition token_objective {A} (a : token A) : Prop :=
   match a with
   | TAlloc _ _ _ | TCell _ _ _ _ _ _ | TSeqCell _ _ _ | TWrote _ _ _ _ _
   | TCount _ _
@@ -81,11 +166,19 @@ Definition token_objective (a : token) : Prop :=
   | _ => False
   end.
 
-Inductive stamp : Type :=
-  | At (V : view)
-  | Obj.
+(** The codes over the erased atoms [A], and the codes of a program: over
+    its own atoms, [mem_atom] of the model. *)
+Definition codes (A : Type) : Type := prop (token A) stamp.
+Abbreviation code := (codes mem_atom).
 
-Definition code : Type := prop token stamp.
+(** No code of a type has codes as its values: its index is a type smaller
+    than the type of codes, as the type bound by [PExist] is. A field
+    holds a code only as [FInv] does, as data whose meaning reaches no
+    mask. *)
+Fail Definition erases_a_code (A : Type) (f : codes A → gen_tree A)
+    (Hf : Inj (=) (=) f) : tcode A (codes A) :=
+  CErased (codes A) f Hf.
+Fail Definition accesses_a_code (A : Type) (T : tcode A (codes A)) : Type := unit.
 
 Section tokens.
   Context `{!memG Σ, !atomicG Σ, !cellG Σ, !levGS Σ code}.
@@ -93,39 +186,111 @@ Section tokens.
   Local Typeclasses Transparent access owned cell.
   Implicit Types (p : code) (V : view) (P : vProp) (q : Qp).
 
-  Fixpoint tinterp (T : tcode) : type Σ :=
-    match T with
-    | CWord A f Hf => word A f (Inj0:=Hf)
-    | CInteger s k Hk => integer s k Hk
-    | CArray T n => array (tinterp T) n
+  (** ** What a code of a type means *)
+
+  (** A token read at each part of the cell that holds it, as the former
+      [token] of [types.v] asks: every part is timeless, and two parts
+      join. *)
+  Record partwise := Partwise {
+    partwise_at :> Qp → vProp;
+    #[global] partwise_timeless q :: Timeless (partwise_at q);
+    #[global] partwise_joins :: Joins partwise_at;
+  }.
+  Global Arguments Partwise _ {_ _}.
+
+  (** A token with no part, or a fact: the same at every part. *)
+  Definition fixed P `{!Timeless P} : partwise := Partwise (λ _, P).
+
+  (** Every token is timeless: a field of a type holds only such a
+      token. *)
+  Global Instance acell_timeless l γ rule z t V : Timeless (acell l γ rule z t V).
+  Proof. rewrite /acell /wbody. apply _. Qed.
+  Global Instance seqcell_timeless l γ z : Timeless (seqcell l γ z).
+  Proof. rewrite /seqcell /wbody. apply _. Qed.
+  Global Instance aseen_timeless l γ q : Timeless (aseen l γ q).
+  Proof. rewrite /aseen. apply _. Qed.
+  Global Instance turn_timeless l γ t : Timeless (turn l γ t).
+  Proof. rewrite /turn. apply _. Qed.
+  Global Instance wrote_timeless l γ t z V : Timeless (wrote l γ t z V).
+  Proof. rewrite /wrote. apply _. Qed.
+  Global Instance count_auth_timeless γ o : Timeless (count_auth γ o).
+  Proof. rewrite /count_auth. apply _. Qed.
+  Global Instance count_frag_timeless γ q : Timeless (count_frag γ q).
+  Proof. rewrite /count_frag. apply _. Qed.
+  Global Instance stake_timeless n dq : Timeless (stake n dq : vProp).
+  Proof. rewrite /stake. apply _. Qed.
+  Global Instance invariant_timeless n c : Timeless (invariant n c : vProp).
+  Proof. rewrite /invariant. apply _. Qed.
+
+  Global Instance aseen_fractional l γ : Fractional (aseen l γ).
+  Proof. intros p q. apply aseen_split. Qed.
+
+  Global Instance stake_fractional n : Fractional (λ q, stake n (DfracOwn q) : vProp).
+  Proof. intros p q. by rewrite /stake -embed_sep -own_op dfrac_op_own. Qed.
+
+  (** [tsem T] is the type that [T] codes, with the map from the values
+      of the code to the values of the type. *)
+  Fixpoint tsem {B} (T : tcode mem_atom B) : { X : type Σ & B → ty_car X } :=
+    match T in tcode _ B return { X : type Σ & B → ty_car X } with
+    | CWord B f Hf => existT (word B f (Inj0:=Hf)) (λ b, b)
+    | CInteger s k Hk => existT (integer s k Hk) (λ z, z)
+    | CByte => existT byte_ty (λ b, b)
+    | CRef T => existT (ref (projT1 (tsem T))) (λ l, l)
+    | COptionRef T => existT (option_ref (projT1 (tsem T))) (λ o, o)
+    | CUnaligned T => let s := tsem T in existT (unaligned (projT1 s)) (projT2 s)
+    | CArray T n => let s := tsem T in
+        existT (array (projT1 s) n)
+          (fmap (λ c, match c with None => Uninit | Some v => Init (projT2 s v) end))
+    | CRecord Ts => let s := tsems Ts in existT (record (projT1 s)) (projT2 s)
+    | CErased B f Hf => existT (erased B f (Inj0:=Hf)) (λ b, b)
+    | CToken t p => existT (types.token (fsem t) p) (λ u, u)
+    | CWhole t => existT (whole_token (fsem t (ftoken_part t))) (λ u, u)
+    end
+  with tsems {Bs} (Ts : tcodes mem_atom Bs) : { Xs : list (type Σ) & Bs → fields Xs } :=
+    match Ts in tcodes _ Bs return { Xs : list (type Σ) & Bs → fields Xs } with
+    | CNil => existT [] (λ u, u)
+    | CCons T Ts => let s := tsem T in let ss := tsems Ts in
+        existT (projT1 s :: projT1 ss) (λ '(v, vs), (projT2 s v, projT2 ss vs))
+    end
+  with token_sem (a : token mem_atom) : partwise :=
+    match a with
+    | TAccess T l c _ => let s := tsem T in
+        Partwise (access (projT1 s) l
+          (match c with None => Uninit | Some v => Init (projT2 s v) end))
+    | TAlloc T l _ => Partwise (alloc (projT1 (tsem T)) l)
+    | TAtomic l γ ζ m => fixed (AtomicPtsTo l γ ζ m)
+    | TSeen l γ ζ => fixed (AtomicSeen l γ ζ)
+    | TIn V => fixed (⊒V)
+    | TCell l γ rule z t V => fixed (acell l γ rule z t V)
+    | TSeqCell l γ z => fixed (seqcell l γ z)
+    | TShare l γ _ => Partwise (aseen l γ)
+    | TTurn l γ t => fixed (turn l γ t)
+    | TWrote l γ t z V => fixed (wrote l γ t z V)
+    | TCount γ o => fixed (count_auth γ o)
+    | THandle γ q => fixed (count_frag γ q)
+    end
+  with fsem (t : ftoken mem_atom) : partwise :=
+    match t with
+    | FToken a => token_sem a
+    | FStake n (DfracOwn _) => Partwise (λ q, stake n (DfracOwn q))
+    | FStake n dq => fixed (stake n dq)
+    | FInv n c => fixed (invariant n c)
+    | FPure φ => fixed ⌜φ⌝
     end.
 
-  Fixpoint tval (T : tcode) : tcar T → ty_car (tinterp T) :=
-    match T return tcar T → ty_car (tinterp T) with
-    | CWord _ _ _ => λ a, a
-    | CInteger _ _ _ => λ z, z
-    | CArray T _ => λ cs,
-        (λ c, match c with None => Uninit | Some v => Init (tval T v) end) <$> cs
-    end.
+  Definition tinterp {B} (T : tcode mem_atom B) : type Σ := projT1 (tsem T).
+  Definition tval {B} (T : tcode mem_atom B) : B → ty_car (tinterp T) :=
+    projT2 (tsem T).
+  Definition tinterps {Bs} (Ts : tcodes mem_atom Bs) : list (type Σ) :=
+    projT1 (tsems Ts).
 
-  Definition tcontent (T : tcode) (c : option (tcar T)) : content (tinterp T) :=
+  Definition tcontent {B} (T : tcode mem_atom B) (c : option B) :
+      content (tinterp T) :=
     match c with None => Uninit | Some v => Init (tval T v) end.
 
-  Definition token_interp (a : token) : vProp :=
-    match a with
-    | TAccess T l c q => access (tinterp T) l (tcontent T c) q
-    | TAlloc T l q => alloc (tinterp T) l q
-    | TAtomic l γ ζ m => AtomicPtsTo l γ ζ m
-    | TSeen l γ ζ => AtomicSeen l γ ζ
-    | TIn V => ⊒V
-    | TCell l γ rule z t V => acell l γ rule z t V
-    | TSeqCell l γ z => seqcell l γ z
-    | TShare l γ q => aseen l γ q
-    | TTurn l γ t => turn l γ t
-    | TWrote l γ t z V => wrote l γ t z V
-    | TCount γ o => count_auth γ o
-    | THandle γ q => count_frag γ q
-    end.
+  (** A token, and what a field of no bits holds, at its own part. *)
+  Definition token_interp (a : token mem_atom) : vProp := token_sem a (token_part a).
+  Definition ftoken_interp (t : ftoken mem_atom) : vProp := fsem t (ftoken_part t).
 
   Definition stamp_interp (s : stamp) (P : vProp) : vProp :=
     match s with
@@ -173,7 +338,7 @@ Section tokens.
     induction p as [| |p IHp q IHq|p IHp q IHq|A f IH|A f IH|p IHp q IHq
                     |p IH|p IH|m p IH|f b|n p IH|n dq|γ]; simpl; intros Hp.
     - apply _.
-    - destruct a; try done; rewrite /= /alloc /count_auth /count_frag; apply _.
+    - destruct a; try done; rewrite /token_interp /= /alloc; apply _.
     - destruct Hp as [?%IHp ?%IHq]. apply _.
     - destruct Hp as [?%IHp ?%IHq]. apply _.
     - apply exists_objective=> a. by apply IH.
@@ -197,7 +362,8 @@ Section tokens.
   Lemma seen_not_objective V : Objective (interp mask (PAtom (TIn V))) → V ⊑ ∅.
   Proof.
     intros H. apply (pure_soundness (PROP:=iPropI Σ)).
-    iPoseProof (H V ∅) as "H". rewrite /= !monPred_at_in. by iApply "H".
+    iPoseProof (H V ∅) as "H". rewrite /= /token_interp /= !monPred_at_in.
+    by iApply "H".
   Qed.
 
   (** ** The stamps *)
@@ -217,13 +383,115 @@ Section tokens.
 
   (** ** The access of a cell, as the memory states it *)
 
-  Lemma access_code T l c q :
+  Lemma access_code {B} (T : tcode mem_atom B) l c q :
     interp mask (PAtom (TAccess T l c q)) ⊣⊢ access (tinterp T) l (tcontent T c) q.
   Proof. done. Qed.
 
   Lemma access_u64_code l (z : Z) q :
     interp mask (PAtom (TAccess CU64 l (Some z) q)) ⊣⊢ access u64 l (Init z) q.
   Proof. done. Qed.
+
+  (** ** The reading of each former *)
+
+  Implicit Types (a : token mem_atom) (t : ftoken mem_atom).
+
+  (** A code of a type reads as the former of [types.v] that it names, and
+      the codes of the fields of a record as the types of its fields. So
+      the access to a type made of these formers is a code. *)
+  Lemma tinterp_word B f Hf : tinterp (CWord B f Hf) = word B f (Inj0:=Hf).
+  Proof. done. Qed.
+  Lemma tinterp_integer signed k Hk :
+    tinterp (CInteger signed k Hk) = integer signed k Hk.
+  Proof. done. Qed.
+  Lemma tinterp_byte : tinterp CByte = byte_ty.
+  Proof. done. Qed.
+  Lemma tinterp_ref {B} (T : tcode mem_atom B) : tinterp (CRef T) = ref (tinterp T).
+  Proof. done. Qed.
+  Lemma tinterp_option_ref {B} (T : tcode mem_atom B) :
+    tinterp (COptionRef T) = option_ref (tinterp T).
+  Proof. done. Qed.
+  Lemma tinterp_unaligned {B} (T : tcode mem_atom B) :
+    tinterp (CUnaligned T) = unaligned (tinterp T).
+  Proof. done. Qed.
+  Lemma tinterp_array {B} (T : tcode mem_atom B) n :
+    tinterp (CArray T n) = array (tinterp T) n.
+  Proof. done. Qed.
+  Lemma tinterp_record {Bs} (Ts : tcodes mem_atom Bs) :
+    tinterp (CRecord Ts) = record (tinterps Ts).
+  Proof. done. Qed.
+  Lemma tinterps_nil : tinterps CNil = [].
+  Proof. done. Qed.
+  Lemma tinterps_cons {B Bs} (T : tcode mem_atom B) (Ts : tcodes mem_atom Bs) :
+    tinterps (CCons T Ts) = tinterp T :: tinterps Ts.
+  Proof. done. Qed.
+  Lemma tinterp_erased B (f : B → erasure) Hf :
+    tinterp (CErased B f Hf) = erased B f (Inj0:=Hf).
+  Proof. done. Qed.
+  Lemma tinterp_token t (p : Qp) : tinterp (CToken t p) = types.token (fsem t) p.
+  Proof. done. Qed.
+  Lemma tinterp_whole t : tinterp (CWhole t) = whole_token (ftoken_interp t).
+  Proof. done. Qed.
+
+  (** [Access] and [Alloc] as fields are [access_token] and [alloc_token]. *)
+  Lemma tinterp_access_token {B} (T : tcode mem_atom B) l c q (p : Qp) :
+    tinterp (CToken (FToken (TAccess T l c q)) p) =
+    access_token (tinterp T) l (tcontent T c) p.
+  Proof. done. Qed.
+  Lemma tinterp_alloc_token {B} (T : tcode mem_atom B) l q (p : Qp) :
+    tinterp (CToken (FToken (TAlloc T l q)) p) = alloc_token (tinterp T) l p.
+  Proof. done. Qed.
+
+  (** A value of an array is the contents of its cells, and a value of a
+      record the values of its fields. *)
+  Lemma tval_array {B} (T : tcode mem_atom B) n (cs : list (option B)) :
+    tval (CArray T n) cs = tcontent T <$> cs.
+  Proof. done. Qed.
+  Lemma tval_record_cons {B Bs} (T : tcode mem_atom B) (Ts : tcodes mem_atom Bs)
+      (v : B) (vs : Bs) :
+    tval (CRecord (CCons T Ts)) (v, vs) = (tval T v, tval (CRecord Ts) vs).
+  Proof. done. Qed.
+
+  (** ** A token inside a content *)
+
+  (** What a field of no bits holds, as the code a content holds. *)
+  Definition ftoken_code (t : ftoken mem_atom) : code :=
+    match t with
+    | FToken a => PAtom a
+    | FStake n dq => PStake n dq
+    | FInv n c => PInv n c
+    | FPure φ => PPure φ
+    end.
+
+  (** At the part [q] of its cell, a field holds its token at the part
+      [q]: the code of that token. *)
+  Lemma fsem_code t q : fsem t q ⊣⊢ interp mask (ftoken_code (ftoken_at t q)).
+  Proof. destruct t as [a|n [?| |?]| |]; [destruct a|..]; done. Qed.
+
+  (** At its own part, it is its code. *)
+  Lemma ftoken_interp_code t : ftoken_interp t ⊣⊢ interp mask (ftoken_code t).
+  Proof. destruct t as [a|n [?| |?]| |]; [destruct a|..]; done. Qed.
+
+  (** A token is timeless, so is what a field of no bits holds. *)
+  Global Instance token_interp_timeless a : Timeless (token_interp a).
+  Proof. apply _. Qed.
+  Global Instance ftoken_interp_timeless t : Timeless (ftoken_interp t).
+  Proof. apply _. Qed.
+
+  (** A field whose token has a part that splits is cut by part, as
+      [Splits] of [lang.md] 3.7 asks of a [Stake], a [Seen] and an
+      [Alloc]. *)
+  Lemma token_code_splits t (p : Qp) : Fractional (fsem t) → Splits (tinterp (CToken t p)).
+  Proof. apply token_splits. Qed.
+
+  Global Instance stake_code_splits n q (p : Qp) :
+    Splits (tinterp (CToken (FStake n (DfracOwn q)) p)).
+  Proof. apply token_code_splits, _. Qed.
+  Global Instance share_code_splits l γ q (p : Qp) :
+    Splits (tinterp (CToken (FToken (TShare l γ q)) p)).
+  Proof. apply token_code_splits, _. Qed.
+  Global Instance alloc_code_splits {B} (T : tcode mem_atom B) l q (p : Qp) :
+    Splits (tinterp (CToken (FToken (TAlloc T l q)) p)).
+  Proof. apply token_code_splits, _. Qed.
 
   (** The whole access to a [u8] is the cell of the machine, which holds
       its number. This is where a cell becomes an atomic cell of one byte:

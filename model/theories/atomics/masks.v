@@ -33,7 +33,7 @@ From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
 Section masks.
-  Context `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
+  Context {code : Type} `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (k b bs l : nat) (c : code) (n : name) (dq : dfrac).
   Implicit Types (tid : thread_id) (E : coPset) (e : expr).

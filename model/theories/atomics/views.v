@@ -23,7 +23,7 @@ From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 
 Section views.
-  Context `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
+  Context {code : Type} `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (P Q : vProp) (V : view) (tid : thread_id).
   Implicit Types (Φ : val → vProp).

@@ -79,7 +79,7 @@ Definition join (ns nr : nat) : val :=
 (** A word of the state or of the result is any byte. *)
 Lemma any_inj : Inj (=) (=) (λ v : val, v).
 Proof. by intros ??. Qed.
-Definition CAny : tcode := CWord val (λ v, v) any_inj.
+Definition CAny {A} : tcode A val := CWord val (λ v, v) any_inj.
 
 (** The rule of the flag. *)
 Definition join_rule (z : Z) : phase :=

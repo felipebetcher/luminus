@@ -24,7 +24,7 @@ From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
 Section views.
-  Context `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
+  Context {code : Type} `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (th : thread) (b : nat) (P Q : vProp) (V : view).
   Implicit Types (E : coPset) (Φ : val → vProp).
