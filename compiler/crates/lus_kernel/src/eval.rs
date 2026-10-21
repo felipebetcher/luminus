@@ -22,6 +22,8 @@ use num_bigint::{BigInt, BigUint};
 
 use crate::fx::FxMap;
 use crate::level::Level;
+use crate::value::Few;
+use crate::value::few;
 use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, Spine};
 use crate::value::{Made, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, integers};
@@ -272,9 +274,9 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             for &item in store.terms(items) {
                 values.push(eval(kernel, env, item)?);
             }
-            let mut list = make_ctor(kernel, nil, vec![elem.clone()], at)?;
+            let mut list = make_ctor(kernel, nil, few![elem.clone()], at)?;
             for item in values.into_iter().rev() {
-                list = make_ctor(kernel, cons, vec![elem.clone(), item, list], at)?;
+                list = make_ctor(kernel, cons, few![elem.clone(), item, list], at)?;
             }
             list
         }
@@ -286,7 +288,7 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             let elem = eval(kernel, env, elem)?;
             let item = eval(kernel, env, item)?;
             let count = eval(kernel, env, count)?;
-            let head = Value::new(ValueKind::Global(replicate, Vec::new()));
+            let head = Value::new(ValueKind::Global(replicate, Few::new()));
             apply(kernel, &head, vec![elem, count, item], at)?
         }
         // A `const` is its value form: typing checked that the term computes
@@ -297,8 +299,8 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             None => return Err(kernel.refuse(at, Why::Malformed)),
         },
         Term::Global(id) => global_value(kernel, id),
-        Term::TypeCon(id) => Value::new(ValueKind::TypeCon(id, Vec::new())),
-        Term::Ctor(id) => make_ctor(kernel, id, Vec::new(), at)?,
+        Term::TypeCon(id) => Value::new(ValueKind::TypeCon(id, Few::new())),
+        Term::Ctor(id) => make_ctor(kernel, id, Few::new(), at)?,
         Term::Meta(_) => return Err(kernel.refuse(at, Why::Meta)),
         Term::Sort(level, class) => {
             Value::new(ValueKind::Sort(kernel.levels.of_core(level), class))
@@ -320,7 +322,7 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         )),
         Term::App(fun, args) => {
             let fun = eval(kernel, env, fun)?;
-            let mut values = Vec::with_capacity(args.len() as usize);
+            let mut values = Few::with_capacity(args.len() as usize);
             for &arg in store.terms(args) {
                 values.push(eval(kernel, env, arg)?);
             }
@@ -342,7 +344,7 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             for &field in store.terms(fields) {
                 values.push(eval(kernel, env, field)?);
             }
-            Value::new(ValueKind::Tuple(values))
+            Value::new(ValueKind::Tuple(values.into()))
         }
         Term::Proj(base, field, _) => {
             let base = eval(kernel, env, base)?;
@@ -355,7 +357,7 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             let scrutinee = eval(kernel, env, data.scrutinee)?;
             take_apart(kernel, &scrutinee, id, env, at)?
         }
-        Term::Fix(id) => Value::new(ValueKind::Fix(id, env.clone(), Vec::new())),
+        Term::Fix(id) => Value::new(ValueKind::Fix(id, env.clone(), Few::new())),
         Term::Nat(id) => match store.nat(id) {
             Some(number) => Value::new(ValueKind::Nat(number.clone())),
             None => return Err(kernel.refuse(at, Why::Malformed)),
@@ -364,7 +366,7 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         // (`lang.md` 2.11).
         Term::Integer(ty, bits) => integers::literal_value(ty, bits),
         Term::Str(id) => Value::new(ValueKind::Str(id)),
-        Term::Decided(id) => Value::new(ValueKind::Decided(id, Vec::new())),
+        Term::Decided(id) => Value::new(ValueKind::Decided(id, Few::new())),
     };
     Ok(value)
 }
@@ -402,7 +404,7 @@ fn eval_form(kernel: &mut Kernel, env: &Env, form: Form, at: Origin) -> Result<V
 fn make_ctor(
     kernel: &mut Kernel,
     id: CtorId,
-    args: Vec<Value>,
+    args: Few<Value>,
     at: Origin,
 ) -> Result<Value, Refusal> {
     let builtins = kernel.signature.builtins();
@@ -483,7 +485,7 @@ fn spine_len(value: &Value) -> usize {
 /// stuck; `None` when the value is not stuck.
 fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
     let grow = move |spine: &Spine| {
-        let mut grown = Vec::with_capacity(spine.len().saturating_add(1));
+        let mut grown = Few::with_capacity(spine.len().saturating_add(1));
         grown.extend_from_slice(spine);
         grown.push(elim);
         grown
@@ -504,9 +506,10 @@ fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
 pub fn apply(
     kernel: &mut Kernel,
     fun: &Value,
-    args: Vec<Value>,
+    args: impl Into<Few<Value>>,
     at: Origin,
 ) -> Result<Value, Refusal> {
+    let args = args.into();
     match fun.kind() {
         ValueKind::Lam(telescope, closure) => {
             let count = binder_count(kernel, telescope, at)?;
@@ -658,15 +661,21 @@ pub fn take_apart(
             branches
                 .iter()
                 .find(|branch| branch.ctor == Some(*ctor))
-                .map(|branch| (branch.body, branch.hypotheses, fields.to_vec()))
+                .map(|branch| {
+                    (
+                        branch.body,
+                        branch.hypotheses,
+                        fields.iter().cloned().collect(),
+                    )
+                })
         }
         ValueKind::Nat(number) => {
             let builtins = kernel.signature.builtins();
             let (ctor, fields) = if *number == BigUint::ZERO {
-                (builtins.zero, Vec::new())
+                (builtins.zero, Few::new())
             } else {
                 let pred = number - 1u32;
-                (builtins.succ, vec![Value::new(ValueKind::Nat(pred))])
+                (builtins.succ, few![Value::new(ValueKind::Nat(pred))])
             };
             branches
                 .iter()
@@ -781,7 +790,7 @@ fn global_value(kernel: &mut Kernel, id: GlobalId) -> Value {
     match &mut kernel.global_values[at] {
         Some(known) => known.clone(),
         slot @ None => slot
-            .insert(Value::new(ValueKind::Global(id, Vec::new())))
+            .insert(Value::new(ValueKind::Global(id, Few::new())))
             .clone(),
     }
 }
@@ -1127,8 +1136,8 @@ fn subst_values(
     kernel: &mut Kernel,
     work: &mut Substitution<'_>,
     values: &[Value],
-) -> Result<Vec<Value>, Refusal> {
-    let mut out = Vec::with_capacity(values.len());
+) -> Result<Few<Value>, Refusal> {
+    let mut out = Few::with_capacity(values.len());
     for value in values {
         out.push(subst_value(kernel, work, value)?);
     }
@@ -1140,7 +1149,7 @@ fn subst_spine(
     work: &mut Substitution<'_>,
     spine: &[Elim],
 ) -> Result<Spine, Refusal> {
-    let mut out = Vec::with_capacity(spine.len());
+    let mut out = Few::with_capacity(spine.len());
     for elim in spine {
         out.push(match elim {
             Elim::App(args) => Elim::App(subst_values(kernel, work, args)?),
@@ -1165,7 +1174,7 @@ fn subst_telescope(
                 Some(Rc::new(Made {
                     binders: made.binders.clone(),
                     first: made.first,
-                    types,
+                    types: types.into_vec(),
                     some: made.some,
                 }))
             }
@@ -1555,7 +1564,7 @@ fn unfold_fix(
         return Ok(None);
     }
     let at = place(kernel, data.body);
-    let itself = Value::new(ValueKind::Fix(id, env.clone(), Vec::new()));
+    let itself = Value::new(ValueKind::Fix(id, env.clone(), Few::new()));
     if is_stateless_loop(kernel, id) {
         step(kernel, at)?;
         let body = eval(kernel, &env.push(itself), data.body)?;
@@ -1810,12 +1819,12 @@ fn of_kept(
             if !kept.writes.is_empty() {
                 return Ok(None);
             }
-            let cell = Value::new(ValueKind::TypeCon(content, vec![of.clone()]));
-            let full = Value::new(ValueKind::Ctor(init, vec![of.clone(), kept.item.clone()]));
+            let cell = Value::new(ValueKind::TypeCon(content, few![of.clone()]));
+            let full = Value::new(ValueKind::Ctor(init, few![of.clone(), kept.item.clone()]));
             let count = Value::new(ValueKind::Nat(kept.count.clone()));
             Ok(Some(Value::new(ValueKind::Global(
                 replicate,
-                vec![Elim::App(vec![cell, count, full])],
+                few![Elim::App(few![cell, count, full])],
             ))))
         }
         Reads::ContentAt => {
@@ -1830,7 +1839,7 @@ fn of_kept(
             }
             Ok(builtins
                 .uninit
-                .map(|uninit| Value::new(ValueKind::Ctor(uninit, vec![of.clone()]))))
+                .map(|uninit| Value::new(ValueKind::Ctor(uninit, few![of.clone()]))))
         }
     }
 }
@@ -2333,7 +2342,7 @@ pub(crate) fn refl_pair(
     };
     let equality = binder_type(kernel, telescope, second, std::slice::from_ref(&first))?;
     let equality = whnf(kernel, &equality)?;
-    Ok(refl_of(kernel, &equality)?.map(|refl| Value::new(ValueKind::Tuple(vec![first, refl]))))
+    Ok(refl_of(kernel, &equality)?.map(|refl| Value::new(ValueKind::Tuple(few![first, refl]))))
 }
 
 /// `.Refl` of the equality `ty`, when `ty` is the prelude's `Eq` and its one
@@ -2373,7 +2382,10 @@ fn refl_of(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
             return Ok(None);
         }
     }
-    Ok(Some(Value::new(ValueKind::Ctor(refl, taken.to_vec()))))
+    Ok(Some(Value::new(ValueKind::Ctor(
+        refl,
+        taken.to_vec().into(),
+    ))))
 }
 
 /// One constructor of one field, with the type of that field at the
@@ -2494,7 +2506,7 @@ pub(crate) fn decide(
     let ctor = if holds { yes } else { no };
     let mut all = params;
     all.push(proof);
-    Ok(Some(Value::new(ValueKind::Ctor(ctor, all))))
+    Ok(Some(Value::new(ValueKind::Ctor(ctor, all.into()))))
 }
 
 /// `.Yes(.Refl)` of the decision `ty` whose proposition is an equality of two
@@ -2512,7 +2524,7 @@ pub(crate) fn decide_same(kernel: &mut Kernel, ty: &Value) -> Result<Option<Valu
     };
     let mut all = params;
     all.push(refl);
-    Ok(Some(Value::new(ValueKind::Ctor(yes, all))))
+    Ok(Some(Value::new(ValueKind::Ctor(yes, all.into()))))
 }
 
 /// The result `ty` of a checked sum: its parameters, then `.Ok`, the
@@ -2602,7 +2614,7 @@ mod tests {
     fn a_substitution_keeps_what_mentions_none_of_its_variables() {
         let program = Program::new();
         let mut kernel = program.kernel();
-        let tuple = |fields: Vec<Value>| Value::new(ValueKind::Tuple(fields));
+        let tuple = |fields: Vec<Value>| Value::new(ValueKind::Tuple(fields.into()));
         // `shared` mentions the variable 0 only, and stands twice.
         let shared = tuple(vec![Value::var(Lvl(0))]);
         let whole = tuple(vec![shared.clone(), Value::var(Lvl(1)), shared.clone()]);
@@ -2638,7 +2650,7 @@ mod tests {
             Value::new(ValueKind::Fix(
                 lus_core::ids::FixId::new(0),
                 env.clone(),
-                Vec::new(),
+                Few::new(),
             ))
         };
         let (one, other) = (waiting(&env), waiting(&env));
@@ -2719,7 +2731,7 @@ mod tests {
         let mut kernel = Kernel::new(&b.store, &b.signature, &info);
         let called = Value::new(ValueKind::Global(
             g,
-            vec![Elim::App(vec![Value::new(ValueKind::Integer(
+            few![Elim::App(few![Value::new(ValueKind::Integer(
                 IntegerType::U64,
                 1,
             ))])],

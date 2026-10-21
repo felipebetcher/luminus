@@ -28,6 +28,8 @@ use crate::fx::FxSet;
 use crate::level::Level;
 use crate::matching;
 use crate::strict;
+use crate::value::Few;
+use crate::value::few;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, action, arith, cells, class, ending, forms, integers};
 
@@ -630,7 +632,7 @@ fn type_of_term(
         Term::Match(id) => match_type(kernel, cx, id, at),
         Term::Fix(id) => fix_type(kernel, cx, id, at),
         Term::Nat(_) => match kernel.signature.builtins().nat {
-            Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Vec::new()))),
+            Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Few::new()))),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
         Term::Integer(ty, bits) => integer_type(kernel, ty, bits, at),
@@ -641,13 +643,13 @@ fn type_of_term(
             let Some(text) = builtins.str_type else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
-            let text = Value::new(ValueKind::Global(text, Vec::new()));
+            let text = Value::new(ValueKind::Global(text, Few::new()));
             let Some(reference) = builtins.ref_type else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             Ok(Value::new(ValueKind::Global(
                 reference,
-                vec![Elim::App(vec![text])],
+                few![Elim::App(few![text])],
             )))
         }
         Term::Decided(id) => decided_type(kernel, id, at),
@@ -1200,7 +1202,7 @@ fn ctor_type(kernel: &mut Kernel, id: CtorId, at: Origin) -> Result<Value, Refus
     for &index in store.terms(decl.result_indices) {
         args.push(eval(kernel, &env, index)?);
     }
-    let result = Value::new(ValueKind::TypeCon(decl.type_con, args));
+    let result = Value::new(ValueKind::TypeCon(decl.type_con, args.into()));
     if count == 0 {
         return Ok(result);
     }
@@ -2586,11 +2588,11 @@ fn integer_type(kernel: &Kernel, ty: IntegerType, bits: u64, at: Origin) -> Resu
     let (Some(integer), Some(sign), Some(width)) = (builtins.integer, sign, width) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let key = |ctor| Value::new(ValueKind::Ctor(ctor, Vec::new()));
+    let key = |ctor| Value::new(ValueKind::Ctor(ctor, Few::new()));
     let keys = vec![key(sign), key(width)];
     Ok(Value::new(ValueKind::Global(
         integer,
-        vec![Elim::App(keys)],
+        few![Elim::App(keys.into())],
     )))
 }
 

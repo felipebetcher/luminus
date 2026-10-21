@@ -14,6 +14,7 @@ use lus_core::term::{Form, Range, Term};
 use super::{Control, Frame, Kind, Machine, Next, Stuck, address, discard};
 use crate::eval::{self, apart};
 use crate::memory::{Content, Fault, Head, Parts, Step};
+use crate::value::few;
 use crate::value::{Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, class};
 
@@ -32,7 +33,7 @@ fn record_fields(kernel: &Kernel, value: &Value) -> Option<(Head, Vec<Value>)> {
             let (head, rest) = args.split_at(params);
             Some((Head::Ctor(*ctor, head.to_vec()), rest.to_vec()))
         }
-        ValueKind::Tuple(fields) => Some((Head::Tuple, fields.clone())),
+        ValueKind::Tuple(fields) => Some((Head::Tuple, fields.to_vec())),
         _ => None,
     }
 }
@@ -122,7 +123,7 @@ impl Machine<'_, '_, '_> {
     /// The empty list of elements of type `elem`.
     pub(super) fn nil(&self, elem: &Value, at: Origin) -> Result<Value, Refusal> {
         match self.kernel.signature.builtins().nil {
-            Some(nil) => Ok(Value::new(ValueKind::Ctor(nil, vec![elem.clone()]))),
+            Some(nil) => Ok(Value::new(ValueKind::Ctor(nil, few![elem.clone()]))),
             None => Err(self.malformed(at)),
         }
     }
@@ -138,7 +139,7 @@ impl Machine<'_, '_, '_> {
         match self.kernel.signature.builtins().cons {
             Some(cons) => Ok(Value::new(ValueKind::Ctor(
                 cons,
-                vec![elem.clone(), item, list],
+                few![elem.clone(), item, list],
             ))),
             None => Err(self.malformed(at)),
         }
@@ -206,7 +207,7 @@ impl Machine<'_, '_, '_> {
         }
         let parts = vec![place, access, frame];
         Ok(Next::Go(Control::Return(Value::new(ValueKind::Tuple(
-            parts,
+            parts.into(),
         )))))
     }
 
@@ -313,7 +314,7 @@ impl Machine<'_, '_, '_> {
                 return Ok(None);
             };
             fields.push(inner);
-            return Ok(Some(Value::new(ValueKind::Tuple(fields))));
+            return Ok(Some(Value::new(ValueKind::Tuple(fields.into()))));
         }
         let cells = match content {
             Content::Empty => return Ok(None),
@@ -399,8 +400,8 @@ impl Machine<'_, '_, '_> {
             }
         }
         Ok(Some(match made {
-            Some(ctor) => Value::new(ValueKind::Ctor(ctor, values)),
-            None => Value::new(ValueKind::Tuple(values)),
+            Some(ctor) => Value::new(ValueKind::Ctor(ctor, values.into())),
+            None => Value::new(ValueKind::Tuple(values.into())),
         }))
     }
 
@@ -617,7 +618,7 @@ impl Machine<'_, '_, '_> {
             }
         };
         Ok(Some(Next::Go(Control::Return(Value::new(
-            ValueKind::Tuple(done),
+            ValueKind::Tuple(done.into()),
         )))))
     }
 
@@ -681,7 +682,7 @@ impl Machine<'_, '_, '_> {
             // The address, and the equation that names it, which is erased.
             let same = self.token(at)?;
             return Ok(Some(Next::Go(Control::Return(Value::new(
-                ValueKind::Tuple(vec![place, same]),
+                ValueKind::Tuple(few![place, same]),
             )))));
         }
         if id == builtins.alloca {
@@ -706,7 +707,7 @@ impl Machine<'_, '_, '_> {
             }
             let access = self.token(at)?;
             return Ok(Some(Next::Go(Control::Return(Value::new(
-                ValueKind::Tuple(vec![place, access]),
+                ValueKind::Tuple(few![place, access]),
             )))));
         }
         if id == builtins.move_array {
@@ -741,7 +742,7 @@ impl Machine<'_, '_, '_> {
             }
             let (left, right) = (self.token(at)?, self.token(at)?);
             return Ok(Some(Next::Go(Control::Return(Value::new(
-                ValueKind::Tuple(vec![left, right]),
+                ValueKind::Tuple(few![left, right]),
             )))));
         }
         Ok(None)
@@ -895,7 +896,7 @@ impl Machine<'_, '_, '_> {
                 _ => pieces.push(self.token(at)?),
             }
         }
-        Ok(Some(Value::new(ValueKind::Tuple(pieces))))
+        Ok(Some(Value::new(ValueKind::Tuple(pieces.into()))))
     }
 
     /// The mend of a record (`lang.md` 2.10): the shell its cut gave, and a
@@ -984,6 +985,6 @@ impl Machine<'_, '_, '_> {
         for _ in 0..count {
             fields.push(self.token(at)?);
         }
-        Ok(Value::new(ValueKind::Tuple(fields)))
+        Ok(Value::new(ValueKind::Tuple(fields.into())))
     }
 }

@@ -24,6 +24,7 @@ use lus_core::integer::{IntegerType, Operation, Sign, Width};
 use num_bigint::{BigInt, BigUint};
 
 use crate::eval::{self, whnf};
+use crate::value::few;
 use crate::value::{Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal};
 
@@ -99,7 +100,7 @@ pub fn int_value(kernel: &Kernel, number: &BigInt) -> Option<Value> {
         None => (builtins.neg?, number.magnitude() - 1u32),
     };
     let field = Value::new(ValueKind::Nat(field));
-    Some(Value::new(ValueKind::Ctor(ctor, vec![field])))
+    Some(Value::new(ValueKind::Ctor(ctor, few![field])))
 }
 
 /// One operation of `Bitwise`.
@@ -280,7 +281,7 @@ pub fn operation(
         let applied = args.get(..4)?.to_vec();
         Some(Value::new(ValueKind::Decided(
             hole?,
-            vec![Elim::App(applied)],
+            few![Elim::App(applied.into())],
         )))
     };
     match operation {
@@ -367,13 +368,13 @@ pub fn checked(
             else {
                 return Ok(None);
             };
-            let proof = ValueKind::Decided(hole, vec![Elim::App(applied.to_vec())]);
+            let proof = ValueKind::Decided(hole, few![Elim::App(applied.to_vec().into())]);
             (error.0, Value::new(proof))
         }
     };
     let mut all = params;
     all.push(field);
-    Ok(Some(Value::new(ValueKind::Ctor(ctor, all))))
+    Ok(Some(Value::new(ValueKind::Ctor(ctor, all.into()))))
 }
 
 /// The conversion `id` on `args`: the keys of the source, the keys of the
@@ -406,14 +407,14 @@ pub fn conversion(
                 return Ok(None);
             };
             let Some(bits) = bits_in(to, value) else {
-                return Ok(Some(Value::new(ValueKind::Ctor(none, params))));
+                return Ok(Some(Value::new(ValueKind::Ctor(none, params.into()))));
             };
             let Some(pair) = eval::refl_pair(kernel, &some.1, literal_value(to, bits))? else {
                 return Ok(None);
             };
             let mut all = params;
             all.push(pair);
-            Ok(Some(Value::new(ValueKind::Ctor(some.0, all))))
+            Ok(Some(Value::new(ValueKind::Ctor(some.0, all.into()))))
         }
     }
 }

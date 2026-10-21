@@ -11,13 +11,15 @@ use crate::conv::conv;
 use crate::eval::whnf;
 use crate::eval::{binder_type, binders, eval};
 use crate::typing::{Context, Position, check, is_type, type_of};
+use crate::value::Few;
+use crate::value::few;
 use crate::value::{Elim, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, arith};
 
 /// `Nat`, as a value.
 fn nat_type(kernel: &Kernel, at: Origin) -> Result<Value, Refusal> {
     match kernel.signature.builtins().nat {
-        Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Vec::new()))),
+        Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Few::new()))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
 }
@@ -200,7 +202,7 @@ fn named_at(
             };
             let mut all = head.to_vec();
             all.extend(fields);
-            Ok(Some(Value::new(ValueKind::Ctor(*ctor, all))))
+            Ok(Some(Value::new(ValueKind::Ctor(*ctor, all.into()))))
         }
         ValueKind::TupleTy(telescope, _) => {
             let written = whnf(kernel, value)?;
@@ -213,7 +215,7 @@ fn named_at(
             }
             let types = Types::Telescope(telescope);
             let fields = named_fields(kernel, cx, &binders, types, fields)?;
-            Ok(fields.map(|fields| Value::new(ValueKind::Tuple(fields))))
+            Ok(fields.map(|fields| Value::new(ValueKind::Tuple(fields.into()))))
         }
         _ => Ok(None),
     }
@@ -264,7 +266,7 @@ fn named_cast(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<Option
     }
     Ok(Some(Value::new(ValueKind::Global(
         *id,
-        vec![Elim::App(args)],
+        few![Elim::App(args)],
     ))))
 }
 
@@ -322,7 +324,7 @@ fn named_cells(
         return Ok(None);
     };
     let call = |function: GlobalId, args: Vec<Value>| {
-        Value::new(ValueKind::Global(function, vec![Elim::App(args)]))
+        Value::new(ValueKind::Global(function, few![Elim::App(args.into())]))
     };
     let head = crate::eval::whnf_to(kernel, value, &[Some(replicate), Some(contents)])?;
     let of = match head.kind() {
@@ -334,8 +336,8 @@ fn named_cells(
                         return Ok(None);
                     }
                     let item = named_at(kernel, cx, item, elem)?.unwrap_or_else(|| item.clone());
-                    let cell = Value::new(ValueKind::TypeCon(content, vec![elem.clone()]));
-                    let full = Value::new(ValueKind::Ctor(init, vec![elem.clone(), item]));
+                    let cell = Value::new(ValueKind::TypeCon(content, few![elem.clone()]));
+                    let full = Value::new(ValueKind::Ctor(init, few![elem.clone(), item]));
                     return Ok(Some(call(replicate, vec![cell, count.clone(), full])));
                 }
                 _ => return Ok(None),
@@ -398,7 +400,7 @@ fn named_items(
         }
     };
     Ok(heads.into_iter().rev().fold(end, |tail, (of, head)| {
-        Value::new(ValueKind::Ctor(cons, vec![of, head, tail]))
+        Value::new(ValueKind::Ctor(cons, few![of, head, tail]))
     }))
 }
 
@@ -477,11 +479,11 @@ pub(crate) fn array_content(
             let items = crate::action::value_of(kernel, cx, term)?;
             let long = Value::new(ValueKind::Global(
                 length,
-                vec![Elim::App(vec![cell, items])],
+                few![Elim::App(few![cell, items])],
             ));
             length_decided(kernel, cx, &long, len)? || {
                 let same = nat_type(kernel, at).ok().zip(builtins.eq).map(|(nat, eq)| {
-                    Value::new(ValueKind::TypeCon(eq, vec![nat, long, len.clone()]))
+                    Value::new(ValueKind::TypeCon(eq, few![nat, long, len.clone()]))
                 });
                 match same {
                     Some(same) => arith::decides(kernel, cx, &same)?,
@@ -558,7 +560,7 @@ enum Shape {
 
 fn list_of(kernel: &Kernel, elem: Value, at: Origin) -> Result<Value, Refusal> {
     match kernel.signature.builtins().list {
-        Some(list) => Ok(Value::new(ValueKind::TypeCon(list, vec![elem]))),
+        Some(list) => Ok(Value::new(ValueKind::TypeCon(list, few![elem]))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
 }
@@ -586,7 +588,7 @@ fn length_decided(
     let Some(nat) = kernel.signature.builtins().nat else {
         return Ok(false);
     };
-    let nat = Value::new(ValueKind::TypeCon(nat, Vec::new()));
+    let nat = Value::new(ValueKind::TypeCon(nat, Few::new()));
     decided_equal(kernel, cx, &nat, n, m)
 }
 
@@ -608,7 +610,7 @@ fn decided_equal(
     for (left, right) in [(n, m), (m, n)] {
         let same = Value::new(ValueKind::TypeCon(
             eq,
-            vec![ty.clone(), left.clone(), right.clone()],
+            few![ty.clone(), left.clone(), right.clone()],
         ));
         if has_proof(kernel, cx, &same)? {
             return Ok(true);
