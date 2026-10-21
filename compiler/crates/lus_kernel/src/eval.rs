@@ -2255,10 +2255,10 @@ pub(crate) fn result_type(
     id: GlobalId,
     args: &[Value],
 ) -> Result<Option<Value>, Refusal> {
-    let Some(decl) = kernel.signature.global(id) else {
+    if kernel.signature.global(id).is_none() {
         return Ok(None);
-    };
-    let ty = eval(kernel, &Env::new(), decl.ty)?;
+    }
+    let ty = declared_type(kernel, id, Origin::CHECKER)?;
     let ty = whnf(kernel, &ty)?;
     let ValueKind::Pi(telescope, closure, _) = ty.kind() else {
         return Ok(None);
