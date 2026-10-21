@@ -44,8 +44,7 @@ it.
 - L837a (eaf7dab), L471a at one level (6421505), R1857b in the core
   (9c73ec8).
 - L471a nested: the value form drops the casts of the items, and a `const`
-  where an array is expected is checked against the array (see the commit
-  `fix(kernel): check a const literal against the array it is given to`).
+  where an array is expected is checked against the array (514dd82).
 - Closed on `049876a` before any change here, each tried again: L208b
   (`.ref` of a constant that is not top level), L208c (a top-level array
   constant copied to a local), L208d (an erased local array as a plain
