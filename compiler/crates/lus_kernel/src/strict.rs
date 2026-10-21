@@ -273,6 +273,35 @@ fn env_values(env: &Env, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) {
     }
 }
 
+/// The value of a call of the machine extern `id` on `args` whose equation
+/// pairs a literal with `.Refl` (`lang.md` 2.11): the literal, computed on
+/// the literals alone, and the proof as the call's own second field. The
+/// proof is erased, so the run takes it lazily as it takes any erased part,
+/// and its equation is read only where something forces it. `None` where
+/// the equation names no such pair, or its result type is no pair.
+fn paired(
+    kernel: &mut Kernel,
+    which: eval::Machine,
+    id: GlobalId,
+    args: &[Value],
+) -> Result<Option<Value>, Refusal> {
+    let Some(first) = crate::integers::paired_literal(kernel, which, args)? else {
+        return Ok(None);
+    };
+    let Some(result) = eval::result_type(kernel, id, args)? else {
+        return Ok(None);
+    };
+    let ValueKind::TupleTy(telescope, _) = result.kind() else {
+        return Ok(None);
+    };
+    if eval::binder_count(kernel, telescope, Origin::CHECKER)? != 2 {
+        return Ok(None);
+    }
+    let call = vec![Elim::App(args.to_vec()), Elim::Proj(1)];
+    let proof = Value::new(ValueKind::Global(id, call));
+    Ok(Some(Value::new(ValueKind::Tuple(vec![first, proof]))))
+}
+
 /// True when a value is runtime data: a literal, a constructor or a tuple.
 fn is_data(value: &Value) -> bool {
     matches!(
@@ -1383,7 +1412,10 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         let kernel = &*self.kernel;
         if let Some(which) = eval::machine(kernel, id) {
             let computed = apart(self.kernel, |kernel| {
-                eval::equation(kernel, which, id, &args)
+                match paired(kernel, which, id, &args)? {
+                    Some(pair) => Ok(Some(pair)),
+                    None => eval::equation(kernel, which, id, &args),
+                }
             })?;
             return match computed {
                 Some(value) => {
