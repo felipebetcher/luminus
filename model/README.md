@@ -662,7 +662,9 @@ files) and, of `logic/`, `lifting.v`, `proofmode.v`, `relacq.v`,
 `new_delete.v`, `invariants.v`, `atomic_cmra.v`, `atomic_ghost.v`,
 `atomic_preds.v` and `atomic_ops.v`: about 13200 lines. `logic/atomics.v` names the
 last four. Each file imports the copy and not the library. `gps/` and the
-other files of `logic/` are not used and not copied.
+other files of `logic/` are not used and not copied. The 25 `TODO` and
+`FIXME` comments in `theories/gpfsl/` are upstream's, and are left as
+gpfsl wrote them: they mark work of gpfsl, not a gap of this model.
 
 **What was changed.**
 
@@ -1134,7 +1136,7 @@ over every byte: the result is below 256, and it is the number of the
 byte where the byte has one. The loops `freeze_bytes` and `copy_bytes`
 are in `std/bytes.v`.
 
-Step 5 is done in part. A type has `ty_align` and `ty_bytes`; an integer,
+Step 5 is done, with step 7, which takes from a cell the word it could still hold. A type has `ty_align` and `ty_bytes`; an integer,
 `Byte`, a `Ref` and the one-word shape are runs of bytes, read and
 written by `load_int`, `load_ref` and `store_word`; a record lays out its
 fields with padding, and its shell owns the padding. `access` carries
