@@ -4414,7 +4414,10 @@ definition is what is compiled once per choice. Each stands on the first
 binders a definition at the top level or a declared function opens, or on its
 result. On a lambda or a local function, or on a function a definition gives
 back, it is an error (LUS2018): such a function is written at the top level.
-A function type with one may be written, but no value of it is in the
+A result `const U` is written only on the type of such a definition, since a
+function value is never run by the checker: on any other function type it is
+LUS2018 where it is written. A function type with a key or a `Type` or family
+binder may be written, but no value of it is in the
 program: a value of it is held at `0`, or is a key or a field of a key, and
 every call through it is then direct (section 4.7), as through
 `A: const Allocator(id)`. A binder or a result in the program of a type that
