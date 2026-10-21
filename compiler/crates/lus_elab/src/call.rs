@@ -883,6 +883,11 @@ fn match_with(
         .iter()
         .map(|written| written.is_none_or(|written| matches!(ctx.expr(written.expr), Expr::Hole)))
         .collect();
+    // A goal of a binder left out is read where the statement stands, before
+    // the call takes the tokens it asks: a pair of tokens it names is stated
+    // in front of the statement, and the call takes them as the pair gives
+    // them back (`lang.md` 4.6).
+    pairs_before_requests(ctx, binders, &list, (&metas, &plan.given), origin, call)?;
     // A token the call leaves out is asked of the tokens in scope, now that
     // the other entries fixed what they fix (`lang.md` 2.3 and 4.6). What the
     // token found fixes is known to the slots decided below.
@@ -1297,6 +1302,50 @@ fn requests(
             proposition,
             after: None,
         });
+    }
+    Ok(())
+}
+
+/// Reads the fact of a pair of tokens for each goal of a binder that a call
+/// which takes tokens leaves out, before the call asks them (`lang.md` 4.6).
+/// Only a goal that no unknown stands in is read here: one with an unknown
+/// waits for what the tokens found fix, and is read where it is decided.
+fn pairs_before_requests(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    list: &[Binder],
+    (metas, given): (&[Value], &[Option<Written>]),
+    origin: Origin,
+    call: &Call,
+) -> Elab<()> {
+    let left_out = |at: usize| given.get(at).copied().flatten().is_none();
+    let takes_tokens = list
+        .iter()
+        .enumerate()
+        .any(|(at, binder)| left_out(at) && binder.role == Role::Found);
+    if !takes_tokens || ctx.position() != Position::Runtime {
+        return Ok(());
+    }
+    for (at, binder) in list.iter().enumerate() {
+        if !left_out(at) || !is_asked(binder, call) {
+            continue;
+        }
+        let Some(meta) = metas.get(at) else {
+            continue;
+        };
+        if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+            continue;
+        }
+        let ty = binder_type(ctx, binders, metas, at, *binder)?;
+        if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_none() {
+            continue;
+        }
+        let depth = ctx.depth();
+        let (cx, _) = ctx.core_mut();
+        if !crate::unify::mentioned_metas(cx, depth, &ty)?.is_empty() {
+            continue;
+        }
+        crate::facts::pairs_read(ctx, &ty, origin, None)?;
     }
     Ok(())
 }
