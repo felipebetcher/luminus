@@ -439,7 +439,13 @@ position that runs or is tracked is reported at the mention (LUS4002).
    included: the mark says that it is used once. A
    definition is an **action** when its type is such a type, or when its
    body mentions an action where it runs or binds a local with an address
-   (section 2.10). A mention is enough, a call is not needed:
+   (section 2.10). A call where it runs through a function value of such a
+   type, a parameter or a field of a key, is a mention of an action, as a
+   call of an action by its name is: with `take` of a type that takes a
+   value used once, `via = function (ops: const Ops(id), n: u64) -> … {
+   ops.take(n) }` is an action, as the same body with a global name in
+   place of `ops.take` is. A call through a function value held at `0` is
+   no such mention: nothing there runs. A mention is enough, a call is not needed:
    `twice(f = boxed, n = a)` hands `boxed` to `twice`, which calls it, as
    `apply(spin)` hands on what may not end (section 2.8). A mention runs
    unless it stands in an erased position (section 1.1): a type, an
