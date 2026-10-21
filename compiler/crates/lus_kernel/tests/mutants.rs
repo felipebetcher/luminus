@@ -33,7 +33,7 @@ use lus_core::ids::{
 };
 use lus_core::integer::IntegerType;
 use lus_core::nat::BigUint;
-use lus_core::signature::{GlobalDecl, Signature};
+use lus_core::signature::{GlobalDecl, GlobalKind, Signature};
 use lus_core::store::TermStore;
 use lus_core::term::{Binder, FixKind, Form, SOME_VALUE, SortClass, Term, Unfold, Written};
 use lus_core::testing::Builder;
@@ -1370,6 +1370,14 @@ fn length_computes(program: &Program, list: TermId) -> bool {
             Some(Form::Sized(list, _)) => length_computes(program, list),
             _ => false,
         },
+        // A type names a top-level constant by its name, which unfolds to
+        // its value where a step needs what it holds (`lang.md` 2.10): its
+        // length is the length of its body.
+        Some(Term::Global(id)) => program.signature.global(id).is_some_and(|decl| {
+            decl.kind == GlobalKind::Def
+                && decl.unfold == Unfold::Transparent
+                && decl.body.is_some_and(|body| length_computes(program, body))
+        }),
         _ => false,
     }
 }
