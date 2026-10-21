@@ -168,6 +168,28 @@ fn a_function_that_fills_an_array_in_a_loop_is_computed_again() {
     assert_eq!(through_the_kernel("fills", &text), Ok(()));
 }
 
+/// An address inside static memory is a value form a `const` gives
+/// (`lang.md` 2.15): `.ref` of a constant, the address of an element at a
+/// closed index inside it, and that of a field.
+#[test]
+fn the_address_of_a_constant_or_of_a_part_of_one_is_a_value_form() {
+    let text = "(Ref) = std.memory;
+
+Pair = type { Pair(left: u64, right: u64) };
+pair: Pair = .Pair(left = 1, right = 2);
+table: Array(u64, 2) = [1, 2];
+
+whole = function () -> const Ref(Array(u64, 2)) { table.ref };
+second = function () -> const Ref(u64) { table[1].ref };
+right = function () -> const Ref(u64) { pair.right.ref };
+
+a = whole();
+b = second();
+c = right();
+";
+    assert_eq!(through_the_kernel("addresses", text), Ok(()));
+}
+
 #[test]
 fn a_read_after_a_write_at_an_index_gives_what_was_written() {
     let text = "(Ref) = std.memory;

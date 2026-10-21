@@ -2244,6 +2244,11 @@ pub fn is_value_form(
         let Some(node) = store.term(at) else {
             return Ok(false);
         };
+        // An address inside static memory is a symbol and a constant
+        // offset: `table[3].ref`, `pair.right.ref` (`lang.md` 2.15).
+        if crate::statics::is_address_form(kernel, at)? {
+            continue;
+        }
         match node {
             Term::Integer(..)
             | Term::Nat(_)
