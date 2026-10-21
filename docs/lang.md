@@ -7288,6 +7288,11 @@ the end of the statement or by its value, the move is written after those
 calls, where the tokens they gave back are in scope: `(got = peek(at =
 p.a.ref).got)` as the value of a function that gives `whole` back cuts the
 access to `p` for `peek`, and mends it after `peek` gave its piece back.
+A call bound in front is a statement of its own (section 2.7), so a move
+that one of its requests asks is written in front of it, after the calls
+bound before it that gave a token: `(one = peek(at = p.a.ref).got, all =
+peek_all(at = p).got)` cuts the access to `p` in front of `peek`, and
+mends it in front of `peek_all`.
 
 The checker writes at most 64 moves in front of one statement. It is a
 limit of the compiler, not of the language. A request that is not answered

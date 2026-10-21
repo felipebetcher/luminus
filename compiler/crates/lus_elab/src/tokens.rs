@@ -1372,6 +1372,15 @@ pub fn holds_any(ctx: &Ctx) -> bool {
         .any(|local| local.kind.binds() && held_of_local(local).is_some())
 }
 
+/// Whether a local from `from` on holds a token, or a value that may hold
+/// one: what a binding that brought them gave.
+pub fn holds_any_from(ctx: &Ctx, from: usize) -> bool {
+    ctx.locals()
+        .iter()
+        .skip(from.max(ctx.body_first()))
+        .any(|local| local.kind.binds() && held_of_local(local).is_some())
+}
+
 /// Everything in scope that a request may look at: the tokens below its
 /// limit and after the binders of the function body it stands in, which
 /// captures none (`lang.md` 2.5), and the ones from `after` on, which a
