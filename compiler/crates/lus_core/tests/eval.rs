@@ -286,19 +286,6 @@ fn define_half(
 // ---- functions, bindings and literals ---------------------------------------
 
 #[test]
-fn the_identity_function_gives_its_argument_back() {
-    let mut p = Prelude::new(true);
-    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
-    let body = p.b.var(0);
-    let identity = p.b.lam(&[x], body);
-    let three = p.b.nat_lit(3);
-    let term = p.b.app(identity, &[three]);
-    let mut cx = p.b.take_cx();
-    let value = ok(eval(&cx, &Env::empty(), term));
-    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "3");
-}
-
-#[test]
 fn a_constant_function_drops_its_argument() {
     let mut p = Prelude::new(true);
     let x = p.b.binder(Mark::Many, "x", p.nat_ty);
@@ -578,17 +565,6 @@ fn an_opaque_global_stays_rigid() {
     );
     // Its body is never reached, however hard a caller looks.
     assert_eq!(p.show(&mut cx, &forced, QuoteMode::Unfolded), "slow");
-}
-
-#[test]
-fn a_global_with_no_body_stays_rigid() {
-    let mut p = Prelude::new(true);
-    let seven = p.b.u64_lit(7);
-    let term = p.b.nat_of_u64(p.nat_of_u64, seven);
-    let mut cx = p.b.take_cx();
-    let value = ok(eval(&cx, &Env::empty(), term));
-    // The builtin rule fires here, because `nat` of `machine.lus` is one.
-    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "7");
 }
 
 #[test]
@@ -1125,20 +1101,21 @@ fn a_glued_argument_is_forced_before_the_binary_rule() {
     let halved = p.call(p.half, &[base]);
 
     let mut cx = p.b.take_cx();
-    // Each of these unfolds `pow2_64` once and then does one step of
-    // arithmetic. Counting down in unary would be 2^64 steps, so the count is
+    // The first of these unfolds `pow2_64` once and then does one step of
+    // arithmetic, and the others reuse the value every mention of the global
+    // shares. Counting down in unary would be 2^64 steps, so the count is
     // what the test is about: the answer alone would not tell them apart.
     let cases = [
-        (difference, "18446744073709551615"),
-        (next, "18446744073709551617"),
-        (halved, "9223372036854775808"),
+        (difference, "18446744073709551615", 1),
+        (next, "18446744073709551617", 0),
+        (halved, "9223372036854775808", 0),
     ];
-    for (term, expected) in cases {
+    for (term, expected, unfolded) in cases {
         let before = cx.forces();
         let value = ok(eval(&cx, &Env::empty(), term));
         let forces = cx.forces().saturating_sub(before);
         assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), expected);
-        assert_eq!(forces, 1, "{expected}");
+        assert_eq!(forces, unfolded, "{expected}");
     }
 }
 

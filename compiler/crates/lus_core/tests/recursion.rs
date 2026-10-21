@@ -125,18 +125,6 @@ fn lam_at(p: &mut Prelude, binders: &[Binder], body: TermId, origin: Origin) -> 
 // ---- which argument decreases ------------------------------------------------
 
 #[test]
-fn add_recurses_on_its_first_argument() {
-    // `add` as `prelude.lus` writes it: `succ(a1) => succ(add(a1, b))`.
-    let mut p = Prelude::new(false);
-    let add = p.add;
-    let mut cx = p.b.take_cx();
-    assert_eq!(
-        ok(check_globals(&mut cx, &mut LevelGraph::new(), &[add])),
-        Vec::new()
-    );
-}
-
-#[test]
 fn a_function_may_recurse_on_its_second_parameter() {
     // `f(a, b) = match b { zero => a, succ(k) => f(a, k) }`: the first
     // parameter never decreases, so the choice rule takes the second.

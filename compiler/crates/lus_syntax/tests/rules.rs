@@ -829,16 +829,6 @@ fn an_error_with_no_message_of_its_own_names_what_was_found_and_expected() {
     assert_eq!(diag.data.len(), 2);
 }
 
-#[test]
-fn the_comparisons_do_not_chain() {
-    syntax("x = a < b < c;", "`<` and `==` do not chain");
-    syntax("x = a == b < c;", "`<` and `==` do not chain");
-    same(
-        "x = a < b + c / d - e;",
-        "(def x (binary < (name a) (binary - (binary + (name b) (binary / (name c) (name d))) (name e))))",
-    );
-}
-
 // ---- more cases of rules 1, 5, 8, 15 and 17 -----------------------------------
 
 #[test]

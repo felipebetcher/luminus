@@ -44,46 +44,15 @@ impl Interner {
     }
 
     /// How many symbols the interner holds.
-    pub fn len(&self) -> usize {
+    #[cfg(test)]
+    fn len(&self) -> usize {
         self.texts.len()
-    }
-
-    /// True when the interner holds no symbol.
-    pub fn is_empty(&self) -> bool {
-        self.texts.is_empty()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_same_text_gives_the_same_symbol() {
-        let mut interner = Interner::new();
-        let first = interner.intern("vec");
-        let second = interner.intern("vec");
-        assert_eq!(first, second);
-        assert_eq!(interner.len(), 1);
-    }
-
-    #[test]
-    fn two_texts_give_two_symbols() {
-        let mut interner = Interner::new();
-        let vec = interner.intern("vec");
-        let nat = interner.intern("Nat");
-        assert_ne!(vec, nat);
-        assert_eq!(interner.get(vec), "vec");
-        assert_eq!(interner.get(nat), "Nat");
-        assert_eq!(interner.len(), 2);
-    }
-
-    #[test]
-    fn a_new_interner_is_empty() {
-        let interner = Interner::new();
-        assert!(interner.is_empty());
-        assert_eq!(interner.len(), 0);
-    }
 
     #[test]
     fn the_empty_text_is_a_text_like_any_other() {

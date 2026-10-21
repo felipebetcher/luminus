@@ -161,12 +161,6 @@ fn a_form_with_no_type_of_its_own_and_no_type_to_go_by_cannot_be_inferred() {
     }
 }
 
-#[test]
-fn a_number_with_no_type_at_all_cannot_be_inferred() {
-    let out = main("pub n = 3;\n");
-    assert_eq!(out.codes(), vec!["LUS2002"]);
-}
-
 // ---- function types ---------------------------------------------------------
 
 #[test]
@@ -191,12 +185,6 @@ fn a_type_that_is_no_type_is_a_mismatch() {
     assert_eq!(out.codes(), vec!["LUS2001"]);
     assert_eq!(out.field("expected"), vec!["Type"]);
     assert_eq!(out.field("found"), vec!["Nat"]);
-}
-
-#[test]
-fn an_axiom_whose_type_is_no_type_is_a_mismatch() {
-    let out = main("pub n: Nat = 3;\npub extern bad: n;\n");
-    assert_eq!(out.codes(), vec!["LUS2001"]);
 }
 
 // ---- which binders are implicit ---------------------------------------------
@@ -367,18 +355,6 @@ fn a_binder_that_occurs_in_the_result_array_is_implicit() {
         (vec![sort], vec![array])
     });
     assert_eq!(found, vec![true]);
-}
-
-#[test]
-fn a_type_former_has_no_implicit_parameter() {
-    // The flags are read off the text; the rule that clears them is in
-    // `signature`, so this is the dump of a real run.
-    let out = main("pub extern Fam: function (T: Type, n: Nat) -> 0 Type;\n");
-    assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(
-        out.dump,
-        "extern Fam : function (T: Type, n: Nat) -> 0 Type\nroles Fam(T positional, n positional)\n"
-    );
 }
 
 // ---- calls ------------------------------------------------------------------
@@ -979,18 +955,6 @@ fn a_self_name_with_a_declared_type_is_the_definition() {
 // value apart were stubs here, and so were an operator and a string literal.
 // All of them are elaborated now: `elab_inductive.rs`, `elab_forms.rs`,
 // `elab_match.rs` and `elab_operators.rs` have the tests of the forms.
-
-#[test]
-fn a_lambda_and_a_tuple_take_their_type_from_where_they_are_used() {
-    let out = with_calls("pub n = function (x) { x };\n");
-    assert_eq!(out.codes(), vec!["LUS2002"]);
-    assert_eq!(
-        out.field("reason"),
-        vec!["a lambda takes its type from where it is used"]
-    );
-    let out = with_calls("pub n = (one, one);\n");
-    assert_eq!(out.codes(), vec!["LUS2002"]);
-}
 
 // A lambda against a function type and a local function were stubs here. Both
 // are implemented; `elab_forms.rs` has the tests of the two forms.

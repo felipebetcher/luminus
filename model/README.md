@@ -57,7 +57,7 @@ extern:
 
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
-| `memory.lus` | 59 | 7 | 1 | 51 | 51 | | |
+| `memory.lus` | 58 | 7 | 1 | 50 | 50 | | |
 | `atomic.lus` | 51 | 11 | | 40 | 40 | | |
 | `invariant.lus` | 19 | 9 | | 10 | 10 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
@@ -68,7 +68,7 @@ extern:
 | `effects.lus` | 4 | 2 | | 2 | 2 | | |
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
-| `prelude.lus` | 9 | 8 | | 1 | 1 | | |
+| `prelude.lus` | 10 | 8 | | 2 | 2 | | |
 | all | 229 | 51 | 1 | 177 | 177 | | |
 
 Some laws of the library are not externs: they are proved in Luminus
@@ -197,7 +197,6 @@ no larger than a range of one, holds (`cell_fits`).
 | `move_out_at` | instruction | `move_out_at` | `instructions.v` | same | `inside`, `filled` |
 | `write_at` | instruction | `write_at` | `instructions.v` | same | `empty` |
 | `set_at` | instruction | `set_at` | `instructions.v` | same | `T: * Type` |
-| `array_len` | fact | `array_len` | `access.v` | same | |
 | `index` | instruction | `index`, with `at_cell` | `instructions.v`, `types.v` | same | `inside`, a strict bound |
 | `slice` | instruction | `slice`, with `at_offset` | `instructions.v`, `types.v` | same | `fits` |
 | `offset_of_offset` | fact | `at_offset_at_offset` | `access.v` | same | |
@@ -581,9 +580,11 @@ Names of `machine.lus`: `Integer` (`integer`), `nat` (`nat_of`), `int`
 integers of every width" lists them, and says how the functions of the
 prelude that a statement names are read.
 
-The externs of `prelude.lus` are names, but `held`, a fact: its lemma
-`held` is in `std/bytes.v`, and its row is "same" (above, "A value in
-hand"). The names: `Splits` (`Splits T`), `Objective` (`Objective P`, and
+The externs of `prelude.lus` are names, but two facts, each "same":
+`held`, whose lemma is in `std/bytes.v` (above, "A value in hand"), and
+`array_len`, the length of an array, whose lemma `array_len` is in
+`access.v`: the content of an `Array(T, n)` is `n` cells long, wherever
+the former is written. The names: `Splits` (`Splits T`), `Objective` (`Objective P`, and
 `objective c` on a code), `NoMask` (`True`: a content of the model may
 hold a mask, and the rule that none is stored is the checker's), `depth`
 (`below c l`), `Array` (`array T n`), `Byte` (`byte_ty`), `layout`
@@ -661,7 +662,9 @@ files) and, of `logic/`, `lifting.v`, `proofmode.v`, `relacq.v`,
 `new_delete.v`, `invariants.v`, `atomic_cmra.v`, `atomic_ghost.v`,
 `atomic_preds.v` and `atomic_ops.v`: about 13200 lines. `logic/atomics.v` names the
 last four. Each file imports the copy and not the library. `gps/` and the
-other files of `logic/` are not used and not copied.
+other files of `logic/` are not used and not copied. The 25 `TODO` and
+`FIXME` comments in `theories/gpfsl/` are upstream's, and are left as
+gpfsl wrote them: they mark work of gpfsl, not a gap of this model.
 
 **What was changed.**
 
@@ -1133,7 +1136,7 @@ over every byte: the result is below 256, and it is the number of the
 byte where the byte has one. The loops `freeze_bytes` and `copy_bytes`
 are in `std/bytes.v`.
 
-Step 5 is done in part. A type has `ty_align` and `ty_bytes`; an integer,
+Step 5 is done, with step 7, which takes from a cell the word it could still hold. A type has `ty_align` and `ty_bytes`; an integer,
 `Byte`, a `Ref` and the one-word shape are runs of bytes, read and
 written by `load_int`, `load_ref` and `store_word`; a record lays out its
 fields with padding, and its shell owns the padding. `access` carries

@@ -11,6 +11,8 @@ use std::path::Path;
 use lus_elab::{DiskFiles, Files, ReadError, collect, load};
 use lus_testkit::{repo_root, with_big_stack};
 
+mod support;
+
 /// The path the program of a test is read at.
 const MAIN: &str = "main.lus";
 
@@ -121,18 +123,17 @@ const CALLS_PER_COMPARISON: [(usize, u64); 4] =
 /// Statements that each end in a `match` are checked one after the other,
 /// and not once for each path through the ones before: a check that read
 /// every path through the statements would pass any bound.
-#[test]
-fn a_statement_is_checked_once_whatever_the_branches_before_it() {
-    for (count, most) in CALLS_PER_COMPARISON {
-        let run = check(&compared(count));
-        assert_eq!(run.codes, Vec::<String>::new(), "{count} statements");
-        let each = run.work / u64::try_from(count).unwrap_or(1);
-        assert!(
-            each <= most,
-            "{count} statements took {} calls, {each} for each",
-            run.work
-        );
-    }
+/// Each statement of a function of `count` statements is checked once,
+/// whatever the branches before it.
+fn checked_once_whatever_the_branches_before_it((count, most): (usize, u64)) {
+    let run = check(&compared(count));
+    assert_eq!(run.codes, Vec::<String>::new(), "{count} statements");
+    let each = run.work / u64::try_from(count).unwrap_or(1);
+    assert!(
+        each <= most,
+        "{count} statements took {} calls, {each} for each",
+        run.work
+    );
 }
 
 /// A function of `count` statements with a hole at each: every statement
@@ -169,18 +170,17 @@ const CALLS_PER_HOLE: [(usize, u64); 4] = [(20, 650), (40, 450), (160, 150), (32
 
 /// Three hundred and twenty statements with a hole at each check, and the
 /// work of one statement does not grow with the hypotheses before it.
-#[test]
-fn a_hole_costs_what_it_reads_and_not_what_the_scope_holds() {
-    for (count, most) in CALLS_PER_HOLE {
-        let run = check(&decided(count));
-        assert_eq!(run.codes, Vec::<String>::new(), "{count} statements");
-        let each = run.work / u64::try_from(count).unwrap_or(1);
-        assert!(
-            each <= most,
-            "{count} statements took {} calls, {each} for each",
-            run.work
-        );
-    }
+/// A hole of a function of `count` statements costs what it reads, and not
+/// what the scope holds.
+fn costs_what_it_reads_and_not_what_the_scope_holds((count, most): (usize, u64)) {
+    let run = check(&decided(count));
+    assert_eq!(run.codes, Vec::<String>::new(), "{count} statements");
+    let each = run.work / u64::try_from(count).unwrap_or(1);
+    assert!(
+        each <= most,
+        "{count} statements took {} calls, {each} for each",
+        run.work
+    );
 }
 
 /// A function of `count` statements that each bind a fact and ask for one
@@ -215,18 +215,17 @@ const CALLS_PER_HOLE_APART: [(usize, u64); 2] = [(160, 300), (320, 300)];
 
 /// The facts in scope that share no atom with the goal of a hole add
 /// nothing to the work of each hole: they are read once along the body.
-#[test]
-fn a_hole_costs_nothing_for_the_facts_that_share_no_atom_with_its_goal() {
-    for (count, most) in CALLS_PER_HOLE_APART {
-        let run = check(&apart(count));
-        assert_eq!(run.codes, Vec::<String>::new(), "{count} statements");
-        let each = run.work / u64::try_from(count).unwrap_or(1);
-        assert!(
-            each <= most,
-            "{count} statements took {} calls, {each} for each",
-            run.work
-        );
-    }
+/// A hole of a function of `count` statements costs nothing for the facts
+/// that share no atom with its goal.
+fn costs_nothing_for_the_facts_that_share_no_atom_with_its_goal((count, most): (usize, u64)) {
+    let run = check(&apart(count));
+    assert_eq!(run.codes, Vec::<String>::new(), "{count} statements");
+    let each = run.work / u64::try_from(count).unwrap_or(1);
+    assert!(
+        each <= most,
+        "{count} statements took {} calls, {each} for each",
+        run.work
+    );
 }
 
 /// `Vec` and `grow` of `std/vec.lus`: a record behind an address, the facts
@@ -320,7 +319,6 @@ const GROW_WORK: u64 = 3_300_000;
 /// that scope is read once for the goal, and not once for each pair of
 /// numbers it compares: the definition stays far from the limit of
 /// LUS9002.
-#[test]
 fn a_definition_with_many_facts_in_scope_stays_within_the_work_of_one() {
     let grow = check(GROW);
     assert!(
@@ -348,23 +346,61 @@ fn read_again(count: usize) -> String {
 }
 
 /// The most calls [`read_again`] may take at five, ten and twenty reads.
-/// They take about 54,000, 203,000 and 904,000: each hole still reads its
-/// whole scope. A decided step that stood applied to every local in scope
-/// made each read hold the ones before it, and the work doubled with each
-/// read: six reads took 2,700,000 calls.
-const CALLS_OF_READS: [(usize, u64); 3] = [(5, 65_000), (10, 245_000), (20, 1_090_000)];
+/// They take about 39,000, 190,000 and 1,157,000: each hole still reads its
+/// whole scope, and the fact of each read names the constant (`lang.md`
+/// 2.10), so a hole compares its goal with the fact of every read before
+/// it. A decided step that stood applied to every local in scope made each
+/// read hold the ones before it, and the work doubled with each read: six
+/// reads took 2,700,000 calls.
+const CALLS_OF_READS: [(usize, u64); 3] = [(5, 65_000), (10, 245_000), (20, 1_250_000)];
 
 /// A decided proof is closed over the locals it names and no other
 /// (`lang.md` 3.1), so a later goal that holds it reads only those.
-#[test]
-fn reads_of_a_constant_do_not_hold_the_reads_before_them() {
-    for (count, most) in CALLS_OF_READS {
-        let checked = check(&read_again(count));
-        assert_eq!(checked.codes, Vec::<String>::new(), "{count} reads");
-        assert!(
-            checked.work <= most,
-            "{count} reads took {} calls",
-            checked.work
-        );
-    }
+/// `count` reads of a constant do not hold the reads before them.
+fn do_not_hold_the_reads_before_them((count, most): (usize, u64)) {
+    let checked = check(&read_again(count));
+    assert_eq!(checked.codes, Vec::<String>::new(), "{count} reads");
+    assert!(
+        checked.work <= most,
+        "{count} reads took {} calls",
+        checked.work
+    );
+}
+
+/// Each size of a table, under its count.
+fn sizes(table: &[(usize, u64)]) -> Vec<(String, (usize, u64))> {
+    table
+        .iter()
+        .map(|&(count, most)| (count.to_string(), (count, most)))
+        .collect()
+}
+
+/// One test for each size of a program, named `<check>::<count>`, beside the
+/// tests of their own.
+fn main() {
+    let mut trials = vec![support::plain(
+        "a_definition_with_many_facts_in_scope_stays_within_the_work_of_one",
+        a_definition_with_many_facts_in_scope_stays_within_the_work_of_one,
+    )];
+    trials.extend(support::each(
+        "a_statement_is_checked_once_whatever_the_branches_before_it",
+        sizes(&CALLS_PER_COMPARISON),
+        checked_once_whatever_the_branches_before_it,
+    ));
+    trials.extend(support::each(
+        "a_hole_costs_what_it_reads_and_not_what_the_scope_holds",
+        sizes(&CALLS_PER_HOLE),
+        costs_what_it_reads_and_not_what_the_scope_holds,
+    ));
+    trials.extend(support::each(
+        "a_hole_costs_nothing_for_the_facts_that_share_no_atom_with_its_goal",
+        sizes(&CALLS_PER_HOLE_APART),
+        costs_nothing_for_the_facts_that_share_no_atom_with_its_goal,
+    ));
+    trials.extend(support::each(
+        "reads_of_a_constant_do_not_hold_the_reads_before_them",
+        sizes(&CALLS_OF_READS),
+        do_not_hold_the_reads_before_them,
+    ));
+    support::run(trials)
 }

@@ -175,6 +175,27 @@ fn holds(ctx: &Ctx, term: TermId, node: TermId) -> bool {
     false
 }
 
+/// The value a written `cast` wraps: a `cast` is its value (`lang.md` 3.4),
+/// and one that the strict run leaves, stuck on its decided proof, is no
+/// part of a value form.
+fn cast_value(ctx: &Ctx, form: TermId) -> TermId {
+    let store = ctx.cx().store();
+    let Some(cast) = ctx.cx().signature().builtins().cast else {
+        return form;
+    };
+    let mut at = form;
+    for _ in 0..lus_core::error::MAX_DEPTH {
+        let Some(Term::App(head, args)) = store.term(at) else {
+            break;
+        };
+        match (store.term(head), store.terms(args)) {
+            (Some(Term::Global(id)), [_, _, _, _, value, _]) if id == cast => at = *value,
+            _ => break,
+        }
+    }
+    at
+}
+
 /// The value form of an array is its literal (`lang.md` 2.15): where the
 /// type is `Array(T, n)`, the list of elements the checker computed is
 /// written `[a, b]`, and each element the same way. Any other form is kept.
@@ -182,6 +203,7 @@ fn array_form(ctx: &mut Ctx, form: TermId, ty: &Value) -> Elab<TermId> {
     let Value::Array(parts) = ctx.force(ty)? else {
         return Ok(form);
     };
+    let form = cast_value(ctx, form);
     let elem = parts.0.clone();
     let builtins = ctx.cx().signature().builtins();
     let (Some(nil), Some(cons)) = (builtins.nil, builtins.cons) else {

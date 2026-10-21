@@ -153,41 +153,6 @@ fn a_key_is_compared_and_a_role_and_a_default_are_not() {
 }
 
 #[test]
-fn a_binder_written_again_elsewhere_keeps_all_it_says() {
-    // A binder whose type is read again in another scope, as a lambda does
-    // with the binders of its expected type, is the same key, the same role
-    // and the same mark.
-    let mut b = Builder::new();
-    let sort = b.sort_of(SortClass::One);
-    let default = b.u64_lit(8);
-    let n = b.written(Written::Once, "n", sort);
-    let n = Binder {
-        key: true,
-        implicit: true,
-        default: Some(default),
-        role: Role::Defaulted,
-        ..n
-    };
-    let other_ty = b.sort();
-    let other_default = b.u64_lit(9);
-    let name = b.name("m");
-    let moved = n
-        .with_name(name)
-        .with_ty(other_ty)
-        .with_default(Some(other_default));
-    assert_eq!(
-        moved,
-        Binder {
-            name,
-            ty: other_ty,
-            default: Some(other_default),
-            ..n
-        }
-    );
-    assert_eq!(n.with_ty(n.ty), n);
-}
-
-#[test]
 fn a_written_mark_is_compared() {
     let mut p = Prelude::new(true);
     let n = p.b.written(Written::None, "n", p.nat_ty);

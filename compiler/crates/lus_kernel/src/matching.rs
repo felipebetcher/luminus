@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::ids::{CtorId, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::term::{Binder, BranchData, MatchData, SortClass, Term, Written};
 use num_bigint::BigUint;
 
@@ -25,7 +25,7 @@ use crate::typing::{self, Closedness, Context, Local, Position};
 use crate::value::Few;
 use crate::value::few;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why};
+use crate::{Kernel, Refusal, Why, class};
 
 /// Whether a constructor fits the indices of a scrutinee's type.
 #[derive(Clone, Debug)]
@@ -844,15 +844,29 @@ fn bind_fields(
     fields: Vec<BranchField>,
 ) -> Result<Context, Refusal> {
     let depth = cx.depth();
-    let held_at_zero = held_at_zero(kernel, cx, scrutinee)?;
+    let whole = holding(kernel, cx, scrutinee)?;
     let mut inner = outer;
     for (binder, field) in list.iter().zip(fields) {
-        // A name of a field that is erased, of a match that is, or of a
-        // value held at `0` is held at `0`: it names no value in hand
-        // (`lang.md` 2.10, rule 5 of 1.3).
-        let zero = cx.position() != Position::Runtime
-            || held_at_zero
-            || crate::size::is_erased(kernel, &inner, binder, &field.ty)?;
+        // A field is held as the table of `lang.md` 2.4 says for the class of
+        // the value it is read off. A name of a field that is erased, of a
+        // match that is, or of a value held at `0` is held at `0`: it names
+        // no value in hand (2.10, rule 5 of 1.3). In a value held `tracked`
+        // a field of class `*` is only mentioned, held at `0`, and one of
+        // class `1` is held `tracked` in its turn.
+        let (zero, tracked) = match whole {
+            Class::Zero => (true, false),
+            Class::Tracked => {
+                match class::field_held(kernel, &inner, Class::Tracked, binder.written, &field.ty)?
+                {
+                    Class::Tracked => (false, true),
+                    Class::Zero | Class::One | Class::Many => (true, false),
+                }
+            }
+            Class::One | Class::Many => (
+                crate::size::is_erased(kernel, &inner, binder, &field.ty)?,
+                false,
+            ),
+        };
         let lvl = inner.depth();
         let defined = field.definition.is_some();
         let local = Local {
@@ -864,11 +878,37 @@ fn bind_fields(
         if zero {
             inner = inner.last_held_at_zero();
         }
+        if tracked {
+            inner = inner.last_held_tracked();
+        }
         if defined {
             inner = inner.with_refined([lvl]);
         }
     }
     Ok(inner)
+}
+
+/// The class the scrutinee `scrutinee` of a `match` in `cx` is held at, as
+/// the table of `lang.md` 2.4 reads it: `0` in an erased position or where
+/// it names no value in hand, `tracked` in a tracked position or where it
+/// is read off a local held `tracked`, and in the program otherwise.
+fn holding(kernel: &mut Kernel, cx: &Context, scrutinee: &Value) -> Result<Class, Refusal> {
+    match cx.position() {
+        Position::Erased => return Ok(Class::Zero),
+        Position::Tracked => return Ok(Class::Tracked),
+        Position::Runtime => {}
+    }
+    let normal = whnf(kernel, scrutinee)?;
+    if let ValueKind::Var(lvl, spine) = normal.kind()
+        && cx.tracked_at(*lvl)
+        && spine.iter().all(|elim| matches!(elim, Elim::Proj(_)))
+    {
+        return Ok(Class::Tracked);
+    }
+    if held_at_zero(kernel, cx, scrutinee)? {
+        return Ok(Class::Zero);
+    }
+    Ok(Class::One)
 }
 
 /// True when the scrutinee is a local that a binding gave its value, and no

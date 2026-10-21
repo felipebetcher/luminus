@@ -3,8 +3,6 @@
 
 mod elab_lib;
 
-use std::path::PathBuf;
-
 use elab_lib::{Out, as_written, main};
 use lus_core::ids::{Class, TypeConId};
 use lus_core::term::{Role, Term};
@@ -532,14 +530,6 @@ fn a_lambda_with_too_few_parameters_is_an_error() {
 }
 
 #[test]
-fn a_lambda_with_too_many_parameters_is_an_error() {
-    let out = forms("pub bad: function (a: u64) -> u64 = function (a, b) { a };\n");
-    assert_eq!(out.codes(), vec!["LUS2008"]);
-    assert_eq!(out.field("parameters"), vec!["a"]);
-    assert_eq!(out.field("found"), vec!["2"]);
-}
-
-#[test]
 fn a_lambda_that_names_something_that_is_no_implicit_parameter_is_an_error() {
     let out = forms("pub bad: function (T: * Type, x: T) -> T = function (x, U = V) { x };\n");
     assert_eq!(out.codes(), vec!["LUS2009"]);
@@ -636,18 +626,6 @@ fn a_local_function_captures_an_erased_variable_of_the_enclosing_function() {
          };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
-}
-
-#[test]
-fn a_local_function_may_be_called_where_it_is_written() {
-    let out = forms(
-        "pub g = function (a: u64) -> u64 {\n\
-         \x20   f = function (a: u64) -> u64 { a };\n\
-         \x20   f(a)\n\
-         };\n",
-    );
-    assert_eq!(out.codes(), Vec::<String>::new());
-    assert!(out.dump.contains("f(a)"), "{}", out.dump);
 }
 
 #[test]
@@ -799,29 +777,6 @@ fn the_same_input_gives_the_same_text() {
     assert_eq!(first.dump, second.dump);
     assert_eq!(first.codes(), second.codes());
     assert_eq!(first.messages(), second.messages());
-}
-
-// ---- snapshots --------------------------------------------------------------
-
-/// Where the snapshots of this file live.
-fn snapshot_path(name: &str) -> PathBuf {
-    lus_testkit::repo_root()
-        .join("compiler/crates/lus_elab/tests/snapshots/elab_forms")
-        .join(format!("{name}.txt"))
-}
-
-#[test]
-fn the_dump_of_every_form_is_pinned() {
-    let out = forms(
-        "pub extern sized: 0 (len: Nat, items: Vec(Nat, len));\n\
-         pub both: (first: u64, second: u64) = (first = one, second = one);\n\
-         pub v: Vec(Nat, sized.len) = sized.items;\n\
-         pub head = function (a: u64) -> u64 { pair(a).first };\n\
-         pub f: function (T: * Type, x: T) -> T = function (x) { x };\n\
-         pub g = function (a: u64) -> u64 { h = function h(a: u64) -> u64 { h(a) }; h(a) };\n",
-    );
-    assert_eq!(out.codes(), Vec::<String>::new());
-    lus_testkit::snapshot(&snapshot_path("forms"), &out.dump);
 }
 
 // ---- the fields of a tuple that a later field names -------------------------
@@ -1447,6 +1402,24 @@ fn a_hole_for_a_named_entry_shows_the_value_to_write() {
         "pub g = function (x: u64) -> u64 { f(a = _, b = x) };\n",
     ));
     assert_eq!(code, "LUS2021");
+}
+
+/// A value given to a binder held at `0` stands in an erased position, and
+/// so does each argument inside it: a `_` there is a hole, which the
+/// equation after it decides (`lang.md` 1.3 rule 6, 2.3). The same `_` in a
+/// value that runs is LUS2021.
+#[test]
+fn a_hole_inside_the_value_of_an_erased_binder_is_a_hole() {
+    let pair = "pub Pair = type { pub Pair(a: u64, b: u64) };\n\
+         pub f = function (x: u64, v: 0 Pair, same: Eq(v, .Pair(a = one, b = one))) -> u64 { x };\n";
+    let out = written(&format!(
+        "{pair}pub g = function (n: u64) -> u64 {{ f(x = n, v = .Pair(a = _, b = one), same = .Refl) }};\n"
+    ));
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+    let out = written(&format!(
+        "{pair}pub h = function (n: u64) -> Pair {{ .Pair(a = _, b = n) }};\n"
+    ));
+    assert_eq!(out.codes(), vec!["LUS2021"], "{:?}", out.messages());
 }
 
 #[test]

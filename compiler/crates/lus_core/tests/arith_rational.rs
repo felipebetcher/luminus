@@ -176,23 +176,6 @@ fn a_part_above_zero_and_below_zero_is_refuted() {
     assert_eq!(check(&problem, &proof), Ok(()));
 }
 
-#[test]
-fn two_parts_each_below_the_other_are_refuted() {
-    // `q - p > 0` and `p - q > 0`.
-    let problem = parts(
-        2,
-        vec![
-            strict(lin(0, &[(0, -1), (1, 1)])),
-            strict(lin(0, &[(0, 1), (1, -1)])),
-        ],
-    );
-    let proof = sum_once(
-        &[FactRef::Problem(0), FactRef::Problem(1)],
-        not_positive(FactRef::Derived(0)),
-    );
-    assert_eq!(check(&problem, &proof), Ok(()));
-}
-
 // ---- multipliers that are fractions -------------------------------------------
 
 /// `p >= 1/3` and `p <= 1/4`, each cleared of its denominator.

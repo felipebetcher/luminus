@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+mod support;
+
 /// One refusal of the kernel: the file it stands in, relative to the root of
 /// the repository, and the definition it names.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -21,6 +23,9 @@ struct Refused {
 /// One run of `lus check`: the directory that is the root `std`, and the
 /// files given.
 struct Run {
+    /// The name of its test: the folder of its case under `compiler/tests`,
+    /// or `std+examples` for the library.
+    name: String,
     std: PathBuf,
     inputs: Vec<PathBuf>,
 }
@@ -123,6 +128,7 @@ fn ladder_step(step: &Path) -> Run {
     std::fs::copy(step, &prelude)
         .unwrap_or_else(|error| panic!("cannot copy {}: {error}", step.display()));
     Run {
+        name: format!("elab/ladder/{name}"),
         std,
         inputs: vec![prelude],
     }
@@ -140,11 +146,16 @@ fn corpus() -> Vec<(Run, bool)> {
     let tests = repo.join("compiler").join("tests");
     let std = repo.join("std");
     let alone = |path: PathBuf| Run {
+        name: path
+            .parent()
+            .and_then(|case| case.strip_prefix(&tests).ok())
+            .map_or_else(String::new, |case| case.to_string_lossy().into_owned()),
         std: std.clone(),
         inputs: vec![path],
     };
     let mut runs = vec![(
         Run {
+            name: "std+examples".to_string(),
             std: std.clone(),
             inputs: vec![repo.join("std"), repo.join("examples")],
         },
@@ -171,27 +182,28 @@ fn corpus() -> Vec<(Run, bool)> {
     runs
 }
 
-#[test]
+/// The corpus holds the runs it is meant to: the test of each run asks the
+/// kernel about it.
 fn the_kernel_refuses_nothing_the_checker_accepts() {
     let runs = corpus();
     assert!(runs.len() > 60, "the corpus is {} runs", runs.len());
+}
+
+/// The kernel refuses nothing of one run the checker accepts, and the
+/// checker refuses a run that waits.
+fn refuses_nothing_the_checker_accepts((run, waits): (Run, bool)) {
     let mut all: Vec<Refused> = Vec::new();
-    lus_testkit::with_big_stack(|| {
-        for (run, waits) in &runs {
-            match (refusals(run), waits) {
-                (Ok(found), false) => all.extend(found),
-                (Err(_), true) => {}
-                (Ok(_), true) => panic!("{:?} checks now: take it out of WAITS", run.inputs),
-                (Err(errors), false) => panic!("{:?}:\n{}", run.inputs, errors.join("\n")),
-            }
-        }
+    lus_testkit::with_big_stack(|| match (refusals(&run), waits) {
+        (Ok(found), false) => all.extend(found),
+        (Err(_), true) => {}
+        (Ok(_), true) => panic!("{:?} checks now: take it out of WAITS", run.inputs),
+        (Err(errors), false) => panic!("{:?}:\n{}", run.inputs, errors.join("\n")),
     });
     all.sort();
     all.dedup();
     assert!(all.is_empty(), "the kernel refuses {all:?}");
 }
 
-#[test]
 fn every_case_that_waits_is_a_case_of_holes_ok() {
     let tests = lus_testkit::repo_root().join("compiler").join("tests");
     for (case, _) in WAITS {
@@ -213,7 +225,6 @@ fn lap(err: &str, phase: &str) -> f64 {
         .unwrap_or_else(|error| panic!("{line}: {error}"))
 }
 
-#[test]
 fn the_kernel_has_a_lap_of_its_own_and_the_library_checks_within_its_budget() {
     let repo = lus_testkit::repo_root();
     let std = repo.join("std").to_string_lossy().into_owned();
@@ -296,7 +307,6 @@ fn codes_of(name: &str, library: &[(&str, &str)], main: &str) -> Vec<String> {
 /// and at `T = Fact` the field holds a fact and nothing is counted. The
 /// type of the result at each call is that tuple type with `T` replaced,
 /// and it is no type that the source wrote.
-#[test]
 fn the_kernel_reads_a_mark_at_each_instance() {
     let library = [
         ("prelude.lus", "pub Unit = 0 type { pub Unit };\n"),
@@ -326,7 +336,6 @@ fn the_kernel_reads_a_mark_at_each_instance() {
 /// against the sort (rule 2 of `lang.md` 1.3): a fact and a token are both
 /// members of `tracked Type`. The scrutinee is a call, which the core binds
 /// in front of the `match`; on a variable the same `match` is accepted.
-#[test]
 fn the_kernel_checks_a_match_on_a_call_branch_by_branch() {
     let library = [
         ("prelude.lus", "pub Unit = 0 type { pub Unit };\n"),
@@ -354,7 +363,6 @@ fn the_kernel_checks_a_match_on_a_call_branch_by_branch() {
 /// A hole of type `Objective(P)` is decided by looking at `P` (`lang.md`
 /// 3.8), and its evidence says so: it is checked again by running the
 /// judgment under the facts `Objective` the decision stored.
-#[test]
 fn the_kernel_checks_a_hole_of_objective() {
     let library = [
         (
@@ -391,7 +399,6 @@ const TRADE: &str =
 /// A hole of type `Lt(depth(P), level)` is decided as one `Lt(bound, level)`
 /// for each bound that `P` reaches (`lang.md` 3.6), and its evidence holds
 /// one proof for each, in the order the type gives them.
-#[test]
 fn the_kernel_checks_a_hole_on_depth() {
     let library = [
         (
@@ -435,7 +442,6 @@ fn the_kernel_checks_a_hole_on_depth() {
 /// there (`lang.md` 3.6): `Far(t, 3)` holds a `Far(t, 9)`, so the evidence
 /// holds a proof for the bound 3 and one for the bound 9, in that order, and
 /// the kernel accepts it.
-#[test]
 fn the_kernel_checks_the_depth_of_a_type_that_holds_itself() {
     let library = [
         (
@@ -479,7 +485,6 @@ fn the_kernel_checks_the_depth_of_a_type_that_holds_itself() {
 /// and the kernel both walk the function, and both accept it. With a
 /// second instruction before the `close` the checker gives LUS4024, and
 /// the kernel is not asked about a definition with an error.
-#[test]
 fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
     let library = [
         (
@@ -605,7 +610,6 @@ const MASKS: [(&str, &str); 4] = [
 /// The `RootMask` of the first thread is in scope in `main` from its first
 /// statement, and `main` may leave it (`lang.md` 4.2, 4.8): the one it was
 /// given, and the one `give_mask` gives back.
-#[test]
 fn the_kernel_lets_main_leave_the_root_mask_of_the_first_thread() {
     let names = "(Host) = std.effects;\n\
          (take_mask, give_mask) = std.invariant;\n";
@@ -660,7 +664,6 @@ fn accepted_over_the_library(name: &'static str, main: &'static str) {
 /// holds the hypotheses its certificate names and is closed over the locals
 /// they mention (`lang.md` section 3), so the kernel reads at each one what
 /// that hole proves and not the scope around it.
-#[test]
 fn the_kernel_checks_three_hundred_holes_of_one_function() {
     let mut main =
         String::from("steps = function (start: u64, small: Lt(nat(start), 1000)) -> u64 {\n");
@@ -676,7 +679,6 @@ fn the_kernel_checks_three_hundred_holes_of_one_function() {
 /// `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as an
 /// `Int`, at every width and at either sign (`lang.md` 2.11): each equation
 /// holds by `.Refl`, for the kernel as for the checker.
-#[test]
 fn the_kernel_reads_nat_and_int_of_a_literal() {
     accepted_over_the_library(
         "literal_values",
@@ -696,7 +698,6 @@ fn the_kernel_reads_nat_and_int_of_a_literal() {
 /// Closed numbers compute in binary (`lang.md` 2.11): `pow2` of the bits
 /// of a width is one number, and a difference of two `Int` far from zero
 /// is one step.
-#[test]
 fn the_kernel_computes_closed_numbers_in_binary() {
     accepted_over_the_library(
         "closed_numbers",
@@ -714,7 +715,6 @@ fn the_kernel_computes_closed_numbers_in_binary() {
 /// `eq` and `lt` on two literals are one side of their `Dec` (`lang.md`
 /// 2.11), so a `match` on one takes its branch: each way, and by the
 /// values on a signed type.
-#[test]
 fn the_kernel_takes_the_branch_of_a_comparison_of_two_literals() {
     accepted_over_the_library(
         "literal_comparisons",
@@ -732,7 +732,6 @@ fn the_kernel_takes_the_branch_of_a_comparison_of_two_literals() {
 /// An operation on two literals of one type reduces to the value its
 /// equation names (`lang.md` 2.11, 2.15): the sum, the product and the bits
 /// are literals, and `.Refl` proves what each is.
-#[test]
 fn the_kernel_reduces_an_operation_on_two_literals() {
     accepted_over_the_library(
         "literal_operations",
@@ -752,7 +751,6 @@ fn the_kernel_reduces_an_operation_on_two_literals() {
 /// A checked form on two literals is `.Ok` of the value where it fits and
 /// `.Error` where it does not (`lang.md` 2.15), so a `match` on one takes
 /// its branch: each way, on a sum and on a division by zero.
-#[test]
 fn the_kernel_takes_the_branch_of_a_checked_form_on_two_literals() {
     accepted_over_the_library(
         "literal_checked_forms",
@@ -776,7 +774,6 @@ fn the_kernel_takes_the_branch_of_a_checked_form_on_two_literals() {
 /// and by `cast_with` where the family names a value of a type variable.
 /// Each local array is a cell of `memory.lus`, whose write the type of the
 /// access names.
-#[test]
 fn the_kernel_names_a_literal_through_its_cast() {
     accepted_over_the_library(
         "literal_cast",
@@ -801,7 +798,6 @@ fn the_kernel_names_a_literal_through_its_cast() {
 /// width (`lang.md` 2.12). The kernel reads that bound as a closed number
 /// at every width, and the `nat_op` of the goal as the sum it names, so the
 /// certificate of the hole checks: at 64 bits as at 8.
-#[test]
 fn the_kernel_checks_that_a_sum_fits_at_every_width() {
     accepted_over_the_library(
         "sums_that_fit",
@@ -822,7 +818,6 @@ fn the_kernel_checks_that_a_sum_fits_at_every_width() {
 /// kernel reads the order where its call stands, and each `int(x)` as one
 /// unknown, so the certificates of the two laws of an order check, and so
 /// does one that needs the bounds.
-#[test]
 fn the_kernel_checks_the_order_of_a_signed_type() {
     accepted_over_the_library(
         "signed_order",
@@ -850,7 +845,6 @@ fn the_kernel_checks_the_order_of_a_signed_type() {
 /// of its type and is below one past the highest (`lang.md` 2.12). The
 /// kernel reads the `int_op` of each goal as the sum it names, over the
 /// two values and their hypotheses.
-#[test]
 fn the_kernel_checks_that_a_signed_sum_fits() {
     accepted_over_the_library(
         "signed_sum",
@@ -873,7 +867,6 @@ fn the_kernel_checks_that_a_signed_sum_fits() {
 /// (`lang.md` 3.1): rounded down on an unsigned type, towards zero on a
 /// signed one, and down again for a shift right. What a signed division
 /// owes is a hole of function type, decided under its parameter.
-#[test]
 fn the_kernel_checks_a_quotient_by_a_literal() {
     accepted_over_the_library(
         "quotients",
@@ -927,7 +920,6 @@ fn the_kernel_checks_a_quotient_by_a_literal() {
 /// A difference of two `u64` and then a sum with it: the sum owes that it
 /// fits, which the equation the difference left and the order of the two
 /// give. The kernel reads the problem and ends.
-#[test]
 fn the_kernel_checks_a_sum_with_a_difference() {
     accepted_over_the_library(
         "sum_with_difference",
@@ -948,7 +940,6 @@ fn the_kernel_checks_a_sum_with_a_difference() {
 /// the hypotheses the decided hole holds (`lang.md` 3.1): a division owes
 /// `NotZero`, and its parameter comes after the scope and after what the
 /// checker makes of the scope.
-#[test]
 fn the_kernel_reads_the_parameters_of_a_goal_after_the_hypotheses() {
     accepted_over_the_library(
         "parameters_of_a_goal",
@@ -969,7 +960,6 @@ fn the_kernel_reads_the_parameters_of_a_goal_after_the_hypotheses() {
 /// of the result, and the `_` of `any_bound` is decided one line before,
 /// under a scope with one name less: both prove `Lt(nat(i),
 /// length(items))`, and that is what closes `same`.
-#[test]
 fn the_kernel_reads_two_holes_of_one_goal_under_two_scopes_as_one_term() {
     accepted_over_the_library(
         "one_goal_two_scopes",
@@ -994,7 +984,6 @@ fn the_kernel_reads_two_holes_of_one_goal_under_two_scopes_as_one_term() {
 /// stated at `j` and the read is at `i`: its bound proves another fact, so
 /// nothing closes `same`, and the program is refused before the kernel is
 /// asked (LUS3002).
-#[test]
 fn two_holes_whose_goals_differ_close_nothing() {
     let codes = lus_testkit::with_big_stack(|| {
         codes_over_the_library(
@@ -1025,7 +1014,6 @@ fn two_holes_whose_goals_differ_close_nothing() {
 /// 3.1). The first read leaves a branch where `got` is the element it
 /// read, and the hypothesis of that branch has its type only there. The
 /// bound of the second read is decided under it.
-#[test]
 fn the_kernel_reads_the_goal_of_a_hole_under_what_a_match_refined() {
     accepted_over_the_library(
         "two_reads_one_access",
@@ -1068,7 +1056,6 @@ pub Stack = type (items: List(u64)) {
 /// The cut of the access to a `Stack` gives the access to its block, whose
 /// content is as long as the block only by `held.len_ok` and `held.cap_ok`
 /// (2.10): the kernel reads them through the path.
-#[test]
 fn the_kernel_reads_the_erased_fields_of_a_record_in_scope() {
     let size = format!(
         "{STACK}\n\
@@ -1094,7 +1081,6 @@ fn the_kernel_reads_the_erased_fields_of_a_record_in_scope() {
 /// in front of its statement, by name, as a statement of its own, under a
 /// path and in a branch, it ends at the `}` of its block, and an address of
 /// it may outlive the cell. Both checkers accept each.
-#[test]
 fn an_alloca_is_the_cell_of_a_local_that_ends_with_its_block() {
     accepted_over_the_library(
         "alloca_ends_with_its_block",
@@ -1129,7 +1115,6 @@ fn an_alloca_is_the_cell_of_a_local_that_ends_with_its_block() {
 
 /// The core of an `alloca` is the cell of a local of `Array(T, nat(count))`
 /// and its end, and no call of the extern (`lang.md` 4.2).
-#[test]
 fn the_core_of_an_alloca_is_a_cell_and_its_end() {
     let std = lus_testkit::repo_root().join("std");
     let dir = std::env::temp_dir().join(format!("lus_alloca_core_{}", std::process::id()));
@@ -1167,7 +1152,6 @@ fn the_core_of_an_alloca_is_a_cell_and_its_end() {
 /// An `alloca` in a loop body ends at the end of each turn, before
 /// `self(...)`, as the cell of any block of the body does, so the frame
 /// does not grow from turn to turn (`lang.md` 4.2).
-#[test]
 fn an_alloca_in_a_loop_body_ends_at_each_turn() {
     accepted_over_the_library(
         "alloca_in_a_loop_body",
@@ -1184,7 +1168,6 @@ fn an_alloca_in_a_loop_body_ends_at_each_turn() {
 /// The cell of an `alloca` ends as the cell of a local does: empty, it
 /// ends whatever its type, and holding a value that cannot be dropped it
 /// is LUS4006 (`lang.md` 2.10 and 4.2).
-#[test]
 fn the_cell_of_an_alloca_ends_under_the_rules_of_a_local() {
     accepted_over_the_library(
         "alloca_empty",
@@ -1213,7 +1196,6 @@ fn the_cell_of_an_alloca_ends_under_the_rules_of_a_local() {
 /// An array parameter is in hand in the body, and so full, also where the
 /// body calls itself: the self name of the definition binds nothing and
 /// is no binder of the scope (`lang.md` 2.10).
-#[test]
 fn an_array_parameter_is_in_hand_where_the_body_calls_itself() {
     accepted_over_the_library(
         "array_passed_to_self",
@@ -1227,7 +1209,6 @@ fn an_array_parameter_is_in_hand_where_the_body_calls_itself() {
 /// An array that is a state of a loop is in hand in the body, and its
 /// cells are read at an index there, though the measure of the loop is
 /// found only at the end of the definition (`lang.md` 2.10 and 2.14).
-#[test]
 fn an_array_state_of_a_loop_is_read_at_an_index() {
     accepted_over_the_library(
         "array_state_of_a_loop",
@@ -1253,7 +1234,6 @@ fn an_array_state_of_a_loop_is_read_at_an_index() {
 /// definition from the facts in scope (`lang.md` 2.10): the body of a
 /// function whose result is erased does not run, and its unknowns there
 /// are erased.
-#[test]
 fn a_list_given_for_an_array_in_an_erased_field_owes_its_length() {
     accepted_over_the_library(
         "list_for_an_array_in_a_constructor",
@@ -1277,7 +1257,6 @@ fn a_list_given_for_an_array_in_an_erased_field_owes_its_length() {
 /// the token is found, and stays decided when a later statement is
 /// elaborated again: a write at an index after the whole array was moved
 /// out goes back over what follows it (`lang.md` 3.1 and 4.6).
-#[test]
 fn a_write_at_an_index_after_a_move_out_keeps_the_proof_of_the_move_out() {
     accepted_over_the_library(
         "write_at_after_move_out",
@@ -1294,7 +1273,6 @@ fn a_write_at_an_index_after_a_move_out_keeps_the_proof_of_the_move_out() {
 /// A proof bound in a block is a hypothesis under the type its binding
 /// declares, and the kernel reads that type as the checker did, not the
 /// type of the value alone (`lang.md` section 3, "The locals").
-#[test]
 fn a_proof_bound_in_a_block_is_read_by_its_declared_type() {
     accepted_over_the_library(
         "proof_bound_in_a_block",
@@ -1310,7 +1288,6 @@ fn a_proof_bound_in_a_block_is_read_by_its_declared_type() {
 /// hand (rule 5 of `lang.md` 1.3, and 2.10): the cells of an array in it
 /// are not known full, whether the checker takes the value apart for a cut
 /// or the program matches on it.
-#[test]
 fn a_field_of_a_value_held_at_zero_is_not_in_hand() {
     let cut = lus_testkit::with_big_stack(|| {
         codes_over_the_library(
@@ -1346,7 +1323,6 @@ fn a_field_of_a_value_held_at_zero_is_not_in_hand() {
 /// A goal waits on an unknown only when it reads one: in itself, or in the
 /// type of a binder it mentions. A local whose type still holds an unknown
 /// holds back no goal that does not read it (`lang.md` 4.6).
-#[test]
 fn a_goal_waits_only_on_an_unknown_it_reads() {
     accepted_over_the_library(
         "goal_waits_on_what_it_reads",
@@ -1367,7 +1343,6 @@ fn a_goal_waits_only_on_an_unknown_it_reads() {
 /// as any array written out is, the list of the contents of its cells
 /// (`lang.md` 2.10 and 2.15): the cell of the local holds that list, which
 /// the kernel reads as the array.
-#[test]
 fn a_const_array_is_named_as_the_contents_of_its_cells() {
     accepted_over_the_library(
         "const_array_named",
@@ -1380,7 +1355,6 @@ fn a_const_array_is_named_as_the_contents_of_its_cells() {
 /// A `const` whose term is closed is computed where it stands, so a read
 /// of the local it fills knows its value there: the copy of the array and
 /// the read of a cell take it apart by that value (`lang.md` 2.10, 2.15).
-#[test]
 fn a_const_array_is_read_where_it_is_computed() {
     accepted_over_the_library(
         "const_array_read",
@@ -1398,7 +1372,6 @@ fn a_const_array_is_read_where_it_is_computed() {
 /// A function that gives nothing and takes no token is erased (`lang.md`
 /// 1.2). A call in its body that gives an array is a value of the array
 /// the binding declares, and not the list of its contents (`lang.md` 2.10).
-#[test]
 fn a_call_that_gives_an_array_in_an_erased_function_is_that_array() {
     accepted_over_the_library(
         "array_call_in_erased_function",
@@ -1412,7 +1385,6 @@ fn a_call_that_gives_an_array_in_an_erased_function_is_that_array() {
 /// (`lang.md` 2.15): `k = .Succ(k)` and a larger `T` are LUS6004 at the
 /// call, `k = k` is accepted by the checker and the kernel, and a key left
 /// out is not inferred.
-#[test]
 fn a_function_with_an_inferred_measure_passes_its_keys_unchanged() {
     let head = "Pair = type (T: * Type) { Pair(a: T, b: T) };\n\
                 f: function (T: * Type, x: u64, k: const Nat, v: T) -> T;\n\
@@ -1448,7 +1420,6 @@ fn a_function_with_an_inferred_measure_passes_its_keys_unchanged() {
 /// of its value (`lang.md` 4.6). The read of a row, of a cell of a row at an
 /// index that is not known, and of a field of a record in a cell each go
 /// through it.
-#[test]
 fn a_read_inside_a_cell_of_an_array_in_hand_opens_its_content() {
     accepted_over_the_library(
         "read_inside_a_cell_in_hand",
@@ -1467,7 +1438,6 @@ fn a_read_inside_a_cell_of_an_array_in_hand_opens_its_content() {
 /// before the split, which unsolves `p`: the part the split asks is written
 /// with what `p` was solved to, so the split is at 1/2 and the halves are
 /// joined back into the whole access the function gives.
-#[test]
 fn a_part_the_call_fixes_is_split_after_its_statement_is_undone() {
     accepted_over_the_library(
         "part_fixed_by_the_call",
@@ -1489,7 +1459,6 @@ fn a_part_the_call_fixes_is_split_after_its_statement_is_undone() {
 /// An index is a call of `std.memory`, so a file that writes one reaches
 /// that module with no import (`lang.md` 2.9). The edge puts none of its
 /// names in scope: `Ref` written in a type is still an unknown name.
-#[test]
 fn a_file_that_indexes_reaches_memory_with_no_name_in_scope() {
     accepted_over_the_library(
         "index_with_no_import",
@@ -1513,7 +1482,6 @@ fn a_file_that_indexes_reaches_memory_with_no_name_in_scope() {
 /// A range at an `at_offset`, cut by hand at `k`, is given back whole: the
 /// checker mends the two pieces at the range they were cut from, though no
 /// token covers the array around it (`lang.md` 4.6).
-#[test]
 fn a_range_based_at_an_offset_is_mended_where_it_is_asked() {
     accepted_over_the_library(
         "range_mended_at_an_offset",
@@ -1533,7 +1501,6 @@ fn a_range_based_at_an_offset_is_mended_where_it_is_asked() {
 /// and 1 where it is not: each side holds a value, so the read is full by
 /// cases, a `match` on the split with `.Full` in each branch (`lang.md`
 /// 3.1).
-#[test]
 fn a_read_whose_sides_hold_two_values_is_full() {
     accepted_over_the_library(
         "read_of_two_sides",
@@ -1557,7 +1524,6 @@ fn a_read_whose_sides_hold_two_values_is_full() {
 /// beside them: the steps of the contents read those bounds as the
 /// hypotheses of a hole are read, through the fields (`lang.md` 3.1), and
 /// the read at `a.i` holds on both sides of `Eq(a.i, b.i)`.
-#[test]
 fn a_bound_in_a_field_is_a_fact_of_the_steps_of_the_contents() {
     accepted_over_the_library(
         "bound_in_a_field",
@@ -1581,7 +1547,6 @@ fn a_bound_in_a_field_is_a_fact_of_the_steps_of_the_contents() {
 /// inside one of its cells: the cell still holds the value the content was
 /// brought to, so the mend gives the content as it was cut, whether the
 /// content was a value in hand or `contents(items)` (`lang.md` 2.10, 4.6).
-#[test]
 fn an_array_read_inside_a_cell_is_given_back_as_it_was() {
     accepted_over_the_library(
         "read_inside_a_cell_given_back",
@@ -1610,7 +1575,6 @@ fn an_array_read_inside_a_cell_is_given_back_as_it_was() {
 /// The default of a binder goes in where the statement of its call ends,
 /// after the hypothesis that answers a proposition of the call fixed the
 /// binder: `k` makes `n` 5, and the default 0 is not taken (`lang.md` 2.3).
-#[test]
 fn a_hypothesis_fixes_a_binder_before_its_default() {
     accepted_over_the_library(
         "hypothesis_before_default",
@@ -1623,7 +1587,6 @@ fn a_hypothesis_fixes_a_binder_before_its_default() {
 /// A token whose type is stuck on an unknown is asked after the
 /// propositions of its call: `s` fixes `b`, and `held` is then `Unit`
 /// (`lang.md` 2.3).
-#[test]
 fn a_token_stuck_on_an_unknown_waits_for_the_propositions() {
     accepted_over_the_library(
         "token_after_propositions",
@@ -1638,7 +1601,6 @@ fn a_token_stuck_on_an_unknown_waits_for_the_propositions() {
 /// after the record cut by a write is mended where the access is asked: the
 /// mend compares the cells with what the call writes, not with what an
 /// undone reading of it solved (`lang.md` 2.10).
-#[test]
 fn a_content_written_in_the_call_mends_the_record_it_asks() {
     accepted_over_the_library(
         "content_written_in_the_call",
@@ -1655,7 +1617,6 @@ fn a_content_written_in_the_call_mends_the_record_it_asks() {
 /// The body of a function that calls itself is a function's body when the
 /// checker reads it with a fuel: a call in it that binds in front of its
 /// statement stands in code, not at the top level (`lang.md` 2.2 and 2.14).
-#[test]
 fn a_call_in_the_body_of_a_recursive_function_stands_in_code() {
     accepted_over_the_library(
         "call_in_a_recursive_body",
@@ -1667,4 +1628,305 @@ fn a_call_in_the_body_of_a_recursive_function_stands_in_code() {
          \x20   last(values)\n\
          };\n",
     );
+}
+
+/// A member of a cycle of forward declarations that turns out an action
+/// makes the run again, wherever the definition that read it as no action
+/// was declared: here `mid` is declared before `later` and defined after
+/// it, so its calls of `later` are bound in front of their statements
+/// (rule 6 of `lang.md` 1.3, 2.7), for either order of the declarations.
+fn a_late_action_is_seen_by_a_member_declared_before_it() {
+    let body = "extern Token: tracked Type;\n\
+                extern make: tracked function () -> (token: Token);\n\
+                extern spend: function (token: Token, x: u64) -> u64;\n\
+                pair = function (a: u64, b: u64) -> u64 { a };\n";
+    let calls = "mid = function (x: u64) -> u64 {\n\
+                 \x20   y = pair(a = later(x), b = later(x));\n\
+                 \x20   match later(x = y) == 0 { .Yes { 1 } .No { 2 } }\n\
+                 };\n\
+                 later = function (x: u64) -> u64 { spend(x, token = make().token) };\n";
+    let first: &'static str = Box::leak(
+        format!("{body}mid: function (x: u64) -> u64;\nlater: function (x: u64) -> u64;\n{calls}")
+            .into_boxed_str(),
+    );
+    let second: &'static str = Box::leak(
+        format!("{body}later: function (x: u64) -> u64;\nmid: function (x: u64) -> u64;\n{calls}")
+            .into_boxed_str(),
+    );
+    accepted_over_the_library("late_action_declared_after", first);
+    accepted_over_the_library("late_action_declared_before", second);
+}
+
+/// The length of an erased array is known in a file that imports nothing:
+/// `array_len` is in the prelude with `Array` (`lang.md` 2.10).
+fn the_length_of_an_erased_array_is_known_with_no_import() {
+    accepted_over_the_library(
+        "array_length_with_no_import",
+        "joined = function (n: Nat, cells: 0 Array(u64, n), m: Nat, a: 0 Array(u64, m)) -> Unit {\n\
+         \x20   b: 0 Array(u64, add(n, m)) = append(cells, a);\n\
+         \x20   .Unit\n\
+         };\n",
+    );
+}
+
+/// Every binder of an erased function is held at `0`, so an array there is
+/// the list of its contents, written `0` or not, and it has no cell
+/// (`lang.md` 1.2 and 2.10).
+fn an_array_in_an_erased_function_is_a_list_and_no_cell() {
+    accepted_over_the_library(
+        "array_in_an_erased_function",
+        "(Ref) = std.memory;\n\
+         local = function () -> Unit {\n\
+         \x20   x: Array(u64, 2) = [1, 2];\n\
+         \x20   same: Eq(contents([1, 2], T = u64), x) = .Refl;\n\
+         \x20   .Unit\n\
+         };\n\
+         param = function (x: Array(u64, 2), given: Eq(x, [1, 2]))\n\
+         \x20   -> Eq(contents([1, 2], T = u64), x) {\n\
+         \x20   .Refl = given;\n\
+         \x20   .Refl\n\
+         };\n",
+    );
+}
+
+/// One test for each run of the corpus, named
+/// `the_kernel_refuses_nothing_the_checker_accepts::<run>`, beside the tests
+/// of their own.
+fn main() {
+    let mut trials = vec![
+        support::plain(
+            "the_kernel_refuses_nothing_the_checker_accepts",
+            the_kernel_refuses_nothing_the_checker_accepts,
+        ),
+        support::plain(
+            "every_case_that_waits_is_a_case_of_holes_ok",
+            every_case_that_waits_is_a_case_of_holes_ok,
+        ),
+        support::plain(
+            "the_kernel_has_a_lap_of_its_own_and_the_library_checks_within_its_budget",
+            the_kernel_has_a_lap_of_its_own_and_the_library_checks_within_its_budget,
+        ),
+        support::plain(
+            "the_kernel_reads_a_mark_at_each_instance",
+            the_kernel_reads_a_mark_at_each_instance,
+        ),
+        support::plain(
+            "the_kernel_checks_a_match_on_a_call_branch_by_branch",
+            the_kernel_checks_a_match_on_a_call_branch_by_branch,
+        ),
+        support::plain(
+            "the_kernel_checks_a_hole_of_objective",
+            the_kernel_checks_a_hole_of_objective,
+        ),
+        support::plain(
+            "the_kernel_checks_a_hole_on_depth",
+            the_kernel_checks_a_hole_on_depth,
+        ),
+        support::plain(
+            "the_kernel_checks_the_depth_of_a_type_that_holds_itself",
+            the_kernel_checks_the_depth_of_a_type_that_holds_itself,
+        ),
+        support::plain(
+            "the_kernel_admits_what_stands_while_an_atomic_invariant_is_open",
+            the_kernel_admits_what_stands_while_an_atomic_invariant_is_open,
+        ),
+        support::plain(
+            "the_kernel_lets_main_leave_the_root_mask_of_the_first_thread",
+            the_kernel_lets_main_leave_the_root_mask_of_the_first_thread,
+        ),
+        support::plain(
+            "the_kernel_checks_three_hundred_holes_of_one_function",
+            the_kernel_checks_three_hundred_holes_of_one_function,
+        ),
+        support::plain(
+            "the_kernel_reads_nat_and_int_of_a_literal",
+            the_kernel_reads_nat_and_int_of_a_literal,
+        ),
+        support::plain(
+            "the_kernel_computes_closed_numbers_in_binary",
+            the_kernel_computes_closed_numbers_in_binary,
+        ),
+        support::plain(
+            "the_kernel_takes_the_branch_of_a_comparison_of_two_literals",
+            the_kernel_takes_the_branch_of_a_comparison_of_two_literals,
+        ),
+        support::plain(
+            "the_kernel_reduces_an_operation_on_two_literals",
+            the_kernel_reduces_an_operation_on_two_literals,
+        ),
+        support::plain(
+            "the_kernel_takes_the_branch_of_a_checked_form_on_two_literals",
+            the_kernel_takes_the_branch_of_a_checked_form_on_two_literals,
+        ),
+        support::plain(
+            "the_kernel_names_a_literal_through_its_cast",
+            the_kernel_names_a_literal_through_its_cast,
+        ),
+        support::plain(
+            "the_kernel_checks_that_a_sum_fits_at_every_width",
+            the_kernel_checks_that_a_sum_fits_at_every_width,
+        ),
+        support::plain(
+            "the_kernel_checks_the_order_of_a_signed_type",
+            the_kernel_checks_the_order_of_a_signed_type,
+        ),
+        support::plain(
+            "the_kernel_checks_that_a_signed_sum_fits",
+            the_kernel_checks_that_a_signed_sum_fits,
+        ),
+        support::plain(
+            "the_kernel_checks_a_quotient_by_a_literal",
+            the_kernel_checks_a_quotient_by_a_literal,
+        ),
+        support::plain(
+            "the_kernel_checks_a_sum_with_a_difference",
+            the_kernel_checks_a_sum_with_a_difference,
+        ),
+        support::plain(
+            "the_kernel_reads_the_parameters_of_a_goal_after_the_hypotheses",
+            the_kernel_reads_the_parameters_of_a_goal_after_the_hypotheses,
+        ),
+        support::plain(
+            "the_kernel_reads_two_holes_of_one_goal_under_two_scopes_as_one_term",
+            the_kernel_reads_two_holes_of_one_goal_under_two_scopes_as_one_term,
+        ),
+        support::plain(
+            "two_holes_whose_goals_differ_close_nothing",
+            two_holes_whose_goals_differ_close_nothing,
+        ),
+        support::plain(
+            "the_kernel_reads_the_goal_of_a_hole_under_what_a_match_refined",
+            the_kernel_reads_the_goal_of_a_hole_under_what_a_match_refined,
+        ),
+        support::plain(
+            "the_kernel_reads_the_erased_fields_of_a_record_in_scope",
+            the_kernel_reads_the_erased_fields_of_a_record_in_scope,
+        ),
+        support::plain(
+            "an_alloca_is_the_cell_of_a_local_that_ends_with_its_block",
+            an_alloca_is_the_cell_of_a_local_that_ends_with_its_block,
+        ),
+        support::plain(
+            "the_core_of_an_alloca_is_a_cell_and_its_end",
+            the_core_of_an_alloca_is_a_cell_and_its_end,
+        ),
+        support::plain(
+            "an_alloca_in_a_loop_body_ends_at_each_turn",
+            an_alloca_in_a_loop_body_ends_at_each_turn,
+        ),
+        support::plain(
+            "the_cell_of_an_alloca_ends_under_the_rules_of_a_local",
+            the_cell_of_an_alloca_ends_under_the_rules_of_a_local,
+        ),
+        support::plain(
+            "an_array_parameter_is_in_hand_where_the_body_calls_itself",
+            an_array_parameter_is_in_hand_where_the_body_calls_itself,
+        ),
+        support::plain(
+            "an_array_state_of_a_loop_is_read_at_an_index",
+            an_array_state_of_a_loop_is_read_at_an_index,
+        ),
+        support::plain(
+            "a_list_given_for_an_array_in_an_erased_field_owes_its_length",
+            a_list_given_for_an_array_in_an_erased_field_owes_its_length,
+        ),
+        support::plain(
+            "a_write_at_an_index_after_a_move_out_keeps_the_proof_of_the_move_out",
+            a_write_at_an_index_after_a_move_out_keeps_the_proof_of_the_move_out,
+        ),
+        support::plain(
+            "a_proof_bound_in_a_block_is_read_by_its_declared_type",
+            a_proof_bound_in_a_block_is_read_by_its_declared_type,
+        ),
+        support::plain(
+            "a_field_of_a_value_held_at_zero_is_not_in_hand",
+            a_field_of_a_value_held_at_zero_is_not_in_hand,
+        ),
+        support::plain(
+            "a_goal_waits_only_on_an_unknown_it_reads",
+            a_goal_waits_only_on_an_unknown_it_reads,
+        ),
+        support::plain(
+            "a_const_array_is_named_as_the_contents_of_its_cells",
+            a_const_array_is_named_as_the_contents_of_its_cells,
+        ),
+        support::plain(
+            "a_const_array_is_read_where_it_is_computed",
+            a_const_array_is_read_where_it_is_computed,
+        ),
+        support::plain(
+            "a_call_that_gives_an_array_in_an_erased_function_is_that_array",
+            a_call_that_gives_an_array_in_an_erased_function_is_that_array,
+        ),
+        support::plain(
+            "a_function_with_an_inferred_measure_passes_its_keys_unchanged",
+            a_function_with_an_inferred_measure_passes_its_keys_unchanged,
+        ),
+        support::plain(
+            "a_read_inside_a_cell_of_an_array_in_hand_opens_its_content",
+            a_read_inside_a_cell_of_an_array_in_hand_opens_its_content,
+        ),
+        support::plain(
+            "a_part_the_call_fixes_is_split_after_its_statement_is_undone",
+            a_part_the_call_fixes_is_split_after_its_statement_is_undone,
+        ),
+        support::plain(
+            "a_file_that_indexes_reaches_memory_with_no_name_in_scope",
+            a_file_that_indexes_reaches_memory_with_no_name_in_scope,
+        ),
+        support::plain(
+            "a_range_based_at_an_offset_is_mended_where_it_is_asked",
+            a_range_based_at_an_offset_is_mended_where_it_is_asked,
+        ),
+        support::plain(
+            "a_read_whose_sides_hold_two_values_is_full",
+            a_read_whose_sides_hold_two_values_is_full,
+        ),
+        support::plain(
+            "a_bound_in_a_field_is_a_fact_of_the_steps_of_the_contents",
+            a_bound_in_a_field_is_a_fact_of_the_steps_of_the_contents,
+        ),
+        support::plain(
+            "an_array_read_inside_a_cell_is_given_back_as_it_was",
+            an_array_read_inside_a_cell_is_given_back_as_it_was,
+        ),
+        support::plain(
+            "a_hypothesis_fixes_a_binder_before_its_default",
+            a_hypothesis_fixes_a_binder_before_its_default,
+        ),
+        support::plain(
+            "a_token_stuck_on_an_unknown_waits_for_the_propositions",
+            a_token_stuck_on_an_unknown_waits_for_the_propositions,
+        ),
+        support::plain(
+            "a_content_written_in_the_call_mends_the_record_it_asks",
+            a_content_written_in_the_call_mends_the_record_it_asks,
+        ),
+        support::plain(
+            "a_call_in_the_body_of_a_recursive_function_stands_in_code",
+            a_call_in_the_body_of_a_recursive_function_stands_in_code,
+        ),
+        support::plain(
+            "a_late_action_is_seen_by_a_member_declared_before_it",
+            a_late_action_is_seen_by_a_member_declared_before_it,
+        ),
+        support::plain(
+            "the_length_of_an_erased_array_is_known_with_no_import",
+            the_length_of_an_erased_array_is_known_with_no_import,
+        ),
+        support::plain(
+            "an_array_in_an_erased_function_is_a_list_and_no_cell",
+            an_array_in_an_erased_function_is_a_list_and_no_cell,
+        ),
+    ];
+    let runs = corpus()
+        .into_iter()
+        .map(|(run, waits)| (run.name.clone(), (run, waits)))
+        .collect();
+    trials.extend(support::each(
+        "the_kernel_refuses_nothing_the_checker_accepts",
+        runs,
+        refuses_nothing_the_checker_accepts,
+    ));
+    support::run(trials)
 }

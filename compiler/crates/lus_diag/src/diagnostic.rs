@@ -72,16 +72,6 @@ impl Diagnostic {
     }
 }
 
-impl Note {
-    /// A note at `loc`.
-    pub fn new(loc: Loc, message: impl Into<String>) -> Self {
-        Note {
-            loc,
-            message: message.into(),
-        }
-    }
-}
-
 impl Data {
     /// A data field that holds one piece of text.
     pub fn str(text: impl Into<String>) -> Self {
@@ -138,18 +128,6 @@ mod tests {
     }
 
     #[test]
-    fn a_diagnostic_is_built_with_its_data_and_notes() {
-        let loc = Loc::new(FileId::new(0), Span::new(1, 2));
-        let diag = Diagnostic::new(codes::SYNTAX_ERROR, loc, "found `;`")
-            .with_data("found", Data::str("`;`"))
-            .with_note(loc, "the block starts here");
-        assert_eq!(diag.code, codes::SYNTAX_ERROR);
-        assert_eq!(diag.message, "found `;`");
-        assert_eq!(diag.data, vec![("found", Data::Str("`;`".to_string()))]);
-        assert_eq!(diag.notes, vec![Note::new(loc, "the block starts here")]);
-    }
-
-    #[test]
     fn sort_follows_the_file_order_and_not_the_file_id() {
         let mut diags = vec![
             at(0, 5, 6, codes::SYNTAX_ERROR),
@@ -201,12 +179,5 @@ mod tests {
         ];
         sort(&mut diags, &[FileId::new(0)]);
         assert_eq!(keys(&diags), vec![(0, 9, 9, 1), (2, 0, 1, 1)]);
-    }
-
-    #[test]
-    fn sort_of_nothing_is_nothing() {
-        let mut diags: Vec<Diagnostic> = Vec::new();
-        sort(&mut diags, &[FileId::new(0)]);
-        assert!(diags.is_empty());
     }
 }

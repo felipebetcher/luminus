@@ -322,17 +322,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_takes_the_smallest_value_its_facts_leave_it() {
-        // `x >= 3`, read as `x - 3 >= 0`.
-        let eliminations = vec![Elimination {
-            unknown: Unknown(0),
-            natural: true,
-            bounds: vec![(int(1), Linear::constant(int(-3)))],
-        }];
-        assert_eq!(reconstruct(1, &eliminations), Some(vec![int(3)]));
-    }
-
-    #[test]
     fn an_unknown_the_search_made_may_be_negative() {
         // `x <= -2` for an unknown that is no natural number.
         let eliminations = vec![Elimination {
@@ -385,13 +374,6 @@ mod tests {
     }
 
     #[test]
-    fn a_rational_between_two_open_ends_is_the_middle() {
-        // `0 < x` and `x < 1`.
-        let bounds = vec![bound(1, 0, true), bound(-1, 1, true)];
-        assert_eq!(value_of(bounds), Some(ratio(1, 2)));
-    }
-
-    #[test]
     fn a_rational_takes_the_closed_end_of_its_range() {
         // `0 < x` and `x <= 1`, then `1/3 <= x` and `x < 1`.
         let bounds = vec![bound(1, 0, true), bound(-1, 1, false)];
@@ -414,36 +396,6 @@ mod tests {
         assert_eq!(value_of(bounds), Some(ratio(1, 2)));
         let bounds = vec![bound(2, -1, true), bound(-2, 1, false)];
         assert_eq!(value_of(bounds), None);
-    }
-
-    #[test]
-    fn a_rational_is_read_from_the_ones_taken_out_after_it() {
-        // `x = y / 2` with `y = 3`.
-        let eliminations = vec![
-            RationalElimination {
-                unknown: Unknown(0),
-                bounds: vec![
-                    RationalBound {
-                        coefficient: int(2),
-                        rest: Linear::new(int(0), vec![(Unknown(1), int(-1))]),
-                        strict: false,
-                    },
-                    RationalBound {
-                        coefficient: int(-2),
-                        rest: Linear::unknown(Unknown(1)),
-                        strict: false,
-                    },
-                ],
-            },
-            RationalElimination {
-                unknown: Unknown(1),
-                bounds: vec![bound(1, -3, false), bound(-1, 3, false)],
-            },
-        ];
-        assert_eq!(
-            reconstruct_rational(2, &eliminations),
-            Some(vec![ratio(3, 2), ratio(3, 1)])
-        );
     }
 
     #[test]

@@ -19,7 +19,7 @@
 //                          backend's table
 //   a tracked function     a move of the checker, or a fact it states: it takes
 //                          tokens and gives tokens, and is no code
-//   an erased function     at_cell, at_offset, array_len, size, align, the
+//   an erased function     at_cell, at_offset, size, align, the
 //                          laws of addresses and the functions of Part: named
 //                          in types and in proofs only
 //   a type                 Ref is one word; Access, Shell, Alloc and Heap are
@@ -270,16 +270,6 @@ pub extern set: function (
     access: Access(at, content),
     value: T,
 ) -> (access: Access(at, value));
-
-// The content of an array Array(T, n) is n cells long. It is the one equation
-// of an array the checker takes on trust (lang.md 2.10). `a` is erased, so it
-// is the content of the array, a List(Content(T)).
-//
-// So a binder that stands for the content of an array is written as an erased
-// array, `cells: 0 Array(T, n)`, and never as a bare list: its length is then
-// known to be `n`. A list given where the content of an Array(T, n) is
-// expected owes that its length is `n`, which the checker decides.
-pub extern array_len: function (T: 1 Type, n: Nat, a: 0 Array(T, n)) -> Eq(length(a), n);
 
 // The same four at an index: `x[i]` where a value is expected, and
 // `mut x[i] = e;`. Each takes the access to the array, owes `inside`, and

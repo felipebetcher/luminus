@@ -153,7 +153,10 @@ pub fn content_of_array(ctx: &mut Ctx, expected: &Value) -> Elab<Option<(Value, 
 
 /// `List(Content(T))` for an erased value of type `Array(T, n)` that is
 /// given where no array is asked: it is the list of the contents of its
-/// cells there (`lang.md` 2.10). A local that runs is no list.
+/// cells there (`lang.md` 2.10). A local the program has in hand is no list.
+/// That is the class it is held at, not the mark it is written with: every
+/// binder of an erased function is held at `0`, marked or not (`lang.md`
+/// 1.2).
 pub fn array_as_content(ctx: &mut Ctx, term: TermId, found: &Value) -> Elab<Option<Value>> {
     if !ctx.stands_erased() {
         return Ok(None);
@@ -164,7 +167,7 @@ pub fn array_as_content(ctx: &mut Ctx, term: TermId, found: &Value) -> Elab<Opti
     if let Some(Term::Var(index)) = ctx.cx().store().term(term)
         && let Some(level) = ctx.depth().0.checked_sub(index.0 + 1)
         && let Some(local) = ctx.local_at(Lvl(level))
-        && local.mark != Some(Mark::Erased)
+        && local.in_hand
     {
         return Ok(None);
     }
@@ -238,16 +241,19 @@ pub fn has_the_length(
         return Ok(Length::Held);
     }
     let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
-    let goal = Value::TypeCon(eq, Rc::from(vec![nat.clone(), long, len.clone()]));
+    let goal = Value::TypeCon(eq, Rc::from(vec![nat.clone(), long.clone(), len.clone()]));
     Ok(match ctx.ask(&goal, origin)? {
         Asked::Proved(proof) => Length::Proved(proof),
         // The error states the length as it was read, which is what the
-        // steps of the contents made of the list.
+        // steps of the contents made of the list. Where that reading is the
+        // length owed, the steps knew more than the goal did, so the error
+        // states the length of the goal that failed, not one that holds.
         Asked::Refuted(error) => {
             let read_goal = Value::TypeCon(eq, Rc::from(vec![nat, read.clone(), len.clone()]));
             match ctx.ask(&read_goal, origin)? {
                 Asked::Refuted(shown) => Length::Owed(read, shown),
-                Asked::Proved(_) | Asked::Waits(_) => Length::Owed(read, error),
+                Asked::Proved(_) => Length::Owed(long, error),
+                Asked::Waits(_) => Length::Owed(read, error),
             }
         }
         Asked::Waits(_) => Length::Unknown,
@@ -787,7 +793,9 @@ pub fn with_cells(
     origin: Origin,
     body: Rest<'_>,
 ) -> Elab<TermId> {
-    if !addresses_are_values(ctx) || ctx.position() != Position::Runtime {
+    // An erased function runs nothing, and holds every binder at `0`: none
+    // is a place, so none has a cell (`lang.md` 1.2 and 2.10).
+    if !addresses_are_values(ctx) || ctx.position() != Position::Runtime || ctx.stands_erased() {
         return body(ctx);
     }
     let mut found = Vec::new();
@@ -2293,7 +2301,9 @@ fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin, wait: bool) -> Elab
     // A list given for an array carries the proof of its length, and is the
     // list wherever it is read (`lang.md` 2.10): the steps of 3.1 read the
     // list. `Filled` is asked at the type of the array, which `held` names.
-    let cells = &ctx.force(cells)?;
+    // A constant is read by its name, a value in hand, and not unfolded.
+    let cells =
+        &lus_core::eval::force_at_with(ctx.cx(), cells.clone(), 0, lus_core::eval::Unfolding::No)?;
     let Some(array) = type_of_value(ctx, cells) else {
         return Ok(None);
     };
@@ -2755,15 +2765,12 @@ pub fn write_statement(
                     None => None,
                 };
                 let content = held.and_then(|args| args.get(2).cloned());
-                // A cell whose bytes are held is written over them: a
-                // write reads no byte, so they are forgotten, whatever they
-                // are (`lang.md` 4.6).
-                let over_bytes = match (&content, builtins.bytes_of) {
-                    (None, Some(bytes_of)) => {
-                        let raw = applied(ctx, bytes_of, vec![place.cell.clone(), at.clone()])?;
-                        crate::tokens::token_at(ctx, access, &raw, origin)?.is_some()
-                    }
-                    _ => false,
+                // A cell whose bytes are held, whole or as pieces, is
+                // written over them: a write reads no byte, so they are
+                // forgotten, whatever they are (`lang.md` 4.6).
+                let over_bytes = match &content {
+                    None => crate::moves::bytes_held(ctx, &place.cell, &at)?,
+                    Some(_) => false,
                 };
                 let empty = match &content {
                     Some(content) => is_uninit(ctx, content)?,
@@ -3223,6 +3230,7 @@ fn bind_address(
 ) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(expr);
     with_place(ctx, inner, Some(expected), &mut |ctx, place| {
+        field_has_a_cell(ctx, expr, &place)?;
         materialized(ctx, place, origin, Some(expected), &mut |ctx, place| {
             let here = ctx.locals_len();
             let name = ctx.made_name(&format!("{}.ref", place.text));
@@ -3243,6 +3251,31 @@ fn bind_address(
             ))
         })
     })
+}
+
+/// LUS2038 where `place` is a field that occupies no cell: an erased field
+/// and a token have no address, since a path to one is a projection of the
+/// content (`lang.md` 2.10). The core's rule for the address of a field
+/// says which fields those are.
+fn field_has_a_cell(ctx: &mut Ctx, expr: ExprId, place: &Place) -> Elab<()> {
+    let form = match ctx.cx().store().term(place.at) {
+        Some(Term::Form(form)) => ctx.cx().store().form(form),
+        _ => None,
+    };
+    let Some(form @ Form::Field(..)) = form else {
+        return Ok(());
+    };
+    match form_judged(ctx, form)? {
+        Err(why) if why.code() == lus_core::check::CheckCode::NoPlace => Err(ElabError::of(
+            Diagnostic::new(
+                codes::REF_OF_NO_PLACE,
+                ctx.expr_loc(expr),
+                format!("`{}`: {}", place.text, why.text()),
+            )
+            .with_data("what", Data::str(place.text.clone())),
+        )),
+        _ => Ok(()),
+    }
 }
 
 // ---- where nothing is bound ------------------------------------------------------------
@@ -3339,6 +3372,7 @@ fn address_of_place(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId,
                 "the address of an element where no statement stands in front of it",
             ));
         }
+        field_has_a_cell(ctx, expr, &place)?;
         found = Some(place.at_ty.clone());
         Ok(place.at)
     })?;

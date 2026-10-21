@@ -12,8 +12,13 @@ workspace = true
 lus_core = { workspace = true }
 
 [dev-dependencies]
+libtest-mimic = { workspace = true }
 # The tests build core terms by hand, which the `testing` feature opens.
 lus_core = { workspace = true, features = ["testing"] }
 # The tests elaborate the library and the examples, as `lus check` does.
 lus_elab = { workspace = true }
 lus_testkit = { workspace = true }
+
+[[test]]
+name = "run"
+harness = false

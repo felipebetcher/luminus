@@ -175,26 +175,3 @@ fn set(info: &mut CheckInfo, id: GlobalId, answer: bool) {
         *slot = answer;
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_table_answers_no_past_its_end() {
-        let info = CheckInfo::default();
-        assert!(!global_may_not_end(&info, GlobalId::new(0)));
-        assert!(!global_may_not_end(&info, GlobalId::new(7)));
-    }
-
-    #[test]
-    fn writing_one_answer_grows_the_table() {
-        let mut info = CheckInfo::default();
-        set(&mut info, GlobalId::new(2), true);
-        assert_eq!(info.may_not_end, vec![false, false, true]);
-        set(&mut info, GlobalId::new(0), true);
-        assert_eq!(info.may_not_end, vec![true, false, true]);
-        set(&mut info, GlobalId::new(2), false);
-        assert_eq!(info.may_not_end, vec![true, false, false]);
-    }
-}

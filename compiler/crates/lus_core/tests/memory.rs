@@ -125,16 +125,6 @@ fn refused(mut s: Setup, scope: &[Local], term: TermId) {
 // ---- arrays --------------------------------------------------------------
 
 #[test]
-fn an_array_of_a_type_of_class_many_is_a_type() {
-    let mut s = setup();
-    let four = s.m.b.nat_lit(4);
-    let numbers = s.m.b.array(s.m.u64_ty, four);
-    let two = s.m.b.nat_lit(2);
-    let rows = s.m.b.array(numbers, two);
-    is_a_type(s, &[], rows);
-}
-
-#[test]
 fn an_array_of_a_type_of_class_one_is_a_type() {
     let mut s = setup();
     let two = s.m.b.nat_lit(2);

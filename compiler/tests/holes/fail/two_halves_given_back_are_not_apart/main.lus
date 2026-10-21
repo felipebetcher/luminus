@@ -1,0 +1,10 @@
+// Two halves sum to 1, not above, so `apart` is not decided and is not
+// stated: the two may be halves of one cell (lang.md 4.6). Nothing says
+// that the addresses differ.
+
+(Ref, Access) = std.memory;
+
+both = function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64,
+                 left: Access(a, x, 1/2), right: Access(b, y, 1/2))
+    -> (left, right, apart: Not(Eq(a, b))) {   //~ ERROR LUS3002
+};

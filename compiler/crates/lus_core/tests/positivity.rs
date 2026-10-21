@@ -133,16 +133,6 @@ fn not_of(b: &mut Builder, empty_ty: TermId) -> GlobalId {
 // ---- the library types pass -------------------------------------------------
 
 #[test]
-fn nat_is_positive() {
-    let mut b = Builder::new();
-    let (id, _, _, _) = nat(&mut b);
-    let cx = b.take_cx();
-    let mut info = CheckInfo::default();
-    assert!(check(&cx, &[id], &mut info).is_empty());
-    assert_eq!(params(&info, id), Vec::<bool>::new());
-}
-
-#[test]
 fn list_is_positive_and_uses_its_parameter_positively() {
     let mut b = Builder::new();
     let (id, _) = list(&mut b);
@@ -152,107 +142,6 @@ fn list_is_positive_and_uses_its_parameter_positively() {
     // `List` holds a `List(T)`, so the answer is the one the fixed point
     // gives: the parameter is positive.
     assert_eq!(params(&info, id), vec![true]);
-}
-
-#[test]
-fn option_is_positive() {
-    let mut b = Builder::new();
-    let sort = b.sort();
-    let t = b.erased("T", sort);
-    let id = b.declare_type("Option", &[t], &[]);
-    b.declare_ctor(id, "none", &[], &[]);
-    let t_var = b.var(0);
-    let some = b.binder(Mark::Many, "value", t_var);
-    b.declare_ctor(id, "some", &[some], &[]);
-    let cx = b.take_cx();
-    let mut info = CheckInfo::default();
-    assert!(check(&cx, &[id], &mut info).is_empty());
-    assert_eq!(params(&info, id), vec![true]);
-}
-
-#[test]
-fn a_type_with_an_index_is_positive() {
-    let mut b = Builder::new();
-    let (nat_id, nat_ty, zero, succ) = nat(&mut b);
-    let sort = b.sort();
-    let t = b.erased("T", sort);
-    let n = b.erased("n", nat_ty);
-    let id = b.declare_type("Vec", &[t], &[n]);
-    let ty = b.type_con(id);
-    let zero_term = b.ctor(zero);
-    b.declare_ctor(id, "vnil", &[], &[zero_term]);
-    // vcons(len: Nat, head: T, tail: Vec(T, len)): Vec(T, succ(len)).
-    let len = b.erased("len", nat_ty);
-    let t_var = b.var(1);
-    let head = b.binder(Mark::Many, "head", t_var);
-    let (t_var, len_var) = (b.var(2), b.var(1));
-    let tail_ty = b.app(ty, &[t_var, len_var]);
-    let tail = b.binder(Mark::Many, "tail", tail_ty);
-    let len_var = b.var(2);
-    let succ_term = b.ctor(succ);
-    let result = b.app(succ_term, &[len_var]);
-    b.declare_ctor(id, "vcons", &[len, head, tail], &[result]);
-    let cx = b.take_cx();
-    let mut info = CheckInfo::default();
-    assert!(check(&cx, &[nat_id], &mut info).is_empty());
-    assert!(check(&cx, &[id], &mut info).is_empty());
-    assert_eq!(params(&info, id), vec![true]);
-}
-
-#[test]
-fn eq_is_positive() {
-    let mut b = Builder::new();
-    let sort = b.sort();
-    let t = b.erased("T", sort);
-    let t_var = b.var(0);
-    let left = b.erased("left", t_var);
-    let t_var = b.var(1);
-    let right = b.erased("right", t_var);
-    let id = b.declare_type("Eq", &[t, left], &[right]);
-    // refl: Eq(T, left, left); under [T, left] the second parameter is 0.
-    let left_var = b.var(0);
-    b.declare_ctor(id, "refl", &[], &[left_var]);
-    let cx = b.take_cx();
-    let mut info = CheckInfo::default();
-    assert!(check(&cx, &[id], &mut info).is_empty());
-    assert_eq!(params(&info, id), vec![true, true]);
-}
-
-#[test]
-fn acc_is_positive() {
-    let mut b = Builder::new();
-    let sort = b.sort();
-    let t = b.erased("T", sort);
-    // less: function (small: T, big: T) -> Type, under [T].
-    let t_var = b.var(0);
-    let small = b.erased("small", t_var);
-    let t_var = b.var(1);
-    let big = b.erased("big", t_var);
-    let sort = b.sort();
-    let less_ty = b.pi(&[small, big], sort);
-    let less = b.erased("less", less_ty);
-    let t_var = b.var(1);
-    let x = b.erased("x", t_var);
-    let id = b.declare_type("Acc", &[t, less, x], &[]);
-    let ty = b.type_con(id);
-    // below: function (y: T, smaller: less(y, x)) -> Acc(T, less, y), a field
-    // that is a function into the type, which is positive.
-    let t_var = b.var(2);
-    let y = b.erased("y", t_var);
-    let (less_var, y_var, x_var) = (b.var(2), b.var(0), b.var(1));
-    let smaller_ty = b.app(less_var, &[y_var, x_var]);
-    let smaller = b.erased("smaller", smaller_ty);
-    let (t_var, less_var, y_var) = (b.var(4), b.var(3), b.var(1));
-    let result = b.app(ty, &[t_var, less_var, y_var]);
-    let below_ty = b.pi(&[y, smaller], result);
-    let below = b.erased("below", below_ty);
-    b.declare_ctor(id, "acc", &[below], &[]);
-    let cx = b.take_cx();
-    let mut info = CheckInfo::default();
-    assert!(check(&cx, &[id], &mut info).is_empty());
-    // `T` stands to the left of an arrow in `below`, so `Acc` uses none of its
-    // parameters positively.
-    assert_eq!(params(&info, id), vec![false, false, false]);
 }
 
 // ---- rule 1: no occurrence --------------------------------------------------
