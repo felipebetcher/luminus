@@ -37,24 +37,6 @@ type Found = (String, u32, String);
 /// disagrees, so a case that starts passing, or one that breaks, is seen here.
 const WAITS: &[(&str, &str)] = &[];
 
-/// The cases skipped until the checker builds the rules they need, by the
-/// name of their folder.
-const LATER: &[&str] = &[
-    // waits for a match on a record with a runtime field to report usage
-    // (lang.md 1.3)
-    "a_runtime_match_on_a_record_with_a_runtime_field",
-];
-
-fn every_later_entry_names_a_case() {
-    let names: Vec<String> = all_cases().iter().map(|case| leaf(case)).collect();
-    for entry in LATER {
-        assert!(
-            names.iter().any(|name| name == entry),
-            "{entry} is in LATER and is no case"
-        );
-    }
-}
-
 /// The cases that disagree with their markers are the ones [`WAITS`]
 /// lists, in the order of the cases: the test of each case holds it to
 /// its entry.
@@ -171,17 +153,8 @@ fn fail_dir() -> PathBuf {
     repo_root().join("compiler/tests/check/fail")
 }
 
-/// The folders of `compiler/tests/check/fail/` that are not [`LATER`], in the
-/// order of their names.
-fn cases() -> Vec<PathBuf> {
-    all_cases()
-        .into_iter()
-        .filter(|case| !LATER.contains(&leaf(case).as_str()))
-        .collect()
-}
-
 /// The folders of `compiler/tests/check/fail/`, in the order of their names.
-fn all_cases() -> Vec<PathBuf> {
+fn cases() -> Vec<PathBuf> {
     let dir = fail_dir();
     let entries = std::fs::read_dir(&dir)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));
@@ -332,10 +305,6 @@ fn main() {
         support::plain(
             "every_failing_case_reports_what_its_markers_say",
             every_failing_case_reports_what_its_markers_say,
-        ),
-        support::plain(
-            "every_later_entry_names_a_case",
-            every_later_entry_names_a_case,
         ),
         support::plain(
             "every_error_code_has_a_failing_case",
