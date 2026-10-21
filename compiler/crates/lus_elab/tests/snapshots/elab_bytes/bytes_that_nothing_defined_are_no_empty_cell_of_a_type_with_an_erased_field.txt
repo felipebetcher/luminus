@@ -1,9 +1,9 @@
-error[LUS3002]: an equality hole fails: this hole has to prove `whole(Record(Erased(Field(0, Scalar(Number(No), 1, 1), End)), 1, 1))` equal to `Yes`
+error[LUS3002]: an equality hole fails: this hole has to prove `bytes.whole(Record(Erased(Field(0, Scalar(Number(No), 1, 1), End)), 1, 1))` equal to `Yes`
   --> main.lus:17:5
    |
 17 |     (at = bytes.value_at(raw, T = Counted))
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = left: whole(Record(Erased(Field(0, Scalar(Number(No), 1, 1), End)), 1, 1))
+   = left: bytes.whole(Record(Erased(Field(0, Scalar(Number(No), 1, 1), End)), 1, 1))
    = right: Yes
    = hypotheses: aligned, placed(access).aligned, placed(access).not_null, placed(access).inside
    = difference: at = the whole type, left = No, right = Yes

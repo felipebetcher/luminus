@@ -323,6 +323,9 @@ Solid = function (T: Type) { function (value: T) -> Filled(T, value); }
 Full erased : function (T: Type, content: Content(T)) -> Type
 roles Full(T implicit, content positional)
 Full = function (T: Type, content: Content(T)) { Full(T, content); }
+full_parts erased : function (T: Type, content: Content(T), full: Full(T, content)) -> (value: 0 T, filled: Filled(T, value), same: Eq(Content(T), content, Init(T, value)))
+roles full_parts(T implicit, content implicit, full positional)
+full_parts = function (T: Type, content: Content(T), full: Full(T, content)) { match full as _ return (value: 0 T, filled: Filled(T, value), same: Eq(Content(T), content, Init(T, value))) { Full(filled, value: value) with (_: 0 Eq(Full(T, content), full, Full(T, value, filled))) => (value, filled, Refl(Content(T), content)), }; }
 contents erased : function (T: Type, items: List(T)) -> List(Content(T))
 roles contents(T implicit, items positional)
 contents = function (T: Type, items: List(T)) { match items as _ return List(Content(T)) { Nil with (_: 0 Eq(List(T), items, Nil(T))) => Nil(Content(T)), Cons(head, tail) with (_: 0 Eq(List(T), items, Cons(T, head, tail))) => Cons(Content(T), Init(T, head), contents(T, tail)), }; }

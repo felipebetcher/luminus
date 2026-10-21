@@ -1,0 +1,27 @@
+// The checker looks for a measure of `go` (lang.md 2.14). `length(items)` does
+// not go down, since `items` is passed on as it is. `k` goes down only if
+// `deep(items)` is `20000`, which it is by computation, but the computation goes
+// deeper than the checker goes: that decrease is not decided, so `k` is not
+// ruled out, and the error is the LUS9002 of its hole, not LUS5005 (lang.md
+// 3.1).
+
+count = function (n: Nat) -> Nat {
+    match n {
+        .Zero { .Zero }
+        .Succ(m) { .Succ(self(m)) }
+    }
+};
+
+deep = function (items: List(u64)) -> Nat {
+    match items {
+        .Nil { .Zero }
+        .Cons(_, _) { count(20000) }
+    }
+};
+
+pub go = function (k: Nat, items: List(u64), same: Eq(items, [1])) -> Nat {
+    match k {
+        .Zero { .Zero }
+        .Succ(m) { self(add(m, sub(deep(items), 20000)), same) }   //~ ERROR LUS9002
+    }
+};

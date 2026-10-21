@@ -40,6 +40,10 @@ pub(crate) struct Walked {
     /// of a path from a root, each once. Whether the pattern binds the name
     /// is known only once the module it takes names from is read.
     pub(crate) hiding: Vec<PatternName>,
+    /// Whether the file writes a step of `lang.md` 2.10: an index, `.ref`, a
+    /// load through an address, a string literal, or a write to a path.
+    /// Each is a call of `std.memory`.
+    pub(crate) steps: bool,
 }
 
 /// Every path of the file whose head is one of `roots` and is not hidden
@@ -54,6 +58,7 @@ pub(crate) fn root_paths(ast: &Ast, roots: &[Symbol], unbound: &[PatternName]) -
         top: Vec::new(),
         found: Vec::new(),
         hiding: Vec::new(),
+        steps: false,
     };
     for (at, &stmt) in ast.stmt_list(ast.top).iter().enumerate() {
         let at = u32::try_from(at).unwrap_or(u32::MAX);
@@ -76,6 +81,7 @@ pub(crate) fn root_paths(ast: &Ast, roots: &[Symbol], unbound: &[PatternName]) -
     Walked {
         paths: walk.found,
         hiding: walk.hiding,
+        steps: walk.steps,
     }
 }
 
@@ -101,6 +107,7 @@ struct Walk<'a> {
     top: Vec<(Symbol, Option<u32>)>,
     found: Vec<RootPath>,
     hiding: Vec<PatternName>,
+    steps: bool,
 }
 
 impl Walk<'_> {
@@ -120,6 +127,7 @@ impl Walk<'_> {
                     continue;
                 }
             };
+            self.steps = self.steps || is_a_step(self.ast, node);
             if let NodeId::Expr(expr) = node
                 && self.root_path(stmt, expr)
             {
@@ -166,6 +174,18 @@ impl Walk<'_> {
         }
         self.found.push(RootPath { stmt, parts, chain });
         true
+    }
+}
+
+/// Whether a node is a step of `lang.md` 2.10, a call of `std.memory`.
+fn is_a_step(ast: &Ast, node: NodeId) -> bool {
+    match node {
+        NodeId::Expr(expr) => matches!(
+            ast.expr(expr),
+            Expr::Index { .. } | Expr::Deref(_) | Expr::AddressOf(_) | Expr::Str(_)
+        ),
+        NodeId::Stmt(stmt) => matches!(ast.stmt(stmt), Stmt::Write { .. }),
+        _ => false,
     }
 }
 

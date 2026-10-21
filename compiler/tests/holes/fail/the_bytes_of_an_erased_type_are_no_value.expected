@@ -1,9 +1,9 @@
-error[LUS3002]: an equality hole fails: this hole has to prove `whole(Record(Erased(End), 0, 1))` equal to `Yes`
+error[LUS3002]: an equality hole fails: this hole has to prove `bytes.whole(Record(Erased(End), 0, 1))` equal to `Yes`
   --> compiler/tests/holes/fail/the_bytes_of_an_erased_type_are_no_value/main.lus:12:31
    |
 12 |         .Valid(.Erased(.End), _, .Refl, .Unit, .Unit, .Unit);   //~ ERROR LUS3002
    |                               ^
-   = left: whole(Record(Erased(End), 0, 1))
+   = left: bytes.whole(Record(Erased(End), 0, 1))
    = right: Yes
    = hypotheses: 
    = difference: at = the whole type, left = No, right = Yes

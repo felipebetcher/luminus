@@ -1,9 +1,9 @@
-error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `u32`: `to_bytes(cells)` is not known to be full, and at an integer type every byte is full
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `u32`: `bytes.to_bytes(cells)` is not known to be full, and at an integer type every byte is full
  --> compiler/tests/holes/fail/the_cells_of_an_erased_array_read_as_an_integer/main.lus:6:86
   |
 6 | wide = function (cells: 0 Array(u8, 4)) -> bytes.Valid(u32, bytes.to_bytes(cells)) { _ };   //~ ERROR LUS3005
   |                                                                                      ^
   = type: u32
-  = bytes: to_bytes(cells)
+  = bytes: bytes.to_bytes(cells)
   = byte: 0
 1 error

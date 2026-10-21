@@ -33,6 +33,10 @@ const PRELUDE: &str = "std.prelude";
 /// prelude, and that reaches the prelude only.
 const MACHINE: &str = "std.machine";
 
+/// The module the steps of `lang.md` 2.10 are calls of: a file that writes
+/// one reaches it, though no path names it.
+const MEMORY: &str = "std.memory";
+
 /// Reads the modules of a run and gives the session: every module in the order
 /// of `lang.md` section 8, with its tree, the modules it reaches and its
 /// state, and the errors of the graph.
@@ -152,8 +156,8 @@ struct Spec {
     /// For each place the path is written, the expression of each of its
     /// prefixes (`RootPath::chain`).
     places: Vec<Vec<ExprId>>,
-    /// The top-level statement of the first place, or `None` for the silent
-    /// `std.prelude` and `std.machine`.
+    /// The top-level statement of the first place, or `None` for a module
+    /// that no path names.
     stmt: Option<StmtId>,
     /// True for the two modules that every module has without saying so.
     silent: bool,
@@ -389,6 +393,7 @@ impl<'a> Loader<'a> {
             .iter()
             .map(|spec| Import {
                 stmt: spec.stmt,
+                silent: spec.silent,
                 span: None,
                 module: spec.parts.join("."),
                 exprs: Vec::new(),
@@ -478,7 +483,22 @@ impl<'a> Loader<'a> {
             return target;
         }
         let written = |len: usize| spec.parts.get(..len).unwrap_or(&spec.parts).join(".");
-        match self.reach(&spec.parts) {
+        let reached = self.reach(&spec.parts);
+        // The edge a step of `lang.md` 2.10 makes names no path, so a run
+        // whose library has no `std.memory` has nothing to report there: the
+        // step itself says what it misses.
+        if spec.stmt.is_none() && !matches!(reached, Reached::Module(..)) {
+            self.set_import(
+                module,
+                at,
+                written(spec.parts.len()),
+                Vec::new(),
+                None,
+                None,
+            );
+            return None;
+        }
+        match reached {
             Reached::Module(target, len) => {
                 let exprs = spec
                     .places
@@ -818,7 +838,11 @@ impl<'a> Loader<'a> {
         for (at, module) in self.session.modules.iter().enumerate() {
             let seeded = self.syntax_errors.get(at).copied().unwrap_or(false)
                 || self.on_cycle.get(at).copied().unwrap_or(false)
-                || module.imports.iter().any(|import| import.target.is_none());
+                // The edge a step of `lang.md` 2.10 makes is no path the
+                // file wrote, and a run with no `std.memory` leaves it empty.
+                || module.imports.iter().any(|import| {
+                    import.target.is_none() && (import.stmt.is_some() || import.silent)
+                });
             if let Some(slot) = bad.get_mut(at) {
                 *slot = seeded;
             }
@@ -960,6 +984,7 @@ fn merge_imports(session: &mut Session) {
                 found.module == import.module
                     && found.target == import.target
                     && found.stmt.is_some() == import.stmt.is_some()
+                    && found.silent == import.silent
             });
             match same {
                 Some(found) => found.exprs.extend(import.exprs),
@@ -973,7 +998,9 @@ fn merge_imports(session: &mut Session) {
 /// The paths of a module: the two silent ones, when the run has the root
 /// `std`, and then every path of the file from a root that nothing hides,
 /// one for each written path, in source order. `std.prelude` reaches nothing
-/// and `std.machine` reaches `std.prelude` only.
+/// and `std.machine` reaches `std.prelude` only. A file that writes a step of
+/// `lang.md` 2.10, an index among them, reaches `std.memory` last, with none
+/// of its names in scope: the step is a call of it.
 fn specs_of(
     name: &str,
     ast: &Ast,
@@ -1007,6 +1034,23 @@ fn specs_of(
                 .collect(),
             places: vec![path.chain],
             stmt: Some(path.stmt),
+            silent: false,
+        });
+    }
+    // A file whose own path names `std.memory` has the edge already.
+    let memory: Vec<Symbol> = MEMORY
+        .split('.')
+        .map(|part| interner.intern(part))
+        .collect();
+    if walked.steps
+        && roots.iter().any(|root| root == LIBRARY)
+        && ![PRELUDE, MACHINE, MEMORY].contains(&name)
+        && !index_of.contains_key(&memory)
+    {
+        specs.push(Spec {
+            parts: MEMORY.split('.').map(str::to_string).collect(),
+            places: Vec::new(),
+            stmt: None,
             silent: false,
         });
     }

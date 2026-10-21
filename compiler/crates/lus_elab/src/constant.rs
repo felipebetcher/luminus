@@ -1033,6 +1033,13 @@ pub fn closed_computations(
         && let Some(Term::Let(id)) = ctx.cx().store().term(at)
         && let Some(data) = ctx.cx().store().let_data(id)
     {
+        // A binding to a value form is never this error (`lang.md` 2.15):
+        // the computation is a binding further in, `b = a + 4` after `a:
+        // u64 = 3`.
+        if is_value_form(ctx, data.value) {
+            at = data.body;
+            continue;
+        }
         at = data.value;
         match ctx.cx().store().origin(at) {
             Some(found)

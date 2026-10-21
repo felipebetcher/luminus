@@ -1,8 +1,8 @@
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Aligned(u32, raw)`, and these numbers break it
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `memory.Aligned(u32, raw)`, and these numbers break it
   --> main.lus:20:15
    |
 20 |     (count) = peek_half(at = bytes.value_at(raw, T = u32));
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = goal: Aligned(u32, raw)
+   = goal: memory.Aligned(u32, raw)
    = hypotheses: placed(access).aligned, placed(access).inside
-   = counterexample: nat(address(at = raw)) = 1
+   = counterexample: nat(memory.address(at = raw)) = 1

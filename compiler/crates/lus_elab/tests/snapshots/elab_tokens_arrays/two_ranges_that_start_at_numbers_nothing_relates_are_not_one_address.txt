@@ -1,9 +1,9 @@
-error[LUS3002]: an equality hole fails: this hole has to prove `at_offset(a, j)` equal to `at_offset(a, k)`
+error[LUS3002]: an equality hole fails: this hole has to prove `memory.at_offset(a, j)` equal to `memory.at_offset(a, k)`
  --> main.lus:6:5
   |
 6 |     _
   |     ^
-  = left: at_offset(a, j)
-  = right: at_offset(a, k)
+  = left: memory.at_offset(a, j)
+  = right: memory.at_offset(a, k)
   = hypotheses: 
   = difference: at = argument 3, left = j, right = k

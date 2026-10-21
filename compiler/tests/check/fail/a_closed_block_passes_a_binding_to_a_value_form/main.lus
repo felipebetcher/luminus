@@ -1,0 +1,18 @@
+// A block whose every value depends on nothing is a closed computation
+// (lang.md 2.15), and the error stands at the value of a binding, where
+// `const` goes. `a: u64 = 3` binds a value form, which is never this error,
+// so the error stands at `a + 4`, the first binding that computes.
+
+(Host, puts) = std.effects;
+
+main = function (host: Host) -> (host) {
+    total: u64 = {
+        a: u64 = 3;
+        b = a + 4;   //~ ERROR LUS2028
+        b
+    };
+    match total == 7 {
+        .Yes { puts(text = "ok"); }
+        .No { puts(text = "wrong"); }
+    };
+};

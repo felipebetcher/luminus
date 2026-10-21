@@ -4,5 +4,5 @@ error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value
 9 | holed = function () -> bytes.Valid(Rows, bytes.to_bytes([.Init([.Uninit])], T = Rows)) { _ };   //~ ERROR LUS3005
   |                                                                                          ^
   = type: Rows
-  = bytes: to_bytes(Cons(Cons(Uninit, Nil), Nil))
+  = bytes: bytes.to_bytes(Cons(Cons(Uninit, Nil), Nil))
 1 error
