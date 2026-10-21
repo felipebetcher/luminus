@@ -1013,37 +1013,6 @@ le_nat = 0 function (a: Nat, b: Nat) -> Dec(Le(a, b)) {
     }
 };
 
-// The two pieces of a cut mended are the access that was cut.
-mend_whole = tracked function (
-    T: 1 Type,
-    n: Nat,
-    at: Ref(Array(T, n)),
-    cells: 0 Array(T, n),
-    part: Part,
-    k: Nat,
-    within: Le(k, n),
-    left: Access(at_offset(at, 0, count = k), take(k, cells), part),
-    right: Access(at_offset(at, k, count = sub(n, k)), drop(k, cells), part),
-) -> (access: Access(at, cells, part)) {
-    (access = whole) = mend(
-        at,
-        n = n,
-        k = k,
-        front = take(k, cells),
-        back = drop(k, cells),
-        part = part,
-        left = left,
-        right = right,
-    );
-    (
-        access = cast(
-            value = whole,
-            Family = function (c: Array(T, n)) -> Type { Access(at, c, part) },
-            eq = array_eq(append_take_drop(k, items = cells)),
-        ),
-    )
-};
-
 // The first cell of a range that starts at `j`, at or after `i`, is the cell
 // at `j - i` of the range that starts at `i`.
 meet_address = function (
@@ -1101,23 +1070,7 @@ apart_first = tracked function (
         left = one,
         right = other,
     );
-    (access = left_back) = mend_whole(
-        at = a,
-        cells = x,
-        part = p,
-        k = 1,
-        left = one_back,
-        right = ones,
-    );
-    (access = right_back) = mend_whole(
-        at = b,
-        cells = y,
-        part = q,
-        k = 1,
-        left = other_back,
-        right = others,
-    );
-    (left = left_back, right = right_back, fact = differ)
+    (fact = differ)
 };
 
 // Two ranges where the second starts inside the first hold its first cell
@@ -1160,15 +1113,7 @@ meet_apart = tracked function (
         left = rest,
         right = right,
     );
-    (access = left_back) = mend_whole(
-        at = at_offset(at, i, count = m),
-        cells = x,
-        part = p,
-        k = sub(j, i),
-        left = front,
-        right = rest_back,
-    );
-    (left = left_back, right = right_back, never = differ(meet_address(at, m, k, starts)))
+    (right = right_back, never = differ(meet_address(at, m, k, starts)))
 };
 
 // The same of two ranges of one array, neither of them empty: they do not meet.
