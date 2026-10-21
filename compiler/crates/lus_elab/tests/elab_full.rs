@@ -91,6 +91,36 @@ fn an_array_stated_full_is_read_whole() {
     );
 }
 
+/// Writes over cells that are not known leave `update`s of them in the
+/// content (`lang.md` 2.10). `Filled` reads `update(a, i, c)` as the list
+/// `a` and the cell `c` (3.5): with `Filled(cells)` in scope it holds at
+/// any two indices; with nothing said of `cells` it does not, even where
+/// the writes reach every cell.
+#[test]
+fn an_array_updated_over_cells_not_known_is_read_whole_where_they_are_filled() {
+    accepted(
+        "pub said = function (n: Nat, at: Ref(Array(u8, n)), cells: 0 Array(u8, n), filled: Filled(cells),\n\
+         \x20                     access: Access(at, cells), i: u64, j: u64,\n\
+         \x20                     ii: Lt(nat(i), n), jj: Lt(nat(j), n))\n\
+         \x20   -> (got: Array(u8, n), access: Access(at, _)) {\n\
+         \x20   mut at[i] = 1;\n\
+         \x20   mut at[j] = 2;\n\
+         \x20   got = at.deref;\n\
+         \x20   (got)\n\
+         };\n",
+    );
+    refused(
+        "pub every = function (at: Ref(Array(u8, 2)), cells: 0 Array(u8, 2), access: Access(at, cells))\n\
+         \x20   -> (got: Array(u8, 2), access: Access(at, _)) {\n\
+         \x20   mut at[0] = 1;\n\
+         \x20   mut at[1] = 2;\n\
+         \x20   got = at.deref;\n\
+         \x20   (got)\n\
+         };\n",
+        &["the cells of `cells` are not written out"],
+    );
+}
+
 /// A record that holds an array field is read whole only where the field
 /// is known full. A record that holds no array is read whatever it holds.
 #[test]
