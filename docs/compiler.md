@@ -780,12 +780,15 @@ a rule of the language.
 
 In the lowering:
 
-- a declared value with a size whose type is not a `Ref`;
 - an array value whose length is not closed: it has to be allocated;
 - an array of empty cells outside a cell;
 - a struct that C takes or gives back and that holds a value held in
   memory: an array of more than 4,096 leaves, or a record whose fields have
   more.
+- a value of a type of several constructors that needs no tag: its bytes
+  tell no constructor, so in registers it would be held as its bytes;
+- a type of several constructors that holds an array of more than 4,096
+  leaves whose cells its constructor does not lay out in one piece.
 
 Five more sites fire only in a library that lacks a declaration `std/` has:
 the operators other than `+`, `-`, `/ 2`, `<`, `==` in a library that
