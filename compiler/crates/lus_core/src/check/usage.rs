@@ -63,6 +63,7 @@ use std::rc::Rc;
 
 use super::action::{binds_a_new_value, call_in_erased};
 use super::atomic::{self, Binder, Call, Function, Runs, Seen, Taken, is_opened};
+use super::chosen::{chosen, holds_chosen, in_the_program, on_no_definition};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
 use super::ends::{global_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
 use super::erased::is_zero_function;
@@ -191,7 +192,7 @@ pub fn check_body(
     info: &mut CheckInfo,
     body: TermId,
 ) -> Result<Vec<UsageError>, CoreError> {
-    check_typed(cx, levels, info, body, None)
+    check_typed(cx, levels, info, body, (None, false))
 }
 
 /// Counts the body of a global, as [`check_body`] does, reading its
@@ -208,9 +209,12 @@ pub fn check_global(
     // The body sees the constructors of its own module and the exported
     // ones (`lang.md` 2.9).
     let before = cx.set_here(cx.signature().module(id));
+    // What the checker runs is compiled nowhere, so nothing in it is
+    // chosen at compile time (`lang.md` 2.15).
+    let checker = cx.signature().runs_in_checker(id);
     let checked = match decl.body {
-        Some(body) => check_typed(cx, levels, info, body, Some(decl.ty)),
-        None => check_declared(cx, levels, info, decl.ty),
+        Some(body) => check_typed(cx, levels, info, body, (Some(decl.ty), checker)),
+        None => check_declared(cx, levels, info, (decl.ty, checker)),
     };
     cx.set_here(before);
     checked
@@ -226,13 +230,14 @@ fn check_declared(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
-    ty: TermId,
+    (ty, checker): (TermId, bool),
 ) -> Result<Vec<UsageError>, CoreError> {
     let Some(Term::Pi(telescope, result, class)) = cx.store().term(ty) else {
         return Ok(Vec::new());
     };
     let mut walk = Walk::new(cx, levels, info);
     walk.tracked = class == PiClass::Tracked;
+    walk.checker = checker;
     let origin = walk.origin_of(ty);
     walk.standing = origin;
     let read = walk
@@ -267,15 +272,18 @@ pub fn captures_in_erased(
     Ok(errors)
 }
 
-/// The count of a body under its declared type, when one is known.
+/// The count of a body under its declared type, when one is known, and
+/// whether the checker runs it.
 fn check_typed(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
     body: TermId,
-    declared: Option<TermId>,
+    (declared, checker): (Option<TermId>, bool),
 ) -> Result<Vec<UsageError>, CoreError> {
     let mut walk = Walk::new(cx, levels, info);
+    walk.checker = checker;
+    walk.definition = matches!(walk.cx.store().term(body), Some(Term::Lam(..)));
     if let Some(ty) = declared {
         walk.expected = Some(eval_at(walk.cx, &Env::empty(), ty, 0)?);
         if matches!(walk.cx.store().term(body), Some(Term::Lam(..))) {
@@ -428,6 +436,14 @@ struct Walk<'a> {
     /// as an erased position under its binders. The type of the tuple it
     /// ends in is then that type written again, and is not read twice.
     result_read: bool,
+    /// Whether the function counted next is the one the definition is,
+    /// whose first binders are compiled once per choice (`lang.md` 2.15).
+    /// [`Walk::lam`] takes it, so only the outermost function reads it.
+    definition: bool,
+    /// Whether the walk stands in what the checker runs: a function whose
+    /// result is `const U`, or the term a `const` computes. Nothing there
+    /// is compiled, so nothing is chosen at compile time (`lang.md` 2.15).
+    checker: bool,
 }
 
 impl<'a> Walk<'a> {
@@ -452,6 +468,8 @@ impl<'a> Walk<'a> {
             facts: Vec::new(),
             declared: None,
             result_read: false,
+            definition: false,
+            checker: false,
         }
     }
 
@@ -945,11 +963,14 @@ impl<'a> Walk<'a> {
     /// and tokens move and are counted there as anywhere (`lang.md` 2.15),
     /// so a token it makes and leaves, a `Heap` of the checker's memory not
     /// given back, is the error of `lang.md` 1.1 at its binding. It is
-    /// closed, so what it mentions of the scope is only mentioned.
+    /// closed, so what it mentions of the scope is only mentioned. Nothing
+    /// of it is compiled, so nothing in it is chosen at compile time.
     fn computed(&mut self, written: TermId, rec: u32) -> Result<(), CoreError> {
         let here = self.slots.len();
         let saved = self.take_trees(here);
+        let outside = std::mem::replace(&mut self.checker, true);
         let counted = self.count(written, Class::One, rec);
+        self.checker = outside;
         self.put_trees(saved);
         counted.map(|_| ())
     }
@@ -1707,6 +1728,15 @@ impl<'a> Walk<'a> {
             },
         };
 
+        // A function written as the value reports what it chooses at its
+        // own binders, and its type is that function's type.
+        let function = matches!(
+            self.cx.store().term(data.value),
+            Some(Term::Lam(..) | Term::Fix(..))
+        );
+        if class.in_program() && !function {
+            self.not_in_program(&ty, data.ty, origin, rec)?;
+        }
         let here = self.locals.len();
         let declared = ty.clone();
         let binder = (class, data.name, origin);
@@ -2110,6 +2140,7 @@ impl<'a> Walk<'a> {
         rec: u32,
     ) -> Result<(), CoreError> {
         let declared = self.declared.take();
+        let definition = std::mem::take(&mut self.definition);
         let expected = match expected {
             Some(ty) => match force_at(self.cx, ty, rec)? {
                 Value::Pi(closure, kind) => Some((closure, kind)),
@@ -2126,6 +2157,12 @@ impl<'a> Walk<'a> {
         let here = self.locals.len();
         self.facts_captured((telescope, body), (here, 0), origin, rec)?;
         let classes = self.open_telescope(telescope, origin, rec)?;
+        // A lambda that runs is no definition, unless it is the one the
+        // global is: nothing of it is chosen at compile time. An erased or
+        // a tracked one is never compiled (`lang.md` 2.15).
+        if !definition && matches!(expected, None | Some((_, PiClass::Computed))) {
+            self.no_choice(telescope, here, origin, rec)?;
+        }
         let saved = self.take_trees(here);
         // The result of the type, at the binders of the lambda.
         let result = match &expected {
@@ -2157,6 +2194,11 @@ impl<'a> Walk<'a> {
         };
         if let Some(result) = declared_result {
             self.erased_position(result, rec)?;
+        }
+        // The result is a value in the program, as a binder is.
+        let written_result = declared_result.or(expected.as_ref().map(|(closure, _)| closure.body));
+        if let (Some(ty), Some(written)) = (&result, written_result) {
+            self.result_in_program(ty, written, origin, rec)?;
         }
         let read_outside = std::mem::replace(&mut self.result_read, declared_result.is_some());
         let position = self.result_position(result.as_ref())?;
@@ -2765,6 +2807,113 @@ impl<'a> Walk<'a> {
         Ok((delta, captured))
     }
 
+    // ---- what is chosen at compile time ------------------------------------
+
+    /// Whether what the walk stands in is compiled once per choice: neither
+    /// a tracked function nor what the checker runs (`lang.md` 2.15).
+    fn compiles(&self) -> bool {
+        !self.tracked && !self.checker
+    }
+
+    /// LUS2018 at each binder of a lambda or a local function that runs and
+    /// is chosen at compile time: such a function is no definition
+    /// (`lang.md` 2.15). Its binders stand in scope from `here`.
+    fn no_choice(
+        &mut self,
+        telescope: TelescopeId,
+        here: usize,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        if !self.compiles() {
+            return Ok(());
+        }
+        let binders = self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let past = Lvl(count(self.locals.len()));
+        for (at, binder) in (here..).zip(&binders) {
+            let ty = self
+                .locals
+                .ty(Lvl(count(at)))
+                .cloned()
+                .ok_or(CoreError::BadId)?;
+            if let Some(what) = chosen(self.cx, binder, &ty, past, rec)? {
+                let stands = self.binder_origin(binder.ty, origin);
+                self.push_error(UsageError {
+                    error: on_no_definition(stands, binder, what),
+                    kind: None,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// LUS2018 at a binder in the program whose type `ty` holds a function
+    /// type with a binder chosen at compile time: no value of it is in the
+    /// program (`lang.md` 2.15). `written` is the type as the binder writes
+    /// it, and `fallback` where the binder stands when the checker wrote it.
+    fn not_in_program(
+        &mut self,
+        ty: &Value,
+        written: TermId,
+        fallback: Origin,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let at = self.binder_origin(written, fallback);
+        self.holds_no_choice(ty, (Some(written), at), rec)
+    }
+
+    /// The same for the result of a function, when it is in the program.
+    fn result_in_program(
+        &mut self,
+        ty: &Value,
+        written: TermId,
+        fallback: Origin,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        if self.tracked || !class_at(self.cx, &self.locals, Written::None, ty)?.in_program() {
+            return Ok(());
+        }
+        self.not_in_program(ty, written, fallback, rec)
+    }
+
+    /// The same for a field a pattern binds, whose type the constructor
+    /// declares and no binder of the source writes: it stands at the
+    /// `match`.
+    fn field_in_program(&mut self, ty: &Value, at: Origin, rec: u32) -> Result<(), CoreError> {
+        self.holds_no_choice(ty, (None, at), rec)
+    }
+
+    /// What the three share: the judgment, and the error where it stands.
+    fn holds_no_choice(
+        &mut self,
+        ty: &Value,
+        (written, at): (Option<TermId>, Origin),
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        if !self.compiles() {
+            return Ok(());
+        }
+        let found = {
+            let lookup = |level: Lvl| self.locals.ty(level).cloned();
+            let seen = class::Locals::Lookup(self.locals.depth(), &lookup);
+            holds_chosen(self.cx, self.levels, seen, ty, rec)?
+        };
+        let Some(held) = found else {
+            return Ok(());
+        };
+        let inner = self.origin_of(held.binder_type());
+        self.push_error(UsageError {
+            error: in_the_program(at, written, &held, inner),
+            kind: None,
+        });
+        Ok(())
+    }
+
     /// Brings the binders of a telescope into scope, each at the class it
     /// is held at where it stands, and gives those classes. Every binder
     /// type is an erased position.
@@ -2787,6 +2936,9 @@ impl<'a> Walk<'a> {
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
             let class = self.held(binder.written, &ty)?;
             let stands = self.binder_origin(binder.ty, origin);
+            if class.in_program() && !binder.key {
+                self.not_in_program(&ty, binder.ty, stands, rec)?;
+            }
             let level = self.push_binder(ty, (class, binder.name, stands));
             // A key is no variable of the program (`lang.md` 2.15).
             if binder.key {
@@ -2854,6 +3006,12 @@ impl<'a> Walk<'a> {
             self.fix_facts(data, here, origin, rec)?;
         }
         let classes = self.open_telescope(data.telescope, origin, rec)?;
+        // A local function is no definition: nothing of it is chosen at
+        // compile time (`lang.md` 2.15). A loop is no function a call
+        // reaches.
+        if data.kind == FixKind::Function {
+            self.no_choice(data.telescope, here, origin, rec)?;
+        }
         if self.watches() {
             self.seen.fixes.insert(id, origin);
         }
@@ -2862,6 +3020,7 @@ impl<'a> Walk<'a> {
         self.erased_position(data.result, rec)?;
         let env = self.locals.env().clone();
         let result = eval_at(self.cx, &env, data.result, rec)?;
+        self.result_in_program(&result, data.result, origin, rec)?;
         if data.kind == FixKind::Function {
             self.see_function(data.body, here, (Some(&result), origin), rec)?;
         }
@@ -3112,6 +3271,15 @@ impl<'a> Walk<'a> {
         let names = self.branch_names(branch)?;
         let saved = self.take_trees(width);
         let entered = enter_branch_at(self.cx, self.levels, &mut self.locals, *data, *branch, rec)?;
+        // A field of a key is a field of a closed value, chosen in each copy
+        // of the body (`lang.md` 2.15).
+        let on_key = match taking.path.base {
+            Base::Var(level) => self
+                .slots
+                .get(level.0 as usize)
+                .is_some_and(|slot| slot.key),
+            Base::Global(_) => false,
+        };
         for (at, (level, field_class)) in entered.fields.iter().enumerate() {
             let ty = self.locals.ty(*level).cloned().ok_or(CoreError::BadId)?;
             let class = match entered.marks.get(at) {
@@ -3120,6 +3288,9 @@ impl<'a> Walk<'a> {
             };
             if class.in_program() {
                 self.cx.hold_in_program(*level);
+                if !on_key {
+                    self.field_in_program(&ty, taking.origin, rec)?;
+                }
             }
             self.slots.push(Slot {
                 tree: Tree::new(),

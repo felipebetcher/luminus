@@ -582,7 +582,7 @@ fn as_written(ctx: &Ctx, term: TermId) -> Option<String> {
 /// The code of `lus_diag` for a row of the table the passes use.
 fn code_of(code: CheckCode) -> Code {
     match code {
-        CheckCode::MarkMissing => codes::PREFIX_DOES_NOT_FIT,
+        CheckCode::MarkMissing | CheckCode::ChosenOnNoDefinition => codes::PREFIX_DOES_NOT_FIT,
         CheckCode::Usage => codes::USAGE_DOES_NOT_MATCH,
         CheckCode::ErasedDefinitionAtRuntime => codes::ERASED_DEFINITION_USED_AT_RUNTIME,
         CheckCode::RuntimeMatchOnErased => codes::RUNTIME_MATCH_ON_ERASED_VALUE,
@@ -669,6 +669,10 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
         CheckCode::MoreThanOneInstruction | CheckCode::NotOfSequentialInvariant
     ) {
         return value("statement").unwrap_or_default();
+    }
+    // A prefix that does not fit says why, as the elaborator's own do.
+    if error.code == CheckCode::ChosenOnNoDefinition {
+        return value("reason").unwrap_or_default();
     }
     if error.code == CheckCode::MarkMissing {
         return match (value("binder"), value("class")) {

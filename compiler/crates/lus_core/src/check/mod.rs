@@ -9,6 +9,7 @@
 pub mod action;
 pub mod alias;
 pub mod atomic;
+mod chosen;
 pub mod closed;
 pub mod count;
 pub mod ends;
@@ -96,6 +97,11 @@ pub enum CheckCode {
     /// class `1` or `tracked` in a `0 function` writes its `0`, and a
     /// function that its result erases already is not written `0 function`.
     MarkMissing,
+    /// LUS2018: what is chosen at compile time stands on no definition. A
+    /// key, a `Type` binder or a binder of a family of types of a lambda or
+    /// a local function that runs, and a binder or a result in the program
+    /// whose type holds a function type with one (`lang.md` 2.15).
+    ChosenOnNoDefinition,
     /// LUS2038: an address of what is no place: a field that is erased or
     /// a token, a value of a type that is not in the program.
     NoPlace,
@@ -148,7 +154,7 @@ impl CheckCode {
     /// The number of the code, as `lang.md` section 8 and `lus_diag` have it.
     pub fn number(self) -> u16 {
         match self {
-            CheckCode::MarkMissing => 2018,
+            CheckCode::MarkMissing | CheckCode::ChosenOnNoDefinition => 2018,
             CheckCode::NoPlace => 2038,
             CheckCode::ContentDiffers => 3002,
             CheckCode::Usage => 4001,
@@ -263,6 +269,7 @@ mod tests {
     #[test]
     fn a_code_has_the_number_of_its_row() {
         assert_eq!(CheckCode::MarkMissing.number(), 2018);
+        assert_eq!(CheckCode::ChosenOnNoDefinition.number(), 2018);
         assert_eq!(CheckCode::Usage.number(), 4001);
         assert_eq!(CheckCode::CapturesARuntimeVariable.number(), 4004);
         assert_eq!(CheckCode::NoPlace.number(), 2038);
