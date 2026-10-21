@@ -38,4 +38,5 @@ Items of `findings.md` as of 12e2a18. Each one was checked on the trunk
 - `.Vec(..)` written in another module where `Vec(T = u64)` of `std.vec`
   is expected says "a tuple type has no constructors" (LUS2024, empty
   `constructors`). The constructor `Vec` is not `pub`, and the error
-  should say so. Owner: `lus_elab`, constructors on a some-type.
+  should say so. Fixed by `lus_elab` in 899e3890: LUS1005, a constructor
+  that its type's module does not export (`lang.md` 2.9).
