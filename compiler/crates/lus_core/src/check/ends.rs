@@ -11,11 +11,9 @@
 //! what the rule says, and it is why a mention under a binder, inside a type
 //! or in an argument no caller ever passes counts like any other.
 
-use std::collections::HashSet;
-
 use crate::children::{children, running_parts};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::ids::{GlobalId, IdHash, Origin, TermId};
+use crate::ids::{GlobalId, Origin, TermId};
 use crate::signature::Signature;
 use crate::store::TermStore;
 use crate::term::{Term, Unfold};
@@ -87,8 +85,7 @@ pub fn term_may_not_end(
 }
 
 /// The same, counting from a depth a caller already reached. A walk that goes
-/// past `MAX_DEPTH` gives `CoreError::TooDeep`, and it keeps its own list,
-/// so it never grows the stack.
+/// past `MAX_DEPTH` gives `CoreError::TooDeep` and never a deep stack.
 ///
 /// The order is the order of the source: a node before what is under it, and
 /// the parts of a node as they are written (`children`). The default of a
@@ -101,35 +98,24 @@ pub fn term_may_not_end_at(
     term: TermId,
     rec: u32,
 ) -> Result<Option<Origin>, CoreError> {
-    // The walk keeps its own list, in the order the term is written, and
-    // reads a node it shares with another part once: what it finds there
-    // does not depend on where it is met, and a node met again found
-    // nothing the first time.
-    let mut seen: HashSet<TermId, IdHash> = HashSet::default();
-    let mut todo = vec![(term, rec)];
-    while let Some((at, depth)) = todo.pop() {
-        if depth >= MAX_DEPTH {
-            return Err(CoreError::TooDeep);
-        }
-        if !seen.insert(at) {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let node = store.term(term).ok_or(CoreError::BadId)?;
+    if may_not_end_here(store, info, node)? {
+        return Ok(Some(origin_of(store, term)?));
+    }
+    // A mention in the type of a hypothesis counts as one in any other type
+    // (`lang.md` 2.6, 2.8). A decided hole holds its goal, which is a type
+    // and never runs.
+    for child in children(store, signature, node)? {
+        if child.default {
             continue;
         }
-        let node = store.term(at).ok_or(CoreError::BadId)?;
-        if may_not_end_here(store, info, node)? {
-            return Ok(Some(origin_of(store, at)?));
+        if let Some(origin) = term_may_not_end_at(store, signature, info, child.term, next)? {
+            return Ok(Some(origin));
         }
-        let next = depth.saturating_add(1);
-        // A mention in the type of a hypothesis counts as one in any other
-        // type (`lang.md` 2.6, 2.8). A decided hole holds its goal, which is
-        // a type and never runs.
-        let parts = children(store, signature, node)?;
-        todo.extend(
-            parts
-                .iter()
-                .rev()
-                .filter(|child| !child.default)
-                .map(|child| (child.term, next)),
-        );
     }
     Ok(None)
 }
@@ -145,23 +131,18 @@ pub fn runtime_may_not_end_at(
     term: TermId,
     rec: u32,
 ) -> Result<Option<Origin>, CoreError> {
-    // As above, each shared node once, in the order the term is written.
-    let mut seen: HashSet<TermId, IdHash> = HashSet::default();
-    let mut todo = vec![(term, rec)];
-    while let Some((at, depth)) = todo.pop() {
-        if depth >= MAX_DEPTH {
-            return Err(CoreError::TooDeep);
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let node = store.term(term).ok_or(CoreError::BadId)?;
+    if may_not_end_here(store, info, node)? {
+        return Ok(Some(origin_of(store, term)?));
+    }
+    for (part, _) in running_parts(store, signature, node)? {
+        if let Some(origin) = runtime_may_not_end_at(store, signature, info, part, next)? {
+            return Ok(Some(origin));
         }
-        if !seen.insert(at) {
-            continue;
-        }
-        let node = store.term(at).ok_or(CoreError::BadId)?;
-        if may_not_end_here(store, info, node)? {
-            return Ok(Some(origin_of(store, at)?));
-        }
-        let next = depth.saturating_add(1);
-        let parts = running_parts(store, signature, node)?;
-        todo.extend(parts.iter().rev().map(|(part, _)| (*part, next)));
     }
     Ok(None)
 }

@@ -3247,6 +3247,7 @@ impl Rows {
             extern_id: id,
             origin: Origin(1),
             depth: Lvl(0),
+            scope: &[],
             args,
             result: &result,
         };

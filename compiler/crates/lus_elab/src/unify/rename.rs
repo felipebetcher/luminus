@@ -16,6 +16,7 @@
 //! `close_body`, `eval_at`, `force_at`, `open_telescope`, `Lazy::get` and
 //! `TermStore`.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use lus_core::children::branch_fields;
@@ -78,6 +79,7 @@ pub fn rename(
         map,
         outer,
         binders: count(spine.len()),
+        bound: RefCell::new(Vec::new()),
     };
     pass.value(cx, outer, value, 0)
 }
@@ -94,6 +96,11 @@ struct Rename {
     outer: Lvl,
     /// How many binders the solution has.
     binders: u32,
+    /// Each binding with no definition written so far, with the environment it
+    /// was made in, the depth it was written at and what it was written as.
+    /// The same binding met again is one value (rule 6 of `lang.md` 1.3), so
+    /// it is the same term, and it is written once.
+    bound: RefCell<Vec<(LetId, Env, Lvl, TermId)>>,
 }
 
 impl Rename {
@@ -436,6 +443,16 @@ impl Rename {
             return Err(CoreError::TooDeep.into());
         }
         let next = rec.saturating_add(1);
+        let written = self
+            .bound
+            .borrow()
+            .iter()
+            .find_map(|(at, env, level, term)| {
+                (*at == id && *level == depth && env.is_same(made_in)).then_some(*term)
+            });
+        if let Some(term) = written {
+            return Ok(term);
+        }
         let data = cx.store().let_data(id).ok_or(CoreError::BadId)?;
         let ty = eval_at(cx, made_in, data.ty, rec)?;
         let ty = self.value(cx, depth, &ty, next)?;
@@ -448,7 +465,11 @@ impl Rename {
             body,
             ..data
         });
-        Ok(add(cx, Term::Let(made)))
+        let term = add(cx, Term::Let(made));
+        self.bound
+            .borrow_mut()
+            .push((id, made_in.clone(), depth, term));
+        Ok(term)
     }
 
     fn fix(

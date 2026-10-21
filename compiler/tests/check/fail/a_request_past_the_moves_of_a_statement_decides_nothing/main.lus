@@ -1,0 +1,17 @@
+// `free_array` asks a block of 70 cells `.Uninit`, and each full cell of u64 is
+// forgotten by its own move (lang.md 4.6). The checker writes at most 64 moves
+// in front of one statement, so the request is not answered there: it is not
+// decided, and the error is LUS9002 with the note of the limit.
+
+(Heap, Ref, Access) = std.memory;
+memory = std.memory;
+
+pub extern fill: function (at: Ref(Array(u64, 70)), access: Access(at, [.Uninit; 70])) -> (access: Access(at, [.Init(0); 70]));
+
+pub block = function (state: Heap) -> (state) {
+    .Some(value = (at = buf)) = memory.alloc_array(count = 70, T = u64).made else {
+        .None { }
+    };
+    fill(at = buf);
+    memory.free_array(at = buf);   //~ ERROR LUS9002
+};

@@ -178,7 +178,7 @@ pub(crate) fn quoted(ctx: &Ctx, at: Loc) -> Option<String> {
 /// How deep a record is looked into. A field of a field of a field is a path
 /// a program writes; deeper than that nothing real goes, and a type that
 /// holds itself at other indices would have no end.
-const MAX_FIELDS: u32 = 3;
+pub(crate) const MAX_FIELDS: u32 = 3;
 
 /// How many fields the look past [`MAX_FIELDS`] reads. It only says whether
 /// a fact could stand there, and past this count it says that one could.

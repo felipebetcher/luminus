@@ -250,16 +250,6 @@ fn declared(signature: &Signature, id: GlobalId) -> Option<Declared> {
     .map(|(_, declared)| declared)
 }
 
-/// True when a declared type has a size of its own: an integer, a `Byte`, a
-/// `Ref` or a `Thread`. `Array` and `Unaligned` have the size of what they
-/// hold, and every other declared type has none (`lang.md` 3.3).
-pub fn in_table(kernel: &Kernel, id: GlobalId) -> bool {
-    matches!(
-        declared(kernel.signature, id),
-        Some(Declared::Integer | Declared::Byte | Declared::Ref | Declared::Thread)
-    )
-}
-
 /// True when section 5 states the layout of the declared type `id`: a
 /// declaration of class `*` or `1` is one of these or is refused.
 pub fn laid_out(signature: &Signature, id: GlobalId) -> bool {

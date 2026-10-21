@@ -1683,8 +1683,8 @@ fn check_type_fields(ask: &mut Ask<'_>, fields: &[Field], depth: Lvl) -> Result<
     Ok(())
 }
 
-/// Why a forced type is stuck and has no layout, or `None` when it is not
-/// stuck (`lang.md` 5). A type is stuck when a `match` or a field waits on a
+/// Why a forced type is stuck and has no layout, with the erased value it
+/// is stuck on, or `None` when it is not stuck (`lang.md` 5). A type is stuck when a `match` or a field waits on a
 /// value, when it is a call of a definition that does not reduce, or when it
 /// is a variable: the variable of a field that binds a `Type`.
 fn stuck(ask: &mut Ask<'_>, depth: Lvl, forced: &Value) -> Result<Option<NoLayout>, LeafError> {
@@ -1716,7 +1716,15 @@ fn stuck(ask: &mut Ask<'_>, depth: Lvl, forced: &Value) -> Result<Option<NoLayou
     if !stuck {
         return Ok(None);
     }
-    let term = quote(ask.cx, depth, forced, QuoteMode::Folded)?;
+    // The value it is stuck on is the head with what applies to it before
+    // the first `match` that waits: `n` of `match n { .. }`, `x.len` of a
+    // `match` on that field, or the call that does not reduce.
+    let before = spine
+        .iter()
+        .position(|elim| matches!(elim, Elim::Match(..)))
+        .unwrap_or(spine.len());
+    let on = Value::Rigid(head.clone(), spine.iter().take(before).cloned().collect());
+    let term = quote(ask.cx, depth, &on, QuoteMode::Folded)?;
     Ok(Some(NoLayout::StuckOnErased(term)))
 }
 

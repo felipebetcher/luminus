@@ -1049,8 +1049,13 @@ fn call_gives_a_new_value(
         }
     };
     if let Some(id) = called {
-        let values = eval_list(cx, env, cx.store.terms(args).to_vec(), depth)?;
-        return Ok(!call_is_term(cx, id, &values, depth)?);
+        // Only the arguments that may hold a code address say whether the
+        // call is a term.
+        if cx.signature.is_action(id) {
+            return Ok(true);
+        }
+        let args = cx.store.terms(args).to_vec();
+        return Ok(code_given_written(cx, id, env, &args, depth)? != Code::Closed);
     }
     // A variable of the program that is called holds a code address, and
     // which one is not known.
@@ -1091,6 +1096,31 @@ pub fn callee_global(cx: &Cx, callee: Value, depth: u32) -> Result<Option<Global
 /// What the arguments of a call of a global hold of code, in the binders
 /// that may hold a code address: the worst of them.
 pub fn code_given(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<Code, CoreError> {
+    code_given_by(cx, id, args, |arg| Ok(arg.clone()), depth)
+}
+
+/// The same for the arguments of a call as it is written, terms of `env`.
+/// Only an argument in a binder that may hold a code address is read, so
+/// only that one is evaluated.
+pub fn code_given_written(
+    cx: &Cx,
+    id: GlobalId,
+    env: &Env,
+    args: &[TermId],
+    depth: u32,
+) -> Result<Code, CoreError> {
+    code_given_by(cx, id, args, |arg| eval_at(cx, env, *arg, depth), depth)
+}
+
+/// What the arguments hold of code, each made a value by `value` when its
+/// binder may hold a code address, and not otherwise.
+fn code_given_by<T>(
+    cx: &Cx,
+    id: GlobalId,
+    args: &[T],
+    value: impl Fn(&T) -> Result<Value, CoreError>,
+    depth: u32,
+) -> Result<Code, CoreError> {
     if cx.signature.code_binders(id).is_none() {
         let found = code_binders(cx, id, depth)?;
         cx.signature.keep_code_binders(id, found);
@@ -1101,7 +1131,7 @@ pub fn code_given(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<C
     let mut worst = Code::Closed;
     for (holds, arg) in flags.iter().zip(args) {
         if *holds {
-            worst = worst.max(code_in(cx, arg, depth)?);
+            worst = worst.max(code_in(cx, &value(arg)?, depth)?);
         }
     }
     Ok(worst)

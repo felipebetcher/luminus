@@ -9,7 +9,7 @@
 //! and a spine, and `whnf` unfolds it when its head matters. So conversion
 //! can compare two calls of one function by their arguments first.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use std::rc::Rc;
 
@@ -20,6 +20,7 @@ use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, Form, Term, Unfold, Written};
 use num_bigint::{BigInt, BigUint};
 
+use crate::fx::FxMap;
 use crate::level::Level;
 use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, Spine};
 use crate::value::{Made, Telescope, Value, ValueKind};
@@ -295,7 +296,7 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             Some(value) => value.clone(),
             None => return Err(kernel.refuse(at, Why::Malformed)),
         },
-        Term::Global(id) => Value::new(ValueKind::Global(id, Vec::new())),
+        Term::Global(id) => global_value(kernel, id),
         Term::TypeCon(id) => Value::new(ValueKind::TypeCon(id, Vec::new())),
         Term::Ctor(id) => make_ctor(kernel, id, Vec::new(), at)?,
         Term::Meta(_) => return Err(kernel.refuse(at, Why::Meta)),
@@ -481,10 +482,10 @@ fn spine_len(value: &Value) -> usize {
 /// A value with one more elimination waiting on its head, when its head is
 /// stuck; `None` when the value is not stuck.
 fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
-    let grow = |spine: &Spine| {
+    let grow = move |spine: &Spine| {
         let mut grown = Vec::with_capacity(spine.len().saturating_add(1));
         grown.extend_from_slice(spine);
-        grown.push(elim.clone());
+        grown.push(elim);
         grown
     };
     let kind = match value.kind() {
@@ -580,7 +581,7 @@ pub fn apply(
 fn is_bare_action(kernel: &Kernel, value: &Value) -> bool {
     matches!(
         value.kind(),
-        ValueKind::Global(id, spine) if spine.is_empty() && kernel.signature.is_action(*id)
+        ValueKind::Global(id, spine) if spine.is_empty() && kernel.is_action(*id)
     )
 }
 
@@ -755,15 +756,34 @@ pub fn binders(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<Vec
 /// the signature never changes, so it is evaluated once for the run and the
 /// same value is given at every mention.
 pub fn declared_type(kernel: &mut Kernel, id: GlobalId, at: Origin) -> Result<Value, Refusal> {
-    if let Some(known) = kernel.declared_types.get(&id) {
+    let index = id.index() as usize;
+    if let Some(Some(known)) = kernel.declared_types.get(index) {
         return Ok(known.clone());
     }
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let ty = eval(kernel, &Env::new(), decl.ty)?;
-    kernel.declared_types.insert(id, ty.clone());
+    if kernel.declared_types.len() <= index {
+        kernel.declared_types.resize(index.saturating_add(1), None);
+    }
+    kernel.declared_types[index] = Some(ty.clone());
     Ok(ty)
+}
+
+/// The name of the global `id` with nothing applied: one value for every
+/// mention in the run.
+fn global_value(kernel: &mut Kernel, id: GlobalId) -> Value {
+    let at = id.index() as usize;
+    if kernel.global_values.len() <= at {
+        kernel.global_values.resize(at.saturating_add(1), None);
+    }
+    match &mut kernel.global_values[at] {
+        Some(known) => known.clone(),
+        slot @ None => slot
+            .insert(Value::new(ValueKind::Global(id, Vec::new())))
+            .clone(),
+    }
 }
 
 /// How many binders a telescope has, its second part included, as
@@ -857,8 +877,8 @@ pub fn fresh(depth: Lvl, count: usize) -> Vec<Value> {
 /// it was given, so its address names nothing else while the entry lives.
 struct Substitution<'m> {
     map: &'m BTreeMap<Lvl, Value>,
-    values: HashMap<usize, (Value, Value)>,
-    envs: HashMap<usize, (Env, Env)>,
+    values: FxMap<usize, (Value, Value)>,
+    envs: FxMap<usize, (Env, Env)>,
 }
 
 /// `value` with every variable of `map` replaced by what the map gives it,
@@ -889,8 +909,8 @@ impl<'m> Substituting<'m> {
     pub(crate) fn new(map: &'m BTreeMap<Lvl, Value>) -> Self {
         Substituting(Substitution {
             map,
-            values: HashMap::new(),
-            envs: HashMap::new(),
+            values: FxMap::default(),
+            envs: FxMap::default(),
         })
     }
 
@@ -1288,7 +1308,7 @@ pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
 /// definition that has one and is no action, whose call is no term (rule 6
 /// of `lang.md` 1.3).
 pub fn unfoldable(kernel: &Kernel, id: GlobalId) -> bool {
-    !kernel.signature.is_action(id)
+    !kernel.is_action(id)
         && kernel.signature.global(id).is_some_and(|decl| {
             decl.kind == GlobalKind::Def
                 && decl.unfold == Unfold::Transparent
@@ -1465,7 +1485,7 @@ fn unfold_global(
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
-    if kernel.signature.is_action(id) {
+    if kernel.is_action(id) {
         return Ok(None);
     }
     let Some(decl) = kernel.signature.global(id) else {
@@ -1477,8 +1497,46 @@ fn unfold_global(
     };
     let at = place(kernel, body);
     step(kernel, at)?;
-    let body = whnf_term(kernel, &Env::new(), body)?;
+    let body = match constant_type(kernel, id)? {
+        // A constant is a value in hand that is closed: a type names it by
+        // its name, which unfolds where a step needs what the constant
+        // holds, to its value form named at its type (`lang.md` 2.10).
+        Some(ty) => {
+            let value = eval(kernel, &Env::new(), body)?;
+            let named = crate::cells::named(kernel, &crate::typing::Context::new(), &value, &ty)?;
+            whnf(kernel, &named)?
+        }
+        None => whnf_term(kernel, &Env::new(), body)?,
+    };
     replay(kernel, body, spine, at).map(Some)
+}
+
+/// The declared type of the global `id` when it is a constant: a
+/// definition whose type is no function type and no sort, so its value is
+/// a value the program may hold (`lang.md` 2.15). `None` for any other.
+fn constant_type(kernel: &mut Kernel, id: GlobalId) -> Result<Option<Value>, Refusal> {
+    let ty = declared_type(kernel, id, Origin::CHECKER)?;
+    let normal = whnf(kernel, &ty)?;
+    Ok(match normal.kind() {
+        ValueKind::Pi(..) | ValueKind::Sort(..) => None,
+        _ => Some(ty),
+    })
+}
+
+/// True when `value` names a constant: its name, or a field of it read by
+/// projections. A type names such a value by its name (`lang.md` 2.10).
+pub(crate) fn names_constant(kernel: &mut Kernel, value: &Value) -> Result<bool, Refusal> {
+    let ValueKind::Global(id, spine) = value.kind() else {
+        return Ok(false);
+    };
+    if !spine.iter().all(|elim| matches!(elim, Elim::Proj(_))) {
+        return Ok(false);
+    }
+    let defined = kernel
+        .signature
+        .global(*id)
+        .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.body.is_some());
+    Ok(defined && constant_type(kernel, *id)?.is_some())
 }
 
 /// A call of a transparent `Fix`, unfolded once with the `Fix` itself in the
@@ -2224,11 +2282,17 @@ pub fn hole_type(
     let Some(result) = result_type(kernel, id, args)? else {
         return Ok(None);
     };
-    Ok(match hole {
-        Hole::LtYes => decision(kernel, &result)?.map(|(_, (_, yes), _)| yes),
-        Hole::LtNo | Hole::EqNo => decision(kernel, &result)?.map(|(_, _, (_, no))| no),
-        Hole::Misses(_) => sum_or_not(kernel, &result)?.map(|(_, _, (_, error))| error),
-    })
+    let decided = |kernel: &mut Kernel, yes: bool| match decision(kernel, &result) {
+        Some((params, one, other)) => {
+            only_field_type(kernel, if yes { one } else { other }, &params)
+        }
+        None => Ok(None),
+    };
+    match hole {
+        Hole::LtYes => decided(kernel, true),
+        Hole::LtNo | Hole::EqNo => decided(kernel, false),
+        Hole::Misses(_) => Ok(sum_or_not(kernel, &result)?.map(|(_, _, (_, error))| error)),
+    }
 }
 
 /// The result type of the extern `id` at `args`, in weak head normal form, or
@@ -2238,10 +2302,10 @@ pub(crate) fn result_type(
     id: GlobalId,
     args: &[Value],
 ) -> Result<Option<Value>, Refusal> {
-    let Some(decl) = kernel.signature.global(id) else {
+    if kernel.signature.global(id).is_none() {
         return Ok(None);
-    };
-    let ty = eval(kernel, &Env::new(), decl.ty)?;
+    }
+    let ty = declared_type(kernel, id, Origin::CHECKER)?;
     let ty = whnf(kernel, &ty)?;
     let ValueKind::Pi(telescope, closure, _) = ty.kind() else {
         return Ok(None);
@@ -2363,23 +2427,57 @@ pub(crate) fn two_answers(
 
 /// The decision `ty`: its parameters, then `.Yes`, the constructor whose
 /// field is the proposition, the one parameter of `ty`, and `.No`, the other.
-fn decision(
-    kernel: &mut Kernel,
-    ty: &Value,
-) -> Result<Option<(Vec<Value>, Answer, Answer)>, Refusal> {
-    let Some((params, first, second)) = two_answers(kernel, ty)? else {
-        return Ok(None);
+/// Which is which is read off the declaration of the type former: the field
+/// of `.Yes` is written as the parameter itself. So nothing is evaluated or
+/// unfolded to tell them apart.
+fn decision(kernel: &Kernel, ty: &Value) -> Option<(Vec<Value>, CtorId, CtorId)> {
+    let ValueKind::TypeCon(former, args) = ty.kind() else {
+        return None;
     };
-    let [proposition] = params.as_slice() else {
-        return Ok(None);
+    let store = kernel.store;
+    let decl = kernel.signature.type_con(*former)?;
+    let (&[one, other], 1, 0) = (
+        decl.ctors.as_slice(),
+        store.telescope_len(decl.params),
+        store.telescope_len(decl.indices),
+    ) else {
+        return None;
     };
-    let first_says = crate::conv::conv(kernel, Lvl(0), &first.1, proposition)?;
-    let second_says = crate::conv::conv(kernel, Lvl(0), &second.1, proposition)?;
-    Ok(match (first_says, second_says) {
-        (true, false) => Some((params, first, second)),
-        (false, true) => Some((params, second, first)),
+    let params = args.get(..1)?;
+    let states = |ctor: CtorId| -> Option<bool> {
+        let fields = kernel.signature.ctor(ctor)?.fields;
+        let [field] = store.telescope(fields)? else {
+            return None;
+        };
+        Some(store.term(field.ty) == Some(Term::Var(lus_core::ids::Ix(0))))
+    };
+    match (states(one)?, states(other)?) {
+        (true, false) => Some((params.to_vec(), one, other)),
+        (false, true) => Some((params.to_vec(), other, one)),
         _ => None,
-    })
+    }
+}
+
+/// The type of the one field of `ctor`, at the parameters `params` of its
+/// type, in weak head normal form.
+fn only_field_type(
+    kernel: &mut Kernel,
+    ctor: CtorId,
+    params: &[Value],
+) -> Result<Option<Value>, Refusal> {
+    let field = kernel
+        .signature
+        .ctor(ctor)
+        .and_then(|decl| kernel.store.telescope(decl.fields))
+        .and_then(|list| match list {
+            [field] => Some(field.ty),
+            _ => None,
+        });
+    let Some(field) = field else {
+        return Ok(None);
+    };
+    let ty = eval(kernel, &Env::new().extend(params), field)?;
+    whnf(kernel, &ty).map(Some)
 }
 
 /// `.Yes(proof)` when `holds`, `.No(proof)` otherwise, of the decision `ty`,
@@ -2390,10 +2488,10 @@ pub(crate) fn decide(
     holds: bool,
     proof: Option<Value>,
 ) -> Result<Option<Value>, Refusal> {
-    let (Some((params, yes, no)), Some(proof)) = (decision(kernel, ty)?, proof) else {
+    let (Some((params, yes, no)), Some(proof)) = (decision(kernel, ty), proof) else {
         return Ok(None);
     };
-    let ctor = if holds { yes.0 } else { no.0 };
+    let ctor = if holds { yes } else { no };
     let mut all = params;
     all.push(proof);
     Ok(Some(Value::new(ValueKind::Ctor(ctor, all))))
@@ -2402,7 +2500,7 @@ pub(crate) fn decide(
 /// `.Yes(.Refl)` of the decision `ty` whose proposition is an equality of two
 /// equal literals: `.Refl` is built only when its sides convert.
 pub(crate) fn decide_same(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
-    let Some((params, yes, _)) = decision(kernel, ty)? else {
+    let Some((params, yes, _)) = decision(kernel, ty) else {
         return Ok(None);
     };
     let Some(proposition) = params.first() else {
@@ -2414,7 +2512,7 @@ pub(crate) fn decide_same(kernel: &mut Kernel, ty: &Value) -> Result<Option<Valu
     };
     let mut all = params;
     all.push(refl);
-    Ok(Some(Value::new(ValueKind::Ctor(yes.0, all))))
+    Ok(Some(Value::new(ValueKind::Ctor(yes, all))))
 }
 
 /// The result `ty` of a checked sum: its parameters, then `.Ok`, the

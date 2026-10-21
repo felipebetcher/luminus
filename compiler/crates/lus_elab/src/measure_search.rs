@@ -36,6 +36,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, MetaId, Origin, TermId};
 use lus_core::term::Term;
 use lus_core::value::Value;
+use lus_diag::codes;
 use lus_syntax::ast::{BinOp, Branch, Expr, ExprId, NodeId, PatId, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
@@ -186,6 +187,10 @@ fn stand_ins(ctx: &mut Ctx, searches: &[Search], at: usize) -> Elab<Vec<MetaId>>
 /// which every decrease of its recursion holds. None is LUS5005.
 fn choose(ctx: &mut Ctx, search: &Search) -> Elab<()> {
     let mut tried = Vec::new();
+    // A decrease that a limit of the checker kept from being decided says
+    // nothing of its candidate (`lang.md` 3.1): it is not ruled out, and the
+    // first such one is the answer where no candidate holds.
+    let mut at_a_limit = None;
     for candidate in &search.candidates {
         ctx.cx_mut()
             .metas_mut()
@@ -194,7 +199,25 @@ fn choose(ctx: &mut Ctx, search: &Search) -> Elab<()> {
             return Ok(());
         };
         ctx.cx_mut().metas_mut().unsolve(search.meta)?;
-        tried.push(ruled_out(ctx, candidate, &hole));
+        match hole.error.as_deref() {
+            Some(error) if error.code == codes::TERM_TOO_DEEP => {
+                if at_a_limit.is_none() {
+                    let loc = ctx.loc(hole.origin);
+                    let found = crate::holes::diagnostic(loc, error).with_note(
+                        loc,
+                        format!(
+                            "this is the decrease of `{}`, a measure the checker tried; no other candidate goes down",
+                            candidate.text
+                        ),
+                    );
+                    at_a_limit = Some(found);
+                }
+            }
+            _ => tried.push(ruled_out(ctx, candidate, &hole)),
+        }
+    }
+    if let Some(found) = at_a_limit {
+        return Err(ElabError::of(found));
     }
     // A loop is what cannot be shown to end. In a function it is the first
     // call the first candidate does not go down at, or the first call at all

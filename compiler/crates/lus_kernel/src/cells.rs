@@ -126,13 +126,13 @@ pub(crate) fn array_value(
 
 /// `value`, of the type `expected`, as a type names it (`lang.md` 2.10). An
 /// `Array(T, n)` in a type is the list of the contents of its cells, and a
-/// value of it that is a list of values of `T` is a literal, written out or
-/// the value of a constant, whose cells are full: `[a, b]` is
-/// `contents([a, b])`, and `[e; n]` is `[.Init(e); n]`. The rule reaches
-/// into the fields of a record and of a tuple written out, and into the
-/// elements of a literal, at any depth. Any other value stands as it is: a
-/// list of contents given for an array is that list already, and a name in
-/// hand is the list of its full cells.
+/// value of it that is a list of values of `T` is a literal, whose cells
+/// are full: `[a, b]` is `contents([a, b])`, and `[e; n]` is
+/// `[.Init(e); n]`. The rule reaches into the fields of a record and of a
+/// tuple written out, and into the elements of a literal, at any depth. Any
+/// other value stands as it is: a list of contents given for an array is
+/// that list already, and a name in hand, a constant's too, is the list of
+/// its full cells.
 pub(crate) fn named(
     kernel: &mut Kernel,
     cx: &Context,
@@ -164,6 +164,12 @@ fn named_at(
         _ => false,
     };
     if !holds {
+        return Ok(None);
+    }
+    // A constant is a value in hand that is closed, so a type names it by
+    // its name: the name stands as it is, and unfolds to its value form,
+    // named so, only where a step needs what the constant holds.
+    if crate::eval::names_constant(kernel, value)? {
         return Ok(None);
     }
     if let Some(cast) = named_cast(kernel, cx, value)? {

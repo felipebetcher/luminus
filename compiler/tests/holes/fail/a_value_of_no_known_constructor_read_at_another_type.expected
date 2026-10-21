@@ -4,5 +4,5 @@ error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value
 12 | numbers = function (item: Two) -> bytes.Valid(Array(u8, 16), bytes.to_bytes(item)) { _ };   //~ ERROR LUS3005
    |                                                                                      ^
    = type: Array(u8, 16)
-   = bytes: to_bytes(item)
+   = bytes: bytes.to_bytes(item)
 1 error

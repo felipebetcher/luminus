@@ -247,6 +247,7 @@ fn call(
         }
         None => match_entries(ctx, &binders, &written, origin, "this call", &call, None)?,
     };
+    orders_admitted(ctx, expr, fun, &binders, &matched)?;
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
     let mut term = match array_parts(ctx, fun, &matched) {
         Some((elem, len)) => ctx.add(Term::Array(elem, len), origin),
@@ -264,6 +265,93 @@ fn call(
         None => ctx.close(&closure, &matched.values)?,
     };
     Ok((term, result))
+}
+
+/// The orders an atomic instruction admits (`lang.md` 4.10), by the name of
+/// the binder that takes one: a load and the read of a compare and exchange
+/// that found another value release nothing, a store acquires nothing, and
+/// a fence orders something.
+fn admitted(instruction: usize, binder: &str) -> Option<&'static [&'static str]> {
+    const READ: &[&str] = &["Relaxed", "Acquire", "Sequential"];
+    const WRITE: &[&str] = &["Relaxed", "Release", "Sequential"];
+    const FENCE: &[&str] = &["Acquire", "Release", "Sequential"];
+    match (instruction, binder) {
+        (0, "order") | (2, "failure") => Some(READ),
+        (1, "order") => Some(WRITE),
+        (5, "order") => Some(FENCE),
+        _ => None,
+    }
+}
+
+/// LUS4026 for a call of an atomic instruction given an order it does not
+/// admit (`lang.md` 4.10). The order is a key, closed at the call; one that
+/// is still a key of the function the call stands in is judged where that
+/// function is called.
+fn orders_admitted(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    fun: TermId,
+    binders: &Binders,
+    matched: &Matched,
+) -> Elab<()> {
+    let Some(Term::Global(global)) = ctx.cx().store().term(fun) else {
+        return Ok(());
+    };
+    let instructions = ctx.cx().signature().builtins().instructions;
+    let Some(instruction) = instructions.iter().position(|one| *one == Some(global)) else {
+        return Ok(());
+    };
+    let list = ctx
+        .cx()
+        .store()
+        .telescope(binders.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    for (binder, value) in list.iter().zip(&matched.values) {
+        let name = ctx.text_of(binder.name);
+        let Some(orders) = admitted(instruction, &name) else {
+            continue;
+        };
+        let Value::Ctor(ctor, _) = ctx.force(value)? else {
+            continue;
+        };
+        let Some(decl) = ctx.cx().signature().ctor(ctor) else {
+            continue;
+        };
+        let order = ctx.text_of(decl.name);
+        if orders.contains(&order.as_str()) {
+            continue;
+        }
+        let instruction = ctx.text_of(
+            ctx.cx()
+                .signature()
+                .global(global)
+                .ok_or(CoreError::BadId)?
+                .name,
+        );
+        let listed: Vec<String> = orders.iter().map(|one| format!("`.{one}`")).collect();
+        let shown = match listed.split_last() {
+            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+            None => String::new(),
+        };
+        let loc = ctx.expr_loc(expr);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::ORDER_NOT_ADMITTED,
+                loc,
+                format!(
+                    "`{instruction}` takes `{name}` at {shown}, and this call gives `.{order}`"
+                ),
+            )
+            .with_data("instruction", Data::str(instruction))
+            .with_data("order", Data::str(format!(".{order}")))
+            .with_data(
+                "admitted",
+                Data::List(listed.into_iter().map(Data::Str).collect()),
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// A call that is no term stands in code, where a binding holds the new

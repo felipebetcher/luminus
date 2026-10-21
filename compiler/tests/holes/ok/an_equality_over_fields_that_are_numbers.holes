@@ -1,5 +1,5 @@
 hole compiler/tests/holes/ok/an_equality_over_fields_that_are_numbers/main.lus:31:5
-  goal Eq(Units(Succ(add(m, n)), int_add(x, y), part_sum(p, q)), Units(Succ(add(n, m)), int_add(y, x), part_sum(q, p)))
+  goal Eq(Units(Succ(add(m, n)), int_add(x, y), memory.part_sum(p, q)), Units(Succ(add(n, m)), int_add(y, x), memory.part_sum(q, p)))
   decided
 hole compiler/tests/holes/ok/an_equality_over_fields_that_are_numbers/main.lus:45:35
   goal Eq(join(Units(m, x, p), Units(n, y, q)), join(Units(n, y, q), Units(m, x, p)))

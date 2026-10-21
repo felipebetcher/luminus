@@ -43,7 +43,7 @@ use lus_core::print::print_term;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::store::TermStore;
 use lus_core::term::{Binder, PiClass, Range, SortClass, Term, Written};
-use lus_core::value::{Env, Value};
+use lus_core::value::{Env, UnfoldHead, Value};
 use lus_core::zonk::has_unsolved_meta;
 
 use super::TypeKey;
@@ -54,10 +54,18 @@ use super::TypeKey;
 pub const PLACEHOLDER: Lvl = Lvl(0);
 
 /// One interned type: its value and its term, both under the one binder of
-/// the placeholder.
+/// the placeholder, and the same as the caller wrote it.
+///
+/// The term is quoted from the type unfolded at its head, so that `u8` and
+/// `Integer(.Unsigned, .W8)` read alike to [`TypeKeys::larger`]. The written
+/// form keeps the call at the head as it is, `u8`: it is what a message
+/// shows, and what an instance binds its type parameter to, so that the
+/// types it asks for are written with it too.
 struct Entry {
     value: Value,
     term: TermId,
+    written: Value,
+    written_term: TermId,
 }
 
 /// The table of keys, numbered in the order they were first seen, so that the
@@ -179,35 +187,42 @@ impl TypeKeys {
         let forced = force(cx, ty.clone())?;
         // A variable at or past `depth` has no index at this depth, so
         // quoting refuses it with `BadId`: the type is not of this scope.
-        let written = match quote(cx, depth, &forced, QuoteMode::Folded) {
-            Ok(term) => term,
-            Err(CoreError::BadId) => return Err(CoreError::Malformed),
-            Err(other) => return Err(other),
+        let quoted = |cx: &mut Cx, value: &Value| match quote(cx, depth, value, QuoteMode::Folded) {
+            Err(CoreError::BadId) => Err(CoreError::Malformed),
+            other => other,
         };
+        let written = quoted(cx, &forced)?;
         if has_unsolved_meta(cx, written).is_some() {
             return Err(CoreError::Malformed);
         }
+        // Only a call of a global is kept at the head: a global has no
+        // environment of its own, so the call reads the same under the
+        // placeholder as what it unfolds to.
+        let as_written = match ty {
+            Value::Unfold(UnfoldHead::Global(_), ..) => quoted(cx, ty)?,
+            _ => written,
+        };
         // The placeholder is a variable nothing defines. A local definition
         // of the caller's branch could name its level, so none is in force
         // while the key is made and compared.
         let saved = cx.save_defs();
         cx.truncate_defs(0);
-        let found = self.intern(cx, levels, depth, written);
+        let found = self.intern(cx, levels, depth, (written, as_written));
         cx.swap_defs(saved);
         found
     }
 
-    /// The key of a quoted type, every variable of the scope read as the
-    /// placeholder.
+    /// The key of a quoted type, unfolded at its head and as it was written,
+    /// every variable of the scope read as the placeholder.
     fn intern(
         &mut self,
         cx: &mut Cx,
         levels: &mut LevelGraph,
         depth: Lvl,
-        written: TermId,
+        (unfolded, as_written): (TermId, TermId),
     ) -> Result<TypeKey, CoreError> {
         let folded = Env::empty().extend((0..depth.0).map(|_| Value::var(PLACEHOLDER)));
-        let value = eval(cx, &folded, written)?;
+        let value = eval(cx, &folded, unfolded)?;
         let term = quote(cx, Lvl(1), &value, QuoteMode::Folded)?;
         let at = ConvAt {
             depth: Lvl(1),
@@ -221,7 +236,20 @@ impl TypeKeys {
             }
         }
         let key = TypeKey(number(self.entries.len())?);
-        self.entries.push(Entry { value, term });
+        let (written, written_term) = match as_written == unfolded {
+            true => (value.clone(), term),
+            false => {
+                let written = eval(cx, &folded, as_written)?;
+                let written_term = quote(cx, Lvl(1), &written, QuoteMode::Folded)?;
+                (written, written_term)
+            }
+        };
+        self.entries.push(Entry {
+            value,
+            term,
+            written,
+            written_term,
+        });
         Ok(key)
     }
 
@@ -231,17 +259,23 @@ impl TypeKeys {
         self.entry(key).map(|entry| &entry.value)
     }
 
+    /// The same, as it was written: `u8`, glued to what it unfolds to.
+    pub fn written(&self, key: TypeKey) -> Option<&Value> {
+        self.entry(key).map(|entry| &entry.written)
+    }
+
     /// The type of a key as a term under the one binder of the placeholder.
     pub fn term(&self, key: TypeKey) -> Option<TermId> {
         self.entry(key).map(|entry| entry.term)
     }
 
-    /// The type of a key in the surface syntax, the placeholder written `#0`.
-    /// `names` gives the text of a name, which the core does not hold. A key
-    /// of another table gives `?`.
+    /// The type of a key in the surface syntax, as it was written, `u8` and
+    /// not what it unfolds to, the placeholder written `#0`. `names` gives
+    /// the text of a name, which the core does not hold. A key of another
+    /// table gives `?`.
     pub fn text(&self, cx: &Cx, names: &dyn Fn(Name) -> String, key: TypeKey) -> String {
         match self.entry(key) {
-            Some(entry) => print_term(cx.store(), cx.signature(), names, entry.term),
+            Some(entry) => print_term(cx.store(), cx.signature(), names, entry.written_term),
             None => "?".to_string(),
         }
     }
@@ -261,7 +295,9 @@ impl TypeKeys {
     /// Whether `new` is larger than `old`, place by place: at every place
     /// where both hold a key, the same key or a term that strictly contains
     /// the other's, and at one place strictly. A place where either holds no
-    /// key is not compared.
+    /// key is not compared. The old key is looked for both unfolded at its
+    /// head and as it was written: an instance binds its parameter as it was
+    /// written, so `Pair(u8)` holds the `u8` the source wrote.
     pub fn larger(
         &self,
         cx: &Cx,
@@ -276,10 +312,13 @@ impl TypeKeys {
             if new == old {
                 continue;
             }
-            let (Some(big), Some(small)) = (self.term(*new), self.term(*old)) else {
+            let (Some(big), Some(small)) = (self.term(*new), self.entry(*old)) else {
                 return Err(CoreError::BadId);
             };
-            if !strictly_contains(cx.store(), big, small)? {
+            let contains = strictly_contains(cx.store(), big, small.term)?
+                || (small.written_term != small.term
+                    && strictly_contains(cx.store(), big, small.written_term)?);
+            if !contains {
                 return Ok(false);
             }
             strictly = true;

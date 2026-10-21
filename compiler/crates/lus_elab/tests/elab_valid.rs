@@ -196,7 +196,7 @@ fn numbers_of_no_known_length_are_no_integer() {
         "contents(bytes.numbers(values))",
         &[
             "these bytes are not known to be as many as `u64` has",
-            "length(numbers(values))",
+            "length(bytes.numbers(values))",
         ],
     );
 }
@@ -249,7 +249,7 @@ fn bytes_before_a_part_of_no_known_length_are_read_at_their_place() {
         "(count: u64, next: Ref(u64))",
         "append([.Init(bytes.number(n = a)); 8], contents(bytes.numbers(values)))",
         &[
-            "the length of `numbers(values)` is no number",
+            "the length of `bytes.numbers(values)` is no number",
             "in the field `next`",
         ],
     );
@@ -502,7 +502,7 @@ fn an_empty_byte_with_no_place_is_not_decided() {
         "values: List(u8), long: Eq(length(bytes.numbers(values)), 3)",
         "(low: u8, high: u16)",
         "append(contents(bytes.numbers(values)), [.Uninit])",
-        &["the length of `numbers(values)` is no number"],
+        &["the length of `bytes.numbers(values)` is no number"],
     );
 }
 
@@ -614,7 +614,7 @@ fn the_tag_is_read_from_closed_numbers() {
         "values: List(u8), long: Eq(length(bytes.numbers(values)), 16)",
         "Shape",
         "contents(bytes.numbers(values))",
-        &["the length of `numbers(values)` is no number"],
+        &["the length of `bytes.numbers(values)` is no number"],
     );
     refused(
         "at: Ref(u64), a: u8",
@@ -921,7 +921,7 @@ fn the_bytes_of_an_array_that_is_not_written_are_not_known_to_be_full() {
     assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
     assert!(
         out.text
-            .contains("`to_bytes(cells)` is not known to be full"),
+            .contains("`bytes.to_bytes(cells)` is not known to be full"),
         "{}",
         out.text
     );
@@ -1078,13 +1078,13 @@ fn the_bytes_of_a_value_are_valid_at_its_type() {
         "T: Type, item: T",
         "T",
         "bytes.to_bytes(item)",
-        &["nothing proves `Eq(whole(layout(T)), Yes)`"],
+        &["nothing proves `Eq(bytes.whole(layout(T)), Yes)`"],
     );
     refused(
         "item: Option(u64)",
         "Option(u64)",
         "bytes.to_bytes(item)",
-        &["nothing proves `Bounded(item)`"],
+        &["nothing proves `bytes.Bounded(item)`"],
     );
 }
 

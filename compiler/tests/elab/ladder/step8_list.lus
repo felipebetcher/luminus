@@ -1352,6 +1352,17 @@ pub Full = 0 type (T: Type, content: Content(T)) {
     pub Full(value: T, filled: Filled(value)): Self(.Init(value)),
 };
 
+// A full content taken apart: the value it holds, that the value is filled,
+// and that the content is `.Init` of it. The checker opens the content of a
+// cell with it where a step inside the cell asks `.Init` of a value
+// (lang.md 4.6).
+pub full_parts = function (T: Type, content: Content(T), full: Full(content))
+    -> (value: 0 T, filled: Filled(value), same: Eq(content, .Init(value))) {
+    match full {
+        .Full(filled, value = value) { (filled, .Refl, value = value) }
+    }
+};
+
 // The content of an array full of `items`.
 pub contents = function (T: Type, items: List(T)) -> List(Content(T)) {
     match items {
