@@ -356,9 +356,12 @@ fn a_transparent_global_unfolds() {
     let term = f.b().global(global);
     let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
-    assert_eq!(normal(&mut k, term).ok().as_ref().and_then(number), Some(2));
-    // The body was computed once for this global and is kept.
-    assert!(!k.cache.is_empty());
+    let first = normal(&mut k, term);
+    assert_eq!(first.as_ref().ok().and_then(number), Some(2));
+    // The body was computed once for this global and is kept: the second
+    // mention gives the same value, not an equal one.
+    let second = normal(&mut k, term);
+    assert!(matches!((&first, &second), (Ok(one), Ok(two)) if one.same(two)));
 }
 
 #[test]

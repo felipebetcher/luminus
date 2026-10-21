@@ -25,6 +25,7 @@ pub mod ending;
 pub mod eval;
 pub mod formation;
 pub mod forms;
+pub mod fx;
 pub mod held;
 pub mod integers;
 pub mod level;
@@ -335,10 +336,19 @@ pub struct Kernel<'a> {
     /// action never unfolds (rule 6 of `lang.md` 1.3, 2.14). It is read off
     /// the term when first asked, so no order of typing changes it.
     pub(crate) loop_bodies: BTreeMap<FixId, (bool, Vec<u32>)>,
-    /// The declared type of each global asked so far, evaluated. It is a
-    /// closed term of a signature that never changes, so its value is the
-    /// same at every mention, and is kept for the whole run.
-    pub(crate) declared_types: BTreeMap<GlobalId, value::Value>,
+    /// The declared type of each global asked so far, evaluated, by the
+    /// index of the global. It is a closed term of a signature that never
+    /// changes, so its value is the same at every mention, and is kept for
+    /// the whole run.
+    pub(crate) declared_types: Vec<Option<value::Value>>,
+    /// The value of the name of each global met so far, with nothing
+    /// applied, by the index of the global. A value never changes, so one
+    /// value stands for every mention, and what `whnf` found of it is found
+    /// once for the whole run.
+    pub(crate) global_values: Vec<Option<value::Value>>,
+    /// Whether each global is an action, by its index: the signature's
+    /// table, which never changes, read at every call evaluation meets.
+    actions: Vec<bool>,
     /// How many terms of the checker's evidence are being typed around the
     /// term at hand: the proof of the length of a list given for an array,
     /// and the hypotheses a decided hole holds. A decided hole mentions what
@@ -413,7 +423,11 @@ impl<'a> Kernel<'a> {
             code_bindings: BTreeSet::new(),
             given: BTreeMap::new(),
             loop_bodies: BTreeMap::new(),
-            declared_types: BTreeMap::new(),
+            declared_types: Vec::new(),
+            global_values: Vec::new(),
+            actions: (0..signature.global_count())
+                .map(|at| signature.is_action(GlobalId::new(at)))
+                .collect(),
             in_evidence: 0,
             sorts_asked: BTreeMap::new(),
             some_value: &no_name,
@@ -430,6 +444,12 @@ impl<'a> Kernel<'a> {
     /// kernel was told. A kernel made by [`Kernel::new`] was told none.
     pub fn is_main(&self, id: GlobalId) -> bool {
         self.mains.contains(&id)
+    }
+
+    /// True when the global `id` is an action: a call of it is no term
+    /// (rule 6 of `lang.md` 1.3).
+    pub fn is_action(&self, id: GlobalId) -> bool {
+        self.actions.get(id.index() as usize) == Some(&true)
     }
 
     /// A refusal of the global being checked, at `origin`.
