@@ -1,0 +1,13 @@
+// A function that runs holds its parameters in the program, so a call
+// through one of them, or a call given one, is no term and stands in code
+// only, its result type included (rule 6 of lang.md 1.3).
+
+h = function (k: function (x: u64) -> u64) -> u64 { a = k(x = 1); a };
+
+through = function (k: function (x: u64) -> u64) -> (value: u64, same: Eq(k(x = 1), k(x = 1))) {
+    (value = 0, same = .Refl)   //~ ERROR LUS4021
+};
+
+given = function (k: function (x: u64) -> u64) -> (value: u64, same: Eq(h(k), h(k))) {
+    (value = 0, same = .Refl)   //~ ERROR LUS4021
+};

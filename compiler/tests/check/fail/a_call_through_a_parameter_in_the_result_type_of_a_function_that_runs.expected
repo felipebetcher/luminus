@@ -1,0 +1,17 @@
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: a call through a function value that is not known
+ --> compiler/tests/check/fail/a_call_through_a_parameter_in_the_result_type_of_a_function_that_runs/main.lus:8:5
+  |
+8 |     (value = 0, same = .Refl)   //~ ERROR LUS4021
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+note: a call that is no term stands in code only: bind it where the program runs, and name what it gives
+ --> compiler/tests/check/fail/a_call_through_a_parameter_in_the_result_type_of_a_function_that_runs/main.lus:8:5
+
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: a call of `h`, which is no term
+  --> compiler/tests/check/fail/a_call_through_a_parameter_in_the_result_type_of_a_function_that_runs/main.lus:12:5
+   |
+12 |     (value = 0, same = .Refl)   //~ ERROR LUS4021
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = definition: h
+note: a call that is no term stands in code only: bind it where the program runs, and name what it gives
+  --> compiler/tests/check/fail/a_call_through_a_parameter_in_the_result_type_of_a_function_that_runs/main.lus:12:5
+2 errors
