@@ -747,14 +747,18 @@ pub fn binders(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<Vec
 /// the signature never changes, so it is evaluated once for the run and the
 /// same value is given at every mention.
 pub fn declared_type(kernel: &mut Kernel, id: GlobalId, at: Origin) -> Result<Value, Refusal> {
-    if let Some(known) = kernel.declared_types.get(&id) {
+    let index = id.index() as usize;
+    if let Some(Some(known)) = kernel.declared_types.get(index) {
         return Ok(known.clone());
     }
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let ty = eval(kernel, &Env::new(), decl.ty)?;
-    kernel.declared_types.insert(id, ty.clone());
+    if kernel.declared_types.len() <= index {
+        kernel.declared_types.resize(index.saturating_add(1), None);
+    }
+    kernel.declared_types[index] = Some(ty.clone());
     Ok(ty)
 }
 
