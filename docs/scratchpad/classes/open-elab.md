@@ -29,14 +29,45 @@ Group B lead: holes, decide, unifier. Feeds: layout (#240), messages (#289).
   than 64 tokens that each need a cut. lang.md section 8 makes that
   LUS9002, a limit of the compiler, which stays. L547d is data's.
 
+## Paused
+
+Development paused by the owner. Branch `classes-atkt1t-g2hjyr`, last
+commit 10a04b7a (`wip:`). The trunk is at 4483c6c2, merged in (54dba46c).
+Nothing of group B is on the train.
+
 ## In progress
 
 - left.md:41, L566: a field a pattern binds in a value held `tracked` is
-  out of the program (lang.md 2.4). The elaborator side is dae9ac3f, not
-  landed: it lands with the kernel side, which kernel (#287) builds, since
-  alone it turns the right acceptance into a LUS7001.
+  out of the program (lang.md 2.4). The elaborator side is 4f14333e and the
+  kernel side 39d654a5 (`classes-k16wfw`). Walk's group D batch 2 carries
+  both (candidate 5b923a4e, T4 running at the pause). My branch carries
+  neither: 6b6dd31b reverts 4f14333e here. Next: check it reached the trunk.
 - left.md:23: an address that is a `match` on a call or on a name with a
-  value, answered under each constructor (lang.md 4.6). Being built.
+  value, answered under each constructor (lang.md 4.6). `wip:` 10a04b7a on
+  this branch: cases.rs, matching.rs, memory.rs, the tests and snapshots of
+  elab_tokens_cases, an elab/fail fixture renamed, and the lang.md 4.6 and
+  rationale.md text. Next: read the diff and the new snapshots, run fmt,
+  clippy and nextest of lus_elab and lus_cli, then fix what fails. Reword
+  the commit (no `wip:`) before it goes into a candidate.
+- data's rule of lang.md 2.15 (7c1af0a5, narrowed by ea0da7a8, on
+  `classes-atkt1t-3vnbt3`): a result `const U` is written only on the type
+  of a top-level definition or a declared function. Mine: (1) a function
+  with a body other than a top-level definition's value (a lambda, a local
+  function, a `Fix`, a fuelled one, a curried result) whose result is
+  `const U` is LUS2018 at the `const`; today it runs in the checker
+  (function.rs `SelfAs::Local`, `note_checker_function`). (2) A `const`
+  result written on any other function type (a binder's type, a field, a
+  tuple, a type argument, a result type, an annotation) is LUS2018 at the
+  `const`; syntactic, no mark on values (#238 rejected a core flag). Then
+  remove `note_checker_function` / `is_checker_function` and their uses in
+  call.rs and block.rs. Nothing is written yet. The keys and `Type` binders
+  are data's core check.
+- data's L471b (6a6b14e1, lang.md 1.3 rule 6): one change in the core's
+  `fill_actions`, which the elaborator uses (top.rs `actions_of`); call
+  sites already read a callee by type (hoist.rs `calls_an_action`). Next:
+  when data's commit lands, run `via` and a caller of it through the
+  pipeline.
+- left.md:78, the 64 moves: settled, under Closed.
 
 ## Group B, given out
 
