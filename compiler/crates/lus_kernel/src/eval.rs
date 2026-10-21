@@ -472,10 +472,10 @@ fn spine_len(value: &Value) -> usize {
 /// A value with one more elimination waiting on its head, when its head is
 /// stuck; `None` when the value is not stuck.
 fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
-    let grow = |spine: &Spine| {
+    let grow = move |spine: &Spine| {
         let mut grown = Vec::with_capacity(spine.len().saturating_add(1));
         grown.extend_from_slice(spine);
-        grown.push(elim.clone());
+        grown.push(elim);
         grown
     };
     let kind = match value.kind() {
