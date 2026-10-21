@@ -1,0 +1,7 @@
+error[LUS2011]: a value has no such field: `p.buf` goes through an address, which says nothing of what its cell holds: in an erased position the content is named through the access
+  --> compiler/tests/elab/fail/a_path_in_a_type_through_an_address_held_in_memory/main.lus:13:20
+   |
+13 |     access: Access(p.buf[0].ref, c),   //~ ERROR LUS2011
+   |                    ^^^^^
+   = name: p.buf
+1 error

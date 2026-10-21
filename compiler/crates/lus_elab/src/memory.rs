@@ -1275,16 +1275,6 @@ type Then<'a, T> = &'a mut dyn FnMut(&mut Ctx, T) -> Elab<TermId>;
 /// an address is computed.
 type Front<'a> = Option<&'a Value>;
 
-/// LUS9001 for a read that no statement binds.
-fn no_statement(ctx: &Ctx, origin: Origin, text: &str) -> ElabError {
-    ElabError::not_built_yet(
-        ctx.loc(origin),
-        &format!(
-            "a read of `{text}` through its address where no statement stands in front of it: keep the value in a variable first"
-        ),
-    )
-}
-
 /// The place a path names, given to `then`. Each read on the way, of an
 /// address held in memory, is bound in front of what `then` makes.
 fn with_place(
@@ -1576,10 +1566,7 @@ fn materialized(
         return then(ctx, place);
     }
     let Some(expected) = front else {
-        return Err(ElabError::not_built_yet(
-            ctx.loc(origin),
-            "the address of an element where no statement stands in front of it",
-        ));
+        return Err(element_where_nothing_is_bound(ctx, ctx.loc(origin)));
     };
     let index = ctx
         .cx()
@@ -1626,6 +1613,22 @@ fn materialized(
                 },
             )
         },
+    )
+}
+
+/// The address of an element where nothing binds the call of `index` that
+/// makes it. In code a statement binds it in front (`lang.md` 2.7), so only
+/// an erased position gets here. There `index(at = x.ref, i).cell` would
+/// stand with no binding to put its `same` in scope, and the access to a
+/// cell is at `at_cell(at, i)` (`lang.md` 2.10): which of the two the
+/// address is there is not built.
+fn element_where_nothing_is_bound(ctx: &Ctx, loc: Loc) -> ElabError {
+    if ctx.position() != Position::Erased {
+        return ElabError::Core(CoreError::Malformed);
+    }
+    ElabError::not_built_yet(
+        loc,
+        "the address of an element in an erased position: name it with `memory.at_cell`",
     )
 }
 
@@ -1816,8 +1819,13 @@ fn with_read(
     front: Front<'_>,
     then: Then<'_, (Lvl, Value)>,
 ) -> Elab<TermId> {
+    // Where nothing is bound, a path only computes an address. In an erased
+    // position it goes through no `Ref` held in memory (`lang.md` 2.10).
     let Some(expected) = front else {
-        return Err(no_statement(ctx, origin, &place.text));
+        return Err(match ctx.position() {
+            Position::Erased => through_an_address(ctx.loc(origin), place.text),
+            _ => unbound_read(),
+        });
     };
     let builtins = *ctx.cx().signature().builtins();
     let copies = crate::roles::class_here(ctx, &place.cell)? == Class4::Many;
@@ -3312,8 +3320,8 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
     if !is_memory(ctx, inner) {
         let text = crate::path::text_of(ctx, inner);
         // A local of the program whose `.ref` is taken is a cell from its
-        // binding. One that is none is held at `0`, or is bound where no
-        // cell is made for it.
+        // binding, whatever binds it (`lang.md` 2.10). One that is none is
+        // held at `0`.
         let in_program = match root_of(ctx, inner) {
             Some((sym, _)) => ctx
                 .lookup_local(sym)
@@ -3322,10 +3330,7 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
             None => false,
         };
         if in_program {
-            return Err(ElabError::not_built_yet(
-                loc,
-                "the address of a local that is bound where no cell is made for it",
-            ));
+            return Err(ElabError::Core(CoreError::Malformed));
         }
         // A top-level definition that is a value in the program is a
         // constant, and `.ref` of it is the address of its value in static
@@ -3365,10 +3370,7 @@ fn address_of_place(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId,
             None => place,
         };
         if place.index.is_some() {
-            return Err(ElabError::not_built_yet(
-                ctx.expr_loc(expr),
-                "the address of an element where no statement stands in front of it",
-            ));
+            return Err(element_where_nothing_is_bound(ctx, ctx.expr_loc(expr)));
         }
         field_has_a_cell(ctx, expr, &place)?;
         found = Some(place.at_ty.clone());
@@ -3566,7 +3568,7 @@ pub fn read(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
     let origin = ctx.origin_of_expr(expr);
     let text = crate::path::text_of(ctx, expr);
     if ctx.position() != Position::Erased {
-        return Err(no_statement(ctx, origin, &text));
+        return Err(unbound_read());
     }
     if let Some(cell) = cell_of_name(ctx, expr) {
         return erased_content(ctx, &cell, origin).map(Some);
@@ -3576,14 +3578,27 @@ pub fn read(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
     if root_is_a_cell(ctx, expr) {
         return Ok(None);
     }
-    Err(ElabError::of(
+    Err(through_an_address(ctx.expr_loc(expr), text))
+}
+
+/// LUS2011: a path in an erased position that goes through an address,
+/// which says nothing of what its cell holds (`lang.md` 2.10).
+fn through_an_address(loc: Loc, text: String) -> ElabError {
+    ElabError::of(
         Diagnostic::new(
             codes::NO_SUCH_FIELD,
-            ctx.expr_loc(expr),
+            loc,
             format!("`{text}` goes through an address, which says nothing of what its cell holds: in an erased position the content is named through the access"),
         )
         .with_data("name", Data::str(text)),
-    ))
+    )
+}
+
+/// A read through an address in code that no hoist point bound. Every
+/// expression that runs stands under a statement, which binds its reads in
+/// front of it (`lang.md` 2.7 and 2.12), so this is the compiler's own fault.
+fn unbound_read() -> ElabError {
+    ElabError::Core(CoreError::Malformed)
 }
 
 /// Whether a path is fields of a local with an address and nothing else.
@@ -3606,8 +3621,7 @@ pub fn name_read(ctx: &mut Ctx, origin: Origin, level: Lvl) -> Elab<Option<(Term
         return Ok(None);
     };
     if ctx.position() != Position::Erased {
-        let text = ctx.text_of(cell.name);
-        return Err(no_statement(ctx, origin, &text));
+        return Err(unbound_read());
     }
     erased_content(ctx, &cell, origin).map(Some)
 }
