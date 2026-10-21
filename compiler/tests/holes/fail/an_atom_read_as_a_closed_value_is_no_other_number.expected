@@ -1,0 +1,18 @@
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(length(items), 3)`, and these numbers break it
+  --> compiler/tests/holes/fail/an_atom_read_as_a_closed_value_is_no_other_number/main.lus:10:5
+   |
+10 |     _   //~ ERROR LUS3001
+   |     ^
+   = goal: Eq(length(items), 3)
+   = hypotheses: 
+   = counterexample: length(items) = 4
+
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(length(items), 1)`, and these numbers break it
+  --> compiler/tests/holes/fail/an_atom_read_as_a_closed_value_is_no_other_number/main.lus:14:5
+   |
+14 |     _   //~ ERROR LUS3001
+   |     ^
+   = goal: Eq(length(items), 1)
+   = hypotheses: 
+   = counterexample: length(items) = 0
+2 errors

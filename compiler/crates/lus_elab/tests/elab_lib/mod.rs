@@ -198,6 +198,7 @@ fn run_files(files: &[(&str, &str)], by_hand: bool) -> Out {
     let succ = session.interner.intern("succ");
     let unit = session.interner.intern("unit");
     let mut run = top::elaborate_with(&session, move |ctx| {
+        ctx.report_holes();
         if by_hand {
             with_nat(ctx, zero, succ);
             with_unit(ctx, unit);

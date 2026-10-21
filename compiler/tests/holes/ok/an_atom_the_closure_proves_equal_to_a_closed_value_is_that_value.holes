@@ -1,0 +1,18 @@
+hole compiler/tests/holes/ok/an_atom_the_closure_proves_equal_to_a_closed_value_is_that_value/main.lus:15:44
+  goal Eq(length(p.items), 4)
+  hypothesis p.same: Eq(p.items, Cons(1, Cons(2, Cons(3, Cons(4, Nil)))))
+  hypothesis the hypothesis of the branch `.Refl` at line 14: Eq(Cons(1, Cons(2, Cons(3, Cons(4, Nil)))), p.items)
+  decided
+hole compiler/tests/holes/ok/an_atom_the_closure_proves_equal_to_a_closed_value_is_that_value/main.lus:22:5
+  goal Le(length(items), 2)
+  hypothesis same: Eq(items, Cons(x, Cons(2, Nil)))
+  decided
+hole compiler/tests/holes/ok/an_atom_the_closure_proves_equal_to_a_closed_value_is_that_value/main.lus:31:5
+  goal Eq(length(append(items, more)), 3)
+  hypothesis one: Eq(items, Cons(1, Cons(2, Nil)))
+  hypothesis two: Eq(more, Cons(3, Nil))
+  decided
+hole compiler/tests/holes/ok/an_atom_the_closure_proves_equal_to_a_closed_value_is_that_value/main.lus:35:5
+  goal Le(p.count, 4)
+  hypothesis same: Eq(p, (4, 2))
+  decided

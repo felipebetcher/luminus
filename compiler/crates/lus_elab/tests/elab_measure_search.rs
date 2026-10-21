@@ -106,7 +106,7 @@ fn run(text: &str) -> Out {
         let mut session = load(&files, &[("std".to_string(), library)], &[path]);
         collect(&mut session);
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
-        let mut elaboration = top::elaborate(&session);
+        let mut elaboration = top::elaborate_with(&session, |ctx| ctx.report_holes());
         diagnostics.extend(elaboration.diagnostics().iter().cloned());
         let dump = match session.module_by_name("std.one_measure_of_a_test") {
             Some(module) => dump::print_module(&mut elaboration, module),

@@ -116,7 +116,7 @@ fn run(text: &str) -> Out {
         .map(|diag| format!("{} {}", diag.code, diag.message))
         .collect();
     assert!(phase_one.is_empty(), "phase 1 reported {phase_one:?}");
-    let mut run = top::elaborate(&session);
+    let mut run = top::elaborate_with(&session, |ctx| ctx.report_holes());
     let diagnostics = run.diagnostics().to_vec();
     let holes = holes::reported(run.ctx_mut());
     Out { diagnostics, holes }

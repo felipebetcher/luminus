@@ -2,13 +2,14 @@
 //! normalization by evaluation with glued values, so no substitution on a term
 //! happens anywhere in the crate.
 //!
-//! **The environment is a persistent list**: one cons cell behind an `Rc`.
-//! Extending it costs one allocation and sharing it costs a pointer copy,
-//! which is what every closure does at every binder. An `Rc<Vec<Value>>` would
-//! instead copy the whole vector at each binder, since a closure keeps the
-//! environment it was made in while the caller goes on extending its own. A
-//! lookup walks the list, and a context is short: the cost is on the operation
-//! that is rare, not on the one that happens at every node.
+//! **The environment is a skew-binary random-access list** (Okasaki, *Purely
+//! Functional Data Structures*, 9.3). Extending it costs one allocation and
+//! sharing it costs a pointer copy, which is what every closure does at every
+//! binder. An `Rc<Vec<Value>>` would instead copy the whole vector at each
+//! binder, since a closure keeps the environment it was made in while the
+//! caller goes on extending its own. A cons list has the same cheap push, but
+//! reading a variable walks one cell per binder above it, so a body with `n`
+//! locals pays `n` per read. Here a read is `O(log n)`.
 //!
 //! **Lists of values are `Rc<[Value]>`**, so a clone of a value is one step.
 //! With a `Vec` the clone of a constructor copied every field and the field's
@@ -210,21 +211,38 @@ pub struct Closure {
 }
 
 /// The values the free variables of a term stand for, innermost first. It is a
-/// persistent list, so extending it is cheap and sharing it is free.
-#[derive(Clone, Default, Debug)]
+/// persistent skew-binary random-access list: a push is one allocation, a
+/// lookup is `O(log n)`, and an environment shares every node with the ones
+/// pushed onto it.
+///
+/// The list is a sequence of complete binary trees whose sizes are `2^k - 1`
+/// and grow from the front, where only the first two may be equal. A push
+/// either joins those first two under the new value or starts a tree of one.
+/// So every node is the root of the first tree at the moment it is pushed,
+/// and that is how it is stored: each node is an environment of its own. Its
+/// `prev` is the environment it was pushed onto, which is also the first half
+/// of its tree, and the second half of its tree is `prev.next`.
+#[derive(Clone, Default)]
 pub struct Env(Option<Rc<Node>>);
 
-/// One cell of the list.
-#[derive(Debug)]
+/// One value of the list, and the root of the first tree of the environment
+/// it heads.
 struct Node {
     value: Value,
     /// The type of the variable this value is, when whoever brought the
     /// binder into scope said it: what a call through the variable is read
     /// by (rule 6 of `lang.md` 1.3).
     ty: Option<Rc<Value>>,
-    /// How many values this cell and the ones under it hold.
+    /// How many values the environment this node heads holds.
     len: u32,
-    rest: Env,
+    /// How many values the tree rooted here holds: `2^k - 1`.
+    size: u32,
+    /// The environment this node was pushed onto. When `size` is above one,
+    /// its first node is the root of the first half of this tree.
+    prev: Env,
+    /// The trees after this one: `prev` for a tree of one, and what came
+    /// after the two joined trees otherwise.
+    next: Env,
 }
 
 impl Env {
@@ -235,7 +253,7 @@ impl Env {
 
     /// How many values it holds.
     pub fn len(&self) -> u32 {
-        self.0.as_ref().map_or(0, |node| node.len)
+        self.first().map_or(0, |node| node.len)
     }
 
     /// True when it holds nothing.
@@ -261,36 +279,37 @@ impl Env {
     /// The environment with one more value, innermost. The old one stays
     /// valid, which is what lets a closure keep it.
     pub fn push(&self, value: Value) -> Env {
-        Env(Some(Rc::new(Node {
-            value,
-            ty: None,
-            len: self.len().saturating_add(1),
-            rest: self.clone(),
-        })))
+        self.cons(value, None)
     }
 
     /// The environment with one more value, a variable of that type.
     pub fn push_typed(&self, value: Value, ty: Value) -> Env {
+        self.cons(value, Some(Rc::new(ty)))
+    }
+
+    /// The push itself: when the first two trees have one size, the new node
+    /// joins them into a tree of twice that size and one more; otherwise it
+    /// is a tree of one in front.
+    fn cons(&self, value: Value, ty: Option<Rc<Value>>) -> Env {
+        let joined = self.first().and_then(|first| {
+            let second = first.next.first()?;
+            (second.size == first.size).then(|| (first.size * 2 + 1, second.next.clone()))
+        });
+        let (size, next) = joined.unwrap_or_else(|| (1, self.clone()));
         Env(Some(Rc::new(Node {
             value,
-            ty: Some(Rc::new(ty)),
+            ty,
             len: self.len().saturating_add(1),
-            rest: self.clone(),
+            size,
+            prev: self.clone(),
+            next,
         })))
     }
 
     /// The type of the variable bound at a level, when it was said.
     pub fn type_at(&self, level: Lvl) -> Option<&Value> {
-        let mut back = self.len().checked_sub(1)?.checked_sub(level.0)?;
-        let mut current = self;
-        loop {
-            let node = current.0.as_deref()?;
-            if back == 0 {
-                return node.ty.as_deref();
-            }
-            back -= 1;
-            current = &node.rest;
-        }
+        let back = self.len().checked_sub(1)?.checked_sub(level.0)?;
+        self.node(Ix(back))?.ty.as_deref()
     }
 
     /// The value bound at a level, as it was pushed and without forcing it.
@@ -311,16 +330,59 @@ impl Env {
     /// What the variable at this index stands for, or `None` when the index
     /// reaches past the environment.
     pub fn lookup(&self, ix: Ix) -> Option<&Value> {
-        let mut current = self;
+        Some(&self.node(ix)?.value)
+    }
+
+    /// The node that holds the value at this index. The walk goes along the
+    /// trees until the one that holds the index, then down that tree, whose
+    /// values in index order are its root, its first half, its second half.
+    fn node(&self, ix: Ix) -> Option<&Node> {
+        let mut node = self.first()?;
         let mut left = ix.0;
-        loop {
-            let node = current.0.as_deref()?;
-            if left == 0 {
-                return Some(&node.value);
-            }
-            left -= 1;
-            current = &node.rest;
+        while left >= node.size {
+            left -= node.size;
+            node = node.next.first()?;
         }
+        while left > 0 {
+            left -= 1;
+            let half = node.size / 2;
+            let first_half = node.prev.first()?;
+            node = if left < half {
+                first_half
+            } else {
+                left -= half;
+                first_half.next.first()?
+            };
+        }
+        Some(node)
+    }
+
+    /// The node this environment starts with.
+    fn first(&self) -> Option<&Node> {
+        self.0.as_deref()
+    }
+}
+
+/// The values innermost first, each with its type when it has one. Each node
+/// is reached twice through the structure, so a derived form would print the
+/// list over and over.
+impl fmt::Debug for Env {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut list = out.debug_list();
+        for ix in 0..self.len() {
+            match self.node(Ix(ix)) {
+                Some(Node {
+                    value, ty: None, ..
+                }) => list.entry(value),
+                Some(Node {
+                    value,
+                    ty: Some(ty),
+                    ..
+                }) => list.entry(&(value, ty)),
+                None => list.entry(&"<missing>"),
+            };
+        }
+        list.finish()
     }
 }
 
@@ -514,6 +576,97 @@ mod tests {
         assert_eq!(outer.len(), 1);
         assert_eq!(inner.len(), 2);
         assert_eq!(as_u64(outer.lookup(Ix(0))), Some(1));
+    }
+
+    /// Every environment on the way from empty to `n` values, each with its
+    /// value `k` at level `k`, typed when `k` is a multiple of three.
+    fn every_prefix(n: u64) -> Vec<Env> {
+        let mut envs = vec![Env::empty()];
+        for k in 0..n {
+            let last = envs.last().cloned().unwrap_or_default();
+            envs.push(if k % 3 == 0 {
+                last.push_typed(nat(k), nat(k + 1000))
+            } else {
+                last.push(nat(k))
+            });
+        }
+        envs
+    }
+
+    #[test]
+    fn every_index_reads_its_value_after_any_number_of_pushes() {
+        // The sizes 1, 3, 7, 15, 31, 63, 127 and the pushes between them are
+        // where the trees join, so every shape up to seven levels is read.
+        for (n, env) in every_prefix(300).iter().enumerate() {
+            let n = n as u32;
+            assert_eq!(env.len(), n);
+            assert_eq!(env.is_empty(), n == 0);
+            assert_eq!(env.level(), Lvl(n));
+            for ix in 0..n {
+                let level = n - 1 - ix;
+                assert_eq!(as_u64(env.lookup(Ix(ix))), Some(u64::from(level)));
+                assert_eq!(as_u64(env.at_level(Lvl(level))), Some(u64::from(level)));
+            }
+            assert!(env.lookup(Ix(n)).is_none());
+            assert!(env.at_level(Lvl(n)).is_none());
+        }
+    }
+
+    #[test]
+    fn a_type_is_kept_with_its_value() {
+        for (n, env) in every_prefix(100).iter().enumerate() {
+            let n = n as u64;
+            for level in 0..n {
+                let ty = as_u64(env.type_at(Lvl(level as u32)));
+                assert_eq!(ty, (level % 3 == 0).then_some(level + 1000));
+            }
+            assert!(env.type_at(Lvl(n as u32)).is_none());
+        }
+    }
+
+    #[test]
+    fn a_push_shares_the_environment_it_was_pushed_onto() {
+        let envs = every_prefix(64);
+        for pair in envs.windows(2) {
+            let (outer, inner) = (&pair[0], &pair[1]);
+            let shared = match (&outer.0, inner.first()) {
+                (Some(outer), Some(inner)) => inner
+                    .prev
+                    .0
+                    .as_ref()
+                    .is_some_and(|prev| Rc::ptr_eq(prev, outer)),
+                (None, Some(inner)) => inner.prev.is_empty(),
+                _ => false,
+            };
+            assert!(shared);
+        }
+        // Two environments pushed onto one base each read their own value
+        // and the whole base, and the base is untouched.
+        let base = envs[40].clone();
+        let left = base.push(nat(500));
+        let right = base.push(nat(600)).push(nat(601));
+        assert_eq!(base.len(), 40);
+        assert_eq!(as_u64(left.lookup(Ix(0))), Some(500));
+        assert_eq!(as_u64(right.lookup(Ix(1))), Some(600));
+        for level in 0..40 {
+            assert_eq!(as_u64(left.at_level(Lvl(level))), Some(u64::from(level)));
+            assert_eq!(as_u64(right.at_level(Lvl(level))), Some(u64::from(level)));
+            assert_eq!(as_u64(base.at_level(Lvl(level))), Some(u64::from(level)));
+        }
+    }
+
+    #[test]
+    fn the_debug_form_lists_the_values_innermost_first() {
+        let env = Env::empty().push(nat(1)).push_typed(nat(2), nat(3));
+        let expected = format!("[{:?}, {:?}]", (nat(2), nat(3)), nat(1));
+        assert_eq!(format!("{env:?}"), expected);
+        // Each value is printed once, however the trees share it.
+        let long = every_prefix(64).pop().unwrap_or_default();
+        let per_value = format!("{:?}", nat(0)).matches("Integer").count();
+        assert_eq!(
+            format!("{long:?}").matches("Integer").count(),
+            per_value * (64 + 22)
+        );
     }
 
     #[test]

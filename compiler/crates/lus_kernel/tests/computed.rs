@@ -5,10 +5,12 @@
 //! about the core the checker wrote.
 
 use lus_core::check::CheckInfo;
+use lus_core::eval::Cx;
 use lus_core::ids::{GlobalId, TermId};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::Term;
+use lus_core::value::Env;
 use lus_kernel::strict::{self, Outcome};
 use lus_kernel::typing::{Context, type_of};
 use lus_kernel::{Kernel, Refusal, Why};
@@ -36,6 +38,18 @@ fn checked_past<T: Send>(
     past: &[&str],
     ask: impl FnOnce(&TermStore, &Signature, &CheckInfo, &[GlobalId], &[GlobalId], &SomeValue) -> T
     + Send,
+) -> T {
+    elaborated(name, text, past, |cx, info, globals, own, some_value| {
+        ask(cx.store(), cx.signature(), info, globals, own, some_value)
+    })
+}
+
+/// [`checked_past`], giving `ask` the context of the core the checker wrote.
+fn elaborated<T: Send>(
+    name: &str,
+    text: &str,
+    past: &[&str],
+    ask: impl FnOnce(&Cx, &CheckInfo, &[GlobalId], &[GlobalId], &SomeValue) -> T + Send,
 ) -> T {
     use lus_elab::{DiskFiles, collect, load};
     let repo = lus_testkit::repo_root();
@@ -82,17 +96,9 @@ fn checked_past<T: Send>(
             .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
             .collect();
         let ctx = run.ctx();
-        let cx = ctx.cx();
         // `self` is the name of the value of a some-type (`lang.md` 2.3).
         let some_value = |name| ctx.text_of(name) == "self";
-        ask(
-            cx.store(),
-            cx.signature(),
-            run.check_info(),
-            &globals,
-            &own,
-            &some_value,
-        )
+        ask(ctx.cx(), run.check_info(), &globals, &own, &some_value)
     });
     let _ = std::fs::remove_dir_all(&dir);
     answer
@@ -187,7 +193,7 @@ fn a_write_at_an_index_of_an_array_moved_out_is_computed_again() {
 
 refill = function () -> const u64 {
     cells: Array(u64, 3) = [1, 2, 3];
-    memory.move_out(at = cells.ref, full = .Full(_));
+    memory.move_out(at = cells.ref);
     memory.write_at(at = cells.ref, i = 0, value = 7);
     memory.write_at(at = cells.ref, i = 1, value = 8);
     mut cells[2] = 9;
@@ -286,6 +292,108 @@ fn a_run_past_its_steps_is_cut_short_and_one_within_them_ends() {
         Ok::<_, Why>([run(40), run(100_000)])
     });
     assert_eq!(answers, Ok([Err(Why::Limit), Ok(true)]));
+}
+
+/// Constants whose steps are of every kind: arrays built, read and written
+/// whole, at every depth, an element that is an array read and written, the
+/// cells of arrays moved by `move_array`, the cell of a local made and ended,
+/// a call of a tracked function, and the heap of the checker opened and
+/// closed.
+const COUNTED: &str = "(Ref) = std.memory;
+memory = std.memory;
+
+rows = function () -> const Array(Array(u64, 2), 3) {
+    cells: Array(Array(u64, 2), 3) = [[0; 2]; 3];
+    mut cells[1] = [8, 9];
+    cells
+};
+
+row = function () -> const Array(u64, 2) {
+    cells: Array(Array(u64, 2), 3) = [[1, 2], [3, 4], [5, 6]];
+    cells[1]
+};
+
+through = function () -> const u64 {
+    x: u64 = 5;
+    at = x.ref;
+    at.deref
+};
+
+moved = function () -> const u64 {
+    heap = memory.checker_heap();
+    .Some(value = (at = from)) = memory.alloc_array(count = 2, T = Array(u64, 2)).made else {
+        .None { memory.close_checker_heap(); 0 }
+    };
+    .Some(value = (at = to)) = memory.alloc_array(count = 2, T = Array(u64, 2)).made else {
+        .None { memory.free_array(at = from); memory.close_checker_heap(); 0 }
+    };
+    mut from[0] = [1, 2];
+    mut from[1] = [3, 4];
+    memory.move_array(count = 2, source = from, target = to);
+    first = to[0];
+    second = to[1];
+    memory.free_array(at = from);
+    memory.free_array(at = to);
+    memory.close_checker_heap();
+    first[0] ^ second[1]
+};
+
+all_rows = rows();
+one_row = row();
+moves = moved();
+read_back = through();
+closes: u64 = const {
+    heap = memory.checker_heap();
+    memory.close_checker_heap(heap = heap);
+    7
+};
+";
+
+#[test]
+fn the_kernel_counts_the_steps_the_checker_counted() {
+    // Both evaluators run a `const` within the one limit of `lang.md` 2.15,
+    // so they count the same steps: what the checker computed within its
+    // steps the kernel computes within as many, and not within one fewer.
+    let text = format!("{COUNTED}{POWERS}\ntable = powers();\n");
+    let answers = elaborated("steps", &text, &[], |cx, info, _, _, some| {
+        let mut kernel = Kernel::new(cx.store(), cx.signature(), info);
+        kernel.some_value = some;
+        let kcx = Context::new();
+        let mut answers = Vec::new();
+        for (term, _) in constants(cx.store()) {
+            let never = |_| false;
+            let env = Env::empty();
+            let scope = lus_core::strict::Scope {
+                env: &env,
+                types: &[],
+                may_not_end: &never,
+                limit: lus_core::strict::STEP_LIMIT,
+            };
+            let steps = match lus_core::strict::evaluate(cx, &scope, term) {
+                Ok((_, steps)) => steps,
+                Err(stop) => panic!("the checker did not compute {term:?}: {stop:?}"),
+            };
+            let ty = match type_of(&mut kernel, &kcx, term) {
+                Ok(ty) => ty,
+                Err(refusal) => panic!("{term:?} has no type: {:?}", refusal.why),
+            };
+            let mut run = |limit: u64| {
+                strict::normalize_within(&mut kernel, &kcx, term, &ty, limit)
+                    .map(|outcome| matches!(outcome, Outcome::Value(_)))
+                    .map_err(|refusal| refusal.why)
+            };
+            answers.push((steps, run(steps), run(steps - 1)));
+        }
+        answers
+    });
+    assert_eq!(answers.len(), 6, "{answers:?}");
+    for (steps, within, short) in answers {
+        assert_eq!(
+            (within, short),
+            (Ok(true), Err(Why::Limit)),
+            "{steps} steps"
+        );
+    }
 }
 
 // ---- the checker's memory, places inside a cell ------------------------------------

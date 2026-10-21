@@ -94,6 +94,36 @@ struct Leaf {
     /// What kind of head it is, which says where the types of its arguments
     /// are declared.
     kind: HeadKind,
+    /// The bucket of the index it is filed under.
+    key: HeadKey,
+}
+
+/// What a head is filed under in the index of the table: the constant it is,
+/// or the variable it reads, or neither. Two heads that are the same value
+/// have the same key, so the head a new one is convertible with is most
+/// often found in its own bucket.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum HeadKey {
+    Global(GlobalId),
+    Ctor(CtorId),
+    TypeCon(TypeConId),
+    Var(Lvl),
+    Other,
+}
+
+impl HeadKey {
+    /// The key of a head of this kind. A global, a constructor and a type
+    /// former head are the bare constant, one per id; an opaque head is
+    /// filed by the variable it reads, when it reads one.
+    fn of(kind: HeadKind, head: &Value) -> HeadKey {
+        match (kind, head) {
+            (HeadKind::Global(id), _) => HeadKey::Global(id),
+            (HeadKind::Ctor(id), _) => HeadKey::Ctor(id),
+            (HeadKind::TypeCon(id), _) => HeadKey::TypeCon(id),
+            (HeadKind::Opaque, Value::Rigid(Head::Var(level), _)) => HeadKey::Var(*level),
+            (HeadKind::Opaque, _) => HeadKey::Other,
+        }
+    }
 }
 
 /// What a node of the closure stands for, when it stands for a whole term.
@@ -122,42 +152,18 @@ pub struct Terms {
     /// (`lang.md` 2.3), so such a node has no term of its own.
     known: Vec<Option<Known>>,
     /// Every head and leaf the table has numbered, in the order they were
-    /// numbered. A new one takes the number of the first of these it is
+    /// numbered. A new one takes the number of the one of these it is
     /// convertible with, and a number of its own when it is convertible with
-    /// none.
+    /// none. At most one is: each was numbered convertible with none before
+    /// it.
     leaves: Vec<Leaf>,
+    /// The numbers of the heads with a value, by their key, each list in the
+    /// order of the numbers.
+    index: BTreeMap<HeadKey, Vec<u32>>,
     /// Whether every value goes in as it was written, with no call read as
     /// what it computes to. One table is read one way throughout, so that two
     /// values of one run are never cut at different places.
     folded: bool,
-    /// The number each bare name already took. A name met again takes the
-    /// same one: comparing is deterministic and the leaves before that
-    /// number never change, so the first leaf it is convertible with is the
-    /// one it found.
-    named: BTreeMap<Named, u32>,
-}
-
-/// A head that is a bare name: the same name compares the same way with every
-/// leaf of a table.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Named {
-    Global(GlobalId),
-    Ctor(CtorId),
-    TypeCon(TypeConId),
-    Var(Lvl),
-}
-
-impl Named {
-    /// The name a head is, when it is a bare one.
-    fn of(value: &Value) -> Option<Named> {
-        match value {
-            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => Some(Named::Global(*id)),
-            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(Named::Var(*level)),
-            Value::Ctor(id, held) if held.is_empty() => Some(Named::Ctor(*id)),
-            Value::TypeCon(id, held) if held.is_empty() => Some(Named::TypeCon(*id)),
-            _ => None,
-        }
-    }
 }
 
 impl Terms {
@@ -253,6 +259,7 @@ impl Terms {
             congruent: vec![true],
             field: Some((number, name)),
             kind: HeadKind::Opaque,
+            key: HeadKey::Other,
         });
         Ok(at)
     }
@@ -263,6 +270,11 @@ impl Terms {
     /// compute"), so the table asks it rather than keeping a second reading of
     /// its own. The table of the congruent positions of a new head is read
     /// once, here.
+    ///
+    /// The heads filed under the key of this one are asked first, as an
+    /// index of terms by their head symbol does, and the others after them.
+    /// Since at most one head is convertible with it, the order changes
+    /// only how many are asked, and a head that is new is asked of all.
     fn number(
         &mut self,
         cx: &mut Cx,
@@ -271,39 +283,65 @@ impl Terms {
         value: &Value,
         kind: HeadKind,
     ) -> Result<u32, CoreError> {
-        let named = Named::of(value);
-        if let Some(number) = named.and_then(|name| self.named.get(&name)) {
-            return Ok(*number);
-        }
         let at = ConvAt {
             depth,
             mode: ConvMode::Full,
             origin: Origin::CHECKER,
         };
+        let key = HeadKey::of(kind, value);
+        let own = self.index.get(&key).map_or(0, Vec::len);
+        for place in 0..own {
+            let number = self
+                .index
+                .get(&key)
+                .and_then(|numbers| numbers.get(place).copied());
+            if let Some(number) = number
+                && self.converts(cx, levels, at, value, number)?
+            {
+                return Ok(number);
+            }
+        }
         for number in 0..self.leaves.len() {
-            let Some(known) = self.leaves.get(number).and_then(|leaf| leaf.value.clone()) else {
-                continue;
-            };
-            if convert(cx, levels, at, value, &known, &mut NoSolving)?.is_equal() {
-                let number = u32::try_from(number).unwrap_or(u32::MAX);
-                if let Some(name) = named {
-                    self.named.insert(name, number);
-                }
+            let number = u32::try_from(number).map_err(|_| CoreError::BadId)?;
+            let filed_apart = self
+                .leaves
+                .get(number as usize)
+                .is_some_and(|leaf| leaf.key != key);
+            if filed_apart && self.converts(cx, levels, at, value, number)? {
                 return Ok(number);
             }
         }
         let number = u32::try_from(self.leaves.len()).map_err(|_| CoreError::BadId)?;
-        if let Some(name) = named {
-            self.named.insert(name, number);
-        }
         let congruent = congruent_positions(cx, kind)?;
         self.leaves.push(Leaf {
             value: Some(value.clone()),
             congruent,
             field: None,
             kind,
+            key,
         });
+        self.index.entry(key).or_default().push(number);
         Ok(number)
+    }
+
+    /// Whether a value is convertible with the head numbered `number`. A
+    /// field has no value, and is convertible with none.
+    fn converts(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        at: ConvAt,
+        value: &Value,
+        number: u32,
+    ) -> Result<bool, CoreError> {
+        let Some(known) = self
+            .leaves
+            .get(number as usize)
+            .and_then(|leaf| leaf.value.as_ref())
+        else {
+            return Ok(false);
+        };
+        Ok(convert(cx, levels, at, value, known, &mut NoSolving)?.is_equal())
     }
 
     /// Writes down what a node stands for, the first time it is seen.
@@ -1673,6 +1711,297 @@ fn family_binder(run: &Proofs<'_>) -> (Mark, Name, bool) {
         Some(binder) => (binder.mark_shim(), binder.name, binder.implicit),
         None => fallback,
     }
+}
+
+// ---- evaluation --------------------------------------------------------------
+
+/// Reads the closure modulo evaluation, for the atoms of a goal of 3.1
+/// (`lang.md` 3.1, "Hypotheses").
+///
+/// A call whose arguments the closure proves equal to values written with a
+/// constructor is that call on those values, by congruence. When the call on
+/// them computes to a closed value, the two are merged, with `refl` of the
+/// call as the reason: the call is its value by computation. So
+/// `length(p.items)` with `p.items` equal to `[1, 2, 3, 4]` is merged with
+/// `4`. An argument is replaced only where congruence is taken, and each
+/// call of the table is computed again only when more of its arguments are
+/// replaced, so the reading ends. What a merge gives a class is read again:
+/// `length(tail(items))` is `3` once `tail(items)` is `[2, 3, 4]`.
+///
+/// It gives back each call whose value went deeper than the checker goes:
+/// that call is not merged.
+pub fn evaluate(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    closure: &mut Closure,
+    terms: &mut Terms,
+    reasons: &mut Reasons,
+    depth: Lvl,
+) -> Result<Vec<Value>, CoreError> {
+    let mut deep = Vec::new();
+    if terms.depth() != Some(depth) {
+        return Ok(deep);
+    }
+    let eq = cx.signature().builtins().eq;
+    let Some((refl, arity)) = refl_of(cx, eq) else {
+        return Ok(deep);
+    };
+    // Only the calls the table holds now are computed. A node this reading
+    // makes is a call on values, or a closed value, and has no argument to
+    // replace.
+    let made = closure.count();
+    let mut tried = vec![0usize; made as usize];
+    let mut run = Currying {
+        cx,
+        levels,
+        locals,
+        depth,
+    };
+    loop {
+        let written = written_members(closure, terms);
+        let closed = closed_members(run.cx, closure, terms)?;
+        let mut merged = false;
+        for at in 0..made {
+            let node = Node(at);
+            let Some(value) = terms.value(node) else {
+                continue;
+            };
+            if is_written(value) {
+                continue;
+            }
+            let Some(class) = closure.class(node) else {
+                continue;
+            };
+            if closed.contains_key(&class) {
+                continue;
+            }
+            let Some((head, args)) = uncurry(closure, node) else {
+                continue;
+            };
+            let mut replaced = 0usize;
+            let mut with = Vec::with_capacity(args.len());
+            for (arg, congruent) in args {
+                let member = closure
+                    .class(arg)
+                    .and_then(|class| written.get(&class).copied());
+                let own = terms.value(arg).is_some_and(is_written);
+                match member {
+                    Some(member) if congruent && !own && member != arg => {
+                        with.push((member, congruent));
+                        replaced = replaced.saturating_add(1);
+                    }
+                    _ => with.push((arg, congruent)),
+                }
+            }
+            let Some(slot) = tried.get_mut(at as usize) else {
+                continue;
+            };
+            if replaced <= *slot {
+                continue;
+            }
+            *slot = replaced;
+            let Some(term) = call_term(run.cx, closure, terms, head, &with)? else {
+                continue;
+            };
+            let call = eval_at(run.cx, &fresh_env(depth), term, 0)?;
+            let result = match closed_value(run.cx, &call) {
+                Ok(Some(result)) => result,
+                Ok(None) => continue,
+                Err(CoreError::TooDeep) => {
+                    deep.push(call);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            // The call on the values, with each argument at the place and
+            // with the flag it has in the call it stands for, so that the
+            // closure merges the two by congruence.
+            let mut built = head;
+            for (arg, congruent) in &with {
+                built = closure.node(Shape::Apply {
+                    fun: built,
+                    arg: *arg,
+                    congruent: *congruent,
+                });
+            }
+            if built == Node::NONE {
+                continue;
+            }
+            if terms.at(built).is_none() {
+                let ty = run.type_term(term, 0)?;
+                terms.record(
+                    built,
+                    Known {
+                        value: call,
+                        term,
+                        ty,
+                    },
+                );
+            }
+            let (Some(term), Some(ty)) = (terms.term(built), terms.ty(built)) else {
+                continue;
+            };
+            let target = match run.node(closure, terms, &result, 0) {
+                Ok(target) => target,
+                Err(CoreError::TooDeep) => continue,
+                Err(error) => return Err(error),
+            };
+            if target == Node::NONE || closure.same(built, target) {
+                continue;
+            }
+            // `refl` of the call proves it equal to what it computes to.
+            let mut given = vec![ty];
+            for _ in 1..arity {
+                given.push(term);
+            }
+            let head = run.cx.store_mut().add(Term::Ctor(refl), Origin::CHECKER);
+            let given = run.cx.store_mut().add_terms(&given);
+            let same = run
+                .cx
+                .store_mut()
+                .add(Term::App(head, given), Origin::CHECKER);
+            let reason = u32::try_from(reasons.hypotheses.len()).unwrap_or(u32::MAX);
+            reasons.hypotheses.push(same);
+            closure.merge(built, target, Reason::Hypothesis(reason));
+            merged = true;
+        }
+        if !merged {
+            return Ok(deep);
+        }
+    }
+}
+
+/// For each class of the closure, the first node of it that is a closed
+/// value: written with a constructor or a literal, and naming no local.
+/// These are what [`evaluate`] reads an atom as.
+pub fn closed_members(
+    cx: &mut Cx,
+    closure: &mut Closure,
+    terms: &Terms,
+) -> Result<BTreeMap<Node, Node>, CoreError> {
+    let mut found = BTreeMap::new();
+    for at in 0..closure.count() {
+        let node = Node(at);
+        let Some(value) = terms.value(node) else {
+            continue;
+        };
+        if !is_written(value) {
+            continue;
+        }
+        let Some(class) = closure.class(node) else {
+            continue;
+        };
+        if found.contains_key(&class) {
+            continue;
+        }
+        match quote_at(cx, Lvl(0), value, QuoteMode::Folded, 0) {
+            Ok(_) => {
+                found.insert(class, node);
+            }
+            Err(CoreError::BadId) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(found)
+}
+
+/// For each class of the closure, the first node of it written with a
+/// constructor or a literal, closed or not: `[x, 2]` is one, and the length
+/// of it is closed.
+fn written_members(closure: &mut Closure, terms: &Terms) -> BTreeMap<Node, Node> {
+    let mut found = BTreeMap::new();
+    for at in 0..closure.count() {
+        let node = Node(at);
+        if !terms.value(node).is_some_and(is_written) {
+            continue;
+        }
+        if let Some(class) = closure.class(node) {
+            found.entry(class).or_insert(node);
+        }
+    }
+    found
+}
+
+/// Whether a value is written with a constructor or a literal at its head.
+fn is_written(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::Ctor(..) | Value::Tuple(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_)
+    )
+}
+
+/// The term of a call of the table on other arguments, in the scope of the
+/// table: the head applied to them, or the field of the one argument.
+fn call_term(
+    cx: &mut Cx,
+    closure: &Closure,
+    terms: &Terms,
+    head: Node,
+    args: &[(Node, bool)],
+) -> Result<Option<TermId>, CoreError> {
+    let Some(depth) = terms.depth() else {
+        return Ok(None);
+    };
+    let Some(Shape::Const(leaf)) = closure.shape(head) else {
+        return Ok(None);
+    };
+    let mut given = Vec::with_capacity(args.len());
+    for (arg, _) in args {
+        let Some(term) = terms.term(*arg) else {
+            return Ok(None);
+        };
+        given.push(term);
+    }
+    if let Some((number, name)) = terms.field_of(leaf) {
+        let [base] = given.as_slice() else {
+            return Ok(None);
+        };
+        let term = cx
+            .store_mut()
+            .add(Term::Proj(*base, number, name), Origin::CHECKER);
+        return Ok(Some(term));
+    }
+    let Some(value) = terms.head_value(leaf) else {
+        return Ok(None);
+    };
+    let value = value.clone();
+    let head = quote_at(cx, depth, &value, QuoteMode::Folded, 0)?;
+    let given = cx.store_mut().add_terms(&given);
+    Ok(Some(
+        cx.store_mut().add(Term::App(head, given), Origin::CHECKER),
+    ))
+}
+
+/// What a value computes to, when that is a closed value: its full normal
+/// form names no local and is written with a constructor or a literal. The
+/// calls it may take are counted, as [`computed`] counts them.
+fn closed_value(cx: &mut Cx, value: &Value) -> Result<Option<Value>, CoreError> {
+    let allowed = cx.work_left();
+    let before = cx.set_work(allowed.min(MAX_CALLS));
+    let normal = quote_at(cx, Lvl(0), value, QuoteMode::Unfolded, 0);
+    let spent = allowed.min(MAX_CALLS).saturating_sub(cx.work_left());
+    cx.set_work(match before {
+        u64::MAX => u64::MAX,
+        left => left.saturating_sub(spent),
+    });
+    let normal = match normal {
+        Ok(normal) => normal,
+        Err(CoreError::BadId) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let result = eval_at(cx, &Env::empty(), normal, 0)?;
+    let result = force_at_with(cx, result, 0, Unfolding::No)?;
+    Ok(is_written(&result).then_some(result))
+}
+
+/// An environment of one variable for each of `depth` binders.
+fn fresh_env(depth: Lvl) -> Env {
+    let mut env = Env::empty();
+    for at in 0..depth.0 {
+        env = env.push(Value::var(Lvl(at)));
+    }
+    env
 }
 
 #[cfg(test)]

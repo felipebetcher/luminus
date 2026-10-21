@@ -1335,16 +1335,20 @@ impl Run<'_, '_> {
         let (from, from_steps) = self.place_of(id, &Self::ready(args, 5)?)?;
         let (to, to_steps) = self.place_of(id, &Self::ready(args, 6)?)?;
         self.step()?;
-        // Each cell moved is read and written: one step (`lang.md` 2.15).
+        // Each cell moved is one step, whatever it holds (`lang.md` 2.15):
+        // its content moves as it is, so it is not read or written whole.
         self.spend(u64::try_from(count).map_err(|_| Stop::CutShort(Limit::Steps))?)?;
         let mut moved = Vec::with_capacity(count);
         for element in 0..count {
             let steps = normalized(from_steps.iter().copied().chain([Step::Element(element)]));
-            moved.push(self.read_place(id, from, &steps, true)?);
+            let opened = self.open(id, from, &steps)?;
+            moved.push(self.node(from, &opened.path)?.clone());
+            self.put(from, &opened.path, Content::Empty)?;
         }
-        for (element, value) in moved.into_iter().enumerate() {
+        for (element, content) in moved.into_iter().enumerate() {
             let steps = normalized(to_steps.iter().copied().chain([Step::Element(element)]));
-            self.write_place(id, to, &steps, value)?;
+            let opened = self.open(id, to, &steps)?;
+            self.put(to, &opened.path, content)?;
         }
         Ok(vec![self.symbol()?.1, self.symbol()?.1])
     }
