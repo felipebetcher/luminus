@@ -25,6 +25,7 @@ pub mod ending;
 pub mod eval;
 pub mod formation;
 pub mod forms;
+pub mod fx;
 pub mod held;
 pub mod integers;
 pub mod level;

@@ -9,7 +9,7 @@
 //! and a spine, and `whnf` unfolds it when its head matters. So conversion
 //! can compare two calls of one function by their arguments first.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use std::rc::Rc;
 
@@ -20,6 +20,7 @@ use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, Form, Term, Unfold, Written};
 use num_bigint::{BigInt, BigUint};
 
+use crate::fx::FxMap;
 use crate::level::Level;
 use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, Spine};
 use crate::value::{Made, Telescope, Value, ValueKind};
@@ -848,8 +849,8 @@ pub fn fresh(depth: Lvl, count: usize) -> Vec<Value> {
 /// it was given, so its address names nothing else while the entry lives.
 struct Substitution<'m> {
     map: &'m BTreeMap<Lvl, Value>,
-    values: HashMap<usize, (Value, Value)>,
-    envs: HashMap<usize, (Env, Env)>,
+    values: FxMap<usize, (Value, Value)>,
+    envs: FxMap<usize, (Env, Env)>,
 }
 
 /// `value` with every variable of `map` replaced by what the map gives it,
@@ -880,8 +881,8 @@ impl<'m> Substituting<'m> {
     pub(crate) fn new(map: &'m BTreeMap<Lvl, Value>) -> Self {
         Substituting(Substitution {
             map,
-            values: HashMap::new(),
-            envs: HashMap::new(),
+            values: FxMap::default(),
+            envs: FxMap::default(),
         })
     }
 

@@ -24,6 +24,7 @@ use lus_core::term::Written;
 use lus_core::term::{Binder, FixKind, Form, PiClass, Range, SortClass, Term, Unfold};
 
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
+use crate::fx::FxSet;
 use crate::level::Level;
 use crate::matching;
 use crate::strict;
@@ -1240,7 +1241,7 @@ fn objective_captures(
         return Ok(());
     }
     let mut named = BTreeSet::new();
-    captured_paths(kernel, node, 0, &mut named, &mut BTreeSet::new())?;
+    captured_paths(kernel, node, 0, &mut named, &mut FxSet::default())?;
     let mut facts: Option<Vec<Value>> = None;
     for (ix, path) in named {
         let Some(lvl) = Lvl::of_index(cx.depth(), Ix(ix)) else {
@@ -1269,7 +1270,7 @@ fn captured_paths(
     node: Term,
     under: u32,
     out: &mut BTreeSet<(u32, Vec<u32>)>,
-    seen: &mut BTreeSet<(TermId, u32)>,
+    seen: &mut FxSet<(TermId, u32)>,
 ) -> Result<(), Refusal> {
     let store = kernel.store;
     if let Some((ix, path)) = path_of(kernel, node)? {
@@ -1404,7 +1405,7 @@ fn read_held_paths(
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
         let mut found = BTreeSet::new();
-        captured_paths(kernel, node, 0, &mut found, &mut BTreeSet::new())?;
+        captured_paths(kernel, node, 0, &mut found, &mut FxSet::default())?;
         Ok(found
             .into_iter()
             .filter_map(|(ix, path)| {
@@ -2035,7 +2036,7 @@ pub(crate) fn may_not_end(kernel: &Kernel, term: TermId) -> bool {
     let store = kernel.store;
     let table = &kernel.info.may_not_end;
     let mut todo = vec![term];
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen: FxSet<TermId> = FxSet::default();
     while let Some(at) = todo.pop() {
         if !seen.insert(at) {
             continue;

@@ -13,13 +13,14 @@
 //! every one after it, up to the first whose two sides have types that do
 //! not convert. The kernel checks that they are exactly those.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::ids::{CtorId, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::term::{BranchData, MatchData, SortClass, Term, Written};
 use num_bigint::BigUint;
 
 use crate::eval::{self, binders, ctor_shape, enter, eval, fresh, leave, whnf};
+use crate::fx::FxSet;
 use crate::typing::{self, Closedness, Context, Local, Position};
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
@@ -1424,7 +1425,7 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
         Value(Value),
         Env(Env),
     }
-    let mut seen: HashSet<usize> = HashSet::new();
+    let mut seen: FxSet<usize> = FxSet::default();
     let mut stack = vec![Item::Value(value.clone())];
     let push_spine = |stack: &mut Vec<Item>, spine: &[Elim]| {
         for elim in spine {
