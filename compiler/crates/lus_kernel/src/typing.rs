@@ -122,16 +122,25 @@ impl Entries {
         self.get_mut(last)
     }
 
-    fn push(&mut self, entry: Entry) {
-        match self.chunks.last_mut() {
-            Some(chunk) if chunk.len() < CHUNK => Rc::make_mut(chunk).push(entry),
-            _ => {
-                let mut chunk = Vec::with_capacity(CHUNK);
-                chunk.push(entry);
-                self.chunks.push(Rc::new(chunk));
+    /// These entries and `entry` after them. The list of chunks and a
+    /// copied chunk are made at the size they end with, so a push grows
+    /// neither once it is made.
+    fn pushed(&self, entry: Entry) -> Self {
+        let mut chunks = Vec::with_capacity(self.chunks.len().saturating_add(1));
+        let mut fresh = Vec::with_capacity(CHUNK);
+        match self.chunks.split_last() {
+            Some((last, before)) if last.len() < CHUNK => {
+                chunks.extend_from_slice(before);
+                fresh.extend_from_slice(last);
             }
+            _ => chunks.extend_from_slice(&self.chunks),
         }
-        self.len = self.len.saturating_add(1);
+        fresh.push(entry);
+        chunks.push(Rc::new(fresh));
+        Entries {
+            chunks,
+            len: self.len.saturating_add(1),
+        }
     }
 
     fn iter(&self) -> impl Iterator<Item = &Entry> {
@@ -171,8 +180,7 @@ impl Context {
             Some(value) => value.clone(),
             None => Value::var(self.depth()),
         };
-        let mut entries = self.entries.clone();
-        entries.push(Entry {
+        let entries = self.entries.pushed(Entry {
             local,
             closedness: Closedness::ByType,
             refined: false,
