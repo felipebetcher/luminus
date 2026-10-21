@@ -24,6 +24,7 @@ use lus_core::term::Written;
 use lus_core::term::{Binder, FixKind, Form, PiClass, Range, SortClass, Term, Unfold};
 
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
+use crate::fx::FxSet;
 use crate::level::Level;
 use crate::matching;
 use crate::strict;
@@ -122,16 +123,25 @@ impl Entries {
         self.get_mut(last)
     }
 
-    fn push(&mut self, entry: Entry) {
-        match self.chunks.last_mut() {
-            Some(chunk) if chunk.len() < CHUNK => Rc::make_mut(chunk).push(entry),
-            _ => {
-                let mut chunk = Vec::with_capacity(CHUNK);
-                chunk.push(entry);
-                self.chunks.push(Rc::new(chunk));
+    /// These entries and `entry` after them. The list of chunks and a
+    /// copied chunk are made at the size they end with, so a push grows
+    /// neither once it is made.
+    fn pushed(&self, entry: Entry) -> Self {
+        let mut chunks = Vec::with_capacity(self.chunks.len().saturating_add(1));
+        let mut fresh = Vec::with_capacity(CHUNK);
+        match self.chunks.split_last() {
+            Some((last, before)) if last.len() < CHUNK => {
+                chunks.extend_from_slice(before);
+                fresh.extend_from_slice(last);
             }
+            _ => chunks.extend_from_slice(&self.chunks),
         }
-        self.len = self.len.saturating_add(1);
+        fresh.push(entry);
+        chunks.push(Rc::new(fresh));
+        Entries {
+            chunks,
+            len: self.len.saturating_add(1),
+        }
     }
 
     fn iter(&self) -> impl Iterator<Item = &Entry> {
@@ -171,8 +181,7 @@ impl Context {
             Some(value) => value.clone(),
             None => Value::var(self.depth()),
         };
-        let mut entries = self.entries.clone();
-        entries.push(Entry {
+        let entries = self.entries.pushed(Entry {
             local,
             closedness: Closedness::ByType,
             refined: false,
@@ -1248,7 +1257,7 @@ fn objective_captures(
         return Ok(());
     }
     let mut named = BTreeSet::new();
-    captured_paths(kernel, node, 0, &mut named, &mut BTreeSet::new())?;
+    captured_paths(kernel, node, 0, &mut named, &mut FxSet::default())?;
     let mut facts: Option<Vec<Value>> = None;
     for (ix, path) in named {
         let Some(lvl) = Lvl::of_index(cx.depth(), Ix(ix)) else {
@@ -1277,7 +1286,7 @@ fn captured_paths(
     node: Term,
     under: u32,
     out: &mut BTreeSet<(u32, Vec<u32>)>,
-    seen: &mut BTreeSet<(TermId, u32)>,
+    seen: &mut FxSet<(TermId, u32)>,
 ) -> Result<(), Refusal> {
     let store = kernel.store;
     if let Some((ix, path)) = path_of(kernel, node)? {
@@ -1412,7 +1421,7 @@ fn read_held_paths(
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
         let mut found = BTreeSet::new();
-        captured_paths(kernel, node, 0, &mut found, &mut BTreeSet::new())?;
+        captured_paths(kernel, node, 0, &mut found, &mut FxSet::default())?;
         Ok(found
             .into_iter()
             .filter_map(|(ix, path)| {
@@ -2043,7 +2052,7 @@ pub(crate) fn may_not_end(kernel: &Kernel, term: TermId) -> bool {
     let store = kernel.store;
     let table = &kernel.info.may_not_end;
     let mut todo = vec![term];
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen: FxSet<TermId> = FxSet::default();
     while let Some(at) = todo.pop() {
         if !seen.insert(at) {
             continue;

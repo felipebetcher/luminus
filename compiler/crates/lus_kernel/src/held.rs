@@ -24,6 +24,7 @@ use lus_core::term::Term;
 use crate::conv::conv;
 use crate::ending::{FormerTerm, former_terms, parts_and_defaults};
 use crate::eval::{eval, whnf};
+use crate::fx::FxSet;
 use crate::statics::{check_cell, points_to};
 use crate::value::{Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
@@ -314,7 +315,7 @@ fn only_bound(
         return Err(kernel.refuse_at(at, why));
     }
     let mut bound: BTreeSet<GlobalId> = BTreeSet::new();
-    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    let mut seen: FxSet<TermId> = FxSet::default();
     let mut todo = terms;
     while let Some(holder) = todo.pop() {
         if !seen.insert(holder) {

@@ -2173,3 +2173,44 @@ fn a_loop_that_is_an_action_runs_where_it_is_bound_even_to_an_erased_name() {
         "{outcome:?}"
     );
 }
+
+/// The fewest steps within which `term` runs to a value.
+fn steps_of(kernel: &mut Kernel, term: TermId, ty: &Value) -> u64 {
+    let runs = |kernel: &mut Kernel, limit: u64| {
+        matches!(
+            strict::normalize_within(kernel, &Context::new(), term, ty, limit),
+            Ok(Outcome::Value(_))
+        )
+    };
+    let (mut low, mut high) = (0u64, 1u64);
+    while !runs(kernel, high) {
+        low = high;
+        high *= 2;
+    }
+    // `low` is cut short and `high` runs.
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if runs(kernel, middle) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    high
+}
+
+#[test]
+fn a_run_of_integer_operations_takes_the_steps_it_always_took() {
+    let mut fx = Fx::new();
+    let sum = summing_loop(&mut fx, 10);
+    let list = rounds(&mut fx);
+    let count = counting(&mut fx, &list, 10);
+    let info = CheckInfo::default();
+    let mut kernel = kernel(&fx.b, &info);
+    let word = fx.word_value();
+    let rounds = Value::new(ValueKind::TypeCon(list.ty, Vec::new()));
+    // The steps are those of the run, which `lang.md` 2.15 bounds: how the
+    // kernel computes an operation on two literals is none of them.
+    assert_eq!(steps_of(&mut kernel, sum, &word), 73);
+    assert_eq!(steps_of(&mut kernel, count, &rounds), 53);
+}
