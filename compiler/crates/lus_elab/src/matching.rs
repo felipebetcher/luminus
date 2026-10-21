@@ -2357,9 +2357,35 @@ impl Inline<'_> {
                 };
                 Term::Form(ctx.cx_mut().store_mut().add_form(made))
             }
-            // The memory terms of `lang.md` 2.10 are not built here yet.
-            Term::Array(..) | Term::List(..) | Term::Repeat(..) => {
-                return Err(ElabError::Core(CoreError::Malformed));
+            // The array type and the two array literals of `lang.md` 2.10
+            // bind nothing, so each part stands at the depth of the term.
+            Term::Array(elem, len) => {
+                let (Some(elem), Some(len)) = (
+                    self.term(ctx, elem, depth, mode, next)?,
+                    self.term(ctx, len, depth, mode, next)?,
+                ) else {
+                    return Ok(None);
+                };
+                Term::Array(elem, len)
+            }
+            Term::List(elem, items) => {
+                let Some(elem) = self.term(ctx, elem, depth, mode, next)? else {
+                    return Ok(None);
+                };
+                let Some(items) = self.terms(ctx, items, depth, mode, next)? else {
+                    return Ok(None);
+                };
+                Term::List(elem, items)
+            }
+            Term::Repeat(elem, item, count) => {
+                let (Some(elem), Some(item), Some(count)) = (
+                    self.term(ctx, elem, depth, mode, next)?,
+                    self.term(ctx, item, depth, mode, next)?,
+                    self.term(ctx, count, depth, mode, next)?,
+                ) else {
+                    return Ok(None);
+                };
+                Term::Repeat(elem, item, count)
             }
             Term::Const(written, value) => {
                 let (Some(written), Some(value)) = (
