@@ -348,6 +348,66 @@ fn a_definition_that_calls_itself_at_a_larger_type_is_refused() {
 }
 
 #[test]
+fn a_recursion_at_a_larger_type_names_its_types_as_the_source_writes_them() {
+    // f(T) calls f(List(T)), first at `u8 = Integer(.Unsigned, .W8)`. Both
+    // instances are written with `u8`, not with the type it unfolds to, and
+    // the call is still found to ask for a larger type.
+    let mut r = Recursive::new();
+    let f = r.declare("f");
+    let argument = r.list_of_t();
+    r.calls(f, f, argument);
+    r.p.b.integers();
+    let builtins = *r.p.b.signature.builtins();
+    let (Some(integer), Some(unsigned), Some(w8)) =
+        (builtins.integer, builtins.unsigned, builtins.widths[0])
+    else {
+        panic!("the integers declare no `Integer`, `.Unsigned` or `.W8`");
+    };
+    let head = r.p.b.global(integer);
+    let (sign, width) = (r.p.b.ctor(unsigned), r.p.b.ctor(w8));
+    let body = r.p.b.app(head, &[sign, width]);
+    let many = r.p.b.sort_of(SortClass::Many);
+    let u8_id = r.p.b.define("u8", many, body);
+    let u8_ty = r.p.b.global(u8_id);
+    let mut levels = r.p.b.level_graph();
+    let mut cx = r.p.b.take_cx();
+    let builder = &r.p.b;
+    let names = |name: Name| builder.text(name);
+    let printer = Printer {
+        names: &names,
+        global_name: &no_global,
+    };
+    let mut instances = ok(Instances::new(&cx));
+    let at_u8 = closed(&cx, u8_ty);
+    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[at_u8]));
+    assert_eq!(
+        instances.enter(&cx, printer, first.clone(), Origin(1)),
+        Ok(0)
+    );
+    assert_eq!(instances.next().as_ref(), Some(&first));
+    ok(instances.push_stack(&first));
+    let (scope, _) = ok(Scope::of_instance(
+        &mut cx,
+        &mut levels,
+        instances.keys(),
+        &first,
+    ));
+    let value = value_in(&cx, &scope, argument);
+    let asked = ok(instances.instance_of(&mut cx, &mut levels, &scope, f, &[value]));
+    match instances.enter(&cx, printer, asked, Origin(7)) {
+        Err(LowerError::PolymorphicRecursion {
+            building_text,
+            asked_text,
+            ..
+        }) => {
+            assert_eq!(building_text, "f(u8)");
+            assert_eq!(asked_text, "f(List(u8))");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn a_cycle_of_forward_declarations_is_one_recursion() {
     // f(T) calls g(List(T)), and g(T) calls f(T).
     let mut r = Recursive::new();
@@ -584,7 +644,6 @@ fn a_swap_that_grows_one_side_is_refused() {
         matches!(found, Err(LowerError::PolymorphicRecursion { .. })),
         "{found:?}"
     );
-    assert_eq!(found.err().map(|error| error.code()), Some(6004));
 }
 
 #[test]

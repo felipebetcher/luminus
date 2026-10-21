@@ -4,7 +4,7 @@ error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `Proved`: t
 13 |     (n = 0)   //~ ERROR LUS3005
    |     ^^^^^^^
    = type: Proved
-   = bytes: to_bytes(item)
+   = bytes: bytes.to_bytes(item)
    = field: small
 
 error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `Array(Unit, 2)`: the type keeps a part that no byte holds: a field held at `0` or tracked, the address of code, several constructors with no tag, or an array of cells of no size

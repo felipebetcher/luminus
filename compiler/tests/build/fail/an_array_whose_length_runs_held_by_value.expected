@@ -1,0 +1,8 @@
+error[LUS6002]: a runtime binder has no layout: `Array(u64, nat(count))` has no layout here: `count` runs; allocate it
+ --> compiler/tests/build/fail/an_array_whose_length_runs_held_by_value/main.lus:8:35
+  |
+8 | first = function (count: u64, xs: Array(u64, nat(count))) -> u64 {   //~ ERROR LUS6002
+  |                                   ^^^^^^^^^^^^^^^^^^^^^^
+  = type: Array(u64, nat(count))
+  = length: count
+1 error

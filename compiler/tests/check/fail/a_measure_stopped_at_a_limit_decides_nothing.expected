@@ -1,0 +1,12 @@
+error[LUS9002]: a term is too deep for the checker: a limit of the checker kept this hole from reading what it needs: the goal is neither proved nor refuted
+  --> compiler/tests/check/fail/a_measure_stopped_at_a_limit_decides_nothing/main.lus:25:20
+   |
+25 |         .Succ(m) { self(add(m, sub(deep(items), 20000)), same) }   //~ ERROR LUS9002
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = asked_by: measure
+   = goal: Lt(add(m, sub(deep(items), 20000)), Succ(m))
+note: the value of `deep(Cons(1, Nil))` goes deeper than the checker goes, so it was not read as a number
+  --> compiler/tests/check/fail/a_measure_stopped_at_a_limit_decides_nothing/main.lus:25:20
+note: this is the decrease of `k`, a measure the checker tried; no other candidate goes down
+  --> compiler/tests/check/fail/a_measure_stopped_at_a_limit_decides_nothing/main.lus:25:20
+1 error

@@ -482,9 +482,10 @@ fn spine_len(value: &Value) -> usize {
 /// stuck; `None` when the value is not stuck.
 fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
     let grow = |spine: &Spine| {
-        let mut spine = spine.clone();
-        spine.push(elim.clone());
-        spine
+        let mut grown = Vec::with_capacity(spine.len().saturating_add(1));
+        grown.extend_from_slice(spine);
+        grown.push(elim.clone());
+        grown
     };
     let kind = match value.kind() {
         ValueKind::Var(lvl, spine) => ValueKind::Var(*lvl, grow(spine)),
@@ -507,7 +508,7 @@ pub fn apply(
 ) -> Result<Value, Refusal> {
     match fun.kind() {
         ValueKind::Lam(telescope, closure) => {
-            let count = binders(kernel, telescope, at)?.len();
+            let count = binder_count(kernel, telescope, at)?;
             if count != args.len() {
                 return Err(kernel.refuse(at, Why::Arity));
             }
@@ -748,6 +749,41 @@ pub fn binders(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<Vec
         all.extend_from_slice(rest);
     }
     Ok(all)
+}
+
+/// The declared type of the global `id`, evaluated. The type is closed and
+/// the signature never changes, so it is evaluated once for the run and the
+/// same value is given at every mention.
+pub fn declared_type(kernel: &mut Kernel, id: GlobalId, at: Origin) -> Result<Value, Refusal> {
+    if let Some(known) = kernel.declared_types.get(&id) {
+        return Ok(known.clone());
+    }
+    let Some(decl) = kernel.signature.global(id).copied() else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let ty = eval(kernel, &Env::new(), decl.ty)?;
+    kernel.declared_types.insert(id, ty.clone());
+    Ok(ty)
+}
+
+/// How many binders a telescope has, its second part included, as
+/// [`binders`] gives them, without making the list.
+pub fn binder_count(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<usize, Refusal> {
+    if let Some(made) = &telescope.made {
+        return Ok(made.binders.len());
+    }
+    let store = kernel.store;
+    let Some(first) = store.telescope(telescope.id) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let mut count = first.len();
+    if let Some(rest) = telescope.rest {
+        let Some(rest) = store.telescope(rest) else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        count = count.saturating_add(rest.len());
+    }
+    Ok(count)
 }
 
 /// The type of `binder`, one of the binders of `telescope`, with the values
@@ -1194,7 +1230,14 @@ fn subst_env(kernel: &mut Kernel, work: &mut Substitution<'_>, env: &Env) -> Res
 /// eliminations run as far as the rules of evaluation go. More than
 /// `MAX_STEPS` steps refuse with `Why::Limit`.
 pub fn whnf(kernel: &mut Kernel, value: &Value) -> Result<Value, Refusal> {
-    whnf_to(kernel, value, &[])
+    // A value and what `whnf` reads never change, so the form found is kept
+    // with the value: a value asked again costs nothing.
+    if let Some(known) = value.known_normal() {
+        return Ok(known);
+    }
+    let found = whnf_to(kernel, value, &[])?;
+    value.keep_normal(&found);
+    Ok(found)
 }
 
 /// The head of `value` unfolded as `whnf` unfolds it, but no further than
@@ -2203,7 +2246,7 @@ pub(crate) fn result_type(
     let ValueKind::Pi(telescope, closure, _) = ty.kind() else {
         return Ok(None);
     };
-    if binders(kernel, telescope, Origin::CHECKER)?.len() != args.len() {
+    if binder_count(kernel, telescope, Origin::CHECKER)? != args.len() {
         return Ok(None);
     }
     let result = open(kernel, closure, args, Origin::CHECKER)?;

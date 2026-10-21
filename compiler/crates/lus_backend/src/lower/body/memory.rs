@@ -859,12 +859,18 @@ fn paths_into(
         return Err(LowerError::TooDeep { origin });
     }
     let next = rec.saturating_add(1);
+    // No value lists more leaves than a value lists: a record whose fields
+    // pass it and an array past it are each one leaf, the address of their
+    // block (`lang.md` 5). So each bound below is a defect where it fails.
     match lay {
         // A type held whole in memory is the address of its block
         // (`lang.md` 5).
         Lay::Leaf(Ty::Variant(id)) if leaves.memory_variant(*id).is_some() => {
             if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MOST_LEAVES {
-                return Err(LowerError::TooLarge { origin });
+                return Err(internal(
+                    origin,
+                    "a value of more leaves than a value lists that is not held in memory",
+                ));
             }
             prefix.push(Access::Held(lay.clone()));
             out.push((prefix.clone(), Ty::Ptr));
@@ -872,14 +878,20 @@ fn paths_into(
         }
         Lay::Leaf(ty) => {
             if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MOST_LEAVES {
-                return Err(LowerError::TooLarge { origin });
+                return Err(internal(
+                    origin,
+                    "a value of more leaves than a value lists that is not held in memory",
+                ));
             }
             out.push((prefix.clone(), *ty));
         }
         // A record of more leaves than a value lists is held whole.
         Lay::Struct(id) if held_struct(leaves, *id, rec, origin)? => {
             if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MOST_LEAVES {
-                return Err(LowerError::TooLarge { origin });
+                return Err(internal(
+                    origin,
+                    "a value of more leaves than a value lists that is not held in memory",
+                ));
             }
             prefix.push(Access::Held(lay.clone()));
             out.push((prefix.clone(), Ty::Ptr));
@@ -900,7 +912,10 @@ fn paths_into(
         }
         Lay::Array { of, count: many } if is_held(leaves, of, *many, rec, origin)? => {
             if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MOST_LEAVES {
-                return Err(LowerError::TooLarge { origin });
+                return Err(internal(
+                    origin,
+                    "a value of more leaves than a value lists that is not held in memory",
+                ));
             }
             prefix.push(Access::Held(lay.clone()));
             out.push((prefix.clone(), Ty::Ptr));

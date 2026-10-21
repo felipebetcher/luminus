@@ -25,7 +25,9 @@ use lus_core::ids::{CtorId, DecidedId, FixId, Lvl, MatchId, Origin};
 use lus_core::term::Unfold;
 use num_bigint::BigUint;
 
-use crate::eval::{self, begin, binder_type, binders, end, enter, fresh, leave, open, whnf};
+use crate::eval::{
+    self, begin, binder_count, binder_type, binders, end, enter, fresh, leave, open, whnf,
+};
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -605,7 +607,7 @@ fn eta(
     if !callable(kernel, other) {
         return Ok(Answer::Different);
     }
-    let count = binders(kernel, telescope, Origin::CHECKER)?.len();
+    let count = binder_count(kernel, telescope, Origin::CHECKER)?;
     let vars = fresh(depth, count);
     let body = open(kernel, closure, &vars, Origin::CHECKER)?;
     let called = eval::apply(kernel, other, vars, Origin::CHECKER)?;
@@ -924,7 +926,7 @@ fn decided_goal<'a>(
         let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
             return Ok(None);
         };
-        if binders(kernel, telescope, Origin::CHECKER)?.len() != args.len() {
+        if binder_count(kernel, telescope, Origin::CHECKER)? != args.len() {
             return Ok(None);
         }
         goal = open(kernel, closure, args, Origin::CHECKER)?;

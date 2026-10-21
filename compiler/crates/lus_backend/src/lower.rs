@@ -8,8 +8,12 @@
 
 use lus_core::check::CheckInfo;
 use lus_core::eval::Cx;
-use lus_core::ids::{GlobalId, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::print::{PrintOptions, print_open_term};
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::term::Term;
+use lus_core::value::Value;
 
 use crate::layout::{Layouts, Target};
 use crate::rir::verify::verify;
@@ -150,12 +154,18 @@ fn settled(
 pub enum LowerError {
     /// LUS6002: a runtime binder whose type has no layout at this instance.
     NoLayout {
-        /// The binder.
+        /// The binder, or the term whose type has no layout.
         origin: Origin,
         /// Its type, as it stands in the core.
         ty: TermId,
         /// Which of the shapes of `lang.md` 5 with no layout it is.
         why: NoLayout,
+        /// The type as the source writes it, with the names of its scope.
+        ty_text: String,
+        /// Written the same way, the erased value the type is stuck on, or
+        /// what runs in the length of the array: `count` of `nat(count)`.
+        /// Nothing for the other shapes.
+        why_text: Option<String>,
     },
     /// LUS6004: a definition that calls itself at a larger type: larger at
     /// every position and strictly larger at one.
@@ -232,6 +242,8 @@ pub enum LowerError {
         argument: String,
         /// The type parameter that argument is given to.
         binder: String,
+        /// Whether the body reads the binder or matches on it.
+        used: ErasedUse,
     },
     /// A generic body reads or matches on a binder that its instance erases
     /// (`lang.md` 5). Where an argument of the instance is of class `0`, the
@@ -257,14 +269,6 @@ pub enum LowerError {
         /// The term or definition where the limit was reached.
         origin: Origin,
     },
-    /// LUS9002: a value holds more leaves than the runtime IR lists, outside
-    /// a cell: a record, a tuple or an array passed or kept by value, or an
-    /// array value `[e; n]` that no cell holds. It is a limit of the
-    /// compiler, not a fault of the program.
-    TooLarge {
-        /// The term or definition where the limit was reached.
-        origin: Origin,
-    },
     /// LUS9003: the lowering found the checked core in a shape a checked
     /// program cannot have. It is a defect of the compiler.
     Internal {
@@ -273,23 +277,6 @@ pub enum LowerError {
         /// What was wrong.
         what: &'static str,
     },
-}
-
-impl LowerError {
-    /// The number of the error's row in `lang.md` section 8.
-    pub fn code(&self) -> u16 {
-        match self {
-            LowerError::NoLayout { .. } => 6002,
-            LowerError::PolymorphicRecursion { .. } | LowerError::GrowingChain { .. } => 6004,
-            LowerError::WrongMain { .. } => 6005,
-            LowerError::SymbolHasTwoTypes { .. } => 6006,
-            LowerError::ErasedAtInstance { .. } => 6008,
-            LowerError::ArrayToC { .. } => 6010,
-            LowerError::NotBuilt { .. } => 9001,
-            LowerError::TooDeep { .. } | LowerError::TooLarge { .. } => 9002,
-            LowerError::ErasedBinder { .. } | LowerError::Internal { .. } => 9003,
-        }
-    }
 }
 
 /// How a generic body uses a binder its instance erases.
@@ -315,6 +302,62 @@ impl ErasedUse {
                  match on a type with a tag"
             }
         }
+    }
+}
+
+/// LUS6002 for `ty`, a type standing under `depth` variables whose names
+/// are `scope`, outermost first, that has no layout for the reason `why`.
+/// The type is written as it stands, not unfolded, so the message shows
+/// `Slot(n)` where the source writes it and not the `match` it unfolds to.
+pub(crate) fn no_layout(
+    cx: &mut Cx,
+    names: &dyn Fn(Name) -> String,
+    (depth, scope): (Lvl, &[Name]),
+    origin: Origin,
+    ty: &Value,
+    why: NoLayout,
+) -> LowerError {
+    let Ok(term) = quote(cx, depth, ty, QuoteMode::Folded) else {
+        return LowerError::Internal {
+            origin,
+            what: "a type with no layout could not be written",
+        };
+    };
+    let shown = |cx: &Cx, term: TermId| {
+        print_open_term(
+            cx.store(),
+            cx.signature(),
+            names,
+            scope,
+            term,
+            PrintOptions::default(),
+        )
+    };
+    let why_text = match &why {
+        NoLayout::StuckOnErased(on) => Some(shown(cx, *on)),
+        NoLayout::LengthRuns(length) => Some(shown(cx, what_runs(cx, *length))),
+        _ => None,
+    };
+    LowerError::NoLayout {
+        origin,
+        ty: term,
+        ty_text: shown(cx, term),
+        why,
+        why_text,
+    }
+}
+
+/// What runs in the length of an array: the integer inside `nat(count)`, or
+/// the length itself when it is written another way (`lang.md` 2.10).
+fn what_runs(cx: &Cx, length: TermId) -> TermId {
+    let store = cx.store();
+    let nat = cx.signature().builtins().nat_of_u64;
+    let Some(Term::App(head, args)) = store.term(length) else {
+        return length;
+    };
+    match (store.term(head), store.terms(args)) {
+        (Some(Term::Global(id)), [_, count]) if Some(id) == nat => *count,
+        _ => length,
     }
 }
 
@@ -416,78 +459,6 @@ mod tests {
         };
         assert_eq!(errors.len(), 1);
         assert!(matches!(errors.first(), Some(LowerError::Internal { .. })));
-        assert_eq!(errors.first().map(LowerError::code), Some(9003));
-    }
-
-    #[test]
-    fn each_error_has_its_code() {
-        let term = TermId::new(0);
-        let instance = Instance {
-            global: GlobalId::new(0),
-            args: vec![InstanceArg::Plain],
-        };
-        let no_layout = LowerError::NoLayout {
-            origin: Origin(1),
-            ty: term,
-            why: NoLayout::TypeInAField,
-        };
-        let recursion = LowerError::PolymorphicRecursion {
-            call: Origin(1),
-            building: instance.clone(),
-            asked: instance.clone(),
-            building_text: String::new(),
-            asked_text: String::new(),
-        };
-        let chain = LowerError::GrowingChain {
-            call: Origin(1),
-            first: instance.clone(),
-            asked: instance,
-            first_text: String::new(),
-            asked_text: String::new(),
-        };
-        let deep = LowerError::TooDeep { origin: Origin(1) };
-        assert_eq!(LowerError::TooLarge { origin: Origin(1) }.code(), 9002);
-        let main = LowerError::WrongMain {
-            origin: Origin(1),
-            found: term,
-            found_text: String::new(),
-            expected: instance::MAIN_TYPE,
-        };
-        let internal = LowerError::Internal {
-            origin: Origin::CHECKER,
-            what: "test",
-        };
-        let symbol = LowerError::SymbolHasTwoTypes {
-            origin: Origin(1),
-            declared: GlobalId::new(0),
-            symbol: "puts".to_string(),
-            first: (vec![CType::Leaf(crate::rir::Ty::Ptr)], Some(CType::Int)),
-            second: (vec![CType::Leaf(crate::rir::Ty::Ptr)], None),
-        };
-        assert_eq!(no_layout.code(), 6002);
-        assert_eq!(recursion.code(), 6004);
-        assert_eq!(chain.code(), 6004);
-        assert_eq!(deep.code(), 9002);
-        assert_eq!(main.code(), 6005);
-        assert_eq!(symbol.code(), 6006);
-        let erased = LowerError::ErasedAtInstance {
-            origin: Origin(1),
-            definition: GlobalId::new(0),
-            argument: "Lt(0, 1)".to_string(),
-            binder: "T".to_string(),
-        };
-        assert_eq!(erased.code(), 6008);
-        let not_built = LowerError::NotBuilt {
-            origin: Origin(1),
-            what: "test",
-        };
-        assert_eq!(not_built.code(), 9001);
-        assert_eq!(internal.code(), 9003);
-        let read = LowerError::ErasedBinder {
-            origin: Origin(1),
-            used: ErasedUse::Read,
-        };
-        assert_eq!(read.code(), 9003);
     }
 
     #[test]

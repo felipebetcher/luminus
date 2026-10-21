@@ -3,7 +3,7 @@
 Every claim of `findings.md` and of "Reported, not confirmed" in the
 README, tried on `12e2a18` with a release build or by reading the code.
 L<n> is the first line of an entry of `findings.md`, R<n> a line of the
-README; a letter is one claim of an entry that holds several. 314 claims
+README; a letter is one claim of an entry that holds several. 333 claims
 are closed. An item goes from this file when it is closed or settled.
 
 ## Not a defect by lang.md
@@ -47,16 +47,38 @@ of byte k of an address; L1077a a `Device` cut by range; L1077c LUS4022 of
 a `Device`; L1083 rule 3 of the search; L1123d a read whose two sides give
 two values; L1143a a mend of a cut of a range based at an `at_offset`.
 
-`lus_core`: L431 a branch on a scrutinee out of the program; L448c a local
-function of no binder under an `Opened`; L471a a list whose length only 3.1
-decides; L471b `fill_actions` reads bodies by global name; L483b `depth(P)`
-outside `Lt` is an atom; L497a `x: tracked T` at a `*` instance; L511a
-`CheckInfo.action` read by nobody; L521d below part 1 only `Access` and
-`Alloc` split; L535b the equation a refused form is short of; L587 the
-capture check reads `Objective` through a private field; L621 a proof
-taken apart does not define `items` for 3.1; L627a/b/d/e/f/m, L627i,
-L837a the strict evaluator's memory; L654b a nested array past 64 bits;
-L812e the core carries no visibility; R1857b, R1857c the evaluators.
+`lus_core`, tried again on `603ce1b`:
+- L471a: a `const` or key argument whose length only 3.1 decides,
+  `pick(at = 1, n = n, table = [5, 6])` under `Eq(n, 2)`, is LUS7001.
+  The written term carries the `cast` (3.4), but the kernel checks the
+  value form `[5, 6]` against `Array(u32, n)` by conversion alone
+  (`lus_kernel` `const_type`, `cells.rs` `array_value`; the core's
+  `Term::Const` in `check/typing.rs` the same). The value form should fit
+  at its own length, and the cast of the written term ties it to `n`
+  (2.15). An item of a list literal is closed (59fd287).
+- L471b: a definition whose only action is a call through a parameter or
+  a field of a key is no action. `fill_actions` reads the body with
+  untyped binders (`Env::empty()`, `fresh_under`), so `callee_acts` is
+  never asked; `via(ops: const Ops, n) { ops.take(n) }` passes in a
+  tracked function where the same body by global names is LUS4021. The
+  binders of the `Lam` telescope need their types, in
+  `check/action.rs` and the kernel's `action.rs` (rule 6 of 1.3).
+- L837a, the rest: the kernel refuses a `const` result that is the
+  address of a constant, `table.ref`, `table[1].ref` or a field of one
+  (LUS7001), where the core accepts it. `read_back` in
+  `lus_kernel/src/strict.rs` has no arm for `ConstantAt`, `ValueAt` and
+  the `Frozen` kinds, and `is_value_form` in `typing.rs` takes only the
+  bare `ConstantRef` and `ValueRef`; 2.15 lists these addresses as value
+  forms.
+- R1857b: `const count_down(n = 100000)` takes about 11 s now, about
+  60 steps and 55 µs a turn, in each evaluator.
+
+Closed on `603ce1b`: L431 (40276d8), L448c (d88db21), L483b (3.6 computes
+`depth`), L497a (by 1.2), L511a (e9c33ec), L521d (`At::scaled`), L535b
+(e778c10), L587 (46af37e), L621 (16143d4), L627a (2.15), L627b/d/e/f/i/m
+and the rest of L837a (the memory of both evaluators, with tests), L654b
+(`Laid::size` is a `BigUint`), L812e (835273e, 757dbce), R1857c
+(`the_kernel_counts_the_steps_the_checker_counted`).
 
 `lus_decide`: L284b a field of a call of a definition is one leaf; R1860a
 names from before `Content`.

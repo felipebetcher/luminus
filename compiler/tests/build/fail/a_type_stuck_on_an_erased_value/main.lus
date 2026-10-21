@@ -1,0 +1,22 @@
+// `Slot(n)` chooses its type by a `match` on `n`, a `Nat`, which is erased.
+// The layout of a binder cannot depend on an erased value, so `x` has none
+// (lang.md 5).
+
+(Host, exit) = std.effects;
+
+extern seed: function () -> u64;
+
+Slot = function (n: Nat) -> * Type {
+    match n {
+        .Zero { u64 }
+        .Succ(_) { u8 }
+    }
+};
+
+keep = function (n: Nat, x: Slot(n)) -> u64 {   //~ ERROR LUS6002
+    0
+};
+
+pub main = function (host: Host) -> (host) {
+    exit(status = keep(x = seed(), n = 0));
+};
