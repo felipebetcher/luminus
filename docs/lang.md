@@ -9660,6 +9660,9 @@ definition in order, and then judges what needs all of it: the holes of
 section 3, and the closed computations of section 2.15 (LUS2028). A cast
 of section 3.4 that stands before an error is judged before that error is
 reported, and the error of the cast is the one reported when it has one.
+A value used no time (LUS4001) is met where its scope ends, though the
+error stands where it is bound, so a use too many met before that end is
+the error reported.
 A definition that failed keeps its declared
 type, so the ones that mention it are still checked. A `type` declares its
 type with its parameters: one that failed after them keeps the type they
