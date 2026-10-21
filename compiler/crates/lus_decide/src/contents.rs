@@ -1259,9 +1259,30 @@ impl Run<'_, '_> {
                 }
             }
         }
-        let Decision::Proved(certificate) = decision else {
+        let Decision::Proved(mut certificate) = decision else {
             return Ok(None);
         };
+        // The decided term holds the hypotheses its certificate names and no
+        // other (`lang.md` section 3): the problem is read again from those
+        // alone, and the certificate of that reading is the one it holds.
+        // Where that reading is proved by none, the first stands with all it
+        // read.
+        let named = translated.named_by(&certificate);
+        if named.len() < hypotheses.len() {
+            let kept: Vec<(TermId, Value)> = hypotheses
+                .iter()
+                .zip(0u32..)
+                .filter(|(_, at)| named.contains(at))
+                .map(|(hypothesis, _)| hypothesis.clone())
+                .collect();
+            if let Ok(again) = translate(self.cx, self.scope.levels, depth, goal, &kept)?
+                && let Decision::Proved(found) = decide(&again.problem, &again.goal)
+            {
+                hypotheses = kept;
+                translated = again;
+                certificate = found;
+            }
+        }
         let terms: Vec<TermId> = hypotheses.iter().map(|(term, _)| *term).collect();
         // The caller writes its term in the scope it made, so not under the
         // binders of a split.
