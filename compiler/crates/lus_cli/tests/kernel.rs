@@ -1668,3 +1668,31 @@ fn a_call_in_the_body_of_a_recursive_function_stands_in_code() {
          };\n",
     );
 }
+
+/// A member of a cycle of forward declarations that turns out an action
+/// makes the run again, wherever the definition that read it as no action
+/// was declared: here `mid` is declared before `later` and defined after
+/// it, so its calls of `later` are bound in front of their statements
+/// (rule 6 of `lang.md` 1.3, 2.7), for either order of the declarations.
+#[test]
+fn a_late_action_is_seen_by_a_member_declared_before_it() {
+    let body = "extern Token: tracked Type;\n\
+                extern make: tracked function () -> (token: Token);\n\
+                extern spend: function (token: Token, x: u64) -> u64;\n\
+                pair = function (a: u64, b: u64) -> u64 { a };\n";
+    let calls = "mid = function (x: u64) -> u64 {\n\
+                 \x20   y = pair(a = later(x), b = later(x));\n\
+                 \x20   match later(x = y) == 0 { .Yes { 1 } .No { 2 } }\n\
+                 };\n\
+                 later = function (x: u64) -> u64 { spend(x, token = make().token) };\n";
+    let first: &'static str = Box::leak(
+        format!("{body}mid: function (x: u64) -> u64;\nlater: function (x: u64) -> u64;\n{calls}")
+            .into_boxed_str(),
+    );
+    let second: &'static str = Box::leak(
+        format!("{body}later: function (x: u64) -> u64;\nmid: function (x: u64) -> u64;\n{calls}")
+            .into_boxed_str(),
+    );
+    accepted_over_the_library("late_action_declared_after", first);
+    accepted_over_the_library("late_action_declared_before", second);
+}
