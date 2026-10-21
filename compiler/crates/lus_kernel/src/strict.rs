@@ -275,6 +275,35 @@ fn env_values(env: &Env, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) {
     }
 }
 
+/// The value of a call of the machine extern `id` on `args` whose equation
+/// pairs a literal with `.Refl` (`lang.md` 2.11): the literal, computed on
+/// the literals alone, and the proof as the call's own second field. The
+/// proof is erased, so the run takes it lazily as it takes any erased part,
+/// and its equation is read only where something forces it. `None` where
+/// the equation names no such pair, or its result type is no pair.
+fn paired(
+    kernel: &mut Kernel,
+    which: eval::Machine,
+    id: GlobalId,
+    args: &[Value],
+) -> Result<Option<Value>, Refusal> {
+    let Some(first) = crate::integers::paired_literal(kernel, which, args)? else {
+        return Ok(None);
+    };
+    let Some(result) = eval::result_type(kernel, id, args)? else {
+        return Ok(None);
+    };
+    let ValueKind::TupleTy(telescope, _) = result.kind() else {
+        return Ok(None);
+    };
+    if eval::binder_count(kernel, telescope, Origin::CHECKER)? != 2 {
+        return Ok(None);
+    }
+    let call = vec![Elim::App(args.to_vec()), Elim::Proj(1)];
+    let proof = Value::new(ValueKind::Global(id, call));
+    Ok(Some(Value::new(ValueKind::Tuple(vec![first, proof]))))
+}
+
 /// True when a value is runtime data: a literal, a constructor or a tuple.
 fn is_data(value: &Value) -> bool {
     matches!(
@@ -993,14 +1022,10 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
     /// term `term`, is erased: written `0`, or of a type of class `0`
     /// (`lang.md` 1.1).
     fn erased(&mut self, written: Written, term: TermId, ty: &Value) -> Result<bool, Refusal> {
-        if written == Written::Ghost {
-            return Ok(true);
-        }
-        // A type written as a global alone reads the same everywhere.
-        let alone = matches!(self.kernel.store.term(term), Some(Term::Global(_)));
-        if alone && let Some(&erased) = self.classes.get(&term) {
+        if let Some(erased) = self.known_erased(written, term) {
             return Ok(erased);
         }
+        let alone = matches!(self.kernel.store.term(term), Some(Term::Global(_)));
         let cx = self.cx;
         let class = apart(self.kernel, |kernel| class::class_of(kernel, cx, ty))?;
         let erased = class == Class4::Zero;
@@ -1008,6 +1033,20 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             self.classes.insert(term, erased);
         }
         Ok(erased)
+    }
+
+    /// Whether a binder written `written`, of the type written as the term
+    /// `term`, is erased, when that is known before its type is evaluated:
+    /// it is written `0`, or its type is a global alone, which reads the
+    /// same everywhere, and was read before.
+    fn known_erased(&self, written: Written, term: TermId) -> Option<bool> {
+        if written == Written::Ghost {
+            return Some(true);
+        }
+        match self.kernel.store.term(term) {
+            Some(Term::Global(_)) => self.classes.get(&term).copied(),
+            _ => None,
+        }
     }
 
     /// True when the binder at `at` of `telescope`, after the values
@@ -1022,8 +1061,8 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         let Some(binder) = list.get(at) else {
             return Ok(false);
         };
-        if binder.written == Written::Ghost {
-            return Ok(true);
+        if let Some(erased) = self.known_erased(binder.written, binder.ty) {
+            return Ok(erased);
         }
         let before = earlier.get(..at).unwrap_or(earlier);
         let ty = apart(self.kernel, |kernel| {
@@ -1392,7 +1431,10 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         let kernel = &*self.kernel;
         if let Some(which) = eval::machine(kernel, id) {
             let computed = apart(self.kernel, |kernel| {
-                eval::equation(kernel, which, id, &args)
+                match paired(kernel, which, id, &args)? {
+                    Some(pair) => Ok(Some(pair)),
+                    None => eval::equation(kernel, which, id, &args),
+                }
             })?;
             return match computed {
                 Some(value) => {

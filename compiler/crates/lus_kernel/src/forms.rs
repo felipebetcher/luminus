@@ -1198,20 +1198,14 @@ pub(crate) fn type_of_form(
         }
         // The address of a constant comes with its `Frozen`, wherever it is
         // made: the cell holds the value of the constant, and nobody writes
-        // or frees it (`lang.md` 2.15, 4.6). An array in an erased position
-        // is the list of the contents of its cells, all full (2.10).
+        // or frees it (`lang.md` 2.15, 4.6). The content is `.Init` of the
+        // name, as a type names the constant: the name is kept, and unfolds
+        // to its value form, named at its type, where a step needs the
+        // cells (2.10).
         Form::ConstantFrozen(global) => {
             let ty = constant_type(kernel, cx, global, at)?;
             let frozen = named(kernel, builtins.frozen, at)?;
-            let value = Value::new(ValueKind::Global(global, Vec::new()));
-            let normal = whnf(kernel, &ty)?;
-            let held = match normal.kind() {
-                ValueKind::Array(elem, _) => {
-                    let contents = named(kernel, builtins.contents, at)?;
-                    applied_to(contents, vec![elem.clone(), value])
-                }
-                _ => value,
-            };
+            let held = Value::new(ValueKind::Global(global, Vec::new()));
             let content = init(kernel, &ty, held, at)?;
             let address = Value::new(ValueKind::ConstantAt(global));
             Ok(applied_to(frozen, vec![ty, address, content]))

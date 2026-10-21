@@ -18,10 +18,10 @@ use lus_core::store::Evidence;
 use lus_core::term::{PiClass, SortClass, Written};
 use lus_core::testing::Scope;
 use lus_kernel::Kernel;
-use lus_kernel::eval::eval;
+use lus_kernel::eval::{eval, whnf};
 use lus_kernel::strict::{self, Outcome, Stuck};
 use lus_kernel::typing::Context;
-use lus_kernel::value::{Env, Value, ValueKind};
+use lus_kernel::value::{Elim, Env, Value, ValueKind};
 
 #[test]
 fn the_fixture_alone_passes() {
@@ -426,6 +426,98 @@ fn in_an_array(arrays: &mut Arrays, i: u64, more: &[(&str, E, E)], result: E) ->
     bindings.push(("e", given, index));
     bindings.extend(more.iter().cloned());
     block(&bindings, result)
+}
+
+/// `table: Array(u64, 2) = [1, 2];` with `contents` and `replicate` declared,
+/// which name a literal where a type names it (`lang.md` 2.10).
+fn a_constant_table(arrays: &mut Arrays) -> GlobalId {
+    let sort = E::Closed(arrays.fm.c.b.sort());
+    let list = E::Con(
+        arrays
+            .fm
+            .c
+            .b
+            .signature
+            .builtins()
+            .list
+            .unwrap_or_else(|| panic!("the fixture has no `List`")),
+    );
+    let content = E::Con(arrays.fm.c.content);
+    let nat = E::Con(
+        arrays
+            .fm
+            .c
+            .b
+            .signature
+            .builtins()
+            .nat
+            .unwrap_or_else(|| panic!("the fixture has no `Nat`")),
+    );
+    let list_of = |elem: E| call(list.clone(), &[elem]);
+    let content_of = |elem: E| call(content.clone(), &[elem]);
+    // extern contents: function (T: Type, items: List(T)) -> List(Content(T));
+    let contents = arrays.fm.declare(
+        "contents",
+        &[plain("T", sort.clone()), plain("items", list_of(v("T")))],
+        list_of(content_of(v("T"))),
+        PiClass::Computed,
+    );
+    // extern replicate: function (T: Type, n: Nat, item: T) -> List(T);
+    let replicate = arrays.fm.declare(
+        "replicate",
+        &[plain("T", sort), plain("n", nat), plain("item", v("T"))],
+        list_of(v("T")),
+        PiClass::Computed,
+    );
+    let builtins = arrays.fm.c.b.signature.builtins_mut();
+    builtins.contents = Some(contents);
+    builtins.replicate = Some(replicate);
+    let ty = arrays.words(2);
+    let items = arrays.literal(&[1, 2]);
+    arrays.fm.value("table", ty, items)
+}
+
+#[test]
+fn the_fact_of_the_address_of_a_constant_array_holds_its_name() {
+    // The content is `.Init` of the name, as a type names the constant
+    // (`lang.md` 2.10, 2.15, 4.6).
+    let mut arrays = Arrays::new();
+    let table = a_constant_table(&mut arrays);
+    let ty = arrays.words(2);
+    let fm = &mut arrays.fm;
+    let content = fm.init(ty.clone(), E::Global(table));
+    let frozen = call(
+        E::Global(fm.c.frozen),
+        &[ty, E::ConstantRef(table), content],
+    );
+    fm.fact("named", frozen, E::ConstantFrozen(table));
+    fm.accepted();
+}
+
+#[test]
+fn the_name_of_a_constant_array_unfolds_to_its_cells_and_not_to_its_values() {
+    // Where a step needs what the constant holds, its name is its value
+    // form named at its type: `contents([1, 2])`, the full cells, and not
+    // the list of its values (`lang.md` 2.10).
+    let mut arrays = Arrays::new();
+    let table = a_constant_table(&mut arrays);
+    let fm = &arrays.fm;
+    let Some(contents) = fm.c.b.signature.builtins().contents else {
+        panic!("the fixture has no `contents`");
+    };
+    let info = fm.info();
+    let mut kernel = Kernel::new(&fm.c.b.store, &fm.c.b.signature, &info);
+    let name = Value::new(ValueKind::Global(table, Vec::new()));
+    let unfolded = whnf(&mut kernel, &name).unwrap_or_else(|refusal| panic!("{refusal:?}"));
+    let items = match unfolded.kind() {
+        ValueKind::Global(id, spine) if *id == contents => match spine.as_slice() {
+            [Elim::App(args)] => args.get(1).cloned(),
+            _ => None,
+        },
+        _ => None,
+    };
+    let numbers = items.and_then(|items| arrays.numbers(&items));
+    assert_eq!(numbers, Some(vec![1, 2]), "{unfolded:?}");
 }
 
 #[test]

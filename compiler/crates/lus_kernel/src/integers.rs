@@ -311,24 +311,29 @@ pub fn wrapping(
     let Some(result) = eval::result_type(kernel, id, args)? else {
         return Ok(None);
     };
+    let Some(bits) = wrapped(operation, ty, a, b) else {
+        return Ok(None);
+    };
+    eval::refl_pair(kernel, &result, literal_value(ty, bits))
+}
+
+/// The bits of the wrapping form of `operation` on `a` and `b`, of `ty`:
+/// the sum, the difference or the product of their two's complement
+/// patterns, cut to the width. `None` for any other operation.
+fn wrapped(operation: Operation, ty: IntegerType, a: i128, b: i128) -> Option<u64> {
     // Two's complement: the operation on the two patterns, modulo `pow2`
     // of the width, which divides `pow2` of the bits of the arithmetic
     // here.
     let modulus = 1i128 << bits_of(ty.width);
     let pattern = |value: i128| u128::try_from(value.rem_euclid(modulus)).ok();
-    let (Some(a), Some(b)) = (pattern(a), pattern(b)) else {
-        return Ok(None);
-    };
+    let (a, b) = (pattern(a)?, pattern(b)?);
     let all = match operation {
         Operation::Add => a.wrapping_add(b),
         Operation::Sub => a.wrapping_sub(b),
         Operation::Mul => a.wrapping_mul(b),
-        _ => return Ok(None),
+        _ => return None,
     };
-    let Ok(bits) = u64::try_from(all & u128::from(mask(ty.width))) else {
-        return Ok(None);
-    };
-    eval::refl_pair(kernel, &result, literal_value(ty, bits))
+    u64::try_from(all & u128::from(mask(ty.width))).ok()
 }
 
 /// The checked form of `operation`, `id`, on `args`: `.Ok` of the result
@@ -383,33 +388,17 @@ pub fn conversion(
     id: GlobalId,
     args: &[Value],
 ) -> Result<Option<Value>, Refusal> {
-    let [from_sign, from_width, sign, width, x, ..] = args else {
+    let Some((value, to)) = conversion_operands(kernel, args)? else {
         return Ok(None);
     };
-    let Some((from, bits)) = literal(kernel, x)? else {
-        return Ok(None);
-    };
-    if !keys_of(kernel, from, from_sign, from_width)? {
-        return Ok(None);
-    };
-    let (Some(sign), Some(width)) = (sign_of(kernel, sign)?, width_of(kernel, width)?) else {
-        return Ok(None);
-    };
-    let to = IntegerType { sign, width };
-    let value = value_of(from, bits);
     let Some(result) = eval::result_type(kernel, id, args)? else {
         return Ok(None);
     };
     match conversion {
-        eval::Conversion::Exact => match bits_in(to, value) {
-            Some(bits) => eval::refl_pair(kernel, &result, literal_value(to, bits)),
-            None => Ok(None),
-        },
-        eval::Conversion::Wrap => {
-            let wrapped = value.rem_euclid(1i128 << bits_of(to.width));
-            match u64::try_from(wrapped) {
-                Ok(bits) => eval::refl_pair(kernel, &result, literal_value(to, bits)),
-                Err(_) => Ok(None),
+        eval::Conversion::Exact | eval::Conversion::Wrap => {
+            match converted(conversion, to, value) {
+                Some(bits) => eval::refl_pair(kernel, &result, literal_value(to, bits)),
+                None => Ok(None),
             }
         }
         eval::Conversion::Checked => {
@@ -427,6 +416,63 @@ pub fn conversion(
             Ok(Some(Value::new(ValueKind::Ctor(some.0, all))))
         }
     }
+}
+
+/// The value of the literal a conversion converts, and the type it converts
+/// to, read off its arguments: the keys of the source, the keys of the
+/// target, and a literal of the source.
+fn conversion_operands(
+    kernel: &mut Kernel,
+    args: &[Value],
+) -> Result<Option<(i128, IntegerType)>, Refusal> {
+    let [from_sign, from_width, sign, width, x, ..] = args else {
+        return Ok(None);
+    };
+    let Some((from, bits)) = literal(kernel, x)? else {
+        return Ok(None);
+    };
+    if !keys_of(kernel, from, from_sign, from_width)? {
+        return Ok(None);
+    };
+    let (Some(sign), Some(width)) = (sign_of(kernel, sign)?, width_of(kernel, width)?) else {
+        return Ok(None);
+    };
+    Ok(Some((value_of(from, bits), IntegerType { sign, width })))
+}
+
+/// The bits `convert` or `convert_wrap` gives of `value` in `to`: the value
+/// where `to` holds it, and the value modulo `pow2` of the width of `to`.
+/// `None` for `convert_checked`, and for `convert` where `to` does not hold
+/// the value.
+fn converted(conversion: eval::Conversion, to: IntegerType, value: i128) -> Option<u64> {
+    match conversion {
+        eval::Conversion::Exact => bits_in(to, value),
+        eval::Conversion::Wrap => u64::try_from(value.rem_euclid(1i128 << bits_of(to.width))).ok(),
+        eval::Conversion::Checked => None,
+    }
+}
+
+/// The literal the equation of `which` pairs with `.Refl` on `args`: what
+/// an operation of arithmetic, on bits or of a shift, a wrapping form,
+/// `convert` and `convert_wrap` give (`lang.md` 2.11). It is computed on
+/// the literals alone: nothing is evaluated of the result type. `None` for
+/// `lt`, `eq`, a checked form and `convert_checked`, whose values are no
+/// such pair, when an argument is no literal, and where the literals break
+/// what the operation owes.
+pub fn paired_literal(
+    kernel: &mut Kernel,
+    which: eval::Machine,
+    args: &[Value],
+) -> Result<Option<Value>, Refusal> {
+    Ok(match which {
+        eval::Machine::Operation(Operation::Lt | Operation::Eq) | eval::Machine::Checked(_) => None,
+        eval::Machine::Operation(operation) => operands(kernel, args)?
+            .and_then(|(ty, a, b)| Some(literal_value(ty, computed(operation, ty, a, b)?))),
+        eval::Machine::Wrapping(operation) => operands(kernel, args)?
+            .and_then(|(ty, a, b)| Some(literal_value(ty, wrapped(operation, ty, a, b)?))),
+        eval::Machine::Conversion(conversion) => conversion_operands(kernel, args)?
+            .and_then(|(value, to)| Some(literal_value(to, converted(conversion, to, value)?))),
+    })
 }
 
 /// The sign `value` computes to, when it is a constructor of `Sign`.
