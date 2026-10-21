@@ -6975,13 +6975,25 @@ argument of the found binder, `nodes = .Cons` (section 2.3).
 **An address that is a `match`.** A request whose address is stuck on the
 scrutinee of a `match` is answered under each constructor of the scrutinee.
 So is a request whose address an equation in scope ties to such an address,
-and one that a token in scope at such an address would answer. The
-scrutinee is a local that nothing defined: a parameter, a field that a
-pattern bound, a field of a result taken apart. In each case the scrutinee
-is its constructor, as in a branch (section 2.6), and the search runs there
-as above: by conversion, then by 3.2 and 3.1. A token that a case proves at
-the address asked is cast to it. A case whose address is still stuck is
-answered under each constructor of the next scrutinee.
+and one that a token in scope at such an address would answer. In each case
+the scrutinee is its constructor, as in a branch (section 2.6), and the
+search runs there as above: by conversion, then by 3.2 and 3.1. A token that
+a case proves at the address asked is cast to it. A case whose address is
+still stuck is answered under each constructor of the next scrutinee.
+
+A scrutinee that is a local nothing defined, a parameter, a field that a
+pattern bound or a field of a result taken apart, is split on as it is. Any
+other scrutinee, a call or a name with a value, is first a binding with no
+name, as the scrutinee of a `match` the program writes is (section 2.6),
+and each case defines that binding. A case reads the address asked and the
+types of the tokens in scope with the binding where they name the
+scrutinee. A token whose type names the scrutinee is cast to its type read
+so, along the hypothesis of the branch, `Eq(e, .C(fields))`. An equation in
+scope that ties an address to a `match` on such a scrutinee names the
+scrutinee, and no case defines it, so the cases read the address it is tied
+to in its place: for the address asked, and the request asked again then
+finds the token by 3.2 along the equation; and for the address of a token
+in scope, which the token is cast to by 3.2 first.
 
 What the cases find is taken apart in front of the statement by a `match` on
 the scrutinee, written by the checker as a cut is. Each branch gives every
@@ -6992,13 +7004,13 @@ share with the `match` of the scrutinee at each argument that differs. So an
 address, a content or a part that differs by case is such a `match`, and 3.1
 reads it as an atom. A content that is `.Init` in every case is `.Init` of
 the `match` of the values, so the cell is known to be full. A later `match`
-on the same scrutinee reduces each of them. The request asked again finds
-the token there.
+on the same local reduces each of them. The request asked again finds the
+token there.
 
-The compiler does not take apart a `match` on anything else, a call or a
-name with a value, which a branch learns nothing of (LUS9001): the program
-writes the `match` around the statement. A request stuck on more than eight
-scrutinees is refused as a limit of the compiler, not of the language
+The compiler binds a scrutinee that names only locals, globals,
+constructors and literals. One that names more, a function or an unknown
+not solved yet, is not taken apart (LUS9001). A request stuck on more than
+eight scrutinees is refused as a limit of the compiler, not of the language
 (LUS9006).
 
 ```

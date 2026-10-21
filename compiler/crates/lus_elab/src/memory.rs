@@ -3693,7 +3693,9 @@ pub struct Doubt {
     /// The scrutinees the address that is asked is stuck on that the
     /// search does not answer under each case of, the innermost first: it
     /// is a `match` on each, and reduces under none. The search splits on
-    /// a local that nothing defined, and on nothing else (`lang.md` 4.6).
+    /// a local that nothing defined, and binds with no name any other
+    /// scrutinee that names only locals, globals, constructors and literals
+    /// (`lang.md` 4.6).
     pub scrutinees: Vec<String>,
 }
 
@@ -3821,7 +3823,7 @@ pub fn same_address(
     let names = ctx.names();
     let mut scrutinees = Vec::new();
     for scrutinee in stuck_scrutinees(ctx, asked)? {
-        if crate::cases::splits_on(ctx, &scrutinee)?.is_none() {
+        if !crate::cases::splits_on(ctx, &scrutinee)? {
             scrutinees.push(ctx.show(&scrutinee, &names));
         }
     }
@@ -4002,11 +4004,12 @@ pub fn not_known(ctx: &Ctx, request: &Request, doubt: &Doubt) -> ElabError {
     ElabError::of(diagnostic)
 }
 
-/// LUS9001: a request whose address is a `match` on a value that is no
-/// constructor and no local that nothing defined (`lang.md` 4.6). The rule
-/// answers it under each constructor of the scrutinee, and the search does
-/// so only on such a local, which a branch defines: the program is not
-/// wrong, and a `match` written around the statement is the way through.
+/// LUS9001: a request whose address is a `match` on a value that names
+/// more than locals, globals, constructors and literals, such as a
+/// function or an unknown not solved yet, which the checker does not bind
+/// in front of the statement (`lang.md` 4.6). The rule answers it under
+/// each constructor of the scrutinee: the program is not wrong, and the
+/// compiler does not build it.
 fn stuck_on_scrutinees(
     ctx: &Ctx,
     request: &Request,
@@ -4023,9 +4026,9 @@ fn stuck_on_scrutinees(
             codes::NOT_BUILT_YET,
             ctx.loc(request.origin),
             format!(
-                "the address `{asked}` is a `match` on {listed}, and a request is answered under \
-                 each case only of a local that nothing defined: write a `match` on {listed} \
-                 around the statement"
+                "the address `{asked}` is a `match` on {listed}, which names more than locals, \
+                 globals, constructors and literals: the checker does not bind it in front of \
+                 the statement to answer the request under each case"
             ),
         )
         .with_data("binder", Data::str(&request.name))
