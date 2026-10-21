@@ -1,0 +1,8 @@
+error[LUS4020]: several tokens answer a request: `make(n = a).tok`, `make(n = c).tok` are each a `Tok(b)`: write `tok = ...` to say which one `tok` takes
+  --> main.lus:14:5
+   |
+14 |     take(n = b)
+   |     ^^^^^^^^^^^
+   = binder: tok
+   = request: Tok(b)
+   = candidates: make(n = a).tok, make(n = c).tok

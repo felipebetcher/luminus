@@ -1,0 +1,15 @@
+extern Tok : function (n: Nat) -> tracked Type
+roles Tok(n positional)
+extern make : tracked function (n: Nat) -> (tok: Tok(n))
+roles make(n implicit)
+extern take : tracked function (n: Nat, tok: Tok(n)) -> Unit
+roles take(n implicit, tok found)
+extern Count : function (x: Int) -> tracked Type
+roles Count(x positional)
+extern count : tracked function (x: Int) -> (tok: Count(x))
+roles count(x implicit)
+extern uncount : tracked function (x: Int, tok: Count(x)) -> Unit
+roles uncount(x implicit, tok found)
+f : tracked function (x: Int, y: Int, same: Eq(Int, x, y)) -> Unit
+roles f(x implicit, y implicit, same implicit)
+f = function (x: Int, y: Int, same: Eq(Int, x, y)) { { count(x = x): (tok: Count(x)) = count(x); uncount(y, cast(Int, x, y, function (x'1: Int) { Count(x'1); }, count(x = x).tok, _)); }; }

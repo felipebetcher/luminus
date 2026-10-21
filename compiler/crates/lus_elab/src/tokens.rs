@@ -2106,12 +2106,29 @@ fn same_argument(
             false => Answer::Unknown,
         });
     }
-    if !crate::memory::addresses_are_values(ctx) {
-        return Ok(Answer::No);
-    }
     let Some(ty) = crate::equal_types::argument_type(ctx, whole, place)? else {
         return Ok(Answer::No);
     };
+    // A `Nat` or an `Int` is the candidate's own when 3.2 and 3.1 prove the
+    // two equal where the statement stands, and the token is cast along the
+    // proof. Any other argument that is no address is compared by
+    // conversion only (`lang.md` 4.6).
+    if is_number(ctx, &ty)? {
+        return Ok(
+            match crate::memory::same_by_proof(ctx, &asked, held, &ty, request.origin)? {
+                crate::memory::Rest4::Yes => Answer::Yes,
+                crate::memory::Rest4::Cast(proof) => {
+                    fit.casts.push((place, asked, proof));
+                    Answer::Yes
+                }
+                crate::memory::Rest4::Waits if !last => Answer::Unknown,
+                crate::memory::Rest4::Waits | crate::memory::Rest4::Differs => Answer::No,
+            },
+        );
+    }
+    if !crate::memory::addresses_are_values(ctx) {
+        return Ok(Answer::No);
+    }
     if crate::memory::pointee(ctx, &ty)?.is_none() {
         return Ok(Answer::No);
     }
@@ -2148,6 +2165,17 @@ fn same_argument(
             }
         },
     )
+}
+
+/// Whether a type is `Nat` or `Int` of the prelude.
+fn is_number(ctx: &Ctx, ty: &Value) -> Elab<bool> {
+    let builtins = *ctx.cx().signature().builtins();
+    Ok(match ctx.force(ty)? {
+        Value::TypeCon(id, args) if args.is_empty() => {
+            Some(id) == builtins.nat || Some(id) == builtins.int
+        }
+        _ => false,
+    })
 }
 
 /// How deep [`other_former`] reads two arguments.
