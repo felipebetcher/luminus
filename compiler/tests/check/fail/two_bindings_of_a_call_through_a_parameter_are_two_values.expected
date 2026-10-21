@@ -1,0 +1,19 @@
+error[LUS2001]: type mismatch: expected `Eq(a, b)`, found `Eq(a, a)`
+ --> compiler/tests/check/fail/two_bindings_of_a_call_through_a_parameter_are_two_values/main.lus:8:22
+  |
+8 |     same: Eq(a, b) = .Refl;   //~ ERROR LUS2001
+  |                      ^^^^^
+  = expected: Eq(a, b)
+  = found: Eq(a, a)
+  = difference: at = argument 2, expected = b, found = a
+note: the equation section 3.4 could not prove: `Eq(a, b)`
+ --> compiler/tests/check/fail/two_bindings_of_a_call_through_a_parameter_are_two_values/main.lus:8:22
+note: this hole has to prove `a` equal to `b`
+ --> compiler/tests/check/fail/two_bindings_of_a_call_through_a_parameter_are_two_values/main.lus:8:22
+note: left: a
+ --> compiler/tests/check/fail/two_bindings_of_a_call_through_a_parameter_are_two_values/main.lus:8:22
+note: right: b
+ --> compiler/tests/check/fail/two_bindings_of_a_call_through_a_parameter_are_two_values/main.lus:8:22
+note: difference: at = the whole type, left = a, right = b
+ --> compiler/tests/check/fail/two_bindings_of_a_call_through_a_parameter_are_two_values/main.lus:8:22
+1 error

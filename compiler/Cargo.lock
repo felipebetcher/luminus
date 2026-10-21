@@ -144,6 +144,7 @@ dependencies = [
 name = "lus_backend"
 version = "0.0.0"
 dependencies = [
+ "libtest-mimic",
  "lus_core",
  "lus_elab",
  "lus_testkit",
@@ -153,6 +154,7 @@ dependencies = [
 name = "lus_cli"
 version = "0.0.0"
 dependencies = [
+ "libtest-mimic",
  "lus_backend",
  "lus_core",
  "lus_diag",
@@ -205,6 +207,7 @@ dependencies = [
 name = "lus_kernel"
 version = "0.0.0"
 dependencies = [
+ "libtest-mimic",
  "lus_core",
  "lus_decide",
  "lus_elab",

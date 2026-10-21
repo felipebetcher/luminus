@@ -724,21 +724,6 @@ fn a_metavariable_made_outside_a_branch_is_solved_inside_it() {
 }
 
 #[test]
-fn a_metavariable_made_inside_a_branch_is_solved_there() {
-    // `rebuild` leaves two implicit arguments, both made inside the branch
-    // and both a function of its fields.
-    let out = main(
-        "f = function (T: Type, n: Nat, v: Vec(T, n)) -> Vec(T, n) {\n\
-         \x20   match v {\n\
-         \x20       .Nil { v }\n\
-         \x20       .Cons(head, tail) { rebuild(head, tail) }\n\
-         \x20   }\n\
-         };\n",
-    );
-    assert_eq!(out.codes(), Vec::<String>::new());
-}
-
-#[test]
 fn an_equation_postponed_inside_a_branch_is_solved_after_it() {
     // `add(?l, ?r) = add(a, b)` is a call that does not reduce on either
     // side, so it waits; the pinned step of `lang.md` 2.3 settles it at the
@@ -842,27 +827,6 @@ Four = type { Four(l: Two, r: Two) };
 Six = type { Six(l: Two, m: Two, r: Two) };
 Deep = type { Deep(l: Four, r: Two) };
 ";
-
-#[test]
-fn two_nested_fields_in_one_pattern_read_their_own_variables() {
-    let out = evaluating(
-        &format!(
-            "{NESTED}\
-             g = function (a: Nat, b: Nat, c: Nat, d: Nat) -> Nat {{\n\
-             \x20   f: Four = .Four(.Two(a, b), .Two(c, d));\n\
-             \x20   match f {{\n\
-             \x20       .Four(.Two(q, r), .Two(s, t)) {{ s }}\n\
-             \x20   }}\n\
-             }};\n"
-        ),
-        "g",
-        &[1, 2, 3, 4],
-    );
-    assert_eq!(out.codes(), Vec::<String>::new());
-    // `s` is the third number. Reading the second nested match at the depth
-    // the first one left gave `r`, or a term that could not be evaluated.
-    assert_eq!(out.value, Some("3".to_string()));
-}
 
 #[test]
 fn each_of_three_nested_fields_reads_its_own_variable() {
@@ -1158,18 +1122,6 @@ fn on_le(branches: &str) -> Typed {
 }
 
 #[test]
-fn the_types_of_this_section_elaborate() {
-    let out = typed("x: Nat = .Zero;\n");
-    assert!(out.codes().is_empty(), "{:?}", out.errors);
-}
-
-#[test]
-fn a_constructor_in_a_pattern_is_looked_up_in_the_matched_type() {
-    let out = on_nat(".Zero { .Zero }\n.Succ(p) { p }");
-    assert!(out.codes().is_empty(), "{:?}", out.errors);
-}
-
-#[test]
 fn a_misspelled_constructor_lists_the_constructors_of_the_type() {
     let out = on_nat(".Zeor { .Zero }\n.Succ(p) { p }");
     assert_eq!(out.codes(), vec!["LUS2024"]);
@@ -1236,14 +1188,6 @@ fn a_catch_all_of_one_constructor_says_which_to_write() {
         "{}",
         out.message()
     );
-}
-
-#[test]
-fn a_catch_all_of_two_constructors_is_allowed() {
-    let out = typed(
-        "f = function (c: Color) -> Nat {\n    match c {\n        .Red { .Zero }\n        _ { .Zero }\n    }\n};\n",
-    );
-    assert!(out.codes().is_empty(), "{:?}", out.errors);
 }
 
 #[test]

@@ -2301,7 +2301,9 @@ fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin, wait: bool) -> Elab
     // A list given for an array carries the proof of its length, and is the
     // list wherever it is read (`lang.md` 2.10): the steps of 3.1 read the
     // list. `Filled` is asked at the type of the array, which `held` names.
-    let cells = &ctx.force(cells)?;
+    // A constant is read by its name, a value in hand, and not unfolded.
+    let cells =
+        &lus_core::eval::force_at_with(ctx.cx(), cells.clone(), 0, lus_core::eval::Unfolding::No)?;
     let Some(array) = type_of_value(ctx, cells) else {
         return Ok(None);
     };

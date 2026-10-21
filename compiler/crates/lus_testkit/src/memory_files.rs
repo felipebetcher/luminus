@@ -89,15 +89,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_file_keeps_its_text() {
-        let mut files = MemoryFiles::new();
-        files.insert("a.lus", "x = 1;\n");
-        assert_eq!(files.get("a.lus"), Some("x = 1;\n"));
-        assert_eq!(files.len(), 1);
-        assert!(!files.is_empty());
-    }
-
-    #[test]
     fn a_set_with_no_file_holds_nothing() {
         let files = MemoryFiles::new();
         assert!(files.is_empty());

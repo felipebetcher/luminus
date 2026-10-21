@@ -141,6 +141,10 @@ pub struct TermStore {
     /// back, which empties this, so a `match` that conversion meets many
     /// times is read once.
     named: Named,
+    /// How many times a node already handed out was overwritten or the store
+    /// went back. It only goes up, so a value computed from the terms stays
+    /// their value while it stays the same.
+    rewrites: u64,
 }
 
 /// The table of what each `match` names. It is read through a shared
@@ -194,6 +198,7 @@ impl TermStore {
                 *node = term;
                 *from = origin;
                 self.named.clear();
+                self.rewrites = self.rewrites.saturating_add(1);
                 true
             }
             _ => false,
@@ -208,6 +213,12 @@ impl TermStore {
     /// Where the node under `id` came from.
     pub fn origin(&self, id: TermId) -> Option<Origin> {
         self.origins.get(id.index() as usize).copied()
+    }
+
+    /// How many times a node handed out changed: it was overwritten, or the
+    /// store went back and may hand its id out again.
+    pub fn rewrites(&self) -> u64 {
+        self.rewrites
     }
 
     /// How many nodes the store holds.
@@ -521,6 +532,7 @@ impl TermStore {
     pub fn rewind(&mut self, mark: StoreMark) {
         self.zonked.clear();
         self.named.clear();
+        self.rewrites = self.rewrites.saturating_add(1);
         self.terms.truncate(mark.terms);
         self.origins.truncate(mark.terms);
         self.binders.truncate(mark.binders);

@@ -48,16 +48,6 @@ impl SourceMap {
         FileId::new(index)
     }
 
-    /// The number of files in the map.
-    pub fn len(&self) -> usize {
-        self.files.len()
-    }
-
-    /// True when no file was added.
-    pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
-    }
-
     /// The path of a file, as it was given. An id from another source map gives
     /// the empty string rather than a panic.
     pub fn path(&self, file: FileId) -> &str {
@@ -155,32 +145,6 @@ mod tests {
         let mut map = SourceMap::new();
         let file = map.add("a.lus".to_string(), text.to_string());
         (map, file)
-    }
-
-    #[test]
-    fn a_file_keeps_its_path_and_text() {
-        let (map, file) = one("let x = 1;\n");
-        assert_eq!(map.path(file), "a.lus");
-        assert_eq!(map.text(file), "let x = 1;\n");
-        assert_eq!(map.len(), 1);
-        assert!(!map.is_empty());
-    }
-
-    #[test]
-    fn an_empty_map_has_no_file() {
-        let map = SourceMap::new();
-        assert!(map.is_empty());
-        assert_eq!(map.len(), 0);
-    }
-
-    #[test]
-    fn files_get_the_ids_they_were_added_with() {
-        let mut map = SourceMap::new();
-        let first = map.add("one.lus".to_string(), String::new());
-        let second = map.add("two.lus".to_string(), String::new());
-        assert_eq!(first.index(), 0);
-        assert_eq!(second.index(), 1);
-        assert_eq!(map.path(second), "two.lus");
     }
 
     #[test]

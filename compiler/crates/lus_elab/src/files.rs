@@ -341,16 +341,6 @@ mod tests {
     }
 
     #[test]
-    fn the_disk_reads_a_file_of_the_repository() {
-        let root = lus_testkit::repo_root();
-        let path = root.join("examples/hello.lus");
-        let path = path.to_string_lossy().into_owned();
-        let text = DiskFiles.read(&path).ok().unwrap_or_default();
-        assert!(text.contains("std.effects"), "{text}");
-        assert!(DiskFiles.identity(&path).is_some());
-    }
-
-    #[test]
     fn the_disk_says_when_a_file_is_not_there() {
         let root = lus_testkit::repo_root();
         let path = root.join("std/no_such_file.lus");

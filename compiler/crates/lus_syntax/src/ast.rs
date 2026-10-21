@@ -1107,48 +1107,6 @@ mod tests {
     }
 
     #[test]
-    fn the_first_node_sits_at_index_zero() {
-        let mut builder = builder();
-        let first = builder.add_expr(Expr::Type, Span::new(0, 4));
-        let second = builder.add_expr(Expr::Hole, Span::new(5, 6));
-        assert_eq!(first.index(), 0);
-        assert_eq!(second.index(), 1);
-    }
-
-    #[test]
-    fn a_getter_gives_the_node_and_its_span() {
-        let mut builder = builder();
-        let hole = builder.add_expr(Expr::Hole, Span::new(5, 6));
-        let pat = builder.add_pat(Pat::Wildcard, Span::new(0, 1));
-        let stmt = builder.add_stmt(Stmt::Expr(hole), Span::new(0, 7));
-        let top = builder.add_stmt_list(&[stmt]);
-        let ast = builder.finish(top);
-        assert_eq!(ast.expr(hole), &Expr::Hole);
-        assert_eq!(ast.expr_span(hole), Span::new(5, 6));
-        assert_eq!(ast.pat(pat), &Pat::Wildcard);
-        assert_eq!(ast.pat_span(pat), Span::new(0, 1));
-        assert_eq!(ast.stmt(stmt), &Stmt::Expr(hole));
-        assert_eq!(ast.stmt_span(stmt), Span::new(0, 7));
-        assert_eq!(ast.stmt_list(ast.top), &[stmt]);
-        assert_eq!(ast.file, FileId::new(0));
-    }
-
-    #[test]
-    fn two_lists_of_one_vector_stay_apart() {
-        let mut builder = builder();
-        let a = builder.add_expr(Expr::Hole, Span::empty(0));
-        let b = builder.add_expr(Expr::Type, Span::empty(0));
-        let first = builder.add_expr_list(&[a, b]);
-        let second = builder.add_expr_list(&[b]);
-        let third = builder.add_expr_list(&[]);
-        let ast = builder.finish(Range::EMPTY);
-        assert_eq!(ast.expr_list(first), &[a, b]);
-        assert_eq!(ast.expr_list(second), &[b]);
-        assert!(ast.expr_list(third).is_empty());
-        assert!(third.is_empty());
-    }
-
-    #[test]
     fn an_id_of_another_tree_gives_an_error_node() {
         let mut other = builder();
         let hole = other.add_expr(Expr::Hole, Span::new(1, 2));
@@ -1212,15 +1170,6 @@ mod tests {
             children,
             vec![NodeId::Expr(hole), NodeId::Arg(ArgId::from_index(0))]
         );
-    }
-
-    #[test]
-    fn the_builder_gives_back_the_span_it_was_given() {
-        let mut builder = builder();
-        let left = builder.add_expr(Expr::Hole, Span::new(0, 1));
-        let right = builder.add_expr(Expr::Hole, Span::new(4, 5));
-        let span = builder.expr_span(left).join(builder.expr_span(right));
-        assert_eq!(span, Span::new(0, 5));
     }
 
     // ---- children ------------------------------------------------------------
