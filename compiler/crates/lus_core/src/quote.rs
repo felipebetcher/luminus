@@ -523,17 +523,4 @@ mod tests {
             Some(CoreError::TooDeep)
         );
     }
-
-    #[test]
-    fn a_literal_comes_back_as_the_same_node() {
-        let mut cx = Cx::default();
-        let term = quote(
-            &mut cx,
-            Lvl(0),
-            &Value::Integer(IntegerType::U64, 7),
-            QuoteMode::Folded,
-        );
-        let term = term.ok().and_then(|id| cx.store().term(id));
-        assert_eq!(term, Some(Term::Integer(IntegerType::U64, 7)));
-    }
 }

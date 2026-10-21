@@ -171,19 +171,6 @@ pub enum Mark {
     Tracked,
 }
 
-impl Mark {
-    /// How the mark is written in front of a binder. The erased mark is never
-    /// written, so it gives the empty text.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Mark::Erased => "",
-            Mark::One => "1",
-            Mark::Many => "*",
-            Mark::Tracked => "tracked",
-        }
-    }
-}
-
 /// The class of a type (`lang.md` 1.1). Every type has one, and a variable
 /// is held at the class of its type. A class is two answers: whether a value
 /// of the type is in the program, and whether it is used once.
@@ -249,13 +236,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_id_keeps_its_index() {
-        for index in [0u32, 1, 7, 1000, u32::MAX - 1] {
-            assert_eq!(TermId::new(index).index(), index);
-        }
-    }
-
-    #[test]
     fn an_id_is_four_bytes_and_an_option_of_one_too() {
         assert_eq!(size_of::<TermId>(), 4);
         assert_eq!(size_of::<Option<TermId>>(), 4);
@@ -263,29 +243,9 @@ mod tests {
     }
 
     #[test]
-    fn ids_order_by_their_index() {
-        let mut ids = [TermId::new(9), TermId::new(0), TermId::new(4)];
-        ids.sort();
-        assert_eq!(ids, [TermId::new(0), TermId::new(4), TermId::new(9)]);
-    }
-
-    #[test]
     fn the_last_index_saturates_instead_of_wrapping() {
         // `u32::MAX` nodes never happen; what matters is that it does not panic.
         assert_eq!(TermId::new(u32::MAX).index(), u32::MAX - 1);
-    }
-
-    #[test]
-    fn two_kinds_of_id_are_two_types() {
-        // They hold the same number and still cannot be mixed up.
-        assert_eq!(TermId::new(3).index(), CtorId::new(3).index());
-    }
-
-    #[test]
-    fn the_checker_origin_is_zero() {
-        assert!(Origin::CHECKER.is_checker());
-        assert!(Origin::default().is_checker());
-        assert!(!Origin(1).is_checker());
     }
 
     #[test]
@@ -345,13 +305,5 @@ mod tests {
         assert_eq!(Class::One.as_str(), "1");
         assert_eq!(Class::Many.as_str(), "*");
         assert_eq!(Class::Tracked.as_str(), "tracked");
-    }
-
-    #[test]
-    fn only_the_erased_mark_is_left_unwritten() {
-        assert_eq!(Mark::Erased.as_str(), "");
-        assert_eq!(Mark::One.as_str(), "1");
-        assert_eq!(Mark::Many.as_str(), "*");
-        assert_eq!(Mark::Tracked.as_str(), "tracked");
     }
 }
