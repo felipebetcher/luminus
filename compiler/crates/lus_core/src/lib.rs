@@ -33,6 +33,7 @@ pub mod valid;
 pub mod valid_proof;
 pub mod value;
 mod walk;
+pub mod weaken;
 pub mod zonk;
 
 #[cfg(any(test, feature = "testing"))]

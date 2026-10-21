@@ -4,10 +4,11 @@
 //! `term.rs` are written once.
 
 use crate::error::CoreError;
+use crate::eval::Cx;
 use crate::ids::{TelescopeId, TermId};
 use crate::signature::Signature;
 use crate::store::TermStore;
-use crate::term::{BranchData, Term};
+use crate::term::{Binder, BranchData, FixData, LetData, MatchData, Range, Term};
 
 /// One term a node holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -126,6 +127,177 @@ pub fn push_children(
         }
     }
     Ok(())
+}
+
+/// The node `node` with each term it holds replaced by what `map` gives of
+/// it, read as [`children`] reads them: in the order they are written, each
+/// with the binders it stands under past the node. `None` when `map` gave
+/// every child back as it was, so a walk that changes nothing keeps the ids
+/// it had.
+pub fn map_children(
+    cx: &mut Cx,
+    node: Term,
+    map: &mut dyn FnMut(&mut Cx, Child) -> Result<TermId, CoreError>,
+) -> Result<Option<Term>, CoreError> {
+    let held = children(cx.store(), cx.signature(), node)?;
+    let mut changed = false;
+    let mut made = Vec::with_capacity(held.len());
+    for child in held {
+        let term = map(cx, child)?;
+        changed |= term != child.term;
+        made.push(term);
+    }
+    if !changed {
+        return Ok(None);
+    }
+    let mut parts = made.into_iter();
+    let rebuilt = with_children(cx.store_mut(), node, &mut parts)?;
+    // A node holds as many terms after as before.
+    if parts.next().is_some() {
+        return Err(CoreError::Malformed);
+    }
+    Ok(Some(rebuilt))
+}
+
+/// The node `node` over other terms, taken from `parts` in the order
+/// [`children`] gives them.
+fn with_children(
+    store: &mut TermStore,
+    node: Term,
+    parts: &mut dyn Iterator<Item = TermId>,
+) -> Result<Term, CoreError> {
+    let mut next = || parts.next().ok_or(CoreError::Malformed);
+    Ok(match node {
+        Term::Var(_)
+        | Term::Global(_)
+        | Term::TypeCon(_)
+        | Term::Ctor(_)
+        | Term::Meta(_)
+        | Term::Sort(..)
+        | Term::Nat(_)
+        | Term::Integer(..)
+        | Term::Str(_)
+        | Term::Decided(_) => node,
+        Term::Pi(telescope, _, class) => {
+            let telescope = telescope_with(store, telescope, &mut next)?;
+            Term::Pi(telescope, next()?, class)
+        }
+        Term::Lam(telescope, _) => {
+            let telescope = telescope_with(store, telescope, &mut next)?;
+            Term::Lam(telescope, next()?)
+        }
+        Term::App(_, args) => {
+            let fun = next()?;
+            let args = terms_with(store, args.len(), &mut next)?;
+            Term::App(fun, args)
+        }
+        Term::Let(id) => {
+            let data = store.let_data(id).ok_or(CoreError::BadId)?;
+            let made = LetData {
+                ty: next()?,
+                value: next()?,
+                body: next()?,
+                ..data
+            };
+            Term::Let(store.add_let(made))
+        }
+        Term::TupleTy(telescope, class) => {
+            Term::TupleTy(telescope_with(store, telescope, &mut next)?, class)
+        }
+        Term::Tuple(_, fields) => {
+            let ty = next()?;
+            Term::Tuple(ty, terms_with(store, fields.len(), &mut next)?)
+        }
+        Term::Proj(_, field, name) => Term::Proj(next()?, field, name),
+        Term::Match(id) => {
+            let data = store.match_data(id).ok_or(CoreError::BadId)?;
+            let scrutinee = next()?;
+            let motive = next()?;
+            let written: Vec<BranchData> = store.branches(data.branches).to_vec();
+            let mut branches = Vec::with_capacity(written.len());
+            for branch in &written {
+                let hypotheses = telescope_with(store, branch.hypotheses, &mut next)?;
+                branches.push(BranchData {
+                    hypotheses,
+                    body: next()?,
+                    ..*branch
+                });
+            }
+            let default = match data.default {
+                Some(_) => Some(next()?),
+                None => None,
+            };
+            let branches = store.add_branches(&branches);
+            Term::Match(store.add_match(MatchData {
+                scrutinee,
+                motive,
+                branches,
+                default,
+                ..data
+            }))
+        }
+        Term::Fix(id) => {
+            let data = store.fix_data(id).ok_or(CoreError::BadId)?;
+            let telescope = telescope_with(store, data.telescope, &mut next)?;
+            let made = FixData {
+                telescope,
+                result: next()?,
+                body: next()?,
+                ..data
+            };
+            Term::Fix(store.add_fix(made))
+        }
+        Term::Const(..) => Term::Const(next()?, next()?),
+        Term::Array(..) => Term::Array(next()?, next()?),
+        Term::List(_, items) => {
+            let elem = next()?;
+            Term::List(elem, terms_with(store, items.len(), &mut next)?)
+        }
+        Term::Repeat(..) => Term::Repeat(next()?, next()?, next()?),
+        Term::Form(id) => {
+            let form = store.form(id).ok_or(CoreError::BadId)?;
+            let count = store.form_parts(form).len();
+            let made: Vec<TermId> = (0..count).map(|_| next()).collect::<Result<_, _>>()?;
+            let form = store
+                .form_with_parts(form, &made)
+                .ok_or(CoreError::Malformed)?;
+            Term::Form(store.add_form(form))
+        }
+    })
+}
+
+/// A telescope like `telescope` over other types and defaults, taken in
+/// the order [`telescope_children`] adds them.
+fn telescope_with(
+    store: &mut TermStore,
+    telescope: TelescopeId,
+    next: &mut dyn FnMut() -> Result<TermId, CoreError>,
+) -> Result<TelescopeId, CoreError> {
+    let written = store.telescope(telescope).ok_or(CoreError::BadId)?.to_vec();
+    let mut binders = Vec::with_capacity(written.len());
+    for binder in &written {
+        let ty = next()?;
+        let default = match binder.default {
+            Some(_) => Some(next()?),
+            None => None,
+        };
+        binders.push(Binder {
+            ty,
+            default,
+            ..*binder
+        });
+    }
+    Ok(store.add_telescope(&binders))
+}
+
+/// A range of `count` terms taken in order.
+fn terms_with(
+    store: &mut TermStore,
+    count: u32,
+    next: &mut dyn FnMut() -> Result<TermId, CoreError>,
+) -> Result<Range<TermId>, CoreError> {
+    let made: Vec<TermId> = (0..count).map(|_| next()).collect::<Result<_, _>>()?;
+    Ok(store.add_terms(&made))
 }
 
 /// The parts of the node `node` that run where it runs, in the order they
