@@ -28,6 +28,25 @@ it.
   `in_constant`, `frozen_fact`, `bind_address`). That is the backend's
   code; to settle with it.
 
+- L471b, decided: rule 6 of 1.3 gains the clause both checkers follow for
+  erased functions. A call through a function value is a term only where
+  the value is held at `0`; a call through a parameter or a field of a key
+  is an action where its function type allows one. To do: the clause in
+  lang.md 1.3 and rationale.md 1.3, the core's action walk, the text to
+  kernel and elab, and backend's check that it lowers the same.
+- LUS4026 (left.md:25): the order an instruction admits (4.10) is checked
+  only in the elaborator; the core checks it too, and the kernel from the
+  text.
+- left.md:38: `x = const { memory.index(at = table.ref, i = 1) };` at the
+  top level is LUS9003.
+- L318d (left.md:40): LUS2028 names a subterm that is not maximal
+  (`lus_core/src/check/closed.rs`).
+- left.md:76: the core's rational step may read a derived integer fact
+  with no unknown, which 3.1 refuses. To settle, and fix if so.
+- left.md:84: `Builtins::nat_of_u64`; `Fact::name` and
+  `memory::gives_back` as strings; one path of an address (M4);
+  `Builtins` as a lookup (M7). Fix what simplifies, record the rest.
+
 ## Moved to the next round
 
 - The cost of many reads of one constant: the fact of each read names the
