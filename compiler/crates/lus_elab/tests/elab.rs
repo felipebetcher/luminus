@@ -973,12 +973,7 @@ fn a_self_name_with_a_declared_type_is_the_definition() {
     );
 }
 
-// ---- forms not yet implemented ---------------------------------------------
-
-// A `type` definition, a tuple type, a `match` and a binding that takes a
-// value apart were stubs here, and so were an operator and a string literal.
-// All of them are elaborated now: `elab_inductive.rs`, `elab_forms.rs`,
-// `elab_match.rs` and `elab_operators.rs` have the tests of the forms.
+// ---- forms that take their type from where they stand -----------------------
 
 #[test]
 fn a_lambda_and_a_tuple_take_their_type_from_where_they_are_used() {
@@ -991,9 +986,6 @@ fn a_lambda_and_a_tuple_take_their_type_from_where_they_are_used() {
     let out = with_calls("pub n = (one, one);\n");
     assert_eq!(out.codes(), vec!["LUS2002"]);
 }
-
-// A lambda against a function type and a local function were stubs here. Both
-// are implemented; `elab_forms.rs` has the tests of the two forms.
 
 #[test]
 fn a_constructor_of_the_expected_type_is_the_constructor() {

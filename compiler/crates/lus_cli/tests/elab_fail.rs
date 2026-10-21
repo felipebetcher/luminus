@@ -30,30 +30,8 @@ use lus_testkit::{expectations, repo_root, snapshot};
 /// the 1-based line of its `span.start`, and its code.
 type Found = (String, u32, String);
 
-/// The cases whose errors are not the ones their markers expect, each with
-/// what it waits for. The test asserts that this is exactly the set of cases
-/// that disagree with their markers, so a case that starts passing, or one
-/// that breaks, is seen here. None is left.
-const WAITS_FOR_A_FORM: &[(&str, &str)] = &[];
-
-/// The cases skipped until the checker builds the rules they need, by the
-/// name of their folder. None is left.
-const LATER: &[&str] = &[];
-
-#[test]
-fn every_later_entry_names_a_case() {
-    let names: Vec<String> = all_cases().iter().map(|case| leaf(case)).collect();
-    for entry in LATER {
-        assert!(
-            names.iter().any(|name| name == entry),
-            "{entry} is in LATER and is no case"
-        );
-    }
-}
-
 #[test]
 fn every_failing_case_reports_what_its_markers_say() {
-    let mut disagreed = Vec::new();
     let mut failures = Vec::new();
     for case in cases() {
         let name = leaf(&case);
@@ -92,34 +70,15 @@ fn every_failing_case_reports_what_its_markers_say() {
             differs.push_str(&message);
         }
         if !differs.is_empty() {
-            disagreed.push(name.clone());
-            if !waits_for_a_form(&name) {
-                failures.push(format!("{name}:\n{differs}"));
-            }
+            failures.push(format!("{name}:\n{differs}"));
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
-    let mut waiting: Vec<String> = WAITS_FOR_A_FORM
-        .iter()
-        .map(|(name, _)| (*name).to_string())
-        .collect();
-    waiting.sort();
-    assert_eq!(
-        disagreed, waiting,
-        "the cases that do not report what their markers say are not the ones \
-         this test lists"
-    );
 }
 
 #[test]
 fn the_text_output_of_every_failing_case_is_the_snapshot_beside_it() {
     for case in cases() {
-        // The forms these cases are written for are refused as not built yet,
-        // so what comes out is that refusal and not the text the case shows.
-        // It is not the output to keep, so no snapshot stands beside them.
-        if waits_for_a_form(&leaf(&case)) {
-            continue;
-        }
         let (_, out, err) = check(&case, &[]);
         snapshot(&case.with_extension("expected"), &format!("{out}{err}"));
     }
@@ -173,27 +132,13 @@ fn a_case_is_run_the_same_way_twice() {
     assert_eq!(check(&case, &[]), check(&case, &[]));
 }
 
-/// True when the case is one the list above says needs its forms elaborated first.
-fn waits_for_a_form(name: &str) -> bool {
-    WAITS_FOR_A_FORM.iter().any(|(case, _)| *case == name)
-}
-
 /// Where the failing files live.
 fn fail_dir() -> PathBuf {
     repo_root().join("compiler/tests/elab/fail")
 }
 
-/// The folders of `compiler/tests/elab/fail/` that are not [`LATER`], in the
-/// order of their names.
-fn cases() -> Vec<PathBuf> {
-    all_cases()
-        .into_iter()
-        .filter(|case| !LATER.contains(&leaf(case).as_str()))
-        .collect()
-}
-
 /// The folders of `compiler/tests/elab/fail/`, in the order of their names.
-fn all_cases() -> Vec<PathBuf> {
+fn cases() -> Vec<PathBuf> {
     let dir = fail_dir();
     let entries = std::fs::read_dir(&dir)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));
