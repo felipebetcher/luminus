@@ -6801,9 +6801,18 @@ or at a cell of that token cuts it.
   half of what is left each, in the order of the call, and the last takes
   what is left: two take a half each, and three take `1/2`, `1/4` and
   `1/4`.
+- One access answers the requests at its address and those at a step below
+  it, cut down (below). So a request of an open part at a field and one at
+  the whole record, in one call, take a half each: the access is split, the
+  request at the record takes one half whole, and the field is cut from the
+  other, whatever the order of the binders. A request at a step below waits
+  for the one above it. A piece in scope that is at the address of the
+  request below, or above it and below the other, answers that request, and
+  it takes no share of the token above.
 - Parts of one address in scope are joined when more is asked than one of
   them has. Pieces cut from a part are a part too: they are mended into it
-  first (below), and then joined.
+  first (below), and then joined. The end of the cell of a local asks
+  part 1 the same way (section 2.10).
 - An access is split by part only when every token that its content holds
   has a part: the split asks `Splits(T)` (section 3.7). An access inside
   the content is split with it, so it has to split too: an `Access` to a
