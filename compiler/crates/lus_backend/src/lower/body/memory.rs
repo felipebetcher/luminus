@@ -778,11 +778,11 @@ impl Lowering<'_> {
                         ));
                     }
                 };
+                // `.Uninit` is no value of `T` (`lang.md` 2.11): the
+                // elaborator refuses it where an `Array(T, n)` runs, and
+                // `[.Uninit; n]` of a `List(Content(T))` is erased.
                 if self.is_uninit(item) {
-                    return Err(LowerError::NotBuilt {
-                        origin,
-                        what: "an array of empty cells outside a cell",
-                    });
+                    return Err(internal(origin, "an array of empty cells as a value"));
                 }
                 let byte = self.one_byte(item);
                 let leaves = self.lower(w, item, Tail::No, rec)?;
