@@ -123,3 +123,14 @@ the entry. Where the split into claims is unclear, the reading is given.
   - to elab #239: a cast argument for an erased array binder left a
     length-proof unknown. Closed by 26af3e56 (made cheaper by 658259ea),
     on the trunk at eb988cf1.
+
+## Left items of the model
+
+- **left.md:83**, the number of an address: `lang.v` said a number counts
+  cells of one word; the cells are bytes since the machine of bytes, and
+  `model/README.md` was right. The comment of `lang.v` is fixed. Step 5 of
+  bytes is done: what it left, a cell that could still hold a word, step 7
+  closes.
+- **left.md:65**, the 25 `TODO` and `FIXME` comments in
+  `model/theories/gpfsl/`: upstream's, kept as gpfsl wrote them, and said
+  so in `model/README.md` ("What was copied").
