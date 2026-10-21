@@ -2289,7 +2289,8 @@ that file's `sym`. A root name that is also a name of the prelude: as the
 head of a path the root wins, as a bare name the prelude wins. A
 constructor written `.name` needs nothing in scope, and `Type.name` needs
 the type in scope (section 2.3); the type's module has to export the
-constructor.
+constructor. One it does not export is LUS1005, and the error names that
+module: a value of the type is built by a function of it.
 
 ### 2.10 Cells and paths
 
@@ -9525,7 +9526,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS1002 | a path from a root reaches no file | The path, the name that was not found, and the directory that was looked in: "`std` has no `vec`". A path whose last name is a folder: "a path from a root ends in a file". A file that is there and cannot be read: the file and why. |
 | LUS1003 | modules form a cycle | The modules along the cycle. |
 | LUS1004 | unknown name | The name, where it was looked for, and up to three names that are close to it. `self` outside a function or a `loop`, and `Self` outside a `type`, are unknown there. So is a name of the prelude or of `machine.lus` that an operator or the fuel of a recursion stands for, when the run does not have it. |
-| LUS1005 | a name is not pub | The name, its module, and where it is defined. |
+| LUS1005 | a name is not pub | The name, its module, and where it is defined. A constructor that its type's module does not export, written where the type is expected: "`.Vec` is a constructor of `Vec` that `std.vec` does not export: build it with a function of `std.vec`". |
 | LUS1006 | a forward declaration has no definition | The name. |
 | LUS1007 | a name is defined twice | The name and the first definition. A name that one pattern binds twice: "give each variable its own name". |
 | LUS1008 | retired | Was "a module is used as a value". A module is a value (section 2.9). |
