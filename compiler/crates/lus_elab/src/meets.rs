@@ -247,10 +247,13 @@ pub fn end_probe(ctx: &mut Ctx) -> Option<Found> {
         let by_first = first
             .as_ref()
             .is_some_and(|(uses, _)| uses.iter().any(|one| one.covers(token.root, &fields)));
-        // Where no path falls through, the `match` never returns, and a
-        // token its branches took is owed to no one: it leaves, so what
-        // follows reads it as it would after any `match` (`lang.md` 2.6).
-        if !by_first && (first.is_some() || probe.entered > 0) {
+        // A token the first path left in scope and another path used leaves
+        // the `match` as the first path left it. Where no path falls
+        // through, the `match` never returns, as a `match` with no branch
+        // does: a token its branches took is owed to no one, and nothing
+        // leaves, while each branch has counted what it used (`lang.md`
+        // 2.6). What no branch used stays in scope as it was.
+        if first.is_some() && !by_first {
             let mut one = Leaving::of(ctx, &token, token.ty.clone());
             one.open = open;
             mark_mixed(&mut one.open, &ends);
