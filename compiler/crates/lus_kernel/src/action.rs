@@ -1,7 +1,9 @@
 //! Actions (rule 6 of `lang.md` 1.3). A definition is an action when it runs
 //! or is tracked and takes or gives a value used once, or when its body calls
 //! an action or binds a local with an address (2.10). A body calls an action
-//! when it mentions one in a position that runs or is tracked. A call of one
+//! when it mentions one in a position that runs or is tracked, or calls there
+//! through a function value of a type that takes or gives a value used once,
+//! a parameter or a field of a key, that is not held at `0`. A call of one
 //! is no term: it never reduces, and what it gives is a new value that only
 //! its result type speaks of. The signature carries
 //! the table of actions, since evaluation reads it; the table is checked
@@ -66,6 +68,7 @@ fn is_action(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Resu
             || acts_by_type(kernel, member)?
             || binds_cell(kernel, member)?
             || runs_loop_that_acts(kernel, member)?
+            || calls_through_once(kernel, member)?
         {
             actions.insert(member);
         }
@@ -142,6 +145,31 @@ fn runs_loop_that_acts(kernel: &mut Kernel, id: GlobalId) -> Result<bool, Refusa
         return Ok(false);
     }
     Ok(running::mentions(kernel, body, 0, &[])?.acting_loop)
+}
+
+/// True when the body of the global `id` calls, where it runs, through a
+/// function value of a type that takes or gives a value used once, held in
+/// the program: a parameter or a field of a key (rule 6 of `lang.md` 1.3).
+/// `via = function (ops: const Ops(id), n: u64) -> u64 { ops.take(n) }` is
+/// an action as the same body with a global name in place of `ops.take` is.
+/// A definition erased by its type runs nothing, and a declaration has no
+/// body.
+fn calls_through_once(kernel: &mut Kernel, id: GlobalId) -> Result<bool, Refusal> {
+    let Some(decl) = kernel.signature.global(id).copied() else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let Some(body) = decl.body else {
+        return Ok(false);
+    };
+    if kernel.info.erased.get(id.index() as usize) == Some(&Kind::Erased) {
+        return Ok(false);
+    }
+    let ty = eval(kernel, &Env::new(), decl.ty)?;
+    let kind = kind_of(kernel, id, &ty)?;
+    if kind == Kind::Erased {
+        return Ok(false);
+    }
+    running::calls_through_once(kernel, body, kind)
 }
 
 /// True when `body` binds a local with an address (`lang.md` 2.10).
