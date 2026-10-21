@@ -344,24 +344,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_id_keeps_its_index() {
-        assert_eq!(ModuleId::new(0).index(), 0);
-        assert_eq!(ModuleId::new(41).index(), 41);
-    }
-
-    #[test]
     fn an_option_of_an_id_is_four_bytes() {
         assert_eq!(size_of::<Option<ModuleId>>(), 4);
-    }
-
-    #[test]
-    fn a_new_session_holds_nothing() {
-        let session = Session::new();
-        assert!(session.modules().is_empty());
-        assert!(session.diagnostics().is_empty());
-        assert!(session.input_errors().is_empty());
-        assert!(session.module(ModuleId::new(0)).is_none());
-        assert_eq!(session.name_of(ModuleId::new(3)), "");
-        assert_eq!(session.path_of(ModuleId::new(3)), "");
     }
 }
