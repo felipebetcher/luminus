@@ -1217,6 +1217,17 @@ pub Content = 0 type (T: Type) {
     pub Init(value: T),
 };
 
+// The content of an array Array(T, n) is n cells long. It is the one equation
+// of an array the checker takes on trust (lang.md 2.10). `a` is erased, so it
+// is the content of the array, a List(Content(T)). It is here, with Array, so
+// that it holds wherever an array can be written, whatever the file imports.
+//
+// So a binder that stands for the content of an array is written as an erased
+// array, `cells: 0 Array(T, n)`, and never as a bare list: its length is then
+// known to be `n`. A list given where the content of an Array(T, n) is
+// expected owes that its length is `n`, which the checker decides.
+pub extern array_len: function (T: 1 Type, n: Nat, a: 0 Array(T, n)) -> Eq(length(a), n);
+
 // A content that is full: what a read asks of the cell it reads (lang.md
 // 2.10). `content` is an index, so the one constructor fits only .Init. The
 // checker decides it, by the steps of the contents below, and `value` is then

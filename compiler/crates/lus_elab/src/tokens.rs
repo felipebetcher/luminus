@@ -505,6 +505,25 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
         take(ctx, request, only, fit)?;
         return Ok(Asked::Taken);
     }
+    // A request of a fixed part whose address chose one token, held at more,
+    // is answered by that token alone: it takes its part and leaves the rest
+    // (`lang.md` 4.6). So it is split with the requests that one candidate
+    // answers, before a request of the same call at a step below or above
+    // cuts or mends that token, whatever the order of the binders.
+    if pass == Pass::Unique
+        && by_address
+        && yes.is_empty()
+        && unknown.is_empty()
+        && doubted.is_empty()
+        && let [(candidate, fit)] = chosen.as_slice()
+        && matches!(fit.trouble, Some(crate::memory::Trouble::Part))
+    {
+        let all = everything(ctx, request)?;
+        let split = another_part(ctx, request, &asked, candidate, &all)?;
+        if let ElabError::Move(_) = split {
+            return Err(split);
+        }
+    }
     if pass == Pass::Unique {
         return Ok(Asked::Waits);
     }
@@ -566,7 +585,18 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
         {
             if let crate::memory::Trouble::Part = trouble {
                 let all = everything(ctx, request)?;
-                return Err(another_part(ctx, request, &asked, candidate, &all)?);
+                let error = another_part(ctx, request, &asked, candidate, &all)?;
+                // Less is held at the address than is asked. Pieces at the
+                // steps below or above it are tokens at that address too,
+                // once mended or cut: that move comes first, and the parts
+                // are joined after it (`lang.md` 4.6).
+                if let ElabError::Plain(otherwise) = &error
+                    && by_address
+                {
+                    let held = unused_of(ctx, &all);
+                    crate::memory::pieces(ctx, request, &asked, &held, otherwise)?;
+                }
+                return Err(error);
             }
             let text = path_text(ctx, candidate.root, &candidate.steps);
             let path = (candidate.root, candidate.steps.as_slice());
@@ -1369,6 +1399,15 @@ pub fn holds_any(ctx: &Ctx) -> bool {
     ctx.locals()
         .iter()
         .skip(ctx.body_first())
+        .any(|local| local.kind.binds() && held_of_local(local).is_some())
+}
+
+/// Whether a local from `from` on holds a token, or a value that may hold
+/// one: what a binding that brought them gave.
+pub fn holds_any_from(ctx: &Ctx, from: usize) -> bool {
+    ctx.locals()
+        .iter()
+        .skip(from.max(ctx.body_first()))
         .any(|local| local.kind.binds() && held_of_local(local).is_some())
 }
 

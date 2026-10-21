@@ -106,62 +106,63 @@ module std.prelude
   item pub NoSize def after 100
   item pub Array extern after 101
   item pub Content def after 102
-  item pub ScalarRep def after 103
-  item pub Rep def after 104
-  item pub rep extern after 105
-  item pub rep_cells def after 106
-  item pub AllFull def after 107
-  item pub OnSide def after 108
-  item pub OnSome def after 109
-  item pub FilledRep def after 110
-  item pub Filled def after 111
-  item pub Solid def after 112
-  item pub Full def after 113
-  item pub full_parts def after 114
-  item pub contents def after 115
-  item pub content_at def after 116
-  item pub update def after 117
-  item pub content_at_update_same def after 118
-  item pub content_at_update_other def after 119
-  item pub content_at_append_left def after 120
-  item pub content_at_append_right def after 121
-  item pub content_at_replicate def after 122
-  item pub content_at_contents def after 123
-  item pub content_at_take def after 124
-  item pub content_at_drop def after 125
-  item pub length_update def after 126
-  item pub length_contents def after 127
-  item pub set_nth_append def after 128
-  item pub update_snoc def after 129
-  item pub snoc_spare def after 130
-  item pub either def after 131
-  item pub neither def after 132
-  item pub has_array def after 133
-  item pub filled_rep_no_array def after 134
-  item pub filled_no_array def after 135
-  item pub solid_no_array def after 136
-  item held extern after 137
-  item pub FilledCells def after 138
-  item pub filled_cons def after 139
-  item pub filled_append def after 140
-  item pub filled_contents def after 141
-  item pub filled_replicate def after 142
-  item pub filled_take def after 143
-  item pub filled_drop def after 144
-  item pub filled_update def after 145
-  item pub filled_at def after 146
-  item pub take_take def after 147
-  item pub drop_take def after 148
-  item pub drop_drop def after 149
-  item pub drop_one def after 150
-  item pub drop_at def after 151
-  item pub take_one def after 152
-  item pub mend_range def after 153
-  item pub mend_cell def after 154
-  item pub mend_update def after 155
-  item pub mend_update_after def after 156
-  item pub update_same def after 157
-  item pub array_eq def after 158
+  item pub array_len extern after 103
+  item pub ScalarRep def after 104
+  item pub Rep def after 105
+  item pub rep extern after 106
+  item pub rep_cells def after 107
+  item pub AllFull def after 108
+  item pub OnSide def after 109
+  item pub OnSome def after 110
+  item pub FilledRep def after 111
+  item pub Filled def after 112
+  item pub Solid def after 113
+  item pub Full def after 114
+  item pub full_parts def after 115
+  item pub contents def after 116
+  item pub content_at def after 117
+  item pub update def after 118
+  item pub content_at_update_same def after 119
+  item pub content_at_update_other def after 120
+  item pub content_at_append_left def after 121
+  item pub content_at_append_right def after 122
+  item pub content_at_replicate def after 123
+  item pub content_at_contents def after 124
+  item pub content_at_take def after 125
+  item pub content_at_drop def after 126
+  item pub length_update def after 127
+  item pub length_contents def after 128
+  item pub set_nth_append def after 129
+  item pub update_snoc def after 130
+  item pub snoc_spare def after 131
+  item pub either def after 132
+  item pub neither def after 133
+  item pub has_array def after 134
+  item pub filled_rep_no_array def after 135
+  item pub filled_no_array def after 136
+  item pub solid_no_array def after 137
+  item held extern after 138
+  item pub FilledCells def after 139
+  item pub filled_cons def after 140
+  item pub filled_append def after 141
+  item pub filled_contents def after 142
+  item pub filled_replicate def after 143
+  item pub filled_take def after 144
+  item pub filled_drop def after 145
+  item pub filled_update def after 146
+  item pub filled_at def after 147
+  item pub take_take def after 148
+  item pub drop_take def after 149
+  item pub drop_drop def after 150
+  item pub drop_one def after 151
+  item pub drop_at def after 152
+  item pub take_one def after 153
+  item pub mend_range def after 154
+  item pub mend_cell def after 155
+  item pub mend_update def after 156
+  item pub mend_update_after def after 157
+  item pub update_same def after 158
+  item pub array_eq def after 159
 module std.machine
   path std/machine.lus
   state ok
@@ -293,74 +294,73 @@ module std.memory
   item pub move_out extern after 22
   item pub write extern after 23
   item pub set extern after 24
-  item pub array_len extern after 25
-  item pub read_at extern after 26
-  item pub move_out_at extern after 27
-  item pub write_at extern after 28
-  item pub set_at extern after 29
-  item pub at_offset extern after 30
-  item cell_fits def after 31
-  item pub at_cell def after 32
-  item pub index extern after 33
-  item pub slice extern after 34
-  item pub offset_of_offset extern after 35
-  item pub cell_of_offset def after 36
-  item pub offset_whole extern after 37
-  item pub address extern after 38
-  item pub address_retype extern after 39
-  item pub eq_ref extern after 40
-  item pub with_address extern after 41
-  item pub with_address_same extern after 42
-  item pub with_address_twice extern after 43
-  item pub with_address_back def after 44
-  item pub Exposed extern after 45
-  item pub expose extern after 46
-  item pub from_exposed extern after 47
-  item pub Region def after 48
-  item pub heap def after 49
-  item pub Heap def after 50
-  item pub libc def after 51
-  item pub Alloc extern after 52
-  item pub leak extern after 53
-  item pub split_alloc extern after 54
-  item pub join_alloc extern after 55
-  item pub alloc extern after 56
-  item pub alloc_array extern after 57
-  item pub resize_array extern after 58
-  item pub free extern after 59
-  item pub free_array extern after 60
-  item pub free_libc extern after 61
-  item pub move_array extern after 62
-  item pub Allocator def after 63
-  item pub malloc def after 64
-  item pub checker_heap def after 65
-  item pub close_checker_heap def after 66
-  item pub static extern after 67
-  item pub alloca extern after 68
-  item pub forget extern after 69
-  item pub spread extern after 70
-  item pub gather extern after 71
-  item pub split_part extern after 72
-  item pub join_part extern after 73
-  item pub cut extern after 74
-  item pub mend extern after 75
-  item pub as_cell extern after 76
-  item pub as_array extern after 77
-  item pub forget_at def after 78
-  item pub freeze extern after 79
-  item pub thaw extern after 80
-  item pub bounded extern after 81
-  item pub apart extern after 82
-  item le_nat def after 83
-  item mend_whole def after 84
-  item meet_address def after 85
-  item apart_first def after 86
-  item meet_apart def after 87
-  item pub apart_ranges def after 88
-  item pub agree extern after 89
-  item pub below_frozen extern after 90
-  item pub Aligned def after 91
-  item pub placed extern after 92
+  item pub read_at extern after 25
+  item pub move_out_at extern after 26
+  item pub write_at extern after 27
+  item pub set_at extern after 28
+  item pub at_offset extern after 29
+  item cell_fits def after 30
+  item pub at_cell def after 31
+  item pub index extern after 32
+  item pub slice extern after 33
+  item pub offset_of_offset extern after 34
+  item pub cell_of_offset def after 35
+  item pub offset_whole extern after 36
+  item pub address extern after 37
+  item pub address_retype extern after 38
+  item pub eq_ref extern after 39
+  item pub with_address extern after 40
+  item pub with_address_same extern after 41
+  item pub with_address_twice extern after 42
+  item pub with_address_back def after 43
+  item pub Exposed extern after 44
+  item pub expose extern after 45
+  item pub from_exposed extern after 46
+  item pub Region def after 47
+  item pub heap def after 48
+  item pub Heap def after 49
+  item pub libc def after 50
+  item pub Alloc extern after 51
+  item pub leak extern after 52
+  item pub split_alloc extern after 53
+  item pub join_alloc extern after 54
+  item pub alloc extern after 55
+  item pub alloc_array extern after 56
+  item pub resize_array extern after 57
+  item pub free extern after 58
+  item pub free_array extern after 59
+  item pub free_libc extern after 60
+  item pub move_array extern after 61
+  item pub Allocator def after 62
+  item pub malloc def after 63
+  item pub checker_heap def after 64
+  item pub close_checker_heap def after 65
+  item pub static extern after 66
+  item pub alloca extern after 67
+  item pub forget extern after 68
+  item pub spread extern after 69
+  item pub gather extern after 70
+  item pub split_part extern after 71
+  item pub join_part extern after 72
+  item pub cut extern after 73
+  item pub mend extern after 74
+  item pub as_cell extern after 75
+  item pub as_array extern after 76
+  item pub forget_at def after 77
+  item pub freeze extern after 78
+  item pub thaw extern after 79
+  item pub bounded extern after 80
+  item pub apart extern after 81
+  item le_nat def after 82
+  item mend_whole def after 83
+  item meet_address def after 84
+  item apart_first def after 85
+  item meet_apart def after 86
+  item pub apart_ranges def after 87
+  item pub agree extern after 88
+  item pub below_frozen extern after 89
+  item pub Aligned def after 90
+  item pub placed extern after 91
 module std.bytes
   path std/bytes.lus
   state ok
