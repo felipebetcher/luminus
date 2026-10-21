@@ -287,7 +287,7 @@ pub fn check_table(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     for _ in 0..DECLARED_DEPTH {
         match at.kind() {
             ValueKind::Pi(telescope, closure, _) => {
-                let count = binders(kernel, telescope, Origin::CHECKER)?.len();
+                let count = eval::binder_count(kernel, telescope, Origin::CHECKER)?;
                 let level = Lvl(u32::try_from(depth).unwrap_or(u32::MAX));
                 let vars = fresh(level, count);
                 depth = depth.saturating_add(count);
