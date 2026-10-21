@@ -552,12 +552,17 @@ fn no_values() -> Args {
 
 /// A global: glued when it has a body and may be unfolded, stuck otherwise.
 /// An action is stuck whatever its body: a call of it never reduces (rule 6
-/// of `lang.md` 1.3).
+/// of `lang.md` 1.3). A constant unfolds to its value form as a type names
+/// it, an array in it the list of its full cells (`lang.md` 2.10): a type
+/// keeps its name, and a step that needs what it holds unfolds it.
 pub(crate) fn global_value(cx: &Cx, id: GlobalId) -> Result<Value, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     match (decl.body, decl.unfold) {
         (Some(body), Unfold::Transparent) if !cx.signature.is_action(id) => {
-            let work = Lazy::new(move |cx: &Cx, depth| eval_at(cx, &Env::empty(), body, depth));
+            let work = Lazy::new(move |cx: &Cx, depth| {
+                let value = eval_at(cx, &Env::empty(), body, depth)?;
+                crate::named::named_constant(cx, id, value, depth)
+            });
             Ok(Value::Unfold(UnfoldHead::Global(id), Spine::new(), work))
         }
         _ => Ok(Value::Rigid(Head::Global(id), Spine::new())),

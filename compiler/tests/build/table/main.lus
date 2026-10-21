@@ -1,7 +1,7 @@
 // A table written at the top level is a constant, and `table.ref` is the
 // address of its value in read-only static data (lang.md 2.15). The address
-// comes with `Frozen(table.ref, table)` wherever it is made, so `power` and
-// `second` read through it and no access is passed (lang.md 4.6).
+// comes with `Frozen(table.ref, .Init(table))` wherever it is made, so `power`
+// and `second` read through it and no access is passed (lang.md 4.6).
 //
 // In the program the table is four words of data, there once, and each read
 // is one load at an offset. A constant of one word and a record are read in

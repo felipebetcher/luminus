@@ -5,8 +5,8 @@
 // an array in the checker's memory with a loop, as code that runs would, and
 // what leaves is the value: eight numbers. `table` is that constant, and
 // `table.ref` is its address in read-only static data. The address comes with
-// the fact Frozen(table.ref, table) wherever it is made, so any function reads
-// through it, and no access is passed (lang.md 4.6).
+// the fact Frozen(table.ref, .Init(table)) wherever it is made, so any function
+// reads through it, and no access is passed (lang.md 4.6).
 //
 // In the program there is no `powers`: there are eight words of data, and each
 // read is one load at an offset.
