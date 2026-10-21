@@ -1013,14 +1013,10 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
     /// term `term`, is erased: written `0`, or of a type of class `0`
     /// (`lang.md` 1.1).
     fn erased(&mut self, written: Written, term: TermId, ty: &Value) -> Result<bool, Refusal> {
-        if written == Written::Ghost {
-            return Ok(true);
-        }
-        // A type written as a global alone reads the same everywhere.
-        let alone = matches!(self.kernel.store.term(term), Some(Term::Global(_)));
-        if alone && let Some(&erased) = self.classes.get(&term) {
+        if let Some(erased) = self.known_erased(written, term) {
             return Ok(erased);
         }
+        let alone = matches!(self.kernel.store.term(term), Some(Term::Global(_)));
         let cx = self.cx;
         let class = apart(self.kernel, |kernel| class::class_of(kernel, cx, ty))?;
         let erased = class == Class4::Zero;
@@ -1028,6 +1024,20 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             self.classes.insert(term, erased);
         }
         Ok(erased)
+    }
+
+    /// Whether a binder written `written`, of the type written as the term
+    /// `term`, is erased, when that is known before its type is evaluated:
+    /// it is written `0`, or its type is a global alone, which reads the
+    /// same everywhere, and was read before.
+    fn known_erased(&self, written: Written, term: TermId) -> Option<bool> {
+        if written == Written::Ghost {
+            return Some(true);
+        }
+        match self.kernel.store.term(term) {
+            Some(Term::Global(_)) => self.classes.get(&term).copied(),
+            _ => None,
+        }
     }
 
     /// True when the binder at `at` of `telescope`, after the values
@@ -1042,8 +1052,8 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         let Some(binder) = list.get(at) else {
             return Ok(false);
         };
-        if binder.written == Written::Ghost {
-            return Ok(true);
+        if let Some(erased) = self.known_erased(binder.written, binder.ty) {
+            return Ok(erased);
         }
         let before = earlier.get(..at).unwrap_or(earlier);
         let ty = apart(self.kernel, |kernel| {
