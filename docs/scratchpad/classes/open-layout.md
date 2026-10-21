@@ -24,6 +24,10 @@ why. L<n> is an entry of `findings.md` as of 12e2a18.
   82eb518f; a binding with no definition written once in a solution,
   c68ea0a6; a condition of a step holds only the hypotheses it names,
   266b0924.
+- R1853a, two tuples in index unification: the kernel ties a let-bound
+  tuple's names to its fields (test
+  `a_bound_tuple_matched_ties_its_names_to_its_fields`); all three checkers
+  already split two tuples; lang.md 2.6 says so, 79eb02fe.
 - Equality goals by pairs of leaves: already model-based (8721d56f); every
   pair asked is proved, nothing to change.
 
@@ -35,6 +39,7 @@ why. L<n> is an entry of `findings.md` as of 12e2a18.
   to walk as a finding.
 - `fn decided` in lus_decide contents.rs, closing over every binder: elab
   owns it.
+- L640 and L657c: to messages (#289), by elab. Nothing of mine landed.
 
 ## Moved to a later round: the hole state kept along a body
 
