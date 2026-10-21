@@ -19,6 +19,7 @@ use lus_backend::rir::{FuncId, Program};
 const NEED_C: &[&str] = &[
     "array_to_c",
     "struct_after_six",
+    "struct_from_block",
     "struct_nested",
     "struct_to_c",
     "struct_words",

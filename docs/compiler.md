@@ -432,7 +432,10 @@ qualified name and written in place. Its row takes as operands the binders
 that are in the program, in the order they are written, so a proof or a
 token added to an extern moves none; externs that lower alike, as `free`,
 `free_array` and `free_libc`, share a row. Every other extern reached at
-runtime is a C symbol that receives the leaves of its runtime arguments.
+runtime is a C symbol that receives the leaves of its runtime arguments. A
+struct that holds a value held in memory crosses as the bytes of a block
+instead: a `callsymbol` argument `at v`, which the emitter copies into the
+block the call hands over, and a result `into v`, a new slot of the frame.
 
 | Library | Externs | What they become |
 |---|---|---|
@@ -780,9 +783,6 @@ a rule of the language.
 
 In the lowering:
 
-- a struct that C takes or gives back and that holds a value held in
-  memory: an array of more than 4,096 leaves, or a record whose fields have
-  more.
 - a value of a type of several constructors that needs no tag: its bytes
   tell no constructor, so in registers it would be held as its bytes;
 - a type of several constructors that holds an array of more than 4,096

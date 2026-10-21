@@ -572,6 +572,34 @@ pub struct Lowered {
     pub ended: bool,
 }
 
+/// A value that crosses to C as the bytes of its struct, since it holds a
+/// value held in memory (`lang.md` 5): what a cell of it holds, and where
+/// each of its leaves sits there.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct InMemory {
+    lay: Lay,
+    paths: LeafPaths,
+}
+
+/// How one operand of a C symbol crosses (`lang.md` 5).
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Crosses {
+    /// As its leaves, in its C type.
+    Leaves(CType),
+    /// The value is the address of a block that holds the whole struct,
+    /// and C gets a copy of it.
+    Block,
+    /// The struct is written into a new slot of the frame, each leaf at its
+    /// place and a held part copied in, and C gets a copy of the slot.
+    Written { lay: Lay, paths: LeafPaths },
+}
+
+/// True when the leaves of a value are one address, of a block that holds
+/// the whole value: a record or a variant held whole in memory.
+fn is_one_block(paths: &LeafPaths) -> bool {
+    matches!(paths.as_slice(), [(path, _)] if matches!(path.as_slice(), [Access::Held(_)]))
+}
+
 /// How an array held in memory moves in and out of a cell (`lang.md` 5).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mover {
@@ -1163,7 +1191,9 @@ impl Externs {
     /// The plan of an extern that is not in the table: a C symbol named as
     /// the extern is declared, taking one C type for each argument that
     /// holds a leaf and giving back the C type of the result (`lang.md` 5).
-    /// An erased argument and a token cross as nothing.
+    /// An erased argument and a token cross as nothing. A struct that holds
+    /// a value held in memory crosses as its bytes in a block, and comes
+    /// back into a new slot of the frame.
     fn plan_symbol(&mut self, ask: &mut Ask<'_, '_>) -> Result<Kind, LowerError> {
         let (name, kind) = ask
             .cx
@@ -1179,6 +1209,7 @@ impl Externs {
         let name = (ask.names)(name);
         let mut params = Vec::new();
         let mut ctypes = Vec::new();
+        let mut copy = Mover::None;
         for (operand, (_, arg)) in in_program(ask.call.args).enumerate() {
             if !arg.presence.exists() {
                 continue;
@@ -1186,16 +1217,29 @@ impl Externs {
             let Some(ctype) = ask.ctype(&arg.ty)? else {
                 continue;
             };
-            ask.no_held_across(ctype, &arg.ty)?;
+            let crosses = match ask.in_memory(&arg.ty)? {
+                Some(InMemory { lay, paths }) if !is_one_block(&paths) => {
+                    copy = Mover::Memcpy(self.fixed(ask, Fixed::Memcpy)?);
+                    Crosses::Written { lay, paths }
+                }
+                Some(_) => Crosses::Block,
+                None => Crosses::Leaves(ctype),
+            };
             ctypes.push(ctype);
-            params.push((operand, ctype));
+            params.push((operand, crosses));
         }
         let result = ask.ctype(ask.call.result)?;
-        if let Some(ctype) = result {
-            ask.no_held_across(ctype, ask.call.result)?;
-        }
+        let into = match result {
+            Some(_) => ask.in_memory(ask.call.result)?,
+            None => None,
+        };
         let symbol = self.declare(ask, &name, ctypes, result)?;
-        Ok(Kind::Symbol { symbol, params })
+        Ok(Kind::Symbol {
+            symbol,
+            params,
+            into,
+            copy,
+        })
     }
 
     /// The C prototype of a definition C calls, read as the prototype of a
@@ -1629,27 +1673,14 @@ impl Ask<'_, '_> {
         found.map_err(|error| self.leaf_error(error, ty))
     }
 
-    /// LUS9001 when a struct that crosses to C holds a value held in memory
-    /// (`lang.md` 5): C reads the struct's own bytes, and the value is the
-    /// address of a block.
-    fn no_held_across(&mut self, ctype: CType, ty: &Value) -> Result<(), LowerError> {
-        if !matches!(ctype, CType::Struct(_)) {
-            return Ok(());
-        }
-        let held = self
-            .leaves
-            .held_leaves(self.cx, self.levels, self.names, self.call.depth, ty);
-        if held
-            .map_err(|error| self.leaf_error(error, ty))?
-            .contains(&true)
-        {
-            return Err(LowerError::NotBuilt {
-                origin: self.call.origin,
-                what: "a struct that crosses to C and holds a value of more leaves than a value \
-                       lists",
-            });
-        }
-        Ok(())
+    /// Where a value of a type that crosses to C sits in memory, when it
+    /// holds a value held in memory (`lang.md` 5): C reads and writes the
+    /// bytes of the struct, and such a value is not its bytes. `None` when
+    /// it crosses as its leaves.
+    fn in_memory(&mut self, ty: &Value) -> Result<Option<InMemory>, LowerError> {
+        let lay = self.lay_of(ty)?;
+        let paths = leaf_paths(self.leaves, &lay, self.call.origin)?;
+        Ok(holds_held(&paths).then_some(InMemory { lay, paths }))
     }
 
     fn lay_of(&mut self, ty: &Value) -> Result<Lay, LowerError> {
@@ -2187,8 +2218,13 @@ enum Kind {
     },
     Symbol {
         symbol: SymbolId,
-        /// Each operand that crosses, with its C type.
-        params: Vec<(usize, CType)>,
+        /// Each operand that crosses, and how.
+        params: Vec<(usize, Crosses)>,
+        /// The slot the result comes back into, when it holds a value held
+        /// in memory.
+        into: Option<InMemory>,
+        /// What copies a held part into the slot a struct is written in.
+        copy: Mover,
     },
     AtomicLoad {
         order: Order,
@@ -2503,21 +2539,47 @@ impl Plan {
                     ended: true,
                 }
             }
-            Kind::Symbol { symbol, params } => {
+            Kind::Symbol {
+                symbol,
+                params,
+                into,
+                copy,
+            } => {
                 let mut crossing = Vec::with_capacity(params.len());
-                for (operand, ctype) in params {
+                for (operand, crosses) in params {
                     let leaves = out.operand(*operand)?;
-                    crossing.push(match ctype {
-                        CType::Struct(id) => CArg::Struct(*id, leaves.to_vec()),
-                        CType::Leaf(_) | CType::Signed(_) | CType::ConstPtr | CType::Int => {
-                            CArg::Leaf(out.only(leaves)?)
+                    crossing.push(match crosses {
+                        Crosses::Leaves(CType::Struct(id)) => CArg::Struct(*id, leaves.to_vec()),
+                        Crosses::Leaves(
+                            CType::Leaf(_) | CType::Signed(_) | CType::ConstPtr | CType::Int,
+                        ) => CArg::Leaf(out.only(leaves)?),
+                        Crosses::Block => CArg::Block(out.only(leaves)?),
+                        Crosses::Written { lay, paths } => {
+                            let slot = out.value(Op::Slot(lay.clone()))?;
+                            out.store_leaves(slot, paths, leaves, *copy)?;
+                            CArg::Block(slot)
                         }
                     });
                 }
-                value(out.op(Op::CallSymbol {
-                    symbol: *symbol,
-                    args: crossing,
-                })?)
+                match into {
+                    None => value(out.op(Op::CallSymbol {
+                        symbol: *symbol,
+                        args: crossing,
+                    })?),
+                    // C writes the struct into a new slot, which nothing
+                    // writes after: a held part of the value is its place
+                    // there, as the result of a function of the program is
+                    // the caller's slot.
+                    Some(InMemory { lay, paths }) => {
+                        let slot = out.value(Op::Slot(lay.clone()))?;
+                        out.op(Op::CallSymbolInto {
+                            symbol: *symbol,
+                            args: crossing,
+                            into: slot,
+                        })?;
+                        value(out.load_leaves(slot, paths)?)
+                    }
+                }
             }
             Kind::AtomicLoad { order } => {
                 let [from] = out.ones()?;
@@ -2991,7 +3053,8 @@ impl<'a> Emit<'_, 'a> {
 
     /// A load of each leaf of a cell, in order. A held array is its place in
     /// the cell: only the block of a thread is read so, which nothing writes
-    /// while the thread runs.
+    /// while the thread runs, and the slot C gives a struct back in, which
+    /// nothing writes after.
     fn load_leaves(
         &mut self,
         cell: ValueId,

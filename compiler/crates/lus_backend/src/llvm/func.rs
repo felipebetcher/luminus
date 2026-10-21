@@ -861,7 +861,12 @@ impl<'a> Func<'a> {
                 results,
                 args,
             } => self.call_code(out, inst, *code, params, results, args),
-            Op::CallSymbol { symbol, args } => self.call_symbol(out, number, inst, *symbol, args),
+            Op::CallSymbol { symbol, args } => {
+                self.call_symbol(out, number, inst, *symbol, args, None)
+            }
+            Op::CallSymbolInto { symbol, args, into } => {
+                self.call_symbol(out, number, inst, *symbol, args, Some(*into))
+            }
         }
     }
 
@@ -1435,6 +1440,7 @@ impl<'a> Func<'a> {
         inst: &Inst,
         symbol: SymbolId,
         args: &[CArg],
+        into: Option<ValueId>,
     ) -> Result<(), EmitError> {
         let which = self.symbols_written;
         self.symbols_written = which.saturating_add(1);
@@ -1519,7 +1525,19 @@ impl<'a> Func<'a> {
             args: list,
         };
         self.write_call(out, inst, &call, &back)?;
-        self.read_result(out, &path, inst, &crossings, &back)?;
+        match into {
+            // The struct is in the block the call took it back in, and goes
+            // where the program asked for it.
+            Some(into) => {
+                let (Back::Words { place, .. } | Back::Block(place)) = &back else {
+                    return Err(self.broken("this call writes a result that crosses on its own"));
+                };
+                let size = crossings.result.as_ref().map_or(0, |found| found.size);
+                let into = self.operand(into)?;
+                self.copy_bytes(out, &into, place, size);
+            }
+            None => self.read_result(out, &path, inst, &crossings, &back)?,
+        }
         if opens {
             // The call is one instruction of its block, so what comes after it
             // stands in one label whatever the moves inside it opened. `ends`
@@ -2031,7 +2049,18 @@ impl<'a> Func<'a> {
                     "the argument {index} of this callsymbol has no block of memory"
                 )));
             };
-            self.write_struct(out, path, index, crossing, arg, &place)?;
+            match arg {
+                // C gets a copy of the block, in the block the call hands
+                // over: the size of the struct and its alignment are the
+                // call's, whatever the block of the program is.
+                CArg::Block(block) => {
+                    let block = self.operand(*block)?;
+                    self.copy_bytes(out, &place, &block, crossing.size);
+                }
+                CArg::Leaf(_) | CArg::Struct(..) => {
+                    self.write_struct(out, path, index, crossing, arg, &place)?;
+                }
+            }
             list.extend(self.hand_over(out, target, pass, crossing, &place)?);
         }
         Ok(list.join(", "))
@@ -2090,6 +2119,11 @@ impl<'a> Func<'a> {
         let values: Vec<ValueId> = match arg {
             CArg::Leaf(value) => vec![*value],
             CArg::Struct(_, leaves) => leaves.clone(),
+            CArg::Block(_) => {
+                return Err(self.broken(format!(
+                    "the argument {index} of this callsymbol is a block, which has no leaves"
+                )));
+            }
         };
         if values.len() != crossing.leaves.len() {
             return Err(self.broken(format!(
@@ -2171,6 +2205,18 @@ impl<'a> Func<'a> {
             return Err(short());
         }
         Ok(found)
+    }
+
+    /// `size` bytes from the block at `from` to the one at `to`, either of
+    /// which may be one the call hands over or takes back. Only those are
+    /// known to be aligned, so the copy says nothing of the alignment.
+    fn copy_bytes(&mut self, out: &mut String, to: &str, from: &str, size: u64) {
+        self.collected.intrinsics.add(Intrinsic::Memcpy);
+        let _ = writeln!(
+            out,
+            "  call void @{}(ptr align 1 {to}, ptr align 1 {from}, i64 {size}, i1 false)",
+            Intrinsic::Memcpy.name()
+        );
     }
 
     /// The address of one word of a block of memory.
@@ -2535,7 +2581,8 @@ fn places(
     let mut found = Vec::new();
     for block in &function.blocks {
         for inst in &block.insts {
-            let Op::CallSymbol { symbol, .. } = &inst.op else {
+            let (Op::CallSymbol { symbol, .. } | Op::CallSymbolInto { symbol, .. }) = &inst.op
+            else {
                 continue;
             };
             let crossings = program
@@ -2941,7 +2988,7 @@ fn ends(
                 },
                 // A struct that crosses to C may hold a variant that moves with
                 // a branch, and the call then closes with a jump to its join.
-                Op::CallSymbol { symbol, .. } => {
+                Op::CallSymbol { symbol, .. } | Op::CallSymbolInto { symbol, .. } => {
                     let opens = program
                         .symbol(*symbol)
                         .is_some_and(|def| symbol_splits(program, layouts, def));

@@ -9117,7 +9117,11 @@ definition and every tracked function. After that:
   together have more than 4096 leaves is held whole too: its value is the
   address of a block laid out as its struct, the record value makes it by a
   store of each field at its offset, and a field is read at its offset. A
-  struct that C takes or gives back holds none of these (LUS9001).
+  struct that C takes or gives back may hold any of these, and it crosses
+  as its bytes, laid out as above: the caller hands over the block of a
+  value held whole, or writes the value into a new slot of the frame, and C
+  gets a copy of those bytes. One that C gives back comes into a new slot
+  of the frame, and a value held in memory inside it is its place there.
   A copy of such a block is dropped where the two blocks can be one. A
   copy into a slot that nothing writes after it, from a block that nothing
   writes while the slot is read, makes the slot that block: a cell filled

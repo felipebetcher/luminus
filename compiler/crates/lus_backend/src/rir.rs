@@ -1044,6 +1044,19 @@ pub enum Op {
         /// The arguments, in the C types of the symbol.
         args: Vec<CArg>,
     },
+    /// Calls a C function whose result is a struct or a variant with
+    /// fields, and writes that result at an address, laid out as in any
+    /// cell. It defines nothing. A result of more leaves than
+    /// [`MOST_LEAVES`] comes back so, as does one that holds a value held in
+    /// memory (`lang.md` 5).
+    CallSymbolInto {
+        /// Which symbol.
+        symbol: SymbolId,
+        /// The arguments, in the C types of the symbol.
+        args: Vec<CArg>,
+        /// Where the result is written.
+        into: ValueId,
+    },
 }
 
 /// One argument of a `CallSymbol`.
@@ -1053,6 +1066,9 @@ pub enum CArg {
     Leaf(ValueId),
     /// A struct, built from its leaves in order.
     Struct(LayoutId, Vec<ValueId>),
+    /// A struct or a variant with fields, the C type of the parameter, as
+    /// its bytes at this address. C gets a copy, and the block is only read.
+    Block(ValueId),
 }
 
 /// How a block ends.
@@ -1087,11 +1103,12 @@ pub enum End {
     Unreachable,
 }
 
-/// How many leaves one struct may list. A struct that crosses to C by value is
-/// that many values of the RIR, and an array field is its element as many
-/// times as it has elements, so a bound keeps a large array from becoming a
-/// list no machine holds. The verifier and the C ABI read this one bound, so
-/// a struct the verifier lets cross is never too large for the emitter.
+/// How many leaves one struct may list. A struct that crosses to C as its
+/// leaves is that many values of the RIR, and an array field is its element
+/// as many times as it has elements, so a bound keeps a large array from
+/// becoming a list no machine holds. The verifier and the C ABI read this one
+/// bound, so a struct the verifier lets cross as its leaves is never too
+/// large for the emitter. A larger one crosses from a block and into one.
 pub const MOST_LEAVES: u64 = 4096;
 
 /// Why the leaves of a struct cannot be listed.
@@ -1506,6 +1523,7 @@ impl Program {
                 None => Some(Vec::new()),
                 Some(ctype) => self.ctype_leaves(ctype),
             },
+            Op::CallSymbolInto { symbol, .. } => self.symbol(*symbol).map(|_| Vec::new()),
         }
     }
 

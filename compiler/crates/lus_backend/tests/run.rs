@@ -48,6 +48,7 @@ const RUNS: &[&str] = &[
     "static_cell",
     "static_data",
     "struct_after_six",
+    "struct_from_block",
     "struct_memory",
     "struct_nested",
     "struct_to_c",

@@ -21,6 +21,10 @@ pub enum Intrinsic {
     /// `llvm.stackrestore.p0`: the stack pointer again, where control leaves
     /// the blocks that array lives in.
     StackRestore,
+    /// `llvm.memcpy.p0.p0.i64`: the bytes of a struct that crosses to C
+    /// through memory, copied between a block of the program and the block
+    /// the call hands over or takes back.
+    Memcpy,
     /// `pthread_create` of C: a thread is made (`lang.md` 5).
     ThreadCreate,
     /// `pthread_join` of C: a thread is waited for.
@@ -88,6 +92,7 @@ impl Intrinsic {
             }
             Intrinsic::StackSave => "llvm.stacksave.p0".to_string(),
             Intrinsic::StackRestore => "llvm.stackrestore.p0".to_string(),
+            Intrinsic::Memcpy => "llvm.memcpy.p0.p0.i64".to_string(),
             Intrinsic::ThreadCreate => "pthread_create".to_string(),
             Intrinsic::ThreadJoin => "pthread_join".to_string(),
         }
@@ -103,6 +108,9 @@ impl Intrinsic {
             }
             Intrinsic::StackSave => "declare ptr @llvm.stacksave.p0()".to_string(),
             Intrinsic::StackRestore => "declare void @llvm.stackrestore.p0(ptr)".to_string(),
+            Intrinsic::Memcpy => {
+                "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)".to_string()
+            }
             // `pthread_t` is one word on every target: an address on Apple's,
             // an integer on Linux. Both cross as an `i64` does.
             Intrinsic::ThreadCreate => {
