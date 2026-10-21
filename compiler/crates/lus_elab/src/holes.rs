@@ -44,7 +44,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use lus_core::arith::certificate::{Certificate, EndAt, FactRef, check};
+use lus_core::arith::certificate::check;
 use lus_core::arith::problem::Problem;
 use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{
@@ -3211,7 +3211,7 @@ impl Decide<'_> {
         // The decided hole holds the hypotheses its certificate names and no
         // other (`lang.md` section 3). The problem is read again from those
         // alone, and the certificate of that reading is the one it holds.
-        let named = named_hypotheses(&translated, &found.certificate);
+        let named = translated.named_by(&found.certificate);
         let kept: Facts = facts
             .iter()
             .zip(0u32..)
@@ -4742,67 +4742,6 @@ fn read_of(scope: &Scope, held: &Facts) -> Facts {
         read.push((fact.term, fact.ty.clone()));
     }
     read
-}
-
-/// The hypotheses a certificate names: those that stated a fact or a
-/// difference a step or an end of it reads, each by its place in the list
-/// the problem was read from (`lang.md` 3.1).
-fn named_hypotheses(translated: &Translated, certificate: &Certificate) -> BTreeSet<u32> {
-    let mut found = BTreeSet::new();
-    let fact = |named: &FactRef, found: &mut BTreeSet<u32>| {
-        if let FactRef::Problem(at) = named
-            && let Some(Some(from)) = translated.facts.get(*at as usize)
-        {
-            found.insert(*from);
-        }
-    };
-    let mut todo = vec![certificate];
-    while let Some(step) = todo.pop() {
-        match step {
-            Certificate::Add { parts, then } => {
-                parts.iter().for_each(|(named, _)| fact(named, &mut found));
-                todo.push(then);
-            }
-            Certificate::AddRational { parts, then } => {
-                parts.iter().for_each(|(named, _)| fact(named, &mut found));
-                todo.push(then);
-            }
-            Certificate::Divide {
-                fact: named, then, ..
-            } => {
-                fact(named, &mut found);
-                todo.push(then);
-            }
-            Certificate::Use {
-                guarded,
-                guard,
-                then,
-            } => {
-                // A guarded fact that is the reading of a hypothesis rests
-                // on it.
-                if let Some(Some(from)) = translated.guarded_from.get(*guarded as usize) {
-                    found.insert(*from);
-                }
-                fact(guard, &mut found);
-                todo.push(then);
-            }
-            Certificate::Split { low, high, .. } | Certificate::SplitRational { low, high, .. } => {
-                todo.push(low);
-                todo.push(high);
-            }
-            Certificate::End(EndAt::Negative(named) | EndAt::NotPositive(named)) => {
-                fact(named, &mut found);
-            }
-            Certificate::End(EndAt::Differ { differ, up, down }) => {
-                if let Some(Some(from)) = translated.differ_from.get(*differ as usize) {
-                    found.insert(*from);
-                }
-                fact(up, &mut found);
-                fact(down, &mut found);
-            }
-        }
-    }
-    found
 }
 
 /// The proof terms of some facts, in order.

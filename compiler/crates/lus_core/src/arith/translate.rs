@@ -48,6 +48,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::arith::certificate::{Certificate, EndAt, FactRef};
 use crate::arith::linear::{BigInt, Linear, Unknown, gcd};
 use crate::arith::problem::{Guarded, Problem};
 use crate::arith::rational::Rational;
@@ -99,6 +100,68 @@ pub struct Translated {
 }
 
 impl Translated {
+    /// The hypotheses a certificate names: those that stated a fact or a
+    /// difference a step or an end of it reads, each by its place in the list
+    /// the problem was read from (`lang.md` 3.1).
+    pub fn named_by(&self, certificate: &Certificate) -> BTreeSet<u32> {
+        let mut found = BTreeSet::new();
+        let fact = |named: &FactRef, found: &mut BTreeSet<u32>| {
+            if let FactRef::Problem(at) = named
+                && let Some(Some(from)) = self.facts.get(*at as usize)
+            {
+                found.insert(*from);
+            }
+        };
+        let mut todo = vec![certificate];
+        while let Some(step) = todo.pop() {
+            match step {
+                Certificate::Add { parts, then } => {
+                    parts.iter().for_each(|(named, _)| fact(named, &mut found));
+                    todo.push(then);
+                }
+                Certificate::AddRational { parts, then } => {
+                    parts.iter().for_each(|(named, _)| fact(named, &mut found));
+                    todo.push(then);
+                }
+                Certificate::Divide {
+                    fact: named, then, ..
+                } => {
+                    fact(named, &mut found);
+                    todo.push(then);
+                }
+                Certificate::Use {
+                    guarded,
+                    guard,
+                    then,
+                } => {
+                    // A guarded fact that is the reading of a hypothesis rests
+                    // on it.
+                    if let Some(Some(from)) = self.guarded_from.get(*guarded as usize) {
+                        found.insert(*from);
+                    }
+                    fact(guard, &mut found);
+                    todo.push(then);
+                }
+                Certificate::Split { low, high, .. }
+                | Certificate::SplitRational { low, high, .. } => {
+                    todo.push(low);
+                    todo.push(high);
+                }
+                Certificate::End(EndAt::Negative(named) | EndAt::NotPositive(named)) => {
+                    fact(named, &mut found);
+                }
+                Certificate::End(EndAt::Differ { differ, up, down }) => {
+                    if let Some(Some(from)) = self.differ_from.get(*differ as usize) {
+                        found.insert(*from);
+                    }
+                    fact(up, &mut found);
+                    fact(down, &mut found);
+                }
+            }
+        }
+        found
+    }
+
     /// The number a model gives the value `unknowns[at]` stands for, when
     /// that value is one a reader wrote: an atom, a part or a product of two
     /// parts. `None` for an unknown the reading made, and for a model that
