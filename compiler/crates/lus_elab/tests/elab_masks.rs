@@ -235,7 +235,10 @@ fn a_state_with_a_root_mask_is_refused_at_spawn() {
          \x20   spawn(state)\n\
          };\n",
     );
-    assert!(shown.contains("RootMask(first)"), "{shown}");
+    assert!(
+        shown.contains("invariant.RootMask(invariant.first)"),
+        "{shown}"
+    );
 }
 
 #[test]
@@ -392,7 +395,10 @@ fn a_hole_of_no_mask_over_a_mask_is_refused() {
          \x20   _\n\
          };\n",
     );
-    assert!(shown.contains("`Mask(t, 1)` is a mask"), "{shown}");
+    assert!(
+        shown.contains("`invariant.Mask(t, 1)` is a mask"),
+        "{shown}"
+    );
 }
 
 #[test]

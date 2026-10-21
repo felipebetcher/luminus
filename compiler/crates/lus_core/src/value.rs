@@ -261,6 +261,16 @@ impl Env {
         self.0.is_none()
     }
 
+    /// True when the two are one environment, not two that hold equal
+    /// values: what is read in one is what is read in the other.
+    pub fn is_same(&self, other: &Env) -> bool {
+        match (&self.0, &other.0) {
+            (Some(one), Some(two)) => Rc::ptr_eq(one, two),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     /// The address of its first cell, `0` when it holds nothing: two copies
     /// of one environment have the same one. No other environment has it
     /// while a copy is alive, so whoever keys on it keeps a copy.

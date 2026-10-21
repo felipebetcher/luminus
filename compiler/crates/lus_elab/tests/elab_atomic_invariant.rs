@@ -289,6 +289,40 @@ fn an_instruction_over_a_cell_that_is_not_listed_is_refused() {
     }
 }
 
+/// A function that holds two `.Sequential` invariants open, the outer one
+/// over `cell` and `other` and the inner one over `cell` alone, around one
+/// `seq_load` of `at`.
+fn under_two_sequential(at: &str) -> String {
+    format!(
+        "read = function (other: u64, {}, inner: Name, deep: Nat,\n\
+         \x20   narrow: Invariant(inner, .Sequential(.Cons(cell, .Nil)), deep))\n\
+         \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (inside = more, opened = second, mask = lower) = open(handle = narrow, mask = low);\n\
+         \x20   (value = found, inside = after) = seq_load(at = {at}, inside = held);\n\
+         \x20   (mask = mid) = close(handle = narrow, opened = second, inside = more, mask = lower);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = mid);\n\
+         \x20   (value = found, mask = back)\n\
+         }};\n",
+        binders(".Sequential(.Cons(cell, .Cons(other, .Nil)))")
+    )
+}
+
+/// Where two `.Sequential` invariants are open, one inside the other, the
+/// instruction is at an address that each of them lists (`lang.md` 4.8):
+/// `cell`, which both list, passes, and `other`, which the inner one does
+/// not list, is refused (LUS4029).
+#[test]
+fn under_two_sequential_invariants_the_cell_is_one_both_list() {
+    passes(&under_two_sequential("cell"));
+    let shown = not_admitted(&under_two_sequential("other"));
+    assert!(
+        shown.contains("that is not one of the cells of the invariant"),
+        "{shown}"
+    );
+    stands_at(&shown, "seq_load(at = other");
+}
+
 /// An `.Atomic` invariant admits an instruction over a sequential cell, as
 /// it admits any one instruction.
 #[test]

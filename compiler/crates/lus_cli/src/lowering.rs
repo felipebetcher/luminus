@@ -5,7 +5,7 @@
 //! reason. Only the elaboration knows the places and the names, so the text
 //! of each error is made here.
 
-use lus_backend::lower::{LowerError, NoLayout};
+use lus_backend::lower::{ErasedUse, LowerError, NoLayout};
 use lus_backend::rir::{CType, Ty};
 use lus_core::ids::{GlobalId, Origin, TermId};
 use lus_core::signature::GlobalKind;
@@ -199,7 +199,7 @@ pub(crate) fn diagnostic(
     global_name: &dyn Fn(GlobalId) -> String,
     error: &LowerError,
 ) -> Diagnostic {
-    let code = Code(error.code());
+    let code = code_of(error);
     let at = |origin: Origin| place(run, origin, main);
     let internal = |at: Loc, what: &'static str| {
         Diagnostic::new(
@@ -210,21 +210,23 @@ pub(crate) fn diagnostic(
         .with_data("what", Data::str(what))
     };
     match error {
-        LowerError::NoLayout { origin, ty, why } => {
-            let ty = term(run, *ty);
+        LowerError::NoLayout {
+            origin,
+            why,
+            ty_text,
+            why_text,
+            ..
+        } => {
+            let on = why_text.as_deref().unwrap_or("_");
             let made = Diagnostic::new(
                 code,
                 at(*origin),
-                no_layout_message(run, global_name, &ty, why),
+                no_layout_message(run, global_name, ty_text, on, why),
             )
-            .with_data("type", Data::str(ty.clone()));
+            .with_data("type", Data::str(ty_text.clone()));
             match why {
-                NoLayout::StuckOnErased(value) => {
-                    made.with_data("stuck_on", Data::str(term(run, *value)))
-                }
-                NoLayout::LengthRuns(length) => {
-                    made.with_data("length", Data::str(term(run, *length)))
-                }
+                NoLayout::StuckOnErased(_) => made.with_data("stuck_on", Data::str(on)),
+                NoLayout::LengthRuns(_) => made.with_data("length", Data::str(on)),
                 _ => made,
             }
         }
@@ -286,14 +288,11 @@ pub(crate) fn diagnostic(
             definition,
             argument,
             binder,
+            used,
         } => Diagnostic::new(
             code,
             at(*origin),
-            format!(
-                "`{}` at `{argument}` erases what it reads: give `{binder}` the class `*` or `1`, \
-                 or match on a type with a tag",
-                global_name(*definition)
-            ),
+            erased_at_instance_message(&global_name(*definition), argument, binder, *used),
         )
         .with_data("definition", Data::str(global_name(*definition)))
         .with_data("argument", Data::str(argument.clone()))
@@ -308,17 +307,49 @@ pub(crate) fn diagnostic(
             at(*origin),
             "this definition is deeper than the compiler goes to lower it",
         ),
-        LowerError::TooLarge { origin } => Diagnostic::new(
-            code,
-            at(*origin),
-            format!(
-                "this value holds more than {} leaves outside a cell, more than the compiler \
-                 lowers: keep it in a cell and pass its address",
-                lus_backend::rir::MOST_LEAVES
-            ),
-        ),
         LowerError::Internal { origin, what } => internal(at(*origin), what),
         LowerError::ErasedBinder { origin, used } => internal(at(*origin), used.what()),
+    }
+}
+
+/// What LUS6008 says: what the body does with the binder the instance
+/// erases, and the way out. Only a `match` is helped by a type with a tag
+/// (`lang.md` 5).
+fn erased_at_instance_message(
+    definition: &str,
+    argument: &str,
+    binder: &str,
+    used: ErasedUse,
+) -> String {
+    let class = format!("give `{binder}` the class `*` or `1`");
+    match used {
+        ErasedUse::Read => format!("`{definition}` at `{argument}` erases what it reads: {class}"),
+        ErasedUse::Match => format!(
+            "`{definition}` at `{argument}` erases what it matches on: {class}, or match on a \
+             type with a tag"
+        ),
+    }
+}
+
+/// The code of `lang.md` section 8 that an error of the lowering is. The
+/// lowering answers with data and names no code, so each of its errors is
+/// given its code here and nowhere else.
+pub(crate) fn code_of(error: &LowerError) -> Code {
+    match error {
+        LowerError::NoLayout { .. } => codes::RUNTIME_BINDER_HAS_NO_LAYOUT,
+        LowerError::PolymorphicRecursion { .. } | LowerError::GrowingChain { .. } => {
+            codes::DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE
+        }
+        LowerError::WrongMain { .. } => codes::MAIN_HAS_THE_WRONG_TYPE,
+        LowerError::SymbolHasTwoTypes { .. } => codes::EXTERN_SYMBOL_HAS_TWO_C_TYPES,
+        LowerError::ErasedAtInstance { .. } => codes::ERASED_AT_AN_INSTANCE,
+        LowerError::ArrayToC { .. } => codes::ARRAY_TO_C_BY_VALUE,
+        LowerError::NotBuilt { .. } => codes::NOT_BUILT_YET,
+        LowerError::TooDeep { .. } => codes::TERM_TOO_DEEP,
+        // A generic body that reads a binder no argument of class `0` erases
+        // is one the checker should have refused: a defect, not the
+        // program's fault (`lang.md` 5).
+        LowerError::ErasedBinder { .. } | LowerError::Internal { .. } => codes::INTERNAL_ERROR,
     }
 }
 
@@ -329,7 +360,7 @@ pub(crate) fn layouts_apart(run: &Elaboration, main: Loc, ty: TermId) -> Diagnos
     let ty = term(run, ty);
     let what = "the checker and the backend give a type two layouts";
     Diagnostic::new(
-        Code(9003),
+        codes::INTERNAL_ERROR,
         main,
         format!("the compiler found its own data wrong: {what}: `{ty}`"),
     )
@@ -354,15 +385,19 @@ fn term(run: &Elaboration, term: TermId) -> String {
 }
 
 /// What the message of LUS6002 says for each shape of `lang.md` 5 that has no
-/// layout.
+/// layout. `ty` is the type, and `on` the value it is stuck on or what runs
+/// in its length, as the lowering wrote them.
 fn no_layout_message(
     run: &Elaboration,
     global_name: &dyn Fn(GlobalId) -> String,
     ty: &str,
+    on: &str,
     why: &NoLayout,
 ) -> String {
     match why {
-        NoLayout::StuckOnErased(_) => "the type is stuck on an erased value".to_string(),
+        NoLayout::StuckOnErased(_) => {
+            format!("`{ty}` has no layout here: it is stuck on `{on}`, an erased value")
+        }
         NoLayout::TypeInAField => {
             "a runtime field's type mentions a `Type` that the same constructor or tuple binds"
                 .to_string()
@@ -386,31 +421,11 @@ fn no_layout_message(
         NoLayout::NoSize => {
             "the type has no size, so a value of it occupies no place in memory".to_string()
         }
-        NoLayout::LengthRuns(length) => format!(
-            "`{ty}` has no layout here: `{}` runs; allocate it",
-            term(run, what_runs(run, *length))
-        ),
+        NoLayout::LengthRuns(_) => format!("`{ty}` has no layout here: `{on}` runs; allocate it"),
         NoLayout::BareStr => "`Str` has no size of its own: hold it behind a `Ref`".to_string(),
         NoLayout::TooLarge => {
             "the type takes `2^64` bytes or more, so no cell of it ends below `2^64`".to_string()
         }
-    }
-}
-
-/// What runs in the length of an array: the integer inside `nat(count)`, or the
-/// length itself when it is written another way (`lang.md` 2.10).
-fn what_runs(run: &Elaboration, length: TermId) -> TermId {
-    let cx = run.ctx().cx();
-    let store = cx.store();
-    let nat = cx.signature().builtins().nat_of_u64;
-    match store.term(length) {
-        Some(lus_core::term::Term::App(head, args)) => {
-            match (store.term(head), store.terms(args)) {
-                (Some(lus_core::term::Term::Global(id)), [_, count]) if Some(id) == nat => *count,
-                _ => length,
-            }
-        }
-        _ => length,
     }
 }
 
@@ -507,14 +522,14 @@ pub flip = function (b: Bit) -> Bit {
         let session = session_in(&dir);
         let mut run = lus_elab::elaborate(&session);
         let passes = lus_elab::passes::run(&mut run);
-        let codes: Vec<u16> = session
+        let found: Vec<Code> = session
             .diagnostics()
             .iter()
             .chain(run.diagnostics())
             .chain(&passes)
-            .map(|diag| diag.code.0)
+            .map(|diag| diag.code)
             .collect();
-        assert_eq!(codes, [2001, 4001]);
+        assert_eq!(found, [codes::TYPE_MISMATCH, codes::USAGE_DOES_NOT_MATCH]);
         assert!(crate::kernel(&session, &run, &passes).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
 
@@ -610,7 +625,7 @@ pub flip = function (b: Bit) -> Bit {
     }
 
     #[test]
-    fn a_length_that_runs_a_bare_string_and_ref_const_say_what_to_do() {
+    fn a_length_that_runs_a_stuck_type_and_a_bare_string_say_what_to_do() {
         let dir = written("no-layout", BIT);
         let session = session_in(&dir);
         let mut run = lus_elab::elaborate(&session);
@@ -630,22 +645,44 @@ pub flip = function (b: Bit) -> Bit {
             origin: Origin::CHECKER,
             ty,
             why: NoLayout::LengthRuns(ty),
+            ty_text: "Array(u64, nat(count))".to_string(),
+            why_text: Some("count".to_string()),
         };
         let made = diagnostic(&run, main, &names, &length);
-        assert_eq!(made.code.0, 6002);
-        assert!(
-            made.message.ends_with("runs; allocate it"),
-            "{}",
-            made.message
+        assert_eq!(made.code, codes::RUNTIME_BINDER_HAS_NO_LAYOUT);
+        assert_eq!(
+            made.message,
+            "`Array(u64, nat(count))` has no layout here: `count` runs; allocate it"
         );
-        assert!(made.data.iter().any(|(key, _)| *key == "length"));
+        assert_eq!(
+            made.data,
+            vec![
+                ("type", Data::str("Array(u64, nat(count))")),
+                ("length", Data::str("count")),
+            ]
+        );
+        let stuck = LowerError::NoLayout {
+            origin: Origin::CHECKER,
+            ty,
+            why: NoLayout::StuckOnErased(ty),
+            ty_text: "Slot(n)".to_string(),
+            why_text: Some("n".to_string()),
+        };
+        let made = diagnostic(&run, main, &names, &stuck);
+        assert_eq!(
+            made.message,
+            "`Slot(n)` has no layout here: it is stuck on `n`, an erased value"
+        );
+        assert_eq!(made.data.get(1), Some(&("stuck_on", Data::str("n"))));
         let bare = LowerError::NoLayout {
             origin: Origin::CHECKER,
             ty,
             why: NoLayout::BareStr,
+            ty_text: "Str".to_string(),
+            why_text: None,
         };
         let made = diagnostic(&run, main, &names, &bare);
-        assert_eq!(made.code.0, 6002);
+        assert_eq!(made.code, codes::RUNTIME_BINDER_HAS_NO_LAYOUT);
         assert!(made.message.contains("behind a `Ref`"), "{}", made.message);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -677,7 +714,7 @@ pub flip = function (b: Bit) -> Bit {
             expected,
         };
         let made = diagnostic(&run, main, &names, &wrong);
-        assert_eq!(made.code.0, 6005);
+        assert_eq!(made.code, codes::MAIN_HAS_THE_WRONG_TYPE);
         assert_eq!(
             made.data,
             vec![
@@ -686,10 +723,116 @@ pub flip = function (b: Bit) -> Bit {
             ]
         );
         let none = no_main(main.file, expected);
-        assert_eq!(none.code.0, 6005);
+        assert_eq!(none.code, codes::MAIN_HAS_THE_WRONG_TYPE);
         assert_eq!(none.data, vec![("expected", Data::str(expected))]);
         assert_eq!(MAIN_TYPE, "function (host: Host) -> (host)");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn each_error_of_the_lowering_has_its_code() {
+        use lus_backend::lower::instance::MAIN_TYPE;
+        use lus_backend::lower::{Instance, InstanceArg};
+
+        let term = TermId::new(0);
+        let instance = Instance {
+            global: GlobalId::new(0),
+            args: vec![InstanceArg::Plain],
+        };
+        let at = Origin(1);
+        let cases = [
+            (
+                LowerError::NoLayout {
+                    origin: at,
+                    ty: term,
+                    why: NoLayout::TypeInAField,
+                    ty_text: "T".to_string(),
+                    why_text: None,
+                },
+                codes::RUNTIME_BINDER_HAS_NO_LAYOUT,
+            ),
+            (
+                LowerError::PolymorphicRecursion {
+                    call: at,
+                    building: instance.clone(),
+                    asked: instance.clone(),
+                    building_text: String::new(),
+                    asked_text: String::new(),
+                },
+                codes::DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE,
+            ),
+            (
+                LowerError::GrowingChain {
+                    call: at,
+                    first: instance.clone(),
+                    asked: instance,
+                    first_text: String::new(),
+                    asked_text: String::new(),
+                },
+                codes::DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE,
+            ),
+            (
+                LowerError::WrongMain {
+                    origin: at,
+                    found: term,
+                    found_text: String::new(),
+                    expected: MAIN_TYPE,
+                },
+                codes::MAIN_HAS_THE_WRONG_TYPE,
+            ),
+            (
+                LowerError::SymbolHasTwoTypes {
+                    origin: at,
+                    declared: GlobalId::new(0),
+                    symbol: "puts".to_string(),
+                    first: (vec![CType::Leaf(Ty::Ptr)], Some(CType::Int)),
+                    second: (vec![CType::Leaf(Ty::Ptr)], None),
+                },
+                codes::EXTERN_SYMBOL_HAS_TWO_C_TYPES,
+            ),
+            (
+                LowerError::ErasedAtInstance {
+                    origin: at,
+                    definition: GlobalId::new(0),
+                    argument: "Lt(0, 1)".to_string(),
+                    binder: "T".to_string(),
+                    used: ErasedUse::Read,
+                },
+                codes::ERASED_AT_AN_INSTANCE,
+            ),
+            (
+                LowerError::ArrayToC {
+                    origin: at,
+                    declared: GlobalId::new(0),
+                },
+                codes::ARRAY_TO_C_BY_VALUE,
+            ),
+            (
+                LowerError::NotBuilt {
+                    origin: at,
+                    what: "test",
+                },
+                codes::NOT_BUILT_YET,
+            ),
+            (LowerError::TooDeep { origin: at }, codes::TERM_TOO_DEEP),
+            (
+                LowerError::ErasedBinder {
+                    origin: at,
+                    used: ErasedUse::Read,
+                },
+                codes::INTERNAL_ERROR,
+            ),
+            (
+                LowerError::Internal {
+                    origin: Origin::CHECKER,
+                    what: "test",
+                },
+                codes::INTERNAL_ERROR,
+            ),
+        ];
+        for (error, code) in cases {
+            assert_eq!(code_of(&error), code, "{error:?}");
+        }
     }
 
     #[test]

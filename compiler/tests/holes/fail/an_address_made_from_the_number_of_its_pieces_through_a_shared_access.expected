@@ -4,6 +4,6 @@ error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `u64`: byte
 39 |     (cell = lc) = bytes.as_value(   //~ ERROR LUS3005
    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = type: u64
-   = bytes: content_bytes(r)
+   = bytes: bytes.content_bytes(r)
    = byte: 0
 1 error

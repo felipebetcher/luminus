@@ -385,8 +385,15 @@ impl Scope {
             let binder_ty = eval(cx, &env, binder.ty).map_err(fail)?;
             let value = match arg {
                 InstanceArg::Type(key) | InstanceArg::Key(key) => {
-                    let value = keys
-                        .value(*key)
+                    // A type parameter stands for its type as it was
+                    // written, so a type the body asks for at it is written
+                    // with it too: `Pair(u8)`, not the integer type `u8`
+                    // unfolds to (`lang.md` section 8, LUS6004).
+                    let value = match arg {
+                        InstanceArg::Type(_) => keys.written(*key),
+                        _ => keys.value(*key),
+                    };
+                    let value = value
                         .cloned()
                         .ok_or(internal(origin, "a type key of another table"))?;
                     scope.define(binder_ty, value.clone(), Presence::Erased);

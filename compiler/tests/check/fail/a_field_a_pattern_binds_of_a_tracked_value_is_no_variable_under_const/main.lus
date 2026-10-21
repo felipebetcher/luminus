@@ -1,0 +1,13 @@
+// A field a pattern binds of a value held `tracked` is held at `0` (lang.md
+// 1.2, 2.4), so it is no variable of the program, and a `const` that reads it
+// is stuck at it (lang.md 2.15, LUS2029).
+
+(Ref, Access) = std.memory;
+
+pub Entry = type { pub Entry(n: u64, at: Ref(u64), v: 0 u64, access: Access(at, .Init(v))) };
+
+pub f = function (e: tracked Entry) -> (got: u64, e: tracked Entry) {
+    .Entry(n, at) = e;
+    got = const { n + 1 };   //~ ERROR LUS2029
+    (got, e = .Entry(n, at))
+};

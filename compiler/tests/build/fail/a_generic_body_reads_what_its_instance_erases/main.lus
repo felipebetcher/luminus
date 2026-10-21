@@ -1,0 +1,13 @@
+// A `T: Type` counts as class `1` in a generic body, so the body may hand a
+// value of it to C. At `Nat`, of class `0`, that value is erased: the
+// instance has nothing to hand over, and it is refused there (lang.md 5).
+
+(Host, exit) = std.effects;
+
+extern keep: function (T: Type, x: T) -> u64;
+
+pass = function (T: Type, x: T) -> u64 { keep(x) };   //~ ERROR LUS6008
+
+pub main = function (host: Host) -> (host) {
+    exit(status = pass(x = 5, T = Nat));
+};

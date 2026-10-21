@@ -1,8 +1,8 @@
-error[LUS6004]: a definition calls itself at a larger type: `main.grow(Integer(Unsigned, W8), _, _, _)` calls `main.grow(Pair(Integer(Unsigned, W8)), _, _, _)`
+error[LUS6004]: a definition calls itself at a larger type: `main.grow(u8, _, _, _)` calls `main.grow(Pair(u8), _, _, _)`
   --> compiler/tests/build/fail/a_function_that_calls_itself_at_a_larger_type/main.lus:17:5
    |
 17 |     self(n = n - 1, x = .Pair(left = x, right = x), T = Pair(T), fuel = fuel.below(_))   //~ ERROR LUS6004
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = building: main.grow(Integer(Unsigned, W8), _, _, _)
-   = asked: main.grow(Pair(Integer(Unsigned, W8)), _, _, _)
+   = building: main.grow(u8, _, _, _)
+   = asked: main.grow(Pair(u8), _, _, _)
 1 error
