@@ -1,0 +1,10 @@
+// `Vec` of std.vec exports its type and not its constructor (lang.md 2.9), so
+// a `Vec` is built by a function of std.vec. Written here, `.Vec` is LUS1005,
+// which names the module to ask. The marker is on the constructor.
+
+(Vec) = std.vec;
+
+made = function (x: u64) -> u64 {
+    v: Vec(T = u64) = .Vec(len = x);   //~ ERROR LUS1005
+    x
+};
