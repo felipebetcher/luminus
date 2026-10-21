@@ -1,0 +1,8 @@
+error[LUS1005]: a name is not pub: `.Vec` is a constructor of `Vec` that `std.vec` does not export: build it with a function of `std.vec`
+ --> compiler/tests/check/fail/a_constructor_its_module_does_not_export/main.lus:8:24
+  |
+8 |     v: Vec(T = u64) = .Vec(len = x);   //~ ERROR LUS1005
+  |                        ^^^
+  = name: Vec
+  = module: std.vec
+1 error

@@ -405,6 +405,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A definition of a file hides a name of the prelude.** So a `pub` added to the prelude breaks no file, which Rust gets only by edition. Rejected: the prelude winning over a definition of the file, so that a `pub` added to it breaks files.
 
+**A constructor that is not exported is LUS1005.** `.Vec(..)` outside `vec.lus` names a constructor that exists: the fix is to ask the module for a function, and the error says which module. Rejected: LUS2024, which listed the visible constructors, none, as if the type had no constructor, and called a type with parameters left out a tuple type.
+
 **A `pub` signature names `pub` things.** A client must be able to name every type it is handed. The check is at the declaration, where the mistake is.
 
 **A private alias of a `pub` name may stand in a `pub` signature.** A client can name its value from a root, and the printer prints that path. Rejected: refusing it, so that every file writes `std.memory.Heap` in full, or exports the alias.
