@@ -43,12 +43,19 @@ Group C: addresses, memory, statements and loops in `lus_elab`. Loops
 - L1077c, LUS4022 of a `Device`: closed by b07667b6. The message names
   "the `Device` of `p`", in a mend and in a cut; lang.md 8 says so.
 
-## Open
+## Paused
 
-Items of `left.md` (b2ff3e52), given on the trunk 70622834.
+Development paused on 2026-10-21. To resume, read this section first.
 
-- left.md:24, the four LUS9001 sites of the lowering: closed, branch
-  `fix-lowering`.
+**The branch.** `classes-atkt1t-hqa7ft` holds the trunk 4483c6c2, and on top
+of it the merges of `fix-examples` (361a3b34, 3b8bb71b) and `fix-lowering`
+(19b9156e to 607508b5). Each was tested by its author at T2: lus_cli for
+the first, lus_backend and lus_cli for the second. The merged branch has
+not had T3 or T4. So: merge the trunk, run T3 and T4, take the train.
+
+**Closed on the branch, not yet on the trunk.**
+
+- left.md:24, the four LUS9001 sites of the lowering (`fix-lowering`):
   - A declared value with a size whose type is not a `Ref`: unreachable,
     LUS2031 of the elaborator comes first; the line is gone (19b9156e).
   - An array value whose length is not closed: LUS6002, "`n` runs;
@@ -58,16 +65,6 @@ Items of `left.md` (b2ff3e52), given on the trunk 70622834.
     LUS2019 come first, now with a fixture (63a47ef1).
   - A struct C takes or gives back that holds a held value: built, by its
     bytes, `byval` and `sret`; lang.md 5 and rationale 5 (607508b5).
-- Found with them, being done on `fix-lowering`: two more LUS9001 sites of
-  the lowering (a type of several constructors that needs no tag; one that
-  holds a held array its constructor does not lay out in one piece); a
-  `pub` function C calls with such a struct is silently not exported; a
-  record held whole made of `[e; n]` fields is one store per leaf, against
-  rationale 5 (`held_record.rir` has 6,000); a field of a struct C gave
-  back cannot be read in place.
-- left.md:26, open parts at a field and at the whole in one call are
-  LUS4018 for `Access` and `Device`, and a local `Access` split by such a
-  call is LUS4019 at its `}`. Being fixed, branch `fix-rivals`.
 - left.md:54, Dekker under a `.Sequential` invariant: closed by 361a3b34,
   the build case `dekker`. Two flags and a turn in one `.Sequential`
   invariant; ghost marks prove one thread inside; it guards a `SeqCell`.
@@ -88,9 +85,52 @@ Items of `left.md` (b2ff3e52), given on the trunk 70622834.
   (LUS4019 at `unshare`; with the fence it checks). "A `Stake` moved by a
   `.Relaxed` write" is no refusal now: lang.md 4.10 lets `.Relaxed` move
   what is objective, and the same fixture takes such a `Stake`.
+
+**In progress, `wip` on its own branch, not merged.**
+
+- left.md:26, open parts at a field and at the whole in one call (LUS4018
+  for `Access` and `Device`), and a local `Access` split by such a call
+  (LUS4019 at its `}`). Branch `fix-rivals`, wip 908947ad, on 70622834. The
+  fix is written: a request at a step below another of its call shares the
+  token above and waits for it; the end of a local's cell asks part 1,
+  mending pieces and joining parts. lang.md 4.6 and rationale 4.6 are
+  edited. Tests and three new snapshots are written. The final run of
+  lus_elab and lus_cli was stopped before it ended. Next: run T2 on it,
+  read the new snapshots and the changed `register_cut` ones, fix what
+  fails, commit as a fix, merge.
 - A `match` whose branches all end in an empty `match` miscounts their
-  uses (LUS4001 on a token the branch uses; lang.md 2.6 and 2.14): found
-  writing Dekker. Being fixed, branch `fix-meets`.
-- L471b, a call through a function value not held at `0` is an action
-  (rule 6 of 1.3, a clause data writes): the backend has to lower it as an
-  action. Waiting for the clause.
+  uses: LUS4001 "_.held is a token that has no name, and it is used 0
+  times" (lang.md 2.6 and 2.14). Found writing Dekker; the smallest case
+  is in the commit of `dekker`'s report: `match box { .Box(held = other) {
+  match clash(left = other, right = mine).never { } } }`. Branch
+  `fix-meets`, wip 8167377f, on 4483c6c2: a 7-line change in
+  `meets.rs` `end_probe`, so that where no path falls through no token
+  leaves. Not tested. Next: tests (the smallest accepted case, a branch
+  that falls through beside an empty one, a refusal that stays), T2,
+  merge.
+
+**Next, not started.**
+
+- On `fix-lowering`, found with the four sites:
+  - two more LUS9001 sites of the lowering: a type of several
+    constructors that needs no tag; one that holds a held array its
+    constructor does not lay out in one piece (compiler.md lists both);
+  - a `pub` function C calls with such a struct is silently not exported
+    (`prototype` gives `None` in `lower/body.rs`): build it, the mirror of
+    607508b5, or refuse it with a code;
+  - a record held whole made of `[e; n]` fields is one store per leaf,
+    against rationale 5 (`held_record.rir` on the trunk has 6,000 stores,
+    `held_struct_to_c.rir` 6,000): fill the field by the loop of `[e; n]`
+    at its offset;
+  - a field of a struct C gave back cannot be read in place in the checker
+    ("not known to be full", or too deep), so `held_struct_to_c` reads
+    through helpers. Reduce it; it belongs with the read errors layout
+    (#240) works on.
+- L471b, a call through a function value not held at `0` is an action:
+  rule written by data (#241), 6a6b14e1 on `classes-atkt1t-3vnbt3`; the
+  core side is data's. The backend asks lus_core
+  `check::action::binds_a_new_value`, so it needs no change once that
+  reaches it. Then add a build case: `via` called twice through a key whose
+  `take` counts, so a folded or shared call fails the run.
+- Loops (#288) has a feed coming: block.rs, hoist.rs, loops.rs,
+  matching.rs and a new lus_core `weaken.rs`.
