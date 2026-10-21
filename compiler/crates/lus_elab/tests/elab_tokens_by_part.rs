@@ -117,6 +117,37 @@ fn a_request_of_any_part_takes_all_the_parts_that_are_held() {
     );
 }
 
+/// The part a request asks may be fixed only by the call, as `clone` of
+/// `arc.lus` fixes the part of a handle: here `p` is solved by unifying
+/// `Mark(p)` with the type of `m`. The split is written in front of the
+/// statement, which is elaborated again under it (`lang.md` 4.6), so the
+/// statement is undone first and `p` is no longer solved. The part the
+/// split asks is written with what `p` was solved to, `1/2`, and holds no
+/// unknown the checker would meet stale.
+#[test]
+fn a_part_fixed_only_by_the_call_is_split_after_its_statement_is_undone() {
+    let out = passes(
+        "a_part_fixed_only_by_the_call_is_split_after_its_statement_is_undone",
+        "pub Mark = type (p: Part) { pub Mark };\n\
+         peek = function (at: Ref(u64), v: 0 u64, p: Part, mark: Mark(p), access: Access(at, v, p))\n\
+         \x20   -> (got: u64, access) {\n\
+         \x20   got = at.deref;\n\
+         \x20   (got)\n\
+         };\n\
+         pub f = function (at: Ref(u64), v: 0 u64, access: Access(at, v)) -> (got: u64, access) {\n\
+         \x20   m: Mark(memory.part_half(1)) = .Mark;\n\
+         \x20   (got) = peek(at, mark = m);\n\
+         \x20   (got)\n\
+         };\n",
+    );
+    assert!(
+        out.dump
+            .contains("split_part(u64, at, Init(u64, v), part_half(1), 1/2,"),
+        "{}",
+        out.dump
+    );
+}
+
 // ---- what is refused ------------------------------------------------------------
 
 /// A write asks part 1 (`lang.md` 2.10). After `keep_half` only a half is

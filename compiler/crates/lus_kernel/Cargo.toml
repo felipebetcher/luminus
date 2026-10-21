@@ -14,6 +14,7 @@ lus_decide = { workspace = true }
 num-bigint = { workspace = true }
 
 [dev-dependencies]
+libtest-mimic = { workspace = true }
 lus_core = { workspace = true, features = ["testing"] }
 lus_elab = { workspace = true }
 lus_testkit = { workspace = true }
@@ -23,3 +24,7 @@ lus_testkit = { workspace = true }
 [[example]]
 name = "mutants"
 path = "tests/mutants.rs"
+
+[[test]]
+name = "mutants"
+harness = false

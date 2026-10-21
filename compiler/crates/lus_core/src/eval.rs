@@ -81,6 +81,22 @@ impl SavedDefs {
     }
 }
 
+/// What the shared values of the globals were computed under.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Stands {
+    rewrites: u64,
+    changes: u64,
+    layout_cuts: u64,
+}
+
+/// The shared values of the globals, by the index of the global, each with
+/// the body it unfolds.
+#[derive(Default)]
+struct Globals {
+    stands: Stands,
+    values: Vec<Option<(TermId, Lazy<Value>)>>,
+}
+
 /// What evaluation reads: the terms, the top level, the metavariables, and the
 /// local definitions a `match` is in the middle of.
 #[derive(Default)]
@@ -111,6 +127,12 @@ pub struct Cx {
     /// that is asked again inside its own layout holds itself, and has no
     /// layout (`lang.md` section 5).
     pub(crate) sizing: RefCell<Vec<TypeConId>>,
+    /// How many times a layout was cut short because its type held itself.
+    /// What was computed under the cut read a layout as missing that is not
+    /// missing elsewhere.
+    layout_cuts: Cell<u64>,
+    /// The value of each transparent global, shared by every mention of it.
+    globals: RefCell<Globals>,
     /// The module of the definition being checked, by its number in the run:
     /// the constructors it sees are those of that module and the exported
     /// ones (`lang.md` 2.9). `None` sees every constructor.
@@ -131,6 +153,8 @@ impl Cx {
             next_number: Cell::new(0),
             program: Vec::new(),
             sizing: RefCell::new(Vec::new()),
+            layout_cuts: Cell::new(0),
+            globals: RefCell::new(Globals::default()),
             here: None,
         }
     }
@@ -195,6 +219,9 @@ impl Cx {
     /// What is known about the top level, to declare more. Evaluation never
     /// changes it.
     pub fn signature_mut(&mut self) -> &mut Signature {
+        // The value of a global reads the bodies and types of others, the
+        // constructors and the builtins, so any change can change it.
+        self.globals.get_mut().values.clear();
         &mut self.signature
     }
 
@@ -354,6 +381,49 @@ impl Cx {
     /// Counts one unfolding.
     fn count_force(&self) {
         self.forces.set(self.forces.get().saturating_add(1));
+    }
+
+    /// Says that a layout was cut short because its type held itself.
+    pub(crate) fn cut_layout(&self) {
+        self.layout_cuts
+            .set(self.layout_cuts.get().saturating_add(1));
+    }
+
+    /// The work that unfolds the global `id` to its value, the same cell at
+    /// every mention, so the value is computed once and shared. A global's
+    /// value is a closed term's, so it stands while what it reads stands:
+    /// the terms, the signature, the solutions of the metas, and no layout
+    /// cut short. A change to any of these drops every shared cell. The cell
+    /// itself still knows when its value rests on a local definition, and
+    /// computes it again where that one is gone.
+    fn global_work(&self, id: GlobalId, body: TermId) -> Lazy<Value> {
+        let stands = Stands {
+            rewrites: self.store.rewrites(),
+            changes: self.metas.changes(),
+            layout_cuts: self.layout_cuts.get(),
+        };
+        let mut globals = self.globals.borrow_mut();
+        if globals.stands != stands {
+            globals.values.clear();
+            globals.stands = stands;
+        }
+        let at = id.index() as usize;
+        if let Some(Some((kept, work))) = globals.values.get(at)
+            && *kept == body
+        {
+            return work.clone();
+        }
+        let work = Lazy::new(move |cx: &Cx, depth| {
+            let value = eval_at(cx, &Env::empty(), body, depth)?;
+            crate::named::named_constant(cx, id, value, depth)
+        });
+        if globals.values.len() <= at {
+            globals.values.resize_with(at.saturating_add(1), || None);
+        }
+        if let Some(slot) = globals.values.get_mut(at) {
+            *slot = Some((body, work.clone()));
+        }
+        work
     }
 
     /// The store, the signature and the metavariables back.
@@ -552,14 +622,17 @@ fn no_values() -> Args {
 
 /// A global: glued when it has a body and may be unfolded, stuck otherwise.
 /// An action is stuck whatever its body: a call of it never reduces (rule 6
-/// of `lang.md` 1.3).
+/// of `lang.md` 1.3). A constant unfolds to its value form as a type names
+/// it, an array in it the list of its full cells (`lang.md` 2.10): a type
+/// keeps its name, and a step that needs what it holds unfolds it.
 pub(crate) fn global_value(cx: &Cx, id: GlobalId) -> Result<Value, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     match (decl.body, decl.unfold) {
-        (Some(body), Unfold::Transparent) if !cx.signature.is_action(id) => {
-            let work = Lazy::new(move |cx: &Cx, depth| eval_at(cx, &Env::empty(), body, depth));
-            Ok(Value::Unfold(UnfoldHead::Global(id), Spine::new(), work))
-        }
+        (Some(body), Unfold::Transparent) if !cx.signature.is_action(id) => Ok(Value::Unfold(
+            UnfoldHead::Global(id),
+            Spine::new(),
+            cx.global_work(id, body),
+        )),
         _ => Ok(Value::Rigid(Head::Global(id), Spine::new())),
     }
 }
@@ -2647,6 +2720,61 @@ mod tests {
             Ok(Value::Integer(IntegerType::U64, 7))
         ));
         assert_eq!(cx.forces(), 1);
+    }
+
+    /// The value of a transparent global is computed once for every
+    /// mention, and again once the signature changes.
+    #[test]
+    fn every_mention_of_a_global_shares_its_value() {
+        use crate::signature::{GlobalDecl, GlobalKind};
+
+        let mut store = TermStore::new();
+        let seven = store.add(
+            Term::Integer(IntegerType::U64, 7),
+            crate::ids::Origin::CHECKER,
+        );
+        let mut signature = Signature::new();
+        let decl = |body| GlobalDecl {
+            name: Name(0),
+            ty: seven,
+            body,
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Def,
+        };
+        let id = signature.add_global(decl(Some(seven)));
+        let later = signature.add_global(decl(None));
+        let term = store.add(Term::Global(id), crate::ids::Origin::CHECKER);
+        let forward = store.add(Term::Global(later), crate::ids::Origin::CHECKER);
+        let mut cx = Cx::new(store, signature, MetaStore::new());
+        let seven_of = |cx: &Cx, term| {
+            let value = eval(cx, &Env::empty(), term)?;
+            force(cx, value)
+        };
+
+        for _ in 0..3 {
+            assert!(matches!(
+                seven_of(&cx, term),
+                Ok(Value::Integer(IntegerType::U64, 7))
+            ));
+        }
+        assert_eq!(cx.forces(), 1);
+
+        // A forward declaration is stuck until it is given its body, and the
+        // body is read from then on.
+        assert!(matches!(
+            seven_of(&cx, forward),
+            Ok(Value::Rigid(Head::Global(_), _))
+        ));
+        assert_eq!(cx.signature_mut().set_global_body(later, seven), Ok(()));
+        assert!(matches!(
+            seven_of(&cx, forward),
+            Ok(Value::Integer(IntegerType::U64, 7))
+        ));
+        assert!(matches!(
+            seven_of(&cx, term),
+            Ok(Value::Integer(IntegerType::U64, 7))
+        ));
+        assert_eq!(cx.forces(), 3);
     }
 
     #[test]

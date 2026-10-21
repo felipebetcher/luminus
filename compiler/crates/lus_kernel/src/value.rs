@@ -287,7 +287,7 @@ impl Value {
 
     /// The variable at level `lvl`, with nothing waiting on it.
     pub fn var(lvl: Lvl) -> Self {
-        Value::new(ValueKind::Var(lvl, Vec::new()))
+        Value::new(ValueKind::Var(lvl, Few::new()))
     }
 
     /// True when the two are one value, not two equal ones.
@@ -329,12 +329,12 @@ pub enum ValueKind {
     TupleTy(Telescope, Option<Class>),
     /// A tuple, every field, the erased ones too. Its type is not kept: the
     /// kernel typed it already.
-    Tuple(Vec<Value>),
+    Tuple(Few<Value>),
     /// A type former applied to its parameters and then its indices.
-    TypeCon(TypeConId, Vec<Value>),
+    TypeCon(TypeConId, Few<Value>),
     /// A constructor applied to the parameters of its type and then its
     /// fields.
-    Ctor(CtorId, Vec<Value>),
+    Ctor(CtorId, Few<Value>),
     /// A closed natural number, in binary (`lang.md` 2.12).
     Nat(BigUint),
     /// A literal of an integer type: the type, then its bits, zero above
@@ -378,14 +378,238 @@ pub enum ValueKind {
     FrozenValue(Value, Value),
 }
 
+/// A list of values or eliminations, most often of one or two. Up to two
+/// are kept in place, so a call with one or two arguments, or a head with
+/// one or two eliminations waiting, is one allocation with its value rather
+/// than three; a longer list is a vector. It reads as a slice.
+#[derive(Clone, Debug)]
+pub struct Few<T>(Held<T>);
+
+/// Where the items of a [`Few`] are.
+#[derive(Clone, Debug)]
+enum Held<T> {
+    Zero,
+    One([T; 1]),
+    Two([T; 2]),
+    Many(Vec<T>),
+}
+
+impl<T> Few<T> {
+    /// The list with no item.
+    pub const fn new() -> Self {
+        Few(Held::Zero)
+    }
+
+    /// An empty list with room for `capacity` items.
+    pub fn with_capacity(capacity: usize) -> Self {
+        if capacity <= 2 {
+            Few::new()
+        } else {
+            Few(Held::Many(Vec::with_capacity(capacity)))
+        }
+    }
+
+    /// The list with `item` added at its end.
+    pub fn push(&mut self, item: T) {
+        self.0 = match std::mem::replace(&mut self.0, Held::Zero) {
+            Held::Zero => Held::One([item]),
+            Held::One([first]) => Held::Two([first, item]),
+            Held::Two([first, second]) => {
+                let mut items = Vec::with_capacity(4);
+                items.extend([first, second, item]);
+                Held::Many(items)
+            }
+            Held::Many(mut items) => {
+                items.push(item);
+                Held::Many(items)
+            }
+        };
+    }
+
+    /// The items, as a slice.
+    pub fn as_slice(&self) -> &[T] {
+        self
+    }
+
+    /// The items, as a slice that can be written.
+    pub fn as_mut_slice(&mut self) -> &mut [T] {
+        self
+    }
+
+    /// The items, in a vector.
+    pub fn into_vec(self) -> Vec<T> {
+        match self.0 {
+            Held::Zero => Vec::new(),
+            Held::One(items) => Vec::from(items),
+            Held::Two(items) => Vec::from(items),
+            Held::Many(items) => items,
+        }
+    }
+}
+
+impl<T> Default for Few<T> {
+    fn default() -> Self {
+        Few::new()
+    }
+}
+
+impl<T> std::ops::Deref for Few<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        match &self.0 {
+            Held::Zero => &[],
+            Held::One(items) => items,
+            Held::Two(items) => items,
+            Held::Many(items) => items,
+        }
+    }
+}
+
+impl<T> std::ops::DerefMut for Few<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        match &mut self.0 {
+            Held::Zero => &mut [],
+            Held::One(items) => items,
+            Held::Two(items) => items,
+            Held::Many(items) => items,
+        }
+    }
+}
+
+impl<T> From<Vec<T>> for Few<T> {
+    fn from(items: Vec<T>) -> Self {
+        if items.len() > 2 {
+            return Few(Held::Many(items));
+        }
+        items.into_iter().collect()
+    }
+}
+
+impl<T> From<[T; 1]> for Few<T> {
+    fn from(items: [T; 1]) -> Self {
+        Few(Held::One(items))
+    }
+}
+
+impl<T> From<[T; 2]> for Few<T> {
+    fn from(items: [T; 2]) -> Self {
+        Few(Held::Two(items))
+    }
+}
+
+impl<T> FromIterator<T> for Few<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self {
+        let mut few = Few::new();
+        few.extend(items);
+        few
+    }
+}
+
+impl<T> Extend<T> for Few<T> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, items: I) {
+        let items = items.into_iter();
+        if let Held::Many(held) = &mut self.0 {
+            held.extend(items);
+            return;
+        }
+        let (lower, _) = items.size_hint();
+        if self.len().saturating_add(lower) > 2 {
+            let mut held = std::mem::take(self).into_vec();
+            held.extend(items);
+            self.0 = Held::Many(held);
+            return;
+        }
+        for item in items {
+            self.push(item);
+        }
+    }
+}
+
+impl<T: Clone> Few<T> {
+    /// The list with `items` added at its end.
+    pub fn extend_from_slice(&mut self, items: &[T]) {
+        self.extend(items.iter().cloned());
+    }
+}
+
+/// A [`Few`] of the items written, as `vec!` makes a vector.
+macro_rules! few {
+    () => {
+        $crate::value::Few::new()
+    };
+    ($one:expr $(,)?) => {
+        $crate::value::Few::from([$one])
+    };
+    ($one:expr, $two:expr $(,)?) => {
+        $crate::value::Few::from([$one, $two])
+    };
+    ($($item:expr),+ $(,)?) => {
+        $crate::value::Few::from(vec![$($item),+])
+    };
+}
+pub(crate) use few;
+
+/// The items of a [`Few`], taken out of it.
+pub struct FewIter<T>(Taken<T>);
+
+enum Taken<T> {
+    One(std::array::IntoIter<T, 1>),
+    Two(std::array::IntoIter<T, 2>),
+    Many(std::vec::IntoIter<T>),
+}
+
+impl<T> Iterator for FewIter<T> {
+    type Item = T;
+
+    fn next(&mut self) -> Option<T> {
+        match &mut self.0 {
+            Taken::One(items) => items.next(),
+            Taken::Two(items) => items.next(),
+            Taken::Many(items) => items.next(),
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match &self.0 {
+            Taken::One(items) => items.size_hint(),
+            Taken::Two(items) => items.size_hint(),
+            Taken::Many(items) => items.size_hint(),
+        }
+    }
+}
+
+impl<T> IntoIterator for Few<T> {
+    type Item = T;
+    type IntoIter = FewIter<T>;
+
+    fn into_iter(self) -> FewIter<T> {
+        FewIter(match self.0 {
+            Held::Zero => Taken::Many(Vec::new().into_iter()),
+            Held::One(items) => Taken::One(items.into_iter()),
+            Held::Two(items) => Taken::Two(items.into_iter()),
+            Held::Many(items) => Taken::Many(items.into_iter()),
+        })
+    }
+}
+
+impl<'f, T> IntoIterator for &'f Few<T> {
+    type Item = &'f T;
+    type IntoIter = std::slice::Iter<'f, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 /// The eliminations waiting on a stuck head, first one first.
-pub type Spine = Vec<Elim>;
+pub type Spine = Few<Elim>;
 
 /// One elimination of a spine.
 #[derive(Clone, Debug)]
 pub enum Elim {
     /// A call with every argument.
-    App(Vec<Value>),
+    App(Few<Value>),
     /// The field of that number.
     Proj(u32),
     /// A `match` that waits on its scrutinee, with the environment its motive
@@ -898,13 +1122,13 @@ mod tests {
 
     #[test]
     fn a_value_knows_which_variables_it_may_mention() {
-        let closed = Value::new(ValueKind::Tuple(vec![number(1), number(2)]));
+        let closed = Value::new(ValueKind::Tuple(few![number(1), number(2)]));
         assert!(!closed.reach().may_mention(Lvl(0)));
         assert!(!closed.reach().may_mention(Lvl(FIRST_PLACEHOLDER)));
         // A variable in an argument of a spine, and one in an environment.
         let applied = Value::new(ValueKind::Var(
             Lvl(2),
-            vec![Elim::App(vec![Value::var(Lvl(5))])],
+            few![Elim::App(few![Value::var(Lvl(5))])],
         ));
         assert!(applied.reach().may_mention(Lvl(2)));
         assert!(applied.reach().may_mention(Lvl(5)));
@@ -915,7 +1139,7 @@ mod tests {
         assert!(!Env::new().reach().may_mention(Lvl(0)));
         let waiting = Value::new(ValueKind::Global(
             GlobalId::new(0),
-            vec![Elim::Match(MatchId::new(0), env)],
+            few![Elim::Match(MatchId::new(0), env)],
         ));
         assert!(waiting.reach().may_mention(Lvl(7)));
         assert!(!waiting.reach().may_mention(Lvl(8)));
@@ -924,7 +1148,7 @@ mod tests {
     #[test]
     fn a_variable_of_a_closure_is_apart_from_the_variables_of_a_context() {
         let own = Value::var(Lvl(FIRST_PLACEHOLDER + 4));
-        let pair = Value::new(ValueKind::Tuple(vec![Value::var(Lvl(1)), own]));
+        let pair = Value::new(ValueKind::Tuple(few![Value::var(Lvl(1)), own]));
         let reach = pair.reach();
         assert!(reach.may_mention(Lvl(1)));
         assert!(reach.may_mention(Lvl(FIRST_PLACEHOLDER + 4)));
@@ -975,8 +1199,8 @@ mod tests {
                 for n in 0..1_000_000u32 {
                     let below = value;
                     value = Value::new(match n % 8 {
-                        0 => ValueKind::Ctor(CtorId::new(0), vec![number(1), below]),
-                        1 => ValueKind::Var(Lvl(0), vec![Elim::Proj(0), Elim::App(vec![below])]),
+                        0 => ValueKind::Ctor(CtorId::new(0), few![number(1), below]),
+                        1 => ValueKind::Var(Lvl(0), few![Elim::Proj(0), Elim::App(few![below])]),
                         2 => ValueKind::Lam(
                             Telescope::of_term(Env::new(), TelescopeId::new(0)),
                             Closure::Term {
@@ -1005,7 +1229,7 @@ mod tests {
                         5 => ValueKind::ValueAt(number(5), below),
                         6 => ValueKind::Global(
                             GlobalId::new(0),
-                            vec![Elim::Match(MatchId::new(0), Env::new().push(below))],
+                            few![Elim::Match(MatchId::new(0), Env::new().push(below))],
                         ),
                         _ => ValueKind::Lam(
                             Telescope::of_term(Env::new(), TelescopeId::new(0)),
@@ -1026,13 +1250,13 @@ mod tests {
     /// A value whose parts are shared keeps them when it is dropped.
     #[test]
     fn dropping_a_value_keeps_the_parts_still_shared() {
-        let shared = Value::new(ValueKind::Tuple(vec![number(7), number(8)]));
+        let shared = Value::new(ValueKind::Tuple(few![number(7), number(8)]));
         let env = Env::new().push(shared.clone());
         let outer = Value::new(ValueKind::Ctor(
             CtorId::new(0),
-            vec![
+            few![
                 shared.clone(),
-                Value::new(ValueKind::Fix(FixId::new(0), env.clone(), Vec::new())),
+                Value::new(ValueKind::Fix(FixId::new(0), env.clone(), Few::new())),
             ],
         ));
         drop(outer);
