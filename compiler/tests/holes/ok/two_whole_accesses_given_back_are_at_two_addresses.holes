@@ -1,0 +1,4 @@
+hole compiler/tests/holes/ok/two_whole_accesses_given_back_are_at_two_addresses/main.lus:10:98
+  goal Not(Eq(a, b))
+  hypothesis apart(left, right).fact: Not(Eq(a, b))
+  decided

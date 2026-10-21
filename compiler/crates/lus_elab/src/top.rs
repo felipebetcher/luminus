@@ -386,11 +386,17 @@ fn note_late_action(run: &mut Elaboration, item: ItemRef) {
     else {
         return;
     };
+    // A forward declaration makes its entry where it stands, so a member
+    // declared before this one has its entry before it, though its body was
+    // elaborated after this declaration. Any other definition whose body
+    // mentions this one read it after its declaration, where the name came
+    // into scope, and so before this body: in between.
     let between: Vec<GlobalId> = run
         .definitions
         .iter()
-        .skip(at + 1)
-        .map(|defined| defined.global)
+        .enumerate()
+        .filter(|(place, _)| *place != at)
+        .map(|(_, defined)| defined.global)
         .collect();
     let signature = run.ctx.cx().signature();
     let mentioned = between.into_iter().any(|other| {

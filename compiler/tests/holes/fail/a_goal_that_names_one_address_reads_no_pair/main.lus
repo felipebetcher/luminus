@@ -1,0 +1,10 @@
+// The goal names the address of one access, and `c`, which no token is at.
+// A pair is read only where the problem names the address of each access
+// (lang.md 4.6), so none is stated, and nothing says that `a` is not `c`.
+
+(Ref, Access) = std.memory;
+
+both = function (a: Ref(u64), b: Ref(u64), c: Ref(u64), x: 0 u64, y: 0 u64,
+                 left: Access(a, x), right: Access(b, y))
+    -> (left, right, apart: Not(Eq(a, c))) {   //~ ERROR LUS3002
+};

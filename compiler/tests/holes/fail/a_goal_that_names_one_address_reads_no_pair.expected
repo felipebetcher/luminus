@@ -1,0 +1,8 @@
+error[LUS3002]: an equality hole fails: this hole has to refute an equality, and congruence closure proves no difference
+ --> compiler/tests/holes/fail/a_goal_that_names_one_address_reads_no_pair/main.lus:9:44
+  |
+9 |     -> (left, right, apart: Not(Eq(a, c))) {   //~ ERROR LUS3002
+  |                                            ^^^^^^^^^^^^^^^^^^^^^
+note: a `Not` of an equality between terms that are not `Nat` is proved by a lemma (`lang.md` 3.2)
+ --> compiler/tests/holes/fail/a_goal_that_names_one_address_reads_no_pair/main.lus:9:44
+1 error

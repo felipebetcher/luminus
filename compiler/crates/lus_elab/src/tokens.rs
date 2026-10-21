@@ -505,6 +505,25 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
         take(ctx, request, only, fit)?;
         return Ok(Asked::Taken);
     }
+    // A request of a fixed part whose address chose one token, held at more,
+    // is answered by that token alone: it takes its part and leaves the rest
+    // (`lang.md` 4.6). So it is split with the requests that one candidate
+    // answers, before a request of the same call at a step below or above
+    // cuts or mends that token, whatever the order of the binders.
+    if pass == Pass::Unique
+        && by_address
+        && yes.is_empty()
+        && unknown.is_empty()
+        && doubted.is_empty()
+        && let [(candidate, fit)] = chosen.as_slice()
+        && matches!(fit.trouble, Some(crate::memory::Trouble::Part))
+    {
+        let all = everything(ctx, request)?;
+        let split = another_part(ctx, request, &asked, candidate, &all)?;
+        if let ElabError::Move(_) = split {
+            return Err(split);
+        }
+    }
     if pass == Pass::Unique {
         return Ok(Asked::Waits);
     }
@@ -566,7 +585,18 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
         {
             if let crate::memory::Trouble::Part = trouble {
                 let all = everything(ctx, request)?;
-                return Err(another_part(ctx, request, &asked, candidate, &all)?);
+                let error = another_part(ctx, request, &asked, candidate, &all)?;
+                // Less is held at the address than is asked. Pieces at the
+                // steps below or above it are tokens at that address too,
+                // once mended or cut: that move comes first, and the parts
+                // are joined after it (`lang.md` 4.6).
+                if let ElabError::Plain(otherwise) = &error
+                    && by_address
+                {
+                    let held = unused_of(ctx, &all);
+                    crate::memory::pieces(ctx, request, &asked, &held, otherwise)?;
+                }
+                return Err(error);
             }
             let text = path_text(ctx, candidate.root, &candidate.steps);
             let path = (candidate.root, candidate.steps.as_slice());
@@ -1372,6 +1402,15 @@ pub fn holds_any(ctx: &Ctx) -> bool {
         .any(|local| local.kind.binds() && held_of_local(local).is_some())
 }
 
+/// Whether a local from `from` on holds a token, or a value that may hold
+/// one: what a binding that brought them gave.
+pub fn holds_any_from(ctx: &Ctx, from: usize) -> bool {
+    ctx.locals()
+        .iter()
+        .skip(from.max(ctx.body_first()))
+        .any(|local| local.kind.binds() && held_of_local(local).is_some())
+}
+
 /// Everything in scope that a request may look at: the tokens below its
 /// limit and after the binders of the function body it stands in, which
 /// captures none (`lang.md` 2.5), and the ones from `after` on, which a
@@ -2106,12 +2145,29 @@ fn same_argument(
             false => Answer::Unknown,
         });
     }
-    if !crate::memory::addresses_are_values(ctx) {
-        return Ok(Answer::No);
-    }
     let Some(ty) = crate::equal_types::argument_type(ctx, whole, place)? else {
         return Ok(Answer::No);
     };
+    // A `Nat` or an `Int` is the candidate's own when 3.2 and 3.1 prove the
+    // two equal where the statement stands, and the token is cast along the
+    // proof. Any other argument that is no address is compared by
+    // conversion only (`lang.md` 4.6).
+    if is_number(ctx, &ty)? {
+        return Ok(
+            match crate::memory::same_by_proof(ctx, &asked, held, &ty, request.origin)? {
+                crate::memory::Rest4::Yes => Answer::Yes,
+                crate::memory::Rest4::Cast(proof) => {
+                    fit.casts.push((place, asked, proof));
+                    Answer::Yes
+                }
+                crate::memory::Rest4::Waits if !last => Answer::Unknown,
+                crate::memory::Rest4::Waits | crate::memory::Rest4::Differs => Answer::No,
+            },
+        );
+    }
+    if !crate::memory::addresses_are_values(ctx) {
+        return Ok(Answer::No);
+    }
     if crate::memory::pointee(ctx, &ty)?.is_none() {
         return Ok(Answer::No);
     }
@@ -2148,6 +2204,17 @@ fn same_argument(
             }
         },
     )
+}
+
+/// Whether a type is `Nat` or `Int` of the prelude.
+fn is_number(ctx: &Ctx, ty: &Value) -> Elab<bool> {
+    let builtins = *ctx.cx().signature().builtins();
+    Ok(match ctx.force(ty)? {
+        Value::TypeCon(id, args) if args.is_empty() => {
+            Some(id) == builtins.nat || Some(id) == builtins.int
+        }
+        _ => false,
+    })
 }
 
 /// How deep [`other_former`] reads two arguments.

@@ -707,7 +707,7 @@ fn match_with(
     // The requests for a token that this call makes are asked where it ends
     // (`lang.md` 4.6).
     let asked_before = ctx.requests_len();
-    let plan = read_entries(ctx, &list, args, origin, what, call, leaving_out)?;
+    let mut plan = read_entries(ctx, &list, args, origin, what, call, leaving_out)?;
 
     // Every binder takes a fresh metavariable. A binder the call leaves out
     // and the checker finds is a hole of 3.1 to 3.3 when its type is a goal
@@ -768,6 +768,12 @@ fn match_with(
         values.push(named);
         running_at.push(running);
     }
+
+    // A `_` stands in an erased position only (`lang.md` 2.3): one given to
+    // a binder whose argument does not run, as any binder of a call that
+    // stands erased, is a hole like any other.
+    plan.runtime_holes
+        .retain(|(at, _)| running_at.get(*at).copied().unwrap_or(false));
 
     // The variables of the binders left out came into scope one by one, so
     // each term made on the way is written again where all of them stand.
@@ -883,6 +889,11 @@ fn match_with(
         .iter()
         .map(|written| written.is_none_or(|written| matches!(ctx.expr(written.expr), Expr::Hole)))
         .collect();
+    // A goal of a binder left out is read where the statement stands, before
+    // the call takes the tokens it asks: a pair of tokens it names is stated
+    // in front of the statement, and the call takes them as the pair gives
+    // them back (`lang.md` 4.6).
+    pairs_before_requests(ctx, binders, &list, (&metas, &plan.given), origin, call)?;
     // A token the call leaves out is asked of the tokens in scope, now that
     // the other entries fixed what they fix (`lang.md` 2.3 and 4.6). What the
     // token found fixes is known to the slots decided below.
@@ -1297,6 +1308,50 @@ fn requests(
             proposition,
             after: None,
         });
+    }
+    Ok(())
+}
+
+/// Reads the fact of a pair of tokens for each goal of a binder that a call
+/// which takes tokens leaves out, before the call asks them (`lang.md` 4.6).
+/// Only a goal that no unknown stands in is read here: one with an unknown
+/// waits for what the tokens found fix, and is read where it is decided.
+fn pairs_before_requests(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    list: &[Binder],
+    (metas, given): (&[Value], &[Option<Written>]),
+    origin: Origin,
+    call: &Call,
+) -> Elab<()> {
+    let left_out = |at: usize| given.get(at).copied().flatten().is_none();
+    let takes_tokens = list
+        .iter()
+        .enumerate()
+        .any(|(at, binder)| left_out(at) && binder.role == Role::Found);
+    if !takes_tokens || ctx.position() != Position::Runtime {
+        return Ok(());
+    }
+    for (at, binder) in list.iter().enumerate() {
+        if !left_out(at) || !is_asked(binder, call) {
+            continue;
+        }
+        let Some(meta) = metas.get(at) else {
+            continue;
+        };
+        if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+            continue;
+        }
+        let ty = binder_type(ctx, binders, metas, at, *binder)?;
+        if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_none() {
+            continue;
+        }
+        let depth = ctx.depth();
+        let (cx, _) = ctx.core_mut();
+        if !crate::unify::mentioned_metas(cx, depth, &ty)?.is_empty() {
+            continue;
+        }
+        crate::facts::pairs_read(ctx, &ty, origin, None)?;
     }
     Ok(())
 }
@@ -1728,6 +1783,12 @@ fn read_entries(
             let twice = plan.given.get(at).copied().flatten().is_some();
             let role = list.get(at).map_or(Role::Named, |binder| binder.role);
             let pun = matches!(ctx.expr(arg.value), Expr::Name(value) if value.sym == name.sym);
+            // Once a binder with a default is not written in its place,
+            // every later one is written by name (`lang.md` 2.3). The
+            // entries by position all come before one by name.
+            let after_default = list
+                .get(next_by_position..at)
+                .is_some_and(|before| before.iter().any(|binder| binder.role == Role::Defaulted));
             // The one entry of a tuple value gives a field of any role, and
             // the variable of its name is written `(name)` (`lang.md` 2.13).
             if pun && call.one_entry == OneEntry::Named {
@@ -1746,6 +1807,7 @@ fn read_entries(
                 // parameter that is a type by name, and leaves the value
                 // parameters out: `Guarded(P = Q)` (`lang.md` 2.3).
                 (Callee::Erased, Role::Positional) if leaving_out => {}
+                (Callee::Erased, Role::Positional) if after_default => {}
                 (Callee::Erased, Role::Positional) => {
                     return Err(entry_error(
                         loc,

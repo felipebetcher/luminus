@@ -1449,6 +1449,24 @@ fn a_hole_for_a_named_entry_shows_the_value_to_write() {
     assert_eq!(code, "LUS2021");
 }
 
+/// A value given to a binder held at `0` stands in an erased position, and
+/// so does each argument inside it: a `_` there is a hole, which the
+/// equation after it decides (`lang.md` 1.3 rule 6, 2.3). The same `_` in a
+/// value that runs is LUS2021.
+#[test]
+fn a_hole_inside_the_value_of_an_erased_binder_is_a_hole() {
+    let pair = "pub Pair = type { pub Pair(a: u64, b: u64) };\n\
+         pub f = function (x: u64, v: 0 Pair, same: Eq(v, .Pair(a = one, b = one))) -> u64 { x };\n";
+    let out = written(&format!(
+        "{pair}pub g = function (n: u64) -> u64 {{ f(x = n, v = .Pair(a = _, b = one), same = .Refl) }};\n"
+    ));
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+    let out = written(&format!(
+        "{pair}pub h = function (n: u64) -> Pair {{ .Pair(a = _, b = n) }};\n"
+    ));
+    assert_eq!(out.codes(), vec!["LUS2021"], "{:?}", out.messages());
+}
+
 #[test]
 fn a_name_that_is_no_binder_lists_the_binders() {
     let out = called("pub g = function (x: u64) -> u64 { f(a = x, c = x) };\n");
