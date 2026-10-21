@@ -211,6 +211,11 @@ pub struct CheckError {
     pub related: Vec<(Origin, &'static str)>,
     /// Notes of the pass, in order.
     pub notes: Vec<&'static str>,
+    /// The scope the error is met at the end of, when that is not where it
+    /// stands: a value used no time stands where it is bound, and the pass
+    /// meets that when it leaves the term the value is in scope over
+    /// (`lang.md` section 8).
+    pub scope: Option<TermId>,
 }
 
 impl CheckError {
@@ -222,7 +227,14 @@ impl CheckError {
             data: Vec::new(),
             related: Vec::new(),
             notes: Vec::new(),
+            scope: None,
         }
+    }
+
+    /// Says which scope the error is met at the end of.
+    pub fn met_after(mut self, scope: TermId) -> CheckError {
+        self.scope = Some(scope);
+        self
     }
 
     /// Adds one thing the error shows.

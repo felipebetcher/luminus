@@ -1,0 +1,11 @@
+error[LUS4001]: usage of `name` does not match its type: `e.access` is a token that has no name, and it is used more than once: a token is used once, by a call that finds it or in the result of the function
+  --> compiler/tests/check/fail/a_field_left_out_under_as_used_twice/main.lus:15:15
+   |
+15 |     (got, e = whole)   //~ ERROR LUS4001
+   |               ^^^^^
+   = path: e.access
+   = mark: tracked
+   = count: more than once
+note: first use
+  --> compiler/tests/check/fail/a_field_left_out_under_as_used_twice/main.lus:14:11
+1 error
