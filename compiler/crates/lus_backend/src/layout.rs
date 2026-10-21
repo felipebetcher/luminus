@@ -316,6 +316,34 @@ impl Layouts {
     }
 }
 
+/// The size and alignment of what a place of `lay` holds in `program`. Only
+/// the structs and variants `lay` holds by value are laid out, so a part of
+/// the program that has no layout does not count against it. A size that
+/// does not fit in a machine word is `Overflow`.
+pub fn lay_alone(program: &Program, target: Target, lay: &Lay) -> Result<SizeAlign, LayoutError> {
+    let mut walk = Walk::new(program, target)?;
+    let (inner, times) = lay.innermost();
+    let one = match inner {
+        Lay::Leaf(ty) => {
+            if let Ty::Variant(id) = ty {
+                walk.visit(variant_node(*id, walk.layout_count))?;
+            }
+            walk.of_ty(*ty)?
+        }
+        Lay::Struct(id) => {
+            walk.visit(id.index() as usize)?;
+            walk.laid_out_layout(*id)?
+        }
+        // `innermost` never stops at an array.
+        Lay::Array { .. } | Lay::Unaligned(_) => return Err(LayoutError::Overflow),
+    };
+    let size = times
+        .and_then(|times| one.size.checked_mul(times))
+        .ok_or(LayoutError::Overflow)?;
+    let align = if lay.is_unaligned() { 1 } else { one.align };
+    Ok(SizeAlign::new(size, align))
+}
+
 /// One scalar of a constant as it sits in read-only static data.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Scalar {
@@ -926,6 +954,36 @@ mod tests {
         });
         assert_eq!(
             Layouts::new(&program, Target::X8664Linux),
+            Err(LayoutError::Overflow)
+        );
+    }
+
+    #[test]
+    fn a_lay_alone_reads_only_what_it_holds() {
+        let mut program = Program::new();
+        program.layouts.push(StructDef {
+            name: "Huge".to_string(),
+            fields: vec![Lay::array(Lay::Leaf(Ty::I64), u64::MAX / 4)],
+        });
+        program.layouts.push(StructDef {
+            name: "Pair".to_string(),
+            fields: vec![Lay::Leaf(Ty::I64), Lay::Leaf(Ty::I8)],
+        });
+        let target = Target::X8664Linux;
+        let pair = Lay::array(Lay::Struct(LayoutId::new(1)), 2);
+        assert_eq!(
+            lay_alone(&program, target, &pair),
+            Ok(SizeAlign::new(32, 8))
+        );
+        let huge = Lay::Struct(LayoutId::new(0));
+        assert_eq!(
+            lay_alone(&program, target, &huge),
+            Err(LayoutError::Overflow)
+        );
+        // `2^61` words are `2^64` bytes: one past the largest size.
+        let words = Lay::array(Lay::Leaf(Ty::I64), 1 << 61);
+        assert_eq!(
+            lay_alone(&program, target, &words),
             Err(LayoutError::Overflow)
         );
     }

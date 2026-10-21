@@ -1,0 +1,37 @@
+// What the constructors say of the equations in scope is read until it
+// gives nothing new (lang.md 3.2), within the limit of the steps.
+
+(Nat, Eq, Le, List) = std.prelude;
+
+// `n` zeros, and then `x`.
+wrap = function (n: Nat, x: u64) -> List(u64) {
+    match n {
+        .Zero { .Cons(x, .Nil) }
+        .Succ(m) { .Cons(0, self(m, x)) }
+    }
+};
+
+// The equation that proves the goal is the 62nd taken apart.
+within_the_steps = function (
+    a: u64,
+    b: u64,
+    same: Eq(List.Cons(0, wrap(60, a)), List.Cons(0, wrap(60, b))),
+) -> Eq(a, b) {
+    _
+};
+
+// Each equation of tails makes two more lists equal in the closure: six
+// rounds of it reach the heads.
+through_the_closure = function (
+    x: List(u64), y1: List(u64), z1: List(u64), y2: List(u64), z2: List(u64),
+    y3: List(u64), z3: List(u64), y4: List(u64), z4: List(u64), y5: List(u64),
+    z5: List(u64), a: u64, b: u64,
+    h0: Eq(x, .Cons(0, y1)), k0: Eq(x, .Cons(0, z1)),
+    h1: Eq(y1, .Cons(0, y2)), k1: Eq(z1, .Cons(0, z2)),
+    h2: Eq(y2, .Cons(0, y3)), k2: Eq(z2, .Cons(0, z3)),
+    h3: Eq(y3, .Cons(0, y4)), k3: Eq(z3, .Cons(0, z4)),
+    h4: Eq(y4, .Cons(0, y5)), k4: Eq(z4, .Cons(0, z5)),
+    h5: Eq(y5, .Cons(a, .Nil)), k5: Eq(z5, .Cons(b, .Nil)),
+) -> (same: Eq(a, b), below: Le(nat(a), nat(b))) {
+    (_, _)
+};

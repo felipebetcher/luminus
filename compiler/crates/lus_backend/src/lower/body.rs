@@ -218,6 +218,7 @@ fn lower_walk(
     externs.set_target(target);
     let mut leaves = Leaves::new();
     leaves.declare_types(cx);
+    leaves.set_target(target);
     let first = main.or_else(|| roots.first().copied());
     let mut lowering = Lowering {
         cx,

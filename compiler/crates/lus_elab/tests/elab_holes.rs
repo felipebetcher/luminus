@@ -147,9 +147,15 @@ fn shown(value: &Data) -> String {
     }
 }
 
-/// One source of a test, elaborated against the real library. The holes the
-/// library itself has are left out: a test reads its own.
+/// One source of a test, elaborated against the real library, with a
+/// report of every hole. The holes the library itself has are left out: a
+/// test reads its own.
 fn run(text: &str) -> Out {
+    run_reporting(text, true)
+}
+
+/// The same, with the report of every hole asked or not.
+fn run_reporting(text: &str, reports: bool) -> Out {
     let from = library_decided();
     lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
@@ -162,7 +168,11 @@ fn run(text: &str) -> Out {
         let mut session = load(&files, &[("std".to_string(), library)], &[path]);
         collect(&mut session);
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
-        let mut elaboration = top::elaborate(&session);
+        let mut elaboration = top::elaborate_with(&session, |ctx| {
+            if reports {
+                ctx.report_holes();
+            }
+        });
         diagnostics.extend(elaboration.diagnostics().iter().cloned());
         let module = session.modules().iter().find(|module| {
             session
@@ -873,6 +883,48 @@ pub probe = function (a: Nat, b: Nat) -> u64 {{
     );
 }
 
+/// With no report asked, a hole that is decided is not written out, and
+/// one that is not is written out as a report writes it: the same goal,
+/// hypotheses and error.
+#[test]
+fn a_hole_is_written_out_without_a_report_only_when_it_is_not_decided() {
+    let source = format!(
+        "{A_DECISION}
+pub good = function (a: Nat, b: Nat) -> u64 {{
+    .Yes = decide_le(a = a, b = b) else {{ .No {{ 0 }} }};
+    lemma(a = a, b = b)
+}};
+
+pub probe = function (a: Nat, b: Nat) -> u64 {{
+    .Yes = decide_le(a = a, b = b) else {{ .No {{ 0 }} }};
+    lemma(a = b, b = a)
+}};
+"
+    );
+    let reported = run_reporting(&source, true);
+    let quiet = run_reporting(&source, false);
+    assert_eq!(reported.holes.len(), 2, "{:#?}", reported.holes);
+    assert_eq!(quiet.holes.len(), 2, "{:#?}", quiet.holes);
+    assert_eq!(reported.diagnostics, quiet.diagnostics);
+    let (Some(decided), Some(failed)) = (quiet.holes.first(), quiet.holes.get(1)) else {
+        panic!("two holes");
+    };
+    assert!(decided.failed.is_none(), "{decided:#?}");
+    assert_eq!(decided.goal, "");
+    assert!(decided.hypotheses.is_empty(), "{decided:#?}");
+    assert!(failed.failed.is_some(), "{failed:#?}");
+    let Some(written) = reported.holes.get(1) else {
+        panic!("two holes");
+    };
+    assert_eq!(failed.goal, written.goal);
+    assert_eq!(failed.hypotheses, written.hypotheses);
+    assert_eq!(failed.failed, written.failed);
+    assert_ne!(
+        reported.holes.first().map(|hole| hole.goal.as_str()),
+        Some("")
+    );
+}
+
 #[test]
 fn an_equality_hole_that_fails_lists_a_fact_with_no_name_by_its_origin() {
     // LUS3002 lists the facts in scope the same way (`lang.md` 3.1).
@@ -1141,13 +1193,31 @@ pub use_it = function (
 // ---- what a limit leaves out (lang.md 3.1) ----------------------------------
 
 #[test]
-fn a_hole_that_read_only_the_first_hypotheses_says_so() {
-    // A scope larger than the limit is read up to it. That can only fail to
-    // prove a goal, never prove one that does not hold, but the
-    // counterexample it leaves may satisfy fewer hypotheses than the scope
-    // really has, so the error names the limit.
+fn a_hole_reads_every_hypothesis_of_its_scope() {
+    // Every hypothesis in scope is read, however many there are
+    // (`lang.md` 3.1): the one that decides the goal comes after three
+    // hundred that say nothing of it.
     let mut binders = String::new();
-    for at in 0..140 {
+    for at in 0..300 {
+        binders.push_str(&format!(", h{at}: Le(a, a)"));
+    }
+    let out = run(&format!(
+        "{LE}
+pub use_it = function (a: Nat, b: Nat{binders}, known: Le(a, b)) -> u64 {{
+    lemma(a = a, b = b)
+}};
+"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+}
+
+#[test]
+fn a_hole_with_every_hypothesis_read_has_no_note() {
+    // A counterexample over a large scope satisfies every hypothesis of it,
+    // so the error has nothing to say of a limit.
+    let mut binders = String::new();
+    for at in 0..300 {
         binders.push_str(&format!(", h{at}: Le(a, a)"));
     }
     let out = run(&format!(
@@ -1158,20 +1228,15 @@ pub use_it = function (a: Nat, b: Nat{binders}) -> u64 {{
 "
     ));
     assert_eq!(out.only().code.to_string(), "LUS3001");
-    assert!(
-        out.notes()
-            .iter()
-            .any(|note| note.contains("after the 128th were not read")),
-        "{:?}",
-        out.notes()
-    );
+    assert!(out.notes().is_empty(), "{:?}", out.notes());
 }
 
 #[test]
-fn a_hole_that_did_not_look_deep_enough_into_a_record_says_so() {
-    // A path is read three fields deep: `lang.md` 2.10 names the paths, and
-    // nothing real goes deeper. So a proof under a fourth field is no
-    // hypothesis, and the error says which fields were left out.
+fn a_hole_that_did_not_look_deep_enough_into_a_record_is_not_decided() {
+    // A path is read three fields deep (`lang.md` 3.1), so a proof under a
+    // fourth field is no hypothesis. The limit may have cut what decides
+    // the goal, so the hole is LUS9002 with no counterexample, and the note
+    // says which fields were left out.
     let out = run(&format!(
         "{LE}
 pub Four = type (limit: Nat) {{ pub Four(fits: Le(0, limit)) }};
@@ -1184,7 +1249,15 @@ pub use_it = function (limit: Nat, box: One(limit)) -> u64 {{
 }};
 "
     ));
-    assert_eq!(out.only().code.to_string(), "LUS3001");
+    assert_eq!(out.only().code.to_string(), "LUS9002");
+    assert!(
+        !out.only()
+            .data
+            .iter()
+            .any(|(name, _)| *name == "counterexample"),
+        "{:?}",
+        out.only().data
+    );
     assert!(
         out.notes().iter().any(|note| note.contains("fields deep")),
         "{:?}",
@@ -1223,7 +1296,7 @@ fn every_hole_of_the_binary_search_loop_is_decided() {
             .iter()
             .find(|module| session.path_of(module.id).ends_with("binary_search.lus"))
             .map(|module| module.file);
-        let mut elaboration = top::elaborate(&session);
+        let mut elaboration = top::elaborate_with(&session, |ctx| ctx.report_holes());
         let holes = holes::reported(elaboration.ctx_mut());
         holes
             .into_iter()

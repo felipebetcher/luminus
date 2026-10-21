@@ -6,9 +6,14 @@
 //! one block share most of them, so what the decision reads of a binder or
 //! of a hypothesis is kept here and read once.
 //!
-//! What is kept here is what a decision makes of the type of a hypothesis:
-//! its text, and whether it holds a read of a content. It is kept by the
-//! local the hypothesis is, and only for a type that holds no unknown. It
+//! What is kept here is what a decision makes of a hypothesis: the text of
+//! its type, whether that holds a read of a content, and its proof written
+//! with every solution, by the local the hypothesis is. Then the reading of
+//! the first hypotheses of the last scope as a problem of 3.1: the holes of
+//! a body stand under the same first hypotheses and more after them, so the
+//! next hole reads only what is new. And the components of those problems
+//! that a search found to have a solution, which the next hole does not
+//! search again. Only what holds no unknown is kept. It
 //! is right while the solutions it was read under stand, so it is dropped
 //! whole when a solution is taken back and when the context goes back to a
 //! checkpoint. What is read while a `match` branch defines a variable is
@@ -18,8 +23,15 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
+use lus_core::arith::problem::Problem;
+use lus_core::arith::translate::Kept;
 use lus_core::eval::Cx;
+use lus_core::ids::{Lvl, TermId};
+use lus_decide::omega::{Decision, Solved, decide_remembering, decide_within};
+
+use crate::tokens::FactKept;
 
 /// What was read of the scope of the holes decided so far.
 #[derive(Default)]
@@ -29,6 +41,20 @@ pub struct Reads {
     taken_back: Cell<u64>,
     /// What was read of a hypothesis, by the local it is.
     facts: RefCell<BTreeMap<u64, FactRead>>,
+    /// The reading of the first hypotheses of the last hole.
+    reading: RefCell<Option<Reading>>,
+    /// The components of the problems of 3.1 that a search found to have a
+    /// solution, by what they state.
+    solved: RefCell<Solved>,
+}
+
+/// The reading of the first hypotheses of a hole as a problem of 3.1.
+struct Reading {
+    /// The depth it was read at.
+    depth: Lvl,
+    /// Each hypothesis it read, by its local and the term of its proof.
+    first: Vec<(u64, TermId)>,
+    kept: Kept,
 }
 
 /// What the decision read of one hypothesis.
@@ -38,12 +64,27 @@ pub(crate) struct FactRead {
     pub shown: Option<String>,
     /// Whether its type holds no read of a content, when that was asked.
     pub no_read: Option<bool>,
+    /// Its proof written with every solution, once that and its type hold
+    /// no unknown: what it was written from and under how many binders.
+    proof: Option<(Rc<FactKept>, Lvl, TermId)>,
 }
 
 impl Reads {
     /// Forgets everything.
     pub fn clear(&self) {
         self.facts.borrow_mut().clear();
+        self.reading.replace(None);
+        self.solved.borrow_mut().clear();
+    }
+
+    /// Decides a problem of 3.1 as [`decide_within`] does, and searches no
+    /// component that an earlier search found to have a solution
+    /// (`lang.md` 3.1: each component is decided alone).
+    pub(crate) fn decide(&self, problem: &Problem, goal: &[u32], budget: u64) -> Decision {
+        match self.solved.try_borrow_mut() {
+            Ok(mut solved) => decide_remembering(problem, goal, budget, &mut solved),
+            Err(_) => decide_within(problem, goal, budget),
+        }
     }
 
     /// Whether what is kept may be read and added to where the decision
@@ -66,5 +107,54 @@ impl Reads {
     /// Keeps what was read of the hypothesis a local is.
     pub(crate) fn keep_fact(&self, local: u64, keep: impl FnOnce(&mut FactRead)) {
         keep(self.facts.borrow_mut().entry(local).or_default());
+    }
+
+    /// The proof of a hypothesis written with every solution under `arity`
+    /// binders, when it was kept from these values.
+    pub(crate) fn proof(&self, fact: &Rc<FactKept>, arity: Lvl) -> Option<TermId> {
+        let facts = self.facts.borrow();
+        let (from, under, term) = facts.get(&fact.local)?.proof.as_ref()?;
+        (Rc::ptr_eq(from, fact) && *under == arity).then_some(*term)
+    }
+
+    /// Keeps the proof of a hypothesis written with every solution under
+    /// `arity` binders. It holds no unknown, so no later solution changes
+    /// it.
+    pub(crate) fn keep_proof(&self, fact: &Rc<FactKept>, arity: Lvl, term: TermId) {
+        self.keep_fact(fact.local, |read| {
+            read.proof = Some((Rc::clone(fact), arity, term));
+        });
+    }
+
+    /// The kept reading of the hypotheses that `first` begins with, read at
+    /// `depth`: the reading of the last hole, cut back to the hypotheses the
+    /// two share at their start. A hypothesis is the same one when its
+    /// local and the term of its proof are: that term is written once for
+    /// the values kept with the local.
+    pub(crate) fn reading(&self, depth: Lvl, first: &[(u64, TermId)]) -> Kept {
+        let Some(Reading {
+            depth: at,
+            first: read,
+            mut kept,
+        }) = self.reading.take()
+        else {
+            return Kept::default();
+        };
+        if at != depth {
+            return Kept::default();
+        }
+        let shared = read
+            .iter()
+            .zip(first)
+            .take_while(|(one, other)| one == other)
+            .count();
+        kept.truncate(shared);
+        kept
+    }
+
+    /// Keeps the reading of the first hypotheses of a hole for the next.
+    pub(crate) fn keep_reading(&self, depth: Lvl, mut first: Vec<(u64, TermId)>, kept: Kept) {
+        first.truncate(kept.read());
+        self.reading.replace(Some(Reading { depth, first, kept }));
     }
 }

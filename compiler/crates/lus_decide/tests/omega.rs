@@ -16,7 +16,7 @@ use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::arith::problem::{Guarded, Problem};
 use lus_core::arith::rational::Rational;
 use lus_core::nat::BigUint;
-use lus_decide::omega::{Decision, decide};
+use lus_decide::omega::{BUDGET, Decision, Solved, decide, decide_remembering};
 
 // ---- writing a problem down -------------------------------------------------
 
@@ -455,6 +455,48 @@ fn hypotheses_that_share_no_unknown_are_read_on_their_own() {
         ..Problem::new()
     };
     proved(&problem);
+}
+
+#[test]
+fn a_component_found_to_have_a_solution_is_not_searched_again() {
+    // The goal `a <= b` does not hold; beside it, `c <= d <= c + 5` and
+    // `c <= 7` share no unknown with it and have a solution. The search
+    // keeps that component, and the answer is the one a search with
+    // nothing kept gives.
+    let goal_and_one = vec![
+        lin(0, &[(0, -1), (1, 1)]),
+        lin(0, &[(2, -1), (3, 1)]),
+        lin(5, &[(2, 1), (3, -1)]),
+        lin(7, &[(2, -1)]),
+    ];
+    let problem = Problem {
+        unknowns: 4,
+        facts: goal_and_one.clone(),
+        ..Problem::new()
+    };
+    let mut solved = Solved::default();
+    let first = decide_remembering(&problem, &[0], BUDGET, &mut solved);
+    assert_eq!(first, decide(&problem, &[0]));
+    assert!(matches!(first, Decision::Counterexample(_)), "{first:?}");
+    assert_eq!(solved.len(), 1);
+    // A later hole: the same component, and a contradiction in a third one,
+    // `e <= f` and `f < e`. The kept component has more facts, so its turn
+    // comes first and it is not searched; the contradiction still proves
+    // the goal.
+    let mut facts = goal_and_one;
+    facts.extend([lin(0, &[(4, -1), (5, 1)]), lin(-1, &[(4, 1), (5, -1)])]);
+    let later = Problem {
+        unknowns: 6,
+        facts,
+        ..Problem::new()
+    };
+    let again = decide_remembering(&later, &[0], BUDGET, &mut solved);
+    assert_eq!(again, decide(&later, &[0]));
+    match again {
+        Decision::Proved(certificate) => assert_eq!(check(&later, &certificate), Ok(())),
+        other => panic!("expected a proof, found {other:?}"),
+    }
+    assert_eq!(solved.len(), 1);
 }
 
 // ---- a chain of `sub` ---------------------------------------------------------

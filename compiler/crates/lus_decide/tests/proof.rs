@@ -648,6 +648,42 @@ fn a_variable_and_a_number_are_each_a_leaf_of_their_own() {
     assert!(matches!(closure.shape(literal), Some(Shape::Const(_))));
 }
 
+/// A head is found by conversion whatever it is filed under: read as
+/// written, a constant defined as a constructor is a head of its own kind,
+/// and is still the constructor (`lang.md` 3.2).
+#[test]
+fn a_constant_read_as_written_is_the_constructor_it_is_defined_as() {
+    // Nat = type Nat { zero }; nothing = zero;
+    let mut b = Builder::new();
+    let nat_con = b.declare_type("Nat", &[], &[]);
+    let zero = b.declare_ctor(nat_con, "zero", &[], &[]);
+    let nat = b.type_con(nat_con);
+    let body = b.add(Term::Ctor(zero));
+    let nothing = b.define("nothing", nat, body);
+    let mut cx = b.take_cx();
+    let mut levels = LevelGraph::new();
+    let mut locals = Locals::new();
+    let mut closure = Closure::new();
+    let mut terms = Terms::folded();
+    let mut node = |cx: &mut Cx, term: Term| {
+        let term = cx.store_mut().add(term, Origin::CHECKER);
+        let value = eval(cx, locals.env(), term).expect("a value");
+        curry(
+            cx,
+            &mut levels,
+            &mut locals,
+            &mut closure,
+            &mut terms,
+            &value,
+            Lvl(0),
+        )
+        .expect("the value goes into the table")
+    };
+    let written = node(&mut cx, Term::Ctor(zero));
+    let constant = node(&mut cx, Term::Global(nothing));
+    assert_eq!(written, constant);
+}
+
 #[test]
 fn a_successor_of_zero_and_the_number_one_are_one_node() {
     let mut fixture = Fixture::new();

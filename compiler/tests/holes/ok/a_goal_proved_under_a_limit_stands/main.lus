@@ -1,0 +1,38 @@
+// A goal proved from what was read holds where a limit kept something else
+// from the reading: a proof from fewer facts is a proof (lang.md 3.1).
+
+(Nat, Eq, Le, List) = std.prelude;
+
+pub Four = type (limit: Nat) { pub Four(fits: Le(5, limit)) };
+pub Three = type (limit: Nat) { pub Three(down: Four(limit)) };
+pub Two = type (limit: Nat) { pub Two(down: Three(limit)) };
+pub One = type (limit: Nat) { pub One(down: Two(limit)) };
+
+// `box` holds a fact past three fields, and `known` says the same.
+past_the_fields = function (limit: Nat, box: One(limit), known: Le(5, limit)) -> Le(5, limit) {
+    _
+};
+
+count = function (n: Nat) -> Nat {
+    match n {
+        .Zero { .Zero }
+        .Succ(m) { .Succ(self(m)) }
+    }
+};
+
+deep = function (items: List(u64)) -> Nat {
+    match items {
+        .Nil { .Zero }
+        .Cons(_, _) { count(20000) }
+    }
+};
+
+// `deep([1])` goes deeper than the checker goes, and `known` says enough of
+// it.
+past_the_depth = function (
+    items: List(u64),
+    same: Eq(items, [1]),
+    known: Le(20000, deep(items)),
+) -> Le(19999, deep(items)) {
+    _
+};
