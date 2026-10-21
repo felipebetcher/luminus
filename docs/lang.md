@@ -6774,7 +6774,10 @@ what the statement fixes. One that still mentions it there is "cannot infer"
 (LUS2002). A call that is bound in front of its statement is a statement of
 its own there (section 2.7): its requests are asked for the last time right
 after it. In one call the requests that exactly one candidate answers are
-taken first, and the others are asked again after them.
+taken first, and the others are asked again after them. A request of a
+fixed part whose address chose one token, held at more, is one of the
+first: it takes its part there, before a request of the call at a field
+or at a cell of that token cuts it.
 
 **What a request takes.** A token whose type has a part is taken by part:
 
@@ -6792,7 +6795,8 @@ taken first, and the others are asked again after them.
   what is left: two take a half each, and three take `1/2`, `1/4` and
   `1/4`.
 - Parts of one address in scope are joined when more is asked than one of
-  them has.
+  them has. Pieces cut from a part are a part too: they are mended into it
+  first (below), and then joined.
 - An access is split by part only when every token that its content holds
   has a part: the split asks `Splits(T)` (section 3.7). An access inside
   the content is split with it, so it has to split too: an `Access` to a

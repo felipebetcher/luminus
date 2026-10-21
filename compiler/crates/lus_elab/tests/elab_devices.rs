@@ -507,6 +507,41 @@ fn the_device_of_a_block_is_not_cut_outside_its_module() {
     assert!(!out.text.contains("the access to"), "{}", out.text);
 }
 
+/// One call asks a half of the `Device` of a register of a block and a half
+/// of the `Device` of the block, the register first. The request at the
+/// block takes its half first, and the register is cut from the other half,
+/// whatever the order of the binders. A request for the whole block after
+/// the call mends the half cut by field and joins it with the half that
+/// came back whole (`lang.md` 4.6).
+#[test]
+fn a_half_of_a_register_and_a_half_of_its_block_in_one_call() {
+    let out = passes(
+        "a_half_of_a_register_and_a_half_of_its_block_in_one_call",
+        "pub Block = type { Block(status: u64, data: u64) };\n\
+         pub extern BLOCK: Ref(Block);\n\
+         halves = function (one: Device(BLOCK.status.ref, 1/2), all: Device(BLOCK, 1/2))\n\
+         \x20   -> (one, all) {\n\
+         };\n\
+         reset = function (held: Device(BLOCK)) -> (held) {\n\
+         \x20   device.write(at = BLOCK, value = .Block(status = 0, data = 0));\n\
+         };\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   halves();\n\
+         \x20   reset();\n\
+         };\n",
+    );
+    assert!(
+        out.dump.contains("split_device(Block, BLOCK,"),
+        "{}",
+        out.dump
+    );
+    assert!(
+        out.dump.contains("join_device(Block, BLOCK,"),
+        "{}",
+        out.dump
+    );
+}
+
 // ---- the type a register is read at ---------------------------------------------
 
 /// The hardware gives any bits, so a register is read at a type of which
