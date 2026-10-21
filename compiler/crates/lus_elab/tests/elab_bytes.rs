@@ -407,6 +407,34 @@ fn a_write_over_bytes_cut_by_range_mends_them_and_forgets_them() {
     assert!(!out.dump.contains("as_value("), "{}", out.dump);
 }
 
+/// A write to the cell over bytes is a `write` too where no access to the
+/// cell is held, only the bytes, whole or cut into pieces: it reads no byte,
+/// so it owes no `Valid` of them (`lang.md` 4.6).
+#[test]
+fn a_write_to_the_cell_over_bytes_held_as_pieces_forgets_them() {
+    for cut in [
+        "",
+        "    (piece = low) = memory.slice(at = raw, from = 0, count = 4);\n\
+         \x20   (values = a) = fill(at = low);\n",
+    ] {
+        let out = agrees(&format!(
+            "memory = std.memory;\n\
+             pub again = function (raw: Ref(Array(Byte, size(u64))), cells: 0 Array(Byte, size(u64)),\n\
+             \x20                     aligned: Aligned(u64, raw), access: Access(raw, cells))\n\
+             \x20   -> (access: Access(bytes.value_at(raw, T = u64), 7)) {{\n\
+             {cut}\
+             \x20   cell = bytes.value_at(raw, T = u64);\n\
+             \x20   mut cell.deref = 7;\n\
+             }};\n"
+        ));
+        for call in ["as_uninit(", "write("] {
+            assert!(out.dump.contains(call), "{call} in\n{}", out.dump);
+        }
+        assert!(!out.dump.contains("as_value("), "{}", out.dump);
+        assert!(!out.dump.contains("= set("), "{}", out.dump);
+    }
+}
+
 /// Bytes held in two parts are joined before they are forgotten: what a
 /// cell holds is forgotten through the whole access, and `as_uninit` takes
 /// it whole (`lang.md` 4.6).

@@ -60,8 +60,6 @@ extern write : function (T: 1 Type, at: Ref(T), access: Access(T, at, Uninit(T),
 roles write(T implicit, at named, access found, value named)
 extern set : function (T: * Type, at: Ref(T), content: Content(T), access: Access(T, at, content, 1), value: T) -> (access'1: Access(T, at, Init(T, value), 1))
 roles set(T implicit, at named, content implicit, access found, value named)
-extern array_len : function (T: 1 Type, n: Nat, a: 0 Array(T, n)) -> Eq(Nat, length(Content(T), a), n)
-roles array_len(T implicit, n implicit, a positional)
 extern read_at : function (T: * Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n), part: Part, i: u64, inside: Lt(nat(W64, i), n), full: Full(T, content_at(T, cells, nat(W64, i))), access: Access(Array(T, n), at, Init(Array(T, n), cells), part)) -> (got: T, same: Eq(Content(T), Init(T, got), content_at(T, cells, nat(W64, i))), access'1: Access(Array(T, n), at, Init(Array(T, n), cells), part))
 roles read_at(T implicit, n implicit, at named, cells implicit, part implicit, i named, inside implicit, full implicit, access found)
 extern move_out_at : function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n), i: u64, inside: Lt(nat(W64, i), n), full: Full(T, content_at(T, cells, nat(W64, i))), access: Access(Array(T, n), at, Init(Array(T, n), cells), 1)) -> (got: T, same: Eq(Content(T), Init(T, got), content_at(T, cells, nat(W64, i))), access'1: Access(Array(T, n), at, Init(Array(T, n), update(T, cells, nat(W64, i), Uninit(T))), 1))

@@ -1,0 +1,62 @@
+// A Device of a block of registers gives the Device of one register, of a
+// range and of a field, as an access is cut, and is mended where the whole
+// is asked (lang.md 4.2 and 4.6). Each read and write is one volatile load
+// or store at the address of the piece (lang.md 5).
+//
+// `register_cut.c` defines the array and the block, and says what the
+// program left in them.
+
+(Host, puts) = std.effects;
+(Ref) = std.memory;
+memory = std.memory;
+device = std.device;
+(Device) = std.device;
+
+Block = type { Block(status: u32, data: u32) };
+
+extern REGS: Ref(Array(u32, 8));
+extern BLOCK: Ref(Block);
+
+// A read of a register and a read of the whole block in one statement: each
+// call is bound in front in turn, so the cut is made for the first and the
+// mend for the second (lang.md 2.7).
+both = function (held: Device(BLOCK)) -> (status: u32, all: Block, held) {
+    (status = device.read(at = BLOCK.status.ref).got, all = device.read(at = BLOCK).got)
+};
+
+main = function (host: Host) -> (host) {
+    fourth = device.read(at = REGS[3].ref).got;
+    (piece) = memory.slice(at = REGS, from = 2, count = 4);
+    middle = device.read(at = piece).got;
+    device.write(at = REGS[5].ref, value = 50);
+    whole = device.read(at = REGS).got;
+    device.write(at = REGS, value = [1, 2, 3, 4, 5, 6, 7, 8]);
+    status = device.read(at = BLOCK.status.ref).got;
+    device.write(at = BLOCK, value = .Block(status, data = 40));
+    device.write(at = BLOCK.status.ref, value = 6);
+    (status = again, all) = both();
+    match fourth == 13 {
+        .Yes { puts(text = "the fourth register starts at 13"); }
+        .No { puts(text = "the fourth register starts at something else"); }
+    };
+    match middle[1] == 13 {
+        .Yes { puts(text = "the range from the third holds the fourth"); }
+        .No { puts(text = "the range from the third holds something else"); }
+    };
+    match whole[5] == 50 {
+        .Yes { puts(text = "the sixth register is 50"); }
+        .No { puts(text = "the sixth register is something else"); }
+    };
+    match status == 5 {
+        .Yes { puts(text = "the status starts at 5"); }
+        .No { puts(text = "the status starts at something else"); }
+    };
+    match again == 6 {
+        .Yes { puts(text = "the status is 6"); }
+        .No { puts(text = "the status is something else"); }
+    };
+    match all.data == 40 {
+        .Yes { puts(text = "the data is 40"); }
+        .No { puts(text = "the data is something else"); }
+    };
+};
