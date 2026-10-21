@@ -691,7 +691,7 @@ struct Named {
     /// The variable or the constant.
     base: Value,
     /// The projections on it.
-    spine: Vec<Elim>,
+    spine: Few<Elim>,
     /// Its type, where it is known.
     ty: Option<Value>,
 }
@@ -734,7 +734,7 @@ fn held_by_name_at(
                 return Ok(None);
             }
             return Ok(Some(Named {
-                base: Value::new(ValueKind::Global(*id, Vec::new())),
+                base: Value::new(ValueKind::Global(*id, Few::new())),
                 spine: spine.clone(),
                 ty: Some(ty),
             }));
