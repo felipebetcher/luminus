@@ -6780,7 +6780,10 @@ what the statement fixes. One that still mentions it there is "cannot infer"
 (LUS2002). A call that is bound in front of its statement is a statement of
 its own there (section 2.7): its requests are asked for the last time right
 after it. In one call the requests that exactly one candidate answers are
-taken first, and the others are asked again after them.
+taken first, and the others are asked again after them. A request of a
+fixed part whose address chose one token, held at more, is one of the
+first: it takes its part there, before a request of the call at a field
+or at a cell of that token cuts it.
 
 **What a request takes.** A token whose type has a part is taken by part:
 
@@ -6798,7 +6801,8 @@ taken first, and the others are asked again after them.
   what is left: two take a half each, and three take `1/2`, `1/4` and
   `1/4`.
 - Parts of one address in scope are joined when more is asked than one of
-  them has.
+  them has. Pieces cut from a part are a part too: they are mended into it
+  first (below), and then joined.
 - An access is split by part only when every token that its content holds
   has a part: the split asks `Splits(T)` (section 3.7). An access inside
   the content is split with it, so it has to split too: an `Access` to a
@@ -7294,6 +7298,11 @@ the end of the statement or by its value, the move is written after those
 calls, where the tokens they gave back are in scope: `(got = peek(at =
 p.a.ref).got)` as the value of a function that gives `whole` back cuts the
 access to `p` for `peek`, and mends it after `peek` gave its piece back.
+A call bound in front is a statement of its own (section 2.7), so a move
+that one of its requests asks is written in front of it, after the calls
+bound before it that gave a token: `(one = peek(at = p.a.ref).got, all =
+peek_all(at = p).got)` cuts the access to `p` in front of `peek`, and
+mends it in front of `peek_all`.
 
 The checker writes at most 64 moves in front of one statement. It is a
 limit of the compiler, not of the language. A request that is not answered
@@ -9604,7 +9613,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4019 | an access is not whole | The address, the part that is asked, and where each part went: "`data` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 8". The cell of a local whose access is not whole at its `}`. A content that is cut below 1 and holds a token with no part, and a split by part of an access whose type does not split: "the content holds a `Prophecy`" (sections 2.10, 3.7 and 4.6). Any other token that has a part and is asked whole: `unshare` asks the whole `Seen` (section 4.10). An empty cell taken as its bytes, or empty bytes taken as the cell, below part 1 (section 4.6). |
 | LUS4020 | several tokens answer a request | The request and the candidates that answer it. The call names the one it means: `access = mine`. |
 | LUS4021 | a call that takes or gives a value used once stands where nothing is counted | The call, and where it stands: a type, a binding written `0`, an erased function, the value of a top-level definition (section 2.2). A call through a function value that is not known is the same, unless the value is held at `0` and its type neither takes nor gives a value used once. So is a call of an action that runs in the body of a tracked function (rule 6 of 1.3). |
-| LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6), and so is a path to a field of a record in a cell outside that module. |
+| LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6), and so is a path to a field of a record in a cell outside that module. So is a cut or a mend by field of a `Device` there (section 4.6). The message names the token it is about: "the access to `p`", or "the `Device` of `p`" for a `Device`. |
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, a binding with a pattern that one constructor fits, a list literal, `x.ref` of a local and the address of a field are not refused. A machine operation in an argument of the instruction is a call that runs (section 4.8). |
 | LUS4025 | a mask or an open invariant is stored | The type of a field of a `type` that mentions a `Mask`, a `RootMask`, an `Above` or an `Opened`. A hole of `NoMask(S)` that fails, as the one `spawn` owes of its state, `invariant.create` of its content and `trade.make` of its kept part: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
