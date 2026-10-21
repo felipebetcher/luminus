@@ -31,6 +31,13 @@ the entry. Where the split into claims is unclear, the reading is given.
   refuses for a content with a `Host`, `Own`, `Cell`, …; so it is a basic
   fact. The model proves it (`frozen.v`).
 
+- **L564b**, a bound call quoted and evaluated again is a new value
+  (`quote_bound` and the renamer give a fresh `LetId`): 1.3 rule 6, such a
+  call stands in code only and never in a type, and the kernel makes a new
+  placeholder at each evaluation (`eval.rs`, `new_value`). So the core
+  agrees with the kernel; keeping the identity would equate what the
+  kernel keeps apart (settled with data #241).
+
 ## Closed
 
 - **L224f**, `cong` over a bare list under `Init(Array, x)`: 1b99906a,
@@ -99,10 +106,6 @@ the entry. Where the split into claims is unclear, the reading is given.
   when a member's forward declaration comes before the late action's;
   LUS9003, and passes with the two declarations swapped.
   `lus_elab/src/top.rs`, `note_late_action`.
-- **L564b**, to data #241, copied to elab #239: a bound call quoted and
-  evaluated again is a new value (`quote_bound` and the renamer give a
-  fresh `LetId`, `conv` compares ids). Latent: no source program reaches
-  it.
 
 ## Found on the way, sent
 
