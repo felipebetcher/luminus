@@ -12,4 +12,9 @@ workspace = true
 lus_diag = { workspace = true }
 
 [dev-dependencies]
+libtest-mimic = { workspace = true }
 lus_testkit = { workspace = true }
+
+[[test]]
+name = "corpus"
+harness = false
