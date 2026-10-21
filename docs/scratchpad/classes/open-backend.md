@@ -26,13 +26,15 @@ Group C: addresses, memory, statements and loops in `lus_elab`. Loops
 - An erased-function binder read by its mark (from model): an array there
   was no list (LUS2001), and a local array was made a cell (LUS4018).
   Closed by a7d934d0.
+- L456k, `Not(Eq)` of two addresses: closed by 4c811417. A goal a call
+  leaves out, such as a result field `apart: Not(Eq(a, b))`, was decided
+  after the call had taken both tokens, so no pair was read; it now reads
+  the pair before the tokens are taken (4.6).
+- L663a, a write over bytes held as pieces: closed by 2e09446a. A write to
+  a cell whose bytes are held, whole or as pieces, is a `write` (4.6); it
+  picked `set` unless an access sat exactly at `bytes_of`.
 
 ## Open
 
-- L456k, `Not(Eq)` of two addresses: reproduces. Two whole accesses do
-  not give `Not(Eq(a, b))` at a hole whose goal names both addresses
-  (LUS3002), against 4.6. Being fixed.
-- L663a, a write over bytes held as pieces picks `set` and can fail
-  `Valid`. Being checked and fixed.
 - L1077a, a `Device` cut by range: being built.
 - L1077c, LUS4022 of a `Device` says "the access to": being fixed.
