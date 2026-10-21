@@ -428,6 +428,60 @@ fn an_instruction_over_a_cell_that_is_not_listed_is_refused() {
     both_refuse_the_instruction(&around_a_load(".Cons(other, .Nil)"));
 }
 
+/// A function `read` that holds two `.Sequential` invariants open, the
+/// outer one over `cell` and `other` and the inner one over `cell` alone,
+/// around one `seq_load` of `at`.
+fn under_two_sequential(at: &str) -> String {
+    format!(
+        "read = function (other: u64, {}, inner: Name, deep: Nat,\n\
+         \x20   narrow: Invariant(inner, .Sequential(.Cons(cell, .Nil)), deep))\n\
+         \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (inside = more, opened = second, mask = lower) = open(handle = narrow, mask = low);\n\
+         \x20   (value = found, inside = after) = seq_load(at = {at}, inside = held);\n\
+         \x20   (mask = mid) = close(handle = narrow, opened = second, inside = more, mask = lower);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = mid);\n\
+         \x20   (value = found, mask = back)\n\
+         }};\n",
+        binders(".Sequential(.Cons(cell, .Cons(other, .Nil)))")
+    )
+}
+
+/// Where two `.Sequential` invariants are open, one inside the other, the
+/// instruction is at an address that each of them lists (`lang.md` 4.8):
+/// `cell`, which both list, stands, and `other`, which the inner one does
+/// not list, is refused.
+#[test]
+fn under_two_sequential_invariants_the_cell_is_one_both_list() {
+    both_accept(&under_two_sequential("cell"));
+    both_refuse_the_instruction(&under_two_sequential("other"));
+}
+
+/// Two `.Sequential` invariants open one inside the other share one count
+/// of instructions (`lang.md` 4.8): the `seq_load` under the outer one
+/// alone is the one instruction of both, and the `seq_store` under the two
+/// is a second.
+#[test]
+fn two_sequential_invariants_one_inside_the_other_share_the_count() {
+    both_refuse(
+        "read",
+        &format!(
+            "read = function ({}, inner: Name, deep: Nat,\n\
+             \x20   narrow: Invariant(inner, .Sequential(.Cons(cell, .Nil)), deep))\n\
+             \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
+             \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+             \x20   (value = found, inside = read) = seq_load(at = cell, inside = held);\n\
+             \x20   (inside = more, opened = second, mask = lower) = open(handle = narrow, mask = low);\n\
+             \x20   (inside = after) = seq_store(at = cell, value = found, inside = read);\n\
+             \x20   (mask = mid) = close(handle = narrow, opened = second, inside = more, mask = lower);\n\
+             \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = mid);\n\
+             \x20   (value = found, mask = back)\n\
+             }};\n",
+            binders(".Sequential(.Cons(cell, .Nil))")
+        ),
+    );
+}
+
 #[test]
 fn an_atomic_invariant_admits_an_instruction_over_a_sequential_cell() {
     both_accept(&around(
