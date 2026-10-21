@@ -70,3 +70,50 @@ shares are of widths.lus under callgrind, inclusive:
   of the program, through forcing and quoting (`unify::mentioned_metas`
   4.0%, `Ctx::rename` 2.5%, `call::Binders::under` 2.8%). That is the
   design of unknowns over the whole scope, in `lus_core` eval.
+
+## Language work of left.md (paused)
+
+Branch `classes-51pr6c`. Every commit below is on it, merged, built and
+formatted. The suite over the merged tree (T2: `cargo nextest run -p
+lus_elab -p lus_kernel -p lus_cli`, with clippy) has not run yet: it is the
+first thing to do on resuming, before feeding elab. Each piece passed its
+own tests where it was written, except where said.
+
+Closed:
+- left.md:82, the counter's join, plus `Law` kinds (left.md:34, :56, :64)
+  and hints in 3.2 (left.md:63): 7ecb69c, text only.
+- left.md:62, stale comments and the two empty lists of waiting cases in
+  `lus_cli/tests/elab_fail.rs`: 6222502.
+- left.md:22 and :79, a hole in a `type` in a block: 1d20269. Decided at
+  the end of the `type`, and what its solution reads is a parameter
+  (lang.md 2.4, 3.1 "When", rationale 2.4). Agreed with elab. Tests:
+  `elab_holes_of_a_type_in_a_block.rs`. compiler.md keeps one narrow
+  LUS9001: a decided term that names a captured local directly.
+- left.md:61, array terms in the rewrite of an `as` branch: 59ba786
+  (`elab_as_arrays.rs`).
+- left.md:20 and :21: 426bbf9. Neither site is reachable from a program
+  the parser accepts (the parser takes only a path after `mut`, and a
+  pattern binding has no type). Both are LUS9003 now. Test:
+  `tests/syntax/fail/mark_on_a_pattern_binding.lus`. Its `lus_cli` suite
+  was not run again after the snapshot was recorded.
+- L640, the stale unknown behind `clone`'s LUS9003: 22462cb, a test in
+  `elab_tokens_stakes.rs` that fails with LUS9003 without 9362d27.
+- L657c, two nested sequential invariants: 3a1bd54 (`elab_sequential.rs`)
+  and 496df89 (new `lus_kernel/tests/nested_invariants.rs`, agreed with
+  kernel). The kernel agrees with lang.md 4.8 on both sides.
+
+In progress:
+- left.md:16 and :19, the LUS9001 of what no statement stands in front of
+  and of the address of a local with no cell: a9013e4. It binds what a
+  list literal runs in front of its statement, makes the local an
+  operator binds a cell where `.ref` is taken, and refuses a path through
+  an address in an erased position with LUS2011. It removes both bullets
+  from compiler.md, except the address of an element in an erased
+  position, which stays LUS9001 and names `at_cell`. The work stopped
+  before its report, so which tests it ran is not known. Next: run
+  `elab_bound_in_front.rs` and the fixture
+  `a_path_in_a_type_through_an_address_held_in_memory`, and read the
+  diffs of `memory.rs`, `call.rs`, `hoist.rs` and `static_table.rir`
+  (loops adds `hoist::tail_point_of` there too), then T2.
+
+Moved by elab to layout: L148b, L1123d, the split-read LUS4005.
