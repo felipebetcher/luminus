@@ -2235,11 +2235,17 @@ pub fn hole_type(
     let Some(result) = result_type(kernel, id, args)? else {
         return Ok(None);
     };
-    Ok(match hole {
-        Hole::LtYes => decision(kernel, &result)?.map(|(_, (_, yes), _)| yes),
-        Hole::LtNo | Hole::EqNo => decision(kernel, &result)?.map(|(_, _, (_, no))| no),
-        Hole::Misses(_) => sum_or_not(kernel, &result)?.map(|(_, _, (_, error))| error),
-    })
+    let decided = |kernel: &mut Kernel, yes: bool| match decision(kernel, &result) {
+        Some((params, one, other)) => {
+            only_field_type(kernel, if yes { one } else { other }, &params)
+        }
+        None => Ok(None),
+    };
+    match hole {
+        Hole::LtYes => decided(kernel, true),
+        Hole::LtNo | Hole::EqNo => decided(kernel, false),
+        Hole::Misses(_) => Ok(sum_or_not(kernel, &result)?.map(|(_, _, (_, error))| error)),
+    }
 }
 
 /// The result type of the extern `id` at `args`, in weak head normal form, or
@@ -2374,23 +2380,57 @@ pub(crate) fn two_answers(
 
 /// The decision `ty`: its parameters, then `.Yes`, the constructor whose
 /// field is the proposition, the one parameter of `ty`, and `.No`, the other.
-fn decision(
-    kernel: &mut Kernel,
-    ty: &Value,
-) -> Result<Option<(Vec<Value>, Answer, Answer)>, Refusal> {
-    let Some((params, first, second)) = two_answers(kernel, ty)? else {
-        return Ok(None);
+/// Which is which is read off the declaration of the type former: the field
+/// of `.Yes` is written as the parameter itself. So nothing is evaluated or
+/// unfolded to tell them apart.
+fn decision(kernel: &Kernel, ty: &Value) -> Option<(Vec<Value>, CtorId, CtorId)> {
+    let ValueKind::TypeCon(former, args) = ty.kind() else {
+        return None;
     };
-    let [proposition] = params.as_slice() else {
-        return Ok(None);
+    let store = kernel.store;
+    let decl = kernel.signature.type_con(*former)?;
+    let (&[one, other], 1, 0) = (
+        decl.ctors.as_slice(),
+        store.telescope_len(decl.params),
+        store.telescope_len(decl.indices),
+    ) else {
+        return None;
     };
-    let first_says = crate::conv::conv(kernel, Lvl(0), &first.1, proposition)?;
-    let second_says = crate::conv::conv(kernel, Lvl(0), &second.1, proposition)?;
-    Ok(match (first_says, second_says) {
-        (true, false) => Some((params, first, second)),
-        (false, true) => Some((params, second, first)),
+    let params = args.get(..1)?;
+    let states = |ctor: CtorId| -> Option<bool> {
+        let fields = kernel.signature.ctor(ctor)?.fields;
+        let [field] = store.telescope(fields)? else {
+            return None;
+        };
+        Some(store.term(field.ty) == Some(Term::Var(lus_core::ids::Ix(0))))
+    };
+    match (states(one)?, states(other)?) {
+        (true, false) => Some((params.to_vec(), one, other)),
+        (false, true) => Some((params.to_vec(), other, one)),
         _ => None,
-    })
+    }
+}
+
+/// The type of the one field of `ctor`, at the parameters `params` of its
+/// type, in weak head normal form.
+fn only_field_type(
+    kernel: &mut Kernel,
+    ctor: CtorId,
+    params: &[Value],
+) -> Result<Option<Value>, Refusal> {
+    let field = kernel
+        .signature
+        .ctor(ctor)
+        .and_then(|decl| kernel.store.telescope(decl.fields))
+        .and_then(|list| match list {
+            [field] => Some(field.ty),
+            _ => None,
+        });
+    let Some(field) = field else {
+        return Ok(None);
+    };
+    let ty = eval(kernel, &Env::new().extend(params), field)?;
+    whnf(kernel, &ty).map(Some)
 }
 
 /// `.Yes(proof)` when `holds`, `.No(proof)` otherwise, of the decision `ty`,
@@ -2401,10 +2441,10 @@ pub(crate) fn decide(
     holds: bool,
     proof: Option<Value>,
 ) -> Result<Option<Value>, Refusal> {
-    let (Some((params, yes, no)), Some(proof)) = (decision(kernel, ty)?, proof) else {
+    let (Some((params, yes, no)), Some(proof)) = (decision(kernel, ty), proof) else {
         return Ok(None);
     };
-    let ctor = if holds { yes.0 } else { no.0 };
+    let ctor = if holds { yes } else { no };
     let mut all = params;
     all.push(proof);
     Ok(Some(Value::new(ValueKind::Ctor(ctor, all))))
@@ -2413,7 +2453,7 @@ pub(crate) fn decide(
 /// `.Yes(.Refl)` of the decision `ty` whose proposition is an equality of two
 /// equal literals: `.Refl` is built only when its sides convert.
 pub(crate) fn decide_same(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
-    let Some((params, yes, _)) = decision(kernel, ty)? else {
+    let Some((params, yes, _)) = decision(kernel, ty) else {
         return Ok(None);
     };
     let Some(proposition) = params.first() else {
@@ -2425,7 +2465,7 @@ pub(crate) fn decide_same(kernel: &mut Kernel, ty: &Value) -> Result<Option<Valu
     };
     let mut all = params;
     all.push(refl);
-    Ok(Some(Value::new(ValueKind::Ctor(yes.0, all))))
+    Ok(Some(Value::new(ValueKind::Ctor(yes, all))))
 }
 
 /// The result `ty` of a checked sum: its parameters, then `.Ok`, the
