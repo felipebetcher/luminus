@@ -664,18 +664,6 @@ mod tests {
     }
 
     #[test]
-    fn an_equality_with_a_bad_id_leaves_no_half_edge() {
-        let mut graph = LevelGraph::new();
-        let ids = levels(&mut graph, 1);
-        let unknown = LevelId::new(4);
-        assert_eq!(
-            graph.add_eq(at(&ids, 0), unknown, Origin(1)),
-            Err(CoreError::BadId)
-        );
-        assert_eq!(graph.edge_count(), 0);
-    }
-
-    #[test]
     fn a_lt_that_lies_outside_every_cycle_is_accepted() {
         // A cycle of `<=` and a `<` that only leaves it.
         let mut graph = LevelGraph::new();

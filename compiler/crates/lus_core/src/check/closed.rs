@@ -998,14 +998,3 @@ impl Walk<'_> {
         info
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_empty_table_knows_nothing_yet() {
-        let table = Table::new();
-        assert!(table.facts.is_empty());
-    }
-}

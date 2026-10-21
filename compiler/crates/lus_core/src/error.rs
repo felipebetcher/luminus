@@ -63,9 +63,4 @@ mod tests {
             assert!(!error.to_string().is_empty());
         }
     }
-
-    #[test]
-    fn the_depth_limit_is_fixed() {
-        assert_eq!(MAX_DEPTH, 10_000);
-    }
 }

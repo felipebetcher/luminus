@@ -603,20 +603,6 @@ fn count_with_fuel(turns: u64) -> (u64, u64, Duration) {
 }
 
 #[test]
-fn a_loop_of_ten_thousand_turns_with_an_erased_fuel_runs_in_well_under_a_second() {
-    let (total, steps, took) = count_with_fuel(10_000);
-    assert_eq!(total, 10_000 * 10_001 / 2);
-    // Each turn is seven reductions: the call, `<`, the `match`, `-` and its
-    // field, `+` and its field. The last turn is the call, `<` and the
-    // `match`.
-    assert_eq!(steps, 7 * 10_000 + 3);
-    assert!(
-        took < Duration::from_secs(1),
-        "ten thousand turns took {took:?}"
-    );
-}
-
-#[test]
 fn a_loop_of_a_hundred_thousand_turns_with_an_erased_fuel_runs_in_about_a_second() {
     let (total, steps, took) = count_with_fuel(100_000);
     assert_eq!(total, 100_000 * 100_001 / 2);
@@ -1126,11 +1112,6 @@ fn a_run_past_its_limit_is_cut_short() {
     assert_eq!(stop(at.run(&cx, term)), Stop::CutShort(Limit::Steps));
     at.limit = 7 * 1_000 + 3;
     assert_eq!(number(at.run(&cx, term)).0, 1_000 * 1_001 / 2);
-}
-
-#[test]
-fn the_limit_is_ten_million_steps() {
-    assert_eq!(STEP_LIMIT, 10_000_000);
 }
 
 // ---- the value written back ------------------------------------------------

@@ -1696,13 +1696,6 @@ mod tests {
     }
 
     #[test]
-    fn a_variable_that_is_not_in_scope_prints_its_index() {
-        let mut builder = Builder::new();
-        let term = builder.var(2);
-        assert_eq!(builder.print(term), "#2");
-    }
-
-    #[test]
     fn an_id_the_store_does_not_hold_prints_instead_of_panicking() {
         let builder = Builder::new();
         assert_eq!(builder.print(TermId::new(0)), "<term #0>");

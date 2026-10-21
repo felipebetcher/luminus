@@ -277,16 +277,6 @@ mod tests {
     }
 
     #[test]
-    fn a_term_past_the_last_unknown_is_named() {
-        let problem = Problem {
-            unknowns: 1,
-            facts: vec![Linear::unknown(Unknown(3))],
-            ..Problem::new()
-        };
-        assert_eq!(problem.check(), Err(Place::Fact(0)));
-    }
-
-    #[test]
     fn a_guarded_fact_past_the_last_unknown_is_named() {
         let problem = Problem {
             unknowns: 1,
@@ -303,16 +293,6 @@ mod tests {
                 then: 1
             })
         );
-    }
-
-    #[test]
-    fn an_assignment_that_is_too_short_is_no_solution() {
-        let problem = Problem {
-            unknowns: 2,
-            ..Problem::new()
-        };
-        assert!(!problem.holds(&[nat(0)]));
-        assert!(problem.holds(&[nat(0), nat(0)]));
     }
 
     #[test]

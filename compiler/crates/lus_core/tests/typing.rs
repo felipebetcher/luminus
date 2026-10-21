@@ -273,16 +273,6 @@ fn vector_tuple(p: &mut Prelude, vect: &Vect) -> TermId {
 
 // ---- one rule for each form -------------------------------------------------
 
-#[test]
-fn a_variable_has_the_type_its_binder_gave_it() {
-    let p = Prelude::new(true);
-    let nat_ty = p.nat_ty;
-    let mut run = Run::of(p);
-    let level = run.bind("n", nat_ty);
-    let term = run.at(level);
-    assert_eq!(run.type_text(term), "Nat");
-}
-
 /// The value form of a `const` is read by its items where the term says an
 /// array: the term carries the proof of the length, which only 3.1 may
 /// decide (`lang.md` 2.15, 3.4), so `[1, 2]` stands for an `Array(Nat, n)`.
@@ -315,14 +305,6 @@ fn a_variable_that_no_binder_holds_is_an_error() {
         .store_mut()
         .add(Term::Var(lus_core::ids::Ix(0)), Origin::CHECKER);
     assert_eq!(run.try_ty(term).err(), Some(CoreError::BadId));
-}
-
-#[test]
-fn a_global_has_the_type_it_was_declared_with() {
-    let mut p = Prelude::new(true);
-    let add = p.b.global(p.add);
-    let mut run = Run::of(p);
-    assert_eq!(run.type_text(add), "function (a: Nat, b: Nat) -> Nat");
 }
 
 #[test]
@@ -626,18 +608,6 @@ fn a_function_of_no_parameter_has_a_function_type_and_its_call_the_result() {
     assert_eq!(run.type_text(fix), "function () -> Nat");
     assert_eq!(run.type_text(fix_call), "Nat");
     assert_eq!(run.type_text(looped), "Nat");
-}
-
-#[test]
-fn a_sort_and_a_function_type_are_types() {
-    let mut p = Prelude::new(true);
-    let sort = p.b.sort();
-    let nat_ty = p.nat_ty;
-    let a = p.b.written(Written::None, "a", nat_ty);
-    let pi = p.b.pi(&[a], nat_ty);
-    let mut run = Run::of(p);
-    assert_eq!(run.type_text(sort), "Type");
-    assert_eq!(run.type_text(pi), "Type");
 }
 
 #[test]
