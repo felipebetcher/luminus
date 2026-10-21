@@ -43,14 +43,23 @@ Group C: addresses, memory, statements and loops in `lus_elab`. Loops
 - L1077c, LUS4022 of a `Device`: closed by b07667b6. The message names
   "the `Device` of `p`", in a mend and in a cut; lang.md 8 says so.
 
-## Moved on
-
-- Open parts at a field and at the whole in one call, such as `both(p:
-  Part, q: Part, one: Device(BLOCK.status.ref, p), all: Device(BLOCK, q))`,
-  are still LUS4018 for `Access` and `Device`. Counting requests at a step
-  below or above as rivals is a change to the search, not to `Device`.
-- A local `Access` split by such a call gives LUS4019 at the `}` of its
-  scope: the request there asks an open part and mends no pieces. Writing
-  the local whole before it works.
-
 ## Open
+
+Items of `left.md` (b2ff3e52), given on the trunk 70622834.
+
+- left.md:24, the four LUS9001 sites of the lowering: a declared value
+  with a size whose type is not a `Ref`; an array value whose length is not
+  closed; an array of empty cells outside a cell; a C struct holding a
+  value kept in memory. Being built, branch `fix-lowering`.
+- left.md:26, open parts at a field and at the whole in one call are
+  LUS4018 for `Access` and `Device`, and a local `Access` split by such a
+  call is LUS4019 at its `}`. Being fixed, branch `fix-rivals`.
+- left.md:54, Dekker under a `.Sequential` invariant: being written,
+  branch `fix-examples`.
+- left.md:55, `mutex_counter`, `arc_shared` and `halves` abort where
+  `spawn` gives the state back: being fixed, branch `fix-examples`.
+- left.md:80, tests of "`drop` with no fence" and "a `Stake` moved by a
+  `.Relaxed` write": being settled, branch `fix-examples`.
+- L471b, a call through a function value not held at `0` is an action
+  (rule 6 of 1.3, a clause data writes): the backend has to lower it as an
+  action. Waiting for the clause.
