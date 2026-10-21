@@ -617,6 +617,26 @@ fn a_read_whose_side_of_a_split_is_not_full_shows_that_side() {
     );
 }
 
+/// A hypothesis `Not(Eq(i, j))` decides that the index written is not the
+/// one read (`lang.md` 3.1), so the read is not split: the cell read is the
+/// one of `cells`, which nothing says is full (LUS4005), and no side of a
+/// split is named.
+#[test]
+fn a_read_after_a_write_at_an_index_known_to_differ_is_not_split() {
+    let out = fails(
+        "a_read_after_a_write_at_an_index_known_to_differ_is_not_split",
+        "LUS4005",
+        "pub store = function (n: Nat, a: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(a, cells),\n\
+         \x20                     i: u64, in_i: Lt(nat(i), n), j: u64, in_j: Lt(nat(j), n), apart: Not(Eq(i, j)))\n\
+         \x20   -> (got: u64, access: Access(a, _)) {\n\
+         \x20   mut a[i] = 0;\n\
+         \x20   back = a[j];\n\
+         \x20   (got = back)\n\
+         };\n",
+    );
+    assert!(!out.text.contains("LUS4008"), "{}", out.text);
+}
+
 /// The address of an element of a local array, then a read through it
 /// (`lang.md` 2.10): the access to the array is cut around the cell, the
 /// read is answered by the access to the cell, and the array is mended at

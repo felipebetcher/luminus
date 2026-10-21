@@ -2665,11 +2665,14 @@ fn facts_of(
     depth: u32,
     facts: &mut Vec<(TermId, Value)>,
 ) -> Elab<()> {
-    let forced = ctx.force(ty)?;
-    if crate::holes::goal_kind(ctx.cx(), &forced, 0).is_some() {
-        facts.push((term, forced));
+    // The type is asked as it is written: `Not` is a definition that gives a
+    // function type, and forced it is no goal form, so `Not(Eq(i, j))` would
+    // not tell a read over a write at `i` that the indices differ.
+    if crate::holes::goal_kind(ctx.cx(), ty, 0).is_some() {
+        facts.push((term, ty.clone()));
         return Ok(());
     }
+    let forced = ctx.force(ty)?;
     if depth >= crate::hypotheses::MAX_FIELDS {
         return Ok(());
     }
