@@ -160,6 +160,12 @@ pub enum Why {
     /// A key is given, at a call that runs, a term that mentions a runtime
     /// variable (`lang.md` 2.3, 2.15).
     Key,
+    /// What is chosen at compile time stands out of a definition at the top
+    /// level: a lambda or a local function that runs with a key, a `Type`
+    /// binder or a binder of a family of types, or a binder, a binding or a
+    /// result in the program of a type that holds a function type with one
+    /// (`lang.md` 2.15).
+    Chosen,
     /// A `const` whose term is not closed, is stuck, or does not compute to
     /// the value form it carries; or a key given, at a call that runs, a
     /// closed term that is neither a value form nor such a `const`
@@ -258,6 +264,9 @@ impl fmt::Display for Why {
             Why::Class => "a class written on a type does not fit the type",
             Why::Capture => "a function mentions a runtime variable from outside it",
             Why::Key => "a key is given a term that is not closed",
+            Why::Chosen => {
+                "what is chosen at compile time stands out of a definition at the top level"
+            }
             Why::Const => "a constant is not a value form its term computes to",
             Why::Cell => "a cell is made, or a field addressed, of what is not in the program",
             Why::Dies => "a cell dies holding a linear content",
@@ -887,6 +896,7 @@ mod tests {
             Why::Class,
             Why::Capture,
             Why::Key,
+            Why::Chosen,
             Why::Const,
             Why::Cell,
             Why::Dies,
@@ -932,6 +942,7 @@ mod tests {
                 | Why::Class
                 | Why::Capture
                 | Why::Key
+                | Why::Chosen
                 | Why::Const
                 | Why::Cell
                 | Why::Dies

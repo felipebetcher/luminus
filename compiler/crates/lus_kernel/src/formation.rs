@@ -69,6 +69,10 @@ pub(crate) enum Judgment<'f> {
     /// address of a function type that takes or gives a value used once
     /// (rule 6 of 1.3).
     NoAction,
+    /// That a value of the type holds no function type that runs with a
+    /// binder chosen at compile time: a key, a `Type` binder or a binder of
+    /// a family of types (2.15).
+    NoChoice,
     /// `depth` (3.6).
     Depth,
     /// `NoMask` (4.8), with the facts the hole reads.
@@ -138,6 +142,17 @@ impl<'f> Walk<'f> {
         ty: &Value,
     ) -> Result<bool, Refusal> {
         let normal = whnf(kernel, ty)?;
+        // No value of a type of class `0` or `tracked` is in the program, so
+        // it holds no function value there (`lang.md` 2.15): a fact such as
+        // `Filled(items)` is not read through.
+        if matches!(self.judgment, Judgment::NoChoice)
+            && matches!(
+                class::class_of(kernel, cx, &normal)?,
+                Class4::Zero | Class4::Tracked | Class4::Absent
+            )
+        {
+            return Ok(true);
+        }
         // A `match` that does not reduce is clear when each of its branches
         // is.
         if let Some((id, bodies)) = class::waiting_match(kernel, cx, &normal)? {
@@ -175,7 +190,7 @@ impl<'f> Walk<'f> {
             // thread, and not in the program (`lang.md` 2.10).
             ValueKind::Frame(_) => Ok(matches!(
                 self.judgment,
-                Judgment::NoCode | Judgment::NoAction | Judgment::Depth
+                Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice | Judgment::Depth
             )),
             ValueKind::Pi(telescope, closure, _) => {
                 self.function(kernel, cx, &normal, telescope, closure)
@@ -289,7 +304,7 @@ impl<'f> Walk<'f> {
             // A field written `0` is only mentioned, and holds no token.
             Judgment::Splits(_) => written != Written::Ghost,
             // The fields in the program only.
-            Judgment::NoCode | Judgment::NoAction => {
+            Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice => {
                 !matches!(written, Written::Ghost | Written::Tracked)
                     && !matches!(whole, Some(Class::Zero | Class::Tracked))
             }
@@ -359,7 +374,7 @@ impl<'f> Walk<'f> {
                 }
             }
             // A declared type holds no code address.
-            Judgment::NoCode | Judgment::NoAction => return Ok(Some(true)),
+            Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice => return Ok(Some(true)),
             Judgment::Depth => return self.reached(kernel, cx, id, spine).map(|()| Some(true)),
             // A `Mask`, a `RootMask`, an `Above` and an `Opened` are what it
             // looks for. An `Invariant` reaches nothing, and the `Give` and
@@ -502,6 +517,12 @@ impl<'f> Walk<'f> {
             Judgment::NoAction => Ok(class::kind_of_function(kernel, cx, normal)?
                 == Some(Kind::Erased)
                 || !class::takes_or_gives_once_in(kernel, cx, normal)?),
+            // One that runs is a code address of one copy of a definition,
+            // so it holds a binder chosen at compile time only where its
+            // type has one; an erased or a tracked one is never compiled.
+            Judgment::NoChoice => Ok(class::kind_of_function(kernel, cx, normal)?
+                != Some(Kind::Runs)
+                || !chooses(kernel, cx, telescope, true)?),
             // One that is erased or tracked reaches what the types of its
             // binders and its result reach.
             Judgment::Depth => {
@@ -545,7 +566,7 @@ impl<'f> Walk<'f> {
                 (known, forms::splits_of)
             }
             // A type variable holds no code address.
-            Judgment::NoCode | Judgment::NoAction => return Ok(true),
+            Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice => return Ok(true),
             // Nothing computes it: its depth is an atom of 3.1.
             Judgment::Depth => {
                 if let Some(depth) = kernel.signature.builtins().depth {
@@ -565,6 +586,60 @@ impl<'f> Walk<'f> {
         }
         Ok(false)
     }
+}
+
+/// True when a binder of `telescope`, under `cx`, is chosen at compile time
+/// (`lang.md` 2.15): a key, a `Type` binder, or a binder of a family of types,
+/// a function type whose result is a sort, at any number of binders.
+/// `keys` says whether a key counts: in a function the checker runs, a
+/// binder written `const T` is no key.
+pub(crate) fn chooses(
+    kernel: &mut Kernel,
+    cx: &Context,
+    telescope: &Telescope,
+    keys: bool,
+) -> Result<bool, Refusal> {
+    let list = binders(kernel, telescope, Origin::CHECKER)?;
+    let mut inner = cx.clone();
+    let mut vars = Vec::with_capacity(list.len());
+    for binder in &list {
+        let ty = binder_type(kernel, telescope, binder, &vars)?;
+        if (keys && binder.key) || is_family(kernel, &inner, &ty)? {
+            return Ok(true);
+        }
+        vars.push(Value::var(inner.depth()));
+        inner = inner.push(Local {
+            ty,
+            definition: None,
+        });
+    }
+    Ok(false)
+}
+
+/// True when `ty` is a sort, or a function type whose result is one: a type
+/// of types, or of a family of types.
+fn is_family(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<bool, Refusal> {
+    let normal = whnf(kernel, ty)?;
+    match normal.kind() {
+        ValueKind::Sort(..) => Ok(true),
+        ValueKind::Pi(telescope, closure, _) => {
+            let (inner, vars) = class::open_binders(kernel, cx, telescope)?;
+            let result = open(kernel, closure, &vars, Origin::CHECKER)?;
+            enter(kernel, Origin::CHECKER)?;
+            let found = is_family(kernel, &inner, &result);
+            leave(kernel);
+            found
+        }
+        _ => Ok(false),
+    }
+}
+
+/// True when a value of the type `ty` holds a function type that runs with
+/// a binder chosen at compile time, itself or in a field in the program at
+/// any depth (`lang.md` 2.15). No value of such a function type is in the
+/// program: it is held at `0`, or is a key or a field of one.
+pub(crate) fn holds_choice(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<bool, Refusal> {
+    Ok(!Walk::new(Judgment::NoChoice).read(kernel, cx, ty)?)
 }
 
 /// What a judgment says of a fact: `X` when the fact is `J(X)`.
