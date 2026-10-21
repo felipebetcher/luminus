@@ -10,22 +10,23 @@
 //! The table is printed with `--nocapture`.
 //!
 //! The test that runs with the others makes each mutation that must be
-//! refused once in each definition where it applies. The whole table, every
-//! mutant of every mutation, takes hours, so it is a tool run by hand and
-//! not a test. This file is also the example `mutants`, whose `main` prints
-//! the table and exits with status 1 when a mutant that breaks a rule
-//! passes:
+//! refused once in each definition where it applies, one test for each run
+//! of the corpus. The whole table, every mutant of every mutation, takes
+//! hours, so it is a tool run by hand and not a test. This file is also the
+//! example `mutants`, whose `main` prints the table and exits with status 1
+//! when a mutant that breaks a rule passes:
 //!
 //! ```text
 //! cargo run --release -p lus_kernel --example mutants
 //! ```
 //!
 //! What only the tests read is unused in the example.
-#![cfg_attr(not(test), allow(dead_code))]
+#![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use libtest_mimic::{Arguments, Trial};
 use lus_core::check::CheckInfo;
 use lus_core::ids::{
     CertificateId, Class as Held, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, Lvl, Mark, Name,
@@ -419,9 +420,9 @@ impl Program {
     }
 }
 
-fn load_program(run: &Run, seen: &mut BTreeSet<String>) -> Program {
+/// The modules of a run, read and collected, before anything is elaborated.
+fn session_of(run: &Run) -> lus_elab::Session {
     let repo = lus_testkit::repo_root();
-    let paths = &run.inputs;
     let roots = vec![
         ("std".to_string(), run.std.to_string_lossy().into_owned()),
         (
@@ -429,12 +430,43 @@ fn load_program(run: &Run, seen: &mut BTreeSet<String>) -> Program {
             repo.join("examples").to_string_lossy().into_owned(),
         ),
     ];
-    let inputs: Vec<String> = paths
+    let inputs: Vec<String> = run
+        .inputs
         .iter()
         .map(|path| path.to_string_lossy().into_owned())
         .collect();
     let mut session = load(&DiskFiles, &roots, &inputs);
     collect(&mut session);
+    session
+}
+
+/// What a module is mutated once by: a module of the library by its name,
+/// since a step of the ladder is the module `std.prelude` again, and any
+/// other module by its file.
+fn module_key(session: &lus_elab::Session, module: lus_elab::ModuleId) -> String {
+    let name = session.name_of(module);
+    match name.starts_with("std.") {
+        true => name.to_string(),
+        false => session.path_of(module).to_string(),
+    }
+}
+
+/// The modules the runs of the corpus before the one at `at` hold: a module
+/// is mutated in the first run that holds it.
+fn seen_before(runs: &[Run], at: usize) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    for run in runs.iter().take(at) {
+        let session = session_of(run);
+        for module in 0..session.modules().len() {
+            let module = lus_elab::ModuleId::new(module as u32);
+            seen.insert(module_key(&session, module));
+        }
+    }
+    seen
+}
+
+fn load_program(run: &Run, seen: &mut BTreeSet<String>) -> Program {
+    let session = session_of(run);
     let mut run = lus_elab::elaborate(&session);
     let _ = lus_elab::passes::run(&mut run);
     let cx = run.ctx().cx();
@@ -447,15 +479,7 @@ fn load_program(run: &Run, seen: &mut BTreeSet<String>) -> Program {
     let mut targets = Vec::new();
     let mut formers = Vec::new();
     for declared in run.declared() {
-        // A module of the library is mutated once, by its name: a step of the
-        // ladder is the module `std.prelude` again. Any other module, by its
-        // file.
-        let name = session.name_of(declared.module);
-        let key = match name.starts_with("std.") {
-            true => name.to_string(),
-            false => session.path_of(declared.module).to_string(),
-        };
-        let fresh = seen.insert(key);
+        let fresh = seen.insert(module_key(&session, declared.module));
         for index in declared.globals.0..declared.globals.1 {
             globals.push(GlobalId::new(index));
             if fresh {
@@ -504,6 +528,9 @@ fn load_program(run: &Run, seen: &mut BTreeSet<String>) -> Program {
 /// One program of the corpus: the directory that is the root `std`, and the
 /// files given.
 struct Run {
+    /// The name of its test: the folder of its case under `compiler/tests`,
+    /// or `std+examples` for the library.
+    name: String,
     std: PathBuf,
     inputs: Vec<PathBuf>,
 }
@@ -533,10 +560,15 @@ fn corpus() -> Vec<Run> {
         found
     };
     let alone = |path: PathBuf| Run {
+        name: path
+            .parent()
+            .and_then(|case| case.strip_prefix(&tests).ok())
+            .map_or_else(String::new, |case| case.to_string_lossy().into_owned()),
         std: std.clone(),
         inputs: vec![path],
     };
     let mut runs = vec![Run {
+        name: "std+examples".to_string(),
         std: std.clone(),
         inputs: vec![repo.join("std"), repo.join("examples")],
     }];
@@ -567,6 +599,7 @@ fn corpus() -> Vec<Run> {
         std::fs::copy(&step, &prelude)
             .unwrap_or_else(|error| panic!("cannot copy {}: {error}", step.display()));
         runs.push(Run {
+            name: format!("elab/ladder/{name}"),
             std,
             inputs: vec![prelude],
         });
@@ -2357,50 +2390,79 @@ fn changed(mutant: &Mutant) -> Node {
 fn judge_corpus(asked: impl Fn(&Mutant) -> bool + Send + 'static, one_each: bool) -> Judged {
     lus_testkit::with_big_stack(move || {
         let mut seen = BTreeSet::new();
-        let mut counts = vec![[0usize; 3]; ALL.len()];
-        let mut failures: Vec<String> = Vec::new();
+        let mut judged = (vec![[0usize; 3]; ALL.len()], Vec::new());
         for run in corpus() {
-            let paths = &run.inputs;
-            let program = load_program(&run, &mut seen);
-            SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
-            let list = mutants(&program);
-            let mut taken = BTreeSet::new();
-            let chosen: Vec<&Mutant> = list
-                .iter()
-                .filter(|mutant| {
-                    asked(mutant) && (!one_each || taken.insert((mutant.mutation, changed(mutant))))
-                })
-                .collect();
-            for (mutant, verdict) in chosen.iter().zip(judge_all(&program, &chosen)) {
-                let row = ALL.iter().position(|m| *m == mutant.mutation).unwrap_or(0);
-                let column = match verdict {
-                    Verdict::Refused => 0,
-                    Verdict::Convertible => 1,
-                    Verdict::Different => 2,
-                };
-                counts[row][column] += 1;
-                if mutant.mutation.class() == Class::MustRefuse && verdict != Verdict::Refused {
-                    let place = match &mutant.edit {
-                        Edit::Node { global, at, .. } => {
-                            let origin = program.store.origin(*at);
-                            format!("{global:?} at {origin:?}")
-                        }
-                        Edit::Info(..) => "a table".to_string(),
-                    };
-                    failures.push(format!(
-                        "{}: {} in {paths:?}, {place}",
-                        mutant.mutation.text(),
-                        if verdict == Verdict::Convertible {
-                            "accepted"
-                        } else {
-                            "accepted, different"
-                        },
-                    ));
-                }
-            }
+            judge_run(&run, &mut seen, &asked, one_each, &mut judged);
         }
-        (counts, failures)
+        judged
     })
+}
+
+/// The same walk for the one run at `at` of the corpus, with the modules
+/// the runs before it hold already mutated.
+fn judge_one(
+    at: usize,
+    asked: impl Fn(&Mutant) -> bool + Send + 'static,
+    one_each: bool,
+) -> Judged {
+    lus_testkit::with_big_stack(move || {
+        let runs = corpus();
+        let mut seen = seen_before(&runs, at);
+        let mut judged = (vec![[0usize; 3]; ALL.len()], Vec::new());
+        if let Some(run) = runs.get(at) {
+            judge_run(run, &mut seen, &asked, one_each, &mut judged);
+        }
+        judged
+    })
+}
+
+/// Asks the kernel about the mutants `asked` keeps of one run, its modules
+/// not in `seen`, and adds them to `judged`.
+fn judge_run(
+    run: &Run,
+    seen: &mut BTreeSet<String>,
+    asked: &impl Fn(&Mutant) -> bool,
+    one_each: bool,
+    (counts, failures): &mut Judged,
+) {
+    let paths = &run.inputs;
+    let program = load_program(run, seen);
+    SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
+    let list = mutants(&program);
+    let mut taken = BTreeSet::new();
+    let chosen: Vec<&Mutant> = list
+        .iter()
+        .filter(|mutant| {
+            asked(mutant) && (!one_each || taken.insert((mutant.mutation, changed(mutant))))
+        })
+        .collect();
+    for (mutant, verdict) in chosen.iter().zip(judge_all(&program, &chosen)) {
+        let row = ALL.iter().position(|m| *m == mutant.mutation).unwrap_or(0);
+        let column = match verdict {
+            Verdict::Refused => 0,
+            Verdict::Convertible => 1,
+            Verdict::Different => 2,
+        };
+        counts[row][column] += 1;
+        if mutant.mutation.class() == Class::MustRefuse && verdict != Verdict::Refused {
+            let place = match &mutant.edit {
+                Edit::Node { global, at, .. } => {
+                    let origin = program.store.origin(*at);
+                    format!("{global:?} at {origin:?}")
+                }
+                Edit::Info(..) => "a table".to_string(),
+            };
+            failures.push(format!(
+                "{}: {} in {paths:?}, {place}",
+                mutant.mutation.text(),
+                if verdict == Verdict::Convertible {
+                    "accepted"
+                } else {
+                    "accepted, different"
+                },
+            ));
+        }
+    }
 }
 
 /// The verdict on each mutant, in order. The mutants are judged apart, so
@@ -2464,45 +2526,63 @@ fn table((counts, _): &Judged) -> String {
     out
 }
 
+/// The mutations that break a rule and that the corpus has a place for, so
+/// each is made there.
+const MADE: [Mutation; 11] = [
+    Mutation::DropBranch,
+    Mutation::LetToZero,
+    Mutation::LoopToZero,
+    Mutation::TrackedToZero,
+    Mutation::TrackedToMany,
+    Mutation::TokenUsedAgain,
+    Mutation::FactFromUsedToken,
+    Mutation::PartSwapped,
+    Mutation::SizedOtherProof,
+    Mutation::RetypeLarger,
+    Mutation::LexReversed,
+];
+
 /// Every mutation that breaks a rule, made once in each global and type
-/// former of the corpus where it applies, is refused. The table is printed
-/// with `--nocapture`.
-#[test]
-fn every_mutant_that_breaks_a_rule_is_refused() {
-    let judged = judge_corpus(|mutant| mutant.mutation.class() == Class::MustRefuse, true);
+/// former of the run at `at` of the corpus where it applies, is refused.
+/// The table of the run is printed with `--nocapture`.
+fn every_mutant_of_the_run_that_breaks_a_rule_is_refused(at: usize) {
+    let judged = judge_one(
+        at,
+        |mutant| mutant.mutation.class() == Class::MustRefuse,
+        true,
+    );
     println!("{}", table(&judged));
-    let (counts, failures) = &judged;
+    let (_, failures) = &judged;
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    // The corpus has a place for each of these, so each is made there.
-    let made = [
-        Mutation::DropBranch,
-        Mutation::LetToZero,
-        Mutation::LoopToZero,
-        Mutation::TrackedToZero,
-        Mutation::TrackedToMany,
-        Mutation::TokenUsedAgain,
-        Mutation::FactFromUsedToken,
-        Mutation::PartSwapped,
-        Mutation::SizedOtherProof,
-        Mutation::RetypeLarger,
-        Mutation::LexReversed,
-    ];
-    for (mutation, row) in ALL.iter().zip(counts) {
-        if made.contains(mutation) {
-            assert!(
-                row[0] > 0,
-                "no mutant of `{}` in the corpus",
-                mutation.text()
-            );
+}
+
+/// The corpus has a place for each mutation of [`MADE`]: some run of it
+/// makes a mutant of each, which the test of that run judges. The runs are
+/// read in order, as the tests of the runs read them, until each is found.
+fn every_mutation_that_breaks_a_rule_is_made_in_the_corpus() {
+    lus_testkit::with_big_stack(|| {
+        let mut seen = BTreeSet::new();
+        let mut missing: BTreeSet<Mutation> = MADE.into_iter().collect();
+        for run in corpus() {
+            if missing.is_empty() {
+                break;
+            }
+            let program = load_program(&run, &mut seen);
+            SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
+            for mutant in mutants(&program) {
+                missing.remove(&mutant.mutation);
+            }
         }
-    }
+        if let Some(mutation) = missing.first() {
+            panic!("no mutant of `{}` in the corpus", mutation.text());
+        }
+    });
 }
 
 /// Every mutant of the corpus, those that may be another well-typed program
 /// too, counted for a reader. The table is printed, then each mutant that
 /// breaks a rule and passes, and the status is 1 when there is one.
-#[cfg(not(test))]
-fn main() {
+fn whole_table() {
     let judged = judge_corpus(|_| true, false);
     println!("{}", table(&judged));
     if !judged.1.is_empty() {
@@ -2552,7 +2632,6 @@ fn hypothesis_mutants(fx: &fixture::Fx, global: GlobalId) -> Vec<(Mutation, Verd
 /// accepted as the same program: the branch refines `n` to its constructor,
 /// so both sides are one value there. `Nat` has no index, so no branch has
 /// index equations.
-#[test]
 fn the_hypotheses_of_a_branch_are_mutated() {
     let mut fx = fixture::Fx::new();
     let nat = fx.nat_ty();
@@ -2588,7 +2667,6 @@ fn the_hypotheses_of_a_branch_are_mutated() {
 /// hypothesis is `Eq(Count(zero), c, at_zero)` or `Eq(Count(succ(k)), c,
 /// at_succ(k))`, the type read under what it solved. Given the `Eq` of its
 /// index in place of that one, it is refused (`lang.md` 2.6).
-#[test]
 fn a_solved_branch_given_its_index_equations_is_refused() {
     let mut fx = fixture::Fx::new();
     let nat = fx.nat_ty();
@@ -2683,7 +2761,6 @@ fn tracked_mutants(tk: &tokens::Tk, global: GlobalId) -> Vec<(Mutation, Verdict)
 /// `List` is a `0 type`, so the binder holds the tokens of the list only
 /// while it writes `tracked`. Written `0`, or with nothing written, it only
 /// mentions them, and both mutants are refused.
-#[test]
 fn a_tracked_binder_made_zero_or_copyable_is_refused() {
     use lus_core::check::Kind;
     assert_eq!(Mutation::TrackedToZero.class(), Class::MustRefuse);
@@ -2729,7 +2806,6 @@ fn token_after_its_call(again: bool) -> (tokens::Tk, GlobalId) {
     (tk, f)
 }
 
-#[test]
 fn an_old_token_used_again_is_refused() {
     assert_eq!(Mutation::TokenUsedAgain.class(), Class::MustRefuse);
     token_after_its_call(false).0.accepted();
@@ -2737,7 +2813,6 @@ fn an_old_token_used_again_is_refused() {
     tk.refused(f, lus_kernel::Why::Marks);
 }
 
-#[test]
 fn a_part_swapped_in_a_mend_is_refused() {
     use forms::{Point, half, point, whole};
     assert_eq!(Mutation::MendOtherPart.class(), Class::MustRefuse);
@@ -2748,7 +2823,6 @@ fn a_part_swapped_in_a_mend_is_refused() {
     }
 }
 
-#[test]
 fn a_field_of_a_mend_replaced_by_the_access_of_another_field_is_refused() {
     use forms::{Point, point, whole};
     assert_eq!(Mutation::MendOtherField.class(), Class::MustRefuse);
@@ -2759,11 +2833,78 @@ fn a_field_of_a_mend_replaced_by_the_access_of_another_field_is_refused() {
     fm.refused(f, lus_kernel::Why::Mend);
 }
 
-#[test]
 fn the_frame_mark_of_one_cell_given_to_the_end_of_another_is_refused() {
     use forms::{TwoCells, two_cells};
     assert_eq!(Mutation::EndOtherFrame.class(), Class::MustRefuse);
     two_cells(TwoCells::Kept).0.accepted();
     let (fm, f) = two_cells(TwoCells::MarkOfTheOther);
     fm.refused(f, lus_kernel::Why::Mismatch);
+}
+
+/// A test of its own, under its name.
+fn plain(name: &str, check: fn()) -> Trial {
+    Trial::test(name, move || {
+        check();
+        Ok(())
+    })
+}
+
+/// The tests: one for each run of the corpus, named
+/// `every_mutant_that_breaks_a_rule_is_refused::<run>`, the check that the
+/// corpus makes each mutation it has a place for, and the tests of their
+/// own.
+fn tests() {
+    let arguments = Arguments::from_args();
+    let mut trials = vec![
+        plain(
+            "every_mutant_that_breaks_a_rule_is_refused",
+            every_mutation_that_breaks_a_rule_is_made_in_the_corpus,
+        ),
+        plain(
+            "the_hypotheses_of_a_branch_are_mutated",
+            the_hypotheses_of_a_branch_are_mutated,
+        ),
+        plain(
+            "a_solved_branch_given_its_index_equations_is_refused",
+            a_solved_branch_given_its_index_equations_is_refused,
+        ),
+        plain(
+            "a_tracked_binder_made_zero_or_copyable_is_refused",
+            a_tracked_binder_made_zero_or_copyable_is_refused,
+        ),
+        plain(
+            "an_old_token_used_again_is_refused",
+            an_old_token_used_again_is_refused,
+        ),
+        plain(
+            "a_part_swapped_in_a_mend_is_refused",
+            a_part_swapped_in_a_mend_is_refused,
+        ),
+        plain(
+            "a_field_of_a_mend_replaced_by_the_access_of_another_field_is_refused",
+            a_field_of_a_mend_replaced_by_the_access_of_another_field_is_refused,
+        ),
+        plain(
+            "the_frame_mark_of_one_cell_given_to_the_end_of_another_is_refused",
+            the_frame_mark_of_one_cell_given_to_the_end_of_another_is_refused,
+        ),
+    ];
+    for (at, run) in corpus().into_iter().enumerate() {
+        let name = format!("every_mutant_that_breaks_a_rule_is_refused::{}", run.name);
+        trials.push(Trial::test(name, move || {
+            every_mutant_of_the_run_that_breaks_a_rule_is_refused(at);
+            Ok(())
+        }));
+    }
+    libtest_mimic::run(&arguments, trials).exit();
+}
+
+/// The integration test runs the tests; the example `mutants` prints the
+/// whole table. Cargo gives a temporary folder to an integration test and
+/// never to an example.
+fn main() {
+    match option_env!("CARGO_TARGET_TMPDIR") {
+        Some(_) => tests(),
+        None => whole_table(),
+    }
 }
