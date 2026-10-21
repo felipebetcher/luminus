@@ -1,0 +1,58 @@
+// The last of two handles of a shared count, as the `drop` of arc.lus has it
+// after its subtract, with no fence(.Acquire) (lang.md 4.10).
+//
+// The subtract was at .Release, so it did not acquire: what the other handle
+// published under the view of its write comes as `Acquires`, and `pending_at`
+// makes it a Pending of this thread. Of the two halves it published, the
+// Stake is objective, and a read with no .Acquire moves what is objective:
+// `pending_objective` takes it with no fence, and the whole Stake cancels the
+// invariant. The Seen is not
+// objective, and stays pending until a fence at .Acquire, which is not here:
+// the thread has half of it, `unshare` asks it whole, and the cell does not
+// become a plain cell again (LUS4019).
+
+atomic = std.atomic;
+invariant = std.invariant;
+(Name) = std.ghost;
+(Ref, Access) = std.memory;
+(ThreadId, Mask, Invariant, Stake) = std.invariant;
+(Phase, Write, View, Cell, Seen, Acquires, At) = std.atomic;
+
+// The rule of the count: any thread writes it, by an add or a subtract.
+any = function (value: u64) -> Phase {
+    .Open
+};
+
+// The content of the invariant: the count, with its state and its last write.
+Count = function (at: Ref(u64), id: Name) -> tracked Type {
+    (value: 0 u64, w: Write, cell: Cell(at, id, any, value, w))
+};
+
+// What the other handle gave up: its half of the Stake and its half of the
+// Seen of the count.
+Gone = function (at: Ref(u64), id: Name, name: Name) -> tracked Type {
+    (left: Stake(name, 1/2), right: Seen(at, id, 1/2))
+};
+
+last = function (
+    at: Ref(u64),
+    id: Name,
+    name: Name,
+    thread: ThreadId,
+    bound: Nat,
+    v: View,
+    shared: Invariant(name, Count(at, id), .Atomic, 1),
+    above: Lt(1, bound),
+    stake: Stake(name, 1/2),
+    seen: Seen(at, id, 1/2),
+    will: Acquires(v, thread),
+    kept: At(Gone(at, id, name), v),
+    mask: Mask(thread, bound),
+) -> (value: 0 u64, access: Access(at, value), mask) {
+    (pending = given) = atomic.pending_at(will = will, kept = kept);
+    (left = stake_given, right = seen_given) = atomic.pending_unpair(pending = given);
+    // A Stake is objective: it needs no fence.
+    atomic.pending_objective(pending = stake_given);
+    invariant.cancel(handle = shared);
+    atomic.unshare(at);   //~ ERROR LUS4019
+};
