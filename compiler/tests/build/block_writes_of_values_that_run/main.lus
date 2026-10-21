@@ -1,0 +1,59 @@
+// A block that writes a local from outside it, with a value that runs, in
+// a branch of a `match` inside it, or after a binding with exits, leaves the
+// local as the path that ran wrote it (lang.md 2.6, 2.7). Each value runs
+// once, where the program writes it.
+(Host, puts) = std.effects;
+
+xored = function (a: u64, b: u64) -> u64 {
+    x: u64 = 0;
+    { mut x = a ^ b; };
+    x
+};
+
+summed = function (a: u64, b: u64, ok: Lt(add(nat(a), nat(b)), pow2(64))) -> u64 {
+    x: u64 = 0;
+    { mut x = a + b; };
+    x
+};
+
+picked = function (c: Option(u64), a: u64) -> u64 {
+    x: u64 = 1;
+    { match c { .Some { mut x = a; } .None { } }; };
+    x
+};
+
+exited = function (c: Option(u64), a: u64) -> u64 {
+    x: u64 = a;
+    y: u64 = { .Some(value = v) = c else { .None { a ^ 1 } }; mut x = v; v ^ 2 };
+    x ^ y
+};
+
+main = function (host: Host) -> (host) {
+    inputs: Array(u64, 2) = [12, 10];
+    a = inputs[0];
+    b = inputs[1];
+    match xored(a, b) == 6 {
+        .Yes { puts(text = "xor in a block"); }
+        .No { puts(text = "xor in a block lost the write"); }
+    };
+    match summed(a, b) == 22 {
+        .Yes { puts(text = "sum in a block"); }
+        .No { puts(text = "sum in a block lost the write"); }
+    };
+    match picked(c = .Some(value = a), a = b) == 10 {
+        .Yes { puts(text = "a branch in a block"); }
+        .No { puts(text = "a branch in a block lost the write"); }
+    };
+    match picked(c = .None, a = b) == 1 {
+        .Yes { puts(text = "the other branch in a block"); }
+        .No { puts(text = "the other branch in a block wrote"); }
+    };
+    match exited(c = .Some(value = a), a = b) == 2 {
+        .Yes { puts(text = "past a binding with exits"); }
+        .No { puts(text = "past a binding with exits lost the write"); }
+    };
+    match exited(c = .None, a = b) == 1 {
+        .Yes { puts(text = "out of a binding with exits"); }
+        .No { puts(text = "out of a binding with exits wrote"); }
+    };
+};
