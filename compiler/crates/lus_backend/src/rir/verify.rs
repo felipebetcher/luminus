@@ -41,14 +41,17 @@
 //! | `alloca` | a layout the program has, an `i64` count |
 //! | `call` | one argument for each parameter of the callee, of its type |
 //! | `callcode` | a `code` callee, one argument for each of its `params`, of its type |
-//! | `callsymbol` | one argument for each parameter of the symbol, of the kind its `CType` says |
+//! | `callsymbol` | one argument for each parameter of the symbol, of the kind its `CType` says; a struct it gives back has no more leaves than a struct lists |
+//! | `callsymbol` `into` | the same arguments; a symbol that gives back a struct or a variant with fields, and a `ptr` to write it at |
 //!
 //! Every `CArg` against every `CType`: a `Leaf` against a `Leaf` or a
 //! `Signed` is a value of that type, against a `ConstPtr` a value of `ptr`,
 //! against an `Int` a value of `i64`, which the emitter truncates,
 //! and against a `Struct` it is wrong; a `Struct` against a `Struct` names the
 //! very layout of the parameter and holds exactly the leaves of that layout, in
-//! order, and against a `Leaf` or an `Int` it is wrong.
+//! order, and against a `Leaf` or an `Int` it is wrong; a `Block` is a `ptr`,
+//! against a `Struct` or a variant with fields that is no niche, and against
+//! anything else it is wrong.
 //!
 //! And of how a block ends: a `jump` gives the block it goes to one argument
 //! for each of its parameters; a `switch` is on a variant, names each
@@ -326,9 +329,12 @@ pub enum RirErrorKind {
     /// The constructor of a niche variant that holds the address is made from
     /// `null`, which is the other constructor.
     NullInNiche(VariantId),
-    /// A struct that crosses to C holds more leaves than
+    /// A struct that crosses to C as its leaves holds more leaves than
     /// [`crate::rir::MOST_LEAVES`].
     TooManyLeaves(LayoutId),
+    /// A call writes the result of the symbol at an address, and the symbol
+    /// gives back nothing that crosses through memory.
+    WrongCResult(SymbolId),
     /// `main` takes something or gives something back.
     MainIsNotEmpty {
         /// How many leaves it takes.
@@ -859,8 +865,9 @@ fn check_ctype(
     }
 }
 
-/// What a C type names is there, and a struct it names is not past what
-/// crosses.
+/// What a C type names is there. A struct of a symbol may hold any number
+/// of leaves: past what a struct lists, it crosses from a block and comes
+/// back into one.
 fn check_ctype_names(program: &Program, ctype: CType, errors: &mut Vec<RirError>) {
     let at = Place::program();
     match ctype {
@@ -872,10 +879,19 @@ fn check_ctype_names(program: &Program, ctype: CType, errors: &mut Vec<RirError>
         CType::Struct(id) => {
             if program.layout(id).is_none() {
                 report(errors, at, RirErrorKind::UnknownLayout(id));
-            } else if let Err(LeavesError::TooMany(_)) = program.layout_leaves(id) {
-                report(errors, at, RirErrorKind::TooManyLeaves(id));
             }
         }
+    }
+}
+
+/// A C type of an export: what it names is there, and a struct it names is
+/// not past what crosses, since C hands an export its leaves.
+fn check_export_ctype(program: &Program, ctype: CType, errors: &mut Vec<RirError>) {
+    check_ctype_names(program, ctype, errors);
+    if let CType::Struct(id) = ctype
+        && let Err(LeavesError::TooMany(_)) = program.layout_leaves(id)
+    {
+        report(errors, Place::program(), RirErrorKind::TooManyLeaves(id));
     }
 }
 
@@ -886,7 +902,7 @@ fn check_exports(program: &Program, errors: &mut Vec<RirError>) {
     for (index, export) in program.exports.iter().enumerate() {
         let number = as_index(index);
         for (param, ctype) in export.params.iter().enumerate() {
-            check_ctype_names(program, *ctype, errors);
+            check_export_ctype(program, *ctype, errors);
             if holds(program, *ctype, |ty| ty == Ty::Code) {
                 let place = CPlace::Param(as_index(param));
                 let kind = RirErrorKind::CodeCrossesFromC {
@@ -897,7 +913,7 @@ fn check_exports(program: &Program, errors: &mut Vec<RirError>) {
             }
         }
         if let Some(result) = export.result {
-            check_ctype_names(program, result, errors);
+            check_export_ctype(program, result, errors);
             if holds(program, result, |ty| ty == Ty::Code) {
                 let kind = RirErrorKind::CodeCrossesFromC {
                     export: number,
@@ -939,6 +955,12 @@ fn check_exports(program: &Program, errors: &mut Vec<RirError>) {
     }
 }
 
+/// True when a C type holds a code address, as its own leaf, in a struct it
+/// names or in a variant it holds, however deep.
+pub(crate) fn holds_code(program: &Program, ctype: CType) -> bool {
+    holds(program, ctype, |ty| ty == Ty::Code)
+}
+
 /// True when a C type may cross: it holds no code address, and a struct it
 /// names has no more leaves than cross.
 pub(crate) fn crosses(program: &Program, ctype: CType) -> bool {
@@ -947,7 +969,7 @@ pub(crate) fn crosses(program: &Program, ctype: CType) -> bool {
     {
         return false;
     }
-    !holds(program, ctype, |ty| ty == Ty::Code)
+    !holds_code(program, ctype)
 }
 
 /// One thing the walk for a code address still has to look into.
@@ -1784,7 +1806,12 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             }
             body.read_all(args, params, Count::Arguments, site, errors);
         }
-        Op::CallSymbol { symbol, args } => check_call_symbol(body, *symbol, args, site, errors),
+        Op::CallSymbol { symbol, args } => {
+            check_call_symbol(body, *symbol, args, None, site, errors);
+        }
+        Op::CallSymbolInto { symbol, args, into } => {
+            check_call_symbol(body, *symbol, args, Some(*into), site, errors);
+        }
     }
 }
 
@@ -1834,12 +1861,16 @@ fn is_decision(def: &VariantDef) -> bool {
     def.ctors.len() == 2 && def.ctors.iter().all(|ctor| ctor.fields.is_empty())
 }
 
-/// The arguments of a `callsymbol`: one for each parameter, in its C type, and
-/// a struct built from exactly the leaves of its layout.
+/// The arguments of a `callsymbol`: one for each parameter, in its C type, a
+/// struct built from exactly the leaves of its layout, and a block where the
+/// parameter crosses through memory. The result, written `into` an address
+/// where it crosses through memory, or given as its leaves, of which a
+/// struct has no more than [`crate::rir::MOST_LEAVES`].
 fn check_call_symbol(
     body: &Body<'_>,
     id: SymbolId,
     args: &[CArg],
+    into: Option<ValueId>,
     site: Site,
     errors: &mut Vec<RirError>,
 ) {
@@ -1888,10 +1919,42 @@ fn check_call_symbol(
                     }
                 }
             }
+            (CArg::Block(block), ctype) if in_memory(body.program, ctype) => {
+                body.read(*block, Some(Want::Is(Ty::Ptr)), site, errors);
+            }
             // A leaf where a struct crosses, a struct where a leaf or an `int`
-            // crosses, and a struct of another layout are all the wrong kind.
+            // crosses, a struct of another layout and a block where nothing
+            // crosses through memory are all the wrong kind.
             _ => report(errors, at, RirErrorKind::WrongCArg { param: number }),
         }
+    }
+    match (into, symbol.result) {
+        (Some(into), Some(ctype)) if in_memory(body.program, ctype) => {
+            body.read(into, Some(Want::Is(Ty::Ptr)), site, errors);
+        }
+        (Some(_), _) => report(errors, at, RirErrorKind::WrongCResult(id)),
+        (None, Some(CType::Struct(layout))) => match body.program.layout_leaves(layout) {
+            Err(LeavesError::TooMany(_) | LeavesError::TooManyInArray) => {
+                report(errors, at, RirErrorKind::TooManyLeaves(layout));
+            }
+            // A struct that holds itself or that the program does not have
+            // is reported where the symbol is.
+            Err(LeavesError::Cycle(_) | LeavesError::Unknown(_)) | Ok(_) => {}
+        },
+        (None, _) => {}
+    }
+}
+
+/// True when a C type crosses through a block of memory, whatever its size
+/// on the target: a struct, or a variant with fields that is no niche,
+/// which crosses as the struct of its tag and its payload (`lang.md` 5).
+fn in_memory(program: &Program, ctype: CType) -> bool {
+    match ctype {
+        CType::Struct(_) => true,
+        CType::Leaf(Ty::Variant(id)) => program.variant(id).is_some_and(|def| {
+            def.niche().is_none() && def.ctors.iter().any(|ctor| !ctor.fields.is_empty())
+        }),
+        CType::Leaf(_) | CType::Signed(_) | CType::ConstPtr | CType::Int => false,
     }
 }
 
@@ -2467,6 +2530,11 @@ fn write_kind(
             "the struct {} crosses to C with more than {} leaves",
             layout_text(names, *id),
             crate::rir::MOST_LEAVES
+        ),
+        RirErrorKind::WrongCResult(id) => write!(
+            out,
+            "this call writes the result of {} at an address, and it gives back nothing that crosses through memory",
+            symbol_text(names, *id)
         ),
         RirErrorKind::TailCallResults => {
             out.write_str("this tailcall goes to a function that gives back something else")

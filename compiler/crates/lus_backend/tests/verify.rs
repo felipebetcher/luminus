@@ -3225,24 +3225,104 @@ fn a_code_address_in_an_array_still_cannot_cross_to_c() {
 }
 
 #[test]
-fn a_struct_of_too_many_leaves_does_not_cross_to_c() {
-    let found = errors("layout Big = struct { [i64; 100000] }\nsymbol f(Big)\n");
+fn a_struct_of_too_many_leaves_crosses_to_c_only_through_a_block() {
+    // A symbol may take and give back one: it crosses through memory.
+    clean("layout Big = struct { [i64; 100000] }\nsymbol f(Big) -> Big\n");
+    // Handed over from a block and taken back into one, it crosses.
+    clean(
+        "layout Big = struct { [i64; 100000] }
+symbol f(Big) -> Big
+function g() -> () {
+b0():
+    v0 = slot Big
+    v1 = slot Big
+    callsymbol f(at v0) into v1
+    return
+}
+",
+    );
+    // Handed over as its leaves, it has too many, however they are nested:
+    // the bound is 4096 leaves.
+    let as_leaves = |layouts: &str| {
+        format!(
+            "{layouts}symbol f(Big)
+function g() -> () {{
+b0():
+    v0 = const 0
+    callsymbol f(Big{{v0}})
+    return
+}}
+"
+        )
+    };
+    let found = errors(&as_leaves("layout Big = struct { [i64; 100000] }\n"));
     assert_eq!(
         found.first().map(|error| error.kind),
         Some(RirErrorKind::TooManyLeaves(LayoutId::new(0))),
         "{}",
         shown(&found)
     );
-    // In memory alone it is only a size.
-    clean("layout Big = struct { [i64; 100000] }\n");
-    // The bound is 4096 leaves, however they are nested.
-    clean("layout One = struct { i64 }\nlayout Big = struct { [[One; 64]; 64] }\nsymbol f(Big)\n");
-    let found = errors(
-        "layout One = struct { i64 }\nlayout Big = struct { [[One; 64]; 64], ptr }\nsymbol f(Big)\n",
-    );
+    let found = errors(&as_leaves(
+        "layout One = struct { i64 }\nlayout Big = struct { [[One; 64]; 64], ptr }\n",
+    ));
     assert_eq!(
         found.first().map(|error| error.kind),
         Some(RirErrorKind::TooManyLeaves(LayoutId::new(1))),
+        "{}",
+        shown(&found)
+    );
+    // Taken back as its leaves, it has too many too. The text form cannot
+    // count them, so the call is built here.
+    let mut built = program("layout Big = struct { [i64; 100000] }\nsymbol give() -> Big\n");
+    built.functions = with_insts(
+        Vec::new(),
+        vec![Inst {
+            results: Vec::new(),
+            op: Op::CallSymbol {
+                symbol: SymbolId::new(0),
+                args: Vec::new(),
+            },
+        }],
+        End::Return(Vec::new()),
+    )
+    .functions;
+    assert_eq!(
+        one_of(&built).kind,
+        RirErrorKind::TooManyLeaves(LayoutId::new(0))
+    );
+}
+
+#[test]
+fn a_block_crosses_only_where_the_c_type_crosses_through_memory() {
+    let found = errors(
+        "symbol f(i64) -> i64
+function g() -> () {
+b0():
+    v0 = slot i64
+    v1 = callsymbol f(at v0)
+    return
+}
+",
+    );
+    assert_eq!(
+        found.first().map(|error| error.kind),
+        Some(RirErrorKind::WrongCArg { param: 0 }),
+        "{}",
+        shown(&found)
+    );
+    let found = errors(
+        "symbol f() -> i64
+function g() -> () {
+b0():
+    v0 = slot i64
+    callsymbol f() into v0
+    return
+}
+",
+    );
+    assert_eq!(
+        found.first().map(|error| error.kind),
+        Some(RirErrorKind::WrongCResult(SymbolId::new(0))),
         "{}",
         shown(&found)
     );

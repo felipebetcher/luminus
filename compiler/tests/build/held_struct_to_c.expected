@@ -1,0 +1,10 @@
+C reads a record held whole
+and what C wrote in its copy is not seen here
+C gives back a record held whole
+C reads a record that holds a held array
+and what C wrote in its copy is not seen here
+C gives back a record that holds a held array
+C reads a held option
+and an empty one
+C gives back a held option
+exit 0

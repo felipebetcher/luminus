@@ -1,0 +1,8 @@
+error[LUS6002]: a runtime binder has no layout: `Array(u64, nat(n))` has no layout here: `n` runs; allocate it
+  --> compiler/tests/build/fail/a_local_array_whose_length_runs/main.lus:11:30
+   |
+11 |     xs: Array(u64, nat(n)) = [4; nat(n)];   //~ ERROR LUS6002
+   |                              ^^^^^^^^^^^
+   = type: Array(u64, nat(n))
+   = length: n
+1 error
