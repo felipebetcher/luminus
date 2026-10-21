@@ -2,7 +2,7 @@
 //! closures. They are simpler than the checker's: no glued forms, no
 //! metavariables, and a stuck `match` is an elimination waiting in a spine.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -18,12 +18,17 @@ use crate::level::Level;
 #[derive(Clone, Debug)]
 pub struct Value(Rc<Node>);
 
-/// The shape of a value, and which variables it mentions once that was
-/// asked. A value never changes, so the answer is kept.
+/// The shape of a value, which variables it mentions once that was asked,
+/// and its weak head normal form once `whnf` found it. A value never
+/// changes, and neither do the signature and the tables `whnf` reads, so
+/// both answers are kept with it and die with it.
 #[derive(Debug)]
 struct Node {
     kind: ValueKind,
     reach: Cell<Option<Reach>>,
+    /// The weak head normal form: `None` inside when the value is one
+    /// already, so a node never holds itself.
+    normal: OnceCell<Option<Value>>,
 }
 
 /// Which variables a value or an environment may mention, as two bounds: a
@@ -243,7 +248,27 @@ impl Value {
         Value(Rc::new(Node {
             kind,
             reach: Cell::new(None),
+            normal: OnceCell::new(),
         }))
+    }
+
+    /// The weak head normal form of the value, when `whnf` found it.
+    pub(crate) fn known_normal(&self) -> Option<Value> {
+        self.0
+            .normal
+            .get()
+            .map(|normal| normal.clone().unwrap_or_else(|| self.clone()))
+    }
+
+    /// Keeps `normal` as the weak head normal form of the value, and says
+    /// that `normal` is one.
+    pub(crate) fn keep_normal(&self, normal: &Value) {
+        if normal.same(self) {
+            let _ = self.0.normal.set(None);
+        } else {
+            let _ = normal.0.normal.set(None);
+            let _ = self.0.normal.set(Some(normal.clone()));
+        }
     }
 
     /// The shape of the value.
@@ -618,7 +643,7 @@ impl Dismantle {
     /// Keeps `value` to take apart when nothing else holds it and it has
     /// parts; drops it otherwise.
     fn value(&mut self, mut value: Value) {
-        if Rc::get_mut(&mut value.0).is_some_and(|node| holds_parts(&node.kind)) {
+        if Rc::get_mut(&mut value.0).is_some_and(|node| node_holds_parts(node)) {
             self.keep(Unique::Value(value));
         }
     }
@@ -669,6 +694,15 @@ impl Dismantle {
     }
 
     /// Takes the parts out of `kind`, which is left holding none.
+    /// Takes out the parts of a node: those of its shape, and the weak head
+    /// normal form kept with it.
+    fn node(&mut self, node: &mut Node) {
+        if let Some(Some(normal)) = node.normal.take() {
+            self.value(normal);
+        }
+        self.kind(&mut node.kind);
+    }
+
     fn kind(&mut self, kind: &mut ValueKind) {
         match std::mem::replace(kind, EMPTIED) {
             ValueKind::Var(_, spine)
@@ -711,7 +745,7 @@ impl Dismantle {
             match unique {
                 Unique::Value(mut value) => {
                     if let Some(node) = Rc::get_mut(&mut value.0) {
-                        self.kind(&mut node.kind);
+                        self.node(node);
                     }
                 }
                 Unique::Env(cell) => {
@@ -728,6 +762,12 @@ impl Dismantle {
 /// What a value taken apart holds once its parts are out: a shape with
 /// nothing to drop.
 const EMPTIED: ValueKind = ValueKind::Integer(IntegerType::U64, 0);
+
+/// False when a node holds no other value and no environment, in its shape
+/// or as its weak head normal form, so dropping it frees no part.
+fn node_holds_parts(node: &Node) -> bool {
+    holds_parts(&node.kind) || matches!(node.normal.get(), Some(Some(_)))
+}
 
 /// False when a value of this shape holds no other value and no
 /// environment, so dropping it frees no part.
@@ -764,11 +804,11 @@ impl Drop for Value {
         let Some(node) = Rc::get_mut(&mut self.0) else {
             return;
         };
-        if !holds_parts(&node.kind) {
+        if !node_holds_parts(node) {
             return;
         }
         let mut dismantle = Dismantle::default();
-        dismantle.kind(&mut node.kind);
+        dismantle.node(node);
         dismantle.run();
     }
 }

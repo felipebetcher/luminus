@@ -585,10 +585,7 @@ pub(crate) fn waiting_match(
             (Value::var(*lvl), local.ty.clone(), spine)
         }
         ValueKind::Global(id, spine) => {
-            let Some(decl) = kernel.signature.global(*id).copied() else {
-                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-            };
-            let ty = crate::eval::eval(kernel, &Env::new(), decl.ty)?;
+            let ty = crate::eval::declared_type(kernel, *id, Origin::CHECKER)?;
             let head = Value::new(ValueKind::Global(*id, Vec::new()));
             (head, ty, spine)
         }
@@ -961,7 +958,7 @@ impl Walk<'_, '_> {
         let Some(decl) = self.kernel.signature.global(id).copied() else {
             return Err(self.refuse(Why::Malformed));
         };
-        let ty = crate::eval::eval(self.kernel, &Env::new(), decl.ty)?;
+        let ty = crate::eval::declared_type(self.kernel, id, Origin::CHECKER)?;
         let head = Value::new(ValueKind::Global(id, Vec::new()));
         // A projection of a declared value is read as a variable is: only
         // the declared type or former itself states its class.
