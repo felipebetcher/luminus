@@ -1348,6 +1348,21 @@ call never writes those parameters: `.Hold(value = x)` takes them from the
 type its place asks for, as it takes any parameter (section 2.3). Nothing of
 this runs: a former is erased.
 
+A hole in such a `type` is decided at the end of the `type`, with the
+hypotheses in scope there (section 3.1, "When"). Each local that its solution
+reads is a parameter too, after the names the text mentions, in the order of
+the scope, with each name its type mentions. In
+
+```lus
+f = function (k: u64, small: Lt(nat(k), 10)) -> Type {
+    Holder = type { Hold(cells: Array(u64, nat(add_exact(a = k, b = 1).sum))) };
+    Holder
+};
+```
+
+the proof that `add_exact` leaves out is decided from `small`, so the former
+is over `k` and `small`. A hole that fails there is the error of that hole.
+
 Each parameter is a *parameter* (the same variable in every constructor's
 result) or an *index* (varies). The parameters are a prefix: once one is an
 index, the ones after it are too. The classification is read off the text
@@ -4865,7 +4880,9 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   `_` of a lemma bound one line before. That hole is decided then, where the
   goal needs it, when its expected type holds no unknown: it is decided under
   the hypotheses in scope where it stands, so the answer is the one it has
-  last. When it fails, the error is its own, at the `_`.
+  last. When it fails, the error is its own, at the `_`. A hole in a `type`
+  written in a block is decided at the end of that `type`: what it reads is
+  a parameter of the former, which is closed (section 2.4).
 
 `Empty` has no atoms, so every hypothesis is set aside from it, and what is
 decided is that the hypotheses contradict each other. `absurd()` asks it
