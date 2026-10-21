@@ -27,6 +27,7 @@
 //! local of such a type is erased whatever mark the source put on it, and the
 //! marks of a context are mostly inferred and not written.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use lus_core::error::CoreError;
@@ -819,12 +820,25 @@ pub(crate) fn value_of(cx: &Cx, arity: Lvl, term: TermId) -> Option<Value> {
 }
 
 /// An environment of one fresh variable for each of `count` binders.
+///
+/// Every hypothesis of a hole is read under one, so it is made once for each
+/// depth and shared: the environment of `count` binders is the one of
+/// `count - 1` with one more variable, and an `Env` is a persistent list
+/// whose pushes share what was there.
 pub(crate) fn fresh_env(count: Lvl) -> Env {
-    let mut env = Env::empty();
-    for at in 0..count.0 {
-        env = env.push(Value::var(Lvl(at)));
+    thread_local! {
+        static FRESH: RefCell<Vec<Env>> = RefCell::new(vec![Env::empty()]);
     }
-    env
+    let wanted = count.0 as usize;
+    FRESH.with(|made| {
+        let mut made = made.borrow_mut();
+        while let Some(last) = made.last().filter(|_| made.len() <= wanted) {
+            let at = u32::try_from(made.len().saturating_sub(1)).unwrap_or(u32::MAX);
+            let longer = last.push(Value::var(Lvl(at)));
+            made.push(longer);
+        }
+        made.get(wanted).cloned().unwrap_or_default()
+    })
 }
 
 /// What a `match` branch says each binder of the metavariable is

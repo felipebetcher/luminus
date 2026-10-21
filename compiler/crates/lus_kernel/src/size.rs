@@ -15,6 +15,8 @@ use lus_core::term::{Binder, SortClass};
 use crate::eval::{self, binders, eval, fresh, open, whnf};
 use crate::matching::{self, Unified};
 use crate::typing::{Context, Local};
+use crate::value::Few;
+use crate::value::few;
 use crate::value::{Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, class};
 
@@ -248,16 +250,6 @@ fn declared(signature: &Signature, id: GlobalId) -> Option<Declared> {
     .into_iter()
     .find(|(known, _)| *known == Some(id))
     .map(|(_, declared)| declared)
-}
-
-/// True when a declared type has a size of its own: an integer, a `Byte`, a
-/// `Ref` or a `Thread`. `Array` and `Unaligned` have the size of what they
-/// hold, and every other declared type has none (`lang.md` 3.3).
-pub fn in_table(kernel: &Kernel, id: GlobalId) -> bool {
-    matches!(
-        declared(kernel.signature, id),
-        Some(Declared::Integer | Declared::Byte | Declared::Ref | Declared::Thread)
-    )
 }
 
 /// True when section 5 states the layout of the declared type `id`: a
@@ -521,11 +513,11 @@ fn scalar_rep(kernel: &Kernel, ty: &Value, value: &Value) -> Option<Value> {
             vec![sign.clone(), width.clone(), value.clone()],
         )),
         (Some(Declared::Byte), []) => {
-            let byte = Value::new(ValueKind::Global(builtins.byte?, Vec::new()));
-            let nil = Value::new(ValueKind::Ctor(builtins.nil?, vec![byte.clone()]));
+            let byte = Value::new(ValueKind::Global(builtins.byte?, Few::new()));
+            let nil = Value::new(ValueKind::Ctor(builtins.nil?, few![byte.clone()]));
             Some(Value::new(ValueKind::Ctor(
                 builtins.cons?,
-                vec![byte, value.clone(), nil],
+                few![byte, value.clone(), nil],
             )))
         }
         (Some(Declared::Ref), [target]) => Some(Reps::call(
@@ -560,11 +552,11 @@ impl Reps {
     }
 
     fn call(id: GlobalId, args: Vec<Value>) -> Value {
-        Value::new(ValueKind::Global(id, vec![Elim::App(args)]))
+        Value::new(ValueKind::Global(id, few![Elim::App(args.into())]))
     }
 
     fn ctor(&self, ctor: CtorId, args: Vec<Value>) -> Value {
-        Value::new(ValueKind::Ctor(ctor, args))
+        Value::new(ValueKind::Ctor(ctor, args.into()))
     }
 
     /// `Rep(layout)`, the type of a value seen through `layout`.
@@ -584,7 +576,7 @@ impl Reps {
         for ((field, ty), value) in fields.iter().zip(types).zip(values).rev() {
             if field.is_some() {
                 let here = Reps::call(self.rep, vec![ty.clone(), value.clone()]);
-                chain = Value::new(ValueKind::Tuple(vec![here, chain]));
+                chain = Value::new(ValueKind::Tuple(few![here, chain]));
             }
         }
         chain
@@ -1096,7 +1088,7 @@ impl Writer {
     }
 
     fn ctor(&self, ctor: CtorId, args: Vec<Value>) -> Value {
-        Value::new(ValueKind::Ctor(ctor, args))
+        Value::new(ValueKind::Ctor(ctor, args.into()))
     }
 
     fn number(&self, n: &BigUint) -> Value {
@@ -1107,7 +1099,7 @@ impl Writer {
     fn call(&self, of: &Value) -> Value {
         Value::new(ValueKind::Global(
             self.layout,
-            vec![Elim::App(vec![of.clone()])],
+            few![Elim::App(few![of.clone()])],
         ))
     }
 

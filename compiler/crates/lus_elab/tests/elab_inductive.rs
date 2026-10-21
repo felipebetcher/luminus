@@ -553,11 +553,11 @@ fn a_constructor_that_is_not_pub_is_not_seen_from_another_module() {
         ("lib/prelude.lus", "pub Color = type { pub Red, Green };\n"),
         ("main.lus", "pub bad: Color = .Green;\n"),
     ]);
-    // A constructor nothing can see here is no constructor of the type here,
-    // so the error names it with the ones that can be seen (`lang.md` 2.9).
-    assert_eq!(hidden.codes(), vec!["LUS2024"]);
+    // A constructor the module of its type does not export is LUS1005, which
+    // names that module (`lang.md` 2.9).
+    assert_eq!(hidden.codes(), vec!["LUS1005"]);
     assert_eq!(hidden.field("name"), vec!["Green"]);
-    assert_eq!(hidden.field("constructors"), vec!["Red"]);
+    assert_eq!(hidden.field("module"), vec!["std.prelude"]);
 }
 
 #[test]

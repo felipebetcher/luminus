@@ -2289,7 +2289,8 @@ that file's `sym`. A root name that is also a name of the prelude: as the
 head of a path the root wins, as a bare name the prelude wins. A
 constructor written `.name` needs nothing in scope, and `Type.name` needs
 the type in scope (section 2.3); the type's module has to export the
-constructor.
+constructor. One it does not export is LUS1005, and the error names that
+module: a value of the type is built by a function of it.
 
 ### 2.10 Cells and paths
 
@@ -2812,8 +2813,15 @@ the content `.Init(xs)`, which `Full` holds of. A literal is the one value
 that is written as values, so where a type names it, at a binding, a write,
 any other call, and the start of a cell of static memory, it is the list of
 its cells, every one full: `[a, b, c]` is `contents([a, b, c])` and `[e; n]`
-is `[.Init(e); n]`, the one spelling an erased `[e; n]` has too. A constant
-is its value form there (section 2.15). The rule reaches into a value
+is `[.Init(e); n]`, the one spelling an erased `[e; n]` has too. A top-level
+constant (section 2.15) is a value in hand that is closed, so a type names it
+by its name, and the checker keeps the name: it unfolds it to its value form,
+named so, only where a step needs what the constant holds. With `table = [1,
+2];` the type of a read of `table[1]` names `table`, and a step that needs the
+cell computes `contents([1, 2])`. A key is a variable of the body, so a type
+names it by its name too, and nothing unfolds it there. A local of type
+`const T` is a binding, and a type reads it as its value, named so (section
+2.7). The rule reaches into a value
 written out, at any depth: each field of a record or of a tuple, and each
 element of a literal, is named so at its type. So `copy: Pair = .Pair(first
 = 1, rest = [2, 3, 4]);` names `.Pair(1, contents([2, 3, 4]))`, and
@@ -4239,9 +4247,9 @@ a value of `const T` is used at its class like any value.
 in read-only static data: `table.ref` with `table = const crc_table(poly =
 3988292384);` is a `Ref(Array(u64, 256))`. A constant is a top-level definition
 that is a value in the program, a key, or a local of type `const T`. The
-address comes with its `Frozen`: the fact `Frozen(table.ref, table)` holds
-wherever the address is made, so the value is read through the address and
-never written or freed (section 4.6). The address of a key or of a local
+address comes with its `Frozen`: the fact `Frozen(table.ref, .Init(table))`
+holds wherever the address is made, so the value is read through the address
+and never written or freed (section 4.6). The address of a key or of a local
 constant carries the type of the constant beside the value, and the value is
 checked against it: the value form of an array is a list literal, whose own
 type is a `List`, and it fits `Array(T, n)` when its length is `n` (section
@@ -7182,8 +7190,9 @@ with nothing written:
 - A string literal has `Frozen(literal, bytes)` (section 2.11). So
   `puts(text = "hello")` finds its `read`, and nothing writes or frees the
   literal.
-- `.ref` of a constant has `Frozen(table.ref, table)` wherever the address
-  is made (section 2.15). So with `entry = table.ref;`, `entry[i]` is a load
+- `.ref` of a constant has `Frozen(table.ref, .Init(table))` wherever the
+  address is made (section 2.15), with the name of the constant as a type
+  names it (section 2.10). So with `entry = table.ref;`, `entry[i]` is a load
   from static data in any function, with no access passed.
 
 A `Frozen` of a record answers a read of a field of it, at any depth, and a
@@ -9535,7 +9544,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS1002 | a path from a root reaches no file | The path, the name that was not found, and the directory that was looked in: "`std` has no `vec`". A path whose last name is a folder: "a path from a root ends in a file". A file that is there and cannot be read: the file and why. |
 | LUS1003 | modules form a cycle | The modules along the cycle. |
 | LUS1004 | unknown name | The name, where it was looked for, and up to three names that are close to it. `self` outside a function or a `loop`, and `Self` outside a `type`, are unknown there. So is a name of the prelude or of `machine.lus` that an operator or the fuel of a recursion stands for, when the run does not have it. |
-| LUS1005 | a name is not pub | The name, its module, and where it is defined. |
+| LUS1005 | a name is not pub | The name, its module, and where it is defined. A constructor that its type's module does not export, written where the type is expected: "`.Vec` is a constructor of `Vec` that `std.vec` does not export: build it with a function of `std.vec`". |
 | LUS1006 | a forward declaration has no definition | The name. |
 | LUS1007 | a name is defined twice | The name and the first definition. A name that one pattern binds twice: "give each variable its own name". |
 | LUS1008 | retired | Was "a module is used as a value". A module is a value (section 2.9). |

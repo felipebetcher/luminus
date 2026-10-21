@@ -28,6 +28,7 @@ use num_bigint::BigUint;
 use crate::eval::{
     self, begin, binder_count, binder_type, binders, end, enter, fresh, leave, open, whnf,
 };
+use crate::value::few;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -326,7 +327,7 @@ fn writes_fit(kernel: &mut Kernel, depth: Lvl, kept: &eval::Kept) -> Result<bool
         return Ok(false);
     };
     for (of, _, _) in &kept.writes {
-        let cell = Value::new(ValueKind::TypeCon(content, vec![of.clone()]));
+        let cell = Value::new(ValueKind::TypeCon(content, few![of.clone()]));
         if compare(kernel, depth, &cell, &kept.of, Mode::Unfold)? != Answer::Equal {
             return Ok(false);
         }
@@ -990,11 +991,11 @@ mod tests {
         let program = Program::new();
         let mut kernel = program.kernel();
         let (a, b) = (kernel.levels.fresh(), kernel.levels.fresh());
-        let left = Value::new(ValueKind::Tuple(vec![
+        let left = Value::new(ValueKind::Tuple(few![
             Value::new(ValueKind::Sort(a, SortClass::Any)),
             Value::new(ValueKind::Integer(IntegerType::U64, 1)),
         ]));
-        let right = Value::new(ValueKind::Tuple(vec![
+        let right = Value::new(ValueKind::Tuple(few![
             Value::new(ValueKind::Sort(b, SortClass::Any)),
             Value::new(ValueKind::Integer(IntegerType::U64, 2)),
         ]));

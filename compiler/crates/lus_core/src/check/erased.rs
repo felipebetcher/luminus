@@ -106,6 +106,10 @@ struct Member {
     id: GlobalId,
     /// Its body, when the rules count the uses in it.
     body: Option<TermId>,
+    /// Whether it is a declared function whose type does not erase it, so
+    /// its binders are held as a body would hold them and its type is read
+    /// under them.
+    declared: bool,
     /// What it reports whether or not it turns out erased: LUS6001 on a
     /// `0 function` written to run.
     own: Vec<CheckError>,
@@ -145,9 +149,11 @@ pub fn check_group(
         let mut member = Member {
             id,
             body: None,
+            declared: false,
             own: Vec::new(),
         };
         let by_type = by_type(cx, decl.ty)?;
+        member.declared = decl.kind == GlobalKind::Extern && !matches!(by_type, ByType::Erased(_));
         // A binder of a `0 function` that is used once writes its `0`
         // (`lang.md` 1.2).
         // And `0 function` on a function that its result erases already says
@@ -230,6 +236,12 @@ pub fn check_group(
     for member in &members {
         refused.push(match member.body {
             Some(_) if !erased_global(info, member.id) => {
+                check_global(cx, levels, info, member.id)?
+            }
+            // A declared function has no body, but its type is read under
+            // its binders: a call through one in the program is no term
+            // there (rule 6 of `lang.md` 1.3).
+            None if member.declared && !erased_global(info, member.id) => {
                 check_global(cx, levels, info, member.id)?
             }
             // Nothing of an erased definition is counted, but a lambda in it

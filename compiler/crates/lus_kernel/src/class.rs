@@ -24,6 +24,7 @@ use lus_core::term::{Binder, PiClass, SortClass, Written};
 use crate::eval::{binder_type, binders, enter, leave, open, whnf};
 use crate::formation::{self, Judgment};
 use crate::typing::{self, Context, Local};
+use crate::value::Few;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -586,7 +587,7 @@ pub(crate) fn waiting_match(
         }
         ValueKind::Global(id, spine) => {
             let ty = crate::eval::declared_type(kernel, *id, Origin::CHECKER)?;
-            let head = Value::new(ValueKind::Global(*id, Vec::new()));
+            let head = Value::new(ValueKind::Global(*id, Few::new()));
             (head, ty, spine)
         }
         _ => return Ok(None),
@@ -959,7 +960,7 @@ impl Walk<'_, '_> {
             return Err(self.refuse(Why::Malformed));
         };
         let ty = crate::eval::declared_type(self.kernel, id, Origin::CHECKER)?;
-        let head = Value::new(ValueKind::Global(id, Vec::new()));
+        let head = Value::new(ValueKind::Global(id, Few::new()));
         // A projection of a declared value is read as a variable is: only
         // the declared type or former itself states its class.
         let states = decl.body.is_none() && spine.iter().all(|elim| matches!(elim, Elim::App(_)));
@@ -1056,7 +1057,7 @@ impl Walk<'_, '_> {
         };
         let ty = typing::self_name_type(env, data.telescope, data.result, PiClass::Computed);
         let head = match whole.kind() {
-            ValueKind::Fix(id, env, _) => Value::new(ValueKind::Fix(*id, env.clone(), Vec::new())),
+            ValueKind::Fix(id, env, _) => Value::new(ValueKind::Fix(*id, env.clone(), Few::new())),
             _ => return Err(self.refuse(Why::Malformed)),
         };
         self.ending_sort(cx, &head, &ty, spine, false)
@@ -1940,6 +1941,7 @@ mod tests {
 #[cfg(test)]
 mod rules {
     use super::*;
+    use crate::value::few;
 
     use lus_core::check::CheckInfo;
     use lus_core::ids::{GlobalId, TermId};
@@ -2200,7 +2202,7 @@ mod rules {
             let info = CheckInfo::default();
             let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
             for former in order {
-                let ty = Value::new(ValueKind::TypeCon(former, Vec::new()));
+                let ty = Value::new(ValueKind::TypeCon(former, Few::new()));
                 let class = class_of(&mut kernel, &Context::new(), &ty);
                 assert_eq!(class.ok(), Some(Class4::One), "{former:?}");
             }
@@ -2476,7 +2478,7 @@ mod rules {
                 Err(refusal) => panic!("u64 does not evaluate: {refusal:?}"),
             };
             for _ in 0..crate::eval::MAX_DEPTH {
-                ty = Value::new(ValueKind::TypeCon(fx.option, vec![ty]));
+                ty = Value::new(ValueKind::TypeCon(fx.option, few![ty]));
             }
             class_of(&mut kernel, &Context::new(), &ty).map_err(|refusal| refusal.why)
         });

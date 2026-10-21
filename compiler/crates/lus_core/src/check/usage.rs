@@ -197,7 +197,7 @@ pub fn check_body(
 /// Counts the body of a global, as [`check_body`] does, reading its
 /// declared type too: the type says whether the function is tracked, and at
 /// which class its result is held (`lang.md` 1.2). A global with no body
-/// has nothing to count.
+/// has nothing to count, and only its type is read: [`check_declared`].
 pub fn check_global(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -210,10 +210,38 @@ pub fn check_global(
     let before = cx.set_here(cx.signature().module(id));
     let checked = match decl.body {
         Some(body) => check_typed(cx, levels, info, body, Some(decl.ty)),
-        None => Ok(Vec::new()),
+        None => check_declared(cx, levels, info, decl.ty),
     };
     cx.set_here(before);
     checked
+}
+
+/// The type of a declared function that its type does not erase. Its
+/// binders are held as in a body: one held at `1` or `*` is a variable of
+/// the program, so a call through it is no term in the type of a binder
+/// after it or in the result (rule 6 of `lang.md` 1.3). The caller leaves
+/// out a function its type erases, whose binders are all held at `0`
+/// (`lang.md` 1.2).
+fn check_declared(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    info: &mut CheckInfo,
+    ty: TermId,
+) -> Result<Vec<UsageError>, CoreError> {
+    let Some(Term::Pi(telescope, result, class)) = cx.store().term(ty) else {
+        return Ok(Vec::new());
+    };
+    let mut walk = Walk::new(cx, levels, info);
+    walk.tracked = class == PiClass::Tracked;
+    let origin = walk.origin_of(ty);
+    walk.standing = origin;
+    let read = walk
+        .open_telescope(telescope, origin, 0)
+        .and_then(|_| walk.erased_position(result, 0));
+    let errors = walk.errors;
+    cx.leave_program(Lvl(0));
+    read?;
+    Ok(errors)
 }
 
 /// LUS4028 in the body of an erased definition. Nothing of it is counted,
@@ -250,6 +278,9 @@ fn check_typed(
     let mut walk = Walk::new(cx, levels, info);
     if let Some(ty) = declared {
         walk.expected = Some(eval_at(walk.cx, &Env::empty(), ty, 0)?);
+        if matches!(walk.cx.store().term(body), Some(Term::Lam(..))) {
+            walk.declared = Some(ty);
+        }
     }
     let counted = walk.count(body, Class::Many, 0);
     let seen = std::mem::take(&mut walk.seen);
@@ -389,6 +420,14 @@ struct Walk<'a> {
     /// so they stay good while that binder is in scope. Facts that read a
     /// definition a branch gave are not kept: the next branch gives others.
     facts: Vec<Option<(u64, Rc<[Value]>)>>,
+    /// The declared type of the global, as written, for the function its
+    /// body is: its result stands under the binders of that function.
+    /// [`Walk::lam`] takes it, so only the outermost function reads it.
+    declared: Option<TermId>,
+    /// Whether the result type of the function the walk stands in was read
+    /// as an erased position under its binders. The type of the tuple it
+    /// ends in is then that type written again, and is not read twice.
+    result_read: bool,
 }
 
 impl<'a> Walk<'a> {
@@ -411,6 +450,8 @@ impl<'a> Walk<'a> {
             in_main: false,
             holes: HolePaths::default(),
             facts: Vec::new(),
+            declared: None,
+            result_read: false,
         }
     }
 
@@ -654,7 +695,7 @@ impl<'a> Walk<'a> {
             Term::App(..) if super::closed::is_static_address(self.cx, term) => Ok(Flow::Normal),
             Term::App(fun, args) => self.app(term, (fun, args), scale, next),
             Term::Tuple(ty, fields) => {
-                self.tuple(ty, fields, (scale, tail == Tail::Result), next)?;
+                self.tuple(ty, fields, (scale, tail), next)?;
                 Ok(Flow::Normal)
             }
             Term::Let(id) => self.binding(id, origin, scale, next),
@@ -1542,15 +1583,20 @@ impl<'a> Walk<'a> {
         &mut self,
         ty: TermId,
         fields: Range<TermId>,
-        (scale, result): (Class, bool),
+        (scale, tail): (Class, Tail),
         rec: u32,
     ) -> Result<(), CoreError> {
-        self.erased_position(ty, rec)?;
+        // The tuple a function ends in has its result type, which was read
+        // where it is declared when `result_read` says so.
+        if tail == Tail::Inside || !self.result_read {
+            self.erased_position(ty, rec)?;
+        }
         let env = self.locals.env().clone();
         let value = eval_at(self.cx, &env, ty, rec)?;
         let Value::TupleTy(closure, _) = force_at(self.cx, value, rec)? else {
             return Err(CoreError::Malformed);
         };
+        let result = tail == Tail::Result;
         let written = self.cx.store().terms(fields).to_vec();
         if self.cx.store().telescope_len(closure.telescope) as usize != written.len() {
             return Err(CoreError::Malformed);
@@ -2063,6 +2109,7 @@ impl<'a> Walk<'a> {
         expected: Option<Value>,
         rec: u32,
     ) -> Result<(), CoreError> {
+        let declared = self.declared.take();
         let expected = match expected {
             Some(ty) => match force_at(self.cx, ty, rec)? {
                 Value::Pi(closure, kind) => Some((closure, kind)),
@@ -2096,15 +2143,33 @@ impl<'a> Walk<'a> {
         if !matches!(expected, Some((_, PiClass::Zero))) {
             self.see_function(body, here, (result.as_ref(), origin), rec)?;
         }
+        // The result a global declares stands under the binders of the
+        // function its body is. They are held as the body holds them, so a
+        // call there through one in the program is no term, as it is in
+        // the type of a binder (rule 6 of `lang.md` 1.3).
+        let declared_result = match declared.and_then(|ty| self.cx.store().term(ty)) {
+            Some(Term::Pi(binders, result, _))
+                if self.cx.store().telescope_len(binders) as usize == classes.len() =>
+            {
+                Some(result)
+            }
+            _ => None,
+        };
+        if let Some(result) = declared_result {
+            self.erased_position(result, rec)?;
+        }
+        let read_outside = std::mem::replace(&mut self.result_read, declared_result.is_some());
         let position = self.result_position(result.as_ref())?;
         self.tail = match self.erased_result(result.as_ref())? {
             true => Tail::Erased,
             false => Tail::Result,
         };
         let flow = match &result {
-            Some(result) => self.count_as(body, position, result, rec)?,
-            None => self.count(body, position, rec)?,
+            Some(result) => self.count_as(body, position, result, rec),
+            None => self.count(body, position, rec),
         };
+        self.result_read = read_outside;
+        let flow = flow?;
         for (at, class) in (here..).zip(classes) {
             self.check_binder(at, class, (flow, body), rec)?;
         }
@@ -2812,7 +2877,9 @@ impl<'a> Walk<'a> {
         // A loop is a function too, and what it exits with is its result
         // (`lang.md` 2.14).
         self.tail = Tail::Result;
+        let read_outside = std::mem::replace(&mut self.result_read, true);
         let counted = self.count(data.body, position, rec);
+        self.result_read = read_outside;
         let waiting = match data.kind {
             FixKind::Loop => self.loops.pop().map(|(_, waiting)| waiting),
             FixKind::Function => None,
