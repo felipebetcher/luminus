@@ -54,12 +54,29 @@ Items of `left.md` (b2ff3e52), given on the trunk 70622834.
 - left.md:26, open parts at a field and at the whole in one call are
   LUS4018 for `Access` and `Device`, and a local `Access` split by such a
   call is LUS4019 at its `}`. Being fixed, branch `fix-rivals`.
-- left.md:54, Dekker under a `.Sequential` invariant: being written,
-  branch `fix-examples`.
-- left.md:55, `mutex_counter`, `arc_shared` and `halves` abort where
-  `spawn` gives the state back: being fixed, branch `fix-examples`.
-- left.md:80, tests of "`drop` with no fence" and "a `Stake` moved by a
-  `.Relaxed` write": being settled, branch `fix-examples`.
+- left.md:54, Dekker under a `.Sequential` invariant: closed by 361a3b34,
+  the build case `dekker`. Two flags and a turn in one `.Sequential`
+  invariant; ghost marks prove one thread inside; it guards a `SeqCell`.
+  Plain data is not guarded by the flags: a sequential cell publishes no
+  token (rationale 4.10, "A sequential cell is a token of its own"), so
+  such data goes through a `Cell` at release and acquire.
+- left.md:55, the examples that abort where `spawn` gives the state back:
+  stale. On 70622834 all three use what the join gives back, and build and
+  run with and without threads. The aborts at the cited lines are other
+  checks: an add over a list with no bound (`halves`), `clone` at a full
+  count (`arc_shared`, lang.md 4.10 bounds no count of handles), and a
+  flag not known to be 0 after `cancel` (`mutex_counter`). The last needs
+  `mutex.lus` to let a joined thread prove it holds no guard, a design of
+  that library, not a defect of the join.
+- left.md:80, the step-17 refusals: closed by 3b8bb71b. No fixture had
+  them. "`drop` with no fence" is the fixture
+  `a_last_handle_with_no_fence_ends_the_invariant_and_not_the_cell`
+  (LUS4019 at `unshare`; with the fence it checks). "A `Stake` moved by a
+  `.Relaxed` write" is no refusal now: lang.md 4.10 lets `.Relaxed` move
+  what is objective, and the same fixture takes such a `Stake`.
+- A `match` whose branches all end in an empty `match` miscounts their
+  uses (LUS4001 on a token the branch uses; lang.md 2.6 and 2.14): found
+  writing Dekker. Being fixed, branch `fix-meets`.
 - L471b, a call through a function value not held at `0` is an action
   (rule 6 of 1.3, a clause data writes): the backend has to lower it as an
   action. Waiting for the clause.
