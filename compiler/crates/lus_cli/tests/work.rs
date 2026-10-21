@@ -348,11 +348,13 @@ fn read_again(count: usize) -> String {
 }
 
 /// The most calls [`read_again`] may take at five, ten and twenty reads.
-/// They take about 54,000, 203,000 and 904,000: each hole still reads its
-/// whole scope. A decided step that stood applied to every local in scope
-/// made each read hold the ones before it, and the work doubled with each
-/// read: six reads took 2,700,000 calls.
-const CALLS_OF_READS: [(usize, u64); 3] = [(5, 65_000), (10, 245_000), (20, 1_090_000)];
+/// They take about 39,000, 190,000 and 1,157,000: each hole still reads its
+/// whole scope, and the fact of each read names the constant (`lang.md`
+/// 2.10), so a hole compares its goal with the fact of every read before
+/// it. A decided step that stood applied to every local in scope made each
+/// read hold the ones before it, and the work doubled with each read: six
+/// reads took 2,700,000 calls.
+const CALLS_OF_READS: [(usize, u64); 3] = [(5, 65_000), (10, 245_000), (20, 1_250_000)];
 
 /// A decided proof is closed over the locals it names and no other
 /// (`lang.md` 3.1), so a later goal that holds it reads only those.
