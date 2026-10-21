@@ -39,6 +39,18 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   29.9% → 22.6% of the kernel, wall 7.63 → 7.37 s (6960d4a, through data's
   group A).
 
+- **left.md:42, L640.** A direct test of the part `clone` met as a stale
+  unknown: `elab_tokens_by_part.rs`, seen failing with LUS9003 without the
+  quote-then-eval of `wanted` in `another_part` (f46623d, in group D).
+- **left.md:43, L657c.** Two `.Sequential` invariants one inside the other:
+  the accepted case and LUS4029 were in `elab_atomic_invariant.rs`; the
+  shared count (LUS4024) is added there, and both in lus_kernel `atomic.rs`
+  from source (6787427, in group D).
+- **left.md:60, the `LATER` of `check_fail.rs`.** Rule 5 of 1.3 asks at most
+  one constructor that fits, not fields at `0`, so the checker is right and
+  the case was stale. The same program is accepted in `elab_erased.rs`; the
+  case and `LATER` go (a5d080d, in group D).
+
 ## Open, in progress
 
 - **L644e, kernel side.** `in_hand` stops at a constant's name (data 464f67d,
