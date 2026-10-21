@@ -144,6 +144,7 @@ dependencies = [
 name = "lus_backend"
 version = "0.0.0"
 dependencies = [
+ "libtest-mimic",
  "lus_core",
  "lus_elab",
  "lus_testkit",
