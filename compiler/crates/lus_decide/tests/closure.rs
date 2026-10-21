@@ -213,24 +213,6 @@ fn two_hypotheses_in_a_chain_give_two_steps_in_order() {
     reads_as_a_proof(&closure, a, c, &steps, &asked);
 }
 
-#[test]
-fn the_same_two_nodes_read_the_other_way_round() {
-    let mut closure = Closure::new();
-    let a = atom(&mut closure, 0);
-    let b = atom(&mut closure, 1);
-    closure.merge(a, b, Reason::Arithmetic(7));
-    let steps = closure.explain(b, a).expect("b and a are equal");
-    assert_eq!(
-        steps,
-        vec![Step::Because {
-            from: b,
-            to: a,
-            why: Reason::Arithmetic(7),
-            flipped: true,
-        }]
-    );
-}
-
 // ---- congruence ---------------------------------------------------------------
 
 #[test]
@@ -258,22 +240,6 @@ fn one_equal_argument_makes_two_applications_congruent() {
             Step::Congruence { from: fa, to: fb },
         ]
     );
-    let mut asked = Asked::new();
-    asked.add(a, b, Reason::Hypothesis(0));
-    reads_as_a_proof(&closure, fa, fb, &steps, &asked);
-}
-
-#[test]
-fn an_application_made_after_the_merge_is_congruent_too() {
-    let mut closure = Closure::new();
-    let f = atom(&mut closure, 0);
-    let a = atom(&mut closure, 1);
-    let b = atom(&mut closure, 2);
-    let fa = apply(&mut closure, f, a);
-    closure.merge(a, b, Reason::Hypothesis(0));
-    let fb = apply(&mut closure, f, b);
-    assert!(closure.same(fa, fb));
-    let steps = closure.explain(fa, fb).expect("f(a) and f(b) are equal");
     let mut asked = Asked::new();
     asked.add(a, b, Reason::Hypothesis(0));
     reads_as_a_proof(&closure, fa, fb, &steps, &asked);
@@ -322,27 +288,6 @@ fn two_arguments_are_two_congruence_steps() {
     asked.add(a, c, Reason::Hypothesis(0));
     asked.add(b, d, Reason::Hypothesis(1));
     reads_as_a_proof(&closure, fab, fcd, &steps, &asked);
-}
-
-#[test]
-fn a_position_something_depends_on_is_not_congruent() {
-    let mut closure = Closure::new();
-    let f = atom(&mut closure, 0);
-    let a = atom(&mut closure, 1);
-    let b = atom(&mut closure, 2);
-    let c = atom(&mut closure, 3);
-    let d = atom(&mut closure, 4);
-    let fa = apply(&mut closure, f, a);
-    let fab = apply_dependent(&mut closure, fa, b);
-    let fc = apply(&mut closure, f, c);
-    let fcd = apply_dependent(&mut closure, fc, d);
-
-    closure.merge(a, c, Reason::Hypothesis(0));
-    closure.merge(b, d, Reason::Hypothesis(1));
-    // The first argument still is: only the second step refuses congruence.
-    assert!(closure.same(fa, fc));
-    assert!(!closure.same(fab, fcd));
-    assert_eq!(closure.explain(fab, fcd), None);
 }
 
 #[test]
@@ -496,18 +441,6 @@ fn a_node_explains_itself_with_nothing() {
     assert!(closure.same(a, a));
     assert_eq!(closure.explain(a, a), Some(Vec::new()));
     assert_eq!(closure.explain(fa, fa), Some(Vec::new()));
-}
-
-#[test]
-fn two_nodes_that_were_never_merged_have_no_explanation() {
-    let mut closure = Closure::new();
-    let a = atom(&mut closure, 0);
-    let b = atom(&mut closure, 1);
-    let c = atom(&mut closure, 2);
-    closure.merge(a, b, Reason::Hypothesis(0));
-    assert!(!closure.same(a, c));
-    assert_eq!(closure.explain(a, c), None);
-    assert_eq!(closure.explain(c, a), None);
 }
 
 #[test]

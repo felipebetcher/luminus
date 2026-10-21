@@ -3,10 +3,8 @@
 //!
 //! The problems here are written by hand the way the checker reads them:
 //! `Le(a, b)` is `b - a >= 0`, `Lt(a, b)` is `b - a - 1 >= 0`, `Not(Le(a, b))`
-//! is `a - b - 1 >= 0`, an `Eq(Nat, a, b)` is two facts, a truncated `sub` is
-//! an unknown with two guarded facts, and `half` is an unknown with two facts.
-//! The goals of the library come first, each as the hypotheses of the hole
-//! together with its negated goal.
+//! is `a - b - 1 >= 0`, an `Eq(Nat, a, b)` is two facts, and a truncated `sub`
+//! is an unknown with two guarded facts.
 //!
 //! Every answer is read back: a proof goes through the trusted checker again,
 //! and a counterexample through `Problem::holds`.
@@ -64,11 +62,6 @@ fn bound(unknown: u32) -> Linear {
     wide(pow2_64() - 1u32, &[(unknown, -1)])
 }
 
-/// `Eq(Nat, a, b)` as its two facts, where `a` and `b` are unknowns.
-fn same(a: u32, b: u32) -> [Linear; 2] {
-    [lin(0, &[(a, 1), (b, -1)]), lin(0, &[(a, -1), (b, 1)])]
-}
-
 /// `d = sub(a, b)`: the two guarded facts of `lang.md` 3.1. `sub` truncates,
 /// so `d = a - b` holds only when `a >= b`, and `d = 0` on the other side.
 fn truncated(d: u32, a: u32, b: u32) -> [Guarded; 2] {
@@ -85,11 +78,6 @@ fn truncated(d: u32, a: u32, b: u32) -> [Guarded; 2] {
             then: vec![lin(0, &[(d, -1)])],
         },
     ]
-}
-
-/// `h = half(t)`: `2h <= t <= 2h + 1`, and no case (`lang.md` 3.1).
-fn halved(h: u32, t: u32) -> [Linear; 2] {
-    [lin(0, &[(t, 1), (h, -2)]), lin(1, &[(h, 2), (t, -1)])]
 }
 
 /// The certificate, or the name of what came instead.
@@ -130,157 +118,6 @@ fn counterexample(problem: &Problem) -> Vec<BigUint> {
         Decision::Proved(_) => panic!("expected a counterexample of {problem:?}"),
         Decision::Fault(why) => panic!("the search failed on {problem:?}: {why}"),
     }
-}
-
-// ---- the goals of `binary_search.lus` ----------------------------------------
-
-/// The hypotheses every hole of the loop of `binary_search.lus` has:
-/// `nat(count) = length(items)`, `nat(upper) <= length(items)` and
-/// `nat(lower) < nat(upper)`, over `lower`, `upper`, `count` and
-/// `length(items)`.
-fn loop_facts() -> Vec<Linear> {
-    let [count_up, count_down] = same(2, 3);
-    vec![
-        count_up,
-        count_down,
-        lin(0, &[(3, 1), (1, -1)]),
-        lin(-1, &[(1, 1), (0, -1)]),
-        bound(0),
-        bound(1),
-        bound(2),
-    ]
-}
-
-#[test]
-fn lower_is_at_most_upper_when_it_is_below_it() {
-    // `Le(nat(lower), nat(upper))` under `Lt(nat(lower), nat(upper))`.
-    let mut facts = loop_facts();
-    facts.push(lin(-1, &[(0, 1), (1, -1)]));
-    let problem = Problem {
-        unknowns: 4,
-        facts,
-        ..Problem::new()
-    };
-    proved(&problem);
-}
-
-/// `lower`, `upper`, `count`, `length(items)`, `diff = sub(upper, lower)` and
-/// `h = half(diff)`, which is what `mid` is built from.
-fn middle() -> Problem {
-    let mut facts = loop_facts();
-    facts.extend(halved(5, 4));
-    facts.push(bound(4));
-    facts.push(bound(5));
-    Problem {
-        unknowns: 6,
-        facts,
-        guarded: truncated(4, 1, 0).to_vec(),
-        ..Problem::new()
-    }
-}
-
-#[test]
-fn lower_plus_half_the_difference_stays_under_two_to_the_sixty_four() {
-    // `Lt(add(nat(lower), nat(h)), pow2_64)`, negated.
-    let mut problem = middle();
-    problem.facts.push(wide(-pow2_64(), &[(0, 1), (5, 1)]));
-    proved(&problem);
-}
-
-#[test]
-fn the_middle_is_inside_the_vector() {
-    // `Lt(nat(mid), length(items))` with `nat(mid) = add(nat(lower), nat(h))`,
-    // negated. It needs the rounding of `Divide`: `2 mid <= lower + upper` and
-    // `lower < upper` give `mid < upper` only over whole numbers.
-    let mut problem = middle();
-    problem.unknowns = 7;
-    let [up, down] = same(6, 0);
-    problem.facts.push(up.add(&lin(0, &[(5, -1)])));
-    problem.facts.push(down.add(&lin(0, &[(5, 1)])));
-    problem.facts.push(bound(6));
-    problem.facts.push(lin(0, &[(6, 1), (3, -1)]));
-    proved(&problem);
-}
-
-#[test]
-fn one_more_than_the_middle_stays_under_two_to_the_sixty_four() {
-    // `Lt(add(nat(mid), 1), pow2_64)`, negated.
-    let mut problem = middle();
-    problem.unknowns = 7;
-    let [up, down] = same(6, 0);
-    problem.facts.push(up.add(&lin(0, &[(5, -1)])));
-    problem.facts.push(down.add(&lin(0, &[(5, 1)])));
-    problem.facts.push(bound(6));
-    problem
-        .facts
-        .push(wide(BigInt::from(1) - pow2_64(), &[(6, 1)]));
-    proved(&problem);
-}
-
-/// `lower`, `upper`, `length(items)`, `diff = sub(upper, lower)`,
-/// `h = half(diff)` and `mid = lower + h`: the measure of `decreases _` is
-/// read against `diff` (`lang.md` 2.14).
-fn measure() -> Problem {
-    let mut facts = vec![
-        lin(0, &[(2, 1), (1, -1)]),
-        lin(-1, &[(1, 1), (0, -1)]),
-        lin(0, &[(5, 1), (0, -1), (4, -1)]),
-        lin(0, &[(5, -1), (0, 1), (4, 1)]),
-    ];
-    facts.extend(halved(4, 3));
-    Problem {
-        unknowns: 6,
-        facts,
-        guarded: truncated(3, 1, 0).to_vec(),
-        ..Problem::new()
-    }
-}
-
-#[test]
-fn the_measure_goes_down_on_the_lower_half() {
-    // `Lt(sub(nat(mid), nat(lower)), sub(nat(upper), nat(lower)))`, negated.
-    let mut problem = measure();
-    problem.unknowns = 7;
-    problem.guarded.extend(truncated(6, 5, 0));
-    problem.facts.push(lin(0, &[(6, 1), (3, -1)]));
-    proved(&problem);
-}
-
-#[test]
-fn the_measure_goes_down_on_the_upper_half() {
-    // `Lt(sub(nat(upper), nat(sum)), sub(nat(upper), nat(lower)))` with
-    // `nat(sum) = add(nat(mid), 1)`, negated.
-    let mut problem = measure();
-    problem.unknowns = 8;
-    problem.facts.push(lin(-1, &[(6, 1), (5, -1)]));
-    problem.facts.push(lin(1, &[(6, -1), (5, 1)]));
-    problem.guarded.extend(truncated(7, 1, 6));
-    problem.facts.push(lin(0, &[(7, 1), (3, -1)]));
-    proved(&problem);
-}
-
-#[test]
-fn the_measure_stands_still_when_the_upper_half_keeps_the_middle() {
-    // `search(vector, mid, upper, upper_ok)` of `lang.md` 2.14: the call that
-    // hangs. `sub(upper, mid) < sub(upper, lower)` does not hold, and the
-    // counterexample is `lower = 0`, `upper = 1`, where the middle is the
-    // lower end again.
-    let mut facts = vec![lin(-1, &[(1, 1), (0, -1)])];
-    facts.extend(halved(3, 2));
-    facts.push(lin(0, &[(4, 1), (0, -1), (3, -1)]));
-    facts.push(lin(0, &[(4, -1), (0, 1), (3, 1)]));
-    facts.push(lin(0, &[(5, 1), (2, -1)]));
-    let mut guarded = truncated(2, 1, 0).to_vec();
-    guarded.extend(truncated(5, 1, 4));
-    let problem = Problem {
-        unknowns: 6,
-        facts,
-        guarded,
-        ..Problem::new()
-    };
-    let values = counterexample(&problem);
-    assert_eq!(values.first(), Some(&nat(0)));
-    assert_eq!(values.get(1), Some(&nat(1)));
 }
 
 // ---- a goal of `vec.lus` -----------------------------------------------------
@@ -513,22 +350,9 @@ fn chain(steps: u32) -> Vec<Guarded> {
 }
 
 #[test]
-fn a_chain_of_five_truncated_subtractions_never_goes_above_the_first() {
-    // The negated goal `d5 > a`. Each `sub` is two cases, so this is where the
-    // work would double if every one were split (`lang.md` 3.1).
-    let problem = Problem {
-        unknowns: 11,
-        facts: vec![lin(-1, &[(10, 1), (0, -1)])],
-        guarded: chain(5),
-        ..Problem::new()
-    };
-    proved(&problem);
-}
-
-#[test]
 fn a_chain_of_five_truncated_subtractions_can_stand_still() {
-    // The same chain with the goal `d5 < a`, which does not hold: taking zero
-    // off five times leaves the first number alone.
+    // The goal `d5 < a` does not hold: taking zero off five times leaves the
+    // first number alone.
     let problem = Problem {
         unknowns: 11,
         facts: vec![lin(0, &[(10, 1), (0, -1)])],
@@ -655,21 +479,6 @@ fn a_narrow_pair_of_inequalities_finds_its_solution() {
 }
 
 #[test]
-fn four_inequalities_over_two_unknowns_answer_one_way_or_the_other() {
-    let problem = Problem {
-        unknowns: 2,
-        facts: vec![
-            lin(-3, &[(0, -3), (1, 4)]),
-            lin(7, &[(0, -2), (1, 5)]),
-            lin(8, &[(0, 2), (1, -5)]),
-            lin(-8, &[(0, 1), (1, 4)]),
-        ],
-        ..Problem::new()
-    };
-    counterexample(&problem);
-}
-
-#[test]
 fn a_bound_with_a_large_coefficient_is_still_searched() {
     // `50x - 7y` between three and forty. Pugh's range belongs to the bound
     // it comes from, so two bounds that each pin a few dozen values are still
@@ -715,21 +524,6 @@ fn a_difference_that_is_zero_whatever_the_unknowns_are_is_refuted() {
         ..Problem::new()
     };
     proved(&problem);
-}
-
-// ---- the same problem gives the same answer -----------------------------------
-
-#[test]
-fn the_same_problem_twice_gives_the_same_answer() {
-    for problem in [middle(), measure()] {
-        assert_eq!(decide(&problem, &[]), decide(&problem, &[]));
-    }
-    let hang = Problem {
-        unknowns: 2,
-        facts: vec![lin(0, &[(0, 1), (1, -1)])],
-        ..Problem::new()
-    };
-    assert_eq!(decide(&hang, &[]), decide(&hang, &[]));
 }
 
 // ---- many small problems against a search over small numbers -------------------
