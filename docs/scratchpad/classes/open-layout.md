@@ -38,6 +38,36 @@ why. L<n> is an entry of `findings.md` as of 12e2a18.
 - Equality goals by pairs of leaves: already model-based (8721d56f); every
   pair asked is proved, nothing to change.
 
+## Paused, in progress
+
+All on `classes-atkt1t-tfmz4j` at the merges d57b7dde and 8d99b913, both
+`wip`. Neither branch finished its tests (T2 over lus_elab, lus_core and
+lus_cli). Resume by running T2 on the branch, then fixing what fails.
+
+- L1143a, a cut of a range whose base is an `at_offset`: ba9ff808 (moves.rs
+  mends a range of a range before cutting it again) and f78e971c (std
+  `apart_ranges` loses `mend_whole`; the checker writes the three mends).
+  Untested. Next: T2, then the record here.
+- L148b, a count spelled another way than the cut leaves it: d6c28075. The
+  LUS4018 shows both counts and says they compare by computation (lang.md
+  3.2). It touches tokens.rs; check it against backend's work there
+  (`rivals`, `ask`, `another_part`, `everything`, `unused_of`) before it
+  lands.
+- L1123d, a read over a write at another index: 7590f164. `Not(Eq(i, j))`
+  in scope is now read, so the read no longer splits on a side the
+  hypothesis excludes, and a cell not known full is LUS4005, not LUS4008.
+- left.md:47, the LUS4005 of a split read naming an excluded side: 26045368
+  is half done. `full` in memory.rs names where the steps of the contents
+  stop; its new test and two snapshots were never run. Next: finish the
+  error part of `full`, run the test, check the snapshots read right.
+- The `Valid` walk (valid.rs) found two gaps against 3.5, not started: an
+  array of a non-zero count of zero-size cells must not be whole
+  (`Valid(Array(Unit, 2), [])` answers yes), and several constructors with
+  no tag hold no value (it answers "not known"). Only the message of
+  `holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes` is
+  wrong today; the program is refused either way.
+- Then feed elab (#239) with the branch, the commits and the crates run.
+
 ## Handed on
 
 - L235a, L248b, L570: to elab. L570 fixed there, L248b in part, L235a
