@@ -34,7 +34,23 @@ Group C: addresses, memory, statements and loops in `lus_elab`. Loops
   a cell whose bytes are held, whole or as pieces, is a `write` (4.6); it
   picked `set` unless an access sat exactly at `bytes_of`.
 
-## Open
+- L1077a, a `Device` cut by range: closed by 4890d9bb and f25331e0, with
+  the build case `register_cut` against C (1766ab5a). A cell, a range from
+  `slice` and a field of a register block each build. A call at a field and
+  a call at the whole block bound in one statement no longer write a cut
+  and a mend in turn until the limit (lang.md 4.6). A half of a field and
+  a half of the block in one call pass in both orders of the binders.
+- L1077c, LUS4022 of a `Device`: closed by b07667b6. The message names
+  "the `Device` of `p`", in a mend and in a cut; lang.md 8 says so.
 
-- L1077a, a `Device` cut by range: being built.
-- L1077c, LUS4022 of a `Device` says "the access to": being fixed.
+## Moved on
+
+- Open parts at a field and at the whole in one call, such as `both(p:
+  Part, q: Part, one: Device(BLOCK.status.ref, p), all: Device(BLOCK, q))`,
+  are still LUS4018 for `Access` and `Device`. Counting requests at a step
+  below or above as rivals is a change to the search, not to `Device`.
+- A local `Access` split by such a call gives LUS4019 at the `}` of its
+  scope: the request there asks an open part and mends no pieces. Writing
+  the local whole before it works.
+
+## Open
