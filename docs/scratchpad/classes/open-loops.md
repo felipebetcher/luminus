@@ -58,3 +58,47 @@ was tried on 09e7d2ce with a release build, through the kernel.
   `Full` of a read at `j` (LUS4005). 3.1 decides `Full` by the steps of the
   contents alone, so this follows `lang.md`; a program states
   `Filled(cells)` instead. It is the memory of the elaborator (L547a).
+
+## left.md, statements and loops (classes-t39y0f, from trunk b2ff3e52)
+
+Fixed by dec7e489 (`lus_core` `weaken`, on `children::map_children`, agreed
+with data #241) and 61687e4c (`lus_elab`). Tests: `elab_nested.rs`
+(`a_block_that_writes_an_outer_local_with_a_value_that_runs`,
+`a_match_in_a_block_that_writes_an_outer_local_is_read_after_the_block`,
+`a_match_inside_an_expression_whose_other_branch_ends_in_an_operator`,
+`a_block_with_a_binding_with_exits_writes_an_outer_local`), `lus_core/tests/weaken.rs`,
+build tests `block_writes_of_values_that_run` and
+`loop_inside_an_expression_writes_a_cell`. T1 and T2 for `lus_core`,
+`lus_elab`, `lus_cli` pass (3328 tests, two fixed after the run and run
+again). Not yet fed to backend.
+
+- left.md:39, a block that writes an outer local with a value that owes a
+  hole, LUS7001: closed by 61687e4c. Any value that runs had it, `a ^ b`
+  too: the wrappers of the rest of the block took the value's type.
+- left.md:18, the four LUS9001 of a change to an outer local:
+  - in a branch, read after the block: was LUS9003 on the trunk, not
+    LUS9001 (a `match` inside the block projected in code). Closed.
+  - inside an expression, read by a later part: does not reproduce; the
+    statement's retry binds the construct in front (27295ac9).
+  - a value that is not a name or a literal: reached by a block with a
+    binding with exits, which `in_front` skipped. Closed; the `else`
+    branches end the block with its tuple.
+  - a type that names a local of the block: no repro found.
+- left.md:17, a loop inside an expression that gives back a token or
+  changes a local read after: does not reproduce (`Host` given back,
+  a cell written in the loop and read after both pass, the second pinned by
+  the build test above).
+
+Next: the LUS9001 sites stay in the code (`block.rs` `in_front` type
+naming a block local, `statements_in_scope` branch, `ctx.rs`
+`read_of_local`, `loops.rs` given-back token). Each still fires where a
+construct is not bound in front: in an erased position, or one that
+leaves a loop. Find a program for each or show it cannot be reached,
+then fix it or remove it, and take its line out of `docs/compiler.md`
+748-794. Then feed backend (#243) with dec7e489 and 61687e4c.
+
+Seen, not mine (memory, backend): a cell written inside a block from a
+value computed there, `{ mut at.deref = a ^ 3; }` or `{ mut x = a ^ 3; }`
+with `x.ref` taken, is LUS4018 after the block; by 2.6 the content names
+what only the block has, so the code should be LUS4023, "give it in the
+value". Reproduces on the trunk.
