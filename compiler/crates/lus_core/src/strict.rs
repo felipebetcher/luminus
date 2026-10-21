@@ -1867,7 +1867,10 @@ pub(crate) fn names(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
 ///
 /// The answer rests on the terms of the `match` alone, so the store keeps
 /// it until one of them changes.
-pub(crate) fn match_names(cx: &Cx, id: MatchId) -> Result<Rc<BTreeSet<u32>>, CoreError> {
+pub(crate) fn match_names(
+    cx: &Cx,
+    id: MatchId,
+) -> Result<std::sync::Arc<BTreeSet<u32>>, CoreError> {
     if let Some(named) = cx.store().match_names(id) {
         return Ok(named);
     }
@@ -1877,7 +1880,7 @@ pub(crate) fn match_names(cx: &Cx, id: MatchId) -> Result<Rc<BTreeSet<u32>>, Cor
             Stop::Core(error) => error,
             Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
         })?;
-    let named = Rc::new(named);
+    let named = std::sync::Arc::new(named);
     cx.store().keep_match_names(id, named.clone());
     Ok(named)
 }
