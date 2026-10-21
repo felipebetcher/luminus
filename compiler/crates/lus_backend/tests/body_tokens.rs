@@ -3282,8 +3282,10 @@ fn a_constant_is_in_static_data_once_and_a_function_is_no_constant() {
         let Err(errors) = w.lowered(entries) else {
             panic!("the lowering gave a program");
         };
-        let codes: Vec<u16> = errors.iter().map(LowerError::code).collect();
-        assert_eq!(codes, vec![9003], "{errors:?}");
+        assert!(
+            matches!(errors.as_slice(), [LowerError::Internal { .. }]),
+            "{errors:?}"
+        );
     });
 }
 
@@ -3405,7 +3407,6 @@ fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
             panic!("{errors:?}");
         };
         assert_eq!(*expected, "function (host: Host) -> (host)");
-        assert_eq!(errors[0].code(), 6005);
 
         // main = function (x: u64) -> u64 { x }: no `Host` at all.
         let mut w = World::new();
@@ -3421,8 +3422,10 @@ fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
         let Err(errors) = w.lowered(entries) else {
             panic!("the lowering gave a program");
         };
-        let codes: Vec<u16> = errors.iter().map(LowerError::code).collect();
-        assert_eq!(codes, vec![6005], "{errors:?}");
+        assert!(
+            matches!(errors.as_slice(), [LowerError::WrongMain { .. }]),
+            "{errors:?}"
+        );
 
         // main = function (host: Host) -> Unit { discard }: the `Host` is not
         // given back.
@@ -3459,8 +3462,10 @@ fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
         let Err(errors) = lowered else {
             panic!("the lowering gave a program");
         };
-        let codes: Vec<u16> = errors.iter().map(LowerError::code).collect();
-        assert_eq!(codes, vec![6005], "{errors:?}");
+        assert!(
+            matches!(errors.as_slice(), [LowerError::WrongMain { .. }]),
+            "{errors:?}"
+        );
     });
 }
 
@@ -4120,8 +4125,10 @@ fn a_pub_definition_named_as_a_symbol_of_other_c_types_is_refused() {
         let Err(errors) = w.lowered(entries) else {
             panic!("the lowering gave a program");
         };
-        let codes: Vec<u16> = errors.iter().map(LowerError::code).collect();
-        assert_eq!(codes, vec![6006], "{errors:?}");
+        assert!(
+            matches!(errors.as_slice(), [LowerError::SymbolHasTwoTypes { .. }]),
+            "{errors:?}"
+        );
     });
 }
 

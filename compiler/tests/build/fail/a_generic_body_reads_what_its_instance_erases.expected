@@ -1,0 +1,9 @@
+error[LUS6008]: an instance erases a binder the generic body reads or matches on: `main.pass` at `Nat` erases what it reads: give `T` the class `*` or `1`
+ --> compiler/tests/build/fail/a_generic_body_reads_what_its_instance_erases/main.lus:9:47
+  |
+9 | pass = function (T: Type, x: T) -> u64 { keep(x) };   //~ ERROR LUS6008
+  |                                               ^
+  = definition: main.pass
+  = argument: Nat
+  = binder: T
+1 error

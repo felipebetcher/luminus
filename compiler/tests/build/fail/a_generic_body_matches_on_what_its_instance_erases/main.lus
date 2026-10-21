@@ -1,0 +1,25 @@
+// A `T: Type` counts as class `1` in a generic body, so the body may match
+// on a `Pick(T)`. At `Nat`, of class `0`, the `Pick(Nat)` is erased and two
+// constructors fit it: there is no tag to read, and the instance is refused
+// there (lang.md 5).
+
+(Host, exit) = std.effects;
+
+extern seed: function () -> u64;
+
+Pick = type (T: Type) {
+    pub A(value: T),
+    pub B(value: T),
+};
+
+which = function (T: Type, x: Pick(T), n: u64) -> (value: T, n: u64) {
+    match x {   //~ ERROR LUS6008
+        .A(value) { (value, n) }
+        .B(value) { (value, n) }
+    }
+};
+
+pub main = function (host: Host) -> (host) {
+    (n) = which(x = .A(value = 5), n = seed(), T = Nat);
+    exit(status = n);
+};
