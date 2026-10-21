@@ -65,8 +65,12 @@ pub enum Because {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Import {
     /// The first top-level statement a path to the module is written in, or
-    /// `None` for the silent `std.prelude` and `std.machine`.
+    /// `None` for one that no path names.
     pub stmt: Option<StmtId>,
+    /// True for `std.prelude` and `std.machine`, whose names are in scope in
+    /// every file. `std.memory`, which a file reaches by an index or another
+    /// step of `lang.md` 2.10, has none of its names in scope.
+    pub silent: bool,
     /// Where that first path is written, or `None` for a silent one.
     pub span: Option<Span>,
     /// The module as the path writes it, such as `std.vec`. For a path that

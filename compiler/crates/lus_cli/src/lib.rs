@@ -497,7 +497,12 @@ fn dump_one(
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
-    let mut run = elaborate(&session);
+    // `dump holes` reports every hole, so each is written out as it is
+    // decided.
+    let mut run = match what {
+        OneModule::Holes => lus_elab::top::elaborate_with(&session, |ctx| ctx.report_holes()),
+        OneModule::Core => elaborate(&session),
+    };
     // `dump core` shows the marks the passes infer, so they run before it is
     // written (`lang.md` 1.2). What they refuse is not printed here: a dump is
     // a picture of what one module became, and `lus check` is what reports.

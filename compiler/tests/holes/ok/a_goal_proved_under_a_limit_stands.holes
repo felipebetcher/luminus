@@ -1,0 +1,9 @@
+hole compiler/tests/holes/ok/a_goal_proved_under_a_limit_stands/main.lus:13:5
+  goal Le(5, limit)
+  hypothesis known: Le(5, limit)
+  decided
+hole compiler/tests/holes/ok/a_goal_proved_under_a_limit_stands/main.lus:37:5
+  goal Le(19999, deep(items))
+  hypothesis same: Eq(items, Cons(1, Nil))
+  hypothesis known: Le(20000, deep(items))
+  decided

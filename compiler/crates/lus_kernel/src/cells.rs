@@ -154,14 +154,24 @@ fn named_at(
     expected: &Value,
 ) -> Result<Option<Value>, Refusal> {
     let ty = whnf(kernel, expected)?;
+    // A value of a type of class `0` is none the program has, and a proof
+    // is not computed to look for a literal in it.
+    let holds = match ty.kind() {
+        ValueKind::Array(..) => true,
+        ValueKind::TypeCon(..) | ValueKind::TupleTy(..) => {
+            class::class_of(kernel, cx, &ty)? != Class4::Zero
+        }
+        _ => false,
+    };
+    if !holds {
+        return Ok(None);
+    }
+    if let Some(cast) = named_cast(kernel, cx, value)? {
+        return Ok(Some(cast));
+    }
     match ty.kind() {
         ValueKind::Array(elem, _) => named_cells(kernel, cx, value, elem),
         ValueKind::TypeCon(id, args) => {
-            // A value of a type of class `0` is none the program has, and a
-            // proof is not computed to look for a literal in it.
-            if class::class_of(kernel, cx, &ty)? == Class4::Zero {
-                return Ok(None);
-            }
             let written = whnf(kernel, value)?;
             let ValueKind::Ctor(ctor, values) = written.kind() else {
                 return Ok(None);
@@ -187,9 +197,6 @@ fn named_at(
             Ok(Some(Value::new(ValueKind::Ctor(*ctor, all))))
         }
         ValueKind::TupleTy(telescope, _) => {
-            if class::class_of(kernel, cx, &ty)? == Class4::Zero {
-                return Ok(None);
-            }
             let written = whnf(kernel, value)?;
             let ValueKind::Tuple(fields) = written.kind() else {
                 return Ok(None);
@@ -204,6 +211,55 @@ fn named_at(
         }
         _ => Ok(None),
     }
+}
+
+/// A call of `cast` or of `cast_with` with the value it wraps named, or
+/// `None` when `value` is neither or what it wraps stands as it is. A cast
+/// gives a value the type its place asks (`lang.md` 3.4) and compiles to
+/// that value, so a type that names the cast names the value: a literal
+/// there is the list of its cells, every one full (`lang.md` 2.10). The
+/// value is given at `Family(from)`, and named at that type.
+fn named_cast(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<Option<Value>, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let (cast, cast_with) = (builtins.cast, builtins.cast_with);
+    if cast.is_none() && cast_with.is_none() {
+        return Ok(None);
+    }
+    let head = crate::eval::whnf_to(kernel, value, &[cast, cast_with])?;
+    let ValueKind::Global(id, spine) = head.kind() else {
+        return Ok(None);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    // Where the value wrapped is among the arguments, and the family with
+    // what it is applied to there.
+    let (at, family, given) = if cast == Some(*id)
+        && let [_, from, _, family, _, _] = args.as_slice()
+    {
+        (4, family, vec![from.clone()])
+    } else if cast_with == Some(*id)
+        && let [_, _, family, held, from, _, _, _] = args.as_slice()
+    {
+        (6, family, vec![held.clone(), from.clone()])
+    } else {
+        return Ok(None);
+    };
+    let ty = crate::eval::apply(kernel, family, given, Origin::CHECKER)?;
+    let Some(wrapped) = args.get(at) else {
+        return Ok(None);
+    };
+    let Some(wrapped) = named_at(kernel, cx, wrapped, &ty)? else {
+        return Ok(None);
+    };
+    let mut args = args.clone();
+    if let Some(slot) = args.get_mut(at) {
+        *slot = wrapped;
+    }
+    Ok(Some(Value::new(ValueKind::Global(
+        *id,
+        vec![Elim::App(args)],
+    ))))
 }
 
 /// Where the types of the fields of a value written out are read: the

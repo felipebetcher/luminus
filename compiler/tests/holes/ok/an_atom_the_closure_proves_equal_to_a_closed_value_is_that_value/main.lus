@@ -1,0 +1,36 @@
+// An atom that the closure proves equal to a term that computes to a closed
+// value is that value (lang.md 3.1). A branch on `p.same` cannot replace
+// `p.items`, which is no variable, so it leaves an equation: the closure
+// makes `length(p.items)` the call `length([1, 2, 3, 4])` by congruence, and
+// that call computes to `4`. The value an argument is replaced by need not
+// be closed when the call on it is: `length([x, 2])` is `2`. What a call
+// computes to is read again, so `append(items, more)` is `[1, 2, 3]` before
+// its length is taken. A field is a call of one argument: `p.count` is `4`.
+
+(Nat, Eq, Le, List, length, append, Unit) = std.prelude;
+
+taken = function (p: (items: List(u64), same: Eq(items, [1, 2, 3, 4]))) -> Unit {
+    match p.same {
+        .Refl {
+            long: Eq(length(p.items), 4) = _;
+            .Unit
+        }
+    }
+};
+
+open = function (x: u64, items: List(u64), same: Eq(items, [x, 2])) -> Le(length(items), 2) {
+    _
+};
+
+nested = function (
+    items: List(u64),
+    more: List(u64),
+    one: Eq(items, [1, 2]),
+    two: Eq(more, [3]),
+) -> Eq(length(append(items, more)), 3) {
+    _
+};
+
+field = function (p: (count: Nat, size: Nat), same: Eq(p, (4, 2))) -> Le(p.count, 4) {
+    _
+};

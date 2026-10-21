@@ -96,7 +96,7 @@ fn run(text: &str) -> Out {
         let mut session = load(&files, &[("std".to_string(), library)], &[path]);
         collect(&mut session);
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
-        let mut elaboration = top::elaborate(&session);
+        let mut elaboration = top::elaborate_with(&session, |ctx| ctx.report_holes());
         diagnostics.extend(elaboration.diagnostics().iter().cloned());
         // The file stands under the root `std`, which names its module.
         let dump = match session.module_by_name("std.one_loop_of_a_test") {
@@ -261,8 +261,8 @@ fn run_and_run_again(text: &str) -> ((Trace, u32), (Trace, u32)) {
             );
             collect(&mut session);
             let mut elaboration = match fuels {
-                Some(fuels) => top::elaborate_from(&session, fuels),
-                None => top::elaborate(&session),
+                Some(fuels) => top::elaborate_from_with(&session, fuels, |ctx| ctx.report_holes()),
+                None => top::elaborate_with(&session, |ctx| ctx.report_holes()),
             };
             assert!(
                 elaboration.diagnostics().is_empty(),

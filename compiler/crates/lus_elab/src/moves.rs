@@ -27,22 +27,24 @@ use crate::call::{Binders, Entry, apply_binders};
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::memory::{
-    Along, Rest, Rest4, applied, arguments_of, binding, form_type_owing, held_value, is_uninit,
+    Along, Rest, Rest4, applied, arguments_of, binding, form_judged, held_value, is_uninit,
     is_whole, same_by_proof, with_tuple,
 };
 use crate::tokens::Unused;
 
-/// How many moves one statement takes. A request that asks more is the
-/// error it would be with no move.
+/// How many moves one statement takes. A request that asks more is not
+/// decided: LUS9002, with the error it would be with no move.
 const MAX_MOVES: u32 = 64;
 
 /// The error of a request that the moves of one statement did not answer
-/// before their limit, with a note that says the limit was met: the moves
-/// that would answer it may be past it (`lang.md` 4.6).
+/// before their limit: the moves that would answer it may be past it, so it
+/// decides nothing, and it is LUS9002 with the error the request would be
+/// with no move and a note that says the limit was met (`lang.md` 4.6).
 fn at_the_most_moves(error: ElabError) -> ElabError {
     match error {
-        ElabError::Plain(diagnostic) if diagnostic.code != codes::CONTENT_SPLIT_TOO_OFTEN => {
+        ElabError::Plain(mut diagnostic) if diagnostic.code != codes::CONTENT_SPLIT_TOO_OFTEN => {
             let loc = diagnostic.loc;
+            diagnostic.code = codes::TERM_TOO_DEEP;
             ElabError::Plain(Box::new(diagnostic.with_note(
                 loc,
                 format!(
@@ -61,6 +63,10 @@ pub const CUT: &str = "the cut by field";
 
 /// What a message calls the mend of a record from its fields.
 pub const MEND: &str = "the mend by field";
+
+/// What a message calls the move that brings the content of a cell to
+/// `.Init` of a value.
+pub const OPEN_CONTENT: &str = "full_parts";
 
 /// `split_part` of `memory.lus`, as a message names what took a token.
 pub const SPLIT: &str = "split_part";
@@ -118,6 +124,14 @@ pub enum Kind {
         token: Token,
         /// The one constructor that fits.
         ctor: CtorId,
+    },
+    /// The content of a cell, no constructor, is brought to `.Init` of a
+    /// value where a request asks that form (`lang.md` 4.6): along the
+    /// steps of 3.1, or by `full_parts` of the prelude where the content is
+    /// full.
+    OpenContent {
+        /// The access to the cell.
+        token: Token,
     },
     /// The content of class `*` of a cell that a request asks `.Uninit` is
     /// forgotten (`lang.md` 2.10): a call of `forget` of `memory.lus`.
@@ -400,6 +414,7 @@ impl Move {
             Kind::Cut { token, .. }
             | Kind::Open { token, .. }
             | Kind::Forget { token }
+            | Kind::OpenContent { token }
             | Kind::Split { token, .. }
             | Kind::Spread { token }
             | Kind::Gather { token }
@@ -523,6 +538,7 @@ fn retried_at(
         ctx.changes_back(changes);
         made.at = ctx.origin_of_span(at.span);
         put_back(ctx, waiting);
+        forget_undone(ctx, &mut made)?;
         // What the move brings into scope is a candidate for a request that
         // waits, too.
         ctx.requests_see_from(ctx.locals_len());
@@ -534,6 +550,38 @@ fn retried_at(
             (moves.saturating_add(1), retries),
         );
     }
+}
+
+/// The content a mend was asked for is read where the statement had solved
+/// the unknowns it names, and the statement is undone before the mend. A
+/// content that is an unknown once undone, or `.Init` of one, holds a value
+/// the call wrote and writes again after the move: it says nothing of the
+/// fields, so the mend is asked no content and the first one is tried
+/// (`lang.md` 2.10). `.Uninit` still says which mend is meant, and the call
+/// fixes the type it leaves open.
+fn forget_undone(ctx: &mut Ctx, made: &mut Move) -> Elab<()> {
+    let Kind::Mend(Mended::Access { asked, .. }) = &mut made.kind else {
+        return Ok(());
+    };
+    let Some(content) = asked.clone() else {
+        return Ok(());
+    };
+    let init = ctx.cx().signature().builtins().init;
+    let unknown = match ctx.force(&content) {
+        Ok(Value::Flex(..)) => true,
+        Ok(Value::Ctor(id, args)) if Some(id) == init => match args.last() {
+            Some(value) => matches!(ctx.force(value), Ok(Value::Flex(..))),
+            None => false,
+        },
+        Ok(_) => false,
+        // A term the undone statement made is gone with it.
+        Err(ElabError::Core(CoreError::BadId)) => true,
+        Err(error) => return Err(error),
+    };
+    if unknown {
+        *asked = None;
+    }
+    Ok(())
 }
 
 /// Writes again the nodes of the requests that waited, as they were before
@@ -564,7 +612,7 @@ fn moved(
     // A token taken apart or a content forgotten is written as a pattern
     // binding or a call is, and the statement is elaborated again under
     // it as it stands.
-    if let Kind::Open { .. } | Kind::Forget { .. } = made.kind {
+    if let Kind::Open { .. } | Kind::Forget { .. } | Kind::OpenContent { .. } = made.kind {
         let mut again = |ctx: &mut Ctx| retried_at(ctx, Some(expected), &mut *body, moves, retries);
         return write_move(ctx, &made, expected, &mut again);
     }
@@ -640,6 +688,9 @@ fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> E
     match &made.kind {
         Kind::Open { token, ctor } => crate::tokens::open(ctx, made, token, *ctor, expected, body),
         Kind::Forget { token } => crate::memory::forget(ctx, made, token, body),
+        Kind::OpenContent { token } => {
+            open_content(ctx, made, token, expected, &mut |ctx, _| body(ctx))
+        }
         Kind::Case { plan } => crate::cases::split_by_case(ctx, made, plan, expected, body),
         Kind::Cut { token, to } => cut(ctx, made, token, to.as_ref(), expected, body),
         Kind::Mend(mended) => mend(ctx, made, mended, 0, expected, body),
@@ -692,6 +743,108 @@ fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> E
             body,
         ),
     }
+}
+
+/// Brings the content of the access `token`, no constructor, to `.Init` of
+/// a value, in front of what `then` makes, which is given the access from
+/// there on (`lang.md` 4.6). `full_parts` of the prelude takes the proof
+/// that the content is full apart: its value, that the value is filled, and
+/// that the content is `.Init` of it are bound, and the access is cast along
+/// the last. The value is then a name, so a cut by field takes it apart, and
+/// the fact that it is filled is in scope for a read of a cell inside it.
+fn open_content(
+    ctx: &mut Ctx,
+    made: &Move,
+    token: &Token,
+    expected: &Value,
+    then: &mut dyn FnMut(&mut Ctx, Token) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let origin = made.at;
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(init), Some(parts), Some(content_ty), Some(full)) = (
+        builtins.access,
+        builtins.init,
+        builtins.full_parts,
+        builtins.content,
+        builtins.full,
+    ) else {
+        return Err(made.error());
+    };
+    let (_, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let Some(args) = crate::memory::arguments_of(ctx, &ty, access, 4)? else {
+        return Err(made.error());
+    };
+    let [cell, at, content, _] = args.as_slice() else {
+        return Err(made.error());
+    };
+    let place = address_text(ctx, at);
+    let Some(proof) = crate::memory::opening(ctx, cell, content, origin)? else {
+        return Err(made.error());
+    };
+    let held = Value::TypeCon(content_ty, std::rc::Rc::from(vec![cell.clone()]));
+    let full_ty = Value::TypeCon(full, std::rc::Rc::from(vec![cell.clone(), content.clone()]));
+    let entries = [
+        ("content", Entry::Term(ctx.quote(content)?, held)),
+        ("full", Entry::Term(proof, full_ty)),
+    ];
+    let called = crate::call::apply_named(ctx, parts, &entries, origin, OPEN_CONTENT)?;
+    let labels = ["value", "filled", "same"].map(|field| format!("{place}.{field}"));
+    let name = ctx.made_name(&format!("{place}.parts"));
+    // The parts hold no token: what holds of the access is stated where the
+    // access cast to `.Init(value)` comes into scope.
+    crate::facts::quiet(ctx);
+    with_tuple(
+        ctx,
+        (called.term, called.result),
+        name,
+        origin,
+        expected,
+        Some(&labels),
+        &mut |ctx, levels| {
+            let [value, _, same] = levels.as_slice() else {
+                return Err(ElabError::Core(CoreError::Malformed));
+            };
+            let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+            let to = Value::Ctor(
+                init,
+                std::rc::Rc::from(vec![cell.clone(), Value::var(*value)]),
+            );
+            let proof = crate::memory::var(ctx, *same, origin)?;
+            let Some((cast, cast_ty)) =
+                crate::equal_types::cast_along(ctx, origin, path, &ty, (2, &to), proof)?
+            else {
+                return Err(made.error());
+            };
+            let loc = ctx.loc(origin);
+            crate::tokens::used_by(ctx, path, loc, OPEN_CONTENT);
+            let opened = crate::memory::Opened {
+                cell: cell.clone(),
+                held: content.clone(),
+                now: to,
+                proof: Value::var(*same),
+            };
+            let here = ctx.locals_len();
+            let name = ctx.made_name(&place);
+            let ty_term = ctx.quote(&cast_ty)?;
+            let level = ctx.push_bound(None, name, cast_ty, None);
+            let token = Token {
+                root: level,
+                steps: Vec::new(),
+            };
+            let rest =
+                crate::memory::while_opened(ctx, opened, &mut |ctx| then(ctx, token.clone()));
+            ctx.truncate_locals(here);
+            Ok(binding(
+                ctx,
+                name,
+                ty_term,
+                Written::None,
+                cast,
+                rest?,
+                origin,
+            ))
+        },
+    )
 }
 
 /// The local variable an address is, or the text of the address. The cell
@@ -914,6 +1067,15 @@ fn cut(
             &mut |ctx| cut(ctx, made, token, to, expected, &mut *body),
         );
     }
+    // A content that is no constructor is brought to `.Init` of a value
+    // first, whose fields the cut gives the cells (`lang.md` 4.6).
+    if let Some(content) = &record.content
+        && crate::memory::opening(ctx, &record.cell, content, origin)?.is_some()
+    {
+        return open_content(ctx, made, token, expected, &mut |ctx, token| {
+            cut(ctx, made, &token, to, expected, &mut *body)
+        });
+    }
     let mut term = path;
     if let Some(to) = to {
         let at_ty = crate::memory::ref_of(ctx, record.cell.clone())?;
@@ -961,7 +1123,7 @@ fn cut(
         (Err(_), _) => return Err(made.error()),
     }
     let form = Form::Cut(term);
-    let Ok(cut_ty) = form_type_owing(ctx, form)? else {
+    let Ok(cut_ty) = form_judged(ctx, form)? else {
         return Err(made.error());
     };
     crate::tokens::used_by(ctx, path, loc, CUT);
@@ -1374,7 +1536,7 @@ fn mend(
     };
     let range = ctx.cx_mut().store_mut().add_terms(&parts);
     let form = Form::Mend(head, range);
-    let Ok(made_ty) = form_type_owing(ctx, form)? else {
+    let Ok(made_ty) = form_judged(ctx, form)? else {
         return Err(made.error());
     };
     for path in taken_paths {
@@ -2773,6 +2935,36 @@ fn inside(ctx: &mut Ctx, at: &Value) -> Elab<Inside> {
     })
 }
 
+/// The count of the range at `held`, where it is the range at `asked`
+/// with a count that is another term: one array, starts that 3.1 proves
+/// the same, and counts that do not convert. Such a range is named with the
+/// count its cut left (`lang.md` 3.2). `None` for any other two addresses.
+pub(crate) fn other_count(
+    ctx: &mut Ctx,
+    asked: &Value,
+    held: &Value,
+    origin: Origin,
+) -> Elab<Option<Value>> {
+    let (one, other) = (inside(ctx, asked)?, inside(ctx, held)?);
+    let (Some(wanted), Some(found)) = (&one.count, &other.count) else {
+        return Ok(None);
+    };
+    if !crate::call::converts_as_is(ctx, &one.root, &other.root)?
+        || crate::call::converts_as_is(ctx, wanted, found)?
+    {
+        return Ok(None);
+    }
+    if !crate::call::converts_as_is(ctx, &one.start, &other.start)? {
+        for (low, high) in [(&one.start, &other.start), (&other.start, &one.start)] {
+            let goal = order(ctx, false, low, high)?;
+            if !proved(ctx, &goal, origin)? {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(found.clone()))
+}
+
 /// Whether a goal of `lang.md` 3.1 is proved where the checker stands.
 fn proved(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<bool> {
     Ok(matches!(
@@ -2940,6 +3132,27 @@ pub fn array_move(
                     },
                 }));
             }
+        }
+    }
+    // A range a cut took apart is mended where it is asked, from the pieces
+    // the cut left at it: the array around it may be held by nobody here.
+    let asked_at = written(ctx, at)?;
+    for (token, _, _) in &pieces {
+        let Some(args) = arguments_of(ctx, &token.ty, former, taken.arity())? else {
+            continue;
+        };
+        let Some(address) = args.get(1) else {
+            continue;
+        };
+        let base = match step_of(ctx, &written(ctx, address)?)? {
+            Some(Step::Range { base, .. } | Step::Cell { base, .. }) => written(ctx, &base)?,
+            None => continue,
+        };
+        if asked.steps > 0 && crate::call::converts_as_is(ctx, &base, &asked_at)? {
+            return Ok(Some(Kind::MendArray {
+                taken,
+                at: asked_at,
+            }));
         }
     }
     // No one token covers what is asked: the pieces are mended first.
@@ -4557,6 +4770,47 @@ fn under_update(
     )
 }
 
+/// `cong` of the prelude over the cell of a list of pieces: from a proof of
+/// `Eq(from, to)` between two contents, one of `Eq(pieces(from),
+/// pieces(to))`.
+fn over_cell(
+    ctx: &mut Ctx,
+    origin: Origin,
+    (held, cells_ty): (&Value, &Value),
+    (from, to): (&Value, &Value),
+    pieces: &dyn Fn(&mut Ctx, &Value) -> Elab<Value>,
+    proof: TermId,
+) -> Elab<TermId> {
+    let cong = ctx.cx().signature().builtins().cong;
+    let cong = cong.ok_or(ElabError::Core(CoreError::BadId))?;
+    let held_term = ctx.quote(held)?;
+    let list_term = ctx.quote(cells_ty)?;
+    let here = ctx.locals_len();
+    let name = ctx.no_name();
+    let level = ctx.push_bound(None, name, held.clone(), Some(lus_core::ids::Mark::Erased));
+    let body = pieces(ctx, &Value::var(level)).and_then(|at| ctx.quote(&at));
+    ctx.truncate_locals(here);
+    let body = body?;
+    let telescope = ctx
+        .cx_mut()
+        .store_mut()
+        .add_telescope(&[lus_core::term::Binder::new(
+            name,
+            held_term,
+            Written::None,
+            false,
+        )]);
+    let family = ctx.add(Term::Lam(telescope, body), origin);
+    let from = ctx.quote(from)?;
+    let to = ctx.quote(to)?;
+    crate::bundled::cong_call(
+        ctx,
+        cong,
+        [held_term, list_term, family, from, to, proof],
+        origin,
+    )
+}
+
 /// `trans` of the prelude between two proofs over lists of contents:
 /// `Eq(a, b)` and `Eq(b, c)` give `Eq(a, c)`. `None` where the prelude has
 /// no `trans`.
@@ -4657,6 +4911,14 @@ fn around_cell(
             vec![elem.clone(), cells.clone(), k.clone()],
         )?;
         let unchanged = crate::call::converts_as_is(ctx, value, &as_cut)?;
+        // A cell whose content an opening brought to `.Init` of a value,
+        // and that holds it still, is mended as it was cut: the pieces are
+        // the ones as cut along the equation of the opening.
+        let back = match unchanged {
+            true => None,
+            false => crate::memory::opened_back(ctx, value, &as_cut, origin)?,
+        };
+        let unchanged = unchanged || back.is_some();
         let mut entries = vec![
             ("T", Entry::Term(ctx.quote(elem)?, type_of(ctx, elem)?)),
             ("c", Entry::Term(ctx.quote(cells)?, cells_ty.clone())),
@@ -4683,7 +4945,30 @@ fn around_cell(
             name,
         )?;
         crate::tokens::settle_statement(ctx, floor)?;
-        return Ok(Some((lemma.term, to)));
+        let Some(back) = back else {
+            return Ok(Some((lemma.term, to)));
+        };
+        let pieces = |ctx: &mut Ctx, cell: &Value| -> Elab<Value> {
+            let front = applied(ctx, take, vec![held.clone(), k.clone(), cells.clone()])?;
+            let cons = builtins.cons.ok_or(ElabError::Core(CoreError::BadId))?;
+            let with = Value::Ctor(
+                cons,
+                std::rc::Rc::from(vec![held.clone(), cell.clone(), tail.clone()]),
+            );
+            applied(ctx, append, vec![held.clone(), front, with])
+        };
+        let found = pieces(ctx, value)?;
+        let cut = pieces(ctx, &as_cut)?;
+        let along = over_cell(
+            ctx,
+            origin,
+            (&held, &cells_ty),
+            (value, &as_cut),
+            &pieces,
+            back,
+        )?;
+        let proof = joined(ctx, origin, elem, (&found, &cut, &to), along, lemma.term)?;
+        return Ok(proof.map(|proof| (proof, to)));
     }
     let Some((id, args)) = called else {
         return Ok(None);
@@ -5631,12 +5916,14 @@ mod tests {
     }
 
     #[test]
-    fn a_request_left_at_the_limit_of_moves_says_so() {
+    fn a_request_left_at_the_limit_of_moves_decides_nothing() {
         let error = ElabError::of(Diagnostic::new(codes::NO_ACCESS_HERE, at(), "no access"));
         let ElabError::Plain(made) = at_the_most_moves(error) else {
             panic!("the error is no longer the one of the request");
         };
-        assert_eq!(made.code, codes::NO_ACCESS_HERE);
+        // A limit never answers that the program is wrong (`lang.md` 3.1).
+        assert_eq!(made.code, codes::TERM_TOO_DEEP);
+        assert_eq!(made.message, "no access");
         assert!(
             made.notes
                 .iter()

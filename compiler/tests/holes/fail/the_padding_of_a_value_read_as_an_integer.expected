@@ -4,6 +4,6 @@ error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `u32`: byte
 10 | wide = function (item: Pair) -> bytes.Valid(u32, bytes.to_bytes(item)) { _ };   //~ ERROR LUS3005
    |                                                                          ^
    = type: u32
-   = bytes: to_bytes(item)
+   = bytes: bytes.to_bytes(item)
    = byte: 1
 1 error

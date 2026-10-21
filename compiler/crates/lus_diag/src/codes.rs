@@ -191,7 +191,7 @@ codes! {
     INDICES_NEITHER_EQUAL_NOR_APART = 4008, "two addresses neither the same nor apart";
     /// A write `mut x = e` on a local with no address whose `e` has another
     /// layout than the local.
-    MUT_TYPE_DOES_NOT_FIT = 4016, "the `U` of a `mut` does not fit the cell";
+    MUT_TYPE_DOES_NOT_FIT = 4016, "a `mut` writes a value of another layout";
     /// A request for a token that no candidate in scope answers.
     NO_ACCESS_HERE = 4018, "there is no access here";
     /// Part 1 of an access asked where less is held, at a write, at the end
@@ -215,6 +215,10 @@ codes! {
     /// field, of a state given to `spawn`, of the content of an invariant or
     /// of the kept part of a `Trade`.
     MASK_OR_OPEN_INVARIANT_STORED = 4025, "a mask or an open invariant is stored";
+    /// An atomic instruction given an order that it does not admit: a load
+    /// at an order that releases, a store at one that acquires, a fence at
+    /// `.Relaxed`.
+    ORDER_NOT_ADMITTED = 4026, "an order that its instruction does not admit";
     /// A mention inside a lambda of a variable of the enclosing scope whose
     /// type is of class `0` and is not objective.
     CAPTURES_A_FACT_NOT_OBJECTIVE = 4028, "a lambda captures a fact that is not objective";

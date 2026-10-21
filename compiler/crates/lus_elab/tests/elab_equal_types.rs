@@ -166,7 +166,7 @@ fn run(text: &str) -> Out {
         let mut session = load(&files, &[("std".to_string(), library)], &[path]);
         collect(&mut session);
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
-        let mut elaboration = top::elaborate(&session);
+        let mut elaboration = top::elaborate_with(&session, |ctx| ctx.report_holes());
         diagnostics.extend(elaboration.diagnostics().iter().cloned());
         // A module of the library is named under its root (`lang.md` 2.9).
         let module = session.module_by_name("std.one_cast_of_a_test");

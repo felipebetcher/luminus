@@ -207,6 +207,16 @@ pub fn elaborate_from<'s>(session: &'s Session, fuels: &Fuels) -> Elaboration<'s
     elaborate_all(session, fuels.clone(), |_| {})
 }
 
+/// [`elaborate_from`], with the context set up by `prepare` first, as
+/// [`elaborate_with`] does.
+pub fn elaborate_from_with<'s>(
+    session: &'s Session,
+    fuels: &Fuels,
+    prepare: impl Fn(&mut Ctx),
+) -> Elaboration<'s> {
+    elaborate_all(session, fuels.clone(), prepare)
+}
+
 /// The run itself. In a cycle of forward declarations a definition may call
 /// a member that only its own body, later, shows to be an action (rule 6 of
 /// `lang.md` 1.3). The run is then made again with that member an action

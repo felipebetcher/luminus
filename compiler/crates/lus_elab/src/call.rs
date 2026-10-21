@@ -9,6 +9,7 @@ use std::cell::Cell;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::error::CoreError;
 use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId};
+use lus_core::meta::MetaMode;
 use lus_core::term::{Binder, PiClass, Role, Term};
 use lus_core::value::{Closure, Env, Head, Value};
 use lus_core::zonk::zonk;
@@ -33,6 +34,7 @@ pub type Between<'a> = &'a mut dyn FnMut(&mut Ctx, &[Value]) -> Elab<()>;
 
 /// A list of binders and the environment their types are read in: what a
 /// call, a lambda, a tuple value or a constructor matches its arguments to.
+#[derive(Clone)]
 pub struct Binders {
     /// What the types of the binders stand on.
     pub env: Env,
@@ -245,6 +247,7 @@ fn call(
         }
         None => match_entries(ctx, &binders, &written, origin, "this call", &call, None)?,
     };
+    orders_admitted(ctx, expr, fun, &binders, &matched)?;
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
     let mut term = match array_parts(ctx, fun, &matched) {
         Some((elem, len)) => ctx.add(Term::Array(elem, len), origin),
@@ -262,6 +265,93 @@ fn call(
         None => ctx.close(&closure, &matched.values)?,
     };
     Ok((term, result))
+}
+
+/// The orders an atomic instruction admits (`lang.md` 4.10), by the name of
+/// the binder that takes one: a load and the read of a compare and exchange
+/// that found another value release nothing, a store acquires nothing, and
+/// a fence orders something.
+fn admitted(instruction: usize, binder: &str) -> Option<&'static [&'static str]> {
+    const READ: &[&str] = &["Relaxed", "Acquire", "Sequential"];
+    const WRITE: &[&str] = &["Relaxed", "Release", "Sequential"];
+    const FENCE: &[&str] = &["Acquire", "Release", "Sequential"];
+    match (instruction, binder) {
+        (0, "order") | (2, "failure") => Some(READ),
+        (1, "order") => Some(WRITE),
+        (5, "order") => Some(FENCE),
+        _ => None,
+    }
+}
+
+/// LUS4026 for a call of an atomic instruction given an order it does not
+/// admit (`lang.md` 4.10). The order is a key, closed at the call; one that
+/// is still a key of the function the call stands in is judged where that
+/// function is called.
+fn orders_admitted(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    fun: TermId,
+    binders: &Binders,
+    matched: &Matched,
+) -> Elab<()> {
+    let Some(Term::Global(global)) = ctx.cx().store().term(fun) else {
+        return Ok(());
+    };
+    let instructions = ctx.cx().signature().builtins().instructions;
+    let Some(instruction) = instructions.iter().position(|one| *one == Some(global)) else {
+        return Ok(());
+    };
+    let list = ctx
+        .cx()
+        .store()
+        .telescope(binders.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    for (binder, value) in list.iter().zip(&matched.values) {
+        let name = ctx.text_of(binder.name);
+        let Some(orders) = admitted(instruction, &name) else {
+            continue;
+        };
+        let Value::Ctor(ctor, _) = ctx.force(value)? else {
+            continue;
+        };
+        let Some(decl) = ctx.cx().signature().ctor(ctor) else {
+            continue;
+        };
+        let order = ctx.text_of(decl.name);
+        if orders.contains(&order.as_str()) {
+            continue;
+        }
+        let instruction = ctx.text_of(
+            ctx.cx()
+                .signature()
+                .global(global)
+                .ok_or(CoreError::BadId)?
+                .name,
+        );
+        let listed: Vec<String> = orders.iter().map(|one| format!("`.{one}`")).collect();
+        let shown = match listed.split_last() {
+            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+            None => String::new(),
+        };
+        let loc = ctx.expr_loc(expr);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::ORDER_NOT_ADMITTED,
+                loc,
+                format!(
+                    "`{instruction}` takes `{name}` at {shown}, and this call gives `.{order}`"
+                ),
+            )
+            .with_data("instruction", Data::str(instruction))
+            .with_data("order", Data::str(format!(".{order}")))
+            .with_data(
+                "admitted",
+                Data::List(listed.into_iter().map(Data::Str).collect()),
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// A call that is no term stands in code, where a binding holds the new
@@ -837,7 +927,9 @@ fn match_with(
     }
     // The default of an implicit binder is what the call gets where nothing
     // fixed the binder: no argument, no token found and no expected type
-    // (`lang.md` 2.3).
+    // (`lang.md` 2.3). The default of an erased one goes in where the
+    // statement ends: a hypothesis that answers a proposition of the call
+    // may fix it first.
     if !call.inside && counted {
         for (at, binder) in list.iter().enumerate() {
             let (Some(default), true) = (binder.default, left_out.get(at) == Some(&true)) else {
@@ -846,7 +938,20 @@ fn match_with(
             let Some(meta) = metas.get(at) else {
                 continue;
             };
-            if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+            let Value::Flex(id, _) = ctx.force(meta)? else {
+                continue;
+            };
+            if ctx.cx().metas().mode(id) == Some(MetaMode::Erased) {
+                ctx.defer_default(DeferredDefault {
+                    scope: ctx.scope(),
+                    binders: binders.clone(),
+                    list: list.clone(),
+                    metas: metas.clone(),
+                    at,
+                    default,
+                    origin,
+                    floor: asked_before,
+                });
                 continue;
             }
             let value = default_here(ctx, binders, &list, &metas, at, default, origin)?;
@@ -1028,6 +1133,70 @@ fn build_units(
             // it.
             ctx.note_pending_unit(meta.clone(), ty, origin);
         }
+    }
+    Ok(())
+}
+
+/// The default of an erased binder that a call left out, put off until the
+/// end of its statement (`lang.md` 2.3).
+#[derive(Clone)]
+pub struct DeferredDefault {
+    /// The scope the call stands in.
+    scope: crate::ctx::Scope,
+    /// The binders of the callee.
+    binders: Binders,
+    /// Each binder.
+    list: Vec<Binder>,
+    /// What stands for each argument of the call.
+    metas: Vec<Value>,
+    /// The binder whose default it is.
+    at: usize,
+    /// The default, under the binders before it.
+    default: TermId,
+    /// The call.
+    origin: Origin,
+    /// How many requests waited before the call: the statement that settles
+    /// its requests puts the default in.
+    floor: usize,
+}
+
+/// Whether a call whose requests a statement settles from `from` left a
+/// default to put in.
+pub fn defaults_wait(ctx: &Ctx, from: usize) -> bool {
+    ctx.deferred_defaults().iter().any(|one| one.floor >= from)
+}
+
+/// The defaults of the calls whose requests a statement settles from
+/// `from`: each binder that nothing fixed takes its default, checked
+/// against its type at its call (`lang.md` 2.3).
+pub fn put_in_defaults(ctx: &mut Ctx, from: usize) -> Elab<()> {
+    let (now, later): (Vec<DeferredDefault>, Vec<DeferredDefault>) = ctx
+        .take_deferred_defaults()
+        .into_iter()
+        .partition(|one| one.floor >= from);
+    for one in later {
+        ctx.defer_default(one);
+    }
+    for one in now {
+        let Some(meta) = one.metas.get(one.at) else {
+            continue;
+        };
+        if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+            continue;
+        }
+        let was = ctx.enter_scope(one.scope.clone());
+        let made = default_here(
+            ctx,
+            &one.binders,
+            &one.list,
+            &one.metas,
+            one.at,
+            one.default,
+            one.origin,
+        )
+        .and_then(|value| ctx.unify(one.origin, &value, meta));
+        ctx.enter_scope(was);
+        made?;
     }
     Ok(())
 }

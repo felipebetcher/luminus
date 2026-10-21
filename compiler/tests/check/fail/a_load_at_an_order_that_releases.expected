@@ -1,0 +1,9 @@
+error[LUS4026]: an order that its instruction does not admit: `load` takes `order` at `.Relaxed`, `.Acquire` or `.Sequential`, and this call gives `.Release`
+   --> compiler/tests/check/fail/a_load_at_an_order_that_releases/main.lus:146:29
+    |
+146 |         (got, saw = here) = atomic.load(at, order = .Release);   //~ ERROR LUS4026
+    |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = instruction: load
+    = order: .Release
+    = admitted: `.Relaxed`, `.Acquire`, `.Sequential`
+1 error

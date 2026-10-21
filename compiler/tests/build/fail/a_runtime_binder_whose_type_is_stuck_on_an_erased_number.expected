@@ -1,0 +1,8 @@
+error[LUS6002]: a runtime binder has no layout: `Slot(n)` has no layout here: it is stuck on `n`, an erased value
+  --> compiler/tests/build/fail/a_runtime_binder_whose_type_is_stuck_on_an_erased_number/main.lus:17:30
+   |
+17 | widen = function (n: Nat, x: Slot(n)) -> u64 { 0 };   //~ ERROR LUS6002
+   |                              ^^^^^^^
+   = type: Slot(n)
+   = stuck_on: n
+1 error

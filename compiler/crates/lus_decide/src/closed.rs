@@ -775,10 +775,14 @@ impl Rule {
         let answer = match run.ty(level) {
             Some(ty) => {
                 let locals = lus_core::class::Locals::Types(&run.scope.types);
-                !matches!(
-                    objective(run.cx, run.levels, locals, &ty, &self.known)?,
-                    Objective::Yes
-                )
+                // A walk cut short at its depth decides nothing: `Filled` of a
+                // value at an array type unfolds over a list it never reaches
+                // the end of.
+                match objective(run.cx, run.levels, locals, &ty, &self.known) {
+                    Ok(found) => !matches!(found, Objective::Yes),
+                    Err(CoreError::TooDeep) => true,
+                    Err(other) => return Err(other),
+                }
             }
             None => true,
         };

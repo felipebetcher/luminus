@@ -102,6 +102,7 @@ use super::facts::LeafFact;
 use super::names::rewrite;
 use super::types::{TypeKeys, free_levels};
 use super::{NoLayout, TypeKey};
+use crate::layout::{LayoutError, Target, lay_alone};
 use crate::rir::build::{BuildError, Builder};
 use crate::rir::{CtorDef, Lay, LayoutId, MOST_LEAVES, Ty, VariantId};
 
@@ -268,6 +269,9 @@ pub struct Leaves {
     /// The records and variants whose leaves are being computed, outermost
     /// first.
     stack: Vec<Stacked>,
+    /// The target the layouts are for, once known: there a layout whose
+    /// size does not fit in a word is refused.
+    target: Option<Target>,
 }
 
 /// A record or a variant whose leaves are being computed.
@@ -325,6 +329,12 @@ impl Leaves {
             keys,
             ..Leaves::default()
         }
+    }
+
+    /// Lays types out for `target` from now on: a type whose size is `2^64`
+    /// bytes or more has no layout there (`lang.md` 5).
+    pub fn set_target(&mut self, target: Target) {
+        self.target = Some(target);
     }
 
     /// Finds the declared types of the table among the externs of the
@@ -618,7 +628,9 @@ impl Leaves {
             return Err(why.clone().into());
         }
         let outermost = self.stack.is_empty();
-        let result = self.compute::<A>(ask, depth, &forced, key);
+        let result = self
+            .compute::<A>(ask, depth, &forced, key)
+            .and_then(|found| A::fits(self, &found).map(|()| found));
         match &result {
             Ok(found) => {
                 A::kept(self).insert(key, found.clone());
@@ -1165,6 +1177,13 @@ trait Answer {
         former: TypeConId,
         ctors: Vec<(CtorId, Vec<Field>)>,
     ) -> Result<Self::Out, LeafError>;
+
+    /// Refuses the answer of a type that has no layout although each of
+    /// its parts has one: a type too large (`lang.md` 5). Only the layout
+    /// can tell, so every other answer is accepted.
+    fn fits(_table: &Leaves, _found: &Self::Out) -> Result<(), LeafError> {
+        Ok(())
+    }
 }
 
 /// The leaves of a type: `[]` for a type with no size, one leaf for a
@@ -1311,6 +1330,23 @@ impl Answer for AskLay {
         match AskLeaves::variant(table, ask, depth, former, ctors)?.as_slice() {
             [one] => Ok(Lay::Leaf(*one)),
             _ => Err(LeafError::Internal("a variant is not one leaf")),
+        }
+    }
+
+    /// A type whose size is `2^64` bytes or more has no layout (`lang.md`
+    /// 5): no cell of it ends below `2^64`. A leaf is a word at most, or a
+    /// variant of leaves, so only an array or a struct can be that large.
+    fn fits(table: &Leaves, found: &Lay) -> Result<(), LeafError> {
+        let Some(target) = table.target else {
+            return Ok(());
+        };
+        if matches!(found, Lay::Leaf(_)) {
+            return Ok(());
+        }
+        match lay_alone(table.builder.program(), target, found) {
+            Ok(_) => Ok(()),
+            Err(LayoutError::Overflow) => Err(NoLayout::TooLarge.into()),
+            Err(_) => Err(LeafError::Internal("a layout the walk made has no size")),
         }
     }
 }
@@ -1647,8 +1683,8 @@ fn check_type_fields(ask: &mut Ask<'_>, fields: &[Field], depth: Lvl) -> Result<
     Ok(())
 }
 
-/// Why a forced type is stuck and has no layout, or `None` when it is not
-/// stuck (`lang.md` 5). A type is stuck when a `match` or a field waits on a
+/// Why a forced type is stuck and has no layout, with the erased value it
+/// is stuck on, or `None` when it is not stuck (`lang.md` 5). A type is stuck when a `match` or a field waits on a
 /// value, when it is a call of a definition that does not reduce, or when it
 /// is a variable: the variable of a field that binds a `Type`.
 fn stuck(ask: &mut Ask<'_>, depth: Lvl, forced: &Value) -> Result<Option<NoLayout>, LeafError> {
@@ -1680,7 +1716,15 @@ fn stuck(ask: &mut Ask<'_>, depth: Lvl, forced: &Value) -> Result<Option<NoLayou
     if !stuck {
         return Ok(None);
     }
-    let term = quote(ask.cx, depth, forced, QuoteMode::Folded)?;
+    // The value it is stuck on is the head with what applies to it before
+    // the first `match` that waits: `n` of `match n { .. }`, `x.len` of a
+    // `match` on that field, or the call that does not reduce.
+    let before = spine
+        .iter()
+        .position(|elim| matches!(elim, Elim::Match(..)))
+        .unwrap_or(spine.len());
+    let on = Value::Rigid(head.clone(), spine.iter().take(before).cloned().collect());
+    let term = quote(ask.cx, depth, &on, QuoteMode::Folded)?;
     Ok(Some(NoLayout::StuckOnErased(term)))
 }
 

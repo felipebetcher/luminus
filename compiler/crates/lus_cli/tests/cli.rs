@@ -952,3 +952,25 @@ fn build_of_a_main_that_takes_no_world_shows_its_type() {
     );
     names_everything(&err);
 }
+
+/// A record that holds an array of `2^66` words takes `2^64` bytes or more:
+/// it has no layout, and a field step into it is refused as such, not as a
+/// fault of the compiler.
+const TOO_LARGE: &str = "\
+(Ref) = std.memory;
+(Host) = std.effects;
+pub R = type { pub R(a: Array(Array(u64, 8589934592), 8589934592), b: u64) };
+pub field = function (at: Ref(R)) -> Ref(u64) { at.b.ref };
+main = function (host: Host) -> (host) {
+};
+";
+
+#[test]
+fn build_of_a_type_of_2_to_the_64_bytes_or_more_is_lus6002() {
+    let err = refused_by_the_lowering("build_too_large", &[("main.lus", TOO_LARGE)]);
+    assert!(err.starts_with("error[LUS6002]: "), "{err}");
+    assert!(err.contains("`2^64` bytes or more"), "{err}");
+    assert!(err.contains("= type: R\n"), "{err}");
+    assert!(err.ends_with("1 error\n"), "{err}");
+    names_everything(&err);
+}

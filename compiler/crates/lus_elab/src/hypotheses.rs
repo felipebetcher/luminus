@@ -177,20 +177,21 @@ pub(crate) fn quoted(ctx: &Ctx, at: Loc) -> Option<String> {
 
 /// How deep a record is looked into. A field of a field of a field is a path
 /// a program writes; deeper than that nothing real goes, and a type that
-/// holds itself would have no end.
-const MAX_FIELDS: u32 = 3;
+/// holds itself at other indices would have no end.
+pub(crate) const MAX_FIELDS: u32 = 3;
 
-/// How many hypotheses one hole reads. A scope larger than this says nothing
-/// more about a goal of a few atoms, and the search is over pairs of them.
-const MAX_HYPOTHESES: usize = 128;
+/// How many fields the look past [`MAX_FIELDS`] reads. It only says whether
+/// a fact could stand there, and past this count it says that one could.
+const MAX_BEYOND: u32 = 256;
 
 /// What a hole may read, and what a limit kept it from reading.
 ///
-/// A limit is a bound on work and never a wrong answer: fewer facts can only
-/// fail to prove a goal, never prove one that does not hold. But `lang.md`
-/// 3.1 promises a certificate or a counterexample, and a counterexample found
-/// under a limit may satisfy fewer hypotheses than the scope really has, so
-/// the error says which limit was reached.
+/// Every hypothesis of the scope is read, however many there are (`lang.md`
+/// 3.1): each is read once, the atoms are sorted into the classes of the
+/// closure, and the search has its budget. The one limit here is the depth
+/// of a path into a record. A goal not proved under it is not decided,
+/// since a fact past it may be the one that proves the goal, so it is
+/// written down for the error of the hole (LUS9002).
 #[derive(Clone, Debug, Default)]
 pub struct InScope {
     /// The facts, in scope order.
@@ -259,11 +260,17 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
         if local.name == ctx.no_name() {
             continue;
         }
+        let text = ctx.text_of(local.name);
+        let is = crate::tokens::is_goal_form(ctx, at, &local, &defs);
+        // A hypothesis kept with its local is written from what was kept,
+        // and the value of the local is not read again for each hole.
+        if is && let Some(hypothesis) = kept_hypothesis(ctx, site, &text, (at, &local, &defs)) {
+            found.hypotheses.push(hypothesis);
+            continue;
+        }
         let Some((term, value)) = root_of(ctx, site, &local) else {
             continue;
         };
-        let text = ctx.text_of(local.name);
-        let is = crate::tokens::is_goal_form(ctx, at, &local, &defs);
         let root = Root::of(is, at, &local, &defs);
         let at = (term, &value, &local.ty);
         gather(ctx, site, &mut found, at, text, root);
@@ -537,12 +544,6 @@ fn gather(
     root: Root<'_>,
 ) {
     let Root { depth, is, local } = root;
-    if out.hypotheses.len() >= MAX_HYPOTHESES {
-        out.note(format!(
-            "the hypotheses after the {MAX_HYPOTHESES}th were not read"
-        ));
-        return;
-    }
     let (term, value, ty) = at;
     if is.unwrap_or_else(|| decides_a_hole(ctx.cx(), ty, 0).is_some()) {
         // A proof holds no field a hole would read, so this is the leaf.
@@ -558,7 +559,12 @@ fn gather(
         return;
     };
     if depth >= MAX_FIELDS {
-        if !fields.is_empty() {
+        let mut left = MAX_BEYOND;
+        let mut path = Vec::new();
+        if let Value::TypeCon(id, _) = &forced {
+            path.push(*id);
+        }
+        if could_hold_a_fact(ctx, site, (term, value), fields, &mut path, &mut left) {
             out.note(format!(
                 "the fields of `{text}` were not read: a path is read \
                  {MAX_FIELDS} fields deep"
@@ -583,6 +589,62 @@ fn gather(
             Root::field(depth.saturating_add(1)),
         );
     }
+}
+
+/// Whether one of the fields of a value that [`MAX_FIELDS`] cut off could
+/// hold a hypothesis: a field of a goal form, or a record whose fields
+/// could. Only then did the limit keep anything from the hole (`lang.md`
+/// 3.1). A record met again under itself, at whatever indices, could hold
+/// one, and so could what is past [`MAX_BEYOND`] fields: an answer that is
+/// not known is a limit, never a refutation.
+fn could_hold_a_fact(
+    ctx: &mut Ctx,
+    site: &HoleSite,
+    at: (TermId, &Value),
+    fields: Vec<Field>,
+    path: &mut Vec<TypeConId>,
+    left: &mut u32,
+) -> bool {
+    let (base, base_value) = at;
+    for field in fields {
+        let Some(after) = left.checked_sub(1) else {
+            return true;
+        };
+        *left = after;
+        let Some((term, field_ty)) = field_place(ctx, site, base, base_value, &field) else {
+            continue;
+        };
+        if decides_a_hole(ctx.cx(), &field_ty, 0).is_some() {
+            return true;
+        }
+        let Ok(forced) = ctx.force(&field_ty) else {
+            continue;
+        };
+        let Ok(field_value) = ctx.eval(term) else {
+            continue;
+        };
+        let Ok(Some(inner)) = fields_of(ctx, &forced, &field_value) else {
+            continue;
+        };
+        let record = match &forced {
+            Value::TypeCon(id, _) => Some(*id),
+            _ => None,
+        };
+        if let Some(id) = record {
+            if path.contains(&id) {
+                return true;
+            }
+            path.push(id);
+        }
+        let holds = could_hold_a_fact(ctx, site, (term, &field_value), inner, path, left);
+        if record.is_some() {
+            path.pop();
+        }
+        if holds {
+            return true;
+        }
+    }
+    false
 }
 
 /// Where one field stands and what its type is: the local a rebind put it in,
@@ -664,6 +726,38 @@ fn moved(
         term,
         ty,
         kept,
+    })
+}
+
+/// The hypothesis a local is, written from what was kept with it under the
+/// binders of this hole: [`moved`] with no read of the value of the local.
+fn kept_hypothesis(
+    ctx: &mut Ctx,
+    site: &HoleSite,
+    text: &str,
+    (at, local, defs): (usize, &Local, &crate::tokens::Defs),
+) -> Option<Hypothesis> {
+    let places = site.binders.partition_point(|level| *level <= local.level);
+    let kept = crate::tokens::kept_fact(ctx, at, local, defs, places)?;
+    let term = written_under(ctx, site, &kept.value)?;
+    let ty = written_under(ctx, site, &kept.ty)?;
+    debug_assert!(
+        !crate::tokens::tried() || {
+            let left = ctx.cx().work_left();
+            let mark = ctx.cx().store().mark();
+            let same = root_of(ctx, site, local)
+                .is_none_or(|(_, value)| same_terms(ctx, site, (&value, &local.ty), (term, ty)));
+            ctx.cx().set_work(left);
+            ctx.cx_mut().store_mut().rewind(mark);
+            same
+        },
+        "what was kept of a hypothesis is not what the scope holds"
+    );
+    Some(Hypothesis {
+        text: text.to_string(),
+        term,
+        ty,
+        kept: Some(kept),
     })
 }
 

@@ -889,6 +889,27 @@ fn a_loop_in_tail_position_of_a_branch_that_uses_a_captured_token_is_refused() {
     assert!(out.text.contains("carry it as a state"), "{}", out.text);
 }
 
+/// A call at an exit of a loop is the value of the loop. It may take a
+/// captured token only as a `tracked` field of that value (`lang.md` 2.14):
+/// `spend` gives a `u64` and uses the token up, as the body would.
+#[test]
+fn a_call_at_an_exit_that_uses_a_captured_token_up_is_refused() {
+    let out = refused(
+        "a_call_at_an_exit_that_uses_a_captured_token_up_is_refused",
+        "LUS4023",
+        "pick = function (n: Count, x: u64, token: Token) -> u64 {\n\
+         \x20   y: u64 = loop (n) {\n\
+         \x20       match n {\n\
+         \x20           .Done { spend(x) }\n\
+         \x20           .More(rest) { self(n = rest) }\n\
+         \x20       }\n\
+         \x20   };\n\
+         \x20   y\n\
+         };\n",
+    );
+    assert!(out.text.contains("carry it as a state"), "{}", out.text);
+}
+
 /// The same loop with the token as a state uses it at its exit.
 #[test]
 fn a_loop_in_tail_position_of_a_branch_uses_a_token_it_carries() {

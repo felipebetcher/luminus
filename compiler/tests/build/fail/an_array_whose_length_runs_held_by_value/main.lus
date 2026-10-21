@@ -1,0 +1,14 @@
+// The layout of `Array(T, n)` is `n` times the layout of `T`, so where an
+// array is held by value its length is a closed term. Here it is a number
+// the program computes: the binder has no layout, and `alloca` or an
+// allocator gives a cell of that length (lang.md 2.10 and 5).
+
+(Host, exit) = std.effects;
+
+first = function (count: u64, xs: Array(u64, nat(count))) -> u64 {   //~ ERROR LUS6002
+    0
+};
+
+pub main = function (host: Host) -> (host) {
+    exit(status = first(count = 3, xs = [1, 2, 3]));
+};

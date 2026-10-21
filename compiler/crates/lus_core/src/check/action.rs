@@ -40,6 +40,7 @@
 //! there and keeps no table of its own.
 
 use super::close_over_group;
+use super::count::held_in;
 use super::erased::erased_by_type;
 use super::function_type::{Reading, Step};
 use super::typing::{Locals, field_type_at};
@@ -48,7 +49,7 @@ use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::project_at;
 use crate::eval::{Code, Cx, code_given_written, eval_at, force_at, gives_a_new_value};
-use crate::ids::{FixId, GlobalId, Lvl, Name, Origin, TermId};
+use crate::ids::{Class, FixId, GlobalId, Lvl, Name, Origin, TermId};
 use crate::signature::{GlobalKind, Signature};
 use crate::store::TermStore;
 use crate::term::{FixKind, PiClass, Range, Term, Written};
@@ -197,6 +198,12 @@ pub fn callee_acts(cx: &Cx, env: &Env, callee: &Value, rec: u32) -> Result<bool,
 /// `ends::runtime_may_not_end_at` reads it. `acts` says which globals are
 /// actions. The term stands under the variables of `env`; a loop is read
 /// by its type there.
+///
+/// A mention in an erased position is only a mention (rule 6 of `lang.md`
+/// 1.3): the value of a binding written `0`, an argument of a former, of a
+/// decided hole, or for a binder of a global held at `0`. The binders of a
+/// callee that is a variable or a function written in place are not read
+/// here, and their arguments are read as ones that run.
 pub fn runs_an_action(
     cx: &Cx,
     env: &Env,
@@ -232,7 +239,10 @@ pub fn runs_an_action(
     if here {
         return Ok(Some(store.origin(term).ok_or(CoreError::BadId)?));
     }
-    for (part, held, binders) in running_parts_under(store, cx.signature(), node)? {
+    for (at, (part, held, binders)) in running_parts_under(store, cx.signature(), node)?
+        .into_iter()
+        .enumerate()
+    {
         // A field that is the bare name of a definition is held, not run:
         // an instance of a trait is a value form, and no action (`lang.md`
         // 2.15 and 4.7).
@@ -240,11 +250,87 @@ pub fn runs_an_action(
             continue;
         }
         let inner = fresh_under(env, binders);
-        if let Some(origin) = runs_an_action(cx, &inner, acts, part, next)? {
-            return Ok(Some(origin));
+        let Some(origin) = runs_an_action(cx, &inner, acts, part, next)? else {
+            continue;
+        };
+        // The type of a callee is read only where an argument mentions an
+        // action.
+        if erased_part(cx, node, at)? {
+            continue;
         }
+        return Ok(Some(origin));
     }
     Ok(None)
+}
+
+/// Whether the part at `at` of those `running_parts_under` gives of `node` stands
+/// in an erased position (`lang.md` 1.1): the value of a binding written
+/// `0`, an argument of a former or of a decided hole, or an argument for a
+/// binder of a global held at `0`. A call gives its callee first, and then
+/// its arguments; a binding gives its value first.
+fn erased_part(cx: &Cx, node: Term, at: usize) -> Result<bool, CoreError> {
+    let store = cx.store();
+    match node {
+        Term::Let(id) => {
+            let data = store.let_data(id).ok_or(CoreError::BadId)?;
+            Ok(at == 0 && data.written == Written::Ghost)
+        }
+        Term::App(fun, _) => {
+            let Some(arg) = at.checked_sub(1) else {
+                return Ok(false);
+            };
+            match store.term(fun).ok_or(CoreError::BadId)? {
+                // The binders of a former are erased (`lang.md` 2.3), and a
+                // decided hole stands for a proof.
+                Term::TypeCon(_) | Term::Decided(_) => Ok(true),
+                Term::Global(id) => {
+                    Ok(erased_arguments(cx, id)?.get(arg).copied().unwrap_or(false))
+                }
+                _ => Ok(false),
+            }
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Which binders of the first `Pi` of the type of the global `id` hold their
+/// argument at `0` (`lang.md` 1.2): every binder of a function that its
+/// type erases, one declared of class `0`, and in a tracked function one
+/// declared `*`, which it holds at `0` as a value held `tracked` holds such
+/// a field.
+fn erased_arguments(cx: &Cx, id: GlobalId) -> Result<Vec<bool>, CoreError> {
+    let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
+    let erased = erased_by_type(cx, decl.ty)?;
+    let value = eval_at(cx, &Env::empty(), decl.ty, 0)?;
+    let mut reading = Reading::closed(cx.past_defs(), value);
+    let Step::Function {
+        binders,
+        open,
+        class,
+        ..
+    } = reading.next(cx)?
+    else {
+        return Ok(Vec::new());
+    };
+    if erased || class == PiClass::Zero {
+        return Ok(vec![true; binders.len()]);
+    }
+    let mut found = Vec::with_capacity(binders.len());
+    for (binder, open) in binders.iter().zip(open) {
+        let declared = match binder.written {
+            Written::Ghost => Class::Zero,
+            Written::Once => Class::One,
+            Written::Tracked => Class::Tracked,
+            Written::None => reading.class_of(cx, &open.ty)?.counts_as(),
+        };
+        let held = match class {
+            PiClass::Tracked => held_in(Class::Tracked, declared),
+            PiClass::Computed | PiClass::Zero => declared,
+        };
+        found.push(held == Class::Zero);
+        reading.enter(open.ty);
+    }
+    Ok(found)
 }
 
 /// The term a projection of a closed value holds in its field: the value is

@@ -1,0 +1,22 @@
+// `Slot(n)` chooses its type by a `match` on `n`, an erased `Nat`. An instance
+// fixes the `Type` arguments and the keys, never an erased value, so at every
+// instance of `widen` the type of `x` stays stuck on `n`, and a binder that
+// runs has no layout there (lang.md section 5).
+
+(Host, exit) = std.effects;
+
+Slot = function (n: Nat) -> * Type {
+    match n {
+        .Zero { u8 }
+        .Succ(_) { u64 }
+    }
+};
+
+extern byte_in: function () -> u8;
+
+widen = function (n: Nat, x: Slot(n)) -> u64 { 0 };   //~ ERROR LUS6002
+
+pub main = function (host: Host) -> (host) {
+    small: u8 = byte_in();
+    exit(status = widen(x = small, n = 0))
+};

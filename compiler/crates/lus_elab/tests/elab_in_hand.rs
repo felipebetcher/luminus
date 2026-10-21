@@ -122,7 +122,7 @@ fn the_bytes_of_an_erased_array_are_not_an_integer() {
          \x20   0\n\
          };\n",
         "LUS3005",
-        &["`to_bytes(cells)` is not known to be full"],
+        &["`bytes.to_bytes(cells)` is not known to be full"],
     );
 }
 
@@ -271,7 +271,7 @@ fn a_parameter_of_an_erased_function_is_not_in_hand() {
          \x20   _\n\
          };\n",
         "LUS3005",
-        &["`to_bytes(xs)` is not known to be full"],
+        &["`bytes.to_bytes(xs)` is not known to be full"],
     );
 }
 

@@ -1,0 +1,8 @@
+error[LUS2029]: a `const` is stuck: this `const` is stuck at `n`, a name a pattern binds
+  --> compiler/tests/check/fail/a_field_a_pattern_binds_of_a_tracked_value_is_no_variable_under_const/main.lus:11:11
+   |
+11 |     got = const { n + 1 };   //~ ERROR LUS2029
+   |           ^^^^^^^^^^^^^
+   = head: n
+   = what: a name a pattern binds
+1 error

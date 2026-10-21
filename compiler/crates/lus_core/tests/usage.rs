@@ -1358,6 +1358,78 @@ fn a_tuple_field_that_a_pattern_binding_drops_is_refused_at_the_binding() {
     assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
 }
 
+/// The type of a hypothesis stands under the fields and the hypotheses
+/// before it (`lang.md` 2.6), and is read there, not under the hypothesis
+/// itself. Here it calls `g`, a function held at `0`, which is closed, so
+/// the call is a term (rule 6 of `lang.md` 1.3). Read one binder too deep,
+/// the callee would be the field `f`, a function the program holds and does
+/// not know, whose call stands in code only.
+#[test]
+fn the_type_of_a_hypothesis_is_read_under_the_binders_before_it() {
+    // Eq = type (T: Type, left: T) { Refl: Self(left, left) };
+    // Coder = type { coder(f: function (y: u64) -> u64); };
+    // first = function (T: Type, k: u64) -> Type { T };
+    // function (o: Coder, x: u64, g: 0 function (y: u64) -> u64) -> u64 {
+    //     match o { coder(f), h: Eq(first(Coder, g(x)), o, coder(f)) => x }
+    // }
+    let mut s = Setup::new();
+    let sort = s.b.sort();
+    let param = s.b.erased("T", sort);
+    let under_t = s.b.var(0);
+    let left = s.b.written(Written::None, "left", under_t);
+    let under_left = s.b.var(1);
+    let right = s.b.written(Written::None, "right", under_left);
+    let eq = s.b.declare_type("Eq", &[param, left], &[right]);
+    let same = s.b.var(0);
+    s.b.declare_ctor(eq, "Refl", &[], &[same]);
+    s.b.signature.builtins_mut().eq = Some(eq);
+
+    let coder = s.b.declare_type("Coder", &[], &[]);
+    let coder_ty = s.b.type_con(coder);
+    let y = s.b.written(Written::None, "y", s.num);
+    let code_ty = s.b.pi(&[y], s.num);
+    let field = s.b.written(Written::None, "f", code_ty);
+    let coder_of = s.b.declare_ctor(coder, "coder", &[field], &[]);
+
+    let sort = s.b.sort();
+    let t = s.b.written(Written::None, "T", sort);
+    let k = s.b.written(Written::None, "k", s.num);
+    let result = s.b.sort();
+    let ty = s.b.pi(&[t, k], result);
+    let kept = s.b.var(1);
+    let body = s.b.lam(&[t, k], kept);
+    let first = s.b.define("first", ty, body);
+
+    let o = s.b.written(Written::None, "o", coder_ty);
+    let x = s.b.written(Written::None, "x", s.num);
+    let g = s.b.erased("g", code_ty);
+    // The type of `h` stands under `o`, `x`, `g` and `f`.
+    let callee = var(&mut s.b, 1, 2);
+    let given = var(&mut s.b, 2, 3);
+    let called = app_at(&mut s.b, 4, callee, &[given]);
+    let of = call(&mut s.b, first, &[coder_ty, called]);
+    let taken = var(&mut s.b, 3, 5);
+    let f = var(&mut s.b, 0, 6);
+    let head = s.b.ctor(coder_of);
+    let made = s.b.app(head, &[f]);
+    let eq_head = s.b.type_con(eq);
+    let equation = s.b.app(eq_head, &[of, taken, made]);
+    let h = s.b.erased("h", equation);
+    // The body stands under `h` too: `x` is index 3.
+    let body = var(&mut s.b, 3, 7);
+    let scrutinee = var(&mut s.b, 2, 8);
+    let cases = [Case {
+        ctor: Some(coder_of),
+        names: &["f"],
+        body,
+    }];
+    let term = match_at(&mut s.b, 9, scrutinee, Some(coder), s.num, &cases, None);
+    let term = s.b.with_hypotheses(term, 0, &[h]);
+    let body = s.b.lam(&[o, x, g], term);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
+}
+
 /// A branch that ends in a `match` with no branch, with the owned name used
 /// `how_many` times before it. The binding is owned because its value holds an
 /// `unbounded` loop (`lang.md` 2.8), so the value is really counted.
@@ -2512,6 +2584,49 @@ fn a_tuple_field_counts_at_the_class_the_earlier_fields_give_it() {
     let errors = tupled(|s| s.unit_ty);
     refused(only(&errors), CheckCode::Usage, 10, None);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
+}
+
+/// The tuple a function ends in is its result, which leaves the function
+/// (`lang.md` 1.2): `function (v: 1 u64, x: u64) -> (out: u64, two: u64) {
+/// y: u64 = x; (out = v, two = y) }` uses `v` once, as `-> u64 { v }` does.
+#[test]
+fn a_field_of_the_result_tuple_counts_once_whatever_its_class() {
+    let mut s = Setup::new();
+    let v = s.b.written(Written::Once, "v", s.num);
+    let x = s.b.written(Written::None, "x", s.num);
+    let out = s.b.written(Written::None, "out", s.num);
+    let two = s.b.written(Written::None, "two", s.num);
+    let ty = s.b.tuple_ty(&[out, two]);
+    let given = var(&mut s.b, 2, 2);
+    let copied = var(&mut s.b, 0, 3);
+    let tuple = s.b.tuple(ty, &[given, copied]);
+    let value = var(&mut s.b, 0, 4);
+    let body = let_at(&mut s.b, 5, "y", s.num, value, tuple);
+    let body = s.b.lam(&[v, x], body);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
+}
+
+/// A value built inside the result holds its fields at their classes
+/// (`lang.md` 1.2): in `function (v: 1 u64) -> (pair: (a: u64)) { (pair =
+/// (a = v)) }` the field `a` copies `v`.
+#[test]
+fn a_tuple_inside_the_result_counts_its_fields_at_their_classes() {
+    let mut s = Setup::new();
+    let v = s.b.written(Written::Once, "v", s.num);
+    let a = s.b.written(Written::None, "a", s.num);
+    let inner_ty = s.b.tuple_ty(&[a]);
+    let pair = s.b.written(Written::None, "pair", inner_ty);
+    let outer_ty = s.b.tuple_ty(&[pair]);
+    let given = var(&mut s.b, 0, 2);
+    let inner = s.b.tuple(inner_ty, &[given]);
+    let body = s.b.tuple(outer_ty, &[inner]);
+    let body = s.b.lam(&[v], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 2, None);
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
 }
 
 #[test]

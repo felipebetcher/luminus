@@ -5,9 +5,8 @@
 //! range that does not fit gives an empty slice, so no malformed id can make
 //! the compiler panic.
 
-use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use num_bigint::BigUint;
 
@@ -141,7 +140,32 @@ pub struct TermStore {
     /// terms stay as they are until a node is overwritten or the store goes
     /// back, which empties this, so a `match` that conversion meets many
     /// times is read once.
-    named: RefCell<HashMap<MatchId, Rc<BTreeSet<u32>>>>,
+    named: Named,
+}
+
+/// The table of what each `match` names. It is read through a shared
+/// store, so it sits behind a lock, and a store shared among threads still
+/// clones and reads as one.
+#[derive(Default)]
+struct Named(Mutex<HashMap<MatchId, Arc<BTreeSet<u32>>>>);
+
+impl Named {
+    fn table(&self) -> std::sync::MutexGuard<'_, HashMap<MatchId, Arc<BTreeSet<u32>>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn clear(&mut self) {
+        self.0
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+}
+
+impl Clone for Named {
+    fn clone(&self) -> Self {
+        Named(Mutex::new(self.table().clone()))
+    }
 }
 
 impl TermStore {
@@ -169,7 +193,7 @@ impl TermStore {
             (Some(node), Some(from)) => {
                 *node = term;
                 *from = origin;
-                self.named.get_mut().clear();
+                self.named.clear();
                 true
             }
             _ => false,
@@ -460,13 +484,13 @@ impl TermStore {
     }
 
     /// What a `match` names, when it was read since its terms last changed.
-    pub(crate) fn match_names(&self, id: MatchId) -> Option<Rc<BTreeSet<u32>>> {
-        self.named.borrow().get(&id).cloned()
+    pub(crate) fn match_names(&self, id: MatchId) -> Option<Arc<BTreeSet<u32>>> {
+        self.named.table().get(&id).cloned()
     }
 
     /// Keeps what a `match` names, read off its terms as they stand.
-    pub(crate) fn keep_match_names(&self, id: MatchId, named: Rc<BTreeSet<u32>>) {
-        self.named.borrow_mut().insert(id, named);
+    pub(crate) fn keep_match_names(&self, id: MatchId, named: Arc<BTreeSet<u32>>) {
+        self.named.table().insert(id, named);
     }
 
     // ---- going back --------------------------------------------------------
@@ -496,7 +520,7 @@ impl TermStore {
     /// there, and the ids handed out since are handed out again.
     pub fn rewind(&mut self, mark: StoreMark) {
         self.zonked.clear();
-        self.named.get_mut().clear();
+        self.named.clear();
         self.terms.truncate(mark.terms);
         self.origins.truncate(mark.terms);
         self.binders.truncate(mark.binders);

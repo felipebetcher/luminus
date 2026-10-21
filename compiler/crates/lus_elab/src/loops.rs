@@ -1276,10 +1276,16 @@ fn ends(
         let floor = ctx.request_floor();
         crate::tokens::settle_statement(ctx, floor)?;
     }
+    // What each frame holds once the value is made, before a frame around
+    // takes what its paths leave.
+    let made = befores(ctx, frames, meets)?;
+    // A value that never returns leaves nothing, and one that holds no
+    // token used up the tokens it took (`lang.md` 2.14).
+    let holds = !meets || never_returns(ctx, value) || meets::may_hold(ctx, value)?;
     let mut value = value;
-    for (frame, before) in frames.iter().zip(before).rev() {
+    for ((frame, before), made) in frames.iter().zip(before).zip(&made).rev() {
         let tokens = match meets {
-            true => meets::after_value(ctx, frame, before, origin)?,
+            true => meets::after_value(ctx, frame, (before, made), holds, origin)?,
             false => Vec::new(),
         };
         if frame.wraps {
@@ -1287,6 +1293,28 @@ fn ends(
         }
     }
     Ok(value)
+}
+
+/// Whether a value never returns: a `match` with no branch, under the
+/// bindings in front of it (`lang.md` 2.6).
+fn never_returns(ctx: &Ctx, value: TermId) -> bool {
+    let store = ctx.cx().store();
+    let mut at = value;
+    for _ in 0..lus_core::error::MAX_DEPTH {
+        match store.term(at) {
+            Some(Term::Let(id)) => match store.let_data(id) {
+                Some(data) => at = data.body,
+                None => return false,
+            },
+            Some(Term::Match(id)) => {
+                return store
+                    .match_data(id)
+                    .is_some_and(|data| data.branches.is_empty() && data.default.is_none());
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// The loops with hidden states the expression leaves, innermost first: each
@@ -1786,17 +1814,36 @@ pub fn call_of_self(
     // value it has where the call stands (`lang.md` 2.14 "Writes").
     let (hidden, tokens) = hidden_of(ctx, local.level).unwrap_or_default();
     let shown = state.len().saturating_sub(hidden.len() + tokens.len());
-    let written_state = state.get(..shown).unwrap_or(&state);
+    let mut written_state = state.get(..shown).unwrap_or(&state).to_vec();
+    // A function calls itself with each key it has: its argument is no key
+    // to compute, but the key itself (`lang.md` 2.15).
+    let function = loop_data.kind == FixKind::Function;
+    let keys: Vec<bool> = written_state.iter().map(|binder| binder.key).collect();
+    if function {
+        for binder in &mut written_state {
+            binder.key = false;
+        }
+    }
     let matched = state_arguments(
         ctx,
         &closure.env,
-        written_state,
+        &written_state,
         &written,
         loop_data.kind,
         origin,
     )?;
     let mut terms = matched.terms;
     let mut values = matched.values;
+    if function {
+        unchanged(
+            ctx,
+            &closure.env,
+            (&written_state, &keys),
+            &values,
+            &loop_data.entry,
+            origin,
+        )?;
+    }
     for one in &hidden {
         let term = carried_now(ctx, one, origin)?;
         values.push(ctx.eval(term)?);
@@ -1847,6 +1894,54 @@ pub fn call_of_self(
         None => term,
     };
     Ok((term, result))
+}
+
+/// LUS6004 at a call of a function to itself that gives a key or a `Type`
+/// binder another value than it has: a self call passes every key unchanged,
+/// as it passes `T` (`lang.md` 2.15).
+fn unchanged(
+    ctx: &mut Ctx,
+    env: &Env,
+    (state, keys): (&[Binder], &[bool]),
+    values: &[Value],
+    entry: &[Value],
+    origin: Origin,
+) -> Elab<()> {
+    for (at, binder) in state.iter().enumerate() {
+        let (Some(given), Some(found)) = (values.get(at), entry.get(at)) else {
+            continue;
+        };
+        let under = env.extend(values.get(..at).unwrap_or_default().iter().cloned());
+        let ty = ctx.eval_in(&under, binder.ty)?;
+        let a_type = matches!(ctx.force(&ty)?, Value::Sort(..));
+        if !keys.get(at).copied().unwrap_or(false) && !a_type {
+            continue;
+        }
+        match ctx.unify(origin, given, found) {
+            Ok(()) => {}
+            Err(ElabError::Mismatch(_)) => {
+                let names = ctx.names();
+                let name = ctx.text_of(binder.name);
+                let given = ctx.show(given, &names);
+                let found = ctx.show(found, &names);
+                let loc = ctx.loc(origin);
+                return Err(ElabError::of(
+                    Diagnostic::new(
+                        codes::DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE,
+                        loc,
+                        format!(
+                            "this call gives `{name}` the value `{given}` where the function has `{found}`: a call of a function to itself passes every key and every type unchanged"
+                        ),
+                    )
+                    .with_data("binder", Data::str(name))
+                    .with_data("given", Data::str(given))
+                    .with_data("has", Data::str(found)),
+                ));
+            }
+            Err(other) => return Err(other),
+        }
+    }
+    Ok(())
 }
 
 /// The state of the next turn: the arguments matched to the state binders.
@@ -1995,6 +2090,7 @@ fn fix_term(
             below,
             search: plan.search,
             fuel: fuel.as_ref().map(|(_, _, written)| *written),
+            entry: values.clone(),
         },
     );
     let framed = match &plan.exit {

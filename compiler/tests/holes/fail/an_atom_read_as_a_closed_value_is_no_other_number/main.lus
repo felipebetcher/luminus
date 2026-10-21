@@ -1,0 +1,15 @@
+// An atom that the closure proves equal to a term that computes to a closed
+// value is that value (lang.md 3.1), and no other: `length(items)` is `4`,
+// so a goal that it is `3` fails, and the counterexample gives it `4`. A
+// list the closure knows only up to its tail has no closed length, so
+// `length(items)` stays an atom with no value there.
+
+(Nat, Eq, List, length) = std.prelude;
+
+other = function (items: List(u64), same: Eq(items, [1, 2, 3, 4])) -> Eq(length(items), 3) {
+    _   //~ ERROR LUS3001
+};
+
+open = function (items: List(u64), rest: List(u64), same: Eq(items, .Cons(1, rest))) -> Eq(length(items), 1) {
+    _   //~ ERROR LUS3001
+};

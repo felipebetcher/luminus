@@ -1,15 +1,15 @@
 hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:21:5
-  goal Valid(Padded, to_bytes(item))
+  goal bytes.Valid(Padded, bytes.to_bytes(item))
   decided
 hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:25:81
-  goal Valid(u16, to_bytes((low, high)))
+  goal bytes.Valid(u16, bytes.to_bytes((low, high)))
   decided
 hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:28:5
-  goal Valid(Ref(u64), to_bytes(at))
+  goal bytes.Valid(memory.Ref(u64), bytes.to_bytes(at))
   decided
 hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:31:89
-  goal Valid(Two, to_bytes(B(y)))
+  goal bytes.Valid(Two, bytes.to_bytes(B(y)))
   decided
 hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:33:90
-  goal Kept(Padded, to_bytes(item), p)
+  goal bytes.Kept(Padded, bytes.to_bytes(item), p)
   decided

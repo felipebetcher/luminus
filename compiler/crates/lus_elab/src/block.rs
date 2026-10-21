@@ -1435,8 +1435,7 @@ fn statements_in_scope(
                 tupled(ctx, block, made, expected)
             })
         };
-        let mut whole =
-            |ctx: &mut Ctx| hoist::point(ctx, &[tail], None, Some(expected), &mut inner);
+        let mut whole = |ctx: &mut Ctx| hoist::tail_point(ctx, tail, Some(expected), &mut inner);
         let front = Front::Expected(expected.clone());
         return block_in_front(ctx, (tail, expected), front, &mut whole);
     };
@@ -2009,7 +2008,7 @@ fn does_not_fit(ctx: &mut Ctx, at: Loc, from: &Value, to: &Value) -> ElabError {
         Diagnostic::new(
             codes::MUT_TYPE_DOES_NOT_FIT,
             at,
-            format!("`{to}` does not fit the cell of `{from}`"),
+            format!("`{to}` has another layout than `{from}`, the type of the local"),
         )
         .with_data("from", Data::str(from))
         .with_data("to", Data::str(to)),

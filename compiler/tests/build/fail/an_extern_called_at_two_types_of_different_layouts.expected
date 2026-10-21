@@ -1,0 +1,10 @@
+error[LUS6006]: an `extern` symbol has two C types: `show`
+  --> compiler/tests/build/fail/an_extern_called_at_two_types_of_different_layouts/main.lus:14:14
+   |
+14 |     second = show(x = first, T = u64);   //~ ERROR LUS6006
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^
+   = symbol: show
+   = declared: main.show
+   = first: (i8) -> i64
+   = second: (i64) -> i64
+1 error
