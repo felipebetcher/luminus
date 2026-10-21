@@ -1728,6 +1728,12 @@ fn read_entries(
             let twice = plan.given.get(at).copied().flatten().is_some();
             let role = list.get(at).map_or(Role::Named, |binder| binder.role);
             let pun = matches!(ctx.expr(arg.value), Expr::Name(value) if value.sym == name.sym);
+            // Once a binder with a default is not written in its place,
+            // every later one is written by name (`lang.md` 2.3). The
+            // entries by position all come before one by name.
+            let after_default = list
+                .get(next_by_position..at)
+                .is_some_and(|before| before.iter().any(|binder| binder.role == Role::Defaulted));
             // The one entry of a tuple value gives a field of any role, and
             // the variable of its name is written `(name)` (`lang.md` 2.13).
             if pun && call.one_entry == OneEntry::Named {
@@ -1746,6 +1752,7 @@ fn read_entries(
                 // parameter that is a type by name, and leaves the value
                 // parameters out: `Guarded(P = Q)` (`lang.md` 2.3).
                 (Callee::Erased, Role::Positional) if leaving_out => {}
+                (Callee::Erased, Role::Positional) if after_default => {}
                 (Callee::Erased, Role::Positional) => {
                     return Err(entry_error(
                         loc,

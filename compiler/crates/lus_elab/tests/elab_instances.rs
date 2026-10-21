@@ -276,6 +276,36 @@ fn an_implicit_binder_with_a_default_of_an_erased_function_is_found() {
     );
 }
 
+/// A binder with a default that a later binder names under a defined
+/// function, `n` in `Held(n)`, is positional (`lang.md` 2.3). Once a call
+/// leaves it out, every later binder is written by name, and the defaulted
+/// entries that are written come after the positional ones.
+#[test]
+fn a_positional_binder_after_a_default_left_out_is_written_by_name() {
+    let pick = "Box = 0 type (n: Nat) { Box };\n\
+                Held = function (n: Nat) -> Type { Box(n) };\n\
+                pick = function (n: Nat = .Zero, m: Nat, ok: Held(n)) -> Nat { m };\n";
+    passes(&format!(
+        "{pick}left_out = function (h: Box(.Zero)) -> Nat {{ pick(m = .Zero, ok = h) }};\n\
+         in_place = function (h: Box(.Succ(.Zero))) -> Nat {{ pick(.Succ(.Zero), .Zero, h) }};\n\
+         by_name = function (h: Box(.Succ(.Zero))) -> Nat {{\n\
+         \x20   pick(m = .Zero, ok = h, n = .Succ(.Zero))\n\
+         }};\n"
+    ));
+    fails(
+        "LUS2020",
+        &format!(
+            "{pick}early = function (h: Box(.Zero)) -> Nat {{ pick(n = .Zero, m = .Zero, ok = h) }};\n"
+        ),
+    );
+    fails(
+        "LUS2020",
+        &format!(
+            "{pick}kept = function (h: Box(.Zero)) -> Nat {{ pick(.Zero, m = .Zero, ok = h) }};\n"
+        ),
+    );
+}
+
 /// Where nothing fixes the binder the call gets the default: `free()` gives
 /// a `Mask(.Zero)`.
 #[test]
