@@ -5,7 +5,9 @@
 //! range that does not fit gives an empty slice, so no malformed id can make
 //! the compiler panic.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 use num_bigint::BigUint;
 
@@ -134,6 +136,12 @@ pub struct TermStore {
     /// the same hole wherever it stands, and a hole held in the hypotheses
     /// of many others is zonked once.
     zonked: HashMap<DecidedId, (u64, DecidedId)>,
+    /// The variables each `match` names in the environment it waits with,
+    /// as [`crate::strict::match_names`] reads them off its terms. Those
+    /// terms stay as they are until a node is overwritten or the store goes
+    /// back, which empties this, so a `match` that conversion meets many
+    /// times is read once.
+    named: RefCell<HashMap<MatchId, Rc<BTreeSet<u32>>>>,
 }
 
 impl TermStore {
@@ -161,6 +169,7 @@ impl TermStore {
             (Some(node), Some(from)) => {
                 *node = term;
                 *from = origin;
+                self.named.get_mut().clear();
                 true
             }
             _ => false,
@@ -450,6 +459,16 @@ impl TermStore {
         self.zonked.insert(id, (changes, made));
     }
 
+    /// What a `match` names, when it was read since its terms last changed.
+    pub(crate) fn match_names(&self, id: MatchId) -> Option<Rc<BTreeSet<u32>>> {
+        self.named.borrow().get(&id).cloned()
+    }
+
+    /// Keeps what a `match` names, read off its terms as they stand.
+    pub(crate) fn keep_match_names(&self, id: MatchId, named: Rc<BTreeSet<u32>>) {
+        self.named.borrow_mut().insert(id, named);
+    }
+
     // ---- going back --------------------------------------------------------
 
     /// The point the store stands at now, for [`TermStore::rewind`].
@@ -477,6 +496,7 @@ impl TermStore {
     /// there, and the ids handed out since are handed out again.
     pub fn rewind(&mut self, mark: StoreMark) {
         self.zonked.clear();
+        self.named.get_mut().clear();
         self.terms.truncate(mark.terms);
         self.origins.truncate(mark.terms);
         self.binders.truncate(mark.binders);

@@ -23,6 +23,7 @@
 //! `CoreError::Malformed` or `BadId`, and never a panic.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use std::rc::Rc;
 
@@ -59,6 +60,17 @@ struct Entry {
     /// The environment as it was before this binder. Leaving a scope puts it
     /// back, which costs one pointer copy.
     env_before: Env,
+    /// The number of this push, which no other push of any scope takes.
+    stamp: u64,
+}
+
+/// The number the next binder pushed takes. It only ever goes up, so two
+/// binders that stood at one level at two times have two numbers.
+static NEXT_STAMP: AtomicU64 = AtomicU64::new(0);
+
+/// A number no binder pushed so far has.
+fn next_stamp() -> u64 {
+    NEXT_STAMP.fetch_add(1, Ordering::Relaxed)
 }
 
 /// The binders a term stands under: for each level, its type as a value, and
@@ -115,6 +127,14 @@ impl Locals {
         self.entries.get(level.0 as usize)?.value.as_ref()
     }
 
+    /// The number the binder at a level was pushed with. A binder keeps it
+    /// while it stays in scope, a copy of the scope keeps it too, and a
+    /// binder pushed later at the same level has another one: what was
+    /// worked out from its type is good while the number is the same.
+    pub fn stamp(&self, level: Lvl) -> Option<u64> {
+        Some(self.entries.get(level.0 as usize)?.stamp)
+    }
+
     /// Brings a variable into scope and gives its level: a parameter, a field
     /// of a branch, the self name of a local function.
     pub fn push_bound(&mut self, ty: Value) -> Lvl {
@@ -126,6 +146,7 @@ impl Locals {
             ty,
             value: None,
             env_before: self.env.clone(),
+            stamp: next_stamp(),
         });
         self.env = env;
         level
@@ -139,6 +160,7 @@ impl Locals {
             ty,
             value: Some(value.clone()),
             env_before: self.env.clone(),
+            stamp: next_stamp(),
         });
         self.env = self.env.push(value);
         level
