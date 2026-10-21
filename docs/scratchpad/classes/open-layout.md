@@ -36,8 +36,47 @@ why. L<n> is an entry of `findings.md` as of 12e2a18.
 - `fn decided` in lus_decide contents.rs, closing over every binder: elab
   owns it.
 
-## Open
+## Moved to a later round: the hole state kept along a body
 
-- The closure of a hole's first facts kept for the next hole (`Reads`),
-  with an undo trail in lus_decide closure.rs: in progress.
-- std.arc and examples.widths: after that.
+Stopped when the language came first. Nothing of it landed.
+
+What it is for. A hole's cost grows with its scope: widths.main about
+0.27 ms per fact, vec.grow about 0.64 (correlation 0.94 and 0.37), so a
+long body is quadratic. In vec.grow, 70 of 151 hole decisions fail, mostly
+`memory::same_address` asking whether two addresses are equal, and each
+rebuilds the closure of the whole scope and the 3.1 merges among its
+leaves.
+
+What was built, on the trunk at 6684baea:
+- `hole-state-draft.patch`, applies on 6684baea, the commits 86c5dacb,
+  a6b186e5, 12746bed and 2ad98ae6 of a local branch that is gone:
+  - an undo trail on `Closure` and `Terms` (lus_decide closure.rs,
+    proof.rs), a union-find with a trail as SMT solvers keep;
+  - `Reads` (lus_elab reads.rs) keeps the closure of a hole's first facts
+    for the next hole, cut to the common prefix;
+  - the kept state is read under branch definitions too, keyed by the
+    definitions in force as (level, push number); a site's definitions
+    are put back with the numbers they had (lus_core `push_numbered_def`).
+- `hole-state-option-a-unfinished.patch`, on top of the first, unfinished
+  and not tested: record-field hypotheses keyed by their root local and
+  path.
+
+What it showed. The differential check (every hole decided from nothing
+and with the kept state) found no difference over the whole suite, and
+3,495 tests passed. But it bought nothing: types and holes of std examples
+went from about 23.1 to 21.7 s on a shared machine, vec, arc and widths
+unchanged, and the slopes did not move (vec.grow 0.68 to 0.71 ms a fact).
+
+Why, and what is left to try:
+- The first hypotheses of these holes are record-field paths
+  (`held.self.len_ok`), which have no local, so no prefix starts. The
+  unfinished patch keys them.
+- The largest piece, `arithmetic_leaves` (about 1.6 s of vec.grow), tries
+  the goal's leaf pairs before the pairs among the facts' leaves, which
+  depend on what the first merged. Merging the facts' pairs first, as a
+  prefix, changes the decided terms but not the answers; that was allowed
+  (option a), with a bar of a 20% drop of types and holes over
+  `std examples`, median of three on a quiet machine, before it lands.
+- The kernel's time on vec (about 1.4 s, `is_type` in matching) went to
+  walk. Statement cost outside holes grows with the scope too (messages
+  measured it).
