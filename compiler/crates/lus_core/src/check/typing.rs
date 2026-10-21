@@ -230,7 +230,7 @@ pub fn type_of_at(
         // 2.15).
         Term::Const(written, value) => {
             let ty = type_of_at(cx, levels, locals, written, next)?;
-            of_type(cx, levels, locals, value, &ty, next)?;
+            form_of_type(cx, levels, locals, value, &ty, next)?;
             Ok(ty)
         }
         Term::Var(ix) => {
@@ -629,6 +629,41 @@ fn class4_at(cx: &Cx, locals: &Locals, ty: &Value) -> Result<Class4, CoreError> 
     let depth = locals.depth();
     let lookup = |level: Lvl| locals.ty(level).cloned();
     class_of(cx, class::Locals::Lookup(depth, &lookup), ty)
+}
+
+/// Checks the value form of a `const` against the type of its term. An
+/// array literal is read by its items, each at the element type: the length
+/// of the literal, and those inside it, are the lengths of the value the
+/// term computes, and the term holds the proof that they fit where only
+/// 3.1 decides it (`lang.md` 2.15, 3.4). Strict evaluation ties the two.
+fn form_of_type(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    form: TermId,
+    ty: &Value,
+    rec: u32,
+) -> Result<(), CoreError> {
+    let mut todo = vec![(form, ty.clone())];
+    while let Some((at, ty)) = todo.pop() {
+        let Some(Term::List(_, items)) = cx.store().term(at) else {
+            of_type(cx, levels, locals, at, &ty, rec)?;
+            continue;
+        };
+        match force_at(cx, ty.clone(), rec)? {
+            Value::Array(parts) => {
+                let elem = &parts.0;
+                todo.extend(
+                    cx.store()
+                        .terms(items)
+                        .iter()
+                        .map(|&item| (item, elem.clone())),
+                );
+            }
+            _ => of_type(cx, levels, locals, at, &ty, rec)?,
+        }
+    }
+    Ok(())
 }
 
 /// Checks that a term has the type `expected`, by conversion: a list

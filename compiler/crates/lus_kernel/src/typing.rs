@@ -2187,7 +2187,7 @@ fn const_type(
     // The checker runs the term as the program would, so a call that is no
     // term stands in it (`lang.md` 2.15, rule 6 of 1.3).
     let ty = type_of(kernel, &cx.with_position(Position::Runtime), written)?;
-    check(kernel, cx, form, &ty)?;
+    check_form(kernel, cx, form, &ty)?;
     if let (Some(Term::Var(term)), Some(Term::Var(carried))) =
         (kernel.store.term(written), kernel.store.term(form))
         && term == carried
@@ -2209,6 +2209,31 @@ fn const_type(
         return Err(kernel.refuse(at, Why::Const));
     }
     Ok(ty)
+}
+
+/// Checks the value form of a `const` against the type of its term. An
+/// array literal is read by its items, each at the element type of the
+/// array: the length of the literal, and the lengths inside it, are those
+/// of the value the term computes, and the term carries the proof that they
+/// fit where only 3.1 decides it (`lang.md` 2.15, 3.4). `strict::agrees`
+/// ties the form to that value.
+fn check_form(kernel: &mut Kernel, cx: &Context, form: TermId, ty: &Value) -> Result<(), Refusal> {
+    let store = kernel.store;
+    let mut todo = vec![(form, ty.clone())];
+    while let Some((at, ty)) = todo.pop() {
+        let Some(Term::List(_, items)) = store.term(at) else {
+            check(kernel, cx, at, &ty)?;
+            continue;
+        };
+        let shape = whnf(kernel, &ty)?;
+        match shape.kind() {
+            ValueKind::Array(elem, _) => {
+                todo.extend(store.terms(items).iter().map(|&item| (item, elem.clone())));
+            }
+            _ => check(kernel, cx, at, &ty)?,
+        }
+    }
+    Ok(())
 }
 
 /// What a value form may hold besides literals, strings, constructors and

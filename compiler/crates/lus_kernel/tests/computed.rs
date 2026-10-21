@@ -168,6 +168,24 @@ fn a_function_that_fills_an_array_in_a_loop_is_computed_again() {
     assert_eq!(through_the_kernel("fills", &text), Ok(()));
 }
 
+/// A key given an array literal whose length only 3.1 decides: the term
+/// carries the `cast` that proves it, and the value form is the literal,
+/// read by its items (`lang.md` 2.15, 3.4).
+#[test]
+fn a_literal_given_to_a_key_at_a_length_only_arithmetic_decides_is_a_value_form() {
+    let text = "(Ref) = std.memory;
+
+pick = function (n: Nat, table: const Array(u32, n), at: u64, in_range: Lt(nat(at), n)) -> u32 {
+    table[at]
+};
+
+use_it = function (n: Nat, two: Eq(n, 2), x: u32) -> u32 {
+    x ^ pick(at = 1, n = n, table = [5, 6])
+};
+";
+    assert_eq!(through_the_kernel("key_length", text), Ok(()));
+}
+
 /// An address inside static memory is a value form a `const` gives
 /// (`lang.md` 2.15): `.ref` of a constant, the address of an element at a
 /// closed index inside it, and that of a field.

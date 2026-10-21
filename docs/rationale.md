@@ -739,6 +739,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`.ref` of the name of a cell of static memory is the address of a word that holds the address.** The name is the address of the cell, a value like any top-level name, and `.ref` of a top-level value is the address of that value in read-only static data. One rule covers `limit.ref`, `first.ref` with `first = counter;`, and `counter.ref`: a name and its alias mean the same. A writer who wanted the cell gets a `Ref(Ref(u64))` where a `Ref(u64)` is asked, and the mismatch names both types. Rejected: an error that says "the name is the address already". It would make `counter.ref` an error and `first.ref` a value, and it would leave no way to write what C writes `&ptr` for a pointer in static data.
 
+**The value form of an array is of the type of its term by its items.** A key given `[5, 6]` at `Array(u32, n)`, with `Eq(n, 2)` in scope, is elaborated with the cast of 3.4 in its term, since only 3.1 knows that the length is `n`. Its value form is the bare literal, and checked against `Array(u32, n)` by conversion it failed: `2` is not `n` by computation, and the kernel refused a program the checker accepted. The length of the value form is the length of what the term computes, and the strict run ties the two, so the form is read by its items at the element type. Rejected: writing the cast into the value form too, where nothing runs it and a value form is a value of the program; deciding the length again in the kernel by 3.1, a second proof of what the term already proves.
+
 ## 3. Proofs
 
 **Lemmas are proved, not assumed.** An unproved lemma is a declaration in disguise. Rejected: an assumed lemma, a declaration in disguise.
