@@ -433,11 +433,41 @@ impl Unifier {
         self.pinned_steps(cx, levels)?;
         // `holes` decides the holes here, between the pinned step and the
         // errors. `NoHoles` decides none.
+        // A goal that still holds an unknown is not decided (`lang.md` 3.1,
+        // "When"). The unknown may be a hole made later, as the proof of
+        // the `cast` a list given to an erased array is, which the proof of
+        // its length holds: such a goal is decided again once a hole after
+        // it was.
+        let mut held = Vec::new();
         let mut index = self.first_meta;
         while index < cx.metas().count() {
             let meta = MetaId::new(index);
             index = index.saturating_add(1);
-            self.decide_hole(cx, levels, holes, meta, 0)?;
+            if cx.metas().is_solved(meta) || cx.metas().mode(meta) != Some(MetaMode::Erased) {
+                continue;
+            }
+            if holes.solve(cx, levels, meta)? {
+                self.round(cx, levels)?;
+            } else if !self.holes_in_goal(cx, meta).is_empty() {
+                held.push(meta);
+            }
+        }
+        loop {
+            let mut decided = false;
+            for meta in std::mem::take(&mut held) {
+                if cx.metas().is_solved(meta) {
+                    continue;
+                }
+                if holes.solve(cx, levels, meta)? {
+                    self.round(cx, levels)?;
+                    decided = true;
+                } else {
+                    held.push(meta);
+                }
+            }
+            if !decided {
+                break;
+            }
         }
         // An equation that still waits is not a mismatch: nothing showed it
         // false, it waits on an unknown (`lang.md` 2.3). What is reported is
@@ -460,38 +490,8 @@ impl Unifier {
         Ok(())
     }
 
-    /// Decides the hole of `meta`, after the holes its goal holds: a goal
-    /// that still holds an unknown is not fixed, and is not decided
-    /// (`lang.md` 3.1, "When"). A hole made before one its goal holds, as
-    /// the proof of the length of a list given to an array and the proof of
-    /// the `cast` the list is, waits for that one.
-    fn decide_hole(
-        &mut self,
-        cx: &mut Cx,
-        levels: &mut LevelGraph,
-        holes: &mut dyn HoleSolver,
-        meta: MetaId,
-        rec: u32,
-    ) -> Result<(), EndError> {
-        if cx.metas().is_solved(meta) || cx.metas().mode(meta) != Some(MetaMode::Erased) {
-            return Ok(());
-        }
-        if rec < MAX_DEPTH {
-            for inner in self.holes_in_goal(cx, meta) {
-                self.decide_hole(cx, levels, holes, inner, rec.saturating_add(1))?;
-            }
-        }
-        if cx.metas().is_solved(meta) {
-            return Ok(());
-        }
-        if holes.solve(cx, levels, meta)? {
-            self.round(cx, levels)?;
-        }
-        Ok(())
-    }
-
     /// The unknowns of this definition that the type of `meta` holds and
-    /// that are not solved, other than `meta` itself, oldest first.
+    /// that are not solved, other than `meta` itself.
     fn holes_in_goal(&self, cx: &mut Cx, meta: MetaId) -> Vec<MetaId> {
         let Some(ty) = cx.metas().ty(meta).cloned() else {
             return Vec::new();
