@@ -16,7 +16,7 @@ use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::arith::problem::{Guarded, Problem};
 use lus_core::arith::rational::Rational;
 use lus_core::nat::BigUint;
-use lus_decide::omega::{BUDGET, Decision, Solved, decide, decide_remembering};
+use lus_decide::omega::{BUDGET, Decision, Solved, decide, decide_remembering, decide_within};
 
 // ---- writing a problem down -------------------------------------------------
 
@@ -542,17 +542,22 @@ fn a_chain_of_five_truncated_subtractions_can_stand_still() {
 fn a_chain_of_two_hundred_truncated_subtractions_is_still_proved() {
     // Each `sub` in play is a case of its own, so a branch of this proof is
     // two hundred splits deep. Nothing counts the facts a branch derives, so a
-    // chain this long is a proof and not a third answer.
+    // chain this long is a proof and not a third answer. The work grows as the
+    // cube of the chain, where splitting every `sub` would double it at each
+    // link: the proof fits in four times the cube of its length.
+    let links: u64 = 200;
     let problem = Problem {
         unknowns: 401,
         facts: vec![lin(-1, &[(400, 1), (0, -1)])],
         guarded: chain(200),
         ..Problem::new()
     };
-    let started = std::time::Instant::now();
-    proved(&problem);
-    let spent = started.elapsed();
-    assert!(spent < std::time::Duration::from_secs(5), "took {spent:?}");
+    match decide_within(&problem, &[], 4 * links.pow(3)) {
+        Decision::Proved(certificate) => {
+            assert_eq!(check(&problem, &certificate), Ok(()), "{problem:?}");
+        }
+        other => panic!("expected a proof within the budget, found {other:?}"),
+    }
 }
 
 // ---- equalities ---------------------------------------------------------------
