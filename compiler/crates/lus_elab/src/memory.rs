@@ -153,7 +153,10 @@ pub fn content_of_array(ctx: &mut Ctx, expected: &Value) -> Elab<Option<(Value, 
 
 /// `List(Content(T))` for an erased value of type `Array(T, n)` that is
 /// given where no array is asked: it is the list of the contents of its
-/// cells there (`lang.md` 2.10). A local that runs is no list.
+/// cells there (`lang.md` 2.10). A local the program has in hand is no list.
+/// That is the class it is held at, not the mark it is written with: every
+/// binder of an erased function is held at `0`, marked or not (`lang.md`
+/// 1.2).
 pub fn array_as_content(ctx: &mut Ctx, term: TermId, found: &Value) -> Elab<Option<Value>> {
     if !ctx.stands_erased() {
         return Ok(None);
@@ -164,7 +167,7 @@ pub fn array_as_content(ctx: &mut Ctx, term: TermId, found: &Value) -> Elab<Opti
     if let Some(Term::Var(index)) = ctx.cx().store().term(term)
         && let Some(level) = ctx.depth().0.checked_sub(index.0 + 1)
         && let Some(local) = ctx.local_at(Lvl(level))
-        && local.mark != Some(Mark::Erased)
+        && local.in_hand
     {
         return Ok(None);
     }
@@ -238,16 +241,19 @@ pub fn has_the_length(
         return Ok(Length::Held);
     }
     let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
-    let goal = Value::TypeCon(eq, Rc::from(vec![nat.clone(), long, len.clone()]));
+    let goal = Value::TypeCon(eq, Rc::from(vec![nat.clone(), long.clone(), len.clone()]));
     Ok(match ctx.ask(&goal, origin)? {
         Asked::Proved(proof) => Length::Proved(proof),
         // The error states the length as it was read, which is what the
-        // steps of the contents made of the list.
+        // steps of the contents made of the list. Where that reading is the
+        // length owed, the steps knew more than the goal did, so the error
+        // states the length of the goal that failed, not one that holds.
         Asked::Refuted(error) => {
             let read_goal = Value::TypeCon(eq, Rc::from(vec![nat, read.clone(), len.clone()]));
             match ctx.ask(&read_goal, origin)? {
                 Asked::Refuted(shown) => Length::Owed(read, shown),
-                Asked::Proved(_) | Asked::Waits(_) => Length::Owed(read, error),
+                Asked::Proved(_) => Length::Owed(long, error),
+                Asked::Waits(_) => Length::Owed(read, error),
             }
         }
         Asked::Waits(_) => Length::Unknown,
@@ -787,7 +793,9 @@ pub fn with_cells(
     origin: Origin,
     body: Rest<'_>,
 ) -> Elab<TermId> {
-    if !addresses_are_values(ctx) || ctx.position() != Position::Runtime {
+    // An erased function runs nothing, and holds every binder at `0`: none
+    // is a place, so none has a cell (`lang.md` 1.2 and 2.10).
+    if !addresses_are_values(ctx) || ctx.position() != Position::Runtime || ctx.stands_erased() {
         return body(ctx);
     }
     let mut found = Vec::new();

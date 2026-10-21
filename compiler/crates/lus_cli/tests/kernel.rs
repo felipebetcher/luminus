@@ -1696,3 +1696,37 @@ fn a_late_action_is_seen_by_a_member_declared_before_it() {
     accepted_over_the_library("late_action_declared_after", first);
     accepted_over_the_library("late_action_declared_before", second);
 }
+
+/// The length of an erased array is known in a file that imports nothing:
+/// `array_len` is in the prelude with `Array` (`lang.md` 2.10).
+#[test]
+fn the_length_of_an_erased_array_is_known_with_no_import() {
+    accepted_over_the_library(
+        "array_length_with_no_import",
+        "joined = function (n: Nat, cells: 0 Array(u64, n), m: Nat, a: 0 Array(u64, m)) -> Unit {\n\
+         \x20   b: 0 Array(u64, add(n, m)) = append(cells, a);\n\
+         \x20   .Unit\n\
+         };\n",
+    );
+}
+
+/// Every binder of an erased function is held at `0`, so an array there is
+/// the list of its contents, written `0` or not, and it has no cell
+/// (`lang.md` 1.2 and 2.10).
+#[test]
+fn an_array_in_an_erased_function_is_a_list_and_no_cell() {
+    accepted_over_the_library(
+        "array_in_an_erased_function",
+        "(Ref) = std.memory;\n\
+         local = function () -> Unit {\n\
+         \x20   x: Array(u64, 2) = [1, 2];\n\
+         \x20   same: Eq(contents([1, 2], T = u64), x) = .Refl;\n\
+         \x20   .Unit\n\
+         };\n\
+         param = function (x: Array(u64, 2), given: Eq(x, [1, 2]))\n\
+         \x20   -> Eq(contents([1, 2], T = u64), x) {\n\
+         \x20   .Refl = given;\n\
+         \x20   .Refl\n\
+         };\n",
+    );
+}
