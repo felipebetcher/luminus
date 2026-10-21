@@ -780,7 +780,6 @@ a rule of the language.
 
 In the lowering:
 
-- an array value whose length is not closed: it has to be allocated;
 - an array of empty cells outside a cell;
 - a struct that C takes or gives back and that holds a value held in
   memory: an array of more than 4,096 leaves, or a record whose fields have

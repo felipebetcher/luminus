@@ -32,6 +32,8 @@
 //! **Erased memory.** A content and a fact have class `0`, so no runtime
 //! position holds one, and they lower to nothing.
 
+use std::rc::Rc;
+
 use lus_core::check::tokens::is_some_type;
 use lus_core::error::MAX_DEPTH;
 use lus_core::eval::{Cx, eval, force};
@@ -761,11 +763,19 @@ impl Lowering<'_> {
             Term::Repeat(elem, item, count_term) => {
                 let times = match self.count_of(count_term, origin)? {
                     Count::Closed(times) => times,
+                    // Its type is `Array(T, n)` with an `n` that runs, which
+                    // has no layout where a value stands: the program
+                    // allocates the cell (`lang.md` 2.10 and 5, LUS6002).
                     Count::Runs => {
-                        return Err(LowerError::NotBuilt {
+                        let of = self.value_here(elem, origin)?;
+                        let length = self.value_here(count_term, origin)?;
+                        let ty = Value::Array(Rc::new((of, length)));
+                        let depth = self.scope.depth();
+                        self.lay_here(w.leaves, depth, &ty, origin)?;
+                        return Err(internal(
                             origin,
-                            what: "an array value whose length runs: allocate it",
-                        });
+                            "an array value whose length runs has a layout",
+                        ));
                     }
                 };
                 if self.is_uninit(item) {
