@@ -2894,7 +2894,12 @@ pub fn binds(ctx: &mut Ctx, expr: ExprId) -> bool {
         return false;
     }
     match ctx.expr(expr) {
-        Expr::Str(_) => ctx.cx().signature().builtins().frozen.is_some(),
+        // With no `Str` in the run the literal has no type, and the
+        // literal itself says so (LUS1004) when it is elaborated.
+        Expr::Str(_) => {
+            let builtins = ctx.cx().signature().builtins();
+            builtins.frozen.is_some() && builtins.str_type.is_some()
+        }
         Expr::AddressOf(inner) => {
             (!matches!(ctx.expr(inner), Expr::Name(_)) && is_memory(ctx, inner))
                 || ref_constant_of(ctx, inner).is_some()
