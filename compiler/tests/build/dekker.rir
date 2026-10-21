@@ -1,0 +1,327 @@
+variant niche Running_ptr { Started(ptr); Done; }
+variant Result_ptr_ptr_ptr_ptr_ptr { Ok(ptr); Error(ptr, ptr, ptr, ptr); }
+variant ptr_test { equal; differ; }
+variant Dec { Yes; No; }
+variant u64_checked { value(i64); overflow; }
+variant Result_i64 { Ok(i64); Error; }
+layout tuple = struct { ptr, ptr, ptr, ptr }
+layout thread = struct { i64, code, tuple }
+symbol exit(int)
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+
+function main_dmain() -> () {
+b0():
+    v0 = const 0
+    v1 = slot i64
+    store v1, v0
+    v2 = const 0
+    v3 = slot i64
+    store v3, v2
+    v4 = const 0
+    v5 = slot i64
+    store v5, v4
+    v6 = const 0
+    v7 = slot i64
+    store v7, v6
+    v8 = code main_drun__first
+    v9 = call std_dthreads_dstart_d1(v1, v3, v5, v7, v8)
+    v10 = code main_drun__second
+    v11 = call std_dthreads_dstart_d3(v1, v3, v5, v7, v10)
+    call std_dthreads_dfinish_d5(v9)
+    call std_dthreads_dfinish_d5(v11)
+    v12 = load v7 : i64
+    callsymbol exit(v12)
+    unreachable
+}
+
+function std_dthreads_dstart_d1(v0: ptr nonnull, v1: ptr nonnull, v2: ptr nonnull, v3: ptr nonnull, v4: code) -> (Running_ptr) {
+b0(v0: ptr, v1: ptr, v2: ptr, v3: ptr, v4: code):
+    v6 = sizeof thread
+    v7 = callsymbol malloc(v6)
+    v8 = null
+    v9 = equal v7, v8 : ptr_test
+    switch v9 { equal => b4, differ => b1 }
+b1():
+    v10 = fieldaddr v7, thread, 1
+    store v10, v4
+    v11 = fieldaddr v7, thread, 2
+    v12 = fieldaddr v11, tuple, 0
+    store v12, v0
+    v13 = fieldaddr v11, tuple, 1
+    store v13, v1
+    v14 = fieldaddr v11, tuple, 2
+    store v14, v2
+    v15 = fieldaddr v11, tuple, 3
+    store v15, v3
+    v16 = threadcreate v7, thread_entry, v7
+    v17 = const 0
+    v18 = compare eq i64 v16, v17 : ptr_test
+    switch v18 { equal => b3, differ => b2 }
+b2():
+    callsymbol free(v7)
+    jump b4()
+b3():
+    v19 = make Result_ptr_ptr_ptr_ptr_ptr.Ok(v7)
+    jump b5(v19)
+b4():
+    v20 = make Result_ptr_ptr_ptr_ptr_ptr.Error(v0, v1, v2, v3)
+    jump b5(v20)
+b5(v5: Result_ptr_ptr_ptr_ptr_ptr):
+    switch v5 { Ok => b6, Error => b7 }
+b6(v21: ptr):
+    v26 = make Running_ptr.Started(v21)
+    return v26
+b7(v22: ptr, v23: ptr, v24: ptr, v25: ptr):
+    callcode v4(v22, v23, v24, v25) : (ptr, ptr, ptr, ptr) -> ()
+    v27 = make Running_ptr.Done()
+    return v27
+}
+
+function main_drun__first(v0: ptr nonnull, v1: ptr nonnull, v2: ptr nonnull, v3: ptr nonnull) -> () {
+b0(v0: ptr, v1: ptr, v2: ptr, v3: ptr):
+    call main_dlock__first(v0, v1, v2)
+    call main_dbump(v3)
+    v4 = const 1
+    call main_dstore__turn(v2, v4)
+    call main_dleave__first(v0)
+    return
+}
+
+function std_dthreads_dstart_d3(v0: ptr nonnull, v1: ptr nonnull, v2: ptr nonnull, v3: ptr nonnull, v4: code) -> (Running_ptr) {
+b0(v0: ptr, v1: ptr, v2: ptr, v3: ptr, v4: code):
+    v6 = sizeof thread
+    v7 = callsymbol malloc(v6)
+    v8 = null
+    v9 = equal v7, v8 : ptr_test
+    switch v9 { equal => b4, differ => b1 }
+b1():
+    v10 = fieldaddr v7, thread, 1
+    store v10, v4
+    v11 = fieldaddr v7, thread, 2
+    v12 = fieldaddr v11, tuple, 0
+    store v12, v0
+    v13 = fieldaddr v11, tuple, 1
+    store v13, v1
+    v14 = fieldaddr v11, tuple, 2
+    store v14, v2
+    v15 = fieldaddr v11, tuple, 3
+    store v15, v3
+    v16 = threadcreate v7, thread_entry, v7
+    v17 = const 0
+    v18 = compare eq i64 v16, v17 : ptr_test
+    switch v18 { equal => b3, differ => b2 }
+b2():
+    callsymbol free(v7)
+    jump b4()
+b3():
+    v19 = make Result_ptr_ptr_ptr_ptr_ptr.Ok(v7)
+    jump b5(v19)
+b4():
+    v20 = make Result_ptr_ptr_ptr_ptr_ptr.Error(v0, v1, v2, v3)
+    jump b5(v20)
+b5(v5: Result_ptr_ptr_ptr_ptr_ptr):
+    switch v5 { Ok => b6, Error => b7 }
+b6(v21: ptr):
+    v26 = make Running_ptr.Started(v21)
+    return v26
+b7(v22: ptr, v23: ptr, v24: ptr, v25: ptr):
+    callcode v4(v22, v23, v24, v25) : (ptr, ptr, ptr, ptr) -> ()
+    v27 = make Running_ptr.Done()
+    return v27
+}
+
+function main_drun__second(v0: ptr nonnull, v1: ptr nonnull, v2: ptr nonnull, v3: ptr nonnull) -> () {
+b0(v0: ptr, v1: ptr, v2: ptr, v3: ptr):
+    call main_dlock__second(v0, v1, v2)
+    call main_dbump(v3)
+    v4 = const 0
+    call main_dstore__turn(v2, v4)
+    call main_dleave__second(v1)
+    return
+}
+
+function std_dthreads_dfinish_d5(v0: Running_ptr) -> () {
+b0(v0: Running_ptr):
+    switch v0 { Started => b1, Done => b2 }
+b1(v1: ptr):
+    v2 = load v1 : i64
+    threadjoin v2
+    callsymbol free(v1)
+    return
+b2():
+    return
+}
+
+function thread_entry(v0: ptr) -> () {
+b0(v0: ptr):
+    v1 = fieldaddr v0, thread, 1
+    v2 = load v1 : code
+    v3 = fieldaddr v0, thread, 2
+    v4 = fieldaddr v3, tuple, 0
+    v5 = load v4 : ptr
+    v6 = fieldaddr v3, tuple, 1
+    v7 = load v6 : ptr
+    v8 = fieldaddr v3, tuple, 2
+    v9 = load v8 : ptr
+    v10 = fieldaddr v3, tuple, 3
+    v11 = load v10 : ptr
+    callcode v2(v5, v7, v9, v11) : (ptr, ptr, ptr, ptr) -> ()
+    return
+}
+
+function main_dlock__first(v0: ptr nonnull, v1: ptr nonnull, v2: ptr nonnull) -> () {
+b0(v0: ptr, v1: ptr, v2: ptr):
+    call main_draise__first(v0)
+    jump b1()
+b1():
+    v3 = call main_dlook__first(v1)
+    v4 = const 0
+    v5 = compare eq i64 v3, v4 : Dec
+    switch v5 { Yes => b2, No => b3 }
+b2():
+    return
+b3():
+    v6 = call main_dload__turn(v2)
+    v7 = const 0
+    v8 = compare eq i64 v6, v7 : Dec
+    switch v8 { Yes => b4, No => b5 }
+b4():
+    jump b1()
+b5():
+    call main_dlower__first(v0)
+    v9 = const 0
+    call main_dwait__turn(v2, v9)
+    call main_draise__first(v0)
+    jump b1()
+}
+
+function main_dbump(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    v1 = atomicload seqcst v0
+    v2 = const 1
+    v3 = checked add i64 v1, v2 : u64_checked
+    switch v3 { value => b1, overflow => b2 }
+b1(v4: i64):
+    v6 = make Result_i64.Ok(v4)
+    jump b3(v6)
+b2():
+    v7 = make Result_i64.Error()
+    jump b3(v7)
+b3(v5: Result_i64):
+    switch v5 { Ok => b4, Error => b5 }
+b4(v8: i64):
+    jump b6(v8)
+b5():
+    jump b6(v1)
+b6(v9: i64):
+    atomicstore seqcst v0, v9
+    return
+}
+
+function main_dstore__turn(v0: ptr nonnull, v1: i64) -> () total {
+b0(v0: ptr, v1: i64):
+    atomicstore seqcst v0, v1
+    return
+}
+
+function main_dleave__first(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    v1 = const 0
+    atomicstore seqcst v0, v1
+    return
+}
+
+function main_dlock__second(v0: ptr nonnull, v1: ptr nonnull, v2: ptr nonnull) -> () {
+b0(v0: ptr, v1: ptr, v2: ptr):
+    call main_draise__second(v1)
+    jump b1()
+b1():
+    v3 = call main_dlook__second(v0)
+    v4 = const 0
+    v5 = compare eq i64 v3, v4 : Dec
+    switch v5 { Yes => b2, No => b3 }
+b2():
+    return
+b3():
+    v6 = call main_dload__turn(v2)
+    v7 = const 1
+    v8 = compare eq i64 v6, v7 : Dec
+    switch v8 { Yes => b4, No => b5 }
+b4():
+    jump b1()
+b5():
+    call main_dlower__second(v1)
+    v9 = const 1
+    call main_dwait__turn(v2, v9)
+    call main_draise__second(v1)
+    jump b1()
+}
+
+function main_dleave__second(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    v1 = const 0
+    atomicstore seqcst v0, v1
+    return
+}
+
+function main_draise__first(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    v1 = const 1
+    atomicstore seqcst v0, v1
+    return
+}
+
+function main_dlook__first(v0: ptr nonnull) -> (i64) total {
+b0(v0: ptr):
+    v1 = atomicload seqcst v0
+    return v1
+}
+
+function main_dload__turn(v0: ptr nonnull) -> (i64) total {
+b0(v0: ptr):
+    v1 = atomicload seqcst v0
+    return v1
+}
+
+function main_dlower__first(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    v1 = const 0
+    atomicstore seqcst v0, v1
+    return
+}
+
+function main_dwait__turn(v0: ptr nonnull, v1: i64) -> () {
+b0(v0: ptr, v1: i64):
+    jump b1()
+b1():
+    v2 = call main_dload__turn(v0)
+    v3 = compare eq i64 v2, v1 : Dec
+    switch v3 { Yes => b2, No => b3 }
+b2():
+    return
+b3():
+    jump b1()
+}
+
+function main_draise__second(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    v1 = const 1
+    atomicstore seqcst v0, v1
+    return
+}
+
+function main_dlook__second(v0: ptr nonnull) -> (i64) total {
+b0(v0: ptr):
+    v1 = atomicload seqcst v0
+    return v1
+}
+
+function main_dlower__second(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    v1 = const 0
+    atomicstore seqcst v0, v1
+    return
+}
+
+main = main_dmain
