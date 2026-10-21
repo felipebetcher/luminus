@@ -47,10 +47,24 @@ Group C: addresses, memory, statements and loops in `lus_elab`. Loops
 
 Items of `left.md` (b2ff3e52), given on the trunk 70622834.
 
-- left.md:24, the four LUS9001 sites of the lowering: a declared value
-  with a size whose type is not a `Ref`; an array value whose length is not
-  closed; an array of empty cells outside a cell; a C struct holding a
-  value kept in memory. Being built, branch `fix-lowering`.
+- left.md:24, the four LUS9001 sites of the lowering: closed, branch
+  `fix-lowering`.
+  - A declared value with a size whose type is not a `Ref`: unreachable,
+    LUS2031 of the elaborator comes first; the line is gone (19b9156e).
+  - An array value whose length is not closed: LUS6002, "`n` runs;
+    allocate it", as lang.md 2.10 and 5 say (00affa57). No hidden
+    allocation.
+  - An array of empty cells outside a cell: unreachable, LUS2024 or
+    LUS2019 come first, now with a fixture (63a47ef1).
+  - A struct C takes or gives back that holds a held value: built, by its
+    bytes, `byval` and `sret`; lang.md 5 and rationale 5 (607508b5).
+- Found with them, being done on `fix-lowering`: two more LUS9001 sites of
+  the lowering (a type of several constructors that needs no tag; one that
+  holds a held array its constructor does not lay out in one piece); a
+  `pub` function C calls with such a struct is silently not exported; a
+  record held whole made of `[e; n]` fields is one store per leaf, against
+  rationale 5 (`held_record.rir` has 6,000); a field of a struct C gave
+  back cannot be read in place.
 - left.md:26, open parts at a field and at the whole in one call are
   LUS4018 for `Access` and `Device`, and a local `Access` split by such a
   call is LUS4019 at its `}`. Being fixed, branch `fix-rivals`.
