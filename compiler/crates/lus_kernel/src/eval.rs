@@ -287,7 +287,7 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             Some(value) => value.clone(),
             None => return Err(kernel.refuse(at, Why::Malformed)),
         },
-        Term::Global(id) => Value::new(ValueKind::Global(id, Vec::new())),
+        Term::Global(id) => global_value(kernel, id),
         Term::TypeCon(id) => Value::new(ValueKind::TypeCon(id, Vec::new())),
         Term::Ctor(id) => make_ctor(kernel, id, Vec::new(), at)?,
         Term::Meta(_) => return Err(kernel.refuse(at, Why::Meta)),
@@ -756,6 +756,21 @@ pub fn declared_type(kernel: &mut Kernel, id: GlobalId, at: Origin) -> Result<Va
     let ty = eval(kernel, &Env::new(), decl.ty)?;
     kernel.declared_types.insert(id, ty.clone());
     Ok(ty)
+}
+
+/// The name of the global `id` with nothing applied: one value for every
+/// mention in the run.
+fn global_value(kernel: &mut Kernel, id: GlobalId) -> Value {
+    let at = id.index() as usize;
+    if kernel.global_values.len() <= at {
+        kernel.global_values.resize(at.saturating_add(1), None);
+    }
+    match &mut kernel.global_values[at] {
+        Some(known) => known.clone(),
+        slot @ None => slot
+            .insert(Value::new(ValueKind::Global(id, Vec::new())))
+            .clone(),
+    }
 }
 
 /// How many binders a telescope has, its second part included, as

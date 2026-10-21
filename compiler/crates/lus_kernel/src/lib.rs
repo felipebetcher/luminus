@@ -340,6 +340,11 @@ pub struct Kernel<'a> {
     /// closed term of a signature that never changes, so its value is the
     /// same at every mention, and is kept for the whole run.
     pub(crate) declared_types: BTreeMap<GlobalId, value::Value>,
+    /// The value of the name of each global met so far, with nothing
+    /// applied, by the index of the global. A value never changes, so one
+    /// value stands for every mention, and what `whnf` found of it is found
+    /// once for the whole run.
+    pub(crate) global_values: Vec<Option<value::Value>>,
     /// How many terms of the checker's evidence are being typed around the
     /// term at hand: the proof of the length of a list given for an array,
     /// and the hypotheses a decided hole holds. A decided hole mentions what
@@ -415,6 +420,7 @@ impl<'a> Kernel<'a> {
             given: BTreeMap::new(),
             loop_bodies: BTreeMap::new(),
             declared_types: BTreeMap::new(),
+            global_values: Vec::new(),
             in_evidence: 0,
             sorts_asked: BTreeMap::new(),
             some_value: &no_name,
