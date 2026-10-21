@@ -324,7 +324,14 @@ fn same_form(
             }
             continue;
         }
+        // The address of an element inside static memory is the call of
+        // `at_cell` it is written as, which waits, and it is a value form
+        // all the same (`lang.md` 2.15): two are one address by computation.
+        let addresses = waits(&other)
+            && crate::statics::is_address_value(kernel, &one)?
+            && crate::statics::is_address_value(kernel, &other)?;
         let equal = match (one.kind(), other.kind()) {
+            _ if addresses => converts(kernel, cx, &one, &other)?,
             (ValueKind::Integer(s, a), ValueKind::Integer(t, b)) => s == t && a == b,
             (ValueKind::Nat(a), ValueKind::Nat(b)) => a == b,
             (ValueKind::Str(a), ValueKind::Str(b)) => a == b,
@@ -1703,6 +1710,9 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                         return Ok(Some(Stuck::Other));
                     }
                 }
+                // An address inside static memory: a symbol and a constant
+                // offset (`lang.md` 2.15).
+                _ if crate::statics::is_address_value(self.kernel, &value)? => {}
                 // A local function, which captures no runtime variable.
                 ValueKind::Fix(id, _, spine)
                     if spine.is_empty()

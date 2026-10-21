@@ -1,0 +1,125 @@
+# Open items: model
+
+The 33 claims of "Not settled by what could be run or read" in
+`findings-pass.md`, settled on trunk `09e7d2ce` with a release build and
+by reading the code against `lang.md`. L<n> is an entry of `findings.md`
+at 12e2a18, R<n> a line of the README at 12e2a18, a letter one claim of
+the entry. Where the split into claims is unclear, the reading is given.
+
+## Not a defect by lang.md
+
+- **L195e**, `const m` written for a key only after an `as` pattern: 2.15,
+  a key is closed and a `const T` value fits a `const T` binder; both
+  forms have one value form and the kernel takes both. Three instances
+  after an `as` run with the right values.
+- **L235a**, `known_at_index` defines `got` before the pattern: 2.10 and
+  3.1, a read gives the value its steps find; core and kernel check the
+  match again, so a disagreement would be LUS7001. Its path passes the
+  kernel and prints the right value.
+- **L716d**, `b8` and `ptrtoaddr` run on no LLVM here: section 5 asks them
+  only where the LLVM in use has them; the backend turns them on for 22
+  and 23 and is tested as text. No such LLVM is installed: a gap of
+  coverage.
+- **L716e**, the interpreter runs a spawned thread to its end: 4.2 gives
+  no order between two `Host`s until a `join`, so that is one schedule it
+  allows; the interpreter is a test tool, `lus run` builds with clang.
+- **L785b**, a list literal, a repeat and the address of a field under an
+  `Opened`: 4.8 and the row LUS4024 admit them; binding one makes a local
+  cell, which is refused (LUS4024). Lends are retired (LUS4009).
+- **L1143c**, `below_frozen` would follow from `thaw`: 4.6 lists it among
+  the facts of `memory.lus`, and `thaw` asks `Splits(T)`, which 3.7
+  refuses for a content with a `Host`, `Own`, `Cell`, …; so it is a basic
+  fact. The model proves it (`frozen.v`).
+
+- **L564b**, a bound call quoted and evaluated again is a new value
+  (`quote_bound` and the renamer give a fresh `LetId`): 1.3 rule 6, such a
+  call stands in code only and never in a type, and the kernel makes a new
+  placeholder at each evaluation (`eval.rs`, `new_value`). So the core
+  agrees with the kernel; keeping the identity would equate what the
+  kernel keeps apart (settled with data #241).
+
+## Closed
+
+- **L224f**, `cong` over a bare list under `Init(Array, x)`: 1b99906a,
+  test `elab_contents_goals.rs::two_contents_of_an_array_equal_cell_by_cell_are_equal_at_the_array`.
+- **L235c**, a value of an asked `.Init(v)` holding unknowns a rewind
+  undid: 4f48e6b9 (`forget_undone`), fixture
+  `check/fail/a_content_written_in_the_call_is_compared_with_the_cells`.
+- **L248b**, `dlist.lus` 17 to 23 s, 120 s in the kernel test: now 2.9 to
+  3.3 s in all (`--timings`); the cache is cleared at each definition
+  (`begin_definition`).
+- **L265c**, `pub top: u64 = close(h = open(x = 1));`: LUS4021 as 2.2 asks,
+  77436a83.
+- **L284c**, `nat(len)` and `nat(held.len)` identified through an equation
+  at `u64`: e0396c9a, test
+  `elab_tokens_arrays.rs::a_read_at_a_field_equal_to_the_index_written_reads_what_was_written`.
+- **L284d**, a split on an undecided `Eq(i, j)` for any goal: b7e77405,
+  fixtures `holes/ok/a_read_over_a_write_at_an_undecided_index` and
+  `holes/fail/a_read_over_a_write_whose_sides_differ`.
+- **L420**, the table of 2.4 for a field of a class not known: 9f43310e
+  (`held_in`); the case is LUS2019/LUS2018 in source now.
+- **L497c**, a default on an implicit binder of an erased callee before
+  unification: dcb9b598, e587d7ce, test
+  `elab_instances.rs::the_expected_type_fixes_a_binder_of_an_erased_callee_before_its_default`.
+- **L497d**, a waiting request that sees a default: cfcc406e, test
+  `kernel.rs::a_hypothesis_fixes_a_binder_before_its_default`.
+- **L497e**, a binder whose type becomes `Unit` when a request is
+  answered: cfcc406e, test
+  `kernel.rs::a_token_stuck_on_an_unknown_waits_for_the_propositions`.
+- **L504d**, no core test of the fixes in `usage.rs` and `closed.rs`:
+  95703125 adds them (`closed.rs`, `usage.rs`).
+- **L521f**, an error path prints `cell._`: not reproduced; errors name
+  the fields of a cell (`path_text`, `cell_field_text`).
+- **L529a**: 9ffcfc78, tests in `elab_in_place.rs`. **L529b**, a search out
+  of budget read as "not equal": 22364289, a limit of the compiler
+  (LUS9003). **L529c**, `cast_before` under branch definitions:
+  b1483226, fixture `check/fail/a_cast_before_an_error_in_a_branch_is_decided_outside_it`.
+- **L564a**, the strict evaluator and a call that is no term: 7af7e417,
+  test `computed.rs::the_kernel_counts_the_steps_the_checker_counted`.
+- **L570**, `take` writes a token's path at any depth: f0626558.
+- **L575**, a waiting request that opens a type of two constructors:
+  2733edb8, test `elab_settled.rs::a_request_that_waits_finds_a_token_the_search_opens`.
+- **L627c**, index and slice addresses in the strict evaluator: 8d7bdb25,
+  fcd86502, test
+  `elab_const.rs::a_function_the_checker_runs_reads_and_writes_through_the_address_of_an_element`.
+- **L627j**, a leak inside a `const`: 59977fd0, fixture
+  `check/fail/a_const_that_leaks_the_heap_of_the_checker` (LUS4001).
+- **L732b**, a loop that is an action decided by a set filled while
+  typing: 379f624f, test
+  `refuse/actions.rs::a_loop_that_is_an_action_never_unfolds_in_a_global_typed_before_it`.
+- **L785g**, length tests that need core terms built by hand: e87abc0b,
+  28e7ff4e, `lus_kernel/tests/refuse/lengths.rs` (18 tests).
+- **L812a**, passes that read `binder.ty` refuse a computed tuple type:
+  321aee2a, 9b6056f3, `eval::binder_type`, tests `cut_types.rs`.
+- **L832b**, the `atomic.rs` branch change has no test: e87abc0b, test
+  `refuse/atomic.rs::the_kind_of_an_opened_is_read_where_a_branch_refines_it`.
+- **L837b**, `marks.rs` counts only the value form of a `const`: efa5a53c.
+- **R1851b**, pass errors print the wrong module: errors of an imported
+  file are placed in that file, text and json.
+- **R1857a**, `Value` drops by recursion: da869555, tests
+  `a_deep_value_is_dropped_without_a_deep_stack` and
+  `a_long_environment_is_dropped_without_a_deep_stack`.
+
+## Real defects, sent to the lead that owns the file
+
+- **L514d**, to backend #243: a call that is no term is not bound in front
+  when a member's forward declaration comes before the late action's;
+  LUS9003, and passes with the two declarations swapped.
+  `lus_elab/src/top.rs`, `note_late_action`.
+
+## Found on the way, sent
+
+- To elab #239: a hole inside a value given to an erased binder is LUS2021
+  (`call.rs`, `runtime_holes`).
+- To backend #243: the address of an erased field of a cell is LUS9003, not
+  LUS2038.
+- From kernel #287's two claims, settled here:
+  - to backend #243: the length of an erased array is not known without
+    `std.memory` loaded. `lang.md` 2.10 against 2.9: a rule to decide,
+    with the proposal to move `array_len` to the prelude.
+  - to backend #243: `array_as_content` reads the written mark, not the
+    held class (LUS2001 on `Eq(contents(..), x)`).
+  - to backend #243: a local array in an erased function is made a cell
+    (LUS4018).
+  - to elab #239: a cast argument for an erased array binder leaves a
+    length-proof unknown (LUS2002).

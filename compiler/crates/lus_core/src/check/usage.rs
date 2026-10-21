@@ -1691,7 +1691,7 @@ impl<'a> Walk<'a> {
         let flow = self.count(data.body, scale, rec)?;
         // A binding the rest of the block never reaches is dropped in a body
         // control never gets past, which `lang.md` 2.6 excuses.
-        self.check_binder(here, class, flow, rec)?;
+        self.check_binder(here, class, (flow, data.body), rec)?;
         self.in_main = outside;
         self.shrink(here);
 
@@ -1891,7 +1891,7 @@ impl<'a> Walk<'a> {
             let tree = delta.get_mut(at).ok_or(CoreError::BadId)?;
             let leaves = self.leaves_of(tree, (level, slot.class), &ty, rec)?;
             let leaves = keep_of(leaves, flow);
-            self.report_leaves(&slot, &leaves);
+            self.report_leaves(&slot, &leaves, branch.body);
             let used = leaves
                 .iter()
                 .find(|leaf| leaf.held != Class::Zero && !leaf.uses.count.is_none());
@@ -1918,7 +1918,7 @@ impl<'a> Walk<'a> {
         &mut self,
         at: usize,
         class: Class,
-        flow: Flow,
+        (flow, scope): (Flow, TermId),
         rec: u32,
     ) -> Result<(), CoreError> {
         let slot = self.slots.get(at).cloned().ok_or(CoreError::BadId)?;
@@ -1926,7 +1926,7 @@ impl<'a> Walk<'a> {
         let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
         let leaves = self.leaves_of(&slot.tree, (level, class), &ty, rec)?;
         let leaves = keep_of(leaves, flow);
-        self.report_leaves(&slot, &leaves);
+        self.report_leaves(&slot, &leaves, scope);
         Ok(())
     }
 
@@ -1992,7 +1992,9 @@ impl<'a> Walk<'a> {
     }
 
     /// Reports every leaf that does not fit the class its path is held at.
-    fn report_leaves(&mut self, slot: &Slot, leaves: &[Leaf]) {
+    ///
+    /// `scope` is the term the binder is in scope over.
+    fn report_leaves(&mut self, slot: &Slot, leaves: &[Leaf], scope: TermId) {
         for leaf in leaves {
             let want = leaf.held;
             // The `RootMask` of the first thread and the access to a cell of
@@ -2029,6 +2031,11 @@ impl<'a> Walk<'a> {
                 .with("count", Datum::Text(count.text()));
             for (origin, what) in related {
                 error = error.at(origin, what);
+            }
+            // A value used no time is met where its scope ends, past every
+            // use the scope holds (`lang.md` section 8).
+            if leaf.uses.count == Count::Zero {
+                error = error.met_after(scope);
             }
             self.push_error(UsageError {
                 error,
@@ -2099,7 +2106,7 @@ impl<'a> Walk<'a> {
             None => self.count(body, position, rec)?,
         };
         for (at, class) in (here..).zip(classes) {
-            self.check_binder(at, class, flow, rec)?;
+            self.check_binder(at, class, (flow, body), rec)?;
         }
         self.shrink(here);
         self.tracked = outside;
@@ -2817,7 +2824,7 @@ impl<'a> Walk<'a> {
                 .get(self_level.0 as usize)
                 .is_some_and(|slot| !slot.tree.is_empty());
         for (at, class) in (here..).zip(classes.iter().copied()) {
-            self.check_binder(at, class, flow, rec)?;
+            self.check_binder(at, class, (flow, data.body), rec)?;
         }
         self.shrink(here);
         let delta = self.take_trees(here);
@@ -3102,7 +3109,7 @@ impl<'a> Walk<'a> {
                 .get(at)
                 .map(|slot| slot.class)
                 .ok_or(CoreError::BadId)?;
-            self.check_binder(at, class, flow, rec)?;
+            self.check_binder(at, class, (flow, branch.body), rec)?;
         }
         self.slots.truncate(width);
         leave_branch(self.cx, &mut self.locals, entered);
