@@ -483,7 +483,22 @@ impl<'a> Loader<'a> {
             return target;
         }
         let written = |len: usize| spec.parts.get(..len).unwrap_or(&spec.parts).join(".");
-        match self.reach(&spec.parts) {
+        let reached = self.reach(&spec.parts);
+        // The edge a step of `lang.md` 2.10 makes names no path, so a run
+        // whose library has no `std.memory` has nothing to report there: the
+        // step itself says what it misses.
+        if spec.stmt.is_none() && !matches!(reached, Reached::Module(..)) {
+            self.set_import(
+                module,
+                at,
+                written(spec.parts.len()),
+                Vec::new(),
+                None,
+                None,
+            );
+            return None;
+        }
+        match reached {
             Reached::Module(target, len) => {
                 let exprs = spec
                     .places
@@ -823,7 +838,11 @@ impl<'a> Loader<'a> {
         for (at, module) in self.session.modules.iter().enumerate() {
             let seeded = self.syntax_errors.get(at).copied().unwrap_or(false)
                 || self.on_cycle.get(at).copied().unwrap_or(false)
-                || module.imports.iter().any(|import| import.target.is_none());
+                // The edge a step of `lang.md` 2.10 makes is no path the
+                // file wrote, and a run with no `std.memory` leaves it empty.
+                || module.imports.iter().any(|import| {
+                    import.target.is_none() && (import.stmt.is_some() || import.silent)
+                });
             if let Some(slot) = bad.get_mut(at) {
                 *slot = seeded;
             }
@@ -1018,9 +1037,15 @@ fn specs_of(
             silent: false,
         });
     }
+    // A file whose own path names `std.memory` has the edge already.
+    let memory: Vec<Symbol> = MEMORY
+        .split('.')
+        .map(|part| interner.intern(part))
+        .collect();
     if walked.steps
         && roots.iter().any(|root| root == LIBRARY)
         && ![PRELUDE, MACHINE, MEMORY].contains(&name)
+        && !index_of.contains_key(&memory)
     {
         specs.push(Spec {
             parts: MEMORY.split('.').map(str::to_string).collect(),

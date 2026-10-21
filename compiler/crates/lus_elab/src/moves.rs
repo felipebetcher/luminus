@@ -42,9 +42,7 @@ const MAX_MOVES: u32 = 64;
 /// with no move and a note that says the limit was met (`lang.md` 4.6).
 fn at_the_most_moves(error: ElabError) -> ElabError {
     match error {
-        ElabError::Plain(mut diagnostic)
-            if diagnostic.code != codes::CONTENT_SPLIT_TOO_OFTEN =>
-        {
+        ElabError::Plain(mut diagnostic) if diagnostic.code != codes::CONTENT_SPLIT_TOO_OFTEN => {
             let loc = diagnostic.loc;
             diagnostic.code = codes::TERM_TOO_DEEP;
             ElabError::Plain(Box::new(diagnostic.with_note(
@@ -5918,12 +5916,14 @@ mod tests {
     }
 
     #[test]
-    fn a_request_left_at_the_limit_of_moves_says_so() {
+    fn a_request_left_at_the_limit_of_moves_decides_nothing() {
         let error = ElabError::of(Diagnostic::new(codes::NO_ACCESS_HERE, at(), "no access"));
         let ElabError::Plain(made) = at_the_most_moves(error) else {
             panic!("the error is no longer the one of the request");
         };
-        assert_eq!(made.code, codes::NO_ACCESS_HERE);
+        // A limit never answers that the program is wrong (`lang.md` 3.1).
+        assert_eq!(made.code, codes::TERM_TOO_DEEP);
+        assert_eq!(made.message, "no access");
         assert!(
             made.notes
                 .iter()

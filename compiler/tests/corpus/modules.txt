@@ -668,6 +668,7 @@ module examples.hello
   reaches std.prelude silent
   reaches std.machine silent
   reaches std.effects
+  reaches std.memory silent
   bound Host = effects.Host
   bound puts = effects.puts
   item main def after 1
@@ -730,6 +731,7 @@ module examples.widths
   reaches std.prelude silent
   reaches std.machine silent
   reaches std.effects
+  reaches std.memory silent
   bound Host = effects.Host
   bound puts = effects.puts
   item mix def after 1
@@ -749,6 +751,7 @@ module examples.words
   reaches std.machine silent
   reaches std.effects
   reaches std.bytes
+  reaches std.memory silent
   bound Host = effects.Host
   bound puts = effects.puts
   bound bytes = std.bytes
@@ -1110,6 +1113,7 @@ module examples.arc_shared
   reaches std.threads
   reaches std.invariant
   reaches std.effects
+  reaches std.memory silent
   bound arc = std.arc
   bound threads = std.threads
   bound invariant = std.invariant
@@ -1263,6 +1267,7 @@ module examples.heap
   reaches std.machine silent
   reaches std.effects
   reaches std.vec
+  reaches std.memory silent
   bound Host = effects.Host
   bound puts = effects.puts
   bound open_heap = effects.open_heap
@@ -1277,6 +1282,7 @@ module examples.lend
   reaches std.effects
   reaches std.vec
   reaches std.trade
+  reaches std.memory silent
   bound Host = effects.Host
   bound puts = effects.puts
   bound open_heap = effects.open_heap

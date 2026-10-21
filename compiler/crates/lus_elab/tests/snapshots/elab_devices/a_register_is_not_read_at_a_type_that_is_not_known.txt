@@ -4,4 +4,4 @@ error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value
 8 |     device.read(at)
   |     ^^^^^^^^^^^^^^^
   = type: T
-  = bytes: numbers(values)
+  = bytes: bytes.numbers(values)
