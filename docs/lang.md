@@ -4177,7 +4177,12 @@ as its value. What is closed in the rest of the block, and the type and the
 class of the rest of the block, are read with the names so.
 
 `const e` normalizes `e`. When the normal form is a value form, that is the
-value of `const e`. Otherwise it is an error that names the head that stopped
+value of `const e`, of the type of `e`. A value form that is an array
+literal is of that type by its items, each of the element type: its length
+is the length of the value `e` computes, and where only 3.1 decides that
+length, `e` holds the cast that proves it (section 3.4), so `[5, 6]` given
+to `table: const Array(u32, n)` under `Eq(n, 2)` is its value form.
+Otherwise it is an error that names the head that stopped
 it (LUS2029): "stuck at `input`, a parameter", "stuck at `puts`, an extern with
 no equation", "stuck at `spin`, which may not end", and an operation whose
 operands do not meet what it owes, "stuck at `add_exact`, whose result does not
@@ -9648,6 +9653,9 @@ definition in order, and then judges what needs all of it: the holes of
 section 3, and the closed computations of section 2.15 (LUS2028). A cast
 of section 3.4 that stands before an error is judged before that error is
 reported, and the error of the cast is the one reported when it has one.
+A value used no time (LUS4001) is met where its scope ends, though the
+error stands where it is bound, so a use too many met before that end is
+the error reported.
 A definition that failed keeps its declared
 type, so the ones that mention it are still checked. A `type` declares its
 type with its parameters: one that failed after them keeps the type they

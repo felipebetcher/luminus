@@ -702,6 +702,22 @@ fn check_in(
     if cells::array_value(kernel, cx, term, expected)? {
         return Ok(());
     }
+    // A `const` where an array is expected: its term is checked against the
+    // array, so a list literal there fits by its length, as a list does
+    // (`lang.md` 2.10, 2.15).
+    if let Some(Term::Const(written, form)) = kernel.store.term(term)
+        && matches!(whnf(kernel, expected)?.kind(), ValueKind::Array(..))
+    {
+        let at = place(kernel, term);
+        check(
+            kernel,
+            &cx.with_position(Position::Runtime),
+            written,
+            expected,
+        )?;
+        const_at(kernel, cx, written, form, expected.clone(), at)?;
+        return Ok(());
+    }
     // A built-in form that gives a tuple of tokens, or the address of a
     // field, is read against the type its place states.
     if forms::checked(kernel, cx, term, expected, binding)? {
@@ -2187,7 +2203,21 @@ fn const_type(
     // The checker runs the term as the program would, so a call that is no
     // term stands in it (`lang.md` 2.15, rule 6 of 1.3).
     let ty = type_of(kernel, &cx.with_position(Position::Runtime), written)?;
-    check(kernel, cx, form, &ty)?;
+    const_at(kernel, cx, written, form, ty, at)
+}
+
+/// The rest of [`const_type`], once the term has the type `ty`: the value
+/// form has it too, the term is closed, and the value form is what the term
+/// computes.
+fn const_at(
+    kernel: &mut Kernel,
+    cx: &Context,
+    written: TermId,
+    form: TermId,
+    ty: Value,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    check_form(kernel, cx, form, &ty)?;
     if let (Some(Term::Var(term)), Some(Term::Var(carried))) =
         (kernel.store.term(written), kernel.store.term(form))
         && term == carried
@@ -2209,6 +2239,31 @@ fn const_type(
         return Err(kernel.refuse(at, Why::Const));
     }
     Ok(ty)
+}
+
+/// Checks the value form of a `const` against the type of its term. An
+/// array literal is read by its items, each at the element type of the
+/// array: the length of the literal, and the lengths inside it, are those
+/// of the value the term computes, and the term carries the proof that they
+/// fit where only 3.1 decides it (`lang.md` 2.15, 3.4). `strict::agrees`
+/// ties the form to that value.
+fn check_form(kernel: &mut Kernel, cx: &Context, form: TermId, ty: &Value) -> Result<(), Refusal> {
+    let store = kernel.store;
+    let mut todo = vec![(form, ty.clone())];
+    while let Some((at, ty)) = todo.pop() {
+        let Some(Term::List(_, items)) = store.term(at) else {
+            check(kernel, cx, at, &ty)?;
+            continue;
+        };
+        let shape = whnf(kernel, &ty)?;
+        match shape.kind() {
+            ValueKind::Array(elem, _) => {
+                todo.extend(store.terms(items).iter().map(|&item| (item, elem.clone())));
+            }
+            _ => check(kernel, cx, at, &ty)?,
+        }
+    }
+    Ok(())
 }
 
 /// What a value form may hold besides literals, strings, constructors and
@@ -2244,6 +2299,11 @@ pub fn is_value_form(
         let Some(node) = store.term(at) else {
             return Ok(false);
         };
+        // An address inside static memory is a symbol and a constant
+        // offset: `table[3].ref`, `pair.right.ref` (`lang.md` 2.15).
+        if crate::statics::is_address_form(kernel, at)? {
+            continue;
+        }
         match node {
             Term::Integer(..)
             | Term::Nat(_)

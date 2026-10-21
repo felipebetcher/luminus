@@ -283,6 +283,29 @@ fn a_variable_has_the_type_its_binder_gave_it() {
     assert_eq!(run.type_text(term), "Nat");
 }
 
+/// The value form of a `const` is read by its items where the term says an
+/// array: the term carries the proof of the length, which only 3.1 may
+/// decide (`lang.md` 2.15, 3.4), so `[1, 2]` stands for an `Array(Nat, n)`.
+#[test]
+fn the_value_form_of_a_const_array_is_read_by_its_items() {
+    let mut p = Prelude::new(true);
+    let nat_ty = p.nat_ty;
+    let n_var = p.b.var(0);
+    let array_ty = p.b.array(nat_ty, n_var);
+    let one = p.b.nat_lit(1);
+    let two = p.b.nat_lit(2);
+    let form = p.b.list(nat_ty, &[one, two]);
+    let mut run = Run::of(p);
+    run.bind("n", nat_ty);
+    let table = run.bind("table", array_ty);
+    let written = run.at(table);
+    let term = run
+        .cx
+        .store_mut()
+        .add(Term::Const(written, form), Origin::CHECKER);
+    assert_eq!(run.type_text(term), "Array(Nat, n)");
+}
+
 #[test]
 fn a_variable_that_no_binder_holds_is_an_error() {
     let p = Prelude::new(true);

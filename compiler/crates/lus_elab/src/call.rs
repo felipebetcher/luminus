@@ -707,7 +707,7 @@ fn match_with(
     // The requests for a token that this call makes are asked where it ends
     // (`lang.md` 4.6).
     let asked_before = ctx.requests_len();
-    let plan = read_entries(ctx, &list, args, origin, what, call, leaving_out)?;
+    let mut plan = read_entries(ctx, &list, args, origin, what, call, leaving_out)?;
 
     // Every binder takes a fresh metavariable. A binder the call leaves out
     // and the checker finds is a hole of 3.1 to 3.3 when its type is a goal
@@ -768,6 +768,12 @@ fn match_with(
         values.push(named);
         running_at.push(running);
     }
+
+    // A `_` stands in an erased position only (`lang.md` 2.3): one given to
+    // a binder whose argument does not run, as any binder of a call that
+    // stands erased, is a hole like any other.
+    plan.runtime_holes
+        .retain(|(at, _)| running_at.get(*at).copied().unwrap_or(false));
 
     // The variables of the binders left out came into scope one by one, so
     // each term made on the way is written again where all of them stand.

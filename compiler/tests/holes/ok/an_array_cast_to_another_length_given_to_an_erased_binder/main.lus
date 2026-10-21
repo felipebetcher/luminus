@@ -1,0 +1,13 @@
+// `a` is an `Array(u64, m)` given where `Array(u64, n)` is asked, so it is
+// cast along `same` (lang.md 3.4). The binder is erased, so the list it takes
+// carries the proof of its length (2.10), and that goal holds the proof of the
+// cast. A goal that holds an unknown is decided after it (3.1, "When"), even
+// when the unknown was made later.
+
+(Ref) = std.memory;
+
+extern hold: function (count: Nat, a: 0 Array(u64, count)) -> Unit;
+
+joined = function (n: Nat, m: Nat, a: 0 Array(u64, m), same: Eq(m, n)) -> Unit {
+    hold(a, count = n)
+};

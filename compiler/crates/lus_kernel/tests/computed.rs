@@ -168,6 +168,64 @@ fn a_function_that_fills_an_array_in_a_loop_is_computed_again() {
     assert_eq!(through_the_kernel("fills", &text), Ok(()));
 }
 
+/// A key given an array literal whose length only 3.1 decides: the term
+/// carries the `cast` that proves it, and the value form is the literal,
+/// read by its items (`lang.md` 2.15, 3.4).
+#[test]
+fn a_literal_given_to_a_key_at_a_length_only_arithmetic_decides_is_a_value_form() {
+    let text = "(Ref) = std.memory;
+
+pick = function (n: Nat, table: const Array(u32, n), at: u64, in_range: Lt(nat(at), n)) -> u32 {
+    table[at]
+};
+
+use_it = function (n: Nat, two: Eq(n, 2), x: u32) -> u32 {
+    x ^ pick(at = 1, n = n, table = [5, 6])
+};
+";
+    assert_eq!(through_the_kernel("key_length", text), Ok(()));
+}
+
+/// The same at two levels: the literal of each row fits `Array(u32, n)` by
+/// its length, and the value form is the bare literal, with no cast of a row
+/// in it (`lang.md` 2.10, 2.15).
+#[test]
+fn a_nested_literal_given_to_a_key_at_a_length_only_arithmetic_decides_is_a_value_form() {
+    let text = "(Ref) = std.memory;
+
+pick = function (n: Nat, table: const Array(Array(u32, n), 2), at: u64, in_range: Lt(nat(at), n)) -> u32 {
+    table[1][at]
+};
+
+use_it = function (n: Nat, two: Eq(n, 2), x: u32) -> u32 {
+    x ^ pick(at = 1, n = n, table = [[1, 2], [3, 4]])
+};
+";
+    assert_eq!(through_the_kernel("nested_key_length", text), Ok(()));
+}
+
+/// An address inside static memory is a value form a `const` gives
+/// (`lang.md` 2.15): `.ref` of a constant, the address of an element at a
+/// closed index inside it, and that of a field.
+#[test]
+fn the_address_of_a_constant_or_of_a_part_of_one_is_a_value_form() {
+    let text = "(Ref) = std.memory;
+
+Pair = type { Pair(left: u64, right: u64) };
+pair: Pair = .Pair(left = 1, right = 2);
+table: Array(u64, 2) = [1, 2];
+
+whole = function () -> const Ref(Array(u64, 2)) { table.ref };
+second = function () -> const Ref(u64) { table[1].ref };
+right = function () -> const Ref(u64) { pair.right.ref };
+
+a = whole();
+b = second();
+c = right();
+";
+    assert_eq!(through_the_kernel("addresses", text), Ok(()));
+}
+
 #[test]
 fn a_read_after_a_write_at_an_index_gives_what_was_written() {
     let text = "(Ref) = std.memory;
