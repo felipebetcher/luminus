@@ -3223,6 +3223,7 @@ fn bind_address(
 ) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(expr);
     with_place(ctx, inner, Some(expected), &mut |ctx, place| {
+        field_has_a_cell(ctx, expr, &place)?;
         materialized(ctx, place, origin, Some(expected), &mut |ctx, place| {
             let here = ctx.locals_len();
             let name = ctx.made_name(&format!("{}.ref", place.text));
@@ -3243,6 +3244,31 @@ fn bind_address(
             ))
         })
     })
+}
+
+/// LUS2038 where `place` is a field that occupies no cell: an erased field
+/// and a token have no address, since a path to one is a projection of the
+/// content (`lang.md` 2.10). The core's rule for the address of a field
+/// says which fields those are.
+fn field_has_a_cell(ctx: &mut Ctx, expr: ExprId, place: &Place) -> Elab<()> {
+    let form = match ctx.cx().store().term(place.at) {
+        Some(Term::Form(form)) => ctx.cx().store().form(form),
+        _ => None,
+    };
+    let Some(form @ Form::Field(..)) = form else {
+        return Ok(());
+    };
+    match form_judged(ctx, form)? {
+        Err(why) if why.code() == lus_core::check::CheckCode::NoPlace => Err(ElabError::of(
+            Diagnostic::new(
+                codes::REF_OF_NO_PLACE,
+                ctx.expr_loc(expr),
+                format!("`{}`: {}", place.text, why.text()),
+            )
+            .with_data("what", Data::str(place.text.clone())),
+        )),
+        _ => Ok(()),
+    }
 }
 
 // ---- where nothing is bound ------------------------------------------------------------
@@ -3339,6 +3365,7 @@ fn address_of_place(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId,
                 "the address of an element where no statement stands in front of it",
             ));
         }
+        field_has_a_cell(ctx, expr, &place)?;
         found = Some(place.at_ty.clone());
         Ok(place.at)
     })?;
