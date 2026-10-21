@@ -7989,7 +7989,9 @@ pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked T
   `variable_join` is its join, and `variable_assoc` and `variable_comm` are
   proved. A counter is a `Nat` whose join is `add`: `counter_assoc` and
   `counter_comm` are its laws, proved. The count of handles of `arc.lus` is
-  a `Law` of two fields, a variable and a counter.
+  a `Law` of two fields, a variable and a counter. These are the two kinds
+  of field the library has. Any other ghost state is an `Algebra` written
+  over the six externs.
 
 **Prophecies.** `prophecy.lus` declares a token for a value that the program
 has not read yet:

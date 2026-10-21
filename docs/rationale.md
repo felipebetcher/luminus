@@ -891,7 +891,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The search reads a pair only where its question would stop it.** A request compares the address it asks with each candidate, and most comparisons are with a candidate that another one outranks: the token proved at the address answers. A pair stated at each of them is the quadratic cost again, in front of every call that returns two accesses. So the pair is read where LUS4008 would be the answer. Rejected: a pair stated at each comparison, the quadratic cost.
 
-**3.2 takes no hints.** A hint is a lemma that 3.2 instantiates on the terms of the goal, `length_append` or `first_snoc`. It would save about 35 statements of the library, and it costs a search in 3.2, which is deterministic. Rejected for now.
+**3.2 takes no hints.** A hint is a lemma that 3.2 instantiates on the terms of the goal by matching, `length_append` or `first_snoc`. It would save about 35 statements of the library. In the solvers that have them, the triggers of Dafny and F*, matching makes the time and the answers of the checker depend on the order and the form of the facts, and it can loop. A checker that has to be deterministic and predictable pays the 35 statements instead. Rejected: hints.
 
 ### 3.3 No size
 
@@ -1275,7 +1275,9 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A valid piece is `Admits(law, piece)`.** It was `Fits`, which is also what an operation owes in `machine.lus`, in scope in every file: a file that took the ghost one by name hid the other. The one of the integers keeps the name, since 2.11 and 2.12 use it everywhere. Rejected: `Fits`, the name before, which hid the one of the integers.
 
-**A counter's join is `add` itself.** A function of the program whose body is `add` is an atom of decided arithmetic (3.1), so its laws would need a proof by induction where `add` has them decided. The variable and the counter are the two kinds of field 4.9 names; a map and a multiset have no form under `Eq` yet. Rejected: a function of the program whose body is `add`, an atom of 3.1.
+**A counter's join is `add` itself.** 3.1 decides its laws, so `counter_assoc` and `counter_comm` are `_`. A function of the program whose body is `add` is read through its definition (3.1) and would do as well, but it adds a definition for nothing.
+
+**`Law` has two kinds of field, a variable and a counter.** Any other kind of ghost state, such as a map or a multiset, is an `Algebra` that the library writes over the six externs when a program needs it. It adds nothing to what is trusted. Iris does the same: each resource algebra is an instance in a library, not a rule of the logic. Rejected: building more kinds into `Law` now, with no program that needs them.
 
 **`forget` ends an `Own`.** Ghost state is no resource of the machine: nothing is freed when a holder gives its value up, and what the other holders have stays valid, since a part of what is valid is valid. Nothing else ended an `Own`. The count of an `Arc` whose last handle is gone was hidden in an invariant made permanent, which nobody opens, and `count_end` took a `Mask` for that alone. Rejected: no move, with that invariant as the way.
 
