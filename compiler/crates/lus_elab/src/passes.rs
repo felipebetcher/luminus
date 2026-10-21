@@ -427,10 +427,11 @@ fn reported(run: &mut Elaboration, found: Vec<Found>) -> Vec<Diagnostic> {
             kept.push(one);
             continue;
         };
-        let key = order(&one);
         match first.get(&item).copied() {
             Some(at) => {
-                let worse = kept.get(at).map(order).is_some_and(|there| key < there);
+                let worse = kept
+                    .get(at)
+                    .is_some_and(|there| before(run.ctx(), &one, there));
                 if worse && let Some(slot) = kept.get_mut(at) {
                     *slot = one;
                 }
@@ -452,14 +453,75 @@ fn reported(run: &mut Elaboration, found: Vec<Found>) -> Vec<Diagnostic> {
     diags
 }
 
-/// What puts two errors of one definition in source order: where they stand,
-/// and then the code, so that the same source gives the same bytes.
+/// Whether `one` comes before `other`, two errors of one definition, in
+/// the order the checker meets them (`lang.md` section 8). Each pass reads
+/// the whole definition, so the errors of two passes go by where they
+/// stand, and then by code, so that the same source gives the same bytes.
+/// The usage pass meets a value used no time where its scope ends, past
+/// the last place the source wrote in it, and its other errors where they
+/// stand.
+fn before(ctx: &Ctx, one: &Found, other: &Found) -> bool {
+    match (usage_met(ctx, one), usage_met(ctx, other)) {
+        (Some(first), Some(second)) => first < second,
+        _ => order(one) < order(other),
+    }
+}
+
+/// Where they stand, and then the code.
 fn order(one: &Found) -> (u32, u32, u16) {
     let code = match &one.what {
         Refused::Check(error) => error.code.number(),
         Refused::Fault(_) => codes::INTERNAL_ERROR.0,
     };
     (one.at.span.start, one.at.span.end, code)
+}
+
+/// Where the usage pass met an error of its own, then where it stands.
+fn usage_met(ctx: &Ctx, one: &Found) -> Option<(u32, u32, u32)> {
+    let Refused::Check(error) = &one.what else {
+        return None;
+    };
+    if error.code != CheckCode::Usage {
+        return None;
+    }
+    let span = one.at.span;
+    let met = match error.scope {
+        Some(scope) => furthest(ctx, scope, one.at).max(span.end),
+        None => span.start,
+    };
+    Some((met, span.start, span.end))
+}
+
+/// Where the last place the source wrote in `term` ends, in the file of
+/// `at`, or `0` when it wrote none there. A node that stands in two places
+/// is read once.
+fn furthest(ctx: &Ctx, term: TermId, at: Loc) -> u32 {
+    let store = ctx.cx().store();
+    let signature = ctx.cx().signature();
+    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    let mut stack = vec![term];
+    let mut end = 0;
+    while let Some(next) = stack.pop() {
+        if !seen.insert(next) {
+            continue;
+        }
+        if let Some(origin) = store.origin(next)
+            && !origin.is_checker()
+        {
+            let loc = ctx.loc(origin);
+            if loc.file == at.file {
+                end = end.max(loc.span.end);
+            }
+        }
+        let Some(node) = store.term(next) else {
+            continue;
+        };
+        let Ok(children) = lus_core::children::children(store, signature, node) else {
+            continue;
+        };
+        stack.extend(children.iter().map(|child| child.term));
+    }
+    end
 }
 
 /// One error of a pass as a reader sees it: its place, its message, what its

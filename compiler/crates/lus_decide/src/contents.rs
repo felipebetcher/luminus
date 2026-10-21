@@ -1703,9 +1703,15 @@ fn trans(
 }
 
 /// A decided term of `goal` in the scope of `locals`: the `Decided` whose
-/// goal is the `Pi` over the first `depth` binders in scope, applied to those
-/// binders, so that it stands anywhere (`lang.md` 3.1). The goal and the
-/// hypotheses stand under those binders alone.
+/// goal is the `Pi` over the binders among the first `depth` in scope that
+/// the goal, the hypotheses and the types of those binders name, applied to
+/// those binders, so that it stands anywhere (`lang.md` 3.1). The goal and
+/// the hypotheses stand under the first `depth` binders, and are written
+/// again under the ones kept.
+///
+/// A binder the term does not name is not kept: a later goal that holds the
+/// term would read it, and a scope that holds such terms would be read again
+/// by each one after it.
 fn decided(
     cx: &mut Cx,
     locals: &Locals,
@@ -1715,19 +1721,66 @@ fn decided(
     evidence: Evidence,
 ) -> Result<TermId, CoreError> {
     let scope = locals.depth();
-    let mut closed = quote_at(cx, depth, goal, QuoteMode::Folded, 0)?;
-    if depth.0 > 0 {
-        let mut binders = Vec::with_capacity(depth.0 as usize);
-        for at in 0..depth.0 {
-            let ty = locals.ty(Lvl(at)).ok_or(CoreError::BadId)?.clone();
-            let ty = quote_at(cx, Lvl(at), &ty, QuoteMode::Folded, 0)?;
-            binders.push(Binder::new(
-                Name(0),
-                ty,
-                Written::from_mark(Mark::Erased),
-                false,
-            ));
+    let goal = quote_at(cx, depth, goal, QuoteMode::Folded, 0)?;
+    let mut types = Vec::with_capacity(depth.0 as usize);
+    for at in 0..depth.0 {
+        let ty = locals.ty(Lvl(at)).ok_or(CoreError::BadId)?.clone();
+        types.push(quote_at(cx, Lvl(at), &ty, QuoteMode::Folded, 0)?);
+    }
+    // A type names only the binders before its own, so one pass from the
+    // last binder down reads every binder a kept one needs.
+    let mut needed = vec![false; depth.0 as usize];
+    named(cx, goal, depth.0, &mut needed)?;
+    for hypothesis in hypotheses {
+        named(cx, *hypothesis, depth.0, &mut needed)?;
+    }
+    for at in (0..depth.0).rev() {
+        if needed.get(at as usize).copied().unwrap_or(false)
+            && let Some(ty) = types.get(at as usize).copied()
+        {
+            named(cx, ty, at, &mut needed)?;
         }
+    }
+    let kept: Vec<u32> = (0..depth.0)
+        .filter(|at| needed.get(*at as usize).copied().unwrap_or(false))
+        .collect();
+    let count = u32::try_from(kept.len()).unwrap_or(u32::MAX);
+    // Each kept binder is read at its new place, and a binder that is not
+    // kept is never named.
+    let mut places: Vec<Value> = (0..depth.0).map(|_| Value::var(Lvl(0))).collect();
+    for (place, at) in (0u32..).zip(&kept) {
+        if let Some(slot) = places.get_mut(*at as usize) {
+            *slot = Value::var(Lvl(place));
+        }
+    }
+    let env_of = |upto: u32| {
+        places
+            .iter()
+            .take(upto as usize)
+            .fold(lus_core::value::Env::empty(), |env, value| {
+                env.push(value.clone())
+            })
+    };
+    let mut binders = Vec::with_capacity(kept.len());
+    for (place, at) in (0u32..).zip(&kept) {
+        let ty = types.get(*at as usize).copied().ok_or(CoreError::BadId)?;
+        let moved = eval_at(cx, &env_of(*at), ty, 0)?;
+        let ty = quote_at(cx, Lvl(place), &moved, QuoteMode::Folded, 0)?;
+        binders.push(Binder::new(
+            Name(0),
+            ty,
+            Written::from_mark(Mark::Erased),
+            false,
+        ));
+    }
+    let under = env_of(depth.0);
+    let moved = eval_at(cx, &under, goal, 0)?;
+    let mut closed = quote_at(cx, Lvl(count), &moved, QuoteMode::Folded, 0)?;
+    let mut written = Vec::with_capacity(hypotheses.len());
+    for hypothesis in hypotheses {
+        written.push(moved_proof(cx, &under, Lvl(count), *hypothesis)?);
+    }
+    if count > 0 {
         let telescope = cx.store_mut().add_telescope(&binders);
         closed = cx.store_mut().add(
             Term::Pi(telescope, closed, PiClass::Computed),
@@ -1735,23 +1788,62 @@ fn decided(
         );
     }
     let certificate = cx.store_mut().add_evidence(evidence);
-    let hypotheses = cx.store_mut().add_terms(hypotheses);
+    let hypotheses = cx.store_mut().add_terms(&written);
     let id = cx.store_mut().add_decided(DecidedData {
         goal: closed,
         hypotheses,
         certificate: Some(certificate),
     });
     let head = cx.store_mut().add(Term::Decided(id), Origin::CHECKER);
-    if depth.0 == 0 {
+    if count == 0 {
         return Ok(head);
     }
-    let mut args = Vec::with_capacity(depth.0 as usize);
-    for at in 0..depth.0 {
-        let ix = Lvl(at).to_index(scope).ok_or(CoreError::BadId)?;
+    let mut args = Vec::with_capacity(kept.len());
+    for at in &kept {
+        let ix = Lvl(*at).to_index(scope).ok_or(CoreError::BadId)?;
         args.push(cx.store_mut().add(Term::Var(ix), Origin::CHECKER));
     }
     let range = cx.store_mut().add_terms(&args);
     Ok(cx.store_mut().add(Term::App(head, range), Origin::CHECKER))
+}
+
+/// Marks the binders a term under `under` of them names.
+fn named(cx: &Cx, term: TermId, under: u32, needed: &mut [bool]) -> Result<(), CoreError> {
+    for ix in lus_core::strict::variables_named(cx, term)? {
+        if let Some(at) = under.checked_sub(ix.saturating_add(1))
+            && let Some(slot) = needed.get_mut(at as usize)
+        {
+            *slot = true;
+        }
+    }
+    Ok(())
+}
+
+/// A proof written again under the kept binders. One held under its
+/// declared type, a binding whose body is the bound value, is moved part by
+/// part: the binding is transparent, and moving it whole would unfold it.
+fn moved_proof(
+    cx: &mut Cx,
+    under: &lus_core::value::Env,
+    to: Lvl,
+    proof: TermId,
+) -> Result<TermId, CoreError> {
+    if let Some(Term::Let(id)) = cx.store().term(proof)
+        && let Some(data) = cx.store().let_data(id)
+        && matches!(cx.store().term(data.body), Some(Term::Var(Ix(0))))
+    {
+        let ty = eval_at(cx, under, data.ty, 0)?;
+        let ty = quote_at(cx, to, &ty, QuoteMode::Folded, 0)?;
+        let value = eval_at(cx, under, data.value, 0)?;
+        let value = quote_at(cx, to, &value, QuoteMode::Folded, 0)?;
+        let mut moved = data;
+        moved.ty = ty;
+        moved.value = value;
+        let made = cx.store_mut().add_let(moved);
+        return Ok(cx.store_mut().add(Term::Let(made), Origin::CHECKER));
+    }
+    let value = eval_at(cx, under, proof, 0)?;
+    quote_at(cx, to, &value, QuoteMode::Folded, 0)
 }
 
 /// The type of a value of the scope.

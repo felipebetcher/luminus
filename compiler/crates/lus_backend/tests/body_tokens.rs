@@ -3469,6 +3469,50 @@ fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
     });
 }
 
+#[test]
+fn a_definition_the_checker_gave_no_kind_stops_the_lowering_before_it_starts() {
+    with_big_stack(|| {
+        // The same `main`, with a `CheckInfo` that says nothing of it: the
+        // lowering cannot tell code from a ghost, so it lowers nothing.
+        let mut w = World::new();
+        let (host_ty, unit_ty) = (w.host_ty, w.c.unit_ty);
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "host", host_ty);
+        let value = w.fact();
+        let main = w.define("main", body, unit_ty, value);
+        let entries = Entries {
+            main: Some(main),
+            ..Entries::default()
+        };
+        let lowered = {
+            let mut levels = w.c.b.level_graph();
+            let mut cx = w.c.b.take_cx();
+            lower_entries(
+                &mut cx,
+                &mut levels,
+                &CheckInfo::default(),
+                &|_| String::new(),
+                &|_| "hand.main".to_string(),
+                entries,
+                target(),
+            )
+        };
+        let Err(errors) = lowered else {
+            panic!("the lowering gave a program");
+        };
+        assert!(
+            errors.iter().all(|error| matches!(
+                error,
+                LowerError::Internal {
+                    what: "a definition the checker gave no kind",
+                    ..
+                }
+            )) && !errors.is_empty(),
+            "{errors:?}"
+        );
+    });
+}
+
 // ---- an array in the frame whose length runs ----------------------------------------------
 
 /// The states of a loop and what it gives, written where `outer` has got

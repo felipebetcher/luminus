@@ -1,0 +1,16 @@
+// A `tracked` field left out of a pattern under `as` stays in the value the
+// name holds, and is in scope by itself too (lang.md 2.6). The read of `at`
+// takes `access` by itself, and `whole` uses it again: the field is used
+// twice, and the error names it. The token the read gives back is dropped,
+// but that is met where its scope ends, after the use through `whole`
+// (lang.md section 8). The marker is on the second use.
+
+(Ref, Access) = std.memory;
+
+pub Entry = type { pub Entry(n: u64, at: Ref(u64), v: 0 u64, access: Access(at, .Init(v))) };
+
+pub f = function (e: Entry) -> (got: u64, e: Entry) {
+    .Entry(n, at) as whole = e;
+    got = at.deref;
+    (got, e = whole)   //~ ERROR LUS4001
+};

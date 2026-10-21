@@ -1,0 +1,21 @@
+// Each read of `table[i]` is answered through the `Frozen` of the constant,
+// and its step of lang.md 3.1 is a decided proof. That proof is closed over
+// the locals it names, `i` and `below`, and no other: a decided proof applied
+// to every local in scope made each read hold the ones before it, and the
+// checker and the kernel took several times longer for each read.
+
+table: Array(u64, 2) = [0, 1];
+
+read = function (i: u64, below: Lt(nat(i), 2)) -> u64 {
+    a0 = table[i];
+    a1 = table[i];
+    a2 = table[i];
+    a3 = table[i];
+    a4 = table[i];
+    a5 = table[i];
+    a6 = table[i];
+    a7 = table[i];
+    a8 = table[i];
+    a9 = table[i];
+    a0
+};

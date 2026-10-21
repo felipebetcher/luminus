@@ -12,6 +12,7 @@ use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
+use lus_core::signature::GlobalKind;
 use lus_core::term::Term;
 use lus_core::value::Value;
 
@@ -113,11 +114,41 @@ pub fn lower_entries_laid(
     entries: Entries<'_>,
     target: Target,
 ) -> Result<(Program, Vec<DataId>, Laid), Vec<LowerError>> {
+    unkinded(cx, info)?;
     let lowered = body::lower_program(cx, levels, info, names, global_name, entries, target)?;
     let mut program = lowered.program;
     elide::elide(&mut program, &lowered.roles);
     let program = settled(program, &lowered.sized, target)?;
     Ok((program, lowered.data, lowered.laid))
+}
+
+/// Refuses a `CheckInfo` that leaves the kind of a definition out. Whether a
+/// definition runs, or is erased or tracked, is the checker's answer
+/// (`lang.md` 1.2), and the lowering has no other: lowering one it was not
+/// given as code could run a ghost. So the lowering takes no step until every
+/// definition has its kind, whoever calls it.
+fn unkinded(cx: &Cx, info: &CheckInfo) -> Result<(), Vec<LowerError>> {
+    let signature = cx.signature();
+    let missing: Vec<LowerError> = (0..signature.global_count())
+        .map(GlobalId::new)
+        .filter(|id| {
+            signature
+                .global(*id)
+                .is_some_and(|decl| decl.kind == GlobalKind::Def)
+                && info.erased.get(id.index() as usize).is_none()
+        })
+        .map(|id| LowerError::Internal {
+            origin: signature
+                .global(id)
+                .map_or(Origin::CHECKER, |decl| erase::origin_of(cx, decl.ty)),
+            what: "a definition the checker gave no kind",
+        })
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(missing)
+    }
 }
 
 /// The facts of a whole program settled, then the program held against the
