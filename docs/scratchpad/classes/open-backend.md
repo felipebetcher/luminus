@@ -14,6 +14,18 @@ Group C: addresses, memory, statements and loops in `lus_elab`. Loops
   `value_piece` gives byte `k` of the number of an address as the number of
   `piece(of, k)`, and `freeze_bytes` says a cell that held a piece holds
   its `value` after. The model proves both (`std/bytes.v`).
+- L514d (from model), a call that is no term left unbound when a member of
+  a cycle is declared before the one that turns out an action: closed by
+  0aaaef3c (every other definition whose body mentions it is in between).
+- The address of an erased field (from model) was LUS9003: closed by
+  4939a399 (LUS2038, through a local and through an address).
+- The length of an erased array without `memory.lus` (from model): closed
+  by 903f0ad7, `array_len` in the prelude with `Array`; lang.md 2.10 and
+  rationale 2.10. The message that stated a length that holds is fixed in
+  a7d934d0.
+- An erased-function binder read by its mark (from model): an array there
+  was no list (LUS2001), and a local array was made a cell (LUS4018).
+  Closed by a7d934d0.
 
 ## Open
 
