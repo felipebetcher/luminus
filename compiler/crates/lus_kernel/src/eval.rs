@@ -1497,8 +1497,46 @@ fn unfold_global(
     };
     let at = place(kernel, body);
     step(kernel, at)?;
-    let body = whnf_term(kernel, &Env::new(), body)?;
+    let body = match constant_type(kernel, id)? {
+        // A constant is a value in hand that is closed: a type names it by
+        // its name, which unfolds where a step needs what the constant
+        // holds, to its value form named at its type (`lang.md` 2.10).
+        Some(ty) => {
+            let value = eval(kernel, &Env::new(), body)?;
+            let named = crate::cells::named(kernel, &crate::typing::Context::new(), &value, &ty)?;
+            whnf(kernel, &named)?
+        }
+        None => whnf_term(kernel, &Env::new(), body)?,
+    };
     replay(kernel, body, spine, at).map(Some)
+}
+
+/// The declared type of the global `id` when it is a constant: a
+/// definition whose type is no function type and no sort, so its value is
+/// a value the program may hold (`lang.md` 2.15). `None` for any other.
+fn constant_type(kernel: &mut Kernel, id: GlobalId) -> Result<Option<Value>, Refusal> {
+    let ty = declared_type(kernel, id, Origin::CHECKER)?;
+    let normal = whnf(kernel, &ty)?;
+    Ok(match normal.kind() {
+        ValueKind::Pi(..) | ValueKind::Sort(..) => None,
+        _ => Some(ty),
+    })
+}
+
+/// True when `value` names a constant: its name, or a field of it read by
+/// projections. A type names such a value by its name (`lang.md` 2.10).
+pub(crate) fn names_constant(kernel: &mut Kernel, value: &Value) -> Result<bool, Refusal> {
+    let ValueKind::Global(id, spine) = value.kind() else {
+        return Ok(false);
+    };
+    if !spine.iter().all(|elim| matches!(elim, Elim::Proj(_))) {
+        return Ok(false);
+    }
+    let defined = kernel
+        .signature
+        .global(*id)
+        .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.body.is_some());
+    Ok(defined && constant_type(kernel, *id)?.is_some())
 }
 
 /// A call of a transparent `Fix`, unfolded once with the `Fix` itself in the
