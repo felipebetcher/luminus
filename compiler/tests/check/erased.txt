@@ -102,6 +102,7 @@ std/prelude.lus
   NoSize: erased
   Array: not erased
   Content: erased
+  array_len: not erased
   ScalarRep: erased
   Rep: erased
   rep: erased
