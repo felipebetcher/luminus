@@ -134,3 +134,56 @@ the entry. Where the split into claims is unclear, the reading is given.
 - **left.md:65**, the 25 `TODO` and `FIXME` comments in
   `model/theories/gpfsl/`: upstream's, kept as gpfsl wrote them, and said
   so in `model/README.md` ("What was copied").
+
+## State at the pause
+
+Branch `classes-atkt1t-cf59qc`. Everything below is on it.
+
+**Closed:**
+- The 33 claims of "not settled" and kernel #287's two claims: above.
+  Each defect is sent and closed on the trunk.
+- `left.md:83` (a number counts bytes) and `left.md:65` (the TODOs of
+  gpfsl are upstream's): on the trunk at 8209da63.
+- The test audit of group D, fed to walk #242 for its batch 2 and not yet
+  on the trunk:
+  - `lus_decide`: 43fe368c, 172 → 139 tests, coverage unchanged at 93.67%.
+  - `lus_core`: 145d9d34, 1,269 → 1,161 tests, coverage 88.77% → 88.76%,
+    which is exactly the dead code removed.
+  - The clock tests: 172f8939 (strict counts steps) and 9f9902c4 (omega
+    bounds its work by 4·n³).
+
+**In progress:**
+- **The test audit of `lus_kernel`:** not started in substance. Its run
+  was cut at the baseline coverage, and no file was changed.
+  - Base it on the trunk at 4483c6c2 or later, where the split of
+    `mutants.rs` is a `harness = false` target.
+  - Leave these files, which other sessions change: `src/value.rs` and
+    `src/eval.rs` (kernel #287); `tests/source.rs` and
+    `tests/computed.rs` (data #241); `tests/mutants.rs`;
+    `tests/tracked_fields.rs`, `agree.rs`, `const_steps.rs`,
+    `open_branches.rs`, `lengths_given.rs`, `array_lists.rs`,
+    `key_places.rs` (#287); `tests/nested_invariants.rs` (#289); and the
+    `every_why` test module of `src/lib.rs`.
+  - A kernel test that repeats a core test stays.
+  - Also to look at, without editing: `computed.rs`
+    `a_vec_grows_and_is_read_in_the_checker` (39 s). Would a smaller vector
+    keep what it checks?
+- **`left.md:71`, any tracked content in an invariant:** `wip` at abb25d81,
+  merged in 80971f3e. The model does not build with it.
+  - `invariants/tokens.v` has a code for each type former of `types.v`:
+    word, integer, byte, ref, option_ref, unaligned, array, record over a
+    list of field codes, erased, token and whole token.
+  - Left: move the users of the codes over (the generic sections, the
+    signature of soundness, `CAny` in `std/invariant.v`, `std/moves.v`,
+    `std/atomic.v`, `threads/*`, `atomics/*`), prove the laws of each new
+    code, check that the stratification stays sound, update
+    `model/README.md` "What it gives up", and run the full build with every
+    `Print Assumptions` closed.
+
+**Next:**
+- **`left.md:70`, RC11's `seq_cst`:** state RC11's order in the model and
+  prove the weaker statement of `.Sequential`. Then tell backend #243 that
+  the full barrier after a `.Sequential` store on arm64 can go: the
+  standard mapping is `stlr` with no extra `dmb`.
+- **The model's counts:** 229 externs, 177 assumed, all "same". Keep them
+  in step with `std/` after each merge of the trunk.
