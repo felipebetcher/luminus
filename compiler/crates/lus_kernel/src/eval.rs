@@ -572,7 +572,7 @@ pub fn apply(
 fn is_bare_action(kernel: &Kernel, value: &Value) -> bool {
     matches!(
         value.kind(),
-        ValueKind::Global(id, spine) if spine.is_empty() && kernel.signature.is_action(*id)
+        ValueKind::Global(id, spine) if spine.is_empty() && kernel.is_action(*id)
     )
 }
 
@@ -1295,7 +1295,7 @@ pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
 /// definition that has one and is no action, whose call is no term (rule 6
 /// of `lang.md` 1.3).
 pub fn unfoldable(kernel: &Kernel, id: GlobalId) -> bool {
-    !kernel.signature.is_action(id)
+    !kernel.is_action(id)
         && kernel.signature.global(id).is_some_and(|decl| {
             decl.kind == GlobalKind::Def
                 && decl.unfold == Unfold::Transparent
@@ -1472,7 +1472,7 @@ fn unfold_global(
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
-    if kernel.signature.is_action(id) {
+    if kernel.is_action(id) {
         return Ok(None);
     }
     let Some(decl) = kernel.signature.global(id) else {

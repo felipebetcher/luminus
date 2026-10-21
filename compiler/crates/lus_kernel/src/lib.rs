@@ -345,6 +345,9 @@ pub struct Kernel<'a> {
     /// value stands for every mention, and what `whnf` found of it is found
     /// once for the whole run.
     pub(crate) global_values: Vec<Option<value::Value>>,
+    /// Whether each global is an action, by its index: the signature's
+    /// table, which never changes, read at every call evaluation meets.
+    actions: Vec<bool>,
     /// How many terms of the checker's evidence are being typed around the
     /// term at hand: the proof of the length of a list given for an array,
     /// and the hypotheses a decided hole holds. A decided hole mentions what
@@ -421,6 +424,9 @@ impl<'a> Kernel<'a> {
             loop_bodies: BTreeMap::new(),
             declared_types: BTreeMap::new(),
             global_values: Vec::new(),
+            actions: (0..signature.global_count())
+                .map(|at| signature.is_action(GlobalId::new(at)))
+                .collect(),
             in_evidence: 0,
             sorts_asked: BTreeMap::new(),
             some_value: &no_name,
@@ -437,6 +443,12 @@ impl<'a> Kernel<'a> {
     /// kernel was told. A kernel made by [`Kernel::new`] was told none.
     pub fn is_main(&self, id: GlobalId) -> bool {
         self.mains.contains(&id)
+    }
+
+    /// True when the global `id` is an action: a call of it is no term
+    /// (rule 6 of `lang.md` 1.3).
+    pub fn is_action(&self, id: GlobalId) -> bool {
+        self.actions.get(id.index() as usize) == Some(&true)
     }
 
     /// A refusal of the global being checked, at `origin`.
