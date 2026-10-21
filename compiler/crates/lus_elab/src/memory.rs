@@ -2763,15 +2763,12 @@ pub fn write_statement(
                     None => None,
                 };
                 let content = held.and_then(|args| args.get(2).cloned());
-                // A cell whose bytes are held is written over them: a
-                // write reads no byte, so they are forgotten, whatever they
-                // are (`lang.md` 4.6).
-                let over_bytes = match (&content, builtins.bytes_of) {
-                    (None, Some(bytes_of)) => {
-                        let raw = applied(ctx, bytes_of, vec![place.cell.clone(), at.clone()])?;
-                        crate::tokens::token_at(ctx, access, &raw, origin)?.is_some()
-                    }
-                    _ => false,
+                // A cell whose bytes are held, whole or as pieces, is
+                // written over them: a write reads no byte, so they are
+                // forgotten, whatever they are (`lang.md` 4.6).
+                let over_bytes = match &content {
+                    None => crate::moves::bytes_held(ctx, &place.cell, &at)?,
+                    Some(_) => false,
                 };
                 let empty = match &content {
                     Some(content) => is_uninit(ctx, content)?,
