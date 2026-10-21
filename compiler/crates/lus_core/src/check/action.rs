@@ -48,7 +48,7 @@ use crate::children::{branch_fields, children, running_parts};
 use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::project_at;
-use crate::eval::{Code, Cx, code_given, eval_at, force_at, gives_a_new_value};
+use crate::eval::{Code, Cx, code_given_written, eval_at, force_at, gives_a_new_value};
 use crate::ids::{Class, FixId, GlobalId, Lvl, Name, Origin, TermId};
 use crate::signature::{GlobalKind, Signature};
 use crate::store::TermStore;
@@ -658,11 +658,9 @@ impl Scan<'_> {
                 if self.cx.signature().is_action(id) {
                     return Ok(found);
                 }
-                let mut values = Vec::new();
-                for arg in self.cx.store().terms(args).to_vec() {
-                    values.push(eval_at(self.cx, &self.env, arg, rec)?);
-                }
-                Ok(match code_given(self.cx, id, &values, rec)? {
+                let args = self.cx.store().terms(args).to_vec();
+                let code = code_given_written(self.cx, id, &self.env, &args, rec)?;
+                Ok(match code {
                     Code::Closed => None,
                     Code::Action | Code::Open => found,
                 })
@@ -675,10 +673,6 @@ impl Scan<'_> {
                 // A field of an instance is the definition it holds there.
                 let callee = eval_at(self.cx, &self.env, fun, rec)?;
                 if let Some(id) = crate::eval::callee_global(self.cx, callee.clone(), rec)? {
-                    let mut values = Vec::new();
-                    for arg in self.cx.store().terms(args).to_vec() {
-                        values.push(eval_at(self.cx, &self.env, arg, rec)?);
-                    }
                     let found = Some(NoTerm {
                         origin,
                         callee: Some(id),
@@ -686,7 +680,9 @@ impl Scan<'_> {
                     if self.cx.signature().is_action(id) {
                         return Ok(found);
                     }
-                    return Ok(match code_given(self.cx, id, &values, rec)? {
+                    let args = self.cx.store().terms(args).to_vec();
+                    let code = code_given_written(self.cx, id, &self.env, &args, rec)?;
+                    return Ok(match code {
                         Code::Closed => None,
                         Code::Action | Code::Open => found,
                     });
