@@ -100,26 +100,26 @@ the entry. Where the split into claims is unclear, the reading is given.
   `a_deep_value_is_dropped_without_a_deep_stack` and
   `a_long_environment_is_dropped_without_a_deep_stack`.
 
-## Real defects, sent to the lead that owns the file
+## Real defects, sent to the lead that owns the file, now closed
 
-- **L514d**, to backend #243: a call that is no term is not bound in front
-  when a member's forward declaration comes before the late action's;
-  LUS9003, and passes with the two declarations swapped.
-  `lus_elab/src/top.rs`, `note_late_action`.
+- **L514d**, to backend #243: a call that is no term was not bound in
+  front when a member's forward declaration came before the late
+  action's. Closed by 0aaaef3c, on the trunk at aac7ae31.
 
-## Found on the way, sent
+## Found on the way, sent, now closed
 
-- To elab #239: a hole inside a value given to an erased binder is LUS2021
-  (`call.rs`, `runtime_holes`).
-- To backend #243: the address of an erased field of a cell is LUS9003, not
-  LUS2038.
-- From kernel #287's two claims, settled here:
-  - to backend #243: the length of an erased array is not known without
-    `std.memory` loaded. `lang.md` 2.10 against 2.9: a rule to decide,
-    with the proposal to move `array_len` to the prelude.
-  - to backend #243: `array_as_content` reads the written mark, not the
-    held class (LUS2001 on `Eq(contents(..), x)`).
-  - to backend #243: a local array in an erased function is made a cell
-    (LUS4018).
-  - to elab #239: a cast argument for an erased array binder leaves a
-    length-proof unknown (LUS2002).
+- To elab #239: a hole inside a value given to an erased binder was
+  LUS2021. Closed by 218b870c, on the trunk at eb988cf1.
+- To backend #243: the address of an erased field of a cell was LUS9003,
+  not LUS2038. Closed by 4939a399, fixture `the_address_of_an_erased_field`.
+- From kernel #287's two claims:
+  - to backend #243: the length of an erased array was not known without
+    `std.memory` loaded. `array_len` is in the prelude now, with `Array`:
+    903f0ad7, rule in `lang.md` 2.10 and `rationale.md` 2.10.
+  - to backend #243: `array_as_content` read the written mark, not the
+    held class, and a local array in an erased function was made a cell.
+    Both closed by a7d934d0, which also fixes the message of
+    `has_the_length`.
+  - to elab #239: a cast argument for an erased array binder left a
+    length-proof unknown. Closed by 26af3e56 (made cheaper by 658259ea),
+    on the trunk at eb988cf1.
