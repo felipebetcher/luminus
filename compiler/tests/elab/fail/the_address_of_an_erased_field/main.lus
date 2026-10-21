@@ -1,0 +1,24 @@
+// An erased field occupies no cell: a path to it is a projection of the
+// content, and it has no address (lang.md 2.10). Its `.ref` is LUS2038, of a
+// local and through an address alike. The field in the program has one.
+
+(Host, exit) = std.effects;
+(Ref, Access) = std.memory;
+
+Boxed = type { Boxed(x: u64, h: 0 u64) };
+
+through = function (at: Ref(Boxed), held: 0 Boxed, read: Access(at, held, part = _)) -> (read) {
+    q = at.h.ref;   //~ ERROR LUS2038
+};
+
+kept = function (at: Ref(Boxed), held: 0 Boxed, read: Access(at, held, part = _))
+    -> (got: u64, read) {
+    q = at.x.ref;
+    (got = q.deref)
+};
+
+main = function (host: Host) -> (host) {
+    cell: Boxed = .Boxed(x = 1, h = 2);
+    q = cell.h.ref;   //~ ERROR LUS2038
+    exit(status = 0);
+};

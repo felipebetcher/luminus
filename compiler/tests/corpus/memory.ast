@@ -1018,35 +1018,6 @@
                   (name at))
                 (arg
                   (name value))))))))))
-(extern (pub) array_len
-  (type
-    (function
-      (binder T
-        (type
-          (mark 1
-            (type))))
-      (binder n
-        (type
-          (name Nat)))
-      (binder a
-        (type
-          (mark 0
-            (call
-              (name Array)
-              (arg
-                (name T))
-              (arg
-                (name n))))))
-      (result
-        (call
-          (name Eq)
-          (arg
-            (call
-              (name length)
-              (arg
-                (name a))))
-          (arg
-            (name n)))))))
 (extern (pub) read_at
   (type
     (function

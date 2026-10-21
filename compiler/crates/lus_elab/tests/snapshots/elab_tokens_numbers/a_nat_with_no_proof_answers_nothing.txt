@@ -1,0 +1,7 @@
+error[LUS4018]: there is no access here: no `Tok(b)` is in scope for `tok`
+  --> main.lus:12:5
+   |
+12 |     take(n = b)
+   |     ^^^^^^^^^^^
+   = binder: tok
+   = request: Tok(b)

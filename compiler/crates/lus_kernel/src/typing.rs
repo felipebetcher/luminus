@@ -713,6 +713,22 @@ fn check_in(
     if cells::array_value(kernel, cx, term, expected)? {
         return Ok(());
     }
+    // A `const` where an array is expected: its term is checked against the
+    // array, so a list literal there fits by its length, as a list does
+    // (`lang.md` 2.10, 2.15).
+    if let Some(Term::Const(written, form)) = kernel.store.term(term)
+        && matches!(whnf(kernel, expected)?.kind(), ValueKind::Array(..))
+    {
+        let at = place(kernel, term);
+        check(
+            kernel,
+            &cx.with_position(Position::Runtime),
+            written,
+            expected,
+        )?;
+        const_at(kernel, cx, written, form, expected.clone(), at)?;
+        return Ok(());
+    }
     // A built-in form that gives a tuple of tokens, or the address of a
     // field, is read against the type its place states.
     if forms::checked(kernel, cx, term, expected, binding)? {
@@ -2198,6 +2214,20 @@ fn const_type(
     // The checker runs the term as the program would, so a call that is no
     // term stands in it (`lang.md` 2.15, rule 6 of 1.3).
     let ty = type_of(kernel, &cx.with_position(Position::Runtime), written)?;
+    const_at(kernel, cx, written, form, ty, at)
+}
+
+/// The rest of [`const_type`], once the term has the type `ty`: the value
+/// form has it too, the term is closed, and the value form is what the term
+/// computes.
+fn const_at(
+    kernel: &mut Kernel,
+    cx: &Context,
+    written: TermId,
+    form: TermId,
+    ty: Value,
+    at: Origin,
+) -> Result<Value, Refusal> {
     check_form(kernel, cx, form, &ty)?;
     if let (Some(Term::Var(term)), Some(Term::Var(carried))) =
         (kernel.store.term(written), kernel.store.term(form))

@@ -102,6 +102,7 @@ table! {
     PreludeNoMask: "prelude" "NoMask" Global => no_mask;
     PreludeDepth: "prelude" "depth" Global => depth;
     PreludeNat: "prelude" "Nat" Type => nat;
+    PreludeArrayLen: "prelude" "array_len" Global => array_len;
     PreludeAdd: "prelude" "add" Global => add;
     PreludeSub: "prelude" "sub" Global => sub;
     PreludeHalf: "prelude" "half" Global => half;
@@ -284,7 +285,6 @@ table! {
     MemoryCheckerHeap: "memory" "checker_heap" Global => checker_heap;
     MemoryCloseCheckerHeap: "memory" "close_checker_heap" Global => close_checker_heap;
     MemoryEqRef: "memory" "eq_ref" Global => eq_ref;
-    MemoryArrayLen: "memory" "array_len" Global => array_len;
     MemoryPart: "memory" "Part" Type => part;
     MemoryPartCtorWhole: "memory" "Whole" Ctor(MemoryPart) => part_whole;
     MemoryPartCtorFrac: "memory" "Frac" Ctor(MemoryPart) => part_frac;

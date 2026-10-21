@@ -626,6 +626,7 @@ fn bindings(
     let Some((&first, rest)) = found.split_first() else {
         return body(ctx);
     };
+    let from = ctx.locals_len();
     if crate::memory::binds(ctx, first) {
         let whole = match expected {
             Some(value) => value.clone(),
@@ -637,7 +638,7 @@ fn bindings(
         return crate::memory::bind(ctx, first, &whole, &mut |ctx| {
             let floor = ctx.request_floor();
             crate::tokens::settle_statement(ctx, floor)?;
-            bindings(ctx, at, rest, (names, root), expected, body)
+            after_one(ctx, from, (at, rest), (names, root), expected, body)
         });
     }
     // A construct bound in front gives its value, and binds what it changed
@@ -646,12 +647,12 @@ fn bindings(
         return crate::block::bound_in_front(ctx, first, &mut |ctx| {
             let floor = ctx.request_floor();
             crate::tokens::settle_statement(ctx, floor)?;
-            bindings(ctx, at, rest, (names, root), expected, body)
+            after_one(ctx, from, (at, rest), (names, root), expected, body)
         });
     }
     if is_read(ctx, at.0, first) {
         return crate::block::read_in_front(ctx, first, &mut |ctx| {
-            bindings(ctx, at, rest, (names, root), expected, body)
+            after_one(ctx, from, (at, rest), (names, root), expected, body)
         });
     }
     let bound = names.filter(|(expr, _)| *expr == first).map(|(_, it)| it);
@@ -679,12 +680,40 @@ fn bindings(
     };
     let inner = match whole {
         Some(whole) => crate::facts::stated(ctx, binding.origin, &whole, &mut |ctx| {
-            bindings(ctx, at, rest, (names, root), expected, body)
+            after_one(ctx, from, (at, rest), (names, root), expected, body)
         })?,
         // An operator gives a number and its equation, and no token.
-        None => bindings(ctx, at, rest, (names, root), expected, body)?,
+        None => after_one(ctx, from, (at, rest), (names, root), expected, body)?,
     };
     wrap(ctx, &binding, inner)
+}
+
+/// The bindings after one in front of the statement, which brought the
+/// locals from `from` on. That one is a statement of its own (`lang.md`
+/// 2.7), so where it gave a token, a move that a later binding asks is
+/// written right after it, where that token is in scope, and not in front
+/// of the whole statement (`lang.md` 4.6). In front of the whole, the mend a
+/// later call asks would undo the cut an earlier call asked, and the two
+/// would be written in turn until the limit of moves. A binding that gave
+/// no token, an address or a number, changes nothing a move reads, so a
+/// move is written in front of it.
+fn after_one(
+    ctx: &mut Ctx,
+    from: usize,
+    (at, rest): ((&Ast, &[ExprId]), &[ExprId]),
+    (names, root): (Option<(ExprId, Ident)>, Root),
+    expected: Option<&Value>,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    match expected {
+        // What follows the last binding is retried already, by the point.
+        Some(expected) if !rest.is_empty() && crate::tokens::holds_any_from(ctx, from) => {
+            crate::moves::retried(ctx, expected, &mut |ctx| {
+                bindings(ctx, at, rest, (names, root), Some(expected), body)
+            })
+        }
+        _ => bindings(ctx, at, rest, (names, root), expected, body),
+    }
 }
 
 /// Whether the statement reads a field of what this call gave that holds no
