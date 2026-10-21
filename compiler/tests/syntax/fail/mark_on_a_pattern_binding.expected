@@ -1,0 +1,24 @@
+error[LUS0001]: syntax error: found `0`, expected a pattern
+ --> compiler/tests/syntax/fail/mark_on_a_pattern_binding.lus:8:5
+  |
+8 |     0 (a) = pair;                            //~ ERROR LUS0001 expected a pattern
+  |     ^
+  = found: `0`
+  = expected: a pattern
+
+error[LUS0001]: syntax error: found `:`, expected `=`
+ --> compiler/tests/syntax/fail/mark_on_a_pattern_binding.lus:9:8
+  |
+9 |     (b): 0 (a: u64, b: u64) = pair;          //~ ERROR LUS0001 expected `=`
+  |        ^
+  = found: `:`
+  = expected: `=`
+
+error[LUS0001]: syntax error: found `else`, expected `;`
+  --> compiler/tests/syntax/fail/mark_on_a_pattern_binding.lus:10:33
+   |
+10 |     kept: 0 Option(u64) = maybe else { };    //~ ERROR LUS0001 expected `;`
+   |                                 ^^^^
+   = found: `else`
+   = expected: `;`
+3 errors

@@ -768,8 +768,6 @@ a rule of the language.
   not a name or a literal; a change that leaves a block with a type that
   names a local of the block;
 - the address of a local bound where no cell is made for it;
-- a write to a place that is not a local, a path, an address or an index;
-- a mark on a pattern binding;
 - a `type` in a block whose terms, once its holes are decided, still name
   a local of the scope directly where the former has a parameter for it;
 - a request for a token whose address is a `match` on a value that is no
