@@ -1,0 +1,18 @@
+// `apart` of the result is left out by the body, so it is a hole at the
+// exit, and the exit gives back the two accesses whose addresses it names.
+// The pair is stated in front of the exit, before the result takes them, and
+// its fact decides the hole (lang.md 4.6).
+
+(Host, exit) = std.effects;
+(Ref, Access) = std.memory;
+
+both = function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64,
+                 left: Access(a, x), right: Access(b, y)) -> (left, right, apart: Not(Eq(a, b))) {
+};
+
+main = function (host: Host) -> (host) {
+    one: u64 = 1;
+    two: u64 = 2;
+    both(a = one.ref, b = two.ref);
+    exit(status = 0);
+};

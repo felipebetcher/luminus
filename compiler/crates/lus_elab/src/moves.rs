@@ -5136,6 +5136,37 @@ pub fn bytes_under(ctx: &Ctx, at: &Value) -> Elab<Option<Value>> {
     Ok(address_under(ctx, value_at, at)?.map(|(_, raw)| raw))
 }
 
+/// Whether an access in scope is to the bytes of the cell of `cell` at
+/// `at`, whole or as pieces: an access in the array at `bytes_of(at)`, or,
+/// where `at` is `value_at(raw)`, in the array that `raw` is or is a range
+/// of (`lang.md` 4.6). A write over such bytes reads none of them.
+pub fn bytes_held(ctx: &mut Ctx, cell: &Value, at: &Value) -> Elab<bool> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(bytes_of)) = (builtins.access, builtins.bytes_of) else {
+        return Ok(false);
+    };
+    let bytes = applied(ctx, bytes_of, vec![cell.clone(), at.clone()])?;
+    let mut roots = vec![inside(ctx, &bytes)?.root];
+    if let Some(raw) = bytes_under(ctx, at)? {
+        roots.push(inside(ctx, &raw)?.root);
+    }
+    for token in crate::tokens::unspent(ctx)? {
+        let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
+            continue;
+        };
+        let Some(address) = args.get(1) else {
+            continue;
+        };
+        let root = inside(ctx, address)?.root;
+        for one in &roots {
+            if crate::call::converts_as_is(ctx, &root, one)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// The move that answers a request between a cell and its bytes
 /// (`lang.md` 4.6). A request at `bytes_of(at)`, or at a range or a cell of
 /// it, takes the access to the cell at `at` as the access to its bytes. A

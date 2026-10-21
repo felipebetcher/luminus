@@ -291,6 +291,8 @@ roles Array(T positional, n positional)
 Content erased : function (T: Type) -> Type
 roles Content(T positional)
 Content = function (T: Type) { Content(T); }
+extern array_len : function (T: 1 Type, n: Nat, a: 0 Array(T, n)) -> Eq(Nat, length(Content(T), a), n)
+roles array_len(T implicit, n implicit, a positional)
 ScalarRep erased : function (kind: Scalar) -> Type
 roles ScalarRep(kind positional)
 ScalarRep = function (kind: Scalar) { match kind as _ return Type { Number(_) with (_'1: 0 Eq(Scalar, kind, Number(_))) => List(Byte), Byte with (_: 0 Eq(Scalar, kind, Byte)) => List(Byte), Address with (_: 0 Eq(Scalar, kind, Address)) => (number: Nat, reach: Nat, word: List(Byte)), Code with (_: 0 Eq(Scalar, kind, Code)) => List(Byte), }; }
