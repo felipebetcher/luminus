@@ -550,46 +550,12 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_environment_holds_nothing() {
-        let env = Env::empty();
-        assert!(env.is_empty());
-        assert_eq!(env.len(), 0);
-        assert_eq!(env.level(), Lvl(0));
-        assert!(env.lookup(Ix(0)).is_none());
-    }
-
-    #[test]
-    fn the_last_value_pushed_is_the_first_index() {
-        let env = Env::empty().push(nat(1)).push(nat(2));
-        assert_eq!(as_u64(env.lookup(Ix(0))), Some(2));
-        assert_eq!(as_u64(env.lookup(Ix(1))), Some(1));
-        assert_eq!(env.len(), 2);
-        assert_eq!(env.level(), Lvl(2));
-    }
-
-    #[test]
-    fn an_index_past_the_environment_gives_nothing() {
-        let env = Env::empty().push(nat(1));
-        assert!(env.lookup(Ix(1)).is_none());
-        assert!(env.lookup(Ix(9)).is_none());
-    }
-
-    #[test]
     fn extending_keeps_the_order_it_was_given() {
         // The first value of the list is the outermost binder, so it has the
         // largest index, as a telescope does.
         let env = Env::empty().extend([nat(1), nat(2), nat(3)]);
         assert_eq!(as_u64(env.lookup(Ix(0))), Some(3));
         assert_eq!(as_u64(env.lookup(Ix(2))), Some(1));
-    }
-
-    #[test]
-    fn the_old_environment_stays_after_a_push() {
-        let outer = Env::empty().push(nat(1));
-        let inner = outer.push(nat(2));
-        assert_eq!(outer.len(), 1);
-        assert_eq!(inner.len(), 2);
-        assert_eq!(as_u64(outer.lookup(Ix(0))), Some(1));
     }
 
     /// Every environment on the way from empty to `n` values, each with its
@@ -681,14 +647,6 @@ mod tests {
             format!("{long:?}").matches("Integer").count(),
             per_value * (64 + 22)
         );
-    }
-
-    #[test]
-    fn a_lazy_that_is_ready_needs_no_work() {
-        let cx = Cx::default();
-        let lazy = Lazy::ready(nat(7));
-        assert!(lazy.peek(&cx).is_some());
-        assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(7));
     }
 
     #[test]

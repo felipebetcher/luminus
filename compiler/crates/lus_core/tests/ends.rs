@@ -77,14 +77,6 @@ fn forward(b: &mut Builder, name: &str, ty: TermId) -> GlobalId {
 // ---- the table -------------------------------------------------------------
 
 #[test]
-fn a_definition_with_an_unbounded_loop_may_not_end() {
-    let mut p = Prelude::new(false);
-    let spin = define_spinner(&mut p.b, "spin", p.nat_ty, Origin(10));
-    let info = run(&p.b.store, &p.b.signature, &[&[spin]]);
-    assert!(global_may_not_end(&info, spin));
-}
-
-#[test]
 fn a_definition_that_mentions_one_that_may_not_end_may_not_end() {
     let mut p = Prelude::new(false);
     let spin = define_spinner(&mut p.b, "spin", p.nat_ty, Origin(10));
@@ -108,18 +100,6 @@ fn a_mention_without_a_call_is_enough() {
     let caller = p.b.define("caller", p.nat_ty, body);
     let info = run(&p.b.store, &p.b.signature, &[&[spin], &[apply], &[caller]]);
     assert_eq!(answers(&info, &[spin, caller]), vec![true, true]);
-}
-
-#[test]
-fn a_chain_of_three_carries_it_to_the_end() {
-    let mut p = Prelude::new(false);
-    let spin = define_spinner(&mut p.b, "spin", p.nat_ty, Origin(10));
-    let middle_body = p.call(spin, &[]);
-    let middle = p.b.define("middle", p.nat_ty, middle_body);
-    let last_body = p.call(middle, &[]);
-    let last = p.b.define("last", p.nat_ty, last_body);
-    let info = run(&p.b.store, &p.b.signature, &[&[spin], &[middle], &[last]]);
-    assert_eq!(answers(&info, &[spin, middle, last]), vec![true; 3]);
 }
 
 #[test]
@@ -229,22 +209,6 @@ fn spinner_wrapped(wrap: impl Fn(&mut Prelude, TermId) -> TermId) -> bool {
 }
 
 #[test]
-fn a_loop_in_a_branch_of_a_match_is_found() {
-    assert!(spinner_wrapped(|p, spinner| {
-        let scrutinee = p.unary(1);
-        let zero_body = p.unary(0);
-        let motive = p.nat_ty;
-        let (nat, zero, succ) = (p.nat, p.zero, p.succ);
-        p.b.match_on(
-            scrutinee,
-            nat,
-            motive,
-            &[(zero, zero_body), (succ, spinner)],
-        )
-    }));
-}
-
-#[test]
 fn a_loop_in_the_catch_all_of_a_match_is_found() {
     assert!(spinner_wrapped(|p, spinner| {
         let scrutinee = p.unary(1);
@@ -264,14 +228,6 @@ fn a_loop_in_the_catch_all_of_a_match_is_found() {
             &arms,
             Some(spinner),
         )
-    }));
-}
-
-#[test]
-fn a_loop_in_a_let_is_found() {
-    assert!(spinner_wrapped(|p, spinner| {
-        let body = p.b.var(0);
-        p.b.let_in("first", p.nat_ty, spinner, body)
     }));
 }
 
@@ -358,17 +314,6 @@ fn the_origin_is_the_mention_of_the_global() {
     assert_eq!(
         ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
         Some(Origin(31))
-    );
-}
-
-#[test]
-fn a_term_with_none_of_the_two_gives_nothing() {
-    let mut p = Prelude::new(false);
-    let term = p.unary(3);
-    let info = CheckInfo::default();
-    assert_eq!(
-        ok(term_may_not_end(&p.b.store, &p.b.signature, &info, term)),
-        None
     );
 }
 

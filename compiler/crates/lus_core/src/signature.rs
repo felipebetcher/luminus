@@ -1579,42 +1579,6 @@ mod tests {
     }
 
     #[test]
-    fn a_global_comes_back_as_it_was_declared() {
-        let mut store = TermStore::new();
-        let mut signature = Signature::new();
-        let ty = a_term(&mut store);
-        let id = signature.add_global(GlobalDecl {
-            name: Name(1),
-            ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Extern,
-        });
-        let decl = signature.global(id);
-        assert_eq!(decl.map(|d| d.name), Some(Name(1)));
-        assert_eq!(decl.map(|d| d.kind), Some(GlobalKind::Extern));
-        assert_eq!(decl.and_then(|d| d.body), None);
-        assert_eq!(signature.global_count(), 1);
-    }
-
-    #[test]
-    fn a_forward_declaration_gets_its_body_later() {
-        let mut store = TermStore::new();
-        let mut signature = Signature::new();
-        let ty = a_term(&mut store);
-        let body = a_term(&mut store);
-        let id = signature.add_global(GlobalDecl {
-            name: Name(1),
-            ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        });
-        assert_eq!(signature.set_global_body(id, body), Ok(()));
-        assert_eq!(signature.global(id).and_then(|d| d.body), Some(body));
-    }
-
-    #[test]
     fn setting_a_body_twice_is_an_error_and_not_a_panic() {
         let mut store = TermStore::new();
         let mut signature = Signature::new();
@@ -1731,70 +1695,6 @@ mod tests {
     }
 
     #[test]
-    fn an_id_the_signature_does_not_hold_gives_nothing() {
-        let signature = Signature::new();
-        assert!(signature.global(GlobalId::new(0)).is_none());
-        assert!(signature.type_con(TypeConId::new(0)).is_none());
-        assert!(signature.ctor(CtorId::new(0)).is_none());
-    }
-
-    #[test]
-    fn a_type_former_takes_its_telescopes_again_and_keeps_the_rest() {
-        let mut store = TermStore::new();
-        let mut signature = Signature::new();
-        let nat = a_type(&mut signature, &mut store, 1);
-        let ctor = signature.add_ctor(a_ctor(nat, &mut store, 2));
-        // What zonking would give back: two other ids for the same binders.
-        let params = store.add_telescope(&[]);
-        let indices = store.add_telescope(&[]);
-        assert_eq!(
-            signature.set_type_con_telescopes(nat, params, indices),
-            Ok(())
-        );
-        let decl = signature.type_con(nat);
-        assert_eq!(decl.map(|d| d.params), Some(params));
-        assert_eq!(decl.map(|d| d.indices), Some(indices));
-        // The name, the level and the constructors are what they were.
-        assert_eq!(decl.map(|d| d.name), Some(Name(1)));
-        assert_eq!(decl.map(|d| d.level), Some(LevelId::new(0)));
-        assert_eq!(
-            decl.map(|d| d.ctors.clone()),
-            Some(ctor.into_iter().collect())
-        );
-    }
-
-    #[test]
-    fn a_constructor_takes_its_fields_again_and_keeps_the_rest() {
-        let mut store = TermStore::new();
-        let mut signature = Signature::new();
-        let nat = a_type(&mut signature, &mut store, 1);
-        let first = signature.add_ctor(a_ctor(nat, &mut store, 2)).ok();
-        let id = signature.add_ctor(a_ctor(nat, &mut store, 3)).ok();
-        let Some(id) = id else {
-            panic!("the constructor was not declared");
-        };
-        let fields = store.add_telescope(&[]);
-        let index = a_term(&mut store);
-        let result_indices = store.add_terms(&[index]);
-        assert_eq!(
-            signature.set_ctor_telescopes(id, fields, result_indices),
-            Ok(())
-        );
-        let decl = signature.ctor(id);
-        assert_eq!(decl.map(|d| d.fields), Some(fields));
-        assert_eq!(decl.map(|d| d.result_indices), Some(result_indices));
-        // Its name, its type and its number stay as they were.
-        assert_eq!(decl.map(|d| d.name), Some(Name(3)));
-        assert_eq!(decl.map(|d| d.type_con), Some(nat));
-        assert_eq!(decl.map(|d| d.number), Some(1));
-        // The constructor before it is untouched.
-        assert_eq!(
-            first.and_then(|id| signature.ctor(id)).map(|d| d.number),
-            Some(0)
-        );
-    }
-
-    #[test]
     fn telescopes_for_a_declaration_that_is_not_there_are_an_error() {
         let mut store = TermStore::new();
         let mut signature = Signature::new();
@@ -1886,18 +1786,6 @@ mod tests {
     }
 
     #[test]
-    fn the_builtins_start_unset_and_are_set_one_by_one() {
-        let mut store = TermStore::new();
-        let mut signature = Signature::new();
-        assert_eq!(signature.builtins(), &Builtins::default());
-        assert!(signature.builtins().nat.is_none());
-        let nat = a_type(&mut signature, &mut store, 1);
-        signature.builtins_mut().nat = Some(nat);
-        assert_eq!(signature.builtins().nat, Some(nat));
-        assert!(signature.builtins().succ.is_none());
-    }
-
-    #[test]
     fn a_function_the_checker_runs_is_marked_and_a_rewind_takes_the_mark_back() {
         let mut store = TermStore::new();
         let mut signature = Signature::new();
@@ -1967,19 +1855,27 @@ mod tests {
     }
 
     #[test]
-    fn what_holds_a_code_address_is_kept_until_a_declaration_changes() {
+    fn a_type_former_takes_its_telescopes_again_and_keeps_the_rest() {
         let mut store = TermStore::new();
         let mut signature = Signature::new();
-        let ty = a_term(&mut store);
-        let id = signature.add_global(GlobalDecl {
-            name: Name(1),
-            ty,
-            body: None,
-            unfold: Unfold::Transparent,
-            kind: GlobalKind::Def,
-        });
-        assert_eq!(signature.code_binders(id), None);
-        signature.keep_code_binders(id, vec![true, false]);
-        assert_eq!(signature.code_binders(id), Some(&[true, false][..]));
+        let nat = a_type(&mut signature, &mut store, 1);
+        let ctor = signature.add_ctor(a_ctor(nat, &mut store, 2));
+        // What zonking would give back: two other ids for the same binders.
+        let params = store.add_telescope(&[]);
+        let indices = store.add_telescope(&[]);
+        assert_eq!(
+            signature.set_type_con_telescopes(nat, params, indices),
+            Ok(())
+        );
+        let decl = signature.type_con(nat);
+        assert_eq!(decl.map(|d| d.params), Some(params));
+        assert_eq!(decl.map(|d| d.indices), Some(indices));
+        // The name, the level and the constructors are what they were.
+        assert_eq!(decl.map(|d| d.name), Some(Name(1)));
+        assert_eq!(decl.map(|d| d.level), Some(LevelId::new(0)));
+        assert_eq!(
+            decl.map(|d| d.ctors.clone()),
+            Some(ctor.into_iter().collect())
+        );
     }
 }

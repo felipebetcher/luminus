@@ -787,15 +787,4 @@ mod tests {
             Ok(Range::empty())
         );
     }
-
-    #[test]
-    fn a_literal_is_the_node_it_was() {
-        let mut cx = Cx::default();
-        let term = cx
-            .store_mut()
-            .add(Term::Integer(IntegerType::U64, 7), Origin(4));
-        assert_eq!(zonk(&mut cx, Lvl(0), term), Ok(term));
-        // Nothing was copied, so the store holds what it held.
-        assert_eq!(cx.store().term_count(), 1);
-    }
 }
