@@ -89,12 +89,6 @@ differ by unfolding, at nesting 12; L832a `branch_scope` repeats
 `ctor_branch`; L837d the placeholder counter; R1844 arguments that grow at
 each nesting.
 
-`lus_backend`: L434a, L434b. `lus_cli`: L624 the `.Error` branch of
-`halves.lus` never runs. `std/`: L171a `ghost.lus` writes only `Variable`;
-L1097b no law ties `to_bytes(pack(x))` to `to_bytes(x)`. Docs: L456h, L19g.
-Model: L521g L859 L861b L868b L875b L891b L898a L898c L898f L911c L976a
-L978a L982 L1143b L1159b.
-
 New: `(out = v)` with `v: 1 u64` is LUS4001; a bare action given to a
 binder that holds code is LUS7001; an erased callee's binder with a
 default that a later binder mentions cannot be left out.

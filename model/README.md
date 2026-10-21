@@ -66,10 +66,10 @@ extern:
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 9 | 1 | | 8 | 8 | | |
 | `effects.lus` | 4 | 2 | | 2 | 2 | | |
-| `bytes.lus` | 25 | 5 | | 20 | 20 | | |
+| `bytes.lus` | 26 | 5 | | 21 | 21 | | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 9 | 8 | | 1 | 1 | | |
-| all | 228 | 51 | 1 | 176 | 176 | | |
+| all | 229 | 51 | 1 | 177 | 177 | | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
