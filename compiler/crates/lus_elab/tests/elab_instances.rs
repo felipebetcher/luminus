@@ -264,6 +264,18 @@ fn an_implicit_binder_with_a_default_is_left_out_and_found() {
     );
 }
 
+/// The same of an erased function: `n` is left out, and `x` fixes it at one
+/// before its default, zero, is looked at, so the call computes to one.
+#[test]
+fn an_implicit_binder_with_a_default_of_an_erased_function_is_found() {
+    passes(
+        "Box = 0 type (n: Nat) { Box };\n\
+         count = function (n: Nat = .Zero, b: Box(n)) -> Nat { n };\n\
+         left_out = function (x: Box(.Succ(.Zero))) -> Box(count(x)) { x };\n\
+         written = function (x: Box(.Succ(.Zero))) -> Box(count(x, n = .Succ(.Zero))) { x };\n",
+    );
+}
+
 /// Where nothing fixes the binder the call gets the default: `free()` gives
 /// a `Mask(.Zero)`.
 #[test]

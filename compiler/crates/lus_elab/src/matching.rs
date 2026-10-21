@@ -2796,7 +2796,7 @@ fn branch_body(
             // the nearer point, so wrapping it again finds nothing.
             let mut body = |ctx: &mut Ctx| check(ctx, expr, expected);
             let mut hoisted =
-                |ctx: &mut Ctx| hoist::point(ctx, &[expr], None, Some(expected), &mut body);
+                |ctx: &mut Ctx| hoist::tail_point(ctx, expr, Some(expected), &mut body);
             let origin = ctx.origin_of_expr(expr);
             let nodes = [lus_syntax::ast::NodeId::Expr(expr)];
             crate::memory::with_cells(ctx, first, &nodes, expr, origin, &mut hoisted)
@@ -3892,17 +3892,19 @@ fn by_position(ctx: &mut Ctx, label: Ident, shown: Shown) -> ElabError {
     )
 }
 
-/// LUS2009: one field given twice.
+/// LUS2020: one field given twice: an entry is written once (`lang.md`
+/// 2.3 and section 8).
 fn given_twice(ctx: &mut Ctx, label: Ident) -> ElabError {
     let text = ctx.text(label.sym).to_string();
     let loc = ctx.loc_of_span(label.span);
     ElabError::of(
         Diagnostic::new(
-            codes::NO_IMPLICIT_PARAMETER,
+            codes::ENTRY_NOT_WRITTEN_AS_ASKED,
             loc,
-            format!("`{text}` is given twice"),
+            format!("`{text}` is given twice: write it once"),
         )
-        .with_data("name", Data::str(text)),
+        .with_data("entry", Data::str(text))
+        .with_data("rule", Data::str("once")),
     )
 }
 

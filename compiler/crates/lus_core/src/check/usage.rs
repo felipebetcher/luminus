@@ -59,6 +59,8 @@
 //! through every call into `typing` and `ends`, so a term nested past
 //! `MAX_DEPTH` is `CoreError::TooDeep` and never a deep stack.
 
+use std::rc::Rc;
+
 use super::action::{binds_a_new_value, call_in_erased};
 use super::atomic::{self, Binder, Call, Function, Runs, Seen, Taken, is_opened};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
@@ -366,10 +368,9 @@ struct Walk<'a> {
     /// A function reads its kind and the class of its result off it;
     /// [`Walk::count`] takes it, so it speaks of that one term only.
     expected: Option<Value>,
-    /// Whether the term counted next stands where a function gives a result
-    /// of class `0`: the body runs, and the value it ends in is erased
-    /// (`lang.md` 1.2). A `Let` and a `match` pass it to their tails.
-    result_erased: bool,
+    /// Whether the term counted next is the value a function ends in, and
+    /// how that value stands. A `Let` and a `match` pass it to their tails.
+    tail: Tail,
     /// Whether the walk stands at the frame mark an `End` takes: the one
     /// place where the frame mark of a cell is used (`lang.md` 2.10).
     ending: bool,
@@ -383,6 +384,11 @@ struct Walk<'a> {
     /// The paths each decided hole read so far names, so that a hole that
     /// stands inside many lambdas is read once (`lang.md` 2.5).
     holes: HolePaths,
+    /// The facts `Objective` each local is or holds, by level, with the
+    /// number its binder was pushed with. They are read off its type alone,
+    /// so they stay good while that binder is in scope. Facts that read a
+    /// definition a branch gave are not kept: the next branch gives others.
+    facts: Vec<Option<(u64, Rc<[Value]>)>>,
 }
 
 impl<'a> Walk<'a> {
@@ -399,11 +405,12 @@ impl<'a> Walk<'a> {
             loops: Vec::new(),
             tracked: false,
             expected: None,
-            result_erased: false,
+            tail: Tail::Inside,
             ending: false,
             seen: Seen::default(),
             in_main: false,
             holes: HolePaths::default(),
+            facts: Vec::new(),
         }
     }
 
@@ -564,12 +571,12 @@ impl<'a> Walk<'a> {
         let next = rec.saturating_add(1);
         let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
         let tail = match node {
-            Term::Let(_) | Term::Match(_) => self.result_erased,
-            _ => std::mem::take(&mut self.result_erased),
+            Term::Let(_) | Term::Match(_) => self.tail,
+            _ => std::mem::take(&mut self.tail),
         };
         // A path given as a result of class `0` is only mentioned.
         let scale = match node {
-            Term::Var(_) | Term::Proj(..) if tail => Class::Zero,
+            Term::Var(_) | Term::Proj(..) if tail == Tail::Erased => Class::Zero,
             _ => scale,
         };
         // A lambda for a tracked function type counts its tokens wherever it
@@ -647,7 +654,7 @@ impl<'a> Walk<'a> {
             Term::App(..) if super::closed::is_static_address(self.cx, term) => Ok(Flow::Normal),
             Term::App(fun, args) => self.app(term, (fun, args), scale, next),
             Term::Tuple(ty, fields) => {
-                self.tuple(ty, fields, scale, next)?;
+                self.tuple(ty, fields, (scale, tail == Tail::Result), next)?;
                 Ok(Flow::Normal)
             }
             Term::Let(id) => self.binding(id, origin, scale, next),
@@ -1527,12 +1534,15 @@ impl<'a> Walk<'a> {
 
     /// A tuple value: its type term is a type, and field `i` stands at the
     /// class it is held at where the tuple is built, at the values the
-    /// fields before it are given.
+    /// fields before it are given. The tuple a function ends in is its
+    /// result, which leaves the function: a field of it in the program
+    /// counts once, as the result does, and the caller holds it at its class
+    /// (`lang.md` 1.2).
     fn tuple(
         &mut self,
         ty: TermId,
         fields: Range<TermId>,
-        scale: Class,
+        (scale, result): (Class, bool),
         rec: u32,
     ) -> Result<(), CoreError> {
         self.erased_position(ty, rec)?;
@@ -1551,7 +1561,10 @@ impl<'a> Walk<'a> {
         }
         let opened = open_telescope(self.cx, &closure, &values, rec)?;
         for (field, binder) in written.iter().zip(&opened) {
-            let position = self.field_position(scale, binder.written, &binder.ty)?;
+            let position = match self.field_position(scale, binder.written, &binder.ty)? {
+                Class::Many if result => scale,
+                position => position,
+            };
             self.count_as(*field, position, &binder.ty, rec)?;
         }
         Ok(())
@@ -1587,7 +1600,7 @@ impl<'a> Walk<'a> {
         scale: Class,
         rec: u32,
     ) -> Result<Flow, CoreError> {
-        let tail = std::mem::take(&mut self.result_erased);
+        let tail = std::mem::take(&mut self.tail);
         let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
         self.erased_position_at(data.ty, origin, rec)?;
         let env = self.locals.env().clone();
@@ -1674,7 +1687,7 @@ impl<'a> Walk<'a> {
         );
         let outside = self.in_main;
         self.in_main = outside || binds_root;
-        self.result_erased = tail;
+        self.tail = tail;
         let flow = self.count(data.body, scale, rec)?;
         // A binding the rest of the block never reaches is dropped in a body
         // control never gets past, which `lang.md` 2.6 excuses.
@@ -2077,7 +2090,10 @@ impl<'a> Walk<'a> {
             self.see_function(body, here, (result.as_ref(), origin), rec)?;
         }
         let position = self.result_position(result.as_ref())?;
-        self.result_erased = self.erased_result(result.as_ref())?;
+        self.tail = match self.erased_result(result.as_ref())? {
+            true => Tail::Erased,
+            false => Tail::Result,
+        };
         let flow = match &result {
             Some(result) => self.count_as(body, position, result, rec)?,
             None => self.count(body, position, rec)?,
@@ -2114,17 +2130,20 @@ impl<'a> Walk<'a> {
         origin: Origin,
         rec: u32,
     ) -> Result<(), CoreError> {
-        let under = self.binder_facts(telescope, (here, past), origin, rec)?;
-        self.facts_mentioned((under, body), (here, past), origin, rec)
+        let mut known = None;
+        let under = self.binder_facts(telescope, (here, past), origin, &mut known, rec)?;
+        self.facts_mentioned((under, body), (here, past), origin, &mut known, rec)
     }
 
     /// The same for the types of the binders of a telescope, each under the
     /// binders before it. It gives how many binders the telescope has.
+    /// `known` is the facts `Objective` in scope, read once for the scope.
     fn binder_facts(
         &mut self,
         telescope: TelescopeId,
         (here, past): (usize, u32),
         origin: Origin,
+        known: &mut Option<Vec<Value>>,
         rec: u32,
     ) -> Result<u32, CoreError> {
         let binders = self
@@ -2134,7 +2153,7 @@ impl<'a> Walk<'a> {
             .ok_or(CoreError::BadId)?
             .to_vec();
         for (before, binder) in (0u32..).zip(&binders) {
-            self.facts_mentioned((before, binder.ty), (here, past), origin, rec)?;
+            self.facts_mentioned((before, binder.ty), (here, past), origin, known, rec)?;
         }
         Ok(count(binders.len()))
     }
@@ -2148,10 +2167,11 @@ impl<'a> Walk<'a> {
         origin: Origin,
         rec: u32,
     ) -> Result<(), CoreError> {
-        let under = self.binder_facts(data.telescope, (here, 0), origin, rec)?;
-        self.facts_mentioned((under, data.result), (here, 0), origin, rec)?;
+        let mut known = None;
+        let under = self.binder_facts(data.telescope, (here, 0), origin, &mut known, rec)?;
+        self.facts_mentioned((under, data.result), (here, 0), origin, &mut known, rec)?;
         let body = (under.saturating_add(1), data.body);
-        self.facts_mentioned(body, (here, 0), origin, rec)
+        self.facts_mentioned(body, (here, 0), origin, &mut known, rec)
     }
 
     /// The same for a body that stands under `under` binders of its own.
@@ -2160,6 +2180,7 @@ impl<'a> Walk<'a> {
         (under, body): (u32, TermId),
         (here, past): (usize, u32),
         origin: Origin,
+        known: &mut Option<Vec<Value>>,
         rec: u32,
     ) -> Result<(), CoreError> {
         for ((ix, path), at) in mentions_outside(self.cx, body, under, &mut self.holes)? {
@@ -2179,14 +2200,19 @@ impl<'a> Walk<'a> {
             // A path names its field and not all of the variable (`lang.md`
             // 2.10): what is captured is that field, of its type.
             let (ty, fields) = self.path_type(Lvl(count(level)), ty, &path, rec)?;
-            let known = self.objective_facts(rec)?;
+            // The facts in scope are the same for every mention: they are
+            // read once, at the first mention whose type asks for them.
+            let known = match known {
+                Some(known) => known,
+                None => known.insert(self.objective_facts(rec)?),
+            };
             // The type is read whatever its class (`lang.md` 2.5): a
             // `(n: u64, seen: In(v))` holds a fact of one thread as an
             // `In(v)` does.
             let found = {
                 let lookup = |level: Lvl| self.locals.ty(level).cloned();
                 let seen = class::Locals::Lookup(self.locals.depth(), &lookup);
-                objective_captured(self.cx, self.levels, seen, &ty, &known)?
+                objective_captured(self.cx, self.levels, seen, &ty, known)?
             };
             let (decided, part) = match found {
                 Objective::Yes => continue,
@@ -2437,12 +2463,39 @@ impl<'a> Walk<'a> {
     fn objective_facts(&mut self, rec: u32) -> Result<Vec<Value>, CoreError> {
         let mut known = Vec::new();
         for level in 0..self.locals.depth().0 {
-            let Some(ty) = self.locals.ty(Lvl(level)).cloned() else {
-                continue;
-            };
-            self.objective_facts_of(&Value::var(Lvl(level)), &ty, 0, &mut known, rec)?;
+            known.extend(self.facts_of_local(Lvl(level), rec)?.iter().cloned());
         }
         Ok(known)
+    }
+
+    /// The facts `Objective` the local at a level is or holds, read once
+    /// for as long as its binder stays in scope.
+    fn facts_of_local(&mut self, level: Lvl, rec: u32) -> Result<Rc<[Value]>, CoreError> {
+        let (Some(stamp), Some(ty)) = (self.locals.stamp(level), self.locals.ty(level).cloned())
+        else {
+            return Ok(Rc::from([]));
+        };
+        let at = level.0 as usize;
+        if let Some(Some((kept, facts))) = self.facts.get(at)
+            && *kept == stamp
+        {
+            return Ok(facts.clone());
+        }
+        let reads = self.cx.def_reads();
+        let mut found = Vec::new();
+        self.objective_facts_of(&Value::var(level), &ty, 0, &mut found, rec)?;
+        let facts: Rc<[Value]> = Rc::from(found);
+        // What read a definition in force holds under those definitions
+        // only, and is read again next time.
+        if self.cx.def_reads() == reads {
+            if self.facts.len() <= at {
+                self.facts.resize(at.saturating_add(1), None);
+            }
+            if let Some(slot) = self.facts.get_mut(at) {
+                *slot = Some((stamp, facts.clone()));
+            }
+        }
+        Ok(facts)
     }
 
     /// The facts `Objective` that the value `base` of type `ty` is or holds
@@ -2749,6 +2802,9 @@ impl<'a> Walk<'a> {
         if data.kind == FixKind::Loop {
             self.loops.push((here, Vec::new()));
         }
+        // A loop is a function too, and what it exits with is its result
+        // (`lang.md` 2.14).
+        self.tail = Tail::Result;
         let counted = self.count(data.body, position, rec);
         let waiting = match data.kind {
             FixKind::Loop => self.loops.pop().map(|(_, waiting)| waiting),
@@ -2794,7 +2850,7 @@ impl<'a> Walk<'a> {
         scale: Class,
         rec: u32,
     ) -> Result<Flow, CoreError> {
-        let tail = std::mem::take(&mut self.result_erased);
+        let tail = std::mem::take(&mut self.tail);
         let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
         // The motive stands under one binder, the scrutinee, and is read
         // there: a call in it is evaluated under that binder.
@@ -2830,7 +2886,7 @@ impl<'a> Walk<'a> {
     fn branches(
         &mut self,
         data: &MatchData,
-        (path, class, tail): (&Path, Class, bool),
+        (path, class, tail): (&Path, Class, Tail),
         origin: Origin,
         scale: Class,
         rec: u32,
@@ -2938,7 +2994,7 @@ impl<'a> Walk<'a> {
             // scrutinee (`lang.md` 2.6).
             let stands = self.origin_of(default);
             let saved = self.take_trees(width);
-            self.result_erased = tail;
+            self.tail = tail;
             let flow = self.count(default, scale, rec)?;
             if flow == Flow::Neutral {
                 self.seen.stops.insert(default);
@@ -3038,7 +3094,7 @@ impl<'a> Walk<'a> {
             };
             self.add_use(taking.path, position, rec)?;
         }
-        self.result_erased = taking.tail;
+        self.tail = taking.tail;
         let flow = self.count(branch.body, scale, rec)?;
         for at in width..self.slots.len() {
             let class = self
@@ -3122,6 +3178,21 @@ impl<'a> Walk<'a> {
 /// function mentions it.
 type Capture = (usize, Origin);
 
+/// Where a term stands against the result of the function around it
+/// (`lang.md` 1.2).
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum Tail {
+    /// Anywhere but the value the function ends in.
+    #[default]
+    Inside,
+    /// The value the function ends in. A tuple there is the result, whose
+    /// fields stand where the result stands.
+    Result,
+    /// The value a function that runs ends in when its result is of class
+    /// `0`: the body runs, and that value is erased.
+    Erased,
+}
+
 /// What a branch needs to know about the value it takes apart.
 struct Taking<'p> {
     /// The scrutinee.
@@ -3133,8 +3204,8 @@ struct Taking<'p> {
     reads: bool,
     /// Where the `match` stands.
     origin: Origin,
-    /// Whether the `match` gives a result of class `0` of its function.
-    tail: bool,
+    /// Whether the `match` is the value its function ends in.
+    tail: Tail,
 }
 
 /// Whether at most one constructor fits the type of a scrutinee, which is

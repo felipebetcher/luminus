@@ -218,6 +218,7 @@ fn lower_walk(
     externs.set_target(target);
     let mut leaves = Leaves::new();
     leaves.declare_types(cx);
+    leaves.set_target(target);
     let first = main.or_else(|| roots.first().copied());
     let mut lowering = Lowering {
         cx,
@@ -2412,7 +2413,7 @@ impl<'a> Lowering<'a> {
             },
             // Nothing could compute it, so it runs as written (`lang.md`
             // 2.15); and what runs computes the same value.
-            Err(Stop::Stuck(_) | Stop::CutShort) => Ok(None),
+            Err(Stop::Stuck(_) | Stop::CutShort(_)) => Ok(None),
             Err(Stop::Core(error)) => Err(fail(error)),
         }
     }

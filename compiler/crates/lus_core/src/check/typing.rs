@@ -23,6 +23,7 @@
 //! `CoreError::Malformed` or `BadId`, and never a panic.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use std::rc::Rc;
 
@@ -59,6 +60,17 @@ struct Entry {
     /// The environment as it was before this binder. Leaving a scope puts it
     /// back, which costs one pointer copy.
     env_before: Env,
+    /// The number of this push, which no other push of any scope takes.
+    stamp: u64,
+}
+
+/// The number the next binder pushed takes. It only ever goes up, so two
+/// binders that stood at one level at two times have two numbers.
+static NEXT_STAMP: AtomicU64 = AtomicU64::new(0);
+
+/// A number no binder pushed so far has.
+fn next_stamp() -> u64 {
+    NEXT_STAMP.fetch_add(1, Ordering::Relaxed)
 }
 
 /// The binders a term stands under: for each level, its type as a value, and
@@ -115,6 +127,14 @@ impl Locals {
         self.entries.get(level.0 as usize)?.value.as_ref()
     }
 
+    /// The number the binder at a level was pushed with. A binder keeps it
+    /// while it stays in scope, a copy of the scope keeps it too, and a
+    /// binder pushed later at the same level has another one: what was
+    /// worked out from its type is good while the number is the same.
+    pub fn stamp(&self, level: Lvl) -> Option<u64> {
+        Some(self.entries.get(level.0 as usize)?.stamp)
+    }
+
     /// Brings a variable into scope and gives its level: a parameter, a field
     /// of a branch, the self name of a local function.
     pub fn push_bound(&mut self, ty: Value) -> Lvl {
@@ -126,6 +146,7 @@ impl Locals {
             ty,
             value: None,
             env_before: self.env.clone(),
+            stamp: next_stamp(),
         });
         self.env = env;
         level
@@ -139,6 +160,7 @@ impl Locals {
             ty,
             value: Some(value.clone()),
             env_before: self.env.clone(),
+            stamp: next_stamp(),
         });
         self.env = self.env.push(value);
         level
@@ -208,7 +230,7 @@ pub fn type_of_at(
         // 2.15).
         Term::Const(written, value) => {
             let ty = type_of_at(cx, levels, locals, written, next)?;
-            of_type(cx, levels, locals, value, &ty, next)?;
+            form_of_type(cx, levels, locals, value, &ty, next)?;
             Ok(ty)
         }
         Term::Var(ix) => {
@@ -607,6 +629,41 @@ fn class4_at(cx: &Cx, locals: &Locals, ty: &Value) -> Result<Class4, CoreError> 
     let depth = locals.depth();
     let lookup = |level: Lvl| locals.ty(level).cloned();
     class_of(cx, class::Locals::Lookup(depth, &lookup), ty)
+}
+
+/// Checks the value form of a `const` against the type of its term. An
+/// array literal is read by its items, each at the element type: the length
+/// of the literal, and those inside it, are the lengths of the value the
+/// term computes, and the term holds the proof that they fit where only
+/// 3.1 decides it (`lang.md` 2.15, 3.4). Strict evaluation ties the two.
+fn form_of_type(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    form: TermId,
+    ty: &Value,
+    rec: u32,
+) -> Result<(), CoreError> {
+    let mut todo = vec![(form, ty.clone())];
+    while let Some((at, ty)) = todo.pop() {
+        let Some(Term::List(_, items)) = cx.store().term(at) else {
+            of_type(cx, levels, locals, at, &ty, rec)?;
+            continue;
+        };
+        match force_at(cx, ty.clone(), rec)? {
+            Value::Array(parts) => {
+                let elem = &parts.0;
+                todo.extend(
+                    cx.store()
+                        .terms(items)
+                        .iter()
+                        .map(|&item| (item, elem.clone())),
+                );
+            }
+            _ => of_type(cx, levels, locals, at, &ty, rec)?,
+        }
+    }
+    Ok(())
 }
 
 /// Checks that a term has the type `expected`, by conversion: a list

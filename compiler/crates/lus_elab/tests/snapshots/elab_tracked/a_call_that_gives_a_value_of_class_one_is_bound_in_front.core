@@ -7,10 +7,10 @@ extern both : function (x: u64) -> (h: Handle, n: u64)
 roles both(x named)
 argument : function (x: u64) -> u64
 roles argument(x named)
-argument = function (x: u64) { { open(x): Handle = open(x); { close(h = open(x)): u64 = close(open(x)); close(h = open(x)); }; }; }
+argument = function (x: u64) { { open(x): Handle = open(x); close(open(x)); }; }
 head : function (x: u64) -> u64
 roles head(x named)
-head = function (x: u64) { { both(x): (h: Handle, n: u64) = both(x); { close(h = both(x).h): u64 = close(both(x).h); close(h = both(x).h); }; }; }
+head = function (x: u64) { { both(x): (h: Handle, n: u64) = both(x); close(both(x).h); }; }
 scrutinee : function (x: u64) -> u64
 roles scrutinee(x named)
-scrutinee = function (x: u64) { { both(x): (h: Handle, n: u64) = both(x); match both(x) as _ return u64 { (held, count) with (_: 0 Eq((h: Handle, n: u64), both(x), (held, count))) => { close(h = held): u64 = close(held); close(h = held); }, }; }; }
+scrutinee = function (x: u64) { { both(x): (h: Handle, n: u64) = both(x); match both(x) as _ return u64 { (held, count) with (_: 0 Eq((h: Handle, n: u64), both(x), (held, count))) => close(held), }; }; }

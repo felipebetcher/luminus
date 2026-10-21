@@ -43,7 +43,7 @@
 //!   the dark shadow says whether a solution is left, the real shadow whether
 //!   the problem is refuted, and the splinters are what lies between the two.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef, check};
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
@@ -117,6 +117,99 @@ pub fn decide(problem: &Problem, goal: &[u32]) -> Decision {
 /// budget is the compiler's and not the language's (`lang.md` 3.1): a search
 /// that passes it is a `Fault`, and no answer about the problem.
 pub fn decide_within(problem: &Problem, goal: &[u32], budget: u64) -> Decision {
+    decide_remembering(problem, goal, budget, &mut Solved::default())
+}
+
+/// The components a search found to have a solution, by what they state,
+/// with the solution it found.
+///
+/// A component is a problem of its own: whether it has a solution depends
+/// on its statements alone, whatever stands beside it (`lang.md` 3.1). The
+/// holes of a body stand under the same hypotheses and more after them, so
+/// a component that shares no unknown with the goal of one hole is often
+/// the same component in the next, and it is not searched again.
+#[derive(Default)]
+pub struct Solved {
+    found: HashMap<Statements, Vec<(Unknown, Rational)>>,
+}
+
+impl Solved {
+    /// Forgets every component.
+    pub fn clear(&mut self) {
+        self.found.clear();
+    }
+
+    /// How many components it holds.
+    pub fn len(&self) -> usize {
+        self.found.len()
+    }
+
+    /// Whether it holds no component.
+    pub fn is_empty(&self) -> bool {
+        self.found.is_empty()
+    }
+}
+
+/// What one component states, unknown by unknown and statement by
+/// statement, and the budget it was searched within.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Statements {
+    budget: u64,
+    unknowns: Vec<(Unknown, Sort)>,
+    facts: Vec<(Linear, bool)>,
+    differ: Vec<Linear>,
+    guarded: Vec<(Linear, Vec<Linear>)>,
+}
+
+impl Statements {
+    fn of(problem: &Problem, component: &Component, budget: u64) -> Statements {
+        let pick = |list: &[Linear], at: &[u32]| -> Vec<Linear> {
+            at.iter()
+                .filter_map(|index| list.get(*index as usize).cloned())
+                .collect()
+        };
+        Statements {
+            budget,
+            unknowns: component
+                .unknowns
+                .iter()
+                .map(|unknown| (*unknown, problem.sort(*unknown)))
+                .collect(),
+            facts: component
+                .facts
+                .iter()
+                .filter_map(|index| {
+                    let fact = problem.facts.get(*index as usize)?;
+                    Some((fact.clone(), problem.strict.contains(index)))
+                })
+                .collect(),
+            differ: pick(&problem.differ, &component.differ),
+            guarded: component
+                .guarded
+                .iter()
+                .filter_map(|index| {
+                    let guarded = problem.guarded.get(*index as usize)?;
+                    Some((guarded.guard.clone(), guarded.then.clone()))
+                })
+                .collect(),
+        }
+    }
+}
+
+/// [`decide_within`], with the components found to have a solution by
+/// earlier searches. A component that shares no unknown with the goal and
+/// states what one of them stated takes the solution found then, and every
+/// such component found now is added.
+///
+/// The answer is the one [`decide_within`] gives: the goal is proved when
+/// some component has no solution, and a component that has one never
+/// proves it.
+pub fn decide_remembering(
+    problem: &Problem,
+    goal: &[u32],
+    budget: u64,
+    solved: &mut Solved,
+) -> Decision {
     if let Err(place) = problem.check() {
         return Decision::Fault(if problem.mixed() == Some(place) {
             format!("the problem has a statement over unknowns of both sorts: {place:?}")
@@ -133,6 +226,15 @@ pub fn decide_within(problem: &Problem, goal: &[u32], budget: u64) -> Decision {
     let mut aside: Option<String> = None;
     for component in components {
         let goals = component.goals;
+        let stated = (!goals).then(|| Statements::of(problem, &component, budget));
+        if let Some(found) = stated.as_ref().and_then(|stated| solved.found.get(stated)) {
+            for (unknown, value) in found {
+                if let Some(slot) = values.get_mut(unknown.0 as usize) {
+                    *slot = value.clone();
+                }
+            }
+            continue;
+        }
         match search_one(problem, component, budget) {
             Err(why) => {
                 if goals {
@@ -152,6 +254,9 @@ pub fn decide_within(problem: &Problem, goal: &[u32], budget: u64) -> Decision {
                 );
             }
             Ok(Answer::Model(found)) => {
+                if let Some(stated) = stated {
+                    solved.found.insert(stated, found.clone());
+                }
                 for (unknown, value) in found {
                     if let Some(slot) = values.get_mut(unknown.0 as usize) {
                         *slot = value;

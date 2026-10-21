@@ -27,7 +27,7 @@ use crate::call::{Binders, Entry, apply_binders};
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::memory::{
-    Along, Rest, Rest4, applied, arguments_of, binding, form_type_owing, held_value, is_uninit,
+    Along, Rest, Rest4, applied, arguments_of, binding, form_judged, held_value, is_uninit,
     is_whole, same_by_proof, with_tuple,
 };
 use crate::tokens::Unused;
@@ -523,6 +523,7 @@ fn retried_at(
         ctx.changes_back(changes);
         made.at = ctx.origin_of_span(at.span);
         put_back(ctx, waiting);
+        forget_undone(ctx, &mut made)?;
         // What the move brings into scope is a candidate for a request that
         // waits, too.
         ctx.requests_see_from(ctx.locals_len());
@@ -534,6 +535,38 @@ fn retried_at(
             (moves.saturating_add(1), retries),
         );
     }
+}
+
+/// The content a mend was asked for is read where the statement had solved
+/// the unknowns it names, and the statement is undone before the mend. A
+/// content that is an unknown once undone, or `.Init` of one, holds a value
+/// the call wrote and writes again after the move: it says nothing of the
+/// fields, so the mend is asked no content and the first one is tried
+/// (`lang.md` 2.10). `.Uninit` still says which mend is meant, and the call
+/// fixes the type it leaves open.
+fn forget_undone(ctx: &mut Ctx, made: &mut Move) -> Elab<()> {
+    let Kind::Mend(Mended::Access { asked, .. }) = &mut made.kind else {
+        return Ok(());
+    };
+    let Some(content) = asked.clone() else {
+        return Ok(());
+    };
+    let init = ctx.cx().signature().builtins().init;
+    let unknown = match ctx.force(&content) {
+        Ok(Value::Flex(..)) => true,
+        Ok(Value::Ctor(id, args)) if Some(id) == init => match args.last() {
+            Some(value) => matches!(ctx.force(value), Ok(Value::Flex(..))),
+            None => false,
+        },
+        Ok(_) => false,
+        // A term the undone statement made is gone with it.
+        Err(ElabError::Core(CoreError::BadId)) => true,
+        Err(error) => return Err(error),
+    };
+    if unknown {
+        *asked = None;
+    }
+    Ok(())
 }
 
 /// Writes again the nodes of the requests that waited, as they were before
@@ -961,7 +994,7 @@ fn cut(
         (Err(_), _) => return Err(made.error()),
     }
     let form = Form::Cut(term);
-    let Ok(cut_ty) = form_type_owing(ctx, form)? else {
+    let Ok(cut_ty) = form_judged(ctx, form)? else {
         return Err(made.error());
     };
     crate::tokens::used_by(ctx, path, loc, CUT);
@@ -1374,7 +1407,7 @@ fn mend(
     };
     let range = ctx.cx_mut().store_mut().add_terms(&parts);
     let form = Form::Mend(head, range);
-    let Ok(made_ty) = form_type_owing(ctx, form)? else {
+    let Ok(made_ty) = form_judged(ctx, form)? else {
         return Err(made.error());
     };
     for path in taken_paths {

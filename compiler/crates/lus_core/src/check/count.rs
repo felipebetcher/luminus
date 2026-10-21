@@ -148,7 +148,8 @@ pub fn class_times(left: Class, right: Class) -> Class {
 /// the field's own class, a value held `tracked` holds nothing in the
 /// program, so a `*` field of it is only mentioned and a `1` field is held
 /// `tracked` in its turn, and every field of an erased value is erased.
-/// Building a value follows the same table.
+/// Building a value follows the same table, every cell of it: a field of
+/// class `1` in a value held at `*` is held at `1`, as the kernel holds it.
 pub fn held_in(holder: Class, field: Class) -> Class {
     match (holder, field) {
         (Class::Zero, _) | (_, Class::Zero) => Class::Zero,

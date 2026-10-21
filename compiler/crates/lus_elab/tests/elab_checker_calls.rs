@@ -156,7 +156,7 @@ fn a_function_the_checker_runs_writes_at_an_index_of_an_array_moved_out() {
 
 refill = function () -> const u64 {
     cells: Array(u64, 3) = [1, 2, 3];
-    memory.move_out(at = cells.ref, full = .Full(_));
+    memory.move_out(at = cells.ref);
     memory.write_at(at = cells.ref, i = 0, value = 7);
     memory.write_at(at = cells.ref, i = 1, value = 8);
     mut cells[2] = 9;

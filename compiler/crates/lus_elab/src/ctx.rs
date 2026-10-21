@@ -47,6 +47,14 @@ fn end_error(ended: Result<(), EndError>) -> Elab<()> {
     }
 }
 
+/// Whether a hole failed at a limit of the compiler, which is reported as it
+/// is and not as the mismatch of the cast that asked for it.
+fn hole_is_a_limit(hole: &FoundHole) -> bool {
+    hole.error
+        .as_ref()
+        .is_some_and(|error| crate::holes::is_a_limit(error.code))
+}
+
 /// A level no context holds. A value that is moved onto the binders of a
 /// metavariable and mentions a local that is no argument of it lands here, and
 /// quoting it says `BadId`. Only a `Defined` local is no argument, and the
@@ -173,6 +181,10 @@ pub struct SelfLoopData {
     /// telescope holds it. It is an `Acc`, whose third parameter is the
     /// measure the next turn has to go below.
     pub fuel: Option<TermId>,
+    /// The state as the turn found it, a variable for each state binder. A
+    /// key and a type keep it at every call of a function the checker
+    /// gives a fuel (`lang.md` 2.15).
+    pub entry: Vec<Value>,
 }
 
 impl LocalKind {
@@ -652,6 +664,8 @@ pub struct Checkpoint {
     /// A call drains the casts its arguments made, so they are kept whole.
     deferred: Vec<DeferredCast>,
     literals: usize,
+    /// A statement puts in the defaults of its calls, so they are kept whole.
+    defaults: Vec<crate::call::DeferredDefault>,
     /// A search gains the sites of its loop's calls, so they are kept whole.
     searches: Vec<Search>,
     class_checks: usize,
@@ -733,6 +747,9 @@ pub struct Ctx<'s> {
     /// The work the search of one goal of 3.1 may do, where a test lowers
     /// it: a goal that passes it is LUS9003 (`lang.md` 3.1).
     hole_budget: Option<u64>,
+    /// Whether a report of every hole is asked: then each hole is written
+    /// out as it is decided, and otherwise only one that is not decided.
+    reports_holes: bool,
     /// What the decisions of the holes read of their scopes
     /// (`lang.md` 3.1).
     hole_reads: crate::reads::Reads,
@@ -764,6 +781,10 @@ pub struct Ctx<'s> {
     /// The literals whose integer type waits for an unknown, oldest first,
     /// settled at the end of the definition (`lang.md` 2.3, 2.11).
     literals: Vec<DeferredLiteral>,
+    /// The defaults of erased binders that calls left out and that nothing
+    /// fixed yet, oldest first, put in where the statement of each call ends
+    /// (`lang.md` 2.3).
+    defaults: Vec<crate::call::DeferredDefault>,
     /// The searches for the measure of a recursion of the definition being
     /// elaborated, in the order their `loop`s and functions were met
     /// (`lang.md` 2.14).
@@ -955,6 +976,7 @@ impl<'s> Ctx<'s> {
             asks_holes_in_place: false,
             asked_in_place: Vec::new(),
             hole_budget: None,
+            reports_holes: false,
             hole_reads: crate::reads::Reads::default(),
             most_work: Cell::new(0),
             pushes: 0,
@@ -962,6 +984,7 @@ impl<'s> Ctx<'s> {
             casts: Vec::new(),
             deferred: Vec::new(),
             literals: Vec::new(),
+            defaults: Vec::new(),
             searches: Vec::new(),
             fuelled: BTreeMap::new(),
             class_checks: Vec::new(),
@@ -2804,12 +2827,14 @@ impl<'s> Ctx<'s> {
                 hole_sites,
                 found_holes,
                 hole_budget,
+                reports_holes,
                 hole_reads,
                 texts,
                 ..
             } = self;
             let mut holes = Decide::new(hole_sites, found_holes, texts, base)
                 .within(*hole_budget)
+                .reporting(*reports_holes)
                 .keeping(hole_reads);
             let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
             self.enter_scope(here);
@@ -2870,19 +2895,23 @@ impl<'s> Ctx<'s> {
             hole_sites,
             found_holes,
             hole_budget,
+            reports_holes,
             hole_reads,
             texts,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
             .within(*hole_budget)
+            .reporting(*reports_holes)
             .keeping(hole_reads);
         let answered = holes.ask(cx, levels, closed, &site);
         self.enter_scope(here);
         let proof = match answered? {
             crate::holes::Answer::Proved(proof) => proof,
             crate::holes::Answer::Refuted(error) => {
-                if error.code == lus_diag::codes::INTERNAL_ERROR {
+                // A limit says nothing of the goal, so no caller may read it
+                // as a goal that does not hold (`lang.md` section 8).
+                if crate::holes::is_a_limit(error.code) {
                     let loc = self.loc(origin);
                     return Err(ElabError::of(crate::holes::diagnostic(loc, &error)));
                 }
@@ -2922,6 +2951,15 @@ impl<'s> Ctx<'s> {
     /// in a time a test can take.
     pub fn set_hole_budget(&mut self, work: u64) {
         self.hole_budget = Some(work);
+    }
+
+    /// Asks for a report of every hole the run decides, as a dump of the
+    /// holes shows them: each one is written out with its goal and its
+    /// hypotheses as it is decided. Without it, only a hole that is not
+    /// decided is written out, and [`Ctx::found_holes`] gives the others
+    /// with no text.
+    pub fn report_holes(&mut self) {
+        self.reports_holes = true;
     }
 
     /// What each hole answered where it was made, in the order they were
@@ -3038,6 +3076,21 @@ impl<'s> Ctx<'s> {
     /// The literals that waited, taken off the list.
     pub fn take_deferred_literals(&mut self) -> Vec<DeferredLiteral> {
         std::mem::take(&mut self.literals)
+    }
+
+    /// Puts off the default of a binder that nothing fixed yet.
+    pub fn defer_default(&mut self, default: crate::call::DeferredDefault) {
+        self.defaults.push(default);
+    }
+
+    /// The defaults that wait.
+    pub fn deferred_defaults(&self) -> &[crate::call::DeferredDefault] {
+        &self.defaults
+    }
+
+    /// The defaults that waited, taken off the list.
+    pub fn take_deferred_defaults(&mut self) -> Vec<crate::call::DeferredDefault> {
+        std::mem::take(&mut self.defaults)
     }
 
     /// How many casts wait, which is what a call notes before it checks its
@@ -3427,12 +3480,14 @@ impl<'s> Ctx<'s> {
             hole_sites,
             found_holes,
             hole_budget,
+            reports_holes,
             hole_reads,
             texts,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
             .within(*hole_budget)
+            .reporting(*reports_holes)
             .keeping(hole_reads);
         Ok(holes.attempt(cx, levels, sites)?)
     }
@@ -3503,12 +3558,14 @@ impl<'s> Ctx<'s> {
             hole_sites,
             found_holes,
             hole_budget,
+            reports_holes,
             hole_reads,
             texts,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
             .within(*hole_budget)
+            .reporting(*reports_holes)
             .keeping(hole_reads);
         let ended = unifier.decide(cx, levels, &mut holes);
         // A hole that was not decided leaves its metavariable unsolved, so the
@@ -3525,8 +3582,10 @@ impl<'s> Ctx<'s> {
             // program wrote: what a reader wrote is the value whose type
             // differs, so the error is the ordinary type mismatch, with the
             // equation and what the decision showed as its notes.
+            // A limit says nothing of the two types, so it is no mismatch.
             if let Some(hole) = self.found_holes.get(at as usize)
                 && let Some(AskedBy::Cast(which)) = hole.asked_by
+                && !hole_is_a_limit(hole)
                 && let Some(mismatch) = self.cast(which).cloned()
             {
                 return Err(ElabError::CastFailed(Box::new(CastFailure {
@@ -3583,13 +3642,20 @@ impl<'s> Ctx<'s> {
             hole_sites,
             found_holes,
             hole_budget,
+            reports_holes,
             hole_reads,
             texts,
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base)
             .within(*hole_budget)
+            .reporting(*reports_holes)
             .keeping(hole_reads);
+        // The error may leave a `match` branch with what it defined still in
+        // force. The casts are decided as at the end of the definition, with
+        // no such definition: what a branch says holds in it alone
+        // (`lang.md` 2.6).
+        let held = cx.swap_defs(SavedDefs::default());
         for meta in metas {
             if cx.metas().is_solved(meta) {
                 continue;
@@ -3600,6 +3666,7 @@ impl<'s> Ctx<'s> {
                 break;
             }
         }
+        cx.swap_defs(held);
         let at = self
             .found_holes
             .iter()
@@ -3610,6 +3677,9 @@ impl<'s> Ctx<'s> {
         let Some(AskedBy::Cast(which)) = hole.asked_by else {
             return None;
         };
+        if hole_is_a_limit(hole) {
+            return Some(ElabError::Hole(at));
+        }
         let mismatch = self.cast(which).cloned()?;
         Some(ElabError::CastFailed(Box::new(CastFailure {
             mismatch: Box::new(mismatch),
@@ -3663,6 +3733,7 @@ impl<'s> Ctx<'s> {
             casts: self.casts.len(),
             deferred: self.deferred.clone(),
             literals: self.literals.len(),
+            defaults: self.defaults.clone(),
             searches: self.searches.clone(),
             class_checks: self.class_checks.len(),
             const_sites: self.const_sites.len(),
@@ -3729,6 +3800,7 @@ impl<'s> Ctx<'s> {
             casts,
             deferred,
             literals,
+            defaults,
             searches,
             class_checks,
             const_sites,
@@ -3801,6 +3873,7 @@ impl<'s> Ctx<'s> {
         self.casts.truncate(casts);
         self.deferred = deferred;
         self.literals.truncate(literals);
+        self.defaults = defaults;
         self.searches = searches;
         self.class_checks.truncate(class_checks);
         self.const_sites.truncate(const_sites);
@@ -3916,6 +3989,7 @@ impl<'s> Ctx<'s> {
         // that definition and is reported with it.
         self.deferred.clear();
         self.literals.clear();
+        self.defaults.clear();
         // So is a search for a measure: it belongs to the definition that met
         // its loop.
         self.searches.clear();

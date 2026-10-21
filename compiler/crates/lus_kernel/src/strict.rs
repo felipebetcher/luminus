@@ -41,8 +41,10 @@
 //! One step is one reduction: a function called on its arguments, a global
 //! unfolded, a `match` that takes a branch, a projection, a rule on literals.
 //! A cell of an array read, written or built is a step too, so the steps
-//! bound what the run holds. At most `MAX_NESTING` evaluations wait on one
-//! another, and the cells alive hold at most `memory::MAX_SLOTS` slots.
+//! bound what the run holds (`lang.md` 2.15). The cell of a local made or
+//! ended is a step too; a call of a tracked function runs nothing and is
+//! none. At most `MAX_NESTING` evaluations wait on one another, and the
+//! cells alive hold at most `memory::MAX_SLOTS` slots.
 //!
 //! The kernel adds no term to the store, so the result is not quoted to a
 //! term: it is a value whose runtime part is a value form all the way down,
@@ -351,7 +353,14 @@ fn same_form(
             }
             continue;
         }
+        // The address of an element inside static memory is the call of
+        // `at_cell` it is written as, which waits, and it is a value form
+        // all the same (`lang.md` 2.15): two are one address by computation.
+        let addresses = waits(&other)
+            && crate::statics::is_address_value(kernel, &one)?
+            && crate::statics::is_address_value(kernel, &other)?;
         let equal = match (one.kind(), other.kind()) {
+            _ if addresses => converts(kernel, cx, &one, &other)?,
             (ValueKind::Integer(s, a), ValueKind::Integer(t, b)) => s == t && a == b,
             (ValueKind::Nat(a), ValueKind::Nat(b)) => a == b,
             (ValueKind::Str(a), ValueKind::Str(b)) => a == b,
@@ -1446,8 +1455,8 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         }
         let ty = self.global_type(id)?;
         if self.is_tracked(id, &ty)? {
-            // A tracked function emits no code: what it gives is tokens.
-            self.tick()?;
+            // A tracked function emits no code: what it gives is tokens, and
+            // it runs nothing, so it is no step.
             let tokens = self.tokens(&ty, &args, at)?;
             return Ok(Next::Go(Control::Return(tokens)));
         }
@@ -1743,6 +1752,9 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                         return Ok(Some(Stuck::Other));
                     }
                 }
+                // An address inside static memory: a symbol and a constant
+                // offset (`lang.md` 2.15).
+                _ if crate::statics::is_address_value(self.kernel, &value)? => {}
                 // A local function, which captures no runtime variable.
                 ValueKind::Fix(id, _, spine)
                     if spine.is_empty()

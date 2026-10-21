@@ -1,7 +1,7 @@
 error[LUS4018]: there is no access here: `access` asks `cell.ref` whole, and a field of it is not here: `cell.ref.first` went to `eat` at line 14
-  --> compiler/tests/check/fail/an_access_given_away_is_named_by_its_address/main.lus:14:5
+  --> compiler/tests/check/fail/an_access_given_away_is_named_by_its_address/main.lus:15:5
    |
-14 |     eat(v = cell.first.ref)   //~ ERROR LUS4018
-   |     ^^^^^^^^^^^^^^^^^^^^^^^
+15 |     got   //~ ERROR LUS4018
+   |     ^^^
    = binder: access
 1 error

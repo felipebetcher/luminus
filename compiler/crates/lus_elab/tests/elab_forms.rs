@@ -167,7 +167,19 @@ fn a_tuple_type_where_a_value_is_expected_is_an_error() {
     assert_eq!(out.codes(), vec!["LUS2023"]);
     assert_eq!(
         out.field("reason"),
-        vec!["a tuple value writes a runtime field as `name = value`"]
+        vec!["a tuple value writes a field as `name = value`"]
+    );
+}
+
+#[test]
+fn a_tuple_value_where_a_type_is_expected_is_an_error() {
+    // A tuple type names its fields, so `(u64, u64)` where a type is asked
+    // is a tuple value (`lang.md` 2.13).
+    let out = written("pub f = function (x: u64) -> u64 { p: (u64, u64) = (a = x, b = x); x };\n");
+    assert_eq!(out.codes(), vec!["LUS2036"]);
+    assert_eq!(
+        out.field("reason"),
+        vec!["a tuple type names its fields: `(a: u64, b: u64)`"]
     );
 }
 
@@ -499,6 +511,18 @@ fn a_lambda_given_to_a_function_whose_type_is_still_open_is_checked_once_it_is_f
     );
 }
 
+/// An entry given twice is LUS2020 wherever it is written, as at a call
+/// (`lang.md` 2.3 and section 8).
+#[test]
+fn a_pattern_that_takes_a_field_twice_is_an_error() {
+    let out = forms(
+        "P = type { P(a: u64, b: u64) };\n\
+         pub f = function (p: P) -> u64 { .P(a = x, a = y) = p; x };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2020"]);
+    assert_eq!(out.field("entry"), vec!["a"]);
+}
+
 #[test]
 fn a_lambda_with_too_few_parameters_is_an_error() {
     let out = forms("pub bad: function (a: u64, b: u64) -> u64 = function (a) { a };\n");
@@ -531,8 +555,8 @@ fn a_lambda_that_names_something_that_is_no_implicit_parameter_is_an_error() {
 fn a_lambda_that_names_one_implicit_parameter_twice_is_an_error() {
     let out =
         forms("pub bad: function (T: * Type, x: T) -> T = function (x, T = U, T = W) { x };\n");
-    assert_eq!(out.codes(), vec!["LUS2009"]);
-    assert_eq!(out.field("name"), vec!["T"]);
+    assert_eq!(out.codes(), vec!["LUS2020"]);
+    assert_eq!(out.field("entry"), vec!["T"]);
 }
 
 #[test]

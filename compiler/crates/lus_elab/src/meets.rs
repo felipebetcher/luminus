@@ -402,12 +402,13 @@ pub fn before_value(ctx: &mut Ctx, frame: &ExitFrame) -> Elab<Vec<bool>> {
 pub fn after_value(
     ctx: &mut Ctx,
     frame: &ExitFrame,
-    before: &[bool],
+    (before, made): (&[bool], &[bool]),
+    holds: bool,
     origin: Origin,
 ) -> Elab<Vec<TermId>> {
     let Some(at) = frame.meet else {
         if frame.passes_on {
-            passed_on_as_found(ctx, frame, before, origin)?;
+            passed_on_as_found(ctx, frame, (before, made), holds, origin)?;
         }
         return Ok(Vec::new());
     };
@@ -417,7 +418,7 @@ pub fn after_value(
             Ok(Vec::new())
         }
         Some(Meet::Branches(_)) => end_of_branch(ctx, at, origin),
-        Some(Meet::Turns(_)) => exit_of_loop(ctx, frame, at, before, origin),
+        Some(Meet::Turns(_)) => exit_of_loop(ctx, frame, at, before, holds, origin),
         None => Ok(Vec::new()),
     }
 }
@@ -911,6 +912,7 @@ fn exit_of_loop(
     frame: &ExitFrame,
     at: usize,
     before: &[bool],
+    holds: bool,
     origin: Origin,
 ) -> Elab<Vec<TermId>> {
     let here = ctx.loc(origin);
@@ -932,6 +934,15 @@ fn exit_of_loop(
                 Met::Found(term) => terms.push(term),
                 Met::Gone(went) => return Err(not_as_found(ctx, here, token, "exit", &went)),
             },
+            // A value that cannot hold the token as a `tracked` field used
+            // it up as the body does: a call that spends it at the exit.
+            (true, false) if !holds => {
+                let went = match tokens::meet(ctx, &token.text, &token.ty, &[], origin)? {
+                    Met::Gone(went) => went,
+                    Met::Found(_) => Vec::new(),
+                };
+                return Err(not_as_found(ctx, here, token, "exit", &went));
+            }
             // The value of the loop took it: no exit gives it back, and the
             // loop is elaborated again with that known. What stands here
             // meanwhile is never read.
@@ -954,6 +965,24 @@ fn exit_of_loop(
     Ok(terms)
 }
 
+/// Whether the value an exit made may hold a captured token it took as a
+/// `tracked` field of it (`lang.md` 2.14): a value that holds a token is
+/// used once, of class `1` or `tracked` (rule 2 of `lang.md` 1.3). A type
+/// that is not known yet may be one.
+pub fn may_hold(ctx: &mut Ctx, value: TermId) -> Elab<bool> {
+    let made = ctx.eval(value)?;
+    let Some(ty) = crate::memory::type_of_value(ctx, &made) else {
+        return Ok(true);
+    };
+    if !crate::equal_types::is_known(ctx, &ty)? {
+        return Ok(true);
+    }
+    Ok(matches!(
+        crate::roles::class_here(ctx, &ty)?,
+        Class4::One | Class4::Tracked
+    ))
+}
+
 /// An exit of a loop that passes its tokens on to the path around it: each
 /// token it captured is held there as the loop found it before the value is
 /// made, as at any exit, and the path around asks what it leaves after
@@ -961,12 +990,17 @@ fn exit_of_loop(
 fn passed_on_as_found(
     ctx: &mut Ctx,
     frame: &ExitFrame,
-    before: &[bool],
+    (before, made): (&[bool], &[bool]),
+    holds: bool,
     origin: Origin,
 ) -> Elab<()> {
     let here = ctx.loc(origin);
     for (number, token) in frame.tokens.iter().enumerate() {
-        if before.get(number).copied().unwrap_or(true) {
+        let held = before.get(number).copied().unwrap_or(true);
+        // A value that cannot hold the token and took it used it up as the
+        // body does.
+        let used = !holds && !made.get(number).copied().unwrap_or(true);
+        if held && !used {
             continue;
         }
         let went = match tokens::meet(ctx, &token.text, &token.ty, &[], origin)? {

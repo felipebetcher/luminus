@@ -1,0 +1,8 @@
+error[LUS2029]: a `const` is stuck: this call runs in the checker, and it is stuck at `mystery`, an extern with no equation
+  --> compiler/tests/check/fail/a_closed_computation_is_judged_after_the_computations_of_the_definition/main.lus:12:9
+   |
+12 |     b = ask(n = 4);   //~ ERROR LUS2029
+   |         ^^^^^^^^^^
+   = head: mystery
+   = what: an extern with no equation
+1 error

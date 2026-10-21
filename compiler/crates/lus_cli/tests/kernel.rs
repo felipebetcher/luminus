@@ -770,6 +770,33 @@ fn the_kernel_takes_the_branch_of_a_checked_form_on_two_literals() {
     );
 }
 
+/// A literal whose length only a fact decides is cast to the array its place
+/// asks (`lang.md` 3.4), and a type that names the cast names the literal
+/// as the list of its cells, every one full (`lang.md` 2.10): by `cast`,
+/// and by `cast_with` where the family names a value of a type variable.
+/// Each local array is a cell of `memory.lus`, whose write the type of the
+/// access names.
+#[test]
+fn the_kernel_names_a_literal_through_its_cast() {
+    accepted_over_the_library(
+        "literal_cast",
+        "memory = std.memory;\n\
+         items = function (n: Nat, same: Eq(n, 2), a: u64) -> u64 {\n\
+         \x20   cells: Array(u64, n) = [a, a];\n\
+         \x20   a\n\
+         };\n\
+         repeated = function (n: Nat, same: Eq(n, 2), a: u64) -> u64 {\n\
+         \x20   cells: Array(u64, n) = [a; 2];\n\
+         \x20   a\n\
+         };\n\
+         Tag = type (T: Type, item: T) { Tag(width: u64) };\n\
+         tagged = function (T: Type, item: 0 T, n: Nat, same: Eq(n, 2), t: Tag(item)) -> u64 {\n\
+         \x20   cells: Array(Tag(item), n) = [t, t];\n\
+         \x20   t.width\n\
+         };\n",
+    );
+}
+
 /// A sum of two integers owes that it is below `pow2` of the bits of its
 /// width (`lang.md` 2.12). The kernel reads that bound as a closed number
 /// at every width, and the `nat_op` of the goal as the sum it names, so the
@@ -1332,6 +1359,130 @@ fn a_goal_waits_only_on_an_unknown_it_reads() {
          \x20   y = v.deref;\n\
          \x20   z = take(o = got, k = y);\n\
          \x20   (y = z)\n\
+         };\n",
+    );
+}
+
+/// The value of a `const` of an array type is named in the types after it
+/// as any array written out is, the list of the contents of its cells
+/// (`lang.md` 2.10 and 2.15): the cell of the local holds that list, which
+/// the kernel reads as the array.
+#[test]
+fn a_const_array_is_named_as_the_contents_of_its_cells() {
+    accepted_over_the_library(
+        "const_array_named",
+        "(Host) = std.effects;\n\
+         make = function () -> Array(u64, 4) { [7; 4] };\n\
+         g = function (host: Host) -> (host) { data: Array(u64, 4) = const make(); };\n",
+    );
+}
+
+/// A `const` whose term is closed is computed where it stands, so a read
+/// of the local it fills knows its value there: the copy of the array and
+/// the read of a cell take it apart by that value (`lang.md` 2.10, 2.15).
+#[test]
+fn a_const_array_is_read_where_it_is_computed() {
+    accepted_over_the_library(
+        "const_array_read",
+        "(Ref) = std.memory;\n\
+         (Host, exit) = std.effects;\n\
+         make = function () -> Array(u64, 4) { [7; 4] };\n\
+         copied = function (host: Host) -> (host) { data: Array(u64, 4) = const make(); x = data; };\n\
+         main = function (host: Host) -> (host) {\n\
+         \x20   data: Array(u64, 4) = const make();\n\
+         \x20   exit(status = data[3]);\n\
+         };\n",
+    );
+}
+
+/// A function that gives nothing and takes no token is erased (`lang.md`
+/// 1.2). A call in its body that gives an array is a value of the array
+/// the binding declares, and not the list of its contents (`lang.md` 2.10).
+#[test]
+fn a_call_that_gives_an_array_in_an_erased_function_is_that_array() {
+    accepted_over_the_library(
+        "array_call_in_erased_function",
+        "make = function (k: u64) -> Array(u64, 4) { [k; 4] };\n\
+         g = function (k: u64) { data: Array(u64, 4) = make(k); x: u64 = 1; };\n",
+    );
+}
+
+/// A function whose measure the checker infers calls itself through the
+/// loop of its fuel, and passes every key and every type unchanged
+/// (`lang.md` 2.15): `k = .Succ(k)` and a larger `T` are LUS6004 at the
+/// call, `k = k` is accepted by the checker and the kernel, and a key left
+/// out is not inferred.
+#[test]
+fn a_function_with_an_inferred_measure_passes_its_keys_unchanged() {
+    let head = "Pair = type (T: * Type) { Pair(a: T, b: T) };\n\
+                f: function (T: * Type, x: u64, k: const Nat, v: T) -> T;\n\
+                f = function (T: * Type, x: u64, k: const Nat, v: T) -> T {\n\
+                \x20   match x == 0 { .Yes { v } .No { CALL } }\n\
+                };\n";
+    let codes = |name: &str, call: &str| {
+        let main = head.replace("CALL", call);
+        let name = name.to_string();
+        lus_testkit::with_big_stack(move || codes_over_the_library(&name, &main))
+    };
+    assert_eq!(
+        codes("key_kept", "f(x = x - 1, v, k = k)"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        codes("key_grown", "f(x = x - 1, v, k = .Succ(k))"),
+        vec!["LUS6004"]
+    );
+    assert_eq!(codes("key_left_out", "f(x = x - 1, v)"), vec!["LUS2002"]);
+    assert_eq!(
+        codes(
+            "type_grown",
+            "f(x = x - 1, v = Pair.Pair(a = v, b = v), k = k).a"
+        ),
+        vec!["LUS6004"]
+    );
+}
+
+/// The default of a binder goes in where the statement of its call ends,
+/// after the hypothesis that answers a proposition of the call fixed the
+/// binder: `k` makes `n` 5, and the default 0 is not taken (`lang.md` 2.3).
+#[test]
+fn a_hypothesis_fixes_a_binder_before_its_default() {
+    accepted_over_the_library(
+        "hypothesis_before_default",
+        "pub P = 0 type (n: Nat) { Mk };\n\
+         f = function (n: Nat = 0, h: P(n), x: u64) -> u64 { x };\n\
+         g = function (k: P(5), x: u64) -> u64 { f(x) };\n",
+    );
+}
+
+/// A token whose type is stuck on an unknown is asked after the
+/// propositions of its call: `s` fixes `b`, and `held` is then `Unit`
+/// (`lang.md` 2.3).
+#[test]
+fn a_token_stuck_on_an_unknown_waits_for_the_propositions() {
+    accepted_over_the_library(
+        "token_after_propositions",
+        "pub Q = 1 type { Q };\n\
+         pub Says = 0 type (b: Bool) { Mk };\n\
+         extern f5: function (b: Bool, held: tracked match b { .Yes { Q } .No { Unit } }, h: Says(b), x: u64) -> u64;\n\
+         by_hypothesis = function (s: Says(.No), x: u64) -> u64 { f5(x) };\n",
+    );
+}
+
+/// A content a call writes for an access is elaborated again with the call,
+/// after the record cut by a write is mended where the access is asked: the
+/// mend compares the cells with what the call writes, not with what an
+/// undone reading of it solved (`lang.md` 2.10).
+#[test]
+fn a_content_written_in_the_call_mends_the_record_it_asks() {
+    accepted_over_the_library(
+        "content_written_in_the_call",
+        "(Access, Ref) = std.memory;\n\
+         Point = type { Point(x: u64, y: u64) };\n\
+         touch = function (T: Type, at: Ref(T), v: 0 T, access: Access(at, v)) -> (access) { };\n\
+         poke = function (at: Ref(Point), p: 0 Point, access: Access(at, p)) -> (access: Access(at, _)) {\n\
+         \x20   mut at.y = 9;\n\
+         \x20   touch(at, v = .Point(x = p.x, y = 9));\n\
          };\n",
     );
 }

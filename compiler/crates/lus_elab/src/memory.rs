@@ -375,6 +375,9 @@ pub struct State {
     /// How many moves of the checker are being written: nothing is frozen
     /// again between the steps of one move.
     moving: u32,
+    /// The cells that ended before what is being elaborated, innermost
+    /// last, by the level of each cell and the name of its local.
+    ended: Vec<(Lvl, Name)>,
 }
 
 /// One read through a `Frozen` (`lang.md` 4.6): what `thaw` gave, which is
@@ -589,21 +592,14 @@ pub(crate) fn arguments_of(
 
 /// The type of a built-in form of memory where the checker stands.
 fn form_type(ctx: &mut Ctx, form: Form) -> Elab<Value> {
-    let mut locals = ctx.scope_locals();
-    let (cx, levels) = ctx.core_mut();
-    lus_core::check::tokens::form_type(cx, levels, &mut locals, form, 0)?
-        .map_err(|_| ElabError::Core(CoreError::Malformed))
+    form_judged(ctx, form)?.map_err(|_| ElabError::Core(CoreError::Malformed))
 }
 
-/// The same, and with a refusal for a part the equation between two parts
-/// that would let the form through.
-pub(crate) fn form_type_owing(
-    ctx: &mut Ctx,
-    form: Form,
-) -> Elab<lus_core::check::tokens::JudgedOwing> {
+/// The same, or why the core refuses the form there.
+pub(crate) fn form_judged(ctx: &mut Ctx, form: Form) -> Elab<lus_core::check::tokens::Judged> {
     let mut locals = ctx.scope_locals();
     let (cx, levels) = ctx.core_mut();
-    Ok(lus_core::check::tokens::form_type_owing(
+    Ok(lus_core::check::tokens::form_type(
         cx,
         levels,
         &mut locals,
@@ -1024,7 +1020,10 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
     let unit_term = ctx.quote(&unit_ty)?;
     let hidden = ctx.no_name();
     ctx.push_bound(None, hidden, unit_ty, None);
-    let inner = ends(ctx, rest, leaf, body)?;
+    ctx.memory().ended.push((cell.cell, cell.name));
+    let inner = ends(ctx, rest, leaf, body);
+    ctx.memory().ended.pop();
+    let inner = inner?;
     Ok(binding(
         ctx,
         hidden,
@@ -1034,6 +1033,21 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
         inner,
         origin,
     ))
+}
+
+/// The local whose cell ended before this point and whose address `asked`
+/// names, as the source writes it: an access there ended with the cell.
+pub(crate) fn ended_at(ctx: &mut Ctx, asked: &Value) -> Elab<Option<String>> {
+    let ended = ctx.memory_now().ended.clone();
+    if ended.is_empty() {
+        return Ok(None);
+    }
+    let levels = crate::facts::levels_of(ctx, std::slice::from_ref(asked))?;
+    Ok(ended
+        .iter()
+        .rev()
+        .find(|(cell, _)| levels.contains(cell))
+        .map(|(_, name)| ctx.text_of(*name)))
 }
 
 /// Whether a part is 1, by conversion.
