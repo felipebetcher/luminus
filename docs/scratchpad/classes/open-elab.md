@@ -54,9 +54,8 @@ Group B lead: holes, decide, unifier. Feeds: layout (#240), messages (#289).
 
 ## Open
 
-- L248a, L254a, L739b: statement and hole time grow with the scope. Reads of
-  a constant are now quadratic, not exponential: 54k, 203k and 904k calls
-  at 5, 10 and 20 reads (work.rs). The incremental scope is shared out:
-  layout keeps the closure prefix state in `Reads`, keyed by the
-  definitions in force; messages caches `in_scope` and indexes `step_of`;
-  I keep `Decide::scope` and `closing`.
+- L248a, L254a, L739b, moved to speed (left.md, "Moved"): statement and
+  hole time grow with the scope. Reads of a constant are quadratic, no
+  longer exponential: 54k, 203k and 904k calls at 5, 10 and 20 reads
+  (work.rs). layout's hole-state prototype bought nothing and did not land
+  (open-layout.md); messages' `fresh_env` and `closed_over` did (eb895ab).
