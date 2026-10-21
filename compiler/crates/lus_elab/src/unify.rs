@@ -433,6 +433,12 @@ impl Unifier {
         self.pinned_steps(cx, levels)?;
         // `holes` decides the holes here, between the pinned step and the
         // errors. `NoHoles` decides none.
+        // A goal that still holds an unknown is not decided (`lang.md` 3.1,
+        // "When"). The unknown may be a hole made later, as the proof of
+        // the `cast` a list given to an erased array is, which the proof of
+        // its length holds: such a goal is decided again once a hole after
+        // it was.
+        let mut held = Vec::new();
         let mut index = self.first_meta;
         while index < cx.metas().count() {
             let meta = MetaId::new(index);
@@ -442,6 +448,25 @@ impl Unifier {
             }
             if holes.solve(cx, levels, meta)? {
                 self.round(cx, levels)?;
+            } else if !self.holes_in_goal(cx, meta).is_empty() {
+                held.push(meta);
+            }
+        }
+        loop {
+            let mut decided = false;
+            for meta in std::mem::take(&mut held) {
+                if cx.metas().is_solved(meta) {
+                    continue;
+                }
+                if holes.solve(cx, levels, meta)? {
+                    self.round(cx, levels)?;
+                    decided = true;
+                } else {
+                    held.push(meta);
+                }
+            }
+            if !decided {
+                break;
             }
         }
         // An equation that still waits is not a mismatch: nothing showed it
@@ -463,6 +488,23 @@ impl Unifier {
             return Err(EndError::Mismatch(first.mismatch(None)));
         }
         Ok(())
+    }
+
+    /// The unknowns of this definition that the type of `meta` holds and
+    /// that are not solved, other than `meta` itself.
+    fn holes_in_goal(&self, cx: &mut Cx, meta: MetaId) -> Vec<MetaId> {
+        let Some(ty) = cx.metas().ty(meta).cloned() else {
+            return Vec::new();
+        };
+        cx.metas().begin_reading();
+        let quoted = quote(cx, Lvl(0), &ty, QuoteMode::Folded);
+        let read = cx.metas().end_reading();
+        if quoted.is_err() {
+            return Vec::new();
+        }
+        read.into_iter()
+            .filter(|found| *found != meta && found.index() >= self.first_meta)
+            .collect()
     }
 
     /// How many equations wait.

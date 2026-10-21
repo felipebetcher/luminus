@@ -102,6 +102,32 @@ fn a_cell_from_alloc_that_each_branch_of_a_nested_match_fills_is_full_after_it()
     );
 }
 
+/// The same `match` nested in a block: a plain block statement, and a block
+/// whose value is bound, inside a branch of a second `match` too. A block is
+/// a `match` of one branch, so it leaves the content as the branches left
+/// it (`lang.md` 2.6 and 2.7).
+#[test]
+fn a_cell_that_each_branch_fills_inside_a_block_is_full_after_it() {
+    accepted(
+        "pub plain = function (state: Heap, p: Option(u64), q: Option(u64)) -> (x: u64, state) {\n    \
+         .Some(value = (at = buf)) = memory.alloc(T = u64).made else { .None { (x = 0) } };\n    \
+         {\n        \
+         match q {\n            \
+         .Some { { match p { .Some { mut buf.deref = 1; } .None { mut buf.deref = 3; } }; }; }\n            \
+         .None { mut buf.deref = 5; }\n        \
+         };\n    \
+         };\n    \
+         x = buf.deref;\n    \
+         memory.free(at = buf);\n    \
+         (x)\n};\n\
+         pub valued = function (buf: Ref(u64), access: Access(buf, .Uninit), p: Option(u64))\n    \
+         -> (x: u64, access: Access(buf, .Uninit)) {\n    \
+         y: u64 = { match p { .Some { mut buf.deref = 1; } .None { mut buf.deref = 3; } }; buf.deref };\n    \
+         x = buf.deref;\n    \
+         (x = x ^ y)\n};\n",
+    );
+}
+
 #[test]
 fn a_match_whose_branches_never_return_owes_no_token() {
     accepted(&format!(
