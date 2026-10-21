@@ -71,6 +71,13 @@ The hand-built tests stay.
 
 ## Seen while writing the tests, sent to model
 
+Model settled both as real defects: the first holds where `std.memory` is
+not loaded, since `array_len` is there (sent to backend, #243, with a
+proposal to move it to the prelude), and with it the cast argument leaves a
+length unknown, LUS2002 (sent to elab, #239). The second is
+`array_as_content` reading the written mark, not the held class (sent to
+backend, #243).
+
 - A list for an erased array given in a function body, `b: 0 Array(u64,
   add(n, m)) = append(cells, a)`, is LUS3001 "these numbers break the
   equation", where the same list in an extern signature passes.
