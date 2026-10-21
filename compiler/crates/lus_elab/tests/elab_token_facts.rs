@@ -544,6 +544,60 @@ fn a_binder_left_out_that_names_two_addresses_reads_their_pair() {
     assert_eq!(held.dump.matches("= apart(u64").count(), 1, "{}", held.dump);
 }
 
+/// Two accesses given back at the exit, beside a fact of the result that
+/// names both addresses, with the parts each access is held at.
+fn given_back(left: &str, right: &str, goal: &str) -> String {
+    format!(
+        "pub probe = function (p: Ref(u64), q: Ref(u64), r: Ref(u64), x: 0 u64, y: 0 u64,\n\
+         \x20                    left: {left}, right: {right})\n\
+         \x20   -> (left, right, fact: {goal}) {{\n\
+         }};\n"
+    )
+}
+
+/// A fact of the result that the body leaves out is a hole at the exit, and
+/// the exit gives back the two tokens it names: the pair is stated in front
+/// of the exit, before the result takes them (`lang.md` 4.6).
+#[test]
+fn a_result_that_gives_two_tokens_back_reads_their_pair() {
+    for goal in ["Not(Eq(p, q))", "Not(Eq(q, p))"] {
+        let held = run(&given_back("Access(p, x)", "Access(q, y)", goal));
+        assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+        assert_eq!(held.dump.matches("= apart(u64").count(), 1, "{}", held.dump);
+    }
+}
+
+/// A call that takes two tokens and asks a fact that names both: the pair
+/// is stated in front of the call, which takes the tokens it gives back.
+#[test]
+fn a_call_that_takes_two_tokens_reads_their_pair_first() {
+    let text = "pub extern differ: function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64,\n\
+                \x20                           left: Access(a, x), right: Access(b, y),\n\
+                \x20                           apart: Not(Eq(a, b))) -> (left, right);\n\
+                pub probe = function (p: Ref(u64), q: Ref(u64), x: 0 u64, y: 0 u64,\n\
+                \x20                    left: Access(p, x), right: Access(q, y))\n\
+                \x20   -> (left, right) {\n\
+                \x20   differ(a = p, b = q);\n\
+                };\n";
+    let held = run(text);
+    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+    assert_eq!(held.dump.matches("= apart(u64").count(), 1, "{}", held.dump);
+}
+
+/// Two halves of one cell sum to 1, not above: nothing says the addresses
+/// differ. A goal that names one address of the two reads no pair.
+#[test]
+fn a_result_reads_no_pair_where_it_is_not_decided_or_not_named() {
+    for (left, right, goal) in [
+        ("Access(p, x, 1/2)", "Access(q, y, 1/2)", "Not(Eq(p, q))"),
+        ("Access(p, x)", "Access(q, y)", "Not(Eq(p, r))"),
+    ] {
+        let bare = run(&given_back(left, right, goal));
+        assert_eq!(codes(&bare), ["LUS3002"], "{:?}", bare.errors);
+        assert!(!bare.dump.contains("= apart("), "{}", bare.dump);
+    }
+}
+
 /// With the second access only mentioned, or with two halves, whose parts
 /// do not sum above 1, nothing says that the addresses differ.
 #[test]

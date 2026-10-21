@@ -204,6 +204,38 @@ fn a_part_asked_that_is_more_than_what_is_held_is_refused() {
     );
 }
 
+/// A record with two fields, and a function that asks a half of a field of
+/// it and a half of the whole, the field first.
+const PAIR: &str = "\
+pub Pair = * type { pub Pair(a: u64, b: u64) };
+pub halves = function (at: Ref(Pair), x: Content(u64), y: Content(Pair),
+                       one: Access(at.a.ref, x, 1/2), all: Access(at, y, 1/2))
+    -> (one, all) {
+};
+";
+
+/// The request at the record is answered by the one access at its address,
+/// so it takes its half first, and the field is cut from the other half,
+/// whatever the order of the binders. A write of the whole after the call
+/// asks part 1: the half cut by field is mended, and joined with the half
+/// that came back whole (`lang.md` 4.6).
+#[test]
+fn a_half_of_a_field_and_a_half_of_the_record_in_one_call() {
+    let out = passes(
+        "a_half_of_a_field_and_a_half_of_the_record_in_one_call",
+        &format!(
+            "{PAIR}\
+             pub whole_after = function (p: Ref(Pair), access: Access(p, .Init(_)))\n\
+             \x20   -> (access: Access(p, .Init(.Pair(a = 1, b = 2)))) {{\n\
+             \x20   halves(at = p);\n\
+             \x20   mut p.deref = .Pair(a = 1, b = 2);\n\
+             }};\n"
+        ),
+    );
+    assert!(out.dump.contains("split_part(Pair, p,"), "{}", out.dump);
+    assert!(out.dump.contains("join_part(Pair, p,"), "{}", out.dump);
+}
+
 /// A record whose content holds the access to its block, as `Vec` of
 /// `vec.lus` does.
 const BLOCK: &str = "\

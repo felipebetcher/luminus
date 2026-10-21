@@ -1,0 +1,8 @@
+error[LUS4022]: a value that holds tokens is opened outside its module: `held` asks the `Device` of `regs.BLOCK` by field, and it holds a `regs.Block`, which only `regs.lus` opens
+ --> main.lus:7:5
+  |
+7 |     regs.status();
+  |     ^^^^^^^^^^^^^
+  = binder: held
+  = content: regs.BLOCK
+  = module: regs.lus

@@ -1668,3 +1668,65 @@ fn a_call_in_the_body_of_a_recursive_function_stands_in_code() {
          };\n",
     );
 }
+
+/// A member of a cycle of forward declarations that turns out an action
+/// makes the run again, wherever the definition that read it as no action
+/// was declared: here `mid` is declared before `later` and defined after
+/// it, so its calls of `later` are bound in front of their statements
+/// (rule 6 of `lang.md` 1.3, 2.7), for either order of the declarations.
+#[test]
+fn a_late_action_is_seen_by_a_member_declared_before_it() {
+    let body = "extern Token: tracked Type;\n\
+                extern make: tracked function () -> (token: Token);\n\
+                extern spend: function (token: Token, x: u64) -> u64;\n\
+                pair = function (a: u64, b: u64) -> u64 { a };\n";
+    let calls = "mid = function (x: u64) -> u64 {\n\
+                 \x20   y = pair(a = later(x), b = later(x));\n\
+                 \x20   match later(x = y) == 0 { .Yes { 1 } .No { 2 } }\n\
+                 };\n\
+                 later = function (x: u64) -> u64 { spend(x, token = make().token) };\n";
+    let first: &'static str = Box::leak(
+        format!("{body}mid: function (x: u64) -> u64;\nlater: function (x: u64) -> u64;\n{calls}")
+            .into_boxed_str(),
+    );
+    let second: &'static str = Box::leak(
+        format!("{body}later: function (x: u64) -> u64;\nmid: function (x: u64) -> u64;\n{calls}")
+            .into_boxed_str(),
+    );
+    accepted_over_the_library("late_action_declared_after", first);
+    accepted_over_the_library("late_action_declared_before", second);
+}
+
+/// The length of an erased array is known in a file that imports nothing:
+/// `array_len` is in the prelude with `Array` (`lang.md` 2.10).
+#[test]
+fn the_length_of_an_erased_array_is_known_with_no_import() {
+    accepted_over_the_library(
+        "array_length_with_no_import",
+        "joined = function (n: Nat, cells: 0 Array(u64, n), m: Nat, a: 0 Array(u64, m)) -> Unit {\n\
+         \x20   b: 0 Array(u64, add(n, m)) = append(cells, a);\n\
+         \x20   .Unit\n\
+         };\n",
+    );
+}
+
+/// Every binder of an erased function is held at `0`, so an array there is
+/// the list of its contents, written `0` or not, and it has no cell
+/// (`lang.md` 1.2 and 2.10).
+#[test]
+fn an_array_in_an_erased_function_is_a_list_and_no_cell() {
+    accepted_over_the_library(
+        "array_in_an_erased_function",
+        "(Ref) = std.memory;\n\
+         local = function () -> Unit {\n\
+         \x20   x: Array(u64, 2) = [1, 2];\n\
+         \x20   same: Eq(contents([1, 2], T = u64), x) = .Refl;\n\
+         \x20   .Unit\n\
+         };\n\
+         param = function (x: Array(u64, 2), given: Eq(x, [1, 2]))\n\
+         \x20   -> Eq(contents([1, 2], T = u64), x) {\n\
+         \x20   .Refl = given;\n\
+         \x20   .Refl\n\
+         };\n",
+    );
+}

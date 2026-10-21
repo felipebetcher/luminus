@@ -72,6 +72,49 @@ fn a_register_and_the_whole_device_in_one_statement() {
     );
 }
 
+/// Two calls bound in front of one statement, one at a field and one at the
+/// whole record, in either order. Each is a statement of its own
+/// (`lang.md` 2.7), so the move the second asks is written after the first:
+/// the mend after the read of the field, the cut after the read of the
+/// whole. In front of the whole statement the mend would undo the cut, and
+/// the two would be written in turn until the limit of moves.
+#[test]
+fn a_call_at_a_field_and_a_call_at_the_whole_are_bound_in_turn() {
+    accepted(
+        "pub Pair = * type { pub Pair(a: u64, b: u64) };\n\
+         pub peek = function (at: Ref(u64), x: Content(u64), access: Access(at, x, part = _))\n\
+         \x20   -> (got: u64, access) { (got = 1) };\n\
+         pub peek_all = function (at: Ref(Pair), x: Content(Pair), access: Access(at, x, part = _))\n\
+         \x20   -> (got: u64, access) { (got = 2) };\n\
+         pub field_first = function (p: Ref(Pair), whole: Access(p, .Init(_)))\n\
+         \x20   -> (one: u64, all: u64, whole) {\n\
+         \x20   (one = peek(at = p.a.ref).got, all = peek_all(at = p).got)\n\
+         };\n\
+         pub whole_first = function (p: Ref(Pair), whole: Access(p, .Init(_)))\n\
+         \x20   -> (all: u64, one: u64, whole) {\n\
+         \x20   (all = peek_all(at = p).got, one = peek(at = p.a.ref).got)\n\
+         };\n",
+    );
+}
+
+/// The same for a `Device`: a register of a block and the whole block,
+/// read in one statement in either order (`lang.md` 4.2 and 4.6).
+#[test]
+fn a_register_and_the_whole_block_are_read_in_turn() {
+    accepted(
+        "device = std.device;\n\
+         Device = std.device.Device;\n\
+         pub Block = * type { pub Block(status: u32, data: u32) };\n\
+         pub extern BLOCK: Ref(Block);\n\
+         pub field_first = function (held: Device(BLOCK)) -> (one: u32, all: Block, held) {\n\
+         \x20   (one = device.read(at = BLOCK.status.ref).got, all = device.read(at = BLOCK).got)\n\
+         };\n\
+         pub whole_first = function (held: Device(BLOCK)) -> (all: Block, one: u32, held) {\n\
+         \x20   (all = device.read(at = BLOCK).got, one = device.read(at = BLOCK.status.ref).got)\n\
+         };\n",
+    );
+}
+
 #[test]
 fn a_cell_that_holds_a_value_used_once_cannot_be_freed() {
     let out = run("pub Rec = 1 type { pub Rec(item: u64, t: Heap) };\n\
