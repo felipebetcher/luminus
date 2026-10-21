@@ -639,21 +639,32 @@ pub probe = function (i: u64, a: Nat, b: Nat) -> u64 {{
     )
 }
 
+/// What a goal that passes its budget gives: LUS9003, a limit of the
+/// compiler, and no answer.
+const PAST_THE_BUDGET: &str = "LUS9003 the compiler found its own data wrong: \
+                               the search did more work than it allows itself";
+
 #[test]
-fn a_goal_that_passes_the_budget_is_a_limit_of_the_compiler_in_place_as_at_the_end() {
+fn a_goal_over_a_chain_of_subs_is_decided_with_the_budget_of_a_run() {
     let text = chain_of_subs(24);
-    // With the budget of a run the goal is decided.
     let out = run(&text);
     assert_eq!(out.errors(), Vec::<String>::new());
     assert!(out.proved_at(27).decided.is_some());
-    // With less, it is LUS9003 where it is asked, and no answer.
+}
+
+#[test]
+fn a_goal_that_passes_the_budget_is_a_limit_of_the_compiler_where_it_is_asked() {
+    let text = chain_of_subs(24);
     let in_place = run_with(&text, true, Some(1_000));
     assert!(in_place.asked.is_empty(), "{:#?}", in_place.asked);
+    assert_eq!(in_place.errors(), vec![PAST_THE_BUDGET.to_string()]);
+}
+
+#[test]
+fn a_goal_that_passes_the_budget_is_a_limit_of_the_compiler_at_the_end() {
+    let text = chain_of_subs(24);
     let at_the_end = run_with(&text, false, Some(1_000));
-    let expected = "LUS9003 the compiler found its own data wrong: \
-                    the search did more work than it allows itself";
-    assert_eq!(in_place.errors(), vec![expected.to_string()]);
-    assert_eq!(at_the_end.errors(), vec![expected.to_string()]);
+    assert_eq!(at_the_end.errors(), vec![PAST_THE_BUDGET.to_string()]);
 }
 
 /// A goal of `lang.md` 3.2 asks 3.1 whether two of its terms are equal.

@@ -22,6 +22,8 @@ use num_bigint::BigUint;
 use crate::eval::{self, binders, ctor_shape, enter, eval, fresh, leave, whnf};
 use crate::fx::FxSet;
 use crate::typing::{self, Closedness, Context, Local, Position};
+use crate::value::Few;
+use crate::value::few;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -530,7 +532,7 @@ pub(crate) fn proofs(
         let ty = whnf(kernel, &ty)?;
         let proof = match ty.kind() {
             ValueKind::TypeCon(id, args) if *id == eq => match args.as_slice() {
-                [of, left, _] => Value::new(ValueKind::Ctor(refl, vec![of.clone(), left.clone()])),
+                [of, left, _] => Value::new(ValueKind::Ctor(refl, few![of.clone(), left.clone()])),
                 _ => return Err(kernel.refuse(at, Why::Malformed)),
             },
             _ => return Err(kernel.refuse(at, Why::Malformed)),
@@ -683,13 +685,13 @@ fn take_apart(
             let telescope = Telescope::of_term(Env::new().extend(&params_now), field_telescope);
             let mut args = params_now;
             args.extend(fields.iter().cloned());
-            let head = Value::new(ValueKind::Ctor(ctor, Vec::new()));
+            let head = Value::new(ValueKind::Ctor(ctor, Few::new()));
             let taken = eval::apply(kernel, &head, args, at)?;
             (telescope, fields, taken, solution.open)
         }
         Piece::Tuple(telescope) => {
             let fields = fresh(depth, length);
-            let taken = Value::new(ValueKind::Tuple(fields.clone()));
+            let taken = Value::new(ValueKind::Tuple(fields.clone().into()));
             (telescope.clone(), fields, taken, Vec::new())
         }
     };
@@ -1421,7 +1423,7 @@ fn rigid_in(kernel: &mut Kernel, term: &Value, lvl: Lvl) -> Result<bool, Refusal
             Some(fields) => fields.to_vec(),
             None => return Ok(false),
         },
-        ValueKind::Tuple(fields) => fields.clone(),
+        ValueKind::Tuple(fields) => fields.to_vec(),
         _ => return Ok(false),
     };
     for part in &parts {
@@ -1611,9 +1613,9 @@ mod tests {
         let other = Value::var(Lvl(4));
         assert!(mentions(&var, Lvl(3)));
         assert!(!mentions(&other, Lvl(3)));
-        let applied = Value::new(ValueKind::Var(Lvl(4), vec![Elim::App(vec![var.clone()])]));
+        let applied = Value::new(ValueKind::Var(Lvl(4), few![Elim::App(few![var.clone()])]));
         assert!(mentions(&applied, Lvl(3)));
-        let tuple = Value::new(ValueKind::Tuple(vec![other.clone(), var]));
+        let tuple = Value::new(ValueKind::Tuple(few![other.clone(), var]));
         assert!(mentions(&tuple, Lvl(3)));
         assert!(!mentions(
             &Value::new(ValueKind::Integer(IntegerType::U64, 3)),

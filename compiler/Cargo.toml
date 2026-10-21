@@ -21,6 +21,7 @@ lus_elab = { path = "crates/lus_elab" }
 lus_backend = { path = "crates/lus_backend" }
 lus_decide = { path = "crates/lus_decide" }
 lus_kernel = { path = "crates/lus_kernel" }
+libtest-mimic = "0.8.2"
 num-bigint = "0.5.1"
 serde_json = "1"
 

@@ -29,6 +29,8 @@ use crate::conv::conv;
 use crate::eval::{self, binder_type, binders, closed_number, enter, eval, fresh, leave, whnf};
 use crate::formation::{Judgment, Walk};
 use crate::typing::{self, Closedness, Context, Local, Position, check, type_of};
+use crate::value::Few;
+use crate::value::few;
 use crate::value::{Elim, Env, FIRST_PLACEHOLDER, Made, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, ending};
 
@@ -69,7 +71,7 @@ fn sized_type(
             [cell] => cell.clone(),
             _ => return Err(kernel.refuse(at, Why::Mismatch)),
         },
-        ValueKind::Array(elem, _) => Value::new(ValueKind::TypeCon(content, vec![elem.clone()])),
+        ValueKind::Array(elem, _) => Value::new(ValueKind::TypeCon(content, few![elem.clone()])),
         _ => return Err(kernel.refuse(at, Why::Mismatch)),
     };
     let held = whnf(kernel, &cell)?;
@@ -104,7 +106,7 @@ fn sized_type(
 
 /// A declared former applied to every argument.
 fn applied_to(id: GlobalId, args: Vec<Value>) -> Value {
-    Value::new(ValueKind::Global(id, vec![Elim::App(args)]))
+    Value::new(ValueKind::Global(id, few![Elim::App(args.into())]))
 }
 
 /// The arguments of `ty` when it computes to the former `id` applied to
@@ -121,7 +123,7 @@ fn arguments(
     let normal = whnf(kernel, ty)?;
     Ok(match normal.kind() {
         ValueKind::Global(head, spine) if *head == id => match spine.as_slice() {
-            [Elim::App(args)] if args.len() == count => Some(args.clone()),
+            [Elim::App(args)] if args.len() == count => Some(args.to_vec()),
             _ => None,
         },
         _ => None,
@@ -149,7 +151,7 @@ fn access_to(kernel: &Kernel, parts: [Value; 4], at: Origin) -> Result<Value, Re
 /// `.Uninit`, the content of an empty cell of `ty`.
 fn uninit(kernel: &Kernel, ty: &Value, at: Origin) -> Result<Value, Refusal> {
     match kernel.signature.builtins().uninit {
-        Some(ctor) => Ok(Value::new(ValueKind::Ctor(ctor, vec![ty.clone()]))),
+        Some(ctor) => Ok(Value::new(ValueKind::Ctor(ctor, few![ty.clone()]))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
 }
@@ -157,7 +159,7 @@ fn uninit(kernel: &Kernel, ty: &Value, at: Origin) -> Result<Value, Refusal> {
 /// `.Init(value)`, the content of a full cell of `ty`.
 fn init(kernel: &Kernel, ty: &Value, value: Value, at: Origin) -> Result<Value, Refusal> {
     match kernel.signature.builtins().init {
-        Some(ctor) => Ok(Value::new(ValueKind::Ctor(ctor, vec![ty.clone(), value]))),
+        Some(ctor) => Ok(Value::new(ValueKind::Ctor(ctor, few![ty.clone(), value]))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
 }
@@ -262,7 +264,7 @@ pub(crate) fn whole(kernel: &Kernel, at: Origin) -> Result<Value, Refusal> {
     match kernel.signature.builtins().part_whole {
         Some(whole) => Ok(Value::new(ValueKind::Ctor(
             whole,
-            vec![Value::new(ValueKind::Nat(BigUint::ZERO))],
+            few![Value::new(ValueKind::Nat(BigUint::ZERO))],
         ))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
@@ -1110,7 +1112,12 @@ fn cell_content(
         parts.push(instance.slot(&cut.record, *slot).ok_or(malformed)?);
     }
     parts.push(field);
-    init(kernel, cell_ty, Value::new(ValueKind::Tuple(parts)), at)
+    init(
+        kernel,
+        cell_ty,
+        Value::new(ValueKind::Tuple(parts.into())),
+        at,
+    )
 }
 
 // ---- typing ---------------------------------------------------------------------
@@ -1176,14 +1183,14 @@ pub(crate) fn type_of_form(
                 return Err(kernel.refuse(at, Why::ErasedUse));
             }
             let text = named(kernel, builtins.str_type, at)?;
-            Ok(Value::new(ValueKind::Global(text, Vec::new())))
+            Ok(Value::new(ValueKind::Global(text, Few::new())))
         }
         // The literal is the address of its bytes, and nobody writes or
         // frees them (`lang.md` 2.11).
         Form::Frozen(id) => {
             let text = named(kernel, builtins.str_type, at)?;
             let frozen = named(kernel, builtins.frozen, at)?;
-            let text = Value::new(ValueKind::Global(text, Vec::new()));
+            let text = Value::new(ValueKind::Global(text, Few::new()));
             let bytes = Value::new(ValueKind::Bytes(id));
             let content = init(kernel, &text, bytes, at)?;
             let literal = Value::new(ValueKind::Str(id));
@@ -1205,7 +1212,7 @@ pub(crate) fn type_of_form(
         Form::ConstantFrozen(global) => {
             let ty = constant_type(kernel, cx, global, at)?;
             let frozen = named(kernel, builtins.frozen, at)?;
-            let held = Value::new(ValueKind::Global(global, Vec::new()));
+            let held = Value::new(ValueKind::Global(global, Few::new()));
             let content = init(kernel, &ty, held, at)?;
             let address = Value::new(ValueKind::ConstantAt(global));
             Ok(applied_to(frozen, vec![ty, address, content]))
@@ -1482,7 +1489,7 @@ fn end_type(
         return Err(kernel.refuse_at(access, Why::Dies));
     }
     match builtins.unit {
-        Some(unit) => Ok(Value::new(ValueKind::TypeCon(unit, Vec::new()))),
+        Some(unit) => Ok(Value::new(ValueKind::TypeCon(unit, Few::new()))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
 }
@@ -1712,7 +1719,7 @@ fn mend_type(
     let Some(content_former) = builtins.content else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let content_ty = Value::new(ValueKind::TypeCon(content_former, vec![ty.clone()]));
+    let content_ty = Value::new(ValueKind::TypeCon(content_former, few![ty.clone()]));
     check(kernel, &cx.erased(), content, &content_ty)?;
     let content = eval(kernel, cx.env(), content)?;
     let depth = cx.depth();
