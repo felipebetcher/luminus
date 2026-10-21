@@ -330,3 +330,41 @@ fn a_definition_with_many_facts_in_scope_stays_within_the_work_of_one() {
     );
     assert!(grow.work <= GROW_WORK, "`grow` took {} calls", grow.work);
 }
+
+/// A function that reads an element of a constant `count` times, at an
+/// index it is given. Each read is answered through the `Frozen` of the
+/// constant, and its step of `lang.md` 3.1 is a decided proof
+/// (`lang.md` 2.15 and 4.6).
+fn read_again(count: usize) -> String {
+    let mut text = String::from(
+        "table: Array(u64, 2) = [0, 1];\n\
+         read = function (i: u64, below: Lt(nat(i), 2)) -> u64 {\n",
+    );
+    for read in 0..count {
+        text.push_str(&format!("    a{read} = table[i];\n"));
+    }
+    text.push_str("    a0\n};\n");
+    text
+}
+
+/// The most calls [`read_again`] may take at five, ten and twenty reads.
+/// They take about 54,000, 203,000 and 904,000: each hole still reads its
+/// whole scope. A decided step that stood applied to every local in scope
+/// made each read hold the ones before it, and the work doubled with each
+/// read: six reads took 2,700,000 calls.
+const CALLS_OF_READS: [(usize, u64); 3] = [(5, 65_000), (10, 245_000), (20, 1_090_000)];
+
+/// A decided proof is closed over the locals it names and no other
+/// (`lang.md` 3.1), so a later goal that holds it reads only those.
+#[test]
+fn reads_of_a_constant_do_not_hold_the_reads_before_them() {
+    for (count, most) in CALLS_OF_READS {
+        let checked = check(&read_again(count));
+        assert_eq!(checked.codes, Vec::<String>::new(), "{count} reads");
+        assert!(
+            checked.work <= most,
+            "{count} reads took {} calls",
+            checked.work
+        );
+    }
+}
