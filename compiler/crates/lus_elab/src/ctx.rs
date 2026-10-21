@@ -2524,10 +2524,11 @@ impl<'s> Ctx<'s> {
     ) -> Elab<TermId> {
         let arity = u32::try_from(abstraction.levels.len()).unwrap_or(u32::MAX);
         let mut binders = Vec::with_capacity(abstraction.levels.len());
-        for (at, level) in abstraction.levels.iter().enumerate() {
-            let Some(local) = self.binder_at(*level).cloned() else {
-                return Err(ElabError::Core(CoreError::BadId));
-            };
+        for (at, local) in self
+            .binders_at(&abstraction.levels)?
+            .into_iter()
+            .enumerate()
+        {
             let place = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
             // Every unknown made in a scope stands under the binders of
             // that scope, so the type of each is written once.
@@ -3208,11 +3209,19 @@ impl<'s> Ctx<'s> {
         Abstraction { levels, env }
     }
 
-    /// The local that binds a level.
-    fn binder_at(&self, level: Lvl) -> Option<&Local> {
-        self.locals
-            .iter()
-            .find(|local| local.kind.binds() && local.level == level)
+    /// The locals that bind these levels, in their order. The levels ascend,
+    /// as the binders of the scope do, so one walk of the scope finds them
+    /// all, however many there are.
+    fn binders_at(&self, levels: &[Lvl]) -> Elab<Vec<Local>> {
+        let mut found = Vec::with_capacity(levels.len());
+        let mut binders = self.locals.iter().filter(|local| local.kind.binds());
+        for level in levels {
+            let Some(local) = binders.find(|local| local.level == *level) else {
+                return Err(ElabError::Core(CoreError::BadId));
+            };
+            found.push(local.clone());
+        }
+        Ok(found)
     }
 
     /// The type of a local under the binders of a metavariable: it is written
