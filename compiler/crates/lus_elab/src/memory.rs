@@ -2103,8 +2103,15 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
         let proof = Value::Ctor(full_of, Rc::from(vec![cell, value, filled]));
         return ctx.unify(origin, &proof, &unknown);
     }
+    let content = match ctx.force(&goal)? {
+        Value::TypeCon(_, args) => match args.as_ref() {
+            [_, content] => Some(content.clone()),
+            _ => None,
+        },
+        _ => None,
+    };
     let names = lus_decide::contents::ContentNames::from_builtins(ctx.cx().signature().builtins());
-    let (found, limit, failed) = match names {
+    let (found, limit, failed, reached) = match names {
         Some(names) => {
             let mut facts = hypotheses_in_scope(ctx)?;
             facts.extend(length_of_cells(ctx, made, origin)?);
@@ -2115,9 +2122,17 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
                     .made_by(crate::holes::made_hypotheses);
             let found = lus_decide::full::decide(cx, &mut scope, &goal)?;
             let failed = scope.failed_side().map(<[(Value, Value, bool)]>::to_vec);
-            (found, scope.limit().map(<[(Value, Value)]>::to_vec), failed)
+            // Where the steps of the contents stop, which the error names.
+            let reached = match (&found, &content) {
+                (None, Some(content)) => {
+                    Some(lus_decide::contents::normalize(cx, &mut scope, content)?.term)
+                }
+                _ => None,
+            };
+            let limit = scope.limit().map(<[(Value, Value)]>::to_vec);
+            (found, limit, failed, reached)
         }
-        None => (None, None, None),
+        None => (None, None, None, None),
     };
     if let Some(found) = found {
         let filled = filled_proof(ctx, &found.ty, &found.value, text, origin)?;
@@ -2144,13 +2159,11 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
     let loc = ctx.loc(origin);
     let empty = match made.argument(ctx, "content") {
         Some((content, _)) => is_uninit(ctx, &content)?,
-        // At an index, the content is the one of the cell there.
-        None => match ctx.force(&goal)? {
-            Value::TypeCon(_, args) => match args.as_ref() {
-                [_, content] => is_uninit(ctx, content)?,
-                _ => false,
-            },
-            _ => false,
+        // At an index, the content is the one of the cell there, as far as
+        // the steps take it.
+        None => match reached.as_ref().or(content.as_ref()) {
+            Some(content) => is_uninit(ctx, content)?,
+            None => false,
         },
     };
     // The access that answered says where it was emptied.
@@ -2165,21 +2178,28 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             .find(|(moved, _)| *moved == level)
             .map(|(_, at)| crate::hypotheses::line_of(ctx, *at))
     });
-    let side = match ctx.force(&goal)? {
-        Value::TypeCon(_, args) => match args.as_ref() {
-            [_, content] => side_not_full_by_case(ctx, content)?,
-            _ => None,
-        },
+    let side = match &content {
+        Some(content) => side_not_full_by_case(ctx, content)?,
+        None => None,
+    };
+    let stuck = match (&side, reached.as_ref().or(content.as_ref())) {
+        (None, Some(reached)) => stuck_content(ctx, reached)?,
         _ => None,
     };
-    let message = match (empty, since, &side) {
-        (_, Some(line), _) => format!("`{text}` is uninit since line {line}, where it was moved"),
-        (_, None, Some(side)) => format!(
+    let message = match (empty, since, &side, &stuck) {
+        (_, Some(line), _, _) => {
+            format!("`{text}` is uninit since line {line}, where it was moved")
+        }
+        (_, None, Some(side), _) => format!(
             "`{text}` is not known to be full where `{}` is `{}`: the content there is `{}`",
             side.scrutinee, side.case, side.content
         ),
-        (true, None, None) => format!("`{text}` is uninit: nothing was written to it"),
-        (false, None, None) => format!("`{text}` is not known to be full"),
+        (_, None, None, Some(stuck)) => format!(
+            "`{text}` is not known to be full: its content `{}` is stuck on `{}`, which no step of the contents reaches",
+            stuck.content, stuck.on
+        ),
+        (true, None, None, None) => format!("`{text}` is uninit: nothing was written to it"),
+        (false, None, None, None) => format!("`{text}` is not known to be full"),
     };
     let mut diagnostic =
         Diagnostic::new(codes::CELL_NOT_FULL, loc, message).with_data("path", Data::str(text));
@@ -2188,6 +2208,11 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             .with_data("stuck_on", Data::str(side.scrutinee))
             .with_data("case", Data::str(side.case))
             .with_data("content", Data::str(side.content));
+    }
+    if let Some(stuck) = stuck {
+        diagnostic = diagnostic
+            .with_data("stuck_on", Data::str(stuck.on))
+            .with_data("content", Data::str(stuck.content));
     }
     Err(ElabError::of(diagnostic))
 }
@@ -2403,11 +2428,18 @@ struct SideNotFull {
 /// The read asks `Full` of the content under each case, and that case is
 /// where the goal fails: LUS4005 says what the content is stuck on
 /// (`lang.md` 8).
+///
+/// The content is read as it is written. A call of a definition, as
+/// `content_at(cells, i)`, unfolds to a `match` on its argument too, but no
+/// split made that `match`, and its cases are no sides of the read: the
+/// `.Nil` case of `cells` is one the length of the array may exclude.
 fn side_not_full_by_case(ctx: &mut Ctx, content: &Value) -> Elab<Option<SideNotFull>> {
     let Some(init) = ctx.cx().signature().builtins().init else {
         return Ok(None);
     };
-    let Value::Rigid(Head::Var(level), spine) = ctx.force(content)? else {
+    let written =
+        lus_core::eval::force_at_with(ctx.cx(), content.clone(), 0, lus_core::eval::Unfolding::No)?;
+    let Value::Rigid(Head::Var(level), spine) = written else {
         return Ok(None);
     };
     let [Elim::Match(id, env)] = spine.as_slice() else {
@@ -2453,6 +2485,42 @@ fn side_not_full_by_case(ctx: &mut Ctx, content: &Value) -> Elab<Option<SideNotF
         }));
     }
     Ok(None)
+}
+
+/// A content that is a call of a definition stuck on a local.
+struct StuckContent {
+    /// The content, as it is written.
+    content: String,
+    /// The local it is stuck on.
+    on: String,
+}
+
+/// Where a content, as far as the steps of `lang.md` 3.1 take it, is a
+/// call of a definition, as `content_at(cells, i)`, whose body is stuck on
+/// a local: the call and that local. No step reaches a constructor there,
+/// and the row of LUS4005 asks what the content is stuck on (`lang.md` 8).
+fn stuck_content(ctx: &mut Ctx, content: &Value) -> Elab<Option<StuckContent>> {
+    let written =
+        lus_core::eval::force_at_with(ctx.cx(), content.clone(), 0, lus_core::eval::Unfolding::No)?;
+    let call = matches!(
+        written,
+        Value::Rigid(Head::Global(_), _)
+            | Value::Unfold(lus_core::value::UnfoldHead::Global(_), _, _)
+    );
+    if !call {
+        return Ok(None);
+    }
+    let Value::Rigid(Head::Var(level), spine) = ctx.force(content)? else {
+        return Ok(None);
+    };
+    if !spine.iter().any(|elim| matches!(elim, Elim::Match(..))) {
+        return Ok(None);
+    }
+    let names = ctx.names();
+    Ok(Some(StuckContent {
+        content: ctx.show(&written, &names),
+        on: ctx.show(&Value::var(level), &names),
+    }))
 }
 
 /// LUS4008: a read that split on two indices, and a side of the split
