@@ -28,6 +28,13 @@ why. L<n> is an entry of `findings.md` as of 12e2a18.
   tuple's names to its fields (test
   `a_bound_tuple_matched_ties_its_names_to_its_fields`); all three checkers
   already split two tuples; lang.md 2.6 says so, 79eb02fe.
+- `valid.rs` keeps its walk over the type, beside `layout.rs`. The sizes-only
+  walk went in cd6366b4, and tags and the size behind a `Ref` already come
+  from `layout`. What is left gives what 3.5 asks of each byte, and `Laid`
+  cannot carry it: field names for the error path, the type behind a `Ref`
+  for its bound, erased against tracked, a function type or `Thread` that 3.5
+  reads unlike section 5, and which inner type has no known layout. One
+  walker for the proof and the reason is a larger job, not this item.
 - Equality goals by pairs of leaves: already model-based (8721d56f); every
   pair asked is proved, nothing to change.
 
