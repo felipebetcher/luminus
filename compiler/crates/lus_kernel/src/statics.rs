@@ -73,6 +73,49 @@ pub fn is_address_form(kernel: &mut Kernel, term: TermId) -> Result<bool, Refusa
     }
 }
 
+/// True when `value` is an address inside static memory, as
+/// [`is_address_form`] reads one written (`lang.md` 2.15): `.ref` of a
+/// constant or of a closed value, a declared value of type `Ref(T)` or the
+/// name of a cell of static memory, the address of a field inside one of
+/// them, or that of the element at a number inside the array. It is a
+/// value form a `const` may give: a symbol and a constant offset.
+pub fn is_address_value(kernel: &mut Kernel, value: &Value) -> Result<bool, Refusal> {
+    let mut at = value.clone();
+    loop {
+        let next = match at.kind() {
+            ValueKind::ConstantAt(_) | ValueKind::ValueAt(..) => return Ok(true),
+            ValueKind::FieldAt(record, _) => record.clone(),
+            ValueKind::Global(id, spine) if spine.is_empty() => {
+                let declared = kernel
+                    .signature
+                    .global(*id)
+                    .is_some_and(|decl| decl.body.is_none() && decl.kind == GlobalKind::Extern);
+                return Ok(declared && points_to(kernel, *id)?.is_some());
+            }
+            // `at_cell(T, n, at, i)`, at a number inside the array.
+            ValueKind::Global(id, spine) if Some(*id) == kernel.signature.builtins().at_cell => {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok(false);
+                };
+                let [_, length, array, index] = args.as_slice() else {
+                    return Ok(false);
+                };
+                let (length, index) = (whnf(kernel, length)?, whnf(kernel, index)?);
+                let (ValueKind::Nat(length), ValueKind::Nat(index)) = (length.kind(), index.kind())
+                else {
+                    return Ok(false);
+                };
+                if index >= length {
+                    return Ok(false);
+                }
+                array.clone()
+            }
+            _ => return Ok(false),
+        };
+        at = whnf(kernel, &next)?;
+    }
+}
+
 /// The type `T` when the declared type of the global `id` is `Ref(T)`.
 pub(crate) fn points_to(kernel: &mut Kernel, id: GlobalId) -> Result<Option<Value>, Refusal> {
     let signature = kernel.signature;

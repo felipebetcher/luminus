@@ -52,7 +52,8 @@ use crate::ids::{
 use crate::nat;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::{Computed, GlobalKind};
-use crate::term::{Binder, FixKind, PiClass, Term, Unfold, Written};
+use crate::store::TermStore;
+use crate::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use crate::value::{Args, Closure, Elim, Env, Head, Lazy, UnfoldHead, Value};
 
 mod memory;
@@ -359,8 +360,9 @@ struct Run<'c, 's> {
     types: BTreeMap<GlobalId, Value>,
     /// The variables each term names, by index at the term.
     free: BTreeMap<TermId, Rc<[u32]>>,
-    /// Whether a binder of a type is erased, for a type whose head says it.
-    heads: BTreeMap<TermId, bool>,
+    /// The class of a binder of a type, for a type whose head says it or
+    /// that names no variable.
+    heads: BTreeMap<TermId, Class>,
     /// The first head in a term that may not end, if it has one (`lang.md`
     /// 2.8).
     ends: BTreeMap<TermId, Option<Stuck>>,
@@ -523,8 +525,8 @@ impl<'c, 's> Run<'c, 's> {
         if written == Written::Ghost {
             return Ok(true);
         }
-        if let Some(erased) = self.erased_by_head(ty)? {
-            return Ok(erased);
+        if let Some(class) = self.class_by_head(ty)? {
+            return Ok(!class.in_program());
         }
         let ty = self.lazy(vars, ty)?;
         self.erased_value(&ty)
@@ -540,6 +542,9 @@ impl<'c, 's> Run<'c, 's> {
             Written::Tracked => Ok(true),
             Written::Ghost => Ok(false),
             Written::Once | Written::None => {
+                if let Some(class) = self.class_by_head(ty)? {
+                    return Ok(class == Class::Tracked);
+                }
                 let ty = self.lazy(vars, ty)?;
                 let class = class_of(self.cx, Locals::Types(self.scope.types), &ty)?;
                 Ok(class.counts_as() == Class::Tracked)
@@ -584,18 +589,27 @@ impl<'c, 's> Run<'c, 's> {
         Ok(erased)
     }
 
-    /// Whether a binder of the type `ty` is erased, when the type as it is
-    /// written says so: a sort, a former whose class is written, a function
-    /// type written `0` or `tracked`, a tuple type with a class
-    /// written or with a field that runs, or a global alone. Anything else
-    /// is `None` and is evaluated. The answer is the one `class_of` gives:
-    /// a class read off the head does not look at the arguments.
-    fn erased_by_head(&mut self, ty: TermId) -> Result<Option<bool>, Stop> {
+    /// The class of a binder of the type `ty`, when the type as it is
+    /// written says it: a sort, a former whose class is written, a function
+    /// type written `0` or `tracked`, a tuple type with a class written or
+    /// whose fields say it, a global alone, or a type that names no
+    /// variable. Anything else is `None` and is evaluated. The answer is the one `class_of` gives, as it counts: a
+    /// class read off the head does not look at the arguments. Of a class
+    /// that runs only that it runs is read, and `Many` stands for it, since
+    /// what runs is neither erased nor a token.
+    fn class_by_head(&mut self, ty: TermId) -> Result<Option<Class>, Stop> {
         if let Some(&known) = self.heads.get(&ty) {
             return Ok(Some(known));
         }
-        let found = self.erased_by_head_at(ty, 0)?;
-        // No answer is not kept: the formula of a former is kept by the
+        let mut found = self.class_by_head_at(ty, &mut Vec::new(), 0)?;
+        // A type that names no variable is the same value wherever it is
+        // read, and so is its class: `Integer(Unsigned, W64)`, whose head
+        // is a `match` on the width, is read once.
+        if found.is_none() && self.free(ty)?.is_empty() {
+            let value = eval::eval(self.cx, &Env::empty(), ty)?;
+            found = Some(class_of(self.cx, Locals::closed_in(self.cx), &value)?.counts_as());
+        }
+        // No other answer is kept: the formula of a former is kept by the
         // signature the first time a class asks for it, and then the head
         // says it.
         if let Some(known) = found {
@@ -604,7 +618,14 @@ impl<'c, 's> Run<'c, 's> {
         Ok(found)
     }
 
-    fn erased_by_head_at(&mut self, ty: TermId, rec: u32) -> Result<Option<bool>, Stop> {
+    /// The same under the globals whose bodies the reading is in: one met
+    /// again is a type that holds itself, whose class its head does not say.
+    fn class_by_head_at(
+        &mut self,
+        ty: TermId,
+        within: &mut Vec<GlobalId>,
+        rec: u32,
+    ) -> Result<Option<Class>, Stop> {
         if rec >= MAX_DEPTH {
             return Err(Stop::CutShort(Limit::Depth));
         }
@@ -613,22 +634,22 @@ impl<'c, 's> Run<'c, 's> {
         let signature = self.cx.signature();
         // A former's class is written, or it is a formula over its arguments
         // that may be the same at every instance.
-        let former = |id: TypeConId| -> Result<Option<bool>, Stop> {
+        let former = |id: TypeConId| -> Result<Option<Class>, Stop> {
             let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
-            let class = match (decl.class, signature.class_formula(id)) {
+            Ok(match (decl.class, signature.class_formula(id)) {
                 (Some(class), _) | (None, Some(&ClassFormula::Constant(class))) => Some(class),
                 _ => None,
-            };
-            Ok(class.map(|class| !class.in_program()))
+            })
         };
         match node {
-            Term::Sort(..) => Ok(Some(true)),
+            Term::Sort(..) => Ok(Some(Class::Zero)),
             Term::TypeCon(id) => former(id),
-            Term::App(head, _) => match store.term(head) {
+            Term::App(head, args) => match store.term(head) {
                 Some(Term::TypeCon(id)) => former(id),
                 // A function that gives a type, `Lt`, has the class of the
                 // type its body gives when that body's head says it, whatever
-                // the arguments.
+                // the arguments. One that does not reduce, as `Integer`, has
+                // the class of the sort its type ends in.
                 Some(Term::Global(id)) => {
                     let decl = signature.global(id).ok_or(CoreError::BadId)?;
                     let reduces = decl.kind == GlobalKind::Def
@@ -636,44 +657,81 @@ impl<'c, 's> Run<'c, 's> {
                         && !(self.scope.may_not_end)(id);
                     match decl.body.map(|body| store.term(body)) {
                         Some(Some(Term::Lam(_, inner))) if reduces => {
-                            self.erased_by_head_at(inner, rec.saturating_add(1))
+                            if within.contains(&id) {
+                                return Ok(None);
+                            }
+                            within.push(id);
+                            let found = self.class_by_head_at(inner, within, rec.saturating_add(1));
+                            within.pop();
+                            found
                         }
-                        _ => Ok(None),
+                        _ if reduces => Ok(None),
+                        _ => Ok(declared_sort(store, decl.ty, args.len())),
                     }
                 }
                 _ => Ok(None),
             },
-            Term::Pi(_, _, PiClass::Zero | PiClass::Tracked) => Ok(Some(true)),
-            Term::TupleTy(_, Some(class)) => Ok(Some(!class.in_program())),
+            // A `match` has the class its branches share, whichever one it
+            // takes: `Integer(sign, width)` is a word of some width.
+            Term::Match(id) => {
+                let data = store.match_data(id).ok_or(CoreError::BadId)?;
+                let bodies: Vec<TermId> = store
+                    .branches(data.branches)
+                    .iter()
+                    .map(|branch| branch.body)
+                    .chain(data.default)
+                    .collect();
+                let mut shared = None;
+                for body in bodies {
+                    let Some(class) = self.class_by_head_at(body, within, rec.saturating_add(1))?
+                    else {
+                        return Ok(None);
+                    };
+                    let class = match class.in_program() {
+                        true => Class::Many,
+                        false => class,
+                    };
+                    if shared.is_some_and(|before| before != class) {
+                        return Ok(None);
+                    }
+                    shared = Some(class);
+                }
+                Ok(shared)
+            }
+            Term::Pi(_, _, PiClass::Zero) => Ok(Some(Class::Zero)),
+            Term::Pi(_, _, PiClass::Tracked) => Ok(Some(Class::Tracked)),
+            Term::TupleTy(_, Some(class)) => Ok(Some(class)),
             Term::TupleTy(telescope, None) => {
                 let binders = store.telescope(telescope).ok_or(CoreError::BadId)?.to_vec();
                 // The class of a tuple type is the largest of its fields, so
-                // one field that runs decides it whatever the others are.
+                // one field that runs decides it whatever the others are, and
+                // of fields that do not run one that is a token does.
                 let mut unknown = false;
+                let mut class = Class::Zero;
                 for binder in binders {
                     let field = match binder.written {
-                        // A token is not in the program, so nothing of it
-                        // is there to run.
-                        Written::Ghost | Written::Tracked => Some(true),
-                        Written::Once => Some(false),
+                        Written::Ghost => Some(Class::Zero),
+                        Written::Tracked => Some(Class::Tracked),
+                        Written::Once => Some(Class::One),
                         Written::None => {
-                            self.erased_by_head_at(binder.ty, rec.saturating_add(1))?
+                            self.class_by_head_at(binder.ty, within, rec.saturating_add(1))?
                         }
                     };
                     match field {
-                        Some(false) => return Ok(Some(false)),
-                        Some(true) => {}
+                        Some(found) if found.in_program() => return Ok(Some(Class::Many)),
+                        Some(Class::Tracked) => class = Class::Tracked,
+                        Some(_) => {}
                         None => unknown = true,
                     }
                 }
-                Ok(if unknown { None } else { Some(true) })
+                Ok(if unknown { None } else { Some(class) })
             }
             // A global is closed, so its class is the same wherever it is
             // written.
             Term::Global(_) => {
                 let value = eval::eval(self.cx, &Env::empty(), ty)?;
                 let class = class_of(self.cx, Locals::closed_in(self.cx), &value)?;
-                Ok(Some(!class.counts_as().in_program()))
+                Ok(Some(class.counts_as()))
             }
             _ => Ok(None),
         }
@@ -2195,4 +2253,24 @@ fn free_variables(cx: &Cx, roots: Vec<(TermId, u32)>) -> Result<BTreeSet<u32>, S
         }
     }
     Ok(found)
+}
+
+/// The class a call of a function that does not reduce has, given `count`
+/// arguments: the class of the sort its type ends in, when that type is a
+/// function type of `count` binders to a sort with a class written
+/// (`lang.md` 1.3). A sort that admits every type says nothing.
+fn declared_sort(store: &TermStore, ty: TermId, count: u32) -> Option<Class> {
+    let Some(Term::Pi(telescope, result, _)) = store.term(ty) else {
+        return None;
+    };
+    if store.telescope_len(telescope) != count {
+        return None;
+    }
+    match store.term(result)? {
+        Term::Sort(_, SortClass::Zero) => Some(Class::Zero),
+        Term::Sort(_, SortClass::One) => Some(Class::One),
+        Term::Sort(_, SortClass::Many) => Some(Class::Many),
+        Term::Sort(_, SortClass::Tracked) => Some(Class::Tracked),
+        _ => None,
+    }
 }
