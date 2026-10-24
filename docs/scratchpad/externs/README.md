@@ -216,10 +216,11 @@ core; the full `check.sh` is about 8,000 tests, 25 minutes on four cores
   is open: the test files that name what changed (`cargo nextest run -p
   lus_elab --test elab_devices --cargo-profile checked`), `lus check` of
   `std/` and `examples/`, and `make theories/std/device.vo` for the one
-  model file. `check.sh` and `make` of the whole model run once, at the
-  end of the piece, before its last commit. A piece whose kernel or core
-  rules did not change does not rerun the kernel's suite between edits of
-  a `.lus`.
+  model file. `check.sh` and `make` of the whole model run once, after
+  every piece of a batch is merged into `externs`, in the main folder, and
+  never in a worktree while another session works. A piece whose kernel
+  or core rules did not change does not rerun the kernel's suite between
+  edits of a `.lus`.
 - **Which tests name a piece.** A: `lus_elab` memory and tokens tests,
   `lus_backend/tests/body_tokens.rs`, `lus_kernel/tests/orders.rs`.
   B: `elab_atomic_add.rs`, `elab_sequential.rs`,
