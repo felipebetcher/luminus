@@ -9,6 +9,7 @@ use crate::abi::{
 use crate::layout::Layouts;
 use crate::llvm::EmitError;
 use crate::llvm::variant::{ADDRESS, BIT, BYTE, HALF, OCTET, SHORT, WORD, integer_kind, slots_of};
+use crate::rir::verify::holds_code;
 use crate::rir::{CType, Function, Program, Symbol, Ty, VariantDef, VariantId};
 
 /// The name of the address a function of a cycle writes its results to. No
@@ -220,30 +221,18 @@ pub fn no_code_across_c(program: &Program, symbol: &Symbol) -> Result<(), EmitEr
             symbol.name
         ))
     };
-    let holds_code = |ctype: CType| -> Result<bool, EmitError> {
-        match ctype {
-            CType::Leaf(ty) => Ok(ty == Ty::Code),
-            CType::Int | CType::ConstPtr | CType::Signed(_) => Ok(false),
-            CType::Struct(id) => {
-                let leaves = program.layout_leaves(id).map_err(|error| {
-                    EmitError::Broken(format!(
-                        "the C symbol `{}` takes a struct that cannot be read: {error}",
-                        symbol.name
-                    ))
-                })?;
-                Ok(leaves.contains(&Ty::Code))
-            }
-        }
-    };
-    if let Some(ctype) = symbol.result
-        && holds_code(ctype)?
+    if symbol
+        .result
+        .is_some_and(|ctype| holds_code(program, ctype))
     {
         return Err(broken("result"));
     }
-    for ctype in &symbol.params {
-        if holds_code(*ctype)? {
-            return Err(broken("parameters"));
-        }
+    if symbol
+        .params
+        .iter()
+        .any(|ctype| holds_code(program, *ctype))
+    {
+        return Err(broken("parameters"));
     }
     Ok(())
 }

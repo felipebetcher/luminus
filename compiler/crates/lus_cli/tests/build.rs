@@ -432,6 +432,7 @@ fn dump_rir_is_its_snapshot(name: String) {
 /// `held_thread_state` reads the state it is given back, and the others go
 /// through `threads.start`, which runs the work in the thread that asked.
 const WITHOUT_THREADS: &[&str] = &[
+    "dekker",
     "halves",
     "flag",
     "mutex_counter",

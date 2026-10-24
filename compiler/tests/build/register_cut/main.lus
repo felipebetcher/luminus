@@ -7,7 +7,7 @@
 // program left in them.
 
 (Host, puts) = std.effects;
-(Ref) = std.memory;
+(Ref, Part) = std.memory;
 memory = std.memory;
 device = std.device;
 (Device) = std.device;
@@ -24,6 +24,18 @@ both = function (held: Device(BLOCK)) -> (status: u32, all: Block, held) {
     (status = device.read(at = BLOCK.status.ref).got, all = device.read(at = BLOCK).got)
 };
 
+// Any part of a register and any part of the whole block in one call: one
+// Device answers both, so it is split, the block takes one half whole and
+// the register is cut from the other (lang.md 4.6). Both come back, and
+// `both` after it asks the whole block: the half cut by field is mended and
+// joined with the other.
+peek = function (p: Part, q: Part, one: Device(BLOCK.status.ref, p), all: Device(BLOCK, q))
+    -> (status: u32, data: u32, one, all) {
+    status = device.read(at = BLOCK.status.ref).got;
+    block = device.read(at = BLOCK).got;
+    (status, data = block.data)
+};
+
 main = function (host: Host) -> (host) {
     fourth = device.read(at = REGS[3].ref).got;
     (piece) = memory.slice(at = REGS, from = 2, count = 4);
@@ -34,6 +46,7 @@ main = function (host: Host) -> (host) {
     status = device.read(at = BLOCK.status.ref).got;
     device.write(at = BLOCK, value = .Block(status, data = 40));
     device.write(at = BLOCK.status.ref, value = 6);
+    (status = peeked) = peek();
     (status = again, all) = both();
     match fourth == 13 {
         .Yes { puts(text = "the fourth register starts at 13"); }
@@ -58,5 +71,9 @@ main = function (host: Host) -> (host) {
     match all.data == 40 {
         .Yes { puts(text = "the data is 40"); }
         .No { puts(text = "the data is something else"); }
+    };
+    match peeked == 6 {
+        .Yes { puts(text = "the register and the block in one call: the status is 6"); }
+        .No { puts(text = "the register and the block in one call: the status is something else"); }
     };
 };

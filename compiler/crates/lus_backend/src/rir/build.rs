@@ -958,7 +958,7 @@ fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
             }
             Ok(())
         }
-        Op::CallSymbol { symbol, args } => {
+        Op::CallSymbol { symbol, args } | Op::CallSymbolInto { symbol, args, .. } => {
             if program.symbol(*symbol).is_none() {
                 return Err(unknown("symbol", symbol.index()));
             }
