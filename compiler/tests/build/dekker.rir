@@ -198,7 +198,7 @@ b5():
 
 function main_dbump(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
-    v1 = atomicload seqcst v0
+    v1 = atomicload seqcell v0
     v2 = const 1
     v3 = checked add i64 v1, v2 : u64_checked
     switch v3 { value => b1, overflow => b2 }
@@ -215,20 +215,20 @@ b4(v8: i64):
 b5():
     jump b6(v1)
 b6(v9: i64):
-    atomicstore seqcst v0, v9
+    atomicstore seqcell v0, v9
     return
 }
 
 function main_dstore__turn(v0: ptr nonnull, v1: i64) -> () total {
 b0(v0: ptr, v1: i64):
-    atomicstore seqcst v0, v1
+    atomicstore seqcell v0, v1
     return
 }
 
 function main_dleave__first(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
     v1 = const 0
-    atomicstore seqcst v0, v1
+    atomicstore seqcell v0, v1
     return
 }
 
@@ -261,33 +261,33 @@ b5():
 function main_dleave__second(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
     v1 = const 0
-    atomicstore seqcst v0, v1
+    atomicstore seqcell v0, v1
     return
 }
 
 function main_draise__first(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
     v1 = const 1
-    atomicstore seqcst v0, v1
+    atomicstore seqcell v0, v1
     return
 }
 
 function main_dlook__first(v0: ptr nonnull) -> (i64) total {
 b0(v0: ptr):
-    v1 = atomicload seqcst v0
+    v1 = atomicload seqcell v0
     return v1
 }
 
 function main_dload__turn(v0: ptr nonnull) -> (i64) total {
 b0(v0: ptr):
-    v1 = atomicload seqcst v0
+    v1 = atomicload seqcell v0
     return v1
 }
 
 function main_dlower__first(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
     v1 = const 0
-    atomicstore seqcst v0, v1
+    atomicstore seqcell v0, v1
     return
 }
 
@@ -307,20 +307,20 @@ b3():
 function main_draise__second(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
     v1 = const 1
-    atomicstore seqcst v0, v1
+    atomicstore seqcell v0, v1
     return
 }
 
 function main_dlook__second(v0: ptr nonnull) -> (i64) total {
 b0(v0: ptr):
-    v1 = atomicload seqcst v0
+    v1 = atomicload seqcell v0
     return v1
 }
 
 function main_dlower__second(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
     v1 = const 0
-    atomicstore seqcst v0, v1
+    atomicstore seqcell v0, v1
     return
 }
 
