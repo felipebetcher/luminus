@@ -239,3 +239,19 @@ lus_kernel `tests/agree.rs`, `matching.rs`; lus_cli `tests/check.rs`):
 The scripts are `m7-reads.py` and `m7-writes.py` beside this file: each
 takes the `compiler/crates` folder and `--apply`, and skips the files in
 its list `excluded`, which is the list above.
+
+## The end of LUS9001
+
+07fee5fd: the four sites that fired only in a library lacking a name the
+form stands for (`.ref` and a write through an index with no `Ref`, a list
+literal with no `List`, a token found by a proof of its argument with no
+`cast`) are LUS1004, as an operator whose extern is missing was already;
+the row of LUS1004 in lang.md 8 and an entry of rationale 8 say so. Tests:
+`elab_library_lacks.rs`; the list case of `elab_stand_ins.rs` moved there.
+`ElabError::not_implemented` is gone.
+
+Next: when elab's 4eac535f (the parser and nested-block sites to LUS9003)
+is on the trunk, retire LUS9001 itself: its row of lang.md 8 becomes a
+retired row, `NOT_BUILT_YET` and `not_built_yet` go, and compiler.md §5
+and §6 and the elab_fail list follow.
+
