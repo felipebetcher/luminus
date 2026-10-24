@@ -180,3 +180,15 @@ loops' 24715ad9, where a hoist point inside an erased position binds:
 checked on a scratch tree with both, `p: 0 u64 = { z: u64 = a ^ b; z ^ 1 }`
 and a block in a type pass, `p: 0 u64 = a ^ b;` and `g(m = a, n = a ^ b)`
 stay LUS2016. Loops adds the test of the accepted case with its commit.
+
+## compiler.md, the sections of this session (2026-10-24)
+
+eb782043, against the trunk cbda8dc4: §3.1 parsing, §3.2 modules and
+names, §5 errors (the diagnostic, where each kind is made, the order of a
+run, each LUS9xxx as raised today), the §6 rows of the parser and of the
+size of a file, and the §7 rows of `lus_syntax` and `lus_diag`. With it,
+two test headers of `lus_cli` that cited old section numbers, and a note
+of `lus_diag` that spoke of an `import`. Sent to elab: three §6 rows of
+`lus_elab` that the code no longer matches (hypotheses 128 and field depth
+3 give LUS9002 when a goal is not proved, and the 64 moves give LUS9002).
+
