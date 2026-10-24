@@ -1361,7 +1361,9 @@ f = function (k: u64, small: Lt(nat(k), 10)) -> Type {
 ```
 
 the proof that `add_exact` leaves out is decided from `small`, so the former
-is over `k` and `small`. A hole that fails there is the error of that hole.
+is over `k` and `small`. Inside the `type` a fact of a local that is a
+parameter is read through the parameter. A hole that fails there is the error
+of that hole.
 
 Each parameter is a *parameter* (the same variable in every constructor's
 result) or an *index* (varies). The parameters are a prefix: once one is an

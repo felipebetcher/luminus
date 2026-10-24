@@ -1,0 +1,6 @@
+extern size_of : function (n: u64) -> u64
+roles size_of(n named)
+f : function (ok: Lt(nat(W64, size_of(3)), 10)) -> Type
+roles f(ok positional)
+f = function (ok: Lt(nat(W64, size_of(3)), 10)) { { Holder: Type = Holder(ok); Holder; }; }
+roles Holder.Hold(cells named)

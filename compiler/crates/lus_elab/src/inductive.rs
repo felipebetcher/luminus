@@ -178,7 +178,7 @@ fn with_what_holes_read(
             let made = type_def(ctx, (expr, id), data, outer, class, (&extra, Taken::Closed))?;
             return match made {
                 Former::Done(term, value) => Ok((term, value)),
-                Former::Reads(_) => Err(escaped(ctx)),
+                Former::Reads(_) => Err(escaped()),
             };
         }
     }
@@ -340,24 +340,21 @@ fn type_body(
             }
         }
     }
-    let mut made = Vec::with_capacity(written.len());
-    for ctor in &written {
-        made.push(constructor(ctx, ctor, kept_params, binders, global, level)?);
-    }
+    // Read over its parameters, the `type` names no local they stand for.
+    let stood_for = match taken {
+        Taken::Closed => captured.iter().map(|one| one.level).collect(),
+        Taken::Open => Vec::new(),
+    };
+    let was = ctx.stand_for(stood_for);
+    let read = constructors_and_holes(
+        ctx,
+        &written,
+        (kept_params, binders, global, level),
+        (base, first_site),
+    );
+    ctx.stand_for(was);
+    let mut made = read?;
     if base.0 > 0 {
-        // The holes of the `type` are decided here, at its end, with the
-        // hypotheses in scope: the former is closed, so what they read has to
-        // be known before it is made (`lang.md` 2.4 and 3.1, "When").
-        let holes: Vec<MetaId> = ctx
-            .hole_sites()
-            .get(first_site..)
-            .unwrap_or(&[])
-            .iter()
-            .filter_map(|site| site.meta)
-            .collect();
-        for hole in holes {
-            ctx.decide_hole_here(hole)?;
-        }
         // An unknown is a function of every name in scope, those around the
         // `type` among them, and only its solution says which it reads. So
         // what the checker solved goes in before the constructors are kept
@@ -1155,6 +1152,35 @@ fn applied_to_scope(
     Ok((body, ty))
 }
 
+/// The constructors of a `type`, and then, for one in a block, its holes,
+/// decided at its end with the hypotheses in scope: the former is closed, so
+/// what they read has to be known before it is made (`lang.md` 2.4 and 3.1,
+/// "When").
+fn constructors_and_holes(
+    ctx: &mut Ctx,
+    written: &[AstCtor],
+    (params, binders, global, level): (&[Param], &[Binder], Option<GlobalId>, LevelId),
+    (base, first_site): (Lvl, usize),
+) -> Elab<Vec<Made>> {
+    let mut made = Vec::with_capacity(written.len());
+    for ctor in written {
+        made.push(constructor(ctx, ctor, params, binders, global, level)?);
+    }
+    if base.0 > 0 {
+        let holes: Vec<MetaId> = ctx
+            .hole_sites()
+            .get(first_site..)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|site| site.meta)
+            .collect();
+        for hole in holes {
+            ctx.decide_hole_here(hole)?;
+        }
+    }
+    Ok(made)
+}
+
 /// Refuses a `type` written under binders whose parameters, fields or result
 /// indices still mention one of them once the names it writes are its
 /// parameters: one a hole stands for, which no name of the text shows. A
@@ -1187,7 +1213,7 @@ fn escaping(
     if !out_of_scope {
         return Ok(());
     }
-    Err(escaped(ctx))
+    Err(escaped())
 }
 
 /// The locals of the scope around a `type`, below `base`, that its
@@ -1225,13 +1251,13 @@ fn read_outside(
     Ok(found.into_iter().collect())
 }
 
-/// LUS9001 for a `type` whose terms mention the scope in a way no parameter
-/// can stand for.
-fn escaped(ctx: &Ctx) -> ElabError {
-    ElabError::not_built_yet(
-        ctx.definition_loc(),
-        "a `type` that mentions a name bound outside it",
-    )
+/// A `type` whose terms still mention the scope once every local they read
+/// is a parameter. Each name the text mentions is a parameter, each local
+/// a solution reads is made one, and while the `type` is read over them no
+/// hole reads a fact of a local a parameter stands for (`lang.md` 2.4). So
+/// a term that still mentions the scope is the compiler's own fault.
+fn escaped() -> ElabError {
+    ElabError::Core(CoreError::Malformed)
 }
 
 /// True when a term has a free variable that reaches past `depth`. The term is

@@ -24,6 +24,23 @@ fn a_hole_that_reads_a_fact_of_the_scope_makes_that_fact_a_parameter() {
     assert!(out.dump.contains("Holder(k, small)"), "{}", out.dump);
 }
 
+/// A fact that mentions no local, only a call of a declared function, is a
+/// parameter once the hole reads it, and the hole reads it there through the
+/// parameter, not through the fact of the scope it stands for.
+#[test]
+fn a_fact_of_no_local_is_read_through_its_parameter() {
+    let out: Out = accepted(
+        FILE,
+        "a_fact_of_no_local_is_read_through_its_parameter",
+        "pub extern size_of: function (n: u64) -> u64;\n\
+         pub f = function (ok: Lt(nat(size_of(n = 3)), 10)) -> Type {\n\
+         \x20   Holder = type { Hold(cells: Array(u64, nat(add_exact(a = size_of(n = 3), b = 1).sum))) };\n\
+         \x20   Holder\n\
+         };\n",
+    );
+    assert!(out.dump.contains("Holder(ok)"), "{}", out.dump);
+}
+
 /// With no fact that bounds `k`, the hole fails at the end of the `type`,
 /// and the error is the one of the hole, at the call.
 #[test]
