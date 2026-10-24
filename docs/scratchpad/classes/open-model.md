@@ -250,6 +250,16 @@ of a whole program is pinned by a `tests/holes/ok` case.
 - **Trunk c57b5711** (backend's fill of held values): 200 of 200 seeds;
   externs of `std/` unchanged.
 
+- **A call that is a term, in hand (layout's new 2.10 rule):** covered. The
+  model reads every value that a function that runs takes or gives as its
+  words with `ty_rep v 1` and `ty_filled v` (README "The form of a
+  statement"), whatever made it; `held`, `held_bounded` and `layout_apart`
+  (`std/bytes.v`) take only that. The callee of such a call runs and gives
+  its result at `1`/`*`, and each running argument is in hand or a number,
+  so the result is a value a running function gave: the same premise, no
+  new statement. That a body gives a filled result is the checker's part,
+  as for every call; the model has no lemma per function of the program.
+
 ## The done-when, read on trunk 978bff1e
 
 1. No lend, `Ptr`, twin or `Const`: met for the constructs. No grammar,
