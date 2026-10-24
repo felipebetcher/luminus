@@ -6,10 +6,9 @@
 //! `loop` that is not `unbounded`, or a `function` that calls itself, the
 //! definition is elaborated again and the checker makes the fuel: that
 //! function gets one more binder, whose type is an `Acc` of a measure the
-//! search of `measure_search.rs` finds; the body is the one written, and
-//! every call of the name passes `fuel.below(y, p)`. The fuel is never taken
-//! apart, so a call at closed arguments computes as one with a written fuel
-//! does. That is the whole translation at the end of
+//! search of `measure_search.rs` finds; the body is opened with
+//! `Acc(below) = fuel;`, which is a `Match` on the fuel, and every call of the
+//! name passes `below(y, p)`. That is the whole translation at the end of
 //! `lang.md` 2.14, and a `function` is the same one with the declared
 //! function around the call of an inner `Fix` that takes the fuel, so that a
 //! caller sees the declared parameters only.
@@ -25,7 +24,8 @@ use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, LevelId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
-    Binder, FixData, FixKind, LetData, PiClass, SortClass, Term, Unfold, Written,
+    Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
+    Written,
 };
 use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
@@ -1852,7 +1852,7 @@ pub fn call_of_self(
 
     // The fuel of the next turn: `below(y, p)`, where the type of the fuel
     // binder at the new arguments says what `y` is.
-    if let (Some(below), Some(fuel)) = (loop_data.fuel_at, loop_data.fuel) {
+    if let (Some(below), Some(fuel)) = (loop_data.below, loop_data.fuel) {
         let before = ctx.hole_sites().len();
         let term = next_fuel(ctx, below, fuel, &closure.env, &values, origin)?;
         // The decrease this call owes is what the search for the measure
@@ -2069,9 +2069,10 @@ fn fix_term(
     let pi = ctx.eval_in(at_fix, pi)?;
 
     // The body stands under the binders and then the name, which is index
-    // zero there.
+    // zero there. The fuel is opened right after, so `below` is the binder
+    // that follows the name.
     let self_level = ctx.depth();
-    let fuel_at = fuel.as_ref().map(|(level, _, _)| *level);
+    let below = fuel.as_ref().map(|_| Lvl(self_level.0.saturating_add(1)));
     ctx.push_self_loop(
         plan.sym,
         plan.name,
@@ -2079,7 +2080,7 @@ fn fix_term(
         SelfLoopData {
             kind: plan.kind,
             state,
-            fuel_at,
+            below,
             search: plan.search,
             fuel: fuel.as_ref().map(|(_, _, written)| *written),
             entry: values.clone(),
@@ -2111,7 +2112,10 @@ fn fix_term(
         }
         None => None,
     };
-    let body = turn(ctx, plan, first, &result_ty);
+    let body = match &fuel {
+        Some((level, ty, _)) => open_fuel(ctx, plan, (first, *level), ty, &result_ty),
+        None => turn(ctx, plan, first, &result_ty),
+    };
     let mut took = Vec::new();
     if let Some(meets) = framed {
         ctx.exit_frames().pop();
@@ -2148,6 +2152,86 @@ fn turn(ctx: &mut Ctx, plan: &Plan, first: usize, result: &Value) -> Elab<TermId
     crate::memory::with_cells(ctx, first, &nodes, plan.body, plan.origin, &mut |ctx| {
         check(ctx, plan.body, result)
     })
+}
+
+/// `acc(below) = fuel;` around the body: a `Match` on the fuel whose one
+/// branch is the `acc` constructor (`lang.md` 2.8). `first` is where the
+/// states start among the locals.
+fn open_fuel(
+    ctx: &mut Ctx,
+    plan: &Plan,
+    (first, fuel): (usize, Lvl),
+    fuel_ty: &Value,
+    result: &Value,
+) -> Elab<TermId> {
+    let acc = measure::acc_type(ctx, plan.loc)?;
+    let Value::TypeCon(found, params) = ctx.force(fuel_ty)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    if found != acc {
+        return Err(ElabError::Core(CoreError::Malformed));
+    }
+    let Some(ix) = fuel.to_index(ctx.depth()) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let scrutinee = ctx.add(Term::Var(ix), plan.origin);
+
+    // The motive stands under one binder, the fuel. The type of a loop does
+    // not speak of its fuel, so it is the result type whatever the branch
+    // taught.
+    let motive_name = ctx.no_name();
+    let before = ctx.locals_len();
+    ctx.push_bound(None, motive_name, fuel_ty.clone(), Some(Mark::Erased));
+    let motive = ctx.quote(result);
+    ctx.truncate_locals(before);
+    let motive = motive?;
+
+    let ctor = measure::acc_ctor(ctx, plan.loc)?;
+    let fields = field_binders(ctx, ctor)?;
+    let mut env = Env::empty().extend(params.iter().cloned());
+    let mut names = Vec::with_capacity(fields.len());
+    let mut whole: Vec<Value> = params.iter().cloned().collect();
+    for field in &fields {
+        let ty = ctx.eval_in(&env, field.ty)?;
+        let level = ctx.push_bound(None, field.name, ty, Some(field.mark_shim()));
+        env = env.push(Value::var(level));
+        whole.push(Value::var(level));
+        names.push(field.name);
+    }
+    // The branch has the hypothesis `Eq(fuel, .Acc(below))` after its field,
+    // as every branch has (`lang.md` 2.6). It says nothing a hole reads.
+    let hypotheses = match ctx.cx().signature().builtins().eq {
+        Some(eq) => {
+            let taken = Value::Ctor(ctor, whole.into());
+            let args = vec![fuel_ty.clone(), Value::var(fuel), taken];
+            let ty = Value::TypeCon(eq, args.into());
+            let term = ctx.quote(&ty)?;
+            let name = ctx.no_name();
+            ctx.push_bound(None, name, ty, Some(Mark::Erased));
+            vec![Binder::new(name, term, Written::Ghost, false)]
+        }
+        None => Vec::new(),
+    };
+    let body = turn(ctx, plan, first, result);
+    ctx.truncate_locals(before);
+    let body = body?;
+    let names = ctx.cx_mut().store_mut().add_names(&names);
+    let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
+    let branches = ctx.cx_mut().store_mut().add_branches(&[BranchData {
+        ctor: Some(ctor),
+        names,
+        hypotheses,
+        body,
+    }]);
+    let id = ctx.cx_mut().store_mut().add_match(MatchData {
+        scrutinee,
+        type_con: Some(acc),
+        motive_name,
+        motive,
+        branches,
+        default: None,
+    });
+    Ok(ctx.add(Term::Match(id), plan.origin))
 }
 
 /// The binders of the fields of a constructor, under the parameters of its
@@ -2307,38 +2391,26 @@ fn first_value_of(ctx: &mut Ctx, state: &LoopState, ty: Option<&Value>) -> Elab<
     Ok((term, found))
 }
 
-/// The fuel a call of the name passes: `fuel.below(y, p)`, with `y` the
-/// measure of the next turn and `p` the proof that it went down (`lang.md`
-/// 2.8 and 2.14).
+/// The fuel a call of the name passes: `below(y, p)`, with `y` the measure of
+/// the next turn and `p` the proof that it went down (`lang.md` 2.8).
 fn next_fuel(
     ctx: &mut Ctx,
-    fuel_at: Lvl,
+    below: Lvl,
     fuel: TermId,
     base: &Env,
     values: &[Value],
     origin: Origin,
 ) -> Elab<TermId> {
-    let Some(fuel_ty) = ctx
+    // `below` is the field of the `acc` the body took apart, which is the
+    // binder that follows the name of the loop.
+    let Some(ty) = ctx
         .locals()
         .iter()
-        .find(|local| local.kind.binds() && local.level == fuel_at)
+        .find(|local| local.kind.binds() && local.level == below)
         .map(|local| local.ty.clone())
     else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    // `below` is the one field of the `acc` the fuel is, read under the
-    // parameters of its `Acc`.
-    let loc = ctx.loc(origin);
-    let Value::TypeCon(_, params) = ctx.force(&fuel_ty)? else {
-        return Err(ElabError::Core(CoreError::Malformed));
-    };
-    let fields = field_binders(ctx, measure::acc_ctor(ctx, loc)?)?;
-    let [field] = fields.as_slice() else {
-        return Err(ElabError::Core(CoreError::Malformed));
-    };
-    let env = Env::empty().extend(params.iter().cloned());
-    let ty = ctx.eval_in(&env, field.ty)?;
-    let field_name = field.name;
     let Value::Pi(closure, _) = ctx.force(&ty)? else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -2384,11 +2456,10 @@ fn next_fuel(
     })(ctx);
     ctx.set_position(was);
     let (y, proof) = made?;
-    let Some(ix) = fuel_at.to_index(ctx.depth()) else {
+    let Some(ix) = below.to_index(ctx.depth()) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let var = ctx.add(Term::Var(ix), origin);
-    let head = ctx.add(Term::Proj(var, 0, field_name), origin);
+    let head = ctx.add(Term::Var(ix), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&[y, proof]);
     Ok(ctx.add(Term::App(head, range), origin))
 }
