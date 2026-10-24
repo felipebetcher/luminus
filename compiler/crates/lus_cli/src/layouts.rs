@@ -360,7 +360,7 @@ mod tests {
                 numbers(size, align, of) && records(ctors, others)
             }
             (
-                C::OneWord(empty, full, held),
+                C::OneWord(empty, full, _, held),
                 Laid::OneWord {
                     empty: e,
                     full: f,
