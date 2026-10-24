@@ -1278,13 +1278,28 @@ fn calls(fixture: &Fixture, term: TermId, global: GlobalId) -> bool {
 }
 
 fn sym_of(fixture: &Fixture) -> GlobalId {
-    fixture.cx.signature().builtins().sym.expect("`sym`")
+    fixture
+        .cx
+        .signature()
+        .builtins()
+        .global(Known::PreludeSym)
+        .expect("`sym`")
 }
 
 fn trans_of(fixture: &Fixture) -> GlobalId {
-    fixture.cx.signature().builtins().trans.expect("`trans`")
+    fixture
+        .cx
+        .signature()
+        .builtins()
+        .global(Known::PreludeTrans)
+        .expect("`trans`")
 }
 
 fn cong_of(fixture: &Fixture) -> GlobalId {
-    fixture.cx.signature().builtins().cong.expect("`cong`")
+    fixture
+        .cx
+        .signature()
+        .builtins()
+        .global(Known::PreludeCong)
+        .expect("`cong`")
 }

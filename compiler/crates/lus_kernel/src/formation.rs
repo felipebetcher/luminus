@@ -167,7 +167,7 @@ impl<'f> Walk<'f> {
                 Ok(true)
             });
         }
-        let array = kernel.signature.builtins().array;
+        let array = kernel.signature.builtins().global(Known::PreludeArray);
         match normal.kind() {
             ValueKind::Array(elem, _) => self.read(kernel, cx, elem),
             ValueKind::Global(id, spine) if Some(*id) == array => match spine.as_slice() {
@@ -419,14 +419,14 @@ impl<'f> Walk<'f> {
     ) -> Result<(), Refusal> {
         let builtins = *kernel.signature.builtins();
         match spine {
-            _ if Some(id) == builtins.invariant => return Ok(()),
-            [Elim::App(args)] if Some(id) == builtins.mask => {
+            _ if Some(id) == builtins.global(Known::InvariantInvariant) => return Ok(()),
+            [Elim::App(args)] if Some(id) == builtins.global(Known::InvariantMask) => {
                 if let [_, bound] = args.as_slice() {
                     self.bounds.push((cx.clone(), bound.clone()));
                 }
                 return Ok(());
             }
-            [Elim::App(args)] if Some(id) == builtins.trade => {
+            [Elim::App(args)] if Some(id) == builtins.global(Known::TradeTrade) => {
                 if let [give, get, bound] = args.as_slice() {
                     self.read(kernel, cx, give)?;
                     self.read(kernel, cx, get)?;
@@ -581,7 +581,7 @@ impl<'f> Walk<'f> {
             Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice => return Ok(true),
             // Nothing computes it: its depth is an atom of 3.1.
             Judgment::Depth => {
-                if let Some(depth) = kernel.signature.builtins().depth {
+                if let Some(depth) = kernel.signature.builtins().global(Known::PreludeDepth) {
                     let atom = Elim::App(few![normal.clone()]);
                     let atom = Value::new(ValueKind::Global(depth, few![atom]));
                     self.bounds.push((cx.clone(), atom));
@@ -834,7 +834,7 @@ fn spine_pairs(left: &[Elim], right: &[Elim]) -> Option<Vec<(Value, Value)>> {
 
 /// `S` when `fact` is `NoMask(S)`.
 pub fn no_mask_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<Value>, Refusal> {
-    let Some(no_mask) = kernel.signature.builtins().no_mask else {
+    let Some(no_mask) = kernel.signature.builtins().global(Known::PreludeNoMask) else {
         return Ok(None);
     };
     let normal = whnf(kernel, fact)?;

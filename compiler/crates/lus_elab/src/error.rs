@@ -118,20 +118,6 @@ impl ElabError {
         ElabError::Plain(Box::new(diagnostic))
     }
 
-    /// LUS9001: something of the language this compiler does not build yet.
-    pub fn not_built_yet(loc: Loc, what: &str) -> ElabError {
-        ElabError::of(
-            Diagnostic::new(
-                codes::NOT_BUILT_YET,
-                loc,
-                // The summary of the code says what the error is; the
-                // message names the form, so it is not said twice.
-                what.to_string(),
-            )
-            .with_data("what", Data::str(what)),
-        )
-    }
-
     /// LUS9003 for a place of the checker that no program reaches, there so
     /// that no input makes the checker panic: reaching it is a fault of the
     /// compiler. `what` says what stands there.

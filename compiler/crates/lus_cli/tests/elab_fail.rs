@@ -69,8 +69,7 @@ fn has_a_marker_and_a_main_file(case: PathBuf) {
 }
 
 /// Every code the checker can raise has a case, except LUS9003, a defect of
-/// the compiler, which no program can ask for, and LUS9001, what the checker
-/// does not build yet, which no program reaches. LUS3001, LUS3002 and LUS3003,
+/// the compiler, which no program can ask for. LUS3001, LUS3002 and LUS3003,
 /// the codes of a hole the checker decides (`lang.md` section 3), are covered
 /// by `compiler/tests/holes/fail/`, where each of them has a case with its
 /// counterexample.

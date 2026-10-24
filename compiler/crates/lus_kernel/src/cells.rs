@@ -19,7 +19,7 @@ use crate::{Kernel, Refusal, Why, arith};
 
 /// `Nat`, as a value.
 fn nat_type(kernel: &Kernel, at: Origin) -> Result<Value, Refusal> {
-    match kernel.signature.builtins().nat {
+    match kernel.signature.builtins().type_con(Known::PreludeNat) {
         Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Few::new()))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
@@ -350,7 +350,7 @@ fn named_cells(
         },
         ValueKind::Ctor(id, args)
             if Some(*id) == builtins.ctor(Known::PreludeListCtorCons)
-                || Some(*id) == builtins.nil =>
+                || Some(*id) == builtins.ctor(Known::PreludeListCtorNil) =>
         {
             match args.first() {
                 Some(of) => of.clone(),
@@ -575,7 +575,7 @@ enum Shape {
 }
 
 fn list_of(kernel: &Kernel, elem: Value, at: Origin) -> Result<Value, Refusal> {
-    match kernel.signature.builtins().list {
+    match kernel.signature.builtins().type_con(Known::PreludeList) {
         Some(list) => Ok(Value::new(ValueKind::TypeCon(list, few![elem]))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
@@ -601,7 +601,7 @@ fn length_decided(
     n: &Value,
     m: &Value,
 ) -> Result<bool, Refusal> {
-    let Some(nat) = kernel.signature.builtins().nat else {
+    let Some(nat) = kernel.signature.builtins().type_con(Known::PreludeNat) else {
         return Ok(false);
     };
     let nat = Value::new(ValueKind::TypeCon(nat, Few::new()));
@@ -620,7 +620,7 @@ fn decided_equal(
     if conv(kernel, cx.depth(), n, m)? {
         return Ok(true);
     }
-    let Some(eq) = kernel.signature.builtins().eq else {
+    let Some(eq) = kernel.signature.builtins().type_con(Known::PreludeEq) else {
         return Ok(false);
     };
     for (left, right) in [(n, m), (m, n)] {

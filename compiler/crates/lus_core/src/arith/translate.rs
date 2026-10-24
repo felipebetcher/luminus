@@ -2487,13 +2487,13 @@ fn closed_nat_at(
         }
     }
     Ok(match numbers.as_slice() {
-        [a, b] if id == builtins.add => Some(crate::nat::add(a, b)),
-        [a, b] if id == builtins.sub => Some(crate::nat::sub(a, b)),
-        [a, b] if id == builtins.mul => Some(a * b),
-        [a, b] if id == builtins.div => Some(crate::nat::div(a, b)),
-        [a, b] if id == builtins.rem => Some(crate::nat::rem(a, b)),
-        [a] if id == builtins.half => Some(crate::nat::half(a)),
-        [a] if id == builtins.pow2 => crate::nat::pow2(a),
+        [a, b] if id == builtins.global(Known::PreludeAdd) => Some(crate::nat::add(a, b)),
+        [a, b] if id == builtins.global(Known::PreludeSub) => Some(crate::nat::sub(a, b)),
+        [a, b] if id == builtins.global(Known::PreludeMul) => Some(a * b),
+        [a, b] if id == builtins.global(Known::PreludeDiv) => Some(crate::nat::div(a, b)),
+        [a, b] if id == builtins.global(Known::PreludeRem) => Some(crate::nat::rem(a, b)),
+        [a] if id == builtins.global(Known::PreludeHalf) => Some(crate::nat::half(a)),
+        [a] if id == builtins.global(Known::PreludePow2) => crate::nat::pow2(a),
         _ => None,
     })
 }

@@ -1643,7 +1643,7 @@ fn length_computes(program: &Program, list: TermId) -> bool {
         Some(Term::List(..) | Term::Repeat(..) | Term::Ctor(_)) => true,
         Some(Term::App(head, args)) => match store.term(head) {
             Some(Term::Ctor(_)) => true,
-            Some(Term::Global(id)) if Some(id) == builtins.replicate => true,
+            Some(Term::Global(id)) if Some(id) == builtins.global(Known::PreludeReplicate) => true,
             // The bytes of a value are cut to the size of its type by `fit`,
             // so their length is that size (`lang.md` 3.5).
             Some(Term::Global(id))

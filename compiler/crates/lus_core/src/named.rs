@@ -27,7 +27,10 @@ pub(crate) fn named_constant(
     let Some(decl) = cx.signature().global(id) else {
         return Ok(value);
     };
-    let (Some(body), Some(_)) = (decl.body, cx.signature().builtins().contents) else {
+    let (Some(body), Some(_)) = (
+        decl.body,
+        cx.signature().builtins().global(Known::PreludeContents),
+    ) else {
         return Ok(value);
     };
     if matches!(cx.store().term(body), Some(Term::Lam(..) | Term::Fix(_))) {
@@ -102,7 +105,7 @@ fn named_cells(
     let of = match &list {
         Value::Ctor(id, args)
             if Some(*id) == builtins.ctor(Known::PreludeListCtorCons)
-                || Some(*id) == builtins.nil =>
+                || Some(*id) == builtins.ctor(Known::PreludeListCtorNil) =>
         {
             args.first().cloned()
         }
@@ -131,7 +134,7 @@ fn is_content(cx: &Cx, of: &Value, content: TypeConId, depth: u32) -> Result<boo
 
 /// The list `list`, each element named at `elem`.
 fn named_items(cx: &Cx, elem: &Value, list: &Value, depth: u32) -> Result<Value, CoreError> {
-    let Some(cons) = cx.signature().builtins().cons else {
+    let Some(cons) = cx.signature().builtins().ctor(Known::PreludeListCtorCons) else {
         return Ok(list.clone());
     };
     if !may_hold_an_array(cx, elem, depth)? {

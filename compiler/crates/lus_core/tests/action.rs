@@ -103,7 +103,9 @@ impl World {
         let result = t.b.tuple_ty(&[sum, same]);
         let ty = t.b.pi(&[sign_binder, width_binder, a, b], result);
         let add_exact = t.b.declare("add_exact", ty);
-        t.b.signature.builtins_mut().operations[Operation::Add.slot()] = Some(add_exact);
+        t.b.signature
+            .builtins_mut()
+            .set(Operation::Add.known(), Found::Global(add_exact));
 
         let x = t.b.written(Written::None, "x", t.u64_ty);
         let ty = t.b.pi(&[x], t.u64_ty);

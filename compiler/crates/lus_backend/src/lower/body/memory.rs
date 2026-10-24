@@ -43,6 +43,7 @@ use lus_core::error::MAX_DEPTH;
 use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{FormId, Lvl, Origin, TermId};
 use lus_core::integer::Width;
+use lus_core::library::Known;
 use lus_core::term::{Binder, Form, Term};
 use lus_core::value::{Elim, Env, Head, Value};
 
@@ -591,7 +592,11 @@ impl Lowering<'_> {
     /// Whether a term is `.Uninit`, the content of an empty cell.
     fn is_uninit(&self, term: TermId) -> bool {
         let store = self.cx.store();
-        let uninit = self.cx.signature().builtins().uninit;
+        let uninit = self
+            .cx
+            .signature()
+            .builtins()
+            .ctor(Known::PreludeContentCtorUninit);
         let head = match store.term(term) {
             Some(Term::App(head, _)) => store.term(head),
             other => other,
@@ -1016,7 +1021,7 @@ fn ref_pointee(cx: &Cx, forced: &Value) -> Option<Value> {
     let [Elim::App(args)] = spine.as_slice() else {
         return None;
     };
-    if cx.signature().builtins().ref_type != Some(*id) {
+    if cx.signature().builtins().global(Known::MemoryRef) != Some(*id) {
         return None;
     }
     args.first().cloned()

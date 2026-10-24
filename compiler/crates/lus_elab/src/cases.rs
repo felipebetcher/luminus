@@ -58,6 +58,7 @@ use std::collections::BTreeMap;
 
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
 use lus_core::value::{Elim, Env, Head, Value};
@@ -525,7 +526,7 @@ fn scrutinee_type(ctx: &mut Ctx, inside: &Inside, data: &MatchData) -> Elab<Opti
             return Ok(Some(term));
         }
     }
-    let Some(eq) = ctx.cx().signature().builtins().eq else {
+    let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
         return Ok(None);
     };
     let branches = ctx.cx().store().branches(data.branches).to_vec();
@@ -949,7 +950,7 @@ fn stuck_on(ctx: &mut Ctx, value: &Value, rec: u32) -> Elab<Option<On>> {
 /// The other side of each equation in scope, at `ty`, the type of the
 /// address, whose one side is `at`.
 fn tied_to(ctx: &mut Ctx, ty: &Value, at: &Value) -> Elab<Vec<Value>> {
-    let Some(eq) = ctx.cx().signature().builtins().eq else {
+    let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
         return Ok(Vec::new());
     };
     let types: Vec<Value> = ctx.locals().iter().map(|local| local.ty.clone()).collect();
