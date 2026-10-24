@@ -297,20 +297,17 @@ b1():
     v12 = const 0
     v13 = elemaddr inbounds v8, byte, v12
     v14 = load v13 : i64
-    v15 = const 8
+    v15 = const 16
     v16 = elemaddr inbounds v8, byte, v15
     v17 = load v16 : i64
-    v18 = const 16
-    v19 = elemaddr inbounds v8, byte, v18
-    v20 = load v19 : i64
-    v21 = int add i64 v14, v20
-    return v21
+    v18 = int add i64 v14, v17
+    return v18
 b2():
-    v22 = const 0
-    v23 = elemaddr inbounds v8, byte, v22
-    v24 = load v23 : i8
-    v25 = convert i8 to i64 v24
-    return v25
+    v19 = const 0
+    v20 = elemaddr inbounds v8, byte, v19
+    v21 = load v20 : i8
+    v22 = convert i8 to i64 v21
+    return v22
 }
 
 function main_dmake(v0: Side, v1: i64, v2: ptr nonnull deref 24) -> () total {

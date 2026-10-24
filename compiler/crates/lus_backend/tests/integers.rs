@@ -46,6 +46,7 @@ use lus_backend::rir::{
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, GlobalId, Lvl, Name, Origin};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::term::{SortClass, Written};
 use lus_core::testing::Builder as Core;
 use lus_core::value::{Env, Value as CoreValue};
@@ -1538,14 +1539,20 @@ impl Rows {
         // table: `Integer` at a closed width, and `Ref`. `Unaligned(T)` has a
         // size when `T` has one (`lang.md` 3.3).
         let builtins = b.signature.builtins_mut();
-        builtins.integer = Some(former);
-        builtins.sign = Some(sign);
-        builtins.unsigned = Some(ctor_of("Unsigned"));
-        builtins.signed = Some(ctor_of("Signed"));
-        builtins.width = Some(width);
-        builtins.widths = ["W8", "W16", "W32", "W64"].map(|name| Some(ctor_of(name)));
-        builtins.ref_type = Some(reference);
-        builtins.unaligned = Some(unaligned);
+        builtins.set(Known::MachineInteger, Found::Global(former));
+        builtins.set(Known::MachineSign, Found::Type(sign));
+        builtins.set(
+            Known::MachineSignCtorUnsigned,
+            Found::Ctor(ctor_of("Unsigned")),
+        );
+        builtins.set(Known::MachineSignCtorSigned, Found::Ctor(ctor_of("Signed")));
+        builtins.set(Known::MachineWidth, Found::Type(width));
+        builtins.set_all(
+            Known::WIDTHS,
+            ["W8", "W16", "W32", "W64"].map(|name| Found::Ctor(ctor_of(name))),
+        );
+        builtins.set(Known::MemoryRef, Found::Global(reference));
+        builtins.set(Known::BytesUnaligned, Found::Global(unaligned));
         for (id, name) in &qualified {
             b.note_known(*id, name);
         }

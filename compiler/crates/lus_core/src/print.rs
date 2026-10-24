@@ -29,6 +29,7 @@ use std::fmt::Write as _;
 use crate::error::MAX_DEPTH;
 use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, Mark, MatchId, MetaId, Name};
 use crate::ids::{TelescopeId, TermId, TypeConId};
+use crate::library::Known;
 use crate::signature::Signature;
 use crate::store::TermStore;
 use crate::term::Unfold;
@@ -706,11 +707,12 @@ impl<'a> Printer<'a> {
         let head = self.store.term(fun)?;
         let is_coercion = match head {
             Term::Ctor(id) => {
-                builtins.init == Some(id)
-                    && builtins.content.is_some()
-                    && self.signature.ctor(id).map(|decl| decl.type_con) == builtins.content
+                builtins.ctor(Known::PreludeContentCtorInit) == Some(id)
+                    && builtins.type_con(Known::PreludeContent).is_some()
+                    && self.signature.ctor(id).map(|decl| decl.type_con)
+                        == builtins.type_con(Known::PreludeContent)
             }
-            Term::Global(id) => builtins.contents == Some(id),
+            Term::Global(id) => builtins.global(Known::PreludeContents) == Some(id),
             _ => false,
         };
         if !is_coercion {

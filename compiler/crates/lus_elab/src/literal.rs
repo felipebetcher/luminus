@@ -5,6 +5,7 @@
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, Lvl, Origin, TermId};
 use lus_core::integer::{Integer, IntegerType, integer_at, keys_at};
+use lus_core::library::Known;
 use lus_core::nat::{self, BigUint};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{BranchData, MatchData, Term};
@@ -86,13 +87,16 @@ fn typed(
     match forced {
         // A negative literal is an `Int` or a value of a signed type, so
         // one where a `Nat` is expected is a value of another type.
-        Value::TypeCon(id, _) if builtins.nat == Some(id) && !negative => {
+        Value::TypeCon(id, _) if builtins.type_con(Known::PreludeNat) == Some(id) && !negative => {
             Ok(nat_term(ctx, number, origin))
         }
         // Every integer has one spelling: `.NonNeg(n)`, and `.Neg(n - 1)`
         // for `-n`. Minus zero is zero.
-        Value::TypeCon(id, _) if builtins.int == Some(id) => {
-            let (Some(non_neg), Some(neg)) = (builtins.non_neg, builtins.neg) else {
+        Value::TypeCon(id, _) if builtins.type_con(Known::PreludeInt) == Some(id) => {
+            let (Some(non_neg), Some(neg)) = (
+                builtins.ctor(Known::PreludeIntCtorNonNeg),
+                builtins.ctor(Known::PreludeIntCtorNeg),
+            ) else {
                 return Err(ElabError::Core(CoreError::BadId));
             };
             match nat::pred(&number) {

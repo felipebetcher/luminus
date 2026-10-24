@@ -8,7 +8,7 @@
 
 mod std_lib;
 
-use std_lib::{Out, accepted_but, refused};
+use std_lib::{Out, accepted_but, refused, run};
 
 const FILE: &str = "elab_tokens_arrays";
 
@@ -811,6 +811,68 @@ fn a_read_through_the_address_of_a_constant_in_a_branch_thaws_it_there() {
          pub at_or_zero = function (i: u64) -> u64 {\n\
          \x20   entry = table.ref;\n\
          \x20   match i < 4 { .Yes { entry[i] } .No { 0 } }\n\
+         };\n",
+        &[],
+    );
+}
+
+/// An array of arrays is one path through two arrays (`lang.md` 2.10 and
+/// 4.6): the address of a cell of the inner array cuts the outer array at
+/// that cell, then the inner one at its cell, and both are mended back.
+#[test]
+fn the_address_of_a_cell_of_an_array_of_arrays_is_cut_twice() {
+    passes(
+        "the_address_of_a_cell_of_an_array_of_arrays_is_cut_twice",
+        "pub corner = function (at: Ref(Array(Array(u64, 2), 2)), v: Array(Array(u64, 2), 2),\n\
+         \x20                       access: Access(at, .Init(v)))\n\
+         \x20   -> (got: u64, access: Access(at, .Init(v))) {\n\
+         \x20   r = at[1][0].ref;\n\
+         \x20   (got = r.deref)\n\
+         };\n",
+        &[],
+    );
+}
+
+/// Three addresses into a local array of arrays, written through and read
+/// in turn, and a write at a fourth cell beside them: each request cuts
+/// the outer array, then the inner one, then the record, and the end of the
+/// body mends them all. The pieces are told apart by the cells they cover
+/// (`lang.md` 3.2), and an index bound states no pair of tokens
+/// (`lang.md` 4.6). The core is checked by the kernel, and not kept: it is
+/// long and says nothing a shorter case does not.
+#[test]
+fn three_addresses_into_an_array_of_arrays_are_written_and_read() {
+    let out = run("pub In = type { pub In(a: u64, b: u64) };\n\
+         pub f = function () -> u64 {\n\
+         \x20   g: Array(Array(In, 3), 3) = [[.In(a = 1, b = 2); 3]; 3];\n\
+         \x20   r = g.ref;\n\
+         \x20   c = r[2][1].b.ref;\n\
+         \x20   d = r[0][2].a.ref;\n\
+         \x20   e = r[1][1].ref;\n\
+         \x20   mut c.deref = 5;\n\
+         \x20   mut d.deref = 6;\n\
+         \x20   x = e.deref;\n\
+         \x20   mut r[2][2].a = x.a;\n\
+         \x20   c.deref\n\
+         };\n");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    assert!(!out.dump.contains("= apart("), "{}", out.dump);
+}
+
+/// A field of a cell of an array that is a field of a record: the record
+/// is cut by field, the array by cell, and the record in the cell by field
+/// again, each from the token above it (`lang.md` 4.6).
+#[test]
+fn a_field_of_a_cell_of_an_array_field_is_cut_from_the_record() {
+    passes(
+        "a_field_of_a_cell_of_an_array_field_is_cut_from_the_record",
+        "pub In = type { pub In(a: u64, b: u64) };\n\
+         pub S = type { pub S(n: u64, items: Array(In, 3)) };\n\
+         pub second = function (s: Ref(S), v: S, access: Access(s, .Init(v)))\n\
+         \x20   -> (got: u64, access: Access(s, .Init(v))) {\n\
+         \x20   at = s.items[1].b.ref;\n\
+         \x20   (got = at.deref)\n\
          };\n",
         &[],
     );

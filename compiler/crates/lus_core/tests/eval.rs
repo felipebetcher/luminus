@@ -11,6 +11,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, apply, eval, force};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::integer::IntegerType;
+use lus_core::library::{Found, Known};
 use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
@@ -94,13 +95,13 @@ impl Prelude {
 
         if binary {
             let builtins = b.signature.builtins_mut();
-            builtins.nat = Some(nat);
-            builtins.zero = Some(zero);
-            builtins.succ = Some(succ);
-            builtins.add = Some(add);
-            builtins.sub = Some(sub);
-            builtins.half = Some(half);
-            builtins.nat_of = Some(nat_of);
+            builtins.set(Known::PreludeNat, Found::Type(nat));
+            builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
+            builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
+            builtins.set(Known::PreludeAdd, Found::Global(add));
+            builtins.set(Known::PreludeSub, Found::Global(sub));
+            builtins.set(Known::PreludeHalf, Found::Global(half));
+            builtins.set(Known::MachineNat, Found::Global(nat_of));
         }
 
         Prelude {
@@ -1044,7 +1045,9 @@ fn a_power_of_two_at_a_closed_width_is_a_closed_number() {
     let w = p.b.binder(Mark::Many, "w", p.nat_ty);
     let ty = p.b.pi(&[w], p.nat_ty);
     let pow2 = p.b.declare("pow2", ty);
-    p.b.signature.builtins_mut().pow2 = Some(pow2);
+    p.b.signature
+        .builtins_mut()
+        .set(Known::PreludePow2, Found::Global(pow2));
     let width = p.b.nat_lit(64);
     let closed = p.call(pow2, &[width]);
     let one = p.b.nat_lit(1);
@@ -1920,6 +1923,7 @@ fn nat_of_the_value_of_an_equation_is_a_closed_number() {
 mod machine {
     use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Mark, TermId, TypeConId};
     use lus_core::integer::Operation;
+    use lus_core::library::{Found, Known};
     use lus_core::term::{Binder, SortClass, Term};
     use lus_core::testing::Prelude;
 
@@ -1970,10 +1974,10 @@ mod machine {
             let nat_of = b.nat_of_integers(nat);
             let builtins = *b.signature.builtins();
             let (Some(sign), Some(unsigned), Some(width), Some(w64)) = (
-                builtins.sign,
-                builtins.unsigned,
-                builtins.width,
-                builtins.widths[3],
+                builtins.type_con(Known::MachineSign),
+                builtins.ctor(Known::MachineSignCtorUnsigned),
+                builtins.type_con(Known::MachineWidth),
+                builtins.ctor(Known::MachineWidthCtorW64),
             ) else {
                 unreachable!("the integers set their builtins");
             };
@@ -2054,16 +2058,16 @@ mod machine {
                 add_checked: GlobalId::new(0),
             };
             let builtins = fx.p.b.signature.builtins_mut();
-            builtins.sub = Some(sub);
+            builtins.set(Known::PreludeSub, Found::Global(sub));
             fx.declare_externs(result);
             let builtins = fx.p.b.signature.builtins_mut();
-            builtins.nat_of = Some(nat_of);
-            builtins.eq = Some(eq);
+            builtins.set(Known::MachineNat, Found::Global(nat_of));
+            builtins.set(Known::PreludeEq, Found::Type(eq));
             builtins.operations[Operation::Add.slot()] = Some(fx.add_exact);
             builtins.operations[Operation::Sub.slot()] = Some(fx.sub_exact);
             builtins.operations[Operation::Lt.slot()] = Some(fx.lt_op);
             builtins.operations[Operation::Eq.slot()] = Some(fx.eq_op);
-            builtins.checked[0] = Some(fx.add_checked);
+            builtins.set(Known::MachineAddChecked, Found::Global(fx.add_checked));
             fx.declare_holes();
             fx
         }
@@ -2151,7 +2155,10 @@ mod machine {
 
         fn declare_externs(&mut self, result: TypeConId) {
             let builtins = *self.p.b.signature.builtins();
-            let (Some(add), Some(sub)) = (builtins.add, builtins.sub) else {
+            let (Some(add), Some(sub)) = (
+                builtins.global(Known::PreludeAdd),
+                builtins.global(Known::PreludeSub),
+            ) else {
                 return;
             };
             let lt = self.lt;

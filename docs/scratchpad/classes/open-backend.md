@@ -126,7 +126,22 @@ loading only the fields its arm names; a local array copied into a field
 held whole by `memcpy`.
 
 **Given to others.** The checker's LUS9002 on `w ^ p[0].y` over an array
-of 700 records (45 s) is elab's (#393).
+of 700 records (45 s) is elab's (#393), fixed on B's train (6b105d9c).
+
+**At the fifth candidate**, on walk's 74c77433: `fix-fill` (f1f7039e,
+42228654): a `[e; n]` field of a value held whole is filled where it lies
+(`held_record.rir` 24,038 lines to 58, `held_struct_to_c.rir` 24,296 to
+324); a `match` on a value held whole reads only the fields its branch
+names (lang.md 5, rationale 5). Build case `held_repeat_field`.
+
+**Decided (#389), closed.** A run of loads followed by stores of one value
+is not fused by the backend: it emits the loads and stores the term holds,
+and recognising the idiom is LLVM's (MemCpyOpt). A whole value the term
+copies as one is one `memcpy`. A local array given as a field held whole
+(`xs: Array(u32, 2100) = [6; 2100]; (.., a = xs)`) is not one copy in the
+term: the elaborator binds `read(Array(u32, 2100), xs.ref, ..)` first, a
+value of 2100 leaves in registers (lang.md 5), and the tuple stores it, so
+it stays 2100 loads and 2100 stores, as the term holds.
 
 **Given to others.** left.md:27 (`.ref` of a key two levels deep) is
 data's (#390), with its :28. The LUS7001 after a loop that exits by `else`

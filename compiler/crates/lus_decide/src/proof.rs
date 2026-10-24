@@ -60,6 +60,7 @@ use lus_core::term::{Binder, Term, Written};
 use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
 
 use crate::closure::{Closure, Node, Reason, Shape, Step};
+use lus_core::library;
 
 // ---- the table between the closure and the core ------------------------------
 
@@ -950,12 +951,16 @@ pub fn proof(
         return Ok(None);
     };
     let builtins = *cx.signature().builtins();
-    let (Some(sym), Some(trans), Some(cong)) = (builtins.sym, builtins.trans, builtins.cong) else {
+    let (Some(sym), Some(trans), Some(cong)) = (
+        builtins.global(library::Known::PreludeSym),
+        builtins.global(library::Known::PreludeTrans),
+        builtins.global(library::Known::PreludeCong),
+    ) else {
         // Without the lemmas of the prelude there is nothing to build the term
         // out of, so the hole stays open.
         return Ok(None);
     };
-    let refl = refl_of(cx, builtins.eq);
+    let refl = refl_of(cx, builtins.type_con(library::Known::PreludeEq));
     let mut run = Proofs {
         cx,
         terms,
@@ -1555,7 +1560,7 @@ fn at_declared(
     match force_at(run.cx, have, 0)? {
         Value::Array(_) => Ok(Some((node_ty, made))),
         Value::TypeCon(id, _) if Some(id) == builtins.list => {
-            let Some(array_eq) = builtins.array_eq else {
+            let Some(array_eq) = builtins.global(library::Known::PreludeArrayEq) else {
                 return Ok(None);
             };
             let elem = quote_at(run.cx, run.depth, &array.0, QuoteMode::Folded, 0)?;

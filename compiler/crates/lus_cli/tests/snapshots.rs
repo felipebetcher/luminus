@@ -1,5 +1,5 @@
-//! The two snapshot suites of 6.3: every `.lus` file of the repository, and
-//! the small files of `compiler/tests/syntax/ok/`.
+//! The two snapshot suites of the parser: every `.lus` file of the
+//! repository, and the small files of `compiler/tests/syntax/ok/`.
 //!
 //! A snapshot holds what `print_ast` gives and nothing else, so it does not
 //! move when a comment does. Write `LUS_BLESS=1` in the environment to record

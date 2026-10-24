@@ -47,6 +47,7 @@ use lus_core::check::{CheckInfo, Kind};
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::term::{Binder, SortClass, Written};
 use lus_core::testing::{Builder, Scope};
 use lus_core::value::{Env, Value};
@@ -170,13 +171,19 @@ impl Hand {
         // backend's table (`lang.md` 3.3): `Integer` at a closed width, and
         // `Ref`.
         let builtins = b.signature.builtins_mut();
-        builtins.integer = Some(integer);
-        builtins.sign = Some(sign);
-        builtins.unsigned = Some(keys["Unsigned"]);
-        builtins.signed = Some(keys["Signed"]);
-        builtins.width = Some(width);
-        builtins.widths = ["W8", "W16", "W32", "W64"].map(|name| Some(keys[name]));
-        builtins.ref_type = Some(reference);
+        builtins.set(Known::MachineInteger, Found::Global(integer));
+        builtins.set(Known::MachineSign, Found::Type(sign));
+        builtins.set(
+            Known::MachineSignCtorUnsigned,
+            Found::Ctor(keys["Unsigned"]),
+        );
+        builtins.set(Known::MachineSignCtorSigned, Found::Ctor(keys["Signed"]));
+        builtins.set(Known::MachineWidth, Found::Type(width));
+        builtins.set_all(
+            Known::WIDTHS,
+            ["W8", "W16", "W32", "W64"].map(|name| Found::Ctor(keys[name])),
+        );
+        builtins.set(Known::MemoryRef, Found::Global(reference));
         Hand {
             b,
             names,
@@ -1738,7 +1745,10 @@ impl Threads {
         // The checker reads the size of a declared type off the names it
         // knows (`lang.md` 3.3): `Thread` is one word, so a field of that
         // type is in the program.
-        hand.b.signature.builtins_mut().thread = Some(thread);
+        hand.b
+            .signature
+            .builtins_mut()
+            .set(Known::ThreadsThread, Found::Global(thread));
 
         // spawn: function (
         //     S: Type,
@@ -3341,13 +3351,14 @@ impl Rows {
         }
         // The keys it declares, and the types of the backend's table.
         let builtins = b.signature.builtins_mut();
-        builtins.integer = Some(integer);
-        builtins.sign = Some(sign);
-        builtins.unsigned = Some(unsigned);
-        builtins.width = Some(width);
-        builtins.widths = [Some(w8), None, None, Some(w64)];
-        builtins.byte = Some(byte_id);
-        builtins.ref_type = Some(reference);
+        builtins.set(Known::MachineInteger, Found::Global(integer));
+        builtins.set(Known::MachineSign, Found::Type(sign));
+        builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(unsigned));
+        builtins.set(Known::MachineWidth, Found::Type(width));
+        builtins.set(Known::MachineWidthCtorW8, Found::Ctor(w8));
+        builtins.set(Known::MachineWidthCtorW64, Found::Ctor(w64));
+        builtins.set(Known::PreludeByte, Found::Global(byte_id));
+        builtins.set(Known::MemoryRef, Found::Global(reference));
         for (id, name) in &qualified {
             b.note_known(*id, name);
         }

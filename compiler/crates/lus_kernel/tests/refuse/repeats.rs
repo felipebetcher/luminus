@@ -20,6 +20,8 @@
 //! cells would not end.
 
 use lus_core::ids::{CtorId, GlobalId, Mark, TermId};
+use lus_core::library::Found;
+use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 
 use crate::cells::{Mem, RefusedIn};
@@ -45,9 +47,11 @@ impl Repeats {
     fn new() -> Repeats {
         let mut m = Mem::new();
         let builtins = *m.fx.b.signature.builtins();
-        let (Some(replicate), Some(init), Some(eq)) =
-            (builtins.replicate, builtins.init, builtins.eq)
-        else {
+        let (Some(replicate), Some(init), Some(eq)) = (
+            builtins.global(Known::PreludeReplicate),
+            builtins.ctor(Known::PreludeContentCtorInit),
+            builtins.type_con(Known::PreludeEq),
+        ) else {
             panic!("the fixture has replicate, Content and Eq");
         };
         let refl = match m.fx.b.signature.type_con(eq) {
@@ -118,10 +122,10 @@ impl Repeats {
             m.fx.declare("contents", contents_ty, None, GlobalKind::Extern, false);
 
         let builtins = m.fx.b.signature.builtins_mut();
-        builtins.length = Some(length);
-        builtins.content_at = Some(content_at);
-        builtins.update = Some(update);
-        builtins.contents = Some(contents);
+        builtins.set(Known::PreludeLength, Found::Global(length));
+        builtins.set(Known::PreludeContentAt, Found::Global(content_at));
+        builtins.set(Known::PreludeUpdate, Found::Global(update));
+        builtins.set(Known::PreludeContents, Found::Global(contents));
         Repeats {
             m,
             replicate,

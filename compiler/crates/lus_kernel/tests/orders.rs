@@ -8,6 +8,7 @@
 //! order changed in its terms as a checker that was wrong would give it.
 
 use lus_core::ids::{CtorId, GlobalId, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::Term;
@@ -130,11 +131,11 @@ fn edited(text: &str, from: &str, to: &str) -> String {
 fn orders(signature: &Signature) -> [CtorId; 5] {
     let builtins = signature.builtins();
     [
-        builtins.relaxed,
-        builtins.acquire,
-        builtins.release,
-        builtins.acquire_release,
-        builtins.sequential,
+        builtins.ctor(Known::AtomicOrderCtorRelaxed),
+        builtins.ctor(Known::AtomicOrderCtorAcquire),
+        builtins.ctor(Known::AtomicOrderCtorRelease),
+        builtins.ctor(Known::AtomicOrderCtorAcquireRelease),
+        builtins.ctor(Known::AtomicOrderCtorSequential),
     ]
     .map(|ctor| ctor.unwrap_or_else(|| panic!("the library declares every order")))
 }

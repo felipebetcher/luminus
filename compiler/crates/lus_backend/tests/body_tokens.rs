@@ -41,6 +41,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::term::Written;
@@ -209,9 +210,9 @@ impl World {
         let pred = c.b.written(Written::None, "pred", nat_ty);
         let succ = c.b.declare_ctor(nat, "Succ", &[pred], &[]);
         let builtins = c.b.signature.builtins_mut();
-        builtins.nat = Some(nat);
-        builtins.zero = Some(zero);
-        builtins.succ = Some(succ);
+        builtins.set(Known::PreludeNat, Found::Type(nat));
+        builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
+        builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
 
         let sort = c.b.sort();
         let param = c.b.erased("T", sort);
@@ -689,16 +690,16 @@ impl World {
         let builtins = c.b.signature.builtins_mut();
         // With no `Eq` known to the checker a branch of a `match` states no
         // hypothesis (`lang.md` 2.6), so a test writes its branches bare.
-        builtins.eq = None;
-        builtins.host = Some(host);
-        builtins.nat_of = Some(nat_of);
-        builtins.write_at = Some(write_at);
-        builtins.move_out_at = Some(move_out_at);
-        builtins.slice = Some(slice);
-        builtins.alloca = Some(alloca);
-        builtins.set_at = Some(set_at);
-        builtins.read_at = Some(read_at);
-        builtins.index = Some(index);
+        builtins.clear(Known::PreludeEq);
+        builtins.set(Known::EffectsHost, Found::Global(host));
+        builtins.set(Known::MachineNat, Found::Global(nat_of));
+        builtins.set(Known::MemoryWriteAt, Found::Global(write_at));
+        builtins.set(Known::MemoryMoveOutAt, Found::Global(move_out_at));
+        builtins.set(Known::MemorySlice, Found::Global(slice));
+        builtins.set(Known::MemoryAlloca, Found::Global(alloca));
+        builtins.set(Known::MemorySetAt, Found::Global(set_at));
+        builtins.set(Known::MemoryReadAt, Found::Global(read_at));
+        builtins.set(Known::MemoryIndex, Found::Global(index));
 
         World {
             c,
@@ -2922,9 +2923,9 @@ fn a_constant_array_of_records_is_read_at_an_index() {
         let tail = w.c.b.written(Written::None, "tail", tail_ty);
         let cons = w.c.b.declare_ctor(list, "Cons", &[head, tail], &[]);
         let builtins = w.c.b.signature.builtins_mut();
-        builtins.list = Some(list);
-        builtins.nil = Some(nil);
-        builtins.cons = Some(cons);
+        builtins.set(Known::PreludeList, Found::Type(list));
+        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
 
         // second = function (at: Ref(Array(Point, 3)), i: u64, cells: 0
         //     Content(Array(Point, 3)), access) -> u64 { at[i].y }
