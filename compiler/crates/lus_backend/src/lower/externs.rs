@@ -743,7 +743,7 @@ impl Externs {
         let signature = cx.signature();
         let mut rows = BTreeMap::new();
         for (known, row) in Row::table() {
-            let Some(id) = signature.known_global(known) else {
+            let Some(id) = signature.builtins().global(known) else {
                 continue;
             };
             let is_extern = signature

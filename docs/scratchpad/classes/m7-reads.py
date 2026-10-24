@@ -23,7 +23,6 @@ groups = {f: f.upper() for f in arrays}
 excluded = {
     'lus_core/src/signature.rs', 'lus_core/src/library.rs',
     # A change of its own to come there; its reads move last.
-    'lus_core/src/valid.rs',
 }
 recv = r'((?<![\w.])(?:self\.)?builtins(?:\(\))?|(?<=\.)builtins(?:_mut)?\(\))'
 pat = re.compile(recv + r'\.(\w+)(?:\[(\d+)\])?(?!\w)(?!\s*\()')

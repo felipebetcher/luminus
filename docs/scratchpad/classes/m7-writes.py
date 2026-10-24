@@ -13,7 +13,6 @@ for m in row.finditer(table):
 excluded = {
     'lus_core/src/signature.rs', 'lus_core/src/library.rs',
     # A change of its own to come there; its reads move last.
-    'lus_core/src/valid.rs',
 }
 start = re.compile(r'((?<![\w.])builtins(?:_mut\(\))?|(?<=\.)builtins_mut\(\))\.(\w+)(?:\[(\d+)\])? = Some\(')
 total = 0

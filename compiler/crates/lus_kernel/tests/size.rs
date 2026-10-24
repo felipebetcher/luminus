@@ -528,9 +528,13 @@ impl Machine {
         // declares them.
         let known = *fx.b.signature.builtins();
         let missing = "the fixture declares the integer types";
-        let integer = known.integer.expect(missing);
-        let signs = [known.unsigned, known.signed].map(|ctor| ctor.expect(missing));
-        let widths = known.widths.map(|ctor| ctor.expect(missing));
+        let integer = known.global(Known::MachineInteger).expect(missing);
+        let signs = [
+            known.ctor(Known::MachineSignCtorUnsigned),
+            known.ctor(Known::MachineSignCtorSigned),
+        ]
+        .map(|ctor| ctor.expect(missing));
+        let widths = known.ctors(Known::WIDTHS).map(|ctor| ctor.expect(missing));
         // extern Byte: * Type;
         let many = fx.b.sort_of(SortClass::Many);
         let byte = fx.declare("Byte", many, None, GlobalKind::Extern, true);

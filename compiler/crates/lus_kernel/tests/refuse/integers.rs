@@ -27,11 +27,15 @@ impl Machine {
         // The fixture declares them as `machine.lus` does.
         let known = *fx.b.signature.builtins();
         let missing = "the fixture declares the integer types";
-        let sign = known.sign.expect(missing);
-        let width = known.width.expect(missing);
-        let integer = known.integer.expect(missing);
-        let signs = [known.unsigned, known.signed].map(|ctor| ctor.expect(missing));
-        let widths = known.widths.map(|ctor| ctor.expect(missing));
+        let sign = known.type_con(Known::MachineSign).expect(missing);
+        let width = known.type_con(Known::MachineWidth).expect(missing);
+        let integer = known.global(Known::MachineInteger).expect(missing);
+        let signs = [
+            known.ctor(Known::MachineSignCtorUnsigned),
+            known.ctor(Known::MachineSignCtorSigned),
+        ]
+        .map(|ctor| ctor.expect(missing));
+        let widths = known.ctors(Known::WIDTHS).map(|ctor| ctor.expect(missing));
         Machine {
             fx,
             sign,

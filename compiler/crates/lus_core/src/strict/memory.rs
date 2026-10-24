@@ -1218,7 +1218,7 @@ impl Run<'_, '_> {
             .cx
             .signature()
             .builtins()
-            .at_cell
+            .global(Known::MemoryAtCell)
             .ok_or(CoreError::Malformed)?;
         let (elem, count) = (self.argument(args, 0)?, self.argument(args, 1)?);
         // An `i` that is not below the length does not meet the `inside`
@@ -1246,7 +1246,7 @@ impl Run<'_, '_> {
             .cx
             .signature()
             .builtins()
-            .at_offset
+            .global(Known::MemoryAtOffset)
             .ok_or(CoreError::Malformed)?;
         let (elem, length) = (self.argument(args, 0)?, self.argument(args, 1)?);
         let head = eval::global_value(self.cx, at_offset)?;

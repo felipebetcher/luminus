@@ -1417,7 +1417,7 @@ fn refused_orders(
     callee: GlobalId,
 ) -> Option<[Option<CtorId>; 2]> {
     let at = builtins
-        .instructions
+        .globals(lus_core::library::Known::INSTRUCTIONS)
         .iter()
         .position(|one| *one == Some(callee))?;
     // `load`, `store`, `compare_exchange` (`success`, then `failure`),
