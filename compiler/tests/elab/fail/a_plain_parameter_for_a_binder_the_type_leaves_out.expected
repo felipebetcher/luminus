@@ -1,0 +1,9 @@
+error[LUS2008]: wrong number of arguments: this lambda takes 0 parameters and got 1: its type leaves out `a`, which a lambda binds by name, `name = pattern`, or leaves out
+ --> compiler/tests/elab/fail/a_plain_parameter_for_a_binder_the_type_leaves_out/main.lus:7:38
+  |
+7 | bad: function (a: Nat) -> Eq(a, a) = function (a) { .Refl };   //~ ERROR LUS2008
+  |                                      ^^^^^^^^^^^^^^^^^^^^^^
+  = parameters: 
+  = found: 1
+  = left_out: a
+1 error

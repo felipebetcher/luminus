@@ -3736,12 +3736,14 @@ of those is one instruction (section 5). How they bind is section 2.1.
 
 An operator takes two operands of one integer type, and it takes their sign and
 their width: the keys of its extern are found from the type of an operand, and
-the result of an arithmetic operator has that type. A literal operand takes the
-type of the other. The type that is expected of `+`, `-`, `*`, `/`, `%`, `&`,
-`|`, `^`, `<<` and `>>` is the type of its operands, so it reaches two
-literals: `limit: u64 = const { 4000 + 96 };`. `<` and `==` give a `Dec`, and
-what is expected of it says nothing of their operands: two literals there are
-LUS2002, "cannot infer". Two operands of two types are a type error, and one of them
+the result of an arithmetic operator has that type. An operand with no type of
+its own takes the type of the other: a literal, and a `match` or a block whose
+value is a literal in some branch, `match done { .Yes { 0 } .No { 1 } } ^ x`.
+The type that is expected of `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<` and
+`>>` is the type of its operands, so it reaches two such operands: `limit: u64
+= const { 4000 + 96 };`. `<` and `==` give a `Dec`, and what is expected of it
+says nothing of their operands: two literals there are LUS2002, "cannot
+infer". Two operands of two types are a type error, and one of them
 is converted by name first (section 2.11).
 
 What each operator owes is a hole, decided as in 3.1. Each is a former of
@@ -7106,13 +7108,12 @@ the `match` of the values, so the cell is known to be full. A later `match`
 on the same local reduces each of them. The request asked again finds the
 token there.
 
-A scrutinee that names an unknown the statement has not solved where the
-request is asked is not taken apart (LUS9001). Nor is one that holds a
-function whose body binds a value and that no local in scope holds
-(LUS9001): a statement before that binds the call to a name is the way
-through. A request stuck on more than
-eight scrutinees is refused as a limit of the compiler, not of the language
-(LUS9006).
+The binding in front of the statement reads a local in scope whose value
+the scrutinee is, by its name. Any other scrutinee is written as the
+program would write it: a `match` in the body of a function it holds is on
+a binding of its scrutinee, with its type (section 2.6). A request stuck on
+more than eight scrutinees is refused as a limit of the compiler, not of the
+language (LUS9006).
 
 ```
 pick = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,

@@ -94,10 +94,49 @@ llvm-toolchain-noble-21, then `LUS_CLANG=/usr/bin/clang-21`.
     `cut_from_array`).
   - Tests: three in `elab_tokens_arrays.rs`, kernel-checked, and the build
     test `constant_cells` (runs, exit 3).
+  - Fed to elab at 52b84082; in the trunk at 41ce3211.
   - Not in the moves, the same before this change, sent on: a key
     `p: const Pair` passed `p = pair` is LUS9003 in the lowering (backend
     #396); `p: const Pair = pair` inside a function is LUS9003 "an id that
     this store does not hold" at check (data #390, like left.md:38).
+
+- model's FOUND (LUS4023): `entry = table.ref; match i < 4 { .Yes {
+  entry[i] } .No { 0 } }`. A branch body with no statement had no retry
+  around it (`matching.rs` `branch_body`, elab's file, agreed), so the
+  thaw its read asked went in front of the whole `match` and `.No` kept
+  the thawed access. The body is a statement for its moves now
+  (lang.md 4.6): c9fddbdc. The partial walk through arrays of arrays
+  (a9600df9) is reverted (4613a5b4), to be written in M4.
+
+## M4, one path of an address (left.md:84, from messages)
+
+lang.md 4.6 already says it: "An address is one path: a root and its
+steps, a field, a cell, a range and the bytes of a cell." The code has
+four walks that share nothing, six notions of a root, seven tests of "is
+this token at this address" and two readers of the equations in scope
+(map, read only: `m4-map.md` in my scratchpad, from a survey of
+memory.rs, moves.rs, tokens.rs). Found by reading the map: a request at
+`s.a[i].f` with a token at `s` finds no cut (the climb in `pieces`
+enters an array only at its start).
+
+Plan, each step green alone (T1, then T2 before a feed):
+
+1. `address.rs`: `Step` (field, range, cell, bytes), one reader of one
+   step (written form, the equation of a local, `bytes_of`), `path` to the
+   root, and the run of range and cell steps of one array (a cell whose
+   base is a cell is a cell of the inner array). `inside`, `step_of`,
+   `written_inside`, `cell_parts`, `step_above`, `array_root` and the
+   `Frozen` climb become uses of it. No change of behaviour.
+2. `pieces` as one outward walk over the asked path: at each level, a
+   token held there is cut by the next step (field, cell or range,
+   bytes); a `Frozen` there is thawed. Fixes `s.a[i].f` and messages'
+   arrays of arrays (`pair.rest[1][0].ref`, `r[2][1].b.ref`).
+3. The mends: one "was a piece cut from here" (today four), one
+   not-found branch for `piece` and `as_they_are`, the `Device` mend by
+   the same walk.
+4. One test of "a token at this address" (today seven), with one gate.
+5. `gives_back` keyed by the kind of use, not its text (messages):
+   FREEZE, as_bytes, as_value, CASE and the pair facts give nothing back.
 
 ## Handed on
 
