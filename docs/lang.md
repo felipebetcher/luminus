@@ -2537,7 +2537,8 @@ place, an element of a place, and the `.deref` of an address. The postfix
 It only computes an address, and touches no access. It comes last, and it is
 not a step of a write or of a pattern (section 2.1). `.ref` of what is no
 place, `f(x).ref`, is the error "keep the value in a variable first" (LUS2038).
-`p.deref.ref` is `p`.
+An index step reaches its element through the address of the array, so it
+too stands on a place only: `f(x)[i]` is the same error. `p.deref.ref` is `p`.
 
 - A field or an index step goes through a `Ref`, at any depth: `p.x` with `p:
   Ref(Point)` is the field `x` of the cell `p` points to, and `pp.x` with `pp:
@@ -2561,7 +2562,9 @@ place, `f(x).ref`, is the error "keep the value in a variable first" (LUS2038).
 A path that ends in a cell is read where a value is expected, and written by
 `mut path = e;` (section 2.7). In an erased position a path goes through no
 `Ref`: the address says nothing of what its cell holds, and the content is
-named through the access, `held.len`. A path that only computes an address,
+named through the access, `held.len`. An index step goes through the address
+of its array, so `x[i]` reads nothing there either (LUS2011): the element is
+named through the content, by `nth` or `content_at` of the prelude. A path that only computes an address,
 `held.buf[index].ref`, stands there as any term does. Nothing runs there, so
 no `index` is called: the address of an element is `at_cell(at, nat(i))`, the
 name a cut gives the cell (section 4.6), and the bound that `x[i].ref` owes is
@@ -2854,7 +2857,20 @@ the position holds the value at, and the mark of a binder says which.
   read at a `Plain` type (section 4.2). No cell of it is empty.
 
 A value in hand is a name held in the program, a field in the program of one,
-and the value a call that is no term gave. A binding is its value, so a name
+and the value a call that is no term gave. A call that is a term is in hand too
+where its callee is a global name applied directly, a definition or an
+`extern`, that is a function that runs, not a `0` or a `tracked` function;
+its result is declared held in the program, at `1` or `*`; and each argument
+for a binder held in the program is a value in hand or of an integer type.
+An argument for a binder held at `0` is not looked at: what runs cannot read
+it. A function that runs, given values, gives values, and a field in the
+program of such a call is in hand as a field of a name is. So `counted =
+counted_of(count = n);`, with `counted_of` an `extern` or a definition, names
+a value in hand, and `counted.items[i]` reads a full cell. `id(cells)`, with
+`cells: 0 Array(T, n)`, is no value in hand, and neither is a call of a local
+function, of a function value or of a field of a key, a call stuck on a
+variable, nor `absurd` or `cast`, whose results are declared of a class not
+known (rule 6 of 1.3). A binding is its value, so a name
 bound to a value in hand is in hand too. A key is held in the program though
 it is closed (section 2.15): in each copy it is a value form, and it is in
 hand. A name held at `0` is not, whatever
@@ -9883,7 +9899,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2008 | wrong number of arguments | The explicit parameters, by name, and how many arguments came. The same for the parameters of a lambda, the fields of a tuple value, the arguments of a `type` with parameters, and the fields a pattern takes by position. |
 | LUS2009 | no binder of that name | The name, and the binders of what is called: "`name` is not a binder of `f`". In a pattern, the fields of the constructor or of the tuple: "`name` is not a field of `.Some`". A name that the binders of a lambda or the entries of a pattern give twice is the same error. |
 | LUS2010 | a value that is not a function is called | Its type. |
-| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `pub` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.deref` before a field or an index is "write `p.x`: the step goes through the address", and `.deref` on what is no `Ref` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content: the content is named through the access. |
+| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `pub` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.deref` before a field or an index is "write `p.x`: the step goes through the address", and `.deref` on what is no `Ref` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. |
 | LUS2012 | a block has no value, and one is expected here | The block, the `;` or the binding it ends with, and the type that is expected. The fix is to drop the `;` of the last expression, or to add an expression. Where a tuple type of class `tracked` is expected a block with no value is accepted: no field of it is named, and its fields are found (section 2.7). |
 | LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern`, or what it is when it is not a declared type: a function type, `Type`. |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
@@ -9910,7 +9926,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2035 | a computed value that cannot reach runtime code | The value and what it holds: a token or an address of the checker's memory, in a value that code that runs receives or outside what the checker runs (section 2.15). |
 | LUS2036 | a tuple value where a type is expected | The list: "a tuple type names its fields: `(a: u64, b: u64)`" (section 2.13). A bare entry of a result that names no parameter is the same error: the entry, and the parameters (section 2.1). |
 | LUS2037 | a parameter and a field of a type share a name | The `type`, the parameter or the index, and the field. A parameter left out is reached by its name, as a field is, and so is an index (section 2.4). |
-| LUS2038 | `.ref` of what is no place | The expression: "keep the value in a variable first". A place is a variable held at `1` or `*`, a field or an element of a place, or the `.deref` of an address (section 2.10). |
+| LUS2038 | `.ref` or an index on what is no place | The expression: "keep the value in a variable first". A place is a variable held at `1` or `*`, a field or an element of a place, or the `.deref` of an address. An index step reaches its element through the address of the array, so `f(x)[i]` is this error as `f(x).ref` is (section 2.10). |
 | LUS2039 | a part written with a zero | The literal: in `m/n` neither number is zero (section 2.11). |
 | LUS2040 | a write to a top-level definition | The name: "`limit` is a top-level definition, and nothing writes it: bind a local, `limit_now = limit;`" (section 2.7). |
 | LUS2041 | a mention of `main` | Where `main` is named: a call of it, `self` inside it, or its name as a value or in a type. Nothing names `main` but its definition (section 4.2). |

@@ -207,6 +207,19 @@ search is wrong. Three causes, each fixed by the rule it breaks:
 m2 checks in 33 s (debug); elaboration went from 7.1M calls to 2.7M. Test:
 `three_addresses_into_an_array_of_arrays_are_written_and_read`.
 
+## A call that is a term, given values (backend's FOUND)
+
+`counted = counted_of(count = n); counted.items[4999]`, with `counted_of` an
+extern, was LUS4005: 2.10 listed no call that is a term as a value in hand.
+Rule added to lang.md 2.10 and rationale.md (approved by #389, with its four
+readings): a call of a global that runs, whose result is declared at `1` or
+`*`, and whose arguments for binders held in the program are in hand or of
+an integer type, is in hand, and so are its fields. Core: `filled::in_hand`
+and `given_values`/`declared_held` (data's file, agreed). Kernel: kernel's
+`cells::given_values`, fb695915, written apart from lang.md. Tests in
+elab_in_hand.rs on both sides of the line. Sent on: `give(n)[i]` (an index on
+a value that is no path) says "`Ref` is not a name in scope", to messages.
+
 ## Handed on
 
 - L235a, L248b, L570: to elab. L570 fixed there, L248b in part, L235a
