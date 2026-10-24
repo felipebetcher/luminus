@@ -177,6 +177,11 @@ pub enum UnfoldHead {
     Global(GlobalId),
     /// A transparent `Fix`, with the environment it was made in.
     Fix(FixId, Env),
+    /// A binding of the scope, by its level, glued to its value. It reads
+    /// as that value everywhere, but where a branch gave its level a
+    /// definition: there it is the constructor the branch takes, in every
+    /// value that read the binding (`lang.md` 2.6, 2.7).
+    Local(Lvl),
 }
 
 /// The arguments of one call. They are shared, so putting them on a spine and

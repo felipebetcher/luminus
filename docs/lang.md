@@ -1809,7 +1809,10 @@ name the program cannot write, so that the hypothesis can mention it. A
 binding with a pattern (section 2.7) gets the same hypothesis. The
 hypothesis speaks of the value the scrutinee had: a write inside the
 branch, to the scrutinee or to a field of it, does not change what it
-says. A branch whose unification stopped has the index equations as its
+says. It is checked in the scope of the `match` with the fields of the
+branch, before the branch refines the scrutinee, so a binding it names
+there is the value the binding had. In the body it is read as every type
+there is, so a binding the branch refines is its constructor in it too. A branch whose unification stopped has the index equations as its
 hypotheses, and no `Eq(e, .C(fields))`: that one would equate values of two
 different types.
 
