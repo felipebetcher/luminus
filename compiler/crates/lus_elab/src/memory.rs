@@ -3876,12 +3876,11 @@ pub struct Doubt {
     /// addresses, and the address of the candidate.
     pub question: (Value, Value),
     /// The scrutinees the address that is asked is stuck on that the
-    /// search does not answer under each case of, the innermost first, each
-    /// with why: it is a `match` on each, and reduces under none. The search
-    /// splits on a local that nothing defined, and binds with no name any
-    /// other scrutinee it can write in front of the statement (`lang.md`
-    /// 4.6).
-    pub scrutinees: Vec<(String, crate::cases::NotBound)>,
+    /// search does not answer under each case of, the innermost first: it
+    /// is a `match` on each, and reduces under none. The search splits on
+    /// a local that nothing defined, and binds with no name any other
+    /// scrutinee with no unknown left to solve (`lang.md` 4.6).
+    pub scrutinees: Vec<String>,
 }
 
 /// The scrutinees an address is stuck on: each `match` that waits on a
@@ -4008,8 +4007,8 @@ pub fn same_address(
     let names = ctx.names();
     let mut scrutinees = Vec::new();
     for scrutinee in stuck_scrutinees(ctx, asked)? {
-        if let Some(why) = crate::cases::not_split_on(ctx, &scrutinee)? {
-            scrutinees.push((ctx.show(&scrutinee, &names), why));
+        if !crate::cases::splits_on(ctx, &scrutinee)? {
+            scrutinees.push(ctx.show(&scrutinee, &names));
         }
     }
     Ok(Same::NotKnown(Box::new(Doubt {
@@ -4189,50 +4188,37 @@ pub fn not_known(ctx: &Ctx, request: &Request, doubt: &Doubt) -> ElabError {
     ElabError::of(diagnostic)
 }
 
-/// LUS9001: a request whose address is a `match` on a value the checker
-/// does not bind in front of the statement (`lang.md` 4.6): one that names
-/// an unknown not solved yet, which the undo of the statement takes back,
-/// or one that holds a function whose body binds a value, which the
-/// checker cannot write again from its value. The rule answers it under
-/// each constructor of the scrutinee: the program is not wrong, and the
-/// compiler does not build it.
+/// LUS9001: a request whose address is a `match` on a value that names an
+/// unknown not solved yet, which the checker does not bind in front of the
+/// statement (`lang.md` 4.6): the undo of the statement takes the unknown
+/// back. The rule answers it under each constructor of the scrutinee: the
+/// program is not wrong, and the compiler does not build it.
 fn stuck_on_scrutinees(
     ctx: &Ctx,
     request: &Request,
     asked: &str,
-    scrutinees: &[(String, crate::cases::NotBound)],
+    scrutinees: &[String],
 ) -> ElabError {
     let listed = scrutinees
         .iter()
-        .map(|(scrutinee, why)| format!("`{scrutinee}`, which {}", why.text()))
+        .map(|scrutinee| format!("`{scrutinee}`"))
         .collect::<Vec<String>>()
-        .join("; ");
-    let through = scrutinees
-        .iter()
-        .any(|(_, why)| *why == crate::cases::NotBound::BindsInABody);
-    let hint = match through {
-        true => ": bind the call to a name in a statement before this one",
-        false => "",
-    };
+        .join(", ");
     ElabError::of(
         Diagnostic::new(
             codes::NOT_BUILT_YET,
             ctx.loc(request.origin),
             format!(
-                "the address `{asked}` is a `match` on {listed}; the checker does not bind it \
-                 in front of the statement to answer the request under each case{hint}"
+                "the address `{asked}` is a `match` on {listed}, which names an unknown not \
+                 solved yet: the checker does not bind it in front of the statement to answer \
+                 the request under each case"
             ),
         )
         .with_data("binder", Data::str(&request.name))
         .with_data("request", Data::str(asked))
         .with_data(
             "scrutinees",
-            Data::List(
-                scrutinees
-                    .iter()
-                    .map(|(scrutinee, _)| Data::str(scrutinee))
-                    .collect(),
-            ),
+            Data::List(scrutinees.iter().map(Data::str).collect()),
         ),
     )
 }

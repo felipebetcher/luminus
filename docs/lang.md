@@ -7081,11 +7081,12 @@ the `match` of the values, so the cell is known to be full. A later `match`
 on the same local reduces each of them. The request asked again finds the
 token there.
 
-A scrutinee that names an unknown the statement has not solved where the
-request is asked is not taken apart (LUS9001). Nor is one that holds a
-function whose body binds a value and that no local in scope holds
-(LUS9001): a statement before that binds the call to a name is the way
-through. A request stuck on more than
+The binding in front of the statement reads a local in scope whose value
+the scrutinee is, by its name. Any other scrutinee is written as the
+program would write it: a `match` in the body of a function it holds is on
+a binding of its scrutinee, with its type (section 2.6). A scrutinee that
+names an unknown the statement has not solved where the request is asked is
+not taken apart (LUS9001). A request stuck on more than
 eight scrutinees is refused as a limit of the compiler, not of the language
 (LUS9006).
 
