@@ -181,13 +181,15 @@ reads through them and `mut r[2][2].a = x.a`: LUS9002 after M4, then
 LUS4018 for smaller cuts of it. A valid small program at a limit, so the
 search is wrong. Three causes, each fixed by the rule it breaks:
 
-1. Pair facts (4.6). `named_by` added the variables of every hypothesis in
-   scope, so an index bound `Lt(2, 3)` read 11 `apart` pairs over the pieces
-   of `g` in front of one statement. Now a hypothesis is read through a
-   variable it shares with the goal, or with a hypothesis read (the chain
-   of lang.md 4.6's own example). lang.md 4.6 and rationale.md written;
-   facts.rs agreed by messages. Tests: `a_hypothesis_is_read_through_a_second_hypothesis`,
-   `a_goal_that_mentions_no_variable_reads_no_hypothesis`.
+1. Pair facts (4.6). An index bound `Lt(2, 3)` read 11 `apart` pairs over
+   the pieces of `g` in front of one statement, because every hypothesis
+   in scope names its variables. First tried: reading a hypothesis only
+   through a variable it shares with the goal. It broke messages' two
+   contradiction tests (a pair against `Eq(p, q)` decides an unrelated
+   `Eq(a, b)` or `Empty`), so it was dropped. The rule kept: a goal that
+   mentions no variable and that 3.1 decides with no hypothesis reads no
+   pair (facts.rs `holds_by_itself`); `Empty` still reads them. lang.md 4.6
+   and rationale.md written. Test: `a_goal_that_holds_by_its_own_terms_reads_no_pair`.
 2. Address comparison (3.2). `apart_by_path` compared paths step by step, so
    `at_offset(at_cell(g,2), 0)` against `at_offset(at_offset(at_cell(g,2),1),0)`
    went to three proofs (equality, its negation, a counterexample), 95

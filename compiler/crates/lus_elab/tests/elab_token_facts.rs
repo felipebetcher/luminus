@@ -634,23 +634,12 @@ fn two_cells_beside(more: &str, goal: &str) -> String {
     )
 }
 
-/// A problem reads a hypothesis through a chain of variables: the goal
-/// names `r`, `Eq(r, s)` ties `r` to `s`, and `Eq(s, q)` ties `s` to `q`, so
-/// the goal names `q` and reads the pair of `p` and `q` (`lang.md` 4.6).
+/// A goal that mentions no variable and holds by its own terms states no
+/// pair, though a hypothesis in scope names both addresses (`lang.md` 4.6).
+/// `Empty`, which mentions none and does not hold by itself, still reads
+/// the pairs: see `the_contradiction_of_two_whole_accesses_proves_empty`.
 #[test]
-fn a_hypothesis_is_read_through_a_second_hypothesis() {
-    let held = run(&two_cells_beside(
-        "r: Ref(u64), s: Ref(u64), tied: Eq(r, s), via: Eq(s, q)",
-        "Not(Eq(p, r))",
-    ));
-    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
-    assert_eq!(held.dump.matches("= apart(u64").count(), 1, "{}", held.dump);
-}
-
-/// A goal that mentions no variable reads no hypothesis, though one in
-/// scope names both addresses: it states no pair (`lang.md` 4.6).
-#[test]
-fn a_goal_that_mentions_no_variable_reads_no_hypothesis() {
+fn a_goal_that_holds_by_its_own_terms_reads_no_pair() {
     let out = run(&two_cells_beside(
         "order: Le(nat(memory.address(at = p)), nat(memory.address(at = q)))",
         "Le(0, 1)",

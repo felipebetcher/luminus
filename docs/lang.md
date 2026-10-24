@@ -7244,14 +7244,16 @@ where the problem names what the fact speaks of in each token.
 - A problem is a goal of a hole with the hypotheses it reads, or a question
   the search asks of two addresses: "is the address asked the address of
   this candidate" (section 3.2, "The same address").
-- A problem reads a hypothesis in scope that the program wrote or that a
-  statement, a pattern or an operator left where the hypothesis mentions a
-  variable that the goal mentions, or one that a hypothesis it reads
-  mentions. A problem names a value when its goal, or a hypothesis it reads,
-  mentions every variable of the value, read through the definitions that
-  unfold. So a goal that mentions no variable, `Lt(2, 3)`, names nothing.
+- A problem names a value when its goal, or a hypothesis in scope that the
+  program wrote or that a statement, a pattern or an operator left, mentions
+  every variable of the value, read through the definitions that unfold.
   The facts the checker states of a token, and the bindings it makes for
   itself, name nothing.
+- A goal that mentions no variable and that 3.1 decides with no
+  hypothesis, as the bound `Lt(2, 3)` of an index written out, reads no
+  pair: no fact of two tokens changes what it is. `Empty` mentions no
+  variable and reads every pair it names, since only a contradiction
+  decides it.
 - `apart` is read where the problem names the address of each access.
   `apart_ranges` is read where it names the start and the count of each
   range, or the array where both are numbers written out. `agree` is read
