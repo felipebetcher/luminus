@@ -490,7 +490,7 @@ pub use_it = function (a: u64, b: u64) -> u64 {
 
 /// The reason LUS2016 carries when there is no statement to hoist in front of.
 const NO_STATEMENT: &str =
-    "in a type or an erased argument, where there is no statement to put it in front of";
+    "in an erased position, with no statement of its own to put it in front of";
 
 #[test]
 fn an_operator_in_a_type_cannot_be_used() {
@@ -527,6 +527,37 @@ pub bad = function (a: u64, ok: Le(nat(a), nat(a))) -> u64 {
 ");
     assert_eq!(out.codes(), vec!["LUS2016"]);
     assert_eq!(out.field("reason"), vec![NO_STATEMENT.to_string()]);
+}
+
+#[test]
+fn an_operator_as_the_erased_value_of_a_binding_cannot_be_used() {
+    // The binding is a statement that runs: a sum bound in front of it would
+    // run for a value nothing uses (`lang.md` 2.12).
+    let out = run("\
+pub bad = function (a: u64) -> u64 {
+    p: 0 u64 = a + a;
+    a
+};
+");
+    assert_eq!(out.codes(), vec!["LUS2016"]);
+    assert_eq!(out.field("reason"), vec![NO_STATEMENT.to_string()]);
+}
+
+#[test]
+fn an_operator_in_a_block_of_an_erased_position_is_bound_in_front_of_its_statement() {
+    // The block has statements of its own, erased with it, so each sum is
+    // bound in front of one of them and nothing runs (`lang.md` 2.12): in
+    // the erased value of a binding, and in a type.
+    let out = run("\
+pub good = function (a: u64) -> u64 {
+    p: 0 u64 = { z: u64 = a + a; z + a };
+    a
+};
+pub typed = function (a: u64, ok: Le(nat({ z: u64 = a + a; z }), nat(a))) -> u64 {
+    a
+};
+");
+    assert_eq!(out.codes(), Vec::<String>::new());
 }
 
 #[test]

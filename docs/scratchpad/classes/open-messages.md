@@ -128,3 +128,78 @@ Found, sent to elab on 2026-10-24:
   folds a grouping block into its value with the value's span.
 
 Moved by elab to layout: L148b, L1123d, the split-read LUS4005.
+
+On 2026-10-24 the fixture `mark_on_a_pattern_binding` of 426bbf9 failed
+`lus_syntax::fixtures`, which T2 had not run; layout fixed its markers in
+65de82bd, merged here. T2 here now runs `lus_syntax` and `lus_decide` too.
+Elab fixed the two defects sent on (f3ebc7f6, 4b9fecd4, on its branch).
+
+## The second task of 2026-10-24, from the coordinator
+
+Merged the trunk 8a16afba and layout's classes-atkt1t-tfmz4j-wx2kn0 at
+52b84082 (its fix of left.md:27 and :28).
+
+- left.md:22 and :79. The one LUS9001 left of a `type` in a block was
+  reached by a fact that mentions no local, `ok: Lt(nat(size_of(n = 3)),
+  10)`: read over its parameters, the `type` still saw the fact of the
+  scope, which has the type of its parameter, and a hole took it. While a
+  `type` is read over its parameters, no hole reads a fact of a local a
+  parameter stands for (`Ctx::stand_for`, lang.md and rationale 2.4), and
+  the site is LUS9003 (fa156de6). Test: in
+  `elab_holes_of_a_type_in_a_block.rs`. Not changed, by the first rule of
+  2.4: a defined local `j = k` that a `type` mentions is a parameter, so a
+  fact of `k` says nothing of it there (`Fits(Add, j, 1)` is LUS3001).
+- left.md:40: fixed by elab (3f62d314, 4b9fecd4), not here.
+- left.md:78, the limit of 64 moves. L547d, `pair.rest[1].ref` of a key,
+  passes with layout's fix. With the limit lowered to 8 for a run, std,
+  examples, and every program of `tests/build` and `tests/corpus` still
+  check; at 4 one of each meets it. So real programs ask 4 to 7 moves of a
+  statement. Probes of deep records and arrays of arrays met no limit;
+  two arrays-of-arrays cases are LUS4008 and LUS4018 instead, sent to
+  layout, which folds them into M4.
+- left.md:84, the points of lus_elab:
+  - `matching.rs` `as_on_as` is unreachable (the parser puts one `as` on a
+    pattern and nothing groups in one): LUS9003 (f4bbe2db).
+  - `Fact::name`, `PairFact::name` read `Known` (6ada7d39).
+  - `nat_of_u64` is `nat_of`, beside `int_of`, agreed with data (2222bb83;
+    `nat` is the type `Nat`).
+  - M4, one path of an address: layout writes it, with the arrays of
+    arrays, and with `memory::gives_back` keyed by the kind of move (its
+    strings are made in those walks). Keep out of the walks of
+    `moves.rs`, `tokens.rs` and `memory.rs` until layout feeds it.
+  - M7, `Builtins` as a lookup by `Known`: mine, when data sends "quiet"
+    (after its candidate of the three rules and the one-word layout).
+
+From loops: an operator in a statement of a block in an erased value was
+LUS2016, though the block has statements of its own, erased with it.
+8716d9f7: `InFront::Operator` records whether the statement it was bound
+in front of is erased, and LUS2016 stands only where that statement runs
+or where none stands (a type, an erased argument, `p: 0 u64 = a ^ b;`);
+lang.md 2.12 and its LUS2016 row, rationale 2.12. It takes effect with
+loops' 24715ad9, where a hoist point inside an erased position binds:
+checked on a scratch tree with both, `p: 0 u64 = { z: u64 = a ^ b; z ^ 1 }`
+and a block in a type pass, `p: 0 u64 = a ^ b;` and `g(m = a, n = a ^ b)`
+stay LUS2016. Both are on the trunk since 978bff1e; the merge needed the
+import of `Position` in `hoist.rs` back, and the tests of the accepted case
+are in `elab_operators.rs` (e3ea6b3c).
+
+## compiler.md, the sections of this session (2026-10-24)
+
+eb782043, against the trunk cbda8dc4: §3.1 parsing, §3.2 modules and
+names, §5 errors (the diagnostic, where each kind is made, the order of a
+run, each LUS9xxx as raised today), the §6 rows of the parser and of the
+size of a file, and the §7 rows of `lus_syntax` and `lus_diag`. With it,
+two test headers of `lus_cli` that cited old section numbers, and a note
+of `lus_diag` that spoke of an `import`. Sent to elab: three §6 rows of
+`lus_elab` that the code no longer matches (hypotheses 128 and field depth
+3 give LUS9002 when a goal is not proved, and the 64 moves give LUS9002).
+
+71813cfa, against the trunk 978bff1e: §1 (libtest-mimic as the third
+crate from outside, the table of 364 names in `lus_core::library`, the
+checker of certificates in `lus_core::arith::certificate` and the kernel's
+own, the one clock of the command), §2 (each row checked against its
+Cargo.toml and the modules its `lib.rs` declares; the feature `testing` of
+lus_elab; `children` and `Known` among what the kernel shares), §8 (where
+each reference is used; Okasaki, Pratt and Tarjan added). The comment of
+the workspace Cargo.toml no longer names a milestone.
+

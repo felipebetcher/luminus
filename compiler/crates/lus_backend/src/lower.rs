@@ -382,7 +382,7 @@ pub(crate) fn no_layout(
 /// the length itself when it is written another way (`lang.md` 2.10).
 fn what_runs(cx: &Cx, length: TermId) -> TermId {
     let store = cx.store();
-    let nat = cx.signature().builtins().nat_of_u64;
+    let nat = cx.signature().builtins().nat_of;
     let Some(Term::App(head, args)) = store.term(length) else {
         return length;
     };

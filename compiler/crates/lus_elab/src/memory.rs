@@ -3877,6 +3877,56 @@ pub struct Doubt {
     pub question: (Value, Value),
 }
 
+/// Whether two addresses are apart by where their paths from one root part
+/// (`lang.md` 4.6): at two fields of one record, which are two cells, or at
+/// two cells of one array whose indices 3.1 tells apart (`lang.md` 3.1).
+/// Whatever lies inside the two is apart too.
+fn apart_by_path(ctx: &mut Ctx, asked: &Value, held: &Value, origin: Origin) -> Elab<bool> {
+    use crate::address::Step;
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(eq), Some(not), Some(nat)) = (builtins.eq, builtins.not, builtins.nat) else {
+        return Ok(false);
+    };
+    let (one, first) = crate::address::path(ctx, asked)?;
+    let (other, second) = crate::address::path(ctx, held)?;
+    if !crate::call::converts_as_is(ctx, &one, &other)? {
+        return Ok(false);
+    }
+    for (step, other_step) in first.iter().zip(&second) {
+        match (step, other_step) {
+            (Step::Field { field: one, .. }, Step::Field { field: other, .. }) if one != other => {
+                return Ok(true);
+            }
+            (Step::Field { .. }, Step::Field { .. }) | (Step::Bytes { .. }, Step::Bytes { .. }) => {
+            }
+            (Step::Cell { index: one, .. }, Step::Cell { index: other, .. }) => {
+                if crate::call::converts_as_is(ctx, one, other)? {
+                    continue;
+                }
+                let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
+                let same = Value::TypeCon(eq, Rc::from(vec![nat, one.clone(), other.clone()]));
+                let differ = applied(ctx, not, vec![same])?;
+                return Ok(matches!(ctx.ask(&differ, origin)?, Asked::Proved(_)));
+            }
+            (
+                Step::Range {
+                    from: one,
+                    count: cells,
+                    ..
+                },
+                Step::Range {
+                    from: other,
+                    count: other_cells,
+                    ..
+                },
+            ) if crate::call::converts_as_is(ctx, one, other)?
+                && crate::call::converts_as_is(ctx, cells, other_cells)? => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
 /// Whether an address that is asked is the address of a candidate, where
 /// conversion does not say (`lang.md` 4.6): the goal `Eq` of the two is
 /// asked where the statement stands, and then that they are apart. `ty` is
@@ -3901,34 +3951,17 @@ pub fn same_address(
     {
         return Ok(Same::Apart);
     }
-    // The cells of two fields of one record are two cells.
-    if let (Some((one, first)), Some((other, second))) =
-        (field_of(ctx, asked)?, field_of(ctx, held)?)
-        && first != second
-        && crate::call::converts_as_is(ctx, &one, &other)?
-    {
+    if apart_by_path(ctx, asked, held, origin)? {
         return Ok(Same::Apart);
     }
-    // Two cells of one array at two indices are two cells: the indices
-    // are numbers, which `lang.md` 3.1 tells apart.
-    let asked_inside = crate::moves::written_inside(ctx, asked)?.unwrap_or_else(|| asked.clone());
-    let held_inside = crate::moves::written_inside(ctx, held)?.unwrap_or_else(|| held.clone());
-    if let (Some((one, first)), Some((other, second))) =
-        (cell_of(ctx, &asked_inside)?, cell_of(ctx, &held_inside)?)
-        && crate::call::converts_as_is(ctx, &one, &other)?
-        && let (Some(not), Some(nat)) = (builtins.not, builtins.nat)
-    {
-        let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
-        let same = Value::TypeCon(eq, Rc::from(vec![nat, first, second]));
-        let differ = applied(ctx, not, vec![same])?;
-        if let Asked::Proved(_) = ctx.ask(&differ, origin)? {
-            return Ok(Same::Apart);
-        }
-    }
+    let asked_inside = crate::address::written_inside(ctx, asked)?.unwrap_or_else(|| asked.clone());
+    let held_inside = crate::address::written_inside(ctx, held)?.unwrap_or_else(|| held.clone());
     let goal = Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()]));
     let failed = match ctx.ask(&goal, origin)? {
         Asked::Proved(proof) => return Ok(Same::Proved(proof)),
-        Asked::Waits(_) => return Ok(Same::Waits),
+        Asked::Waits(_) => {
+            return Ok(Same::Waits);
+        }
         Asked::Refuted(failed) => failed,
     };
     if let Some(not) = builtins.not {
@@ -4573,7 +4606,7 @@ pub fn pieces(
     };
     let taken = record.taken;
     // The address as it is written: a cell, `at_cell`, is read by its name.
-    let at = crate::moves::written(ctx, &record.at)?;
+    let at = crate::address::written(ctx, &record.at)?;
     // A move is written from what the request fixes: an address that still
     // mentions an unknown says nothing yet.
     if !crate::equal_types::is_known(ctx, &at)? {
@@ -4636,42 +4669,77 @@ pub fn pieces(
             }
         }
     }
-    // A request at the address of a field cuts the token at the record,
-    // and so on outwards: a field of a field cuts the outer record first.
-    // An address is one path, so a request at a cell or a range of an
-    // array that is a field cuts the record by that field first, and the
-    // cut by cell comes after it (`lang.md` 2.10 and 4.6).
-    let mut base = match field_base(&at) {
-        Some(record) => Some(record),
-        None => crate::moves::array_root(ctx, &at)?.and_then(|array| field_base(&array)),
-    };
-    while let Some(outer) = base {
-        let outer = crate::moves::written(ctx, &outer)?;
-        for (pointed, address, token) in &tokens {
-            let record_ty = ref_of(ctx, pointed.clone())?;
-            if let Some(cast) = at_this_address(ctx, &outer, address, &record_ty, request.origin)? {
-                return stop(crate::moves::Kind::Cut {
-                    token: crate::moves::Token::of(token),
-                    to: cast.then(|| outer.clone()),
-                });
+    // An address is one path (`lang.md` 2.10 and 4.6), and the token that
+    // covers it is cut from the outside in. Each step above the address
+    // asked is looked at, nearest first. A record whose token is held is
+    // cut by field. A record or an array that is a cell or a range of an
+    // array is cut out of the token that covers it, by range and by cell.
+    // The bytes of what is there, held, are it first. A token held at an
+    // array or at a cell covers the address, and the moves at the address
+    // cut it there.
+    let mut current = at.clone();
+    // How the step looked at was reached: from a field of it, or not.
+    let mut reached: Option<bool> = None;
+    for _ in 0..crate::path::MAX_PATH {
+        match reached {
+            Some(true) => {
+                if let Some((token, cast)) = held_here(ctx, &tokens, &current, request.origin)? {
+                    return stop(crate::moves::Kind::Cut {
+                        token: crate::moves::Token::of(token),
+                        to: cast.then(|| current.clone()),
+                    });
+                }
+            }
+            // A token at an array, named as the array is written, covers
+            // the address, and the moves at the address cut it there.
+            Some(false) => {
+                let mut here = false;
+                for (_, address, _) in &tokens {
+                    if crate::call::converts_as_is(ctx, address, &current)? {
+                        here = true;
+                        break;
+                    }
+                }
+                if here {
+                    break;
+                }
+            }
+            None => {}
+        }
+        let step = crate::address::step(ctx, &current)?;
+        let in_array = matches!(
+            step,
+            Some(crate::address::Step::Range { .. } | crate::address::Step::Cell { .. })
+        );
+        if reached.is_some() {
+            if in_array
+                && let Some(kind) =
+                    crate::moves::array_move(ctx, taken, &current, held, request.origin)?
+            {
+                return stop(kind);
+            }
+            // The bytes of a record that are held are the record first.
+            if taken == crate::moves::Taken::Access
+                && reached == Some(true)
+                && let Some(kind) =
+                    crate::moves::bytes_move(ctx, &current, held, false, request.origin)?
+            {
+                return stop(kind);
             }
         }
-        // The record is a cell or a range of an array: an address is one
-        // path, so the token that covers the cell is cut first, by range
-        // and by cell, and the cut by field comes after it (`lang.md` 2.10
-        // and 4.6).
-        if crate::moves::written_inside(ctx, &outer)?.is_some()
-            && let Some(kind) = crate::moves::array_move(ctx, taken, &outer, held, request.origin)?
-        {
-            return stop(kind);
-        }
-        // The bytes of the record are held: they are the record first.
-        if taken == crate::moves::Taken::Access
-            && let Some(kind) = crate::moves::bytes_move(ctx, &outer, held, false, request.origin)?
-        {
-            return stop(kind);
-        }
-        base = field_base(&outer);
+        let next = match &step {
+            None => break,
+            Some(_) if in_array => match crate::moves::array_root(ctx, &current)? {
+                Some(root) => root,
+                None => break,
+            },
+            Some(
+                crate::address::Step::Field { base, .. } | crate::address::Step::Bytes { base },
+            ) => crate::address::written(ctx, base)?,
+            Some(_) => break,
+        };
+        reached = Some(matches!(step, Some(crate::address::Step::Field { .. })));
+        current = next;
     }
     // A request at a cell or at a range of an array cuts the token that
     // covers it, and a request at the array mends its pieces. A `Device` is
@@ -4727,10 +4795,7 @@ pub fn pieces(
             let base = match field_base(&inner) {
                 Some(record) => record,
                 None => {
-                    let cell = match crate::moves::of_a_local(ctx, &inner)? {
-                        true => crate::moves::written_inside(ctx, &inner)?.unwrap_or(inner),
-                        false => inner,
-                    };
+                    let cell = crate::address::written_inside(ctx, &inner)?.unwrap_or(inner);
                     match cell_of(ctx, &cell)? {
                         Some((array, _)) => array,
                         None => break,
@@ -4776,6 +4841,23 @@ pub fn pieces(
         }
     }
     Ok(())
+}
+
+/// The token of the request's former held at `at`, and whether it is
+/// there by a proof that the two addresses are one.
+fn held_here<'t>(
+    ctx: &mut Ctx,
+    tokens: &[(Value, Value, &'t crate::tokens::Unused)],
+    at: &Value,
+    origin: Origin,
+) -> Elab<Option<(&'t crate::tokens::Unused, bool)>> {
+    for (pointed, address, token) in tokens {
+        let ty = ref_of(ctx, pointed.clone())?;
+        if let Some(cast) = at_this_address(ctx, at, address, &ty, origin)? {
+            return Ok(Some((token, cast)));
+        }
+    }
+    Ok(None)
 }
 
 /// The last of `facts` that is a `Frozen` at one of the addresses `asked`:
@@ -4884,19 +4966,7 @@ pub(crate) fn at_this_address(
 /// The address of the array and the index, when an address is written as
 /// that of a cell of an array: `at_cell(at, i)`.
 fn cell_of(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Value)>> {
-    crate::moves::cell_parts(ctx, at)
-}
-
-/// The address of the record and the number of the field, when an address
-/// is that of a field of a record.
-fn field_of(ctx: &Ctx, at: &Value) -> Elab<Option<(Value, u32)>> {
-    let Value::Rigid(Head::Form(form), spine) = ctx.force(at)? else {
-        return Ok(None);
-    };
-    Ok(match (&*form, spine.is_empty()) {
-        (FormValue::Field(base, field, _), true) => Some((base.clone(), *field)),
-        _ => None,
-    })
+    crate::address::cell_parts(ctx, at)
 }
 
 /// Whether one of `addresses` is the address of a field of the record at

@@ -22,7 +22,7 @@ pub struct Diagnostic {
 }
 
 /// A further place an error points at, such as the earlier branch or the
-/// `import` that made a name a module.
+/// binding that made a name a module.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Note {
     /// The place the note points at.
