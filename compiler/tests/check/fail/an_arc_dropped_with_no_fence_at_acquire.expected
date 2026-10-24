@@ -1,0 +1,8 @@
+error[LUS4018]: there is no access here: no `Out(_, _, _, _, old)` is in scope for `got`
+   --> compiler/tests/check/fail/an_arc_dropped_with_no_fence_at_acquire/main.lus:889:13
+    |
+889 |             claim(last = is_last);   //~ ERROR LUS4018
+    |             ^^^^^^^^^^^^^^^^^^^^^
+    = binder: got
+    = request: Out(_, _, _, _, old)
+1 error

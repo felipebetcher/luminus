@@ -1,0 +1,905 @@
+// std/arc.lus with the fence at `.Acquire` left out of `drop`, and with `new`,
+// `get` and `clone` left out, since `drop` needs none of them.
+//
+// The subtract of `drop` is at `.Release`: it does not acquire, so it gives
+// `Acquires(view(r), thread)` and not the view of the write that it read
+// (lang.md 4.10). What the handles gone before it published stands under that
+// view, and `pending_at` makes the last handle's share of it a
+// `Pending(Out(...), thread)`. Only `fence(.Acquire)` makes a `Pending` the
+// thread's. With no fence the `Out` that `claim` asks for is not in scope, so
+// the last handle gets no whole `Stake`, `Seen`, access or `Alloc`, and does
+// not free the block. A token that no candidate answers is refused where it
+// is asked (LUS4018).
+
+// arc.lus
+// A value shared by a count of handles.
+//
+// An Arc(value) is one handle to a block of the heap that holds a count and
+// the value. At runtime it is one word, the address of the block. `drop` gives
+// a handle up: the handle that leaves the count at zero frees the block.
+//
+// The count is an atomic cell, in the content of an .Atomic invariant with
+// what its state guards (lang.md 4.10). Its rule: every value above zero is
+// .Open, and zero is .Final, since nobody writes after the last handle is
+// gone. Each handle holds a part of what it takes to end the Arc: of the Stake
+// of the invariant, of the Seen of the count, of the access to the value and
+// of the Alloc of the block. The parts of the handles that are gone are in
+// the content, and the handle that finds the count at 1 takes them all.
+//
+// The handles are counted in ghost state too: the content holds the count of
+// handles, and each handle one unit of it. That is what says, to the handle
+// that finds the count at 1, that it is the last.
+
+ghost = std.ghost;
+(Name, Variable, Admits) = std.ghost;
+memory = std.memory;
+(Ref, Part, part_sum, part_half, Access, Alloc, Shell, Heap) = std.memory;
+invariant = std.invariant;
+(ThreadId, Mask, Invariant, Stake) = std.invariant;
+atomic = std.atomic;
+(Phase, Write, View, ViewLe, Wrote, view, none) = std.atomic;
+(Cell, Seen, Turn, TurnOf, At, Exchanged) = std.atomic;
+
+// ---- The count of handles --------------------------------------------------
+// Ghost state: a state machine of two fields (lang.md 4.9), and none of it is
+// code. `count` is a variable: how many handles are out, and the sum of their
+// parts. One piece holds it, the one in the content of the invariant. `units`
+// is what a piece has of the handles: none of them, or some, with the sum of
+// their parts.
+
+Total = 0 type {
+    Total(handles: Nat, out: Part),
+};
+
+// `more` is the number of handles less one: a part is above zero, so a piece
+// that has a part has a handle.
+Units = 0 type {
+    Nothing,
+    Units(more: Nat, part: Part),
+};
+
+Pieces = 0 type {
+    Pieces(count: Variable(Total), units: Units),
+};
+
+units_join = function (a: Units, b: Units) -> Units {
+    match a {
+        .Nothing { b }
+        .Units(m, p) {
+            match b {
+                .Nothing { a }
+                .Units(n, q) { .Units(.Succ(add(m, n)), part_sum(p, q)) }
+            }
+        }
+    }
+};
+
+// Where all three have units, the two sides differ by the order of two sums,
+// which the checker decides (lang.md 3.1).
+units_assoc = function (a: Units, b: Units, c: Units)
+    -> Eq(units_join(units_join(a, b), c), units_join(a, units_join(b, c))) {
+    match a {
+        .Nothing { .Refl }
+        .Units(m, p) {
+            match b {
+                .Nothing { .Refl }
+                .Units(n, q) {
+                    match c {
+                        .Nothing { .Refl }
+                        .Units(k, r) { _ }
+                    }
+                }
+            }
+        }
+    }
+};
+
+units_comm = function (a: Units, b: Units) -> Eq(units_join(a, b), units_join(b, a)) {
+    match a {
+        .Nothing {
+            match b {
+                .Nothing { .Refl }
+                .Units(_, _) { .Refl }
+            }
+        }
+        .Units(m, p) {
+            match b {
+                .Nothing { .Refl }
+                .Units(n, q) { _ }
+            }
+        }
+    }
+};
+
+// Two pieces together, field by field.
+pieces_join = function (a: Pieces, b: Pieces) -> Pieces {
+    .Pieces(ghost.variable_join(a.count, b.count), units_join(a.units, b.units))
+};
+
+pieces_assoc = function (a: Pieces, b: Pieces, c: Pieces)
+    -> Eq(pieces_join(pieces_join(a, b), c), pieces_join(a, pieces_join(b, c))) {
+    counts_same = ghost.variable_assoc(a.count, b.count, c.count);
+    units_same = units_assoc(a.units, b.units, c.units);
+    _
+};
+
+pieces_comm = function (a: Pieces, b: Pieces) -> Eq(pieces_join(a, b), pieces_join(b, a)) {
+    counts_same = ghost.variable_comm(a.count, b.count);
+    units_same = units_comm(a.units, b.units);
+    _
+};
+
+pieces_unit = function (a: Pieces) -> Eq(pieces_join(.Pieces(.Free, .Nothing), a), a) {
+    match a {
+        .Pieces(_, _) { .Refl }
+    }
+};
+
+// The count says what the units of the whole state are.
+Both = 0 type (handles: Nat, out: Part, more: Nat, part: Part) {
+    Both(count: Eq(handles, .Succ(more)), sum: Eq(out, part)),
+};
+
+Agrees = function (handles: Nat, out: Part, units: Units) -> 0 Type {
+    match units {
+        .Nothing { Eq(handles, 0) }
+        .Units(more, part) { Both(handles, out, more, part) }
+    }
+};
+
+// The invariant: one piece holds the count, and the count agrees with the
+// units.
+Sound = function (state: Pieces) -> 0 Type {
+    match state.count {
+        .Free { Empty }
+        .Held(total) { Agrees(total.handles, total.out, state.units) }
+        .Clash { Empty }
+    }
+};
+
+// The transitions, each on the count and one handle of part `q`.
+//   Clone   one handle more, and the handle stands for two
+//   Drop    the handle goes while others are out: `rest` is the sum of their
+//           parts
+//   Last    the only handle goes
+Moves = 0 type (from: Pieces, to: Pieces) {
+    Clone(handles: Nat, out: Part, q: Part): Self(
+        .Pieces(.Held(.Total(handles, out)), .Units(0, q)),
+        .Pieces(.Held(.Total(.Succ(handles), out)), .Units(1, q)),
+    ),
+    Drop(others: Nat, rest: Part, q: Part): Self(
+        .Pieces(.Held(.Total(.Succ(.Succ(others)), part_sum(q, rest))), .Units(0, q)),
+        .Pieces(.Held(.Total(.Succ(others), rest)), .Nothing),
+    ),
+    Last(out: Part, q: Part): Self(
+        .Pieces(.Held(.Total(1, out)), .Units(0, q)),
+        .Pieces(.Held(.Total(0, out)), .Nothing),
+    ),
+};
+
+// Each transition keeps the invariant, whatever the other pieces are. They
+// hold no count, since two counts clash, and their units are none or some: in
+// each case the invariant before gives the equations of the invariant after,
+// by arithmetic.
+moves_keep = function (
+    from: Pieces,
+    to: Pieces,
+    rest: Pieces,
+    step: Moves(from, to),
+    inv: Sound(pieces_join(from, rest)),
+) -> Sound(pieces_join(to, rest)) {
+    match step {
+        .Clone {
+            match rest {
+                .Pieces(count, units) {
+                    match count {
+                        .Free {
+                            match units {
+                                .Nothing {
+                                    .Both(one, all) = inv;
+                                    .Both(_, all)
+                                }
+                                .Units(n, r) {
+                                    .Both(many, all) = inv;
+                                    .Both(_, all)
+                                }
+                            }
+                        }
+                        .Held(_) { match inv { } }
+                        .Clash { match inv { } }
+                    }
+                }
+            }
+        }
+        .Drop {
+            match rest {
+                .Pieces(count, units) {
+                    match count {
+                        .Free {
+                            match units {
+                                .Nothing {
+                                    .Both(one, all) = inv;
+                                    absurd()
+                                }
+                                .Units(n, r) {
+                                    .Both(many, all) = inv;
+                                    .Both(_, _)
+                                }
+                            }
+                        }
+                        .Held(_) { match inv { } }
+                        .Clash { match inv { } }
+                    }
+                }
+            }
+        }
+        .Last {
+            match rest {
+                .Pieces(count, units) {
+                    match count {
+                        .Free {
+                            match units {
+                                .Nothing { .Refl }
+                                .Units(n, r) {
+                                    .Both(many, all) = inv;
+                                    absurd()
+                                }
+                            }
+                        }
+                        .Held(_) { match inv { } }
+                        .Clash { match inv { } }
+                    }
+                }
+            }
+        }
+    }
+};
+
+counts: ghost.Law(Pieces) = .Law(
+    pieces_join,
+    .Pieces(.Free, .Nothing),
+    Sound,
+    Moves,
+    _,
+    pieces_assoc,
+    pieces_comm,
+    pieces_unit,
+    function (from, to, rest, step, inv) { moves_keep(rest, step, inv) },
+);
+
+// Count(id, handles, out) is the count `id`: `handles` handles are out, and
+// their parts sum to `out`. With no handle out it is over. Handle(id, part) is
+// one unit of it.
+Count = function (id: Name, handles: Nat, out: Part) -> tracked Type {
+    ghost.Token(counts, id, .Pieces(.Held(.Total(handles, out)), .Nothing))
+};
+
+Handle = function (id: Name, part: Part) -> tracked Type {
+    ghost.Token(counts, id, .Pieces(.Free, .Units(0, part)))
+};
+
+// What the count and one handle say together: the handle is the only one, or
+// `others` and one more are out beside it, and `rest` is the sum of their
+// parts.
+With = 0 type (handles: Nat, out: Part, q: Part) {
+    Only(one: Eq(handles, 1), all: Eq(out, q)),
+    Others(
+        others: Nat,
+        rest: Part,
+        many: Eq(handles, add(others, 2)),
+        sum: Eq(out, part_sum(q, rest)),
+    ),
+};
+
+// The two are valid together, so some rest completes them to a state that the
+// invariant holds of. That rest holds no count, and its units say which case
+// it is.
+together = function (
+    handles: Nat,
+    out: Part,
+    q: Part,
+    fits: Admits(counts, .Pieces(.Held(.Total(handles, out)), .Units(0, q))),
+) -> With(handles, out, q) {
+    .Admits(rest, holds) = fits;
+    match rest {
+        .Pieces(count, units) {
+            match count {
+                .Free {
+                    match units {
+                        .Nothing {
+                            .Both(one, all) = holds;
+                            .Only(one, all)
+                        }
+                        .Units(n, p) {
+                            .Both(many, all) = holds;
+                            .Others(n, p, _, all)
+                        }
+                    }
+                }
+                .Held(_) { match holds { } }
+                .Clash { match holds { } }
+            }
+        }
+    }
+};
+
+positive = function (handles: Nat, out: Part, q: Part, told: With(handles, out, q))
+    -> Lt(0, handles) {
+    match told {
+        .Only(one, _) { _ }
+        .Others(_, _, many, _) { _ }
+    }
+};
+
+// The count and one handle, joined, with what the two say together.
+weigh = tracked function (
+    id: Name,
+    handles: Nat,
+    out: Part,
+    q: Part,
+    count: Count(id, handles, out),
+    handle: Handle(id, q),
+) -> (
+    both: ghost.Token(counts, id, .Pieces(.Held(.Total(handles, out)), .Units(0, q))),
+    told: With(handles, out, q),
+) {
+    (own = joined) = ghost.join(left = count, right = handle);
+    (fact = fits) = ghost.valid(own = joined);
+    (told = together(fits))
+};
+
+// A handle is given up while others are out: `rest` is the sum of their parts.
+count_drop = tracked function (
+    id: Name,
+    handles: Nat,
+    out: Part,
+    q: Part,
+    more: Lt(1, handles),
+    count: Count(id, handles, out),
+    handle: Handle(id, q),
+) -> (rest: Part, sum: Eq(out, part_sum(q, rest)), count: Count(id, sub(handles, 1), rest)) {
+    (both = joined, told = said) = weigh(count = count);
+    .Others(others, left, many, parts) = said else {
+        .Only(one, all) { match absurd(T = Empty) { } }
+    };
+    (token = fewer) = ghost.step(
+        law = counts,
+        from = .Pieces(.Held(.Total(.Succ(.Succ(others)), part_sum(q, left))), .Units(0, q)),
+        by = .Drop(rest = left),
+        token = joined,
+    );
+    (rest = left, count = fewer)
+};
+
+// The one handle that is out is given up: its part is all there is, and the
+// count is over.
+count_last = tracked function (
+    id: Name,
+    out: Part,
+    q: Part,
+    count: Count(id, 1, out),
+    handle: Handle(id, q),
+) -> (same: Eq(out, q), count: Count(id, 0, out)) {
+    (told = said) = weigh(count = count);
+    .Only(one, all) = said else {
+        .Others(others, left, many, parts) { match absurd(T = Empty) { } }
+    };
+    ghost.step(law = counts, by = .Last);
+    (same = all)
+};
+
+// A handle says that the count is not over.
+count_some = tracked function (
+    id: Name,
+    handles: Nat,
+    out: Part,
+    q: Part,
+    count: Count(id, handles, out),
+    handle: Handle(id, q),
+) -> (count, handle, some: Lt(0, handles)) {
+    (told = said) = weigh(count = count);
+    ghost.cut(
+        algebra = ghost.algebra(counts),
+        a = .Pieces(.Held(.Total(handles, out)), .Nothing),
+        b = .Pieces(.Free, .Units(0, q)),
+    );
+    (some = positive(said))
+};
+
+// A count that is over is given up: `forget` ends its ghost state.
+count_end = tracked function (id: Name, out: Part, count: Count(id, 0, out)) {
+    ghost.forget(own = count);
+};
+
+// ---- The block -------------------------------------------------------------
+// Two cells: the count of the handles, and the value. The count is first, so
+// its address is the address of the block.
+
+Block = type (T: * Type) {
+    Block(count: u64, value: T),
+};
+
+// The rule of the count, by whether a value is zero. It is stated on the
+// decision, so that a proof takes the two cases of it.
+phase_of = function (value: u64, zero: Dec(Eq(value, 0))) -> Phase {
+    match zero {
+        .Yes { .Final }
+        .No { .Open }
+    }
+};
+
+count_rule = function (value: u64) -> Phase {
+    phase_of(eq(a = value, b = 0))
+};
+
+// A value above zero is .Open: what a write of the count owes of its state.
+open_above = function (value: u64, zero: Dec(Eq(value, 0)), some: Lt(0, nat(value)))
+    -> Eq(phase_of(zero), .Open) {
+    match zero {
+        .Yes(proof = is_zero) {
+            absurd()
+        }
+        .No { .Refl }
+    }
+};
+
+// Zero is .Final: a write of zero is the last.
+final_at = function (value: u64, zero: Dec(Eq(value, 0)), at_zero: Eq(nat(value), 0))
+    -> Eq(phase_of(zero), .Final) {
+    match zero {
+        .Yes { .Refl }
+        .No { absurd() }
+    }
+};
+
+// No value of the count is .Held: what an add or a subtract owes of the rule
+// (lang.md 4.10).
+not_held = function (value: u64, zero: Dec(Eq(value, 0)), held: Eq(phase_of(zero), .Held))
+    -> Empty {
+    match zero {
+        .Yes { match held { } }
+        .No { match held { } }
+    }
+};
+
+never_held = function (value: u64) -> Not(Eq(count_rule(value), .Held)) {
+    function (held: Eq(count_rule(value), .Held)) -> Empty {
+        not_held(eq(a = value, b = 0), held)
+    }
+};
+
+// No value of the count is .Held, so a write of the count leaves no Turn. The
+// type of what it leaves is a `match` on its rule, which the two cases reduce.
+no_turn = tracked function (
+    at: 0 Ref(u64),
+    id: Name,
+    value: 0 u64,
+    w: Write,
+    v: View,
+    zero: 0 Dec(Eq(value, 0)),
+    turn: At(match phase_of(zero) { .Held { Turn(at, id, w) } .Open { Unit } .Final { Unit } }, v),
+) {
+    match zero {
+        .Yes { atomic.at_objective(kept = turn); }
+        .No { atomic.at_objective(kept = turn); }
+    }
+};
+
+// ---- What a handle holds, and what the count guards ------------------------
+
+// The part `q` of what it takes to end the Arc.
+Parts = function (
+    T: * Type,
+    block: Ref(Block(T)),
+    id: Name,
+    name: Name,
+    value: T,
+    q: Part,
+) -> tracked Type {
+    (
+        stake: Stake(name, q),
+        seen: Seen(block.count.ref, id, q),
+        access: Access(block.value.ref, value, q),
+        alloc: Alloc(block, part = q),
+    )
+};
+
+// The parts of the handles that are gone, where the parts of the handles that
+// are out sum to `out`: nothing while no handle has gone, and the rest of the
+// whole after. No tag tells the two apart: a tracked function takes one apart.
+Left = tracked type (T: * Type, block: Ref(Block(T)), id: Name, name: Name, value: T, out: Part) {
+    Whole(whole: Eq(out, 1)),
+    Dropped(
+        rest: Part,
+        sum: Eq(part_sum(out, rest), 1),
+        parts: Parts(block, id, name, value, rest),
+    ),
+};
+
+// What a state of the count guards. Above zero: the count of the handles, the
+// shell of the block, which the cut of its access by field left, and the parts
+// that the handles gone so far left. At zero the count is over, and the last
+// handle took the rest.
+Guards = tracked type (
+    T: * Type,
+    block: Ref(Block(T)),
+    id: Name,
+    handles: Name,
+    name: Name,
+    value: T,
+    state: u64,
+) {
+    Live(
+        out: Part,
+        some: Lt(0, nat(state)),
+        count: Count(handles, nat(state), out),
+        shell: Shell(block, .Uninit),
+        left: Left(block, id, name, value, out),
+    ),
+    Over(out: Part, zero: Eq(nat(state), 0), count: Count(handles, 0, out)),
+};
+
+// The content of the invariant: the count, with its state and its last write,
+// and what the state guards, under the view of that write. It names its own
+// invariant, since it keeps parts of its Stake.
+Inside = function (
+    T: * Type,
+    block: Ref(Block(T)),
+    id: Name,
+    handles: Name,
+    name: Name,
+    value: T,
+) -> tracked Type {
+    (
+        state: 0 u64,
+        w: Write,
+        cell: Cell(block.count.ref, id, count_rule, state, w),
+        held: At(Guards(block, id, handles, name, value, state), view(w)),
+    )
+};
+
+// ---- The type --------------------------------------------------------------
+// One word in the program, and the tokens of one handle, so an Arc is used
+// once: it is cloned, or it is dropped. Its constructor is private. The level
+// of its invariant is 1, the lowest there is: the content reaches no Mask.
+
+pub Arc = type (T: * Type, value: T) {
+    Arc(
+        block: Ref(Block(T)),
+        id: Name,
+        handles: Name,
+        name: Name,
+        q: Part,
+        shared: Invariant(name, Inside(block, id, handles, name, value), .Atomic, 1),
+        handle: Handle(handles, q),
+        parts: Parts(block, id, name, value, q),
+    ),
+};
+
+// ---- drop ------------------------------------------------------------------
+
+// What a handle gives up with its count: all it holds but the part of the
+// Seen, which the instruction takes.
+Mine = function (
+    T: * Type,
+    block: Ref(Block(T)),
+    handles: Name,
+    name: Name,
+    value: T,
+    q: Part,
+) -> tracked Type {
+    (
+        handle: Handle(handles, q),
+        stake: Stake(name, q),
+        access: Access(block.value.ref, value, q),
+        alloc: Alloc(block, part = q),
+    )
+};
+
+// A handle says that the state of the count is above zero, which the subtract
+// owes. What the state guards is under the view of the last write, which the
+// thread may not have seen, so the handle goes under that stamp and the fact
+// comes out of it: a fact is objective.
+alive = tracked function (
+    T: * Type,
+    objective: Objective(T),
+    block: 0 Ref(Block(T)),
+    id: Name,
+    handles: Name,
+    name: Name,
+    value: 0 T,
+    mine: Part,
+    count: 0 u64,
+    last: Write,
+    held: At(Guards(block, id, handles, name, value, count), view(last)),
+    handle: Handle(handles, mine),
+) -> (held, handle, some: Lt(0, nat(count))) {
+    (kept = handle_at) = atomic.at_plain(P = Handle(handles, mine));
+    atomic.at_pair(left = held, right = handle_at);
+    (kept = told) = atomic.at_step(
+        Q = (
+            left: (
+                left: Guards(block, id, handles, name, value, count),
+                right: Handle(handles, mine),
+            ),
+            right: Lt(0, nat(count)),
+        ),
+        step = function (held = (left = guards)) {
+            match guards {
+                .Over(count = dead) {
+                    count_some(count = dead);
+                    match absurd(T = Empty) { }
+                }
+                .Live as whole { (got = (left = (left = whole))) }
+            }
+        },
+    );
+    (left = same, right = fact_at) = atomic.at_unpair();
+    (right = unit_back) = atomic.at_unpair();
+    atomic.at_objective(kept = unit_back);
+    atomic.at_objective(kept = fact_at);
+};
+
+// What the subtract of `drop` leaves its thread, under the view of its write:
+// every part of the Arc, with the shell of the block, where the count was 1,
+// and nothing otherwise.
+Out = tracked type (T: * Type, block: Ref(Block(T)), id: Name, name: Name, value: T, old: u64) {
+    Last(last: Eq(old, 1), shell: Shell(block, .Uninit), parts: Parts(block, id, name, value, 1)),
+    More(more: Not(Eq(old, 1))),
+};
+
+// What the subtract of `drop` moves, before the invariant is closed. It has
+// .Release, so its write carries what its thread had seen: what the handle
+// gives up, and its part of the Seen, move under the view of the write, with
+// what the old state guarded. Under that stamp the handle leaves the count.
+// Where it was the last, every part comes out, joined, and the count is over.
+// Otherwise its parts stay with those of the handles gone before it.
+one_less = tracked function (
+    T: * Type,
+    objective: Objective(T),
+    block: 0 Ref(Block(T)),
+    id: Name,
+    handles: Name,
+    name: Name,
+    value: 0 T,
+    mine: Part,
+    count: 0 u64,
+    last: Write,
+    old: 0 u64,
+    after: 0 u64,
+    next: Write,
+    shown: View,
+    here: View,
+    same: Eq(old, count),
+    taken: Eq(nat(after), sub(nat(count), 1)),
+    above: ViewLe(view(last), view(next)),
+    grew: ViewLe(shown, here),
+    carries: ViewLe(here, view(next)),
+    held: At(Guards(block, id, handles, name, value, count), view(last)),
+    gift: At(Mine(block, handles, name, value, mine), shown),
+    seen: At(Seen(block.count.ref, id, mine), here),
+    turned: At(TurnOf(block.count.ref, id, count_rule, after, next), here),
+) -> (
+    held: At(Guards(block, id, handles, name, value, after), view(next)),
+    got: At(Out(block, id, name, value, old), view(next)),
+) {
+    .Refl = same;
+    (le = reaches) = atomic.le_trans(left = grew, right = carries);
+    (kept = gift_at) = atomic.at_mono(le = reaches);
+    (kept = seen_at) = atomic.at_mono(kept = seen);
+    (kept = held_at) = atomic.at_mono(le = above);
+    (kept = two) = atomic.at_pair(left = held_at, right = gift_at);
+    (kept = three) = atomic.at_pair(left = two, right = seen_at);
+    (kept = stepped) = atomic.at_step(
+        Q = (
+            left: Guards(block, id, handles, name, value, after),
+            right: Out(block, id, name, value, old),
+        ),
+        kept = three,
+        step = function (held = (left = (left = guards))) {
+            match guards {
+                .Over(count = dead) {
+                    // A handle is out, so the count is not over.
+                    count_some(count = dead);
+                    match absurd(T = Empty) { }
+                }
+                .Live(count = counted, left = dropped) {
+                    match eq(a = old, b = 1) {
+                        .Yes(proof = is_last) {
+                            .Refl = is_last;
+                            // The part of this handle is the sum of the parts
+                            // that are out: with what the handles gone left,
+                            // it is the whole.
+                            count_last(count = counted);
+                            match dropped {
+                                .Whole { (got = (left = .Over, right = .Last)) }
+                                .Dropped { (got = (left = .Over, right = .Last)) }
+                            }
+                        }
+                        .No(refutation = more) {
+                            (rest = others, count = fewer) = count_drop(
+                                count = counted,
+                            );
+                            match dropped {
+                                .Whole {
+                                    (got = (
+                                        left = .Live(
+                                            out = others,
+                                            count = fewer,
+                                            left = .Dropped,
+                                        ),
+                                        right = .More(more = more),
+                                    ))
+                                }
+                                .Dropped(rest = before) {
+                                    (got = (
+                                        left = .Live(
+                                            out = others,
+                                            count = fewer,
+                                            left = .Dropped(rest = part_sum(mine, before)),
+                                        ),
+                                        right = .More(more = more),
+                                    ))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    );
+    (left = fresh) = atomic.at_unpair(kept = stepped);
+    no_turn(
+        at = block.count.ref,
+        id = id,
+        w = next,
+        zero = eq(a = after, b = 0),
+    );
+    (held = fresh)
+};
+
+// The count was 1: every part of the Arc, and the shell of the block.
+claim = tracked function (
+    T: * Type,
+    block: 0 Ref(Block(T)),
+    id: Name,
+    name: Name,
+    value: 0 T,
+    old: 0 u64,
+    last: Eq(old, 1),
+    got: Out(block, id, name, value, old),
+) -> (shell: Shell(block, .Uninit), parts: Parts(block, id, name, value, 1)) {
+    match got {
+        .Last { }
+        .More(more = others) { match others(last) { } }
+    }
+};
+
+// The count was not 1: the subtract left this thread nothing.
+not_last = tracked function (
+    T: * Type,
+    objective: Objective(T),
+    block: 0 Ref(Block(T)),
+    id: Name,
+    name: Name,
+    value: 0 T,
+    old: 0 u64,
+    v: View,
+    more: Not(Eq(old, 1)),
+    got: At(Out(block, id, name, value, old), v),
+) {
+    (kept = nothing) = atomic.at_step(
+        Q = Unit,
+        step = function (held = out) {
+            match out {
+                .Last(last = is_last) { match more(is_last) { } }
+                .More { (got = .Unit) }
+            }
+        },
+    );
+    atomic.at_objective(kept = nothing);
+};
+
+// The content that `cancel` gives the last handle. Its own write left the
+// count at zero, and zero is .Final: that write is the last, so the state is
+// zero, the count of handles is over, and nothing else is in the content. The
+// count that is over is given up.
+finish = tracked function (
+    T: * Type,
+    block: 0 Ref(Block(T)),
+    id: Name,
+    handles: Name,
+    name: Name,
+    value: 0 T,
+    final: 0 u64,
+    end: Write,
+    r: Write,
+    after: 0 u64,
+    at_zero: Eq(nat(after), 0),
+    wrote: Wrote(id, r, after),
+    cell: Cell(block.count.ref, id, count_rule, final, end),
+    guards: Guards(block, id, handles, name, value, final),
+) -> (cell) {
+    (fact = is_last) = atomic.wrote_last(at = block.count.ref);
+    (_, zeroed) = is_last(final_at(eq(a = after, b = 0), at_zero));
+    match guards {
+        .Live { match absurd(T = Empty) { } }
+        .Over(count = dead) { count_end(count = dead); }
+    }
+};
+
+// One handle less. The count goes down by a subtract at .Release, which
+// publishes what the handle held. The handle that finds the count at 1 is the
+// last: what the others left is pending until it acquires. Here it does not
+// fence, and it goes on as if it held the whole Stake, the whole Seen, the
+// whole access to the value and the whole Alloc: it ends the invariant, turns
+// the count back into a cell that is not atomic, and frees the block.
+pub drop = function (
+    T: * Type,
+    objective: Objective(T),
+    value: 0 T,
+    arc: Arc(value),
+    state: Heap,
+    thread: ThreadId,
+    bound: Nat,
+    above: Lt(1, bound),
+    mask: Mask(thread, bound),
+) -> (state, mask) {
+    .Arc(block, handles = count_id, name = inv, q = mine, shared = fact) = arc;
+    (inside = (state = count, w = last)) = invariant.open(handle = fact);
+    // The state is above zero: the subtract fits, and the state is .Open.
+    alive(last = last);
+    // What the handle gives up goes under a view that the thread has seen,
+    // which the subtract takes as the view before it.
+    atomic.at_intro(
+        P = Mine(block, count_id, inv, value, mine),
+    );
+    // The one atomic instruction.
+    (
+        old,
+        next = written,
+        after = grew,
+        above = over,
+        wrote = final_write,
+        carries = carried,
+        read = acquires,
+    ) = atomic.fetch_sub(
+        at = block.count.ref,
+        by = 1,
+        order = .Release,
+        released = none,
+        open = open_above(eq(a = count, b = 0), _),
+        never_held = never_held,
+        did = .Unit,
+    );
+    // What the handle held goes under the view of the write, before the close.
+    (held = fresh) = one_less(
+        last = last,
+        next = written,
+        above = over,
+        grew = grew,
+        carries = carried,
+    );
+    invariant.close(handle = fact, inside = (held = fresh));
+    match old == 1 {
+        .Yes(proof = is_last) {
+            // The subtract did not acquire: what its write holds is pending,
+            // and no fence at .Acquire makes it the thread's.
+            atomic.pending_at();
+            claim(last = is_last);   //~ ERROR LUS4018
+            (inside = (state = final)) = invariant.cancel(handle = fact);
+            // The whole Seen has seen the last write of the count.
+            atomic.whole_seen(at = block.count.ref);
+            atomic.at_elim();
+            finish(wrote = final_write);
+            atomic.unshare(at = block.count.ref);
+            // The block is mended from its shell and its two cells, and its
+            // content is forgotten: both fields are copyable.
+            memory.free(at = block);
+        }
+        .No(refutation = more) {
+            not_last(more = more);
+        }
+    }
+};
+
