@@ -1348,6 +1348,21 @@ call never writes those parameters: `.Hold(value = x)` takes them from the
 type its place asks for, as it takes any parameter (section 2.3). Nothing of
 this runs: a former is erased.
 
+A hole in such a `type` is decided at the end of the `type`, with the
+hypotheses in scope there (section 3.1, "When"). Each local that its solution
+reads is a parameter too, after the names the text mentions, in the order of
+the scope, with each name its type mentions. In
+
+```lus
+f = function (k: u64, small: Lt(nat(k), 10)) -> Type {
+    Holder = type { Hold(cells: Array(u64, nat(add_exact(a = k, b = 1).sum))) };
+    Holder
+};
+```
+
+the proof that `add_exact` leaves out is decided from `small`, so the former
+is over `k` and `small`. A hole that fails there is the error of that hole.
+
 Each parameter is a *parameter* (the same variable in every constructor's
 result) or an *index* (varies). The parameters are a prefix: once one is an
 index, the ones after it are too. The classification is read off the text
@@ -2512,7 +2527,11 @@ A path that ends in a cell is read where a value is expected, and written by
 `mut path = e;` (section 2.7). In an erased position a path goes through no
 `Ref`: the address says nothing of what its cell holds, and the content is
 named through the access, `held.len`. A path that only computes an address,
-`held.buf[index].ref`, stands there as any term does.
+`held.buf[index].ref`, stands there as any term does. Nothing runs there, so
+no `index` is called: the address of an element is `at_cell(at, nat(i))`, the
+name a cut gives the cell (section 4.6), and the bound that `x[i].ref` owes is
+decided there. `held.buf[index].ref` there is `at_cell(held.buf,
+nat(index))`.
 
 A field path on a module is section 2.9.
 
@@ -2976,7 +2995,8 @@ cell of `T` there may end above `2^64`, and the address of a field of it would
 be zero. The checker states the laws where it cuts an
 access (section 4.6), and 3.2 reads them where it compares two addresses.
 
-`x[i].ref` is `index(at = x.ref, i).cell`. An access to an array is cut at an
+`x[i].ref` is `index(at = x.ref, i).cell` where it runs, and `at_cell(x.ref,
+nat(i))` in an erased position (above). An access to an array is cut at an
 index into the accesses to two ranges, and the access to one cell of it is
 taken as an access to a cell, at `at_cell(at, i)`. The pieces are mended into
 the access they were cut from. The checker cuts and mends where a range or a
@@ -4874,7 +4894,9 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   `_` of a lemma bound one line before. That hole is decided then, where the
   goal needs it, when its expected type holds no unknown: it is decided under
   the hypotheses in scope where it stands, so the answer is the one it has
-  last. When it fails, the error is its own, at the `_`.
+  last. When it fails, the error is its own, at the `_`. A hole in a `type`
+  written in a block is decided at the end of that `type`: what it reads is
+  a parameter of the former, which is closed (section 2.4).
 
 `Empty` has no atoms, so every hypothesis is set aside from it, and what is
 decided is that the hypotheses contradict each other. `absurd()` asks it
@@ -8000,7 +8022,9 @@ pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked T
   `variable_join` is its join, and `variable_assoc` and `variable_comm` are
   proved. A counter is a `Nat` whose join is `add`: `counter_assoc` and
   `counter_comm` are its laws, proved. The count of handles of `arc.lus` is
-  a `Law` of two fields, a variable and a counter.
+  a `Law` of two fields, a variable and a counter. These are the two kinds
+  of field the library has. Any other ghost state is an `Algebra` written
+  over the six externs.
 
 **Prophecies.** `prophecy.lus` declares a token for a value that the program
 has not read yet:

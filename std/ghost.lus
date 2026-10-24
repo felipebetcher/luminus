@@ -328,8 +328,8 @@ pub variable_comm = function (V: 0 Type, a: Variable(V), b: Variable(V))
 // ---- A counter -------------------------------------------------------------
 // A field of the state that is a number whose join adds: what two pieces have
 // counted between them. Its join is `add` of the prelude, and zero is the piece
-// that holds nothing. A function of the program whose body is `add` would be
-// an atom of decided arithmetic (lang.md 3.1), so the join is `add` itself.
+// that holds nothing. Decided arithmetic proves its laws (lang.md 3.1), so
+// each of them is a hole.
 
 pub counter_assoc = function (a: Nat, b: Nat, c: Nat) -> Eq(add(add(a, b), c), add(a, add(b, c))) {
     _

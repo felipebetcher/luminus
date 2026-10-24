@@ -30,41 +30,8 @@ use lus_testkit::{expectations, repo_root, snapshot};
 /// the 1-based line of its `span.start`, and its code.
 type Found = (String, u32, String);
 
-/// The cases whose errors are not the ones their markers expect, each with
-/// what it waits for. The test asserts that this is exactly the set of cases
-/// that disagree with their markers, so a case that starts passing, or one
-/// that breaks, is seen here. None is left.
-const WAITS_FOR_A_FORM: &[(&str, &str)] = &[];
-
-/// The cases skipped until the checker builds the rules they need, by the
-/// name of their folder. None is left.
-const LATER: &[&str] = &[];
-
-fn every_later_entry_names_a_case() {
-    let names: Vec<String> = all_cases().iter().map(|case| leaf(case)).collect();
-    for entry in LATER {
-        assert!(
-            names.iter().any(|name| name == entry),
-            "{entry} is in LATER and is no case"
-        );
-    }
-}
-
-/// The cases that disagree with their markers are the ones [`WAITS_FOR_A_FORM`]
-/// lists: the test of each case holds it to its entry.
-fn every_failing_case_reports_what_its_markers_say() {
-    let names: Vec<String> = cases().iter().map(|case| leaf(case)).collect();
-    assert!(
-        WAITS_FOR_A_FORM
-            .iter()
-            .all(|(case, _)| names.iter().any(|name| name == case)),
-        "the cases that do not report what their markers say are not the ones \
-         this test lists"
-    );
-}
-
 /// One case exits with 1 and reports what its markers say, and what the
-/// library reports is as it was; or it waits, and disagrees.
+/// library reports is as it was.
 fn reports_what_its_markers_say(case: PathBuf) {
     let name = leaf(&case);
     let expected = match markers_of(&case) {
@@ -93,25 +60,11 @@ fn reports_what_its_markers_say(case: PathBuf) {
     if let Err(message) = compare(&expected, &own) {
         differs.push_str(&message);
     }
-    if differs.is_empty() {
-        assert!(
-            !waits_for_a_form(&name),
-            "the cases that do not report what their markers say are not the ones \
-         this test lists"
-        );
-    } else {
-        assert!(waits_for_a_form(&name), "{name}:\n{differs}");
-    }
+    assert!(differs.is_empty(), "{name}:\n{differs}");
 }
 
 /// The text one case writes is its snapshot.
 fn the_text_output_is_the_snapshot_beside_it(case: PathBuf) {
-    // The forms these cases are written for are refused as not built yet,
-    // so what comes out is that refusal and not the text the case shows.
-    // It is not the output to keep, so no snapshot stands beside them.
-    if waits_for_a_form(&leaf(&case)) {
-        return;
-    }
     let (_, out, err) = check(&case, &[]);
     snapshot(&case.with_extension("expected"), &format!("{out}{err}"));
 }
@@ -160,27 +113,13 @@ fn a_case_is_run_the_same_way_twice() {
     assert_eq!(check(&case, &[]), check(&case, &[]));
 }
 
-/// True when the case is one the list above says needs its forms elaborated first.
-fn waits_for_a_form(name: &str) -> bool {
-    WAITS_FOR_A_FORM.iter().any(|(case, _)| *case == name)
-}
-
 /// Where the failing files live.
 fn fail_dir() -> PathBuf {
     repo_root().join("compiler/tests/elab/fail")
 }
 
-/// The folders of `compiler/tests/elab/fail/` that are not [`LATER`], in the
-/// order of their names.
-fn cases() -> Vec<PathBuf> {
-    all_cases()
-        .into_iter()
-        .filter(|case| !LATER.contains(&leaf(case).as_str()))
-        .collect()
-}
-
 /// The folders of `compiler/tests/elab/fail/`, in the order of their names.
-fn all_cases() -> Vec<PathBuf> {
+fn cases() -> Vec<PathBuf> {
     let dir = fail_dir();
     let entries = std::fs::read_dir(&dir)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));
@@ -328,14 +267,6 @@ fn compare(expected: &[Found], found: &[Found]) -> Result<(), String> {
 /// their own.
 fn main() {
     let mut trials = vec![
-        support::plain(
-            "every_failing_case_reports_what_its_markers_say",
-            every_failing_case_reports_what_its_markers_say,
-        ),
-        support::plain(
-            "every_later_entry_names_a_case",
-            every_later_entry_names_a_case,
-        ),
         support::plain(
             "every_error_code_has_a_failing_case",
             every_error_code_has_a_failing_case,

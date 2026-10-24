@@ -1816,9 +1816,10 @@ fn one_statement(
                 Pat::Name(name) if exits.is_none() => Some(name),
                 _ => None,
             };
-            // A mark is written on a declared type, and a binding declares
-            // a type only on a name (`lang.md` 2.1): anything else is no tree
-            // the parser builds.
+            // A mark is written at the head of a declared type, and only a
+            // name declares one: a pattern binding and a binding with exits
+            // take no type, so no mark (`lang.md` 2.1 and 2.7). The parser
+            // reads no other form.
             if name.is_none() && written != Written::None {
                 return Err(ElabError::Core(lus_core::error::CoreError::Malformed));
             }
@@ -1916,8 +1917,8 @@ fn one_statement(
                     infer(ctx, target)?;
                     return Err(ElabError::not_implemented(loc, "a write through an index"));
                 }
-                // A write goes to a name and its steps (`lang.md` 2.1):
-                // anything else is no tree the parser builds.
+                // The target of a write is a name and its steps, and the
+                // parser reads nothing else after `mut` (`lang.md` 2.1).
                 Target::Other => {
                     return Err(ElabError::Core(lus_core::error::CoreError::Malformed));
                 }
@@ -2108,7 +2109,8 @@ enum Target {
     Path(Ident, Vec<Selector>),
     /// A path with an index in it, which writes a cell of an array.
     Indexed,
-    /// Anything else, which the parser does not build.
+    /// Anything else, which the parser does not give: a path is at most as
+    /// deep as the parser nests, which is less than the walk goes.
     Other,
 }
 
