@@ -1135,8 +1135,21 @@ and a write through an index, `List` for a list or array literal, and
 ## 7. Tests
 
 `compiler/check.sh` runs `cargo fmt --all --check`,
-`cargo clippy --workspace --all-targets -- -D warnings` and
-`cargo test --workspace`.
+`cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo nextest run --workspace --cargo-profile checked` and
+`cargo test --workspace --doc --profile checked`.
+
+The tests run in the profile `checked` of `compiler/Cargo.toml`: level 2 of
+the optimizer, with the debug assertions, the overflow checks and the
+incremental builds on, and no debug info. Measured on four cores, it runs
+the suite in two thirds of the time of the plain test profile, and rebuilds
+the tests after a change to one crate in half a minute.
+Level 3 runs no faster. `CARGO_INCREMENTAL=0` in the environment overrides
+the profile, turns the incremental builds off and brings back a rebuild of
+five minutes, so it has no place in the environment of a run. The
+incremental state takes about 4 GB beside a target of 2 GB. When the disk
+runs short, deleting `compiler/target/checked/incremental` is safe: the
+next build is a cold one and writes it again.
 
 A snapshot is a file a test compares its output with. `LUS_BLESS=1` in the
 environment writes the files instead (`lus_testkit::snapshot`). Read each
