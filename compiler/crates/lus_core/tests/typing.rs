@@ -1388,21 +1388,35 @@ fn a_binding_taken_apart_is_its_constructor_in_the_whole_branch() {
     }
 }
 
-/// A hypothesis is read before the branch refines the scrutinee, so one
+/// A hypothesis is checked before the branch refines the scrutinee, so one
 /// that names a binding names the value it had: `Eq(b, succ(k))` and
-/// `Eq(y, succ(k))`, with `y = b`, are both `Eq(f(x), succ(k))`, inside the
-/// branch where `b` and `y` are `succ(k)` (`lang.md` 2.6).
+/// `Eq(y, succ(k))`, with `y = b`, are both owed as `Eq(f(x), succ(k))`. In
+/// the body each is read as every type there is: through the refinement,
+/// `Eq(succ(k), succ(k))`, while one written on the value `f(x)` keeps it
+/// (`lang.md` 2.6).
 #[test]
-fn a_hypothesis_that_names_a_binding_names_the_value_it_had() {
-    // Under [f, x, b, y, k]: `b` is index 2 and `y` index 1.
-    for index in [2, 1] {
-        let (mut run, term, b, y) = on_a_binding(|w| w.p.b.var(index));
+fn a_hypothesis_is_checked_before_the_refinement_and_read_through_it() {
+    // Under [f, x, b, y, k]: `f` is index 4, `x` index 3, `b` index 2 and
+    // `y` index 1.
+    for (index, read) in [
+        (None, "Eq(Nat, f(x), succ(k))"),
+        (Some(2), "Eq(Nat, succ(k), succ(k))"),
+        (Some(1), "Eq(Nat, succ(k), succ(k))"),
+    ] {
+        let (mut run, term, b, y) = on_a_binding(|w| match index {
+            Some(index) => w.p.b.var(index),
+            None => {
+                let f = w.p.b.var(4);
+                let x = w.p.b.var(3);
+                w.p.b.app(f, &[x])
+            }
+        });
         let entered = run.enter(term, 1, &["k", "h"]);
         let Some(&h) = entered.hypotheses.first() else {
             panic!("the branch lost its hypothesis");
         };
         let h_use = run.at(h);
-        assert_eq!(run.type_text_under_defs(h_use), "Eq(Nat, f(x), succ(k))");
+        assert_eq!(run.type_text_under_defs(h_use), read);
         for level in [b, y] {
             let used = run.at(level);
             let inside = run.value(used);

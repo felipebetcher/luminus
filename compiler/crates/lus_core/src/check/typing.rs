@@ -1834,9 +1834,9 @@ fn open_branch(
             })
             .collect(),
     };
-    // The hypotheses are read in the scope of the `match` with the fields,
-    // before the branch refines the scrutinee: there every binding is the
-    // value it had (`lang.md` 2.6).
+    // The hypotheses are checked in the scope of the `match` with the
+    // fields, before the branch refines the scrutinee: there every binding
+    // is the value it had (`lang.md` 2.6).
     branch_hypotheses(cx, levels, locals, branch.hypotheses, owed, entered, rec)?;
     if let Some((level, applied)) = refines {
         cx.push_def(level, applied);
@@ -1953,7 +1953,7 @@ fn branch_hypotheses(
         }
         let env = locals.env().clone();
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        let Value::TypeCon(id, args) = force_at(cx, ty, rec)? else {
+        let Value::TypeCon(id, args) = force_at(cx, ty.clone(), rec)? else {
             return Err(CoreError::Malformed);
         };
         let [of, left, right] = args.as_ref() else {
@@ -1967,11 +1967,9 @@ fn branch_hypotheses(
         if !holds {
             return Err(CoreError::Malformed);
         }
-        // The binder holds the equation the branch owes, which converts with
-        // the one written here and is made of values from before the branch:
-        // what the branch later defines does not reach it.
-        let owed_ty = Value::TypeCon(eq, Rc::from(vec![owed.ty, owed.left, owed.right]));
-        let level = locals.push_bound(owed_ty);
+        // In the body the hypothesis is read as every type there is: a
+        // binding the branch refines is its constructor in it too.
+        let level = locals.push_bound(ty);
         entered.hypotheses.push(level);
     }
     Ok(())
