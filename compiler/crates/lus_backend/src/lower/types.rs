@@ -11,7 +11,9 @@
 //! is not of the scope and stays.
 //!
 //! **Two types are one key when they are convertible**, which conversion
-//! decides on their values. The type is quoted without unfolding any call,
+//! decides on their values. Two that conversion cannot tell apart within its
+//! limits are two keys: a key shares a layout and an instance, so that is a
+//! copy and never a wrong one. The type is quoted without unfolding any call,
 //! so a stuck call of a recursive definition (`half(nat(x))`) stays as it
 //! was written and the key always ends. The printed text is kept only for
 //! messages: two types can print alike and differ, or print apart and be
@@ -230,8 +232,16 @@ impl TypeKeys {
             origin: Origin::CHECKER,
         };
         for (index, entry) in self.entries.iter().enumerate() {
-            let answer = convert(cx, levels, at, &entry.value, &value, &mut NoSolving)?;
-            if answer.is_equal() {
+            // A key shares a layout and an instance, and nothing else: two
+            // types that conversion cannot tell apart within its limits are
+            // two keys, a copy and never a wrong one. Such types differ in
+            // what no layout reads, a fact that computes with large numbers.
+            let answer = match convert(cx, levels, at, &entry.value, &value, &mut NoSolving) {
+                Ok(answer) => answer.is_equal(),
+                Err(CoreError::TooDeep) => false,
+                Err(error) => return Err(error),
+            };
+            if answer {
                 return Ok(TypeKey(number(index)?));
             }
         }
