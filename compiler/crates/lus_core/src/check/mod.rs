@@ -9,12 +9,14 @@
 pub mod action;
 pub mod alias;
 pub mod atomic;
+mod chosen;
 pub mod closed;
 pub mod count;
 pub mod ends;
 pub mod erased;
 mod function_type;
 pub mod nosize;
+pub mod order;
 pub mod positivity;
 pub mod recursion;
 pub mod tokens;
@@ -43,6 +45,10 @@ pub struct CheckInfo {
     /// For each type former, by `TypeConId`, whether each of its parameters is
     /// only used strictly positively.
     pub positive_params: Vec<Vec<bool>>,
+    /// What each function refuses of the orders it gives an atomic
+    /// instruction, at each value of its keys it was called with
+    /// (`lang.md` 4.10).
+    pub orders: order::Orders,
 }
 
 /// The least table over one group of globals, a cycle of forward
@@ -96,6 +102,11 @@ pub enum CheckCode {
     /// class `1` or `tracked` in a `0 function` writes its `0`, and a
     /// function that its result erases already is not written `0 function`.
     MarkMissing,
+    /// LUS2018: what is chosen at compile time stands on no definition. A
+    /// key, a `Type` binder or a binder of a family of types of a lambda or
+    /// a local function that runs, and a binder or a result in the program
+    /// whose type holds a function type with one (`lang.md` 2.15).
+    ChosenOnNoDefinition,
     /// LUS2038: an address of what is no place: a field that is erased or
     /// a token, a value of a type that is not in the program.
     NoPlace,
@@ -127,6 +138,8 @@ pub enum CheckCode {
     /// LUS4024: something that runs, past one atomic instruction, while an
     /// `.Atomic` or a `.Sequential` invariant is open.
     MoreThanOneInstruction,
+    /// LUS4026: an order that its atomic instruction does not admit.
+    OrderNotAdmitted,
     /// LUS4028: a lambda captures a fact that is not objective.
     CapturesAFact,
     /// LUS4029: an instruction that the `.Sequential(cells)` invariant open
@@ -148,7 +161,7 @@ impl CheckCode {
     /// The number of the code, as `lang.md` section 8 and `lus_diag` have it.
     pub fn number(self) -> u16 {
         match self {
-            CheckCode::MarkMissing => 2018,
+            CheckCode::MarkMissing | CheckCode::ChosenOnNoDefinition => 2018,
             CheckCode::NoPlace => 2038,
             CheckCode::ContentDiffers => 3002,
             CheckCode::Usage => 4001,
@@ -161,6 +174,7 @@ impl CheckCode {
             CheckCode::ActionNotInCode => 4021,
             CheckCode::OpenedOutsideItsModule => 4022,
             CheckCode::MoreThanOneInstruction => 4024,
+            CheckCode::OrderNotAdmitted => 4026,
             CheckCode::CapturesAFact => 4028,
             CheckCode::NotOfSequentialInvariant => 4029,
             CheckCode::NotStructural => 5001,
@@ -263,12 +277,14 @@ mod tests {
     #[test]
     fn a_code_has_the_number_of_its_row() {
         assert_eq!(CheckCode::MarkMissing.number(), 2018);
+        assert_eq!(CheckCode::ChosenOnNoDefinition.number(), 2018);
         assert_eq!(CheckCode::Usage.number(), 4001);
         assert_eq!(CheckCode::CapturesARuntimeVariable.number(), 4004);
         assert_eq!(CheckCode::NoPlace.number(), 2038);
         assert_eq!(CheckCode::ContentDiffers.number(), 3002);
         assert_eq!(CheckCode::AccessNotWhole.number(), 4019);
         assert_eq!(CheckCode::ActionNotInCode.number(), 4021);
+        assert_eq!(CheckCode::OrderNotAdmitted.number(), 4026);
         assert_eq!(CheckCode::NotStrictlyPositive.number(), 5004);
         assert_eq!(CheckCode::HandlesAValueWithASize.number(), 6001);
     }
