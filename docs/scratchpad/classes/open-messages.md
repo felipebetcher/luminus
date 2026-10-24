@@ -259,3 +259,15 @@ not used again, `NOT_BUILT_YET` and `not_built_yet` are gone and 9001 is
 in `RETIRED`; compiler.md §5 counts 119 rows, 99 codes and 20 retired, and
 §6 says no form of the language is left unchecked. The elab_fail list no
 longer names it.
+
+## An index step on what is no place
+
+Layout found that `give(n)[i]` gave LUS1004 "`Ref` is not a name in scope"
+with `Ref` in scope: `not_an_array` read any index of an `Array` that named
+no cell as a library lacking `Ref`. Decided from lang.md 2.10: `x[i]` is
+`index(at = x.ref, i)`, so an index step stands on a place, as `.ref` does;
+`f(x)[i]` is LUS2038 "keep the value in a variable first", and `x[i]` in an
+erased position is LUS2011, the path through an address that names no
+content. LUS1004 stays for a library with no `Ref`. LUS2038 is retitled
+"`.ref` or an index on what is no place"; lang.md 2.10 and 8 and an entry
+of rationale 2.10 say so. Tests in `elab_in_hand.rs`.

@@ -2597,7 +2597,7 @@ fn frozen_again(ctx: &mut Ctx, expected: &Value, body: Rest<'_>) -> Elab<TermId>
                 "the record that was read through its `Frozen` is not whole again",
             ),
         };
-        return make(ctx, &made, expected, body);
+        return mended_first(ctx, &made, expected, body, 0);
     }
     let Some((token, origin)) = back else {
         return body(ctx);
@@ -2626,6 +2626,41 @@ fn frozen_again(ctx: &mut Ctx, expected: &Value, body: Rest<'_>) -> Elab<TermId>
         rest?,
         origin,
     ))
+}
+
+/// Writes the mend that frozen again asks of a record read through its
+/// `Frozen`, around what `body` makes. A piece the mend needs whole is
+/// mended first: a cell of an array of arrays is mended into its array
+/// before the record mends that array (`lang.md` 4.6). That move is written
+/// in front of the mend, under the statement whose read cut the piece, and
+/// the mend is asked again under it. Raised past the statement, it would be
+/// written in front of the read, which cuts the piece again.
+fn mended_first(
+    ctx: &mut Ctx,
+    made: &Move,
+    expected: &Value,
+    body: Rest<'_>,
+    nested: u32,
+) -> Elab<TermId> {
+    if nested >= MAX_MENDS {
+        return Err(at_the_most_mends(made.error()));
+    }
+    let checkpoint = ctx.checkpoint();
+    let changes = ctx.changes_mark();
+    let mut reached = false;
+    let outcome = make(ctx, made, expected, &mut |ctx| {
+        reached = true;
+        body(ctx)
+    });
+    let mut first = match outcome {
+        Err(ElabError::Move(first)) if !reached => first,
+        other => return other,
+    };
+    let at = ctx.loc(first.at);
+    undo(ctx, checkpoint, &first);
+    ctx.changes_back(changes);
+    first.at = ctx.origin_of_span(at.span);
+    mended_first(ctx, &first, expected, body, nested.saturating_add(1))
 }
 
 /// The local that is the part of an `Access` or of a `Shell`, when its

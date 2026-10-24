@@ -1,0 +1,94 @@
+variant Dec { Yes; No; }
+layout Grid = struct { i64, [[i64; 2]; 2] }
+symbol puts(const ptr) -> int
+symbol exit(int)
+string s0 = "grid.rows[1][0] is 3"
+string s1 = "grid.rows[1][0] is not 3"
+string s2 = "p.rows[1][1] is 9"
+string s3 = "p.rows[1][1] is not 9"
+data d0: Grid = { 1, 1, 2, 3, 4 }
+
+function main_dmain() -> () {
+b0():
+    v0 = const 5
+    v1 = const 6
+    v2 = const 7
+    v3 = const 8
+    v4 = const 9
+    v5 = slot Grid
+    v6 = fieldaddr v5, Grid, 0
+    store v6, v0
+    v7 = fieldaddr v5, Grid, 1
+    v8 = const 0
+    v9 = elemaddr inbounds v7, [i64; 2], v8
+    v10 = const 0
+    v11 = elemaddr inbounds v9, i64, v10
+    store v11, v1
+    v12 = fieldaddr v5, Grid, 1
+    v13 = const 0
+    v14 = elemaddr inbounds v12, [i64; 2], v13
+    v15 = const 1
+    v16 = elemaddr inbounds v14, i64, v15
+    store v16, v2
+    v17 = fieldaddr v5, Grid, 1
+    v18 = const 1
+    v19 = elemaddr inbounds v17, [i64; 2], v18
+    v20 = const 0
+    v21 = elemaddr inbounds v19, i64, v20
+    store v21, v3
+    v22 = fieldaddr v5, Grid, 1
+    v23 = const 1
+    v24 = elemaddr inbounds v22, [i64; 2], v23
+    v25 = const 1
+    v26 = elemaddr inbounds v24, i64, v25
+    store v26, v4
+    v27 = fieldaddr v5, Grid, 1
+    v28 = const 1
+    v29 = elemaddr inbounds v27, [i64; 2], v28
+    v30 = const 1
+    v31 = elemaddr inbounds v29, i64, v30
+    v32 = load v31 : i64
+    v33 = call main_dconstant()
+    v34 = const 3
+    v35 = compare eq i64 v33, v34 : Dec
+    switch v35 { Yes => b1, No => b2 }
+b1():
+    v36 = string s0
+    v37 = callsymbol puts(v36)
+    jump b3()
+b2():
+    v38 = string s1
+    v39 = callsymbol puts(v38)
+    jump b3()
+b3():
+    v40 = const 9
+    v41 = compare eq i64 v32, v40 : Dec
+    switch v41 { Yes => b4, No => b5 }
+b4():
+    v42 = string s2
+    v43 = callsymbol puts(v42)
+    jump b6()
+b5():
+    v44 = string s3
+    v45 = callsymbol puts(v44)
+    jump b6()
+b6():
+    v46 = const 8
+    v47 = int xor i64 v32, v46
+    callsymbol exit(v47)
+    unreachable
+}
+
+function main_dconstant() -> (i64) total {
+b0():
+    v0 = data d0
+    v1 = fieldaddr v0, Grid, 1
+    v2 = const 1
+    v3 = elemaddr v1, [i64; 2], v2
+    v4 = const 0
+    v5 = elemaddr v3, i64, v4
+    v6 = load v5 : i64
+    return v6
+}
+
+main = main_dmain

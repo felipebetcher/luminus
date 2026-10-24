@@ -3533,6 +3533,28 @@ fn field_has_a_cell(ctx: &mut Ctx, expr: ExprId, place: &Place) -> Elab<()> {
 
 // ---- where nothing is bound ------------------------------------------------------------
 
+/// Whether an expression is a path: a name followed by steps (`lang.md`
+/// 2.10). Only a path can name a place.
+pub(crate) fn is_path(ctx: &Ctx, expr: ExprId) -> bool {
+    matches!(
+        ctx.expr(expr),
+        Expr::Name(_) | Expr::Path { .. } | Expr::Index { .. } | Expr::Deref(_)
+    )
+}
+
+/// LUS2038: `.ref` or an index step on what is no place (`lang.md` 2.10).
+/// `lacks` says what the value has not, for want of a cell.
+pub(crate) fn no_place(loc: Loc, lacks: &str) -> ElabError {
+    ElabError::of(
+        Diagnostic::new(
+            codes::REF_OF_NO_PLACE,
+            loc,
+            format!("this is no place, so {lacks}: keep the value in a variable first"),
+        )
+        .with_data("what", Data::str("a value")),
+    )
+}
+
 /// `place.ref` (`lang.md` 2.10): the address of a place. `.ref` of what is
 /// no place is LUS2038.
 pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Value)> {
@@ -3547,19 +3569,8 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
             "the step `.ref` gives a `Ref` of the module `memory`",
         ));
     }
-    let is_path = matches!(
-        ctx.expr(inner),
-        Expr::Name(_) | Expr::Path { .. } | Expr::Index { .. } | Expr::Deref(_)
-    );
-    if !is_path {
-        return Err(ElabError::of(
-            Diagnostic::new(
-                codes::REF_OF_NO_PLACE,
-                loc,
-                "this is no place, so it has no address: keep the value in a variable first",
-            )
-            .with_data("what", Data::str("a value")),
-        ));
+    if !is_path(ctx, inner) {
+        return Err(no_place(loc, "it has no address"));
     }
     // A key and a local constant are constants: `.ref` of one is the
     // address of its value in read-only static data (`lang.md` 2.15).
@@ -3838,7 +3849,7 @@ pub fn read(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
 
 /// LUS2011: a path in an erased position that goes through an address,
 /// which says nothing of what its cell holds (`lang.md` 2.10).
-fn through_an_address(loc: Loc, text: String) -> ElabError {
+pub(crate) fn through_an_address(loc: Loc, text: String) -> ElabError {
     ElabError::of(
         Diagnostic::new(
             codes::NO_SUCH_FIELD,
@@ -3939,6 +3950,10 @@ pub enum Same {
     Proved(TermId),
     /// They are proved apart.
     Apart,
+    /// The address asked is a field, a cell or the bytes of a step below
+    /// the other: what is held there is a token above the one asked
+    /// (`lang.md` 4.6), whatever the hypotheses say of the two numbers.
+    Below,
     /// Neither is proved: what the checker has to say of it.
     NotKnown(Box<Doubt>),
     /// One of them still mentions an unknown.
@@ -4130,6 +4145,9 @@ pub fn same_address(
     }
     if apart_by_path(ctx, asked, held, origin)? {
         return Ok(Same::Apart);
+    }
+    if crate::address::below_by_a_step(ctx, asked, held)? {
+        return Ok(Same::Below);
     }
     let asked_inside = crate::address::written_inside(ctx, asked)?.unwrap_or_else(|| asked.clone());
     let held_inside = crate::address::written_inside(ctx, held)?.unwrap_or_else(|| held.clone());
