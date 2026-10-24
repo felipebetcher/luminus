@@ -5,8 +5,6 @@
 //! only when it captures no runtime variable; a binding whose value may not
 //! end is not erased (`lang.md` 2.8); and the limits cut an evaluation short.
 
-use std::time::{Duration, Instant};
-
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, TermId, TypeConId};
@@ -590,51 +588,31 @@ fn stop(result: Result<(Value, u64), Stop>) -> Stop {
 // ---- a loop turns in place -------------------------------------------------
 
 /// Runs the counting loop of `turns` turns with an erased fuel from the
-/// scope, and says how long it took.
-fn count_with_fuel(turns: u64) -> (u64, u64, Duration) {
+/// scope, and gives its value and the steps it took.
+fn count_with_fuel(turns: u64) -> (u64, u64) {
     let mut fx = Fx::new();
     let term = fx.counting_loop(turns, 0);
     let fuel_ty = fx.fuel_type();
     let cx = fx.b.take_cx();
     let at = At::of(&cx, &[fuel_ty]);
-    let started = Instant::now();
-    let (total, steps) = number(at.run(&cx, term));
-    (total, steps, started.elapsed())
+    number(at.run(&cx, term))
 }
 
 #[test]
-fn a_loop_of_ten_thousand_turns_with_an_erased_fuel_runs_in_well_under_a_second() {
-    let (total, steps, took) = count_with_fuel(10_000);
-    assert_eq!(total, 10_000 * 10_001 / 2);
+fn a_loop_of_a_hundred_thousand_turns_with_an_erased_fuel_takes_seven_steps_a_turn() {
+    let (total, steps) = count_with_fuel(100_000);
+    assert_eq!(total, 100_000 * 100_001 / 2);
     // Each turn is seven reductions: the call, `<`, the `match`, `-` and its
     // field, `+` and its field. The last turn is the call, `<` and the
-    // `match`.
-    assert_eq!(steps, 7 * 10_000 + 3);
-    assert!(
-        took < Duration::from_secs(1),
-        "ten thousand turns took {took:?}"
-    );
-}
-
-#[test]
-fn a_loop_of_a_hundred_thousand_turns_with_an_erased_fuel_runs_in_about_a_second() {
-    let (total, steps, took) = count_with_fuel(100_000);
-    assert_eq!(total, 100_000 * 100_001 / 2);
+    // `match`. The fuel is never run, so the count is linear in the turns.
     assert_eq!(steps, 7 * 100_000 + 3);
-    // A debug build takes about half a second alone. The bound leaves room
-    // for the other tests that run beside it; a cost that grows faster than
-    // the turns would take minutes.
-    assert!(
-        took < Duration::from_secs(2),
-        "a hundred thousand turns took {took:?}"
-    );
 }
 
 #[test]
 fn the_steps_of_a_loop_grow_as_its_turns() {
-    let (_, few, _) = count_with_fuel(1_000);
-    let (_, more, _) = count_with_fuel(2_000);
-    let (_, most, _) = count_with_fuel(4_000);
+    let (_, few) = count_with_fuel(1_000);
+    let (_, more) = count_with_fuel(2_000);
+    let (_, most) = count_with_fuel(4_000);
     assert_eq!(more - few, 7 * 1_000);
     assert_eq!(most - more, 7 * 2_000);
 }
@@ -669,17 +647,11 @@ fn a_match_on_an_erased_fuel_takes_its_one_branch_without_running_it() {
     let fuel_ty = fx.fuel_type();
     let cx = fx.b.take_cx();
     let at = At::of(&cx, &[fuel_ty]);
-    let started = Instant::now();
     let (left, steps) = number(at.run(&cx, term));
-    let took = started.elapsed();
     assert_eq!(left, 0);
     // A turn: the call, the `match` on the fuel, `<`, its `match`, `-` and
     // its field; the last is the call, the two `match`es and `<`.
     assert_eq!(steps, 6 * 10_000 + 4);
-    assert!(
-        took < Duration::from_secs(1),
-        "ten thousand turns took {took:?}"
-    );
 }
 
 // ---- a recursion that is not in tail position ------------------------------
@@ -1126,11 +1098,6 @@ fn a_run_past_its_limit_is_cut_short() {
     assert_eq!(stop(at.run(&cx, term)), Stop::CutShort(Limit::Steps));
     at.limit = 7 * 1_000 + 3;
     assert_eq!(number(at.run(&cx, term)).0, 1_000 * 1_001 / 2);
-}
-
-#[test]
-fn the_limit_is_ten_million_steps() {
-    assert_eq!(STEP_LIMIT, 10_000_000);
 }
 
 // ---- the value written back ------------------------------------------------

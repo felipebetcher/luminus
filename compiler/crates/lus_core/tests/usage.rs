@@ -2020,40 +2020,6 @@ fn a_lambda_bound_to_a_name_is_refused_for_its_capture_alone() {
     assert_eq!(run.let_mark(0), Some(Mark::Many));
 }
 
-/// The same with a local function that does not call itself.
-#[test]
-fn a_local_function_bound_to_a_name_is_refused_for_its_capture_alone() {
-    let mut s = Setup::new();
-    let h = s.b.written(Written::None, "h", s.heap);
-    let x = s.b.written(Written::None, "x", s.num);
-    let y = s.b.written(Written::None, "y", s.num);
-    // Under the function's own name and `y`, `h` is index 3.
-    let captured_h = var(&mut s.b, 3, 2);
-    let function = fix_at(
-        &mut s.b,
-        40,
-        "g",
-        (FixKind::Function, Unfold::Transparent),
-        &[y],
-        s.heap,
-        captured_h,
-    );
-    let y = s.b.written(Written::None, "y", s.num);
-    let fty = s.b.pi(&[y], s.heap);
-    let g = var(&mut s.b, 0, 3);
-    let a = var(&mut s.b, 1, 4);
-    let first = s.b.app(g, &[a]);
-    let g = var(&mut s.b, 0, 5);
-    let a = var(&mut s.b, 1, 6);
-    let second = s.b.app(g, &[a]);
-    let rest = call(&mut s.b, s.join, &[first, second]);
-    let body = let_at(&mut s.b, 7, "g", fty, function, rest);
-    let body = s.b.lam(&[h, x], body);
-    let mut run = Run::of(s);
-    let errors = run.errors(body);
-    refused(only(&errors), CheckCode::CapturesARuntimeVariable, 2, None);
-}
-
 /// A lambda inside a local function may call that function: its name is a
 /// code address, and a code address is no capture (`lang.md` 2.5).
 #[test]

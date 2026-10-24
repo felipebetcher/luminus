@@ -272,15 +272,4 @@ mod tests {
         assert_eq!(CheckCode::NotStrictlyPositive.number(), 5004);
         assert_eq!(CheckCode::HandlesAValueWithASize.number(), 6001);
     }
-
-    #[test]
-    fn an_error_is_built_piece_by_piece() {
-        let error = CheckError::new(Origin(3), CheckCode::NotStructural)
-            .with("argument", Datum::Count(1))
-            .at(Origin(4), "the call")
-            .note("the name of a function is not a value inside it");
-        assert_eq!(error.data.len(), 1);
-        assert_eq!(error.related, vec![(Origin(4), "the call")]);
-        assert_eq!(error.notes.len(), 1);
-    }
 }

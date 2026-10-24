@@ -239,9 +239,12 @@ fn holds_action(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool,
                     return Err(kernel.refuse_at(at, Why::Malformed));
                 };
                 let ty = local.ty.clone();
-                // A value held at `0` holds no code address of the program:
-                // it is only mentioned (`lang.md` 1.2, 2.15).
-                if cx.zero_at(lvl) || class::class_of(kernel, cx, &ty)? == class::Class4::Zero {
+                // A value held at `0` or `tracked` holds no code address of
+                // the program: it is out of it (`lang.md` 1.2, 2.4, 2.15).
+                if cx.zero_at(lvl)
+                    || cx.tracked_at(lvl)
+                    || class::class_of(kernel, cx, &ty)? == class::Class4::Zero
+                {
                     continue;
                 }
                 match cx.closedness(lvl) {

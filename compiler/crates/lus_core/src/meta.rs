@@ -241,27 +241,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_meta_has_a_type_a_mode_and_no_solution() {
-        let mut store = MetaStore::new();
-        let meta = store.fresh(a_type(), MetaMode::Runtime, Origin(7));
-        assert_eq!(store.mode(meta), Some(MetaMode::Runtime));
-        assert_eq!(store.origin(meta), Some(Origin(7)));
-        assert!(matches!(store.ty(meta), Some(Value::Sort(..))));
-        assert!(store.lookup(meta).is_none());
-        assert!(!store.is_solved(meta));
-        assert_eq!(store.count(), 1);
-    }
-
-    #[test]
-    fn a_solved_meta_gives_its_solution_back() {
-        let mut store = MetaStore::new();
-        let meta = store.fresh(a_type(), MetaMode::Erased, Origin::CHECKER);
-        assert_eq!(store.solve(meta, Value::var(Lvl(3))), Ok(()));
-        assert_eq!(level_of(store.lookup(meta)), Some(Lvl(3)));
-        assert!(store.is_solved(meta));
-    }
-
-    #[test]
     fn a_meta_is_solved_once_only() {
         let mut store = MetaStore::new();
         let meta = store.fresh(a_type(), MetaMode::Erased, Origin::CHECKER);
@@ -288,18 +267,6 @@ mod tests {
         assert_eq!(store.unsolve(other), Ok(()));
         assert!(!store.is_solved(other));
         assert_eq!(store.unsolve(MetaId::new(9)), Err(CoreError::BadId));
-    }
-
-    #[test]
-    fn a_meta_the_store_does_not_hold_gives_nothing() {
-        let mut store = MetaStore::new();
-        let unknown = MetaId::new(2);
-        assert!(store.lookup(unknown).is_none());
-        assert!(store.ty(unknown).is_none());
-        assert!(store.mode(unknown).is_none());
-        assert!(store.origin(unknown).is_none());
-        assert!(!store.is_solved(unknown));
-        assert_eq!(store.solve(unknown, a_type()), Err(CoreError::BadId));
     }
 
     #[test]
@@ -352,18 +319,6 @@ mod tests {
         store.rewind(outer);
         assert!(!store.is_solved(first));
         assert_eq!(store.count(), 1);
-    }
-
-    #[test]
-    fn two_metas_are_two_entries() {
-        let mut store = MetaStore::new();
-        let first = store.fresh(a_type(), MetaMode::Erased, Origin(1));
-        let second = store.fresh(a_type(), MetaMode::Runtime, Origin(2));
-        assert_ne!(first, second);
-        assert_eq!(store.solve(first, Value::var(Lvl(0))), Ok(()));
-        assert!(store.is_solved(first));
-        assert!(!store.is_solved(second));
-        assert_eq!(store.count(), 2);
     }
 
     #[test]

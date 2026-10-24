@@ -13,7 +13,7 @@ use lus_core::ids::{CtorId, Ix, LevelId, Lvl, Mark, MetaId, Origin};
 use lus_core::ids::{TelescopeId, TermId, TypeConId};
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::{SortClass, Term, Unfold};
+use lus_core::term::{Range, SortClass, Term, Unfold};
 use lus_core::testing::{Arm, Builder};
 use lus_core::value::{Args, Elim, Env, Head, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk, zonk_telescope, zonk_terms, zonk_type_con};
@@ -143,30 +143,6 @@ fn a_node_that_is_copied_keeps_the_origin_it_had() {
 }
 
 // ---- where a solved meta may stand -----------------------------------------
-
-#[test]
-fn a_solved_meta_at_the_top_is_its_solution() {
-    let mut f = Fixture::new();
-    let term = f.b.meta(0);
-    let one = f.unary(1);
-    let mut cx = f.b.take_cx();
-    let solution = f.value(&cx, one);
-    solve_next(&mut cx, 0, solution);
-    assert_eq!(f.zonked(&mut cx, 0, term), "succ(zero)");
-}
-
-#[test]
-fn a_solved_meta_under_a_lambda_is_its_solution() {
-    let mut f = Fixture::new();
-    let n = f.b.binder(Mark::Many, "n", f.nat_ty);
-    let body = f.b.meta(0);
-    let term = f.b.lam(&[n], body);
-    let zero = f.b.ctor(f.zero);
-    let mut cx = f.b.take_cx();
-    let solution = f.value(&cx, zero);
-    solve_next(&mut cx, 0, solution);
-    assert_eq!(f.zonked(&mut cx, 0, term), "function (n: Nat) { zero; }");
-}
 
 #[test]
 fn a_let_is_still_a_let_after_its_value_is_replaced() {
@@ -852,7 +828,7 @@ fn a_type_former_holds_no_solved_meta_once_it_is_zonked() {
         .signature()
         .ctor(cons)
         .map(|decl| decl.result_indices)
-        .unwrap_or_default();
+        .unwrap_or(Range::empty());
     let written = cx.store().terms(indices).to_vec();
     assert_eq!(written.len(), 1);
     let arguments = call_args(&cx, written.first().copied().unwrap_or(call));

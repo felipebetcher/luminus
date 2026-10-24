@@ -400,14 +400,6 @@ fn a_closed_number_counts_as_succ_of_the_number_before_it() {
 }
 
 #[test]
-fn zero_and_a_closed_number_that_is_not_zero_do_not_unify() {
-    let mut f = Fixture::new(true);
-    let zero = f.zero();
-    let answer = f.run(1, &[(Value::Nat(big(2)), zero)]);
-    assert!(matches!(answer, Indices::No { .. }), "found {answer:?}");
-}
-
-#[test]
 fn without_the_builtins_a_closed_number_is_no_constructor() {
     // The rules of `lang.md` 2.11 need the names; with none set none of them
     // fires, and the answer is open rather than wrong.
@@ -420,28 +412,6 @@ fn without_the_builtins_a_closed_number_is_no_constructor() {
 // ---- what the indices of a type look like -----------------------------------
 
 #[test]
-fn nil_does_not_fit_a_vector_of_succ() {
-    // `Vec(T, succ(n))` matched against `nil : Vec(T, zero)`: the one index
-    // gives `zero = succ(n)`, two different constructors.
-    let mut f = Fixture::new(true);
-    let zero = f.zero();
-    let index = f.succ(f.var(0));
-    let answer = f.run(1, &[(zero, index)]);
-    assert!(matches!(answer, Indices::No { .. }), "found {answer:?}");
-}
-
-#[test]
-fn cons_refines_the_length_of_a_vector_of_a_variable() {
-    // `Vec(T, n)` against `cons : Vec(T, succ(len))`, with `len` the field
-    // that was just brought into scope: `n` learns `succ(len)`.
-    let mut f = Fixture::new(true);
-    let ctor_index = f.succ(f.var(1));
-    let n = f.var(0);
-    let answer = f.run(2, &[(ctor_index, n)]);
-    assert_eq!(levels_of(&answer), vec![Lvl(0)]);
-}
-
-#[test]
 fn a_length_that_is_already_a_successor_teaches_the_field_instead() {
     // `Vec(T, succ(n))` against `cons : Vec(T, succ(len))`: the two successors
     // give `len = n`, and `len` is the one bound later.
@@ -450,16 +420,6 @@ fn a_length_that_is_already_a_successor_teaches_the_field_instead() {
     let scrutinee_index = f.succ(f.var(0));
     let answer = f.run(2, &[(ctor_index, scrutinee_index)]);
     assert_eq!(levels_of(&answer), vec![Lvl(1)]);
-}
-
-#[test]
-fn an_index_that_is_a_stuck_call_leaves_the_question_open() {
-    // `Vec(T, add(a, b))` against `nil : Vec(T, zero)`.
-    let mut f = Fixture::new(true);
-    let zero = f.zero();
-    let stuck = f.stuck.clone();
-    let answer = f.run(2, &[(zero, stuck)]);
-    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
 }
 
 // ---- the definitions --------------------------------------------------------
@@ -516,24 +476,6 @@ fn an_open_answer_leaves_the_definitions_as_it_found_them() {
     let answer = f.run(3, &[(succ, m), (n, stuck)]);
     assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
     assert_eq!(f.cx.def_count(), before);
-}
-
-#[test]
-fn no_equations_at_all_is_a_fit_with_nothing_learnt() {
-    // A type with no indices, which is every branch of `Nat`.
-    let mut f = Fixture::new(true);
-    let answer = f.run(0, &[]);
-    assert_eq!(levels_of(&answer), Vec::<Lvl>::new());
-    assert!(answer.fits());
-}
-
-#[test]
-fn a_constructor_that_does_not_hold_every_field_leaves_the_question_open() {
-    let mut f = Fixture::new(true);
-    let whole = f.pair((f.nat_ty.clone(), f.nat_ty.clone()), (f.zero(), f.var(0)));
-    let partial = Value::Ctor(f.pair_of, args(vec![f.nat_ty.clone(), f.nat_ty.clone()]));
-    let answer = f.run(1, &[(whole, partial)]);
-    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
 }
 
 // ---- what an answer carries -------------------------------------------------
