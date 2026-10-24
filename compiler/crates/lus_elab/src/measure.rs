@@ -11,6 +11,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Origin, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_diag::codes;
@@ -123,7 +124,7 @@ fn nat_type(ctx: &Ctx, loc: Loc) -> Elab<TypeConId> {
     ctx.cx()
         .signature()
         .builtins()
-        .nat
+        .type_con(Known::PreludeNat)
         .ok_or_else(|| missing(loc, "Nat"))
 }
 
@@ -132,7 +133,7 @@ pub fn acc_type(ctx: &Ctx, loc: Loc) -> Elab<TypeConId> {
     ctx.cx()
         .signature()
         .builtins()
-        .acc_type
+        .type_con(Known::PreludeAcc)
         .ok_or_else(|| missing(loc, "Acc"))
 }
 
@@ -142,7 +143,7 @@ pub fn acc_ctor(ctx: &Ctx, loc: Loc) -> Elab<CtorId> {
     ctx.cx()
         .signature()
         .builtins()
-        .acc
+        .ctor(Known::PreludeAccCtorAcc)
         .ok_or_else(|| missing(loc, "acc"))
 }
 
@@ -151,7 +152,7 @@ fn lt(ctx: &Ctx, loc: Loc) -> Elab<GlobalId> {
     ctx.cx()
         .signature()
         .builtins()
-        .lt
+        .global(Known::PreludeLt)
         .ok_or_else(|| missing(loc, "Lt"))
 }
 
@@ -160,7 +161,7 @@ fn wf_nat(ctx: &Ctx, loc: Loc) -> Elab<GlobalId> {
     ctx.cx()
         .signature()
         .builtins()
-        .wf_nat
+        .global(Known::PreludeWfNat)
         .ok_or_else(|| missing(loc, "wf_nat"))
 }
 

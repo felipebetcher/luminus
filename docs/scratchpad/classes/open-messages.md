@@ -203,7 +203,7 @@ lus_elab; `children` and `Known` among what the kernel shares), §8 (where
 each reference is used; Okasaki, Pratt and Tarjan added). The comment of
 the workspace Cargo.toml no longer names a milestone.
 
-## M7, `Builtins` as a lookup by `Known` (in progress)
+## M7, `Builtins` as a lookup by `Known` (done)
 
 Data sent "quiet" on 2026-10-24, outside the files its candidate
 (classes-atkt1t-3vnbt3-2i4nbg) and backend's (classes-atkt1t-hqa7ft)
@@ -231,14 +231,13 @@ the reads and writes of its files, the indexed writes of the operations
 in the tests (`set(op.known(), ..)`), the slots of `contents.rs`, and
 `Operation::slot`, which nothing read any more.
 
-Left, once data's change of the `Valid` reasons of 3.5 lands (it touches
-lus_core `valid.rs` and lus_elab `holes.rs`, whose reads data asked to
-keep for last):
-- the reads of those two files (10 in `holes.rs`, the rest in `valid.rs`);
-- the storage: one array of `Option<Found>` by `Known`, which
-  `Signature::known` reads too, so the map of `Signature` goes;
-- the 260 fields and their comments, the column `=> field` of the table,
-  and `library::read`, `fill` and `clear`.
+Then, with data's 8088441a and backend's c57b5711 merged in: the reads of
+`valid.rs` and `holes.rs`, and the storage. `Builtins` holds one
+`Option<Found>` per `Known`; `Signature` keeps no map of its own, and
+`Builtins::known_of` answers the one reader by global. The table has no
+column of fields; the comments of the fields moved onto its rows. The
+reads the scripts missed (a local `b` bound to `&self.builtins`, and the
+like) were moved from the compiler's errors.
 `Builtins::equations` is not a name of the library and stays a field.
 The scripts are `m7-reads.py` and `m7-writes.py` beside this file: each
 takes the `compiler/crates` folder and `--apply`, and skips the files in

@@ -207,42 +207,42 @@ impl ContentNames {
     pub fn from_builtins(builtins: &Builtins) -> Option<ContentNames> {
         let b = builtins;
         Some(ContentNames {
-            content_at: b.content_at?,
-            update: b.update?,
-            append: b.append?,
-            replicate: b.replicate?,
-            contents: b.contents?,
-            take: b.take?,
-            drop: b.drop?,
-            length: b.length?,
-            set_nth: b.set_nth?,
-            content: b.content?,
-            uninit: b.uninit?,
-            init: b.init?,
-            list: b.list?,
-            nil: b.nil?,
-            cons: b.cons?,
-            eq_nat: b.eq_nat?,
+            content_at: b.global(Known::PreludeContentAt)?,
+            update: b.global(Known::PreludeUpdate)?,
+            append: b.global(Known::PreludeAppend)?,
+            replicate: b.global(Known::PreludeReplicate)?,
+            contents: b.global(Known::PreludeContents)?,
+            take: b.global(Known::PreludeTake)?,
+            drop: b.global(Known::PreludeDrop)?,
+            length: b.global(Known::PreludeLength)?,
+            set_nth: b.global(Known::PreludeSetNth)?,
+            content: b.type_con(Known::PreludeContent)?,
+            uninit: b.ctor(Known::PreludeContentCtorUninit)?,
+            init: b.ctor(Known::PreludeContentCtorInit)?,
+            list: b.type_con(Known::PreludeList)?,
+            nil: b.ctor(Known::PreludeListCtorNil)?,
+            cons: b.ctor(Known::PreludeListCtorCons)?,
+            eq_nat: b.global(Known::PreludeEqNat)?,
             lemmas: [
-                b.content_at_update_same?,
-                b.content_at_update_other?,
-                b.content_at_append_left?,
-                b.content_at_append_right?,
-                b.content_at_replicate?,
-                b.content_at_contents?,
-                b.content_at_take?,
-                b.content_at_drop?,
-                b.length_update?,
-                b.length_append?,
-                b.length_take?,
-                b.length_drop?,
-                b.length_contents?,
-                b.length_replicate?,
-                b.length_set_nth?,
-                b.set_nth_append?,
+                b.global(Known::PreludeContentAtUpdateSame)?,
+                b.global(Known::PreludeContentAtUpdateOther)?,
+                b.global(Known::PreludeContentAtAppendLeft)?,
+                b.global(Known::PreludeContentAtAppendRight)?,
+                b.global(Known::PreludeContentAtReplicate)?,
+                b.global(Known::PreludeContentAtContents)?,
+                b.global(Known::PreludeContentAtTake)?,
+                b.global(Known::PreludeContentAtDrop)?,
+                b.global(Known::PreludeLengthUpdate)?,
+                b.global(Known::PreludeLengthAppend)?,
+                b.global(Known::PreludeLengthTake)?,
+                b.global(Known::PreludeLengthDrop)?,
+                b.global(Known::PreludeLengthContents)?,
+                b.global(Known::PreludeLengthReplicate)?,
+                b.global(Known::PreludeLengthSetNth)?,
+                b.global(Known::PreludeSetNthAppend)?,
             ],
-            length_take_any: b.length_take_any,
-            array_len: b.array_len,
+            length_take_any: b.global(Known::PreludeLengthTakeAny),
+            array_len: b.global(Known::PreludeArrayLen),
         })
     }
 }
@@ -1444,7 +1444,7 @@ impl Run<'_, '_> {
     }
 
     fn nat_ty(&mut self) -> Result<Value, CoreError> {
-        let nat = self.builtin(|b| b.nat)?;
+        let nat = self.builtin(|b| b.type_con(Known::PreludeNat))?;
         self.value(Term::TypeCon(nat), &[])
     }
 
@@ -1466,12 +1466,12 @@ impl Run<'_, '_> {
     }
 
     fn lt(&mut self, a: &Value, b: &Value) -> Result<Value, CoreError> {
-        let lt = self.builtin(|b| b.lt)?;
+        let lt = self.builtin(|b| b.global(Known::PreludeLt))?;
         self.value(Term::Global(lt), &[a.clone(), b.clone()])
     }
 
     fn le(&mut self, a: &Value, b: &Value) -> Result<Value, CoreError> {
-        let le = self.builtin(|b| b.le)?;
+        let le = self.builtin(|b| b.type_con(Known::PreludeLe))?;
         self.value(Term::TypeCon(le), &[a.clone(), b.clone()])
     }
 
@@ -1481,13 +1481,13 @@ impl Run<'_, '_> {
     }
 
     fn not_equal(&mut self, a: &Value, b: &Value) -> Result<Value, CoreError> {
-        let not = self.builtin(|b| b.not)?;
+        let not = self.builtin(|b| b.global(Known::PreludeNot))?;
         let equal = self.equal(a, b)?;
         self.value(Term::Global(not), &[equal])
     }
 
     fn equation(&mut self, ty: &Value, a: &Value, b: &Value) -> Result<Value, CoreError> {
-        let eq = self.builtin(|b| b.eq)?;
+        let eq = self.builtin(|b| b.type_con(Known::PreludeEq))?;
         self.value(Term::TypeCon(eq), &[ty.clone(), a.clone(), b.clone()])
     }
 

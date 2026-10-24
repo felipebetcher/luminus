@@ -9,7 +9,7 @@ use crate::error::CoreError;
 use crate::ids::TypeConId;
 use crate::ids::{Class, CtorId, DecidedId, GlobalId, LevelId, Name, TelescopeId, TermId};
 use crate::integer::Operation;
-use crate::library::{Found, Known, fill};
+use crate::library::{Found, Known};
 use crate::store::TermStore;
 use crate::term::{Range, Term, Unfold};
 
@@ -124,681 +124,39 @@ impl Visible {
 /// The names the checker treats specially (`lang.md` 2.11). Each one is set
 /// when the file of `std/` that the table of `library.rs` names declares it.
 /// When one is not set, none of the rules that need it fire.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Builtins {
-    /// `Nat` of the prelude.
-    pub nat: Option<TypeConId>,
-    /// Its `zero` constructor.
-    pub zero: Option<CtorId>,
-    /// Its `succ` constructor.
-    pub succ: Option<CtorId>,
-    /// `add` of the prelude.
-    pub add: Option<GlobalId>,
-    /// `sub` of the prelude, which truncates at zero.
-    pub sub: Option<GlobalId>,
-    /// `half` of the prelude.
-    pub half: Option<GlobalId>,
-    /// `pow2` of the prelude, which a closed width makes a closed number
-    /// (`lang.md` 2.11).
-    pub pow2: Option<GlobalId>,
-    /// `mul`, `div` and `rem` of the prelude, which compute in binary on
-    /// closed numbers as `add` does (`lang.md` 2.11).
-    pub mul: Option<GlobalId>,
-    /// `div` of the prelude: the quotient rounded down, and zero by zero.
-    pub div: Option<GlobalId>,
-    /// `rem` of the prelude: the remainder, and the dividend by zero.
-    pub rem: Option<GlobalId>,
-    /// `bitwise` of the prelude, the operation its `Bitwise` names on the
-    /// low bits of two numbers (`lang.md` 2.11).
-    pub bitwise: Option<GlobalId>,
-    /// `int_diff` of the prelude, the difference of two `Nat` as an `Int`:
-    /// the one function of `Int` that counts, which every other is written
-    /// with (`lang.md` 2.11).
-    pub int_diff: Option<GlobalId>,
+    /// What the library declared for each name of the table, by the name.
+    found: [Option<Found>; Known::COUNT],
     /// The name of the value among the fields of a some-type, `self`
     /// (`lang.md` 2.3 and 2.13): a tuple type is one when its last field has
     /// this name.
     pub some_value: Option<Name>,
-    /// `Integer` of `machine.lus`, the one declared former of the integer
-    /// types: injective, as every declared former is (`lang.md` 2.11 and
-    /// 3.4).
-    pub integer: Option<GlobalId>,
-    /// `Sign` of `machine.lus`, the type of the first key of `Integer`.
-    pub sign: Option<TypeConId>,
-    /// Its `.Unsigned` constructor.
-    pub unsigned: Option<CtorId>,
-    /// Its `.Signed` constructor.
-    pub signed: Option<CtorId>,
-    /// `Width` of `machine.lus`, the type of the second key of `Integer`.
-    pub width: Option<TypeConId>,
-    /// Its constructors `.W8`, `.W16`, `.W32` and `.W64`, in that order.
-    pub widths: [Option<CtorId>; 4],
-    /// `Int` of the prelude, the integers of specification (`lang.md` 2.11).
-    pub int: Option<TypeConId>,
-    /// Its `.NonNeg` constructor, of a `Nat`.
-    pub non_neg: Option<CtorId>,
-    /// Its `.Neg` constructor, of the `Nat` before the distance to zero:
-    /// `.Neg(pred)` is `-(pred + 1)`.
-    pub neg: Option<CtorId>,
-    /// `nat` of `machine.lus`, the value of an integer of an unsigned type
-    /// as a `Nat`. Where the library declares the integer types by their
-    /// keys it takes the width first (`lang.md` 2.11).
-    pub nat_of: Option<GlobalId>,
-    /// `nat_op` of `machine.lus`, what an operation of arithmetic computes
-    /// of two `Nat`: the function its `op` names (`lang.md` 2.11).
-    pub nat_op: Option<GlobalId>,
-    /// `int` of `machine.lus`, the value of an integer of either sign as an
-    /// `Int` (`lang.md` 2.11).
-    pub int_of: Option<GlobalId>,
-    /// `int_op` of `machine.lus`, what an operation of arithmetic computes
-    /// of two `Int`: the function its `op` names (`lang.md` 2.11).
-    pub int_op: Option<GlobalId>,
-    /// `int_neg` of the prelude.
-    pub int_neg: Option<GlobalId>,
-    /// `int_add` of the prelude.
-    pub int_add: Option<GlobalId>,
-    /// `int_sub` of the prelude, which is not truncated.
-    pub int_sub: Option<GlobalId>,
-    /// `int_mul` of the prelude.
-    pub int_mul: Option<GlobalId>,
-    /// `int_div` of the prelude, the quotient rounded towards zero.
-    pub int_div: Option<GlobalId>,
-    /// `int_rem` of the prelude, the remainder that goes with `int_div`.
-    pub int_rem: Option<GlobalId>,
-    /// `int_floor` of the prelude, the quotient by a `Nat` rounded down.
-    pub int_floor: Option<GlobalId>,
-    /// `int_mod` of the prelude, the remainder that goes with `int_floor`,
-    /// a `Nat`.
-    pub int_mod: Option<GlobalId>,
-    /// `IntLe` of the prelude, the order of `Int`.
-    pub int_le: Option<GlobalId>,
-    /// `IntLt` of the prelude, the strict order of `Int`.
-    pub int_lt: Option<GlobalId>,
-    /// The externs of `machine.lus` the operators stand for, each declared
-    /// once for the eight types, in the order of `Operation::ALL`
-    /// (`lang.md` 2.12).
-    pub operations: [Option<GlobalId>; 12],
-    /// The wrapping forms of `machine.lus`, which give the value modulo
-    /// `pow2` of the width: `add_wrap`, `sub_wrap` and `mul_wrap`, in that
-    /// order (`lang.md` 2.11).
-    pub wrapping: [Option<GlobalId>; 3],
-    /// The checked forms of `machine.lus`, which decide when the program
-    /// runs what their operator owes: `add_checked`, `sub_checked`,
-    /// `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and
-    /// `shr_checked`, in that order (`lang.md` 2.11).
-    pub checked: [Option<GlobalId>; 7],
-    /// The conversions of `machine.lus`: `convert`, `convert_checked` and
-    /// `convert_wrap`, in that order (`lang.md` 2.11).
-    pub conversions: [Option<GlobalId>; 3],
-    /// `eq_ref` of `memory.lus`, what `a == b` stands for on two addresses
-    /// (`lang.md` 2.12).
-    pub eq_ref: Option<GlobalId>,
     /// The proofs the equations of the machine externs give on literals,
     /// which no term of the program holds (`lang.md` 2.15).
     pub equations: Equations,
-    /// `Acc` of the prelude, the type of a fuel (`lang.md` 2.8).
-    pub acc_type: Option<TypeConId>,
-    /// Its `acc` constructor, which a loop body takes apart to reach `below`.
-    pub acc: Option<CtorId>,
-    /// `wf_nat` of the prelude, the first fuel of one measure.
-    pub wf_nat: Option<GlobalId>,
-    /// `Str` of `effects.lus`, the type of a string literal.
-    pub str_type: Option<GlobalId>,
-    /// The token `main` takes and gives back (`lang.md` 5).
-    pub host: Option<GlobalId>,
-    /// `Unit` of the prelude, the type of what gives no value.
-    pub unit: Option<TypeConId>,
-    /// `Objective` of the prelude, which says that a type does not depend
-    /// on what a thread has seen (`lang.md` 3.8).
-    pub objective: Option<GlobalId>,
-    /// `NoMask` of the prelude, which says that a type mentions no `Mask`,
-    /// `RootMask`, `Above` or `Opened` (`lang.md` 4.8).
-    pub no_mask: Option<GlobalId>,
-    /// `depth` of the prelude, the largest bound of a `Mask` a type reaches
-    /// (`lang.md` 3.6).
-    pub depth: Option<GlobalId>,
-    /// `Mask` of `invariant.lus`, the right of a thread to open the
-    /// invariants below a bound (`lang.md` 4.8).
-    pub mask: Option<GlobalId>,
-    /// `RootMask` of `invariant.lus`, where the `Mask` of a thread comes
-    /// from (`lang.md` 4.8).
-    pub root_mask: Option<GlobalId>,
-    /// `Above` of `invariant.lus`, what is left of a `RootMask` while its
-    /// `Mask` is out.
-    pub above: Option<GlobalId>,
-    /// `first` of `invariant.lus`, the thread that runs `main`.
-    pub first: Option<GlobalId>,
     /// The `RootMask` of the first thread, which no name of a program
     /// reaches: it is in scope in `main` from its first statement, and
     /// `main` may leave it (`lang.md` 4.2 and 4.8).
     pub first_root: Option<GlobalId>,
-    /// `static` of `memory.lus`, which makes a cell of static memory as the
-    /// value of a definition at the top level (`lang.md` 2.2 and 2.15).
-    pub static_cell: Option<GlobalId>,
-    /// `checker_heap` of `memory.lus`, which gives the `Heap` of the
-    /// checker's memory (`lang.md` 2.15).
-    pub checker_heap: Option<GlobalId>,
-    /// `close_checker_heap` of `memory.lus`, which takes it back.
-    pub close_checker_heap: Option<GlobalId>,
-    /// `Thread` of `threads.lus`, the handle of a thread: one word, the
-    /// address of the block of the thread (`lang.md` section 5).
-    pub thread: Option<GlobalId>,
-    /// `Invariant` of `invariant.lus`, the fact of an invariant.
-    pub invariant: Option<GlobalId>,
-    /// `Opened` of `invariant.lus`, what `open` gives and `close` takes:
-    /// while one of an `.Atomic` or a `.Sequential` invariant is held, at
-    /// most one atomic instruction runs (`lang.md` 4.8).
-    pub opened: Option<GlobalId>,
-    /// `Kind` of `invariant.lus`, the kind of an invariant.
-    pub kind: Option<TypeConId>,
-    /// Its `Atomic` constructor.
-    pub kind_atomic: Option<CtorId>,
-    /// Its `Sequential` constructor.
-    pub kind_sequential: Option<CtorId>,
-    /// The functions of `atomic.lus` that are one instruction of the target
-    /// each (`lang.md` 4.10): `load`, `store`, `compare_exchange`,
-    /// `fetch_add`, `fetch_sub` and `fence`, in that order.
-    pub instructions: [Option<GlobalId>; 6],
-    /// The instructions over a sequential cell (`lang.md` 4.10): `seq_load`,
-    /// `seq_store`, `seq_compare_exchange`, `seq_fetch_add` and
-    /// `seq_fetch_sub`, in that order. Each is one instruction of the target
-    /// too, and its first argument is the address of its cell.
-    pub sequential_instructions: [Option<GlobalId>; 5],
-    /// `Order` of `atomic.lus`, the memory order an instruction takes as a
-    /// key (`lang.md` 4.10).
-    pub order: Option<TypeConId>,
-    /// Its `Relaxed` constructor.
-    pub relaxed: Option<CtorId>,
-    /// Its `Acquire` constructor.
-    pub acquire: Option<CtorId>,
-    /// Its `Release` constructor.
-    pub release: Option<CtorId>,
-    /// Its `AcquireRelease` constructor.
-    pub acquire_release: Option<CtorId>,
-    /// Its `Sequential` constructor.
-    pub sequential: Option<CtorId>,
-    /// `resolve` of `prophecy.lus`, which runs and compiles to nothing
-    /// (`lang.md` 4.8).
-    pub resolve: Option<GlobalId>,
-    /// `Trade` of `trade.lus`, which records a bound as a `Mask` does.
-    pub trade: Option<GlobalId>,
-    /// `At` of `atomic.lus`: a type as a thread that has seen a view holds
-    /// it, which is objective whatever the type is.
-    pub at: Option<GlobalId>,
-    /// `Content` of the prelude, what one cell holds.
-    pub content: Option<TypeConId>,
-    /// `contents` of the prelude, which reads a list of values as a list of
-    /// full contents.
-    pub contents: Option<GlobalId>,
-    /// `array_len` of `memory.lus`, the length of the content of an array.
-    pub array_len: Option<GlobalId>,
-    /// `Le` of the prelude, a `type`.
-    pub le: Option<TypeConId>,
-    /// `Lt` of the prelude, a function that gives `Le(succ(m), n)`.
-    pub lt: Option<GlobalId>,
-    /// `Eq` of the prelude, a `type`.
-    pub eq: Option<TypeConId>,
-    /// `sym` of the prelude, which reads an equality the other way round.
-    pub sym: Option<GlobalId>,
-    /// `trans` of the prelude, which joins two equalities.
-    pub trans: Option<GlobalId>,
-    /// `cong` of the prelude, which applies a function to both sides
-    /// (`lang.md` 3.2).
-    pub cong: Option<GlobalId>,
-    /// `cast` of the prelude, which transports a value along an equality
-    /// (`lang.md` 3.4).
-    pub cast: Option<GlobalId>,
-    /// `cong_with` of the prelude: `cong` over a function that takes what
-    /// it would capture as its first binder (`lang.md` 2.5).
-    pub cong_with: Option<GlobalId>,
-    /// `cast_with` of the prelude: `cast` under a family that takes what it
-    /// would capture as its first binder (`lang.md` 2.5).
-    pub cast_with: Option<GlobalId>,
-    /// `nat_inj` of `machine.lus`, which reads an equality of two `u64` from
-    /// the equality of their numbers: what `Not(Eq(u64, a, b))` means to
-    /// decided arithmetic (`lang.md` 3.1).
-    pub nat_inj: Option<GlobalId>,
-    /// `int_inj` of `machine.lus`, the same for two integers of a signed
-    /// type, from the equality of their values as `Int`.
-    pub int_inj: Option<GlobalId>,
-    /// `Not` of the prelude, a function that gives a function type.
-    pub not: Option<GlobalId>,
-    /// `Empty` of the prelude, the one goal form with no atom: what a hole of
-    /// it decides is that the hypotheses contradict each other (`lang.md`
-    /// 3.1).
-    pub empty: Option<TypeConId>,
-    /// `Lex` of the prelude, a `type`.
-    pub lex: Option<TypeConId>,
-    /// `Lex.LexFirst`: the first measure goes down.
-    pub lex_first: Option<CtorId>,
-    /// `Lex.LexSecond`: the first measure stays and the second goes down.
-    pub lex_second: Option<CtorId>,
-    /// `NoSize` of the prelude, a declared type former.
-    pub no_size: Option<GlobalId>,
-    /// `.Uninit`, the constructor of an empty cell, of `Content`.
-    pub uninit: Option<CtorId>,
-    /// `.Init`, the constructor of a full cell, of `Content`. A value where a
-    /// `Content` is expected is its `.Init`.
-    pub init: Option<CtorId>,
-    /// `Array` of the prelude, the `extern` former of the type of `n` values of
-    /// a `T` (`lang.md` 2.10).
-    pub array: Option<GlobalId>,
-    /// `List` of the prelude, what `[a, b]` is in an erased position.
-    pub list: Option<TypeConId>,
-    /// Its `Nil` constructor.
-    pub nil: Option<CtorId>,
-    /// Its `Cons` constructor.
-    pub cons: Option<CtorId>,
-    /// `content_at` of the prelude, which reads one cell of the content of an
-    /// array.
-    pub content_at: Option<GlobalId>,
-    /// `update` of the prelude, which writes one cell of the content of an
-    /// array.
-    pub update: Option<GlobalId>,
-    /// `take` of the prelude, the content of the left piece of a `split`.
-    pub take: Option<GlobalId>,
-    /// `drop` of the prelude, the content of the right piece of a `split`.
-    pub drop: Option<GlobalId>,
-    /// `append` of the prelude, the content of what `join` gives.
-    pub append: Option<GlobalId>,
-    /// `replicate` of the prelude, what `[e; n]` is.
-    pub replicate: Option<GlobalId>,
-    /// `set_nth` of the prelude.
-    pub set_nth: Option<GlobalId>,
-    /// `length` of the prelude, the length of a content.
-    pub length: Option<GlobalId>,
-    /// `eq_nat` of the prelude, the decision a split on an index of a content
-    /// is a `match` on (`lang.md` 3.1).
-    pub eq_nat: Option<GlobalId>,
-    /// `content_at_update_same` of the prelude, a step of the contents
-    /// (`lang.md` 3.1).
-    pub content_at_update_same: Option<GlobalId>,
-    /// `content_at_update_other` of the prelude, a step of the contents.
-    pub content_at_update_other: Option<GlobalId>,
-    /// `content_at_append_left` of the prelude, a step of the contents.
-    pub content_at_append_left: Option<GlobalId>,
-    /// `content_at_append_right` of the prelude, a step of the contents.
-    pub content_at_append_right: Option<GlobalId>,
-    /// `content_at_replicate` of the prelude, a step of the contents.
-    pub content_at_replicate: Option<GlobalId>,
-    /// `content_at_contents` of the prelude, a step of the contents.
-    pub content_at_contents: Option<GlobalId>,
-    /// `content_at_take` of the prelude, a step of the contents.
-    pub content_at_take: Option<GlobalId>,
-    /// `content_at_drop` of the prelude, a step of the contents.
-    pub content_at_drop: Option<GlobalId>,
-    /// `take_one` of the prelude: a range of one cell holds that cell.
-    pub take_one: Option<GlobalId>,
-    /// `drop_one` of the prelude: dropping one more is dropping the next.
-    pub drop_one: Option<GlobalId>,
-    /// `append_take_drop` of the prelude: the two pieces of a cut by
-    /// range, mended as they were cut, are the list.
-    pub append_take_drop: Option<GlobalId>,
-    /// `mend_cell` of the prelude: the pieces of a cut around one cell,
-    /// mended as they were cut, are the list.
-    pub mend_cell: Option<GlobalId>,
-    /// `mend_update` of the prelude: mended with the cell changed, they
-    /// are the list with that cell written.
-    pub mend_update: Option<GlobalId>,
-    /// `mend_update_after` of the prelude: mended with a cell after the one
-    /// taken changed too, that change comes out of the mend.
-    pub mend_update_after: Option<GlobalId>,
-    /// `array_eq` of the prelude: an equation between two lists is one
-    /// between the arrays they are.
-    pub array_eq: Option<GlobalId>,
-    /// `drop_drop` of the prelude: the back of a back is a back of the
-    /// list.
-    pub drop_drop: Option<GlobalId>,
-    /// `mend_range` of the prelude: the three pieces of a cut around a
-    /// range, mended as they were cut, are the list.
-    pub pieces_of_range: Option<GlobalId>,
-    /// `length_update` of the prelude, a step of the contents.
-    pub length_update: Option<GlobalId>,
-    /// `length_append` of the prelude, a step of the contents.
-    pub length_append: Option<GlobalId>,
-    /// `length_take` of the prelude, a step of the contents.
-    pub length_take: Option<GlobalId>,
-    /// `length_take_any` of the prelude: the length of a `take`, with no
-    /// premise (`lang.md` 2.10).
-    pub length_take_any: Option<GlobalId>,
-    /// `length_drop` of the prelude, a step of the contents.
-    pub length_drop: Option<GlobalId>,
-    /// `length_contents` of the prelude, a step of the contents.
-    pub length_contents: Option<GlobalId>,
-    /// `length_replicate` of the prelude, a step of the contents.
-    pub length_replicate: Option<GlobalId>,
-    /// `length_set_nth` of the prelude, a step of the contents.
-    pub length_set_nth: Option<GlobalId>,
-    /// `set_nth_append` of the prelude, a step of the contents.
-    pub set_nth_append: Option<GlobalId>,
-    /// `Ref` of `memory.lus`, the former of the type of an address: one word,
-    /// never null, of class `*` whatever it points to (`lang.md` 2.10).
-    pub ref_type: Option<GlobalId>,
-    /// `Part` of `memory.lus`, the positive rationals: how much of a right a
-    /// token is, written as a continued fraction (`lang.md` 2.10).
-    pub part: Option<TypeConId>,
-    /// `Part.Whole`: the part `n + 1`.
-    pub part_whole: Option<CtorId>,
-    /// `Part.Frac`: the part `whole + 1/rest`, with `rest` above 1.
-    pub part_frac: Option<CtorId>,
-    /// `Above` of `memory.lus`, the rationals above 1, the tail of a part.
-    pub above_type: Option<TypeConId>,
-    /// `Above.Last`: `n + 2`.
-    pub above_last: Option<CtorId>,
-    /// `Above.More`: `n + 1 + 1/rest`, with `rest` above 1.
-    pub above_more: Option<CtorId>,
-    /// `part_sum` of `memory.lus`, the sum of two parts.
-    pub part_sum: Option<GlobalId>,
-    /// `part_half` of `memory.lus`, the half of a part.
-    pub part_half: Option<GlobalId>,
-    /// `part_of` of `memory.lus`, the product of two parts: the part of a
-    /// token held inside a content whose access has a part.
-    pub part_of: Option<GlobalId>,
-    /// `PartLe` of `memory.lus`, the order of parts.
-    pub part_le: Option<GlobalId>,
-    /// `PartLt` of `memory.lus`, the strict order of parts.
-    pub part_lt: Option<GlobalId>,
-    /// `Access` of `memory.lus`, the token that is the right to use a cell
-    /// (`lang.md` 2.10).
-    pub access: Option<GlobalId>,
-    /// `Alloc` of `memory.lus`, the token that is the right to free an
-    /// allocation (`lang.md` 4.2).
-    pub alloc: Option<GlobalId>,
-    /// `Frozen` of `memory.lus`, the fact that a part of the access to a
-    /// cell is gone for good (`lang.md` 4.6).
-    pub frozen: Option<GlobalId>,
-    /// `Shell` of `memory.lus`, what is left of the access to a record when
-    /// its fields are taken. Only the cut by field makes one and only the
-    /// mend takes one.
-    pub shell: Option<GlobalId>,
-    /// `Full` of the prelude, which says that a content is full: a goal form
-    /// (`lang.md` 3.1).
-    pub full: Option<TypeConId>,
-    /// Its `.Full` constructor.
-    pub full_of: Option<CtorId>,
-    /// `Filled` of the prelude, a declared type former: every cell of every
-    /// array in a value is full (`lang.md` 3.1).
-    pub filled: Option<GlobalId>,
-    /// `pack` of `bytes.lus`, a value at alignment 1.
-    pub pack: Option<GlobalId>,
-    /// `Splits` of the prelude, a declared type former: every token a content
-    /// of the type holds has a part (`lang.md` 3.7).
-    pub splits: Option<GlobalId>,
-    /// `size` of `memory.lus`, the size of a type in bytes.
-    pub size: Option<GlobalId>,
-    /// `layout` of the prelude, the layout of a type as data: declared with
-    /// no body, and computed by the checker (`lang.md` 2.10, section 5).
-    pub layout: Option<GlobalId>,
-    /// `Layout` of the prelude, the type of its result.
-    pub layout_type: Option<TypeConId>,
-    /// Its constructors `.Scalar`, `.Array`, `.Unaligned`, `.Record`,
-    /// `.Field`, `.Erased`, `.End`, `.Tagged`, `.Untagged`, `.Choice`,
-    /// `.Last` and `.OneWord`, in that order.
-    pub layouts: [Option<CtorId>; 12],
-    /// The constructors of `Scalar` of the prelude: `.Number`, `.Byte`,
-    /// `.Address` and `.Code`, in that order.
-    pub scalars: [Option<CtorId>; 4],
-    /// `rep` of the prelude, a value seen through the layout of its type:
-    /// declared with no body, and computed by the checker (`lang.md` 2.10).
-    pub rep: Option<GlobalId>,
-    /// `Rep` of the prelude, the type of a value seen through a layout.
-    pub rep_type: Option<GlobalId>,
-    /// `rep_cells` of the prelude, the cells of an array seen so.
-    pub rep_cells: Option<GlobalId>,
-    /// `held` of the prelude: a value the program has in hand is filled
-    /// (`lang.md` 2.10). The kernel takes it of such a value alone.
-    pub held: Option<GlobalId>,
-    /// The lemmas of the prelude a proof of `Filled` is written with:
-    /// `filled_no_array`, `solid_no_array`, `filled_cons`, `filled_append`,
-    /// `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`,
-    /// `filled_update` and `has_array`, in that order (`lang.md` 3.1).
-    pub filled_steps: [Option<GlobalId>; 10],
-    /// `filled_at` of the prelude: a cell of full cells, at an index inside
-    /// them, is full (`lang.md` 3.1).
-    pub filled_at: Option<GlobalId>,
-    /// `nth` of the prelude, the element of a list at an index.
-    pub nth: Option<GlobalId>,
-    /// `filled_nth` of the prelude: an element of filled values, at an index
-    /// inside them, is filled (`lang.md` 3.1).
-    pub filled_nth: Option<GlobalId>,
-    /// `full_parts` of the prelude: a full content taken apart into its
-    /// value, the proof that the value is filled, and the equation with
-    /// `.Init` of it (`lang.md` 4.6).
-    pub full_parts: Option<GlobalId>,
-    /// `.Unit` of the prelude, the value of a record with no field seen so.
-    pub unit_value: Option<CtorId>,
-    /// `.None` and `.Some` of `Option` of the prelude.
-    pub options: [Option<CtorId>; 2],
-    /// `.Ok` and `.Error` of `Result` of the prelude.
-    pub results: [Option<CtorId>; 2],
-    /// `.Yes` of `Bool` of the prelude.
-    pub yes: Option<CtorId>,
-    /// `.No` of `Bool`.
-    pub no: Option<CtorId>,
-    /// `address` of `memory.lus`, the number of an address (`lang.md`
-    /// 2.10).
-    pub address: Option<GlobalId>,
-    /// `align` of `memory.lus`, the alignment of a type in bytes
-    /// (`lang.md` 2.10).
-    pub align: Option<GlobalId>,
-    /// `Byte` of the prelude, one byte (`lang.md` 2.10).
-    pub byte: Option<GlobalId>,
-    /// `Unaligned` of `bytes.lus`: a type at alignment 1 (`lang.md`
-    /// section 5).
-    pub unaligned: Option<GlobalId>,
-    /// `at_cell` of `memory.lus`, the address of one cell of an array.
-    pub at_cell: Option<GlobalId>,
-    /// `at_offset` of `memory.lus`, the address of a range of an array.
-    pub at_offset: Option<GlobalId>,
-    /// `retype` of `memory.lus`, the same address at another type
-    /// (`lang.md` 2.10).
-    pub retype: Option<GlobalId>,
-    /// `read` of `memory.lus`, a read at a type of class `*`: what `p.deref`
-    /// stands for where a value is expected (`lang.md` 2.10).
-    pub read: Option<GlobalId>,
-    /// `move_out` of `memory.lus`, a read at any other type.
-    pub move_out: Option<GlobalId>,
-    /// `write` of `memory.lus`, a write over `.Uninit`: what `mut p.deref = e`
-    /// stands for.
-    pub write: Option<GlobalId>,
-    /// `set` of `memory.lus`, a write over a content of class `*`.
-    pub set: Option<GlobalId>,
-    /// `read_at` of `memory.lus`, `read` at an index.
-    pub read_at: Option<GlobalId>,
-    /// `move_out_at` of `memory.lus`, `move_out` at an index.
-    pub move_out_at: Option<GlobalId>,
-    /// `write_at` of `memory.lus`, `write` at an index.
-    pub write_at: Option<GlobalId>,
-    /// `set_at` of `memory.lus`, `set` at an index.
-    pub set_at: Option<GlobalId>,
-    /// `index` of `memory.lus`, what `x[i].ref` stands for.
-    pub index: Option<GlobalId>,
-    /// `slice` of `memory.lus`, the address of a range of an array.
-    pub slice: Option<GlobalId>,
-    /// `alloca` of `memory.lus`, an array in the frame whose length runs.
-    pub alloca: Option<GlobalId>,
-    /// `alloc` of `memory.lus`, which gives a new cell of the heap: it has
-    /// an equation in the checker's memory (`lang.md` 2.15).
-    pub allocate: Option<GlobalId>,
-    /// `alloc_array` of `memory.lus`, which gives a new array of the heap.
-    pub allocate_array: Option<GlobalId>,
-    /// `resize_array` of `memory.lus`, `realloc`.
-    pub resize_array: Option<GlobalId>,
-    /// `free` of `memory.lus`, which ends a cell of the heap.
-    pub free: Option<GlobalId>,
-    /// `free_array` of `memory.lus`, which ends an array of the heap.
-    pub free_array: Option<GlobalId>,
-    /// `move_array` of `memory.lus`, `memmove` into an empty array.
-    pub move_array: Option<GlobalId>,
-    /// `offset_of_offset` of `memory.lus`, a law of addresses: a range of a
-    /// range is a range of the array.
-    pub offset_of_offset: Option<GlobalId>,
-    /// `cell_of_offset` of `memory.lus`, a law of addresses: a cell of a
-    /// range is a cell of the array.
-    pub cell_of_offset: Option<GlobalId>,
-    /// `forget` of `memory.lus`, the move that empties a content of class
-    /// `*` (`lang.md` 2.10).
-    pub forget: Option<GlobalId>,
-    /// `forget_at` of `memory.lus`, `forget` at one cell of an array.
-    pub forget_at: Option<GlobalId>,
-    /// `spread` of `memory.lus`, the move from an empty array to its empty
-    /// cells.
-    pub spread: Option<GlobalId>,
-    /// `gather` of `memory.lus`, the move from empty cells to an empty array.
-    pub gather: Option<GlobalId>,
-    /// `split_part` of `memory.lus`, the split of an access by part
-    /// (`lang.md` 4.6).
-    pub split_part: Option<GlobalId>,
-    /// `join_part` of `memory.lus`, the join of two parts of an access.
-    pub join_part: Option<GlobalId>,
-    /// `cut` of `memory.lus`, the cut of an access to an array at an index.
-    pub cut_range: Option<GlobalId>,
-    /// `mend` of `memory.lus`, the mend of the accesses to two ranges.
-    pub mend_range: Option<GlobalId>,
-    /// `as_cell` of `memory.lus`, the access to an array of one cell as the
-    /// access to that cell.
-    pub as_cell: Option<GlobalId>,
-    /// `as_array` of `memory.lus`, the other way.
-    pub as_array: Option<GlobalId>,
-    /// `freeze` of `memory.lus`, which gives a part of an access up for the
-    /// fact `Frozen`.
-    pub freeze: Option<GlobalId>,
-    /// `thaw` of `memory.lus`, which reads through a `Frozen`.
-    pub thaw: Option<GlobalId>,
-    /// `split_alloc` of `memory.lus`, the split of an `Alloc` by part.
-    pub split_alloc: Option<GlobalId>,
-    /// `join_alloc` of `memory.lus`, the join of two parts of an `Alloc`.
-    pub join_alloc: Option<GlobalId>,
-    /// `Device` of `device.lus`, the right to use a register of the
-    /// hardware (`lang.md` 4.2).
-    pub device: Option<GlobalId>,
-    /// `split_device` of `device.lus`, the split of a `Device` by part.
-    pub split_device: Option<GlobalId>,
-    /// `join_device` of `device.lus`, the join of two parts of a `Device`.
-    pub join_device: Option<GlobalId>,
-    /// `cut_device` of `device.lus`, the cut of the `Device` of an array at
-    /// an index (`lang.md` 4.6).
-    pub cut_device: Option<GlobalId>,
-    /// `mend_device` of `device.lus`, the mend of the `Device`s of two
-    /// ranges.
-    pub mend_device: Option<GlobalId>,
-    /// `as_cell_device` of `device.lus`, the `Device` of an array of one
-    /// register as the `Device` of that register.
-    pub as_cell_device: Option<GlobalId>,
-    /// `as_array_device` of `device.lus`, the other way.
-    pub as_array_device: Option<GlobalId>,
-    /// `Stake` of `invariant.lus`, the right to cancel an invariant, a
-    /// token with a part (`lang.md` 4.8).
-    pub stake: Option<GlobalId>,
-    /// `split_stake` of `invariant.lus`, the split of a `Stake` by part.
-    pub split_stake: Option<GlobalId>,
-    /// `join_stake` of `invariant.lus`, the join of two parts of a `Stake`.
-    pub join_stake: Option<GlobalId>,
-    /// `Seen` of `atomic.lus`, what a thread has seen of an atomic cell, a
-    /// token with a part (`lang.md` 4.10).
-    pub seen: Option<GlobalId>,
-    /// `split_seen` of `atomic.lus`, the split of a `Seen` by part.
-    pub split_seen: Option<GlobalId>,
-    /// `join_seen` of `atomic.lus`, the join of two parts of a `Seen`.
-    pub join_seen: Option<GlobalId>,
-    /// `bounded` of `memory.lus`, the fact that the part of an access held
-    /// is at most 1 (`lang.md` 4.6).
-    pub bounded: Option<GlobalId>,
-    /// `apart` of `memory.lus`, the fact that two accesses whose parts sum
-    /// above 1 are at two addresses.
-    pub apart: Option<GlobalId>,
-    /// `apart_ranges` of `memory.lus`, the same of two ranges of one array.
-    pub apart_ranges: Option<GlobalId>,
-    /// `agree` of `memory.lus`, the fact that two parts of one address hold
-    /// the same content.
-    pub agree: Option<GlobalId>,
-    /// `below_frozen` of `memory.lus`, the fact that every part held of a
-    /// frozen cell is below 1.
-    pub below_frozen: Option<GlobalId>,
-    /// `Aligned` of `memory.lus`, which a fact of `placed` speaks of.
-    pub aligned: Option<GlobalId>,
-    /// `placed` of `memory.lus`, the fact that the address of an access is
-    /// aligned for its type, is not null and is inside its allocation.
-    pub placed: Option<GlobalId>,
-    /// `bytes_of` of `bytes.lus`, the address of the bytes of a cell
-    /// (`lang.md` 2.10).
-    pub bytes_of: Option<GlobalId>,
-    /// `value_at` of `bytes.lus`, the address of a cell over bytes.
-    pub value_at: Option<GlobalId>,
-    /// `value_at_bytes_of` of `bytes.lus`, the law that the cell over the
-    /// bytes of a cell is that cell.
-    pub value_at_bytes_of: Option<GlobalId>,
-    /// `bytes_of_value_at` of `bytes.lus`, the law that the bytes of the
-    /// cell over some bytes are those bytes (`lang.md` 2.10).
-    pub bytes_of_value_at: Option<GlobalId>,
-    /// `from_to_bytes` of `bytes.lus`, the law that the value the bytes of
-    /// a value are is that value.
-    pub from_to_bytes: Option<GlobalId>,
-    /// `aligned_bytes` of `bytes.lus`, the lemma that the bytes of a cell
-    /// are aligned for its type where the cell is.
-    pub aligned_bytes: Option<GlobalId>,
-    /// `Valid` of `bytes.lus`: bytes that are a value of a type, a type of
-    /// one constructor (`lang.md` 3.5).
-    pub valid: Option<TypeConId>,
-    /// Its constructor, of the value and the proofs.
-    pub valid_ctor: Option<CtorId>,
-    /// `address_rep` of `bytes.lus`, what `rep` gives of an address.
-    pub address_rep: Option<GlobalId>,
-    /// `low_byte` of `bytes.lus`, the lowest byte of a number, which
-    /// computes on a literal.
-    pub low_byte: Option<GlobalId>,
-    /// `held_bounded` of `bytes.lus`: a value in hand has every address
-    /// bounded.
-    pub held_bounded: Option<GlobalId>,
-    /// What a proof of `Valid` is written with (`lang.md` 3.5):
-    /// `from_numbers`, `address_as`, `read_numbers`, `read_numbers_at`,
-    /// `read_address`, `bounded_as`, `bounded_smaller`, `Bounded`,
-    /// `BoundedScalar`, `bytes_len`, `reads_to_bytes`, `number_at`,
-    /// `read_number_at` and `exact_to_bytes` of `bytes.lus`.
-    pub valid_steps: [Option<GlobalId>; 14],
-    /// `plain_array` of `bytes.lus`, the lemma that an array of a type of
-    /// which every list of numbers is a value is such a type too: the proof
-    /// of `Valid` at an array over numbers (`lang.md` 3.5).
-    pub plain_array: Option<GlobalId>,
-    /// `Kept` of `bytes.lus`: bytes that an access at a part may become a
-    /// cell of a type over, a type of two constructors (`lang.md` 3.5).
-    pub kept: Option<TypeConId>,
-    /// Its constructor at part 1.
-    pub kept_alone: Option<CtorId>,
-    /// Its constructor of a filled value whose bytes they are.
-    pub kept_exact: Option<CtorId>,
-    /// `numbers` of `bytes.lus`, the bytes that a list of `u8` is.
-    pub numbers: Option<GlobalId>,
-    /// `to_bytes` of `bytes.lus`, the bytes that a value is.
-    pub to_bytes: Option<GlobalId>,
-    /// `content_bytes` of `bytes.lus`, the bytes of the content of a cell.
-    pub content_bytes: Option<GlobalId>,
-    /// `number` of `bytes.lus`, the byte that is a number.
-    pub byte_number: Option<GlobalId>,
-    /// `piece` of `bytes.lus`, one byte of an address.
-    pub byte_piece: Option<GlobalId>,
-    /// `integer_bytes` of `bytes.lus`, the bytes of an integer: what `rep`
-    /// gives of one.
-    pub integer_bytes: Option<GlobalId>,
-    /// `as_bytes` of `bytes.lus`, the move from the access to a cell to the
-    /// access to its bytes (`lang.md` 4.6).
-    pub as_bytes: Option<GlobalId>,
-    /// `as_full_bytes` of `bytes.lus`, the same move below part 1, from a
-    /// cell that holds a value.
-    pub as_full_bytes: Option<GlobalId>,
-    /// `as_value` of `bytes.lus`, the move from the access to bytes that
-    /// are a value to the access to the cell.
-    pub as_value: Option<GlobalId>,
-    /// `as_uninit` of `bytes.lus`, the same move over bytes that nothing
-    /// defined.
-    pub as_uninit: Option<GlobalId>,
+}
+
+impl Default for Builtins {
+    fn default() -> Self {
+        Builtins {
+            found: [None; Known::COUNT],
+            some_value: None,
+            equations: Equations::default(),
+            first_root: None,
+        }
+    }
 }
 
 impl Builtins {
     /// What the library declared for a name of the table, as the checker
     /// reads it. `None` where the library declared nothing for it.
     pub fn found(&self, known: Known) -> Option<Found> {
-        crate::library::read(self, known)
+        self.found[known as usize]
     }
 
     /// The global the library declared for a name of the table.
@@ -827,7 +185,7 @@ impl Builtins {
 
     /// Says what the library declared for a name of the table.
     pub fn set(&mut self, known: Known, found: Found) {
-        fill(self, known, found);
+        self.found[known as usize] = Some(found);
     }
 
     /// Says what the library declared for each name of a group, in its
@@ -840,7 +198,15 @@ impl Builtins {
 
     /// Says that the library declared nothing for a name of the table.
     pub fn clear(&mut self, known: Known) {
-        crate::library::clear(self, known);
+        self.found[known as usize] = None;
+    }
+
+    /// The name of the table a global is, when it is one.
+    pub fn known_of(&self, id: GlobalId) -> Option<Known> {
+        Known::ALL
+            .iter()
+            .copied()
+            .find(|known| self.global(*known) == Some(id))
     }
 
     /// The globals of a group of names of the table, in its order.
@@ -858,21 +224,21 @@ impl Builtins {
     /// them that evaluation, strict evaluation and the table of what never
     /// reduces read.
     pub fn computed(&self, id: GlobalId) -> Option<Computed> {
-        let is = |slot: &Option<GlobalId>| *slot == Some(id);
-        let at = |slots: &[Option<GlobalId>]| slots.iter().position(is);
-        if is(&self.nat_of) {
+        let is = |known: &Known| self.global(*known) == Some(id);
+        let at = |group: &[Known]| group.iter().position(is);
+        if is(&Known::MachineNat) {
             return Some(Computed::Nat);
         }
-        if is(&self.int_of) {
+        if is(&Known::MachineInt) {
             return Some(Computed::Int);
         }
-        if let Some(found) = at(&self.operations) {
+        if let Some(found) = at(&Known::OPERATIONS) {
             return Operation::ALL.get(found).copied().map(Computed::Operation);
         }
-        at(&self.wrapping)
+        at(&Known::WRAPPING)
             .map(Computed::Wrapping)
-            .or_else(|| at(&self.checked).map(Computed::Checked))
-            .or_else(|| at(&self.conversions).map(Computed::Conversion))
+            .or_else(|| at(&Known::CHECKED).map(Computed::Checked))
+            .or_else(|| at(&Known::CONVERSIONS).map(Computed::Conversion))
     }
 }
 
@@ -1002,11 +368,6 @@ pub struct Signature {
     /// each with its answer (`lang.md` 3.8). Any other declared type is
     /// answered by its class.
     objective: BTreeMap<GlobalId, bool>,
-    /// The names of the table of the library that the library declared,
-    /// each with what it declared.
-    known: BTreeMap<Known, Found>,
-    /// The same of a global, by the global.
-    known_globals: BTreeMap<GlobalId, Known>,
     /// For each global whose type is a function type, which of its binders
     /// may hold a code address: the arguments a call is read at to know
     /// whether it is a term. Computed the first time a call asks, and
@@ -1297,38 +658,6 @@ impl Signature {
         self.actions.remove(&id);
     }
 
-    /// Says that the library declared a name of its table as `found`, and
-    /// fills the field of the builtins the table gives it. A rewind to
-    /// before the declaration takes it back with it.
-    pub fn set_known(&mut self, known: Known, found: Found) {
-        if let Some(Found::Global(id)) = self.known.insert(known, found) {
-            self.known_globals.remove(&id);
-        }
-        if let Found::Global(id) = found {
-            self.known_globals.insert(id, known);
-        }
-        fill(self.builtins_mut(), known, found);
-    }
-
-    /// What the library declared for a name of its table, when it did.
-    pub fn known(&self, known: Known) -> Option<Found> {
-        self.known.get(&known).copied()
-    }
-
-    /// The global the library declared for a name of its table, when it
-    /// declared one.
-    pub fn known_global(&self, known: Known) -> Option<GlobalId> {
-        match self.known(known)? {
-            Found::Global(id) => Some(id),
-            Found::Type(_) | Found::Ctor(_) => None,
-        }
-    }
-
-    /// The name of the table a global is, when it is one.
-    pub fn known_of(&self, id: GlobalId) -> Option<Known> {
-        self.known_globals.get(&id).copied()
-    }
-
     /// Says whether a declared type of the library is objective, where its
     /// class alone does not say it (`lang.md` 3.8).
     pub fn set_objective(&mut self, id: GlobalId, objective: bool) {
@@ -1614,13 +943,6 @@ impl Signature {
             .retain(|id| (id.index() as usize) < mark.globals);
         self.objective
             .retain(|id, _| (id.index() as usize) < mark.globals);
-        self.known.retain(|_, found| match found {
-            Found::Global(id) => (id.index() as usize) < mark.globals,
-            Found::Type(id) => (id.index() as usize) < mark.type_cons,
-            Found::Ctor(id) => (id.index() as usize) < mark.ctors,
-        });
-        self.known_globals
-            .retain(|id, _| (id.index() as usize) < mark.globals);
         self.statics
             .retain(|id, cell| id.index().max(cell.access.index()) < count(mark.globals));
         self.static_accesses
@@ -1719,7 +1041,9 @@ mod tests {
         assert_eq!(signature.set_global_ty(older, body), Ok(()));
         let _ = signature.add_ctor(a_ctor(nat, &mut store, 4));
         let _ = a_type(&mut signature, &mut store, 5);
-        signature.builtins_mut().nat = Some(nat);
+        signature
+            .builtins_mut()
+            .set(Known::PreludeNat, Found::Type(nat));
         signature.rewind(mark);
         let decl = signature.global(older);
         assert_eq!(decl.map(|d| (d.ty, d.body)), Some((ty, None)));
@@ -1730,7 +1054,7 @@ mod tests {
         assert_eq!(signature.type_con_count(), 1);
         assert_eq!(signature.ctor_count(), 1);
         assert_eq!(signature.global_count(), 1);
-        assert_eq!(signature.builtins().nat, None);
+        assert_eq!(signature.builtins().type_con(Known::PreludeNat), None);
         // The body can be given again, as if nothing had happened.
         assert_eq!(signature.set_global_body(older, body), Ok(()));
     }
@@ -1872,7 +1196,9 @@ mod tests {
         assert_eq!(signature.set_global_ty(id, other), Ok(()));
         assert_eq!(signature.class_formula(nat), None);
         signature.keep_class_formula(nat, kept.clone());
-        signature.builtins_mut().str_type = Some(id);
+        signature
+            .builtins_mut()
+            .set(Known::EffectsStr, Found::Global(id));
         assert_eq!(signature.class_formula(nat), None);
         // A body refused keeps what is there.
         signature.keep_class_formula(nat, kept.clone());
