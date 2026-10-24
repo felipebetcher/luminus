@@ -1,4 +1,4 @@
-# Open items of walk (#242)
+# Open items of walk (#242, then #391)
 
 Each item is closed, with its commit, or moved to the next round, with why.
 Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
@@ -60,25 +60,46 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   the case was stale. The same program is accepted in `elab_erased.rs`; the
   case and `LATER` go (a5d080d, in group D).
 
+- **Group D, second batch.** 4483c6c..5b923a4 (L566 in elab and kernel, the
+  reasons of `KNOWN`, the lus_decide and lus_core audits, two step-counting
+  tests), merged with the trunk 4c3c3ba and the notes of D73 and D86:
+  candidate 7c8bb004. T3 green (fmt, clippy, nextest 7783 passed, 1949 s).
+- **left.md:42, :43, :60** are on the trunk: bbe67d93 (L640), 5f295be7
+  (L657c), a5d080d2 (the stale `LATER` case).
+- **left.md:61**, an array or a repeat in a branch with `as`, was LUS9003
+  (repro sent to elab); messages closed it at 59ba786 (`elab_as_arrays.rs`),
+  on its way through group B.
+- **D86, `agree.rs`.** Types are compared on well-formed terms only; the
+  eight malformed terms are refusals the kernel gives for the rule each
+  breaks (`Mismatch`, `Coverage` with its constructor, `Malformed`,
+  `Class`); `KNOWN` is gone. Source forms: `mismatch_in_a_declared_binding`
+  (LUS2001), `a_constructor_with_no_branch` (LUS2014),
+  `a_branch_that_indices_rule_out` (LUS2003), and two new fixtures,
+  `a_mark_the_type_cannot_have` (LUS2018) and
+  `too_few_fields_for_a_tuple_pattern` (LUS2008). Branches out of order have
+  none. 2b3a5fc2 on `walk-d86`, T1 green; T2 with the next batch.
+- **left.md:80**, the step-17 refusals. Neither had a test. `drop` of `arc`
+  with no `.Acquire` fence: `check/fail/an_arc_dropped_with_no_fence_at_acquire`,
+  LUS4018 at `claim`, since the `Out` stays `Pending`. "A `Stake` moved by a
+  `.Relaxed` write refused" is stale against lang.md 4.10 (8678-8681), which
+  says `.Relaxed` moves what is objective, a `Stake` among it; the checker
+  accepts it. The refusal of 4.10 is of an `Access`:
+  `holes/fail/an_access_released_with_no_fence_is_not_objective`, LUS3007 at
+  `released_objective`. 0e7a29ea.
+- **left.md:62**, the stale comments of `zonk.rs` and `elab.rs` (2b3a5fc2);
+  the one of `elab_fail.rs` goes with the empty lists below.
+
 ## Open, in progress
 
-- **Group D, second batch.** Commits 4483c6c..5b923a4 on this branch (merged
-  in 7a4b41a), cherry-picked onto the trunk 4483c6c:
-  - e5d1354 (elab 4f14333) and 28ff2ff (kernel 39d654a): L566, a field of a
-    value held tracked, as the table of 2.4 says; they gate together.
-  - c01183c (kernel 0426367): why each case of `agree.rs` `KNOWN` is by design;
-    91ecc6f (kernel 17d0b63): open-kernel.md.
-  - 6d4de12 (model 43fe368): lus_decide audit, 172 → 139 tests.
-  - 5c19bb2 (model 145d9d3): lus_core audit, 1,269 → 1,161, four dead
-    functions; 109501d and 5b923a4: the strict loop and the omega chain count
-    steps or work, not seconds.
-
-  T3 green on 4483c6c..6d4de12 (fmt, clippy, nextest 7891 passed). T4 was
-  stopped at its start by the pause. To resume: merge the trunk into
-  5b923a4, run `LUS_CLANG=/usr/bin/clang-21 compiler/check.sh`, and push to
-  `classes-atkt1t` as a fast-forward.
+- **T4 of candidate 7c8bb004**, the first of the train. On green, the trunk
+  goes to it by fast-forward.
+- **The empty lists of waiting cases.** Twenty lists in the suites of
+  lus_cli, lus_elab and lus_kernel (`LATER`, `WAITS`, `STILL_REPORTS` and the
+  like) are empty; they go with the machinery that served them, so a case
+  that fails is a failing test, as D86 says of `KNOWN`. In progress.
+- **Kernel's feed** (L471b kernel side, 44a8558d): not yet come.
 - **Group D, what is left.** Model's lus_kernel audit (#244, on 4483c6c, not
-  yet fed); it goes in a third batch, cherry-picked onto the trunk.
+  yet fed); it goes in a third batch.
 
 ## Moved to the next round
 
