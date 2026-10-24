@@ -174,7 +174,13 @@ Checked on the trunk at b2ff3e52.
   side: `f` in check/fail, the closure case and the `lt(i, n)` fact in
   `elab_branch_hypotheses.rs`, the closure case in `lus_cli/tests/check.rs`.
 
+- **Reviewed**, messages' cca3f178 (builtins read by `Known`) in
+  lus_kernel and lus_decide: each named field became the lookup of the
+  same entry, arms in the same order; all 353 lookups ask the accessor of
+  their entry's kind (a wrong kind would read `None`). `Known` is the
+  table of the signature, no pass of the core. Nothing to fix.
+
 ## To resume
 
-Branch `classes-k16wfw` on 08209ee6: trunk eeb7a0ea, data's 3eb6eb26 and
-f9c2c6a9. In data's 2.6 candidate. Nothing of the kernel is open.
+Branch `classes-k16wfw` on the trunk 56f8477b, which carries the 2.6
+change. Nothing of the kernel is open.
