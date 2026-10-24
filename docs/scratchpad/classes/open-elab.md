@@ -107,6 +107,14 @@ CARGO_INCREMENTAL=0` for the disk.
   revert of 4f14333e (L566), which undoes the fix on a branch that has it
   from the trunk. The trunk is right.
 
+- compiler.md §3.3, §6 and §7 for lus_elab rewritten against the code
+  (679458dd), with messages' three §6 rows (LUS9002 at the limits of a
+  hole's reading and of the moves). Found on the way: past 64 moves nested
+  in one mend of an array the request gave its own error, a verdict for a
+  limit; now LUS9002 with a note (4163aef5).
+- Next candidate: on backend's 978bff1e (carries loops), merged in
+  5682547c; T3 running.
+
 ## Group B, given out
 
 - layout: R1853a (a lang.md 2.6 rule, agreed), L1143a, L148b, L1123d, the
