@@ -3015,21 +3015,23 @@ pub fn write_statement(
         };
         let content = held.and_then(|args| args.get(2).cloned());
         let index = match place.index {
-            Some(index) => Some((ctx.eval(index)?, index_type(ctx)?)),
+            Some(index) => Some((ctx.eval(index)?, index, index_type(ctx)?)),
             None => None,
         };
         // The calls are bound one inside the other, so each argument is
         // written at the depth of its call.
         let write = Write {
             at,
+            at_term: place.at,
             at_ty: place.at_ty.clone(),
             cell: place.cell.clone(),
             index,
+            depth: ctx.depth(),
             value,
             text: place.text.clone(),
             origin,
         };
-        let Some((index, _)) = &write.index else {
+        let Some((index, _, _)) = &write.index else {
             // A cell whose bytes are held, whole or as pieces, is written
             // over them: a write reads no byte, so they are forgotten,
             // whatever they are (`lang.md` 4.6).
@@ -3079,17 +3081,25 @@ pub fn write_statement(
     .map(Some)
 }
 
-/// A write the checker writes for `mut path = e;`: the place, as values,
-/// which are quoted at the depth of each call it binds.
+/// A write the checker writes for `mut path = e;`. The address and the
+/// index are the terms the path gave, written as they are at each call, so
+/// what runs computes the address as the path does: each call is bound
+/// inside the one before it, and the terms are shifted under those
+/// bindings.
 struct Write {
     /// The address: of the cell, or of the array when `index` is there.
     at: Value,
+    /// The term of the address, at `depth`.
+    at_term: TermId,
     /// The type of that address.
     at_ty: Value,
     /// The type of the cell.
     cell: Value,
-    /// The index of the cell in the array at `at`, and its type, `u64`.
-    index: Option<(Value, Value)>,
+    /// The index of the cell in the array at `at`, its term at `depth`, and
+    /// its type, `u64`.
+    index: Option<(Value, TermId, Value)>,
+    /// How many locals were in scope where the path was read.
+    depth: Lvl,
     /// What is written.
     value: ExprId,
     /// The path, as a message writes it.
@@ -3100,16 +3110,28 @@ struct Write {
 impl Write {
     /// The entry `at`.
     fn at_entry(&self, ctx: &mut Ctx) -> Elab<(&'static str, Entry)> {
-        Ok(("at", Entry::Term(ctx.quote(&self.at)?, self.at_ty.clone())))
+        let term = self.here(ctx, self.at_term)?;
+        Ok(("at", Entry::Term(term, self.at_ty.clone())))
     }
 
     /// The entry `i`.
     fn index_entry(&self, ctx: &mut Ctx) -> Elab<(&'static str, Entry)> {
-        let (index, ty) = self
+        let (_, index, ty) = self
             .index
             .as_ref()
             .ok_or(ElabError::Core(CoreError::BadId))?;
-        Ok(("i", Entry::Term(ctx.quote(index)?, ty.clone())))
+        let term = self.here(ctx, *index)?;
+        Ok(("i", Entry::Term(term, ty.clone())))
+    }
+
+    /// A term of the path, shifted under the bindings made since it was
+    /// read.
+    fn here(&self, ctx: &mut Ctx, term: TermId) -> Elab<TermId> {
+        let by = ctx.depth().0.saturating_sub(self.depth.0);
+        if by == 0 {
+            return Ok(term);
+        }
+        Ok(lus_core::weaken::weaken(ctx.cx_mut(), term, by)?)
     }
 
     /// The entry `value`.

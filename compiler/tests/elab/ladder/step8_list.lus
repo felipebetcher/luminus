@@ -2111,6 +2111,22 @@ pub update_same = function (T: Type, c: List(Content(T)), i: Nat)
     }
 };
 
+// A cell written twice holds the second value, and the first write is gone:
+// the content of an array whose cell was forgotten and then written (lang.md
+// 2.10).
+pub update_update = function (T: Type, c: List(Content(T)), i: Nat, first: Content(T), second: Content(T))
+    -> Eq(update(update(c, i, first), i, second), update(c, i, second)) {
+    match c {
+        .Nil { .Refl }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { cons_same(self(tail, i1, first, second), head = head) }
+            }
+        }
+    }
+};
+
 // An equation between two lists is one between the arrays they are, where
 // both have the length of the array (lang.md 2.10). A lemma of this file is
 // about lists, and the content of an array is an erased array: this is how
