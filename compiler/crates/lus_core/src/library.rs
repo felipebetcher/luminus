@@ -434,6 +434,12 @@ table! {
     InvariantPermanent: "invariant" "Permanent" Global;
     // `atomic.lus`
     AtomicAt: "atomic" "At" Global => at;
+    AtomicOrder: "atomic" "Order" Type => order;
+    AtomicOrderCtorRelaxed: "atomic" "Relaxed" Ctor(AtomicOrder) => relaxed;
+    AtomicOrderCtorAcquire: "atomic" "Acquire" Ctor(AtomicOrder) => acquire;
+    AtomicOrderCtorRelease: "atomic" "Release" Ctor(AtomicOrder) => release;
+    AtomicOrderCtorAcquireRelease: "atomic" "AcquireRelease" Ctor(AtomicOrder) => acquire_release;
+    AtomicOrderCtorSequential: "atomic" "Sequential" Ctor(AtomicOrder) => sequential;
     AtomicLoad: "atomic" "load" Global => instructions[0];
     AtomicStore: "atomic" "store" Global => instructions[1];
     AtomicCompareExchange: "atomic" "compare_exchange" Global => instructions[2];

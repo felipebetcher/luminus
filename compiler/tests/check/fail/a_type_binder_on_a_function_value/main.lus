@@ -1,0 +1,45 @@
+// A `Type` binder and a binder of a family of types of a function that runs
+// are chosen where a definition is compiled, once per type, as a key is
+// (lang.md 2.15). A call through a function value has no definition to copy,
+// so no value of a function type with one is in the program: a parameter, a
+// local holding a record with such a field, and a lambda with such a binder
+// are each an error.
+
+id = function (T: Type, x: T) -> T { x };
+
+apply = function (f: function (T: Type, x: T) -> T, a: u64, b: u8) -> u64 {   //~ ERROR LUS2018
+    x = f(x = a, T = u64);
+    y = f(x = b, T = u8);
+    match y == 3 {
+        .Yes { x }
+        .No { 0 }
+    }
+};
+
+lambda = function (b: u8) -> u64 {
+    apply(f = function (T: Type, x: T) -> T { x }, a = 7, b)   //~ ERROR LUS2018
+};
+
+Poly = * type {
+    Poly(run: function (T: Type, x: T) -> T),
+};
+
+run_both = function (p: Poly, a: u64, b: u8) -> u64 {   //~ ERROR LUS2018
+    x = p.run(x = a, T = u64);
+    y = p.run(x = b, T = u8);
+    match y == 3 {
+        .Yes { x }
+        .No { 0 }
+    }
+};
+
+local = function (a: u64) -> u64 {
+    p: Poly = .Poly(run = id);   //~ ERROR LUS2018
+    a
+};
+
+Same = function (n: u64) -> Type { u64 };
+
+family = function (a: u64, f: function (F: function (n: u64) -> Type, x: F(0)) -> F(0)) -> u64 {   //~ ERROR LUS2018
+    f(x = a, F = Same)
+};

@@ -1,0 +1,12 @@
+error[LUS4026]: an order that its instruction does not admit: `load` takes `order` at `.Relaxed`, `.Acquire` or `.Sequential`, and this call gives `.Release`
+   --> compiler/tests/check/fail/a_load_at_an_order_a_key_passes_on/main.lus:183:5
+    |
+183 |     wait2(at = done.ref, p = .Release);   //~ ERROR LUS4026
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = instruction: load
+    = key: order
+    = order: .Release
+    = admitted: `.Relaxed`, `.Acquire`, `.Sequential`
+note: the call that takes the order
+   --> compiler/tests/check/fail/a_load_at_an_order_a_key_passes_on/main.lus:148:29
+1 error

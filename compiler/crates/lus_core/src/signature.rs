@@ -304,6 +304,19 @@ pub struct Builtins {
     /// `seq_fetch_sub`, in that order. Each is one instruction of the target
     /// too, and its first argument is the address of its cell.
     pub sequential_instructions: [Option<GlobalId>; 5],
+    /// `Order` of `atomic.lus`, the memory order an instruction takes as a
+    /// key (`lang.md` 4.10).
+    pub order: Option<TypeConId>,
+    /// Its `Relaxed` constructor.
+    pub relaxed: Option<CtorId>,
+    /// Its `Acquire` constructor.
+    pub acquire: Option<CtorId>,
+    /// Its `Release` constructor.
+    pub release: Option<CtorId>,
+    /// Its `AcquireRelease` constructor.
+    pub acquire_release: Option<CtorId>,
+    /// Its `Sequential` constructor.
+    pub sequential: Option<CtorId>,
     /// `resolve` of `prophecy.lus`, which runs and compiles to nothing
     /// (`lang.md` 4.8).
     pub resolve: Option<GlobalId>,

@@ -4414,6 +4414,10 @@ definition is what is compiled once per choice. Each stands on the first
 binders a definition at the top level or a declared function opens, or on its
 result. On a lambda or a local function, or on a function a definition gives
 back, it is an error (LUS2018): such a function is written at the top level.
+The function the checker makes of a body whose measure it infers (sections
+2.8 and 2.14) is that definition again: the body is its call, given every
+binder of the definition unchanged, and each of its own calls passes them on
+unchanged (LUS6004), so it chooses what the definition chose.
 A result `const U` is written only on the type of such a definition, since a
 function value is never run by the checker: on any other function type it is
 LUS2018 where it is written. A function type with a key or a `Type` or family
@@ -5412,6 +5416,8 @@ closure over the `Eq` hypotheses in scope. They come from where the ones of 3.1
 do: erased variables, the facts `_` kept, erased fields of records in scope,
 equations left by operators, the facts the checker states of the tokens in
 scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
+A lemma is no hypothesis: what it states is one only where the program calls
+it, and the closure instantiates no lemma on the terms of the goal.
 
 - Both sides and every hypothesis are first brought to normal form by
   computation. Computation includes the externs of `machine.lus` on literals
