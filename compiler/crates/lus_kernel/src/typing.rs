@@ -2899,59 +2899,11 @@ fn check_ctor_parts(kernel: &mut Kernel, id: CtorId) -> Result<(), Refusal> {
 mod tests {
     use super::*;
 
-    use crate::testing::Program;
-
     fn local(n: u64) -> Local {
         Local {
             ty: Value::new(ValueKind::Integer(IntegerType::U64, n)),
             definition: None,
         }
-    }
-
-    fn number(local: Option<&Local>) -> Option<u64> {
-        match local?.ty.kind() {
-            ValueKind::Integer(IntegerType::U64, n) => Some(*n),
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn a_local_is_found_by_its_level_and_by_its_index() {
-        let cx = Context::new().push(local(0)).push(local(1));
-        assert_eq!(cx.depth(), Lvl(2));
-        assert_eq!(number(cx.at_level(Lvl(0))), Some(0));
-        assert_eq!(number(cx.at_index(Ix(0))), Some(1));
-        assert_eq!(number(cx.at_index(Ix(1))), Some(0));
-        assert!(cx.at_index(Ix(2)).is_none());
-        assert!(cx.at_level(Lvl(2)).is_none());
-    }
-
-    #[test]
-    fn pushing_keeps_the_context_it_extends() {
-        let outer = Context::new().push(local(7));
-        let inner = outer.push(local(8));
-        assert_eq!(outer.depth(), Lvl(1));
-        assert_eq!(inner.depth(), Lvl(2));
-    }
-
-    #[test]
-    fn a_bound_local_is_its_variable_and_a_defined_one_its_value() {
-        let defined = Local {
-            definition: Some(Value::new(ValueKind::Integer(IntegerType::U64, 9))),
-            ..local(0)
-        };
-        let cx = Context::new().push(local(0)).push(defined);
-        let values: Vec<Option<u64>> = cx
-            .env()
-            .values()
-            .iter()
-            .map(|value| match value.kind() {
-                ValueKind::Integer(IntegerType::U64, n) => Some(*n),
-                ValueKind::Var(Lvl(level), _) => Some(100 + u64::from(*level)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(values, vec![Some(9), Some(100)]);
     }
 
     #[test]
@@ -2963,20 +2915,5 @@ mod tests {
         assert_eq!(cx.erased().under(Class::Many).position(), Position::Erased);
         // A local pushed keeps the position of the context.
         assert_eq!(cx.erased().push(local(0)).position(), Position::Erased);
-    }
-
-    #[test]
-    fn a_literal_has_its_builtin_type_and_none_without_it() {
-        let mut program = Program::new();
-        let term = program
-            .store
-            .add(Term::Integer(IntegerType::U64, 1), Origin(3));
-        let kernel_refuses = {
-            let mut kernel = program.kernel();
-            type_of(&mut kernel, &Context::new(), term)
-                .err()
-                .map(|refusal| refusal.why)
-        };
-        assert_eq!(kernel_refuses, Some(Why::Malformed));
     }
 }

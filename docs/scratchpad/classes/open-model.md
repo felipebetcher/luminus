@@ -169,13 +169,23 @@ merged at the start.
 - Full build from clean at aff6050a: 625 of 625 `Print Assumptions`
   closed under the global context.
 
-**Found, to do:**
-- `types.v` has no former for a type with a tag whose constructors hold a
-  token or an erased value: `layout.v` has `Tagged`, and `types.v` uses it
-  only through `run`, which is plain bytes. `lang.md` 1.3 allows a cell of
-  `Option(Access(at, value))` (class `1`, and `memory.alloc` takes any `1
-  Type`). So the externs of `memory.lus` are not proved at such a type.
-  A former `tagged` in a file of its own, with its laws, and its code.
+- **The types of several constructors** (found here): `types.v` read only
+  plain ones, through `run`, so the externs of `memory.lus` were not proved
+  at a cell of `Option(Access(at, value))` and the like. `variants.v` has a
+  former for each shape of section 5, `tagged`, `untagged` and `one_word`,
+  generic over the `type`s of the records of the constructors, with every
+  law of `type`; `tagged_records_layout` says the layout is the checker's.
+  Their codes are in `tokens.v` (`CTagged`, `CUntagged`, `COneWord`).
+- **`whole` at the one-word shape** (found here, FOUND to data #390): an
+  empty constructor with a field held at `0` made `from_to_bytes` false.
+  data writes `.OneWord(empty, full, none, held)` and `whole` over `none`
+  (69f9f8d4); `layout.v` mirrors it.
+- **The test audit of `lus_kernel`:** 9d498932, 46 tests dropped (1,445 →
+  1,399 in nextest), line coverage of `src` unchanged at 90.90%. `a_vec_
+  grows_and_is_read_in_the_checker` stays: the vector is already the
+  smallest that copies an item; its time is the check of `std.vec`.
+- **D73 review:** loops #397 takes the FOUND (`map_insert`, `map_delete`,
+  `map_ext`, `agreed_known_same`).
 
 ## State at the pause (2026-10-21)
 
