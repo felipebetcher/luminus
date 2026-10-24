@@ -132,6 +132,20 @@ impl ElabError {
         )
     }
 
+    /// LUS9003 for a place of the checker that no program reaches, there so
+    /// that no input makes the checker panic: reaching it is a fault of the
+    /// compiler. `what` says what stands there.
+    pub fn never_reached(loc: Loc, what: &str) -> ElabError {
+        ElabError::of(
+            Diagnostic::new(
+                codes::INTERNAL_ERROR,
+                loc,
+                format!("the compiler found its own data wrong: {what}"),
+            )
+            .with_data("what", Data::str(what)),
+        )
+    }
+
     /// LUS9001 for a form of the grammar of `lang.md` 2.1 that the checker
     /// does not elaborate yet. The message names the form, so that a reader
     /// of the error knows what the compiler still lacks.

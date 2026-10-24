@@ -695,10 +695,14 @@ pub fn nested(
     {
         ctx.note_bind_type(expr, ty);
     }
+    // The point of the statement binds the construct, and the retry of the
+    // statement writes it in front (`moves::statement`). Every expression
+    // that runs stands under a statement, so one that no statement binds is
+    // the compiler's own fault.
     let otherwise = Diagnostic::new(
-        codes::NOT_BUILT_YET,
+        codes::INTERNAL_ERROR,
         ctx.expr_loc(expr),
-        NESTED_UNBOUND.to_string(),
+        format!("the compiler found its own data wrong: {NESTED_UNBOUND}"),
     )
     .with_data("what", Data::str(NESTED_UNBOUND));
     Err(ElabError::Bind(Box::new(crate::error::Unbound {
@@ -709,9 +713,10 @@ pub fn nested(
     })))
 }
 
-/// What LUS9001 says of a construct inside an expression that has to be
+/// What LUS9003 says of a construct inside an expression that has to be
 /// bound in front of a statement where none stands.
-const NESTED_UNBOUND: &str = "a block, a `match` or a loop inside an expression that no statement stands in front of: bind it first, `x = match ...;`";
+const NESTED_UNBOUND: &str =
+    "a block, a `match` or a loop inside an expression that no statement stands in front of";
 
 /// A construct the point binds in front of its statement: elaborated there
 /// against the type noted where it was found, or one it gives, and what it
@@ -2103,7 +2108,7 @@ fn one_statement(
         // read is not checked.
         _ => {
             let loc = ctx.loc(origin);
-            Err(ElabError::not_built_yet(
+            Err(ElabError::never_reached(
                 loc,
                 "a statement the parser could not read",
             ))
