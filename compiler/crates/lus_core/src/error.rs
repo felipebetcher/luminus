@@ -28,6 +28,12 @@ pub enum CoreError {
     /// with no branch for it. The elaborator never makes one, so it is a fault
     /// of the compiler.
     Malformed,
+    /// A branch that index unification refutes: the indices of the
+    /// scrutinee's type rule out its constructor (`lang.md` 2.6). A body is
+    /// checked once, generic in its keys, so this only meets a copy of a
+    /// checked body with values in place of its keys (`lang.md` 2.15), and
+    /// the branch cannot be reached in that copy.
+    Unreachable,
 }
 
 impl fmt::Display for CoreError {
@@ -39,6 +45,7 @@ impl fmt::Display for CoreError {
             CoreError::BodyAlreadySet => "the body of this global was already set",
             CoreError::AlreadySolved => "this metavariable was solved already",
             CoreError::Malformed => "a core term that cannot be",
+            CoreError::Unreachable => "a branch that the indices rule out",
         };
         out.write_str(text)
     }
@@ -59,6 +66,7 @@ mod tests {
             CoreError::BodyAlreadySet,
             CoreError::AlreadySolved,
             CoreError::Malformed,
+            CoreError::Unreachable,
         ] {
             assert!(!error.to_string().is_empty());
         }
