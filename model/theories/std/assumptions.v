@@ -94,8 +94,11 @@ Print Assumptions lend_tracked.
 Print Assumptions soundness_threads_program.
 
 (** Ghost state over any algebra. *)
-Print Assumptions ghost.carrier_ra_mixin.
-Print Assumptions ghost.carrier_update.
+Print Assumptions pieces.pieces_ra_mixin.
+Print Assumptions pieces.pieces_ucmra_mixin.
+Print Assumptions pieces.piece_valid.
+Print Assumptions pieces.piece_join.
+Print Assumptions pieces.piece_update.
 Print Assumptions ghost.make.
 Print Assumptions ghost.cut.
 Print Assumptions ghost.join.
@@ -103,7 +106,6 @@ Print Assumptions ghost.valid.
 Print Assumptions ghost.update.
 Print Assumptions ghost.forget.
 Print Assumptions ghost.valid_both.
-Print Assumptions ghost.subG_algebraΣ.
 
 (** A trade. *)
 Print Assumptions trade.make.

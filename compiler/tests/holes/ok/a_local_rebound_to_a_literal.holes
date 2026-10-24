@@ -1,0 +1,3 @@
+hole compiler/tests/holes/ok/a_local_rebound_to_a_literal/main.lus:5:5
+  goal Eq(1, 1)
+  decided

@@ -1723,3 +1723,22 @@ fn a_loop_bound_to_a_local_stands_in_the_type_of_a_comparison() {
                 };\n";
     assert_eq!(kernel_says_over_the_library(text), Vec::new());
 }
+
+#[test]
+fn a_call_through_a_parameter_of_a_lambda_named_in_a_type_is_a_term() {
+    // `lang.md` 1.1, rule 6 of 1.3: `d` is a call that is a term, so the
+    // equation of `match d` names it, and the lambda it is given stands in
+    // a type. A parameter that a term in an erased position binds is held
+    // at `0`, so the call through `g` there is a term.
+    let text = "pub extern decide: function (\n\
+                \x20   test: function (g: function (y: u64) -> Dec(Eq(y, 0)), v: u64) -> u64,\n\
+                \x20   v: u64,\n\
+                ) -> Dec(Eq(v, 0));\n\
+                pub use_it = function (n: u64) -> u64 {\n\
+                \x20   d = decide(test = function (g: function (y: u64) -> Dec(Eq(y, 0)), v: u64) -> u64 {\n\
+                \x20       match g(y = v) { .Yes { 0 } .No { 1 } }\n\
+                \x20   }, v = n);\n\
+                \x20   match d { .Yes { 0 } .No { 1 } }\n\
+                };\n";
+    assert_eq!(kernel_says_over_the_library(text), Vec::new());
+}

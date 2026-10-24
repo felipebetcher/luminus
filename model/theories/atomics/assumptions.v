@@ -110,6 +110,7 @@ Print Assumptions shared_create.
 Print Assumptions shared_cancel.
 Print Assumptions shared_load.
 Print Assumptions shared_store.
+Print Assumptions shared_store_held.
 Print Assumptions shared_cas.
 Print Assumptions shared_rmw.
 Print Assumptions fetch_add_spec.
@@ -143,6 +144,8 @@ Print Assumptions count_drop.
 Print Assumptions count_none.
 
 (** The mutex. *)
+Print Assumptions tickets.
+Print Assumptions tickets_too_many.
 Print Assumptions mutex_make.
 Print Assumptions mutex_lock.
 Print Assumptions mutex_unlock.
