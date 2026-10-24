@@ -867,6 +867,10 @@ fn left_types(
         let Some(rebind) = changes.iter().find(|rebind| rebind.local == one.sym) else {
             continue;
         };
+        // A type the write did not change stays as it was written.
+        if same_type(ctx, &rebind.ty, &one.ty)? {
+            continue;
+        }
         // A type that names a local of a branch that has ended is no type
         // here.
         let left = match settled(ctx, &rebind.ty, depth, 0)? {
@@ -878,7 +882,6 @@ fn left_types(
         };
         match left {
             Some(ty) => one.ty = ty,
-            None if same_type(ctx, &rebind.ty, &one.ty)? => {}
             None => return Err(type_names_the_branch(ctx, block, one)),
         }
     }
