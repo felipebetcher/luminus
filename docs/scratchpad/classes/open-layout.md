@@ -76,12 +76,28 @@ llvm-toolchain-noble-21, then `LUS_CLANG=/usr/bin/clang-21`.
   no tag hold no value (it answers "not known"). Only the message of
   `holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes` is
   wrong today; the program is refused either way.
-- Then feed elab (#393).
-- Next, from data (#390): left.md:28, `m[i][1]` on a top-level constant
-  array of arrays finds no access (LUS4018) where `r = m[i]; r[1]` and
-  `m[1][i]` pass. The request at `index(at = m.ref, i).cell` is not
-  answered from the access the `Frozen` of `m` thaws: no cut at an index
-  not known after a thaw. A local `c[i][1]` passes on data's bcb44b9b.
+- Fed to elab (#393) at 65de82bd, T3 green. On the way, messages'
+  fixture `mark_on_a_pattern_binding` had markers shorter than their
+  messages; fixed in 65de82bd and told messages.
+- left.md:28 and :27, from data (#390), one rule: an address is one path
+  through cells and fields alike (lang.md 2.10 and 4.6).
+  - :28, `grid[i][1]` on a top-level constant array of arrays was LUS4018.
+    The inner array's address is the one `index` gives, which only an
+    equation in scope says is a cell of `grid`; the walk to the `Frozen`
+    read cells as written only. It reads them through the equations now
+    (`memory.rs`, `pieces`).
+  - :27, `pair.rest[2].ref` on a top-level constant thawed 64 times
+    (LUS9002), and `p.rest[2].ref` on a held record was LUS4018. A request
+    at a cell of an array that is a field now cuts the record by that
+    field first (`moves::array_root`), and the mend of a record mends a
+    field whose array was cut from its pieces first (`First::Cells`,
+    `cut_from_array`).
+  - Tests: three in `elab_tokens_arrays.rs`, kernel-checked, and the build
+    test `constant_cells` (runs, exit 3).
+  - Not in the moves, the same before this change, sent on: a key
+    `p: const Pair` passed `p = pair` is LUS9003 in the lowering (backend
+    #396); `p: const Pair = pair` inside a function is LUS9003 "an id that
+    this store does not hold" at check (data #390, like left.md:38).
 
 ## Handed on
 

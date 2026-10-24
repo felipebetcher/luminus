@@ -749,3 +749,52 @@ fn a_read_at_a_field_equal_to_the_index_written_reads_what_was_written() {
     );
     assert!(out.dump.contains("content_at_update_same("), "{}", out.dump);
 }
+
+/// The address of a cell of an array that is a field of a record is one
+/// path (`lang.md` 2.10): a read through it cuts the access to the record by
+/// that field, then the access to the field by cell (4.6). The record asked
+/// whole after it mends the cells of the field first, then the record.
+#[test]
+fn the_address_of_a_cell_of_an_array_field_is_cut_from_its_record() {
+    passes(
+        "the_address_of_a_cell_of_an_array_field_is_cut_from_its_record",
+        "pub Pair = * type { pub Pair(first: u64, rest: Array(u64, 3)) };\n\
+         pub third = function (p: Ref(Pair), v: Pair, access: Access(p, .Init(v)))\n\
+         \x20   -> (got: u64, access: Access(p, .Init(v))) {\n\
+         \x20   at = p.rest[2].ref;\n\
+         \x20   (got = at.deref)\n\
+         };\n",
+        &[],
+    );
+}
+
+/// A cell of a top-level constant is read in place through its `Frozen`
+/// at any index (`lang.md` 2.15): in an array of arrays at an index that
+/// runs, the address of the inner array is the one `index` gives, which an
+/// equation says is a cell of the outer one, so the access the `Frozen`
+/// gives is cut there.
+#[test]
+fn a_cell_of_a_constant_array_of_arrays_is_read_at_an_index_that_runs() {
+    passes(
+        "a_cell_of_a_constant_array_of_arrays_is_read_at_an_index_that_runs",
+        "grid: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];\n\
+         pub second = function (i: u64, inside: Lt(nat(i), 2)) -> u64 { grid[i][1] };\n",
+        &[],
+    );
+}
+
+/// The address of a cell of an array that is a field of a top-level
+/// constant is read through the `Frozen` of the constant (`lang.md` 2.15):
+/// the access it gives is cut by field and by cell, and mended back before
+/// it is frozen again.
+#[test]
+fn the_address_of_a_cell_of_an_array_field_of_a_constant_is_read() {
+    passes(
+        "the_address_of_a_cell_of_an_array_field_of_a_constant_is_read",
+        "pub Pair = * type { pub Pair(first: u64, rest: Array(u64, 3)) };\n\
+         pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);\n\
+         pub last = function () -> u64 { at = pair.rest[2].ref; at.deref };\n\
+         pub nth = function (j: u64, inside: Lt(nat(j), 3)) -> u64 { at = pair.rest[j].ref; at.deref };\n",
+        &[],
+    );
+}

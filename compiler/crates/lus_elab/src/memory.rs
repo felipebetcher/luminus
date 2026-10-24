@@ -4706,7 +4706,13 @@ pub fn pieces(
     }
     // A request at the address of a field cuts the token at the record,
     // and so on outwards: a field of a field cuts the outer record first.
-    let mut base = field_base(&at);
+    // An address is one path, so a request at a cell or a range of an
+    // array that is a field cuts the record by that field first, and the
+    // cut by cell comes after it (`lang.md` 2.10 and 4.6).
+    let mut base = match field_base(&at) {
+        Some(record) => Some(record),
+        None => crate::moves::array_root(ctx, &at)?.and_then(|array| field_base(&array)),
+    };
     while let Some(outer) = base {
         let outer = crate::moves::written(ctx, &outer)?;
         for (pointed, address, token) in &tokens {
@@ -4783,12 +4789,21 @@ pub fn pieces(
         let mut asked = vec![at.clone()];
         let mut inner = at.clone();
         loop {
+            // A cell is read as it is written, or as an equation in scope
+            // says it is: the address `index` gives is a local known so
+            // (`lang.md` 2.10).
             let base = match field_base(&inner) {
                 Some(record) => record,
-                None => match cell_of(ctx, &inner)? {
-                    Some((array, _)) => array,
-                    None => break,
-                },
+                None => {
+                    let cell = match crate::moves::of_a_local(ctx, &inner)? {
+                        true => crate::moves::written_inside(ctx, &inner)?.unwrap_or(inner),
+                        false => inner,
+                    };
+                    match cell_of(ctx, &cell)? {
+                        Some((array, _)) => array,
+                        None => break,
+                    }
+                }
             };
             inner = ctx.force(&base)?;
             asked.push(inner.clone());

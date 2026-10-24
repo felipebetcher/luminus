@@ -1,0 +1,37 @@
+// A cell inside a top-level constant is read in place, at any index: a cell
+// of an array of arrays at an index that runs, and the address of a cell of
+// an array that is a field of a record, at a closed index and at one that
+// runs. Each read thaws the `Frozen` of the constant, cuts the access down
+// to the cell, by cell and by field, and mends it back as it was (lang.md
+// 2.15 and 4.6).
+
+(Host, puts, exit) = std.effects;
+
+Pair = * type { Pair(first: u64, rest: Array(u64, 3)) };
+pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
+grid: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];
+
+second = function (i: u64, inside: Lt(nat(i), 2)) -> u64 {
+    grid[i][1]
+};
+
+last = function () -> u64 {
+    at = pair.rest[2].ref;
+    at.deref
+};
+
+nth = function (j: u64, inside: Lt(nat(j), 3)) -> u64 {
+    at = pair.rest[j].ref;
+    at.deref
+};
+
+main = function (host: Host) -> (host) {
+    a = second(i = 0);
+    b = second(i = 1);
+    c = last();
+    d = nth(j = 1);
+    match a == 2 { .Yes { puts(text = "grid[0][1] is 2"); } .No { puts(text = "grid[0][1] is not 2"); } };
+    match b == 4 { .Yes { puts(text = "grid[1][1] is 4"); } .No { puts(text = "grid[1][1] is not 4"); } };
+    match c == 4 { .Yes { puts(text = "pair.rest[2] is 4"); } .No { puts(text = "pair.rest[2] is not 4"); } };
+    exit(status = d);
+};
