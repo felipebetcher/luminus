@@ -276,6 +276,9 @@ this container from apt.llvm.org, so the backend tests run here
   loop of `binary_search` is 10 instructions to C's 11 on arm64, 11 to 12
   on x86-64, one load each, no call, no trap. Blessed with `LUS_BLESS=1`:
   the four goldens come out byte for byte the same, so they stand.
+- **Trunk 978bff1e** (backend's LUS9002 fix on it): 200 of 200 seeds pass;
+  T2 green (lus_testkit, lus_cli: 2188 of 2188 under clang 21). Externs of
+  `std/` unchanged.
 - **The mutex with tickets** (loops 1d4439b0, 6d4947b9; read for #389 and
   #397): no defect in `std/mutex.lus`. A ghost token inside the `At` of an
   `.Atomic` content is sound: ghost ownership is objective. `issued(total)`
