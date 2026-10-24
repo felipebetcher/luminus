@@ -134,15 +134,14 @@ of 700 records (45 s) is elab's (#393), fixed on B's train (6b105d9c).
 324); a `match` on a value held whole reads only the fields its branch
 names (lang.md 5, rationale 5). Build case `held_repeat_field`.
 
-**A decision to take.** A value of up to 4096 leaves read from one memory
-place and written whole to another is one load and one store per leaf
-(lang.md 5): `xs: Array(u32, 2100) = [6; 2100]; (.., a = xs)` is 2100 loads
-and 2100 stores, and so is a field read from a block to be indexed
-(`held_variant_of_scalars.rir`, 8,238 lines). One `memcpy` would do. To
-settle: where the fusion is (a pass on the runtime IR after the lowering,
-as LLVM's memcpyopt, or the walk keeping the source address of a value),
-from what size, and never on a register (volatile). lang.md 5 and
-rationale 5 change with it.
+**Decided (#389), closed.** A run of loads followed by stores of one value
+is not fused by the backend: it emits the loads and stores the term holds,
+and recognising the idiom is LLVM's (MemCpyOpt). A whole value the term
+copies as one is one `memcpy`. A local array given as a field held whole
+(`xs: Array(u32, 2100) = [6; 2100]; (.., a = xs)`) is not one copy in the
+term: the elaborator binds `read(Array(u32, 2100), xs.ref, ..)` first, a
+value of 2100 leaves in registers (lang.md 5), and the tuple stores it, so
+it stays 2100 loads and 2100 stores, as the term holds.
 
 **Given to others.** left.md:27 (`.ref` of a key two levels deep) is
 data's (#390), with its :28. The LUS7001 after a loop that exits by `else`
