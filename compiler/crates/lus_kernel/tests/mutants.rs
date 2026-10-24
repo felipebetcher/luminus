@@ -34,7 +34,7 @@ use lus_core::ids::{
 };
 use lus_core::integer::IntegerType;
 use lus_core::nat::BigUint;
-use lus_core::signature::{GlobalDecl, GlobalKind, Signature};
+use lus_core::signature::{GlobalKind, Signature};
 use lus_core::store::TermStore;
 use lus_core::term::{Binder, FixKind, Form, SOME_VALUE, SortClass, Term, Unfold, Written};
 use lus_core::testing::Builder;
@@ -127,9 +127,22 @@ enum Mutation {
     /// A proof of `Lex` from the larger pair to the smaller one, the order
     /// reversed (`lang.md` 2.8).
     LexReversed,
+    /// An atomic instruction given, at its call or through the keys that
+    /// pass its order on, an order it does not admit in place of the one
+    /// written (`lang.md` 2.15, 4.10).
+    OrderNotAdmitted,
+    /// A key given, at a call that runs, a variable bound by a function or a
+    /// loop in place of its closed term (`lang.md` 2.15).
+    KeyFromVariable,
+    /// A `const` that carries another value form than its term computes to
+    /// (`lang.md` 2.15).
+    ConstOtherValue,
+    /// The entry of a definition in the table of actions turned over (rule 6
+    /// of `lang.md` 1.3).
+    ActionFlipped,
 }
 
-const ALL: [Mutation; 29] = [
+const ALL: [Mutation; 33] = [
     Mutation::DropBranch,
     Mutation::OneToZero,
     Mutation::LetToZero,
@@ -159,6 +172,10 @@ const ALL: [Mutation; 29] = [
     Mutation::SizedOtherProof,
     Mutation::RetypeLarger,
     Mutation::LexReversed,
+    Mutation::OrderNotAdmitted,
+    Mutation::KeyFromVariable,
+    Mutation::ConstOtherValue,
+    Mutation::ActionFlipped,
 ];
 
 impl Mutation {
@@ -183,7 +200,11 @@ impl Mutation {
             | Mutation::PartSwapped
             | Mutation::SizedOtherProof
             | Mutation::RetypeLarger
-            | Mutation::LexReversed => Class::MustRefuse,
+            | Mutation::LexReversed
+            | Mutation::OrderNotAdmitted
+            | Mutation::KeyFromVariable
+            | Mutation::ConstOtherValue
+            | Mutation::ActionFlipped => Class::MustRefuse,
             Mutation::SwapArgs
             | Mutation::OtherBranchBody
             | Mutation::OtherCertificate
@@ -227,6 +248,10 @@ impl Mutation {
             Mutation::SizedOtherProof => "a list with another list's length",
             Mutation::RetypeLarger => "a retype past its size premise",
             Mutation::LexReversed => "a lexicographic order reversed",
+            Mutation::OrderNotAdmitted => "an order its instruction does not admit",
+            Mutation::KeyFromVariable => "a key given a variable",
+            Mutation::ConstOtherValue => "a `const` with another value form",
+            Mutation::ActionFlipped => "an entry of the table of actions turned",
         }
     }
 }
@@ -272,6 +297,9 @@ enum Edit {
     },
     /// Only the answers of the checker change, about what the node names.
     Info(Node, Box<dyn Fn(&mut CheckInfo) + Send + Sync>),
+    /// The entry of the global in the table of actions the signature
+    /// carries is turned over.
+    Action(GlobalId),
 }
 
 /// How the new node of a `Node` edit is made from the old one.
@@ -301,6 +329,14 @@ enum Make {
     RetypeLarger,
     /// A binding written `0`.
     LetGhost,
+    /// The order given at that argument replaced by the order that
+    /// constructor is, a value form.
+    ArgOrder(usize, CtorId),
+    /// The argument at that place replaced by a variable.
+    ArgVar(usize, Ix),
+    /// The value form of a `const` replaced by that constructor, or by the
+    /// next number where there is none.
+    ConstValue(Option<CtorId>),
 }
 
 /// One mutant: its kind and its edit.
@@ -785,6 +821,12 @@ struct Finder<'p> {
     sized: Vec<(usize, TermId, TermId)>,
     /// How many erased positions the walk stands inside.
     erased: usize,
+    /// For each binder of the definition itself, its first locals, whether
+    /// it is a key (`lang.md` 2.15).
+    keys: Vec<bool>,
+    /// For each binder in scope, the value a `let` bound it to, under the
+    /// binders before it.
+    defined: Vec<Option<TermId>>,
 }
 
 impl Finder<'_> {
@@ -813,6 +855,12 @@ impl Finder<'_> {
                 _ => None,
             };
             scope.extend(under.iter().copied());
+            self.defined.resize(base, None);
+            let value = match (node, slot) {
+                (Term::Let(id), Slot::LetBody) => store.let_data(id).map(|data| data.value),
+                _ => None,
+            };
+            self.defined.extend(under.iter().map(|_| value));
             self.took.resize(base, None);
             self.took.extend(under.iter().map(|_| None));
             if let Some(last) = self.took.last_mut()
@@ -828,6 +876,7 @@ impl Finder<'_> {
             self.erased -= usize::from(hidden);
             scope.truncate(base);
             self.took.truncate(base);
+            self.defined.truncate(base);
             self.sized.retain(|(depth, _, _)| *depth <= base);
         }
     }
@@ -909,7 +958,7 @@ impl Finder<'_> {
                         self.node(Mutation::SwapArgs, path, term, Make::SwapArgs(at - 1));
                     }
                 }
-                self.call(term, head, args, path);
+                self.call(term, head, args, path, scope);
             }
             Term::Form(id) => {
                 // A hypothesis of a branch is compared with the equation the
@@ -930,9 +979,8 @@ impl Finder<'_> {
                         .iter()
                         .rev()
                         .find(|(at, other, proof)| {
-                            let by = u32::try_from(depth - at).unwrap_or(u32::MAX);
                             open && !length_computes(self.program, *other)
-                                && !same_lifted(store, *other, list, by, 0)
+                                && !self.same_list((*other, *at), (list, depth))
                                 && liftable(store, *proof)
                         })
                         .map(|&(at, _, proof)| (at, proof));
@@ -945,6 +993,12 @@ impl Finder<'_> {
                 }
             }
             Term::Nat(_) => self.node(Mutation::NatSucc, path, term, Make::NatSucc),
+            Term::Const(_, value) => {
+                if let Some(other) = other_value_form(self.program, value) {
+                    let make = Make::ConstValue(other);
+                    self.node(Mutation::ConstOtherValue, path, term, make);
+                }
+            }
             Term::Lam(id, body) => {
                 let binders = store.telescope(id).unwrap_or(&[]).to_vec();
                 self.binders(term, path, &binders, |store, at| {
@@ -1096,6 +1150,49 @@ impl Finder<'_> {
 }
 
 impl Finder<'_> {
+    /// Whether two lists, each with the depth it stands at, are one list:
+    /// the same tree once each name a `let` bound is read as its value, and
+    /// a list given for an array as that list (`lang.md` 2.10).
+    fn same_list(&self, first: (TermId, usize), second: (TermId, usize)) -> bool {
+        let store = &self.program.store;
+        // Through the bindings, outward: a value stands at the depth of its
+        // binder.
+        let through = |(term, depth): (TermId, usize)| {
+            let (mut term, mut depth) = (term, depth);
+            loop {
+                let list = match store.term(term) {
+                    Some(Term::Form(id)) => match store.form(id) {
+                        Some(Form::Sized(list, _)) => Some(list),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(list) = list {
+                    term = list;
+                    continue;
+                }
+                let Some(Term::Var(ix)) = store.term(term) else {
+                    return (term, depth);
+                };
+                let Some(level) = depth.checked_sub(ix.0 as usize + 1) else {
+                    return (term, depth);
+                };
+                let Some(Some(value)) = self.defined.get(level).copied() else {
+                    return (term, depth);
+                };
+                (term, depth) = (value, level);
+            }
+        };
+        let (a, at_a) = through(first);
+        let (b, at_b) = through(second);
+        let by = |outer: usize, inner: usize| u32::try_from(inner - outer).unwrap_or(u32::MAX);
+        if at_a <= at_b {
+            same_lifted(store, a, b, by(at_a, at_b), 0)
+        } else {
+            same_lifted(store, b, a, by(at_b, at_a), 0)
+        }
+    }
+
     /// Whether the walk stands where the program runs: in the body of a
     /// definition that runs, neither erased nor tracked, and in no erased
     /// position of it (`lang.md` 1.2).
@@ -1149,9 +1246,17 @@ impl Finder<'_> {
         self.node(mutation, path, term, Make::Replace(old, by));
     }
 
-    /// The mutations of a call by what it calls: a part given to it, the
-    /// target type of a `retype`, and the order of a proof of `Lex`.
-    fn call(&mut self, term: TermId, head: TermId, args: &[TermId], path: &Path) {
+    /// The mutations of a call by what it calls: a part given to it, its
+    /// keys, the target type of a `retype`, and the order of a proof of
+    /// `Lex`.
+    fn call(
+        &mut self,
+        term: TermId,
+        head: TermId,
+        args: &[TermId],
+        path: &Path,
+        scope: &[Option<TermId>],
+    ) {
         let store = &self.program.store;
         let builtins = *self.program.signature.builtins();
         match store.term(head) {
@@ -1165,10 +1270,15 @@ impl Finder<'_> {
                 for (at, binder) in binders.iter().enumerate().take(args.len()) {
                     let is_part = matches!(store.term(binder.ty), Some(Term::TypeCon(id))
                         if Some(id) == builtins.part);
-                    if is_part {
+                    // Only a part written out is swapped: another part is
+                    // then another value. A part that computes, a sum of
+                    // two halves, may be the whole it would be swapped for.
+                    let written = lus_core::part::of_term(store, &builtins, args[at]).is_some();
+                    if is_part && written {
                         self.node(Mutation::PartSwapped, path, term, Make::PartArg(at));
                     }
                 }
+                self.keys_of_call(term, callee, &binders, args, path, scope);
             }
             Some(Term::Ctor(ctor))
                 if (Some(ctor) == builtins.lex_first || Some(ctor) == builtins.lex_second)
@@ -1179,6 +1289,171 @@ impl Finder<'_> {
             }
             _ => {}
         }
+    }
+}
+
+impl Finder<'_> {
+    /// The mutations of the keys a call gives where it runs (`lang.md` 2.15,
+    /// 4.10): an order that the instruction the key reaches does not admit,
+    /// and a variable in place of the closed term.
+    fn keys_of_call(
+        &mut self,
+        term: TermId,
+        callee: GlobalId,
+        binders: &[Binder],
+        args: &[TermId],
+        path: &Path,
+        scope: &[Option<TermId>],
+    ) {
+        let store = &self.program.store;
+        let keys: Vec<usize> = (0..binders.len().min(args.len()))
+            .filter(|at| binders[*at].key)
+            .collect();
+        for &at in &keys {
+            // An order is a value form, or a `const` that carries one.
+            let given = match store.term(args[at]) {
+                Some(Term::Const(_, value)) => store.term(value),
+                other => other,
+            };
+            if self.running()
+                && let Some(Term::Ctor(ctor)) = given
+                && let Some(outside) =
+                    order_refused_at(self.program, callee, at, &mut BTreeSet::new())
+                && ctor != outside
+            {
+                let make = Make::ArgOrder(at, outside);
+                self.node(Mutation::OrderNotAdmitted, path, term, make);
+            }
+            if self.running()
+                && closed(store, binders[at].ty)
+                && let Some(ix) = self.variable_of(binders[at].ty, scope)
+            {
+                let make = Make::ArgVar(at, ix);
+                self.node(Mutation::KeyFromVariable, path, term, make);
+            }
+        }
+    }
+
+    /// The innermost variable of the closed type `ty` that a function or a
+    /// loop bound, and not as a key: a value of the program that no
+    /// compile-time choice fixes.
+    fn variable_of(&self, ty: TermId, scope: &[Option<TermId>]) -> Option<Ix> {
+        let store = &self.program.store;
+        let depth = scope.len();
+        (0..depth).rev().find_map(|level| {
+            let mine = scope[level]?;
+            let key = self.keys.get(level).copied().unwrap_or(false);
+            let by_let = self.defined.get(level).copied().flatten().is_some();
+            (!key && !by_let && closed(store, mine) && same_tree(store, mine, ty))
+                .then(|| Ix((depth - 1 - level) as u32))
+        })
+    }
+}
+
+/// An order that the key at `at` of `callee` does not admit, when that key
+/// is the order of an atomic instruction, or is passed on in its body to a
+/// key that is, through any number of definitions (`lang.md` 2.15, 4.10).
+/// `seen` holds the keys already followed.
+fn order_refused_at(
+    program: &Program,
+    callee: GlobalId,
+    at: usize,
+    seen: &mut BTreeSet<(GlobalId, usize)>,
+) -> Option<CtorId> {
+    let binders = callee_binders(program, callee)?;
+    if !binders.get(at)?.key || !seen.insert((callee, at)) {
+        return None;
+    }
+    if let Some(list) = refused_orders(program.signature.builtins(), callee) {
+        let number = binders[..at].iter().filter(|binder| binder.key).count();
+        return list.get(number).copied().flatten();
+    }
+    let body = program.signature.global(callee)?.body?;
+    let level = u32::try_from(at).ok()?;
+    passed_on(program, body, 0, level, seen)
+}
+
+/// An order refused by a key that `term`, under `depth` binders, gives the
+/// variable at `level` to, as [`order_refused_at`] finds it.
+fn passed_on(
+    program: &Program,
+    term: TermId,
+    depth: u32,
+    level: u32,
+    seen: &mut BTreeSet<(GlobalId, usize)>,
+) -> Option<CtorId> {
+    let store = &program.store;
+    let node = store.term(term)?;
+    if let Term::App(head, args) = node
+        && let Some(Term::Global(callee)) = store.term(head)
+    {
+        for (at, &arg) in store.terms(args).iter().enumerate() {
+            let given = match store.term(arg) {
+                Some(Term::Const(_, value)) => store.term(value),
+                other => other,
+            };
+            let is_ours =
+                matches!(given, Some(Term::Var(ix)) if depth.checked_sub(ix.0 + 1) == Some(level));
+            if is_ours && let Some(order) = order_refused_at(program, callee, at, seen) {
+                return Some(order);
+            }
+        }
+    }
+    parts(store, node).into_iter().find_map(|(_, part, under)| {
+        let depth = depth + u32::try_from(under.len()).unwrap_or(u32::MAX);
+        passed_on(program, part, depth, level, seen)
+    })
+}
+
+/// For an atomic instruction of `lang.md` 4.10, an order each of its keys
+/// does not admit, in the order of its keys: `None` for a key that admits
+/// any. A load reads and admits no `.Release`, a store writes and admits no
+/// `.Acquire`, a fence admits no `.Relaxed`.
+fn refused_orders(
+    builtins: &lus_core::signature::Builtins,
+    callee: GlobalId,
+) -> Option<[Option<CtorId>; 2]> {
+    let at = builtins
+        .instructions
+        .iter()
+        .position(|one| *one == Some(callee))?;
+    // `load`, `store`, `compare_exchange` (`success`, then `failure`),
+    // `fetch_add`, `fetch_sub`, `fence`.
+    Some(match at {
+        0 => [builtins.release, None],
+        1 => [builtins.acquire, None],
+        2 => [None, builtins.release],
+        3 | 4 => [None, None],
+        _ => [builtins.relaxed, None],
+    })
+}
+
+/// Another value form of the type of `value`, a value form: another
+/// constructor with no field of a type with no parameter (`None` when it
+/// has none), or the next number (`Some(None)`).
+fn other_value_form(program: &Program, value: TermId) -> Option<Option<CtorId>> {
+    let store = &program.store;
+    match store.term(value)? {
+        Term::Nat(_) | Term::Integer(..) => Some(None),
+        Term::Ctor(ctor) => {
+            let signature = &program.signature;
+            let former = signature.type_con(signature.ctor(ctor)?.type_con)?;
+            if store.telescope_len(former.params) != 0 {
+                return None;
+            }
+            former
+                .ctors
+                .iter()
+                .copied()
+                .find(|other| {
+                    *other != ctor
+                        && signature
+                            .ctor(*other)
+                            .is_some_and(|decl| store.telescope_len(decl.fields) == 0)
+                })
+                .map(Some)
+        }
+        _ => None,
     }
 }
 
@@ -1420,6 +1695,21 @@ fn same_lifted(store: &TermStore, outer: TermId, inner: TermId, by: u32, under: 
     let (Some(a), Some(b)) = (store.term(outer), store.term(inner)) else {
         return false;
     };
+    // A list given for an array is that list, of its length (`lang.md`
+    // 2.10), on either side.
+    let sized = |term: Term| match term {
+        Term::Form(id) => match store.form(id) {
+            Some(Form::Sized(list, _)) => Some(list),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(list) = sized(a) {
+        return same_lifted(store, list, inner, by, under);
+    }
+    if let Some(list) = sized(b) {
+        return same_lifted(store, outer, list, by, under);
+    }
     let shallow = match (a, b) {
         (Term::Var(x), Term::Var(y)) => {
             return if x.0 >= under {
@@ -1429,12 +1719,7 @@ fn same_lifted(store: &TermStore, outer: TermId, inner: TermId, by: u32, under: 
             };
         }
         (Term::Decided(x), Term::Decided(y)) => x == y,
-        (Term::Form(x), Term::Form(y)) => match (store.form(x), store.form(y)) {
-            (Some(Form::Sized(l, _)), Some(Form::Sized(m, _))) => {
-                return same_lifted(store, l, m, by, under);
-            }
-            _ => x == y,
-        },
+        (Term::Form(x), Term::Form(y)) => x == y,
         (Term::Proj(_, x, _), Term::Proj(_, y, _)) => x == y,
         (Term::Global(x), Term::Global(y)) => x == y,
         (Term::TypeCon(x), Term::TypeCon(y)) => x == y,
@@ -1641,6 +1926,8 @@ fn mutants(program: &Program) -> Vec<Mutant> {
             retaken: BTreeSet::new(),
             sized: Vec::new(),
             erased: 0,
+            keys: own_keys(store, body),
+            defined: Vec::new(),
         };
         finder.walk(body, &mut Vec::new(), &mut Vec::new());
         out.extend(finder.out);
@@ -1654,6 +1941,24 @@ fn mutants(program: &Program) -> Vec<Mutant> {
                     Node::Global(global),
                     Box::new(move |info| info.may_not_end[index] = false),
                 ),
+            });
+        }
+    }
+    // The entry of the table of actions turned over (rule 6 of `lang.md`
+    // 1.3): an action called none, and a definition that runs or is
+    // tracked called one. An erased definition is never an action, and its
+    // entry is not asked.
+    for &global in &program.targets {
+        let index = global.index() as usize;
+        let erased = program.info.erased.get(index) == Some(&lus_core::check::Kind::Erased);
+        let has_body = program
+            .signature
+            .global(global)
+            .is_some_and(|decl| decl.body.is_some());
+        if has_body && (program.signature.is_action(global) || !erased) {
+            out.push(Mutant {
+                mutation: Mutation::ActionFlipped,
+                edit: Edit::Action(global),
             });
         }
     }
@@ -1672,6 +1977,21 @@ fn mutants(program: &Program) -> Vec<Mutant> {
         }
     }
     out
+}
+
+/// For each binder of a definition whose body is `body`, whether it is a
+/// key. Keys stand on the binders of a definition at the top level only
+/// (`lang.md` 2.15), the first locals of its body.
+fn own_keys(store: &TermStore, body: TermId) -> Vec<bool> {
+    let telescope = match store.term(body) {
+        Some(Term::Lam(id, _)) => Some(id),
+        Some(Term::Fix(id)) => store.fix_data(id).map(|data| data.telescope),
+        _ => None,
+    };
+    telescope
+        .and_then(|id| store.telescope(id))
+        .map(|binders| binders.iter().map(|binder| binder.key).collect())
+        .unwrap_or_default()
 }
 
 /// True when an opaque local function or loop stands in `term`.
@@ -2221,13 +2541,36 @@ fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> 
             list[1] = store.add(Term::Array(list[1], two), origin);
             Term::App(head, store.add_terms(&list))
         }
+        (Term::App(head, args), Make::ArgOrder(at, order)) => {
+            let mut list = store.terms(args).to_vec();
+            list[at] = store.add(Term::Ctor(order), origin);
+            Term::App(head, store.add_terms(&list))
+        }
+        (Term::App(head, args), Make::ArgVar(at, ix)) => {
+            let mut list = store.terms(args).to_vec();
+            list[at] = store.add(Term::Var(ix), origin);
+            Term::App(head, store.add_terms(&list))
+        }
+        (Term::Const(written, value), Make::ConstValue(other)) => {
+            let other = match (other, store.term(value)) {
+                (Some(ctor), _) => Term::Ctor(ctor),
+                (None, Some(Term::Nat(id))) => {
+                    let next = store.nat(id).cloned().unwrap_or_default() + 1u32;
+                    Term::Nat(store.add_nat(next))
+                }
+                // The lowest bit turned: another number of the same width.
+                (None, Some(Term::Integer(ty, bits))) => Term::Integer(ty, bits ^ 1),
+                (None, other) => panic!("no number in the value form {other:?}"),
+            };
+            Term::Const(written, store.add(other, origin))
+        }
         (node, make) => panic!("{make:?} does not apply to {node:?}"),
     };
     store.add(term, origin)
 }
 
-/// A part that is not `part`: the half where `part` is the whole, and the
-/// whole otherwise (`lang.md` 2.10).
+/// A part that is not `part`, a part written out: the half where `part` is
+/// the whole, and the whole otherwise (`lang.md` 2.10).
 fn other_part(store: &mut TermStore, part: TermId, origin: lus_core::ids::Origin) -> TermId {
     let builtins = SIGNATURE.with(|signature| {
         signature
@@ -2239,51 +2582,32 @@ fn other_part(store: &mut TermStore, part: TermId, origin: lus_core::ids::Origin
     let one = BigUint::from(1u8);
     let whole = lus_core::part::literal(store, &builtins, &one, &one, origin)
         .unwrap_or_else(|| panic!("the library has no `Part`"));
-    if !same_term(store, whole, part) {
+    if lus_core::part::of_term(store, &builtins, part) != Some((one.clone(), one.clone())) {
         return whole;
     }
     lus_core::part::literal(store, &builtins, &one, &BigUint::from(2u8), origin)
         .unwrap_or_else(|| panic!("the library has no `Part`"))
 }
 
-/// The signature with the body of one global replaced.
+/// The signature with the body of one global replaced. It is a copy, so
+/// every table the checker made of the program stays as it was.
 fn with_body(signature: &Signature, global: GlobalId, body: TermId) -> Signature {
-    let mut out = Signature::new();
-    for index in 0..signature.global_count() {
-        let id = GlobalId::new(index);
-        let Some(decl) = signature.global(id) else {
-            continue;
-        };
-        let mut decl: GlobalDecl = *decl;
-        if id == global {
-            decl.body = Some(body);
-        }
-        let added = out.add_global(decl);
-        // What the signature says of the global beside its declaration.
-        if signature.is_ghost(id) {
-            let _ = out.set_ghost(added);
-        }
-        if signature.runs_in_checker(id) {
-            let _ = out.set_runs_in_checker(added);
-        }
-        if signature.is_action(id) {
-            let _ = out.set_action(added);
-        }
+    let mut out = signature.clone();
+    out.replace_global_body(global, body)
+        .unwrap_or_else(|error| panic!("cannot replace the body of {global:?}: {error}"));
+    out
+}
+
+/// The signature with the entry of one global in the table of actions
+/// turned over.
+fn with_action_turned(signature: &Signature, global: GlobalId) -> Signature {
+    let mut out = signature.clone();
+    if out.is_action(global) {
+        out.unset_action(global);
+    } else {
+        out.set_action(global)
+            .unwrap_or_else(|error| panic!("cannot make {global:?} an action: {error}"));
     }
-    for (id, cell) in signature.statics() {
-        let _ = out.set_static(id, *cell);
-    }
-    for index in 0..signature.type_con_count() {
-        if let Some(decl) = signature.type_con(TypeConId::new(index)) {
-            out.add_type_con(decl.clone());
-        }
-    }
-    for index in 0..signature.ctor_count() {
-        if let Some(decl) = signature.ctor(CtorId::new(index)) {
-            let _ = out.add_ctor(*decl);
-        }
-    }
-    *out.builtins_mut() = *signature.builtins();
     out
 }
 
@@ -2342,6 +2666,15 @@ fn judge(program: &Program, store: &mut TermStore, mutant: &Mutant) -> Verdict {
                 Verdict::Convertible
             }
         }
+        Edit::Action(global) => {
+            let signature = with_action_turned(&program.signature, *global);
+            let asked = (&*store, &signature, &info);
+            if refused(program, asked, Node::Global(*global), mutant.mutation) {
+                Verdict::Refused
+            } else {
+                Verdict::Convertible
+            }
+        }
         Edit::Node {
             global,
             path,
@@ -2385,7 +2718,7 @@ type Judged = (Vec<[usize; 3]>, Vec<String>);
 /// What a mutant changes: a global, or a type former.
 fn changed(mutant: &Mutant) -> Node {
     match &mutant.edit {
-        Edit::Node { global, .. } => Node::Global(*global),
+        Edit::Node { global, .. } | Edit::Action(global) => Node::Global(*global),
         Edit::Info(node, _) => *node,
     }
 }
@@ -2457,6 +2790,7 @@ fn judge_run(
                     format!("{global:?} at {origin:?}")
                 }
                 Edit::Info(..) => "a table".to_string(),
+                Edit::Action(global) => format!("the table of actions at {global:?}"),
             };
             failures.push(format!(
                 "{}: {} in {paths:?}, {place}",
@@ -2534,7 +2868,7 @@ fn table((counts, _): &Judged) -> String {
 
 /// The mutations that break a rule and that the corpus has a place for, so
 /// each is made there.
-const MADE: [Mutation; 11] = [
+const MADE: [Mutation; 15] = [
     Mutation::DropBranch,
     Mutation::LetToZero,
     Mutation::LoopToZero,
@@ -2546,6 +2880,10 @@ const MADE: [Mutation; 11] = [
     Mutation::SizedOtherProof,
     Mutation::RetypeLarger,
     Mutation::LexReversed,
+    Mutation::OrderNotAdmitted,
+    Mutation::KeyFromVariable,
+    Mutation::ConstOtherValue,
+    Mutation::ActionFlipped,
 ];
 
 /// Every mutation that breaks a rule, made once in each global and type
