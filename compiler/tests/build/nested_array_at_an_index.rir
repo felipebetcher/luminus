@@ -1,0 +1,98 @@
+variant Dec { Yes; No; }
+variant u64_checked { value(i64); overflow; }
+variant Result_i64 { Ok(i64); Error; }
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = const 1
+    v1 = const 2
+    v2 = const 3
+    v3 = const 4
+    v4 = slot [[i64; 2]; 2]
+    v5 = const 0
+    v6 = elemaddr inbounds v4, [i64; 2], v5
+    v7 = const 0
+    v8 = elemaddr inbounds v6, i64, v7
+    store v8, v0
+    v9 = const 0
+    v10 = elemaddr inbounds v4, [i64; 2], v9
+    v11 = const 1
+    v12 = elemaddr inbounds v10, i64, v11
+    store v12, v1
+    v13 = const 1
+    v14 = elemaddr inbounds v4, [i64; 2], v13
+    v15 = const 0
+    v16 = elemaddr inbounds v14, i64, v15
+    store v16, v2
+    v17 = const 1
+    v18 = elemaddr inbounds v4, [i64; 2], v17
+    v19 = const 1
+    v20 = elemaddr inbounds v18, i64, v19
+    store v20, v3
+    v21 = const 0
+    v22 = const 0
+    jump b1(v21, v22)
+b1(v23: i64, v24: i64):
+    v25 = const 2
+    v26 = compare ult i64 v23, v25 : Dec
+    switch v26 { Yes => b2, No => b3 }
+b2():
+    v27 = elemaddr inbounds v4, [i64; 2], v23
+    v28 = const 1
+    v29 = elemaddr inbounds v27, i64, v28
+    v30 = load v29 : i64
+    v31 = checked add i64 v24, v30 : u64_checked
+    switch v31 { value => b4, overflow => b5 }
+b3():
+    jump b14(v24)
+b4(v32: i64):
+    v34 = make Result_i64.Ok(v32)
+    jump b6(v34)
+b5():
+    v35 = make Result_i64.Error()
+    jump b6(v35)
+b6(v33: Result_i64):
+    switch v33 { Ok => b7, Error => b8 }
+b7(v36: i64):
+    v37 = elemaddr inbounds v4, [i64; 2], v23
+    v38 = const 0
+    v39 = elemaddr inbounds v37, i64, v38
+    v40 = load v39 : i64
+    v41 = const 1
+    v42 = elemaddr inbounds v37, i64, v41
+    v43 = load v42 : i64
+    v44 = slot [i64; 2]
+    v45 = const 0
+    v46 = elemaddr inbounds v44, i64, v45
+    store v46, v40
+    v47 = const 1
+    v48 = elemaddr inbounds v44, i64, v47
+    store v48, v43
+    v49 = const 0
+    v50 = elemaddr inbounds v44, i64, v49
+    v51 = load v50 : i64
+    v52 = checked add i64 v36, v51 : u64_checked
+    switch v52 { value => b9, overflow => b10 }
+b8():
+    jump b14(v24)
+b9(v53: i64):
+    v55 = make Result_i64.Ok(v53)
+    jump b11(v55)
+b10():
+    v56 = make Result_i64.Error()
+    jump b11(v56)
+b11(v54: Result_i64):
+    switch v54 { Ok => b12, Error => b13 }
+b12(v57: i64):
+    v58 = const 1
+    v59 = int addnuw i64 v23, v58
+    jump b1(v59, v57)
+b13():
+    jump b14(v36)
+b14(v60: i64):
+    callsymbol exit(v60)
+    unreachable
+}
+
+main = main_dmain

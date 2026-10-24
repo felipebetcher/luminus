@@ -248,11 +248,20 @@ pub fn runs_an_action(
         Term::Fix(id) => loop_acts_by_type(cx, env, &|at| env.type_at(at).cloned(), id)?,
         // A call through a parameter or a field of one is a mention of an
         // action when the type of its callee takes or gives a value used
-        // once (rule 6 of `lang.md` 1.3). A variable held at `0` stands in
-        // no position that runs, so no call through one is read here.
+        // once (rule 6 of `lang.md` 1.3). A value of a type of class `0`, an
+        // erased or a tracked function, is held at `0`: nothing runs
+        // through it, and the call is no mention.
         Term::App(fun, _) if matches!(store.term(fun), Some(Term::Var(_) | Term::Proj(..))) => {
             let callee = force_at(cx, eval_at(cx, env, fun, next)?, next)?;
-            callee_acts(cx, env, &callee, next)?
+            match path_type(cx, env, &callee, next)? {
+                Some(ty) => {
+                    let lookup = |at: Lvl| env.type_at(at).cloned();
+                    let locals = class::Locals::Lookup(env.level(), &lookup);
+                    class_of(cx, locals, &ty)? != Class4::Zero
+                        && acts_by_type(cx, env.level(), &lookup, &ty)?
+                }
+                None => false,
+            }
         }
         _ => false,
     };
