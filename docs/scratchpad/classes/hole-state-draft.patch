@@ -1,0 +1,2319 @@
+diff --git a/compiler/crates/lus_core/src/eval.rs b/compiler/crates/lus_core/src/eval.rs
+index fb17e815..3907915f 100644
+--- a/compiler/crates/lus_core/src/eval.rs
++++ b/compiler/crates/lus_core/src/eval.rs
+@@ -221,6 +221,35 @@ impl Cx {
+         });
+     }
+ 
++    /// A number no push has taken and none will: the one a definition made
++    /// once and put in force again and again carries each time, through
++    /// [`Cx::push_numbered_def`].
++    pub fn fresh_def_number(&self) -> u64 {
++        let number = self.next_number.get();
++        self.next_number.set(number.saturating_add(1));
++        number
++    }
++
++    /// Gives a variable a definition, with a number [`Cx::fresh_def_number`]
++    /// gave for this very definition: the same level and the same value
++    /// every time it is pushed, as a saved stack put back by
++    /// [`Cx::swap_defs`] carries its numbers. A [`DefStamp`] then still names
++    /// one definition.
++    pub fn push_numbered_def(&mut self, level: Lvl, value: Value, number: u64) {
++        self.defs.push(Def {
++            level,
++            value,
++            number,
++        });
++    }
++
++    /// The number of the innermost definition of a variable, when one is in
++    /// force.
++    pub fn def_number(&self, level: Lvl) -> Option<u64> {
++        let found = self.defs.iter().rev().find(|def| def.level == level)?;
++        Some(found.number)
++    }
++
+     /// Takes the innermost local definition back off.
+     pub fn pop_def(&mut self) -> bool {
+         self.defs.pop().is_some()
+diff --git a/compiler/crates/lus_decide/src/closure.rs b/compiler/crates/lus_decide/src/closure.rs
+index 9e73bcf2..a6322b19 100644
+--- a/compiler/crates/lus_decide/src/closure.rs
++++ b/compiler/crates/lus_decide/src/closure.rs
+@@ -19,6 +19,16 @@
+ //! Oliveras: one proof edge per merge, re-rooted so that the edge joins the two
+ //! nodes the caller named, and an `explain` that walks to the nearest common
+ //! ancestor. Nothing here is trusted: what it produces is read again as a term.
++//!
++//! A closure can be taken back to a point it passed, as the union-find of an
++//! SMT solver is when it backtracks: [`Closure::mark`] starts a trail of
++//! every write, and [`Closure::rewind`] undoes the writes since a mark, the
++//! newest first. What is left is the closure as it stood at the mark, node
++//! for node and edge for edge, so whatever is asked of it after gives what
++//! the same calls give on a closure that never went past the mark. The
++//! union-find has no path compression for that reason: with union by size a
++//! walk to the root is no longer than the logarithm of the size of the
++//! class, and a find that writes nothing leaves nothing to undo.
+ 
+ use std::collections::{BTreeMap, BTreeSet};
+ 
+@@ -165,6 +175,41 @@ pub struct Closure {
+     generation: u64,
+     /// Whether a node was ever turned down, on the way in or in a merge.
+     refused: bool,
++    /// Every write since the first mark, as what undoes it. Empty and unused
++    /// until [`Closure::mark`] is called.
++    trail: Vec<Undo>,
++    /// Whether the writes are written down: set by the first mark.
++    trailing: bool,
++}
++
++/// A point a [`Closure`] passed, which [`Closure::rewind`] takes it back to.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub struct Mark(usize);
++
++/// One write of a closure, as what undoes it.
++#[derive(Clone)]
++enum Undo {
++    /// The last node was made: every list loses its last entry, and its shape
++    /// is no longer interned.
++    Node,
++    /// The parent of a node was this.
++    Parent(u32, u32),
++    /// The size of a class was this.
++    Size(u32, u32),
++    /// The proof edge of a node was this.
++    Proof(u32, Option<Edge>),
++    /// An application was added to the end of the uses of a class.
++    Used(u32),
++    /// The uses of a class were these, before they were moved away.
++    Moved(u32, Vec<u32>),
++    /// A signature was filed, where none was.
++    Filed(Signature),
++    /// A signature that this application owned was taken away.
++    Unfiled(Signature, u32),
++    /// An application was filed under this signature before.
++    SignatureOf(u32, Option<Signature>),
++    /// The closure had turned nothing down.
++    Refused,
+ }
+ 
+ impl Closure {
+@@ -205,11 +250,11 @@ impl Closure {
+         if let Shape::Apply { fun, arg, .. } = shape
+             && (!self.is_node(fun) || !self.is_node(arg))
+         {
+-            self.refused = true;
++            self.refuse();
+             return Node::NONE;
+         }
+         if self.shapes.len() >= MAX_NODES as usize {
+-            self.refused = true;
++            self.refuse();
+             return Node::NONE;
+         }
+         let new = self.shapes.len() as u32;
+@@ -221,6 +266,7 @@ impl Closure {
+         self.uses.push(Vec::new());
+         self.sig_of.push(None);
+         self.mark.push(0);
++        self.write(Undo::Node);
+         if let Shape::Apply {
+             fun,
+             arg,
+@@ -251,7 +297,7 @@ impl Closure {
+     /// opens. Nodes that are equal already are left as they are.
+     pub fn merge(&mut self, a: Node, b: Node, why: Reason) {
+         if !self.is_node(a) || !self.is_node(b) {
+-            self.refused = true;
++            self.refuse();
+             return;
+         }
+         if self.find(a.0) == self.find(b.0) {
+@@ -365,29 +411,142 @@ impl Closure {
+         Some(steps)
+     }
+ 
+-    // ---- the union-find ------------------------------------------------------
++    // ---- the trail -----------------------------------------------------------
++
++    /// The point the closure stands at now. From here on every write is
++    /// written down, so that [`Closure::rewind`] can take the closure back
++    /// here.
++    pub fn mark(&mut self) -> Mark {
++        self.trailing = true;
++        Mark(self.trail.len())
++    }
+ 
+-    /// The representative of a node, halving the path on the way up.
+-    fn find(&mut self, mut node: u32) -> u32 {
+-        loop {
+-            let up = match self.parent.get(node as usize) {
+-                Some(&up) => up,
+-                None => return node,
++    /// Takes the closure back to a mark: every node made since is gone, and
++    /// every class, edge and signature is as it was there. A mark the
++    /// closure has gone back past already changes nothing.
++    pub fn rewind(&mut self, mark: Mark) {
++        while self.trail.len() > mark.0 {
++            let Some(undo) = self.trail.pop() else {
++                break;
+             };
+-            if up == node {
+-                return node;
++            self.undo(undo);
++        }
++    }
++
++    /// A copy of the closure as it stands, with no trail: it answers what
++    /// this one answers, and cannot be taken back past where it starts.
++    pub fn untrailed(&self) -> Closure {
++        Closure {
++            shapes: self.shapes.clone(),
++            interned: self.interned.clone(),
++            parent: self.parent.clone(),
++            size: self.size.clone(),
++            proof: self.proof.clone(),
++            uses: self.uses.clone(),
++            signature: self.signature.clone(),
++            sig_of: self.sig_of.clone(),
++            pending: self.pending.clone(),
++            mark: self.mark.clone(),
++            generation: self.generation,
++            refused: self.refused,
++            trail: Vec::new(),
++            trailing: false,
++        }
++    }
++
++    /// Writes one undo down, while the closure keeps a trail.
++    fn write(&mut self, undo: Undo) {
++        if self.trailing {
++            self.trail.push(undo);
++        }
++    }
++
++    /// Notes that a node was turned down.
++    fn refuse(&mut self) {
++        if !self.refused {
++            self.refused = true;
++            self.write(Undo::Refused);
++        }
++    }
++
++    /// Writes a proof edge, and what was there before.
++    fn set_proof(&mut self, node: u32, edge: Option<Edge>) {
++        if let Some(slot) = self.proof.get_mut(node as usize) {
++            let was = std::mem::replace(slot, edge);
++            self.write(Undo::Proof(node, was));
++        }
++    }
++
++    /// Undoes one write.
++    fn undo(&mut self, undo: Undo) {
++        match undo {
++            Undo::Node => {
++                if let Some(shape) = self.shapes.pop() {
++                    self.interned.remove(&shape);
++                }
++                self.parent.pop();
++                self.size.pop();
++                self.proof.pop();
++                self.uses.pop();
++                self.sig_of.pop();
++                self.mark.pop();
+             }
+-            let over = match self.parent.get(up as usize) {
+-                Some(&over) => over,
+-                None => up,
+-            };
+-            if let Some(slot) = self.parent.get_mut(node as usize) {
+-                *slot = over;
++            Undo::Parent(node, was) => {
++                if let Some(slot) = self.parent.get_mut(node as usize) {
++                    *slot = was;
++                }
++            }
++            Undo::Size(node, was) => {
++                if let Some(slot) = self.size.get_mut(node as usize) {
++                    *slot = was;
++                }
++            }
++            Undo::Proof(node, was) => {
++                if let Some(slot) = self.proof.get_mut(node as usize) {
++                    *slot = was;
++                }
++            }
++            Undo::Used(rep) => {
++                if let Some(list) = self.uses.get_mut(rep as usize) {
++                    list.pop();
++                }
++            }
++            Undo::Moved(rep, was) => {
++                if let Some(slot) = self.uses.get_mut(rep as usize) {
++                    *slot = was;
++                }
++            }
++            Undo::Filed(sig) => {
++                self.signature.remove(&sig);
+             }
+-            node = over;
++            Undo::Unfiled(sig, owner) => {
++                self.signature.insert(sig, owner);
++            }
++            Undo::SignatureOf(node, was) => {
++                if let Some(slot) = self.sig_of.get_mut(node as usize) {
++                    *slot = was;
++                }
++            }
++            Undo::Refused => self.refused = false,
+         }
+     }
+ 
++    // ---- the union-find ------------------------------------------------------
++
++    /// The representative of a node. Nothing is written on the way up, so a
++    /// rewind has nothing to undo here (see the module doc).
++    fn find(&self, mut node: u32) -> u32 {
++        // Union by size keeps every walk short, and no walk is longer than
++        // the table.
++        for _ in 0..=self.parent.len() {
++            match self.parent.get(node as usize) {
++                Some(&up) if up != node => node = up,
++                _ => return node,
++            }
++        }
++        node
++    }
++
+     /// Runs every merge that waits, including the ones those merges open.
+     fn run_pending(&mut self) {
+         while let Some((left, right, just)) = self.pending.pop() {
+@@ -412,15 +571,15 @@ impl Closure {
+         // total work of all the merges at n log n: a node is on the smaller
+         // side, and so is walked again, at most log n times.
+         self.reroot(small_end);
+-        if let Some(slot) = self.proof.get_mut(small_end as usize) {
+-            *slot = Some(Edge { to: big_end, just });
+-        }
++        self.set_proof(small_end, Some(Edge { to: big_end, just }));
+         if let Some(slot) = self.parent.get_mut(small as usize) {
+-            *slot = big;
++            let was = std::mem::replace(slot, big);
++            self.write(Undo::Parent(small, was));
+         }
+         let grown = self.class_size(big).saturating_add(self.class_size(small));
+         if let Some(slot) = self.size.get_mut(big as usize) {
+-            *slot = grown;
++            let was = std::mem::replace(slot, grown);
++            self.write(Undo::Size(big, was));
+         }
+         // Every application whose `fun` or `arg` was in the smaller class has a
+         // new signature, and two that now agree are congruent.
+@@ -428,6 +587,9 @@ impl Closure {
+             Some(list) => std::mem::take(list),
+             None => Vec::new(),
+         };
++        if self.trailing {
++            self.trail.push(Undo::Moved(small, moved.clone()));
++        }
+         for user in moved {
+             if let Some(key) = self.key(user) {
+                 self.file(user, key);
+@@ -445,13 +607,14 @@ impl Closure {
+     fn add_use(&mut self, rep: u32, user: u32) {
+         if let Some(list) = self.uses.get_mut(rep as usize) {
+             list.push(user);
++            self.write(Undo::Used(rep));
+         }
+     }
+ 
+     /// What an application is filed under now, or `None` for an atom. At a
+     /// position something depends on the argument stands for itself, so two
+     /// calls agree there only when they carry the same one (`lang.md` 3.2).
+-    fn key(&mut self, node: u32) -> Option<Signature> {
++    fn key(&self, node: u32) -> Option<Signature> {
+         let (fun, arg, congruent) = match self.shapes.get(node as usize).copied() {
+             Some(Shape::Apply {
+                 fun,
+@@ -480,13 +643,16 @@ impl Closure {
+             && self.signature.get(&old) == Some(&user)
+         {
+             self.signature.remove(&old);
++            self.write(Undo::Unfiled(old, user));
+         }
+         if let Some(slot) = self.sig_of.get_mut(user as usize) {
+-            *slot = Some(sig);
++            let was = slot.replace(sig);
++            self.write(Undo::SignatureOf(user, was));
+         }
+         match self.signature.get(&sig).copied() {
+             None => {
+                 self.signature.insert(sig, user);
++                self.write(Undo::Filed(sig));
+             }
+             Some(other) => {
+                 if other != user {
+@@ -507,13 +673,12 @@ impl Closure {
+         // A walk up a tree is never longer than the number of nodes.
+         for _ in 0..=self.shapes.len() {
+             let above = match self.proof.get_mut(at as usize) {
+-                Some(slot) => {
+-                    let above = slot.take();
+-                    *slot = carry;
+-                    above
+-                }
++                Some(slot) => std::mem::replace(slot, carry),
+                 None => return,
+             };
++            if self.trailing {
++                self.trail.push(Undo::Proof(at, above));
++            }
+             match above {
+                 None => return,
+                 Some(edge) => {
+diff --git a/compiler/crates/lus_decide/src/proof.rs b/compiler/crates/lus_decide/src/proof.rs
+index 14022d1f..605e1657 100644
+--- a/compiler/crates/lus_decide/src/proof.rs
++++ b/compiler/crates/lus_decide/src/proof.rs
+@@ -164,6 +164,22 @@ pub struct Terms {
+     /// what it computes to. One table is read one way throughout, so that two
+     /// values of one run are never cut at different places.
+     folded: bool,
++    /// The nodes whose slot in `known` was written since the first mark, so
++    /// that [`Terms::rewind`] can empty them again.
++    recorded: Vec<u32>,
++    /// Whether those writes are written down: set by the first mark.
++    trailing: bool,
++}
++
++/// A point a [`Terms`] table passed, which [`Terms::rewind`] takes it back
++/// to, as [`crate::closure::Mark`] does for the closure the table is read
++/// with.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub struct TermsMark {
++    depth: Option<Lvl>,
++    known: usize,
++    leaves: usize,
++    recorded: usize,
+ }
+ 
+ impl Terms {
+@@ -213,6 +229,65 @@ impl Terms {
+         self.known.get(node.0 as usize)?.as_ref()
+     }
+ 
++    /// The point the table stands at now. From here on what it writes is
++    /// written down, so that [`Terms::rewind`] can take it back here.
++    pub fn mark(&mut self) -> TermsMark {
++        self.trailing = true;
++        TermsMark {
++            depth: self.depth,
++            known: self.known.len(),
++            leaves: self.leaves.len(),
++            recorded: self.recorded.len(),
++        }
++    }
++
++    /// Takes the table back to a mark: every head numbered since and every
++    /// node written down since is gone, so the table is the one it was
++    /// there. A mark the table has gone back past already changes nothing.
++    pub fn rewind(&mut self, mark: TermsMark) {
++        while self.recorded.len() > mark.recorded {
++            let Some(at) = self.recorded.pop() else {
++                break;
++            };
++            if let Some(slot) = self.known.get_mut(at as usize) {
++                *slot = None;
++            }
++        }
++        if self.known.len() > mark.known {
++            self.known.truncate(mark.known);
++        }
++        while self.leaves.len() > mark.leaves {
++            let Some(leaf) = self.leaves.pop() else {
++                break;
++            };
++            // Only a head with a value is filed in the index, last in its
++            // bucket.
++            if leaf.value.is_some()
++                && let Some(numbers) = self.index.get_mut(&leaf.key)
++            {
++                numbers.pop();
++                if numbers.is_empty() {
++                    self.index.remove(&leaf.key);
++                }
++            }
++        }
++        self.depth = mark.depth;
++    }
++
++    /// A copy of the table as it stands, with nothing written down for a
++    /// rewind, as [`crate::closure::Closure::untrailed`] is.
++    pub fn untrailed(&self) -> Terms {
++        Terms {
++            depth: self.depth,
++            known: self.known.clone(),
++            leaves: self.leaves.clone(),
++            index: self.index.clone(),
++            folded: self.folded,
++            recorded: Vec::new(),
++            trailing: false,
++        }
++    }
++
+     /// Whether congruence may be taken at argument `at` of the head numbered
+     /// `leaf` (`lang.md` 3.2). A position the table says nothing about is one
+     /// that something may depend on, so the answer is no.
+@@ -357,6 +432,9 @@ impl Terms {
+             && slot.is_none()
+         {
+             *slot = Some(known);
++            if self.trailing {
++                self.recorded.push(node.0);
++            }
+         }
+     }
+ }
+diff --git a/compiler/crates/lus_decide/tests/closure.rs b/compiler/crates/lus_decide/tests/closure.rs
+index 5b2093d3..5088c945 100644
+--- a/compiler/crates/lus_decide/tests/closure.rs
++++ b/compiler/crates/lus_decide/tests/closure.rs
+@@ -976,3 +976,96 @@ fn asking_what_is_equal_in_between_changes_no_later_answer() {
+         every_explanation(&mut along_the_way)
+     );
+ }
++
++// ---- taken back to a mark ----------------------------------------------------
++
++/// Some calls from a generator: merges and applications over the table as
++/// it stands, and, with `stray`, now and then a merge over a node that is
++/// not of the table. The merges give the reasons from `first` on.
++fn play(closure: &mut Closure, rolls: &mut Rolls, (first, calls): (u32, u32), stray: bool) {
++    for nth in first..first + calls {
++        let count = closure.count();
++        match rolls.next(4) {
++            0 if stray => closure.merge(Node(count + 3), Node(0), Reason::Hypothesis(nth)),
++            0 | 1 => {
++                let left = Node(rolls.next(count));
++                let right = Node(rolls.next(count));
++                closure.merge(left, right, Reason::Hypothesis(nth));
++            }
++            _ => {
++                let fun = Node(rolls.next(count));
++                let arg = Node(rolls.next(count));
++                if rolls.next(4) == 0 {
++                    apply_dependent(closure, fun, arg);
++                } else {
++                    apply(closure, fun, arg);
++                }
++            }
++        }
++    }
++}
++
++/// A closure with a few atoms in it.
++fn atoms(count: u32) -> Closure {
++    let mut closure = Closure::new();
++    for name in 0..count {
++        atom(&mut closure, name);
++    }
++    closure
++}
++
++#[test]
++fn a_closure_taken_back_to_a_mark_goes_on_as_one_that_never_left_it() {
++    for seed in 0..60_u64 {
++        let mut straight = atoms(6);
++        let mut rolls = Rolls { state: seed };
++        play(&mut straight, &mut rolls, (0, 50), false);
++
++        let mut back = atoms(6);
++        let mut rolls = Rolls { state: seed };
++        play(&mut back, &mut rolls, (0, 20), false);
++        let mark = back.mark();
++        // A detour of its own, undone twice over: each rewind leaves what
++        // the mark saw.
++        for detour in 0..2_u64 {
++            let mut other = Rolls {
++                state: seed.wrapping_mul(31).wrapping_add(detour),
++            };
++            play(&mut back, &mut other, (100, 40), true);
++            back.rewind(mark);
++        }
++        assert!(!back.refused(), "seed {seed}: a rewind keeps a refusal");
++        play(&mut back, &mut rolls, (20, 30), false);
++
++        assert_eq!(straight.count(), back.count(), "seed {seed}");
++        assert_eq!(
++            every_explanation(&mut straight),
++            every_explanation(&mut back),
++            "seed {seed}: the closure taken back answers otherwise"
++        );
++    }
++}
++
++#[test]
++fn marks_nest_and_each_rewind_takes_back_its_own_part() {
++    for seed in 0..40_u64 {
++        let mut rolls = Rolls { state: seed };
++        let mut closure = atoms(5);
++        let mut marks = Vec::new();
++        let mut states = Vec::new();
++        for _ in 0..4 {
++            marks.push(closure.mark());
++            let mut copy = closure.clone();
++            states.push((copy.count(), every_explanation(&mut copy)));
++            play(&mut closure, &mut rolls, (0, 12), true);
++        }
++        while let (Some(mark), Some(state)) = (marks.pop(), states.pop()) {
++            closure.rewind(mark);
++            assert_eq!(
++                (closure.count(), every_explanation(&mut closure)),
++                state,
++                "seed {seed}: a nested rewind answers otherwise"
++            );
++        }
++    }
++}
+diff --git a/compiler/crates/lus_decide/tests/proof.rs b/compiler/crates/lus_decide/tests/proof.rs
+index fa47b0ce..b9874360 100644
+--- a/compiler/crates/lus_decide/tests/proof.rs
++++ b/compiler/crates/lus_decide/tests/proof.rs
+@@ -1418,3 +1418,112 @@ fn trans_of(fixture: &Fixture) -> GlobalId {
+ fn cong_of(fixture: &Fixture) -> GlobalId {
+     fixture.cx.signature().builtins().cong.expect("`cong`")
+ }
++
++// ---- taken back to a mark ----------------------------------------------------
++
++/// The terms of the calls a run curries: `f(a)`, `g(a, b)`, `hold(a, b, q)`
++/// and so on, each over locals of the fixture.
++fn run_terms(fixture: &mut Fixture, which: &[u32]) -> Vec<TermId> {
++    let mut out = Vec::new();
++    for &at in which {
++        let term = match at % 5 {
++            0 => {
++                let x = fixture.var(at % 4);
++                fixture.f_of(x)
++            }
++            1 => {
++                let (x, y) = (fixture.var(at % 4), fixture.var((at + 1) % 4));
++                fixture.g_of(x, y)
++            }
++            2 => fixture.hold_of(local::A, local::B, local::Q),
++            3 => fixture.f_of_number(at % 3),
++            _ => fixture.var(at % 4),
++        };
++        out.push(term);
++    }
++    out
++}
++
++/// Curries some terms into a closure and a table, after the nodes given,
++/// and merges two of every three with the node before them.
++fn read_in(
++    fixture: &mut Fixture,
++    (closure, terms): (&mut Closure, &mut Terms),
++    which: &[TermId],
++    nodes: &mut Vec<Node>,
++) {
++    for term in which {
++        let node = fixture.node(closure, terms, *term);
++        if let Some(&before) = nodes.last()
++            && !nodes.len().is_multiple_of(3)
++        {
++            closure.merge(before, node, why::AB);
++        }
++        nodes.push(node);
++    }
++}
++
++/// What a table says of each of the nodes of a closure: the text of its
++/// term and of its type.
++fn table_of(fixture: &Fixture, closure: &Closure, terms: &Terms) -> Vec<(String, String)> {
++    let names = |name: lus_core::ids::Name| name.0.to_string();
++    let text = |term: Option<TermId>| {
++        term.map(|term| {
++            lus_core::print::print_term(fixture.cx.store(), fixture.cx.signature(), &names, term)
++        })
++        .unwrap_or_default()
++    };
++    (0..closure.count())
++        .map(|at| (text(terms.term(Node(at))), text(terms.ty(Node(at)))))
++        .collect()
++}
++
++#[test]
++fn a_table_taken_back_to_a_mark_goes_on_as_one_that_never_left_it() {
++    let mut fixture = Fixture::new();
++    let first = run_terms(&mut fixture, &[0, 1, 4, 2]);
++    let detour = run_terms(&mut fixture, &[6, 3, 8, 5, 9, 7, 13]);
++    let rest = run_terms(&mut fixture, &[11, 3, 10, 12, 0]);
++
++    let mut straight = (Closure::new(), Terms::new());
++    let mut nodes = Vec::new();
++    for part in [&first, &rest] {
++        read_in(
++            &mut fixture,
++            (&mut straight.0, &mut straight.1),
++            part,
++            &mut nodes,
++        );
++    }
++
++    let mut back = (Closure::new(), Terms::new());
++    let mut again = Vec::new();
++    read_in(&mut fixture, (&mut back.0, &mut back.1), &first, &mut again);
++    let marks = (back.0.mark(), back.1.mark());
++    for _ in 0..2 {
++        let mut aside = again.clone();
++        read_in(
++            &mut fixture,
++            (&mut back.0, &mut back.1),
++            &detour,
++            &mut aside,
++        );
++        back.0.rewind(marks.0);
++        back.1.rewind(marks.1);
++    }
++    read_in(&mut fixture, (&mut back.0, &mut back.1), &rest, &mut again);
++
++    assert_eq!(nodes, again, "the same values are the same nodes");
++    assert_eq!(straight.0.count(), back.0.count());
++    assert_eq!(
++        table_of(&fixture, &straight.0, &straight.1),
++        table_of(&fixture, &back.0, &back.1),
++        "the table taken back says otherwise of a node"
++    );
++    for one in 0..straight.0.count() {
++        for two in 0..straight.0.count() {
++            let (a, b) = (Node(one), Node(two));
++            assert_eq!(straight.0.explain(a, b), back.0.explain(a, b));
++        }
++    }
++}
+diff --git a/compiler/crates/lus_elab/src/ctx.rs b/compiler/crates/lus_elab/src/ctx.rs
+index 166563e9..a2cad9a5 100644
+--- a/compiler/crates/lus_elab/src/ctx.rs
++++ b/compiler/crates/lus_elab/src/ctx.rs
+@@ -525,6 +525,7 @@ pub struct ClassCheck {
+ }
+ 
+ /// Where a `_` of the source was written and what was in scope there.
++#[derive(Clone)]
+ pub struct HoleSite {
+     /// The metavariable the hole made. A goal asked where its statement
+     /// stands made none (`lang.md` 3.1, "When").
+@@ -548,8 +549,10 @@ pub struct HoleSite {
+     /// What a `match` branch says a binder of the metavariable is
+     /// (`lang.md` 2.6), by the level that binder takes in the goal. The goal
+     /// stands under the binders of the metavariable, so the refinements have
+-    /// to be read there and not where they were made.
+-    pub defs_at: Vec<(Lvl, Value)>,
++    /// to be read there and not where they were made. Each carries the
++    /// number it is put in force with: one refinement moved under the
++    /// binders is one definition, whichever site moved it.
++    pub defs_at: Vec<(Lvl, Value, u64)>,
+     /// What a hole of a goal form may read (`lang.md` 3.1). It is gathered
+     /// here, because this is the one place where the scope of the `_` stands:
+     /// the decision runs at the end of the definition, when it is gone.
+@@ -753,6 +756,12 @@ pub struct Ctx<'s> {
+     /// What the decisions of the holes read of their scopes
+     /// (`lang.md` 3.1).
+     hole_reads: crate::reads::Reads,
++    /// The number each refinement of a branch is put in force with under
++    /// the binders of a hole, by the number of the definition it moves and
++    /// the binder it defines among how many ([`Ctx::moved_def_number`]). A
++    /// build that checks its assertions keeps the text of the moved value
++    /// too.
++    moved_defs: BTreeMap<(u64, Lvl, Lvl), (u64, String)>,
+     /// The most calls the checking of one definition applied so far.
+     most_work: Cell<u64>,
+     /// How many locals came into scope in the run.
+@@ -978,6 +987,7 @@ impl<'s> Ctx<'s> {
+             hole_budget: None,
+             reports_holes: false,
+             hole_reads: crate::reads::Reads::default(),
++            moved_defs: BTreeMap::new(),
+             most_work: Cell::new(0),
+             pushes: 0,
+             binder_types: BTreeMap::new(),
+@@ -1856,10 +1866,50 @@ impl<'s> Ctx<'s> {
+         was
+     }
+ 
++    /// The number the refinement of a branch is put in force with under the
++    /// binders of a hole: the definition numbered `made`, moved to the
++    /// binder `at` of `arity` binders and written there as `term`. The
++    /// binders up to that of a variable are the same for every hole it is in
++    /// scope of, and so are those of the fields its branch binds, so under
++    /// as many binders the definition moves to the same binder and the same
++    /// value at every hole under the branch, and is one definition with one
++    /// number (`lang.md` 2.6). A number is handed out by
++    /// [`Cx::fresh_def_number`], so no other push takes it.
++    pub(crate) fn moved_def_number(
++        &mut self,
++        made: u64,
++        (at, arity): (Lvl, Lvl),
++        term: TermId,
++    ) -> u64 {
++        #[cfg(debug_assertions)]
++        let text = {
++            let names = |name: Name| name.0.to_string();
++            lus_core::print::print_term(self.cx.store(), self.cx.signature(), &names, term)
++        };
++        #[cfg(not(debug_assertions))]
++        let text = {
++            let _ = term;
++            String::new()
++        };
++        if let Some((number, was)) = self.moved_defs.get(&(made, at, arity)) {
++            debug_assert!(
++                *was == text,
++                "one definition of a branch moved to one binder as two values"
++            );
++            return *number;
++        }
++        let number = self.cx.fresh_def_number();
++        self.moved_defs.insert((made, at, arity), (number, text));
++        number
++    }
++
+     /// Drops every local. A definition starts with none.
+     pub fn clear_locals(&mut self) {
+         self.locals.clear();
+         self.hole_reads.clear();
++        // No definition of a branch of the definition before this one is in
++        // force again, so its numbers are not asked for.
++        self.moved_defs.clear();
+         // No local of the definition before this one comes back.
+         self.binder_types.clear();
+         self.opened.clear();
+@@ -3855,6 +3905,9 @@ impl<'s> Ctx<'s> {
+         self.memory = memory;
+         // A term or an unknown that what is kept names is handed out again.
+         self.hole_reads.clear();
++        // A branch elaborated again may refine its variable otherwise, and
++        // its refinements then take new numbers.
++        self.moved_defs.clear();
+         self.module = module;
+         self.statement = statement;
+         self.cx.store_mut().rewind(store);
+diff --git a/compiler/crates/lus_elab/src/holes.rs b/compiler/crates/lus_elab/src/holes.rs
+index 8bec9a92..9a4439c6 100644
+--- a/compiler/crates/lus_elab/src/holes.rs
++++ b/compiler/crates/lus_elab/src/holes.rs
+@@ -91,6 +91,7 @@ use lus_diag::span::Loc;
+ 
+ use crate::ctx::{Ctx, HoleSite};
+ use crate::hypotheses::{fresh_env, value_of};
++use crate::reads::{Before, ClosureRead, Defs, FactKey, Prefix, Slot, under};
+ use crate::unify::HoleSolver;
+ 
+ /// Which decision procedure of `lang.md` section 3 owns a goal, which is what
+@@ -294,6 +295,20 @@ pub struct Decide<'a> {
+     /// What the holes decided before this one read of the scope, when it is
+     /// kept.
+     reads: Option<&'a crate::reads::Reads>,
++    /// True while a hole is decided again from nothing, with nothing that
++    /// was kept, to be compared with the answer kept reads gave.
++    from_nothing: Cell<bool>,
++    /// How many definitions of branches were in force before the hole being
++    /// decided put those of its site in force, while it is decided.
++    held_defs: Cell<Option<u32>>,
++    /// For each hypothesis of the hole being decided that is kept with its
++    /// local, how many binders stand at or below that local: its values name
++    /// none past them.
++    places: RefCell<BTreeMap<u64, usize>>,
++    /// The definitions the site of the hole being decided put in force, in
++    /// order: the binder each defines, its number, and the binders its value
++    /// names, or `None` where those could not be read.
++    defs_named: RefCell<Vec<DefNamed>>,
+     /// Whether every hole is written out with its goal and its hypotheses,
+     /// and not only one that is not decided.
+     reporting: bool,
+@@ -303,6 +318,10 @@ pub struct Decide<'a> {
+     modules: Option<crate::print::ModulePrefixes<'a>>,
+ }
+ 
++/// A definition a site put in force: the binder it defines, its number, and
++/// the binders its value names, or `None` where those could not be read.
++type DefNamed = (Lvl, u64, Option<BTreeSet<Lvl>>);
++
+ /// What the steps of the contents read of one hypothesis, added to `read`:
+ /// its type, or the sides of the equation it is.
+ fn read_of_a_fact(
+@@ -428,6 +447,10 @@ impl<'a> Decide<'a> {
+             budget: lus_decide::omega::BUDGET,
+             by_origin: RefCell::new(Vec::new()),
+             reads: None,
++            from_nothing: Cell::new(false),
++            held_defs: Cell::new(None),
++            places: RefCell::new(BTreeMap::new()),
++            defs_named: RefCell::new(Vec::new()),
+             reporting: false,
+             modules: None,
+         }
+@@ -456,7 +479,12 @@ impl<'a> Decide<'a> {
+ 
+     /// What is kept, where it may be read: no local definition is in force.
+     fn kept(&self, cx: &Cx) -> Option<&'a crate::reads::Reads> {
+-        self.reads.filter(|reads| reads.stands(cx))
++        self.remembered().filter(|reads| reads.stands(cx))
++    }
++
++    /// What is kept, unless the hole is decided from nothing.
++    fn remembered(&self) -> Option<&'a crate::reads::Reads> {
++        self.reads.filter(|_| !self.from_nothing.get())
+     }
+ 
+     /// The same solver with a budget of work of the caller's own, where it
+@@ -564,11 +592,48 @@ impl Decide<'_> {
+     ) -> Result<(Option<Value>, FoundHole), CoreError> {
+         let held = cx.def_count();
+         if let Some(site) = site {
+-            for (level, value) in &site.defs_at {
+-                cx.push_def(*level, value.clone());
++            // Each refinement is put in force with the number its site gave
++            // it, which every site under the same branch gives it: two holes
++            // there stand under the very same definitions.
++            for (level, value, number) in &site.defs_at {
++                cx.push_numbered_def(*level, value.clone(), *number);
+             }
+         }
+-        let made = self.run(cx, levels, closed, parts, site, shown);
++        let outer_held = self.held_defs.replace(Some(held));
++        let outer_places = self.places.replace(
++            site.map(|site| {
++                site.hypotheses
++                    .iter()
++                    .filter_map(|hypothesis| hypothesis.kept.as_ref())
++                    .map(|kept| (kept.local, kept.places()))
++                    .collect()
++            })
++            .unwrap_or_default(),
++        );
++        let named = match (site, self.remembered()) {
++            (Some(site), Some(_)) => site
++                .defs_at
++                .iter()
++                .map(|(level, value, number)| {
++                    let names = quote(cx, site.arity, value, QuoteMode::Folded)
++                        .ok()
++                        .and_then(|term| levels_named(cx, site.arity, term).ok());
++                    (*level, *number, names)
++                })
++                .collect(),
++            _ => Vec::new(),
++        };
++        let outer_named = self.defs_named.replace(named);
++        let read = site.and_then(|site| self.read_under_defs(cx, site));
++        let first = read.as_ref().or(site);
++        #[cfg(debug_assertions)]
++        let work = cx.work_left();
++        let made = self.run(cx, levels, closed, parts, first, shown);
++        #[cfg(debug_assertions)]
++        self.same_from_nothing(cx, levels, (closed, parts, site, shown), work, &made);
++        self.held_defs.set(outer_held);
++        *self.places.borrow_mut() = outer_places;
++        *self.defs_named.borrow_mut() = outer_named;
+         // What the binders of this hole are written as says nothing of the
+         // next one.
+         self.by_origin.borrow_mut().clear();
+@@ -576,6 +641,163 @@ impl Decide<'_> {
+         made
+     }
+ 
++    /// The definitions of branches in force that what is read of the
++    /// hypothesis a local is may read, while a hole is decided. Its values
++    /// name no binder past its places, and a value reads the definition of
++    /// no binder it does not name, so the definitions of later binders are
++    /// left out: a hole in a branch nested deeper reads the hypotheses
++    /// before the variable that branch defines as the outer hole does. Where
++    /// the decision was asked under definitions of its own, of the scope of
++    /// the source, every one of them counts.
++    fn defs_of(&self, cx: &Cx, local: u64) -> Option<Defs> {
++        let held = self.held_defs.get()?;
++        let places = *self.places.borrow().get(&local)?;
++        if held > 0 {
++            return Some(cx.defs_in_force().collect());
++        }
++        // A binder below the places is read, and so is every binder the
++        // definition of a read binder names, until no new one is read.
++        let named = self.defs_named.borrow();
++        let mut read: BTreeSet<Lvl> = BTreeSet::new();
++        let mut every = false;
++        let mut taken = vec![false; named.len()];
++        loop {
++            let mut more = false;
++            for (at, (level, _, names)) in named.iter().enumerate() {
++                let reads = every || (level.0 as usize) < places || read.contains(level);
++                if !reads || taken.get(at).copied().unwrap_or(true) {
++                    continue;
++                }
++                if let Some(slot) = taken.get_mut(at) {
++                    *slot = true;
++                }
++                more = true;
++                match names {
++                    Some(names) => read.extend(names.iter().copied()),
++                    None => every = true,
++                }
++            }
++            if !more {
++                break;
++            }
++        }
++        Some(
++            named
++                .iter()
++                .zip(&taken)
++                .filter(|(_, taken)| **taken)
++                .map(|((level, number, _), _)| (*level, *number))
++                .collect(),
++        )
++    }
++
++    /// The site with the hypotheses kept with their locals read again under
++    /// the definitions of branches in force, when some are: what was kept
++    /// with a local was read under none, and a value read under a
++    /// definition computes what it lets it compute (`lang.md` 2.6). Each is
++    /// read once for the definitions it may read, and that reading is kept
++    /// too. `None` where nothing is kept or no definition is in force.
++    fn read_under_defs(&self, cx: &mut Cx, site: &HoleSite) -> Option<HoleSite> {
++        let reads = self.kept(cx)?;
++        if cx.def_count() == 0 {
++            return None;
++        }
++        let mut read = site.clone();
++        for hypothesis in &mut read.hypotheses {
++            let Some(kept) = hypothesis.kept.clone() else {
++                continue;
++            };
++            let Some(defs) = self.defs_of(cx, kept.local) else {
++                hypothesis.kept = None;
++                continue;
++            };
++            if let Some(again) = reads.fact_under(&kept, &defs) {
++                hypothesis.kept = Some(again);
++                continue;
++            }
++            let values = (
++                value_of(cx, site.arity, hypothesis.term),
++                value_of(cx, site.arity, hypothesis.ty),
++            );
++            hypothesis.kept = match values {
++                (Some(value), Some(ty)) => {
++                    let again = Rc::new(kept.read_under(value, ty));
++                    reads.keep_fact_under(&kept, defs, Rc::clone(&again));
++                    Some(again)
++                }
++                _ => None,
++            };
++        }
++        Some(read)
++    }
++
++    /// The key a fact whose reading may be kept is told by: its local, the
++    /// term of its proof and the definitions its reading may read. A fact
++    /// that is no hypothesis kept with its local has none.
++    fn fact_key(&self, cx: &Cx, fact: &Fact) -> Option<FactKey> {
++        let local = fact.local.filter(|_| fact.once)?;
++        Some(FactKey {
++            local,
++            term: fact.term,
++            defs: self.defs_of(cx, local)?,
++        })
++    }
++
++    /// Decides the hole again from nothing, with nothing kept from the holes
++    /// before it, and checks that the answer is the one `made` is: the same
++    /// value, the same hole as a report writes it, the same error. What is
++    /// kept is only ever what reading the scope again gives (see
++    /// [`crate::reads`]), so a difference is a fault of what was kept.
++    ///
++    /// The second decision has the work the first one had, and what it
++    /// writes into the store and the levels is taken back. One that runs out
++    /// of that work says nothing: it did more work than the first.
++    #[cfg(debug_assertions)]
++    fn same_from_nothing(
++        &self,
++        cx: &mut Cx,
++        levels: &mut LevelGraph,
++        (closed, parts, site, shown): (TermId, &Parts, Option<&HoleSite>, bool),
++        work: u64,
++        made: &Result<(Option<Value>, FoundHole), CoreError>,
++    ) {
++        if self.remembered().is_none() {
++            return;
++        }
++        let left = cx.set_work(work);
++        let store = cx.store().mark();
++        let graph = levels.mark();
++        let origins = self.by_origin.borrow().clone();
++        self.from_nothing.set(true);
++        let again = self.run(cx, levels, closed, parts, site, shown);
++        self.from_nothing.set(false);
++        *self.by_origin.borrow_mut() = origins;
++        let spent = cx.work_left() == 0;
++        let written =
++            |cx: &mut Cx, made: &Result<(Option<Value>, FoundHole), CoreError>| match made {
++                Ok((value, hole)) => {
++                    let value = value.as_ref().map(|value| {
++                        match quote(cx, Lvl(0), value, QuoteMode::Folded) {
++                            Ok(term) => crate::reads::written_whole(cx, term),
++                            Err(error) => format!("{error:?}"),
++                        }
++                    });
++                    format!("{value:?} {hole:?}")
++                }
++                Err(error) => format!("{error:?}"),
++            };
++        let one = written(cx, made);
++        let other = written(cx, &again);
++        cx.set_work(left);
++        cx.store_mut().rewind(store);
++        levels.rewind(graph);
++        assert!(
++            spent || one == other,
++            "a hole decided with what was kept answers otherwise than from nothing:\n\
++             kept:    {one}\nnothing: {other}"
++        );
++    }
++
+     /// Decides a goal where its statement stands (`lang.md` 3.1, "When", and
+     /// 4.6): `closed` is the goal over the binders of `site`, and `site` is
+     /// what was read of the scope there. Nothing is written into `found`: the
+@@ -1316,16 +1538,14 @@ impl Decide<'_> {
+             return translate_goal(cx, levels, scope.depth, goal, &read, None);
+         };
+         // A hypothesis is known by its local and by the term of its proof,
+-        // which is written once for the values kept with that local.
+-        let keys: Vec<(u64, TermId)> = scope
++        // which is written once for the values kept with that local, and by
++        // the definitions of branches its reading may read.
++        let keys: Vec<FactKey> = scope
+             .facts
+             .iter()
+             .take(scope.held)
+             .zip(read.iter())
+-            .map_while(|(fact, (term, _))| match fact.local {
+-                Some(local) if fact.once && fact.term == *term => Some((local, *term)),
+-                _ => None,
+-            })
++            .map_while(|(fact, (term, _))| self.fact_key(cx, fact).filter(|key| key.term == *term))
+             .collect();
+         let mut kept = reads.reading(scope.depth, &keys);
+         let made = translate_goal(
+@@ -1392,9 +1612,11 @@ impl Decide<'_> {
+             else {
+                 continue;
+             };
+-            let keeps = kept.zip(local);
+-            if let Some((reads, local)) = keeps
+-                && reads.fact(local).no_read == Some(true)
++            let keeps = kept
++                .zip(local)
++                .and_then(|(reads, local)| Some((reads, local, self.defs_of(cx, local)?)));
++            if let Some((reads, local, defs)) = &keeps
++                && under(&reads.fact(*local).no_read, defs) == Some(true)
+             {
+                 debug_assert!(
+                     !crate::tokens::tried() || {
+@@ -1413,11 +1635,11 @@ impl Decide<'_> {
+             }
+             let from = read.len();
+             read_of_a_fact(cx, &names, &known, &mut read)?;
+-            if let Some((reads, local)) = keeps
++            if let Some((reads, local, defs)) = keeps
+                 && fixed(cx, scope.depth, &known)
+             {
+                 let none = contents::reads_none(cx, &names, read.get(from..).unwrap_or_default())?;
+-                reads.keep_fact(local, |read| read.no_read = Some(none));
++                reads.keep_fact(local, |read| read.no_read = Some((defs, none)));
+             }
+         }
+         // With no read in the goal or in a hypothesis, the steps prove
+@@ -1775,10 +1997,25 @@ impl Decide<'_> {
+         parts: &Parts,
+         terms: Terms,
+     ) -> Result<Option<Result<TermId, Box<HoleError>>>, CoreError> {
+-        let (ty, left, right) = goal;
+         let mut run = self.closure_of(cx, levels, scope, true, terms)?;
+-        let from = self.curried(cx, levels, scope, &mut run, left)?;
+-        let to = self.curried(cx, levels, scope, &mut run, right)?;
++        let made = self.equality_read(cx, levels, scope, goal, parts, &mut run);
++        self.give_back(cx, run);
++        made
++    }
++
++    /// [`Decide::equality_reading`], over the closure of the hypotheses.
++    fn equality_read(
++        &self,
++        cx: &mut Cx,
++        levels: &mut LevelGraph,
++        scope: &Scope,
++        goal: (&Value, &Value, &Value),
++        parts: &Parts,
++        run: &mut Run,
++    ) -> Result<Option<Result<TermId, Box<HoleError>>>, CoreError> {
++        let (ty, left, right) = goal;
++        let from = self.curried(cx, levels, scope, run, left)?;
++        let to = self.curried(cx, levels, scope, run, right)?;
+         let (Some(from), Some(to)) = (from, to) else {
+             if run.cut() {
+                 return Ok(None);
+@@ -1791,12 +2028,12 @@ impl Decide<'_> {
+             )?)));
+         };
+         if !run.closure.same(from, to) {
+-            self.arithmetic_leaves(cx, levels, scope, &mut run, (left, right))?;
++            self.arithmetic_leaves(cx, levels, scope, run, (left, right))?;
+         }
+         // The constructors that this closure makes equal say what a
+         // hypothesis between them would (`lang.md` 3.2).
+         if !run.closure.same(from, to)
+-            && let Some(absurd) = self.constructors_of_the_closure(cx, levels, scope, &mut run)?
++            && let Some(absurd) = self.constructors_of_the_closure(cx, levels, scope, run)?
+         {
+             let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
+             if scope.depth == Lvl(arity) || scope.opened {
+@@ -1807,7 +2044,7 @@ impl Decide<'_> {
+         // A hypothesis that two values differ, whose two sides this closure
+         // makes equal, is a contradiction (`lang.md` 3.2).
+         if !run.closure.same(from, to)
+-            && let Some(absurd) = self.differences_of_the_closure(cx, levels, scope, &mut run)?
++            && let Some(absurd) = self.differences_of_the_closure(cx, levels, scope, run)?
+         {
+             let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
+             if scope.depth == Lvl(arity) || scope.opened {
+@@ -1831,7 +2068,7 @@ impl Decide<'_> {
+             // parameters of that type as well, which nothing writes.
+             let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
+             if (scope.depth == Lvl(arity) || scope.opened)
+-                && self.proves_at(cx, levels, &mut run, term, (ty, left, right))?
++                && self.proves_at(cx, levels, run, term, (ty, left, right))?
+             {
+                 return Ok(Some(Ok(term)));
+             }
+@@ -1841,7 +2078,7 @@ impl Decide<'_> {
+         }
+         // Two terms whose search stopped short may be equal, and the goal
+         // with them: it is the limit, not a goal that fails.
+-        if let Some(fault) = run.fault {
++        if let Some(fault) = run.fault.take() {
+             return Ok(Some(Err(fault)));
+         }
+         Ok(Some(Err(self.difference(
+@@ -3334,7 +3571,7 @@ impl Decide<'_> {
+         } else {
+             translated.goal.clone()
+         };
+-        let decision = match self.reads {
++        let decision = match self.remembered() {
+             Some(reads) => reads.decide(&translated.problem, &hint, self.budget),
+             None => decide_within(&translated.problem, &hint, self.budget),
+         };
+@@ -3736,15 +3973,24 @@ impl Decide<'_> {
+     ) -> Result<Option<Node>, CoreError> {
+         let node = run.add(cx, levels, run.depth, value)?;
+         if node.is_none() {
+-            let shown = self.show(cx, scope, value)?;
+-            scope.note(format!(
+-                "the value `{shown}` could not be brought to normal form, so \
+-                 the closure did not read it"
+-            ));
++            if let Some(unread) = run.unread.as_mut() {
++                unread.push(value.clone());
++            }
++            self.not_read(cx, scope, value)?;
+         }
+         Ok(node)
+     }
+ 
++    /// Notes that a value did not go into the closure.
++    fn not_read(&self, cx: &mut Cx, scope: &Scope, value: &Value) -> Result<(), CoreError> {
++        let shown = self.show(cx, scope, value)?;
++        scope.note(format!(
++            "the value `{shown}` could not be brought to normal form, so \
++             the closure did not read it"
++        ));
++        Ok(())
++    }
++
+     /// The closure the atoms of a goal of 3.1 are read into: the one over
+     /// the equalities the hole holds, read once for the scope and copied for
+     /// each goal. `terms` is empty and says which reading it is.
+@@ -3767,14 +4013,18 @@ impl Decide<'_> {
+             for said in &read.notes {
+                 scope.note(said.clone());
+             }
+-            return Ok(read.run.clone());
++            return Ok(read.run.detached());
+         }
+         let outer = scope.noting.replace(Some(Vec::new()));
+         let made = self.closure_of(cx, levels, scope, false, terms);
+         let notes = scope.noting.replace(outer).unwrap_or_default();
+-        let run = made?;
++        let made = made?;
++        // The run of this scope is a copy, and what it read of its first
++        // hypotheses goes back to be kept.
++        let run = made.detached();
++        self.give_back(cx, made);
+         let read = Rc::new(Read {
+-            run: run.clone(),
++            run: run.detached(),
+             notes,
+         });
+         if let Some(slot) = scope.atoms.borrow_mut().get_mut(reading) {
+@@ -3799,52 +4049,144 @@ impl Decide<'_> {
+         at_nat: bool,
+         terms: Terms,
+     ) -> Result<Run, CoreError> {
+-        let builtins = *cx.signature().builtins();
+         let (depth, read) = match at_nat {
+             true => (scope.depth, scope.facts.len()),
+             false => (scope.arity, scope.held),
+         };
+-        let mut run = Run {
+-            closure: Closure::new(),
+-            terms,
+-            reasons: Reasons::new(),
+-            locals: locals_of(scope, depth),
+-            depth,
+-            too_deep: false,
+-            fault: None,
++        let slot = Slot {
++            at_nat,
++            folded: terms.is_folded(),
+         };
+-        for fact in scope.facts.iter().take(read) {
+-            let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
+-                continue;
+-            };
+-            // An equation between two `Nat` terms is read as two inequalities
+-            // (`lang.md` 3.1), so a goal of arithmetic needs nothing of the
+-            // closure for it. A goal of 3.2 does: it may hold the two sides
+-            // of a congruence step.
+-            if !at_nat && is_nat(cx, &builtins, &ty)? {
+-                continue;
++        let locals = locals_of(scope, depth);
++        // The first hypotheses whose reading may be kept, as
++        // `translate_held` knows them.
++        let keys: Vec<FactKey> = match self.kept(cx) {
++            Some(_) => scope
++                .facts
++                .iter()
++                .take(read)
++                .map_while(|fact| self.fact_key(cx, fact))
++                .collect(),
++            None => Vec::new(),
++        };
++        let mut run = match self.kept(cx) {
++            Some(reads) => {
++                let kept = reads
++                    .closure(slot, depth, &keys)
++                    .unwrap_or_else(|| ClosureRead::new(terms, depth));
++                // What the kept hypotheses could not bring in is a limit of
++                // this hole as well, said as reading them says it.
++                let unread: Vec<Value> = kept.prefix.unread().cloned().collect();
++                for value in &unread {
++                    self.not_read(cx, scope, value)?;
++                }
++                Run {
++                    closure: kept.closure,
++                    terms: kept.terms,
++                    reasons: kept.reasons,
++                    locals,
++                    depth,
++                    too_deep: kept.too_deep,
++                    fault: None,
++                    prefix: Some((slot, kept.prefix)),
++                    unread: None,
++                }
+             }
+-            let (Some(one), Some(two)) = (
+-                self.curried(cx, levels, scope, &mut run, &left)?,
+-                self.curried(cx, levels, scope, &mut run, &right)?,
+-            ) else {
++            None => Run {
++                closure: Closure::new(),
++                terms,
++                reasons: Reasons::new(),
++                locals,
++                depth,
++                too_deep: false,
++                fault: None,
++                prefix: None,
++                unread: None,
++            },
++        };
++        let start = run.prefix.as_ref().map_or(0, |(_, prefix)| prefix.read());
++        // The hypotheses that may be kept, each with where the run stood
++        // before it, then the others.
++        for at in start..keys.len() {
++            let (Some(fact), Some(key)) = (scope.facts.get(at), keys.get(at)) else {
+                 continue;
+             };
+-            let at = u32::try_from(run.reasons.hypotheses.len()).unwrap_or(u32::MAX);
+-            run.reasons.hypotheses.push(fact.term);
+-            run.closure.merge(one, two, Reason::Hypothesis(at));
+-            self.fields_of_an_equation(
+-                cx,
+-                levels,
+-                scope,
+-                &mut run,
+-                (&ty, &left, &right),
+-                fact.term,
+-            )?;
++            let before = run.before();
++            run.unread = Some(Vec::new());
++            let made = self.closure_fact(cx, levels, scope, &mut run, fact, at_nat);
++            let unread = run.unread.take().unwrap_or_default();
++            made?;
++            if let Some((_, prefix)) = run.prefix.as_mut() {
++                prefix.push(key.clone(), before, unread);
++            }
++        }
++        if run.prefix.is_some() {
++            let boundary = run.before();
++            if let Some((_, prefix)) = run.prefix.as_mut() {
++                prefix.close(boundary);
++            }
++        }
++        for fact in scope.facts.iter().take(read).skip(keys.len()) {
++            self.closure_fact(cx, levels, scope, &mut run, fact, at_nat)?;
+         }
+         Ok(run)
+     }
+ 
++    /// Reads one hypothesis into the closure of a run, when it is an
++    /// equation the run reads.
++    fn closure_fact(
++        &self,
++        cx: &mut Cx,
++        levels: &mut LevelGraph,
++        scope: &Scope,
++        run: &mut Run,
++        fact: &Fact,
++        at_nat: bool,
++    ) -> Result<(), CoreError> {
++        let builtins = *cx.signature().builtins();
++        let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
++            return Ok(());
++        };
++        // An equation between two `Nat` terms is read as two inequalities
++        // (`lang.md` 3.1), so a goal of arithmetic needs nothing of the
++        // closure for it. A goal of 3.2 does: it may hold the two sides of
++        // a congruence step.
++        if !at_nat && is_nat(cx, &builtins, &ty)? {
++            return Ok(());
++        }
++        let (Some(one), Some(two)) = (
++            self.curried(cx, levels, scope, run, &left)?,
++            self.curried(cx, levels, scope, run, &right)?,
++        ) else {
++            return Ok(());
++        };
++        let at = u32::try_from(run.reasons.hypotheses.len()).unwrap_or(u32::MAX);
++        run.reasons.hypotheses.push(fact.term);
++        run.closure.merge(one, two, Reason::Hypothesis(at));
++        self.fields_of_an_equation(cx, levels, scope, run, (&ty, &left, &right), fact.term)
++    }
++
++    /// Gives a run back once its hole is done with it: what it read of its
++    /// first hypotheses is kept for the next hole, taken back to where it
++    /// had read them.
++    fn give_back(&self, cx: &Cx, run: Run) {
++        let Some((slot, prefix)) = run.prefix else {
++            return;
++        };
++        if let Some(reads) = self.kept(cx) {
++            reads.keep_closure(
++                slot,
++                ClosureRead {
++                    closure: run.closure,
++                    terms: run.terms,
++                    reasons: run.reasons,
++                    too_deep: run.too_deep,
++                    prefix,
++                },
++            );
++        }
++    }
++
+     /// What an equation says of the fields of its two sides, where one side
+     /// is written with its fields: `Eq(e, (a, b))`, the hypothesis of the
+     /// branch that took `e` apart (`lang.md` 2.6), says that `e.first` is
+@@ -4364,9 +4706,9 @@ impl Decide<'_> {
+     /// a dump show.
+     ///
+     /// The text of a type is the same in every hole its hypothesis stands
+-    /// in, where no branch defines a variable, no binder is written by the
+-    /// fact it holds, and no two binders share a name: a print tells a
+-    /// name that a later binder hides from that binder's.
++    /// in under the same definitions of branches, where no binder is written
++    /// by the fact it holds, and no two binders share a name: a print tells
++    /// a name that a later binder hides from that binder's.
+     fn shown_facts(&self, cx: &mut Cx, scope: &Unshown) -> Result<Vec<String>, CoreError> {
+         let plain = self.by_origin.borrow().iter().all(Option::is_none) && {
+             let mut names: Vec<Name> = scope.names.clone();
+@@ -4379,8 +4721,11 @@ impl Decide<'_> {
+             let Some((text, ty, local)) = scope.facts.get(at).cloned() else {
+                 continue;
+             };
+-            let shown = match kept.zip(local) {
+-                Some((reads, local)) => match reads.fact(local).shown {
++            let keeps = kept
++                .zip(local)
++                .and_then(|(reads, local)| Some((reads, local, self.defs_of(cx, local)?)));
++            let shown = match keeps {
++                Some((reads, local, defs)) => match under(&reads.fact(local).shown, &defs) {
+                     Some(shown) => {
+                         debug_assert!(
+                             !crate::tokens::tried() || {
+@@ -4398,7 +4743,7 @@ impl Decide<'_> {
+                     None => {
+                         let shown = self.show_at(cx, scope.depth, &scope.names, &ty)?;
+                         if fixed(cx, scope.depth, &ty) {
+-                            reads.keep_fact(local, |read| read.shown = Some(shown.clone()));
++                            reads.keep_fact(local, |read| read.shown = Some((defs, shown.clone())));
+                         }
+                         shown
+                     }
+@@ -4859,7 +5204,6 @@ enum Refuted {
+ }
+ 
+ /// The closure of one hole, with the table and the reasons behind it.
+-#[derive(Clone)]
+ struct Run {
+     closure: Closure,
+     terms: Terms,
+@@ -4872,9 +5216,40 @@ struct Run {
+     /// The fault of a search of 3.1 that two terms were asked about and
+     /// that passed its budget: those terms are not known to differ.
+     fault: Option<Box<HoleError>>,
++    /// What the run went on from, when its first hypotheses are kept for
++    /// the next hole: it is given back once the hole is done with it.
++    prefix: Option<(Slot, Prefix)>,
++    /// The values that did not go in, while they are written down for the
++    /// hypothesis being read.
++    unread: Option<Vec<Value>>,
+ }
+ 
+ impl Run {
++    /// A copy of the run that keeps nothing for the next hole and carries
++    /// no trail.
++    fn detached(&self) -> Run {
++        Run {
++            closure: self.closure.untrailed(),
++            terms: self.terms.untrailed(),
++            reasons: self.reasons.clone(),
++            locals: self.locals.clone(),
++            depth: self.depth,
++            too_deep: self.too_deep,
++            fault: self.fault.clone(),
++            prefix: None,
++            unread: None,
++        }
++    }
++
++    /// Where the closure, the table and the reasons stand now.
++    fn before(&mut self) -> Before {
++        Before::of(
++            (&mut self.closure, &mut self.terms),
++            &self.reasons,
++            self.too_deep,
++        )
++    }
++
+     /// Whether this run computes and some value of it went too deep, so that
+     /// the closure is to be read again folded. A folded run that goes too
+     /// deep only leaves the value out, as [`Run::add`] says.
+@@ -7009,19 +7384,9 @@ impl Decide<'_> {
+             // other side is not.
+             let mut lone: Vec<(TypeConId, Value, Value)> = Vec::new();
+             for fact in &scope.facts {
+-                let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
+-                    continue;
+-                };
+-                // Only an equation with a side written with a constructor is
+-                // computed: the other side may compute to one.
+-                let written = |cx: &mut Cx, side: &Value| {
+-                    force_at_with(cx, side.clone(), 0, Unfolding::No)
+-                        .map(|side| matches!(side, Value::Ctor(..)))
+-                };
+-                if !written(cx, &left)? && !written(cx, &right)? {
+-                    continue;
+-                }
+-                let Some(former) = constructed_type(cx, &builtins, &ty)? else {
++                let Some((former, ty, left, right)) =
++                    self.constructor_equation(cx, scope, fact, &builtins)?
++                else {
+                     continue;
+                 };
+                 let one = force_at_with(cx, left.clone(), 0, Unfolding::Yes)?;
+@@ -7128,6 +7493,49 @@ impl Decide<'_> {
+         Ok(added)
+     }
+ 
++    /// A hypothesis the steps of the constructors read, as
++    /// [`constructor_equation_of`] says. One that is none is none in every
++    /// hole, so that is kept with its local and it is not read again.
++    fn constructor_equation(
++        &self,
++        cx: &mut Cx,
++        scope: &Scope,
++        fact: &Fact,
++        builtins: &Builtins,
++    ) -> Result<Option<(TypeConId, Value, Value, Value)>, CoreError> {
++        let keeps = self
++            .kept(cx)
++            .zip(fact.local)
++            .and_then(|(reads, local)| Some((reads, local, self.defs_of(cx, local)?)));
++        let known = keeps
++            .as_ref()
++            .and_then(|(reads, local, defs)| under(&reads.fact(*local).no_constructor, defs));
++        if known == Some(true) {
++            debug_assert!(
++                !crate::tokens::tried() || {
++                    let left = cx.work_left();
++                    let mark = cx.store().mark();
++                    let now = constructor_equation_of(cx, builtins, &fact.ty);
++                    cx.set_work(left);
++                    cx.store_mut().rewind(mark);
++                    now.map_or(true, |now| now.is_none())
++                },
++                "a hypothesis that was kept as no equation of constructors is one"
++            );
++            return Ok(None);
++        }
++        let found = constructor_equation_of(cx, builtins, &fact.ty)?;
++        if let Some((reads, local, defs)) = keeps
++            && known.is_none()
++            && fixed(cx, scope.depth, &fact.ty)
++        {
++            reads.keep_fact(local, |read| {
++                read.no_constructor = Some((defs, found.is_none()));
++            });
++        }
++        Ok(found)
++    }
++
+     /// The pairs of values written with a constructor that the closure over
+     /// the hypotheses makes equal, each as an equation with the proof the
+     /// closure gives.
+@@ -7183,17 +7591,9 @@ impl Decide<'_> {
+         }
+         let mut lone: Vec<(TypeConId, Value, Value)> = Vec::new();
+         for fact in &scope.facts {
+-            let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
+-                continue;
+-            };
+-            let written = |cx: &mut Cx, side: &Value| {
+-                force_at_with(cx, side.clone(), 0, Unfolding::No)
+-                    .map(|side| matches!(side, Value::Ctor(..)))
+-            };
+-            if !written(cx, &left)? && !written(cx, &right)? {
+-                continue;
+-            }
+-            let Some(former) = constructed_type(cx, &builtins, &ty)? else {
++            let Some((former, ty, left, right)) =
++                self.constructor_equation(cx, scope, fact, &builtins)?
++            else {
+                 continue;
+             };
+             for side in [left, right] {
+@@ -7264,6 +7664,32 @@ impl Decide<'_> {
+     }
+ }
+ 
++/// The equation a hypothesis of type `ty` is, with the `type` it is stated
++/// at, when the steps of the constructors read it (`lang.md` 3.2): one of
++/// its sides is written with a constructor, and the constructors of that
++/// type say something of it. Only such an equation is computed: its other
++/// side may compute to a constructor.
++fn constructor_equation_of(
++    cx: &mut Cx,
++    builtins: &Builtins,
++    ty: &Value,
++) -> Result<Option<(TypeConId, Value, Value, Value)>, CoreError> {
++    let Some((ty, left, right)) = sides_of_equation(cx, ty)? else {
++        return Ok(None);
++    };
++    let written = |cx: &mut Cx, side: &Value| {
++        force_at_with(cx, side.clone(), 0, Unfolding::No)
++            .map(|side| matches!(side, Value::Ctor(..)))
++    };
++    if !written(cx, &left)? && !written(cx, &right)? {
++        return Ok(None);
++    }
++    let Some(former) = constructed_type(cx, builtins, &ty)? else {
++        return Ok(None);
++    };
++    Ok(Some((former, ty, left, right)))
++}
++
+ /// The pairs of values written with a constructor that a closure makes
+ /// equal and that were not read yet, each as an equation with the proof the
+ /// closure gives.
+diff --git a/compiler/crates/lus_elab/src/hypotheses.rs b/compiler/crates/lus_elab/src/hypotheses.rs
+index 4fa21e9d..8563db29 100644
+--- a/compiler/crates/lus_elab/src/hypotheses.rs
++++ b/compiler/crates/lus_elab/src/hypotheses.rs
+@@ -835,19 +835,29 @@ pub(crate) fn fresh_env(count: Lvl) -> Env {
+ /// under the binders of the metavariable, which number them again, so the
+ /// refinements are moved with them. One that cannot be moved is dropped: the
+ /// goal is then decided without it and fails with a counterexample.
+-pub fn refinements(ctx: &mut Ctx, site: &HoleSite) -> Vec<(Lvl, Value)> {
++///
++/// Each refinement carries the number it is put in force with when the
++/// hole is decided: one definition moved to one binder is one definition,
++/// so every site under it gives it the same number
++/// ([`Ctx::moved_def_number`]).
++pub fn refinements(ctx: &mut Ctx, site: &HoleSite) -> Vec<(Lvl, Value, u64)> {
+     let mut found = Vec::new();
+     for (at, level) in site.binders.iter().enumerate() {
+         let Some(value) = ctx.cx().def(*level).cloned() else {
+             continue;
+         };
++        let Some(made) = ctx.cx().def_number(*level) else {
++            continue;
++        };
+         let Some(term) = under_the_binders(ctx, site, &value) else {
+             continue;
+         };
+         let Some(moved) = value_of(ctx.cx(), site.arity, term) else {
+             continue;
+         };
+-        found.push((Lvl(u32::try_from(at).unwrap_or(u32::MAX)), moved));
++        let at = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
++        let number = ctx.moved_def_number(made, (at, site.arity), term);
++        found.push((at, moved, number));
+     }
+     found
+ }
+diff --git a/compiler/crates/lus_elab/src/reads.rs b/compiler/crates/lus_elab/src/reads.rs
+index 8ae0723e..ab0fe625 100644
+--- a/compiler/crates/lus_elab/src/reads.rs
++++ b/compiler/crates/lus_elab/src/reads.rs
+@@ -6,20 +6,78 @@
+ //! one block share most of them, so what the decision reads of a binder or
+ //! of a hypothesis is kept here and read once.
+ //!
+-//! What is kept here is what a decision makes of a hypothesis: the text of
+-//! its type, whether that holds a read of a content, and its proof written
+-//! with every solution, by the local the hypothesis is. Then the reading of
+-//! the first hypotheses of the last scope as a problem of 3.1: the holes of
+-//! a body stand under the same first hypotheses and more after them, so the
+-//! next hole reads only what is new. And the components of those problems
+-//! that a search found to have a solution, which the next hole does not
+-//! search again. Only what holds no unknown is kept. It
+-//! is right while the solutions it was read under stand, so it is dropped
+-//! whole when a solution is taken back and when the context goes back to a
+-//! checkpoint. What is read while a `match` branch defines a variable is
+-//! read under that definition, and is not kept. The value of a hypothesis
+-//! under the binders of a hole is kept with its local
+-//! ([`crate::tokens::FactKept`]).
++//! **What is kept.** Three kinds of things, each of them what reading the
++//! scope again would give.
++//!
++//! - What a decision makes of one hypothesis, by the local it is: the text
++//!   of its type, whether that holds a read of a content, whether it is an
++//!   equation the steps of the constructors read, each with the definitions
++//!   of branches it was read under, and its proof written with every
++//!   solution, which reads none. The value of a hypothesis under the
++//!   binders of a hole is kept with its local ([`crate::tokens::FactKept`]).
++//! - A prefix: what the first hypotheses of the last hole were read into.
++//!   That is their reading as a problem of 3.1, and their congruence
++//!   closure of 3.2 with its table of terms and the reasons of its merges,
++//!   one for each of the four readings of [`Slot`]. Each prefix knows, for
++//!   each hypothesis it read, where it stood before that one: the problem
++//!   by the length of each of its lists, the closure by a mark of its undo
++//!   trail ([`lus_decide::closure::Closure::mark`]).
++//! - The components of the problems of 3.1 that a search found to have a
++//!   solution, by what they state, which the next hole does not search
++//!   again.
++//!
++//! **When a prefix is cut.** A hypothesis is the same one in two holes when
++//! its local and the term of its proof are: that term is written once for
++//! the values kept with the local, and only a hypothesis whose proof and
++//! type hold no unknown is kept at all. It is read the same way when the
++//! definitions of `match` branches its reading may read are the same ones
++//! too ([`FactKey`]). Those are told by the numbers they were pushed with,
++//! never by their values: the context hands out each number once and
++//! never again, a rewind of the context does not take its count back, and
++//! a refinement a site moves under the binders of its hole is put in force
++//! with the one number every site under that branch gives it. So two holes
++//! that list the same numbers stand under the very same definitions. The
++//! reading of a hypothesis may read the definition of a binder it names,
++//! and of each binder such a definition names in turn; those are its
++//! definitions, and the definitions a branch nested deeper adds for later
++//! binders leave it as it was. Where a goal is asked under definitions of
++//! the scope of the source, every one of them is its. A hole reads its hypotheses in the
++//! order of its scope; the ones a prefix may hold are those at its start.
++//! The next hole takes the prefix of the last one, cuts it back to the
++//! hypotheses the two scopes share at their start, which for the closure
++//! is a rewind of its trail, and reads on from there. What the hole adds
++//! after its first hypotheses, the goal and what the goal asks, is taken
++//! back once the hole is done with it, so the prefix it leaves holds its
++//! first hypotheses and nothing else. Two holes under different binders
++//! share no prefix.
++//!
++//! **When it is dropped.** Everything here is right while the solutions it
++//! was read under stand, so it is dropped whole when a solution is taken
++//! back and when the context goes back to a checkpoint, whose store hands
++//! out the ids of its terms again.
++//!
++//! **Why the answers are the same.** A hole reads its hypotheses before
++//! its goal: the problem of 3.1 numbers them first and the negated goal
++//! after, and the closure merges every equation in scope before it curries
++//! the goal. So the state a reading of the first hypotheses leaves is the
++//! state a reading from nothing passes through, node for node, merge for
++//! merge and reason for reason, and going on from it gives the same
++//! problem, the same closure and the same proof terms. What a reading says
++//! as it goes, a value that does not go into the closure, is written down
++//! with the hypothesis and said again by every hole that goes on from it,
++//! where reading it would have said it.
++//!
++//! **What is not kept.** The terms of numbers a goal of 3.2 asks 3.1 about
++//! are merged after the goal, and the terms of the goal come first among
++//! them, so the merges of two terms of the hypotheses are made after those
++//! of the goal and depend on them: kept ahead of the goal, they would
++//! change the edges of the closure and with them the proofs. Nor is what
++//! 3.1 answers of two such terms kept: it is refuted under every
++//! hypothesis of the scope, those after the prefix too, so it is not an
++//! answer of the prefix alone.
++//!
++//! A build that checks its own assertions decides every hole twice, the
++//! second time from nothing, and checks that the two answers are one.
+ 
+ use std::cell::{Cell, RefCell};
+ use std::collections::BTreeMap;
+@@ -29,7 +87,10 @@ use lus_core::arith::problem::Problem;
+ use lus_core::arith::translate::Kept;
+ use lus_core::eval::Cx;
+ use lus_core::ids::{Lvl, TermId};
++use lus_core::value::Value;
++use lus_decide::closure::{Closure, Mark as ClosureMark};
+ use lus_decide::omega::{Decision, Solved, decide_remembering, decide_within};
++use lus_decide::proof::{Reasons, Terms, TermsMark};
+ 
+ use crate::tokens::FactKept;
+ 
+@@ -46,27 +107,208 @@ pub struct Reads {
+     /// The components of the problems of 3.1 that a search found to have a
+     /// solution, by what they state.
+     solved: RefCell<Solved>,
++    /// The closure of the first hypotheses of the last hole, for each of
++    /// its four readings ([`Slot`]).
++    closures: RefCell<[Option<ClosureRead>; 4]>,
++}
++
++/// Which reading of the closure of 3.2 a hole makes of its hypotheses:
++/// every equation at the binders of the goal, for a goal of 3.2, or the
++/// equations at types that are no number at the binders of the hole, for
++/// the atoms of a goal of 3.1; each computed or folded.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(crate) struct Slot {
++    /// Whether every equation is read, those at `Nat` included.
++    pub at_nat: bool,
++    /// Whether the table reads every value as it was written.
++    pub folded: bool,
++}
++
++impl Slot {
++    fn index(self) -> usize {
++        usize::from(self.at_nat) * 2 + usize::from(self.folded)
++    }
++}
++
++/// The closure of the first hypotheses of a hole, with the table and the
++/// reasons behind it, and where it stood before each hypothesis.
++pub(crate) struct ClosureRead {
++    pub closure: Closure,
++    pub terms: Terms,
++    pub reasons: Reasons,
++    /// Whether some value went deeper than the checker goes on its way in.
++    pub too_deep: bool,
++    pub prefix: Prefix,
++}
++
++/// What a closure read of its first hypotheses: each one, by its local
++/// and the term of its proof, with where the closure stood before it and
++/// the values of it that did not go in. A hole that reads the closure goes
++/// on past them, and the point where it went past the last one is where
++/// the closure is taken back to when it is kept again.
++pub(crate) struct Prefix {
++    /// The binders every value of the closure stands under.
++    depth: Lvl,
++    facts: Vec<ClosureFact>,
++    /// Where the closure stood once the hypotheses that may be kept were
++    /// read, and nothing after them.
++    boundary: Option<Before>,
++}
++
++/// The definitions of `match` branches in force that what is read of a
++/// hypothesis may read (`lang.md` 2.6): each by the level it defines and the
++/// number it was pushed with, the outermost first.
++pub(crate) type Defs = Rc<[(Lvl, u64)]>;
++
++/// A hypothesis whose reading may be kept, as two holes tell it is the same
++/// one read the same way: its local, the term of its proof, and the
++/// definitions in force that its reading may read.
++#[derive(Clone, PartialEq, Eq, Debug)]
++pub(crate) struct FactKey {
++    pub local: u64,
++    pub term: TermId,
++    pub defs: Defs,
++}
++
++/// What was kept of a hypothesis under some definitions, read only under
++/// the very same ones.
++pub(crate) fn under<T: Clone>(kept: &Option<(Defs, T)>, defs: &Defs) -> Option<T> {
++    match kept {
++        Some((at, value)) if at == defs => Some(value.clone()),
++        _ => None,
++    }
++}
++
++/// One hypothesis a kept closure read.
++struct ClosureFact {
++    key: FactKey,
++    before: Before,
++    /// The values it read that did not go into the closure, in order: what
++    /// a hole that goes on from the closure says of them is what a hole that
++    /// read them says.
++    unread: Vec<Value>,
++}
++
++/// Where a closure stood: what [`ClosureRead::rewind`] takes it back to.
++#[derive(Clone, Copy)]
++pub(crate) struct Before {
++    closure: ClosureMark,
++    terms: TermsMark,
++    hypotheses: usize,
++    arithmetic: usize,
++    too_deep: bool,
++}
++
++impl Before {
++    /// Where a closure, its table and its reasons stand now. From here on
++    /// the closure and the table write down what they change.
++    pub(crate) fn of(
++        (closure, terms): (&mut Closure, &mut Terms),
++        reasons: &Reasons,
++        too_deep: bool,
++    ) -> Before {
++        Before {
++            closure: closure.mark(),
++            terms: terms.mark(),
++            hypotheses: reasons.hypotheses.len(),
++            arithmetic: reasons.arithmetic.len(),
++            too_deep,
++        }
++    }
++}
++
++impl ClosureRead {
++    /// A closure that has read nothing yet, read into `terms`, under
++    /// `depth` binders. It keeps the trail it is taken back with.
++    pub(crate) fn new(terms: Terms, depth: Lvl) -> ClosureRead {
++        let mut read = ClosureRead {
++            closure: Closure::new(),
++            terms,
++            reasons: Reasons::new(),
++            too_deep: false,
++            prefix: Prefix {
++                depth,
++                facts: Vec::new(),
++                boundary: None,
++            },
++        };
++        read.before();
++        read
++    }
++
++    /// Where the closure stands now.
++    fn before(&mut self) -> Before {
++        Before::of(
++            (&mut self.closure, &mut self.terms),
++            &self.reasons,
++            self.too_deep,
++        )
++    }
++
++    /// Takes the closure back to where it stood.
++    fn rewind(&mut self, before: Before) {
++        self.closure.rewind(before.closure);
++        self.terms.rewind(before.terms);
++        self.reasons.hypotheses.truncate(before.hypotheses);
++        self.reasons.arithmetic.truncate(before.arithmetic);
++        self.too_deep = before.too_deep;
++    }
++}
++
++impl Prefix {
++    /// How many hypotheses it read.
++    pub(crate) fn read(&self) -> usize {
++        self.facts.len()
++    }
++
++    /// The values the hypotheses it read did not bring in, in order.
++    pub(crate) fn unread(&self) -> impl Iterator<Item = &Value> {
++        self.facts.iter().flat_map(|fact| fact.unread.iter())
++    }
++
++    /// Writes down one more hypothesis it read.
++    pub(crate) fn push(&mut self, key: FactKey, before: Before, unread: Vec<Value>) {
++        self.facts.push(ClosureFact {
++            key,
++            before,
++            unread,
++        });
++    }
++
++    /// Writes down that every hypothesis that may be kept is read.
++    pub(crate) fn close(&mut self, boundary: Before) {
++        self.boundary = Some(boundary);
++    }
+ }
+ 
+ /// The reading of the first hypotheses of a hole as a problem of 3.1.
+ struct Reading {
+     /// The depth it was read at.
+     depth: Lvl,
+-    /// Each hypothesis it read, by its local and the term of its proof.
+-    first: Vec<(u64, TermId)>,
++    /// Each hypothesis it read.
++    first: Vec<FactKey>,
+     kept: Kept,
+ }
+ 
+-/// What the decision read of one hypothesis.
++/// What the decision read of one hypothesis. What its reading may read of
++/// the definitions of branches is kept with the definitions it was read
++/// under.
+ #[derive(Clone, Default)]
+ pub(crate) struct FactRead {
+     /// Its type as a report writes it.
+-    pub shown: Option<String>,
++    pub shown: Option<(Defs, String)>,
+     /// Whether its type holds no read of a content, when that was asked.
+-    pub no_read: Option<bool>,
++    pub no_read: Option<(Defs, bool)>,
++    /// Whether its type is no equation with a side written with a
++    /// constructor, of a type whose constructors say something of it, when
++    /// that was asked: the steps of the constructors read nothing of it.
++    pub no_constructor: Option<(Defs, bool)>,
+     /// Its proof written with every solution, once that and its type hold
+     /// no unknown: what it was written from and under how many binders.
+     proof: Option<(Rc<FactKept>, Lvl, TermId)>,
++    /// The hypothesis kept with the local, the definitions of branches it
++    /// was read again under, and what that reading gave.
++    under: Option<(Rc<FactKept>, Defs, Rc<FactKept>)>,
+ }
+ 
+ impl Reads {
+@@ -75,6 +317,45 @@ impl Reads {
+         self.facts.borrow_mut().clear();
+         self.reading.replace(None);
+         self.solved.borrow_mut().clear();
++        self.closures.replace(Default::default());
++    }
++
++    /// The kept closure of one reading, cut back to the hypotheses that
++    /// `first` begins with, read under `depth` binders: the closure of the
++    /// last hole, taken back to where it stood before the first hypothesis
++    /// the two scopes do not share. A hypothesis is the same one when its
++    /// local and the term of its proof are, as for [`Reads::reading`].
++    pub(crate) fn closure(&self, slot: Slot, depth: Lvl, first: &[FactKey]) -> Option<ClosureRead> {
++        let mut read = self.closures.borrow_mut().get_mut(slot.index())?.take()?;
++        if read.prefix.depth != depth {
++            return None;
++        }
++        let shared = read
++            .prefix
++            .facts
++            .iter()
++            .zip(first)
++            .take_while(|(fact, key)| fact.key == **key)
++            .count();
++        if let Some(cut) = read.prefix.facts.get(shared).map(|fact| fact.before) {
++            read.rewind(cut);
++            read.prefix.facts.truncate(shared);
++        }
++        read.prefix.boundary = None;
++        Some(read)
++    }
++
++    /// Keeps a closure for the next hole, taken back to where it had read
++    /// the hypotheses its prefix names and nothing after them. One whose
++    /// prefix was never closed is not kept.
++    pub(crate) fn keep_closure(&self, slot: Slot, mut read: ClosureRead) {
++        let Some(boundary) = read.prefix.boundary.take() else {
++            return;
++        };
++        read.rewind(boundary);
++        if let Some(place) = self.closures.borrow_mut().get_mut(slot.index()) {
++            *place = Some(read);
++        }
+     }
+ 
+     /// Decides a problem of 3.1 as [`decide_within`] does, and searches no
+@@ -87,16 +368,16 @@ impl Reads {
+         }
+     }
+ 
+-    /// Whether what is kept may be read and added to where the decision
+-    /// stands: no local definition is in force. What was read before a
+-    /// solution was taken back is dropped here.
++    /// Drops what was read before a solution was taken back, so that what is
++    /// kept may be read where the decision stands. What rests on the
++    /// definitions of branches is told by them ([`FactKey`]).
+     pub(crate) fn stands(&self, cx: &Cx) -> bool {
+         let taken_back = cx.metas().taken_back();
+         if self.taken_back.get() != taken_back {
+             self.clear();
+             self.taken_back.set(taken_back);
+         }
+-        cx.def_count() == 0
++        true
+     }
+ 
+     /// What was read of the hypothesis a local is.
+@@ -112,6 +393,7 @@ impl Reads {
+     /// The proof of a hypothesis written with every solution under `arity`
+     /// binders, when it was kept from these values.
+     pub(crate) fn proof(&self, fact: &Rc<FactKept>, arity: Lvl) -> Option<TermId> {
++        let fact = fact.kept_with_the_local();
+         let facts = self.facts.borrow();
+         let (from, under, term) = facts.get(&fact.local)?.proof.as_ref()?;
+         (Rc::ptr_eq(from, fact) && *under == arity).then_some(*term)
+@@ -119,19 +401,36 @@ impl Reads {
+ 
+     /// Keeps the proof of a hypothesis written with every solution under
+     /// `arity` binders. It holds no unknown, so no later solution changes
+-    /// it.
++    /// it, and it is a term that reads no definition of a branch, so it is
++    /// kept with the hypothesis kept with the local.
+     pub(crate) fn keep_proof(&self, fact: &Rc<FactKept>, arity: Lvl, term: TermId) {
++        let fact = Rc::clone(fact.kept_with_the_local());
+         self.keep_fact(fact.local, |read| {
+-            read.proof = Some((Rc::clone(fact), arity, term));
++            read.proof = Some((fact, arity, term));
+         });
+     }
+ 
++    /// The hypothesis kept with a local read again under these definitions
++    /// of branches, when it was.
++    pub(crate) fn fact_under(&self, kept: &Rc<FactKept>, defs: &Defs) -> Option<Rc<FactKept>> {
++        let facts = self.facts.borrow();
++        let (from, at, read) = facts.get(&kept.local)?.under.as_ref()?;
++        (Rc::ptr_eq(from, kept) && at == defs).then(|| Rc::clone(read))
++    }
++
++    /// Keeps the hypothesis kept with a local read again under these
++    /// definitions.
++    pub(crate) fn keep_fact_under(&self, kept: &Rc<FactKept>, defs: Defs, read: Rc<FactKept>) {
++        let kept = Rc::clone(kept);
++        self.keep_fact(kept.local, |slot| slot.under = Some((kept, defs, read)));
++    }
++
+     /// The kept reading of the hypotheses that `first` begins with, read at
+     /// `depth`: the reading of the last hole, cut back to the hypotheses the
+     /// two share at their start. A hypothesis is the same one when its
+     /// local and the term of its proof are: that term is written once for
+     /// the values kept with the local.
+-    pub(crate) fn reading(&self, depth: Lvl, first: &[(u64, TermId)]) -> Kept {
++    pub(crate) fn reading(&self, depth: Lvl, first: &[FactKey]) -> Kept {
+         let Some(Reading {
+             depth: at,
+             first: read,
+@@ -153,8 +452,129 @@ impl Reads {
+     }
+ 
+     /// Keeps the reading of the first hypotheses of a hole for the next.
+-    pub(crate) fn keep_reading(&self, depth: Lvl, mut first: Vec<(u64, TermId)>, kept: Kept) {
++    pub(crate) fn keep_reading(&self, depth: Lvl, mut first: Vec<FactKey>, kept: Kept) {
+         first.truncate(kept.read());
+         self.reading.replace(Some(Reading { depth, first, kept }));
+     }
+ }
++
++/// A term written out whole, as the kernel reads it: its text, then, for
++/// each decided hole in it in the order they are met, a digest of its goal,
++/// the hypotheses it holds and its evidence, each read the same way. Two
++/// answers are the same answer when this text is the same, whatever the
++/// ids their terms were stored under.
++///
++/// A decided hole holds the hypotheses it read, and those hold the decided
++/// holes they were proved with, so one hole is met through many paths:
++/// each is read once, and met again by its digest.
++#[cfg(debug_assertions)]
++pub(crate) fn written_whole(cx: &Cx, term: TermId) -> String {
++    let mut digests = Digests::default();
++    let mut out = digests.text(cx, term);
++    for found in digests.holes_in(cx, term) {
++        out.push_str(&format!(" [{found:016x}]"));
++    }
++    out
++}
++
++/// What [`written_whole`] has read: a digest of each decided hole and of
++/// each term of a hole, by its id.
++#[cfg(debug_assertions)]
++#[derive(Default)]
++struct Digests {
++    holes: BTreeMap<lus_core::ids::DecidedId, u64>,
++    terms: BTreeMap<TermId, u64>,
++}
++
++#[cfg(debug_assertions)]
++impl Digests {
++    /// The text of a term as it prints.
++    fn text(&self, cx: &Cx, term: TermId) -> String {
++        let names = |name: lus_core::ids::Name| name.0.to_string();
++        lus_core::print::print_term(cx.store(), cx.signature(), &names, term)
++    }
++
++    /// The digests of the decided holes in a term, in the order they are
++    /// met. A term outside a decided hole is a tree, so it is walked whole.
++    fn holes_in(&mut self, cx: &Cx, term: TermId) -> Vec<u64> {
++        use lus_core::term::Term;
++        let mut found = Vec::new();
++        let mut walk = vec![term];
++        while let Some(at) = walk.pop() {
++            match cx.store().term(at) {
++                Some(Term::Decided(id)) => found.push(self.hole(cx, id)),
++                Some(node) => {
++                    let parts = lus_core::children::children(cx.store(), cx.signature(), node);
++                    for child in parts.unwrap_or_default().iter().rev() {
++                        walk.push(child.term);
++                    }
++                }
++                None => found.push(0),
++            }
++        }
++        found
++    }
++
++    /// The digest of a term of a decided hole: its text and the decided
++    /// holes in it.
++    fn term(&mut self, cx: &Cx, term: TermId) -> u64 {
++        if let Some(known) = self.terms.get(&term) {
++            return *known;
++        }
++        let text = self.text(cx, term);
++        let holes = self.holes_in(cx, term);
++        let digest = digest_of(&(text, holes));
++        self.terms.insert(term, digest);
++        digest
++    }
++
++    /// The digest of a decided hole: its goal, its hypotheses, its evidence.
++    fn hole(&mut self, cx: &Cx, id: lus_core::ids::DecidedId) -> u64 {
++        if let Some(known) = self.holes.get(&id) {
++            return *known;
++        }
++        let Some(data) = cx.store().decided(id) else {
++            return 0;
++        };
++        let goal = self.term(cx, data.goal);
++        let hypotheses: Vec<TermId> = cx.store().terms(data.hypotheses).to_vec();
++        let hypotheses: Vec<u64> = hypotheses
++            .into_iter()
++            .map(|hypothesis| self.term(cx, hypothesis))
++            .collect();
++        let evidence = data
++            .certificate
++            .and_then(|at| cx.store().evidence(at))
++            .cloned();
++        let evidence = evidence.map(|found| self.evidence(cx, &found));
++        let digest = digest_of(&(goal, hypotheses, evidence));
++        self.holes.insert(id, digest);
++        digest
++    }
++
++    /// The digest of the evidence of a decided hole.
++    fn evidence(&mut self, cx: &Cx, evidence: &lus_core::store::Evidence) -> u64 {
++        use lus_core::store::Evidence;
++        match evidence {
++            Evidence::Refuted(refuted) => digest_of(&format!(
++                "refuted {:?} {:?}",
++                refuted.problem, refuted.certificate
++            )),
++            Evidence::Term(proof) => digest_of(&("term", self.term(cx, *proof))),
++            Evidence::Depth(cases) => {
++                let cases: Vec<u64> = cases.iter().map(|case| self.evidence(cx, case)).collect();
++                digest_of(&("depth", cases))
++            }
++            other => digest_of(&format!("{other:?}")),
++        }
++    }
++}
++
++/// A digest of a value: one value gives one digest within a run.
++#[cfg(debug_assertions)]
++fn digest_of(value: &impl std::hash::Hash) -> u64 {
++    use std::hash::Hasher;
++    let mut hasher = std::collections::hash_map::DefaultHasher::new();
++    value.hash(&mut hasher);
++    hasher.finish()
++}
+diff --git a/compiler/crates/lus_elab/src/tokens/scope.rs b/compiler/crates/lus_elab/src/tokens/scope.rs
+index 1e2cc405..227a17ca 100644
+--- a/compiler/crates/lus_elab/src/tokens/scope.rs
++++ b/compiler/crates/lus_elab/src/tokens/scope.rs
+@@ -107,6 +107,40 @@ pub(crate) struct FactKept {
+     places: usize,
+     /// Under what it was read.
+     under: Under,
++    /// The hypothesis kept with the local that this one reads again under
++    /// definitions of branches, when it is such a reading.
++    read_from: Option<Rc<FactKept>>,
++}
++
++impl FactKept {
++    /// How many binders of the unknown stand at or below the local: its
++    /// proof and its type name none past them.
++    pub(crate) fn places(&self) -> usize {
++        self.places
++    }
++
++    /// The same hypothesis with its proof and its type as they read where
++    /// definitions of branches are in force (`lang.md` 2.6): a value read
++    /// there computes what those definitions let it compute.
++    pub(crate) fn read_under(self: &Rc<Self>, value: Value, ty: Value) -> FactKept {
++        FactKept {
++            local: self.local,
++            value,
++            ty,
++            places: self.places,
++            under: self.under,
++            read_from: Some(Rc::clone(self.kept_with_the_local())),
++        }
++    }
++
++    /// The hypothesis kept with the local: this one, or the one it reads
++    /// again. Its proof is the same term under any definitions.
++    pub(crate) fn kept_with_the_local(self: &Rc<Self>) -> &Rc<FactKept> {
++        match &self.read_from {
++            Some(from) => from,
++            None => self,
++        }
++    }
+ }
+ 
+ /// An answer about the type of a local, as one read of it found.
+@@ -533,6 +567,7 @@ pub(crate) fn keep_fact(
+         ty,
+         places,
+         under,
++        read_from: None,
+     });
+     ctx.keep(at, local.pushed(), |slot| {
+         slot.fact = Some(Rc::clone(&kept))

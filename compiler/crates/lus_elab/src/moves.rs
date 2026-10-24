@@ -408,6 +408,13 @@ pub fn at_record(ctx: &mut Ctx, ty: &Value) -> Elab<Option<AtRecord>> {
 }
 
 impl Move {
+    /// Whether the move holds a value made where the request was asked,
+    /// whose terms the undo of the statement keeps: a scrutinee that is no
+    /// local, which a split by case binds (`lang.md` 4.6).
+    fn stands_on_terms(&self) -> bool {
+        matches!(&self.kind, Kind::Case { plan } if plan.stands_on_terms())
+    }
+
     /// The tokens the move names.
     fn tokens(&self) -> Vec<&Token> {
         match &self.kind {
@@ -534,7 +541,7 @@ fn retried_at(
         // The request stands in what is undone, and its place with it: the
         // move is written at the same place of the source.
         let at = ctx.loc(made.at);
-        ctx.rewind(checkpoint);
+        undo(ctx, checkpoint, &made);
         ctx.changes_back(changes);
         made.at = ctx.origin_of_span(at.span);
         put_back(ctx, waiting);
@@ -549,6 +556,15 @@ fn retried_at(
             body,
             (moves.saturating_add(1), retries),
         );
+    }
+}
+
+/// Undoes what was elaborated since `checkpoint` to write `made` in front of
+/// it. The terms stay where the move stands on them.
+fn undo(ctx: &mut Ctx, checkpoint: crate::ctx::Checkpoint, made: &Move) {
+    match made.stands_on_terms() {
+        true => ctx.rewind_keeping_terms(checkpoint),
+        false => ctx.rewind(checkpoint),
     }
 }
 
@@ -656,7 +672,7 @@ fn moved(
         other => return other,
     };
     let at = ctx.loc(first.at);
-    ctx.rewind(checkpoint);
+    undo(ctx, checkpoint, &first);
     ctx.changes_back(changes);
     first.at = ctx.origin_of_span(at.span);
     moved(
@@ -1246,6 +1262,9 @@ enum Part {
     /// The cell of that field is itself a record that was cut: it is mended
     /// first.
     Inner(Mended),
+    /// The cell of that field is an array that was cut: its pieces are
+    /// mended first, at that address.
+    Cells(Value),
     /// The cell of that field holds a content of class `*` where it is
     /// asked empty: it is forgotten first.
     Forget(Unused),
@@ -1333,6 +1352,9 @@ fn piece(
         if let Some(inner) = inner {
             return Ok(Part::Inner(inner));
         }
+        if cut_from_array(ctx, taken, at)? {
+            return Ok(Part::Cells(at.clone()));
+        }
         let went = crate::tokens::went_at(ctx, former, at)?;
         return Ok(Part::Gone(match (went.is_empty(), taken) {
             (true, Taken::Access) => format!("no access to `{text}` is in scope"),
@@ -1367,6 +1389,28 @@ fn piece(
             }
         },
     )
+}
+
+/// Whether a token in scope was cut from the array at `at`: a cell or a
+/// range of it, at any depth. A record is mended from the cells of its
+/// fields, and the cell of a field that is an array whose access was cut is
+/// mended from its pieces first (`lang.md` 2.10 and 4.6).
+fn cut_from_array(ctx: &mut Ctx, taken: Taken, at: &Value) -> Elab<bool> {
+    let former = taken.former(ctx).ok_or(ElabError::Core(CoreError::BadId))?;
+    let at = written(ctx, at)?;
+    for token in crate::tokens::unused(ctx)? {
+        let Some(args) = arguments_of(ctx, &token.ty, former, taken.arity())? else {
+            continue;
+        };
+        let Some(address) = args.get(1) else {
+            continue;
+        };
+        let place = inside(ctx, address)?;
+        if place.steps > 0 && crate::call::converts_as_is(ctx, &place.root, &at)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether every piece of a mend of an access to this content is in scope
@@ -1492,6 +1536,10 @@ fn mend(
             }
             Part::Inner(inner) => {
                 let first = First::Mend(inner);
+                return before(ctx, made, first, mended, nested, expected, body);
+            }
+            Part::Cells(at) => {
+                let first = First::Cells(taken, at);
                 return before(ctx, made, first, mended, nested, expected, body);
             }
             Part::Forget(token) => {
@@ -1750,12 +1798,15 @@ fn asks_other_params(
 enum First {
     /// The record in the cell of a field is mended.
     Mend(Mended),
+    /// The array in the cell of a field is mended from its pieces.
+    Cells(Taken, Value),
     /// The content of the cell of a field is forgotten.
     Forget(Unused),
 }
 
-/// A mend after another move: the record a field holds is mended, or the
-/// content of a field is forgotten, and the mend is tried again under it.
+/// A mend after another move: the record or the array a field holds is
+/// mended, or the content of a field is forgotten, and the mend is tried
+/// again under it.
 fn before(
     ctx: &mut Ctx,
     made: &Move,
@@ -1769,6 +1820,7 @@ fn before(
     let mut again = |ctx: &mut Ctx| mend(ctx, made, mended, next, expected, &mut *body);
     match first {
         First::Mend(inner) => mend(ctx, made, &inner, next, expected, &mut again),
+        First::Cells(taken, at) => restore(ctx, made, taken, &at, 0, expected, &mut again),
         First::Forget(token) => crate::memory::forget(ctx, made, &Token::of(&token), &mut again),
     }
 }
@@ -1819,6 +1871,9 @@ fn as_they_are(
                     asked: None,
                     params: Vec::new(),
                 })));
+            }
+            if cut_from_array(ctx, Taken::Access, at)? {
+                return Ok(Built::Before(First::Cells(Taken::Access, at.clone())));
             }
             let field = ctx.text_of(one.name);
             let went = crate::tokens::went_at(ctx, access, at)?;
@@ -2950,16 +3005,36 @@ fn inside(ctx: &mut Ctx, at: &Value) -> Elab<Inside> {
     })
 }
 
-/// The count of the range at `held`, where it is the range at `asked`
-/// with a count that is another term: one array, starts that 3.1 proves
-/// the same, and counts that do not convert. Such a range is named with the
-/// count its cut left (`lang.md` 3.2). `None` for any other two addresses.
+/// The outermost array an address is inside, as it is written or as the
+/// equations in scope say: `None` for an address that is no cell and no
+/// range of an array.
+pub(crate) fn array_root(ctx: &mut Ctx, at: &Value) -> Elab<Option<Value>> {
+    if written_step(ctx, at)?.is_none() && !of_a_local(ctx, at)? {
+        return Ok(None);
+    }
+    let place = inside(ctx, at)?;
+    Ok((place.steps > 0).then_some(place.root))
+}
+
+/// Whether an address is a local or a path of one. An equation in scope
+/// says what the address `index` and `slice` give is, and that address is
+/// bound to a local (`lang.md` 2.10): any other address that is not written
+/// as a step is no cell and no range.
+pub(crate) fn of_a_local(ctx: &Ctx, at: &Value) -> Elab<bool> {
+    Ok(matches!(ctx.force(at)?, Value::Rigid(Head::Var(_), _)))
+}
+
+/// The count written at `asked` and the count of the range at `held`,
+/// where `held` is the range at `asked` with a count that is another term:
+/// one array, starts that 3.1 proves the same, and counts that do not
+/// convert. Such a range is named with the count its cut left (`lang.md`
+/// 3.2). `None` for any other two addresses.
 pub(crate) fn other_count(
     ctx: &mut Ctx,
     asked: &Value,
     held: &Value,
     origin: Origin,
-) -> Elab<Option<Value>> {
+) -> Elab<Option<(Value, Value)>> {
     let (one, other) = (inside(ctx, asked)?, inside(ctx, held)?);
     let (Some(wanted), Some(found)) = (&one.count, &other.count) else {
         return Ok(None);
@@ -2977,7 +3052,7 @@ pub(crate) fn other_count(
             }
         }
     }
-    Ok(Some(found.clone()))
+    Ok(Some((wanted.clone(), found.clone())))
 }
 
 /// Whether a goal of `lang.md` 3.1 is proved where the checker stands.
@@ -3071,7 +3146,8 @@ pub fn array_move(
         pieces.push((token, cell.clone(), place));
     }
     if asked.steps == 0 {
-        // The whole array is asked, and what is here is pieces of it.
+        // The whole array is asked, and what is here is pieces of it: the
+        // nearest step a cut took apart is the array itself.
         return Ok(pieces
             .iter()
             .any(|(_, _, place)| place.steps > 0)
@@ -3149,35 +3225,70 @@ pub fn array_move(
             }
         }
     }
-    // A range a cut took apart is mended where it is asked, from the pieces
-    // the cut left at it: the array around it may be held by nobody here.
-    let asked_at = written(ctx, at)?;
-    for (token, _, _) in &pieces {
-        let Some(args) = arguments_of(ctx, &token.ty, former, taken.arity())? else {
+    // No one token covers what is asked: the pieces are mended first.
+    mend_above(ctx, taken, former, &pieces, at)
+}
+
+/// The mend that answers a request at `at` that no token in scope covers:
+/// the pieces are mended at the nearest step above it, or at it, that a cut
+/// took apart (`lang.md` 4.6). That is the address asked, a range of a
+/// range that nobody here holds the array around, or the outermost array.
+/// A request that the token mended covers then cuts it down again.
+/// `Ok(None)` where no piece was cut from any of them.
+fn mend_above(
+    ctx: &mut Ctx,
+    taken: Taken,
+    former: lus_core::ids::GlobalId,
+    pieces: &[(&Unused, Value, Inside)],
+    at: &Value,
+) -> Elab<Option<Kind>> {
+    // A piece no step below its root is a whole array, which no cut made.
+    if pieces.iter().all(|(_, _, place)| place.steps == 0) {
+        return Ok(None);
+    }
+    let mut current = written(ctx, at)?;
+    for _ in 0..crate::path::MAX_PATH {
+        if cut_from(ctx, former, taken.arity(), pieces, &current)? {
+            return Ok(Some(Kind::MendArray { taken, at: current }));
+        }
+        current = match step_of(ctx, &current)? {
+            Some(Step::Range { base, .. } | Step::Cell { base, .. }) => written(ctx, &base)?,
+            None => break,
+        };
+    }
+    Ok(None)
+}
+
+/// Whether one of `pieces`, tokens of a declared former of `arity`
+/// arguments, was cut from the array at `at`: `at` is a step above its
+/// address, as the address is written or as an equation in scope says it
+/// is.
+fn cut_from(
+    ctx: &mut Ctx,
+    former: lus_core::ids::GlobalId,
+    arity: usize,
+    pieces: &[(&Unused, Value, Inside)],
+    at: &Value,
+) -> Elab<bool> {
+    for (token, _, _) in pieces {
+        let Some(args) = arguments_of(ctx, &token.ty, former, arity)? else {
             continue;
         };
         let Some(address) = args.get(1) else {
             continue;
         };
-        let base = match step_of(ctx, &written(ctx, address)?)? {
-            Some(Step::Range { base, .. } | Step::Cell { base, .. }) => written(ctx, &base)?,
-            None => continue,
-        };
-        if asked.steps > 0 && crate::call::converts_as_is(ctx, &base, &asked_at)? {
-            return Ok(Some(Kind::MendArray {
-                taken,
-                at: asked_at,
-            }));
+        let mut current = written(ctx, address)?;
+        for _ in 0..crate::path::MAX_PATH {
+            current = match step_of(ctx, &current)? {
+                Some(Step::Range { base, .. } | Step::Cell { base, .. }) => written(ctx, &base)?,
+                None => break,
+            };
+            if crate::call::converts_as_is(ctx, &current, at)? {
+                return Ok(true);
+            }
         }
     }
-    // No one token covers what is asked: the pieces are mended first.
-    Ok(pieces
-        .iter()
-        .any(|(_, _, place)| place.steps > 0)
-        .then(|| Kind::MendArray {
-            taken,
-            at: asked.root.clone(),
-        }))
+    Ok(false)
 }
 
 /// An erased binding of a fact the checker states, around what `body`

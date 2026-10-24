@@ -131,15 +131,45 @@ again). Not yet fed to backend.
   - Open: `positive_of_nat` builds a key by n unary steps, so a large
     closed key costs n steps in the checker; a key by halving is O(bits).
 
-Next: the LUS9001 sites of a loop inside an expression (`loops.rs`
-given-back token, `LOOP_INSIDE`). With cells excluded, a loop that
-wraps carries only what the body rebinds whole, which `outer_rebinds`
-refuses first; what is left is the `1` locals of a loop that jumps out,
-which skip the site. A runtime construct that uses a token is bound in
-front by `nested`. No program reaches either site so far; prove it or
-remove them. Also `block.rs` `in_front` type naming a block local,
-`statements_in_scope` branch, `ctx.rs` `read_of_local`. Then
-`docs/compiler.md` 748-794.
+- The two LUS9001 of a loop inside an expression (`loops.rs`, a token
+  given back, a local changed and read after): no program reaches them,
+  and 8ed58c40 makes them a check of a well-formed term. A loop in code
+  that uses a token is bound in front by `nested`; one in tail position
+  hands its tokens on (a tail loop of a function body that keeps one is
+  LUS4001); a loop that does not jump carries only a local its body
+  writes whole, LUS4023 first; one that jumps carries the `used` locals.
+  compiler.md's line is gone.
+- Review of D73 by model #398: no defect. Taken from it: `map_insert`,
+  `map_delete`, their lookup lemmas, `map_ext` (by a path from the root,
+  no lambda), `agreed_known_same`, `map_find`: 8f53c241.
+- Map keys by halving, as #389 asked: 640e9f76. `positive_of_nat` builds
+  n + 1 in binary under a written fuel; `nat_inj_positive` proved again;
+  `slots.lus` computes a lookup at 2^40 + 5 and at the next key.
+- Found and fixed (57c46575): a measure the checker infers did not compute
+  at closed arguments (`bits(5)` stopped at the second turn): the body
+  took the fuel apart by a `match`, and `acc_below` stuck on the decided
+  proof of `Lt`. lang.md 2.14 gives the translation of a written fuel,
+  `fuel.below(_)` at each call, which is built now. A loop with no measure
+  forced in a type now runs to the depth limit first; the searches run
+  before that is reported, so it stays LUS5005 (slower, about 15 s).
+- Closed by others: elab d68f76ff, a cell written in each branch of a
+  `match` on a call; kernel 30e4c7f7, a loop in a type (also backend's
+  program after a loop with `else`); messages 97faa91e, a `match` of
+  literals as an operand.
+
+- Found and fixed (250741a9): with a token in scope, a block with a
+  binding with exits whose `else` branch and rest both write an outer
+  local was LUS7001: the `else` body was an end of two path frames of one
+  `match`, and its value went into the tuple twice.
+- Probed with no LUS9001 reached: a block in a loop's start value, in an
+  exit value, in a `self` argument, in a branch value, two blocks in one
+  operator chain, a block after a pattern binding with a call.
+  `z = loop {...}; x ^ z` there is the kernel's (#392 fixing).
+
+Next: the LUS9001 of a change to an outer local read after a block
+(`statements_in_scope` branch, `ctx.rs` `read_of_local`, whys
+`IN_A_BRANCH`, `NOT_A_COPY`, `STALE_IN_A_STATEMENT`): find a program for
+each or show it cannot be reached.
 
 Seen, not mine (memory, backend): a cell written inside a block from a
 value computed there, `{ mut at.deref = a ^ 3; }` or `{ mut x = a ^ 3; }`

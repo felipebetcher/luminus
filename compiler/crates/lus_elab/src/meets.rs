@@ -26,7 +26,8 @@
 //! is the `match` of the scrutinee over what each branch left, written in
 //! the type of the token, so a later `match` on the same scrutinee reads it
 //! back. Anywhere else the content is an erased field of the tuple, which
-//! the type of the token names.
+//! the type of the token names, and where every branch left the cell full
+//! the field is the value in it and the content `.Init` of the field.
 
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
@@ -78,6 +79,11 @@ pub struct Open {
     /// Whether a branch ends twice with two contents: an exit inside it
     /// leaves another one than its last expression.
     pub mixed: bool,
+    /// Where every branch left the cell full and the content is no `match`
+    /// of the scrutinee: `.Init` and the type of the cell. The field of the
+    /// tuple is then the value in the cell, and the content stays `.Init`
+    /// of it (`lang.md` 2.6).
+    pub init: Option<(lus_core::ids::CtorId, Value)>,
 }
 
 impl Leaving {
@@ -112,7 +118,13 @@ impl Leaving {
         let mut args = args.to_vec();
         for (open, content) in self.open.iter().zip(contents) {
             if let Some(slot) = args.get_mut(open.arg) {
-                *slot = content.clone();
+                *slot = match &open.init {
+                    Some((init, elem)) => Value::Ctor(
+                        *init,
+                        lus_core::value::Args::from(vec![elem.clone(), content.clone()]),
+                    ),
+                    None => content.clone(),
+                };
             }
         }
         Value::Rigid(head.clone(), vec![Elim::App(args.into())])
@@ -539,8 +551,11 @@ fn mark_mixed(open: &mut [Open], ends: &[(usize, bool)]) {
 /// Where the scrutinee of a `match` is a variable, a content that its
 /// branches leave different is, after it, the `match` of the scrutinee
 /// over what each branch left (`lang.md` 2.6): the type of the token says
-/// so, and a later `match` on the same scrutinee reads it back. A content
-/// that this does not write stays a field of the tuple of the `match`.
+/// so, and a later `match` on the same scrutinee reads it back. Where every
+/// branch left the cell full, the content is `.Init` of the `match` of the
+/// values, and where the scrutinee is no variable, `.Init` of a field of the
+/// tuple of the `match` that holds the value. Any other content stays a
+/// field of the tuple.
 pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> Elab<()> {
     let lus_syntax::ast::Expr::Match {
         scrutinee,
@@ -559,9 +574,6 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
             lus_syntax::ast::Pat::Name(_) | lus_syntax::ast::Pat::Wildcard
         )
     });
-    if !refines {
-        return Ok(());
-    }
     for token in found.leaving.iter_mut() {
         let written = token
             .open
@@ -578,46 +590,83 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
         };
         let args = args.to_vec();
         let mut contents = Vec::with_capacity(token.open.len());
+        let mut fields = Vec::with_capacity(token.open.len());
         for open in &token.open {
             let Some(first) = args.get(open.arg) else {
                 break;
             };
             let checkpoint = ctx.checkpoint();
             let marks = ctx.changes_mark();
-            let made = match init_of_each(ctx, open, first)? {
+            let init = init_of_each(ctx, open, first)?;
+            let made = match (&init, refines) {
                 // Every branch left the cell full: the content is full, of
                 // the `match` of the values each branch left, so a read
                 // after the `match` sees a full cell (`lang.md` 2.6, 2.10).
-                Some((init, elem, values, value)) => {
+                (Some((init, elem, values, value)), true) => {
                     match match_of_contents(
                         ctx,
                         (scrutinee, branches),
-                        &values,
-                        &value,
+                        values,
+                        value,
                         found.branches,
                     ) {
                         Ok(Some(inner)) => Ok(Some(Value::Ctor(
-                            init,
-                            lus_core::value::Args::from(vec![elem, inner]),
+                            *init,
+                            lus_core::value::Args::from(vec![elem.clone(), inner]),
                         ))),
                         other => other,
                     }
                 }
-                None => match_of_contents(ctx, (scrutinee, branches), open, first, found.branches),
+                (Some(_), false) => Ok(None),
+                (None, true) => {
+                    match_of_contents(ctx, (scrutinee, branches), open, first, found.branches)
+                }
+                (None, false) => Ok(None),
             };
             match made {
-                Ok(Some(content)) => contents.push(content),
+                Ok(Some(content)) => {
+                    contents.push(Some(content));
+                    fields.push(open.clone());
+                }
                 Ok(None) | Err(_) => {
                     ctx.rewind(checkpoint);
                     ctx.changes_back(marks);
-                    break;
+                    // The value in a cell every branch left full is the
+                    // field, and the content stays `.Init` of it.
+                    let field = match init {
+                        Some((ctor, elem, _, _)) => Open {
+                            ty: elem.clone(),
+                            init: Some((ctor, elem)),
+                            ..open.clone()
+                        },
+                        None => open.clone(),
+                    };
+                    contents.push(None);
+                    fields.push(field);
                 }
             }
         }
-        if contents.len() == token.open.len() {
-            token.ty = token.with_contents(&contents);
-            token.open.clear();
+        if contents.len() != token.open.len() {
+            continue;
         }
+        // The contents that are a `match` of the scrutinee go into the
+        // type; the others stay fields of the tuple.
+        let mut ty_args = args;
+        let mut open = Vec::new();
+        for (content, field) in contents.into_iter().zip(fields) {
+            match content {
+                Some(content) => {
+                    if let Some(slot) = ty_args.get_mut(field.arg) {
+                        *slot = content;
+                    }
+                }
+                None => open.push(field),
+            }
+        }
+        if let Value::Rigid(head, _) = &token.ty {
+            token.ty = Value::Rigid(head.clone(), vec![Elim::App(ty_args.into())]);
+        }
+        token.open = open;
     }
     Ok(())
 }
@@ -660,6 +709,7 @@ fn init_of_each(
         ty: elem.clone(),
         left,
         mixed: open.mixed,
+        init: None,
     };
     Ok(Some((init, elem, values, value)))
 }
@@ -801,6 +851,7 @@ fn contents_that_differ(ctx: &mut Ctx, ty: &Value) -> Elab<Vec<(Open, Value)>> {
                         ty: binder_ty,
                         left: Vec::new(),
                         mixed: false,
+                        init: None,
                     },
                     other.clone(),
                 )),

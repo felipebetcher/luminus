@@ -332,6 +332,15 @@ setting_twice = function (value: u64)
     _
 };
 
+// A key is read in binary, so a lookup at a closed key computes in as many
+// steps as the key has bits. The number of an address is near 2^47; here the
+// key is 2^40 + 5, and the checker computes both lookups.
+far: VariableMap(u64, u64) = ghost.map_singleton(keys, 1099511627781, .Held(30));
+
+far_here: Eq(ghost.map_lookup(keys, far, 1099511627781), .Some(value = .Held(30))) = .Refl;
+
+far_next: Eq(ghost.map_lookup(keys, far, 1099511627782), .None) = .Refl;
+
 // ---- The program -----------------------------------------------------------
 
 // The table starts with slot 2 held, keeping 30, and the setting 7.

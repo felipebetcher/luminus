@@ -1,0 +1,52 @@
+// A key is chosen where a definition is compiled, once per value (lang.md
+// 2.15). A lambda, a local function and a function a definition gives back
+// are no definition, so a key on one of them is an error at the key. A
+// function type with a key may be written, but no value of it is in the
+// program: a parameter, a local, a field of a value in the program and a
+// result of such a type are an error at their type.
+
+pick = function (n: const u64, y: u64) -> u64 { y };
+
+local = function (x: u64) -> u64 {
+    f = function (n: const u64, y: u64) -> u64 { y };   //~ ERROR LUS2018
+    f(y = x, n = 1)
+};
+
+counting = function (x: u64) -> u64 {
+    down = function (n: const u64, left: Nat) -> u64 {   //~ ERROR LUS2018
+        match left {
+            .Zero { x }
+            .Succ(rest) { self(n = n, left = rest) }
+        }
+    };
+    down(n = 1, left = .Zero)
+};
+
+apply = function (f: function (n: const u64, y: u64) -> u64, x: u64) -> u64 {   //~ ERROR LUS2018
+    f(y = x, n = 1)
+};
+
+given = function (x: u64) -> u64 {
+    apply(f = function (n: const u64, y: u64) -> u64 { y }, x)   //~ ERROR LUS2018
+};
+
+kept = function (x: u64) -> u64 {
+    g: function (n: const u64, y: u64) -> u64 = pick;   //~ ERROR LUS2018
+    x
+};
+
+Step = * type {
+    Step(run: function (n: const u64, y: u64) -> u64),
+};
+
+Machine = * type {
+    Machine(step: Step, count: u64),
+};
+
+held = function (machine: Machine, x: u64) -> u64 {   //~ ERROR LUS2018
+    x
+};
+
+make = function (a: u64) -> { function (n: const u64) -> u64 } {   //~ ERROR LUS2018
+    function (n: const u64) -> u64 { n }
+};

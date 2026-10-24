@@ -585,6 +585,20 @@ pub agreed_clash = function (
     pick_differ(eq(a = x, b = y), differ)
 };
 
+// Two values whose join does not clash are one.
+pub agreed_known_same = function (
+    V: Type,
+    eq: 0 function (a: V, b: V) -> Dec(Eq(a, b)),
+    x: V,
+    y: V,
+    valid: Not(Eq(agreed_join(eq, .Known(x), .Known(y)), .Clash)),
+) -> Eq(x, y) {
+    match eq(a = x, b = y) {
+        .Yes(proof = same) { same }
+        .No(refutation = differ) { match valid(agreed_clash(eq, x, y, differ)) { } }
+    }
+};
+
 // A piece joins itself to itself: its holder cuts it in two.
 pub agreed_twice = function (V: Type, eq: 0 function (a: V, b: V) -> Dec(Eq(a, b)), a: Agreed(V))
     -> Eq(agreed_join(eq, a, a), a) {
@@ -754,7 +768,7 @@ pub Key = 0 type (K: Type) {
     ),
 };
 
-// n + 1, and the number of n + 1 for each Nat n.
+// n + 1.
 pub positive_succ = function (p: Positive) -> Positive {
     match p {
         .One { .Even(.One) }
@@ -763,11 +777,27 @@ pub positive_succ = function (p: Positive) -> Positive {
     }
 };
 
-pub positive_of_nat = function (n: Nat) -> Positive {
+// A low bit before `rest`: 0 where `r` is 0, and 1 otherwise.
+low_bit = function (r: Nat, rest: Positive) -> Positive {
+    match r {
+        .Zero { .Even(rest) }
+        .Succ(_) { .Odd(rest) }
+    }
+};
+
+// n + 1 in binary, one bit at each step: m + 2 is 2 * (half(m) + 1) + rem(m,
+// 2). So the key of n has as many steps as n has bits, and a lookup at a
+// closed key computes in the checker. The fuel is written, and only passed on.
+bits_of_nat = function (n: Nat, fuel: Acc(Lt, n) = wf_nat()) -> Positive {
     match n {
         .Zero { .One }
-        .Succ(m) { positive_succ(self(m)) }
+        .Succ(m) { low_bit(rem(m, 2), self(n = half(m), fuel = fuel.below(_))) }
     }
+};
+
+// The number of n + 1 for each Nat n.
+pub positive_of_nat = function (n: Nat) -> Positive {
+    bits_of_nat(n = n)
 };
 
 // An Int at least zero in the even numbers, one below zero in the odd ones.
@@ -787,63 +817,86 @@ positive_half = function (p: Positive) -> Positive {
     }
 };
 
-// n + 1 is never 1, and two numbers with one successor are one.
-succ_not_one = function (p: Positive, same: Eq(Positive.One, positive_succ(p))) -> Empty {
-    match p {
-        .One { match same { } }
-        .Even(_) { match same { } }
-        .Odd(_) { match same { } }
+// Two keys of numbers are one only where the numbers are: the low bits are
+// one, and so are the bits after them.
+low_bit_not_one = function (r: Nat, rest: Positive, same: Eq(Positive.One, low_bit(r, rest))) -> Empty {
+    match r {
+        .Zero { match same { } }
+        .Succ(_) { match same { } }
     }
 };
 
-succ_inj = function (
-    a: Positive,
-    b: Positive,
-    same: Eq(positive_succ(a), positive_succ(b)),
+low_bit_rest = function (
+    r: Nat,
+    s: Nat,
+    p: Positive,
+    q: Positive,
+    same: Eq(low_bit(r, p), low_bit(s, q)),
+) -> Eq(p, q) {
+    match r {
+        .Zero {
+            match s {
+                .Zero { cong(function (k) { positive_half(k) }, same) }
+                .Succ(_) { match same { } }
+            }
+        }
+        .Succ(_) {
+            match s {
+                .Zero { match same { } }
+                .Succ(_) { cong(function (k) { positive_half(k) }, same) }
+            }
+        }
+    }
+};
+
+low_bit_same = function (
+    r: Nat,
+    s: Nat,
+    p: Positive,
+    q: Positive,
+    r_bit: Lt(r, 2),
+    s_bit: Lt(s, 2),
+    same: Eq(low_bit(r, p), low_bit(s, q)),
+) -> Eq(r, s) {
+    match r {
+        .Zero {
+            match s {
+                .Zero { .Refl }
+                .Succ(_) { match same { } }
+            }
+        }
+        .Succ(_) {
+            match s {
+                .Zero { match same { } }
+                .Succ(_) { _ }
+            }
+        }
+    }
+};
+
+// By recursion on the first fuel: m and k with the same half and the same
+// remainder by 2 are one.
+bits_inj = function (
+    a: Nat,
+    b: Nat,
+    fa: Acc(Lt, a),
+    fb: Acc(Lt, b),
+    same: Eq(bits_of_nat(n = a, fuel = fa), bits_of_nat(n = b, fuel = fb)),
 ) -> Eq(a, b) {
     match a {
-        .One {
+        .Zero {
             match b {
-                .One { .Refl }
-                .Even(_) { match same { } }
-                .Odd(k) {
-                    inner: Eq(Positive.One, positive_succ(k)) = cong(
-                        function (p) { positive_half(p) },
-                        same,
-                    );
-                    match succ_not_one(k, inner) { }
-                }
+                .Zero { .Refl }
+                .Succ(k) { match low_bit_not_one(rem(k, 2), _, same) { } }
             }
         }
-        .Even(h) {
+        .Succ(m) {
             match b {
-                .One { match same { } }
-                .Even(k) {
-                    inner: Eq(h, k) = cong(
-                        function (p) { positive_half(p) },
-                        same,
-                    );
-                    _
-                }
-                .Odd(_) { match same { } }
-            }
-        }
-        .Odd(h) {
-            match b {
-                .One {
-                    inner: Eq(Positive.One, positive_succ(h)) = cong(
-                        function (p) { positive_half(p) },
-                        sym(same),
-                    );
-                    match succ_not_one(h, inner) { }
-                }
-                .Even(_) { match same { } }
-                .Odd(k) {
-                    inner: Eq(positive_succ(h), positive_succ(k)) = cong(
-                        function (p) { positive_half(p) },
-                        same,
-                    );
-                    below = self(inner);
+                .Zero { match low_bit_not_one(rem(m, 2), _, sym(same)) { } }
+                .Succ(k) {
+                    rest = low_bit_rest(rem(m, 2), rem(k, 2), same);
+                    bit = low_bit_same(_, _, _, _, same, r = rem(m, 2), s = rem(k, 2));
+                    halves = self(fa.below(_), fb.below(_), rest, a = half(m), b = half(k));
                     _
                 }
             }
@@ -856,24 +909,7 @@ pub nat_inj_positive = function (
     b: Nat,
     same: Eq(positive_of_nat(a), positive_of_nat(b)),
 ) -> Eq(a, b) {
-    match a {
-        .Zero {
-            match b {
-                .Zero { .Refl }
-                .Succ(m) { match succ_not_one(positive_of_nat(m), same) { } }
-            }
-        }
-        .Succ(m) {
-            match b {
-                .Zero { match succ_not_one(positive_of_nat(m), sym(same)) { } }
-                .Succ(k) {
-                    inner: Eq(positive_of_nat(m), positive_of_nat(k)) = succ_inj(same);
-                    below = self(inner, a = m, b = k);
-                    _
-                }
-            }
-        }
-    }
+    bits_inj(wf_nat(n = a), wf_nat(n = b), same)
 };
 
 int_inj_positive = function (
@@ -1659,12 +1695,306 @@ find_single_other = function (
     }
 };
 
+// The map with its entry at a key set to `value`, taken out where `value` is
+// `.None`. It builds the nodes on the way to the key again by `node`, so a
+// subtree left with nothing is `.Nothing` and the map stays canonical.
+set = function (K: Type, F: 0 Type, map: Map(K, F), at: Positive, value: Option(F)) -> Map(K, F) {
+    match at {
+        .One { node(left_of(map), value, right_of(map)) }
+        .Even(rest) { node(self(left_of(map), rest, value), value_of(map), right_of(map)) }
+        .Odd(rest) { node(left_of(map), value_of(map), self(right_of(map), rest, value)) }
+    }
+};
+
+// The entry of a map that is set, at its key and at another key.
+find_set = function (K: Type, F: 0 Type, map: Map(K, F), at: Positive, value: Option(F))
+    -> Eq(find(set(map, at, value), at), value) {
+    match at {
+        .One { node_value(left_of(map), right_of(map), o = value) }
+        .Even(rest) {
+            view = node_left(value_of(map), right_of(map), l = set(left_of(map), rest, value));
+            inner = self(left_of(map), rest, value = value);
+            _
+        }
+        .Odd(rest) {
+            view = node_right(left_of(map), value_of(map), r = set(right_of(map), rest, value));
+            inner = self(right_of(map), rest, value = value);
+            _
+        }
+    }
+};
+
+find_set_other = function (
+    K: Type,
+    F: 0 Type,
+    map: Map(K, F),
+    at: Positive,
+    other: Positive,
+    value: Option(F),
+    differ: Not(Eq(at, other)),
+)
+    -> Eq(find(set(map, at, value), other), find(map, other)) {
+    match at {
+        .One {
+            match other {
+                .One { match differ(.Refl) { } }
+                .Even(rest) {
+                    view = node_left(value, right_of(map), l = left_of(map));
+                    _
+                }
+                .Odd(rest) {
+                    view = node_right(left_of(map), value, r = right_of(map));
+                    _
+                }
+            }
+        }
+        .Even(a1) {
+            match other {
+                .One { node_value(set(left_of(map), a1, value), right_of(map), o = value_of(map)) }
+                .Even(rest) {
+                    view = node_left(value_of(map), right_of(map), l = set(left_of(map), a1, value));
+                    inner = self(left_of(map), a1, rest, value, _);
+                    _
+                }
+                .Odd(rest) {
+                    view = node_right(set(left_of(map), a1, value), value_of(map), r = right_of(map));
+                    _
+                }
+            }
+        }
+        .Odd(a1) {
+            match other {
+                .One { node_value(left_of(map), set(right_of(map), a1, value), o = value_of(map)) }
+                .Even(rest) {
+                    view = node_left(value_of(map), set(right_of(map), a1, value), l = left_of(map));
+                    _
+                }
+                .Odd(rest) {
+                    view = node_right(left_of(map), value_of(map), r = set(right_of(map), a1, value));
+                    inner = self(right_of(map), a1, rest, value, _);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// Two maps with the same entries are one. The proof goes down both maps from
+// the root along a path, and keeps the two maps and the fact on their entries
+// as they are given: no fact is made for a subtree. A path is a key read from
+// its low bit: `.Even` goes left, `.Odd` goes right, and `.One` stops.
+// `extend(path, at)` is the key that follows `path` and then `at`, and
+// `below(map, path)` the map where `path` stops. The recursion is on the tree
+// of the first map below the path.
+
+extend = function (path: Positive, at: Positive) -> Positive {
+    match path {
+        .One { at }
+        .Even(rest) { .Even(self(rest, at)) }
+        .Odd(rest) { .Odd(self(rest, at)) }
+    }
+};
+
+below = function (K: Type, F: 0 Type, map: Map(K, F), path: Positive) -> Map(K, F) {
+    match path {
+        .One { map }
+        .Even(rest) { self(left_of(map), rest) }
+        .Odd(rest) { self(right_of(map), rest) }
+    }
+};
+
+find_extend = function (K: Type, F: 0 Type, map: Map(K, F), path: Positive, at: Positive)
+    -> Eq(find(map, extend(path, at)), find(below(map, path), at)) {
+    match path {
+        .One { .Refl }
+        .Even(rest) { self(left_of(map), rest, at) }
+        .Odd(rest) { self(right_of(map), rest, at) }
+    }
+};
+
+below_extend = function (K: Type, F: 0 Type, map: Map(K, F), path: Positive, at: Positive)
+    -> Eq(below(map, extend(path, at)), below(below(map, path), at)) {
+    match path {
+        .One { .Refl }
+        .Even(rest) { self(left_of(map), rest, at) }
+        .Odd(rest) { self(right_of(map), rest, at) }
+    }
+};
+
+// One step down a path: the map there is a view of the map above.
+step_left = function (K: Type, F: 0 Type, a: Map(K, F), path: Positive, m: Map(K, F), here: Eq(below(a, path), m))
+    -> Eq(below(a, extend(path, .Even(.One))), left_of(m)) {
+    match here {
+        .Refl { below_extend(a, path, .Even(.One)) }
+    }
+};
+
+step_right = function (K: Type, F: 0 Type, a: Map(K, F), path: Positive, m: Map(K, F), here: Eq(below(a, path), m))
+    -> Eq(below(a, extend(path, .Odd(.One))), right_of(m)) {
+    match here {
+        .Refl { below_extend(a, path, .Odd(.One)) }
+    }
+};
+
+// A key where a tree holds an entry, and that entry.
+some_key = function (F: 0 Type, n: Node(F)) -> Positive {
+    match n {
+        .Right(r) { .Odd(self(r)) }
+        .Here(_) { .One }
+        .HereRight(_, _) { .One }
+        .Left(l) { .Even(self(l)) }
+        .LeftRight(l, _) { .Even(self(l)) }
+        .LeftHere(_, _) { .One }
+        .LeftHereRight(_, _, _) { .One }
+    }
+};
+
+some_entry = function (F: 0 Type, n: Node(F)) -> F {
+    match n {
+        .Right(r) { self(r) }
+        .Here(x) { x }
+        .HereRight(x, _) { x }
+        .Left(l) { self(l) }
+        .LeftRight(l, _) { self(l) }
+        .LeftHere(_, x) { x }
+        .LeftHereRight(_, x, _) { x }
+    }
+};
+
+find_some = function (K: Type, F: 0 Type, n: Node(F))
+    -> Eq(find(.Nodes(n), some_key(n), K = K), .Some(value = some_entry(n))) {
+    match n {
+        .Right(r) { self(K, r) }
+        .Here(_) { .Refl }
+        .HereRight(_, _) { .Refl }
+        .Left(l) { self(K, l) }
+        .LeftRight(l, _) { self(K, l) }
+        .LeftHere(_, _) { .Refl }
+        .LeftHereRight(_, _, _) { .Refl }
+    }
+};
+
+// Where the first map holds nothing below a path, so does the second: a tree
+// there would hold an entry at some key, where the first holds none.
+ext_nothing = function (
+    K: Type,
+    F: 0 Type,
+    a: Map(K, F),
+    b: Map(K, F),
+    same: function (at: Positive) -> Eq(find(a, at), find(b, at)),
+    path: Positive,
+    empty: Eq(below(a, path), .Nothing),
+    other: Map(K, F),
+    there: Eq(below(b, path), other),
+) -> Eq(below(a, path), below(b, path)) {
+    match other {
+        .Nothing { _ }
+        .Nodes(n) {
+            at = some_key(n);
+            held = find_some(K, n);
+            agree = same(extend(path, at));
+            from_a = find_extend(a, path, at);
+            from_b = find_extend(b, path, at);
+            none = find_nothing(K, at, F = F);
+            bad: Eq(Option.Some(value = some_entry(n)), .None) = _;
+            match bad { }
+        }
+    }
+};
+
+// The maps below a path are one where the maps below its two children are,
+// and the entries at the path agree.
+ext_join = function (
+    K: Type,
+    F: 0 Type,
+    a: Map(K, F),
+    b: Map(K, F),
+    same: function (at: Positive) -> Eq(find(a, at), find(b, at)),
+    path: Positive,
+    left: Eq(below(a, extend(path, .Even(.One))), below(b, extend(path, .Even(.One)))),
+    right: Eq(below(a, extend(path, .Odd(.One))), below(b, extend(path, .Odd(.One)))),
+) -> Eq(below(a, path), below(b, path)) {
+    la = below_extend(a, path, .Even(.One));
+    lb = below_extend(b, path, .Even(.One));
+    ra = below_extend(a, path, .Odd(.One));
+    rb = below_extend(b, path, .Odd(.One));
+    va = find_extend(a, path, .One);
+    vb = find_extend(b, path, .One);
+    agree = same(extend(path, .One));
+    l: Eq(left_of(below(a, path)), left_of(below(b, path))) = _;
+    v: Eq(value_of(below(a, path)), value_of(below(b, path))) = _;
+    r: Eq(right_of(below(a, path)), right_of(below(b, path))) = _;
+    views = node_cong(l, v, r);
+    whole_a = rebuild(map = below(a, path));
+    whole_b = rebuild(map = below(b, path));
+    _
+};
+
+// The maps below a path are one where the first is a tree there: by recursion
+// on that tree, each child is a tree again or holds nothing.
+ext_node = function (
+    K: Type,
+    F: 0 Type,
+    a: Map(K, F),
+    b: Map(K, F),
+    same: function (at: Positive) -> Eq(find(a, at), find(b, at)),
+    path: Positive,
+    n: Node(F),
+    here: Eq(below(a, path), .Nodes(n)),
+) -> Eq(below(a, path), below(b, path)) {
+    to_left = extend(path, .Even(.One));
+    to_right = extend(path, .Odd(.One));
+    match n {
+        .Right(r) {
+            left = ext_nothing(a, b, same, to_left, step_left(a, path, here), .Refl);
+            right = self(a, b, same, to_right, step_right(a, path, here), n = r);
+            ext_join(a, b, same, path, left, right)
+        }
+        .Here(_) {
+            left = ext_nothing(a, b, same, to_left, step_left(a, path, here), .Refl);
+            right = ext_nothing(a, b, same, to_right, step_right(a, path, here), .Refl);
+            ext_join(a, b, same, path, left, right)
+        }
+        .HereRight(_, r) {
+            left = ext_nothing(a, b, same, to_left, step_left(a, path, here), .Refl);
+            right = self(a, b, same, to_right, step_right(a, path, here), n = r);
+            ext_join(a, b, same, path, left, right)
+        }
+        .Left(l) {
+            left = self(a, b, same, to_left, step_left(a, path, here), n = l);
+            right = ext_nothing(a, b, same, to_right, step_right(a, path, here), .Refl);
+            ext_join(a, b, same, path, left, right)
+        }
+        .LeftRight(l, r) {
+            left = self(a, b, same, to_left, step_left(a, path, here), n = l);
+            right = self(a, b, same, to_right, step_right(a, path, here), n = r);
+            ext_join(a, b, same, path, left, right)
+        }
+        .LeftHere(l, _) {
+            left = self(a, b, same, to_left, step_left(a, path, here), n = l);
+            right = ext_nothing(a, b, same, to_right, step_right(a, path, here), .Refl);
+            ext_join(a, b, same, path, left, right)
+        }
+        .LeftHereRight(l, _, r) {
+            left = self(a, b, same, to_left, step_left(a, path, here), n = l);
+            right = self(a, b, same, to_right, step_right(a, path, here), n = r);
+            ext_join(a, b, same, path, left, right)
+        }
+    }
+};
+
 // The entry of a map at a key, and the map of one entry. A reader of an entry
 // has the lemmas below: the entry of a join is the join of the entries, the
-// map of one entry holds it at its key and nothing at every other key, and
-// `.Nothing` holds nothing.
+// map of one entry holds it at its key and nothing at every other key,
+// `.Nothing` holds nothing, an insert or a delete changes the entry at its key
+// and no other, and two maps with the same entry at every Positive are one.
 pub map_lookup = function (K: Type, F: 0 Type, keys: Key(K), map: Map(K, F), key: K) -> Option(F) {
     find(map, keys.at(key))
+};
+
+// The entry at a Positive, whatever the type of keys.
+pub map_find = function (K: Type, F: 0 Type, map: Map(K, F), at: Positive) -> Option(F) {
+    find(map, at)
 };
 
 pub map_singleton = function (K: Type, F: 0 Type, keys: Key(K), key: K, value: F) -> Map(K, F) {
@@ -1710,6 +2040,76 @@ pub map_lookup_other = function (
     match eq_positive(a = keys.at(key), b = keys.at(other)) {
         .Yes(proof = same) { match differ(keys.inj(same)) { } }
         .No(refutation = apart) { find_single_other(K, keys.at(key), keys.at(other), value, apart) }
+    }
+};
+
+// The map with `value` at `key`, in place of what it held there.
+pub map_insert = function (K: Type, F: 0 Type, keys: Key(K), map: Map(K, F), key: K, value: F)
+    -> Map(K, F) {
+    set(map, keys.at(key), .Some(value))
+};
+
+// The map with nothing at `key`.
+pub map_delete = function (K: Type, F: 0 Type, keys: Key(K), map: Map(K, F), key: K) -> Map(K, F) {
+    set(map, keys.at(key), .None)
+};
+
+pub map_lookup_insert = function (K: Type, F: 0 Type, keys: Key(K), map: Map(K, F), key: K, value: F)
+    -> Eq(map_lookup(keys, map_insert(keys, map, key, value), key), .Some(value)) {
+    find_set(map, keys.at(key), value = .Some(value))
+};
+
+pub map_lookup_insert_other = function (
+    K: Type,
+    F: 0 Type,
+    keys: Key(K),
+    map: Map(K, F),
+    key: K,
+    other: K,
+    value: F,
+    differ: Not(Eq(key, other)),
+)
+    -> Eq(map_lookup(keys, map_insert(keys, map, key, value), other), map_lookup(keys, map, other)) {
+    match eq_positive(a = keys.at(key), b = keys.at(other)) {
+        .Yes(proof = same) { match differ(keys.inj(same)) { } }
+        .No(refutation = apart) { find_set_other(map, keys.at(key), keys.at(other), .Some(value), apart) }
+    }
+};
+
+pub map_lookup_delete = function (K: Type, F: 0 Type, keys: Key(K), map: Map(K, F), key: K)
+    -> Eq(map_lookup(keys, map_delete(keys, map, key), key), .None) {
+    find_set(map, keys.at(key), value = .None)
+};
+
+pub map_lookup_delete_other = function (
+    K: Type,
+    F: 0 Type,
+    keys: Key(K),
+    map: Map(K, F),
+    key: K,
+    other: K,
+    differ: Not(Eq(key, other)),
+)
+    -> Eq(map_lookup(keys, map_delete(keys, map, key), other), map_lookup(keys, map, other)) {
+    match eq_positive(a = keys.at(key), b = keys.at(other)) {
+        .Yes(proof = same) { match differ(keys.inj(same)) { } }
+        .No(refutation = apart) { find_set_other(map, keys.at(key), keys.at(other), .None, apart) }
+    }
+};
+
+// Two maps with the same entry at every Positive are one. The fact is over
+// Positive and not over the keys of a Key: a Key need not reach every
+// Positive, and a map may hold an entry where no key goes.
+pub map_ext = function (
+    K: Type,
+    F: 0 Type,
+    a: Map(K, F),
+    b: Map(K, F),
+    same: function (at: Positive) -> Eq(map_find(a, at), map_find(b, at)),
+) -> Eq(a, b) {
+    match a {
+        .Nothing { ext_nothing(.Nothing, b, same, .One, .Refl, .Refl) }
+        .Nodes(n) { ext_node(.Nodes(n), b, same, .One, .Refl) }
     }
 };
 

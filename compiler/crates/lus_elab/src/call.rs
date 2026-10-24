@@ -6,6 +6,7 @@
 
 use std::cell::Cell;
 
+use lus_core::check::order::Order;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::error::CoreError;
 use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId};
@@ -176,15 +177,6 @@ fn call(
             return Err(static_is_stuck(ctx, expr, callee));
         }
     }
-    // So does a local function whose result is `const U`, found by its
-    // type: its binders are those of the function written in the block.
-    if ctx.is_checker_function(closure.telescope) && crate::checker_call::stands_alone(ctx) {
-        let name = callee_name(ctx, callee).unwrap_or_default();
-        let expected = expected.cloned();
-        return crate::checker_call::stand(ctx, expr, &name, &mut |ctx| {
-            call(ctx, expr, callee, args, expected.as_ref())
-        });
-    }
     let written = ctx.args(args);
     let mut binders = Binders::of_function(&closure);
     let forced = ctx.force(&fun_ty)?;
@@ -267,26 +259,12 @@ fn call(
     Ok((term, result))
 }
 
-/// The orders an atomic instruction admits (`lang.md` 4.10), by the name of
-/// the binder that takes one: a load and the read of a compare and exchange
-/// that found another value release nothing, a store acquires nothing, and
-/// a fence orders something.
-fn admitted(instruction: usize, binder: &str) -> Option<&'static [&'static str]> {
-    const READ: &[&str] = &["Relaxed", "Acquire", "Sequential"];
-    const WRITE: &[&str] = &["Relaxed", "Release", "Sequential"];
-    const FENCE: &[&str] = &["Acquire", "Release", "Sequential"];
-    match (instruction, binder) {
-        (0, "order") | (2, "failure") => Some(READ),
-        (1, "order") => Some(WRITE),
-        (5, "order") => Some(FENCE),
-        _ => None,
-    }
-}
-
 /// LUS4026 for a call of an atomic instruction given an order it does not
-/// admit (`lang.md` 4.10). The order is a key, closed at the call; one that
+/// admit (`lang.md` 4.10). The order is a key, closed at the call. One that
 /// is still a key of the function the call stands in is judged where that
-/// function is called.
+/// function is called with a closed key, by the pass over the core, which
+/// follows the key through the definitions that pass it on. A call that
+/// stands erased runs nothing and is not judged.
 fn orders_admitted(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -294,6 +272,9 @@ fn orders_admitted(
     binders: &Binders,
     matched: &Matched,
 ) -> Elab<()> {
+    if ctx.stands_erased() {
+        return Ok(());
+    }
     let Some(Term::Global(global)) = ctx.cx().store().term(fun) else {
         return Ok(());
     };
@@ -307,21 +288,26 @@ fn orders_admitted(
         .telescope(binders.telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    for (binder, value) in list.iter().zip(&matched.values) {
-        let name = ctx.text_of(binder.name);
-        let Some(orders) = admitted(instruction, &name) else {
+    // The table is the one the pass over the core reads, by the place of
+    // the key among the keys of the instruction.
+    let keys = list
+        .iter()
+        .zip(&matched.values)
+        .filter(|(binder, _)| binder.key);
+    for (place, (binder, value)) in keys.enumerate() {
+        let Some(orders) = lus_core::check::order::admitted(instruction, place) else {
             continue;
         };
         let Value::Ctor(ctor, _) = ctx.force(value)? else {
             continue;
         };
-        let Some(decl) = ctx.cx().signature().ctor(ctor) else {
+        let Some(order) = Order::of(ctx.cx().signature().builtins(), ctor) else {
             continue;
         };
-        let order = ctx.text_of(decl.name);
-        if orders.contains(&order.as_str()) {
+        if orders.contains(&order) {
             continue;
         }
+        let name = ctx.text_of(binder.name);
         let instruction = ctx.text_of(
             ctx.cx()
                 .signature()
@@ -329,7 +315,10 @@ fn orders_admitted(
                 .ok_or(CoreError::BadId)?
                 .name,
         );
-        let listed: Vec<String> = orders.iter().map(|one| format!("`.{one}`")).collect();
+        let listed: Vec<String> = orders
+            .iter()
+            .map(|one| format!("`{}`", one.written()))
+            .collect();
         let shown = match listed.split_last() {
             Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
             None => String::new(),
@@ -340,11 +329,12 @@ fn orders_admitted(
                 codes::ORDER_NOT_ADMITTED,
                 loc,
                 format!(
-                    "`{instruction}` takes `{name}` at {shown}, and this call gives `.{order}`"
+                    "`{instruction}` takes `{name}` at {shown}, and this call gives `{}`",
+                    order.written()
                 ),
             )
             .with_data("instruction", Data::str(instruction))
-            .with_data("order", Data::str(format!(".{order}")))
+            .with_data("order", Data::str(order.written()))
             .with_data(
                 "admitted",
                 Data::List(listed.into_iter().map(Data::Str).collect()),
@@ -361,8 +351,10 @@ fn orders_admitted(
 /// that turns out to be no term, one through a function value that is not
 /// known or one that is given a code address that is not closed, is found
 /// here: the statement it stands in is elaborated again with the call bound
-/// in front of it. Where no statement stands around it, it is LUS9001. In an
-/// erased position such a call is LUS4021.
+/// in front of it. Every expression that runs stands under a statement, or
+/// under the value of a definition, which says LUS4021 itself, so a call no
+/// statement binds is the compiler's own fault. In an erased position such
+/// a call is LUS4021.
 fn in_code(ctx: &mut Ctx, expr: ExprId, term: TermId) -> Elab<()> {
     let erased = ctx.position() == Position::Erased;
     if !erased && ctx.stands_in_code(expr) {
@@ -374,12 +366,7 @@ fn in_code(ctx: &mut Ctx, expr: ExprId, term: TermId) -> Elab<()> {
     if erased {
         return Err(action_not_in_code(ctx, expr));
     }
-    let otherwise = Diagnostic::new(
-        codes::NOT_BUILT_YET,
-        ctx.expr_loc(expr),
-        UNBOUND.to_string(),
-    )
-    .with_data("what", Data::str(UNBOUND));
+    let otherwise = crate::error::core_error(&CoreError::Malformed, ctx.expr_loc(expr));
     Err(ElabError::Bind(Box::new(crate::error::Unbound {
         call: expr,
         otherwise,
@@ -387,10 +374,6 @@ fn in_code(ctx: &mut Ctx, expr: ExprId, term: TermId) -> Elab<()> {
         owned: false,
     })))
 }
-
-/// What LUS9001 says of a call that is no term where no statement can hold
-/// its binding.
-const UNBOUND: &str = "a call that is no term inside an expression that no statement stands in front of: bind it first, `x = f(...);`";
 
 /// LUS4021: a call that is no term written where nothing is counted, with
 /// the call and where it stands (rule 6 of `lang.md` 1.3).

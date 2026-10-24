@@ -419,6 +419,63 @@ fn a_definition_that_hands_an_action_on_is_one() {
     assert!(checked.is_action(hand));
 }
 
+/// A call through a parameter or a field of a key is a mention of an action
+/// when the type of its callee gives a value used once (rule 6 of `lang.md`
+/// 1.3): `via(make, n) { h = make(n); n }` is one, as the same body with
+/// `mint` in place of `make` is. A call through a type that takes and gives
+/// nothing used once is none.
+#[test]
+fn a_call_through_a_function_value_that_gives_a_token_makes_an_action() {
+    let mut w = World::new();
+    // Ops = type { Ops(make: function (x: u64) -> Heap) }
+    let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
+    let make_ty = w.t.b.pi(&[x], w.t.heap_ty);
+    let field = w.t.b.written(Written::None, "make", make_ty);
+    let ops = w.t.b.declare_type("Ops", &[], &[]);
+    w.t.b.declare_ctor(ops, "Ops", &[field], &[]);
+    let ops_ty = w.t.b.type_con(ops);
+    // `h: Heap = <call>; n`, under [first, n].
+    let drop_after = |w: &mut World, call: TermId| {
+        let n = w.t.b.var(1);
+        let heap = w.t.heap_ty;
+        w.t.b.let_in("h", heap, call, n)
+    };
+    let define = |w: &mut World, name: &str, first: Binder, body: TermId| {
+        let n = w.t.b.written(Written::None, "n", w.t.u64_ty);
+        let ty = w.t.b.pi(&[first, n], w.t.u64_ty);
+        let body = w.t.b.lam(&[first, n], body);
+        w.t.b.define(name, ty, body)
+    };
+
+    // Through a parameter, under [make, n].
+    let first = w.t.b.written(Written::None, "make", make_ty);
+    let (make, n) = (w.t.b.var(1), w.t.b.var(0));
+    let call = w.t.b.app(make, &[n]);
+    let body = drop_after(&mut w, call);
+    let parameter = define(&mut w, "parameter", first, body);
+
+    // Through a field of a key, under [ops, n].
+    let name = w.t.b.name("ops");
+    let first = Binder::new(name, ops_ty, Written::None, true);
+    let base = w.t.b.var(1);
+    let make = w.t.b.proj(base, 0, "make");
+    let n = w.t.b.var(0);
+    let call = w.t.b.app(make, &[n]);
+    let body = drop_after(&mut w, call);
+    let key = define(&mut w, "key", first, body);
+
+    // `f(n)` with `f: function (x: u64) -> u64`, under [f, n].
+    let first = function_binder(&mut w.t, "f");
+    let (f, n) = (w.t.b.var(1), w.t.b.var(0));
+    let body = w.t.b.app(f, &[n]);
+    let plain = define(&mut w, "plain", first, body);
+
+    let checked = w.check();
+    assert!(checked.is_action(parameter));
+    assert!(checked.is_action(key));
+    assert!(!checked.is_action(plain));
+}
+
 /// A mention in an erased position runs nothing: an argument for a binder
 /// held at `0` and the value of a binding written `0` only speak of the
 /// action they name.

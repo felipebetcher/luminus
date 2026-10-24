@@ -1,0 +1,537 @@
+//! The orders an atomic instruction admits (`lang.md` 4.10).
+//!
+//! An order is a key of its instruction, `order: const Order`, closed at
+//! every call, and an order the instruction does not admit is LUS4026. One
+//! closed where the call is written is judged there. One that rests on a key
+//! of the function the call stands in is judged where that function is
+//! called with its keys closed: the function is walked again with its keys
+//! at those values, once per function and values, as it is compiled once per
+//! values (`lang.md` 2.15), and what it refuses is reported at that call. A
+//! call in an erased position runs nothing and chooses nothing, so it is not
+//! judged.
+
+use std::collections::BTreeMap;
+
+use num_bigint::BigUint;
+
+use super::action::{erased_part, running_parts_under};
+use super::{CheckCode, CheckError, Datum};
+use crate::error::{CoreError, MAX_DEPTH};
+use crate::eval::{Cx, callee_global, eval_at, force_at, gives_a_new_value};
+use crate::ids::{CtorId, GlobalId, Name, Origin, StrId, TermId, TypeConId};
+use crate::integer::IntegerType;
+use crate::signature::Builtins;
+use crate::term::{FixKind, Term};
+use crate::value::{Env, Head, UnfoldHead, Value};
+
+/// A memory order, a constructor of `Order` of `atomic.lus`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Order {
+    Relaxed,
+    Acquire,
+    Release,
+    AcquireRelease,
+    Sequential,
+}
+
+impl Order {
+    /// The name of its constructor.
+    pub fn name(self) -> &'static str {
+        match self {
+            Order::Relaxed => "Relaxed",
+            Order::Acquire => "Acquire",
+            Order::Release => "Release",
+            Order::AcquireRelease => "AcquireRelease",
+            Order::Sequential => "Sequential",
+        }
+    }
+
+    /// The constructor as a program writes it.
+    pub fn written(self) -> &'static str {
+        match self {
+            Order::Relaxed => ".Relaxed",
+            Order::Acquire => ".Acquire",
+            Order::Release => ".Release",
+            Order::AcquireRelease => ".AcquireRelease",
+            Order::Sequential => ".Sequential",
+        }
+    }
+
+    /// The order a constructor is, when it is one of `Order`.
+    pub fn of(builtins: &Builtins, ctor: CtorId) -> Option<Order> {
+        [
+            (builtins.relaxed, Order::Relaxed),
+            (builtins.acquire, Order::Acquire),
+            (builtins.release, Order::Release),
+            (builtins.acquire_release, Order::AcquireRelease),
+            (builtins.sequential, Order::Sequential),
+        ]
+        .into_iter()
+        .find_map(|(known, order)| (known == Some(ctor)).then_some(order))
+    }
+}
+
+/// What a read admits: a load, and the read of a compare and exchange that
+/// found another value. Neither releases anything.
+const READ: &[Order] = &[Order::Relaxed, Order::Acquire, Order::Sequential];
+/// What a store admits: it acquires nothing.
+const WRITE: &[Order] = &[Order::Relaxed, Order::Release, Order::Sequential];
+/// What a fence admits: it orders something.
+const FENCE: &[Order] = &[Order::Acquire, Order::Release, Order::Sequential];
+
+/// The orders an instruction admits at one of its keys (`lang.md` 4.10), by
+/// the place of the instruction in `Builtins::instructions` (`load`,
+/// `store`, `compare_exchange`, `fetch_add`, `fetch_sub`, `fence`) and the
+/// place of the key among its keys. `None` where any order is admitted: the
+/// `success` of a compare and exchange, and an add or a subtract in place.
+pub fn admitted(instruction: usize, key: usize) -> Option<&'static [Order]> {
+    match (instruction, key) {
+        (0, 0) | (2, 1) => Some(READ),
+        (1, 0) => Some(WRITE),
+        (5, 0) => Some(FENCE),
+        _ => None,
+    }
+}
+
+/// The orders of [`admitted`] as an error lists them.
+fn listed(orders: &'static [Order]) -> &'static str {
+    if orders == READ {
+        "`.Relaxed`, `.Acquire`, `.Sequential`"
+    } else if orders == WRITE {
+        "`.Relaxed`, `.Release`, `.Sequential`"
+    } else {
+        "`.Acquire`, `.Release`, `.Sequential`"
+    }
+}
+
+/// An order an instruction does not admit, met in a function.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Refused {
+    /// The instruction.
+    instruction: GlobalId,
+    /// Its key that takes the order.
+    key: Name,
+    /// The order it is given.
+    order: Order,
+    /// The orders it admits there.
+    admitted: &'static [Order],
+    /// Where the call of the instruction is written.
+    at: Origin,
+}
+
+/// A closed value of a key, as two instances of one function are told
+/// apart by.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum KeyForm {
+    Ctor(CtorId, Vec<KeyForm>),
+    TypeCon(TypeConId, Vec<KeyForm>),
+    Tuple(Vec<KeyForm>),
+    Nat(BigUint),
+    Integer(IntegerType, u64),
+    Str(StrId),
+    /// The name of a definition, held as a value: an instance of a trait
+    /// holds one in each field.
+    Global(GlobalId),
+}
+
+/// One function at closed values of its keys.
+type Instance = (GlobalId, Vec<KeyForm>);
+
+/// What each function refuses at each value of its keys that the walks met,
+/// kept across the groups of a run: a function is judged at one value once.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Orders {
+    instances: BTreeMap<Instance, Vec<Refused>>,
+    /// The instances being walked, outermost first. One met again is a cycle
+    /// of forward declarations, which passes its keys unchanged (LUS6004):
+    /// its outermost walk finds all that the cycle refuses.
+    open: Vec<Instance>,
+}
+
+/// LUS4026 at each call in the body of a global that gives an instruction an
+/// order it does not admit, itself or through a function called with its
+/// keys closed there.
+pub fn check_global(
+    cx: &Cx,
+    orders: &mut Orders,
+    id: GlobalId,
+) -> Result<Vec<CheckError>, CoreError> {
+    let Some(body) = cx.signature().global(id).ok_or(CoreError::BadId)?.body else {
+        return Ok(Vec::new());
+    };
+    let mut walk = Walk {
+        cx,
+        orders,
+        refused: None,
+        lowest: usize::MAX,
+        errors: Vec::new(),
+    };
+    walk.term(&Scope::default(), body, 0)?;
+    Ok(walk.errors)
+}
+
+/// The variables in scope, each with the value it has in the function as
+/// written, `plain`, and in the instance walked, `here`. The two differ only
+/// at the keys of the function.
+#[derive(Clone, Default)]
+struct Scope {
+    plain: Env,
+    here: Env,
+}
+
+impl Scope {
+    fn push(&self, plain: Value, here: Value) -> Scope {
+        Scope {
+            plain: self.plain.push(plain),
+            here: self.here.push(here),
+        }
+    }
+
+    /// One more variable that nothing defines.
+    fn fresh(&self) -> Scope {
+        let var = Value::var(self.here.level());
+        self.push(var.clone(), var)
+    }
+}
+
+struct Walk<'a> {
+    cx: &'a Cx,
+    orders: &'a mut Orders,
+    /// In a walk of an instance, what it refuses. In the walk of a function
+    /// as written, `None`: what it refuses is an error at once.
+    refused: Option<Vec<Refused>>,
+    /// The outermost open instance this walk met again, by its place in
+    /// `Orders::open`.
+    lowest: usize,
+    errors: Vec<CheckError>,
+}
+
+impl Walk<'_> {
+    /// Judges the calls that run in a term.
+    fn term(&mut self, scope: &Scope, term: TermId, rec: u32) -> Result<(), CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let store = self.cx.store();
+        let node = store.term(term).ok_or(CoreError::BadId)?;
+        if let Term::App(fun, args) = node {
+            self.call(scope, term, fun, store.terms(args), next)?;
+            // A function the checker made around a body whose measure it
+            // infers is entered at once with the binders of its definition,
+            // keys among them (`lang.md` 2.14): it is walked with them.
+            if let Some(Term::Fix(id)) = store.term(fun)
+                && let data = store.fix_data(id).ok_or(CoreError::BadId)?
+                && data.kind == FixKind::Function
+            {
+                let mut inner = scope.clone();
+                for &arg in store.terms(args) {
+                    self.term(scope, arg, next)?;
+                    let plain = eval_at(self.cx, &scope.plain, arg, next)?;
+                    let here = eval_at(self.cx, &scope.here, arg, next)?;
+                    inner = inner.push(plain, here);
+                }
+                return self.term(&inner.fresh(), data.body, next);
+            }
+        }
+        let parts = running_parts_under(store, self.cx.signature(), node)?;
+        for (at, (part, _, binders)) in parts.into_iter().enumerate() {
+            if erased_part(self.cx, node, at)? {
+                continue;
+            }
+            let inner = self.under(scope, node, at, binders, next)?;
+            self.term(&inner, part, next)?;
+        }
+        Ok(())
+    }
+
+    /// The scope of the part at `at` of a node. A binding whose value is no
+    /// new value names that value (`lang.md` 2.7), so an order bound to a
+    /// name is read through it; every other binder is a variable.
+    fn under(
+        &self,
+        scope: &Scope,
+        node: Term,
+        at: usize,
+        binders: u32,
+        rec: u32,
+    ) -> Result<Scope, CoreError> {
+        if let Term::Let(id) = node
+            && at == 1
+        {
+            let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
+            if !gives_a_new_value(self.cx, &scope.here, data.value, rec)? {
+                let plain = eval_at(self.cx, &scope.plain, data.value, rec)?;
+                let here = eval_at(self.cx, &scope.here, data.value, rec)?;
+                return Ok(scope.push(plain, here));
+            }
+        }
+        let mut inner = scope.clone();
+        for _ in 0..binders {
+            inner = inner.fresh();
+        }
+        Ok(inner)
+    }
+
+    /// Judges one call: of an instruction, at each order it is given, or of
+    /// a function with keys, at the values they are given.
+    fn call(
+        &mut self,
+        scope: &Scope,
+        term: TermId,
+        fun: TermId,
+        args: &[TermId],
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        // The callee is a global, or the definition a field of an instance
+        // holds (`lang.md` 4.7).
+        let callee = match self.cx.store().term(fun).ok_or(CoreError::BadId)? {
+            Term::Global(id) => Some(id),
+            Term::Var(_) | Term::Proj(..) => {
+                callee_global(self.cx, eval_at(self.cx, &scope.here, fun, rec)?, rec)?
+            }
+            _ => None,
+        };
+        let Some(id) = callee else {
+            return Ok(());
+        };
+        let keys = keys_of(self.cx, id)?;
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let at = self.cx.store().origin(term).unwrap_or(Origin::CHECKER);
+        let instructions = self.cx.signature().builtins().instructions;
+        if let Some(slot) = instructions.iter().position(|one| *one == Some(id)) {
+            for (ordinal, &(place, key)) in keys.iter().enumerate() {
+                let (Some(admitted), Some(&arg)) = (admitted(slot, ordinal), args.get(place))
+                else {
+                    continue;
+                };
+                let Some(value) = self.judged(scope, arg, rec)? else {
+                    continue;
+                };
+                let Value::Ctor(ctor, _) = force_at(self.cx, value, rec)? else {
+                    continue;
+                };
+                let Some(order) = Order::of(self.cx.signature().builtins(), ctor) else {
+                    continue;
+                };
+                if !admitted.contains(&order) {
+                    let refused = Refused {
+                        instruction: id,
+                        key,
+                        order,
+                        admitted,
+                        at,
+                    };
+                    self.refuse(refused, at, false);
+                }
+            }
+            return Ok(());
+        }
+        // Every key closed in the instance, and one at least that rests on
+        // the keys of the function walked: one closed as it is written was
+        // judged where the function is walked as written.
+        let mut forms = Vec::with_capacity(keys.len());
+        let mut values = Vec::with_capacity(keys.len());
+        let mut rests = self.refused.is_none();
+        for &(place, _) in &keys {
+            let Some(&arg) = args.get(place) else {
+                return Ok(());
+            };
+            let here = eval_at(self.cx, &scope.here, arg, rec)?;
+            let Some(form) = key_form(self.cx, &here, rec)? else {
+                return Ok(());
+            };
+            if !rests {
+                let plain = eval_at(self.cx, &scope.plain, arg, rec)?;
+                rests = key_form(self.cx, &plain, rec)?.is_none();
+            }
+            forms.push(form);
+            values.push(here);
+        }
+        if !rests {
+            return Ok(());
+        }
+        for refused in self.instance((id, forms), &values, rec)? {
+            self.refuse(refused, at, true);
+        }
+        Ok(())
+    }
+
+    /// The value of an order where it is judged in this walk: closed in the
+    /// instance and, in the walk of an instance, resting on its keys as
+    /// written.
+    fn judged(&self, scope: &Scope, arg: TermId, rec: u32) -> Result<Option<Value>, CoreError> {
+        let here = eval_at(self.cx, &scope.here, arg, rec)?;
+        if key_form(self.cx, &here, rec)?.is_none() {
+            return Ok(None);
+        }
+        if self.refused.is_some() {
+            let plain = eval_at(self.cx, &scope.plain, arg, rec)?;
+            if key_form(self.cx, &plain, rec)?.is_some() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(here))
+    }
+
+    /// What one instance refuses, walked once. `values` are its keys, in
+    /// the order of its binders.
+    fn instance(
+        &mut self,
+        instance: Instance,
+        values: &[Value],
+        rec: u32,
+    ) -> Result<Vec<Refused>, CoreError> {
+        if let Some(open) = self.orders.open.iter().position(|one| *one == instance) {
+            self.lowest = self.lowest.min(open);
+            return Ok(Vec::new());
+        }
+        if let Some(found) = self.orders.instances.get(&instance) {
+            return Ok(found.clone());
+        }
+        let id = instance.0;
+        let decl = *self.cx.signature().global(id).ok_or(CoreError::BadId)?;
+        let Some(Term::Lam(telescope, body)) =
+            decl.body.and_then(|body| self.cx.store().term(body))
+        else {
+            return Ok(Vec::new());
+        };
+        let binders = self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let mut scope = Scope::default();
+        let mut given = values.iter();
+        for binder in &binders {
+            let var = Value::var(scope.here.level());
+            let here = match binder.key {
+                true => given.next().cloned().ok_or(CoreError::Malformed)?,
+                false => var.clone(),
+            };
+            scope = scope.push(var, here);
+        }
+        let depth = self.orders.open.len();
+        self.orders.open.push(instance.clone());
+        let mut walk = Walk {
+            cx: self.cx,
+            orders: &mut *self.orders,
+            refused: Some(Vec::new()),
+            lowest: usize::MAX,
+            errors: Vec::new(),
+        };
+        let walked = walk.term(&scope, body, rec);
+        let (found, lowest) = (walk.refused.unwrap_or_default(), walk.lowest);
+        self.orders.open.truncate(depth);
+        walked?;
+        // An instance that met an outer open one knows only part of what it
+        // refuses: the outer walk holds the rest, and it is walked again
+        // when it is met outside that walk.
+        if lowest < depth {
+            self.lowest = self.lowest.min(lowest);
+        } else {
+            self.orders.instances.insert(instance, found.clone());
+        }
+        Ok(found)
+    }
+
+    /// An order refused at `at`, the call where it is judged; `through`
+    /// when that call is of a function whose instance refuses it.
+    fn refuse(&mut self, refused: Refused, at: Origin, through: bool) {
+        if let Some(found) = &mut self.refused {
+            if !found.contains(&refused) {
+                found.push(refused);
+            }
+            return;
+        }
+        let mut error = CheckError::new(at, CheckCode::OrderNotAdmitted)
+            .with("instruction", Datum::Global(refused.instruction))
+            .with("key", Datum::Name(refused.key))
+            .with("order", Datum::Text(refused.order.written()))
+            .with("admitted", Datum::Text(listed(refused.admitted)));
+        if through && !refused.at.is_checker() {
+            error = error.at(refused.at, "the call that takes the order");
+        }
+        if !self.errors.contains(&error) {
+            self.errors.push(error);
+        }
+    }
+}
+
+/// The keys of a global, each with its place among the first binders its
+/// type opens and its name (`lang.md` 2.15).
+fn keys_of(cx: &Cx, id: GlobalId) -> Result<Vec<(usize, Name)>, CoreError> {
+    let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
+    let Some(Term::Pi(telescope, _, _)) = cx.store().term(decl.ty) else {
+        return Ok(Vec::new());
+    };
+    let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
+    Ok(binders
+        .iter()
+        .enumerate()
+        .filter(|(_, binder)| binder.key)
+        .map(|(place, binder)| (place, binder.name))
+        .collect())
+}
+
+/// The closed form of a value, or `None` when it rests on a variable or on
+/// what the checker cannot compute.
+fn key_form(cx: &Cx, value: &Value, rec: u32) -> Result<Option<KeyForm>, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    // The name of a definition is held as it is written, and not as the
+    // function it unfolds to.
+    if let Value::Unfold(UnfoldHead::Global(id), spine, _) | Value::Rigid(Head::Global(id), spine) =
+        value
+        && spine.is_empty()
+    {
+        return Ok(Some(KeyForm::Global(*id)));
+    }
+    let all = |values: &[Value]| -> Result<Option<Vec<KeyForm>>, CoreError> {
+        let mut forms = Vec::with_capacity(values.len());
+        for one in values {
+            match key_form(cx, one, next)? {
+                Some(form) => forms.push(form),
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(forms))
+    };
+    Ok(match force_at(cx, value.clone(), next)? {
+        Value::Ctor(id, args) => all(&args)?.map(|forms| KeyForm::Ctor(id, forms)),
+        Value::TypeCon(id, args) => all(&args)?.map(|forms| KeyForm::TypeCon(id, forms)),
+        Value::Tuple(_, fields) => all(&fields)?.map(KeyForm::Tuple),
+        Value::Nat(n) => Some(KeyForm::Nat(n)),
+        Value::Integer(ty, bits) => Some(KeyForm::Integer(ty, bits)),
+        Value::Str(id) => Some(KeyForm::Str(id)),
+        _ => None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_instruction_admits_the_orders_of_its_row() {
+        // `load`, and the `failure` of `compare_exchange`, release nothing.
+        assert_eq!(admitted(0, 0), Some(READ));
+        assert_eq!(admitted(2, 1), Some(READ));
+        // `store` acquires nothing, and a fence orders something.
+        assert_eq!(admitted(1, 0), Some(WRITE));
+        assert_eq!(admitted(5, 0), Some(FENCE));
+        // The `success` of `compare_exchange`, `fetch_add` and `fetch_sub`
+        // take any order.
+        assert_eq!(admitted(2, 0), None);
+        assert_eq!(admitted(3, 0), None);
+        assert_eq!(admitted(4, 0), None);
+        assert!(!READ.contains(&Order::Release) && !READ.contains(&Order::AcquireRelease));
+        assert!(!WRITE.contains(&Order::Acquire) && !WRITE.contains(&Order::AcquireRelease));
+        assert!(!FENCE.contains(&Order::Relaxed));
+    }
+}

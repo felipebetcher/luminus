@@ -35,10 +35,6 @@ use lus_testkit::{expectations, repo_root, snapshot};
 
 mod support;
 
-/// The programs the command cannot build yet, each with the code of the
-/// first error it gives. The test asserts this list is exact.
-const WAITS: &[(&str, &str)] = &[];
-
 /// The time a program gets before it is killed. Every program of the folder
 /// takes a fraction of a second; the limit only keeps a loop from hanging the
 /// suite.
@@ -162,9 +158,8 @@ fn transcript(result: &RunResult) -> String {
 }
 
 /// Builds one program with the command, with or without the facts, runs it,
-/// and says what went wrong, if anything. A build that fails gives the code of
-/// its first error, which is how a program waits.
-fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, BuildFailed> {
+/// and says what went wrong, if anything.
+fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, String> {
     let variant = if attributes { "facts" } else { "no-facts" };
     let out = dir.join(format!("{name}-{variant}"));
     let out_arg = out.to_string_lossy().into_owned();
@@ -195,16 +190,13 @@ fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, Bui
     let (status, _, err) = call(&args);
     let linked = status == 0 || (with_c && status == 2 && ir_path(&out).is_file());
     if !linked {
-        return Err(BuildFailed {
-            code: first_code(&err),
-            said: format!("{name} ({variant}) did not build, status {status}:\n{err}"),
-        });
+        return Err(format!(
+            "{name} ({variant}) did not build, status {status}:\n{err}"
+        ));
     }
     if with_c {
-        let ir = fs::read_to_string(ir_path(&out)).map_err(|error| BuildFailed {
-            code: "no code".to_string(),
-            said: format!("{name} ({variant}) wrote no IR: {error}"),
-        })?;
+        let ir = fs::read_to_string(ir_path(&out))
+            .map_err(|error| format!("{name} ({variant}) wrote no IR: {error}"))?;
         let clang = Clang::find().unwrap_or_else(|error| panic!("{error}"));
         let target = Target::host().unwrap_or_else(|| panic!("this machine is no target"));
         let job = BuildJob {
@@ -215,48 +207,20 @@ fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, Bui
             opt: OptLevel::O2,
             object_only: false,
         };
-        clang.build(&job).map_err(|error| BuildFailed {
-            code: "no code".to_string(),
-            said: format!("{name} ({variant}) did not link with {name}.c: {error}"),
-        })?;
+        clang
+            .build(&job)
+            .map_err(|error| format!("{name} ({variant}) did not link with {name}.c: {error}"))?;
     }
-    let ran = run(&out, LIMIT).map_err(|error| BuildFailed {
-        code: "no code".to_string(),
-        said: format!("{name} ({variant}) did not run: {error}"),
-    })?;
+    let ran =
+        run(&out, LIMIT).map_err(|error| format!("{name} ({variant}) did not run: {error}"))?;
     Ok(transcript(&ran))
 }
 
-/// A program the command did not build: the code of its first error and all
-/// that it said.
-struct BuildFailed {
-    code: String,
-    said: String,
-}
-
-/// Every program that waits is a case of the folder, in the order of the
-/// cases, so the list of programs that wait is exact; each case checks that
-/// it waits with its code.
-fn every_program_builds_and_runs_as_expected_with_and_without_facts() {
-    let names = cases();
-    let waiting: Vec<&str> = names
-        .iter()
-        .map(String::as_str)
-        .filter(|name| WAITS.iter().any(|(wait, _)| wait == name))
-        .collect();
-    let wanted: Vec<&str> = WAITS.iter().map(|(name, _)| *name).collect();
-    assert_eq!(
-        waiting, wanted,
-        "the list of programs that wait is not exact"
-    );
-}
-
 /// One program is built with and without facts and prints what its
-/// expected file holds, or it waits with the code [`WAITS`] gives it.
+/// expected file holds.
 fn builds_and_runs_as_expected_with_and_without_facts(name: String) {
     require_clang();
     let dir = scratch(&format!("programs/{name}"));
-    let mut waiting: Vec<(String, String)> = Vec::new();
     let mut failures: Vec<String> = Vec::new();
     let expected = fs::read_to_string(cases_dir().join(format!("{name}.expected")))
         .unwrap_or_else(|error| panic!("{name}.expected: {error}"));
@@ -266,29 +230,10 @@ fn builds_and_runs_as_expected_with_and_without_facts(name: String) {
             Ok(got) => failures.push(format!(
                 "{name} (attributes: {attributes}) printed\n{got}and not\n{expected}"
             )),
-            Err(failed) => {
-                let waits = WAITS
-                    .iter()
-                    .any(|(wait, code)| *wait == name && *code == failed.code);
-                if !waits {
-                    failures.push(failed.said);
-                }
-                if attributes {
-                    waiting.push((name.clone(), failed.code));
-                }
-            }
+            Err(said) => failures.push(said),
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    let wanted: Vec<(String, String)> = WAITS
-        .iter()
-        .filter(|(wait, _)| *wait == name)
-        .map(|(name, code)| (name.to_string(), code.to_string()))
-        .collect();
-    assert_eq!(
-        waiting, wanted,
-        "the list of programs that wait is not exact"
-    );
 }
 
 /// The LLVM IR the command writes for one program, with or without the
@@ -466,20 +411,13 @@ fn a_cell_written_through_a_copy_of_its_address_is_read_again_at_every_level() {
     }
 }
 
-/// What `lus dump rir` prints of one program is its snapshot. A program
-/// that waits may not be dumped.
+/// What `lus dump rir` prints of one program is its snapshot.
 fn dump_rir_is_its_snapshot(name: String) {
     let std = std_arg();
     let examples = examples_arg();
     let file = main_of(&name);
     let (status, out, err) = call(&["dump", "rir", "--root", &std, "--root", &examples, &file]);
-    if status != 0 {
-        assert!(
-            WAITS.iter().any(|(wait, _)| *wait == name),
-            "{name}: status {status}\n{err}"
-        );
-        return;
-    }
+    assert_eq!(status, 0, "{name}: status {status}\n{err}");
     assert!(err.is_empty(), "{name}: {err}");
     let path = cases_dir().join(format!("{name}.rir"));
     // A program that has no snapshot yet gets one only when it is blessed;
@@ -774,10 +712,6 @@ fn a_call_in_tail_position_after_the_cells_of_its_frame_is_a_jump() {
 /// `<check>::<program>`, beside the tests of their own.
 fn main() {
     let mut trials = vec![
-        support::plain(
-            "every_program_builds_and_runs_as_expected_with_and_without_facts",
-            every_program_builds_and_runs_as_expected_with_and_without_facts,
-        ),
         support::plain(
             "an_address_is_noalias_only_where_the_body_reaches_its_cell_through_it",
             an_address_is_noalias_only_where_the_body_reaches_its_cell_through_it,

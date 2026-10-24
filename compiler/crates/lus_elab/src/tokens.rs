@@ -2227,8 +2227,15 @@ fn same_argument(
     if crate::call::converts_as_is(ctx, &asked, held)? {
         return Ok(Answer::Yes);
     }
-    let known =
+    let mut known =
         crate::equal_types::is_known(ctx, &asked)? && crate::equal_types::is_known(ctx, held)?;
+    // A hole of the program that one of the two holds, the proof of an
+    // argument of a call, is decided here, where the search needs it
+    // (`lang.md` 3.1, "When").
+    if !known && (ctx.decide_holes_in(&asked)? | ctx.decide_holes_in(held)?) {
+        known =
+            crate::equal_types::is_known(ctx, &asked)? && crate::equal_types::is_known(ctx, held)?;
+    }
     if !known {
         // What the request leaves open under a former is found from the
         // candidate (`lang.md` 2.3). The former itself is fixed: a candidate
@@ -2745,19 +2752,22 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
                 other_count(ctx, asked, &candidate.ty, request.origin)
                     .ok()
                     .flatten()
-                    .map(|count| (candidate, count))
+                    .map(|counts| (candidate, counts))
             }),
         _ => None,
     };
-    let recount = recount.map(|(candidate, count)| {
+    // The count is an argument the request type does not print, so the
+    // message shows both: the one written and the one the piece has.
+    let recount = recount.map(|(candidate, (wanted, found))| {
         let names = ctx.names();
-        let count = ctx.show(&count, &names);
+        let wanted = ctx.show(&wanted, &names);
+        let found = ctx.show(&found, &names);
         let path = path_text(ctx, candidate.root, &candidate.steps);
-        (path, count)
+        (path, wanted, found)
     });
     let message = match (went.is_empty(), ended, recount) {
-        (true, None, Some((path, count))) => format!(
-            "no `{ty}` is in scope for {asks}: `{path}` is at that address with `{count}` cells, the count its cut left, and a range is named with that count"
+        (true, None, Some((path, wanted, found))) => format!(
+            "no `{ty}` is in scope for {asks}: `{path}` is at that address with `{found}` cells, and the request writes `{wanted}`; two counts are compared by computation, so the range is named with the count it is held with"
         ),
         (true, Some(local), _) => format!(
             "no `{ty}` is in scope for {asks}: the cell of `{local}` ends before a call in tail position, and its accesses with it; bind what the call gives first, `x = f(...);`, and give `x`"
@@ -2777,10 +2787,15 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
     ElabError::of(diagnostic)
 }
 
-/// The count of the range a candidate holds, where it is the range the
-/// request asks with another count (`lang.md` 3.2). `None` for any other
-/// candidate.
-fn other_count(ctx: &mut Ctx, asked: &Value, held: &Value, origin: Origin) -> Elab<Option<Value>> {
+/// The count the request writes and the count of the range a candidate
+/// holds, where it is the range the request asks with another count
+/// (`lang.md` 3.2). `None` for any other candidate.
+fn other_count(
+    ctx: &mut Ctx,
+    asked: &Value,
+    held: &Value,
+    origin: Origin,
+) -> Elab<Option<(Value, Value)>> {
     let address = |ctx: &mut Ctx, ty: &Value| -> Elab<Option<Value>> {
         let Value::Rigid(Head::Global(_), spine) = ctx.force(ty)? else {
             return Ok(None);

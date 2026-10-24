@@ -516,6 +516,20 @@ fn attempts(run: &mut Elaboration, attempt: &Attempt, fuelled: &mut Vec<SourceEx
 
 /// One elaboration of a statement, with the fuels the context holds.
 fn once(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
+    // The type and the value the item writes are its own: a result `const U`
+    // stands on them and on no other function (`lang.md` 2.15).
+    let written: Vec<ExprId> = match attempt.made {
+        Made::Declared(ty, _) => vec![ty],
+        Made::Defined(declared, value) => declared.into_iter().chain([value]).collect(),
+    };
+    let own = match run.ctx.ast() {
+        Some(ast) => written
+            .iter()
+            .filter_map(|one| function::function_written(ast, *one))
+            .collect(),
+        None => Vec::new(),
+    };
+    run.ctx.set_own_functions(own);
     let made = match attempt.made {
         Made::Declared(ty, kind) => declare(&mut run.ctx, attempt.item, attempt.name, ty, kind),
         Made::Defined(declared, value) => {
@@ -928,6 +942,13 @@ fn define(
     let outside = ctx.set_static_site(site);
     let made = value_of_definition(ctx, value, expected.as_ref(), forward);
     let makes_a_cell = site.is_some() && ctx.set_static_site(outside).is_none();
+    // A comparison that unfolds a recursion of the definition with no end
+    // goes past the depth the checker counts. Where the recursion has no
+    // measure, that is its error, LUS5005 (`lang.md` 2.14): the searches run
+    // before the depth is reported.
+    if matches!(made, Err(ElabError::Core(CoreError::TooDeep))) {
+        crate::measure_search::run(ctx)?;
+    }
     let (term, ty) = made?;
     // A `const` is run before the holes are decided: its unknown is one of
     // the definition's, and what it runs never reads a proof.
@@ -966,7 +987,7 @@ fn define(
             .is_some_and(|ast| function::result_is_const(ast, written))
     });
     if !ghost && !checker_runs && roles::class_here(ctx, &ty)? != Class4::Zero {
-        crate::constant::closed_computations(ctx, closed, term, &skipped)?;
+        crate::constant::closed_computations(ctx, closed, (term, value), &skipped)?;
         let loc = ctx.expr_loc(value);
         crate::constant::top_level_value(ctx, closed, term, loc)?;
     }
