@@ -21,7 +21,7 @@ use lus_backend::rir::{
 
 /// The programs of `compiler/tests/rir/`. Every one of them is built; nothing
 /// waits for a later implementation.
-const BUILT: [&str; 37] = [
+const BUILT: [&str; 38] = [
     "add_checked",
     "array_sum",
     "array_to_c",
@@ -44,6 +44,7 @@ const BUILT: [&str; 37] = [
     "static_cell",
     "static_data",
     "struct_after_six",
+    "struct_from_block",
     "struct_memory",
     "struct_nested",
     "struct_to_c",

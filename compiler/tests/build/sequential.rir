@@ -74,7 +74,7 @@ b13(v30: ptr):
     v33 = load v30 : i64
     threadjoin v33
     callsymbol free(v30)
-    v34 = atomicload seqcst v1
+    v34 = atomicload seqcell v1
     callsymbol exit(v34)
     unreachable
 b14(v31: ptr):
@@ -96,14 +96,14 @@ b0(v0: ptr):
 function main_dadd__first(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
     v1 = const 1
-    v2 = atomicadd seqcst v0, v1
+    v2 = atomicadd seqcell v0, v1
     return
 }
 
 function main_dadd__second(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
     v1 = const 1
-    v2 = atomicadd seqcst v0, v1
+    v2 = atomicadd seqcell v0, v1
     return
 }
 

@@ -354,14 +354,40 @@ fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
             all.extend(args.iter_mut());
             all
         }
-        Op::CallSymbol { args, .. } => args
-            .iter_mut()
-            .flat_map(|arg| match arg {
-                CArg::Leaf(value) => vec![value],
-                CArg::Struct(_, values) => values.iter_mut().collect(),
-            })
-            .collect(),
+        Op::CallSymbol { args, .. } => c_operands(args),
+        Op::CallSymbolInto { args, into, .. } => {
+            let mut all = c_operands(args);
+            all.push(into);
+            all
+        }
     }
+}
+
+/// What a call of a C function that copies nothing does with an address
+/// among its arguments, or `None` when it is none of them. C gets a copy of
+/// a block it is handed, which the emitter makes at the call, so the block
+/// is only read; an address C is given as a value may be kept.
+fn handed_to_c(args: &[CArg], value: ValueId) -> Option<Access> {
+    let mut found = None;
+    for arg in args {
+        match arg {
+            CArg::Leaf(leaf) if *leaf == value => return Some(Access::Escape),
+            CArg::Struct(_, leaves) if leaves.contains(&value) => return Some(Access::Escape),
+            CArg::Block(block) if *block == value => found = Some(Access::Read),
+            CArg::Leaf(_) | CArg::Struct(..) | CArg::Block(_) => {}
+        }
+    }
+    found
+}
+
+/// The values the arguments of a call of a C function use.
+fn c_operands(args: &mut [CArg]) -> Vec<&mut ValueId> {
+    args.iter_mut()
+        .flat_map(|arg| match arg {
+            CArg::Leaf(value) | CArg::Block(value) => vec![value],
+            CArg::Struct(_, values) => values.iter_mut().collect(),
+        })
+        .collect()
 }
 
 /// What the rules read beside the function.
@@ -744,14 +770,14 @@ impl Ask<'_> {
                         .iter()
                         .map(|arg| match arg {
                             CArg::Leaf(leaf) => Some(*leaf),
-                            CArg::Struct(..) => None,
+                            CArg::Struct(..) | CArg::Block(_) => None,
                         })
                         .collect();
                     let copies =
                         self.symbols.copy.contains(symbol) || self.symbols.moves.contains(symbol);
                     let fills = self.symbols.fill.contains(symbol);
                     if !(copies || fills) || leaves.len() != 3 {
-                        out.push((at, Access::Escape));
+                        out.extend(handed_to_c(args, value).map(|access| (at, access)));
                         continue;
                     }
                     for (place, leaf) in leaves.iter().enumerate() {
@@ -767,6 +793,13 @@ impl Ask<'_> {
                             _ => out.push((at, Access::Escape)),
                         }
                     }
+                }
+                // C writes its result where it is told, and keeps nothing.
+                Op::CallSymbolInto { args, into, .. } => {
+                    if *into == value {
+                        out.push((at, Access::Write));
+                    }
+                    out.extend(handed_to_c(args, value).map(|access| (at, access)));
                 }
                 Op::Call { func, args } => {
                     let classes = self.classes.get(func.index() as usize);
