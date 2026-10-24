@@ -1,4 +1,4 @@
-variant Option_i64_i64_ptr { None; Some(i64, i64, ptr); }
+variant Option_i64_i64_ptr { None; Some(Vec); }
 variant Maybe { Yes; No; }
 variant Dec { Yes; No; }
 variant niche Option_ptr { None; Some(ptr); }

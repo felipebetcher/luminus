@@ -3896,11 +3896,11 @@ impl<'a> Lowering<'a> {
     }
 
     /// A type held whole in memory, made of the constructor `number` and the
-    /// leaves of its fields: a new slot with the tag at its start and each
-    /// leaf where the layout puts it, a held array copied in, and its
-    /// address the value (`lang.md` 5). While a constant is written into
-    /// static data, it is the constructor of its variant in memory over
-    /// every leaf.
+    /// leaves of its fields: a new slot with the tag at its start, when the
+    /// type has one, and each leaf where the layout puts it, a held array
+    /// copied in, and its address the value (`lang.md` 5). While a constant
+    /// is written into static data, it is the constructor of its variant in
+    /// memory over every leaf.
     fn held_make(
         &mut self,
         w: &mut Walk<'_>,
@@ -3931,26 +3931,28 @@ impl<'a> Lowering<'a> {
         }
         let slot = w.one(Op::Slot(parts.lay.clone()), origin)?;
         let block = memory::one_of(slot.clone(), origin)?;
-        let tag = memory::one_of(
-            w.one(
-                Op::Make {
-                    variant: parts.tag,
-                    ctor: number,
-                    fields: Vec::new(),
+        if let Some(variant) = parts.tag {
+            let tag = memory::one_of(
+                w.one(
+                    Op::Make {
+                        variant,
+                        ctor: number,
+                        fields: Vec::new(),
+                    },
+                    origin,
+                )?,
+                origin,
+            )?;
+            w.op(
+                Op::Store {
+                    to: block,
+                    value: tag,
+                    volatile: false,
+                    unaligned: parts.loose,
                 },
                 origin,
-            )?,
-            origin,
-        )?;
-        w.op(
-            Op::Store {
-                to: block,
-                value: tag,
-                volatile: false,
-                unaligned: false,
-            },
-            origin,
-        )?;
+            )?;
+        }
         for ((offset, _, held), value) in places.iter().zip(flat) {
             let at = memory::at_byte(w, block, *offset, origin)?;
             match held {
@@ -3964,7 +3966,7 @@ impl<'a> Lowering<'a> {
                             to: at,
                             value: *value,
                             volatile: false,
-                            unaligned: false,
+                            unaligned: parts.loose,
                         },
                         origin,
                     )?;
@@ -4003,7 +4005,7 @@ impl<'a> Lowering<'a> {
                         from: at,
                         ty: *ty,
                         volatile: false,
-                        unaligned: false,
+                        unaligned: parts.loose,
                     },
                     origin,
                 )?,
@@ -4380,7 +4382,7 @@ impl<'a> Lowering<'a> {
                 }
             }
             MatchKind::OneOf(ctor) => {
-                self.scrutinee(w, data.scrutinee, rec)?;
+                let leaves = self.scrutinee(w, data.scrutinee, rec)?;
                 if !w.live {
                     return Ok(Vec::new());
                 }
@@ -4390,7 +4392,8 @@ impl<'a> Lowering<'a> {
                     data.default,
                 ) {
                     (Some(branch), _) => {
-                        self.branch(w, &data, branch, Some(Vec::new()), origin, tail, rec)
+                        let fields = self.one_of_fields(w, &data, ctor, leaves, origin)?;
+                        self.branch(w, &data, branch, Some(fields), origin, tail, rec)
                     }
                     (None, Some(default)) => self.lower(w, default, tail, rec),
                     (None, None) => {
@@ -4399,6 +4402,43 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
+    }
+
+    /// The leaves of the fields of `ctor`, the one constructor a `match` with
+    /// no tag to read takes apart: none for a value with nothing to read,
+    /// and for a value of a type that needs no tag what its block holds at
+    /// the offsets of that constructor, since no byte tells which one it
+    /// holds and the indices do (`lang.md` 1.3 rule 5 and section 5).
+    fn one_of_fields(
+        &mut self,
+        w: &mut Walk<'_>,
+        data: &lus_core::term::MatchData,
+        ctor: lus_core::ids::CtorId,
+        leaves: Vec<ValueId>,
+        origin: Origin,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        if leaves.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ty = self.type_here(data.scrutinee, origin)?;
+        let depth = self.scope.depth();
+        let Some(parts) = self.held_parts(w.leaves, depth, &ty, origin)? else {
+            return Err(internal(
+                origin,
+                "a value with leaves taken apart with no tag that is not held whole",
+            ));
+        };
+        let Value::TypeCon(type_con, _) = ty else {
+            return Err(internal(origin, "a match on a type that is no inductive"));
+        };
+        let number = self
+            .cx
+            .signature()
+            .type_con(type_con)
+            .and_then(|decl| decl.ctors.iter().position(|one| *one == ctor))
+            .ok_or_else(|| internal(origin, "a constructor of another type"))?;
+        let block = memory::one_of(leaves, origin)?;
+        self.held_fields(w, &parts, count(number), block, origin)
     }
 
     /// A `match` on a value closed over the keys of the instance: the key is
@@ -4814,13 +4854,18 @@ impl<'a> Lowering<'a> {
             }
         }
         table.sort_by_key(|(number, _)| *number);
+        // A type with no tag is never switched on: its `match` is one of
+        // the constructor its indices leave (`lang.md` 1.3 rule 5).
+        let tag = parts
+            .tag
+            .ok_or_else(|| internal(origin, "a switch on a type that needs no tag"))?;
         let on = memory::one_of(
             w.one(
                 Op::Load {
                     from: block,
-                    ty: Ty::Variant(parts.tag),
+                    ty: Ty::Variant(tag),
                     volatile: false,
-                    unaligned: false,
+                    unaligned: parts.loose,
                 },
                 origin,
             )?,
@@ -5439,7 +5484,6 @@ impl<'a> Lowering<'a> {
             LeafError::Core(_) => internal(origin, "the core refused a type the lowering asked"),
             LeafError::Build(_) => internal(origin, "the runtime IR refused the layout of a type"),
             LeafError::Internal(what) => internal(origin, what),
-            LeafError::NotBuilt(what) => LowerError::NotBuilt { origin, what },
         }
     }
 

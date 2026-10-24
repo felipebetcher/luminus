@@ -1,0 +1,4 @@
+C reads a pick as its bytes
+C gives back a pick as its bytes
+C reads a record that holds a pick
+exit 0
