@@ -5,8 +5,8 @@
 // binding is on one line, so each error is on its own line.
 
 take = function (pair: (a: u64, b: u64), maybe: Option(u64)) -> u64 {
-    0 (a) = pair;                            //~ ERROR LUS0001 expected a pattern
-    (b): 0 (a: u64, b: u64) = pair;          //~ ERROR LUS0001 expected `=`
-    kept: 0 Option(u64) = maybe else { };    //~ ERROR LUS0001 expected `;`
+    0 (a) = pair;                            //~ ERROR LUS0001 found `0`, expected a pattern
+    (b): 0 (a: u64, b: u64) = pair;          //~ ERROR LUS0001 found `:`, expected `=`
+    kept: 0 Option(u64) = maybe else { };    //~ ERROR LUS0001 found `else`, expected `;`
     0
 };

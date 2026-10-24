@@ -108,7 +108,8 @@ fn a_read_on_the_left_of_an_append_is_the_item_of_the_list() {
 
 /// A read at an index that nothing puts below the length of the items is
 /// refused (`lang.md` 2.10): no step says which side of the `append` the
-/// cell is on, so the cell is not known to be full.
+/// cell is on, so the cell is not known to be full. The error names the
+/// condition of the step, not the items the `append` is stuck on.
 #[test]
 fn a_read_at_an_index_not_known_below_the_length_is_refused() {
     let out = fails(
@@ -123,6 +124,11 @@ fn a_read_at_an_index_not_known_below_the_length_is_refused() {
          };\n",
     );
     assert!(out.text.contains("`values[..]`"), "{}", out.text);
+    assert!(
+        out.text.contains("`Lt(nat(i), length(items))`"),
+        "{}",
+        out.text
+    );
 }
 
 /// A read past the items, where the cells are `.Uninit`, is LUS4005
@@ -508,6 +514,27 @@ fn a_read_of_an_empty_cell_at_an_index_is_refused() {
     assert!(out.text.contains("`buf[..]`"), "{}", out.text);
 }
 
+/// A read at an index of an array nothing is known of is LUS4005
+/// (`lang.md` 3.1): `content_at(cells, nat(j))` is stuck on `cells`, and
+/// a hypothesis `Full` of it is not a step. The error names what the
+/// content is stuck on, and no case of `cells`: its `.Nil` is one that
+/// `Lt(nat(j), n)` excludes.
+#[test]
+fn a_read_of_a_cell_stuck_on_its_array_names_the_array_and_no_case() {
+    let out = fails(
+        "a_read_of_a_cell_stuck_on_its_array_names_the_array_and_no_case",
+        "LUS4005",
+        "pub look = function (n: Nat, at: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(at, cells),\n\
+         \x20                    j: u64, inside: Lt(nat(j), n), full: Full(content_at(cells, nat(j))))\n\
+         \x20   -> (got: u64, access: Access(at, _)) {\n\
+         \x20   back = at[j];\n\
+         \x20   (got = back)\n\
+         };\n",
+    );
+    assert!(out.text.contains("is stuck on `cells`"), "{}", out.text);
+    assert!(!out.text.contains(".Nil"), "{}", out.text);
+}
+
 /// Two ranges of one array that start at numbers the arithmetic of 3.1
 /// decides the same are one address (`lang.md` 3.2): nothing depends on
 /// where a range starts, so congruence is taken there. The count of a range
@@ -615,6 +642,26 @@ fn a_read_whose_side_of_a_split_is_not_full_shows_that_side() {
         "{}",
         out.text
     );
+}
+
+/// A hypothesis `Not(Eq(i, j))` decides that the index written is not the
+/// one read (`lang.md` 3.1), so the read is not split: the cell read is the
+/// one of `cells`, which nothing says is full (LUS4005), and no side of a
+/// split is named.
+#[test]
+fn a_read_after_a_write_at_an_index_known_to_differ_is_not_split() {
+    let out = fails(
+        "a_read_after_a_write_at_an_index_known_to_differ_is_not_split",
+        "LUS4005",
+        "pub store = function (n: Nat, a: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(a, cells),\n\
+         \x20                     i: u64, in_i: Lt(nat(i), n), j: u64, in_j: Lt(nat(j), n), apart: Not(Eq(i, j)))\n\
+         \x20   -> (got: u64, access: Access(a, _)) {\n\
+         \x20   mut a[i] = 0;\n\
+         \x20   back = a[j];\n\
+         \x20   (got = back)\n\
+         };\n",
+    );
+    assert!(!out.text.contains("LUS4008"), "{}", out.text);
 }
 
 /// The address of an element of a local array, then a read through it

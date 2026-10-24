@@ -1718,7 +1718,9 @@ constructor fits (`match e { }` with `e: Empty`).
 Unifying the indices goes equation by equation, left to right, with five
 rules. A variable against a term that does not mention it is solved, on
 either side. Two applications of one constructor give an equation for each
-pair of fields. Two different constructors do not unify. A variable against
+pair of fields, and so do two tuples of one tuple type. The field equations
+are solved left to right, so a field whose type depends on the fields before
+it is unified once they are. Two different constructors do not unify. A variable against
 a term that has it under a constructor does not unify. An equation between
 two terms that are already equal is dropped, which is the K rule. A closed
 `Nat` counts as `.Zero` or `.Succ`. A proof that 3.1 decided mentions what
