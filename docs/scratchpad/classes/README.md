@@ -18,7 +18,12 @@ Beside this file: `proposal.md` is the proposal of the owner, translated;
 
 - `lang.md` and `rationale.md` state the four classes and the token model,
   up to invariants and memory orders. No lend, `Ptr`, twin or `Const` is
-  left in the documents, the library, the compiler or its tests.
+  left in the documents, the library, the compiler or its tests, as a
+  construct of the language. Ruled 2026-10-24: the library function
+  `vec.lend` (an address and a `Trade`), `examples/lend.lus` and the tests
+  that follow them keep the English word, since they are code of the
+  library and no construct; history in a retired row or a "Rejected"
+  clause and the backend's LLVM pointer type are no such construct either.
 - `compiler/check.sh` passes, with no ignored test and no entry in a `LATER`
   list.
 - `lus check --root std=std --root examples=examples std examples` reports
