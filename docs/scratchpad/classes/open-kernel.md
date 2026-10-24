@@ -169,12 +169,12 @@ Checked on the trunk at b2ff3e52.
   there is, under the refinement. 4389ef58 kept the checked type in the
   body for a while; the kernel then refused 8 library definitions whose
   closed goals restate the hypothesis through refined names, and #389 took
-  elab's reading. Tests `a_hypothesis_on_a_named_scrutinee_*`. Open: the
-  source tests once elab's side is in the candidate (elab's `f` gives
-  LUS4004; `match d` with `d = .Some(value = function () { x = act(); ..
-  })` passes both checkers).
+  elab's reading. Tests `a_hypothesis_on_a_named_scrutinee_*`. Data
+  merged it (65c50ca0). The source cases run with this kernel on elab's
+  side: `f` in check/fail, the closure case and the `lt(i, n)` fact in
+  `elab_branch_hypotheses.rs`, the closure case in `lus_cli/tests/check.rs`.
 
 ## To resume
 
 Branch `classes-k16wfw` on 08209ee6: trunk eeb7a0ea, data's 3eb6eb26 and
-f9c2c6a9. Sent to data for the 2.6 candidate; then the source tests above.
+f9c2c6a9. In data's 2.6 candidate. Nothing of the kernel is open.
