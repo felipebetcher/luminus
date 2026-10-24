@@ -1107,7 +1107,7 @@ pub fn computed_value(
     let origin = ctx.origin_of_expr(value);
     let (node, stands_for) = ctx.fresh_term_meta(&ty, origin)?;
     let loc = ctx.expr_loc(value);
-    ctx.note_const(crate::ctx::ConstSite {
+    let site = crate::ctx::ConstSite {
         scope: ctx.scope(),
         loc,
         inner: origin,
@@ -1116,7 +1116,13 @@ pub fn computed_value(
         node,
         ty,
         kind: crate::ctx::ConstKind::Binding(name),
-    });
+    };
+    // Computed where it stands when it can be, as a `const` is: what reads
+    // the binding after it, the address of a place inside it among them,
+    // reads its value form (`lang.md` 2.15).
+    if !crate::constant::settle_now(ctx, &site)? {
+        ctx.note_const(site);
+    }
     Ok(node)
 }
 
