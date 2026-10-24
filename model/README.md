@@ -14,6 +14,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `wide.v` | A load and a store of an integer and of an address over several cells of one byte, as programs over loads and stores of one byte. |
 | `layout.v` | A byte, `Layout`, and the definitions of `prelude.lus`, `bytes.lus` and `memory.lus` over it: the size, `Rep`, `Filled`, the bytes of a value, `Bounded`, `whole`, `Reads`, `Valid` and `laid_apart`, over `nat`, line against line. |
 | `types.v` | The reading of a type, of a content, of `Access`, `Alloc` and `Heap`. |
+| `variants.v` | The reading of a type of several constructors: with a tag, with none, and in one word. |
 | `access.v` | The tracked moves and the tracked facts of an access. |
 | `instructions.v` | The reads and the writes, and the addresses inside an array. |
 | `heap.v` | The allocator, and the part of an `Alloc`. |
@@ -1424,6 +1425,9 @@ A type has these laws, and every lemma below holds of every `type`:
 | `Ref(T)` | `ref T`: the eight pieces of a location, at the alignment 8, whose number has the bound of `T` (`fits_at`): above zero, and a cell of `T` there ends below `2^64`. `read_ref` is `load_ref` and `write_ref` is `store_word`. |
 | `Option(Ref(T))`, the one-word shape | `option_ref T`: the pieces of the address, or eight zero bytes for `.None`. `read_option_ref` and `write_option_ref`. |
 | `Unaligned(T)` | `unaligned T`: `T` at the alignment 1, the same values and bytes |
+| a type of several constructors with a tag | `tagged R Rs`, over the records of its constructors, `R` the first (`variants.v`): the number of the constructor in eight bytes, then its record at `tagged_start`, then padding. Its layout is the `.Tagged` the checker computes (`tagged_records_layout`). Where a constructor is not fixed, every cell keeps one level more, which holds the value. |
+| a type of several constructors with no tag | `untagged R Rs j`: the record of the constructor `j`, the one the indices leave at the instance, at offset 0, then padding. Its empty content marks the padding `2`, so that a constructor of no size is not read as empty. |
+| a type in one word | `one_word E F ne nf`: eight zero bytes for the empty constructor `E`, the record of the full one `F` otherwise. The layout `.OneWord(empty, full, none, held)` carries `E` as `none`, so `whole` sees its fields of no bits. A value carries what the shape asks of its record: `E` has no cell and is filled, and `F` defines a byte that is no zero, a piece of its address. |
 | an atomic cell | `u64`: eight cells of the machine, at the alignment 8. An atomic instruction of 8 bytes reads and writes the eight as one step (`atomics/cell.v`). |
 | `Content(T)` | `content T`: `Uninit` or `Init v` |
 | `Part` | `Qp`, the positive rationals: `part_top(p) / part_bottom(p)`, a bijection (`part_q`). `part_sum` is `+`, `part_half` is `/ 2`, `part_of` is `*` (`std/parts.v`, above). |
@@ -2080,8 +2084,14 @@ The stamps are `At V` and `Obj`.
 A code of a type, `tcode A B`, is one for each former of `types.v`: a word,
 a run of bytes (an integer, a `Byte`, a `Ref`, an `Option(Ref)` and any type
 with a tag whose value is plain bytes), `Unaligned`, an array, a record
-over the codes of its fields, an erased value, and a field of no bits that
-holds a token with a part or with none. `B` is the type of its values, and
+over the codes of its fields, a type of several constructors in each of
+its three shapes, an erased value, and a field of no bits that holds a
+token with a part or with none. A code is syntax, and cannot carry a fact
+of what it means, so the reading decides the two that the shapes ask: that
+the number of the constructors fits the 64 bits of the tag, and that the
+full record of the one-word shape has eight bytes. A code that fails one
+is read as the type with no tag over the same values; no type of the
+language is such a code. `B` is the type of its values, and
 holds no logic: `tinterp` reads the code as the `type` it names, and `tval`
 its values as values of that type (`tinterp_word` to `tinterp_whole`). A
 field that holds a token holds a token of memory, a `Stake`, the fact of an

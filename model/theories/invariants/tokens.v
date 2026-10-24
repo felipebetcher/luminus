@@ -19,7 +19,7 @@ From luminus.invariants Require Export weak props.
 From luminus.atomics Require Export cell.
 From luminus.gpfsl.logic Require Export atomics.
 From luminus.gpfsl.logic Require Import lifting proofmode.
-From luminus Require Export instructions heap.
+From luminus Require Export instructions heap variants.
 From luminus.invariants Require Import world.
 From luminus Require Import layout.
 From iris.prelude Require Import options.
@@ -61,11 +61,22 @@ Inductive tcode (A : Type) : Type → Type :=
   | CArray {B} (T : tcode A B) (n : nat) : tcode A (list (option B))
   | CRecord {Bs} (Ts : tcodes A Bs) : tcode A Bs
   | CErased (B : Type) (f : B → gen_tree A) (Hf : Inj (=) (=) f) : tcode A B
+  (** A type of several constructors: with a tag, with none at the
+      instance where the constructor is [j], and in one word, the empty
+      constructor and the full one at their places [ne] and [nf]. *)
+  | CTagged {B} (Ts : tcases A B) : tcode A B
+  | CUntagged {B} (Ts : tcases A B) (j : nat) : tcode A B
+  | COneWord {B1 B2} (E : tcode A B1) (F : tcode A B2) (ne nf : nat) : tcode A (B1 + B2)
   (** A field that holds a token with a part: at the part [q] of the
       cell, the token at the part [q * p]. *)
   | CToken (t : ftoken A) (p : Qp) : tcode A unit
   (** A field that holds a token with no part. *)
   | CWhole (t : ftoken A) : tcode A unit
+(** The records of the constructors of a type, in the order they are
+    declared. *)
+with tcases (A : Type) : Type → Type :=
+  | CLast {B} (T : tcode A B) : tcases A B
+  | CMore {B Bs} (T : tcode A B) (Ts : tcases A Bs) : tcases A (B + Bs)
 (** The fields of a record, in the order they are declared. *)
 with tcodes (A : Type) : Type → Type :=
   | CNil : tcodes A unit
@@ -114,6 +125,11 @@ Global Arguments CUnaligned {_ _} _.
 Global Arguments CArray {_ _} _ _.
 Global Arguments CRecord {_ _} _.
 Global Arguments CErased {_} _ _ _.
+Global Arguments CTagged {_ _} _.
+Global Arguments CUntagged {_ _} _ _.
+Global Arguments COneWord {_ _ _} _ _ _ _.
+Global Arguments CLast {_ _} _.
+Global Arguments CMore {_ _ _} _ _.
 Global Arguments CToken {_} _ _.
 Global Arguments CWhole {_} _.
 Global Arguments CNil {_}.
@@ -256,8 +272,30 @@ Section tokens.
           (fmap (λ c, match c with None => Uninit | Some v => Init (projT2 s v) end))
     | CRecord Ts => let s := tsems Ts in existT (record (projT1 s)) (projT2 s)
     | CErased B f Hf => existT (erased B f (Inj0:=Hf)) (λ b, b)
+    | CTagged Ts => let ss := tsemc Ts in
+        match decide (Z.of_nat (length (projT1 ss).2) < 256 ^ 8)%Z with
+        | left Hn => existT (tagged (projT1 ss).1 (projT1 ss).2 Hn) (projT2 ss)
+        | right _ => existT (untagged (projT1 ss).1 (projT1 ss).2 0) (projT2 ss)
+        end
+    | CUntagged Ts j => let ss := tsemc Ts in
+        existT (untagged (projT1 ss).1 (projT1 ss).2 j) (projT2 ss)
+    | COneWord E F ne nf => let se := tsem E in let sf := tsem F in
+        let f b := match b with inl x => inl (projT2 se x) | inr y => inr (projT2 sf y) end in
+        match decide (ty_size (projT1 sf) = 8) with
+        | left HF => existT (one_word (projT1 se) (projT1 sf) ne nf HF) f
+        | right _ => existT (untagged (projT1 se) [projT1 sf] 0) f
+        end
     | CToken t p => existT (types.token (fsem t) p) (λ u, u)
     | CWhole t => existT (whole_token (fsem t (ftoken_part t))) (λ u, u)
+    end
+  with tsemc {B} (Ts : tcases mem_atom B) :
+      { RRs : type Σ * list (type Σ) & B → ctors_car RRs.1 RRs.2 } :=
+    match Ts in tcases _ B
+      return { RRs : type Σ * list (type Σ) & B → ctors_car RRs.1 RRs.2 } with
+    | CLast T => let s := tsem T in existT (projT1 s, []) (projT2 s)
+    | CMore T Ts => let s := tsem T in let ss := tsemc Ts in
+        existT (projT1 s, (projT1 ss).1 :: (projT1 ss).2)
+          (λ b, match b with inl x => inl (projT2 s x) | inr y => inr (projT2 ss y) end)
     end
   with tsems {Bs} (Ts : tcodes mem_atom Bs) : { Xs : list (type Σ) & Bs → fields Xs } :=
     match Ts in tcodes _ Bs return { Xs : list (type Σ) & Bs → fields Xs } with
@@ -444,6 +482,24 @@ Section tokens.
   Lemma tinterp_erased B (f : B → erasure) Hf :
     tinterp (CErased B f Hf) = erased B f (Inj0:=Hf).
   Proof. done. Qed.
+  (** The codes of the constructors read as their records, the first and
+      the others. *)
+  Definition tinterpc {B} (Ts : tcases mem_atom B) : type Σ * list (type Σ) :=
+    projT1 (tsemc Ts).
+  Lemma tinterpc_last {B} (T : tcode mem_atom B) : tinterpc (CLast T) = (tinterp T, []).
+  Proof. done. Qed.
+  Lemma tinterpc_more {B Bs} (T : tcode mem_atom B) (Ts : tcases mem_atom Bs) :
+    tinterpc (CMore T Ts) = (tinterp T, (tinterpc Ts).1 :: (tinterpc Ts).2).
+  Proof. done. Qed.
+  Lemma tinterp_tagged {B} (Ts : tcases mem_atom B) Hn :
+    tinterp (CTagged Ts) = tagged (tinterpc Ts).1 (tinterpc Ts).2 Hn.
+  Proof. rewrite /tinterp /=. by rewrite decide_True_pi. Qed.
+  Lemma tinterp_untagged {B} (Ts : tcases mem_atom B) j :
+    tinterp (CUntagged Ts j) = untagged (tinterpc Ts).1 (tinterpc Ts).2 j.
+  Proof. done. Qed.
+  Lemma tinterp_one_word {B1 B2} (E : tcode mem_atom B1) (F : tcode mem_atom B2) ne nf HF :
+    tinterp (COneWord E F ne nf) = one_word (tinterp E) (tinterp F) ne nf HF.
+  Proof. rewrite /tinterp /=. by rewrite decide_True_pi. Qed.
   Lemma tinterp_token t (p : Qp) : tinterp (CToken t p) = types.token (fsem t) p.
   Proof. done. Qed.
   Lemma tinterp_whole t : tinterp (CWhole t) = whole_token (ftoken_interp t).
