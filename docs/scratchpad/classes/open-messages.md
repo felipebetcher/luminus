@@ -128,3 +128,9 @@ Found, sent to elab on 2026-10-24:
   folds a grouping block into its value with the value's span.
 
 Moved by elab to layout: L148b, L1123d, the split-read LUS4005.
+
+On 2026-10-24 the fixture `mark_on_a_pattern_binding` of 426bbf9 failed
+`lus_syntax::fixtures`, which T2 had not run; layout fixed its markers in
+65de82bd, merged here. T2 here now runs `lus_syntax` and `lus_decide` too.
+Elab fixed the two defects sent on (f3ebc7f6, 4b9fecd4, on its branch).
+Next: merge the trunk 8a16afba.
