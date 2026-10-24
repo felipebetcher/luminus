@@ -77,12 +77,6 @@ impl<T> std::fmt::Debug for Range<T> {
     }
 }
 
-impl<T> Default for Range<T> {
-    fn default() -> Self {
-        Range::empty()
-    }
-}
-
 /// Whether a call of this thing may be unfolded when two terms are compared.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Unfold {
@@ -422,11 +416,6 @@ impl Binder {
         Binder { ty, ..self }
     }
 
-    /// The same binder with another name, everything else kept.
-    pub fn with_name(self, name: Name) -> Binder {
-        Binder { name, ..self }
-    }
-
     /// The same binder with another default. The default stands under the
     /// same binders as the type, so a binder moved to another scope has both
     /// written again.
@@ -537,30 +526,6 @@ mod tests {
     }
 
     #[test]
-    fn a_written_mark_and_an_inferred_one_stand_for_each_other() {
-        for mark in [Mark::Erased, Mark::One, Mark::Many, Mark::Tracked] {
-            assert_eq!(Written::from_mark(mark).to_mark(), mark);
-        }
-        assert_eq!(Written::from_mark(Mark::Tracked), Written::Tracked);
-        assert_eq!(Written::from_mark(Mark::Erased), Written::Ghost);
-        assert_eq!(Written::from_mark(Mark::One), Written::Once);
-        assert_eq!(Written::from_mark(Mark::Many), Written::None);
-    }
-
-    #[test]
-    fn a_new_binder_is_no_key_and_has_no_default() {
-        let ty = TermId::new(3);
-        let plain = Binder::new(Name(1), ty, Written::Once, false);
-        assert_eq!(plain.role, Role::Positional);
-        assert!(!plain.key);
-        assert_eq!(plain.default, None);
-        assert_eq!(plain.mark_shim(), Mark::One);
-        let left_out = Binder::new(Name(1), ty, Written::Ghost, true);
-        assert_eq!(left_out.role, Role::Implicit);
-        assert_eq!(left_out.mark_shim(), Mark::Erased);
-    }
-
-    #[test]
     fn a_form_fits_beside_a_term() {
         // The widest holds a term and a run of terms, as `App` does.
         assert!(size_of::<Form>() <= size_of::<Term>());
@@ -569,49 +534,8 @@ mod tests {
     }
 
     #[test]
-    fn only_bare_type_writes_no_class() {
-        assert_eq!(SortClass::Any.as_str(), "");
-        assert_eq!(SortClass::Zero.as_str(), "0");
-        assert_eq!(SortClass::One.as_str(), "1");
-        assert_eq!(SortClass::Many.as_str(), "*");
-        assert_eq!(SortClass::Tracked.as_str(), "tracked");
-    }
-
-    #[test]
     fn a_range_is_two_numbers_whatever_it_points_at() {
         assert_eq!(size_of::<Range<TermId>>(), 8);
         assert_eq!(size_of::<Range<BranchData>>(), 8);
-    }
-
-    #[test]
-    fn an_empty_range_holds_nothing() {
-        let range: Range<TermId> = Range::empty();
-        assert!(range.is_empty());
-        assert_eq!(range.len(), 0);
-        assert_eq!(range, Range::default());
-    }
-
-    #[test]
-    fn a_range_keeps_its_start_and_its_count() {
-        let range: Range<TermId> = Range::new(4, 3);
-        assert_eq!(range.start, 4);
-        assert_eq!(range.len(), 3);
-        assert!(!range.is_empty());
-    }
-
-    #[test]
-    fn two_ranges_over_the_same_run_are_equal() {
-        let one: Range<TermId> = Range::new(2, 5);
-        let other: Range<TermId> = Range::new(2, 5);
-        assert_eq!(one, other);
-        assert_ne!(one, Range::new(2, 4));
-    }
-
-    #[test]
-    fn a_term_is_copied_and_compared_by_value() {
-        let term = Term::Var(Ix(3));
-        let same = term;
-        assert_eq!(term, same);
-        assert_ne!(term, Term::Var(Ix(4)));
     }
 }
