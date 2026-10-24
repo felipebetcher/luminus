@@ -29,12 +29,15 @@ Group B lead: holes, decide, unifier. Feeds: layout (#240), messages (#289).
   than 64 tokens that each need a cut. lang.md section 8 makes that
   LUS9002, a limit of the compiler, which stays. L547d is data's.
 
-## Resumed
+## Landed
 
-Resumed 2026-10-24 as #393. Trunk 4483c6c2 and the notes of
-`classes-y7xtmu` merged in (4a569764, d7f53e73). clang 21 is needed for
-the build tests: `apt.llvm.org` noble `llvm-toolchain-noble-21`, then
-`LUS_CLANG=/usr/bin/clang-21`.
+Trunk `classes-atkt1t` at 41ce3211 (T4 green, check.sh 7869 passed), on
+walk's 99039713. It carries B (layout 65de82bd and 52b84082 with messages
+5dbfbce0, and the elab work below) and A's 2.15, LUS4026 and L471b (data
+31c08062, kernel 05e3be99). clang 21 for the build tests: `apt.llvm.org`
+noble `llvm-toolchain-noble-21`, then `LUS_CLANG=/usr/bin/clang-21`; build
+with `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+CARGO_INCREMENTAL=0` for the disk.
 
 ## In progress
 
@@ -79,14 +82,19 @@ the build tests: `apt.llvm.org` noble `llvm-toolchain-noble-21`, then
 - From messages (#395): an operator spans the braces of its grouped
   operands, 4b9fecd4 (lus_syntax parser/expr.rs); the LUS2028 text leaves
   out the comments of a block on many lines.
-- Feed of layout 65de82bd (with messages 5dbfbce0) merged, 8c12cc2e: T3
-  green but the L471b test. Kernel's 40ddf8e0 (L471b kernel side) and the
-  trunk 8a16afba merged: candidate e4bbf57e. T4 failed at clippy in
-  kernel's tests/key_places.rs (type complexity, 44a8558d); patch sent to
-  kernel, T4 run again with it.
-- Asked data (copy kernel): the last LUS9001 of 4.6, a scrutinee holding a
-  function whose body binds a value, needs the usage pass to accept a
-  `match` on a scrutinee that is no path, or a term shift in lus_core.
+- From model (#398): a forward name inside a labelled function given a
+  fuel is its self name too, 4cb0ad3c (`SelfLoopData::forward`,
+  `Head::self_names`); test holes/ok/a_forward_name_in_a_labelled_function_with_a_fuel.
+- Open, the last LUS9001 of lang.md 4.6: a scrutinee holding a function
+  whose body binds a value. `lus_core::weaken` (data's dec7e489) does not
+  reach it: the value of a `match` a statement leaves is made again from
+  its quoted term (block.rs `settled_match`), so the function's own body
+  has lost its `let` before the split sees it. Closing it needs a pass that
+  binds a scrutinee that is no path again, with its type. The way through
+  (bind the call to a name first) works and is tested.
+- 8f1424de must not be merged by sha: its history holds 6b6dd31b, the old
+  revert of 4f14333e (L566), which undoes the fix on a branch that has it
+  from the trunk. The trunk is right.
 
 ## Group B, given out
 
