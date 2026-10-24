@@ -2795,6 +2795,21 @@ pub(crate) fn cell_parts(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Value
     })
 }
 
+/// The address one step above an address on its path (`lang.md` 4.6): the
+/// record of a field, the array of a cell or of a range, the cell of its
+/// bytes. `None` at the root.
+pub(crate) fn step_above(ctx: &mut Ctx, at: &Value) -> Elab<Option<Value>> {
+    let at = written(ctx, at)?;
+    if let Some(record) = crate::memory::field_base(&at) {
+        return Ok(Some(record));
+    }
+    if let Some(Step::Range { base, .. } | Step::Cell { base, .. }) = step_of(ctx, &at)? {
+        return Ok(Some(base));
+    }
+    let bytes_of = ctx.cx().signature().builtins().bytes_of;
+    Ok(address_under(ctx, bytes_of, &at)?.map(|(_, cell)| cell))
+}
+
 /// The step an address is: as it is written, or as an equation in scope
 /// says it is, which is how the address that `index` and `slice` give is
 /// known (`lang.md` 2.10).
