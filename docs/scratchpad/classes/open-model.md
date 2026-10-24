@@ -247,6 +247,9 @@ of a whole program is pinned by a `tests/holes/ok` case.
   merged after; externs of `std/` unchanged at both. Item 5 waits on elab's
   4eac535f; fa156de6 and db3d4923 are on the trunk.
 
+- **Trunk c57b5711** (backend's fill of held values): 200 of 200 seeds;
+  externs of `std/` unchanged.
+
 ## The done-when, read on trunk 978bff1e
 
 1. No lend, `Ptr`, twin or `Const`: met for the constructs. No grammar,
