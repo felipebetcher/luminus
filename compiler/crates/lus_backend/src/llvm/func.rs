@@ -31,7 +31,7 @@ use crate::abi::{
     struct_parameters, struct_result, words_stay_whole, words_type,
 };
 use crate::layout::{Layouts, Target};
-use crate::llvm::atomic::{barrier_after_store, branch_on_read, order_text};
+use crate::llvm::atomic::{barrier_after_store, barrier_before_read, branch_on_read, order_text};
 use crate::llvm::facts::{
     function_attributes, parameter_attributes, proof_facts_written, result_address,
     result_attributes,
@@ -672,6 +672,7 @@ impl<'a> Func<'a> {
                 let result = self.one_result(inst)?;
                 self.wants(*from, Ty::Ptr, "atomicload")?;
                 let from = self.operand(*from)?;
+                barrier_before_read(out, self.layouts.target(), *order);
                 let _ = writeln!(
                     out,
                     "  %v{result} = load atomic i64, ptr {from} {}, align 8",
@@ -1150,6 +1151,8 @@ impl<'a> Func<'a> {
         let (found, exchanged) = (found.index(), exchanged.index());
         let pair = self.names.take();
         let bit = self.names.take();
+        // The value found is read at one order or the other.
+        barrier_before_read(out, self.layouts.target(), failure);
         let _ = writeln!(
             out,
             "  {pair} = cmpxchg ptr {at}, i64 {expected}, i64 {desired} {} {}, align 8",
@@ -1183,6 +1186,7 @@ impl<'a> Func<'a> {
         self.wants(by, Ty::I64, "atomicrmw")?;
         let at = self.operand(at)?;
         let by = self.operand(by)?;
+        barrier_before_read(out, self.layouts.target(), order);
         let _ = writeln!(
             out,
             "  %v{result} = atomicrmw {kind} ptr {at}, i64 {by} {}, align 8",

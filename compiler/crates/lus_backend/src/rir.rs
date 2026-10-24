@@ -319,8 +319,8 @@ impl Compare {
     }
 }
 
-/// The memory order of an atomic instruction: the orders of C11 (`lang.md`
-/// 4.10).
+/// The memory order of an atomic instruction: the orders of C11, and the
+/// order of an instruction over a sequential cell (`lang.md` 4.10).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Order {
     /// `relaxed`.
@@ -333,16 +333,22 @@ pub enum Order {
     AcquireRelease,
     /// `seq_cst`.
     Sequential,
+    /// `seq_cst` over a sequential cell, of the `seq_*` instructions: every
+    /// access of a sequential cell is in one order with every other, and a
+    /// read reads the last write in it, whatever plain access comes between
+    /// in a thread (`lang.md` 4.10).
+    SequentialCell,
 }
 
 impl Order {
     /// Every order, in the order `lang.md` 4.10 declares them.
-    pub const ALL: [Order; 5] = [
+    pub const ALL: [Order; 6] = [
         Order::Relaxed,
         Order::Acquire,
         Order::Release,
         Order::AcquireRelease,
         Order::Sequential,
+        Order::SequentialCell,
     ];
 
     /// How the text form writes it.
@@ -353,6 +359,7 @@ impl Order {
             Order::Release => "release",
             Order::AcquireRelease => "acqrel",
             Order::Sequential => "seqcst",
+            Order::SequentialCell => "seqcell",
         }
     }
 
@@ -365,7 +372,7 @@ impl Order {
     pub fn acquires(self) -> bool {
         matches!(
             self,
-            Order::Acquire | Order::AcquireRelease | Order::Sequential
+            Order::Acquire | Order::AcquireRelease | Order::Sequential | Order::SequentialCell
         )
     }
 
@@ -373,25 +380,31 @@ impl Order {
     pub fn releases(self) -> bool {
         matches!(
             self,
-            Order::Release | Order::AcquireRelease | Order::Sequential
+            Order::Release | Order::AcquireRelease | Order::Sequential | Order::SequentialCell
         )
     }
 
     /// True for an order of a load, and of the read of a compare and exchange
     /// that found another value: one that releases nothing.
     pub fn of_a_read(self) -> bool {
-        matches!(self, Order::Relaxed | Order::Acquire | Order::Sequential)
+        matches!(
+            self,
+            Order::Relaxed | Order::Acquire | Order::Sequential | Order::SequentialCell
+        )
     }
 
     /// True for an order of a store: one that acquires nothing.
     pub fn of_a_write(self) -> bool {
-        matches!(self, Order::Relaxed | Order::Release | Order::Sequential)
+        matches!(
+            self,
+            Order::Relaxed | Order::Release | Order::Sequential | Order::SequentialCell
+        )
     }
 
-    /// True for an order of a fence: every one but `relaxed`, which orders
-    /// nothing.
+    /// True for an order of a fence: every one of C11 but `relaxed`, which
+    /// orders nothing. A sequential cell has no fence of its own.
     pub fn of_a_fence(self) -> bool {
-        self != Order::Relaxed
+        !matches!(self, Order::Relaxed | Order::SequentialCell)
     }
 }
 
@@ -882,7 +895,7 @@ pub enum Op {
     AtomicLoad {
         /// The address of the cell.
         from: ValueId,
-        /// `relaxed`, `acquire` or `seqcst`.
+        /// `relaxed`, `acquire`, `seqcst` or `seqcell`.
         order: Order,
     },
     /// Writes the `i64` of an atomic cell, in one instruction.
@@ -891,7 +904,7 @@ pub enum Op {
         to: ValueId,
         /// What is written, an `i64`.
         value: ValueId,
-        /// `relaxed`, `release` or `seqcst`.
+        /// `relaxed`, `release`, `seqcst` or `seqcell`.
         order: Order,
     },
     /// One compare and exchange on an atomic cell: `desired` is written

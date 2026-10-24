@@ -1359,16 +1359,17 @@ fn the_x86_assembly_has_no_branch_after_a_load() {
     );
 }
 
-// ---- no store passes a `.Sequential` store before it ----------------------------------------
+// ---- no store passes a write of a sequential cell before it --------------------------------
 
-/// Each instruction that stores, at `.Sequential` and at a weaker order, and
-/// then a plain store to another cell, which Arm would be free to do first.
+/// Each instruction that writes a sequential cell, and each at `.Sequential`
+/// and at a weaker order over a `Cell`, then a plain store to another cell,
+/// which Arm would be free to do first.
 const STORE_THEN_STORE: &str = "variant Dec { Yes; No; }
 
 function put(v0: ptr, v1: ptr) -> () {
 b0(v0: ptr, v1: ptr):
     v2 = const 1
-    atomicstore seqcst v0, v2
+    atomicstore seqcell v0, v2
     store v1, v2
     return
 }
@@ -1384,7 +1385,7 @@ b0(v0: ptr, v1: ptr):
 function add(v0: ptr, v1: ptr) -> (i64) {
 b0(v0: ptr, v1: ptr):
     v2 = const 1
-    v3 = atomicadd seqcst v0, v2
+    v3 = atomicadd seqcell v0, v2
     store v1, v2
     return v3
 }
@@ -1392,7 +1393,7 @@ b0(v0: ptr, v1: ptr):
 function sub(v0: ptr, v1: ptr) -> (i64) {
 b0(v0: ptr, v1: ptr):
     v2 = const 1
-    v3 = atomicsub seqcst v0, v2
+    v3 = atomicsub seqcell v0, v2
     store v1, v2
     return v3
 }
@@ -1409,7 +1410,7 @@ function swap(v0: ptr, v1: ptr) -> (i64) {
 b0(v0: ptr, v1: ptr):
     v2 = const 1
     v3 = const 2
-    v4, v5 = atomicexchange seqcst seqcst v0, v2, v3 : Dec
+    v4, v5 = atomicexchange seqcell seqcell v0, v2, v3 : Dec
     store v1, v2
     return v4
 }
@@ -1419,6 +1420,31 @@ b0(v0: ptr, v1: ptr):
     v2 = const 1
     v3 = const 2
     v4, v5 = atomicexchange acqrel seqcst v0, v2, v3 : Dec
+    store v1, v2
+    return v4
+}
+
+function cellput(v0: ptr, v1: ptr) -> () {
+b0(v0: ptr, v1: ptr):
+    v2 = const 1
+    atomicstore seqcst v0, v2
+    store v1, v2
+    return
+}
+
+function celladd(v0: ptr, v1: ptr) -> (i64) {
+b0(v0: ptr, v1: ptr):
+    v2 = const 1
+    v3 = atomicadd seqcst v0, v2
+    store v1, v2
+    return v3
+}
+
+function cellswap(v0: ptr, v1: ptr) -> (i64) {
+b0(v0: ptr, v1: ptr):
+    v2 = const 1
+    v3 = const 2
+    v4, v5 = atomicexchange seqcst seqcst v0, v2, v3 : Dec
     store v1, v2
     return v4
 }
@@ -1434,6 +1460,9 @@ b0():
     v4 = call added(v0, v1)
     v5 = call swap(v0, v1)
     v6 = call swapped(v0, v1)
+    call cellput(v0, v1)
+    v7 = call celladd(v0, v1)
+    v8 = call cellswap(v0, v1)
     return
 }
 
@@ -1448,7 +1477,7 @@ fn store_then_store(target: Target) -> String {
 }
 
 #[test]
-fn on_arm_a_store_at_sequential_is_followed_by_a_fence_and_on_x86_by_nothing() {
+fn on_arm_a_write_of_a_sequential_cell_is_followed_by_a_fence_and_on_x86_by_nothing() {
     let module = store_then_store(Target::Arm64Apple);
     // What is between the instruction that stores and the plain store.
     let between = |name: &str, stores: &str| {
@@ -1475,6 +1504,9 @@ fn on_arm_a_store_at_sequential_is_followed_by_a_fence_and_on_x86_by_nothing() {
         ("released", "store atomic"),
         ("added", "atomicrmw"),
         ("swapped", "cmpxchg"),
+        ("cellput", "store atomic"),
+        ("celladd", "atomicrmw"),
+        ("cellswap", "cmpxchg"),
     ] {
         let found = between(name, stores);
         assert!(
@@ -1519,7 +1551,9 @@ fn the_arm_assembly_at_o2_has_the_barrier_right_after_the_store() {
         let (next, lines) = after(name, stores);
         assert!(is_barrier(&next), "{name}: {lines:?}");
     }
-    for name in ["released", "added", "swapped"] {
+    for name in [
+        "released", "added", "swapped", "cellput", "celladd", "cellswap",
+    ] {
         let lines = assembly_of(&text, &format!("_f.{name}"));
         assert!(
             !lines.iter().any(|line| line.starts_with("dmb")),
@@ -1538,6 +1572,147 @@ fn the_x86_assembly_has_an_exchange_for_a_store_at_sequential_and_no_barrier() {
     let put = assembly_of(&text, "f.put");
     assert!(put.iter().any(|line| line.starts_with("xchg")), "{put:?}");
     assert!(!text.contains("mfence"), "{text}");
+}
+
+// ---- no load passes a read of a sequential cell after it ----------------------------------
+
+/// A plain load, then each instruction that reads a sequential cell, and a
+/// load at `.Sequential` of a `Cell`, which Arm would be free to do before
+/// the plain load. A read of a sequential cell needs a barrier there, and
+/// the load of a `Cell` none.
+const LOAD_THEN_READ: &str = "variant Dec { Yes; No; }
+
+function get(v0: ptr, v1: ptr) -> (i64, i64) {
+b0(v0: ptr, v1: ptr):
+    v2 = load v1 : i64
+    v3 = atomicload seqcell v0
+    return v2, v3
+}
+
+function swap(v0: ptr, v1: ptr) -> (i64, i64) {
+b0(v0: ptr, v1: ptr):
+    v2 = load v1 : i64
+    v3 = const 1
+    v4, v5 = atomicexchange seqcell seqcell v0, v2, v3 : Dec
+    return v2, v4
+}
+
+function add(v0: ptr, v1: ptr) -> (i64, i64) {
+b0(v0: ptr, v1: ptr):
+    v2 = load v1 : i64
+    v3 = atomicadd seqcell v0, v2
+    return v2, v3
+}
+
+function sub(v0: ptr, v1: ptr) -> (i64, i64) {
+b0(v0: ptr, v1: ptr):
+    v2 = load v1 : i64
+    v3 = atomicsub seqcell v0, v2
+    return v2, v3
+}
+
+function cell(v0: ptr, v1: ptr) -> (i64, i64) {
+b0(v0: ptr, v1: ptr):
+    v2 = load v1 : i64
+    v3 = atomicload seqcst v0
+    return v2, v3
+}
+
+function start() -> () {
+b0():
+    v0 = slot i64
+    v1 = slot i64
+    v2 = const 0
+    store v0, v2
+    store v1, v2
+    v3, v4 = call get(v0, v1)
+    v5, v6 = call swap(v0, v1)
+    v7, v8 = call add(v0, v1)
+    v9, v10 = call sub(v0, v1)
+    v11, v12 = call cell(v0, v1)
+    return
+}
+
+main = start
+";
+
+/// The functions of `LOAD_THEN_READ` with the linkage of C.
+fn load_then_read(target: Target) -> String {
+    let program = parse_program(LOAD_THEN_READ).expect("the program reads");
+    verify(&program).expect("the program verifies");
+    llvm(&program, target).replace("define internal fastcc", "define")
+}
+
+#[test]
+fn on_arm_a_read_of_a_sequential_cell_is_preceded_by_an_acquire_fence_and_on_x86_by_nothing() {
+    let module = load_then_read(Target::Arm64Apple);
+    // What is between the plain load and the instruction that reads.
+    let between = |name: &str, reads: &str| {
+        let lines = llvm_lines(&module, name);
+        let plain = lines
+            .iter()
+            .position(|line| line.contains("= load i64"))
+            .unwrap_or_else(|| panic!("no plain load in {lines:?}"));
+        let at = lines
+            .iter()
+            .position(|line| line.contains(reads))
+            .unwrap_or_else(|| panic!("no {reads} in {lines:?}"));
+        lines[plain + 1..at].to_vec()
+    };
+    assert_eq!(between("get", "load atomic"), ["fence acquire"]);
+    assert_eq!(between("add", "atomicrmw add"), ["fence acquire"]);
+    assert_eq!(between("sub", "atomicrmw sub"), ["fence acquire"]);
+    assert_eq!(
+        between("swap", "cmpxchg").last().map(String::as_str),
+        Some("fence acquire")
+    );
+    let found = between("cell", "load atomic");
+    assert!(
+        !found.iter().any(|line| line.contains("fence")),
+        "{found:?}"
+    );
+    let module = load_then_read(Target::X8664Linux);
+    assert!(!module.contains("fence acquire"), "{module}");
+}
+
+#[test]
+fn the_arm_assembly_at_o2_has_the_barrier_between_a_load_and_the_read_of_a_sequential_cell() {
+    let text = assembly(
+        &load_then_read(Target::Arm64Apple),
+        Target::Arm64Apple,
+        "arm_read_barrier",
+    );
+    // The plain load, the barrier, then the instruction that reads.
+    let before = |name: &str, reads: &[&str]| {
+        let lines = assembly_of(&text, &format!("_f.{name}"));
+        let plain = lines
+            .iter()
+            .position(|line| line.starts_with("ldr"))
+            .unwrap_or_else(|| panic!("no plain load in {lines:?}"));
+        let at = lines
+            .iter()
+            .position(|line| reads.iter().any(|read| line.starts_with(read)))
+            .unwrap_or_else(|| panic!("none of {reads:?} in {lines:?}"));
+        assert!(plain < at, "{lines:?}");
+        (lines[plain + 1..at].to_vec(), lines)
+    };
+    let is_barrier = |line: &String| line.starts_with("dmb") && line.ends_with("ishld");
+    // An add in place and a compare and exchange are one instruction where
+    // the processor has it, and a loop that starts with a load where not.
+    for (name, reads) in [
+        ("get", &["ldar"][..]),
+        ("add", &["ldaddal", "ldaxr"][..]),
+        ("sub", &["ldaddal", "ldaxr"][..]),
+        ("swap", &["casal", "ldaxr"][..]),
+    ] {
+        let (found, lines) = before(name, reads);
+        assert!(found.iter().any(is_barrier), "{name}: {lines:?}");
+    }
+    let lines = assembly_of(&text, "_f.cell");
+    assert!(
+        !lines.iter().any(|line| line.starts_with("dmb")),
+        "{lines:?}"
+    );
 }
 
 // ---- threads ------------------------------------------------------------------------------
