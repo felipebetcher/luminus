@@ -1700,6 +1700,9 @@ pub(crate) fn open_token(
                 inner == Some(crate::tokens::Held::Tracked),
                 inner == Some(crate::tokens::Held::Program),
             );
+            if held == Some(crate::tokens::Held::Tracked) {
+                ctx.hold_out_of_program(level);
+            }
             let field_value = Value::var(level);
             env = env.push(field_value.clone());
             values.push(field_value);
@@ -1905,6 +1908,9 @@ fn hold_fields(
             inner == Some(crate::tokens::Held::Tracked),
             inner == Some(crate::tokens::Held::Program),
         );
+        if held == Some(crate::tokens::Held::Tracked) {
+            ctx.hold_out_of_program(*level);
+        }
     }
     Ok(())
 }

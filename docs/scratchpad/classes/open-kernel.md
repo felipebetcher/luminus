@@ -83,3 +83,38 @@ backend, #243).
   equation", where the same list in an extern signature passes.
 - `fact: Eq(contents([1, 2], T = u64), x) = .Refl` with `x: Array(u64, 2)
   = [1, 2]` is LUS2001; the other order passes.
+
+## The items of `left.md`
+
+Checked on the trunk at b2ff3e52.
+
+- **left.md:49**, the kernel's closures that were only on lanes (L832a,
+  L760d, L807c, L785d, L832c, L837e): all are on `classes-atkt1t-6ga50z`
+  (walk) and `classes-atkt1t-3vnbt3` (data), and reach the trunk with
+  group A's merge. Nothing to send again. This file goes with them.
+- **R1853a**, left.md:44: closed. A let-bound tuple matched ties the names
+  of its fields to the tuple's items: `take_apart` in `matching.rs` reads
+  the binding's value (2.7), tested by
+  `a_bound_tuple_matched_ties_its_names_to_its_fields`. A tuple index
+  against a tuple index is split by all three of the kernel, the core and
+  the elaborator; lang.md 2.6 now says so, in the rule of two applications
+  of one constructor (79eb02fe, layout).
+- **left.md:75**, the `KNOWN` cases of `tests/agree.rs`: all eight are by
+  design, 04263670. The core's `type_of` infers and checks no rule a term
+  must keep; the elaborator checks those as it writes the core, so no
+  program reaches the kernel with one: LUS2001 (a value of another type),
+  LUS2014 (a constructor with no branch), LUS2003 (a branch that cannot
+  fit), LUS2018 (`1` on `Nat`, three cases), branches written in the order
+  of the type, and a tuple branch that binds every field.
+- **left.md:84**, the type of a `Fix` self-name: closed, 4a253774.
+  `typing::self_name_type` builds it everywhere; each caller gives the kind
+  of function it knows, and only `fix_type` knows a tracked one.
+- **L566**, the kernel side: 39d654a5. A local held `tracked` is marked
+  in the context; the fields a branch binds are held as the table of 2.4
+  says for the class of the value they are read off, through
+  `class::field_held`; a local held at `0` or `tracked` is no variable of
+  the program (2.15). Tested from source in `tests/tracked_fields.rs`,
+  with elab's 4f14333e.
+- **left.md:25**, LUS4026: in progress. The text is lang.md 4.10 and the
+  LUS4026 row; data adds `Order` and its constructors to `Known`.
+- **L471b**, the kernel side: waits for data's clause of rule 6 of 1.3.

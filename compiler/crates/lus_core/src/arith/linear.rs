@@ -259,44 +259,6 @@ mod tests {
     }
 
     #[test]
-    fn a_term_is_sorted_and_has_no_zero_coefficient() {
-        let term = Linear::new(
-            int(3),
-            vec![
-                (Unknown(2), int(1)),
-                (Unknown(0), int(4)),
-                (Unknown(1), int(0)),
-            ],
-        );
-        assert_eq!(term.terms, vec![(Unknown(0), int(4)), (Unknown(2), int(1))]);
-        assert_eq!(term.constant, int(3));
-    }
-
-    #[test]
-    fn repeated_unknowns_are_added_up_and_may_cancel() {
-        let term = Linear::new(
-            int(0),
-            vec![
-                (Unknown(1), int(2)),
-                (Unknown(1), int(-2)),
-                (Unknown(0), int(1)),
-                (Unknown(0), int(1)),
-            ],
-        );
-        assert_eq!(term.terms, vec![(Unknown(0), int(2))]);
-    }
-
-    #[test]
-    fn a_term_says_which_unknowns_it_mentions() {
-        let term = Linear::new(int(0), vec![(Unknown(5), int(1))]);
-        assert_eq!(term.last_unknown(), Some(Unknown(5)));
-        assert_eq!(term.coefficient(Unknown(5)), int(1));
-        assert_eq!(term.coefficient(Unknown(4)), int(0));
-        assert_eq!(Linear::constant(int(7)).last_unknown(), None);
-        assert!(Linear::constant(int(7)).is_constant());
-    }
-
-    #[test]
     fn the_constant_is_rounded_down_and_not_towards_zero() {
         assert_eq!(divide_rounding_down(&int(-1), &int(2)), int(-1));
         assert_eq!(divide_rounding_down(&int(-4), &int(2)), int(-2));

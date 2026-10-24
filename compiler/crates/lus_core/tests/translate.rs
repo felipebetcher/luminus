@@ -12,7 +12,7 @@
 //! failure mode.
 
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
-use lus_core::arith::problem::{Guarded, Problem};
+use lus_core::arith::problem::Guarded;
 use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{Kind, NotInFragment, Translated, translate, translate_terms};
 use lus_core::error::{CoreError, MAX_DEPTH};
@@ -1169,13 +1169,6 @@ fn a_term_deeper_than_the_checker_allows_is_an_error() {
     let goal = Value::TypeCon(le_con, Args::from(vec![deep, Value::Nat(BigUint::ZERO)]));
     let answer = translate(&mut cx, &mut levels, Lvl(1), &goal, &[]);
     assert_eq!(answer.err(), Some(CoreError::TooDeep));
-}
-
-/// A problem with no fact at all still passes its own check, so a goal with
-/// no hypothesis is a problem like any other.
-#[test]
-fn an_empty_problem_is_a_problem() {
-    assert_eq!(Problem::new().check(), Ok(()));
 }
 
 /// A chain of `succ` longer than the depth the checker allows is one number

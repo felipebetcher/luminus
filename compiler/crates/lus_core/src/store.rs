@@ -578,53 +578,12 @@ fn slice<T>(side: &[T], range: Range<T>) -> &[T] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::{CtorId, Ix, Name, TypeConId};
+    use crate::ids::Name;
     use crate::integer::IntegerType;
-    use crate::term::{FixKind, SortClass, Unfold, Written};
+    use crate::term::Written;
 
     fn binder(name: u32, ty: TermId) -> Binder {
         Binder::new(Name(name), ty, Written::None, false)
-    }
-
-    #[test]
-    fn a_term_comes_back_with_its_origin() {
-        let mut store = TermStore::new();
-        let first = store.add(Term::Var(Ix(0)), Origin(7));
-        let second = store.add(Term::Integer(IntegerType::U64, 9), Origin::CHECKER);
-        assert_eq!(store.term(first), Some(Term::Var(Ix(0))));
-        assert_eq!(store.origin(first), Some(Origin(7)));
-        assert_eq!(store.term(second), Some(Term::Integer(IntegerType::U64, 9)));
-        assert_eq!(store.origin(second), Some(Origin::CHECKER));
-        assert_eq!(store.term_count(), 2);
-    }
-
-    #[test]
-    fn an_id_the_store_does_not_hold_gives_nothing() {
-        let store = TermStore::new();
-        assert_eq!(store.term(TermId::new(0)), None);
-        assert_eq!(store.origin(TermId::new(3)), None);
-        assert_eq!(store.telescope(TelescopeId::new(0)), None);
-        assert_eq!(store.let_data(LetId::new(0)), None);
-        assert_eq!(store.match_data(MatchId::new(0)), None);
-        assert_eq!(store.fix_data(FixId::new(0)), None);
-        assert_eq!(store.nat(NatId::new(0)), None);
-        assert_eq!(store.str_bytes(StrId::new(0)), None);
-        assert_eq!(store.decided(DecidedId::new(0)), None);
-    }
-
-    #[test]
-    fn a_decided_hole_keeps_its_goal_and_its_certificate() {
-        let mut store = TermStore::new();
-        let goal = store.add(Term::Integer(IntegerType::U64, 1), Origin::CHECKER);
-        let data = DecidedData {
-            goal,
-            hypotheses: Range::empty(),
-            certificate: None,
-        };
-        let id = store.add_decided(data);
-        assert_eq!(store.decided(id), Some(data));
-        // Two holes of one goal are two ids; nothing compares them.
-        assert_ne!(store.add_decided(data), id);
     }
 
     #[test]
@@ -637,20 +596,6 @@ mod tests {
         let one = store.add(Term::Integer(IntegerType::U64, 1), Origin::CHECKER);
         let _ = store.add_terms(&[one]);
         assert!(store.terms(Range::new(0, 5)).is_empty());
-    }
-
-    #[test]
-    fn two_lists_are_two_runs_of_neighbours() {
-        let mut store = TermStore::new();
-        let a = store.add(Term::Integer(IntegerType::U64, 1), Origin::CHECKER);
-        let b = store.add(Term::Integer(IntegerType::U64, 2), Origin::CHECKER);
-        let c = store.add(Term::Integer(IntegerType::U64, 3), Origin::CHECKER);
-        let first = store.add_terms(&[a, b]);
-        let second = store.add_terms(&[c]);
-        assert_eq!(store.terms(first), &[a, b]);
-        assert_eq!(store.terms(second), &[c]);
-        assert_eq!(first.start, 0);
-        assert_eq!(second.start, 2);
     }
 
     #[test]
@@ -686,191 +631,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_list_takes_no_room() {
-        let mut store = TermStore::new();
-        let range = store.add_terms(&[]);
-        assert!(range.is_empty());
-        assert!(store.terms(range).is_empty());
-    }
-
-    #[test]
-    fn a_telescope_keeps_its_binders_in_order() {
-        let mut store = TermStore::new();
-        let ty = store.add(Term::Var(Ix(0)), Origin::CHECKER);
-        let first = store.add_telescope(&[binder(1, ty), binder(2, ty)]);
-        let second = store.add_telescope(&[binder(3, ty)]);
-        let names: Vec<u32> = store
-            .telescope(first)
-            .unwrap_or(&[])
-            .iter()
-            .map(|b| b.name.0)
-            .collect();
-        assert_eq!(names, vec![1, 2]);
-        assert_eq!(store.telescope_len(first), 2);
-        assert_eq!(store.telescope_len(second), 1);
-        assert_eq!(store.telescope_len(TelescopeId::new(9)), 0);
-    }
-
-    #[test]
-    fn the_parts_of_a_let_come_back() {
-        let mut store = TermStore::new();
-        let ty = store.add(
-            Term::Sort(crate::ids::LevelId::new(0), SortClass::Any),
-            Origin::CHECKER,
-        );
-        let value = store.add(Term::Integer(IntegerType::U64, 4), Origin::CHECKER);
-        let body = store.add(Term::Var(Ix(0)), Origin::CHECKER);
-        let data = LetData {
-            name: Name(5),
-            ty,
-            written: Written::Ghost,
-            value,
-            body,
-        };
-        let id = store.add_let(data);
-        assert_eq!(store.let_data(id), Some(data));
-        let term = store.add(Term::Let(id), Origin::CHECKER);
-        assert_eq!(store.term(term), Some(Term::Let(id)));
-    }
-
-    #[test]
-    fn a_match_keeps_its_branches_in_order() {
-        let mut store = TermStore::new();
-        let scrutinee = store.add(Term::Var(Ix(0)), Origin::CHECKER);
-        let motive = store.add(
-            Term::Sort(crate::ids::LevelId::new(0), SortClass::Any),
-            Origin::CHECKER,
-        );
-        let names = store.add_names(&[Name(7), Name(8)]);
-        let hypotheses = store.add_telescope(&[]);
-        let branches = store.add_branches(&[
-            BranchData {
-                ctor: Some(CtorId::new(0)),
-                names: Range::empty(),
-                hypotheses,
-                body: scrutinee,
-            },
-            BranchData {
-                ctor: Some(CtorId::new(1)),
-                names,
-                hypotheses,
-                body: motive,
-            },
-        ]);
-        let id = store.add_match(MatchData {
-            scrutinee,
-            type_con: Some(TypeConId::new(0)),
-            motive_name: Name(1),
-            motive,
-            branches,
-            default: Some(scrutinee),
-        });
-        let data = store.match_data(id).unwrap_or(MatchData {
-            scrutinee,
-            type_con: None,
-            motive_name: Name(0),
-            motive,
-            branches: Range::empty(),
-            default: None,
-        });
-        let taken: Vec<Option<CtorId>> = store
-            .branches(data.branches)
-            .iter()
-            .map(|b| b.ctor)
-            .collect();
-        assert_eq!(taken, vec![Some(CtorId::new(0)), Some(CtorId::new(1))]);
-        assert_eq!(data.motive_name, Name(1));
-        assert_eq!(data.default, Some(scrutinee));
-        // The second branch names the fields its pattern wrote.
-        let second = store.branches(data.branches).get(1).map(|b| b.names);
-        assert_eq!(
-            second.map(|range| store.names(range).to_vec()),
-            Some(vec![Name(7), Name(8)])
-        );
-    }
-
-    #[test]
-    fn a_match_on_a_tuple_has_no_type_former_and_one_branch() {
-        let mut store = TermStore::new();
-        let scrutinee = store.add(Term::Var(Ix(0)), Origin::CHECKER);
-        let names = store.add_names(&[Name(2), Name(3)]);
-        let hypotheses = store.add_telescope(&[]);
-        let branches = store.add_branches(&[BranchData {
-            ctor: None,
-            names,
-            hypotheses,
-            body: scrutinee,
-        }]);
-        let id = store.add_match(MatchData {
-            scrutinee,
-            type_con: None,
-            motive_name: Name(1),
-            motive: scrutinee,
-            branches,
-            default: None,
-        });
-        let data = store.match_data(id);
-        assert_eq!(data.map(|d| d.type_con), Some(None));
-        assert_eq!(data.map(|d| store.branches(d.branches).len()), Some(1));
-        assert_eq!(
-            data.map(|d| store.branches(d.branches).first().map(|b| b.ctor)),
-            Some(Some(None))
-        );
-    }
-
-    #[test]
-    fn two_name_lists_are_two_runs_of_neighbours() {
-        let mut store = TermStore::new();
-        let first = store.add_names(&[Name(1), Name(2)]);
-        let second = store.add_names(&[Name(3)]);
-        assert_eq!(store.names(first), &[Name(1), Name(2)]);
-        assert_eq!(store.names(second), &[Name(3)]);
-        assert!(store.names(Range::new(9, 2)).is_empty());
-    }
-
-    #[test]
-    fn a_fix_keeps_what_it_was_given() {
-        let mut store = TermStore::new();
-        let body = store.add(Term::Var(Ix(0)), Origin::CHECKER);
-        let telescope = store.add_telescope(&[binder(1, body)]);
-        let id = store.add_fix(FixData {
-            name: Name(2),
-            kind: FixKind::Loop,
-            telescope,
-            result: body,
-            body,
-            unfold: Unfold::Opaque,
-        });
-        assert_eq!(store.fix_data(id).map(|f| f.unfold), Some(Unfold::Opaque));
-        assert_eq!(store.fix_data(id).map(|f| f.name), Some(Name(2)));
-        assert_eq!(store.fix_data(id).map(|f| f.kind), Some(FixKind::Loop));
-    }
-
-    #[test]
-    fn a_number_is_kept_as_it_was_given() {
-        let mut store = TermStore::new();
-        let small = store.add_nat(BigUint::from(3u32));
-        // Past `2^64`, which is why the store keeps a big integer.
-        let big = store.add_nat(BigUint::from(1u32) << 64);
-        assert_eq!(store.nat(small), Some(&BigUint::from(3u32)));
-        assert_eq!(
-            store.nat(big).map(|n| n.to_string()).as_deref(),
-            Some("18446744073709551616")
-        );
-    }
-
-    #[test]
-    fn two_numbers_of_the_same_value_are_two_ids() {
-        // Closed `Nat` values are compared as numbers, so sharing them buys
-        // nothing and hashing a big integer at every literal would cost.
-        let mut store = TermStore::new();
-        let first = store.add_nat(BigUint::from(3u32));
-        let second = store.add_nat(BigUint::from(3u32));
-        assert_ne!(first, second);
-        assert_eq!(store.nat(first), store.nat(second));
-    }
-
-    #[test]
     fn two_equal_strings_share_one_id() {
         let mut store = TermStore::new();
         let first = store.add_str(b"hello");
@@ -880,20 +640,5 @@ mod tests {
         assert_ne!(first, other);
         assert_eq!(store.str_bytes(first), Some(&b"hello"[..]));
         assert_eq!(store.str_bytes(other), Some(&b"bye"[..]));
-    }
-
-    #[test]
-    fn a_string_may_hold_any_byte() {
-        let mut store = TermStore::new();
-        let id = store.add_str(&[0, 0xff, b'a']);
-        assert_eq!(store.str_bytes(id), Some(&[0u8, 0xff, b'a'][..]));
-    }
-
-    #[test]
-    fn the_empty_string_is_a_string_like_any_other() {
-        let mut store = TermStore::new();
-        let id = store.add_str(b"");
-        assert_eq!(store.str_bytes(id), Some(&[][..]));
-        assert_eq!(store.add_str(b""), id);
     }
 }

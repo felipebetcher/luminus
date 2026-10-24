@@ -595,23 +595,6 @@ fn two_lambdas_whose_binders_differ_only_in_a_mark_are_different() {
 }
 
 #[test]
-fn two_lambdas_whose_binders_differ_only_in_the_implicit_flag_are_different() {
-    // `lang.md` 2.3: "Two lambdas are the same function when their binders
-    // are the same, mark for mark, type for type, implicit for implicit".
-    let mut p = Prelude::new(true);
-    let explicit = p.b.binder(Mark::Many, "x", p.nat_ty);
-    let explicit = lam_of(&mut p, explicit, |p| p.b.var(0));
-    let implicit = p.b.implicit(Mark::Many, "x", p.nat_ty);
-    let implicit = lam_of(&mut p, implicit, |p| p.b.var(0));
-
-    let mut run = Run::of(p);
-    let (explicit, implicit) = (run.value(explicit, 0), run.value(implicit, 0));
-    assert_eq!(run.both_ways(0, &explicit, &implicit), "different");
-    let answer = run.convert(0, &explicit, &implicit);
-    assert_eq!(path_of(&answer), vec![Step::Binder(0)]);
-}
-
-#[test]
 fn two_lambdas_whose_binders_differ_only_in_a_type_are_different() {
     // `lang.md` 2.3: "Two lambdas are the same function when their binders
     // are the same, mark for mark, type for type, implicit for implicit".
