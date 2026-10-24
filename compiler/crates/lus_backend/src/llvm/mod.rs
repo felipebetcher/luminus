@@ -277,9 +277,10 @@ fn exports(
         }
         out.push('\n');
         let of_function = entries.entry(export.func.index()).or_default();
-        let same = of_function
-            .iter()
-            .find(|(first, _)| first.params == export.params && first.result == export.result);
+        let same = of_function.iter().find(|(first, _)| {
+            (&first.params, first.result, &first.at, first.into)
+                == (&export.params, export.result, &export.at, export.into)
+        });
         if let Some((first, ty)) = same {
             out.push_str(&alias_text(export, first, ty));
             continue;

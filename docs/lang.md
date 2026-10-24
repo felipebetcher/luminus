@@ -9423,6 +9423,11 @@ definition and every tracked function. After that:
   over the block of a value held whole, or writes the value into a new
   slot of the frame, and C gets a copy of those bytes. One that C gives back comes into a new slot
   of the frame, and a value held in memory inside it is its place there.
+  A `pub` function C calls reads such a struct in the block C hands over,
+  which nothing writes while the call runs, and a value held in memory
+  inside it is its place there. It writes one it gives back into the block
+  C passes for the result, as it writes into the slot of a caller of the
+  program.
   A copy of such a block is dropped where the two blocks can be one. A
   copy into a slot that nothing writes after it, from a block that nothing
   writes while the slot is read, makes the slot that block: a cell filled
