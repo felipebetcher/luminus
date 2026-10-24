@@ -92,9 +92,10 @@ enum Mutation {
     OtherVar,
     MarkUp,
     TransparentToOpaque,
-    /// The two sides of a hypothesis of a branch swapped. A branch refines a
-    /// scrutinee that is a name to its constructor, and there the two sides
-    /// are one value, so it is the same equation.
+    /// The two sides of a hypothesis of a branch swapped. The hypothesis is
+    /// read before the branch refines the scrutinee (`lang.md` 2.6), so it
+    /// is another equation, but where the value the scrutinee had already
+    /// computes to the constructor: there the two sides are one value.
     EquationReversed,
     /// A used binder written `tracked` written `0`: the tokens it owns would
     /// only be mentioned (`lang.md` 1.2).
@@ -2972,10 +2973,10 @@ fn hypothesis_mutants(fx: &fixture::Fx, global: GlobalId) -> Vec<(Mutation, Verd
 
 /// `function (n: Nat, k: Nat) -> Nat { match n { zero => k, succ(p) => p }
 /// }`, each branch with its hypothesis, as a program of its own: every
-/// hypothesis dropped is refused. An equation read the other way is
-/// accepted as the same program: the branch refines `n` to its constructor,
-/// so both sides are one value there. `Nat` has no index, so no branch has
-/// index equations.
+/// hypothesis dropped is refused, and so is an equation read the other way:
+/// the hypothesis is read before the branch refines `n`, where `n` is no
+/// constructor (`lang.md` 2.6). `Nat` has no index, so no branch has index
+/// equations.
 fn the_hypotheses_of_a_branch_are_mutated() {
     let mut fx = fixture::Fx::new();
     let nat = fx.nat_ty();
@@ -2998,9 +2999,9 @@ fn the_hypotheses_of_a_branch_are_mutated() {
     let found = hypothesis_mutants(&fx, global);
     let expected = vec![
         (Mutation::DropHypothesisOfBranch, Verdict::Refused),
-        (Mutation::EquationReversed, Verdict::Convertible),
+        (Mutation::EquationReversed, Verdict::Refused),
         (Mutation::DropHypothesisOfBranch, Verdict::Refused),
-        (Mutation::EquationReversed, Verdict::Convertible),
+        (Mutation::EquationReversed, Verdict::Refused),
     ];
     assert_eq!(found, expected);
 }
@@ -3060,10 +3061,10 @@ fn a_solved_branch_given_its_index_equations_is_refused() {
     let expected = vec![
         (Mutation::IndexEquationsForSolved, Verdict::Refused),
         (Mutation::DropHypothesisOfBranch, Verdict::Refused),
-        (Mutation::EquationReversed, Verdict::Convertible),
+        (Mutation::EquationReversed, Verdict::Refused),
         (Mutation::IndexEquationsForSolved, Verdict::Refused),
         (Mutation::DropHypothesisOfBranch, Verdict::Refused),
-        (Mutation::EquationReversed, Verdict::Convertible),
+        (Mutation::EquationReversed, Verdict::Refused),
     ];
     assert_eq!(found, expected);
 }
