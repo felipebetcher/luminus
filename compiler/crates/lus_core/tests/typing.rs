@@ -1316,6 +1316,90 @@ fn the_branch_of_a_tuple_binds_every_field_and_tells_the_scrutinee() {
     run.leave(entered);
 }
 
+/// `b = f(x); y = b; match b { zero => 0; succ(k) with (h) => 0 }` under
+/// `[f, x]`: the branch `succ(k)` with the hypothesis `h` that `left` makes,
+/// under `[f, x, b, y, k]`. The run stands under `[f, x, b, y]`.
+fn on_a_binding(left: impl FnOnce(&mut WithEq) -> TermId) -> (Run, TermId, Lvl, Lvl) {
+    let mut w = with_eq();
+    let nat_ty = w.p.nat_ty;
+    let a = w.p.b.written(Written::None, "a", nat_ty);
+    let fun_ty = w.p.b.pi(&[a], nat_ty);
+    // Under [f, x]: `f` is index 1 and `x` index 0.
+    let f = w.p.b.var(1);
+    let x = w.p.b.var(0);
+    let call = w.p.b.app(f, &[x]);
+    // Under [f, x, b]: `b` is index 0.
+    let b_for_y = w.p.b.var(0);
+    // Under [f, x, b, y]: `b` is index 1.
+    let scrutinee = w.p.b.var(1);
+    let body = w.p.b.ctor(w.p.zero);
+    let term = w.p.b.match_on(
+        scrutinee,
+        w.p.nat,
+        nat_ty,
+        &[(w.p.zero, body), (w.p.succ, body)],
+    );
+    let left = left(&mut w);
+    // Under [f, x, b, y, k]: `k` is index 0.
+    let k = w.p.b.var(0);
+    let succ = w.p.b.ctor(w.p.succ);
+    let succ_k = w.p.b.app(succ, &[k]);
+    let h_ty = w.eq_of(nat_ty, left, succ_k);
+    let h = w.p.b.erased("h", h_ty);
+    let term = w.p.b.with_hypotheses(term, 1, &[h]);
+    let mut run = Run::of(w.p);
+    run.bind("f", fun_ty);
+    run.bind("x", nat_ty);
+    let ty = run.value(nat_ty);
+    let value = run.value(call);
+    let name = run.p.b.name("b");
+    run.scope.push(name);
+    let b = run.locals.push_defined(ty.clone(), value);
+    let value = run.value(b_for_y);
+    let name = run.p.b.name("y");
+    run.scope.push(name);
+    let y = run.locals.push_defined(ty, value);
+    (run, term, b, y)
+}
+
+/// Inside a branch the binding taken apart is not unfolded: it is the
+/// constructor of the branch, and so is every binding that read it, `y`
+/// here. Past the branch each is its value again (`lang.md` 2.6, 2.7). The
+/// hypothesis speaks of the value `b` had.
+#[test]
+fn a_binding_taken_apart_is_its_constructor_in_the_whole_branch() {
+    let (mut run, term, b, y) = on_a_binding(|w| {
+        // Under [f, x, b, y, k]: `f` is index 4 and `x` index 3.
+        let f = w.p.b.var(4);
+        let x = w.p.b.var(3);
+        w.p.b.app(f, &[x])
+    });
+    let entered = run.enter(term, 1, &["k", "h"]);
+    for level in [b, y] {
+        let used = run.at(level);
+        let inside = run.value(used);
+        assert_eq!(run.show_with(&inside, QuoteMode::Unfolded), "succ(k)");
+    }
+    run.leave(entered);
+    for level in [b, y] {
+        let used = run.at(level);
+        let after = run.value(used);
+        assert_eq!(run.show_with(&after, QuoteMode::Unfolded), "f(x)");
+    }
+}
+
+/// A hypothesis that names the binding instead of its value is not the one
+/// the branch owes: inside the branch the binding is the constructor, so
+/// `Eq(b, succ(k))` says nothing of `f(x)`.
+#[test]
+fn a_hypothesis_on_the_binding_and_not_its_value_is_malformed() {
+    let (mut run, term, _, _) = on_a_binding(|w| {
+        // Under [f, x, b, y, k]: `b` is index 2.
+        w.p.b.var(2)
+    });
+    assert_eq!(run.try_enter(term, 1).err(), Some(CoreError::Malformed));
+}
+
 #[test]
 fn a_match_on_something_with_no_constructors_is_malformed() {
     let mut p = Prelude::new(true);

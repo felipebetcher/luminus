@@ -35,7 +35,7 @@ use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::force_at_with;
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, open_telescope};
-use crate::eval::{apply, global_value, project_at};
+use crate::eval::{apply, global_value, project_at, see_through_local};
 use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, TelescopeId};
 use crate::ids::{TermId, TypeConId};
 use crate::index_unify::{Indices, unify_indices_at};
@@ -153,7 +153,10 @@ impl Locals {
     }
 
     /// Brings a transparent binding into scope and gives its level. The
-    /// environment holds its value, so a use of it unfolds to that value.
+    /// environment holds its value glued to the level, so a use of it
+    /// unfolds to that value, and inside a branch that takes it apart to
+    /// the constructor of the branch, in every value that read it
+    /// (`lang.md` 2.6).
     pub fn push_defined(&mut self, ty: Value, value: Value) -> Lvl {
         let level = self.depth();
         self.entries.push(Entry {
@@ -162,7 +165,8 @@ impl Locals {
             env_before: self.env.clone(),
             stamp: next_stamp(),
         });
-        self.env = self.env.push(value);
+        let glued = Value::Unfold(UnfoldHead::Local(level), Vec::new(), Lazy::ready(value));
+        self.env = self.env.push(glued);
         level
     }
 
@@ -1763,7 +1767,10 @@ fn open_branch(
     // takes a scrutinee the other refuses.
     let forced = check_scrutinee(cx, data, &written, rec)?;
     let env = locals.env().clone();
-    let scrutinee = eval_at(cx, &env, data.scrutinee, rec)?;
+    // The value the scrutinee has where the `match` stands: a binding is
+    // read through to the value it was bound to, which the hypothesis of
+    // the branch speaks of (`lang.md` 2.6).
+    let scrutinee = see_through_local(cx, eval_at(cx, &env, data.scrutinee, rec)?, rec)?;
     // The scrutinee is a path (`lang.md` 2.10), and only a bare variable that
     // nothing has defined learns what the branch says it is.
     let variable = match &scrutinee {
@@ -1773,10 +1780,11 @@ fn open_branch(
     // A name a binding gave a value stands for that value. A parameter does
     // not, nor a field of a pattern, whatever a branch said it is.
     let outer = locals.depth();
-    let binding = match cx.store().term(data.scrutinee) {
-        Some(Term::Var(ix)) => Lvl::of_index(outer, ix).is_some_and(|own| variable != Some(own)),
-        _ => false,
+    let named = match cx.store().term(data.scrutinee) {
+        Some(Term::Var(ix)) => Lvl::of_index(outer, ix),
+        _ => None,
     };
+    let binding = named.is_some_and(|own| locals.definition(own).is_some());
     // The fields are held by the table of `lang.md` 2.4, at the class the
     // type of the scrutinee gives it: none of a value out of the program is
     // held in it.
@@ -1806,7 +1814,11 @@ fn open_branch(
                 left: scrutinee,
                 right: applied.clone(),
             };
-            if let Some(level) = variable
+            // A name is refined in the whole context (`lang.md` 2.6): a
+            // variable, and a binding, whose value inside the branch is the
+            // constructor. One an enclosing branch defined keeps that value.
+            let refined = if binding { named } else { variable };
+            if let Some(level) = refined
                 && cx.def(level).is_none()
             {
                 cx.push_def(level, applied);

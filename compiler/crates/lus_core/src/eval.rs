@@ -898,7 +898,7 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
     }
     cx.spend()?;
     let next = depth.saturating_add(1);
-    match fun {
+    match see_through_local(cx, fun, next)? {
         Value::Lam(closure) => {
             let binders = cx
                 .store
@@ -933,7 +933,7 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
         Value::Unfold(head, mut spine, work) => {
             let fix = match &head {
                 UnfoldHead::Fix(id, _) => Some(*id),
-                UnfoldHead::Global(_) => None,
+                UnfoldHead::Global(_) | UnfoldHead::Local(_) => None,
             };
             if args.is_empty() && is_call_already(cx, &fix, &spine) {
                 return Ok(Value::Unfold(head, spine, work));
@@ -2113,7 +2113,7 @@ pub fn project_at(
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
-    match value {
+    match see_through_local(cx, value, depth.saturating_add(1))? {
         Value::Tuple(_, fields) => at(&fields, field as usize),
         Value::Ctor(id, args) => {
             // The parameters of the type come before the fields.
@@ -2184,7 +2184,7 @@ pub fn match_value(
     }
     let next = depth.saturating_add(1);
     let data = cx.store.match_data(id).ok_or(CoreError::BadId)?;
-    match scrutinee {
+    match see_through_local(cx, scrutinee, next)? {
         Value::Ctor(ctor, args) => {
             let (params, fields) = ctor_arity(cx, ctor)?;
             // A constructor that does not hold every field yet cannot be taken
@@ -2359,6 +2359,34 @@ pub fn force_at(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
     force_at_with(cx, value, depth, Unfolding::Yes)
 }
 
+/// What a binding glued to its level stands for where it is read: the
+/// constructor a branch gave its level, or the value it was bound to
+/// (`lang.md` 2.6, 2.7).
+pub fn local_value(
+    cx: &Cx,
+    level: Lvl,
+    value: &Lazy<Value>,
+    depth: u32,
+) -> Result<Value, CoreError> {
+    match cx.def(level) {
+        Some(defined) => Ok(defined.clone()),
+        None => value.get(cx, depth),
+    }
+}
+
+/// The value with the glue of a binding taken off, read as
+/// [`local_value`] says; any other value as it is. An elimination reads a
+/// binding through it, so the glue stays on the binding alone.
+pub fn see_through_local(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
+    match value {
+        Value::Unfold(UnfoldHead::Local(level), spine, work) => {
+            let found = local_value(cx, level, &work, depth)?;
+            apply_spine(cx, found, spine, depth)
+        }
+        other => Ok(other),
+    }
+}
+
 /// The same, saying whether glued calls may be unfolded.
 pub fn force_at_with(
     cx: &Cx,
@@ -2401,12 +2429,19 @@ fn force_loop(
         }
         step = step.saturating_add(1);
         match current {
+            // A binding is read through whatever the unfolding: what is
+            // written is its name, and it stands for its value or for what a
+            // branch made of it.
+            Value::Unfold(UnfoldHead::Local(level), spine, work) => {
+                let found = local_value(cx, level, &work, step)?;
+                current = apply_spine(cx, found, spine, step)?;
+            }
             Value::Unfold(head, spine, work) => {
                 // A local function that has no arguments yet is a value: there
                 // is nothing to compute until it is called.
                 let waiting = match &head {
                     UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, &spine),
-                    UnfoldHead::Global(_) => false,
+                    UnfoldHead::Global(_) | UnfoldHead::Local(_) => false,
                 };
                 let written = unfolding == Unfolding::Yes
                     && matches!(&head, UnfoldHead::Global(id)
