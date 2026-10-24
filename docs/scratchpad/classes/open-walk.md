@@ -64,6 +64,9 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   7775 passed): D86, the empty lists of waiting cases (bd9574d7, 24e8c867),
   left.md:62, the step-17 `Access` refusal, model's b089b10f (lus_kernel
   audit; the model built here with no axiom).
+- **Group D, sixth batch.** On the trunk at 74c77433, T4 green (check.sh,
+  7986 passed): model's 0c1f5fe5 (the generator's constant shape through
+  `entry = table.ref`).
 - **Group D, fifth batch.** On the trunk at eeb7a0ea, T4 green (check.sh,
   7978 passed): origin/classes-y7xtmu and kernel's 45fadf31.
 - **Group D, fourth batch.** On the trunk at b559b1ff, T4 green (check.sh,
@@ -102,10 +105,6 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
 
 ## Open, in progress
 
-- **Group D, sixth batch**, on this branch over the trunk eeb7a0ea: model's
-  0c1f5fe5 (the generator's constant shape reads through `entry =
-  table.ref`), T2 green on lus_testkit and lus_cli (2197 passed). It rides
-  the next candidate.
 - **Kernel's a006ed69** (the kernel side of 2.6: hypotheses checked before
   the refinement) rides data's 2.6 candidate with elab's side, not this
   branch.
