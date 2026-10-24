@@ -1232,7 +1232,9 @@ enum Binds {
 /// `telescope` under `cx`, with a binder chosen at compile time: a key, a
 /// `Type` binder or a binder of a family of types (`lang.md` 2.15). It is
 /// compiled with the definition it stands in, so nothing could choose: such
-/// a function is written at the top level. The lambda that is the value of a
+/// a function is written at the top level. One in an erased position, as
+/// the argument of a binder held at `0`, is no value of the program and is
+/// compiled nowhere. The lambda that is the value of a
 /// definition at the top level is that definition, and so is the local
 /// function `restated` names, whose choices are the definition's (see
 /// [`restates_definition`]). In a function the checker runs a binder
@@ -1245,7 +1247,10 @@ fn written_in_place(
     restated: Option<FixId>,
     at: Origin,
 ) -> Result<(), Refusal> {
-    if kind != Kind::Runs || is_definition_value(kernel, telescope) {
+    // A function in an erased position is no value of the program, so
+    // nothing of it is compiled.
+    let erased = cx.position() == Position::Erased;
+    if kind != Kind::Runs || erased || is_definition_value(kernel, telescope) {
         return Ok(());
     }
     let keys = !kernel.signature.runs_in_checker(kernel.global);
