@@ -23,7 +23,9 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 /// A write at an index leaves `update` in the content, and a read at the
 /// same index after it reads what was written (`lang.md` 2.10): the
 /// content at `i` is brought to a constructor by the steps of 3.1, and the
-/// value read is that content, by conversion.
+/// value read is that content, by conversion. Over a content of class `*`
+/// the write is `forget_at` then `write_at`, and the access is cast along
+/// `update_update` to one update of the cell.
 #[test]
 fn a_read_and_a_write_at_an_index_leave_the_content_updated() {
     let out = passes(
@@ -37,11 +39,13 @@ fn a_read_and_a_write_at_an_index_leave_the_content_updated() {
          };\n",
         &[],
     );
-    assert!(
-        out.dump.contains("set_at(u64, n, a, cells, i,"),
-        "{}",
-        out.dump
-    );
+    for call in [
+        "forget_at(u64, n, a, cells, nat(W64, i),",
+        "write_at(u64, n, a, update(u64, cells, nat(W64, i), Uninit(u64)), i,",
+        "update_update(u64, cells, nat(W64, i), Uninit(u64), Init(u64, v))",
+    ] {
+        assert!(out.dump.contains(call), "{call} in\n{}", out.dump);
+    }
     assert!(out.dump.contains("content_at_update_same("), "{}", out.dump);
 }
 

@@ -117,13 +117,6 @@ pub extern move_out: function (
 ) -> (got: T, same: Eq(.Init(got), content), access: Access(at, .Uninit));
 pub extern write: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), value: T)
     -> (access: Access(at, value));
-pub extern set: function (
-    T: * Type,
-    at: Ref(T),
-    content: Content(T),
-    access: Access(at, content),
-    value: T,
-) -> (access: Access(at, value));
 pub extern Region: 0 Type;
 pub extern heap: Region;
 pub extern Heap: tracked Type;
@@ -341,9 +334,9 @@ fn a_value_read_is_the_content_by_conversion() {
     assert!(out.dump.contains("(value, Refl(u64, 7))"), "{}", out.dump);
 }
 
-/// A write over a content of class `*` is a call of `set`, and a cell that
-/// holds one is freed as it is: the search writes `forget` in front of the
-/// `free` that asks it empty (`lang.md` 2.10).
+/// A write over a content of class `*` is a call of `forget` then of
+/// `write`, and a cell that holds one is freed as it is: the search writes
+/// `forget` in front of the `free` that asks it empty (`lang.md` 2.10).
 #[test]
 fn a_copyable_content_is_written_over_and_forgotten() {
     let out = accepted(
@@ -358,7 +351,7 @@ fn a_copyable_content_is_written_over_and_forgotten() {
          };\n",
     );
     assert!(
-        out.dump.contains("set(u64, cell, Init(u64, 7),"),
+        out.dump.contains("= forget(u64, cell, Init(u64, 7),"),
         "{}",
         out.dump
     );

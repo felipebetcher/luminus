@@ -355,8 +355,8 @@ fn a_run_past_its_steps_is_cut_short_and_one_within_them_ends() {
 /// Constants whose steps are of every kind: arrays built, read and written
 /// whole, at every depth, an element that is an array read and written, the
 /// cells of arrays moved by `move_array`, the cell of a local made and ended,
-/// a call of a tracked function, and the heap of the checker opened and
-/// closed.
+/// a call of a tracked function and a field of what it gives, a write over a
+/// full cell, and the heap of the checker opened and closed.
 const COUNTED: &str = "(Ref) = std.memory;
 memory = std.memory;
 
@@ -374,6 +374,7 @@ row = function () -> const Array(u64, 2) {
 through = function () -> const u64 {
     x: u64 = 5;
     at = x.ref;
+    mut at.deref = 6;
     at.deref
 };
 

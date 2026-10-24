@@ -138,6 +138,7 @@ pub fn normalize_within(
         classes: BTreeMap::new(),
         tracked: BTreeMap::new(),
         tracked_values: BTreeMap::new(),
+        given_tokens: BTreeMap::new(),
         memory: Memory::default(),
         places: BTreeMap::new(),
         shells: BTreeMap::new(),
@@ -612,6 +613,10 @@ struct Machine<'k, 'a, 'c> {
     /// nothing (`lang.md` 2.5). The value is kept, so its address is no
     /// other value's.
     tracked_values: BTreeMap<usize, (Value, Value)>,
+    /// The tuples of tokens that calls of tracked functions gave, by
+    /// address: a field of one is a token, taken at no step (`lang.md`
+    /// 2.15). The value is kept, so its address is no other value's.
+    given_tokens: BTreeMap<usize, Value>,
     /// The cells the run made.
     memory: Memory,
     /// The places inside a cell that `index` and `slice` gave, each by the
@@ -1282,7 +1287,11 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                 if !full && symbol(&value).is_none() {
                     return Ok(Next::Stuck(self.head(&value)));
                 }
-                self.tick()?;
+                // A field of a token, or of what a tracked function gave, is
+                // a token, and no step (`lang.md` 2.15).
+                if full && !self.given_tokens.contains_key(&value.address()) {
+                    self.tick()?;
+                }
                 Control::Return(apart(self.kernel, |kernel| {
                     eval::project(kernel, &value, field, at)
                 })?)

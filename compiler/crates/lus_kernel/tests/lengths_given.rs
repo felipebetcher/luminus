@@ -554,13 +554,12 @@ pub extern move_out: function (
 ) -> (got: T, same: Eq(.Init(got), content), access: Access(at, .Uninit));
 pub extern write: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), value: T)
     -> (access: Access(at, value));
-pub extern set: function (
+pub extern forget: tracked function (
     T: * Type,
     at: Ref(T),
     content: Content(T),
     access: Access(at, content),
-    value: T,
-) -> (access: Access(at, value));
+) -> (access: Access(at, .Uninit));
 pub extern Region: 0 Type;
 pub extern heap: Region;
 pub extern Heap: tracked Type;

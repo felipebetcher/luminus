@@ -536,16 +536,12 @@ impl Machine<'_, '_, '_> {
             Shape::read(0, 1, true)
         } else if id == builtins.global(Known::MemoryWrite) {
             Shape::write(0, 1, 3)
-        } else if id == builtins.global(Known::MemorySet) {
-            Shape::write(0, 1, 4)
         } else if id == builtins.global(Known::MemoryReadAt) {
             Shape::read(0, 2, false).at_index(1, 5)
         } else if id == builtins.global(Known::MemoryMoveOutAt) {
             Shape::read(0, 2, true).at_index(1, 4)
         } else if id == builtins.global(Known::MemoryWriteAt) {
             Shape::write(0, 2, 8).at_index(1, 4)
-        } else if id == builtins.global(Known::MemorySetAt) {
-            Shape::write(0, 2, 7).at_index(1, 4)
         } else {
             return None;
         };
@@ -1094,6 +1090,8 @@ impl Machine<'_, '_, '_> {
         for _ in 0..count {
             fields.push(self.token(at)?);
         }
-        Ok(Value::new(ValueKind::Tuple(fields.into())))
+        let tokens = Value::new(ValueKind::Tuple(fields.into()));
+        self.given_tokens.insert(tokens.address(), tokens.clone());
+        Ok(tokens)
     }
 }

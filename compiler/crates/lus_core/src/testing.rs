@@ -1492,10 +1492,6 @@ pub struct Cells {
     /// `extern write: function (T: 1 Type, at: Ref(T), access: Access(at,
     /// .Uninit), value: T) -> (access: Access(at, value))`.
     pub write: GlobalId,
-    /// `extern set: function (T: * Type, at: Ref(T), content: Content(T),
-    /// access: Access(at, content), value: T) -> (access: Access(at,
-    /// value))`.
-    pub set: GlobalId,
     /// `extern forget: tracked function (T: * Type, at: Ref(T), content:
     /// Content(T), access: Access(at, content)) -> (access: Access(at,
     /// .Uninit))`.
@@ -1771,22 +1767,6 @@ impl Cells {
         let ty = function(&mut b, &t, params, PiClass::Computed);
         let write = b.declare("write", ty);
 
-        // set
-        let mut t = cell_at(&mut b, SortClass::Many);
-        with_content(&mut b, &mut t);
-        let held = t.var(&mut b, "content");
-        let taken = access_in(&mut b, &t, held, None);
-        t.bind(&mut b, "access", taken);
-        let cell = t.var(&mut b, "T");
-        t.bind(&mut b, "value", cell);
-        let params = t.binders.len();
-        let (cell, value) = (t.var(&mut b, "T"), t.var(&mut b, "value"));
-        let written = init_of(&mut b, cell, value);
-        let given = access_in(&mut b, &t, written, None);
-        t.bind(&mut b, "access", given);
-        let ty = function(&mut b, &t, params, PiClass::Computed);
-        let set = b.declare("set", ty);
-
         // forget
         let mut t = cell_at(&mut b, SortClass::Many);
         with_content(&mut b, &mut t);
@@ -1844,7 +1824,6 @@ impl Cells {
         builtins.set(Known::MemoryRead, Found::Global(read));
         builtins.set(Known::MemoryMoveOut, Found::Global(move_out));
         builtins.set(Known::MemoryWrite, Found::Global(write));
-        builtins.set(Known::MemorySet, Found::Global(set));
         builtins.set(Known::MemoryForget, Found::Global(forget));
         builtins.set(Known::MemoryThaw, Found::Global(thaw));
 
@@ -1888,7 +1867,6 @@ impl Cells {
             read,
             move_out,
             write,
-            set,
             forget,
             thaw,
         }

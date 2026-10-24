@@ -283,6 +283,11 @@ table! {
     /// (`lang.md` 3.1).
     PreludeContentAtUpdateSame: "prelude" "content_at_update_same" Global;
     ///
+    /// `update_update` of the prelude: two updates of one cell are the
+    /// second, which is the content a write at an index over a content of
+    /// class `*` leaves (`lang.md` 2.10).
+    PreludeUpdateUpdate: "prelude" "update_update" Global;
+    ///
     /// `content_at_update_other` of the prelude, a step of the contents.
     PreludeContentAtUpdateOther: "prelude" "content_at_update_other" Global;
     ///
@@ -652,9 +657,6 @@ table! {
     /// stands for.
     MemoryWrite: "memory" "write" Global;
     ///
-    /// `set` of `memory.lus`, a write over a content of class `*`.
-    MemorySet: "memory" "set" Global;
-    ///
     /// `read_at` of `memory.lus`, `read` at an index.
     MemoryReadAt: "memory" "read_at" Global;
     ///
@@ -663,9 +665,6 @@ table! {
     ///
     /// `write_at` of `memory.lus`, `write` at an index.
     MemoryWriteAt: "memory" "write_at" Global;
-    ///
-    /// `set_at` of `memory.lus`, `set` at an index.
-    MemorySetAt: "memory" "set_at" Global;
     ///
     /// `at_cell` of `memory.lus`, the address of one cell of an array.
     MemoryAtCell: "memory" "at_cell" Global;

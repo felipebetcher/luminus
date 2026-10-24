@@ -2983,10 +2983,11 @@ fn knowing(
 }
 
 /// `mut path = e;` where the path names a cell in memory (`lang.md` 2.10):
-/// a call of `write` over `.Uninit` and of `set` over a content of class
-/// `*`, and of their forms at an index, bound around the rest of the block.
-/// A write over a full content of class `1` would drop it (LUS4006). `None`
-/// when the target is no cell in memory.
+/// a call of `write` over `.Uninit`, and over a content of class `*` a call
+/// of `forget` in front of it, since such a content needs nothing to end;
+/// and their forms at an index, bound around the rest of the block. A write
+/// over a full content of class `1` would drop it (LUS4006). `None` when
+/// the target is no cell in memory.
 pub fn write_statement(
     ctx: &mut Ctx,
     target: ExprId,
@@ -3004,80 +3005,379 @@ pub fn write_statement(
         .ok_or(ElabError::Core(CoreError::BadId))?;
     with_place(ctx, target, Some(expected), &mut |ctx, place| {
         let copies = crate::roles::class_here(ctx, &place.cell)? == Class4::Many;
-        let (global, name) = match (copies, place.index.is_some()) {
-            (true, true) => (builtins.global(Known::MemorySetAt), "set_at"),
-            (false, true) => (builtins.global(Known::MemoryWriteAt), "write_at"),
-            (_, false) => {
-                // What the access in scope says the cell holds chooses the
-                // call: `write` over `.Uninit`, `set` over a content of
-                // class `*`.
-                let at = ctx.eval(place.at)?;
-                let held = match crate::tokens::token_at(ctx, access, &at, origin)? {
-                    Some(held) => arguments_of(ctx, &held, access, 4)?,
-                    None => None,
-                };
-                let content = held.and_then(|args| args.get(2).cloned());
-                // A cell whose bytes are held, whole or as pieces, is
-                // written over them: a write reads no byte, so they are
-                // forgotten, whatever they are (`lang.md` 4.6).
-                let over_bytes = match &content {
-                    None => crate::moves::bytes_held(ctx, &place.cell, &at)?,
-                    Some(_) => false,
-                };
-                let empty = match &content {
-                    Some(content) => is_uninit(ctx, content)?,
-                    None => !copies || over_bytes,
-                };
-                let full = match &content {
-                    Some(content) => held_value(ctx, content)?.is_some(),
-                    None => false,
-                };
-                if full && !copies {
-                    let loc = ctx.expr_loc(target);
-                    return Err(cannot_die(ctx, loc, &place.text, &place.cell, "dropped"));
-                }
-                match empty {
-                    true => (builtins.global(Known::MemoryWrite), "write"),
-                    false => (builtins.global(Known::MemorySet), "set"),
-                }
-            }
+        // What the access in scope says the cell holds chooses the call:
+        // `write` over `.Uninit`, and `forget` first over a content of
+        // class `*`. At an index it is the cell of the array at it.
+        let at = ctx.eval(place.at)?;
+        let held = match crate::tokens::token_at(ctx, access, &at, origin)? {
+            Some(held) => arguments_of(ctx, &held, access, 4)?,
+            None => None,
         };
-        let global = global.ok_or(ElabError::Core(CoreError::BadId))?;
-        let mut entries = vec![("at", Entry::Term(place.at, place.at_ty.clone()))];
-        if let Some(number) = place.index {
-            entries.push(("i", Entry::Term(number, index_type(ctx)?)));
-        }
-        entries.push(match value_written(ctx, &place.cell, value, origin)? {
-            Some(term) => ("value", Entry::Term(term, place.cell.clone())),
-            None => ("value", Entry::Expr(value)),
-        });
-        let floor = ctx.request_floor();
-        ctx.memory().asking = Some(place.text.clone());
-        let made = apply_named(ctx, global, &entries, origin, name)
-            .and_then(|made| crate::tokens::settle_statement(ctx, floor).map(|()| made));
-        ctx.memory().asking = None;
-        let made = made?;
-        let result = match place.index {
-            Some(_) => made.result.clone(),
-            None => made.result.clone(),
+        let content = held.and_then(|args| args.get(2).cloned());
+        let index = match place.index {
+            Some(index) => Some((ctx.eval(index)?, index_type(ctx)?)),
+            None => None,
         };
-        let here = ctx.locals_len();
-        let bound = ctx.made_name(&place.text);
-        let ty = ctx.quote(&result)?;
-        ctx.push_bound(None, bound, result, None);
-        let body = rest(ctx);
-        ctx.truncate_locals(here);
-        Ok(binding(
-            ctx,
-            bound,
-            ty,
-            Written::None,
-            made.term,
-            body?,
+        // The calls are bound one inside the other, so each argument is
+        // written at the depth of its call.
+        let write = Write {
+            at,
+            at_ty: place.at_ty.clone(),
+            cell: place.cell.clone(),
+            index,
+            value,
+            text: place.text.clone(),
             origin,
-        ))
+        };
+        let Some((index, _)) = &write.index else {
+            // A cell whose bytes are held, whole or as pieces, is written
+            // over them: a write reads no byte, so they are forgotten,
+            // whatever they are (`lang.md` 4.6).
+            let over_bytes = match &content {
+                None => crate::moves::bytes_held(ctx, &place.cell, &write.at)?,
+                Some(_) => false,
+            };
+            let empty = match &content {
+                Some(content) => is_uninit(ctx, content)?,
+                None => !copies || over_bytes,
+            };
+            let full = match &content {
+                Some(content) => held_value(ctx, content)?.is_some(),
+                None => false,
+            };
+            if full && !copies {
+                let loc = ctx.expr_loc(target);
+                return Err(cannot_die(ctx, loc, &place.text, &place.cell, "dropped"));
+            }
+            if empty {
+                return write.write(ctx, rest);
+            }
+            let forget = builtins.global(Known::MemoryForget);
+            let entries = [write.at_entry(ctx)?];
+            let name = (origin, "forget", write.text.as_str());
+            return bound_call(ctx, forget, &entries, name, &mut |ctx| {
+                write.write(ctx, rest)
+            })
+            .map(|(term, _)| term);
+        };
+        let nat_i = index_nat(ctx, index, &builtins)?;
+        let held = match &content {
+            Some(content) => held_at_index(ctx, &place.cell, content, &nat_i)?,
+            None => None,
+        };
+        let empty = match &held {
+            Some(held) => is_uninit(ctx, held)?,
+            None => !copies,
+        };
+        if empty || !copies {
+            return write
+                .write_at(ctx, &mut |ctx, _, _| rest(ctx))
+                .map(|(term, _)| term);
+        }
+        write.forget_at_then_write_at(ctx, &builtins, nat_i, rest)
     })
     .map(Some)
+}
+
+/// A write the checker writes for `mut path = e;`: the place, as values,
+/// which are quoted at the depth of each call it binds.
+struct Write {
+    /// The address: of the cell, or of the array when `index` is there.
+    at: Value,
+    /// The type of that address.
+    at_ty: Value,
+    /// The type of the cell.
+    cell: Value,
+    /// The index of the cell in the array at `at`, and its type, `u64`.
+    index: Option<(Value, Value)>,
+    /// What is written.
+    value: ExprId,
+    /// The path, as a message writes it.
+    text: String,
+    origin: Origin,
+}
+
+impl Write {
+    /// The entry `at`.
+    fn at_entry(&self, ctx: &mut Ctx) -> Elab<(&'static str, Entry)> {
+        Ok(("at", Entry::Term(ctx.quote(&self.at)?, self.at_ty.clone())))
+    }
+
+    /// The entry `i`.
+    fn index_entry(&self, ctx: &mut Ctx) -> Elab<(&'static str, Entry)> {
+        let (index, ty) = self
+            .index
+            .as_ref()
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        Ok(("i", Entry::Term(ctx.quote(index)?, ty.clone())))
+    }
+
+    /// The entry `value`.
+    fn value_entry(&self, ctx: &mut Ctx) -> Elab<(&'static str, Entry)> {
+        Ok(
+            match value_written(ctx, &self.cell, self.value, self.origin)? {
+                Some(term) => ("value", Entry::Term(term, self.cell.clone())),
+                None => ("value", Entry::Expr(self.value)),
+            },
+        )
+    }
+
+    /// `write`, bound around what `rest` makes.
+    fn write(&self, ctx: &mut Ctx, rest: Rest<'_>) -> Elab<TermId> {
+        let write = ctx.cx().signature().builtins().global(Known::MemoryWrite);
+        let entries = [self.at_entry(ctx)?, self.value_entry(ctx)?];
+        let name = (self.origin, "write", self.text.as_str());
+        bound_call(ctx, write, &entries, name, rest).map(|(term, _)| term)
+    }
+
+    /// `write_at`, bound around what `body` makes of the call and the local
+    /// its result is bound to.
+    fn write_at(
+        &self,
+        ctx: &mut Ctx,
+        body: &mut dyn FnMut(&mut Ctx, &Applied, Lvl) -> Elab<TermId>,
+    ) -> Elab<(TermId, Applied)> {
+        let write_at = ctx.cx().signature().builtins().global(Known::MemoryWriteAt);
+        let entries = [
+            self.at_entry(ctx)?,
+            self.index_entry(ctx)?,
+            self.value_entry(ctx)?,
+        ];
+        let name = (self.origin, "write_at", self.text.as_str());
+        bound_call_then(ctx, write_at, &entries, name, body)
+    }
+
+    /// A write at an index over a content of class `*`: `forget_at` then
+    /// `write_at`, and the two updates at `i` they leave are one, by
+    /// `update_update` of the prelude, along which the access is cast
+    /// (`lang.md` 2.10). `nat_i` is `nat(i)`.
+    fn forget_at_then_write_at(
+        &self,
+        ctx: &mut Ctx,
+        builtins: &lus_core::signature::Builtins,
+        nat_i: Value,
+        rest: Rest<'_>,
+    ) -> Elab<TermId> {
+        let origin = self.origin;
+        let forget_at = builtins.global(Known::MemoryForgetAt);
+        let (Some(nat), Some(init), Some(uninit), Some(update), Some(update_update)) = (
+            builtins.type_con(Known::PreludeNat),
+            builtins.ctor(Known::PreludeContentCtorInit),
+            builtins.ctor(Known::PreludeContentCtorUninit),
+            builtins.global(Known::PreludeUpdate),
+            builtins.global(Known::PreludeUpdateUpdate),
+        ) else {
+            return Err(crate::operator::unknown_builtin(
+                ctx.loc(origin),
+                "update_update",
+                "prelude",
+                "a write at an index over a content of class `*` leaves two updates of the cell, which are one by `update_update` of the prelude",
+            ));
+        };
+        let Some(array) = pointee(ctx, &self.at_ty)? else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        let elem = self.cell.clone();
+        let nat_ty = Value::TypeCon(nat, Rc::from(Vec::new()));
+        let nat_term = ctx.quote(&nat_i)?;
+        let entries = [self.at_entry(ctx)?, ("i", Entry::Term(nat_term, nat_ty))];
+        let name = (origin, "forget_at", self.text.as_str());
+        bound_call_then(ctx, forget_at, &entries, name, &mut |ctx, forgot, _| {
+            let Some((cells, _)) = forgot.argument(ctx, "cells") else {
+                return Err(ElabError::Core(CoreError::Malformed));
+            };
+            let (array, elem, nat_i) = (array.clone(), elem.clone(), nat_i.clone());
+            self.write_at(ctx, &mut |ctx, wrote, level| {
+                let Some((value, _)) = wrote.argument(ctx, "value") else {
+                    return Err(ElabError::Core(CoreError::Malformed));
+                };
+                let written = Value::Ctor(init, Rc::from(vec![elem.clone(), value]));
+                let forgotten = Value::Ctor(uninit, Rc::from(vec![elem.clone()]));
+                let folded = applied(
+                    ctx,
+                    update,
+                    vec![elem.clone(), cells.clone(), nat_i.clone(), written.clone()],
+                )?;
+                let folded = sized_update(ctx, &array, (&cells, &nat_i, &written), folded)?;
+                let to = Value::Ctor(init, Rc::from(vec![array.clone(), folded]));
+                let mut terms = Vec::with_capacity(5);
+                for part in [&elem, &cells, &nat_i, &forgotten, &written] {
+                    terms.push(ctx.quote(part)?);
+                }
+                let head = ctx.add(Term::Global(update_update), origin);
+                let range = ctx.cx_mut().store_mut().add_terms(&terms);
+                let lemma = ctx.add(Term::App(head, range), origin);
+                let field = access_field(ctx, level)?;
+                let (path, _, ty) = crate::tokens::at_path(ctx, level, &[(0, field)], origin)?;
+                let along = Along::Cells(lemma);
+                let cast = crate::moves::cast_token(ctx, origin, path, &ty, (2, &to), along)?;
+                let Some((cast, ty)) = cast else {
+                    return Err(crate::operator::unknown_builtin(
+                        ctx.loc(origin),
+                        "cast",
+                        "prelude",
+                        "the access a write at an index leaves is cast to one update of the cell by `cast` of the prelude",
+                    ));
+                };
+                crate::tokens::used_by(ctx, path, ctx.loc(origin), "write_at");
+                crate::moves::bound_token(ctx, &self.text, (cast, ty), origin, rest)
+            })
+            .map(|(term, _)| term)
+        })
+        .map(|(term, _)| term)
+    }
+}
+
+/// `update(cells, i, value)`, the list `folded`, given for the array of
+/// type `array` with the proof of its length (`lang.md` 2.10):
+/// `length_update` of the prelude to `length(cells)`, then `array_len`,
+/// since `cells` is the content of that array. The proof is written out,
+/// so nothing is asked of 3.1 where the write stands.
+fn sized_update(
+    ctx: &mut Ctx,
+    array: &Value,
+    (cells, index, value): (&Value, &Value, &Value),
+    folded: Value,
+) -> Elab<Value> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(trans), Some(length_update), Some(array_len), Some(length), Some(nat), Some(content)) = (
+        builtins.global(Known::PreludeTrans),
+        builtins.global(Known::PreludeLengthUpdate),
+        builtins.global(Known::PreludeArrayLen),
+        builtins.global(Known::PreludeLength),
+        builtins.type_con(Known::PreludeNat),
+        builtins.type_con(Known::PreludeContent),
+    ) else {
+        return Ok(folded);
+    };
+    let Value::Array(parts) = ctx.force(array)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let (elem, count) = (parts.0.clone(), parts.1.clone());
+    let cell = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
+    let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
+    let long = applied(ctx, length, vec![cell.clone(), folded.clone()])?;
+    let short = applied(ctx, length, vec![cell, cells.clone()])?;
+    let first = applied(
+        ctx,
+        length_update,
+        vec![elem.clone(), cells.clone(), index.clone(), value.clone()],
+    )?;
+    let second = applied(ctx, array_len, vec![elem, count.clone(), cells.clone()])?;
+    let proof = applied(ctx, trans, vec![nat, long, short, count, first, second])?;
+    Ok(lus_core::eval::form_value(
+        lus_core::value::FormValue::Sized(folded, proof),
+    ))
+}
+
+/// A call of a declared function that the checker writes for a statement,
+/// bound in front of what `body` makes, with its result in scope with no
+/// name (`lang.md` 2.7 and 2.10). `text` is the place the statement names,
+/// for messages. It gives the term and the call.
+fn bound_call(
+    ctx: &mut Ctx,
+    global: Option<GlobalId>,
+    entries: &[(&str, Entry)],
+    (origin, name, text): (Origin, &str, &str),
+    body: Rest<'_>,
+) -> Elab<(TermId, Applied)> {
+    bound_call_then(
+        ctx,
+        global,
+        entries,
+        (origin, name, text),
+        &mut |ctx, _, _| body(ctx),
+    )
+}
+
+/// The same, where `body` reads the call and the local its result is bound
+/// to.
+fn bound_call_then(
+    ctx: &mut Ctx,
+    global: Option<GlobalId>,
+    entries: &[(&str, Entry)],
+    (origin, name, text): (Origin, &str, &str),
+    body: &mut dyn FnMut(&mut Ctx, &Applied, Lvl) -> Elab<TermId>,
+) -> Elab<(TermId, Applied)> {
+    let global = global.ok_or(ElabError::Core(CoreError::BadId))?;
+    let floor = ctx.request_floor();
+    ctx.memory().asking = Some(text.to_string());
+    let made = apply_named(ctx, global, entries, origin, name)
+        .and_then(|made| crate::tokens::settle_statement(ctx, floor).map(|()| made));
+    ctx.memory().asking = None;
+    let made = made?;
+    let here = ctx.locals_len();
+    let bound = ctx.made_name(text);
+    let ty = ctx.quote(&made.result)?;
+    let level = ctx.push_bound(None, bound, made.result.clone(), None);
+    let rest = body(ctx, &made, level);
+    ctx.truncate_locals(here);
+    let term = binding(ctx, bound, ty, Written::None, made.term, rest?, origin);
+    Ok((term, made))
+}
+
+/// The name of the first field of the tuple a local holds: `access`, of
+/// what a write gives.
+fn access_field(ctx: &mut Ctx, level: Lvl) -> Elab<Name> {
+    let ty = crate::moves::local_type(ctx, level)?;
+    let Value::TupleTy(fields, _) = ctx.force(&ty)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(fields.telescope)
+        .ok_or(CoreError::BadId)?;
+    binders
+        .first()
+        .map(|binder| binder.name)
+        .ok_or(ElabError::Core(CoreError::Malformed))
+}
+
+/// `nat(i)` of an index, a `u64`: what `nat` takes before the integer, then
+/// the integer (`lang.md` 2.11).
+fn index_nat(
+    ctx: &mut Ctx,
+    index: &Value,
+    builtins: &lus_core::signature::Builtins,
+) -> Elab<Value> {
+    let index_ty = index_type(ctx)?;
+    let (Some(nat), Some(keys)) = (
+        builtins.global(Known::MachineNat),
+        crate::holes::unsigned(ctx.cx(), &index_ty)?,
+    ) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let mut args: Vec<Value> = keys
+        .into_iter()
+        .map(|ctor| Value::Ctor(ctor, Rc::from(Vec::new())))
+        .collect();
+    args.push(index.clone());
+    applied(ctx, nat, args)
+}
+
+/// The content of the cell at `index` of an array whose content is `content`:
+/// `content_at(cells, index)`, forced, where the content is full. `None`
+/// where it is not, or the prelude has no `content_at`.
+fn held_at_index(
+    ctx: &mut Ctx,
+    elem: &Value,
+    content: &Value,
+    index: &Value,
+) -> Elab<Option<Value>> {
+    let Some(content_at) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeContentAt)
+    else {
+        return Ok(None);
+    };
+    let Some(cells) = held_value(ctx, content)? else {
+        return Ok(None);
+    };
+    let held = applied(ctx, content_at, vec![elem.clone(), cells, index.clone()])?;
+    Ok(Some(ctx.force(&held)?))
 }
 
 /// The value written to a cell whose type leaves other fields out
@@ -4314,8 +4614,6 @@ pub fn gives_back(by: Option<&crate::ctx::By>) -> bool {
 const GIVES_BACK: &[Known] = &[
     Known::MemoryRead,
     Known::MemoryReadAt,
-    Known::MemorySet,
-    Known::MemorySetAt,
     Known::MemoryWrite,
     Known::MemoryWriteAt,
     Known::MemoryMoveOut,

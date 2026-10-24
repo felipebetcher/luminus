@@ -431,7 +431,7 @@ fn a_write_to_the_cell_over_bytes_held_as_pieces_forgets_them() {
             assert!(out.dump.contains(call), "{call} in\n{}", out.dump);
         }
         assert!(!out.dump.contains("as_value("), "{}", out.dump);
-        assert!(!out.dump.contains("= set("), "{}", out.dump);
+        assert!(!out.dump.contains("= forget(u64,"), "{}", out.dump);
     }
 }
 

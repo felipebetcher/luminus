@@ -127,8 +127,6 @@ struct World {
     alloc: GlobalId,
     /// `free` of `memory.lus`.
     free: GlobalId,
-    /// `set_at` of `memory.lus`.
-    set_at: GlobalId,
     /// `read_at` of `memory.lus`.
     read_at: GlobalId,
     /// `index` of `memory.lus`.
@@ -316,21 +314,6 @@ impl World {
             };
             c.access_of(array, at, held, part)
         };
-
-        // set_at: function (T: * Type, n, at, cells, i: u64, inside, access:
-        //     Access(at, cells), value: T) -> (access)
-        let mut sig = array_at(&mut c, SortClass::Many);
-        with_cells(&mut c, &mut sig);
-        sig.bind(&mut c, Written::None, "i", u64_ty);
-        sig.bind(&mut c, Written::Ghost, "inside", unit_ty);
-        let access = access_in(&mut c, &sig, None);
-        sig.bind(&mut c, Written::None, "access", access);
-        let cell = sig.var(&mut c, "T");
-        sig.bind(&mut c, Written::None, "value", cell);
-        let access = access_in(&mut c, &sig, None);
-        sig.bind(&mut c, Written::None, "access", access);
-        let ty = sig.function(&mut c, 8, PiClass::Computed);
-        let set_at = c.b.declare("set_at", ty);
 
         // read_at: function (T: * Type, n, at, cells, part, i: u64, inside,
         //     full, access: Access(at, cells, part)) -> (got: T, access)
@@ -697,7 +680,6 @@ impl World {
         builtins.set(Known::MemoryMoveOutAt, Found::Global(move_out_at));
         builtins.set(Known::MemorySlice, Found::Global(slice));
         builtins.set(Known::MemoryAlloca, Found::Global(alloca));
-        builtins.set(Known::MemorySetAt, Found::Global(set_at));
         builtins.set(Known::MemoryReadAt, Found::Global(read_at));
         builtins.set(Known::MemoryIndex, Found::Global(index));
 
@@ -712,7 +694,6 @@ impl World {
             host_ty,
             alloc,
             free,
-            set_at,
             read_at,
             index,
             result,
@@ -1374,18 +1355,23 @@ fn two_locals_are_swapped_through_their_addresses_by_a_function() {
             let (at, access, held) = (w.v(&body, at), w.v(&body, access), w.v(&body, held));
             w.read(&mut body, name, u64_ty, (at, access), held);
         }
-        for (name, at, held, read, value) in [
+        for (name, cell, held, read, value) in [
             ("set_a", "a", "x", "was_a", "was_b"),
             ("set_b", "b", "y", "was_b", "was_a"),
         ] {
-            let (at, held, access, value) = (
-                w.v(&body, at),
-                w.v(&body, held),
-                w.field(&body, read, 2),
+            let (at, held, access) = (w.v(&body, cell), w.v(&body, held), w.field(&body, read, 2));
+            // Over a content of class `*` a write is `forget` then
+            // `write` (`lang.md` 2.10).
+            let content = w.c.init_of(u64_ty, held);
+            let forgot = w.c.call(w.c.forget, &[u64_ty, at, content, access]);
+            let emptied = format!("{name}_empty");
+            w.bind(&mut body, &emptied, forgot);
+            let (at, access, value) = (
+                w.v(&body, cell),
+                w.field(&body, &emptied, 0),
                 w.field(&body, value, 0),
             );
-            let content = w.c.init_of(u64_ty, held);
-            let set = w.c.call(w.c.set, &[u64_ty, at, content, access, value]);
+            let set = w.c.call(w.c.write, &[u64_ty, at, access, value]);
             w.bind(&mut body, name, set);
         }
         let values = [
@@ -1478,14 +1464,23 @@ fn a_field_of_a_record_in_a_local_is_written_through_its_address_and_the_record_
         let cut = w.c.b.cut(access);
         w.bind(&mut body, "pieces", cut);
         // mut p.y = c;
-        let (at, b, access, c) = (
+        let (at, b, access) = (
             w.field(&body, "cell", CELL_AT),
             w.v(&body, "b"),
             w.field(&body, "pieces", 2),
-            w.v(&body, "c"),
         );
         let (y, content) = (w.c.b.field_ref(at, 1, "y"), w.c.init_of(u64_ty, b));
-        let set = w.c.call(w.c.set, &[u64_ty, y, content, access, c]);
+        // Over a content of class `*` a write is `forget` then `write`
+        // (`lang.md` 2.10).
+        let forgot = w.c.call(w.c.forget, &[u64_ty, y, content, access]);
+        w.bind(&mut body, "forgot_y", forgot);
+        let (at, access, c) = (
+            w.field(&body, "cell", CELL_AT),
+            w.field(&body, "forgot_y", 0),
+            w.v(&body, "c"),
+        );
+        let y = w.c.b.field_ref(at, 1, "y");
+        let set = w.c.call(w.c.write, &[u64_ty, y, access, c]);
         w.bind(&mut body, "set_y", set);
         let (a, c) = (w.v(&body, "a"), w.v(&body, "c"));
         let second = w.point_at(a, c);
@@ -1625,15 +1620,25 @@ fn a_record_with_an_erased_field_before_its_last_keeps_its_own_fields_in_a_cell(
         let cut = w.c.b.cut(access);
         w.bind(&mut body, "inner", cut);
         // mut cell.v.y = c;
-        let (at, b, access, c) = (
+        let (at, b, access) = (
             w.field(&body, "cell", CELL_AT),
             w.v(&body, "b"),
             w.field(&body, "inner", 2),
-            w.v(&body, "c"),
         );
         let v = w.c.b.field_ref(at, 1, "v");
         let (y, content) = (w.c.b.field_ref(v, 1, "y"), w.c.init_of(u64_ty, b));
-        let set = w.c.call(w.c.set, &[u64_ty, y, content, access, c]);
+        // Over a content of class `*` a write is `forget` then `write`
+        // (`lang.md` 2.10).
+        let forgot = w.c.call(w.c.forget, &[u64_ty, y, content, access]);
+        w.bind(&mut body, "forgot_y", forgot);
+        let (at, access, c) = (
+            w.field(&body, "cell", CELL_AT),
+            w.field(&body, "forgot_y", 0),
+            w.v(&body, "c"),
+        );
+        let v = w.c.b.field_ref(at, 1, "v");
+        let y = w.c.b.field_ref(v, 1, "y");
+        let set = w.c.call(w.c.write, &[u64_ty, y, access, c]);
         w.bind(&mut body, "set_y", set);
         let (a, c) = (w.v(&body, "a"), w.v(&body, "c"));
         let second = w.point_at(a, c);
@@ -1735,10 +1740,11 @@ fn an_array_in_a_local_is_filled_at_an_index_and_read_at_another() {
                 w.c.uninit_of(array),
                 w.v(&body, i),
                 w.fact(),
+                w.fact(),
                 access,
                 w.v(&body, value),
             ];
-            let set = w.c.call(w.set_at, &args);
+            let set = w.c.call(w.write_at, &args);
             w.bind(&mut body, name, set);
             access = w.field(&body, name, 0);
         }
@@ -2256,10 +2262,11 @@ fn an_array_on_the_heap_is_allocated_resized_and_freed() {
             w.c.uninit_of(two_words),
             w.c.b.u64_lit(0),
             w.fact(),
+            w.fact(),
             w.field(&small, "small", 1),
             w.v(&small, "x"),
         ];
-        let set = w.c.call(w.set_at, &args);
+        let set = w.c.call(w.write_at, &args);
         w.bind(&mut small, "first", set);
         let args = [
             u64_ty,
@@ -2329,10 +2336,11 @@ fn an_array_on_the_heap_is_allocated_resized_and_freed() {
             w.c.uninit_of(four_words),
             w.c.b.u64_lit(3),
             w.fact(),
+            w.fact(),
             w.field(&large, "large", 1),
             w.v(&large, "y"),
         ];
-        let set = w.c.call(w.set_at, &args);
+        let set = w.c.call(w.write_at, &args);
         w.bind(&mut large, "last", set);
         let mut access = w.field(&large, "last", 0);
         for (name, index) in [("got_first", 0), ("got_last", 3)] {
@@ -3656,7 +3664,7 @@ fn tally(w: &mut World) -> GlobalId {
 
     // loop fill(i: u64 = 0, access = block.access) -> (access) {
     //     match lt(i, count) {
-    //         .Yes { wrote = set_at(at = block.at, i, value = i + 1); fill(i + 1, wrote.access) }
+    //         .Yes { wrote = write_at(at = block.at, i, value = i + 1); fill(i + 1, wrote.access) }
     //         .No { (access) }
     //     }
     // }
@@ -3689,10 +3697,11 @@ fn tally(w: &mut World) -> GlobalId {
             w.c.uninit_of(array),
             w.v(&turn, "i"),
             w.fact(),
+            w.fact(),
             w.v(&turn, "access"),
             next,
         ];
-        let wrote = w.c.call(w.set_at, &args);
+        let wrote = w.c.call(w.write_at, &args);
         w.bind(&mut turn, "wrote", wrote);
         let next = {
             let (i, fits) = (w.v(&turn, "i"), w.fact());

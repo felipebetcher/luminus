@@ -57,8 +57,8 @@
 //! `move_array` is `memmove` of the count times the size; `alloca` is an
 //! array on the stack. The heap and the host are tokens.
 //!
-//! `read` and `move_out` are a load of each leaf of `T`, `write` and `set` a
-//! store of each, and their forms at an index the same at the address of
+//! `read` and `move_out` are a load of each leaf of `T`, `write` a store of
+//! each, and their forms at an index the same at the address of
 //! cell `i`, marked in bounds since the call owes `Lt(nat(i), n)`. A leaf
 //! of a cell of `Unaligned(T)`, or under a field of that type, is loaded and
 //! stored as one whose address may be any. A leaf that is the address of an
@@ -203,13 +203,13 @@ pub enum Row {
     Alloca,
     /// `read` and `move_out`, of `at`: a load of each leaf of `T`.
     Read,
-    /// `write` and `set`, of `at` and `value`: a store of each leaf of `T`.
+    /// `write`, of `at` and `value`: a store of each leaf of `T`.
     Write,
     /// `read_at` and `move_out_at`, of `at` and `i`: a load at the address
     /// of cell `i`.
     ReadAt,
-    /// `write_at` and `set_at`, of `at`, `i` and `value`: a store at the
-    /// address of cell `i`.
+    /// `write_at`, of `at`, `i` and `value`: a store at the address of
+    /// cell `i`.
     WriteAt,
     /// `index(T, n, at, i, _)`: the address of cell `i`.
     Index,
@@ -465,7 +465,7 @@ enum IntegerShape {
 }
 
 /// Each extern of the library that is not of the integers, and its row.
-const FIXED: [(Known, Row); 48] = [
+const FIXED: [(Known, Row); 46] = [
     (Known::MemoryAllocFunction, Row::Alloc),
     (Known::MemoryAllocArray, Row::AllocArray),
     (Known::MemoryResizeArray, Row::Resize),
@@ -477,11 +477,9 @@ const FIXED: [(Known, Row); 48] = [
     (Known::MemoryRead, Row::Read),
     (Known::MemoryMoveOut, Row::Read),
     (Known::MemoryWrite, Row::Write),
-    (Known::MemorySet, Row::Write),
     (Known::MemoryReadAt, Row::ReadAt),
     (Known::MemoryMoveOutAt, Row::ReadAt),
     (Known::MemoryWriteAt, Row::WriteAt),
-    (Known::MemorySetAt, Row::WriteAt),
     (Known::MemoryIndex, Row::Index),
     (Known::MemorySlice, Row::Slice),
     (Known::EffectsPuts, Row::Puts),
@@ -764,7 +762,7 @@ impl Externs {
         self.target = Some(target);
     }
 
-    /// True when the extern is `write` or `set` of `memory.lus`: a store of
+    /// True when the extern is `write` of `memory.lus`: a store of
     /// a whole value into a cell, which a value `[e; n]` may be written by
     /// a loop of stores (`lang.md` 5).
     pub fn is_write(&self, id: GlobalId) -> bool {

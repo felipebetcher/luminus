@@ -1514,9 +1514,9 @@ impl Rows {
         names.extend(
             [
                 "memory.read",
-                "memory.set",
+                "memory.write",
                 "memory.read_at",
-                "memory.set_at",
+                "memory.write_at",
                 "hand.take",
             ]
             .map(String::from),
@@ -2926,14 +2926,14 @@ fn struct_of<'p>(program: &'p Program, name: &str) -> &'p lus_backend::rir::Stru
 /// The plans of the reads and the writes `packed_program` makes, each at
 /// the type its call names.
 struct PackedPlans {
-    /// `set(T, at, cells, access, value)` and `read(T, at, ..)`, at
+    /// `write(T, at, access, value)` and `read(T, at, ..)`, at
     /// `Unaligned(Packet)` and at `Packet`.
-    set_loose: Plan,
+    write_loose: Plan,
     read_loose: Plan,
-    set_packet: Plan,
+    write_packet: Plan,
     read_packet: Plan,
-    /// `set_at` and `read_at` at `Unaligned(u32)`.
-    set_at: Plan,
+    /// `write_at` and `read_at` at `Unaligned(u32)`.
+    write_at: Plan,
     read_at: Plan,
 }
 
@@ -2941,19 +2941,18 @@ impl PackedPlans {
     fn new(rows: &mut Rows) -> PackedPlans {
         let (erased, at, nothing) = (rows.erased(), rows.address(), rows.value("Fact"));
         let word = rows.runtime(rows.integer((false, Ty::I64)));
-        let set = |rows: &mut Rows, name: &str| {
-            // set(T, at, cells, access, value)
+        let write = |rows: &mut Rows, name: &str| {
+            // write(T, at, access, value)
             let args = [
                 rows.of_type(name),
                 at.clone(),
                 erased.clone(),
-                erased.clone(),
                 rows.runtime(rows.value(name)),
             ];
-            rows.plan("memory.set", &args, &nothing)
+            rows.plan("memory.write", &args, &nothing)
         };
-        let set_loose = set(rows, "Unaligned(Packet)");
-        let set_packet = set(rows, "Packet");
+        let write_loose = write(rows, "Unaligned(Packet)");
+        let write_packet = write(rows, "Packet");
         let read = |rows: &mut Rows, name: &str| {
             // read(T, at, cells, part, full, access)
             let mut args = vec![rows.of_type(name), at.clone()];
@@ -2964,7 +2963,7 @@ impl PackedPlans {
         let read_loose = read(rows, "Unaligned(Packet)");
         let read_packet = read(rows, "Packet");
         let loose = "Unaligned(u32)";
-        // set_at(T, n, at, cells, i, inside, access, value)
+        // write_at(T, n, at, cells, i, inside, empty, access, value)
         let args = [
             rows.of_type(loose),
             erased.clone(),
@@ -2973,9 +2972,10 @@ impl PackedPlans {
             word.clone(),
             erased.clone(),
             erased.clone(),
+            erased.clone(),
             rows.runtime(rows.value(loose)),
         ];
-        let set_at = rows.plan("memory.set_at", &args, &nothing);
+        let write_at = rows.plan("memory.write_at", &args, &nothing);
         // read_at(T, n, at, cells, part, i, inside, full, access)
         let args = [
             rows.of_type(loose),
@@ -2991,11 +2991,11 @@ impl PackedPlans {
         let result = rows.value(loose);
         let read_at = rows.plan("memory.read_at", &args, &result);
         PackedPlans {
-            set_loose,
+            write_loose,
             read_loose,
-            set_packet,
+            write_packet,
             read_packet,
-            set_at,
+            write_at,
             read_at,
         }
     }
@@ -3116,8 +3116,8 @@ fn packed_program() -> (Program, FuncId) {
     let mut next = || message.next().expect("a message for each check");
     // The record at an odd address: every leaf of it is at alignment 1.
     let loose = byte_at(f, 1);
-    let args = [none(), vec![loose], none(), none(), value.clone()];
-    planned(&plans.set_loose, f, at, &args);
+    let args = [none(), vec![loose], none(), value.clone()];
+    planned(&plans.write_loose, f, at, &args);
     for (index, bits) in [(1, 171), (2, 0x44), (5, 0x11), (7, 0xef), (8, 0xbe)] {
         let found = number_at(f, index);
         at = must_be(f, &named, at, (Ty::I8, found, bits), next());
@@ -3132,8 +3132,8 @@ fn packed_program() -> (Program, FuncId) {
     }
     // The record in a slot of its own: its one field at alignment 1 is.
     let held = one(f, Op::Slot(packet));
-    let args = [none(), vec![held], none(), none(), value];
-    planned(&plans.set_packet, f, at, &args);
+    let args = [none(), vec![held], none(), value];
+    planned(&plans.write_packet, f, at, &args);
     let args = [none(), vec![held], none(), none(), none(), none()];
     let back = planned(&plans.read_packet, f, at, &args);
     for (leaf, (ty, bits)) in [(Ty::I8, 171), (Ty::I32, 0x1122_3344), (Ty::I16, 0xbeef)]
@@ -3159,9 +3159,10 @@ fn packed_program() -> (Program, FuncId) {
         vec![index],
         none(),
         none(),
+        none(),
         vec![cell],
     ];
-    planned(&plans.set_at, f, at, &args);
+    planned(&plans.write_at, f, at, &args);
     let found = number_at(f, 9);
     at = must_be(f, &named, at, (Ty::I8, found, 0xd4), next());
     let args = [

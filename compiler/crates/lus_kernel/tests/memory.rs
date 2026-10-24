@@ -446,17 +446,24 @@ fn a_write_through_the_address_of_an_element_changes_that_element_only() {
     let ty = arrays.words(4);
     let after = arrays.literal(&[1, 2, 9, 4]);
     let fm = &arrays.fm;
-    let set = fm.set(
+    // Over a content of class `*` a write is `forget` then `write`
+    // (`lang.md` 2.10).
+    let forget = fm.forget(
         u.clone(),
         of("e", 0),
         fm.init(u.clone(), lit(3)),
         of("w", 0),
-        lit(9),
     );
+    let forgotten = fm.forgotten(u.clone(), of("e", 0));
+    let write = fm.write(u.clone(), of("e", 0), of("f", 0), lit(9));
     let written = fm.written(u.clone(), of("e", 0), lit(9));
     let read = fm.read(ty.clone(), of("x", 0), after.clone(), whole(), of("s", 0));
     let gives = fm.read_gives(ty.clone(), of("x", 0), after, whole());
-    let more = [("s", written, set), ("r", gives, read)];
+    let more = [
+        ("f", forgotten, forget),
+        ("s", written, write),
+        ("r", gives, read),
+    ];
     let body = in_an_array(&mut arrays, 2, &more, of("r", 0));
     let outcome = run(&mut arrays.fm, &body, &ty);
     let Outcome::Value(value) = &outcome else {
@@ -549,13 +556,11 @@ fn a_write_through_the_address_of_a_field_leaves_the_other_field() {
     let u = fm.u64();
     let point = E::Con(fm.point);
     let x = field(of("x", 0), 0);
-    let set = fm.set(
-        u.clone(),
-        x.clone(),
-        fm.init(u.clone(), lit(1)),
-        of("w", 0),
-        lit(5),
-    );
+    // Over a content of class `*` a write is `forget` then `write`
+    // (`lang.md` 2.10).
+    let forget = fm.forget(u.clone(), x.clone(), fm.init(u.clone(), lit(1)), of("w", 0));
+    let forgotten = fm.forgotten(u.clone(), x.clone());
+    let write = fm.write(u.clone(), x.clone(), of("f", 0), lit(5));
     let written = fm.written(u.clone(), x, lit(5));
     let after = call(E::Ctor(fm.point_of), &[lit(5), lit(2)]);
     let read = fm.read(
@@ -566,7 +571,11 @@ fn a_write_through_the_address_of_a_field_leaves_the_other_field() {
         of("s", 0),
     );
     let gives = fm.read_gives(point.clone(), of("x", 0), after, whole());
-    let more = [("s", written, set), ("r", gives, read)];
+    let more = [
+        ("f", forgotten, forget),
+        ("s", written, write),
+        ("r", gives, read),
+    ];
     let body = in_a_point(&fm, &more, of("r", 0));
     let outcome = run(&mut fm, &body, &point);
     let Outcome::Value(value) = &outcome else {
@@ -709,12 +718,15 @@ fn the_cell_of_a_field_that_mentions_another_is_read_and_written_at_its_some_typ
     // A write of `(cap = 5, self = .Rows(5))` changes `data` and leaves
     // `cap`: the mend checks the two against each other, not the write.
     let written = tuple(some.clone(), &[lit(5), rows_at(5)]);
-    let set = fm.set(some.clone(), data.clone(), lit(0), of("w", 0), written);
-    let set_gives = fm.written(some.clone(), data, lit(0));
+    let forget = fm.forget(some.clone(), data.clone(), lit(0), of("w", 0));
+    let forgotten = fm.forgotten(some.clone(), data.clone());
+    let write = fm.write(some.clone(), data.clone(), of("f", 0), written);
+    let write_gives = fm.written(some.clone(), data, lit(0));
     let read = fm.read(buf.clone(), at.clone(), value.clone(), whole(), of("s", 0));
     let gives = fm.read_gives(buf.clone(), at, value, whole());
     let mut bindings = start.to_vec();
-    bindings.push(("s", set_gives, set));
+    bindings.push(("f", forgotten, forget));
+    bindings.push(("s", write_gives, write));
     bindings.push(("r", gives, read));
     let body = block(&bindings, of("r", 0));
     let outcome = run(&mut fm, &body, &buf);
@@ -747,7 +759,8 @@ fn a_local_cell_written_and_read_is_computed_by_const() {
 ///     x = cell(Point);
 ///     w = write(x.at, x.access, .Point(1, 2));
 ///     c = cut(w.access);
-///     s = set(x.at.x, .Init(1), c.x, 9);
+///     f = forget(x.at.x, .Init(1), c.x);
+///     s = write(x.at.x, f.access, 9);
 ///     m = mend(.Init(.Point(9, 2)), c.shell, s.access, c.y);
 ///     r = read(x.at, m);
 ///     done = end(x.frame, r.access);
@@ -789,15 +802,19 @@ fn fielded() -> (Fm, lus_core::ids::GlobalId) {
         ),
         ("c", pieces, forms::cut(forms::of("w", 0))),
         (
-            "s",
-            fm.written(u.clone(), x_at.clone(), lit(9)),
-            fm.set(
+            "f",
+            fm.forgotten(u.clone(), x_at.clone()),
+            fm.forget(
                 u.clone(),
-                x_at,
+                x_at.clone(),
                 fm.init(u.clone(), lit(1)),
                 forms::of("c", 1),
-                lit(9),
             ),
+        ),
+        (
+            "s",
+            fm.written(u.clone(), x_at.clone(), lit(9)),
+            fm.write(u.clone(), x_at, forms::of("f", 0), lit(9)),
         ),
         (
             "m",

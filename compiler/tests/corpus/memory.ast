@@ -978,46 +978,6 @@
                   (name at))
                 (arg
                   (name value))))))))))
-(extern (pub) set
-  (type
-    (function
-      (binder T
-        (type
-          (mark *
-            (type))))
-      (binder at
-        (type
-          (call
-            (name Ref)
-            (arg
-              (name T)))))
-      (binder content
-        (type
-          (call
-            (name Content)
-            (arg
-              (name T)))))
-      (binder access
-        (type
-          (call
-            (name Access)
-            (arg
-              (name at))
-            (arg
-              (name content)))))
-      (binder value
-        (type
-          (name T)))
-      (result
-        (tuple_type
-          (binder access
-            (type
-              (call
-                (name Access)
-                (arg
-                  (name at))
-                (arg
-                  (name value))))))))))
 (extern (pub) read_at
   (type
     (function
@@ -1282,81 +1242,6 @@
                       (name i))))))
             (arg
               (ctor Uninit)))))
-      (binder access
-        (type
-          (call
-            (name Access)
-            (arg
-              (name at))
-            (arg
-              (name cells)))))
-      (binder value
-        (type
-          (name T)))
-      (result
-        (tuple_type
-          (binder access
-            (type
-              (call
-                (name Access)
-                (arg
-                  (name at))
-                (arg
-                  (call
-                    (name update)
-                    (arg
-                      (name cells))
-                    (arg
-                      (call
-                        (name nat)
-                        (arg
-                          (name i))))
-                    (arg
-                      (name value))))))))))))
-(extern (pub) set_at
-  (type
-    (function
-      (binder T
-        (type
-          (mark *
-            (type))))
-      (binder n
-        (type
-          (name Nat)))
-      (binder at
-        (type
-          (call
-            (name Ref)
-            (arg
-              (call
-                (name Array)
-                (arg
-                  (name T))
-                (arg
-                  (name n)))))))
-      (binder cells
-        (type
-          (mark 0
-            (call
-              (name Array)
-              (arg
-                (name T))
-              (arg
-                (name n))))))
-      (binder i
-        (type
-          (name u64)))
-      (binder inside
-        (type
-          (call
-            (name Lt)
-            (arg
-              (call
-                (name nat)
-                (arg
-                  (name i))))
-            (arg
-              (name n)))))
       (binder access
         (type
           (call

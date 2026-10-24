@@ -1,6 +1,6 @@
 seven : function (at: Ref(u64), old: 0 u64, access: Access(u64, at, Init(u64, old), 1)) -> (access'1: Access(u64, at, Init(u64, 7), 1))
 roles seven(at named, old implicit, access found)
-seven = function (at: Ref(u64), old: 0 u64, access: Access(u64, at, Init(u64, old), 1)) { { at.deref: (access'1: Access(u64, at, Init(u64, 7), 1)) = set(u64, at, Init(u64, old), access, 7); (at.deref.access); }; }
+seven = function (at: Ref(u64), old: 0 u64, access: Access(u64, at, Init(u64, old), 1)) { { at.deref: (access'1: Access(u64, at, Uninit(u64), 1)) = forget(u64, at, Init(u64, old), access); { at.deref'1: (access'1: Access(u64, at, Init(u64, 7), 1)) = write(u64, at, at.deref.access, 7); (at.deref'1.access); }; }; }
 Steps : Type
 Steps = Steps
 down : function (steps: Steps, x: u64) -> u64

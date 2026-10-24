@@ -29,7 +29,7 @@
 //
 // What the backend does with each extern that runs (lang.md section 5):
 //   a load         read, move_out, read_at, move_out_at
-//   a store        write, set, write_at, set_at
+//   a store        write, write_at
 //   an addition    index, slice
 //   a comparison   eq_ref
 //   nothing        retype gives the word it is given
@@ -228,10 +228,12 @@ pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part
 
 // ---- Reads and writes ------------------------------------------------------
 // `p.deref` and `p.f` where a value is expected are calls of `read` or of
-// `move_out`, and `mut p.deref = e;` is a call of `write` or of `set`, as an
-// operator is a call of an extern of machine.lus (lang.md 2.10). Each is one
-// load or one store. The call names `at`, and `value` for a write: the access
-// is found, and what comes back goes into scope with no name.
+// `move_out`, and `mut p.deref = e;` is a call of `write`, as an operator is
+// a call of an extern of machine.lus (lang.md 2.10). Each is one load or one
+// store. The call names `at`, and `value` for a write: the access is found,
+// and what comes back goes into scope with no name. A write over a content of
+// class `*` is `forget` then `write`: the content needs nothing to end, and
+// the store is the same.
 //
 // A read gives the value and the equation between it and the content, which
 // the checker takes apart where it binds the value: the value read is the
@@ -262,19 +264,12 @@ pub extern move_out: function (
 pub extern write: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), value: T)
     -> (access: Access(at, value));
 
-// A write over a content of class `*`, which needs nothing to end.
-pub extern set: function (
-    T: * Type,
-    at: Ref(T),
-    content: Content(T),
-    access: Access(at, content),
-    value: T,
-) -> (access: Access(at, value));
-
-// The same four at an index: `x[i]` where a value is expected, and
+// The same three at an index: `x[i]` where a value is expected, and
 // `mut x[i] = e;`. Each takes the access to the array, owes `inside`, and
 // leaves `update` in the content. One load or one store at the offset of `i`
-// cells. `cells` is the content of the array.
+// cells. `cells` is the content of the array. A write at an index over a
+// content of class `*` is `forget_at` then `write_at`, and the two updates it
+// leaves are one by `update_update` of the prelude.
 pub extern read_at: function (
     T: * Type,
     n: Nat,
@@ -312,17 +307,6 @@ pub extern write_at: function (
     i: u64,
     inside: Lt(nat(i), n),
     empty: Eq(content_at(cells, nat(i)), .Uninit),
-    access: Access(at, cells),
-    value: T,
-) -> (access: Access(at, update(cells, nat(i), value)));
-
-pub extern set_at: function (
-    T: * Type,
-    n: Nat,
-    at: Ref(Array(T, n)),
-    cells: 0 Array(T, n),
-    i: u64,
-    inside: Lt(nat(i), n),
     access: Access(at, cells),
     value: T,
 ) -> (access: Access(at, update(cells, nat(i), value)));
