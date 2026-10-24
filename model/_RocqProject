@@ -58,6 +58,7 @@ theories/machine.v
 theories/wide.v
 theories/layout.v
 theories/types.v
+theories/variants.v
 theories/access.v
 theories/instructions.v
 theories/heap.v

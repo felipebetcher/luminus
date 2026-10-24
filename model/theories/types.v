@@ -555,6 +555,11 @@ Section types.
   Global Instance fractional_joins P : Fractional P → Joins P.
   Proof. intros HP p q. rewrite HP. iIntros "$ $". Qed.
 
+  (** A family that is the same at every part joins: of the two parts, one
+      is dropped. A token with no part, and a fact, are read so. *)
+  Global Instance const_joins P : Joins (λ _, P).
+  Proof. intros p q. iIntros "H _". iExact "H". Qed.
+
   (** * A content and an access *)
 
   (** [Content(T)]: empty, or a value. *)
@@ -1242,7 +1247,7 @@ Section types.
       record of [.Some], one field of one word at offset 0, is held in the
       word, and [.None] is zero. *)
   Definition option_ref_layout : Layout :=
-    OneWord 0 1 (Record' (Field 0 (Scalar' Address 8 8) End') 8 8).
+    OneWord 0 1 (Record' End' 0 1) (Record' (Field 0 (Scalar' Address 8 8) End') 8 8).
 
   Definition option_ref_view (T : type) (o : option loc) : Rep option_ref_layout :=
     match o with

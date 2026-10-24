@@ -1,0 +1,16 @@
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: this prefix does not fit `Nat`, of class `0`: an erased value is never used once
+ --> compiler/tests/elab/fail/a_mark_the_type_cannot_have/main.lus:7:28
+  |
+7 | bad = function (a: Nat, b: 1 Nat) -> Nat { b };   //~ ERROR LUS2018
+  |                            ^^^^^
+  = type: Nat
+  = class: 0
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: this prefix does not fit `Nat`, of class `0`: an erased value is never used once
+ --> compiler/tests/elab/fail/a_mark_the_type_cannot_have/main.lus:9:26
+  |
+9 | Sized = (len: Nat, data: 1 Nat);   //~ ERROR LUS2018
+  |                          ^^^^^
+  = type: Nat
+  = class: 0
+2 errors

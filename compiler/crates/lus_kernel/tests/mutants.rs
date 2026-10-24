@@ -535,10 +535,6 @@ struct Run {
     inputs: Vec<PathBuf>,
 }
 
-/// The cases of `holes/ok` the checker does not accept yet, as
-/// `lus_cli/tests/kernel.rs` lists them: they are left out.
-const WAITS: &[&str] = &[];
-
 /// Every run of the corpus, as `lus_cli/tests/kernel.rs` makes them: a step
 /// of the ladder is the prelude it is a prefix of, the file `prelude.lus` of
 /// a directory that is the root `std`.
@@ -580,10 +576,6 @@ fn corpus() -> Vec<Run> {
     runs.extend(
         listed(tests.join("holes").join("ok"), Some("main.lus"))
             .into_iter()
-            .filter(|path| {
-                let case = path.parent().and_then(|dir| dir.file_name());
-                !case.is_some_and(|case| WAITS.iter().any(|wait| *wait == case))
-            })
             .map(alone),
     );
     for step in listed(tests.join("elab").join("ladder"), None) {
@@ -1403,6 +1395,12 @@ fn length_computes(program: &Program, list: TermId) -> bool {
             Some(Form::Sized(list, _)) => length_computes(program, list),
             _ => false,
         },
+        // A binding in front of a list, such as the `Frozen` of a constant
+        // whose address it holds (`lang.md` 2.15), is unfolded: the length
+        // is that of the list under it.
+        Some(Term::Let(id)) => store
+            .let_data(id)
+            .is_some_and(|data| length_computes(program, data.body)),
         // A type names a top-level constant by its name, which unfolds to
         // its value where a step needs what it holds (`lang.md` 2.10): its
         // length is the length of its body.

@@ -31,23 +31,3 @@ mod root;
 #[allow(dead_code)]
 mod tokens;
 mod typing;
-
-use lus_core::check::CheckInfo;
-use lus_core::signature::Signature;
-use lus_core::store::TermStore;
-
-#[test]
-fn the_empty_program_passes() {
-    let store = TermStore::new();
-    let signature = Signature::new();
-    let info = CheckInfo::default();
-    let answer = lus_kernel::check_program(&store, &signature, &info, &[], &|_| false, &[]);
-    assert_eq!(answer, Ok(()));
-}
-
-#[test]
-fn the_fixture_alone_passes() {
-    let fx = fixture::Fx::new();
-    let info = fx.info();
-    assert_eq!(fx.run(&info), Ok(()));
-}

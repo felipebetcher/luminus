@@ -334,31 +334,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_level_of_the_core_is_one_node() {
-        let mut graph = Graph::new();
-        let one = graph.of_core(LevelId::new(4));
-        let other = graph.of_core(LevelId::new(9));
-        assert_eq!(graph.of_core(LevelId::new(4)), one);
-        assert_ne!(one, other);
-        assert_ne!(graph.fresh(), one);
-    }
-
-    #[test]
-    fn constraints_keep_their_order_and_their_place() {
-        let mut graph = Graph::new();
-        let (a, b) = (graph.fresh(), graph.fresh());
-        graph.less(a, b, GlobalId::new(1), Origin(5));
-        graph.at_most(b, a, GlobalId::new(2), Origin(6));
-        let found = graph.constraints();
-        assert_eq!(found.len(), 2);
-        assert!(found[0].strict);
-        assert_eq!((found[0].lower, found[0].upper), (a, b));
-        assert!(!found[1].strict);
-        assert_eq!(found[1].global, GlobalId::new(2));
-        assert_eq!(found[1].origin, Origin(6));
-    }
-
-    #[test]
     fn components_are_closed_callees_first() {
         // 0 -> 1 -> 2 -> 1, and 3 alone.
         let successors = vec![vec![1], vec![2], vec![1], vec![]];

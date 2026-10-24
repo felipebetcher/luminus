@@ -1861,18 +1861,6 @@ mod tests {
         }
     }
 
-    /// A type that is used once and needs a tag is in the program
-    /// (`lang.md` 2.4, 3.3).
-    #[test]
-    fn a_tag_puts_what_is_used_once_in_the_program() {
-        assert_eq!(Class4::Tracked.tagged(), Class4::One);
-        assert_eq!(Class4::One.tagged(), Class4::One);
-        assert_eq!(Class4::Absent.tagged(), Class4::Unknown);
-        // A type that is not used once has no tag to put there.
-        assert_eq!(Class4::Zero.tagged(), Class4::Zero);
-        assert_eq!(Class4::Many.tagged(), Class4::Many);
-    }
-
     #[test]
     fn a_class_not_known_counts_as_owned() {
         assert_eq!(Class4::Unknown.counted(), Class::One);

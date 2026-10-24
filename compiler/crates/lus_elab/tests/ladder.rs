@@ -40,29 +40,10 @@ const LADDER: &[(&str, &str)] = &[
     ),
 ];
 
-/// The steps skipped until the elaborator checks what they add, each with
-/// what it waits for.
-const LATER: &[&str] = &[];
-
-/// The steps of [`LADDER`] that are not [`LATER`].
-fn steps() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    LADDER.iter().filter(|(step, _)| !LATER.contains(step))
-}
-
-#[test]
-fn every_later_entry_names_a_step() {
-    for entry in LATER {
-        assert!(
-            LADDER.iter().any(|(step, _)| step == entry),
-            "{entry} is in LATER and is no step"
-        );
-    }
-}
-
 #[test]
 fn every_step_of_the_ladder_elaborates_with_no_error() {
     with_big_stack(|| {
-        for (step, adds) in steps() {
+        for (step, adds) in LADDER {
             let found = run(&text_of(step)).diagnostics;
             assert!(
                 found.is_empty(),
@@ -76,7 +57,7 @@ fn every_step_of_the_ladder_elaborates_with_no_error() {
 #[test]
 fn every_step_of_the_ladder_prints_the_core_beside_it() {
     with_big_stack(|| {
-        for (step, _) in steps() {
+        for (step, _) in LADDER {
             let made = run(&text_of(step)).dump;
             snapshot(&ladder().join(format!("{step}.core")), &made);
         }
@@ -87,7 +68,7 @@ fn every_step_of_the_ladder_prints_the_core_beside_it() {
 fn every_step_is_a_prefix_of_the_prelude_it_was_cut_from() {
     let prelude = read(&repo_root().join("std/prelude.lus"));
     let mut before = 0;
-    for (step, _) in steps() {
+    for (step, _) in LADDER {
         let text = text_of(step);
         assert!(
             prelude.starts_with(&text),
@@ -98,9 +79,7 @@ fn every_step_is_a_prefix_of_the_prelude_it_was_cut_from() {
         before = text.len();
     }
     let last = LADDER.last().map(|(step, _)| *step).unwrap_or_default();
-    if !LATER.contains(&last) {
-        assert_eq!(text_of(last), prelude, "the last step is the whole prelude");
-    }
+    assert_eq!(text_of(last), prelude, "the last step is the whole prelude");
 }
 
 #[test]

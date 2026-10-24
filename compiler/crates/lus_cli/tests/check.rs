@@ -423,40 +423,19 @@ fn library_root() -> String {
 }
 
 #[test]
-fn a_run_of_the_real_prelude_and_machine_reports_only_what_it_still_owes() {
+fn a_run_of_the_real_prelude_and_machine_reports_no_error() {
     // `lus check --root std=std std/prelude.lus std/machine.lus`
     // reports nothing: the standard library the checker ships with is itself
     // well-typed, every recursion goes down, and every lemma comes out erased
-    // (`lang.md` 1.2). `support::LIBRARY_STILL_REPORTS` is what it would say
-    // if any of that stopped holding.
+    // (`lang.md` 1.2).
     let root = lus_testkit::repo_root();
     let library = library_root();
     let prelude = root.join("std/prelude.lus").to_string_lossy().into_owned();
     let machine = root.join("std/machine.lus").to_string_lossy().into_owned();
     let (status, out, err) = call(&["check", "--root", &library, &prelude, &machine]);
-    let heads: Vec<&str> = out
-        .lines()
-        .filter(|line| line.starts_with("error["))
-        .map(|line| line.split(']').next().unwrap_or(line))
-        .collect();
-    let expected: Vec<String> = support::LIBRARY_STILL_REPORTS
-        .iter()
-        .map(|(_, _, code)| format!("error[{code}"))
-        .collect();
-    assert_eq!(heads, expected, "{out}");
-    for (file, line, _) in support::LIBRARY_STILL_REPORTS {
-        assert!(out.contains(&format!("{file}:{line}:")), "{out}");
-    }
-    match heads.len() {
-        0 => {
-            assert_eq!(status, 0, "{err}");
-            assert_eq!(err, "", "{err}");
-        }
-        count => {
-            assert_eq!(status, 1, "{err}");
-            assert_eq!(err, format!("{count} errors\n"), "{err}");
-        }
-    }
+    assert!(!out.lines().any(|line| line.starts_with("error[")), "{out}");
+    assert_eq!(status, 0, "{err}");
+    assert_eq!(err, "", "{err}");
 }
 
 #[test]

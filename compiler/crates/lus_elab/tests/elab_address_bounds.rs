@@ -247,6 +247,49 @@ fn the_address_of_an_element_one_past_the_end_is_refused() {
     );
 }
 
+/// In a type the address of an element is `at_cell` of the array and the
+/// number, the cell a cut names: a call that takes an access at `buf[i].ref`
+/// is given the cell cut from the access of a local array, a field of an
+/// element is a field of that cell, and an element of a constant at an index
+/// that is no number is the same `at_cell`.
+#[test]
+fn the_address_of_an_element_in_a_type_is_the_cell_a_cut_names() {
+    accepted(
+        "at_cell = memory.at_cell;\n\
+         pub touch = function (n: Nat, buf: Ref(Array(u64, n)), i: u64, inside: Lt(nat(i), n),\n\
+         \x20   c: Content(u64), access: Access(buf[i].ref, c)) -> (access) {\n\
+         \x20   (access)\n\
+         };\n\
+         pub caller = function () -> u64 {\n\
+         \x20   pair: Array(u64, 2) = [3, 4];\n\
+         \x20   touch(buf = pair.ref, i = 1, c = .Init(4));\n\
+         \x20   pair[1]\n\
+         };\n\
+         pub second = function (n: Nat, buf: Ref(Array(Pair, n)), i: u64, inside: Lt(nat(i), n),\n\
+         \x20   c: Content(u64), access: Access(buf[i].second.ref, c)) -> (access) {\n\
+         \x20   (access)\n\
+         };\n\
+         pub table: Array(u64, 4) = [1, 2, 3, 4];\n\
+         pub named = function (i: u64, inside: Lt(nat(i), 4))\n\
+         \x20   -> (same: Eq(table[i].ref, at_cell(table.ref, nat(i)))) {\n\
+         \x20   (same = .Refl)\n\
+         };\n",
+    );
+}
+
+/// The address of an element in a type owes the bound as it does where it
+/// runs.
+#[test]
+fn the_address_of_an_element_in_a_type_owes_its_bound() {
+    unproved(
+        "pub touch = function (n: Nat, buf: Ref(Array(u64, n)), i: u64,\n\
+         \x20   c: Content(u64), access: Access(buf[i].ref, c)) -> (access) {\n\
+         \x20   (access)\n\
+         };\n",
+        "Lt(nat(i), n)",
+    );
+}
+
 /// The addresses made inside a `Ref` with no access: a field, an element
 /// inside the array, a range, and the empty range one past the end, which
 /// is the address of an array of no cell.

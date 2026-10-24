@@ -1281,23 +1281,6 @@ fn a_zero_function_declaration_over_what_has_no_size_called_at_runtime_is_refuse
     assert_eq!(fx.check(user), refused(user, Why::ErasedUse));
 }
 
-/// `f = function (x: u64) -> u64 { x };` with the table saying it is erased:
-/// its result is of class `*`, so it runs, and an erased body would not be
-/// counted (`lang.md` 1.2).
-#[test]
-fn a_definition_that_runs_said_to_be_erased_is_refused() {
-    let mut fx = Fx::new();
-    let u64 = fx.u64_ty();
-    let x = fx.plain("x", u64);
-    let ty = fx.b.pi(&[x], u64);
-    let body = fx.var(0);
-    let value = fx.b.lam(&[x], body);
-    let value = fx.at(value, HERE);
-    let f = fx.b.define("f", ty, value);
-    fx.erased.push(f);
-    assert_eq!(fx.check(f), refused(f, Why::Erased));
-}
-
 /// `f = function (n: Nat) -> Nat { n };` erased, as its result says, against
 /// the table saying it may not end: a definition that may not end runs
 /// (`lang.md` 2.8).

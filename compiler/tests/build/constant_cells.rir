@@ -1,0 +1,92 @@
+variant Dec { Yes; No; }
+layout Pair = struct { i64, [i64; 3] }
+symbol puts(const ptr) -> int
+symbol exit(int)
+string s0 = "grid[0][1] is 2"
+string s1 = "grid[0][1] is not 2"
+string s2 = "grid[1][1] is 4"
+string s3 = "grid[1][1] is not 4"
+string s4 = "pair.rest[2] is 4"
+string s5 = "pair.rest[2] is not 4"
+data d0: [[i64; 2]; 2] = { 1, 2, 3, 4 }
+data d1: Pair = { 1, 2, 3, 4 }
+
+function main_dmain() -> () {
+b0():
+    v0 = const 0
+    v1 = call main_dsecond(v0)
+    v2 = const 1
+    v3 = call main_dsecond(v2)
+    v4 = call main_dlast()
+    v5 = const 1
+    v6 = call main_dnth(v5)
+    v7 = const 2
+    v8 = compare eq i64 v1, v7 : Dec
+    switch v8 { Yes => b1, No => b2 }
+b1():
+    v9 = string s0
+    v10 = callsymbol puts(v9)
+    jump b3()
+b2():
+    v11 = string s1
+    v12 = callsymbol puts(v11)
+    jump b3()
+b3():
+    v13 = const 4
+    v14 = compare eq i64 v3, v13 : Dec
+    switch v14 { Yes => b4, No => b5 }
+b4():
+    v15 = string s2
+    v16 = callsymbol puts(v15)
+    jump b6()
+b5():
+    v17 = string s3
+    v18 = callsymbol puts(v17)
+    jump b6()
+b6():
+    v19 = const 4
+    v20 = compare eq i64 v4, v19 : Dec
+    switch v20 { Yes => b7, No => b8 }
+b7():
+    v21 = string s4
+    v22 = callsymbol puts(v21)
+    jump b9()
+b8():
+    v23 = string s5
+    v24 = callsymbol puts(v23)
+    jump b9()
+b9():
+    callsymbol exit(v6)
+    unreachable
+}
+
+function main_dsecond(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = data d0
+    v2 = elemaddr inbounds v1, [i64; 2], v0
+    v3 = const 1
+    v4 = elemaddr inbounds v2, i64, v3
+    v5 = load v4 : i64
+    return v5
+}
+
+function main_dlast() -> (i64) total {
+b0():
+    v0 = data d1
+    v1 = fieldaddr v0, Pair, 1
+    v2 = const 2
+    v3 = elemaddr v1, i64, v2
+    v4 = load v3 : i64
+    return v4
+}
+
+function main_dnth(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = data d1
+    v2 = fieldaddr v1, Pair, 1
+    v3 = elemaddr inbounds v2, i64, v0
+    v4 = load v3 : i64
+    return v4
+}
+
+main = main_dmain

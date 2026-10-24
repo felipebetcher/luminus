@@ -79,7 +79,7 @@ Definition join (ns nr : nat) : val :=
 (** A word of the state or of the result is any byte. *)
 Lemma any_inj : Inj (=) (=) (λ v : val, v).
 Proof. by intros ??. Qed.
-Definition CAny : tcode := CWord val (λ v, v) any_inj.
+Definition CAny {A} : tcode A val := CWord val (λ v, v) any_inj.
 
 (** The rule of the flag. *)
 Definition join_rule (z : Z) : phase :=
@@ -250,7 +250,7 @@ Section spawn.
   Lemma words_code k (a : loc) rs :
     interp mask (PAtom (TAccess (CArray CAny k) a (Some (Some <$> rs)) 1)) ⊣⊢
     access (array any k) a (Init (words rs)) 1.
-  Proof. rewrite /= /words -list_fmap_compose. done. Qed.
+  Proof. rewrite access_code /tcontent tval_array /words -list_fmap_compose. done. Qed.
 
   Lemma words_code_in k (a : loc) rs :
     access (array any k) a (Init (words rs)) 1 ⊢
@@ -269,7 +269,7 @@ Section spawn.
     destruct c as [|cs]; [by exists None|].
     exists (Some ((λ c : content any,
       match c with Uninit => None | Init v => Some v end) <$> cs)).
-    rewrite /= -list_fmap_compose. f_equal.
+    rewrite /tcontent tval_array -list_fmap_compose. f_equal.
     rewrite -{2}(list_fmap_id cs). apply list_fmap_ext. by intros ? [|].
   Qed.
 
