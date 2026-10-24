@@ -275,6 +275,16 @@ pub(crate) fn diagnostic(
             ),
         )
         .with_data("declared", Data::str(global_name(*declared))),
+        LowerError::CodeToC { origin, declared } => Diagnostic::new(
+            code,
+            at(*origin),
+            format!(
+                "`{}` takes or gives a code address, and C calls with its own convention, \
+                 which a function of the program does not have",
+                global_name(*declared)
+            ),
+        )
+        .with_data("declared", Data::str(global_name(*declared))),
         LowerError::WrongMain {
             origin,
             found_text,
@@ -339,6 +349,7 @@ pub(crate) fn code_of(error: &LowerError) -> Code {
         LowerError::SymbolHasTwoTypes { .. } => codes::EXTERN_SYMBOL_HAS_TWO_C_TYPES,
         LowerError::ErasedAtInstance { .. } => codes::ERASED_AT_AN_INSTANCE,
         LowerError::ArrayToC { .. } => codes::ARRAY_TO_C_BY_VALUE,
+        LowerError::CodeToC { .. } => codes::CODE_TO_C,
         LowerError::TooDeep { .. } => codes::TERM_TOO_DEEP,
         // A generic body that reads a binder no argument of class `0` erases
         // is one the checker should have refused: a defect, not the
@@ -800,6 +811,13 @@ pub flip = function (b: Bit) -> Bit {
                     declared: GlobalId::new(0),
                 },
                 codes::ARRAY_TO_C_BY_VALUE,
+            ),
+            (
+                LowerError::CodeToC {
+                    origin: at,
+                    declared: GlobalId::new(0),
+                },
+                codes::CODE_TO_C,
             ),
             (LowerError::TooDeep { origin: at }, codes::TERM_TOO_DEEP),
             (

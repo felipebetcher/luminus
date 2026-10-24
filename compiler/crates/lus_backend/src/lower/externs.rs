@@ -1228,6 +1228,7 @@ impl Externs {
     /// The plan of an extern that is not in the table: a C symbol named as
     /// the extern is declared, taking one C type for each argument that
     /// holds a leaf and giving back the C type of the result (`lang.md` 5).
+    /// One that holds a code address is LUS6011.
     /// An erased argument and a token cross as nothing. A struct that holds
     /// a value held in memory crosses as its bytes in a block, and comes
     /// back into a new slot of the frame.
@@ -1270,6 +1271,17 @@ impl Externs {
             Some(_) => ask.in_memory(ask.call.result)?,
             None => None,
         };
+        let program = ask.leaves.builder().program();
+        if ctypes
+            .iter()
+            .chain(result.iter())
+            .any(|ctype| holds_code(program, *ctype))
+        {
+            return Err(LowerError::CodeToC {
+                origin: ask.call.origin,
+                declared: ask.call.extern_id,
+            });
+        }
         let symbol = self.declare(ask, &name, ctypes, result)?;
         Ok(Kind::Symbol {
             symbol,
