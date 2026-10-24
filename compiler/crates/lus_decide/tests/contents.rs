@@ -1231,6 +1231,36 @@ fn a_read_over_a_write_at_another_index_is_the_cell_before() {
     fx.proved(&normal);
 }
 
+/// A condition that names no binder, and that its own terms do not decide,
+/// still reads the hypotheses in scope: the read at `j` over a write at
+/// `k`, two numbers the signature declares and does not define, takes
+/// `Not(Eq(k, j))` from `h` (`lang.md` 3.1).
+#[test]
+fn a_closed_condition_its_terms_do_not_decide_reads_the_hypotheses() {
+    let (mut s, w) = start();
+    let k = s.declare("k", w.nat());
+    let j = s.declare("j", w.nat());
+    let (k, j) = (G(k, vec![]), G(j, vec![]));
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("c", w.cells_ty(), false),
+            ("v", w.cell(V("T")), false),
+            ("h", w.ne(k.clone(), j.clone()), true),
+        ],
+    );
+    let normal = fx.normalize(&w.at(w.update(V("c"), k, V("v")), j.clone()));
+    let before = fx.value(&w.at(V("c"), j));
+    assert!(fx.same(&normal.term, &before), "{}", fx.show(&normal.term));
+    assert_eq!(
+        Fx::rules(&normal),
+        vec![Rule::Lemma(Lemma::ContentAtUpdateOther)]
+    );
+    fx.steps_typed(&normal);
+    fx.proved(&normal);
+}
+
 #[test]
 fn a_read_whose_index_is_decided_neither_way_takes_no_step_and_says_so() {
     let (s, w) = start();
