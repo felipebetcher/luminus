@@ -643,7 +643,7 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 | `memory` | `index`, `slice`, `move_array`, `alloca`, `retype` | An address, `memmove`, an array on the stack, the same address |
 | `memory` | `address`, `with_address`, `expose`, `from_exposed`, `eq_ref` | The number of an address |
 | `bytes` | `number`, `value`, `pack`, `unpack`, `copy_bytes`, `freeze_bytes` | Nothing, the same address, `memcpy`, a loop of `freeze` |
-| `atomic` | `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`, `fence`, and the `seq_` forms | One atomic instruction each |
+| `atomic` | `load`, `store`, `compare_exchange`, `rmw`, `fence`, and the `seq_` forms | One atomic instruction each |
 | `device` | `read`, `write` | A volatile load or store |
 | `threads` | `spawn`, `join` | `pthread_create`, `pthread_join` over one block from `malloc` |
 | `prophecy` | `resolve` | Nothing |
