@@ -203,9 +203,14 @@ fn call(
         let name = callee_name(ctx, callee);
         return crate::some::former(ctx, origin, (fun, &closure), &written, name, expected);
     }
+    let global = match ctx.cx().store().term(fun) {
+        Some(Term::Global(global)) => Some(global),
+        _ => None,
+    };
     let call = Call {
         callee: Some(callee_kind),
         name: callee_name(ctx, callee),
+        global,
         inside: from_inside(ctx, callee, fun),
         one_entry: OneEntry::No,
         constructor: false,
@@ -549,6 +554,9 @@ pub struct Call {
     pub callee: Option<Callee>,
     /// The name of what is called, for the messages.
     pub name: Option<String>,
+    /// What is called, when it is a declared name: whether a token given
+    /// to it comes back at its address is read off it.
+    pub global: Option<lus_core::ids::GlobalId>,
     /// True for a call from inside the definition's own body: through `self`,
     /// a label or a name of its cycle of forward declarations. A binder with
     /// a default it leaves out is asked of the checker (`lang.md` 2.3).
@@ -1278,6 +1286,9 @@ fn requests(
         ctx.push_request(crate::tokens::Request {
             name: ctx.text_of(binder.name),
             callee: call.name.clone(),
+            back: call
+                .global
+                .is_some_and(|global| crate::memory::gives_back_global(ctx, global)),
             ty,
             stands_for: stands_for.clone(),
             node: *node,
@@ -1419,7 +1430,7 @@ pub fn apply_named(
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let binders = Binders::of_function(&closure);
-    let given = apply_binders(ctx, &binders, entries, origin, name)?;
+    let given = apply_binders(ctx, &binders, entries, origin, (name, Some(global)))?;
     let fun = ctx.add(Term::Global(global), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&given.terms);
     let term = ctx.add(Term::App(fun, range), origin);
@@ -1455,7 +1466,7 @@ pub fn apply_binders(
     binders: &Binders,
     entries: &[(&str, Entry)],
     origin: Origin,
-    name: &str,
+    (name, global): (&str, Option<lus_core::ids::GlobalId>),
 ) -> Elab<Given> {
     let list = ctx
         .cx()
@@ -1466,6 +1477,7 @@ pub fn apply_binders(
     let call = Call {
         callee: Some(Callee::Runtime),
         name: Some(name.to_string()),
+        global,
         inside: false,
         one_entry: OneEntry::No,
         constructor: false,
@@ -2469,7 +2481,13 @@ fn given_by(
     if binder.role == Role::Found
         && let Some(name) = &call.name
     {
-        ctx.token_uses_went_to(used, name);
+        let by = crate::ctx::By {
+            text: name.clone(),
+            back: call
+                .global
+                .is_some_and(|global| crate::memory::gives_back_global(ctx, global)),
+        };
+        ctx.token_uses_went_to(used, &by);
     }
     Ok(value)
 }

@@ -1049,6 +1049,7 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
     let request = Request {
         name: "access".to_string(),
         callee: Some(format!("{END_OF}{text}")),
+        back: false,
         ty: asked,
         stands_for,
         node,
@@ -4151,54 +4152,59 @@ pub(crate) fn type_of_value(ctx: &mut Ctx, value: &Value) -> Option<Value> {
 /// Whether a use of an access gave it back at the same address: a read, a
 /// write and a move of the checker do, and so does a pattern that takes
 /// apart what holds it. Such a use is not where the access went.
-pub fn gives_back(by: Option<&str>) -> bool {
-    match by {
-        None => true,
-        Some(by) => {
-            by.starts_with("the binding of")
-                || [
-                    "read",
-                    "read_at",
-                    "set",
-                    "set_at",
-                    "write",
-                    "write_at",
-                    "move_out",
-                    "move_out_at",
-                    "forget",
-                    crate::moves::CUT,
-                    crate::moves::MEND,
-                    crate::moves::OPEN_CONTENT,
-                    crate::moves::SPLIT,
-                    crate::moves::JOIN,
-                    "split_alloc",
-                    "join_alloc",
-                    "split_stake",
-                    "join_stake",
-                    "split_device",
-                    "join_device",
-                    "split_seen",
-                    "join_seen",
-                    "spread",
-                    "gather",
-                    "forget_at",
-                    crate::moves::CUT_RANGE,
-                    crate::moves::MEND_RANGE,
-                    crate::moves::AS_CELL,
-                    crate::moves::AS_ARRAY,
-                    crate::moves::CUT_DEVICE,
-                    crate::moves::MEND_DEVICE,
-                    crate::moves::AS_CELL_DEVICE,
-                    crate::moves::AS_ARRAY_DEVICE,
-                    // What the checker states of a token takes it and gives
-                    // it back as it was (`lang.md` 4.6).
-                    "placed",
-                    "bounded",
-                    "below_frozen",
-                ]
-                .contains(&by)
-        }
-    }
+pub fn gives_back(by: Option<&crate::ctx::By>) -> bool {
+    by.is_none_or(|by| by.back)
+}
+
+/// The calls of the library that take a token and give it back at its
+/// address: a read, a write, the moves of the checker, and what the checker
+/// states of a token, which takes it and gives it back as it was
+/// (`lang.md` 2.10 and 4.6).
+const GIVES_BACK: &[Known] = &[
+    Known::MemoryRead,
+    Known::MemoryReadAt,
+    Known::MemorySet,
+    Known::MemorySetAt,
+    Known::MemoryWrite,
+    Known::MemoryWriteAt,
+    Known::MemoryMoveOut,
+    Known::MemoryMoveOutAt,
+    Known::MemoryForget,
+    Known::MemoryForgetAt,
+    Known::MemoryCut,
+    Known::MemoryMend,
+    Known::MemoryAsCell,
+    Known::MemoryAsArray,
+    Known::MemorySplitPart,
+    Known::MemoryJoinPart,
+    Known::MemorySplitAlloc,
+    Known::MemoryJoinAlloc,
+    Known::MemorySpread,
+    Known::MemoryGather,
+    Known::MemoryPlaced,
+    Known::MemoryBounded,
+    Known::MemoryBelowFrozen,
+    Known::PreludeFullParts,
+    Known::InvariantSplitStake,
+    Known::InvariantJoinStake,
+    Known::DeviceRead,
+    Known::DeviceWrite,
+    Known::DeviceSplitDevice,
+    Known::DeviceJoinDevice,
+    Known::DeviceCutDevice,
+    Known::DeviceMendDevice,
+    Known::DeviceAsCellDevice,
+    Known::DeviceAsArrayDevice,
+    Known::AtomicSplitSeen,
+    Known::AtomicJoinSeen,
+];
+
+/// Whether a call of `global` gives a token it takes back at its address.
+pub fn gives_back_global(ctx: &Ctx, global: GlobalId) -> bool {
+    let builtins = ctx.cx().signature().builtins();
+    GIVES_BACK
+        .iter()
+        .any(|known| builtins.global(*known) == Some(global))
 }
 
 /// LUS4008: no candidate is proved at the address that is asked, and one is

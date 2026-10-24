@@ -2031,7 +2031,7 @@ fn constructed(
             };
             debug_assert_eq!(decl.type_con, type_con);
             let waiting = ctx.requests_len();
-            let given = apply_binders(ctx, &binders, entries, origin, &what)?;
+            let given = apply_binders(ctx, &binders, entries, origin, (&what, None))?;
             crate::tokens::settle_statement(ctx, waiting)?;
             decided_now(ctx, &given, origin, place)?;
             let mut whole: Vec<Value> = args.to_vec();
@@ -2049,7 +2049,7 @@ fn constructed(
             if !lus_core::check::tokens::is_some_type(ctx.cx(), &list) {
                 let binders = Binders::of(&closure);
                 let waiting = ctx.requests_len();
-                let given = apply_binders(ctx, &binders, entries, origin, &what)?;
+                let given = apply_binders(ctx, &binders, entries, origin, (&what, None))?;
                 crate::tokens::settle_statement(ctx, waiting)?;
                 decided_now(ctx, &given, origin, place)?;
                 let tokens = tokens_of(ctx, &given);
@@ -2592,7 +2592,7 @@ fn frozen_again(ctx: &mut Ctx, expected: &Value, body: Rest<'_>) -> Elab<TermId>
     let floor = ctx.request_floor();
     let called = crate::call::apply_named(ctx, freeze, &entries, origin, FREEZE)?;
     crate::tokens::settle_statement(ctx, floor)?;
-    crate::tokens::used_by(ctx, path, loc, FREEZE);
+    crate::tokens::used_by_kept(ctx, path, loc, FREEZE);
     let here = ctx.locals_len();
     let name = ctx.no_name();
     let ty_term = ctx.quote(&called.result)?;
@@ -5687,7 +5687,7 @@ fn as_bytes(
                 }
                 let called = crate::call::apply_named(ctx, as_bytes, &entries, origin, "as_bytes")?;
                 crate::tokens::settle_statement(ctx, floor)?;
-                crate::tokens::used_by(ctx, held_term, loc, "as_bytes");
+                crate::tokens::used_by_kept(ctx, held_term, loc, "as_bytes");
                 let text = format!("bytes_of({place})");
                 let labels = vec![text.clone()];
                 let name = ctx.made_name(&format!("{text}.bytes"));
@@ -5726,7 +5726,7 @@ fn as_bytes(
                         else {
                             return Err(made.error());
                         };
-                        crate::tokens::used_by(ctx, given_term, loc, "as_bytes");
+                        crate::tokens::used_by_kept(ctx, given_term, loc, "as_bytes");
                         let text = address_text(ctx, &raw);
                         bound_token(ctx, &text, cast, origin, &mut *body)
                     },
@@ -5748,7 +5748,7 @@ fn as_bytes(
         "placed",
     )?;
     crate::tokens::settle_statement(ctx, floor)?;
-    crate::tokens::used_by(ctx, path, loc, "as_bytes");
+    crate::tokens::used_by_kept(ctx, path, loc, "as_bytes");
     let labels = vec![place.clone()];
     let name = ctx.made_name(&format!("{place}.placed"));
     crate::facts::quiet(ctx);
@@ -5862,7 +5862,7 @@ fn as_value(
         Err(other) => return Err(other),
     };
     crate::tokens::settle_statement(ctx, floor)?;
-    crate::tokens::used_by(ctx, path, loc, name);
+    crate::tokens::used_by_kept(ctx, path, loc, name);
     let place = match to {
         Some(to) => address_text(ctx, to),
         None => {
@@ -5930,7 +5930,7 @@ fn as_value(
             if !changed {
                 return body(ctx);
             }
-            crate::tokens::used_by(ctx, given_term, loc, name);
+            crate::tokens::used_by_kept(ctx, given_term, loc, name);
             bound_token(ctx, &place, token, origin, &mut *body)
         },
     )

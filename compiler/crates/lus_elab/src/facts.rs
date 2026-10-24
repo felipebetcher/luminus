@@ -27,7 +27,7 @@ use crate::error::{Elab, ElabError};
 use crate::holes::Asked;
 use crate::hypotheses::{Anonymous, Spoken};
 use crate::memory::{Rest, applied, arguments_of, with_tuple};
-use crate::tokens::{at_path, path_text, settle_statement, unspent, used_by};
+use crate::tokens::{at_path, path_text, settle_statement, unspent, used_by, used_by_kept};
 
 /// Which declared function states a fact.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -232,7 +232,10 @@ fn stated_but(
         let called = apply_named(ctx, pending.function, &entries, origin, callee)?;
         settle_statement(ctx, floor)?;
         let loc = ctx.loc(origin);
-        used_by(ctx, path, loc, callee);
+        match crate::memory::gives_back_global(ctx, pending.function) {
+            true => used_by(ctx, path, loc, callee),
+            false => crate::tokens::used_by_kept(ctx, path, loc, callee),
+        }
         Ok::<_, ElabError>(called)
     })(ctx);
     let called = match called {
@@ -1049,8 +1052,8 @@ pub fn state_pair(
         let called = apply_named(ctx, function, &entries, origin, fact.name())?;
         settle_statement(ctx, floor)?;
         let loc = ctx.loc(origin);
-        used_by(ctx, left_path, loc, fact.name());
-        used_by(ctx, right_path, loc, fact.name());
+        used_by_kept(ctx, left_path, loc, fact.name());
+        used_by_kept(ctx, right_path, loc, fact.name());
         Ok::<_, ElabError>(Some((called, of)))
     })(ctx);
     let (called, of) = match called {

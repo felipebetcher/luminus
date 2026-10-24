@@ -382,7 +382,25 @@ pub struct TokenUse {
     /// Where the use stands.
     pub at: Loc,
     /// What took it, when a call or a constructor did.
-    pub by: Option<String>,
+    pub by: Option<By>,
+}
+
+/// What took a token: the name a message gives it, and whether the use
+/// gives the token back at its address, as a read, a write and a move of
+/// the checker do (`lang.md` 2.10 and 4.6). Such a use is not where the
+/// token went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct By {
+    /// The name a message gives what took the token.
+    pub text: String,
+    /// Whether the token comes back at its address.
+    pub back: bool,
+}
+
+impl std::fmt::Display for By {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
 }
 
 impl TokenUse {
@@ -2015,10 +2033,10 @@ impl<'s> Ctx<'s> {
 
     /// Says who took the tokens used since `from`: the call or the
     /// constructor whose binder they were written for.
-    pub fn token_uses_went_to(&mut self, from: usize, by: &str) {
+    pub fn token_uses_went_to(&mut self, from: usize, by: &By) {
         for used in self.token_uses.iter_mut().skip(from) {
             if used.by.is_none() {
-                used.by = Some(by.to_string());
+                used.by = Some(by.clone());
             }
         }
     }
