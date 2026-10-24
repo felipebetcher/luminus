@@ -727,12 +727,18 @@ impl Walk<'_> {
         if let Value::Pi(..) = &forced {
             return self.no(Why::Function);
         }
-        // A type of class `0` or `tracked` is laid out with a part no byte
-        // holds, wherever it stands (`lang.md` 3.5).
-        match self.class(cx, &forced)? {
-            Class4::Zero => return self.no(Why::Erased),
-            Class4::Tracked => return self.no(Why::Tracked),
-            Class4::One | Class4::Many | Class4::Unknown => {}
+        // A type of class `0` or `tracked` that is no array, no `Unaligned`
+        // and no declared scalar is laid out with a part no byte holds,
+        // wherever it stands (`lang.md` 3.5, section 5).
+        let laid_by_class = !matches!(&forced, Value::Array(..))
+            && !matches!(&forced, Value::Rigid(Head::Global(id), _)
+                if crate::layout::declared(cx, *id).is_some());
+        if laid_by_class {
+            match self.class(cx, &forced)? {
+                Class4::Zero => return self.no(Why::Erased),
+                Class4::Tracked => return self.no(Why::Tracked),
+                Class4::One | Class4::Many | Class4::Unknown => {}
+            }
         }
         match &forced {
             Value::TupleTy(closure, _) => {
