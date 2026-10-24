@@ -752,8 +752,9 @@ impl Machine<'_, '_, '_> {
     }
 
     /// A call of `index` or `slice` of `memory.lus` on an address that is
-    /// no cell of this memory, as the address of a constant or of a cell of
-    /// static memory: the address it gives is the one its type names,
+    /// no cell of this memory but an address of static memory, as `.ref` of
+    /// a constant or the name of a cell of static memory: the address it
+    /// gives is the one its type names,
     /// `at_cell(at, i)` or `at_offset(at, from, count)`, at a closed index
     /// inside the array. Such an address is a symbol and a constant offset,
     /// and no call runs (`lang.md` 2.15). `args` are those of the call, and
@@ -774,6 +775,11 @@ impl Machine<'_, '_, '_> {
             return Ok(Some(Next::Stuck(Stuck::Other)));
         };
         let stuck = |machine: &Self| Ok(Some(Next::Stuck(machine.waiting(id, args.to_vec()))));
+        if !apart(self.kernel, |kernel| {
+            crate::statics::is_address_value(kernel, &args[2])
+        })? {
+            return stuck(self);
+        }
         let len = apart(self.kernel, |kernel| eval::closed_number(kernel, &args[1]))?;
         let Some(len) = len.and_then(|len| u64::try_from(len).ok()) else {
             return stuck(self);
