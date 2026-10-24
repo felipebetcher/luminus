@@ -3875,30 +3875,6 @@ pub struct Doubt {
     /// The question that was not decided: the equation of the two
     /// addresses, and the address of the candidate.
     pub question: (Value, Value),
-    /// The scrutinees the address that is asked is stuck on that the
-    /// search does not answer under each case of, the innermost first, each
-    /// with why: it is a `match` on each, and reduces under none. The search
-    /// splits on a local that nothing defined, and binds with no name any
-    /// other scrutinee it can write in front of the statement (`lang.md`
-    /// 4.6).
-    pub scrutinees: Vec<(String, crate::cases::NotBound)>,
-}
-
-/// The scrutinees an address is stuck on: each `match` that waits on a
-/// value that is no constructor, the innermost first.
-fn stuck_scrutinees(ctx: &mut Ctx, at: &Value) -> Elab<Vec<Value>> {
-    let Value::Rigid(head, spine) = ctx.force(at)? else {
-        return Ok(Vec::new());
-    };
-    Ok(spine
-        .iter()
-        .enumerate()
-        .filter(|(_, elim)| matches!(elim, Elim::Match(..)))
-        .map(|(at, _)| {
-            let before = spine.get(..at).unwrap_or_default().to_vec();
-            Value::Rigid(head.clone(), before)
-        })
-        .collect())
 }
 
 /// Whether two addresses are apart by where their paths from one root part
@@ -4039,12 +4015,6 @@ pub fn same_address(
         None => None,
     };
     let names = ctx.names();
-    let mut scrutinees = Vec::new();
-    for scrutinee in stuck_scrutinees(ctx, asked)? {
-        if let Some(why) = crate::cases::not_split_on(ctx, &scrutinee)? {
-            scrutinees.push((ctx.show(&scrutinee, &names), why));
-        }
-    }
     Ok(Same::NotKnown(Box::new(Doubt {
         held: ctx.show(held, &names),
         asked: ctx.show(asked, &names),
@@ -4053,7 +4023,6 @@ pub fn same_address(
             Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()])),
             held.clone(),
         ),
-        scrutinees,
     })))
 }
 
@@ -4198,12 +4167,8 @@ pub fn not_known(ctx: &Ctx, request: &Request, doubt: &Doubt) -> ElabError {
         held,
         asked,
         counterexample,
-        scrutinees,
         ..
     } = doubt;
-    if !scrutinees.is_empty() {
-        return stuck_on_scrutinees(ctx, request, asked, scrutinees);
-    }
     let message = match counterexample {
         Some(found) => format!("I do not know that `{held}` is `{asked}`: {found}"),
         None => format!("I do not know that `{held}` is `{asked}`"),
@@ -4220,54 +4185,6 @@ pub fn not_known(ctx: &Ctx, request: &Request, doubt: &Doubt) -> ElabError {
         diagnostic = diagnostic.with_data("counterexample", Data::str(found));
     }
     ElabError::of(diagnostic)
-}
-
-/// LUS9001: a request whose address is a `match` on a value the checker
-/// does not bind in front of the statement (`lang.md` 4.6): one that names
-/// an unknown not solved yet, which the undo of the statement takes back,
-/// or one that holds a function whose body binds a value, which the
-/// checker cannot write again from its value. The rule answers it under
-/// each constructor of the scrutinee: the program is not wrong, and the
-/// compiler does not build it.
-fn stuck_on_scrutinees(
-    ctx: &Ctx,
-    request: &Request,
-    asked: &str,
-    scrutinees: &[(String, crate::cases::NotBound)],
-) -> ElabError {
-    let listed = scrutinees
-        .iter()
-        .map(|(scrutinee, why)| format!("`{scrutinee}`, which {}", why.text()))
-        .collect::<Vec<String>>()
-        .join("; ");
-    let through = scrutinees
-        .iter()
-        .any(|(_, why)| *why == crate::cases::NotBound::BindsInABody);
-    let hint = match through {
-        true => ": bind the call to a name in a statement before this one",
-        false => "",
-    };
-    ElabError::of(
-        Diagnostic::new(
-            codes::NOT_BUILT_YET,
-            ctx.loc(request.origin),
-            format!(
-                "the address `{asked}` is a `match` on {listed}; the checker does not bind it \
-                 in front of the statement to answer the request under each case{hint}"
-            ),
-        )
-        .with_data("binder", Data::str(&request.name))
-        .with_data("request", Data::str(asked))
-        .with_data(
-            "scrutinees",
-            Data::List(
-                scrutinees
-                    .iter()
-                    .map(|(scrutinee, _)| Data::str(scrutinee))
-                    .collect(),
-            ),
-        ),
-    )
 }
 
 /// What stands between a request for an `Access` and the candidate that its

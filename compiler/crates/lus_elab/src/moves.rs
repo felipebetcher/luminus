@@ -42,17 +42,34 @@ const MAX_MOVES: u32 = 64;
 /// decides nothing, and it is LUS9002 with the error the request would be
 /// with no move and a note that says the limit was met (`lang.md` 4.6).
 fn at_the_most_moves(error: ElabError) -> ElabError {
+    at_a_limit(
+        error,
+        format!(
+            "the checker wrote {MAX_MOVES} moves in front of this statement, the most it writes \
+             for one, and stopped: a limit of the compiler"
+        ),
+    )
+}
+
+/// The same for a mend of an array that nests as many moves as it may.
+fn at_the_most_mends(error: ElabError) -> ElabError {
+    at_a_limit(
+        error,
+        format!(
+            "the checker nested {MAX_MENDS} moves in one mend of an array, the most it nests, \
+             and stopped: a limit of the compiler"
+        ),
+    )
+}
+
+/// LUS9002 with the error a request would be, and a note that says which
+/// limit was met. A limit of its own, LUS9006, stays what it is.
+fn at_a_limit(error: ElabError, note: String) -> ElabError {
     match error {
         ElabError::Plain(mut diagnostic) if diagnostic.code != codes::CONTENT_SPLIT_TOO_OFTEN => {
             let loc = diagnostic.loc;
             diagnostic.code = codes::TERM_TOO_DEEP;
-            ElabError::Plain(Box::new(diagnostic.with_note(
-                loc,
-                format!(
-                    "the checker wrote {MAX_MOVES} moves in front of this statement, the most it \
-                     writes for one, and stopped: a limit of the compiler"
-                ),
-            )))
+            ElabError::Plain(Box::new(diagnostic.with_note(loc, note)))
         }
         other => other,
     }
@@ -1454,7 +1471,7 @@ fn mend(
     body: Rest<'_>,
 ) -> Elab<TermId> {
     if nested >= MAX_MENDS {
-        return Err(made.error());
+        return Err(at_the_most_mends(made.error()));
     }
     let origin = made.at;
     let loc = ctx.loc(origin);
@@ -4261,7 +4278,7 @@ fn restore(
     then: Rest<'_>,
 ) -> Elab<TermId> {
     if depth >= MAX_MENDS {
-        return Err(made.error());
+        return Err(at_the_most_mends(made.error()));
     }
     let builtins = *ctx.cx().signature().builtins();
     let origin = made.at;
@@ -6012,6 +6029,23 @@ mod tests {
             made.notes
                 .iter()
                 .any(|note| note.message.contains("64 moves in front of this statement")),
+            "{:?}",
+            made.notes
+        );
+    }
+
+    #[test]
+    fn a_request_left_at_the_limit_of_one_mend_decides_nothing() {
+        let error = ElabError::of(Diagnostic::new(codes::NO_ACCESS_HERE, at(), "no access"));
+        let ElabError::Plain(made) = at_the_most_mends(error) else {
+            panic!("the error is no longer the one of the request");
+        };
+        assert_eq!(made.code, codes::TERM_TOO_DEEP);
+        assert_eq!(made.message, "no access");
+        assert!(
+            made.notes
+                .iter()
+                .any(|note| note.message.contains("64 moves in one mend of an array")),
             "{:?}",
             made.notes
         );
