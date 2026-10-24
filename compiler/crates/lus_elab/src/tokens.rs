@@ -482,9 +482,10 @@ fn pieces_below(ctx: &mut Ctx, request: &Request, at: &Value) -> Elab<Vec<Value>
 fn below(ctx: &mut Ctx, lower: &Value, upper: &Value) -> Elab<bool> {
     let mut at = lower.clone();
     for _ in 0..crate::path::MAX_PATH {
-        let Some(base) = crate::moves::step_above(ctx, &at)? else {
+        let Some(step) = crate::address::step(ctx, &at)? else {
             return Ok(false);
         };
+        let base = step.base().clone();
         if crate::call::converts_as_is(ctx, &base, upper)? {
             return Ok(true);
         }

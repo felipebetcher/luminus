@@ -3935,8 +3935,8 @@ pub fn same_address(
     }
     // Two cells of one array at two indices are two cells: the indices
     // are numbers, which `lang.md` 3.1 tells apart.
-    let asked_inside = crate::moves::written_inside(ctx, asked)?.unwrap_or_else(|| asked.clone());
-    let held_inside = crate::moves::written_inside(ctx, held)?.unwrap_or_else(|| held.clone());
+    let asked_inside = crate::address::written_inside(ctx, asked)?.unwrap_or_else(|| asked.clone());
+    let held_inside = crate::address::written_inside(ctx, held)?.unwrap_or_else(|| held.clone());
     if let (Some((one, first)), Some((other, second))) =
         (cell_of(ctx, &asked_inside)?, cell_of(ctx, &held_inside)?)
         && crate::call::converts_as_is(ctx, &one, &other)?
@@ -4656,7 +4656,7 @@ pub fn pieces(
     };
     let taken = record.taken;
     // The address as it is written: a cell, `at_cell`, is read by its name.
-    let at = crate::moves::written(ctx, &record.at)?;
+    let at = crate::address::written(ctx, &record.at)?;
     // A move is written from what the request fixes: an address that still
     // mentions an unknown says nothing yet.
     if !crate::equal_types::is_known(ctx, &at)? {
@@ -4729,7 +4729,7 @@ pub fn pieces(
         None => crate::moves::array_root(ctx, &at)?.and_then(|array| field_base(&array)),
     };
     while let Some(outer) = base {
-        let outer = crate::moves::written(ctx, &outer)?;
+        let outer = crate::address::written(ctx, &outer)?;
         for (pointed, address, token) in &tokens {
             let record_ty = ref_of(ctx, pointed.clone())?;
             if let Some(cast) = at_this_address(ctx, &outer, address, &record_ty, request.origin)? {
@@ -4743,7 +4743,7 @@ pub fn pieces(
         // path, so the token that covers the cell is cut first, by range
         // and by cell, and the cut by field comes after it (`lang.md` 2.10
         // and 4.6).
-        if crate::moves::written_inside(ctx, &outer)?.is_some()
+        if crate::address::written_inside(ctx, &outer)?.is_some()
             && let Some(kind) = crate::moves::array_move(ctx, taken, &outer, held, request.origin)?
         {
             return stop(kind);
@@ -4810,10 +4810,7 @@ pub fn pieces(
             let base = match field_base(&inner) {
                 Some(record) => record,
                 None => {
-                    let cell = match crate::moves::of_a_local(ctx, &inner)? {
-                        true => crate::moves::written_inside(ctx, &inner)?.unwrap_or(inner),
-                        false => inner,
-                    };
+                    let cell = crate::address::written_inside(ctx, &inner)?.unwrap_or(inner);
                     match cell_of(ctx, &cell)? {
                         Some((array, _)) => array,
                         None => break,
@@ -4967,7 +4964,7 @@ pub(crate) fn at_this_address(
 /// The address of the array and the index, when an address is written as
 /// that of a cell of an array: `at_cell(at, i)`.
 fn cell_of(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Value)>> {
-    crate::moves::cell_parts(ctx, at)
+    crate::address::cell_parts(ctx, at)
 }
 
 /// The address of the record and the number of the field, when an address
