@@ -90,7 +90,11 @@ pub enum Known {
 
 /// The `T` and the `value` of a type that is `Filled(T, value)`.
 pub fn filled_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, CoreError> {
-    let Some(former) = cx.signature().builtins().filled else {
+    let Some(former) = cx
+        .signature()
+        .builtins()
+        .global(library::Known::PreludeFilled)
+    else {
         return Ok(None);
     };
     // `Filled` is a definition, so the goal is read as it is written.
@@ -195,7 +199,11 @@ pub fn filled(
 /// constructor with no field, as `Filled` of a scalar computes to `Unit`:
 /// that constructor.
 fn by_computation(cx: &Cx, ty: &Value, value: &Value) -> Result<Option<Value>, CoreError> {
-    let Some(filled) = cx.signature().builtins().filled else {
+    let Some(filled) = cx
+        .signature()
+        .builtins()
+        .global(library::Known::PreludeFilled)
+    else {
         return Ok(None);
     };
     let head = crate::eval::global_value(cx, filled)?;
@@ -657,7 +665,11 @@ impl Read<'_> {
     /// cells of `elem`. It is stated at an array of `elem`: at another type
     /// it says nothing of these cells.
     fn assumed_cells(&mut self, elem: &Value, list: &Value) -> Result<Option<Value>, CoreError> {
-        let array = self.cx.signature().builtins().array;
+        let array = self
+            .cx
+            .signature()
+            .builtins()
+            .global(library::Known::PreludeArray);
         for fact in self.known {
             let Known::Value(of, held, proof) = fact else {
                 continue;
@@ -700,7 +712,12 @@ impl Read<'_> {
         else {
             return Err(CoreError::BadId);
         };
-        let Some(eq) = self.cx.signature().builtins().eq else {
+        let Some(eq) = self
+            .cx
+            .signature()
+            .builtins()
+            .type_con(library::Known::PreludeEq)
+        else {
             return Ok(None);
         };
         let goal = Value::TypeCon(
@@ -959,14 +976,14 @@ impl Read<'_> {
                 let id = Some(id);
                 match args {
                     // Every cell is full, of a value of the list.
-                    [_, items] if id == builtins.contents => {
+                    [_, items] if id == builtins.global(library::Known::PreludeContents) => {
                         let proof = match self.items(elem, items.clone(), next)? {
                             Ok(proof) => proof,
                             Err(stops) => return Ok(Err(stops)),
                         };
                         return Ok(Ok(finish(wraps, proof)));
                     }
-                    [_, left, right] if id == builtins.append => {
+                    [_, left, right] if id == builtins.global(library::Known::PreludeAppend) => {
                         let first = match self.cells(elem, left.clone(), at, next)? {
                             Ok(proof) => proof,
                             Err(stops) => return Ok(Err(stops)),
@@ -979,7 +996,7 @@ impl Read<'_> {
                         }));
                         continue;
                     }
-                    [_, times, item] if id == builtins.replicate => {
+                    [_, times, item] if id == builtins.global(library::Known::PreludeReplicate) => {
                         let none = matches!(
                             force_at(self.cx, times.clone(), 0)?,
                             Value::Nat(number) if number == 0u8.into()
@@ -999,7 +1016,7 @@ impl Read<'_> {
                     }
                     [_, count, cells]
                         if id == builtins.global(library::Known::PreludeTake)
-                            || id == builtins.drop =>
+                            || id == builtins.global(library::Known::PreludeDrop) =>
                     {
                         let lemma = match id == builtins.global(library::Known::PreludeTake) {
                             true => self.steps.take,
@@ -1012,7 +1029,9 @@ impl Read<'_> {
                         }));
                         continue;
                     }
-                    [_, cells, index, cell] if id == builtins.update => {
+                    [_, cells, index, cell]
+                        if id == builtins.global(library::Known::PreludeUpdate) =>
+                    {
                         let (value, here) = match self.content(elem, &cell.clone(), *at, next)? {
                             Ok(read) => read,
                             Err(stops) => return Ok(Err(stops)),
@@ -1174,5 +1193,8 @@ impl Read<'_> {
 
 /// `contents` of the prelude.
 fn contents_of(cx: &Cx) -> Result<GlobalId, CoreError> {
-    cx.signature().builtins().contents.ok_or(CoreError::BadId)
+    cx.signature()
+        .builtins()
+        .global(library::Known::PreludeContents)
+        .ok_or(CoreError::BadId)
 }

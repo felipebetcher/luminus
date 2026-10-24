@@ -11,6 +11,7 @@ mod elab_lib;
 
 use lus_core::ids::{Lvl, Mark, Origin, TermId};
 use lus_core::integer::IntegerType;
+use lus_core::library::Known;
 use lus_core::print::PrintOptions;
 use lus_core::term::Term;
 use lus_core::value::Value;
@@ -477,7 +478,10 @@ fn a_rewind_forgets_what_the_search_read_of_a_token_after_the_checkpoint() {
 /// A constructor of `Nat` applied to its fields, as a value.
 fn constructor(ctx: &Ctx, name: &str, fields: Vec<Value>) -> Value {
     let signature = ctx.cx().signature();
-    let nat = signature.builtins().nat.expect("Nat");
+    let nat = signature
+        .builtins()
+        .type_con(Known::PreludeNat)
+        .expect("Nat");
     let ctor = signature
         .type_con(nat)
         .and_then(|decl| {

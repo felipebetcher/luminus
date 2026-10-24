@@ -23,6 +23,7 @@ use crate::error::CoreError;
 use crate::eval::Cx;
 use crate::ids::{GlobalId, Name};
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::value::Value;
 use crate::walk::{Rules, SelfAt, Walk, argument_of};
 
@@ -111,7 +112,12 @@ pub fn objective_captured(
 /// The `P` of a type that is `Objective(P)`, which is what a fact in scope
 /// says is objective.
 pub fn objective_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
-    argument_of(cx, cx.signature().builtins().objective, ty, rec)
+    argument_of(
+        cx,
+        cx.signature().builtins().global(Known::PreludeObjective),
+        ty,
+        rec,
+    )
 }
 
 /// The rules of `Objective`: the type of each fact of its form in scope.
@@ -145,7 +151,11 @@ impl Rules for Judge<'_> {
 
     /// A fact in scope says it of the whole type, whatever it is made of.
     fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-        let former = walk.cx.signature().builtins().objective;
+        let former = walk
+            .cx
+            .signature()
+            .builtins()
+            .global(Known::PreludeObjective);
         let known = walk.rules.known;
         walk.said(former, known, ty, rec)
     }
@@ -164,7 +174,7 @@ impl Rules for Judge<'_> {
         // What the library says by name comes before the class: an `Access`
         // is not objective, and neither is what holds one.
         let signature = walk.cx.signature();
-        let by_name = match signature.builtins().at == Some(id) {
+        let by_name = match signature.builtins().global(Known::AtomicAt) == Some(id) {
             true => Some(true),
             false => signature.objective_by_name(id),
         };

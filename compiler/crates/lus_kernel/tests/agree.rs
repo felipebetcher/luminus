@@ -23,6 +23,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval as core_eval};
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{FixKind, PiClass, SOME_VALUE, SortClass, Term, Unfold, Written};
@@ -319,8 +320,12 @@ fn literals(p: &mut Prelude) {
     let many = p.b.sort_of(SortClass::Many);
     let ref_ty = p.b.pi(&[t], many);
     let ref_type = p.b.declare("Ref", ref_ty);
-    p.b.signature.builtins_mut().str_type = Some(str_type);
-    p.b.signature.builtins_mut().ref_type = Some(ref_type);
+    p.b.signature
+        .builtins_mut()
+        .set(Known::EffectsStr, Found::Global(str_type));
+    p.b.signature
+        .builtins_mut()
+        .set(Known::MemoryRef, Found::Global(ref_type));
 }
 
 // ---- typing -----------------------------------------------------------------------
@@ -784,7 +789,9 @@ fn matching(findings: &mut Findings) {
             p.b.declare_type("Eq", &[t_param, left_param], &[right_index]);
         let left_in_result = p.b.var(0);
         p.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
-        p.b.signature.builtins_mut().eq = Some(eq);
+        p.b.signature
+            .builtins_mut()
+            .set(Known::PreludeEq, Found::Type(eq));
         let nat_ty = p.nat_ty;
         let a = p.b.binder(Mark::Many, "a", nat_ty);
         let fun_ty = p.b.pi(&[a], nat_ty);

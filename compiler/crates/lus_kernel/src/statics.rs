@@ -50,7 +50,7 @@ pub fn is_address_form(kernel: &mut Kernel, term: TermId) -> Result<bool, Refusa
             let Some(Term::Global(called)) = store.term(head) else {
                 return Ok(false);
             };
-            if Some(called) != kernel.signature.builtins().at_cell {
+            if Some(called) != kernel.signature.builtins().global(Known::MemoryAtCell) {
                 return Ok(false);
             }
             // `at_cell(T, n, at, i)`: the length is the second, the array
@@ -96,7 +96,9 @@ pub fn is_address_value(kernel: &mut Kernel, value: &Value) -> Result<bool, Refu
                 return Ok(declared && points_to(kernel, *id)?.is_some());
             }
             // `at_cell(T, n, at, i)`, at a number inside the array.
-            ValueKind::Global(id, spine) if Some(*id) == kernel.signature.builtins().at_cell => {
+            ValueKind::Global(id, spine)
+                if Some(*id) == kernel.signature.builtins().global(Known::MemoryAtCell) =>
+            {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);
                 };
@@ -122,8 +124,10 @@ pub fn is_address_value(kernel: &mut Kernel, value: &Value) -> Result<bool, Refu
 /// The type `T` when the declared type of the global `id` is `Ref(T)`.
 pub(crate) fn points_to(kernel: &mut Kernel, id: GlobalId) -> Result<Option<Value>, Refusal> {
     let signature = kernel.signature;
-    let (Some(decl), Some(reference)) = (signature.global(id), signature.builtins().ref_type)
-    else {
+    let (Some(decl), Some(reference)) = (
+        signature.global(id),
+        signature.builtins().global(Known::MemoryRef),
+    ) else {
         return Ok(None);
     };
     let declared = eval(kernel, &Env::new(), decl.ty)?;

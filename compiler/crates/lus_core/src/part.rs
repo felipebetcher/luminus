@@ -164,8 +164,10 @@ pub fn of_term(store: &TermStore, builtins: &Builtins, term: TermId) -> Option<(
     let last_term = loop {
         let (head, fields) = ctor_call(rest)?;
         match fields.as_slice() {
-            [n] if Some(head) == builtins.above_last => break number(*n)? + BigUint::from(2u32),
-            [n, inner] if Some(head) == builtins.above_more => {
+            [n] if Some(head) == builtins.ctor(Known::MemoryAboveCtorLast) => {
+                break number(*n)? + BigUint::from(2u32);
+            }
+            [n, inner] if Some(head) == builtins.ctor(Known::MemoryAboveCtorMore) => {
                 terms.push(number(*n)? + &one);
                 rest = *inner;
             }

@@ -8,6 +8,7 @@
 //! address than its type says.
 
 use lus_core::ids::{GlobalId, Ix, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::{Form, LetData, Term};
@@ -498,7 +499,10 @@ pub main = function (host: Host) -> (host) {
         let ctor = signature.type_con(former).expect("the former").ctors[0];
         let fields = signature.ctor(ctor).expect("the constructor").fields;
         let field = store.telescope(fields).expect("the fields")[0].ty;
-        let mask = signature.builtins().mask.expect("`Mask` is declared");
+        let mask = signature
+            .builtins()
+            .global(Known::InvariantMask)
+            .expect("`Mask` is declared");
         let head = store.add(Term::Global(mask), Origin::CHECKER);
         let thread = store.add(Term::Var(Ix(1)), Origin::CHECKER);
         let bound = store.add(Term::Var(Ix(0)), Origin::CHECKER);

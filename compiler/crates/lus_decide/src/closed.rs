@@ -237,7 +237,7 @@ fn cast_in(
     [ty, from, to, family, value, eq]: [TermId; 6],
     origin: Origin,
 ) -> Core<TermId> {
-    let with = run.cx.signature().builtins().cast_with;
+    let with = run.cx.signature().builtins().global(Known::PreludeCastWith);
     if let Some(with) = with
         && let Some(closed) = close(run, family, &[ty], origin)?
         && let [ty] = closed.types.as_slice()
@@ -264,7 +264,7 @@ fn cong_in(
     [from, into, function, a, b, eq]: [TermId; 6],
     origin: Origin,
 ) -> Core<TermId> {
-    let with = run.cx.signature().builtins().cong_with;
+    let with = run.cx.signature().builtins().global(Known::PreludeCongWith);
     if let Some(with) = with
         && let Some(closed) = close(run, function, &[from, into], origin)?
         && let [from, into] = closed.types.as_slice()
@@ -754,7 +754,11 @@ struct Rule {
 
 impl Rule {
     fn new(run: &Run<'_>) -> Core<Rule> {
-        let former = run.cx.signature().builtins().objective;
+        let former = run
+            .cx
+            .signature()
+            .builtins()
+            .global(Known::PreludeObjective);
         let mut known = Vec::new();
         for ty in run.scope.types.iter() {
             if is_fact_of(run.cx, former, ty, 0)? {

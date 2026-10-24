@@ -17,6 +17,7 @@ use lus_core::eval::{Cx, SavedDefs, close_body, eval, force};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TypeConId};
 use lus_core::ids::{LevelId, MetaId, Name, TelescopeId, TermId};
 use lus_core::level::{LevelGraph, LevelMark};
+use lus_core::library::Known;
 use lus_core::meta::{MetaMark, MetaMode};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{GlobalDecl, GlobalKind, SignatureMark};
@@ -2745,7 +2746,7 @@ impl<'s> Ctx<'s> {
         };
         // A function type to `Empty` is a `Not`, written or under a name:
         // its `P` is read where the goal stands (`lang.md` 3.1).
-        let empty = self.cx.signature().builtins().empty;
+        let empty = self.cx.signature().builtins().type_con(Known::PreludeEmpty);
         if matches!(self.force(&result)?, Value::TypeCon(id, _) if Some(id) == empty) {
             self.truncate_locals(here);
             return Ok(None);

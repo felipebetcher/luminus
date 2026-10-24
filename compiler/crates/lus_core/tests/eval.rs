@@ -2063,10 +2063,10 @@ mod machine {
             let builtins = fx.p.b.signature.builtins_mut();
             builtins.set(Known::MachineNat, Found::Global(nat_of));
             builtins.set(Known::PreludeEq, Found::Type(eq));
-            builtins.operations[Operation::Add.slot()] = Some(fx.add_exact);
-            builtins.operations[Operation::Sub.slot()] = Some(fx.sub_exact);
-            builtins.operations[Operation::Lt.slot()] = Some(fx.lt_op);
-            builtins.operations[Operation::Eq.slot()] = Some(fx.eq_op);
+            builtins.set(Operation::Add.known(), Found::Global(fx.add_exact));
+            builtins.set(Operation::Sub.known(), Found::Global(fx.sub_exact));
+            builtins.set(Operation::Lt.known(), Found::Global(fx.lt_op));
+            builtins.set(Operation::Eq.known(), Found::Global(fx.eq_op));
             builtins.set(Known::MachineAddChecked, Found::Global(fx.add_checked));
             fx.declare_holes();
             fx

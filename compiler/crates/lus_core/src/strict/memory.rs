@@ -1282,7 +1282,11 @@ impl Run<'_, '_> {
         let state = self.symbol()?.1;
         let made = self.result_field_type(id, args, std::slice::from_ref(&state), 1)?;
         let cell = vec![at, self.symbol()?.1, self.symbol()?.1];
-        let some = self.cx.signature().builtins().options[1];
+        let some = self
+            .cx
+            .signature()
+            .builtins()
+            .ctor(Known::PreludeOptionCtorSome);
         Ok(vec![state, self.made_of(made, some, cell)?])
     }
 
@@ -1302,7 +1306,11 @@ impl Run<'_, '_> {
         let state = self.symbol()?.1;
         let made = self.result_field_type(id, args, std::slice::from_ref(&state), 1)?;
         let cell = vec![at, self.symbol()?.1, self.symbol()?.1];
-        let some = self.cx.signature().builtins().options[1];
+        let some = self
+            .cx
+            .signature()
+            .builtins()
+            .ctor(Known::PreludeOptionCtorSome);
         Ok(vec![state, self.made_of(made, some, cell)?])
     }
 
@@ -1337,7 +1345,11 @@ impl Run<'_, '_> {
         let state = self.symbol()?.1;
         let made = self.result_field_type(id, args, std::slice::from_ref(&state), 1)?;
         let cell = vec![to, self.symbol()?.1, self.symbol()?.1];
-        let ok = self.cx.signature().builtins().results[0];
+        let ok = self
+            .cx
+            .signature()
+            .builtins()
+            .ctor(Known::PreludeResultCtorOk);
         Ok(vec![state, self.made_of(made, ok, cell)?])
     }
 

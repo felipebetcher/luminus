@@ -444,7 +444,7 @@ fn an_equality_of_two_u64_states_no_fact() {
     // problem is the negated goal `nat(x) - nat(y) != 0` and the two bounds,
     // and nothing ends it.
     let mut ar = arith();
-    let Some(eq) = ar.fx.b.signature.builtins().eq else {
+    let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEq) else {
         panic!("the fixture has Eq");
     };
     let u64 = ar.fx.u64_ty();
@@ -468,7 +468,7 @@ fn an_equality_of_two_u64_states_no_fact() {
     // `nat(x) - nat(y) >= 0` and `nat(y) - nat(x) >= 0`, and they pin the
     // difference to zero.
     let mut ar = arith();
-    let Some(eq) = ar.fx.b.signature.builtins().eq else {
+    let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEq) else {
         panic!("the fixture has Eq");
     };
     let u64 = ar.fx.u64_ty();
@@ -666,7 +666,7 @@ fn an_equation_states_its_left_side_minus_its_right_first() {
     // `a - b - 1 >= 0`. Facts 1 and 2 sum to `-1 >= 0`; facts 0 and 2 do not.
     fn lemma_with(parts: &[FactRef]) -> (Arith, GlobalId) {
         let mut ar = arith();
-        let Some(eq) = ar.fx.b.signature.builtins().eq else {
+        let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEq) else {
             panic!("the fixture has Eq");
         };
         let nat = ar.fx.nat_ty();
@@ -804,7 +804,7 @@ fn eq_of(ar: &mut Arith, m: u64, n: u64) -> TermId {
     let fx = &mut ar.fx;
     let nat = fx.nat_ty();
     let (m, n) = (fx.lit(m), fx.lit(n));
-    let Some(eq) = fx.b.signature.builtins().eq else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
         panic!("the fixture declares `Eq`");
     };
     fx.type_app(eq, &[nat, m, n])

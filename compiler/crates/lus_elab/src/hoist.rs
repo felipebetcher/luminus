@@ -1110,7 +1110,7 @@ fn tuple_of_value_and_equation(
     // `Eq(v, (value, equation))` after its fields, as every branch has
     // (`lang.md` 2.6). What it says is in scope by the fields already, so it
     // is no fact a hole lists.
-    let hypotheses = match ctx.cx().signature().builtins().eq {
+    let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
         Some(eq) => {
             let tuple = Value::Tuple(Lazy::ready(result.clone()), fields.into());
             let args = vec![result.clone(), Value::var(bound), tuple];
@@ -1280,7 +1280,7 @@ fn no_integer(ctx: &mut Ctx, operand: ExprId, operation: Operation, ty: &Value) 
 
 /// Whether a type is `Ref(T)`, the type of an address.
 fn is_address(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
-    let ref_type = ctx.cx().signature().builtins().ref_type;
+    let ref_type = ctx.cx().signature().builtins().global(Known::MemoryRef);
     Ok(match ctx.force(ty)? {
         Value::Rigid(lus_core::value::Head::Global(id), _) => Some(id) == ref_type,
         _ => false,

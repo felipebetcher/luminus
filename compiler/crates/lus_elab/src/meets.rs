@@ -32,6 +32,7 @@
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{Lvl, MetaId, Name, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::term::Written;
 use lus_core::value::{Elim, Head, Value};
 use lus_diag::codes;
@@ -679,7 +680,12 @@ fn init_of_each(
     open: &Open,
     first: &Value,
 ) -> Elab<Option<(lus_core::ids::CtorId, Value, Open, Value)>> {
-    let Some(init) = ctx.cx().signature().builtins().init else {
+    let Some(init) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .ctor(Known::PreludeContentCtorInit)
+    else {
         return Ok(None);
     };
     let value_of = |ctx: &mut Ctx, content: &Value| -> Elab<Option<(Value, Value)>> {
@@ -805,7 +811,12 @@ fn contents_that_differ(ctx: &mut Ctx, ty: &Value) -> Elab<Vec<(Open, Value)>> {
     let [Elim::App(asked)] = spine.as_slice() else {
         return Ok(Vec::new());
     };
-    let Some(content) = ctx.cx().signature().builtins().content else {
+    let Some(content) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeContent)
+    else {
         return Ok(Vec::new());
     };
     let Some(declared) = ctx.cx().signature().global(global).map(|decl| decl.ty) else {

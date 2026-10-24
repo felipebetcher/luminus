@@ -263,8 +263,6 @@ codes! {
     /// A definition the checker accepted and the kernel, the second checker
     /// over the core, refused. It is a bug in the compiler.
     KERNEL_REFUSES_A_DEFINITION = 7001, "the kernel refuses a definition the checker accepted";
-    /// Something of the language that this compiler does not check yet.
-    NOT_BUILT_YET = 9001, "this compiler cannot check this yet";
     /// A term deeper than the checker goes.
     TERM_TOO_DEEP = 9002, "a term is too deep for the checker";
     /// The compiler found its own data wrong, or a hole of section 3.1
@@ -285,7 +283,7 @@ codes! {
 /// take its number again.
 pub const RETIRED: &[u16] = &[
     6, 1001, 1008, 2004, 2005, 2007, 3004, 4007, 4009, 4010, 4011, 4012, 4013, 4014, 4015, 4017,
-    6003, 6007, 9004,
+    6003, 6007, 9001, 9004,
 ];
 
 /// The "Error" column of the row of a retired code.

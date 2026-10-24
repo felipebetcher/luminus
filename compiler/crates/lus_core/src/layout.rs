@@ -277,7 +277,7 @@ pub fn rep(cx: &Cx, of: &Value, value: &Value, depth: u32) -> Result<Option<Valu
                     return Ok(Some(reps.cells(cx, elem, value)?));
                 }
                 (Some(Declared::Unaligned), [inner]) => {
-                    let pack = cx.signature().builtins().pack;
+                    let pack = cx.signature().builtins().global(Known::BytesPack);
                     return Ok(match force_at(cx, value.clone(), depth)? {
                         Value::Rigid(Head::Global(id), spine) if Some(id) == pack => {
                             match spine.as_slice() {

@@ -47,14 +47,18 @@ fn list_items(kernel: &Kernel, value: &Value) -> Option<Vec<Value>> {
     let mut rest = value.clone();
     loop {
         let next = match rest.kind() {
-            ValueKind::Ctor(ctor, args) if Some(*ctor) == builtins.cons => {
+            ValueKind::Ctor(ctor, args)
+                if Some(*ctor) == builtins.ctor(Known::PreludeListCtorCons) =>
+            {
                 let [_, item, tail] = args.as_slice() else {
                     return None;
                 };
                 items.push(item.clone());
                 tail.clone()
             }
-            ValueKind::Ctor(ctor, _) if Some(*ctor) == builtins.nil => return Some(items),
+            ValueKind::Ctor(ctor, _) if Some(*ctor) == builtins.ctor(Known::PreludeListCtorNil) => {
+                return Some(items);
+            }
             _ => return None,
         };
         rest = next;
@@ -124,7 +128,12 @@ impl Machine<'_, '_, '_> {
 
     /// The empty list of elements of type `elem`.
     pub(super) fn nil(&self, elem: &Value, at: Origin) -> Result<Value, Refusal> {
-        match self.kernel.signature.builtins().nil {
+        match self
+            .kernel
+            .signature
+            .builtins()
+            .ctor(Known::PreludeListCtorNil)
+        {
             Some(nil) => Ok(Value::new(ValueKind::Ctor(nil, few![elem.clone()]))),
             None => Err(self.malformed(at)),
         }
@@ -138,7 +147,12 @@ impl Machine<'_, '_, '_> {
         list: Value,
         at: Origin,
     ) -> Result<Value, Refusal> {
-        match self.kernel.signature.builtins().cons {
+        match self
+            .kernel
+            .signature
+            .builtins()
+            .ctor(Known::PreludeListCtorCons)
+        {
             Some(cons) => Ok(Value::new(ValueKind::Ctor(
                 cons,
                 few![elem.clone(), item, list],
@@ -961,7 +975,7 @@ impl Machine<'_, '_, '_> {
             let shell = eval::binder_type(kernel, telescope, first, &[])?;
             eval::whnf(kernel, &shell)
         })?;
-        let shell_id = self.kernel.signature.builtins().shell;
+        let shell_id = self.kernel.signature.builtins().global(Known::MemoryShell);
         let (record, place) = match shell_ty.kind() {
             ValueKind::Global(id, spine) if Some(*id) == shell_id => match spine.as_slice() {
                 [Elim::App(args)] if args.len() >= 2 => (args[0].clone(), args[1].clone()),
