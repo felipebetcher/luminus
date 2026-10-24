@@ -1942,6 +1942,27 @@ impl<'s> Ctx<'s> {
         }
     }
 
+    /// Holds the local at a level out of the program: a field that a pattern
+    /// binds in a value held `tracked` is a token or is held at `0`,
+    /// whatever its declared class (the table of `lang.md` 2.4).
+    pub fn hold_out_of_program(&mut self, level: Lvl) {
+        if let Some(local) = self
+            .locals
+            .iter_mut()
+            .rev()
+            .find(|local| local.kind.binds() && local.level == level)
+        {
+            local.in_program = false;
+            local.in_hand = false;
+        }
+        self.cx.leave_program(level);
+        for local in &self.locals {
+            if local.kind.binds() && local.level.0 > level.0 && local.in_program {
+                self.cx.hold_in_program(local.level);
+            }
+        }
+    }
+
     /// The local that binds a level.
     pub fn local_at(&self, level: Lvl) -> Option<&Local> {
         self.locals

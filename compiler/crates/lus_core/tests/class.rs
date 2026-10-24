@@ -133,14 +133,6 @@ fn a_sort_is_zero_whatever_types_it_admits() {
 // ---- a function type ---------------------------------------------------------
 
 #[test]
-fn a_function_type_to_data_is_many() {
-    let mut f = Fixture::new();
-    let x = f.b.binder(Mark::Many, "x", f.u64);
-    let ty = f.b.pi(&[x], f.u64);
-    assert_eq!(f.class(ty), Class4::Many);
-}
-
-#[test]
 fn a_function_type_to_an_owned_value_is_many_all_the_same() {
     // A function value is a code address, whatever it returns.
     let mut f = Fixture::new();

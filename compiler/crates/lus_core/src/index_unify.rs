@@ -55,13 +55,6 @@ pub enum Indices {
     },
 }
 
-impl Indices {
-    /// True for `Yes` only.
-    pub fn fits(&self) -> bool {
-        matches!(self, Indices::Yes(_))
-    }
-}
-
 /// Whether the equations hold, where `depth` says the values stand.
 ///
 /// `origin` is the use that asked; it goes on the level edges that comparing

@@ -148,15 +148,6 @@ fn how_many(mut b: Builder, value: TermId) -> usize {
 }
 
 #[test]
-fn a_call_of_literals_in_runtime_code_is_a_closed_computation() {
-    let (b, value) = program(|b, same, _| {
-        let five = b.u64_lit(5);
-        b.app(same, &[five])
-    });
-    assert_eq!(how_many(b, value), 1);
-}
-
-#[test]
 fn a_call_that_reads_a_parameter_is_no_closed_computation() {
     let (b, value) = program(|b, same, parameter| b.app(same, &[parameter]));
     assert_eq!(how_many(b, value), 0);

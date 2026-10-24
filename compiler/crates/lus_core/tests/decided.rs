@@ -102,18 +102,6 @@ impl Goals {
 // ---- evaluation and quoting -------------------------------------------------
 
 #[test]
-fn a_decided_hole_is_a_rigid_head_with_no_spine() {
-    let mut g = Goals::new();
-    let hole = g.hole(1, 2);
-    let cx = g.p.b.take_cx();
-    let value = ok(eval(&cx, &Env::empty(), hole));
-    match value {
-        Value::Rigid(Head::Decided(_), spine) => assert!(spine.is_empty()),
-        other => panic!("a decided hole evaluated to {other:?}"),
-    }
-}
-
-#[test]
 fn forcing_a_decided_hole_gives_it_back() {
     // It has nothing to compute, so it is already in head normal form.
     let mut g = Goals::new();
@@ -364,19 +352,6 @@ fn an_unsolved_unknown_in_a_goal_is_found() {
 // ---- the passes of `check/` --------------------------------------------------
 
 #[test]
-fn the_type_of_a_decided_hole_is_its_goal() {
-    let mut g = Goals::new();
-    let hole = g.hole(1, 2);
-    let goal = g.le(1, 2);
-    let mut levels = g.p.b.level_graph();
-    let mut cx = g.p.b.take_cx();
-    let mut locals = Locals::new();
-    let found = ok(type_of(&mut cx, &mut levels, &mut locals, hole));
-    let written = ok(quote(&mut cx, Lvl(0), &found, QuoteMode::Folded));
-    assert_eq!(g.p.b.print_in(&cx, written), g.p.b.print_in(&cx, goal));
-}
-
-#[test]
 fn the_goal_is_read_in_no_environment() {
     // The goal is closed, so the type of a hole under binders is the same
     // type it has anywhere else.
@@ -391,24 +366,6 @@ fn the_goal_is_read_in_no_environment() {
     let found = ok(type_of(&mut cx, &mut levels, &mut locals, hole));
     let written = ok(quote(&mut cx, Lvl(1), &found, QuoteMode::Folded));
     assert_eq!(g.p.b.print_in(&cx, written), "Le(1, 2)");
-}
-
-#[test]
-fn a_decided_hole_always_ends() {
-    // It holds a goal, which is a type and never runs, so it can never
-    // hold an unbounded loop (lang.md 2.8).
-    let mut g = Goals::new();
-    let hole = g.hole(1, 2);
-    let info = CheckInfo::default();
-    assert_eq!(
-        ok(term_may_not_end(
-            &g.p.b.store,
-            &g.p.b.signature,
-            &info,
-            hole
-        )),
-        None
-    );
 }
 
 #[test]

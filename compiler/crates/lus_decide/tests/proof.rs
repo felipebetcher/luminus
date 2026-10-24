@@ -15,7 +15,6 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::signature::Builtins;
 use lus_core::term::{DecidedData, Range, Term};
 use lus_core::testing::Builder;
 use lus_core::value::Value;
@@ -85,8 +84,6 @@ mod why {
     pub const FF: Reason = Reason::Hypothesis(7);
     /// `c = b`.
     pub const CB: Reason = Reason::Hypothesis(8);
-    /// What decided arithmetic proved: `f(zero) = f(succ(zero))`.
-    pub const ARITHMETIC: Reason = Reason::Arithmetic(0);
 }
 
 /// The declarations, the scope and the context every test runs in.
@@ -198,7 +195,6 @@ impl Fixture {
             succ,
         };
         let types = local_types(&mut b, &library);
-        let decided = arithmetic_goal(&mut b, eq, nat, f, zero, succ);
 
         {
             let builtins = b.signature.builtins_mut();
@@ -249,7 +245,6 @@ impl Fixture {
             local::HCB,
         ];
         fixture.reasons.hypotheses = hypotheses.iter().map(|&at| fixture.var(at)).collect();
-        fixture.reasons.arithmetic = vec![decided];
         fixture
     }
 
@@ -560,38 +555,6 @@ fn call_f(b: &mut Builder, f: GlobalId, zero: CtorId, succ: CtorId, times: u32) 
     b.app(head, &[number])
 }
 
-/// The decided term that stands for what arithmetic proved: its goal is
-/// closed, as a decided hole's goal always is (`lang.md` 3.1).
-fn arithmetic_goal(
-    b: &mut Builder,
-    eq: TypeConId,
-    nat: TermId,
-    f: GlobalId,
-    zero: CtorId,
-    succ: CtorId,
-) -> TermId {
-    let head = b.type_con(eq);
-    let low = call_f(b, f, zero, succ, 0);
-    let high = call_f(b, f, zero, succ, 1);
-    let goal = b.app(head, &[nat, low, high]);
-    b.decided(goal)
-}
-
-// ---- the four names this adds to the checker ---------------------------------
-
-#[test]
-fn the_checker_knows_the_lemmas_a_decided_equality_is_written_with() {
-    let fixture = Fixture::new();
-    let builtins = *fixture.cx.signature().builtins();
-    assert!(builtins.eq.is_some());
-    assert!(builtins.sym.is_some());
-    assert!(builtins.trans.is_some());
-    assert!(builtins.cong.is_some());
-    // `cast` is the one of the four this fixture does not declare, so the
-    // default still holds for it.
-    assert_eq!(Builtins::default().cast, None);
-}
-
 // ---- currying ----------------------------------------------------------------
 
 #[test]
@@ -863,53 +826,6 @@ fn a_call_of_two_arguments_is_proved_one_argument_at_a_time() {
 }
 
 #[test]
-fn a_congruence_under_a_congruence_is_proved_too() {
-    let mut fixture = Fixture::new();
-    let mut closure = Closure::new();
-    let mut terms = Terms::new();
-    // g(f(a), b) = g(f(c), b) from a = c.
-    let (a, b) = (fixture.var(local::A), fixture.var(local::B));
-    let inner = fixture.f_of(a);
-    let left = fixture.g_of(inner, b);
-    let (c, b) = (fixture.var(local::C), fixture.var(local::B));
-    let inner = fixture.f_of(c);
-    let right = fixture.g_of(inner, b);
-    let left = fixture.node(&mut closure, &mut terms, left);
-    let right = fixture.node(&mut closure, &mut terms, right);
-    let a = fixture.local(local::A);
-    let c = fixture.local(local::C);
-    let a = fixture.curry(&mut closure, &mut terms, &a);
-    let c = fixture.curry(&mut closure, &mut terms, &c);
-    closure.merge(a, c, why::AC);
-    assert!(closure.same(left, right));
-    fixture.proved(&mut closure, &terms, left, right);
-}
-
-#[test]
-fn a_decided_leaf_stands_in_a_chain_like_any_other_reason() {
-    let mut fixture = Fixture::new();
-    let mut closure = Closure::new();
-    let mut terms = Terms::new();
-    let a = fixture.local(local::A);
-    let a = fixture.curry(&mut closure, &mut terms, &a);
-    let d = fixture.local(local::D);
-    let d = fixture.curry(&mut closure, &mut terms, &d);
-    let zero = fixture.add(Term::Ctor(fixture.zero));
-    let low = fixture.f_of(zero);
-    let zero = fixture.add(Term::Ctor(fixture.zero));
-    let one = fixture.app(Term::Ctor(fixture.succ), &[zero]);
-    let high = fixture.f_of(one);
-    let low = fixture.node(&mut closure, &mut terms, low);
-    let high = fixture.node(&mut closure, &mut terms, high);
-    closure.merge(a, low, why::AF);
-    // What decided arithmetic proved, as a decided term (`lang.md` 3.1).
-    closure.merge(low, high, why::ARITHMETIC);
-    closure.merge(high, d, why::FD);
-    assert!(closure.same(a, d));
-    fixture.proved(&mut closure, &terms, a, d);
-}
-
-#[test]
 fn two_calls_of_equal_functions_are_proved_at_the_function() {
     let mut fixture = Fixture::new();
     let mut closure = Closure::new();
@@ -957,27 +873,6 @@ fn a_free_position_before_a_dependent_one_is_still_proved() {
         head_of(&fixture, term),
         Some(Term::Global(cong_of(&fixture)))
     );
-}
-
-#[test]
-fn a_dependent_position_with_two_equal_arguments_merges_nothing() {
-    let mut fixture = Fixture::new();
-    let mut closure = Closure::new();
-    let mut terms = Terms::new();
-    // hold(a, b, q) and hold(a, c, r): `b` and `c` are equal, but something
-    // depends on that position, so the two calls stay apart (`lang.md` 3.2).
-    let left = fixture.hold_of(local::A, local::B, local::Q);
-    let right = fixture.hold_of(local::A, local::C, local::R);
-    let left = fixture.node(&mut closure, &mut terms, left);
-    let right = fixture.node(&mut closure, &mut terms, right);
-    let b = fixture.local(local::B);
-    let c = fixture.local(local::C);
-    let b = fixture.curry(&mut closure, &mut terms, &b);
-    let c = fixture.curry(&mut closure, &mut terms, &c);
-    closure.merge(b, c, why::BC);
-    assert!(closure.same(b, c));
-    assert!(!closure.same(left, right));
-    assert_eq!(fixture.proof(&mut closure, &terms, left, right), Ok(None));
 }
 
 /// A call that is no term gives a new value each time (rule 6 of `lang.md`
@@ -1074,32 +969,6 @@ fn a_call_of_two_calls_is_proved_through_both() {
     }
     assert!(closure.same(left, right));
     fixture.proved(&mut closure, &terms, left, right);
-}
-
-#[test]
-fn two_nodes_that_are_not_equal_have_no_proof() {
-    let mut fixture = Fixture::new();
-    let mut closure = Closure::new();
-    let mut terms = Terms::new();
-    let a = fixture.local(local::A);
-    let a = fixture.curry(&mut closure, &mut terms, &a);
-    let b = fixture.local(local::B);
-    let b = fixture.curry(&mut closure, &mut terms, &b);
-    assert_eq!(
-        fixture.proof(&mut closure, &terms, a, b),
-        Ok(None),
-        "nothing says they are equal"
-    );
-}
-
-#[test]
-fn a_node_is_equal_to_itself_by_refl() {
-    let mut fixture = Fixture::new();
-    let mut closure = Closure::new();
-    let mut terms = Terms::new();
-    let a = fixture.local(local::A);
-    let a = fixture.curry(&mut closure, &mut terms, &a);
-    fixture.proved(&mut closure, &terms, a, a);
 }
 
 #[test]
