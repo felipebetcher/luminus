@@ -916,8 +916,11 @@ a rule of the language.
 - a `type` in a block whose terms still name a local of the scope once each
   local its holes read is a parameter of the former (`inductive`).
 
-A file with a syntax error is not checked, so the sites of an expression,
-a statement or a pattern the parser could not read are never reached.
+Places of the elaborator that no program reaches are LUS9003, a fault of
+the compiler, and not LUS9001: an expression, a statement or a pattern the
+parser could not read, since a file with a syntax error is not checked
+(`ElabError::never_reached`), and a block, a `match` or a loop inside an
+expression that no statement binds in front of itself.
 
 In the lowering: a type of several constructors that holds an array of
 more than 4,096 leaves whose cells its constructor does not lay out in one

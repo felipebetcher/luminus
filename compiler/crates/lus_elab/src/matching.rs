@@ -3180,10 +3180,14 @@ fn tuple(
         }
         Pat::Ctor { name, .. } => return Err(no_constructor_of_a_tuple(ctx, name)),
         Pat::As { .. } => return Err(as_on_as(ctx, pat)),
+        // A file the parser could not read is not checked.
         Pat::Error => {
             let origin = ctx.origin_of_pat(pat);
             let loc = ctx.loc(origin);
-            return Err(ElabError::not_built_yet(loc, "this pattern"));
+            return Err(ElabError::never_reached(
+                loc,
+                "a pattern the parser could not read",
+            ));
         }
     };
     let range = ctx.cx_mut().store_mut().add_branches(&branches);
@@ -3298,10 +3302,11 @@ fn kind(ctx: &mut Ctx, pat: PatId, type_con: TypeConId) -> Elab<Kind> {
         },
         Pat::Tuple(_) => Ok(Kind::Tuple),
         Pat::As { .. } => Err(as_on_as(ctx, pat)),
+        // A file the parser could not read is not checked.
         Pat::Error => {
             let origin = ctx.origin_of_pat(pat);
             let loc = ctx.loc(origin);
-            Err(ElabError::not_built_yet(
+            Err(ElabError::never_reached(
                 loc,
                 "a pattern the parser could not read",
             ))
