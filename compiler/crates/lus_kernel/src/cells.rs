@@ -3,6 +3,7 @@
 //! against an array; and, in an erased position, a list of contents that
 //! stands for an array once its length is decided.
 
+use lus_core::check::Kind;
 use lus_core::ids::{GlobalId, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::term::{SortClass, Term};
@@ -11,7 +12,7 @@ use crate::class::{self, Class4};
 use crate::conv::conv;
 use crate::eval::whnf;
 use crate::eval::{binder_type, binders, eval};
-use crate::typing::{Context, Position, check, is_type, type_of};
+use crate::typing::{Context, Local, Position, check, is_type, type_of};
 use crate::value::Few;
 use crate::value::few;
 use crate::value::{Elim, Value, ValueKind};
@@ -639,7 +640,8 @@ fn decided_equal(
 
 /// True when `value` is one the program has in hand (`lang.md` 2.10): a
 /// variable held in the program, the value a call that is no term gave, a
-/// top-level constant, or a field in the program of one.
+/// top-level constant, a call that is a term and is given values, or a
+/// field in the program of one.
 pub(crate) fn in_hand(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<bool, Refusal> {
     let Some(Named {
         mut base,
@@ -715,9 +717,10 @@ struct Named {
 /// What `value` is read off when it is a name in hand. The head is computed
 /// up to a top-level constant and no further: a type names a constant by its
 /// name, and the name is a value in hand, closed, when the constant is a
-/// value in the program, of class `1` or `*` (`lang.md` 2.10, 2.15). A
-/// variable is in hand when it is held in the program. `None` for any other
-/// value.
+/// value in the program, of class `1` or `*` (`lang.md` 2.10, 2.15). It
+/// stops too at a call that is a term and is given values ([`given_values`]).
+/// A variable is in hand when it is held in the program. `None` for any
+/// other value.
 fn held_by_name(
     kernel: &mut Kernel,
     cx: &Context,
@@ -755,6 +758,9 @@ fn held_by_name_at(
                 ty: Some(ty),
             }));
         }
+        if let Some(named) = given_values(kernel, cx, &value)? {
+            return Ok(Some(named));
+        }
         match crate::eval::unfold_once(kernel, &value)? {
             Some(next) => value = next,
             None => break,
@@ -781,4 +787,86 @@ fn held_by_name_at(
         spine: spine.clone(),
         ty,
     }))
+}
+
+/// `value` read off a call that is a term and is given values (`lang.md`
+/// 2.10): a global name applied directly, a definition or an `extern` that
+/// runs, whose result is declared at `1` or `*`, and whose every argument
+/// for a binder held in the program is a value in hand or of an integer
+/// type. An argument for a binder held at `0` is not looked at. The fields
+/// read from the call follow it. `None` for any other value: a call of a
+/// local or of a function value has no global for its head, and `absurd`
+/// and `cast` give a result of a class not known.
+fn given_values(
+    kernel: &mut Kernel,
+    cx: &Context,
+    value: &Value,
+) -> Result<Option<Named>, Refusal> {
+    let ValueKind::Global(id, spine) = value.kind() else {
+        return Ok(None);
+    };
+    let Some((Elim::App(args), fields)) = spine.split_first() else {
+        return Ok(None);
+    };
+    if !fields.iter().all(|elim| matches!(elim, Elim::Proj(_))) {
+        return Ok(None);
+    }
+    if class::kind_of_global(kernel, *id, Origin::CHECKER)? != Some(Kind::Runs) {
+        return Ok(None);
+    }
+    let ty = crate::eval::declared_type(kernel, *id, Origin::CHECKER)?;
+    let ty = whnf(kernel, &ty)?;
+    let ValueKind::Pi(telescope, closure, _) = ty.kind() else {
+        return Ok(None);
+    };
+    let list = binders(kernel, telescope, Origin::CHECKER)?;
+    if list.len() != args.len() {
+        return Ok(None);
+    }
+    // The class of the result as declared, over the callee's own binders:
+    // `absurd` at an array type gives an array, and is still out.
+    let mut own = Context::new();
+    let mut vars = Vec::with_capacity(list.len());
+    for binder in &list {
+        let ty = binder_type(kernel, telescope, binder, &vars)?;
+        vars.push(Value::var(own.depth()));
+        own = own.push(Local {
+            ty,
+            definition: None,
+        });
+    }
+    let declared = crate::eval::open(kernel, closure, &vars, Origin::CHECKER)?;
+    if !matches!(
+        class::class_of(kernel, &own, &declared)?,
+        Class4::One | Class4::Many
+    ) {
+        return Ok(None);
+    }
+    let mut earlier = Vec::with_capacity(args.len());
+    for (binder, arg) in list.iter().zip(args.iter()) {
+        let binder_ty = binder_type(kernel, telescope, binder, &earlier)?;
+        let given = crate::size::is_erased(kernel, cx, binder, &binder_ty)?
+            || is_integer_type(kernel, &binder_ty)?
+            || in_hand(kernel, cx, arg)?;
+        if !given {
+            return Ok(None);
+        }
+        earlier.push(arg.clone());
+    }
+    let result = crate::eval::open(kernel, closure, &earlier, Origin::CHECKER)?;
+    Ok(Some(Named {
+        base: Value::new(ValueKind::Global(*id, few![Elim::App(args.clone())])),
+        spine: fields.iter().cloned().collect(),
+        ty: Some(result),
+    }))
+}
+
+/// True when `ty` is an integer type, `Integer(sign, width)` (`lang.md`
+/// 2.11).
+fn is_integer_type(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+    let Some(integer) = kernel.signature.builtins().global(Known::MachineInteger) else {
+        return Ok(false);
+    };
+    let normal = whnf(kernel, ty)?;
+    Ok(matches!(normal.kind(), ValueKind::Global(id, _) if *id == integer))
 }
