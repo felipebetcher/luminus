@@ -1,9 +1,0 @@
-error[LUS9001]: this compiler cannot check this yet: the address `match decide(test = function (v: u64) { match add_exact(a = v, b = 0) { (sum, same) with (_'3: 0 Eq(add_exact(a = v, b = 0), (sum))) => sum, }; }, v = n) { Yes(proof: proof) with (_'3: 0 Eq(decide(test = function (v: u64) { match add_exact(a = v, b = 0) { (sum, same) with (_'3: 0 Eq(add_exact(a = v, b = 0), (sum))) => sum, }; }, v = n), Yes)) => second, No(refutation: refutation) with (_'3: 0 Eq(decide(test = function (v: u64) { match add_exact(a = v, b = 0) { (sum, same) with (_'3: 0 Eq(add_exact(a = v, b = 0), (sum))) => sum, }; }, v = n), No)) => first, }` is a `match` on `decide(test = function (v: u64) { match add_exact(a = v, b = 0) { (sum, same) with (_'3: 0 Eq(add_exact(a = v, b = 0), (sum))) => sum, }; }, v = n)`, which holds a function whose body binds a value; the checker does not bind it in front of the statement to answer the request under each case: bind the call to a name in a statement before this one
-  --> compiler/tests/elab/fail/a_request_on_an_address_a_function_that_binds_a_value_chose/main.lus:20:21
-   |
-20 |     (value = got) = peek(at);   //~ ERROR LUS9001
-   |                     ^^^^^^^^
-   = binder: access
-   = request: match decide(test = function (v: u64) { match add_exact(a = v, b = 0) { (sum, same) with (_'3: 0 Eq(add_exact(a = v, b = 0), (sum))) => sum, }; }, v = n) { Yes(proof: proof) with (_'3: 0 Eq(decide(test = function (v: u64) { match add_exact(a = v, b = 0) { (sum, same) with (_'3: 0 Eq(add_exact(a = v, b = 0), (sum))) => sum, }; }, v = n), Yes)) => second, No(refutation: refutation) with (_'3: 0 Eq(decide(test = function (v: u64) { match add_exact(a = v, b = 0) { (sum, same) with (_'3: 0 Eq(add_exact(a = v, b = 0), (sum))) => sum, }; }, v = n), No)) => first, }
-   = scrutinees: decide(test = function (v: u64) { match add_exact(a = v, b = 0) { (sum, same) with (_'3: 0 Eq(add_exact(a = v, b = 0), (sum))) => sum, }; }, v = n)
-1 error
