@@ -1388,16 +1388,26 @@ fn a_binding_taken_apart_is_its_constructor_in_the_whole_branch() {
     }
 }
 
-/// A hypothesis that names the binding instead of its value is not the one
-/// the branch owes: inside the branch the binding is the constructor, so
-/// `Eq(b, succ(k))` says nothing of `f(x)`.
+/// A hypothesis is read before the branch refines the scrutinee, so one
+/// that names the binding names the value it had: `Eq(b, succ(k))` is
+/// `Eq(f(x), succ(k))`, inside the branch where `b` is `succ(k)` too
+/// (`lang.md` 2.6).
 #[test]
-fn a_hypothesis_on_the_binding_and_not_its_value_is_malformed() {
-    let (mut run, term, _, _) = on_a_binding(|w| {
+fn a_hypothesis_that_names_the_binding_names_the_value_it_had() {
+    let (mut run, term, b, _) = on_a_binding(|w| {
         // Under [f, x, b, y, k]: `b` is index 2.
         w.p.b.var(2)
     });
-    assert_eq!(run.try_enter(term, 1).err(), Some(CoreError::Malformed));
+    let entered = run.enter(term, 1, &["k", "h"]);
+    let Some(&h) = entered.hypotheses.first() else {
+        panic!("the branch lost its hypothesis");
+    };
+    let h_use = run.at(h);
+    assert_eq!(run.type_text_under_defs(h_use), "Eq(Nat, f(x), succ(k))");
+    let used = run.at(b);
+    let inside = run.value(used);
+    assert_eq!(run.show_with(&inside, QuoteMode::Unfolded), "succ(k)");
+    run.leave(entered);
 }
 
 #[test]

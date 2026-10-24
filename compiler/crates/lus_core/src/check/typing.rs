@@ -170,6 +170,29 @@ impl Locals {
         level
     }
 
+    /// The environment of the scope where the binding at `level` is `value`
+    /// itself, glued to nothing: what is read there sees it as that value
+    /// whatever a branch later says of the level. Every other binder stands
+    /// for what it does in the scope. `None` where no binding is at `level`.
+    pub fn env_with(&self, level: Lvl, value: Value) -> Option<Env> {
+        let at = level.0 as usize;
+        let entry = self.entries.get(at)?;
+        entry.value.as_ref()?;
+        let mut env = entry.env_before.push(value);
+        for (place, later) in self.entries.iter().enumerate().skip(at.saturating_add(1)) {
+            let level = Lvl(count(place));
+            env = match &later.value {
+                Some(value) => env.push(Value::Unfold(
+                    UnfoldHead::Local(level),
+                    Vec::new(),
+                    Lazy::ready(value.clone()),
+                )),
+                None => env.push_typed(Value::var(level), later.ty.clone()),
+            };
+        }
+        Some(env)
+    }
+
     /// Leaves a scope: every binder past `len` goes away, and the environment
     /// is the one that stood before the first of them.
     pub fn truncate(&mut self, len: usize) {
@@ -1800,6 +1823,7 @@ fn open_branch(
         Some(_) => ctor_branch(cx, levels, locals, &subject, branch, entered, rec)?,
         None => Taken::Whole(tuple_branch(cx, locals, &subject, branch, entered, rec)?),
     };
+    let mut had = None;
     let owed = match taken {
         // The one hypothesis `Eq(e, .C(fields))`, or `Eq(e, (fields))` for a
         // tuple, at the scrutinee's type (`lang.md` 2.6). Its left side is
@@ -1811,7 +1835,7 @@ fn open_branch(
             }
             let owed = Owed {
                 ty: subject.written.clone(),
-                left: scrutinee,
+                left: scrutinee.clone(),
                 right: applied.clone(),
             };
             // A name is refined in the whole context (`lang.md` 2.6): a
@@ -1823,6 +1847,11 @@ fn open_branch(
             {
                 cx.push_def(level, applied);
                 entered.scrutinee = Some(level);
+                // The hypotheses are read before the branch refines the
+                // scrutinee: there a binding is the value it had.
+                if binding {
+                    had = Some((level, scrutinee));
+                }
             }
             vec![owed]
         }
@@ -1836,7 +1865,12 @@ fn open_branch(
             })
             .collect(),
     };
-    branch_hypotheses(cx, levels, locals, branch.hypotheses, owed, entered, rec)
+    let hypotheses = Hypotheses {
+        telescope: branch.hypotheses,
+        owed,
+        had,
+    };
+    branch_hypotheses(cx, levels, locals, hypotheses, entered, rec)
 }
 
 /// A binding is its value (`lang.md` 2.7). Where the value of the binding a
@@ -1892,6 +1926,15 @@ enum Taken {
     Open(Vec<Equation>),
 }
 
+/// The hypotheses of a branch: the telescope it writes, what it owes, and
+/// the binding the branch refines with the value it had, which a hypothesis
+/// reads by its name (`lang.md` 2.6).
+struct Hypotheses {
+    telescope: TelescopeId,
+    owed: Vec<Owed>,
+    had: Option<(Lvl, Value)>,
+}
+
 /// One hypothesis a branch owes: `Eq(ty, left, right)`.
 struct Owed {
     ty: Value,
@@ -1921,14 +1964,18 @@ fn branch_hypotheses(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: &mut Locals,
-    hypotheses: TelescopeId,
-    owed: Vec<Owed>,
+    hypotheses: Hypotheses,
     entered: &mut Entered,
     rec: u32,
 ) -> Result<(), CoreError> {
+    let Hypotheses {
+        telescope,
+        owed,
+        had,
+    } = hypotheses;
     let binders = cx
         .store()
-        .telescope(hypotheses)
+        .telescope(telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
     let Some(eq) = cx.signature().builtins().eq else {
@@ -1945,7 +1992,12 @@ fn branch_hypotheses(
         if !matches!(force_at(cx, sort, rec)?, Value::Sort(..)) {
             return Err(CoreError::Malformed);
         }
-        let env = locals.env().clone();
+        let env = match &had {
+            Some((level, value)) => locals
+                .env_with(*level, value.clone())
+                .ok_or(CoreError::BadId)?,
+            None => locals.env().clone(),
+        };
         let ty = eval_at(cx, &env, binder.ty, rec)?;
         let Value::TypeCon(id, args) = force_at(cx, ty.clone(), rec)? else {
             return Err(CoreError::Malformed);
