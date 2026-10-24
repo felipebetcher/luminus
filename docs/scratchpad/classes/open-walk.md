@@ -106,6 +106,9 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   0c1f5fe5 (the generator's constant shape reads through `entry =
   table.ref`), T2 green on lus_testkit and lus_cli (2197 passed). It rides
   the next candidate.
+- **Kernel's a006ed69** (the kernel side of 2.6: hypotheses checked before
+  the refinement) rides data's 2.6 candidate with elab's side, not this
+  branch.
 
 - **The mutants of the new rules** (`lus_kernel/tests/mutants.rs`,
   2a15c952). Four mutations that must be refused, each refused for its own
