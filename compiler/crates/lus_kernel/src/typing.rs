@@ -2081,6 +2081,25 @@ fn app_type(
         if action::acts_through(kernel, cx, fun, &fun_ty, kind)? {
             kernel.calls_through_once.insert(kernel.global);
         }
+        // The keys of a global called where it runs choose its instance,
+        // and the orders of the instructions it reaches (`lang.md` 2.15,
+        // 4.10).
+        if counted && let Some(Term::Global(callee)) = store.term(fun) {
+            let keys: Vec<Value> = list
+                .iter()
+                .zip(&values)
+                .filter(|(binder, _)| binder.key)
+                .map(|(_, value)| value.clone())
+                .collect();
+            if !keys.is_empty() {
+                let at_call = crate::order::KeyCall { callee, keys, at };
+                kernel
+                    .key_calls
+                    .entry(kernel.global)
+                    .or_default()
+                    .push(at_call);
+            }
+        }
     }
     eval::open(kernel, closure, &values, at)
 }
