@@ -1059,6 +1059,21 @@ impl Signature {
         Ok(())
     }
 
+    /// Replaces the body of a global. The checker sets a body once, and
+    /// never changes it; a test that asks the kernel about a program with
+    /// one body changed does, on a copy of the signature, so that every
+    /// other table stays as the checker made it.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn replace_global_body(&mut self, id: GlobalId, body: TermId) -> Result<(), CoreError> {
+        let decl = self
+            .globals
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        decl.body = Some(body);
+        self.forget_class_formulas();
+        Ok(())
+    }
+
     /// Makes a global with no body a declared value: the name of a cell of
     /// static memory, which a declared type or a forward declaration made a
     /// definition before its value came (`lang.md` 2.2).
