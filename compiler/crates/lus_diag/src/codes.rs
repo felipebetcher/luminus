@@ -260,6 +260,9 @@ codes! {
     /// An `extern` symbol whose argument or result is an array by value,
     /// which C has no form of.
     ARRAY_TO_C_BY_VALUE = 6010, "an array crosses to C by value";
+    /// An `extern` symbol whose argument or result holds a code address,
+    /// which C would call with its own convention.
+    CODE_TO_C = 6011, "a code address crosses to C";
     /// A definition the checker accepted and the kernel, the second checker
     /// over the core, refused. It is a bug in the compiler.
     KERNEL_REFUSES_A_DEFINITION = 7001, "the kernel refuses a definition the checker accepted";
