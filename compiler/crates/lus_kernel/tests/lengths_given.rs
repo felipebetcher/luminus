@@ -12,6 +12,7 @@
 //! list, or it carries no proof. The kernel alone refuses `f`.
 
 use lus_core::ids::{GlobalId, Ix, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::{Form, Term};
@@ -769,7 +770,10 @@ fn one_more(store: &mut TermStore, signature: &mut Signature, find: Find) {
         matches!(node, Term::Array(..))
     });
     assert!(!arrays.is_empty(), "`f` names an array");
-    let succ = signature.builtins().succ.expect("the prelude has `Nat`");
+    let succ = signature
+        .builtins()
+        .ctor(Known::PreludeNatCtorSucc)
+        .expect("the prelude has `Nat`");
     for (array, _) in arrays {
         let Some(Term::Array(elem, length)) = store.term(array) else {
             unreachable!("an array");

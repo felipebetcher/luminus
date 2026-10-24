@@ -47,6 +47,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at, force_at};
 use crate::ids::{Class, GlobalId, Lvl, Mark, Name, Origin, TermId};
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::signature::GlobalKind;
 use crate::term::{PiClass, Written};
 use crate::value::{Env, Value};
@@ -196,7 +197,7 @@ pub fn check_group(
                     // a type, and is mentioned in erased positions only
                     // (`lang.md` 1.2 and 2.10). So the error stands only in
                     // a library that declares no `Ref`.
-                    let addresses = cx.signature().builtins().ref_type.is_some();
+                    let addresses = cx.signature().builtins().global(Known::MemoryRef).is_some();
                     let runs = result_runs(cx, decl.ty)?;
                     if runs && !addresses {
                         member.own.push(handles_a_size(sized));

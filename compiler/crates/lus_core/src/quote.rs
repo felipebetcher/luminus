@@ -24,6 +24,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::open_telescope;
 use crate::eval::{Cx, Unfolding, apply_spine, close_body, eval_at, force_at, force_at_with};
 use crate::ids::{FixId, Ix, LetId, Lvl, MatchId, Origin, TelescopeId, TermId};
+use crate::library::Known;
 use crate::term::{Binder, BranchData, FixData, Form, LetData, MatchData, Term};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine};
 use crate::value::{UnfoldHead, Value};
@@ -228,7 +229,7 @@ pub fn quote_constant(
     let seen = force_at_with(cx, value.clone(), next, Unfolding::No)?;
     if let Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) =
         &seen
-        && builtins.replicate == Some(*id)
+        && builtins.global(Known::PreludeReplicate) == Some(*id)
         && let [Elim::App(args)] = spine.as_slice()
         && let [_, count, item] = args.as_ref()
     {
@@ -241,8 +242,12 @@ pub fn quote_constant(
     let mut rest = force_at(cx, value.clone(), next)?;
     loop {
         match &rest {
-            Value::Ctor(id, args) if builtins.nil == Some(*id) && args.len() == 1 => break,
-            Value::Ctor(id, args) if builtins.cons == Some(*id) => {
+            Value::Ctor(id, args)
+                if builtins.ctor(Known::PreludeListCtorNil) == Some(*id) && args.len() == 1 =>
+            {
+                break;
+            }
+            Value::Ctor(id, args) if builtins.ctor(Known::PreludeListCtorCons) == Some(*id) => {
                 let [_, head, tail] = args.as_ref() else {
                     return quote_at(cx, depth, value, mode, rec);
                 };

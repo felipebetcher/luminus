@@ -276,10 +276,10 @@ impl Fx {
         self.eq_no = eq_no;
 
         let builtins = self.b.signature.builtins_mut();
-        builtins.operations[Operation::Lt.slot()] = Some(self.lt);
-        builtins.operations[Operation::Eq.slot()] = Some(self.equal);
-        builtins.operations[Operation::Add.slot()] = Some(self.add);
-        builtins.operations[Operation::Sub.slot()] = Some(self.sub);
+        builtins.set(Operation::Lt.known(), Found::Global(self.lt));
+        builtins.set(Operation::Eq.known(), Found::Global(self.equal));
+        builtins.set(Operation::Add.known(), Found::Global(self.add));
+        builtins.set(Operation::Sub.known(), Found::Global(self.sub));
         builtins.equations.lt_yes = Some(lt_yes);
         builtins.equations.lt_no = Some(lt_no);
         builtins.equations.eq_no = Some(eq_no);
@@ -1028,7 +1028,7 @@ fn a_pattern_binds_closed_names_from_a_closed_value_only() {
             let a = fx.b.var(1);
             let c = fx.b.var(0);
             let fields = fx.b.tuple(ty, &[a, c]);
-            let Some(eq) = fx.b.signature.builtins().eq else {
+            let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
                 panic!("the prelude has Eq");
             };
             let eq = fx.b.type_con(eq);
@@ -1221,8 +1221,8 @@ fn a_definition_that_may_not_end_is_stuck_whichever_path_forces_it() {
 fn erased_arguments_fields_and_bindings_are_not_run() {
     let mut fx = Fx::new();
     let (zero, succ) = match (
-        fx.b.signature.builtins().zero,
-        fx.b.signature.builtins().succ,
+        fx.b.signature.builtins().ctor(Known::PreludeNatCtorZero),
+        fx.b.signature.builtins().ctor(Known::PreludeNatCtorSucc),
     ) {
         (Some(zero), Some(succ)) => (zero, succ),
         _ => panic!("the prelude has no Nat"),

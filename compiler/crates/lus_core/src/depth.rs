@@ -168,12 +168,22 @@ pub fn no_mask(
 
 /// The `S` of a type that is `NoMask(S)`.
 pub fn no_mask_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
-    argument_of(cx, cx.signature().builtins().no_mask, ty, rec)
+    argument_of(
+        cx,
+        cx.signature().builtins().global(Known::PreludeNoMask),
+        ty,
+        rec,
+    )
 }
 
 /// The `P` of a value that is `depth(P)`.
 pub fn depth_of(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
-    argument_of(cx, cx.signature().builtins().depth, value, rec)
+    argument_of(
+        cx,
+        cx.signature().builtins().global(Known::PreludeDepth),
+        value,
+        rec,
+    )
 }
 
 /// The rules of `depth`.
@@ -197,7 +207,7 @@ fn reach(walk: &mut Walk<'_, Depth>, bound: Value, ty: Value, computed: bool) {
 
 /// A part that nothing computes reaches `depth` of itself.
 fn atom(walk: &mut Walk<'_, Depth>, ty: Value) -> Result<(), CoreError> {
-    let depth = walk.cx.signature().builtins().depth;
+    let depth = walk.cx.signature().builtins().global(Known::PreludeDepth);
     let depth = depth.ok_or(CoreError::Malformed)?;
     let args: Args = Rc::from(vec![ty.clone()]);
     let bound = Value::Rigid(Head::Global(depth), vec![Elim::App(args)]);
@@ -320,7 +330,7 @@ impl Rules for Mentions<'_> {
 
     /// A fact in scope says it of the whole type, whatever it is made of.
     fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-        let former = walk.cx.signature().builtins().no_mask;
+        let former = walk.cx.signature().builtins().global(Known::PreludeNoMask);
         let known = walk.rules.known;
         walk.said(former, known, ty, rec)
     }

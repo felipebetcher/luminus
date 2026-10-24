@@ -604,7 +604,11 @@ pub fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
     // arguments twice, so what it unfolds to is a tree of `pow2` of the
     // width nodes.
     if let Value::Unfold(UnfoldHead::Global(id), _, _) = &value
-        && cx.signature().builtins().bitwise == Some(*id)
+        && cx
+            .signature()
+            .builtins()
+            .global(library::Known::PreludeBitwise)
+            == Some(*id)
     {
         return Ok(value);
     }
@@ -631,7 +635,10 @@ pub fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
 /// gives one copy and a shorter repeat, and reading that on would walk every
 /// cell (`lang.md` 2.11).
 fn kept_written(cx: &Cx, value: &Value) -> bool {
-    let to_bytes = cx.signature().builtins().to_bytes;
+    let to_bytes = cx
+        .signature()
+        .builtins()
+        .global(library::Known::BytesToBytes);
     matches!(value, Value::Unfold(UnfoldHead::Global(id), _, _)
         if to_bytes == Some(*id))
 }
@@ -1559,7 +1566,7 @@ fn at_declared(
     let builtins = *run.cx.signature().builtins();
     match force_at(run.cx, have, 0)? {
         Value::Array(_) => Ok(Some((node_ty, made))),
-        Value::TypeCon(id, _) if Some(id) == builtins.list => {
+        Value::TypeCon(id, _) if Some(id) == builtins.type_con(library::Known::PreludeList) => {
             let Some(array_eq) = builtins.global(library::Known::PreludeArrayEq) else {
                 return Ok(None);
             };
@@ -1748,7 +1755,10 @@ pub fn evaluate(
     if terms.depth() != Some(depth) {
         return Ok(deep);
     }
-    let eq = cx.signature().builtins().eq;
+    let eq = cx
+        .signature()
+        .builtins()
+        .type_con(library::Known::PreludeEq);
     let Some((refl, arity)) = refl_of(cx, eq) else {
         return Ok(deep);
     };

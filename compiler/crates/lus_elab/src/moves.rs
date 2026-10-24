@@ -604,7 +604,11 @@ fn forget_undone(ctx: &mut Ctx, made: &mut Move) -> Elab<()> {
     let Some(content) = asked.clone() else {
         return Ok(());
     };
-    let init = ctx.cx().signature().builtins().init;
+    let init = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .ctor(Known::PreludeContentCtorInit);
     let unknown = match ctx.force(&content) {
         Ok(Value::Flex(..)) => true,
         Ok(Value::Ctor(id, args)) if Some(id) == init => match args.last() {
@@ -741,11 +745,11 @@ fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> E
             right,
         } => crate::facts::state_pair(ctx, made.at, *fact, (left, right), of, expected, body),
         Kind::Spread { token } => {
-            let spread = ctx.cx().signature().builtins().spread;
+            let spread = ctx.cx().signature().builtins().global(Known::MemorySpread);
             one_token(ctx, made, token, (spread, "spread"), &[], expected, body)
         }
         Kind::Gather { token } => {
-            let gather = ctx.cx().signature().builtins().gather;
+            let gather = ctx.cx().signature().builtins().global(Known::MemoryGather);
             one_token(ctx, made, token, (gather, "gather"), &[], expected, body)
         }
         Kind::ForgetCells { token } => forget_cells(ctx, made, token, expected, body),
@@ -1427,7 +1431,7 @@ fn not_held(
 ) -> Elab<Result<First, String>> {
     let inner = match taken {
         Taken::Access => {
-            let Some(shell) = ctx.cx().signature().builtins().shell else {
+            let Some(shell) = ctx.cx().signature().builtins().global(Known::MemoryShell) else {
                 return Err(made.error());
             };
             token_at(ctx, (shell, 4), at)?.map(|(inner, _)| Mended::Access {
@@ -1499,7 +1503,8 @@ fn mend(
     let loc = ctx.loc(origin);
     let (taken, shell, cell, at, part) = match mended {
         Mended::Access { shell, .. } => {
-            let Some(shell_former) = ctx.cx().signature().builtins().shell else {
+            let Some(shell_former) = ctx.cx().signature().builtins().global(Known::MemoryShell)
+            else {
                 return Err(made.error());
             };
             let (shell_term, _, shell_ty) =
@@ -1710,7 +1715,12 @@ fn packed_as_asked(
     held: &Value,
     params: &[Option<Value>],
 ) -> Elab<Option<Value>> {
-    let Some(init) = ctx.cx().signature().builtins().init else {
+    let Some(init) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .ctor(Known::PreludeContentCtorInit)
+    else {
         return Ok(None);
     };
     let Value::TupleTy(closure, _) = ctx.force(cell)? else {
@@ -1761,13 +1771,15 @@ fn packed_as_asked(
 fn at_cell_type(ctx: &mut Ctx, cell: &Value, content: &Value) -> Elab<Value> {
     let builtins = *ctx.cx().signature().builtins();
     Ok(match ctx.force(content)? {
-        Value::Ctor(id, _) if Some(id) == builtins.uninit => {
+        Value::Ctor(id, _) if Some(id) == builtins.ctor(Known::PreludeContentCtorUninit) => {
             Value::Ctor(id, std::rc::Rc::from(vec![cell.clone()]))
         }
-        Value::Ctor(id, args) if Some(id) == builtins.init => match args.as_ref() {
-            [_, value] => Value::Ctor(id, std::rc::Rc::from(vec![cell.clone(), value.clone()])),
-            _ => content.clone(),
-        },
+        Value::Ctor(id, args) if Some(id) == builtins.ctor(Known::PreludeContentCtorInit) => {
+            match args.as_ref() {
+                [_, value] => Value::Ctor(id, std::rc::Rc::from(vec![cell.clone(), value.clone()])),
+                _ => content.clone(),
+            }
+        }
         _ => content.clone(),
     })
 }
@@ -2161,7 +2173,7 @@ pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value
             .filter(|(found, _)| Some(*found) == id)
             .map(|(_, args)| args))
     };
-    let part_sum = ctx.cx().signature().builtins().part_sum;
+    let part_sum = ctx.cx().signature().builtins().global(Known::MemoryPartSum);
     if let Some(args) = call(ctx, held, part_sum)?
         && let [one, other] = args.as_slice()
     {
@@ -2173,7 +2185,11 @@ pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value
         }
     }
     // The half of what is held leaves the other half.
-    let part_half = ctx.cx().signature().builtins().part_half;
+    let part_half = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::MemoryPartHalf);
     if let Some(args) = call(ctx, wanted, part_half)?
         && let [whole] = args.as_slice()
         && crate::call::converts_as_is(ctx, whole, held)?
@@ -2671,7 +2687,10 @@ fn one_token(
     expected: &Value,
     body: Rest<'_>,
 ) -> Elab<TermId> {
-    let (Some(global), Some(access)) = (global, ctx.cx().signature().builtins().access) else {
+    let (Some(global), Some(access)) = (
+        global,
+        ctx.cx().signature().builtins().global(Known::MemoryAccess),
+    ) else {
         return Err(made.error());
     };
     let origin = made.at;
@@ -2976,7 +2995,11 @@ fn array_of(ctx: &Ctx, cell: &Value) -> Elab<Option<(Value, Value)>> {
 /// then written with that count, as a request writes it. `None` where the
 /// two are not written so.
 fn cells_after(ctx: &mut Ctx, start: &Value, base: &Value) -> Elab<Option<Value>> {
-    let succ = ctx.cx().signature().builtins().succ;
+    let succ = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .ctor(Known::PreludeNatCtorSucc);
     let mut current = start.clone();
     for steps in 0..crate::path::MAX_PATH {
         if crate::call::converts_as_is(ctx, &current, base)? {
@@ -4508,7 +4531,7 @@ fn record_cut_at(
             }
         }
         Taken::Access => {
-            let Some(shell) = ctx.cx().signature().builtins().shell else {
+            let Some(shell) = ctx.cx().signature().builtins().global(Known::MemoryShell) else {
                 return Ok(None);
             };
             for token in crate::tokens::unused(ctx)? {
@@ -4888,7 +4911,7 @@ fn over_cell(
     pieces: &dyn Fn(&mut Ctx, &Value) -> Elab<Value>,
     proof: TermId,
 ) -> Elab<TermId> {
-    let cong = ctx.cx().signature().builtins().cong;
+    let cong = ctx.cx().signature().builtins().global(Known::PreludeCong);
     let cong = cong.ok_or(ElabError::Core(CoreError::BadId))?;
     let held_term = ctx.quote(held)?;
     let list_term = ctx.quote(cells_ty)?;
@@ -4929,7 +4952,7 @@ fn joined(
     ab: TermId,
     bc: TermId,
 ) -> Elab<Option<TermId>> {
-    let Some(trans) = ctx.cx().signature().builtins().trans else {
+    let Some(trans) = ctx.cx().signature().builtins().global(Known::PreludeTrans) else {
         return Ok(None);
     };
     let (_, cells_ty) = cells_types(ctx, elem)?;
@@ -5254,7 +5277,7 @@ fn address_under(
 
 /// The bytes a cell at `value_at(raw)` stands over: `raw`.
 pub fn bytes_under(ctx: &Ctx, at: &Value) -> Elab<Option<Value>> {
-    let value_at = ctx.cx().signature().builtins().value_at;
+    let value_at = ctx.cx().signature().builtins().global(Known::BytesValueAt);
     Ok(address_under(ctx, value_at, at)?.map(|(_, raw)| raw))
 }
 
@@ -5503,7 +5526,7 @@ fn cell_over_bytes(
 /// Whether the access to an array, of this type, holds `[.Uninit; n]`: no
 /// cell of it is full.
 fn no_byte_defined(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
-    let Some(access) = ctx.cx().signature().builtins().access else {
+    let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
         return Ok(false);
     };
     let Some(args) = arguments_of(ctx, ty, access, 4)? else {
@@ -6047,7 +6070,7 @@ fn owed_valid(ctx: &mut Ctx, cell: &Value, content: &Value, origin: Origin) -> E
         Some(bytes) => bytes,
         None => content.clone(),
     };
-    let Some(valid) = ctx.cx().signature().builtins().valid else {
+    let Some(valid) = ctx.cx().signature().builtins().type_con(Known::BytesValid) else {
         return Ok(None);
     };
     let goal = Value::TypeCon(valid, std::rc::Rc::from([cell.clone(), bytes]));

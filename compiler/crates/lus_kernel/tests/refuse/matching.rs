@@ -744,7 +744,7 @@ fn a_decided_hole_with_its_certificate_passes() {
 /// stands in place of the `match`. That proof is at `HERE`.
 fn goal_under_a_refinement(outside: bool) -> Case {
     let mut fx = Fx::new();
-    let Some(eq) = fx.b.signature.builtins().eq else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
         panic!("the fixture has Eq");
     };
     let Some(refl) =

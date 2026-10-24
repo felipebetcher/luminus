@@ -289,7 +289,7 @@ impl Ints {
     }
 
     fn int(&mut self) -> TermId {
-        let Some(int) = self.fx.b.signature.builtins().int else {
+        let Some(int) = self.fx.b.signature.builtins().type_con(Known::PreludeInt) else {
             panic!("the fixture has Int");
         };
         self.fx.b.type_con(int)
@@ -598,7 +598,7 @@ fn an_int_of_an_unsigned_type_is_the_unknown_of_its_nat() {
 /// goal`, where `stated` gives the hypotheses and the goal from `int(x)`.
 fn at_any_width(stated: &'static Open) -> impl Fn(&mut Ints) -> Stated {
     move |ints: &mut Ints| {
-        let Some(width) = ints.fx.b.signature.builtins().width else {
+        let Some(width) = ints.fx.b.signature.builtins().type_con(Known::MachineWidth) else {
             panic!("the fixture has Width");
         };
         let width = ints.fx.b.type_con(width);
@@ -1460,7 +1460,7 @@ fn unsigned_at_any_width(
     conclusion: &'static dyn Fn(&mut Ints, TermId, TermId) -> TermId,
 ) -> impl Fn(&mut Ints) -> Stated {
     move |ints: &mut Ints| {
-        let Some(width) = ints.fx.b.signature.builtins().width else {
+        let Some(width) = ints.fx.b.signature.builtins().type_con(Known::MachineWidth) else {
             panic!("the fixture has Width");
         };
         let width = ints.fx.b.type_con(width);
@@ -1523,7 +1523,7 @@ fn is_the_number(call: fn(&mut Ints) -> TermId, expected: u64) -> impl Fn(&mut I
 
 /// `sub` of the fixture.
 fn sub_of(ints: &Ints) -> GlobalId {
-    let Some(sub) = ints.fx.b.signature.builtins().sub else {
+    let Some(sub) = ints.fx.b.signature.builtins().global(Known::PreludeSub) else {
         panic!("the fixture has sub");
     };
     sub

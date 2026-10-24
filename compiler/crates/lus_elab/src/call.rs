@@ -10,6 +10,7 @@ use lus_core::check::order::Order;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::error::CoreError;
 use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId};
+use lus_core::library::Known;
 use lus_core::meta::MetaMode;
 use lus_core::term::{Binder, PiClass, Role, Term};
 use lus_core::value::{Closure, Env, Head, Value};
@@ -165,7 +166,8 @@ fn call(
     if let Some(Term::Global(global)) = ctx.cx().store().term(fun)
         && ctx.cx().signature().runs_in_checker(global)
     {
-        let makes_a_cell = ctx.cx().signature().builtins().static_cell == Some(global);
+        let makes_a_cell =
+            ctx.cx().signature().builtins().global(Known::MemoryStatic) == Some(global);
         if !makes_a_cell && crate::checker_call::stands_alone(ctx) {
             let name = callee_name(ctx, callee).unwrap_or_default();
             let expected = expected.cloned();
@@ -283,7 +285,7 @@ fn orders_admitted(
     let Some(Term::Global(global)) = ctx.cx().store().term(fun) else {
         return Ok(());
     };
-    let instructions = ctx.cx().signature().builtins().instructions;
+    let instructions = ctx.cx().signature().builtins().globals(Known::INSTRUCTIONS);
     let Some(instruction) = instructions.iter().position(|one| *one == Some(global)) else {
         return Ok(());
     };
@@ -1100,7 +1102,7 @@ fn build_units(
     left_out: &[bool],
     origin: Origin,
 ) -> Elab<()> {
-    let Some(unit) = ctx.cx().signature().builtins().unit else {
+    let Some(unit) = ctx.cx().signature().builtins().type_con(Known::PreludeUnit) else {
         return Ok(());
     };
     let only = ctx
@@ -1206,7 +1208,7 @@ pub fn put_in_defaults(ctx: &mut Ctx, from: usize) -> Elab<()> {
 /// The binders left out whose type waited: each that is `Unit` now is
 /// `.Unit` (`lang.md` 2.3).
 pub fn settle_units(ctx: &mut Ctx) -> Elab<()> {
-    let Some(unit) = ctx.cx().signature().builtins().unit else {
+    let Some(unit) = ctx.cx().signature().builtins().type_con(Known::PreludeUnit) else {
         return Ok(());
     };
     let only = ctx
@@ -2080,7 +2082,7 @@ fn source_of(ctx: &Ctx, expr: ExprId) -> Option<String> {
 /// piece of the fuel there (`lang.md` 2.3).
 fn left_out_slot(ctx: &Ctx, binder: &Binder, ty: &Value, inside: bool) -> Elab<LeftOut> {
     let name = ctx.text_of(binder.name);
-    let acc = ctx.cx().signature().builtins().acc_type;
+    let acc = ctx.cx().signature().builtins().type_con(Known::PreludeAcc);
     let fuel = inside
         && binder.default.is_some()
         && matches!(ctx.force(ty)?, Value::TypeCon(found, _) if Some(found) == acc);
@@ -2343,7 +2345,11 @@ fn note_class_checks(
 /// the checker's own term (`lang.md` 2.10). The head
 /// is read through what it stands for, so `Array = prelude.Array;` is `Array`.
 fn array_parts(ctx: &mut Ctx, fun: TermId, matched: &Matched) -> Option<(TermId, TermId)> {
-    let array = ctx.cx().signature().builtins().array?;
+    let array = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeArray)?;
     let head = ctx.eval(fun).and_then(|head| ctx.force(&head)).ok()?;
     match head {
         Value::Rigid(Head::Global(id), ref spine) if id == array && spine.is_empty() => {}

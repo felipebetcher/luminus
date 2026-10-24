@@ -8,6 +8,7 @@ mod fixture;
 
 use fixture::{Fx, HERE, shift};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::testing::Arm;
 use lus_kernel::matching::{Fit, fits};
 use lus_kernel::typing::{Context, Local, check_global};
@@ -482,7 +483,7 @@ fn branches_out_of_constructor_order_are_refused() {
 /// asked; without it, `refl(Nat, x)`, which fits once `x` is `succ(p)`.
 fn same_as_itself(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
-    let eq = fx.b.signature.builtins().eq;
+    let eq = fx.b.signature.builtins().type_con(Known::PreludeEq);
     let Some(eq) = eq else {
         panic!("the fixture has Eq");
     };
@@ -548,7 +549,7 @@ fn a_scrutinee_that_is_a_variable_is_its_constructor_in_the_branch() {
 /// `succ(q)` branch gives `refl(Nat, q)`, of type `Eq(Nat, q, q)`.
 fn matched_twice(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
-    let Some(eq) = fx.b.signature.builtins().eq else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
         panic!("the fixture has Eq");
     };
     let Some(refl) =
@@ -694,7 +695,7 @@ fn a_match_on_nat_has_a_branch_for_zero_and_for_succ() {
 #[test]
 fn a_scrutinee_bound_by_a_let_is_its_constructor_in_the_branch() {
     let mut fx = Fx::new();
-    let Some(eq) = fx.b.signature.builtins().eq else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
         panic!("the fixture has Eq");
     };
     let Some(refl) =
@@ -749,7 +750,7 @@ fn a_scrutinee_bound_by_a_let_is_its_constructor_in_the_branch() {
 /// `Eq(Nat, q, succ(x))`, which `refl(Nat, x)` does not have.
 fn binding_matched_twice(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
-    let Some(eq) = fx.b.signature.builtins().eq else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
         panic!("the fixture has Eq");
     };
     let Some(refl) =
@@ -1075,7 +1076,7 @@ fn a_branch_whose_equation_stayed_open_has_the_motive_at_the_scrutinee() {
 
 /// `refl`, the one constructor of `Eq`.
 fn refl_of(fx: &Fx) -> Option<CtorId> {
-    let eq = fx.b.signature.builtins().eq?;
+    let eq = fx.b.signature.builtins().type_con(Known::PreludeEq)?;
     fx.b.signature
         .type_con(eq)
         .and_then(|decl| decl.ctors.first().copied())
@@ -1176,7 +1177,7 @@ fn a_match_that_computes_gives_its_hypothesis_refl() {
 /// result is `Eq(Nat, b, b)`, which `x` does not give.
 fn bound_pair(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
-    let Some(eq) = fx.b.signature.builtins().eq else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
         panic!("the fixture has Eq");
     };
     let Some(refl) =

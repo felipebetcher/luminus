@@ -47,6 +47,7 @@ use crate::measure_search::{self, Head};
 use crate::meets::{self, Leaving};
 use crate::roles::Callee;
 use lus_core::class::Class4;
+use lus_core::library::Known;
 use lus_core::term::Role;
 use lus_syntax::ast::Mark as AstMark;
 
@@ -2201,7 +2202,7 @@ fn open_fuel(
     }
     // The branch has the hypothesis `Eq(fuel, .Acc(below))` after its field,
     // as every branch has (`lang.md` 2.6). It says nothing a hole reads.
-    let hypotheses = match ctx.cx().signature().builtins().eq {
+    let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
         Some(eq) => {
             let taken = Value::Ctor(ctor, whole.into());
             let args = vec![fuel_ty.clone(), Value::var(fuel), taken];
