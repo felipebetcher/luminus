@@ -106,7 +106,27 @@ trunk b559b1ff:
   `held_array_in_a_constructor`; the revert of the fuel passed on whole,
   which took 8 GB on one fixture.
 
-So no LUS9001 of the lowering is left.
+So no LUS9001 of the lowering is left. On the trunk since e27cfd82.
+
+**At the fourth candidate**, on the trunk eeb7a0ea, T3 green (7986):
+
+- 822c046b, loops's FOUND: one limit of nesting by value, `rir::MOST_NESTING`
+  256 (LUS9002), held by the runtime IR, the verifier, the emitter and the
+  lowering alike (an array 17 deep was LUS9003); a type of several
+  constructors whose constructors hold more than 4096 scalars is held whole
+  (lang.md 5). Build cases `deep_array`, `held_variant_of_scalars` (no
+  `.rir` yet: 20,000 lines of stores, which `fix-fill` removes).
+- Loops dc501054: `LowerError::NotBuilt` gone; compiler.md §3.6 to §3.9 and
+  the backend rows of §6 and §7 as the code has them.
+
+**Running.** `fix-fill` (an agent's, f1f7039e and on): a `[e; n]` field of
+a value held whole filled where it lies by a loop or `memset`
+(`held_record.rir` 24,038 lines to 58); a `match` on a value held whole
+loading only the fields its arm names; a local array copied into a field
+held whole by `memcpy`.
+
+**Given to others.** The checker's LUS9002 on `w ^ p[0].y` over an array
+of 700 records (45 s) is elab's (#393).
 
 **Given to others.** left.md:27 (`.ref` of a key two levels deep) is
 data's (#390), with its :28. The LUS7001 after a loop that exits by `else`
