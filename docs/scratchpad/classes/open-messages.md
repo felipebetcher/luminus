@@ -169,3 +169,73 @@ Merged the trunk 8a16afba and layout's classes-atkt1t-tfmz4j-wx2kn0 at
     `moves.rs`, `tokens.rs` and `memory.rs` until layout feeds it.
   - M7, `Builtins` as a lookup by `Known`: mine, when data sends "quiet"
     (after its candidate of the three rules and the one-word layout).
+
+From loops: an operator in a statement of a block in an erased value was
+LUS2016, though the block has statements of its own, erased with it.
+8716d9f7: `InFront::Operator` records whether the statement it was bound
+in front of is erased, and LUS2016 stands only where that statement runs
+or where none stands (a type, an erased argument, `p: 0 u64 = a ^ b;`);
+lang.md 2.12 and its LUS2016 row, rationale 2.12. It takes effect with
+loops' 24715ad9, where a hoist point inside an erased position binds:
+checked on a scratch tree with both, `p: 0 u64 = { z: u64 = a ^ b; z ^ 1 }`
+and a block in a type pass, `p: 0 u64 = a ^ b;` and `g(m = a, n = a ^ b)`
+stay LUS2016. Both are on the trunk since 978bff1e; the merge needed the
+import of `Position` in `hoist.rs` back, and the tests of the accepted case
+are in `elab_operators.rs` (e3ea6b3c).
+
+## compiler.md, the sections of this session (2026-10-24)
+
+eb782043, against the trunk cbda8dc4: §3.1 parsing, §3.2 modules and
+names, §5 errors (the diagnostic, where each kind is made, the order of a
+run, each LUS9xxx as raised today), the §6 rows of the parser and of the
+size of a file, and the §7 rows of `lus_syntax` and `lus_diag`. With it,
+two test headers of `lus_cli` that cited old section numbers, and a note
+of `lus_diag` that spoke of an `import`. Sent to elab: three §6 rows of
+`lus_elab` that the code no longer matches (hypotheses 128 and field depth
+3 give LUS9002 when a goal is not proved, and the 64 moves give LUS9002).
+
+71813cfa, against the trunk 978bff1e: §1 (libtest-mimic as the third
+crate from outside, the table of 364 names in `lus_core::library`, the
+checker of certificates in `lus_core::arith::certificate` and the kernel's
+own, the one clock of the command), §2 (each row checked against its
+Cargo.toml and the modules its `lib.rs` declares; the feature `testing` of
+lus_elab; `children` and `Known` among what the kernel shares), §8 (where
+each reference is used; Okasaki, Pratt and Tarjan added). The comment of
+the workspace Cargo.toml no longer names a milestone.
+
+## M7, `Builtins` as a lookup by `Known` (in progress)
+
+Data sent "quiet" on 2026-10-24, outside the files its candidate
+(classes-atkt1t-3vnbt3-2i4nbg) and backend's (classes-atkt1t-hqa7ft)
+touch. The design is rustc's table of lang items: the one table of names
+is `Known`, and a read asks it by name, typed by what it gives.
+
+Done, in one commit on classes-51pr6c:
+- `Builtins::found`, `global`, `type_con`, `ctor`, and `globals`, `ctors`
+  for a group in its order. The groups of the array fields are constants
+  of `Known` (`WIDTHS`, `OPERATIONS`, ... `VALID_STEPS`); two tests hold
+  that each name reads what it fills and each group is in the order of its
+  field.
+- 907 reads moved to the lookup by a script, in every file outside the
+  two candidates' lists. The fields stay: the lookup reads them for now
+  (`library::read`, beside `fill`), so a test that writes a field still
+  sets what every reader sees.
+
+Then, once backend's candidate was on the trunk (e27cfd82): the reads of
+its files and of the locals named `b` and `self.builtins`, and the writes
+of the tests by `Builtins::set`, `clear` and `set_all` (371 by a script,
+the rest by hand).
+
+Left, once data's candidate of 2.6 lands (its files: lus_core
+`check/{action,erased,nosize,positivity,typing}.rs`,
+`{eval,index_unify,quote,strict,valid,value,walk,zonk}.rs`,
+`tests/{nosize,typing}.rs`; lus_elab `unify/rename.rs`, `matching.rs`;
+lus_kernel `tests/agree.rs`, `matching.rs`; lus_cli `tests/check.rs`):
+- the reads and the 12 writes in those files;
+- the storage: one array of `Option<Found>` by `Known`, which
+  `Signature::known` reads too, so the map of `Signature` goes;
+- the 260 fields and their comments, the column `=> field` of the table,
+  and `library::read`, `fill` and `clear`.
+The scripts are `m7-reads.py` and `m7-writes.py` beside this file: each
+takes the `compiler/crates` folder and `--apply`, and skips the files in
+its list `excluded`, which is the list above.

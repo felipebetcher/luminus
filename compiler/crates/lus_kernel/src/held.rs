@@ -18,6 +18,7 @@
 use std::collections::BTreeSet;
 
 use lus_core::ids::{GlobalId, LetId, Lvl, Origin, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::signature::{GlobalKind, Signature};
 use lus_core::term::Term;
 
@@ -171,7 +172,10 @@ pub fn bindings_of_main(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<(LetId,
 /// the `RootMask` of the first thread.
 fn is_first_root(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Refusal> {
     let builtins = kernel.signature.builtins();
-    let (Some(root_mask), Some(first)) = (builtins.root_mask, builtins.first) else {
+    let (Some(root_mask), Some(first)) = (
+        builtins.global(Known::InvariantRootMask),
+        builtins.global(Known::InvariantFirst),
+    ) else {
         return Ok(false);
     };
     let thread = Value::new(ValueKind::Global(first, Few::new()));
@@ -239,7 +243,9 @@ fn is_inside(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
     let ValueKind::Global(former, spine) = ty.kind() else {
         return Ok(false);
     };
-    if Some(*former) != builtins.access && Some(*former) != builtins.shell {
+    if Some(*former) != builtins.global(Known::MemoryAccess)
+        && Some(*former) != builtins.global(Known::MemoryShell)
+    {
         return Ok(false);
     }
     let [Elim::App(args)] = spine.as_slice() else {
@@ -260,8 +266,8 @@ fn is_inside(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
             // A cell, a range, or the same address at another type
             // (`lang.md` 2.10): each names its base third.
             ValueKind::Global(step, spine)
-                if Some(*step) == builtins.at_cell
-                    || Some(*step) == builtins.at_offset
+                if Some(*step) == builtins.global(Known::MemoryAtCell)
+                    || Some(*step) == builtins.global(Known::MemoryAtOffset)
                     || Some(*step) == builtins.retype =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {

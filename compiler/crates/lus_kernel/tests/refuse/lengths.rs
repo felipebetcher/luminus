@@ -15,6 +15,8 @@
 //! length of a call of one computes to nothing.
 
 use lus_core::ids::{CtorId, GlobalId, TermId, TypeConId};
+use lus_core::library::Found;
+use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Form, PiClass, Written};
 use lus_kernel::Why;
@@ -116,7 +118,7 @@ impl Lists {
     fn new() -> Lists {
         let m = Mem::new();
         let builtins = *m.fx.b.signature.builtins();
-        let Some(cons) = builtins.cons else {
+        let Some(cons) = builtins.ctor(Known::PreludeListCtorCons) else {
             panic!("the fixture has List");
         };
         let none = GlobalId::new(0);
@@ -154,15 +156,15 @@ impl Lists {
         l.contents = l.declare("contents", &[X::Sort, items()], cells(), true);
         {
             let builtins = l.m.fx.b.signature.builtins_mut();
-            builtins.length = Some(l.length);
-            builtins.add = Some(l.add);
-            builtins.sub = Some(l.sub);
-            builtins.append = Some(l.append);
-            builtins.take = Some(l.take);
-            builtins.drop = Some(l.drop);
-            builtins.update = Some(l.update);
-            builtins.set_nth = Some(l.set_nth);
-            builtins.contents = Some(l.contents);
+            builtins.set(Known::PreludeLength, Found::Global(l.length));
+            builtins.set(Known::PreludeAdd, Found::Global(l.add));
+            builtins.set(Known::PreludeSub, Found::Global(l.sub));
+            builtins.set(Known::PreludeAppend, Found::Global(l.append));
+            builtins.set(Known::PreludeTake, Found::Global(l.take));
+            builtins.set(Known::PreludeDrop, Found::Global(l.drop));
+            builtins.set(Known::PreludeUpdate, Found::Global(l.update));
+            builtins.set(Known::PreludeSetNth, Found::Global(l.set_nth));
+            builtins.set(Known::PreludeContents, Found::Global(l.contents));
         }
         l.laws();
         l.hold = l.taker("hold", true);

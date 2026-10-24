@@ -34,6 +34,7 @@
 use lus_core::check::typing::type_of;
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, MetaId, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_diag::codes;
@@ -336,7 +337,10 @@ enum Kind {
 /// its kind and its candidate.
 fn states(ctx: &mut Ctx, head: &Head) -> Elab<Vec<(Kind, TermId)>> {
     let builtins = *ctx.cx().signature().builtins();
-    let (list, length) = (builtins.list, builtins.length);
+    let (list, length) = (
+        builtins.type_con(Known::PreludeList),
+        builtins.global(Known::PreludeLength),
+    );
     let mut found = Vec::new();
     for sym in &head.states {
         let Some(at) = ctx.lookup_local(*sym) else {
@@ -354,7 +358,7 @@ fn states(ctx: &mut Ctx, head: &Head) -> Elab<Vec<(Kind, TermId)>> {
         let origin = Origin::CHECKER;
         let var = ctx.add(Term::Var(ix), origin);
         if let Some(keys) = unsigned(ctx.cx(), &local.ty)? {
-            if let Some(nat) = builtins.nat_of {
+            if let Some(nat) = builtins.global(Known::MachineNat) {
                 found.push((Kind::U64, number(ctx, nat, &keys, var)));
             }
             continue;
@@ -385,8 +389,8 @@ fn states(ctx: &mut Ctx, head: &Head) -> Elab<Vec<(Kind, TermId)>> {
 /// sides of any other type give no candidate.
 fn width(ctx: &mut Ctx, lower: ExprId, upper: ExprId) -> Option<TermId> {
     let builtins = *ctx.cx().signature().builtins();
-    let nat = builtins.nat_of?;
-    let sub = builtins.sub?;
+    let nat = builtins.global(Known::MachineNat)?;
+    let sub = builtins.global(Known::PreludeSub)?;
     let literal =
         |ctx: &Ctx, expr: ExprId| matches!(ctx.expr(expr), Expr::Number(_) | Expr::Negative(_));
     let typed = match literal(ctx, lower) {

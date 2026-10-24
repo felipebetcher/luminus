@@ -6,6 +6,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, GlobalId, Lvl, Mark, TermId};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::objective::{Objective, objective};
 use lus_core::term::SortClass;
 use lus_core::testing::Builder;
@@ -95,7 +96,9 @@ fn a_type_under_a_stamp_is_objective_whatever_it_is() {
     let result = b.sort_of(SortClass::Tracked);
     let at_ty = b.pi(&[p, v], result);
     let at = b.declare("At", at_ty);
-    b.signature.builtins_mut().at = Some(at);
+    b.signature
+        .builtins_mut()
+        .set(Known::AtomicAt, Found::Global(at));
     let head = b.global(at);
     let stamped = b.app(head, &[token, none]);
     let mut cx = b.take_cx();
@@ -183,7 +186,9 @@ fn a_fact_in_scope_answers_for_what_is_not_decided() {
     let zero = b.sort_of(SortClass::Zero);
     let former_ty = b.pi(&[param], zero);
     let former = b.declare("Objective", former_ty);
-    b.signature.builtins_mut().objective = Some(former);
+    b.signature
+        .builtins_mut()
+        .set(Known::PreludeObjective, Found::Global(former));
     let first = b.binder(Mark::Many, "first", fact);
     let variable = b.var(1);
     let held = b.binder(Mark::Many, "held", variable);

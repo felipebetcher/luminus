@@ -250,6 +250,7 @@ impl Shared {
                 let mut key = match head {
                     UnfoldHead::Global(id) => vec![0, id.index() as usize],
                     UnfoldHead::Fix(id, env) => vec![1, id.index() as usize, env.address()],
+                    UnfoldHead::Local(level) => vec![6, level.0 as usize],
                 };
                 for elim in spine {
                     key.extend(match elim {
@@ -321,6 +322,9 @@ enum Opened {
     Global(GlobalId),
     /// A local function.
     Fix(FixId),
+    /// A binding of the scope. `force` reads one through, so the walk meets
+    /// none.
+    Local(Lvl),
 }
 
 impl Opened {
@@ -329,6 +333,7 @@ impl Opened {
         match head {
             UnfoldHead::Global(id) => Opened::Global(*id),
             UnfoldHead::Fix(id, _) => Opened::Fix(*id),
+            UnfoldHead::Local(level) => Opened::Local(*level),
         }
     }
 }

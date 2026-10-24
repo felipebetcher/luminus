@@ -21,6 +21,7 @@ mod fixture;
 mod tokens;
 
 use lus_core::check::Kind;
+use lus_core::library::{Found, Known};
 use tokens::Tk;
 
 /// The place of the term a refusal has to name.
@@ -127,11 +128,11 @@ impl Fx {
         let eat_ty = b.pi(&[t], u64_ty);
         let eat = b.declare_global("eat", eat_ty, None, Unfold::Transparent, GlobalKind::Extern);
         let builtins = b.signature.builtins_mut();
-        builtins.unit = Some(unit);
-        builtins.nat = Some(nat);
-        builtins.zero = Some(zero);
-        builtins.succ = Some(succ);
-        builtins.eq = Some(eq);
+        builtins.set(Known::PreludeUnit, Found::Type(unit));
+        builtins.set(Known::PreludeNat, Found::Type(nat));
+        builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
+        builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
+        builtins.set(Known::PreludeEq, Found::Type(eq));
         Fx {
             b,
             u64,

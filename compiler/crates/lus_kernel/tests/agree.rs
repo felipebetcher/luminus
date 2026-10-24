@@ -760,6 +760,107 @@ fn matching(findings: &mut Findings) {
         );
         findings.note("a_match_with_a_catch_all", run.typed(catch_all));
     }
+    // The hypothesis of a branch is read before the branch refines the
+    // scrutinee (`lang.md` 2.6): under [f, x], `b = f(x); y = b;
+    // match b { zero with (g) => 0, succ(k) with (h) => k }`, where `g` and
+    // `h` say `Eq(Nat, e, zero)` and `Eq(Nat, e, succ(k))` with `e` the value
+    // `f(x)`, the name `b` or the name `y`. Each is the value `b` had, so
+    // both checkers type all three. With `e` the constructor the branch
+    // reads, the hypothesis says nothing of `b`, and both refuse it.
+    for (case, left_of) in [
+        ("a_hypothesis_on_the_value_a_binding_had", 0),
+        ("a_hypothesis_that_names_the_binding", 1),
+        ("a_hypothesis_that_names_a_binding_that_read_it", 2),
+        ("a_hypothesis_on_the_constructor_the_branch_reads", 3),
+    ] {
+        let mut p = Prelude::new(true);
+        let sort = p.b.sort();
+        let t_param = p.b.erased("T", sort);
+        let t_var = p.b.var(0);
+        let left_param = p.b.erased("left", t_var);
+        let t_again = p.b.var(1);
+        let right_index = p.b.erased("right", t_again);
+        let eq =
+            p.b.declare_type("Eq", &[t_param, left_param], &[right_index]);
+        let left_in_result = p.b.var(0);
+        p.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
+        p.b.signature.builtins_mut().eq = Some(eq);
+        let nat_ty = p.nat_ty;
+        let a = p.b.binder(Mark::Many, "a", nat_ty);
+        let fun_ty = p.b.pi(&[a], nat_ty);
+        // Under [f, x, b, y, k], the side the hypothesis names.
+        let left = match left_of {
+            0 => {
+                let f = p.b.var(4);
+                let x = p.b.var(3);
+                p.b.app(f, &[x])
+            }
+            1 => p.b.var(2),
+            2 => p.b.var(1),
+            _ => {
+                let k = p.b.var(0);
+                p.successor(k)
+            }
+        };
+        let k = p.b.var(0);
+        let succ_k = p.successor(k);
+        let eq_head = p.b.type_con(eq);
+        let h_ty = p.b.app(eq_head, &[nat_ty, left, succ_k]);
+        let h = p.b.erased("h", h_ty);
+        // Under [f, x, b, y]: `b` is index 1.
+        let scrutinee = p.b.var(1);
+        let zero_body = p.b.ctor(p.zero);
+        // Under [f, x, b, y, k, h]: `k` is index 1.
+        let succ_body = p.b.var(1);
+        let on_b = p.b.match_on(
+            scrutinee,
+            p.nat,
+            nat_ty,
+            &[(p.zero, zero_body), (p.succ, succ_body)],
+        );
+        let on_b = p.b.with_hypotheses(on_b, 1, &[h]);
+        // The branch `zero` owes `Eq(Nat, e, zero)`, under [f, x, b, y].
+        let left_zero = match left_of {
+            0 => {
+                let f = p.b.var(3);
+                let x = p.b.var(2);
+                p.b.app(f, &[x])
+            }
+            1 => p.b.var(1),
+            2 => p.b.var(0),
+            _ => p.b.ctor(p.zero),
+        };
+        let zero = p.b.ctor(p.zero);
+        let eq_head = p.b.type_con(eq);
+        let g_ty = p.b.app(eq_head, &[nat_ty, left_zero, zero]);
+        let g = p.b.erased("g", g_ty);
+        let on_b = p.b.with_hypotheses(on_b, 0, &[g]);
+        // Under [f, x, b]: `b` is index 0.
+        let b_again = p.b.var(0);
+        let with_y = p.b.let_in("y", nat_ty, b_again, on_b);
+        let f = p.b.var(1);
+        let x = p.b.var(0);
+        let call = p.b.app(f, &[x]);
+        let term = p.b.let_in("b", nat_ty, call, with_y);
+        let mut run = Run::of(p);
+        run.bind(fun_ty, Mark::Many);
+        run.bind(nat_ty, Mark::Many);
+        // The constructor the branch reads says nothing of `b`: the core
+        // refuses it as it enters the branch (its test
+        // `a_solved_branch_owes_exactly_the_eq_of_its_constructor`), and
+        // the kernel has to refuse it too.
+        if left_of == 3 {
+            findings.note(case, run.refuses(term, Why::Mismatch));
+            continue;
+        }
+        let core = core_type_of(&mut run.cx, &mut run.levels, &mut run.locals, term);
+        findings.note(
+            case,
+            core.err()
+                .map(|error| format!("the checker refuses with {error:?}")),
+        );
+        findings.note(case, run.typed(term));
+    }
 }
 
 // ---- evaluation --------------------------------------------------------------------

@@ -11,6 +11,7 @@
 //! token that a write or a move gives back at the same address says nothing
 //! new of where it is placed.
 
+use lus_core::arith::translate::translate;
 use lus_core::class::Class4;
 use lus_core::ids::Mark;
 use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
@@ -18,6 +19,7 @@ use lus_core::library::Known;
 use lus_core::signature::Builtins;
 use lus_core::strict::variables_named;
 use lus_core::value::{Head, Value};
+use lus_decide::omega::{Decision, decide};
 use lus_diag::codes;
 use lus_diag::diagnostic::Diagnostic;
 
@@ -27,7 +29,7 @@ use crate::error::{Elab, ElabError};
 use crate::holes::Asked;
 use crate::hypotheses::{Anonymous, Spoken};
 use crate::memory::{Rest, applied, arguments_of, with_tuple};
-use crate::tokens::{at_path, path_text, settle_statement, unspent, used_by};
+use crate::tokens::{at_path, path_text, settle_statement, unspent, used_by, used_by_kept};
 
 /// Which declared function states a fact.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -105,17 +107,17 @@ impl Declared {
         let builtins = cx.signature().builtins();
         let names = match spoken {
             Spoken::Layout => vec![
-                builtins.address,
-                builtins.aligned,
-                builtins.size,
-                builtins.align,
+                builtins.global(Known::MemoryAddress),
+                builtins.global(Known::MemoryAligned),
+                builtins.global(Known::MemorySize),
+                builtins.global(Known::MemoryAlign),
             ],
             Spoken::Part => vec![
-                builtins.part_le,
-                builtins.part_lt,
-                builtins.part_sum,
-                builtins.part_half,
-                builtins.part_of,
+                builtins.global(Known::MemoryPartLe),
+                builtins.global(Known::MemoryPartLt),
+                builtins.global(Known::MemoryPartSum),
+                builtins.global(Known::MemoryPartHalf),
+                builtins.global(Known::MemoryPartOf),
             ],
             Spoken::Value => Vec::new(),
         };
@@ -133,7 +135,9 @@ impl Declared {
     /// Whether the library declares none of the functions.
     fn none(cx: &lus_core::eval::Cx) -> bool {
         let builtins = cx.signature().builtins();
-        builtins.placed.is_none() && builtins.bounded.is_none() && builtins.below_frozen.is_none()
+        builtins.global(Known::MemoryPlaced).is_none()
+            && builtins.global(Known::MemoryBounded).is_none()
+            && builtins.global(Known::MemoryBelowFrozen).is_none()
     }
 }
 
@@ -230,7 +234,10 @@ fn stated_but(
         let called = apply_named(ctx, pending.function, &entries, origin, callee)?;
         settle_statement(ctx, floor)?;
         let loc = ctx.loc(origin);
-        used_by(ctx, path, loc, callee);
+        match crate::memory::gives_back_global(ctx, pending.function) {
+            true => used_by(ctx, path, loc, callee),
+            false => crate::tokens::used_by_kept(ctx, path, loc, callee),
+        }
         Ok::<_, ElabError>(called)
     })(ctx);
     let called = match called {
@@ -364,7 +371,11 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
         }
         let pushed = local.pushed();
         let builtins = ctx.cx().signature().builtins();
-        let declared = (builtins.placed, builtins.bounded, builtins.below_frozen);
+        let declared = (
+            builtins.global(Known::MemoryPlaced),
+            builtins.global(Known::MemoryBounded),
+            builtins.global(Known::MemoryBelowFrozen),
+        );
         for fact in [Fact::Placed, Fact::Bounded, Fact::BelowFrozen] {
             let Some(function) = (match fact {
                 Fact::Placed => declared.0,
@@ -463,7 +474,10 @@ fn is_one(cx: &lus_core::eval::Cx, part: &Value) -> bool {
 /// that type, where 3.1 decides it from the scope.
 fn sized(ctx: &mut Ctx, cell: &Value, origin: Origin) -> Elab<Option<(TermId, Value)>> {
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(lt), Some(size)) = (builtins.lt, builtins.size) else {
+    let (Some(lt), Some(size)) = (
+        builtins.global(Known::PreludeLt),
+        builtins.global(Known::MemorySize),
+    ) else {
         return Ok(None);
     };
     let of_cell = applied(ctx, size, vec![cell.clone()])?;
@@ -622,9 +636,9 @@ impl PairFact {
 
     fn function(self, builtins: &Builtins) -> Option<GlobalId> {
         match self {
-            PairFact::Apart => builtins.apart,
-            PairFact::Agree => builtins.agree,
-            PairFact::ApartRanges => builtins.apart_ranges,
+            PairFact::Apart => builtins.global(Known::MemoryApart),
+            PairFact::Agree => builtins.global(Known::MemoryAgree),
+            PairFact::ApartRanges => builtins.global(Known::MemoryApartRanges),
         }
     }
 }
@@ -820,7 +834,10 @@ pub fn pairs_read(
 ) -> Elab<()> {
     let of_a_request = candidate.is_some();
     let builtins = ctx.cx().signature().builtins();
-    if builtins.apart.is_none() && builtins.agree.is_none() && builtins.apart_ranges.is_none() {
+    if builtins.global(Known::MemoryApart).is_none()
+        && builtins.global(Known::MemoryAgree).is_none()
+        && builtins.global(Known::MemoryApartRanges).is_none()
+    {
         return Ok(());
     }
     if crate::memory::is_moving(ctx)
@@ -830,7 +847,7 @@ pub fn pairs_read(
         return Ok(());
     }
     let held = accesses(ctx)?;
-    if held.len() < 2 {
+    if held.len() < 2 || (!of_a_request && holds_by_itself(ctx, goal)?) {
         return Ok(());
     }
     let mut named: Option<Vec<Lvl>> = None;
@@ -885,6 +902,24 @@ pub fn pairs_read(
         }
     }
     Ok(())
+}
+
+/// Whether a goal that mentions no variable holds by its own terms: 3.1
+/// decides it with no hypothesis (`lang.md` 3.1). No fact of two tokens
+/// changes what such a goal is, so it reads none (`lang.md` 4.6).
+fn holds_by_itself(ctx: &mut Ctx, goal: &Value) -> Elab<bool> {
+    if !levels_of(ctx, std::slice::from_ref(goal))?.is_empty() {
+        return Ok(false);
+    }
+    let depth = ctx.depth();
+    let (cx, levels) = ctx.core_mut();
+    let Ok(translated) = translate(cx, levels, depth, goal, &[])? else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        decide(&translated.problem, &translated.goal),
+        Decision::Proved(_)
+    ))
 }
 
 /// Which function body the checker stands in, by its first local.
@@ -961,7 +996,7 @@ pub fn state_pair(
         return body(ctx);
     };
     let builtins = *ctx.cx().signature().builtins();
-    let Some(access) = builtins.access else {
+    let Some(access) = builtins.global(Known::MemoryAccess) else {
         return body(ctx);
     };
     let checkpoint = ctx.checkpoint();
@@ -987,9 +1022,11 @@ pub fn state_pair(
         if fact == PairFact::ApartRanges {
             // The four goals the call asks: each range has a cell, the
             // cell has a size, and the parts sum above 1.
-            let (Some(first), Some(second), Some(lt)) =
-                (range_of(ctx, at)?, range_of(ctx, to)?, builtins.lt)
-            else {
+            let (Some(first), Some(second), Some(lt)) = (
+                range_of(ctx, at)?,
+                range_of(ctx, to)?,
+                builtins.global(Known::PreludeLt),
+            ) else {
                 return Ok(None);
             };
             sized_cell = first[0].clone();
@@ -1002,12 +1039,15 @@ pub fn state_pair(
             }
         }
         if fact != PairFact::Agree {
-            let (Some(part_lt), Some(part_sum)) = (builtins.part_lt, builtins.part_sum) else {
+            let (Some(part_lt), Some(part_sum)) = (
+                builtins.global(Known::MemoryPartLt),
+                builtins.global(Known::MemoryPartSum),
+            ) else {
                 return Ok(None);
             };
             // The two parts are written: the proof is of their sum, which
             // no unknown stands in.
-            let Some(part) = builtins.part else {
+            let Some(part) = builtins.type_con(Known::MemoryPart) else {
                 return Ok(None);
             };
             let part_ty = Value::TypeCon(part, std::rc::Rc::from(Vec::new()));
@@ -1032,8 +1072,8 @@ pub fn state_pair(
         let called = apply_named(ctx, function, &entries, origin, fact.name())?;
         settle_statement(ctx, floor)?;
         let loc = ctx.loc(origin);
-        used_by(ctx, left_path, loc, fact.name());
-        used_by(ctx, right_path, loc, fact.name());
+        used_by_kept(ctx, left_path, loc, fact.name());
+        used_by_kept(ctx, right_path, loc, fact.name());
         Ok::<_, ElabError>(Some((called, of)))
     })(ctx);
     let (called, of) = match called {

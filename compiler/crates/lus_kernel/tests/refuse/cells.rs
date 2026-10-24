@@ -5,6 +5,8 @@
 //! Each case is built twice, once with the rule broken and once kept.
 
 use lus_core::ids::{Class, GlobalId, TermId, TypeConId};
+use lus_core::library::Found;
+use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, SortClass, Written};
 use lus_kernel::Why;
@@ -53,21 +55,25 @@ impl Mem {
         let replicate = fx.declare("replicate", replicate_ty, None, GlobalKind::Extern, false);
 
         let builtins = fx.b.signature.builtins_mut();
-        builtins.str_type = Some(str_ty);
-        builtins.list = Some(list);
-        builtins.nil = Some(nil);
-        builtins.cons = Some(cons);
-        builtins.replicate = Some(replicate);
-        let (Some(init), Some(uninit), Some(unit_ty)) =
-            (builtins.init, builtins.uninit, builtins.unit)
-        else {
+        builtins.set(Known::EffectsStr, Found::Global(str_ty));
+        builtins.set(Known::PreludeList, Found::Type(list));
+        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
+        builtins.set(Known::PreludeReplicate, Found::Global(replicate));
+        let (Some(init), Some(uninit), Some(unit_ty)) = (
+            builtins.ctor(Known::PreludeContentCtorInit),
+            builtins.ctor(Known::PreludeContentCtorUninit),
+            builtins.type_con(Known::PreludeUnit),
+        ) else {
             panic!("the fixture has Content and Unit");
         };
         let content = match fx.b.signature.ctor(init) {
             Some(decl) => decl.type_con,
             None => panic!("the fixture has .Init"),
         };
-        fx.b.signature.builtins_mut().content = Some(content);
+        fx.b.signature
+            .builtins_mut()
+            .set(Known::PreludeContent, Found::Type(content));
         Mem {
             fx,
             uninit,
@@ -453,7 +459,10 @@ fn list_for_an_array(given: Given, erased: bool) -> Case {
     let length_ty = m.fx.b.pi(&[t, list], nat);
     let length =
         m.fx.declare("length", length_ty, None, GlobalKind::Extern, true);
-    m.fx.b.signature.builtins_mut().length = Some(length);
+    m.fx.b
+        .signature
+        .builtins_mut()
+        .set(Known::PreludeLength, Found::Global(length));
 
     let word = m.word();
     let two = m.fx.lit(2);

@@ -678,11 +678,11 @@ fn made_unproved(ctx: &mut Ctx, first_term: u32, fuelled: &[SourceExpr]) -> Vec<
 /// structural check reports what it refused.
 fn can_fuel(ctx: &Ctx) -> bool {
     let builtins = ctx.cx().signature().builtins();
-    builtins.nat.is_some()
-        && builtins.lt.is_some()
-        && builtins.acc_type.is_some()
-        && builtins.acc.is_some()
-        && builtins.wf_nat.is_some()
+    builtins.type_con(Known::PreludeNat).is_some()
+        && builtins.global(Known::PreludeLt).is_some()
+        && builtins.type_con(Known::PreludeAcc).is_some()
+        && builtins.ctor(Known::PreludeAccCtorAcc).is_some()
+        && builtins.global(Known::PreludeWfNat).is_some()
 }
 
 /// LUS2017: a declaration writes bare `Type` where its class goes, as the

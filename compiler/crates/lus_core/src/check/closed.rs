@@ -32,6 +32,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, eval_at, force_at, force_at_with, open_telescope};
 use crate::ids::{Class, GlobalId, Origin, TermId};
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::signature::GlobalKind;
 use crate::term::{FixKind, Term, Unfold, Written};
 use crate::value::{Env, Value};
@@ -219,7 +220,9 @@ pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
         return Ok(false);
     }
     // The checker runs these two in its own memory (`lang.md` 2.15).
-    if builtins.checker_heap == Some(id) || builtins.close_checker_heap == Some(id) {
+    if builtins.global(Known::MemoryCheckerHeap) == Some(id)
+        || builtins.global(Known::MemoryCloseCheckerHeap) == Some(id)
+    {
         return Ok(false);
     }
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
