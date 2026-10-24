@@ -2830,6 +2830,15 @@ fn inside(ctx: &mut Ctx, at: &Value) -> Elab<Inside> {
                 }
                 current = written(ctx, &base)?;
             }
+            // The array a step was taken in is a cell of another array: it
+            // holds an array of its own, and is the root (`lang.md` 2.10),
+            // as its cell is written, which the token at it names.
+            Some(Step::Cell { .. }) if steps > 0 => {
+                if let Some((cell, _)) = crate::address::equated(ctx, &current)? {
+                    current = cell;
+                }
+                break;
+            }
             Some(Step::Cell { base, index }) => {
                 start = sum(ctx, &index, &start)?;
                 current = written(ctx, &base)?;
@@ -2970,7 +2979,17 @@ pub fn array_move(
         let (Some(cell), Some(address)) = (args.first(), args.get(1)) else {
             continue;
         };
-        let place = inside(ctx, address)?;
+        // A token at the array asked into is the whole of it, though that
+        // array is itself a cell of another (`lang.md` 2.10).
+        let place = match crate::call::converts_as_is(ctx, &written(ctx, address)?, &asked.root)? {
+            true => Inside {
+                root: asked.root.clone(),
+                start: Value::Nat(0u32.into()),
+                count: None,
+                steps: 0,
+            },
+            false => inside(ctx, address)?,
+        };
         if !crate::call::converts_as_is(ctx, &place.root, &asked.root)? {
             continue;
         }
@@ -3025,6 +3044,9 @@ pub fn array_move(
                         at_cell,
                         vec![elem, cells, asked.root.clone(), asked.start.clone()],
                     )?;
+                    if let Some(open) = opened_first(ctx, token, origin)? {
+                        return Ok(Some(open));
+                    }
                     return Ok(Some(Kind::CutCell {
                         token: Token::of(token),
                         index: relative,
@@ -3046,6 +3068,9 @@ pub fn array_move(
                 if starts && proved(ctx, &same_end, origin)? {
                     return Ok(None);
                 }
+                if let Some(open) = opened_first(ctx, token, origin)? {
+                    return Ok(Some(open));
+                }
                 return Ok(Some(Kind::CutRange {
                     token: Token::of(token),
                     at: match starts {
@@ -3058,6 +3083,27 @@ pub fn array_move(
     }
     // No one token covers what is asked: the pieces are mended first.
     mend_above(ctx, taken, former, &pieces, at)
+}
+
+/// The move before a cut by cell or by range of an access whose content is
+/// no list of contents yet, a cell of an array of arrays that holds
+/// `content_at(cells, i)`: the content is opened to `.Init` first, as a
+/// read inside it opens it (`lang.md` 4.6). `None` where nothing is to open.
+fn opened_first(ctx: &mut Ctx, token: &Unused, origin: Origin) -> Elab<Option<Kind>> {
+    if block_in(ctx, &token.ty)?.is_some() {
+        return Ok(None);
+    }
+    let Some((Taken::Access, args)) = Taken::of_type(ctx, &token.ty)? else {
+        return Ok(None);
+    };
+    let (Some(cell), Some(content)) = (args.first(), args.get(2)) else {
+        return Ok(None);
+    };
+    Ok(
+        crate::memory::opening(ctx, cell, content, origin)?.map(|_| Kind::OpenContent {
+            token: Token::of(token),
+        }),
+    )
 }
 
 /// The mend that answers a request at `at` that no token in scope covers:
@@ -4319,9 +4365,52 @@ fn restore(
             ..made.clone()
         })));
     }
+    // The cell holds an array whose access was cut: its pieces are mended
+    // first, at the address they name it by (`lang.md` 2.10 and 4.6).
+    if let Some(array) = array_cut_at(ctx, taken, (&cell_at, &cell_ty), origin)? {
+        return Err(ElabError::Move(Box::new(Move {
+            kind: Kind::MendArray { taken, at: array },
+            ..made.clone()
+        })));
+    }
     cell_in_the_array(ctx, made, &cell_at, &mut |ctx| {
         cell_as_array(ctx, made, (at, &at_ty), cell, globals, expected, &mut *then)
     })
+}
+
+/// The array in the cell at `cell_at`, as the pieces cut from it name it,
+/// where a token in scope is a cell or a range of it: by conversion, or by
+/// a proof that the two addresses are one.
+fn array_cut_at(
+    ctx: &mut Ctx,
+    taken: Taken,
+    (cell_at, cell_ty): (&Value, &Value),
+    origin: Origin,
+) -> Elab<Option<Value>> {
+    let Some(former) = taken.former(ctx) else {
+        return Ok(None);
+    };
+    for token in crate::tokens::unused(ctx)? {
+        let Some(args) = arguments_of(ctx, &token.ty, former, taken.arity())? else {
+            continue;
+        };
+        let Some(address) = args.get(1) else {
+            continue;
+        };
+        let place = inside(ctx, address)?;
+        if place.steps == 0 {
+            continue;
+        }
+        if crate::call::converts_as_is(ctx, &place.root, cell_at)?
+            || matches!(
+                crate::memory::same_address(ctx, cell_at, &place.root, cell_ty, origin)?,
+                crate::memory::Same::Proved(_)
+            )
+        {
+            return Ok(Some(place.root));
+        }
+    }
+    Ok(None)
 }
 
 /// The mend by field of the record in the cell at `cell_at`, where it was

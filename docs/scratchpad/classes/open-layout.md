@@ -135,6 +135,22 @@ Plan, each step green alone (T1, then T2 before a feed):
    not-found branch for `piece` and `as_they_are`, the `Device` mend by
    the same walk.
 4. One test of "a token at this address" (today seven), with one gate.
+   Step 1 is 1faa69ab (`address.rs`; T1 green over lus_elab and work).
+   Step 2 in the working tree: the one outward walk in `pieces`;
+   `inside` stops where a cell's base is a cell, and names that cell as
+   its equation writes it; a token at the array asked into is the whole of
+   it (`array_move`); a cut by cell or range opens a content that is no
+   list of contents yet first (`opened_first`); `restore` mends the cut
+   array a cell holds first (`array_cut_at`); `same_address` says two
+   addresses apart where their paths part (`apart_by_path`).
+   - `at[1][0].ref` on a parameter array of arrays now passes; so do
+     :27, :28 and model's branch read.
+   - messages' key case `pair.rest[1][0].ref` reaches a `debug_assert!` in
+     holes.rs (`mentioned`: "the locals a term mentions are not the ones
+     each read finds"): to its owner, with a repro once step 2 lands.
+   - messages' local case `r[2][1].b.ref` and the rest passes every
+     statement, then states 24 facts of two tokens and stops at LUS9002
+     (too deep or too many calls): a limit, to look at after step 2.
 5. `gives_back` keyed by the kind of use, not its text (messages):
    FREEZE, as_bytes, as_value, CASE and the pair facts give nothing back.
 
