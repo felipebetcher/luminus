@@ -973,14 +973,14 @@ wherever `whole(layout(T))` is `.No`: a part erased or tracked, the
 address of code, cells of no size, several constructors with no tag.
 
 The backend lays out each type it compiles by its own rule
-(`lus_backend::lower::leaves`, `layout`). `lus_cli::layouts` holds that
-against `layout(T)` as the kernel computes it: the size, the alignment, the
-offset and the size of each leaf, and of a type of several constructors
-where its fields start and which constructor of one word holds the address.
-A build goes on only where the two agree. A type at which `layout` is
-stuck is not compared: no proof reads a number of it. A test holds the
-checker's layout against the kernel's, over the types of `std/` and
-`examples/` that take no argument, at least 40 of them.
+(`lus_backend::lower::leaves`, `lus_backend::layout`). `lus_cli::layouts`
+holds that against `layout(T)` as the kernel computes it: the size, the
+alignment, the offset and the size of each leaf, and of a type of several
+constructors where its fields start and which constructor of one word holds
+the address. A build goes on only where the two agree. A type at which
+`layout` is stuck is not compared: no proof reads a number of it. A test
+holds the checker's layout against the kernel's, over the types of `std/`
+and `examples/` that take no argument, at least 40 of them.
 
 ### 4.4 What the kernel trusts
 
