@@ -507,13 +507,14 @@ table! {
     /// keys it takes the width first (`lang.md` 2.11).
     MachineNat: "machine" "nat" Global;
     ///
-    /// `nat_inj` of `machine.lus`, which reads an equality of two `u64` from
-    /// the equality of their numbers: what `Not(Eq(u64, a, b))` means to
-    /// decided arithmetic (`lang.md` 3.1).
+    /// `nat_inj` of `machine.lus`, a lemma that reads an equality of two
+    /// `u64` from the equality of their numbers: what `Not(Eq(u64, a, b))`
+    /// means to decided arithmetic (`lang.md` 3.1).
     MachineNatInj: "machine" "nat_inj" Global;
     ///
-    /// `int_inj` of `machine.lus`, the same for two integers of a signed
-    /// type, from the equality of their values as `Int`.
+    /// `int_inj` of `machine.lus`, the same for two integers of one type of
+    /// either sign, from the equality of their values as `Int`. It takes the
+    /// sign and the width before them, and a signed type cites it.
     MachineIntInj: "machine" "int_inj" Global;
     ///
     /// `int` of `machine.lus`, the value of an integer of either sign as an

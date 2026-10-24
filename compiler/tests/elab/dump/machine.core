@@ -41,22 +41,24 @@ range_low = function (sign: Sign, width: Width) { match sign as _ return Int { U
 range_high erased : function (sign: Sign, width: Width) -> Int
 roles range_high(sign positional, width positional)
 range_high = function (sign: Sign, width: Width) { match sign as _ return Int { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => NonNeg(pow2(bits(width))), Signed with (_: 0 Eq(Sign, sign, Signed)) => int_high(width), }; }
-extern nat_bound erased : function (width: Width, x: Integer(Unsigned, width)) -> Lt(nat(width, x), pow2(bits(width)))
+extern int_range_low erased : function (sign: Sign, width: Width, x: Integer(sign, width)) -> IntLe(range_low(sign, width), int(sign, width, x))
+roles int_range_low(sign implicit, width implicit, x positional)
+extern int_range_high erased : function (sign: Sign, width: Width, x: Integer(sign, width)) -> IntLt(int(sign, width, x), range_high(sign, width))
+roles int_range_high(sign implicit, width implicit, x positional)
+extern int_inj erased : function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width), same: Eq(Int, int(sign, width, a), int(sign, width, b))) -> Eq(Integer(sign, width), a, b)
+roles int_inj(sign implicit, width implicit, a implicit, b implicit, same positional)
+succ_of_add_one erased : function (n: Nat) -> Eq(Nat, add(n, 1), Succ(n))
+roles succ_of_add_one(n implicit)
+succ_of_add_one = function (n: Nat) { match n as _ return Eq(Nat, add(n, 1), Succ(n)) { Zero with (_: 0 Eq(Nat, n, Zero)) => Refl(Nat, 1), Succ(m) with (_: 0 Eq(Nat, n, Succ(m))) => cong(Nat, Nat, function (x: Nat) { Succ(x); }, add(m, 1), Succ(m), succ_of_add_one(m)), }; }
+nat_bound erased : function (width: Width, x: Integer(Unsigned, width)) -> Lt(nat(width, x), pow2(bits(width)))
 roles nat_bound(width implicit, x positional)
-extern int_bound_low erased : function (width: Width, x: Integer(Signed, width)) -> IntLe(int_low(width), int(Signed, width, x))
-roles int_bound_low(width implicit, x positional)
-extern int_bound_high erased : function (width: Width, x: Integer(Signed, width)) -> IntLt(int(Signed, width, x), int_high(width))
-roles int_bound_high(width implicit, x positional)
-extern nat_inj erased : function (width: Width, a: Integer(Unsigned, width), b: Integer(Unsigned, width), same: Eq(Nat, nat(width, a), nat(width, b))) -> Eq(Integer(Unsigned, width), a, b)
+nat_bound = function (width: Width, x: Integer(Unsigned, width)) { { below: IntLt(NonNeg(nat(width, x)), NonNeg(pow2(bits(width)))) = cast(Int, int(Unsigned, width, x), NonNeg(nat(width, x)), function (x'1: Int) { IntLt(x'1, NonNeg(pow2(bits(width)))); }, int_range_high(Unsigned, width, x), int_nat(width, x)); cast(Nat, add(nat(width, x), 1), Succ(nat(width, x)), function (x'1: Nat) { Le(x'1, pow2(bits(width))); }, below, succ_of_add_one(nat(width, x))); }; }
+nat_inj erased : function (width: Width, a: Integer(Unsigned, width), b: Integer(Unsigned, width), same: Eq(Nat, nat(width, a), nat(width, b))) -> Eq(Integer(Unsigned, width), a, b)
 roles nat_inj(width implicit, a implicit, b implicit, same positional)
-extern int_inj erased : function (width: Width, a: Integer(Signed, width), b: Integer(Signed, width), same: Eq(Int, int(Signed, width, a), int(Signed, width, b))) -> Eq(Integer(Signed, width), a, b)
-roles int_inj(width implicit, a implicit, b implicit, same positional)
+nat_inj = function (width: Width, a: Integer(Unsigned, width), b: Integer(Unsigned, width), same: Eq(Nat, nat(width, a), nat(width, b))) { int_inj(Unsigned, width, a, b, trans(Int, int(Unsigned, width, a), NonNeg(nat(width, b)), int(Unsigned, width, b), trans(Int, int(Unsigned, width, a), NonNeg(nat(width, a)), NonNeg(nat(width, b)), int_nat(width, a), cong(Nat, Int, function (x: Nat) { NonNeg(x); }, nat(width, a), nat(width, b), same)), sym(Int, int(Unsigned, width, b), NonNeg(nat(width, b)), int_nat(width, b)))); }
 nonneg_inj erased : function (x: Nat, y: Nat, same: Eq(Int, NonNeg(x), NonNeg(y))) -> Eq(Nat, x, y)
 roles nonneg_inj(x implicit, y implicit, same positional)
 nonneg_inj = function (x: Nat, y: Nat, same: Eq(Int, NonNeg(x), NonNeg(y))) { cong(Int, Nat, function (x'1: Int) { magnitude(x'1); }, NonNeg(x), NonNeg(y), same); }
-integer_inj erased : function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width), same: Eq(Int, int(sign, width, a), int(sign, width, b))) -> Eq(Integer(sign, width), a, b)
-roles integer_inj(sign implicit, width implicit, a implicit, b implicit, same positional)
-integer_inj = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width), same: Eq(Int, int(sign, width, a), int(sign, width, b))) { match sign as _ return Eq(Integer(sign, width), a, b) { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => { numbers: Eq(Int, NonNeg(nat(width, a)), NonNeg(nat(width, b))) = trans(Int, NonNeg(nat(width, a)), int(sign, width, b), NonNeg(nat(width, b)), trans(Int, NonNeg(nat(width, a)), int(Unsigned, width, a), int(sign, width, b), sym(Int, int(Unsigned, width, a), NonNeg(nat(width, a)), int_nat(width, a)), same), int_nat(width, b)); nat_inj(width, a, b, nonneg_inj(nat(width, a), nat(width, b), numbers)); }, Signed with (_: 0 Eq(Sign, sign, Signed)) => int_inj(width, a, b, same), }; }
 pattern erased : function (sign: Sign, width: Width, x: Integer(sign, width)) -> Nat
 roles pattern(sign implicit, width implicit, x positional)
 pattern = function (sign: Sign, width: Width, x: Integer(sign, width)) { match sign as _ return Nat { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => nat(width, x), Signed with (_: 0 Eq(Sign, sign, Signed)) => int_mod(int(Signed, width, x), pow2(bits(width))), }; }

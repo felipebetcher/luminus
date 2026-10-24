@@ -3399,10 +3399,10 @@ impl Decide<'_> {
     /// differ has nothing to show that it ends. Between two values of a
     /// signed type it is `int(a)` and `int(b)` that differ.
     ///
-    /// `nat_inj` of `machine.lus` is the assumption behind it, so each fact
-    /// carries the term `function (p) { d(nat_inj(a, b, p)); }`, which proves
-    /// what the fact states and names the assumption it rests on. On a
-    /// signed type the assumption is `int_inj`.
+    /// `int_inj` of `machine.lus` is the assumption behind it, so each fact
+    /// carries the term `function (p) { d(int_inj(a, b, p)); }`, which proves
+    /// what the fact states and names the assumption it rests on. On an
+    /// unsigned type it cites `nat_inj`, the lemma of `int_inj` over `nat`.
     fn numbers_that_differ(
         &self,
         cx: &mut Cx,
@@ -3445,7 +3445,7 @@ impl Decide<'_> {
                         (found.int_of, found.int, eq),
                         vec![found.sign, found.width],
                         found.int_inj,
-                        vec![found.width],
+                        vec![found.sign, found.width],
                     ),
                     None => continue,
                 },
@@ -3459,7 +3459,7 @@ impl Decide<'_> {
             // is index zero there.
             let p = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
             // `nat_inj` takes what `nat` takes before the two integers, and
-            // `int_inj` the width.
+            // `int_inj` what `int` takes: the sign and the width.
             let mut given = key_terms(cx, &inj_keys);
             given.extend([a, b, p]);
             let args = cx.store_mut().add_terms(&given);
@@ -5185,8 +5185,7 @@ struct Signed {
     int_inj: GlobalId,
     /// `.Signed`, the first key `int` takes before the value.
     sign: CtorId,
-    /// The width of the type: the second key of `int`, and what `int_inj`
-    /// takes.
+    /// The width of the type: the second key of `int`, and of `int_inj`.
     width: CtorId,
 }
 

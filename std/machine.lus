@@ -102,58 +102,62 @@ pub range_high = function (sign: Sign, width: Width) -> Int {
     }
 };
 
-// The bounds of each type. pow2 at a closed width is a closed number, and
-// decided arithmetic assumes these of every nat(x) and int(x) it meets
+// The bounds of each type, at either sign. pow2 at a closed width is a closed
+// number, and decided arithmetic assumes these of every int(x) it meets
 // (lang.md 3.1).
-pub extern nat_bound: function (width: Width, x: Integer(.Unsigned, width))
-    -> Lt(nat(x), pow2(bits(width)));
+pub extern int_range_low: function (sign: Sign, width: Width, x: Integer(sign, width))
+    -> IntLe(range_low(sign, width), int(x));
 
-pub extern int_bound_low: function (width: Width, x: Integer(.Signed, width))
-    -> IntLe(int_low(width), int(x));
-
-pub extern int_bound_high: function (width: Width, x: Integer(.Signed, width))
-    -> IntLt(int(x), int_high(width));
+pub extern int_range_high: function (sign: Sign, width: Width, x: Integer(sign, width))
+    -> IntLt(int(x), range_high(sign, width));
 
 // Two integers of one type with the same value are the same integer. With it
 // the `.No` branch of `==` is a fact about numbers: a hole reads Not(Eq(a, b))
 // as "the values differ" (lang.md 3.1). Without it a loop that runs while
 // index != count has nothing to show that it ends.
-pub extern nat_inj: function (
-    width: Width,
-    a: Integer(.Unsigned, width),
-    b: Integer(.Unsigned, width),
-    same: Eq(nat(a), nat(b)),
-) -> Eq(a, b);
-
 pub extern int_inj: function (
-    width: Width,
-    a: Integer(.Signed, width),
-    b: Integer(.Signed, width),
-    same: Eq(int(a), int(b)),
-) -> Eq(a, b);
-
-// An Int at least zero is one Nat: two that are equal are of equal numbers.
-pub nonneg_inj = function (x: Nat, y: Nat, same: Eq(Int.NonNeg(x), Int.NonNeg(y))) -> Eq(x, y) {
-    cong(function (v) { magnitude(v) }, same)
-};
-
-// The same as int_inj on a type of either sign. On an unsigned type it is
-// proved: int(x) is .NonNeg(nat(x)) there, so two equal values are of equal
-// numbers, and nat_inj ends it.
-pub integer_inj = function (
     sign: Sign,
     width: Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
     same: Eq(int(a), int(b)),
-) -> Eq(a, b) {
-    match sign {
-        .Unsigned {
-            numbers = trans(trans(sym(int_nat(a)), same), int_nat(b));
-            nat_inj(nonneg_inj(numbers))
-        }
-        .Signed { int_inj(same) }
+) -> Eq(a, b);
+
+// One more than n is its successor: `add` counts down its first operand.
+succ_of_add_one = function (n: Nat) -> Eq(add(n, 1), Nat.Succ(n)) {
+    match n {
+        .Zero { .Refl }
+        .Succ(m) { cong(function (k) { Nat.Succ(k) }, self(n = m)) }
     }
+};
+
+// The bound of an unsigned type, which decided arithmetic reads off nat(x)
+// (lang.md 3.1): int_range_high read through int_nat, a term with no hole, so
+// that no goal of 3.1 stands under the bound it states.
+pub nat_bound = function (width: Width, x: Integer(.Unsigned, width))
+    -> Lt(nat(x), pow2(bits(width))) {
+    below = cast(
+        value = int_range_high(x),
+        Family = function (v) { IntLt(v, .NonNeg(pow2(bits(width)))) },
+        eq = int_nat(x),
+    );
+    cast(value = below, Family = function (k) { Le(k, pow2(bits(width))) }, eq = succ_of_add_one(n = nat(x)))
+};
+
+// int_inj over nat on an unsigned type: two equal numbers are two equal
+// values, by int_nat.
+pub nat_inj = function (
+    width: Width,
+    a: Integer(.Unsigned, width),
+    b: Integer(.Unsigned, width),
+    same: Eq(nat(a), nat(b)),
+) -> Eq(a, b) {
+    int_inj(trans(trans(int_nat(a), cong(function (n) { Int.NonNeg(n) }, same)), sym(int_nat(b))))
+};
+
+// An Int at least zero is one Nat: two that are equal are of equal numbers.
+pub nonneg_inj = function (x: Nat, y: Nat, same: Eq(Int.NonNeg(x), Int.NonNeg(y))) -> Eq(x, y) {
+    cong(function (v) { magnitude(v) }, same)
 };
 
 // The bits of an integer as a number below pow2 of its width: its value on an

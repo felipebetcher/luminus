@@ -188,13 +188,13 @@ module std.machine
   item pub int_high def after 16
   item pub range_low def after 17
   item pub range_high def after 18
-  item pub nat_bound extern after 19
-  item pub int_bound_low extern after 20
-  item pub int_bound_high extern after 21
-  item pub nat_inj extern after 22
-  item pub int_inj extern after 23
-  item pub nonneg_inj def after 24
-  item pub integer_inj def after 25
+  item pub int_range_low extern after 19
+  item pub int_range_high extern after 20
+  item pub int_inj extern after 21
+  item succ_of_add_one def after 22
+  item pub nat_bound def after 23
+  item pub nat_inj def after 24
+  item pub nonneg_inj def after 25
   item pub pattern def after 26
   item pub Arith def after 27
   item pub nat_op def after 28

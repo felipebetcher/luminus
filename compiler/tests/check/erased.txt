@@ -159,6 +159,7 @@ std/prelude.lus
   mend_update: erased
   mend_update_after: erased
   update_same: erased
+  update_update: erased
   array_eq: erased
 std/machine.lus
   Sign: erased
@@ -180,13 +181,13 @@ std/machine.lus
   int_high: erased
   range_low: erased
   range_high: erased
-  nat_bound: erased
-  int_bound_low: erased
-  int_bound_high: erased
-  nat_inj: erased
+  int_range_low: erased
+  int_range_high: erased
   int_inj: erased
+  succ_of_add_one: erased
+  nat_bound: erased
+  nat_inj: erased
   nonneg_inj: erased
-  integer_inj: erased
   pattern: erased
   Arith: erased
   nat_op: erased

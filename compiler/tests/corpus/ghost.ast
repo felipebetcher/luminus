@@ -5187,7 +5187,7 @@
                   (block
                     (tail
                       (call
-                        (name integer_inj)
+                        (name int_inj)
                         (arg
                           (call
                             (name int_inj_positive)

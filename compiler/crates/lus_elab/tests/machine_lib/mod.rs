@@ -113,9 +113,10 @@ pub extern nat_inj: function (
     same: Eq(nat(a), nat(b)),
 ) -> Eq(a, b);
 pub extern int_inj: function (
+    sign: Sign,
     width: Width,
-    a: Integer(.Signed, width),
-    b: Integer(.Signed, width),
+    a: Integer(sign, width),
+    b: Integer(sign, width),
     same: Eq(int(a), int(b)),
 ) -> Eq(a, b);
 pub int_low = function (width: Width) -> Int { int_diff(.Zero, pow2(sub(bits(width), 1))) };
