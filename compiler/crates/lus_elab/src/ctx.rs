@@ -185,6 +185,9 @@ pub struct SelfLoopData {
     /// key and a type keep it at every call of a function the checker
     /// gives a fuel (`lang.md` 2.15).
     pub entry: Vec<Value>,
+    /// The name a forward declaration gave a labelled function, which
+    /// stands for it inside its own cycle as the label does (`lang.md` 2.2).
+    pub forward: Option<Symbol>,
 }
 
 impl LocalKind {
@@ -2377,7 +2380,10 @@ impl<'s> Ctx<'s> {
     /// The innermost local of that name, so that a rebind hides the one before
     /// it.
     pub fn lookup_local(&self, sym: Symbol) -> Option<usize> {
-        self.locals.iter().rposition(|local| local.sym == Some(sym))
+        self.locals.iter().rposition(|local| {
+            local.sym == Some(sym)
+                || matches!(&local.kind, LocalKind::SelfLoop(data) if data.forward == Some(sym))
+        })
     }
 
     /// The local `self` stands for: the innermost function or `loop` in scope,
