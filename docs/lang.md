@@ -5412,6 +5412,8 @@ closure over the `Eq` hypotheses in scope. They come from where the ones of 3.1
 do: erased variables, the facts `_` kept, erased fields of records in scope,
 equations left by operators, the facts the checker states of the tokens in
 scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
+A lemma is no hypothesis: what it states is one only where the program calls
+it, and the closure instantiates no lemma on the terms of the goal.
 
 - Both sides and every hypothesis are first brought to normal form by
   computation. Computation includes the externs of `machine.lus` on literals
