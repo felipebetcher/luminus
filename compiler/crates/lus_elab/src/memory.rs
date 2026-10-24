@@ -1566,7 +1566,8 @@ fn materialized(
         return then(ctx, place);
     }
     let Some(expected) = front else {
-        return Err(element_where_nothing_is_bound(ctx, ctx.loc(origin)));
+        let place = erased_element(ctx, &place, number, origin)?;
+        return then(ctx, place);
     };
     let index = ctx
         .cx()
@@ -1616,20 +1617,57 @@ fn materialized(
     )
 }
 
-/// The address of an element where nothing binds the call of `index` that
-/// makes it. In code a statement binds it in front (`lang.md` 2.7), so only
-/// an erased position gets here. There `index(at = x.ref, i).cell` would
-/// stand with no binding to put its `same` in scope, and the access to a
-/// cell is at `at_cell(at, i)` (`lang.md` 2.10): which of the two the
-/// address is there is not built.
-fn element_where_nothing_is_bound(ctx: &Ctx, loc: Loc) -> ElabError {
+/// The address of an element where nothing binds a call of `index`: in an
+/// erased position, `buf[i].ref` in a type. It is `at_cell(at, nat(i))`,
+/// the name a cut gives the cell (`lang.md` 2.10), so a token is found at it
+/// as at any cell. The bound `x[i].ref` owes is decided here (`lang.md`
+/// 3.1); `at_cell` takes no proof, so the term keeps none. In code a
+/// statement binds `index` in front (`lang.md` 2.7), so code never gets
+/// here.
+fn erased_element(ctx: &mut Ctx, place: &Place, number: TermId, origin: Origin) -> Elab<Place> {
     if ctx.position() != Position::Erased {
-        return ElabError::Core(CoreError::Malformed);
+        return Err(ElabError::Core(CoreError::Malformed));
     }
-    ElabError::not_built_yet(
-        loc,
-        "the address of an element in an erased position: name it with `memory.at_cell`",
-    )
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(at_cell), Some(lt)) = (builtins.at_cell, builtins.lt) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let Some(array) = pointee(ctx, &place.at_ty)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let Value::Array(parts) = ctx.force(&array)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let word = index_type(ctx)?;
+    let index = ctx.eval(number)?;
+    let Some(index) = lus_core::integer::nat_of(ctx.cx(), &word, &index, 0)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let goal = applied(ctx, lt, vec![index.clone(), parts.1.clone()])?;
+    match ctx.ask(&goal, origin)? {
+        Asked::Proved(_) => {}
+        Asked::Waits(_) => {
+            ctx.hole(&goal, origin)?;
+        }
+        Asked::Refuted(error) => {
+            let loc = ctx.loc(origin);
+            return Err(ElabError::of(crate::holes::diagnostic(loc, &error)));
+        }
+    }
+    let at = ctx.eval(place.at)?;
+    let made = applied(
+        ctx,
+        at_cell,
+        vec![parts.0.clone(), parts.1.clone(), at, index],
+    )?;
+    Ok(Place {
+        at: ctx.quote(&made)?,
+        at_ty: ref_of(ctx, place.cell.clone())?,
+        cell: place.cell.clone(),
+        index: None,
+        text: place.text.clone(),
+        of_field: false,
+    })
 }
 
 /// The element of an array inside a top-level address at a closed index
@@ -3363,17 +3401,18 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
 
 /// The address of the place `inner` names, where nothing is bound.
 fn address_of_place(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Value)> {
+    let origin = ctx.origin_of_expr(expr);
     let mut found = None;
     let term = with_place(ctx, inner, None, &mut |ctx, place| {
         // An element at a closed index inside static memory has an address
         // that nothing binds (`lang.md` 2.15).
         let place = match place.index {
-            Some(number) => static_element(ctx, &place, number)?.unwrap_or(place),
+            Some(number) => match static_element(ctx, &place, number)? {
+                Some(place) => place,
+                None => erased_element(ctx, &place, number, origin)?,
+            },
             None => place,
         };
-        if place.index.is_some() {
-            return Err(element_where_nothing_is_bound(ctx, ctx.expr_loc(expr)));
-        }
         field_has_a_cell(ctx, expr, &place)?;
         found = Some(place.at_ty.clone());
         Ok(place.at)

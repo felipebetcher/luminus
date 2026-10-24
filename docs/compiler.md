@@ -757,9 +757,6 @@ a rule of the language.
 
 **What is LUS9001 today.** In the elaborator:
 
-- the address of an element in an erased position, `buf[i].ref` in a type,
-  but at a closed index inside static memory. The fix is to name it with
-  `memory.at_cell`;
 - a loop inside an expression that gives back a token, or that changes a
   local the block reads after;
 - a change to an outer local made in a branch, when the block reads the

@@ -2525,7 +2525,11 @@ A path that ends in a cell is read where a value is expected, and written by
 `mut path = e;` (section 2.7). In an erased position a path goes through no
 `Ref`: the address says nothing of what its cell holds, and the content is
 named through the access, `held.len`. A path that only computes an address,
-`held.buf[index].ref`, stands there as any term does.
+`held.buf[index].ref`, stands there as any term does. Nothing runs there, so
+no `index` is called: the address of an element is `at_cell(at, nat(i))`, the
+name a cut gives the cell (section 4.6), and the bound that `x[i].ref` owes is
+decided there. `held.buf[index].ref` there is `at_cell(held.buf,
+nat(index))`.
 
 A field path on a module is section 2.9.
 
@@ -2989,7 +2993,8 @@ cell of `T` there may end above `2^64`, and the address of a field of it would
 be zero. The checker states the laws where it cuts an
 access (section 4.6), and 3.2 reads them where it compares two addresses.
 
-`x[i].ref` is `index(at = x.ref, i).cell`. An access to an array is cut at an
+`x[i].ref` is `index(at = x.ref, i).cell` where it runs, and `at_cell(x.ref,
+nat(i))` in an erased position (above). An access to an array is cut at an
 index into the accesses to two ranges, and the access to one cell of it is
 taken as an access to a cell, at `at_cell(at, i)`. The pieces are mended into
 the access they were cut from. The checker cuts and mends where a range or a
