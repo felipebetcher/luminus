@@ -1826,7 +1826,9 @@ a branch in one of two ways: as a token of the scope outside the branch, one
 whose type names only what is in scope where the `match` starts, or in the
 value of the branch. The first branch that falls through gives the tokens
 the others have to leave: at the end of every other branch each of them is
-asked, as a call asks a found binder (section 4.6). A `match` whose every
+asked, as a call asks a found binder (section 4.6). A token of the scope
+outside the branch that is still at its own path there, unused, is that
+token: another of its type in scope does not stand for it. A `match` whose every
 branch never returns agrees with any tokens, as a `match` with no branches does: it never returns itself,
 control never gets past it, and the tokens its branches took are owed to no
 one. A token that one branch leaves and another does not is LUS4023. Where the branches leave an access
@@ -6834,9 +6836,18 @@ or at a cell of that token cuts it.
   half of what is left each, in the order of the call, and the last takes
   what is left: two take a half each, and three take `1/2`, `1/4` and
   `1/4`.
+- One access answers the requests at its address and those at a step below
+  it, cut down (below). So a request of an open part at a field and one at
+  the whole record, in one call, take a half each: the access is split, the
+  request at the record takes one half whole, and the field is cut from the
+  other, whatever the order of the binders. A request at a step below waits
+  for the one above it. A piece in scope that is at the address of the
+  request below, or above it and below the other, answers that request, and
+  it takes no share of the token above.
 - Parts of one address in scope are joined when more is asked than one of
   them has. Pieces cut from a part are a part too: they are mended into it
-  first (below), and then joined.
+  first (below), and then joined. The end of the cell of a local asks
+  part 1 the same way (section 2.10).
 - An access is split by part only when every token that its content holds
   has a part: the split asks `Splits(T)` (section 3.7). An access inside
   the content is split with it, so it has to split too: an `Access` to a
@@ -9153,7 +9164,11 @@ definition and every tracked function. After that:
   together have more than 4096 leaves is held whole too: its value is the
   address of a block laid out as its struct, the record value makes it by a
   store of each field at its offset, and a field is read at its offset. A
-  struct that C takes or gives back holds none of these (LUS9001).
+  struct that C takes or gives back may hold any of these, and it crosses
+  as its bytes, laid out as above: the caller hands over the block of a
+  value held whole, or writes the value into a new slot of the frame, and C
+  gets a copy of those bytes. One that C gives back comes into a new slot
+  of the frame, and a value held in memory inside it is its place there.
   A copy of such a block is dropped where the two blocks can be one. A
   copy into a slot that nothing writes after it, from a block that nothing
   writes while the slot is read, makes the slot that block: a cell filled
@@ -9248,12 +9263,20 @@ definition and every tracked function. After that:
   branch on the value read right after each such instruction. The branch is
   written in assembly, so the optimizer neither drops it nor moves a store
   over it. On x86 nothing is put;
-- on arm64 a store at `.Sequential` is `stlr`, and a later store may be done
-  before it. So an instruction that stores at `.Sequential` is followed by a
-  full barrier, a `seq_cst` fence, `dmb ish`: a `store`, a `fetch_add` and a
-  `fetch_sub` at that order, and a `compare_exchange` whose success order is
-  `.Sequential`, whether it exchanged or not. On x86 such a store is an
-  exchange, and nothing is put;
+- an instruction at `.Sequential` over a `Cell` is the instruction at
+  `seq_cst`, with no barrier: it gives what `.Acquire` gives of a read and
+  what `.Release` gives of a write (section 4.10), which `seq_cst` of C11
+  gives. On arm64 it is `ldar`, `stlr`, `casal` or `ldaddal`;
+- on arm64 a write of a sequential cell is `stlr`, and a later store may be
+  done before it. So an instruction that writes a sequential cell is
+  followed by a full barrier, a `seq_cst` fence, `dmb ish`: `seq_store`,
+  `seq_fetch_add`, `seq_fetch_sub`, and `seq_compare_exchange` whether it
+  exchanged or not. On x86 such a store is an exchange, and nothing is put;
+- on arm64 a read of a sequential cell is `ldar`, and a plain load before
+  it may be done after it. So an instruction that reads a sequential cell
+  is preceded by an `acquire` fence, `dmb ishld`: `seq_load`,
+  `seq_compare_exchange`, `seq_fetch_add` and `seq_fetch_sub`. On x86 no
+  load passes a load, and nothing is put;
 - `*` values are copied bit by bit, and values of class `1` are moved. No
   reference counting, no garbage collector: if a function does not give a
   value of class `1` back, it passed it to someone who ended it;

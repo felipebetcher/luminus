@@ -1365,28 +1365,19 @@ pub(crate) fn value_first(
         let range = ctx.cx_mut().store_mut().add_terms(&terms);
         return Ok(ctx.add(Term::Tuple(tuple_ty, range), origin));
     }
-    // The other fields and the type are read again under the local, which
-    // their values give by level.
-    let whole = ctx.eval(tuple_ty)?;
-    let mut values = Vec::with_capacity(rest.len());
-    for term in rest {
-        values.push(ctx.eval(*term)?);
-    }
+    // The other fields and the type move under the local as they are
+    // written: quoting them again would write each local a binding defines
+    // as its definition, which would then run where the program reads the
+    // local.
     let ty = ctx.quote(value_ty)?;
-    let locals = ctx.locals_len();
-    ctx.push_bound(None, crate::content::HIDDEN, value_ty.clone(), None);
-    let made = (|| -> Elab<TermId> {
-        let mut terms = Vec::with_capacity(values.len() + 1);
-        terms.push(ctx.add(Term::Var(lus_core::ids::Ix(0)), origin));
-        for value in &values {
-            terms.push(ctx.quote(value)?);
-        }
-        let tuple_ty = ctx.quote(&whole)?;
-        let range = ctx.cx_mut().store_mut().add_terms(&terms);
-        Ok(ctx.add(Term::Tuple(tuple_ty, range), origin))
-    })();
-    ctx.truncate_locals(locals);
-    let body = made?;
+    let mut terms = Vec::with_capacity(rest.len() + 1);
+    terms.push(ctx.add(Term::Var(lus_core::ids::Ix(0)), origin));
+    for term in rest {
+        terms.push(lus_core::weaken::weaken(ctx.cx_mut(), *term, 1)?);
+    }
+    let tuple_ty = lus_core::weaken::weaken(ctx.cx_mut(), tuple_ty, 1)?;
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    let body = ctx.add(Term::Tuple(tuple_ty, range), origin);
     let id = ctx.cx_mut().store_mut().add_let(LetData {
         name: crate::content::HIDDEN,
         ty,

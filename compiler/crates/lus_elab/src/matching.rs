@@ -2826,9 +2826,13 @@ fn branch_body(
             // The body of a branch is a hoist point. A body that is a block is
             // a hoist point at each of its statements, and `hoist` stops at
             // the nearer point, so wrapping it again finds nothing.
+            // Where the branches leave a tuple, what is bound in front of
+            // the body wraps that tuple, and an operator of two literals is
+            // still of the type of the value (`lang.md` 2.7, 2.12).
+            let made = crate::block::made_type(ctx, expr, expected)?;
             let mut body = |ctx: &mut Ctx| check(ctx, expr, expected);
             let mut hoisted =
-                |ctx: &mut Ctx| hoist::tail_point(ctx, expr, Some(expected), &mut body);
+                |ctx: &mut Ctx| hoist::tail_point_of(ctx, expr, (Some(&made), expected), &mut body);
             let origin = ctx.origin_of_expr(expr);
             let nodes = [lus_syntax::ast::NodeId::Expr(expr)];
             crate::memory::with_cells(ctx, first, &nodes, expr, origin, &mut hoisted)
