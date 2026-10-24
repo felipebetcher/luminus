@@ -20,61 +20,55 @@ b0():
     v7 = const 0
     v8 = const 1
     v9 = int addnuw i64 v6, v8
-    v10 = const 2
-    v11 = const 1
-    v12 = int addnuw i64 v6, v11
-    v13 = compare eq i64 v10, v12 : Dec
-    switch v13 { Yes => b1, No => b2 }
+    v10 = const 1
+    v11 = int addnuw i64 v6, v10
+    v12 = compare eq i64 v9, v11 : Dec
+    switch v12 { Yes => b1, No => b2 }
 b1():
-    v14 = string s0
-    v15 = callsymbol puts(v14)
+    v13 = string s0
+    v14 = callsymbol puts(v13)
     jump b3()
 b2():
-    v16 = string s1
-    v17 = callsymbol puts(v16)
+    v15 = string s1
+    v16 = callsymbol puts(v15)
     jump b3()
 b3():
-    v18 = const 2
-    v19 = int addnuw i64 v6, v18
-    v20 = const 3
-    v21 = const 3
-    v22 = const 2
-    v23 = int addnuw i64 v6, v22
-    v24 = compare eq i64 v21, v23 : Dec
-    switch v24 { Yes => b4, No => b5 }
+    v17 = const 2
+    v18 = int addnuw i64 v6, v17
+    v19 = const 2
+    v20 = int addnuw i64 v6, v19
+    v21 = compare eq i64 v18, v20 : Dec
+    switch v21 { Yes => b4, No => b5 }
 b4():
-    v25 = string s2
-    v26 = callsymbol puts(v25)
+    v22 = string s2
+    v23 = callsymbol puts(v22)
     jump b6()
 b5():
-    v27 = string s3
-    v28 = callsymbol puts(v27)
+    v24 = string s3
+    v25 = callsymbol puts(v24)
     jump b6()
 b6():
-    v29 = const 1
-    v30 = compare eq i64 v6, v29 : Dec
-    switch v30 { Yes => b7, No => b8 }
+    v26 = const 1
+    v27 = compare eq i64 v6, v26 : Dec
+    switch v27 { Yes => b7, No => b8 }
 b7():
-    v31 = const 7
-    v32 = const 7
-    jump b9(v32)
+    v28 = const 7
+    jump b9(v28)
 b8():
-    v34 = const 3
-    v35 = const 3
-    jump b9(v35)
-b9(v33: i64):
-    v36 = const 7
-    v37 = const 6
-    v38 = int addnuw i64 v6, v37
-    v39 = compare eq i64 v36, v38 : Dec
-    switch v39 { Yes => b10, No => b11 }
+    v30 = const 3
+    jump b9(v30)
+b9(v29: i64):
+    v31 = const 6
+    v32 = int addnuw i64 v6, v31
+    v33 = compare eq i64 v29, v32 : Dec
+    switch v33 { Yes => b10, No => b11 }
 b10():
-    v40 = string s4
-    v41 = callsymbol puts(v40)
+    v34 = string s4
+    v35 = callsymbol puts(v34)
     jump b12()
 b11():
-    v42 = string s5
-    v43 = callsymbol puts(v42)
+    v36 = string s5
+    v37 = callsymbol puts(v36)
     jump b12()
 b12():
     return

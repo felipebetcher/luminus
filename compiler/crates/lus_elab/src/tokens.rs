@@ -379,20 +379,37 @@ fn fit_by_part(ctx: &Ctx, asked: &Value) -> bool {
             if crate::moves::parted(ctx, *id).is_some())
 }
 
-/// How many other requests of the same call ask any part of the access
-/// this one asks any part of, and are not answered yet: the requests after
-/// it, and the ones since `from` that wait. Each takes a share of what is
-/// held (`lang.md` 4.6).
-fn rivals(ctx: &mut Ctx, request: &Request, later: &[Request], from: usize) -> Elab<usize> {
+/// The other requests of the same call that ask any part of what this one
+/// asks any part of, and are not answered yet: the requests after it, and
+/// the ones since `from` that wait (`lang.md` 4.6).
+#[derive(Clone, Copy, Default)]
+struct Rivals {
+    /// How many are at its address or at a step below it. One token
+    /// answers each of them and this one, so each takes a share of what is
+    /// held.
+    share: usize,
+    /// Whether one is at a step above its address. That one takes its share
+    /// of the token first, and this one is cut from the rest.
+    above: bool,
+}
+
+/// The rivals of a request of an open part. A request of a fixed part has
+/// none: it takes exactly its part.
+fn rivals(ctx: &mut Ctx, request: &Request, later: &[Request], from: usize) -> Elab<Rivals> {
+    let mut rivals = Rivals::default();
     let Some((former, which)) = open_part(ctx, request)? else {
-        return Ok(0);
+        return Ok(rivals);
     };
     let waiting: Vec<Request> = ctx
         .waiting_requests()
         .get(from..)
         .unwrap_or_default()
         .to_vec();
-    let mut count = 0usize;
+    // An `Access` and a `Device` are cut by field, by range and by cell: a
+    // request at a step below or above another is answered by the same
+    // token, cut down or mended (`lang.md` 4.6).
+    let mine = crate::moves::at_record(ctx, &request.ty)?;
+    let mut pieces: Option<Vec<Value>> = None;
     for other in later.iter().chain(waiting.iter()) {
         if other.origin != request.origin || other.callee != request.callee {
             continue;
@@ -400,23 +417,99 @@ fn rivals(ctx: &mut Ctx, request: &Request, later: &[Request], from: usize) -> E
         let Some((theirs, others)) = open_part(ctx, other)? else {
             continue;
         };
-        if theirs != former || others.len() != which.len() {
+        if theirs != former {
             continue;
         }
-        let mut same = true;
+        let mut same = others.len() == which.len();
         for (one, other) in which.iter().zip(&others) {
             same = same && crate::call::converts_as_is(ctx, one, other)?;
         }
         if same {
-            count = count.saturating_add(1);
+            rivals.share = rivals.share.saturating_add(1);
+            continue;
+        }
+        let (Some(mine), Some(theirs)) = (&mine, crate::moves::at_record(ctx, &other.ty)?) else {
+            continue;
+        };
+        if below(ctx, &theirs.at, &mine.at)? {
+            // A piece in scope between the two addresses answers the one
+            // below, cut down where it needs: it takes no share of the
+            // token at this address.
+            let pieces = match &mut pieces {
+                Some(pieces) => pieces,
+                None => pieces.insert(pieces_below(ctx, request, &mine.at)?),
+            };
+            let mut covered = false;
+            for piece in pieces.iter() {
+                if at_or_below(ctx, &theirs.at, piece)? {
+                    covered = true;
+                    break;
+                }
+            }
+            if !covered {
+                rivals.share = rivals.share.saturating_add(1);
+            }
+        } else if below(ctx, &mine.at, &theirs.at)? {
+            rivals.above = true;
         }
     }
-    Ok(count)
+    Ok(rivals)
 }
 
-/// Asks one request of the tokens in scope. `rivals` is how many other
-/// requests of its call take a share of the access it asks.
-fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Asked> {
+/// The addresses of the tokens in scope, not used, of the former a request
+/// asks, that are at a step below `at`: the pieces of a token at `at`.
+fn pieces_below(ctx: &mut Ctx, request: &Request, at: &Value) -> Elab<Vec<Value>> {
+    let asked = ctx.force(&request.ty)?;
+    let Some(taken) = crate::moves::at_record(ctx, &asked)?.map(|one| one.taken) else {
+        return Ok(Vec::new());
+    };
+    let former = Some(former_of(&asked));
+    let scan = scan_unused(ctx, request.limit, request.after, request.fact, former)?;
+    let mut pieces = Vec::new();
+    for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
+        let Some(held) = crate::moves::at_record(ctx, &candidate.ty)? else {
+            continue;
+        };
+        if held.taken == taken && below(ctx, &held.at, at)? {
+            pieces.push(held.at);
+        }
+    }
+    Ok(pieces)
+}
+
+/// Whether the address `lower` is at a step below `upper`: one of the
+/// steps above it on its path is `upper`, by conversion (`lang.md` 4.6).
+fn below(ctx: &mut Ctx, lower: &Value, upper: &Value) -> Elab<bool> {
+    let mut at = lower.clone();
+    for _ in 0..crate::path::MAX_PATH {
+        let Some(base) = crate::moves::step_above(ctx, &at)? else {
+            return Ok(false);
+        };
+        if crate::call::converts_as_is(ctx, &base, upper)? {
+            return Ok(true);
+        }
+        at = base;
+    }
+    Ok(false)
+}
+
+/// Whether the address `lower` is `upper`, by conversion, or at a step
+/// below it.
+fn at_or_below(ctx: &mut Ctx, lower: &Value, upper: &Value) -> Elab<bool> {
+    Ok(crate::call::converts_as_is(ctx, lower, upper)? || below(ctx, lower, upper)?)
+}
+
+/// Asks one request of the tokens in scope. `rivals` are the other
+/// requests of its call that take a share of the token it asks.
+fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: Rivals) -> Elab<Asked> {
+    // A request at a step below another of its call waits for it: the one
+    // above takes its share of the token first, and this one is cut from
+    // what is left (`lang.md` 4.6). Where its statement ends it is asked
+    // whatever waits.
+    if rivals.above && pass != Pass::Last {
+        return Ok(Asked::Waits);
+    }
+    let rivals = rivals.share;
     let asked = ctx.force(&request.ty)?;
     if let Value::Flex(..) = asked {
         return match pass {
@@ -939,7 +1032,7 @@ pub fn used_by(ctx: &mut Ctx, term: TermId, at: Loc, by: &str) {
 /// known of it: it is answered, or it is the error of a request that
 /// nothing answers.
 pub fn ask_last(ctx: &mut Ctx, request: &Request) -> Elab<()> {
-    match ask(ctx, request, Pass::Last, 0)? {
+    match ask(ctx, request, Pass::Last, Rivals::default())? {
         Asked::Taken => Ok(()),
         Asked::Waits => Err(cannot_infer(ctx, request)),
     }
@@ -1690,7 +1783,7 @@ pub enum Met {
 /// the unknowns in its type that the token found fixes.
 pub fn meet(ctx: &mut Ctx, name: &str, ty: &Value, open: &[MetaId], origin: Origin) -> Elab<Met> {
     let request = request_here(ctx, name, ty, open, origin)?;
-    match ask(ctx, &request, Pass::Last, 0) {
+    match ask(ctx, &request, Pass::Last, Rivals::default()) {
         Ok(Asked::Taken) => Ok(Met::Found(request.node)),
         Ok(Asked::Waits) => Ok(Met::Gone(Vec::new())),
         Err(ElabError::Plain(diagnostic)) if diagnostic.code == codes::NO_ACCESS_HERE => {
@@ -1719,7 +1812,7 @@ pub fn meet(ctx: &mut Ctx, name: &str, ty: &Value, open: &[MetaId], origin: Orig
 /// the entry of the loop (`lang.md` 2.14).
 pub fn found(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<TermId> {
     let request = request_here(ctx, name, ty, &[], origin)?;
-    match ask(ctx, &request, Pass::Last, 0)? {
+    match ask(ctx, &request, Pass::Last, Rivals::default())? {
         Asked::Taken => Ok(request.node),
         Asked::Waits => Err(cannot_infer(ctx, &request)),
     }

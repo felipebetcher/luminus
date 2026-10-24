@@ -1,0 +1,9 @@
+Held : Type
+Held = Held
+clash : function (left: Token, right: Token) -> Empty
+roles clash(left found, right found)
+clash = function (left: Token, right: Token) { { halt(token = left): Empty = halt(left); match halt(token = left) as _ return Empty { }; }; }
+both : function (held: Held, mine: Token) -> (kept: Token)
+roles both(held found, mine found)
+both = function (held: Held, mine: Token) { match held as _ return (kept: Token) { Held(other) with (_: 0 Eq(Held, held, Held(other))) => { clash(left = other, right = mine): Empty = clash(other, mine); match clash(left = other, right = mine) as _'1 return (kept: Token) { }; }, }; }
+roles Held.Held(inner found)

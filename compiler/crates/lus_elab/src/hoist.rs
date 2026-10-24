@@ -91,6 +91,28 @@ pub fn tail_point(
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
+    tail_point_with(ctx, tail, (expected, Root::Expected), body)
+}
+
+/// The same where what `body` makes is not the value of the tail alone: the
+/// type of what it makes, and the type of the value, which an operator of
+/// two literals that is the value takes.
+pub fn tail_point_of(
+    ctx: &mut Ctx,
+    tail: ExprId,
+    (made, value): (Option<&Value>, &Value),
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    tail_point_with(ctx, tail, (made, Root::Given(value)), body)
+}
+
+/// [`tail_point`] and [`tail_point_of`].
+fn tail_point_with(
+    ctx: &mut Ctx,
+    tail: ExprId,
+    (expected, root): (Option<&Value>, Root<'_>),
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
     let mut own = tail;
     for _ in 0..lus_core::error::MAX_DEPTH {
         match ctx.expr(own) {
@@ -101,23 +123,18 @@ pub fn tail_point(
             _ => break,
         }
     }
-    point_of(
-        ctx,
-        &[tail],
-        (None, Root::Expected),
-        Some(own),
-        expected,
-        body,
-    )
+    point_of(ctx, &[tail], (None, root), Some(own), expected, body)
 }
 
 /// What gives the type of the value of a point, which an arithmetic operator
 /// that is that value, or an operand of one that is, is expected to have
 /// (`lang.md` 2.12).
 #[derive(Clone, Copy)]
-pub enum Root {
+pub enum Root<'a> {
     /// The type the point is checked against.
     Expected,
+    /// This type, where the point makes more than the value.
+    Given(&'a Value),
     /// The type a binding declares, written here.
     Declared(ExprId),
     /// Nothing: the point is a statement whose value has no type of its own.
@@ -130,7 +147,7 @@ pub enum Root {
 pub fn point_of(
     ctx: &mut Ctx,
     roots: &[ExprId],
-    (names, root): (Option<(ExprId, Ident)>, Root),
+    (names, root): (Option<(ExprId, Ident)>, Root<'_>),
     own: Option<ExprId>,
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
@@ -178,7 +195,7 @@ fn once(
     ctx: &mut Ctx,
     ast: &Ast,
     roots: &[ExprId],
-    (names, root): (Option<(ExprId, Ident)>, Root),
+    (names, root): (Option<(ExprId, Ident)>, Root<'_>),
     own: Option<ExprId>,
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
@@ -628,7 +645,7 @@ fn bindings(
     ctx: &mut Ctx,
     at: (&Ast, &[ExprId]),
     found: &[ExprId],
-    (names, root): (Option<(ExprId, Ident)>, Root),
+    (names, root): (Option<(ExprId, Ident)>, Root<'_>),
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
@@ -747,7 +764,7 @@ fn after_one(
     ctx: &mut Ctx,
     from: usize,
     (at, rest): ((&Ast, &[ExprId]), &[ExprId]),
-    (names, root): (Option<(ExprId, Ident)>, Root),
+    (names, root): (Option<(ExprId, Ident)>, Root<'_>),
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
@@ -926,7 +943,7 @@ fn one_operator(
     expr: ExprId,
     bound: Option<Ident>,
     expected: Option<&Value>,
-    (ast, roots, root): (&Ast, &[ExprId], Root),
+    (ast, roots, root): (&Ast, &[ExprId], Root<'_>),
 ) -> Elab<Binding> {
     let Expr::Binary { op, lhs, rhs } = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
@@ -939,6 +956,7 @@ fn one_operator(
         false => None,
         true => match root {
             Root::Expected => expected.cloned(),
+            Root::Given(value) => Some(value.clone()),
             Root::Declared(declared) => {
                 let (ty, _) = crate::function::binding_type(ctx, declared)?;
                 Some(ctx.eval(ty)?)

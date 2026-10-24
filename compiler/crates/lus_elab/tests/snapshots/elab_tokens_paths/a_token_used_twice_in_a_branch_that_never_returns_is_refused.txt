@@ -1,0 +1,10 @@
+error[LUS4001]: usage of `name` does not match its type: `other` is used more than once, and its binder says `tracked`
+  --> main.lus:11:32
+   |
+11 |             match clash(left = other, right = mine) { }
+   |                                ^^^^^
+   = path: other
+   = mark: tracked
+   = count: more than once
+note: first use
+  --> main.lus:10:26

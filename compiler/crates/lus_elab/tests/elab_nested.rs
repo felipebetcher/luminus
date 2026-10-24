@@ -132,8 +132,8 @@ fn a_cell_that_each_branch_fills_inside_a_block_is_full_after_it() {
 fn a_match_whose_branches_never_return_owes_no_token() {
     accepted(&format!(
         "{EXIT}main = function (host: Host, c: Dec(Unit)) -> (host) {{\n    \
-         match c {{ .Yes {{ match abort(status = 1) {{ }} }} .No {{ match abort(status = 2) {{ }} }} }};\n    \
-         puts(text = \"b\");\n}};\n"
+         puts(text = \"b\");\n    \
+         match c {{ .Yes {{ match abort(status = 1) {{ }} }} .No {{ match abort(status = 2) {{ }} }} }}\n}};\n"
     ));
     accepted(&format!(
         "{EXIT}main = function (host: Host, c: Dec(Unit)) -> (host) {{\n    \
@@ -174,5 +174,82 @@ fn a_match_whose_branch_binds_a_call_that_is_no_term_is_a_new_value() {
          };\n    \
          same: Eq(p, p) = .Refl;\n    \
          p.left\n};\n",
+    );
+}
+
+// ---- a block that changes a local from outside it ---------------------------
+
+/// A block whose write to a local from outside it has a value that runs:
+/// the operator is bound in front of the write, inside the block, and what
+/// it binds around the rest of the block is of the type the block makes,
+/// the tuple of its value and of that local (`lang.md` 2.7, 2.12). The
+/// second one owes the hole of the sum, and the kernel took it as a term of
+/// the wrong type.
+#[test]
+fn a_block_that_writes_an_outer_local_with_a_value_that_runs() {
+    accepted(
+        "pub xored = function (a: u64, b: u64) -> u64 {\n    \
+         x: u64 = 0;\n    \
+         { mut x = a ^ b; };\n    \
+         x\n};\n\
+         pub summed = function (a: u64, b: u64, ok: Lt(add(nat(a), nat(b)), pow2(64))) -> u64 {\n    \
+         x: u64 = 0;\n    \
+         { mut x = a + b; };\n    \
+         x\n};\n",
+    );
+}
+
+/// A `match` inside a block whose branch writes a local from outside both,
+/// read after the block, with the block a statement, the value of a
+/// binding, or the last expression. The block reads the local from the
+/// tuple the `match` left, and the `match` is not written again where the
+/// program reads the local (`lang.md` 2.6, 2.7): it was an error inside the
+/// compiler.
+#[test]
+fn a_match_in_a_block_that_writes_an_outer_local_is_read_after_the_block() {
+    accepted(
+        "pub statement = function (c: Option(u64), a: u64) -> u64 {\n    \
+         x: u64 = 0;\n    \
+         { match c { .Some { mut x = a; } .None { } }; };\n    \
+         x\n};\n\
+         pub bound = function (c: Option(u64), a: u64) -> u64 {\n    \
+         x: u64 = 0;\n    \
+         y: u64 = { match c { .Some { mut x = a; } .None { } }; 3 };\n    \
+         x ^ y\n};\n\
+         pub last = function (c: Option(u64), a: u64) -> u64 {\n    \
+         x: u64 = 0;\n    \
+         { match c { .Some { mut x = a; } .None { mut x = 2; } }; x }\n};\n",
+    );
+}
+
+/// A `match` inside an expression whose one branch writes a local from
+/// outside it and whose other ends in an operator: the operator is bound
+/// in front of that branch's value, around the tuple the branch gives
+/// (`lang.md` 2.6, 2.12).
+#[test]
+fn a_match_inside_an_expression_whose_other_branch_ends_in_an_operator() {
+    accepted(
+        "pub mixed = function (c: Option(u64), a: u64) -> u64 {\n    \
+         x: u64 = 1;\n    \
+         y: u64 = match c { .Some { mut x = a; a } .None { a ^ 5 } } ^ x;\n    \
+         y\n};\n",
+    );
+}
+
+/// A block with a binding with exits that writes a local from outside it:
+/// each branch after `else` ends the block with a value of it, so it leaves
+/// the local as that path left it, as the last expression does (`lang.md`
+/// 2.7).
+#[test]
+fn a_block_with_a_binding_with_exits_writes_an_outer_local() {
+    accepted(
+        "pub statement = function (c: Option(u64), a: u64) -> u64 {\n    \
+         x: u64 = a;\n    \
+         { .Some(value = v) = c else { .None { } }; mut x = v; };\n    \
+         x\n};\n\
+         pub bound = function (c: Option(u64), a: u64) -> u64 {\n    \
+         x: u64 = a;\n    \
+         y: u64 = { .Some(value = v) = c else { .None { a ^ 1 } }; mut x = v; v ^ 2 };\n    \
+         x ^ y\n};\n",
     );
 }
