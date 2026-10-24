@@ -887,6 +887,9 @@ fn a_function_has_the_type_of_its_body_under_its_binders() {
     let t_again = f.b().var(1);
     let inner_ty = f.b().pi(&[x], t_again);
     let identity_ty = f.b().pi(&[t], inner_ty);
+    // A lambda with a `Type` binder is the value of a definition at the top
+    // level, which is what chooses it (`lang.md` 2.15).
+    let defined = f.b().define("identity", identity_ty, identity);
     // Called: identity(Pair(Nat, Nat)) has the type Pair(Nat, Nat) -> Pair(Nat, Nat).
     let pair_ty = f.b().app(pair_head, &[nat, nat]);
     let called = f.b().app(identity, &[pair_ty]);
@@ -898,6 +901,7 @@ fn a_function_has_the_type_of_its_body_under_its_binders() {
     let expected = f.pair_of_nats();
     let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
+    k.global = defined;
     assert!(has_type(&mut k, lam, ty));
     assert!(has_type(&mut k, identity, identity_ty));
     assert!(has_type(&mut k, used, expected));
