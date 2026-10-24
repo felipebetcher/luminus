@@ -127,8 +127,8 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   branch over the trunk a2fb8978: layout 2ff015cc (two LUS9002), data
   38764281 (compiler.md 4; `open_branch` under a key's copy). To come:
   data 3413d1df on top, elab's LUS4023 and the 16-field point, backend's
-  `fix-keys` with 2c98af61; tests-profile's `checked` profile if it comes
-  before the T4. Then the speed README, `git rm -r docs/scratchpad/classes/`
+  `fix-keys` with 2c98af61. Tests-profile's `checked` profile (42528df)
+  came first and is merged: the T4 runs under it. Then the speed README, `git rm -r docs/scratchpad/classes/`
   and one T4.
 - **What the close waited on (before the plan above):** layout's LUS9002 fixes (through elab),
   elab's LUS4023, data's `open_branch` under a key's copy, then backend's
