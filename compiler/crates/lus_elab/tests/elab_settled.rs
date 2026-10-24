@@ -314,9 +314,10 @@ fn a_binding_over_a_match_with_a_branch_that_never_returns_keeps_the_token() {
     );
 }
 
-/// A `match` whose every branch never returns, a branch that ends in a call
-/// that gives `Empty`, and a token that only a branch that never returns
-/// used: the token is in hand after each.
+/// A `match` whose every branch never returns, as the last expression of a
+/// body, a branch that ends in a call that gives `Empty`, and a token that
+/// only a branch that never returns used: the token is in hand after the
+/// last two.
 #[test]
 fn branches_that_never_return_leave_the_tokens_after_the_match() {
     clean(
@@ -325,12 +326,11 @@ fn branches_that_never_return_leave_the_tokens_after_the_match() {
          pub extern use_tok: function (t: Tok) -> u64;\n\
          pub extern halt: function (host: Host) -> Empty;\n\
          pub never = function (host: Host, c: u64) -> (host: Host, got: u64) {\n\
+         \x20   puts(text = \"b\");\n\
          \x20   match c == 0 {\n\
          \x20       .Yes { match effects.abort(status = 1) { } }\n\
          \x20       .No { match effects.abort(status = 2) { } }\n\
-         \x20   };\n\
-         \x20   puts(text = \"b\");\n\
-         \x20   (got = c)\n\
+         \x20   }\n\
          };\n\
          pub bare = function (host: Host, c: u64) -> (host: Host, got: u64) {\n\
          \x20   v: u64 = match c == 0 {\n\
@@ -349,6 +349,32 @@ fn branches_that_never_return_leave_the_tokens_after_the_match() {
          \x20   (got = r)\n\
          };\n",
     );
+}
+
+/// A `match` whose every branch never returns never returns itself, as a
+/// `match` with no branch does: the tokens its branches took are owed to no
+/// one, and none is in hand after it (`lang.md` 2.6). So a call after it that
+/// asks the `Host` both branches took finds none (LUS4018), as after a bare
+/// `match effects.abort(status = 1) { }`.
+#[test]
+fn no_token_a_match_that_never_returns_took_is_in_hand_after_it() {
+    let out = codes(
+        "effects = std.effects;\n\
+         pub never = function (host: Host, c: u64) -> (host: Host, got: u64) {\n\
+         \x20   match c == 0 {\n\
+         \x20       .Yes { match effects.abort(status = 1) { } }\n\
+         \x20       .No { match effects.abort(status = 2) { } }\n\
+         \x20   };\n\
+         \x20   puts(text = \"b\");\n\
+         \x20   (got = c)\n\
+         };\n\
+         pub bare = function (host: Host, c: u64) -> (host: Host, got: u64) {\n\
+         \x20   v: u64 = match effects.abort(status = 1) { };\n\
+         \x20   puts(text = \"b\");\n\
+         \x20   (got = v)\n\
+         };\n",
+    );
+    assert_eq!(out.codes, vec!["LUS4018", "LUS4018"], "{}", out.text);
 }
 
 /// A `tracked` field left out of a pattern under `as` stays in the value

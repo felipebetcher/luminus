@@ -415,6 +415,58 @@ fn a_token_only_a_branch_that_never_returns_uses_is_left() {
     assert!(out.dump.contains("say(_.token, x)"), "{}", out.dump);
 }
 
+/// A token held in a value of one constructor, and a function that takes two
+/// tokens and never returns.
+const HELD: &str = "Held = tracked type { Held(inner: Token) };\n\
+     clash = function (left: Token, right: Token) -> Empty {\n\
+     \x20   match halt(token = left) { }\n\
+     };\n";
+
+/// The one branch of a `match` takes the scrutinee apart and ends in a
+/// `match` with no branch on a call that takes the field and a parameter.
+/// No path falls through, so the `match` never returns and nothing leaves
+/// it: the token of the field is used once, in its branch, and the result
+/// is owed to no one (`lang.md` 2.6).
+#[test]
+fn a_match_whose_every_branch_never_returns_leaves_no_token() {
+    accepted(
+        "a_match_whose_every_branch_never_returns_leaves_no_token",
+        &format!(
+            "{HELD}\
+             both = function (held: Held, mine: Token) -> (kept: Token) {{\n\
+             \x20   match held {{ .Held(inner = other) {{ match clash(left = other, right = mine) {{ }} }} }}\n\
+             }};\n"
+        ),
+    );
+}
+
+/// A branch that ends in a `match` whose one branch takes a value apart and
+/// ends in a `match` with no branch on a call that takes its field, beside a
+/// branch that falls through: that one leaves
+/// the token as it found it, at its own path, though another of its type is
+/// in scope (`lang.md` 2.6). After the `match` the program names one, and
+/// the call that asks a token finds the other.
+#[test]
+fn a_branch_that_never_returns_after_a_take_apart_agrees_with_one_that_falls_through() {
+    let out = accepted(
+        "a_branch_that_never_returns_after_a_take_apart_agrees_with_one_that_falls_through",
+        &format!(
+            "{HELD}\
+             pick = function (x: u64, held: Held, token: Token) {{\n\
+             \x20   match decide(x) {{\n\
+             \x20       .True {{ }}\n\
+             \x20       .False {{\n\
+             \x20           match held {{ .Held(inner = other) {{ match halt(token = other) {{ }} }} }}\n\
+             \x20       }}\n\
+             \x20   }};\n\
+             \x20   take(token = token);\n\
+             \x20   take();\n\
+             }};\n"
+        ),
+    );
+    assert!(out.dump.contains("take(token)"), "{}", out.dump);
+}
+
 /// The branches give a value and leave a token: the tuple holds both, and
 /// the binding names the value.
 #[test]
@@ -753,6 +805,28 @@ fn a_loop_that_jumps_out_and_leaves_passes_the_captured_token_on() {
 }
 
 // ---- what is refused ------------------------------------------------------------
+
+/// A `match` whose every branch never returns still counts what each branch
+/// uses before it ends: a token used twice there is refused (LUS4001),
+/// though nothing leaves the `match` (`lang.md` 2.6).
+#[test]
+fn a_token_used_twice_in_a_branch_that_never_returns_is_refused() {
+    refused(
+        "a_token_used_twice_in_a_branch_that_never_returns_is_refused",
+        "LUS4001",
+        &format!(
+            "{HELD}\
+             both = function (held: Held, mine: Token) -> (kept: Token) {{\n\
+             \x20   match held {{\n\
+             \x20       .Held(inner = other) {{\n\
+             \x20           take(token = other);\n\
+             \x20           match clash(left = other, right = mine) {{ }}\n\
+             \x20       }}\n\
+             \x20   }}\n\
+             }};\n"
+        ),
+    );
+}
 
 /// The first branch uses the token up and the second leaves it: the second
 /// leaves a token the first does not (LUS4023).

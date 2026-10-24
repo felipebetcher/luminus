@@ -227,10 +227,33 @@ pub struct TupleFrame {
     /// For a `match` and for each of its branches: the locals every branch
     /// leaves in its tuple, in order.
     fixed: Option<Vec<crate::loops::Carried>>,
-    /// For a `match`: the bodies of its branches.
+    /// For a `match`: the bodies of its branches. For a block: the block,
+    /// and the branches after `else` of its bindings with exits.
     branches: Vec<ExprId>,
     /// For a `match`: what each branch left in each field after the value.
     left: Vec<Vec<Value>>,
+    /// For a branch: the place in the stack of the frame that lists it,
+    /// which hears what the branch left.
+    owner: Option<usize>,
+}
+
+/// The ends of a block that each give a value of it: the block itself, its
+/// last expression, and each branch after `else` of a binding with exits
+/// among its statements (`lang.md` 2.7).
+fn block_ends(ctx: &Ctx, block: ExprId, stmts: Range<StmtId>) -> Vec<ExprId> {
+    let mut ends = vec![block];
+    let Some(ast) = ctx.ast() else {
+        return ends;
+    };
+    for stmt in ctx.stmt_list(stmts) {
+        if let Stmt::Let {
+            exits: Some(exits), ..
+        } = ctx.stmt(stmt)
+        {
+            ends.extend(ast.branches(exits).iter().map(|branch| branch.body));
+        }
+    }
+    ends
 }
 
 /// A block being elaborated: where it starts, and the locals from outside
@@ -377,16 +400,10 @@ fn in_front(
         Expr::Loop(_) | Expr::Match { .. } => None,
         _ => return body(ctx),
     };
-    if let Some((stmts, _)) = shape {
-        let list = ctx.stmt_list(stmts);
-        // A binding with exits gives the block a value in each of its
-        // branches too, so its changes leave as they did.
-        let exits = list
-            .iter()
-            .any(|stmt| matches!(ctx.stmt(*stmt), Stmt::Let { exits: Some(_), .. }));
-        if list.is_empty() || exits {
-            return body(ctx);
-        }
+    if let Some((stmts, _)) = shape
+        && ctx.stmt_list(stmts).is_empty()
+    {
+        return body(ctx);
     }
     if ctx.position() == Position::Erased || crate::loops::leaves_a_loop(ctx, block) {
         return body(ctx);
@@ -416,6 +433,7 @@ fn in_front(
         fixed: None,
         branches: Vec::new(),
         left: Vec::new(),
+        owner: None,
     };
     // Each branch of a `match` leaves the same tuple: its value and every
     // local from outside that any branch changes, as it leaves
@@ -427,12 +445,13 @@ fn in_front(
     let mut meets = false;
     // A block is a `match` of one branch, whose body is the block
     // (`lang.md` 2.7): what it changes and the tokens it leaves leave as a
-    // branch's do.
+    // branch's do. The branches after `else` of a binding with exits in it
+    // end it too, each with a value of the block.
     let bodies: Option<Vec<ExprId>> = match ctx.expr(block) {
         Expr::Match { branches, .. } => Some(ctx.ast().map_or(Vec::new(), |ast| {
             ast.branches(branches).iter().map(|one| one.body).collect()
         })),
-        Expr::Block { .. } => Some(vec![block]),
+        Expr::Block { stmts, .. } => Some(block_ends(ctx, block, stmts)),
         _ => None,
     };
     if let Some(bodies) = bodies {
@@ -573,7 +592,10 @@ fn agreed(ctx: &mut Ctx, frame: &mut TupleFrame) -> Elab<()> {
     let Some(made) = frame.made.as_mut() else {
         return Ok(());
     };
-    if frame.left.is_empty() {
+    // With one branch, a block's, the field holds what that branch left,
+    // and reading it says as much: writing the value again would run it
+    // again (`lang.md` 2.7).
+    if frame.left.len() < 2 {
         return Ok(());
     }
     let at = lus_core::conv::ConvAt {
@@ -836,11 +858,16 @@ pub fn enter_branch(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> El
     let Some(body) = body else {
         return Ok(None);
     };
-    let Some(fixed) = ctx
-        .tuple_frames()
-        .last()
-        .filter(|frame| frame.branches.contains(&body))
-        .and_then(|frame| frame.fixed.clone())
+    // The frame that lists the body: the `match` it is a branch of, or the
+    // block a branch after `else` ends, which may stand below the frames of
+    // what the branch is written in.
+    let frames = ctx.tuple_frames();
+    let Some((owner, fixed)) = frames
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, frame)| frame.branches.contains(&body))
+        .and_then(|(at, frame)| Some((at, frame.fixed.clone()?)))
     else {
         return Ok(None);
     };
@@ -862,6 +889,7 @@ pub fn enter_branch(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> El
         fixed: Some(fixed),
         branches: Vec::new(),
         left: Vec::new(),
+        owner: Some(owner),
     };
     ctx.tuple_frames().push(frame);
     Ok(Some(value))
@@ -1115,8 +1143,8 @@ fn branch_tuple(
         frame.made = Some(Tupled { ty, fields });
     }
     // The `match` the branch is in hears what it left.
-    let below = frames.len().checked_sub(2);
-    if let Some(frame) = below.and_then(|at| frames.get_mut(at)) {
+    let owner = frames.last().and_then(|frame| frame.owner);
+    if let Some(frame) = owner.and_then(|at| frames.get_mut(at)) {
         frame.left.push(left);
     }
     Ok(tuple)
@@ -1346,11 +1374,31 @@ fn statements(
         (None, Some(tail)) => ctx.origin_of_expr(tail),
         (None, None) => ctx.origin_of_expr(block),
     };
-    crate::facts::stated(ctx, origin, expected, &mut |ctx| {
-        crate::moves::statement(ctx, Some(expected), &mut |ctx| {
+    let made = made_type(ctx, block, expected)?;
+    crate::facts::stated(ctx, origin, &made, &mut |ctx| {
+        crate::moves::statement(ctx, Some(&made), &mut |ctx| {
             statements_in_scope(ctx, block, stmts, tail, expected)
         })
     })
+}
+
+/// The type of what the statements of a block make. Where the block ends in
+/// the tuple of its value and of the locals from outside it that it
+/// changed, that tuple: a binding that wraps the rest of the block gives it
+/// (`lang.md` 2.7). Any other block makes its value.
+pub(crate) fn made_type(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<Value> {
+    let fixed = ctx
+        .tuple_frames()
+        .last()
+        .filter(|frame| frame.block == block && frame.made.is_none())
+        .and_then(|frame| frame.fixed.clone());
+    let Some(fixed) = fixed else {
+        return Ok(expected.clone());
+    };
+    let origin = ctx.origin_of_expr(block);
+    let first = ctx.quote(expected)?;
+    let tuple_ty = crate::loops::carried_tuple(ctx, first, &fixed, &[], origin)?;
+    ctx.eval(tuple_ty)
 }
 
 /// The statements of a block, in the scope as it stands. Each one is a
@@ -1407,6 +1455,7 @@ fn statements_in_scope(
         }
         return made;
     }
+    let rest_ty = made_type(ctx, block, expected)?;
     let Some((&stmt, rest)) = stmts.split_first() else {
         let Some(tail) = tail else {
             // The cells of the locals whose scope ends here end before the
@@ -1435,9 +1484,13 @@ fn statements_in_scope(
                 tupled(ctx, block, made, expected)
             })
         };
-        let mut whole = |ctx: &mut Ctx| hoist::tail_point(ctx, tail, Some(expected), &mut inner);
+        // The bindings in front of the tail wrap the tuple the block ends
+        // in, and an operator of two literals there is still of the type of
+        // the value (`lang.md` 2.12).
+        let mut whole =
+            |ctx: &mut Ctx| hoist::tail_point_of(ctx, tail, (Some(&rest_ty), expected), &mut inner);
         let front = Front::Expected(expected.clone());
-        return block_in_front(ctx, (tail, expected), front, &mut whole);
+        return block_in_front(ctx, (tail, &rest_ty), front, &mut whole);
     };
     written_local(ctx, stmt)?;
     created_local(ctx, stmt)?;
@@ -1459,10 +1512,10 @@ fn statements_in_scope(
         _ => hoist::Root::None,
     };
     let mut whole = |ctx: &mut Ctx| {
-        hoist::point_of(ctx, &roots, (names, root), own, Some(expected), &mut inner)
+        hoist::point_of(ctx, &roots, (names, root), own, Some(&rest_ty), &mut inner)
     };
     match front_of(ctx, stmt) {
-        Some((value, front)) => block_in_front(ctx, (value, expected), front, &mut whole),
+        Some((value, front)) => block_in_front(ctx, (value, &rest_ty), front, &mut whole),
         None => whole(ctx),
     }
 }
@@ -1773,6 +1826,9 @@ fn one_statement(
     expected: &Value,
 ) -> Elab<TermId> {
     let origin = ctx.origin_of_stmt(stmt);
+    // What a statement wraps around the rest of the block is of the type the
+    // rest makes.
+    let rest_ty = made_type(ctx, block, expected)?;
     match ctx.stmt(stmt) {
         Stmt::Let {
             pat,
@@ -1842,7 +1898,7 @@ fn one_statement(
                     &scrutinee_ty,
                     pat,
                     exits,
-                    expected,
+                    &rest_ty,
                     &mut body,
                 );
             };
@@ -1902,7 +1958,7 @@ fn one_statement(
             // A write through an address is a call of `memory.lus`
             // (`lang.md` 2.10).
             if let Some(made) =
-                crate::memory::write_statement(ctx, target, value, origin, expected, &mut |ctx| {
+                crate::memory::write_statement(ctx, target, value, origin, &rest_ty, &mut |ctx| {
                     statements(ctx, block, rest, tail, expected)
                 })?
             {

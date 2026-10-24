@@ -1,0 +1,86 @@
+// struct_from_block.rir
+// The harness has to compile struct_from_block.c, the file next to this one,
+// and link it with this program.
+// What it shows: a struct of more leaves than a struct lists handed to C
+// from a block, `at v`, and taken back into one, `into v`. The emitter copies
+// the bytes into the block the call hands over, so what C writes in its copy
+// is not seen in the block of the program.
+// What it stands for: an `extern` that takes or gives back a struct holding
+// an array of more than 4096 leaves (lang.md 5), whose value is the address
+// of a block of the frame.
+// What it prints: 7, the last word of the block C read; 7 again, the last
+// word of the block after the call; then 5003, the count C wrote at the
+// start of the struct it gave back plus its last word.
+
+variant Dec { yes; no; }
+layout Big = struct { i64, [i64; 5000] }
+symbol big_last(Big) -> i64
+symbol big_of(i64) -> Big
+symbol putchar(int) -> int
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = compare ult i64 v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = compare eq i64 v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = int subnuw i64 v2, v4
+    v9 = const 1
+    v10 = int addnuw i64 v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = int addnuw i64 v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = slot Big
+    v1 = fieldaddr v0, Big, 1
+    v2 = const 4999
+    v3 = elemaddr inbounds v1, i64, v2
+    v4 = const 7
+    store v3, v4
+    v5 = callsymbol big_last(at v0)
+    call print_line(v5)
+    v6 = load v3 : i64
+    call print_line(v6)
+    v7 = slot Big
+    v8 = const 4
+    callsymbol big_of(v8) into v7
+    v9 = fieldaddr v7, Big, 0
+    v10 = load v9 : i64
+    v11 = fieldaddr v7, Big, 1
+    v12 = elemaddr inbounds v11, i64, v2
+    v13 = load v12 : i64
+    v14 = int addnuw i64 v10, v13
+    call print_line(v14)
+    return
+}
+
+main = start

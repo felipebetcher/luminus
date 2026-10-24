@@ -93,6 +93,12 @@ struct Entry {
     /// that is erased or in an erased position (`lang.md` 1.2, 2.10). A value
     /// it names is no value in hand.
     zero: bool,
+    /// Whether the local is held `tracked`: a binder written `tracked` of a
+    /// function that runs, a binder of a tracked function declared `1`, or
+    /// a name a pattern binds from such a value (`lang.md` 1.2, 2.4). It is
+    /// out of the program, so it is no variable of it (2.15), and a value it
+    /// names is no value in hand.
+    tracked: bool,
 }
 
 /// How many entries a chunk of [`Entries`] holds.
@@ -188,6 +194,7 @@ impl Context {
             closedness: Closedness::ByType,
             refined: false,
             zero: false,
+            tracked: false,
         });
         Context {
             entries,
@@ -223,6 +230,22 @@ impl Context {
         self
     }
 
+    /// The same context, with its last local held `tracked` (`lang.md` 1.2,
+    /// 2.4): it is out of the program.
+    pub(crate) fn last_held_tracked(mut self) -> Self {
+        if let Some(last) = self.entries.last_mut() {
+            last.tracked = true;
+        }
+        self
+    }
+
+    /// Whether the local at `lvl` is held `tracked`.
+    pub(crate) fn tracked_at(&self, lvl: Lvl) -> bool {
+        self.entries
+            .get(lvl.0 as usize)
+            .is_some_and(|entry| entry.tracked)
+    }
+
     /// Whether the local at `lvl` is held at `0` though its type may be in
     /// the program: a binding written `0`, or a name a pattern binds from a
     /// field that is erased or in an erased position.
@@ -244,7 +267,7 @@ impl Context {
         let held = self
             .entries
             .get(lvl.0 as usize)
-            .is_some_and(|entry| !entry.zero)
+            .is_some_and(|entry| !entry.zero && !entry.tracked)
             && !matches!(self.closedness(lvl), Closedness::Closed)
             && matches!(
                 class::class_of(kernel, self, &ty)?,
@@ -1125,10 +1148,14 @@ fn open_telescope(
             place(kernel, binder.ty),
         )?;
         // A key and a ghost are no runtime variables (`lang.md` 2.15).
-        let held_at_zero = match kind {
-            Kind::Runs => false,
-            Kind::Erased => true,
-            Kind::Tracked => class::counting(kernel, &inner, binder.written, &ty)? == Class::Many,
+        // A binder is held as its function holds it (`lang.md` 1.2): every
+        // one at `0` in an erased function; in a tracked one, one declared
+        // `*` at `0` and the others `tracked`; in one that runs, as declared.
+        let counted = class::counting(kernel, &inner, binder.written, &ty)?;
+        let (held_at_zero, held_tracked) = match kind {
+            Kind::Runs => (false, counted == Class::Tracked),
+            Kind::Erased => (true, false),
+            Kind::Tracked => (counted == Class::Many, counted != Class::Many),
         };
         let closedness = if binder.key {
             Closedness::Key
@@ -1142,6 +1169,9 @@ fn open_telescope(
             definition: None,
         };
         inner = inner.push_as(local, closedness);
+        if held_tracked {
+            inner = inner.last_held_tracked();
+        }
     }
     Ok((inner, levels))
 }
@@ -1963,8 +1993,10 @@ fn let_body(
     // A binding is transparent, so a name bound to a closed term is closed
     // (`lang.md` 2.7, 2.15).
     let mut inner = cx.push_as(local, Closedness::As(data.value, cx.depth()));
-    if class == Class::Zero {
-        inner = inner.last_held_at_zero();
+    match class {
+        Class::Zero => inner = inner.last_held_at_zero(),
+        Class::Tracked => inner = inner.last_held_tracked(),
+        Class::One | Class::Many => {}
     }
     Ok((inner, data.body))
 }
@@ -2110,8 +2142,12 @@ pub fn is_closed(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool
             if matches!(closedness, Closedness::Closed | Closedness::Key) {
                 continue;
             }
-            // A variable held at `0` is no variable of the program, whatever
-            // bound it: a parameter, a binding or a pattern.
+            // A variable held at `0` or `tracked` is no variable of the
+            // program, whatever bound it: a parameter, a binding or a pattern
+            // (`lang.md` 2.15).
+            if cx.zero_at(lvl) || cx.tracked_at(lvl) {
+                continue;
+            }
             let Some(local) = cx.at_level(lvl) else {
                 return Err(kernel.refuse_at(at, Why::Malformed));
             };

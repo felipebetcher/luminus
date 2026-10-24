@@ -11,7 +11,9 @@
 //! which crosses as the struct of lang.md 5: the tag word, then the payload.
 //! An array inside a struct is its elements one after the other, which is
 //! what C makes of `T a[n]` in a struct. A struct of size 0 does not cross,
-//! because C has no empty struct.
+//! because C has no empty struct. A struct of more leaves than
+//! [`MOST_LEAVES`] crosses through memory with no leaf listed: the program
+//! hands it over from a block and takes it back into one.
 //!
 //! **A leaf.** An integer of 8 or of 16 bits is extended to a register by
 //! the caller, by its sign: `zeroext` on an unsigned one and on a `byte`,
@@ -47,7 +49,7 @@
 //! `clang -S -emit-llvm` writes for the same C prototype, on both triples.
 
 use crate::layout::{Layouts, Target};
-use crate::rir::{CType, Lay, LayoutId, MOST_LEAVES, Program, Symbol, Ty, VariantId};
+use crate::rir::{CType, Lay, LayoutId, LeavesError, MOST_LEAVES, Program, Symbol, Ty, VariantId};
 
 /// How many integer registers the C ABI of x86-64 hands arguments in.
 const INTEGER_REGISTERS: u8 = 6;
@@ -175,7 +177,9 @@ pub struct Crossing {
     /// crosses through memory whatever its size.
     pub misaligned: bool,
     /// Where each of its leaves sits, when it crosses through a block of
-    /// memory. A leaf that crosses on its own has none.
+    /// memory. A leaf that crosses on its own has none, and neither has a
+    /// struct of more leaves than [`MOST_LEAVES`], which only crosses from a
+    /// block of the program and into one.
     pub leaves: Vec<LeafPlace>,
 }
 
@@ -323,7 +327,15 @@ pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Cr
             if size == 0 {
                 return Err(AbiError::EmptyStruct(def.name.clone()));
             }
-            let leaves = leaf_places(program, layouts, id)?;
+            // A struct of more leaves than a struct lists is more than two
+            // words, so it crosses through memory; it is handed over from a
+            // block and comes back into one, and no leaf of it is listed.
+            let leaves = match program.layout_leaves(id) {
+                Err(LeavesError::TooMany(_) | LeavesError::TooManyInArray) => Vec::new(),
+                Err(LeavesError::Cycle(_) | LeavesError::Unknown(_)) | Ok(_) => {
+                    leaf_places(program, layouts, id)?
+                }
+            };
             aggregate(
                 program,
                 layouts,
