@@ -327,7 +327,7 @@ pub(crate) fn open_access(ctx: &mut Ctx, request: &Request) -> Elab<Option<Value
     if request.fact || !crate::memory::addresses_are_values(ctx) {
         return Ok(None);
     }
-    let access = ctx.cx().signature().builtins().access;
+    let access = ctx.cx().signature().builtins().global(Known::MemoryAccess);
     let Value::Rigid(Head::Global(id), spine) = ctx.force(&request.ty)? else {
         return Ok(None);
     };
@@ -357,7 +357,7 @@ fn open_part(ctx: &mut Ctx, request: &Request) -> Elab<Option<(GlobalId, Vec<Val
     let Value::Rigid(Head::Global(id), spine) = ctx.force(&request.ty)? else {
         return Ok(None);
     };
-    if Some(id) == ctx.cx().signature().builtins().access {
+    if Some(id) == ctx.cx().signature().builtins().global(Known::MemoryAccess) {
         return Ok(open_access(ctx, request)?.map(|at| (id, vec![at])));
     }
     if crate::moves::parted(ctx, id).is_none() {
@@ -919,13 +919,13 @@ fn unused_of(ctx: &Ctx, scan: &Scan) -> Vec<Unused> {
 
 /// Whether a request is for a `Device`.
 fn is_device(ctx: &Ctx, asked: &Value) -> bool {
-    let device = ctx.cx().signature().builtins().device;
+    let device = ctx.cx().signature().builtins().global(Known::DeviceDevice);
     device.is_some() && matches!(asked, Value::Rigid(Head::Global(id), _) if Some(*id) == device)
 }
 
 /// Whether a request is for an `Access`, which its address chooses.
 fn fit_by_address(ctx: &Ctx, asked: &Value) -> bool {
-    let access = ctx.cx().signature().builtins().access;
+    let access = ctx.cx().signature().builtins().global(Known::MemoryAccess);
     crate::memory::addresses_are_values(ctx)
         && matches!(asked, Value::Rigid(Head::Global(id), _) if Some(*id) == access)
 }
@@ -1959,7 +1959,7 @@ fn answers(
             match (left.as_slice(), right.as_slice()) {
                 ([], []) => Ok(Answer::Yes),
                 ([Elim::App(left)], [Elim::App(right)]) if left.len() == right.len() => {
-                    let access = ctx.cx().signature().builtins().access;
+                    let access = ctx.cx().signature().builtins().global(Known::MemoryAccess);
                     if Some(*one) == access
                         && left.len() == 4
                         && crate::memory::addresses_are_values(ctx)
@@ -2129,7 +2129,12 @@ fn access_answers(
             // of its own (`lang.md` 4.6).
             if place == 2
                 && let Value::Ctor(asked, _) = &wanted
-                && Some(*asked) == ctx.cx().signature().builtins().init
+                && Some(*asked)
+                    == ctx
+                        .cx()
+                        .signature()
+                        .builtins()
+                        .ctor(Known::PreludeContentCtorInit)
                 && !matches!(ctx.force(has)?, Value::Ctor(..))
                 && crate::equal_types::is_known(ctx, has)?
                 && crate::equal_types::is_known(ctx, cell)?
@@ -2490,10 +2495,15 @@ fn take_cast(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit)
     let mut ty = candidate.ty.clone();
     for (place, to, proof) in &fit.casts {
         let cast = crate::moves::cast_token(ctx, request.origin, term, &ty, (*place, to), *proof)?;
+        // A token whose argument is proved the one asked is cast to it by
+        // `cast` of the prelude, which the run has not got (`lang.md` 4.6
+        // and section 8, LUS1004).
         let Some((made, made_ty)) = cast else {
-            return Err(ElabError::not_built_yet(
+            return Err(crate::operator::unknown_builtin(
                 ctx.loc(request.origin),
-                "a token whose argument is proved the one asked, in a library with no `cast`",
+                "cast",
+                "prelude",
+                "a token whose argument is proved the one asked is cast to it by `cast` of the prelude",
             ));
         };
         term = made;

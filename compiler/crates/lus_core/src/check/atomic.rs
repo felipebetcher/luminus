@@ -420,7 +420,9 @@ impl Follow<'_> {
             return Ok(None);
         };
         Ok(match force_at(self.cx, kind.clone(), rec)? {
-            Value::Ctor(ctor, fields) if Some(ctor) == builtins.kind_sequential => {
+            Value::Ctor(ctor, fields)
+                if Some(ctor) == builtins.ctor(Known::InvariantKindCtorSequential) =>
+            {
                 fields.last().cloned()
             }
             _ => None,

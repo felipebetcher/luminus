@@ -2757,12 +2757,26 @@ impl Decide<'_> {
                     format!("the field `{field}` is a function, and no bytes are a code address")
                 }
             },
-            Why::Erased => {
-                format!("the field `{field}` is erased, and a proof is not made from bytes")
-            }
-            Why::Tracked => {
-                format!("the field `{field}` is tracked, and a token is not made from bytes")
-            }
+            Why::Erased => match fails.path.is_empty() {
+                true => "the type is erased, and a value of it is not made from bytes".to_string(),
+                false => {
+                    format!("the field `{field}` is erased, and a proof is not made from bytes")
+                }
+            },
+            Why::Tracked => match fails.path.is_empty() {
+                true => "the type is tracked, and a token is not made from bytes".to_string(),
+                false => {
+                    format!("the field `{field}` is tracked, and a token is not made from bytes")
+                }
+            },
+            Why::NoSizeCells(count) => format!(
+                "the array{stands} has {count} cells of no size, and one list of bytes is the \
+                 value of every such array, whatever its cells hold"
+            ),
+            Why::NoTag => format!(
+                "the type{stands} has several constructors and no tag, and no bytes tell which \
+                 constructor a value is"
+            ),
             Why::NotTag(found) => {
                 let is = match found {
                     Found::Uninit => "is `.Uninit`",

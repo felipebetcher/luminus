@@ -22,6 +22,7 @@ use lus_core::ids::{Class, CtorId, GlobalId, LetId, Lvl, Mark, Name, Origin, Ter
 use lus_core::ids::{FixId, TypeConId};
 use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::Prelude;
@@ -594,7 +595,11 @@ fn a_declaration_exists_when_it_makes_code_or_data() {
     let one = p.b.define("one", word, body);
     let body = p.b.u64_lit(2);
     let two = p.b.define("two", word, body);
-    let integer = p.b.signature.builtins().integer.expect("`Integer`");
+    let integer =
+        p.b.signature
+            .builtins()
+            .global(Known::MachineInteger)
+            .expect("`Integer`");
     let mut levels = p.b.level_graph();
     let mut cx = p.b.take_cx();
     let mut erased = vec![lus_core::check::Kind::Runs; two.index() as usize + 1];

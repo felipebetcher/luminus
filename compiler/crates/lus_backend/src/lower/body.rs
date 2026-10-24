@@ -130,8 +130,8 @@ use super::{Entries, ErasedUse, Exported, Instance, InstanceArg, LowerError, no_
 use crate::layout::{Layouts, Target};
 use crate::rir::build::{Body, BuildError};
 use crate::rir::{
-    BlockId, CType, DataId, Datum, End, FuncId, FunctionFacts, Lay, LayoutId, MOST_LEAVES, Op,
-    Program, SymbolId, Ty, ValueId,
+    BlockId, DataId, Datum, End, FuncId, FunctionFacts, Lay, LayoutId, MOST_LEAVES, Op, Program,
+    SymbolId, Ty, ValueId,
 };
 
 mod constant;
@@ -235,6 +235,7 @@ fn lower_walk(
         refused: BTreeMap::new(),
         declared: BTreeMap::new(),
         wrappers: BTreeMap::new(),
+        export_entries: BTreeMap::new(),
         recursive: BTreeMap::new(),
         self_types: BTreeMap::new(),
         lambdas: 0,
@@ -326,16 +327,16 @@ fn lower_walk(
     // symbol the program declares only with the very C types of it
     // (`lang.md` 5).
     for found in &exported {
-        let declared = lowering.externs.symbol(&found.name).and_then(|id| {
+        let declared = lowering.externs.symbol(&found.export.name).and_then(|id| {
             let symbol = leaves.builder().program().symbol(id)?;
             Some((symbol.params.clone(), symbol.result))
         });
-        let own = (found.params.clone(), found.result);
+        let own = (found.export.params.clone(), found.export.result);
         match declared {
             Some(first) if first != own => errors.push(LowerError::SymbolHasTwoTypes {
                 origin: lowering.origin_of_global(found.global),
                 declared: found.global,
-                symbol: found.name.clone(),
+                symbol: found.export.name.clone(),
                 first,
                 second: own,
             }),
@@ -359,7 +360,7 @@ fn lower_walk(
     let (_, mut builder) = leaves.into_parts();
     for found in exported {
         builder
-            .export(&found.name, found.func, found.params, found.result)
+            .export(found.export)
             .map_err(|_| vec![internal(origin, "the runtime IR refused an export")])?;
     }
     if let Some(func) = main_func {
@@ -405,10 +406,7 @@ pub struct Lowered {
 /// A definition C calls: the function its entry calls, and its C prototype.
 struct Export {
     global: GlobalId,
-    name: String,
-    func: FuncId,
-    params: Vec<CType>,
-    result: Option<CType>,
+    export: crate::rir::Export,
 }
 
 // ---- what the walk keeps -----------------------------------------------------
@@ -1041,6 +1039,9 @@ struct Lowering<'a> {
     declared: BTreeMap<u32, Declared>,
     /// The function that takes the address of a function of a cycle.
     wrappers: BTreeMap<FuncId, FuncId>,
+    /// The function C calls for an export of a function that takes or gives
+    /// back a struct through a block.
+    export_entries: BTreeMap<FuncId, FuncId>,
     /// Whether each cycle of forward declarations recurses.
     recursive: BTreeMap<u32, bool>,
     /// The function type of each local function, as a term.
@@ -1205,12 +1206,11 @@ impl<'a> Lowering<'a> {
         };
         // A type with no layout has no C type either. A call of the
         // definition is where that is an error.
-        let (params, result) =
-            match Externs::prototype(self.cx, self.levels, self.names, leaves, &call) {
-                Ok(Some(found)) => found,
-                Ok(None) | Err(LowerError::NoLayout { .. }) => return Ok(None),
-                Err(error) => return Err(error),
-            };
+        let prototype = match Externs::prototype(self.cx, self.levels, self.names, leaves, &call) {
+            Ok(Some(found)) => found,
+            Ok(None) | Err(LowerError::NoLayout { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
         if !crate::rir::build::is_name(export.name) {
             return Err(internal(origin, "an export has a name that is no C symbol"));
         }
@@ -1220,12 +1220,20 @@ impl<'a> Lowering<'a> {
             .enter(self.cx, printer, instance.clone(), origin)?;
         let declared = self.declare(leaves, number, &instance)?;
         let func = self.address_of(leaves, &declared, origin)?;
+        let func = match self.export_entries.get(&func) {
+            Some(entry) => *entry,
+            None => {
+                let (entry, roles) = Externs::export_entry(leaves, origin, func, &prototype)?;
+                if entry != func {
+                    self.roles.insert(entry, roles);
+                    self.export_entries.insert(func, entry);
+                }
+                entry
+            }
+        };
         Ok(Some(Export {
             global: export.global,
-            name: export.name.to_string(),
-            func,
-            params,
-            result,
+            export: prototype.export(export.name.to_string(), func),
         }))
     }
 
@@ -2850,7 +2858,7 @@ impl<'a> Lowering<'a> {
             // linker gives its name, a data symbol the program does not
             // define (`lang.md` 2.2 and 5).
             (GlobalKind::Extern, Value::Rigid(Head::Global(former), spine), _)
-                if Some(*former) == self.cx.signature().builtins().ref_type =>
+                if Some(*former) == self.cx.signature().builtins().global(Known::MemoryRef) =>
             {
                 let [lus_core::value::Elim::App(args)] = spine.as_slice() else {
                     return Err(internal(origin, "a `Ref` that is not applied to one type"));
@@ -2960,7 +2968,7 @@ impl<'a> Lowering<'a> {
             // is a value form: a constant offset on a symbol
             // (`lang.md` 2.15 and 5).
             Term::Global(global)
-                if Some(global) == self.cx.signature().builtins().at_cell
+                if Some(global) == self.cx.signature().builtins().global(Known::MemoryAtCell)
                     && lus_core::check::closed::is_static_address(self.cx, term) =>
             {
                 self.static_element(w, args, origin, tail, rec)

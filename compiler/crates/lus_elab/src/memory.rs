@@ -7,9 +7,9 @@
 //!
 //! An address gives no right: a read and a write through it are calls of the
 //! externs of `memory.lus`, written here as any call is, whose access is a
-//! request that the search of `tokens.rs` answers. What the search does not
-//! do yet to answer one has one place each at the end of this file, and
-//! each refuses with LUS9001.
+//! request that the search of `tokens.rs` answers. The moves of the checker
+//! that answer a request no token answers as it is have one place each at
+//! the end of this file.
 
 use std::rc::Rc;
 
@@ -42,14 +42,18 @@ use crate::tokens::Request;
 /// Whether the library declares `Ref`: an address is then a value, and the
 /// right to use it a token (`lang.md` 2.10).
 pub fn addresses_are_values(ctx: &Ctx) -> bool {
-    ctx.cx().signature().builtins().ref_type.is_some()
+    ctx.cx()
+        .signature()
+        .builtins()
+        .global(Known::MemoryRef)
+        .is_some()
 }
 
 // ---- the literals of a `Part` ----------------------------------------------------
 
 /// Whether a type is `Part` of `memory.lus`.
 fn is_part(ctx: &Ctx, ty: &Value) -> Elab<bool> {
-    let Some(part) = ctx.cx().signature().builtins().part else {
+    let Some(part) = ctx.cx().signature().builtins().type_con(Known::MemoryPart) else {
         return Ok(false);
     };
     Ok(matches!(
@@ -80,7 +84,12 @@ fn fraction_of(ctx: &Ctx, expr: ExprId) -> Option<(BigUint, BigUint)> {
 /// literal where a `Part` is expected and no operator (`lang.md` 2.11). A
 /// library that declares no `Part` has no such literal.
 pub fn is_fraction(ctx: &Ctx, expr: ExprId) -> bool {
-    ctx.cx().signature().builtins().part.is_some() && fraction_of(ctx, expr).is_some()
+    ctx.cx()
+        .signature()
+        .builtins()
+        .type_con(Known::MemoryPart)
+        .is_some()
+        && fraction_of(ctx, expr).is_some()
 }
 
 /// A literal of `Part`, where one is expected: `1`, or `m/n` with two
@@ -439,7 +448,7 @@ pub(crate) fn opened_back(
     held: &Value,
     origin: Origin,
 ) -> Elab<Option<TermId>> {
-    let Some(sym) = ctx.cx().signature().builtins().sym else {
+    let Some(sym) = ctx.cx().signature().builtins().global(Known::PreludeSym) else {
         return Ok(None);
     };
     let openings = ctx.memory().opened.clone();
@@ -449,7 +458,11 @@ pub(crate) fn opened_back(
         {
             continue;
         }
-        let content = ctx.cx().signature().builtins().content;
+        let content = ctx
+            .cx()
+            .signature()
+            .builtins()
+            .type_con(Known::PreludeContent);
         let content = content.ok_or(ElabError::Core(CoreError::BadId))?;
         let ty = Value::TypeCon(content, Rc::from(vec![opened.cell.clone()]));
         let mut terms = Vec::with_capacity(4);
@@ -1173,13 +1186,21 @@ pub(crate) fn is_whole(ctx: &mut Ctx, part: &Value) -> Elab<bool> {
 
 /// Whether a content is `.Uninit`.
 pub(crate) fn is_uninit(ctx: &Ctx, content: &Value) -> Elab<bool> {
-    let uninit = ctx.cx().signature().builtins().uninit;
+    let uninit = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .ctor(Known::PreludeContentCtorUninit);
     Ok(matches!(ctx.force(content)?, Value::Ctor(id, _) if Some(id) == uninit))
 }
 
 /// What a full content holds: `v` of `.Init(v)`.
 pub(crate) fn held_value(ctx: &Ctx, content: &Value) -> Elab<Option<Value>> {
-    let init = ctx.cx().signature().builtins().init;
+    let init = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .ctor(Known::PreludeContentCtorInit);
     Ok(match ctx.force(content)? {
         Value::Ctor(id, args) if Some(id) == init => args.get(1).cloned(),
         _ => None,
@@ -1726,7 +1747,7 @@ fn erased_element(ctx: &mut Ctx, place: &Place, number: TermId, origin: Origin) 
 /// of the array and the number, and nothing is bound. `None` for any other
 /// element.
 fn static_element(ctx: &mut Ctx, place: &Place, number: TermId) -> Elab<Option<Place>> {
-    let Some(at_cell) = ctx.cx().signature().builtins().at_cell else {
+    let Some(at_cell) = ctx.cx().signature().builtins().global(Known::MemoryAtCell) else {
         return Ok(None);
     };
     if !lus_core::check::closed::is_static_address(ctx.cx(), place.at) {
@@ -1838,7 +1859,7 @@ pub(crate) fn with_tuple(
             names.push(field_name);
             levels.push(level);
         }
-        let hypotheses = match ctx.cx().signature().builtins().eq {
+        let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
             Some(eq) => {
                 let tuple = Value::Tuple(Lazy::ready(ty.clone()), values.into());
                 let args = vec![ty.clone(), Value::var(bound), tuple];
@@ -2134,7 +2155,7 @@ fn filled_proof(
     text: &str,
     origin: Origin,
 ) -> Elab<TermId> {
-    let Some(filled) = ctx.cx().signature().builtins().filled else {
+    let Some(filled) = ctx.cx().signature().builtins().global(Known::PreludeFilled) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let goal = applied(ctx, filled, vec![cell.clone(), value.clone()])?;
@@ -2152,7 +2173,7 @@ fn filled_proof(
 
 /// Whether a type is `Full(content)` of the prelude.
 pub(crate) fn is_full(ctx: &Ctx, ty: &Value) -> Elab<bool> {
-    let full = ctx.cx().signature().builtins().full;
+    let full = ctx.cx().signature().builtins().type_con(Known::PreludeFull);
     Ok(matches!(ctx.force(ty)?, Value::TypeCon(id, _) if Some(id) == full))
 }
 
@@ -2194,7 +2215,11 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
     if let Value::TypeCon(_, args) = ctx.force(&goal)?
         && let [cell, content] = args.as_ref()
         && let Some(value) = held_value(ctx, content)?
-        && let Some(full_of) = ctx.cx().signature().builtins().full_of
+        && let Some(full_of) = ctx
+            .cx()
+            .signature()
+            .builtins()
+            .ctor(Known::PreludeFullCtorFull)
     {
         let (cell, content) = (cell.clone(), content.clone());
         let _ = content;
@@ -2567,7 +2592,12 @@ struct SideNotFull {
 /// split made that `match`, and its cases are no sides of the read: the
 /// `.Nil` case of `cells` is one the length of the array may exclude.
 fn side_not_full_by_case(ctx: &mut Ctx, content: &Value) -> Elab<Option<SideNotFull>> {
-    let Some(init) = ctx.cx().signature().builtins().init else {
+    let Some(init) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .ctor(Known::PreludeContentCtorInit)
+    else {
         return Ok(None);
     };
     let written =
@@ -2770,7 +2800,12 @@ fn split_too_often(
 /// by `array_len` of `memory.lus`. It is the fact a step over that content
 /// asks its bounds under.
 fn length_of_cells(ctx: &mut Ctx, made: &Applied, origin: Origin) -> Elab<Vec<(TermId, Value)>> {
-    let Some(array_len) = ctx.cx().signature().builtins().array_len else {
+    let Some(array_len) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeArrayLen)
+    else {
         return Ok(Vec::new());
     };
     let mut args = Vec::with_capacity(3);
@@ -2927,7 +2962,7 @@ fn knowing(
     let Some(ty) = ctx.local_at(same).map(|local| local.ty.clone()) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let eq = ctx.cx().signature().builtins().eq;
+    let eq = ctx.cx().signature().builtins().type_con(Known::PreludeEq);
     let refl = match ctx.force(&ty)? {
         Value::TypeCon(id, _) if Some(id) == eq => {
             ctx.cx()
@@ -3147,7 +3182,7 @@ fn is_alloca(ctx: &Ctx, expr: ExprId) -> bool {
     let Expr::Call { head, .. } = ctx.expr(expr) else {
         return false;
     };
-    let alloca = ctx.cx().signature().builtins().alloca;
+    let alloca = ctx.cx().signature().builtins().global(Known::MemoryAlloca);
     ctx.position() == Position::Runtime
         && !ctx.at_top_level()
         && alloca.is_some()
@@ -3502,8 +3537,15 @@ fn field_has_a_cell(ctx: &mut Ctx, expr: ExprId, place: &Place) -> Elab<()> {
 /// no place is LUS2038.
 pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Value)> {
     let loc = ctx.expr_loc(expr);
+    // `.ref` gives a `Ref` of `memory.lus`, which a run has to have
+    // (`lang.md` 2.10 and section 8, LUS1004).
     if !addresses_are_values(ctx) {
-        return Err(ElabError::not_built_yet(loc, "the step `.ref`"));
+        return Err(crate::operator::unknown_builtin(
+            loc,
+            "Ref",
+            "memory",
+            "the step `.ref` gives a `Ref` of the module `memory`",
+        ));
     }
     let is_path = matches!(
         ctx.expr(inner),
@@ -4180,7 +4222,7 @@ fn static_root(ctx: &mut Ctx, at: &Value) -> Elab<Option<(bool, GlobalId)>> {
             Value::Rigid(Head::Global(id), spine)
                 if Some(*id) == builtins.global(Known::MemoryAtCell)
                     || Some(*id) == builtins.global(Known::MemoryAtOffset)
-                    || Some(*id) == builtins.retype =>
+                    || Some(*id) == builtins.global(Known::MemoryRetype) =>
             {
                 match spine.as_slice() {
                     [Elim::App(args)] => match args.get(2) {
@@ -4411,7 +4453,7 @@ pub fn same_by_proof(
     if !crate::equal_types::is_known(ctx, asked)? || !crate::equal_types::is_known(ctx, held)? {
         return Ok(Rest4::Waits);
     }
-    let Some(eq) = ctx.cx().signature().builtins().eq else {
+    let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
         return Ok(Rest4::Differs);
     };
     let (goal, cells) = match cells_of_contents(ctx, ty, held, asked)? {
@@ -4728,7 +4770,7 @@ pub fn forget(
     ))
 }
 
-// ---- what the search does not do yet ---------------------------------------------------
+// ---- the moves that answer a request ---------------------------------------------------
 //
 // Each of the following is one thing the checker does to the tokens in scope
 // to answer a request (`lang.md` 4.6), with the one place it is done from.

@@ -9423,6 +9423,11 @@ definition and every tracked function. After that:
   over the block of a value held whole, or writes the value into a new
   slot of the frame, and C gets a copy of those bytes. One that C gives back comes into a new slot
   of the frame, and a value held in memory inside it is its place there.
+  A `pub` function C calls reads such a struct in the block C hands over,
+  which nothing writes while the call runs, and a value held in memory
+  inside it is its place there. It writes one it gives back into the block
+  C passes for the result, as it writes into the slot of a caller of the
+  program.
   A copy of such a block is dropped where the two blocks can be one. A
   copy into a slot that nothing writes after it, from a block that nothing
   writes while the slot is read, makes the slot that block: a cell filled
@@ -9849,7 +9854,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS1001 | retired | Was "a binding takes the name of a module". A module is a value, and a binding may hide one (section 2.9). |
 | LUS1002 | a path from a root reaches no file | The path, the name that was not found, and the directory that was looked in: "`std` has no `vec`". A path whose last name is a folder: "a path from a root ends in a file". A file that is there and cannot be read: the file and why. |
 | LUS1003 | modules form a cycle | The modules along the cycle. |
-| LUS1004 | unknown name | The name, where it was looked for, and up to three names that are close to it. `self` outside a function or a `loop`, and `Self` outside a `type`, are unknown there. So is a name of the prelude or of `machine.lus` that an operator or the fuel of a recursion stands for, when the run does not have it. |
+| LUS1004 | unknown name | The name, where it was looked for, and up to three names that are close to it. `self` outside a function or a `loop`, and `Self` outside a `type`, are unknown there. So is a name of the library that a form of the language stands for, when the run does not have it: the extern of an operator and the fuel of a recursion (the prelude and `machine.lus`), `Ref` of `memory.lus` for `.ref` and a write through an index, `List` of the prelude for a list or array literal, and `cast` of the prelude for a token found by a proof of its argument (section 4.6). The error names the form in a note. |
 | LUS1005 | a name is not pub | The name, its module, and where it is defined. A constructor that its type's module does not export, written where the type is expected: "`.Vec` is a constructor of `Vec` that `std.vec` does not export: build it with a function of `std.vec`". |
 | LUS1006 | a forward declaration has no definition | The name. |
 | LUS1007 | a name is defined twice | The name and the first definition. A name that one pattern binds twice: "give each variable its own name". |
@@ -9952,7 +9957,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `* Type` or `1 Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `0 Type`, held behind a `Ref` (section 2.2). Every run reports it, whether or not the program holds a value of the type. |
 | LUS6010 | an array crosses to C by value | The call and the `extern`: "pass its address, a `Ref(Array(..))`, or put the array in a record". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
-| LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
+| LUS9001 | retired | Was "this compiler cannot check this yet". The compiler checks every form of the language. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |

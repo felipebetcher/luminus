@@ -226,16 +226,37 @@ its files and of the locals named `b` and `self.builtins`, and the writes
 of the tests by `Builtins::set`, `clear` and `set_all` (371 by a script,
 the rest by hand).
 
-Left, once data's candidate of 2.6 lands (its files: lus_core
-`check/{action,erased,nosize,positivity,typing}.rs`,
-`{eval,index_unify,quote,strict,valid,value,walk,zonk}.rs`,
-`tests/{nosize,typing}.rs`; lus_elab `unify/rename.rs`, `matching.rs`;
-lus_kernel `tests/agree.rs`, `matching.rs`; lus_cli `tests/check.rs`):
-- the reads and the 12 writes in those files;
+Then, once data's candidate of 2.6 was on the trunk (d1dad6e9), cca3f178:
+the reads and writes of its files, the indexed writes of the operations
+in the tests (`set(op.known(), ..)`), the slots of `contents.rs`, and
+`Operation::slot`, which nothing read any more.
+
+Left, once data's change of the `Valid` reasons of 3.5 lands (it touches
+lus_core `valid.rs` and lus_elab `holes.rs`, whose reads data asked to
+keep for last):
+- the reads of those two files (10 in `holes.rs`, the rest in `valid.rs`);
 - the storage: one array of `Option<Found>` by `Known`, which
   `Signature::known` reads too, so the map of `Signature` goes;
 - the 260 fields and their comments, the column `=> field` of the table,
   and `library::read`, `fill` and `clear`.
+`Builtins::equations` is not a name of the library and stays a field.
 The scripts are `m7-reads.py` and `m7-writes.py` beside this file: each
 takes the `compiler/crates` folder and `--apply`, and skips the files in
 its list `excluded`, which is the list above.
+
+## The end of LUS9001
+
+07fee5fd: the four sites that fired only in a library lacking a name the
+form stands for (`.ref` and a write through an index with no `Ref`, a list
+literal with no `List`, a token found by a proof of its argument with no
+`cast`) are LUS1004, as an operator whose extern is missing was already;
+the row of LUS1004 in lang.md 8 and an entry of rationale 8 say so. Tests:
+`elab_library_lacks.rs`; the list case of `elab_stand_ins.rs` moved there.
+`ElabError::not_implemented` is gone.
+
+8e9d72e5: with elab's 4eac535f on the trunk, LUS9001 is retired. Its row
+of lang.md 8 is a retired row, an entry of rationale 8 says its number is
+not used again, `NOT_BUILT_YET` and `not_built_yet` are gone and 9001 is
+in `RETIRED`; compiler.md §5 counts 119 rows, 99 codes and 20 retired, and
+§6 says no form of the language is left unchecked. The elab_fail list no
+longer names it.

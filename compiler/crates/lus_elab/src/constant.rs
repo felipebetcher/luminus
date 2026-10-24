@@ -187,7 +187,7 @@ fn holds(ctx: &Ctx, term: TermId, node: TermId) -> bool {
 /// part of a value form.
 fn cast_value(ctx: &Ctx, form: TermId) -> TermId {
     let store = ctx.cx().store();
-    let Some(cast) = ctx.cx().signature().builtins().cast else {
+    let Some(cast) = ctx.cx().signature().builtins().global(Known::PreludeCast) else {
         return form;
     };
     let mut at = form;
@@ -819,7 +819,12 @@ fn is_key_form(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
 /// not run, and is written back as the repeat it was, at any depth of
 /// constructors, tuples and literals (`lang.md` 2.11, 2.15).
 fn repeats_written(ctx: &mut Ctx, term: TermId) -> Elab<TermId> {
-    let Some(replicate) = ctx.cx().signature().builtins().replicate else {
+    let Some(replicate) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeReplicate)
+    else {
         return Ok(term);
     };
     let Some(node) = ctx.cx().store().term(term) else {

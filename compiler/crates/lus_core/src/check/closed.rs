@@ -310,7 +310,7 @@ pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
                 _ => return false,
             },
             Some(Term::App(head, args)) => {
-                let at_cell = cx.signature().builtins().at_cell;
+                let at_cell = cx.signature().builtins().global(Known::MemoryAtCell);
                 let Some(Term::Global(id)) = store.term(head) else {
                     return false;
                 };
@@ -333,7 +333,7 @@ pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
 /// nothing applied, which is a value form already.
 pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
     use crate::value::{Elim, FormValue, Head, UnfoldHead};
-    let at_cell = cx.signature().builtins().at_cell;
+    let at_cell = cx.signature().builtins().global(Known::MemoryAtCell);
     // Each address is forced, but a call of `at_cell` is kept as it is
     // written: its index says which element.
     let forced = |value: Value| -> Result<Value, CoreError> {

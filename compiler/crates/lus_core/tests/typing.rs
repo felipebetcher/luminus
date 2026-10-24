@@ -19,6 +19,7 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
@@ -625,8 +626,12 @@ fn a_literal_has_the_type_it_carries_or_the_checker_knows() {
     let ref_ty = p.b.pi(&[pointee], sort);
     let ref_type =
         p.b.declare_global("Ref", ref_ty, None, Unfold::Transparent, GlobalKind::Extern);
-    p.b.signature.builtins_mut().str_type = Some(str_type);
-    p.b.signature.builtins_mut().ref_type = Some(ref_type);
+    p.b.signature
+        .builtins_mut()
+        .set(Known::EffectsStr, Found::Global(str_type));
+    p.b.signature
+        .builtins_mut()
+        .set(Known::MemoryRef, Found::Global(ref_type));
     let three = p.b.nat_lit(3);
     let word = p.b.u64_lit(7);
     let text = p.b.str_lit("hello");
@@ -1594,7 +1599,9 @@ fn with_eq() -> WithEq {
     let eq = p.b.declare_type("Eq", &[t_param, left], &[right]);
     let left_in_result = p.b.var(0);
     let refl = p.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
-    p.b.signature.builtins_mut().eq = Some(eq);
+    p.b.signature
+        .builtins_mut()
+        .set(Known::PreludeEq, Found::Type(eq));
     let word = p.b.declare_type_of("Word", &[], &[], Some(Class::Many));
     p.b.declare_ctor(word, "word", &[], &[]);
     WithEq { p, eq, refl, word }
@@ -2365,10 +2372,14 @@ fn cells() -> Cells {
     let eq = m.b.declare_type("Eq", &[t_param, left], &[right]);
     let left_in_result = m.b.var(0);
     let _ = m.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
-    m.b.signature.builtins_mut().eq = Some(eq);
+    m.b.signature
+        .builtins_mut()
+        .set(Known::PreludeEq, Found::Type(eq));
     let unit = m.b.declare_type_of("Unit", &[], &[], Some(Class::Many));
     let _ = m.b.declare_ctor(unit, "unit", &[], &[]);
-    m.b.signature.builtins_mut().unit = Some(unit);
+    m.b.signature
+        .builtins_mut()
+        .set(Known::PreludeUnit, Found::Type(unit));
     Cells { m }
 }
 

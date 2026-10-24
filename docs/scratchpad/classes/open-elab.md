@@ -31,8 +31,11 @@ Group B lead: holes, decide, unifier. Feeds: layout (#240), messages (#289).
 
 ## Landed
 
-Trunk `classes-atkt1t` at cbda8dc4 (data's train, T4 green, 7871), merged
-in with layout's bb15da9e. Before it, 41ce3211 (T4 green, 7869), on
+Trunk `classes-atkt1t` at d1dad6e9: data's train with elab's a14797dd
+(lang.md 2.6 hypotheses, layout's b2ca9fee with M4 steps 1-5 and m2,
+messages' 827a6747, the LUS9003 guards, the holes.rs check). Before it,
+c390dd2e (elab's candidate, T4 green, 7934). Before that, cbda8dc4 (data's
+train, T4 green, 7871), and 41ce3211 (T4 green, 7869), on
 walk's 99039713. It carries B (layout 65de82bd and 52b84082 with messages
 5dbfbce0, and the elab work below) and A's 2.15, LUS4026 and L471b (data
 31c08062, kernel 05e3be99). clang 21 for the build tests: `apt.llvm.org`

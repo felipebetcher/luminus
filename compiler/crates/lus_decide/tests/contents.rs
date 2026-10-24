@@ -740,28 +740,28 @@ impl Sig {
         for (name, binders, result) in lemmas {
             ids.push(self.declare(name, pi(&binders, result)));
         }
-        let builtins = self.b.signature.builtins_mut();
-        let slots: [&mut Option<GlobalId>; 17] = [
-            &mut builtins.content_at_update_same,
-            &mut builtins.content_at_update_other,
-            &mut builtins.content_at_append_left,
-            &mut builtins.content_at_append_right,
-            &mut builtins.content_at_replicate,
-            &mut builtins.content_at_contents,
-            &mut builtins.content_at_take,
-            &mut builtins.content_at_drop,
-            &mut builtins.length_update,
-            &mut builtins.length_append,
-            &mut builtins.length_take,
-            &mut builtins.length_take_any,
-            &mut builtins.length_drop,
-            &mut builtins.length_contents,
-            &mut builtins.length_replicate,
-            &mut builtins.length_set_nth,
-            &mut builtins.set_nth_append,
+        let steps = [
+            Known::PreludeContentAtUpdateSame,
+            Known::PreludeContentAtUpdateOther,
+            Known::PreludeContentAtAppendLeft,
+            Known::PreludeContentAtAppendRight,
+            Known::PreludeContentAtReplicate,
+            Known::PreludeContentAtContents,
+            Known::PreludeContentAtTake,
+            Known::PreludeContentAtDrop,
+            Known::PreludeLengthUpdate,
+            Known::PreludeLengthAppend,
+            Known::PreludeLengthTake,
+            Known::PreludeLengthTakeAny,
+            Known::PreludeLengthDrop,
+            Known::PreludeLengthContents,
+            Known::PreludeLengthReplicate,
+            Known::PreludeLengthSetNth,
+            Known::PreludeSetNthAppend,
         ];
-        for (slot, id) in slots.into_iter().zip(ids) {
-            *slot = Some(id);
+        let builtins = self.b.signature.builtins_mut();
+        for (known, id) in steps.into_iter().zip(ids) {
+            builtins.set(known, Found::Global(id));
         }
     }
 }

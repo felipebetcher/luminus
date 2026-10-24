@@ -11,13 +11,9 @@ for m in row.finditer(table):
     if field:
         where[(field, None if slot is None else int(slot))] = (known, kind)
 excluded = {
-    'lus_core/src/check/action.rs', 'lus_core/src/check/erased.rs', 'lus_core/src/check/nosize.rs',
-    'lus_core/src/check/positivity.rs', 'lus_core/src/check/typing.rs',
-    'lus_core/src/eval.rs', 'lus_core/src/index_unify.rs', 'lus_core/src/quote.rs', 'lus_core/src/strict.rs',
-    'lus_core/src/valid.rs', 'lus_core/src/value.rs', 'lus_core/src/walk.rs', 'lus_core/src/zonk.rs',
-    'lus_core/tests/nosize.rs', 'lus_core/tests/typing.rs', 'lus_core/src/signature.rs', 'lus_core/src/library.rs',
-    'lus_elab/src/unify/rename.rs', 'lus_elab/src/matching.rs', 'lus_kernel/tests/agree.rs',
-    'lus_kernel/src/matching.rs', 'lus_cli/tests/check.rs',
+    'lus_core/src/signature.rs', 'lus_core/src/library.rs',
+    # A change of its own to come there; its reads move last.
+    'lus_core/src/valid.rs',
 }
 start = re.compile(r'((?<![\w.])builtins(?:_mut\(\))?|(?<=\.)builtins_mut\(\))\.(\w+)(?:\[(\d+)\])? = Some\(')
 total = 0

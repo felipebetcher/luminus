@@ -362,7 +362,7 @@ pub(crate) fn rep_value(
     if let ValueKind::Global(id, spine) = ty.kind()
         && let [Elim::App(args)] = spine.as_slice()
     {
-        let pack = kernel.signature.builtins().pack;
+        let pack = kernel.signature.builtins().global(Known::BytesPack);
         match (declared(kernel.signature, *id), args.as_slice()) {
             (Some(Declared::Array), [elem, _]) => return Ok(Some(cells(elem))),
             (Some(Declared::Unaligned), [of]) => {
@@ -739,8 +739,16 @@ fn lay(
                 (Some(Declared::Integer), [sign, width]) => {
                     let (sign, width) = (whnf(kernel, sign)?, whnf(kernel, width)?);
                     let signed = match sign.kind() {
-                        ValueKind::Ctor(ctor, _) if Some(*ctor) == builtins.signed => true,
-                        ValueKind::Ctor(ctor, _) if Some(*ctor) == builtins.unsigned => false,
+                        ValueKind::Ctor(ctor, _)
+                            if Some(*ctor) == builtins.ctor(Known::MachineSignCtorSigned) =>
+                        {
+                            true
+                        }
+                        ValueKind::Ctor(ctor, _)
+                            if Some(*ctor) == builtins.ctor(Known::MachineSignCtorUnsigned) =>
+                        {
+                            false
+                        }
                         _ => return Ok(None),
                     };
                     let ValueKind::Ctor(ctor, _) = width.kind() else {

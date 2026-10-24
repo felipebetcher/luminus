@@ -118,20 +118,6 @@ impl ElabError {
         ElabError::Plain(Box::new(diagnostic))
     }
 
-    /// LUS9001: something of the language this compiler does not build yet.
-    pub fn not_built_yet(loc: Loc, what: &str) -> ElabError {
-        ElabError::of(
-            Diagnostic::new(
-                codes::NOT_BUILT_YET,
-                loc,
-                // The summary of the code says what the error is; the
-                // message names the form, so it is not said twice.
-                what.to_string(),
-            )
-            .with_data("what", Data::str(what)),
-        )
-    }
-
     /// LUS9003 for a place of the checker that no program reaches, there so
     /// that no input makes the checker panic: reaching it is a fault of the
     /// compiler. `what` says what stands there.
@@ -143,16 +129,6 @@ impl ElabError {
                 format!("the compiler found its own data wrong: {what}"),
             )
             .with_data("what", Data::str(what)),
-        )
-    }
-
-    /// LUS9001 for a form of the grammar of `lang.md` 2.1 that the checker
-    /// does not elaborate yet. The message names the form, so that a reader
-    /// of the error knows what the compiler still lacks.
-    pub fn not_implemented(loc: Loc, what: &str) -> ElabError {
-        ElabError::of(
-            Diagnostic::new(codes::NOT_BUILT_YET, loc, what.to_string())
-                .with_data("what", Data::str(what)),
         )
     }
 

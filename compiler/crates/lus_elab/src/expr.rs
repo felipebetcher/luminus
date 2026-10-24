@@ -8,6 +8,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::Origin;
 use lus_core::ids::TermId;
 use lus_core::ids::{Class, GlobalId};
+use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::term::{PiClass, SortClass, Term};
 use lus_core::value::{Env, Value};
@@ -258,11 +259,20 @@ enum Literal {
 /// is `n` (`lang.md` 2.10, 2.11).
 fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(expr);
-    // A library with no `List` has no type to give a literal.
-    if ctx.cx().signature().builtins().list.is_none() {
-        return Err(ElabError::not_implemented(
+    // A library with no `List` has no type to give a literal (`lang.md`
+    // 2.11 and section 8, LUS1004).
+    if ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeList)
+        .is_none()
+    {
+        return Err(crate::operator::unknown_builtin(
             ctx.expr_loc(expr),
-            "a list or an array",
+            "List",
+            "prelude",
+            "a list or an array literal is a `List` of the prelude",
         ));
     }
     let forced = ctx.force(expected)?;

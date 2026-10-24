@@ -127,7 +127,12 @@ impl Declared {
     /// The types that a stated fact speaks of: `Part`, for a fact over parts.
     pub fn types_spoken_of(cx: &lus_core::eval::Cx, spoken: Spoken) -> Vec<TypeConId> {
         match spoken {
-            Spoken::Part => cx.signature().builtins().part.into_iter().collect(),
+            Spoken::Part => cx
+                .signature()
+                .builtins()
+                .type_con(Known::MemoryPart)
+                .into_iter()
+                .collect(),
             Spoken::Layout | Spoken::Value => Vec::new(),
         }
     }
@@ -314,7 +319,7 @@ fn stated_but(
 /// used, that the source cannot name by a path, and of which the fact is
 /// not in scope.
 fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Option<Pending>> {
-    let Some(access) = ctx.cx().signature().builtins().access else {
+    let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
         return Ok(None);
     };
     // A branch of a `match` and the body of a loop leave the tokens around
@@ -461,7 +466,7 @@ fn fields_of(value: &Value, into: &mut Vec<Lvl>, rec: u32) {
 
 /// Whether a part is the literal `1`, `.Whole(0)`.
 fn is_one(cx: &lus_core::eval::Cx, part: &Value) -> bool {
-    let whole = cx.signature().builtins().part_whole;
+    let whole = cx.signature().builtins().ctor(Known::MemoryPartCtorWhole);
     match part {
         Value::Ctor(id, fields) if Some(*id) == whole => {
             matches!(fields.as_ref(), [Value::Nat(n)] if *n == 0u32.into())
@@ -499,7 +504,7 @@ struct FrozenFact {
 /// Every `Frozen` in scope: an erased variable, or a field of a record in
 /// scope at any depth, as the search reads them (`lang.md` 4.6).
 fn frozen_in_scope(ctx: &mut Ctx) -> Elab<Vec<FrozenFact>> {
-    let Some(frozen) = ctx.cx().signature().builtins().frozen else {
+    let Some(frozen) = ctx.cx().signature().builtins().global(Known::MemoryFrozen) else {
         return Ok(Vec::new());
     };
     let mut found = Vec::new();
@@ -580,7 +585,7 @@ fn in_scope_at(ctx: &mut Ctx, function: GlobalId, of: &[Value]) -> Elab<Option<L
 /// The `Aligned` that `placed` gave of the cell of this type at this
 /// address, when the fact is in scope: the local that holds it.
 pub fn aligned_in_scope(ctx: &mut Ctx, cell: &Value, at: &Value) -> Elab<Option<Lvl>> {
-    let Some(placed) = ctx.cx().signature().builtins().placed else {
+    let Some(placed) = ctx.cx().signature().builtins().global(Known::MemoryPlaced) else {
         return Ok(None);
     };
     let of = [cell.clone(), at.clone()];
@@ -596,7 +601,7 @@ pub fn aligned_in_scope(ctx: &mut Ctx, cell: &Value, at: &Value) -> Elab<Option<
 /// `token`: the fact is in scope, and is not stated again.
 pub fn placed_here(ctx: &mut Ctx, token: Lvl, cell: &Value, at: &Value) {
     let (Some(function), Some(pushed)) = (
-        ctx.cx().signature().builtins().placed,
+        ctx.cx().signature().builtins().global(Known::MemoryPlaced),
         ctx.local_at(token).map(|local| local.pushed()),
     ) else {
         return;
@@ -656,7 +661,7 @@ struct Held {
 /// the source reaches only by a path through a name stays under that path,
 /// and what `thaw` gave is frozen again as it is.
 fn accesses(ctx: &mut Ctx) -> Elab<Vec<Held>> {
-    let Some(access) = ctx.cx().signature().builtins().access else {
+    let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
         return Ok(Vec::new());
     };
     let thawed: Vec<Lvl> = crate::memory::thawed(ctx)
@@ -705,7 +710,12 @@ fn accesses(ctx: &mut Ctx) -> Elab<Vec<Held>> {
 /// The type of the cells, the array, the start and the count of an address
 /// written as a range, `at_offset(at, from, count)`.
 fn range_of(ctx: &mut Ctx, at: &Value) -> Elab<Option<[Value; 4]>> {
-    let Some(at_offset) = ctx.cx().signature().builtins().at_offset else {
+    let Some(at_offset) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::MemoryAtOffset)
+    else {
         return Ok(None);
     };
     let Some(args) = arguments_of(ctx, at, at_offset, 5)? else {

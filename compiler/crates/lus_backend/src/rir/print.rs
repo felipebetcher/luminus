@@ -135,11 +135,19 @@ pub fn print_program(program: &Program) -> String {
         let params: Vec<String> = export
             .params
             .iter()
-            .map(|ctype| ctype_text(program, *ctype))
+            .enumerate()
+            .map(|(place, ctype)| {
+                let mark = match export.at.get(place) {
+                    Some(true) => "at ",
+                    _ => "",
+                };
+                format!("{mark}{}", ctype_text(program, *ctype))
+            })
             .collect();
         let _ = write!(out, "({})", params.join(", "));
         if let Some(result) = export.result {
-            let _ = write!(out, " -> {}", ctype_text(program, result));
+            let mark = if export.into { "into " } else { "" };
+            let _ = write!(out, " -> {mark}{}", ctype_text(program, result));
         }
         let name = program
             .function(export.func)
