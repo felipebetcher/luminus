@@ -1,0 +1,109 @@
+variant niche Running_ptr { Started(ptr); Done; }
+variant Result_ptr_ptr { Ok(ptr); Error(ptr); }
+variant ptr_test { equal; differ; }
+variant Dec { Yes; No; }
+layout thread = struct { i64, code, ptr }
+symbol exit(int)
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+
+function main_dmain() -> () {
+b0():
+    v0 = const 0
+    v1 = slot i64
+    store v1, v0
+    v2 = code main_dset
+    v3 = call std_dthreads_dstart_d1(v1, v2)
+    call main_dwait2_d3(v1)
+    call std_dthreads_dfinish_d4(v3)
+    v4 = load v1 : i64
+    callsymbol exit(v4)
+    unreachable
+}
+
+function std_dthreads_dstart_d1(v0: ptr nonnull, v1: code) -> (Running_ptr) {
+b0(v0: ptr, v1: code):
+    v3 = sizeof thread
+    v4 = callsymbol malloc(v3)
+    v5 = null
+    v6 = equal v4, v5 : ptr_test
+    switch v6 { equal => b4, differ => b1 }
+b1():
+    v7 = fieldaddr v4, thread, 1
+    store v7, v1
+    v8 = fieldaddr v4, thread, 2
+    store v8, v0
+    v9 = threadcreate v4, thread_entry, v4
+    v10 = const 0
+    v11 = compare eq i64 v9, v10 : ptr_test
+    switch v11 { equal => b3, differ => b2 }
+b2():
+    callsymbol free(v4)
+    jump b4()
+b3():
+    v12 = make Result_ptr_ptr.Ok(v4)
+    jump b5(v12)
+b4():
+    v13 = make Result_ptr_ptr.Error(v0)
+    jump b5(v13)
+b5(v2: Result_ptr_ptr):
+    switch v2 { Ok => b6, Error => b7 }
+b6(v14: ptr):
+    v16 = make Running_ptr.Started(v14)
+    return v16
+b7(v15: ptr):
+    callcode v1(v15) : (ptr) -> ()
+    v17 = make Running_ptr.Done()
+    return v17
+}
+
+function main_dset(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    v1 = const 1
+    atomicstore release v0, v1
+    return
+}
+
+function main_dwait2_d3(v0: ptr nonnull) -> () {
+b0(v0: ptr):
+    call main_dwait_d5(v0)
+    return
+}
+
+function std_dthreads_dfinish_d4(v0: Running_ptr) -> () {
+b0(v0: Running_ptr):
+    switch v0 { Started => b1, Done => b2 }
+b1(v1: ptr):
+    v2 = load v1 : i64
+    threadjoin v2
+    callsymbol free(v1)
+    return
+b2():
+    return
+}
+
+function thread_entry(v0: ptr) -> () {
+b0(v0: ptr):
+    v1 = fieldaddr v0, thread, 1
+    v2 = load v1 : code
+    v3 = fieldaddr v0, thread, 2
+    v4 = load v3 : ptr
+    callcode v2(v4) : (ptr) -> ()
+    return
+}
+
+function main_dwait_d5(v0: ptr nonnull) -> () {
+b0(v0: ptr):
+    jump b1()
+b1():
+    v1 = atomicload acquire v0
+    v2 = const 0
+    v3 = compare eq i64 v1, v2 : Dec
+    switch v3 { Yes => b2, No => b3 }
+b2():
+    jump b1()
+b3():
+    return
+}
+
+main = main_dmain

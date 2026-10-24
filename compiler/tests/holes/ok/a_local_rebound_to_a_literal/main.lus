@@ -1,0 +1,6 @@
+// A local rebound to a literal reads as the literal after it (lang.md 2.7).
+pub f = function (a: u64) -> (got: u64, one: Eq(got, 1)) {
+    x = a;
+    mut x = 1;
+    (got = x)
+};

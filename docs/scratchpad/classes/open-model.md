@@ -187,6 +187,135 @@ merged at the start.
 - **D73 review:** loops #397 takes the FOUND (`map_insert`, `map_delete`,
   `map_ext`, `agreed_known_same`).
 
+## README "Reported, not confirmed", tried again on trunk 8a16afba
+
+Each entry with what the trunk does now. A case that passed with no test
+of a whole program is pinned by a `tests/holes/ok` case.
+
+- `mut x = 1` and `mut r.item = 5` (LUS2002): pass. Pinned by
+  `holes/ok/a_local_rebound_to_a_literal` and
+  `a_field_of_a_local_rebound_to_a_literal`; the field form also by
+  `lus_elab/tests/elab_rebind.rs`.
+- Nested branches that each fill a cell: pass,
+  `elab_nested.rs::a_cell_that_each_branch_fills_inside_a_block_is_full_after_it`
+  (67540293), run again green.
+- Arguments that grow at each nesting: stop at the walk's limit,
+  `formation.rs::a_type_whose_arguments_grow_at_each_level_is_never_found_clear`
+  and `a_reach_that_does_not_end_stops_at_the_limit_of_the_kernel`
+  (8d5ff11), green. That is the rule of 3.6.
+- A fuel inferred across a cycle of forward declarations: refused by rule.
+  rationale 2.14 rejects an inferred measure across a cycle, and LUS5001
+  says how each member writes its fuel.
+- A call by the forward name in a function that has a label: reproduced,
+  FOUND to elab #393; fixed by 4cb0ad3c (the label and the forward name
+  are both back edges), fixture
+  `holes/ok/a_forward_name_in_a_labelled_function_with_a_fuel`.
+- An array with `update`s of stuck contents: what 3.1 and 3.5 state
+  passes, `elab_full.rs::an_array_updated_over_cells_not_known_is_read_whole_where_they_are_filled`
+  (67540293), green.
+- Hole goals without module paths: a goal over another module prints
+  `memory.size(u64)`; the prelude's names stand bare, as they are in scope.
+  Pass errors are placed in the imported file (R1851b, above). The core
+  printer writes no `p.val`.
+- A tuple index against a tuple index, a let-bound tuple: R1853a above,
+  `matching.rs::a_bound_tuple_matched_ties_its_names_to_its_fields`, green.
+- `abort` as an exit: `match abort(status = 1) { }` with a vector and a
+  local cell that cannot die in scope passes, as 2.6 says. Pinned by
+  `holes/ok/a_branch_that_aborts_with_a_cell_that_cannot_die_in_scope`, and
+  by `build/key_table`, `prophecy`, `sequential`.
+- A loop's own result in the kernel: checked,
+  `refuse/typing.rs::a_loop_whose_body_has_not_its_result_is_refused`.
+- `Value` drops by recursion: R1857a above, green. `const count_down(n =
+  100000)`: speed, moved (left.md, "Moved"). The step counts of the two
+  evaluators: `computed.rs::the_kernel_counts_the_steps_the_checker_counted`
+  (7af7e417), green.
+- `lus check --root case=.`: no longer prints "lus: : not found". With a
+  path it checks, with none it prints the usage, an empty root is LUS1013,
+  and a missing file is "lus: nothing.lus: not found".
+- Names from before `Content`: `lus_decide` ones gone (ed95eb7). No
+  `FreeArray` and no `ERASED_*` in `lus_backend`; `Op::FreeArray` of
+  `lus_core/src/strict/memory.rs` is the operation of today's
+  `memory.free_array`, and the `ERASED_*` of `lus_diag` name LUS codes.
+- The mutant "used binding at `0`": built, `Mutation::LetToZero`
+  (e4a685c7), walk's.
+
+## Step 18, corpus
+
+Split with walk #391: model takes the differential generator
+(`lus_testkit/src/generate.rs`, `lus_cli/tests/differential.rs`) and
+parity; walk keeps D86 (`agree.rs`) and the mutants. clang 21 installs in
+this container from apt.llvm.org, so the backend tests run here
+(`LUS_CLANG=clang-21`).
+
+- **The generator writes the new syntax:** six shapes added, each built
+  with and without the facts and run through both evaluators:
+  the `.Sequential` cell (`seq_share`, store, load, `compare_exchange`,
+  `fetch_add`/`fetch_sub` where the value is known, each op under
+  `in_none`/`at_elim`, the root mask taken and given back), `std.bytes`
+  (`bytes_of`, `freeze_bytes`, `bytes.value`), a tail call by `self`, a
+  top-level `const` array read in place, `alloca`, and an address
+  exposed and taken back. `fill_case` now reaches counts past 4,096.
+- **200 seeds:** 192 pass. The other eight (12, 41, 75, 86, 107, 117,
+  165, 188) are one defect, LUS9002 in a dead branch after a shift
+  (`v = x >> 26; match v < 6268809593410401455 { ... v - 6268... }`),
+  FOUND to backend. No seed gives a wrong value.
+- **Found by the generator:** the LUS9002 above, fixed by backend's
+  38852398 (the key table compared two record types by conversion past
+  its depth; build case `deep_fact_key`): 200 of 200 seeds pass on
+  18259597 with this generator. And `entry = table.ref; match i < 4 {
+  .Yes { entry[i] } ... }` was LUS4023, fixed by layout's c9fddbdc.
+  `constant_case` reads `table[i]` until that reaches the trunk; then it
+  goes back to `.ref`.
+- `memory.size(T = u64)` is LUS2020: `size` takes its argument by
+  position, as 2.3 says. Not a defect.
+- Parity of the two checkers and the backend tests: green under clang 21
+  on trunk 41ce3211.
+- Counts of externs after trunk 41ce3211: unchanged (`memory` 58,
+  `prelude` 10).
+- **Parity measured** under clang 21 on trunk 41ce3211 (`parity.rs`): the
+  loop of `binary_search` is 10 instructions to C's 11 on arm64, 11 to 12
+  on x86-64, one load each, no call, no trap. Blessed with `LUS_BLESS=1`:
+  the four goldens come out byte for byte the same, so they stand.
+- **Trunk 978bff1e** (backend's LUS9002 fix on it): 200 of 200 seeds pass;
+  T2 green (lus_testkit, lus_cli: 2188 of 2188 under clang 21). Externs of
+  `std/` unchanged.
+- **The mutex with tickets** (loops 1d4439b0, 6d4947b9; read for #389 and
+  #397): no defect in `std/mutex.lus`. A ghost token inside the `At` of an
+  `.Atomic` content is sound: ghost ownership is objective. `issued(total)`
+  is a valid algebra (validity admits a frame, so it closes downward), and
+  every `.Held` state needs a ticket whoever does the exchange. Remark,
+  not a defect: `Lt(0, tickets)` is not needed for soundness.
+- **Found here, mine: an `Own` of ghost state had no code.** A content of
+  an invariant that holds an `Own` of any algebra (the mutex's tickets,
+  `arc.lus`, `slots.lus`) was not covered by the model of `invariant.lus`:
+  `tokens.v` had only `TCount`/`THandle`, the model's own count of `arc`.
+  Closed: `pieces.v`, one camera for the pieces of every algebra over `M`
+  (equal where the pieces join to the same value at each algebra, valid
+  where they are of one algebra and join to a valid value), in `memG` at the
+  erased values; `std/ghost.v` restated on it (same statements, no
+  `algebraΣ` per program); `TOwn L γ a` in `tokens.v` (`own_code`, objective).
+  `atomics/mutex.v` restated with tickets: `shared_store_held` gives the old
+  content to the holder of the `Turn`; `mutex_cancel` takes every ticket and
+  gives the flag at 0 with the data (`tickets_too_many`); the client ends the
+  mutex with no lock. Full build: 639 of 639 `Print Assumptions` closed.
+- **The count of `Print Assumptions`:** 632 at d3287eb4, 639 at bc135415,
+  counted over every file (`assumptions.v` of `theories/`, `atomics/`,
+  `std/`, `threads/`, and `wide.v`, `bytes.v`, `wide_lifting.v`). The
+  "612" said before counted the four `assumptions.v` only. Gone: 3, for
+  the camera of one algebra (`ghost.carrier_ra_mixin`,
+  `ghost.carrier_update`, `ghost.subG_algebraΣ`), replaced by the one
+  camera of `pieces.v`. Added: 10 (`pieces.pieces_ra_mixin`,
+  `pieces_ucmra_mixin`, `piece_valid`, `piece_join`, `piece_update`,
+  `shared_store_held`, `tickets`, `tickets_too_many`, `tokens.own_code`,
+  `own_code_objective`). No extern lost its lemma: `ghost.make`, `cut`,
+  `join`, `valid`, `update`, `forget` keep their statements word for word;
+  only the camera in their context changed (`piecesUR M` for `carrierR
+  A`).
+- **"Reported, not confirmed" again on trunk 41ce3211:** the 24 tests
+  that pin the list above pass (nextest, `lus_elab`, `lus_kernel`), the
+  `holes/ok` cases pass in T2, `lus check --root case=.` prints the
+  usage, and no name from before `Content` is back. Nothing reproduces.
+
 ## State at the pause (2026-10-21)
 
 Branch `classes-atkt1t-cf59qc`. Everything below is on it.

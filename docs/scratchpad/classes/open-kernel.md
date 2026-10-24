@@ -138,11 +138,25 @@ Checked on the trunk at b2ff3e52.
   address that is no cell of the run gives `at_cell(at, i)` and `.Refl`;
   `slice` gives `at_offset`, no value form, as the core refuses it too.
 
+- **D86**, `tests/agree.rs`: done by walk on the trunk (99039713); reviewed
+  here. Each of the eight terms is a kernel refusal by its reason, and each
+  source form has its fixture: LUS2001 `mismatch_in_a_declared_binding`,
+  LUS2014 `a_constructor_with_no_branch`, LUS2003
+  `a_branch_that_indices_rule_out`, LUS2008
+  `too_few_fields_for_a_tuple_pattern`, LUS2018
+  `a_mark_the_type_cannot_have`; branches out of order have none.
+- **left.md:28**, `Form::ValueFrozen` at any depth: nothing for the kernel.
+  `cells::named` already names fields and elements at any depth; the
+  refusal came from the core's quote of a record's array field as a `Cons`
+  chain, which data fixed.
+- **The `decide` gap** (elab's FOUND): closed, 6f494a63. data settled the
+  text (lang.md 1.1, cbda8dc4): every binder that a term in an erased
+  position brings is held at `0`. The kernel holds at `0` each local bound
+  while the walk stands in an erased position (`Context::push`), so the
+  call through a lambda's parameter, in a lambda named in a type, is a
+  term. Test `a_call_through_a_parameter_of_a_lambda_named_in_a_type_is_a_term`.
+
 ## To resume
 
-Branch `classes-k16wfw` at 8c493561 plus this file: T2 green (lus_kernel,
-lus_cli, lus_elab, lus_core; 6450 tests), merged with the trunk 8a16afba and
-data's b0e52fb0. Fed to walk and data. Next: the kernel side of data's
-`Layout` change (`.OneWord` with `none`, patch f_6gvfjx8p9t), which lands
-with data's commit; `Form::ValueFrozen` at any depth once data's core side
-is pushed; walk's questions on D86.
+Branch `classes-k16wfw` on the trunk cbda8dc4 plus 6f494a63; lus_kernel
+and lus_cli green (3555). Fed to walk. Nothing of the kernel is open.
