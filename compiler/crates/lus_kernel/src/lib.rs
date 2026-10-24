@@ -969,7 +969,7 @@ mod tests {
                 | Why::Hidden => 1,
             };
         }
-        assert_eq!(counted, 41);
+        assert_eq!(counted, 42);
         all
     }
 

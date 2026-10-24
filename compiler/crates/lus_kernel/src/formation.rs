@@ -599,13 +599,25 @@ pub(crate) fn chooses(
     telescope: &Telescope,
     keys: bool,
 ) -> Result<bool, Refusal> {
+    Ok(!chosen(kernel, cx, telescope, keys)?.is_empty())
+}
+
+/// The places of the binders of `telescope`, under `cx`, that are chosen at
+/// compile time, as [`chooses`] reads them.
+pub(crate) fn chosen(
+    kernel: &mut Kernel,
+    cx: &Context,
+    telescope: &Telescope,
+    keys: bool,
+) -> Result<Vec<usize>, Refusal> {
     let list = binders(kernel, telescope, Origin::CHECKER)?;
     let mut inner = cx.clone();
     let mut vars = Vec::with_capacity(list.len());
-    for binder in &list {
+    let mut found = Vec::new();
+    for (place, binder) in list.iter().enumerate() {
         let ty = binder_type(kernel, telescope, binder, &vars)?;
         if (keys && binder.key) || is_family(kernel, &inner, &ty)? {
-            return Ok(true);
+            found.push(place);
         }
         vars.push(Value::var(inner.depth()));
         inner = inner.push(Local {
@@ -613,7 +625,7 @@ pub(crate) fn chooses(
             definition: None,
         });
     }
-    Ok(false)
+    Ok(found)
 }
 
 /// True when `ty` is a sort, or a function type whose result is one: a type

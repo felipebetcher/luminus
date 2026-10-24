@@ -452,16 +452,16 @@ fn typing(findings: &mut Findings) {
         let body = p.b.var(0);
         let lam = p.b.lam(&[a, b], body);
 
-        let sort = p.b.sort();
-        let big_a = p.b.erased("A", sort);
+        // A lambda that runs chooses no type (`lang.md` 2.15): the element
+        // is `Nat`, and the length is the parameter the result mentions.
         let n = p.b.binder(Mark::Many, "n", nat_ty);
         let head = p.b.type_con(vect.type_con);
-        let a_in_ty = p.b.var(1);
+        let nat = p.b.type_con(p.nat);
         let n_in_ty = p.b.var(0);
-        let vect_ty = p.b.app(head, &[a_in_ty, n_in_ty]);
+        let vect_ty = p.b.app(head, &[nat, n_in_ty]);
         let items = p.b.binder(Mark::Many, "items", vect_ty);
         let body = p.b.var(0);
-        let dependent = p.b.lam(&[big_a, n, items], body);
+        let dependent = p.b.lam(&[n, items], body);
 
         let three = p.b.nat_lit(3);
         let head = p.b.type_con(vect.type_con);

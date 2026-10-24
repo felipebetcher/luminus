@@ -1211,13 +1211,16 @@ enum Binds {
 /// `Type` binder or a binder of a family of types (`lang.md` 2.15). It is
 /// compiled with the definition it stands in, so nothing could choose: such
 /// a function is written at the top level. The lambda that is the value of a
-/// definition at the top level is that definition. In a function the checker
-/// runs a binder written `const T` is no key.
+/// definition at the top level is that definition, and so is the local
+/// function `restated` names, whose choices are the definition's (see
+/// [`restates_definition`]). In a function the checker runs a binder
+/// written `const T` is no key.
 fn written_in_place(
     kernel: &mut Kernel,
     cx: &Context,
     telescope: TelescopeId,
     kind: Kind,
+    restated: Option<FixId>,
     at: Origin,
 ) -> Result<(), Refusal> {
     if kind != Kind::Runs || is_definition_value(kernel, telescope) {
@@ -1225,10 +1228,98 @@ fn written_in_place(
     }
     let keys = !kernel.signature.runs_in_checker(kernel.global);
     let binders = Telescope::of_term(cx.env().clone(), telescope);
-    if formation::chooses(kernel, cx, &binders, keys)? {
-        return Err(kernel.refuse(at, Why::Chosen));
+    let chosen = formation::chosen(kernel, cx, &binders, keys)?;
+    if chosen.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    if let Some(id) = restated
+        && restates_definition(kernel, id, &chosen)
+    {
+        return Ok(());
+    }
+    Err(kernel.refuse(at, Why::Chosen))
+}
+
+/// True when the local function `id` makes each choice of the definition
+/// being checked again, and no other: the call of it is the whole body of
+/// the lambda that is the definition's value, at each place in `chosen` it
+/// is given the definition's binder at that place, and each call of its own
+/// name passes that binder on unchanged. It is compiled once per instance
+/// of the definition, as its body is (`lang.md` 2.15). The function that
+/// carries a fuel the checker infers is of this form: it takes the binders
+/// of the definition and the fuel after them (2.8, 2.14).
+fn restates_definition(kernel: &Kernel, id: FixId, chosen: &[usize]) -> bool {
+    let store = kernel.store;
+    let Some(Term::Lam(outer, body)) = kernel
+        .signature
+        .global(kernel.global)
+        .and_then(|decl| decl.body)
+        .and_then(|body| store.term(body))
+    else {
+        return false;
+    };
+    let Some(Term::App(head, args)) = store.term(body) else {
+        return false;
+    };
+    if store.term(head) != Some(Term::Fix(id)) {
+        return false;
+    }
+    let outer = store.telescope_len(outer) as usize;
+    let args = store.terms(args);
+    // The binder at `place` of the definition, read right under its lambda.
+    let given = |place: usize| {
+        place < outer
+            && args.get(place).and_then(|&arg| store.term(arg))
+                == Some(Term::Var(Ix((outer - 1 - place) as u32)))
+    };
+    if !chosen.iter().all(|&place| given(place)) {
+        return false;
+    }
+    let Some(data) = store.fix_data(id) else {
+        return false;
+    };
+    passed_on_unchanged(kernel, data.body, data.telescope, chosen)
+}
+
+/// True when each call, in `body`, of the name of the local function of
+/// the binders `telescope` gives each binder at a place of `chosen` the
+/// binder itself. The body stands under the binders and then the name.
+fn passed_on_unchanged(
+    kernel: &Kernel,
+    body: TermId,
+    telescope: TelescopeId,
+    chosen: &[usize],
+) -> bool {
+    let store = kernel.store;
+    let count = store.telescope_len(telescope);
+    // Each term with how many binders past the body it stands under.
+    let mut todo = vec![(body, 0u32)];
+    while let Some((at, under)) = todo.pop() {
+        let Some(term) = store.term(at) else {
+            return false;
+        };
+        if let Term::App(head, args) = term
+            && store.term(head) == Some(Term::Var(Ix(under)))
+        {
+            let args = store.terms(args);
+            let same = chosen.iter().all(|&place| {
+                let own = Ix(under + count - place as u32);
+                args.get(place).and_then(|&arg| store.term(arg)) == Some(Term::Var(own))
+            });
+            if !same {
+                return false;
+            }
+        }
+        let Ok(children) = lus_core::children::children(store, kernel.signature, term) else {
+            return false;
+        };
+        todo.extend(
+            children
+                .iter()
+                .map(|child| (child.term, under + child.binders)),
+        );
+    }
+    true
 }
 
 /// Refuses a result in the program, of a function of kind `kind`, whose type
@@ -1714,7 +1805,7 @@ fn lam_type(
     let kind = cx.opens.unwrap_or(Kind::Runs);
     let asked = cx.asked.clone();
     let cx = &cx.opening(None);
-    written_in_place(kernel, cx, telescope, kind, at)?;
+    written_in_place(kernel, cx, telescope, kind, None, at)?;
     let (inner, _) = open_telescope(kernel, cx, telescope, kind, Binds::Function, at)?;
     let inner = match kind {
         Kind::Tracked => inner.tracked_function(),
@@ -2796,7 +2887,7 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
     let function = data.kind == FixKind::Function;
     let cx = &cx.opening(None);
     if function {
-        written_in_place(kernel, cx, data.telescope, kind, at)?;
+        written_in_place(kernel, cx, data.telescope, kind, Some(id), at)?;
     }
     let (inner, _) = open_telescope(kernel, cx, data.telescope, kind, Binds::Function, at)?;
     let inner = match kind {

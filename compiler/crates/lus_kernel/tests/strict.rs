@@ -895,9 +895,14 @@ fn here(fx: &mut Fx, n: TermId) -> TermId {
     }
 }
 
-fn typed(fx: &Fx, term: TermId) -> Result<(), Refusal> {
+/// Types `term` as the value of a definition at the top level, which is
+/// what may have keys (`lang.md` 2.15).
+fn typed(fx: &mut Fx, term: TermId) -> Result<(), Refusal> {
+    let sort = fx.b.sort();
+    let global = fx.b.define("typed", sort, term);
     let info = CheckInfo::default();
     let mut kernel = kernel(&fx.b, &info);
+    kernel.global = global;
     type_of(&mut kernel, &Context::new(), term).map(|_| ())
 }
 
@@ -928,7 +933,7 @@ fn a_key_takes_a_literal_a_key_and_a_const() {
             };
             scan(fx, x, n)
         });
-        assert_eq!(typed(&fx, term), Ok(()), "{pick:?}");
+        assert_eq!(typed(&mut fx, term), Ok(()), "{pick:?}");
     }
 }
 
@@ -949,7 +954,7 @@ fn a_key_given_a_ghost_or_a_closed_computation_is_refused() {
             let n = here(fx, n);
             scan(fx, x, n)
         });
-        let refusal = typed(&fx, term).err();
+        let refusal = typed(&mut fx, term).err();
         assert_eq!(refusal.map(|r| r.why), Some(Why::Const), "ghost: {ghost}");
         assert_eq!(refusal.map(|r| r.origin), Some(HERE), "ghost: {ghost}");
     }
@@ -964,7 +969,7 @@ fn a_key_given_a_runtime_variable_is_refused() {
         let n = here(fx, n);
         scan(fx, x, n)
     });
-    let refusal = typed(&fx, term).err();
+    let refusal = typed(&mut fx, term).err();
     assert_eq!(refusal.map(|r| r.why), Some(Why::Key));
     assert_eq!(refusal.map(|r| r.origin), Some(HERE));
 }
@@ -983,7 +988,7 @@ fn a_binding_is_closed_when_its_value_is() {
             let body = scan(fx, x, y);
             fx.b.let_in("y", word, value, body)
         });
-        let found = typed(&fx, term).err().map(|r| r.why);
+        let found = typed(&mut fx, term).err().map(|r| r.why);
         let wanted = if runtime { Some(Why::Key) } else { None };
         assert_eq!(found, wanted, "runtime: {runtime}");
     }
@@ -1030,7 +1035,7 @@ fn a_pattern_binds_closed_names_from_a_closed_value_only() {
             let same = fx.b.erased("same", same);
             fx.b.with_hypotheses(matched, 0, &[same])
         });
-        let found = typed(&fx, term).err().map(|r| r.why);
+        let found = typed(&mut fx, term).err().map(|r| r.why);
         let wanted = if runtime { Some(Why::Key) } else { None };
         assert_eq!(found, wanted, "runtime: {runtime}");
     }
@@ -1058,7 +1063,7 @@ fn a_key_in_an_erased_position_is_not_looked_at() {
         });
         fx.b.add(Term::Let(id))
     });
-    assert_eq!(typed(&fx, term), Ok(()));
+    assert_eq!(typed(&mut fx, term), Ok(()));
 }
 
 // ---- the proofs of the equations -----------------------------------------------------
@@ -1506,7 +1511,7 @@ fn a_pattern_on_a_closed_constructor_binds_closed_names() {
             }
             matched
         });
-        let found = typed(&fx, term).err();
+        let found = typed(&mut fx, term).err();
         let wanted = runtime.then_some((Why::Key, HERE));
         assert_eq!(
             found.map(|r| (r.why, r.origin)),
@@ -1559,7 +1564,7 @@ fn a_refined_context_keeps_what_is_closed() {
     let same = fx.b.erased("same", same);
     let matched = fx.b.with_hypotheses(matched, 0, &[same]);
     let lam = fx.b.lam(&[x, k, g, p], matched);
-    assert_eq!(typed(&fx, lam), Ok(()));
+    assert_eq!(typed(&mut fx, lam), Ok(()));
 }
 
 // ---- programs through the checker -------------------------------------------------
@@ -1711,7 +1716,7 @@ fn a_const_whose_value_form_is_wrong_is_refused() {
     let mut fx = Fx::new();
     let constant = const_ten(&mut fx, 9);
     let constant = here(&mut fx, constant);
-    let refusal = typed(&fx, constant).err();
+    let refusal = typed(&mut fx, constant).err();
     assert_eq!(refusal.map(|r| r.why), Some(Why::Const));
     assert_eq!(refusal.map(|r| r.origin), Some(HERE));
 }
@@ -1742,7 +1747,7 @@ fn a_const_whose_term_is_not_closed_or_is_stuck_is_refused() {
             let constant = fx.b.const_of(written, form);
             here(fx, constant)
         });
-        let refusal = typed(&fx, term).err();
+        let refusal = typed(&mut fx, term).err();
         assert_eq!(refusal.map(|r| r.why), Some(Why::Const), "case {case}");
         assert_eq!(refusal.map(|r| r.origin), Some(HERE), "case {case}");
     }
@@ -1756,7 +1761,7 @@ fn a_const_that_carries_no_value_form_is_refused() {
     let written = twice(&mut fx, five);
     let constant = fx.b.const_of(written, written);
     let constant = here(&mut fx, constant);
-    let refusal = typed(&fx, constant).err();
+    let refusal = typed(&mut fx, constant).err();
     assert_eq!(refusal.map(|r| r.why), Some(Why::Const));
     assert_eq!(refusal.map(|r| r.origin), Some(HERE));
 }
