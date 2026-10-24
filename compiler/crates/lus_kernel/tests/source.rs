@@ -1664,3 +1664,62 @@ pub nested = function (a: u64) -> u64 { id(v = twice(f = boxed, n = a)) };
     let names = ["boxed", "twice", "id", "bound", "nested"];
     assert_eq!(kernel_says_of_own(text, &names), Vec::new());
 }
+
+// ---- the indices of a `match` -----------------------------------------------------
+
+#[test]
+fn two_tuples_of_one_tuple_type_split_field_by_field() {
+    // `lang.md` 2.6: the index `(m, n)` against `(x, x)` gives `m = x` and
+    // `n = x`, so the branch knows `m` and `n` equal.
+    accepted(
+        "pub Twin = type (p: (a: Nat, b: Nat)) {\n\
+         \x20   pub Twin(x: Nat): Self((x, x)),\n\
+         };\n\
+         pub same = function (m: Nat, n: Nat, t: Twin((m, n))) -> Eq(m, n) {\n\
+         \x20   match t { .Twin(x) { .Refl } }\n\
+         };\n",
+    );
+}
+
+// ---- a loop -------------------------------------------------------------------------
+
+#[test]
+fn a_loop_that_is_no_action_stands_in_a_type_with_its_own_calls() {
+    // `lang.md` 2.14, rule 6 of 1.3: the name of a loop is called in its
+    // body only, so it is known, and the loop calls no action: the type of
+    // `a ^ z` names the loop, and the call of its name there is a term.
+    let text = "pub f = function (a: u64) -> u64 {\n\
+                \x20   z = loop (i: u64 = a & 1) { .Yes = i < 3 else { .No { i } }; self(i = i + 1) };\n\
+                \x20   a ^ z\n\
+                };\n";
+    assert_eq!(kernel_says_over_the_library(text), Vec::new());
+}
+
+// ---- a constant -------------------------------------------------------------------
+
+#[test]
+fn a_constant_holds_the_address_of_a_cell_of_another_constant() {
+    // `lang.md` 2.15: `index` at a closed index inside a constant gives
+    // `at_cell(table.ref, 1)`, a symbol and a constant offset, so the
+    // `const` computes to a value form and no call runs.
+    let text = "memory = std.memory;\n\
+                table: Array(u64, 4) = [1, 2, 3, 4];\n\
+                x = const { (cell = c) = memory.index(at = table.ref, i = 1); c };\n\
+                y = const { memory.index(at = table.ref, i = 2) };\n";
+    assert_eq!(kernel_says_over_the_library(text), Vec::new());
+}
+
+#[test]
+fn a_loop_bound_to_a_local_stands_in_the_type_of_a_comparison() {
+    // `lang.md` 2.14, rule 6 of 1.3: the type of `sum == 3` names the loop
+    // `sum` stands for, with the fuel the checker infers; the loop calls no
+    // action, so it is a term there, its own calls too.
+    let text = "pub count_to = function (count: u64) -> u64 {\n\
+                \x20   sum: u64 = loop (i: u64 = 0) { .Yes = i < count else { .No { i } }; self(i = i + 1) };\n\
+                \x20   match sum == 3 {\n\
+                \x20       .Yes { 1 }\n\
+                \x20       .No { 0 }\n\
+                \x20   }\n\
+                };\n";
+    assert_eq!(kernel_says_over_the_library(text), Vec::new());
+}

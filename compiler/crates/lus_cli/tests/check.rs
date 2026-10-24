@@ -1342,6 +1342,105 @@ pub on_key = function (count: u64, n: const u64) -> u64 {
     assert!(out.is_empty(), "{out}");
 }
 
+// ---- a call through a function value ---------------------------------------------
+
+/// A value of a tracked function type is of class `0`, so a parameter of
+/// that type is held at `0`, and a call through it is no mention of an
+/// action (rule 6 of `lang.md` 1.3): `step` is no action, in the checker and
+/// in the kernel alike.
+#[test]
+fn a_call_through_a_tracked_function_value_makes_no_action() {
+    let text = "\
+Tok = tracked type { Tok };
+step = tracked function (f: tracked function (tok: Tok) -> (tok: Tok)) -> u64 {
+    (tok = t) = f(tok = .Tok);
+    .Tok = t;
+    0
+};
+";
+    let (status, out, _) = check_on_the_library("tracked_function_value", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
+// ---- what is chosen at compile time ------------------------------------------------
+
+/// A key stands on a definition at the top level, which is compiled once
+/// per value (`lang.md` 2.15). A function type with a key is written as the
+/// type of a field, and a value of it is read through a key, where the call
+/// is direct, or held at `0`, where a lambda with a key runs nothing. In a
+/// function the checker runs, a binder written `const T` is no key, and a
+/// local function may have one.
+#[test]
+fn a_key_on_a_definition_or_on_a_function_type_held_out_of_the_program_is_accepted() {
+    let text = "\
+pick = function (x: u64, n: const u64) -> u64 {
+    match const { n == 1 } {
+        .Yes { x }
+        .No { 0 }
+    }
+};
+pub both = function (y: u64) -> u64 {
+    a = pick(x = y, n = 1);
+    b = pick(x = y, n = 2);
+    match a == b {
+        .Yes { a }
+        .No { b }
+    }
+};
+pub Runner = * type {
+    pub Runner(run: function (x: u64, n: const u64) -> u64),
+};
+pub runner: Runner = .Runner(run = pick);
+pub through = function (y: u64, r: const Runner = runner) -> u64 {
+    r.run(x = y, n = 2)
+};
+pub direct = function (y: u64) -> u64 { through(y) };
+pub Pick = function (n: const u64, y: u64) -> u64;
+pub erased = function (x: u64, f: 0 Pick) -> u64 { x };
+pub lambda = function (x: u64) -> u64 {
+    erased(x, f = function (n: const u64, y: u64) -> u64 { y })
+};
+first = function (n: const u64) -> const u64 {
+    plus = function (m: const u64, k: u64) -> u64 { m };
+    plus(k = n, m = n)
+};
+pub three: u64 = const first(n = 3);
+";
+    let (status, out, _) = check_on_the_library("chosen_on_a_definition", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
+/// A `Type` binder of a function type of class `0` is chosen nowhere, so a
+/// lemma that takes one, or one that takes a family of types, may be given
+/// to a function that runs and holds it at `0` (`lang.md` 2.15).
+#[test]
+fn a_type_binder_on_an_erased_function_value_is_accepted() {
+    let text = "\
+(Host, exit) = std.effects;
+extern word_in: function () -> u64;
+same = 0 function (T: Type, x: T) -> T { x };
+on_type = function (a: u64, f: 0 function (T: Type, x: T) -> T) -> u64 {
+    t: Eq(f(a, T = u64), f(a, T = u64)) = .Refl;
+    a
+};
+Word = function (n: u64) -> Type { u64 };
+made = 0 function (F: function (n: u64) -> Type, x: F(0)) -> F(0) { x };
+on_family = function (a: u64, f: 0 function (F: function (n: u64) -> Type, x: F(0)) -> F(0)) -> u64 {
+    t: Eq(f(Word, a), f(Word, a)) = .Refl;
+    a
+};
+pub main = function (host: Host) -> (host) {
+    a = on_type(a = word_in(), f = same);
+    exit(status = on_family(a, f = made))
+};
+";
+    let (status, out, _) = check_on_the_library("chosen_on_an_erased_function", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
 // ---- the class of a top-level array ------------------------------------------------
 
 /// An array has the class of its items (`lang.md` 2.10), so an array of

@@ -38,6 +38,7 @@ use super::action::call_in_erased;
 use super::ends::global_may_not_end;
 use super::function_type::{Reading, Step};
 use super::nosize::{SizeReason, is_hypothesis};
+use super::order;
 use super::typing::Locals;
 use super::usage::{UsageError, captures_in_erased, check_global};
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
@@ -271,6 +272,10 @@ pub fn check_group(
         errors.reserve(found.len());
         for one in &found {
             errors.push(with_cause(cx, levels, info, &causes, one, no_size)?);
+        }
+        // The orders its body gives atomic instructions (`lang.md` 4.10).
+        if member.body.is_some() {
+            errors.extend(order::check_global(cx, &mut info.orders, member.id)?);
         }
         reported.push((member.id, errors));
     }
