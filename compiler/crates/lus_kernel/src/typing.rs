@@ -3052,6 +3052,7 @@ pub fn check_global(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
     kernel.given.clear();
+    kernel.typed.insert(id);
     let checked = check_global_parts(kernel, id);
     kernel.cache.clear();
     kernel.given.clear();
