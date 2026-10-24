@@ -207,6 +207,7 @@ impl Parser<'_> {
                 && stmts.is_empty()
                 && let Some(value) = tail
             {
+                parser.builder.widen_expr(value, open.join(close));
                 return Ok(value);
             }
             let stmts = parser.builder.add_stmt_list(&stmts);

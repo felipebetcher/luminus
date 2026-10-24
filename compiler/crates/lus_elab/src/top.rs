@@ -980,7 +980,7 @@ fn define(
             .is_some_and(|ast| function::result_is_const(ast, written))
     });
     if !ghost && !checker_runs && roles::class_here(ctx, &ty)? != Class4::Zero {
-        crate::constant::closed_computations(ctx, closed, term, &skipped)?;
+        crate::constant::closed_computations(ctx, closed, (term, value), &skipped)?;
         let loc = ctx.expr_loc(value);
         crate::constant::top_level_value(ctx, closed, term, loc)?;
     }
