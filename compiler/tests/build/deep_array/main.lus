@@ -1,0 +1,15 @@
+// An array nested 20 deep, a value passed to a function and given back.
+// The runtime IR holds an array as deep as a type may nest by value, 256
+// (lang.md section 8): past it the lowering refuses the type (LUS9002).
+//
+// The program exits with 0.
+
+(Host, exit) = std.effects;
+
+same = function (a: Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(u8, 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1)) -> Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(u8, 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1) { a };
+
+main = function (host: Host) -> (host) {
+    x: Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(Array(u8, 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1), 1) = [[[[[[[[[[[[[[[[[[[[7]]]]]]]]]]]]]]]]]]]];
+    y = same(a = x);
+    exit(status = 0);
+};
