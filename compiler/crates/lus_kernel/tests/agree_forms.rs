@@ -38,6 +38,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{GlobalId, Lvl, Origin, TermId};
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, PiClass, SortClass, Term, Written};
 use lus_core::testing::Scope;
@@ -527,7 +528,7 @@ fn a_hole_over_parts_with_the_certificate_of_another_goal_is_refused() {
 /// The goal of the hole of `forms::whole_by_proof`, as the checker is
 /// asked it: `Eq(q, 1)` from `PartLe(1, q)` and `PartLe(q, 1)`.
 fn checker_reads_whole(fm: &mut Fm, how: Proof) -> Problem {
-    let Some(part_le) = fm.c.b.signature.builtins().part_le else {
+    let Some(part_le) = fm.c.b.signature.builtins().global(Known::MemoryPartLe) else {
         panic!("the fixture declares `PartLe`");
     };
     let part = E::Closed(fm.c.part_ty);

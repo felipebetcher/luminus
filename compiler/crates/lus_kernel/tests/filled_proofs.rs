@@ -85,7 +85,7 @@ impl Program {
     /// `T` and the value of its goal `Filled(T, value)`, written under the
     /// binders of the goal.
     fn proofs(&self) -> Vec<(TermId, TermId, TermId)> {
-        let filled = self.signature.builtins().filled;
+        let filled = self.signature.builtins().global(Known::PreludeFilled);
         let mut found = Vec::new();
         let mut index = 0u32;
         while let Some(data) = self.store.decided(DecidedId::new(index)) {

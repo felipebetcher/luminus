@@ -19,6 +19,7 @@ use crate::ids::TypeConId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
 use crate::ids::{TelescopeId, TermId};
 use crate::integer::{IntegerType, Operation, Width, literal_of};
+use crate::library::Known;
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
 use crate::signature::{Computed, Signature};
@@ -594,7 +595,10 @@ fn list_value(
     depth: u32,
 ) -> Result<Value, CoreError> {
     let builtins = cx.signature.builtins();
-    let (Some(nil), Some(cons)) = (builtins.nil, builtins.cons) else {
+    let (Some(nil), Some(cons)) = (
+        builtins.ctor(Known::PreludeListCtorNil),
+        builtins.ctor(Known::PreludeListCtorCons),
+    ) else {
         return Err(CoreError::Malformed);
     };
     let elem = eval_at(cx, env, elem, depth)?;
@@ -719,10 +723,10 @@ fn ctor_value(cx: &Cx, id: CtorId, args: Args, depth: u32) -> Result<Value, Core
         return Err(CoreError::Malformed);
     }
     let builtins = cx.signature.builtins();
-    if builtins.zero == Some(id) && args.is_empty() {
+    if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() {
         return Ok(Value::Nat(BigUint::ZERO));
     }
-    if builtins.succ == Some(id)
+    if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id)
         && let [only] = args.as_ref()
         && let Some(value) = closed_number(cx, only.clone(), depth)?
     {
@@ -753,16 +757,20 @@ fn closed_number(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, C
         let builtins = cx.signature.builtins();
         match force_at_with(cx, current, step, Unfolding::No)? {
             Value::Nat(number) => return Ok(Some(nat::add(&number, &layers))),
-            Value::Ctor(id, args) if builtins.zero == Some(id) && args.is_empty() => {
+            Value::Ctor(id, args)
+                if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() =>
+            {
                 return Ok(Some(layers));
             }
-            Value::Ctor(id, args) if builtins.succ == Some(id) => match args.as_ref() {
-                [only] => {
-                    layers = nat::add(&layers, &BigUint::from(1u32));
-                    current = only.clone();
+            Value::Ctor(id, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id) => {
+                match args.as_ref() {
+                    [only] => {
+                        layers = nat::add(&layers, &BigUint::from(1u32));
+                        current = only.clone();
+                    }
+                    _ => return Ok(None),
                 }
-                _ => return Ok(None),
-            },
+            }
             // A constant takes no argument, so unfolding it runs no call.
             glued @ Value::Unfold(UnfoldHead::Global(_), _, _) if glued_constant(&glued) => {
                 current = force_at(cx, glued, step)?;
@@ -801,7 +809,7 @@ pub fn repeat_of(
     value: &Value,
     depth: u32,
 ) -> Result<Option<(Value, BigUint, Value)>, CoreError> {
-    let Some(replicate) = cx.signature.builtins().replicate else {
+    let Some(replicate) = cx.signature.builtins().global(Known::PreludeReplicate) else {
         return Ok(None);
     };
     let Value::Unfold(UnfoldHead::Global(id), spine, _) =
@@ -846,7 +854,7 @@ impl Cells {
 /// count (`lang.md` 2.11). No call is unfolded, so a long list with a write
 /// in it is never its cells.
 pub fn cells_of(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Cells>, CoreError> {
-    let Some(update) = cx.signature.builtins().update else {
+    let Some(update) = cx.signature.builtins().global(Known::PreludeUpdate) else {
         return Ok(repeat_of(cx, value, depth)?.map(|(_, count, item)| Cells {
             count,
             item,
@@ -1415,13 +1423,13 @@ fn builtin_call(
     depth: u32,
 ) -> Result<Option<Value>, CoreError> {
     let builtins = cx.signature.builtins();
-    if builtins.layout == Some(id) {
+    if builtins.global(Known::PreludeLayoutOf) == Some(id) {
         let [of] = args else {
             return Ok(None);
         };
         return crate::layout::value(cx, of, depth);
     }
-    if builtins.rep == Some(id) {
+    if builtins.global(Known::PreludeRep) == Some(id) {
         let [of, value] = args else {
             return Ok(None);
         };
@@ -1436,32 +1444,32 @@ fn builtin_call(
         };
         Ok(number_of(cx, right.clone(), depth)?.map(|right| (left, right)))
     };
-    if builtins.add == Some(id) {
+    if builtins.global(Known::PreludeAdd) == Some(id) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::add(&left, &right))));
     }
-    if builtins.sub == Some(id) {
+    if builtins.global(Known::PreludeSub) == Some(id) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::sub(&left, &right))));
     }
     // `mul`, `div` and `rem` compute in binary on closed numbers as well
     // (`lang.md` 2.11). Their bodies count in unary: `rem(13389, 65536)`
     // would run one call for each unit of `13389`. Both divisions are
     // total, `div(a, 0)` is `0` and `rem(a, 0)` is `a`.
-    if builtins.mul == Some(id) {
+    if builtins.global(Known::PreludeMul) == Some(id) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(left * right)));
     }
-    if builtins.div == Some(id) {
+    if builtins.global(Known::PreludeDiv) == Some(id) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::div(&left, &right))));
     }
-    if builtins.rem == Some(id) {
+    if builtins.global(Known::PreludeRem) == Some(id) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::rem(&left, &right))));
     }
-    if builtins.half == Some(id) {
+    if builtins.global(Known::PreludeHalf) == Some(id) {
         let [only] = args else {
             return Ok(None);
         };
         return Ok(number_of(cx, only.clone(), depth)?.map(|value| Value::Nat(nat::half(&value))));
     }
-    if builtins.pow2 == Some(id) {
+    if builtins.global(Known::PreludePow2) == Some(id) {
         let [only] = args else {
             return Ok(None);
         };
@@ -1472,14 +1480,16 @@ fn builtin_call(
     // A repeat of a closed count, and writes at closed indices over one,
     // are kept as the calls, and `length`, `content_at` and `contents` read
     // them as their bodies would, without one cell (`lang.md` 2.11).
-    if builtins.length == Some(id) {
+    if builtins.global(Known::PreludeLength) == Some(id) {
         let [_, items] = args else {
             return Ok(None);
         };
         return Ok(cells_of(cx, items, depth)?.map(|cells| Value::Nat(cells.count)));
     }
-    if builtins.content_at == Some(id) {
-        let ([elem, cells, index], Some(uninit)) = (args, builtins.uninit) else {
+    if builtins.global(Known::PreludeContentAt) == Some(id) {
+        let ([elem, cells, index], Some(uninit)) =
+            (args, builtins.ctor(Known::PreludeContentCtorUninit))
+        else {
             return Ok(None);
         };
         let Some(cells) = cells_of(cx, cells, depth)? else {
@@ -1493,10 +1503,13 @@ fn builtin_call(
             None => Value::Ctor(uninit, Args::from(vec![elem.clone()])),
         }));
     }
-    if builtins.contents == Some(id) {
-        let ([elem, items], Some(content), Some(init), Some(replicate)) =
-            (args, builtins.content, builtins.init, builtins.replicate)
-        else {
+    if builtins.global(Known::PreludeContents) == Some(id) {
+        let ([elem, items], Some(content), Some(init), Some(replicate)) = (
+            args,
+            builtins.type_con(Known::PreludeContent),
+            builtins.ctor(Known::PreludeContentCtorInit),
+            builtins.global(Known::PreludeReplicate),
+        ) else {
             return Ok(None);
         };
         let Some((_, count, item)) = repeat_of(cx, items, depth)? else {
@@ -1518,7 +1531,7 @@ fn builtin_call(
     // of its type come before it, and it carries them itself.
     // The lowest byte of a closed number is the `u8` of it modulo 256
     // (`lang.md` 3.5).
-    if builtins.low_byte == Some(id) {
+    if builtins.global(Known::BytesLowByte) == Some(id) {
         let [of] = args else {
             return Ok(None);
         };
@@ -1529,10 +1542,14 @@ fn builtin_call(
         let number = loop {
             match force_at(cx, current, depth)? {
                 Value::Nat(number) => break nat::add(&number, &layers),
-                Value::Ctor(id, args) if builtins.zero == Some(id) && args.is_empty() => {
+                Value::Ctor(id, args)
+                    if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() =>
+                {
                     break layers;
                 }
-                Value::Ctor(id, args) if builtins.succ == Some(id) && args.len() == 1 => {
+                Value::Ctor(id, args)
+                    if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id) && args.len() == 1 =>
+                {
                     layers = nat::add(&layers, &BigUint::from(1u32));
                     current = args[0].clone();
                 }
@@ -1549,7 +1566,9 @@ fn builtin_call(
         };
         return Ok(Some(Value::Integer(ty, low)));
     }
-    if builtins.nat_of == Some(id) || builtins.int_of == Some(id) {
+    if builtins.global(Known::MachineNat) == Some(id)
+        || builtins.global(Known::MachineInt) == Some(id)
+    {
         let Some(last) = args.last() else {
             return Ok(None);
         };
@@ -1558,7 +1577,7 @@ fn builtin_call(
             return Ok(None);
         };
         let (negative, magnitude) = ty.number_of(bits);
-        if builtins.nat_of == Some(id) {
+        if builtins.global(Known::MachineNat) == Some(id) {
             return Ok(match ty.sign {
                 crate::integer::Sign::Unsigned => Some(Value::Nat(BigUint::from(magnitude))),
                 crate::integer::Sign::Signed => None,
@@ -1566,7 +1585,10 @@ fn builtin_call(
         }
         // Every integer has one spelling: `.NonNeg(n)`, and `.Neg(n - 1)`
         // for `-n`.
-        let (Some(non_neg), Some(neg)) = (builtins.non_neg, builtins.neg) else {
+        let (Some(non_neg), Some(neg)) = (
+            builtins.ctor(Known::PreludeIntCtorNonNeg),
+            builtins.ctor(Known::PreludeIntCtorNeg),
+        ) else {
             return Ok(None);
         };
         let (ctor, field) = match negative {
@@ -1972,7 +1994,7 @@ pub(crate) fn refl_of(cx: &Cx, ty: &Value, depth: u32) -> Result<Option<Value>, 
     let Value::TypeCon(id, applied) = force_at(cx, ty.clone(), depth)? else {
         return Ok(None);
     };
-    if builtins.eq != Some(id) {
+    if builtins.type_con(Known::PreludeEq) != Some(id) {
         return Ok(None);
     }
     let decl = cx.signature.type_con(id).ok_or(CoreError::BadId)?;
@@ -2017,7 +2039,7 @@ fn pair_with_refl(
         let env = closure.env.push(value.clone());
         if let Value::TypeCon(id, applied) = force_at(cx, eval_at(cx, &env, head, depth)?, depth)?
             && applied.is_empty()
-            && cx.signature.builtins().eq == Some(id)
+            && cx.signature.builtins().type_con(Known::PreludeEq) == Some(id)
         {
             let decl = cx.signature.type_con(id).ok_or(CoreError::BadId)?;
             let params = cx.store.telescope_len(decl.params) as usize;
@@ -2199,8 +2221,11 @@ pub fn match_value(
         Value::Nat(value) => {
             let builtins = cx.signature.builtins();
             let (ctor, fields) = match nat::pred(&value) {
-                None => (builtins.zero, Vec::new()),
-                Some(before) => (builtins.succ, vec![Value::Nat(before)]),
+                None => (builtins.ctor(Known::PreludeNatCtorZero), Vec::new()),
+                Some(before) => (
+                    builtins.ctor(Known::PreludeNatCtorSucc),
+                    vec![Value::Nat(before)],
+                ),
             };
             match ctor {
                 Some(ctor) => take_branch(cx, &data, Some(ctor), fields, &env, next),
@@ -2445,7 +2470,7 @@ fn force_loop(
                 };
                 let written = unfolding == Unfolding::Yes
                     && matches!(&head, UnfoldHead::Global(id)
-                        if cx.signature().builtins().to_bytes == Some(*id));
+                        if cx.signature().builtins().global(Known::BytesToBytes) == Some(*id));
                 if waiting || written || unfolding == Unfolding::No {
                     return Ok(Value::Unfold(head, spine, work));
                 }

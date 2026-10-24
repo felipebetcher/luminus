@@ -1316,7 +1316,13 @@ impl<'a> Walk<'a> {
     /// walk stands (`lang.md` 4.8): the library declares `Opened`, and the
     /// function runs.
     fn watches(&self) -> bool {
-        !self.tracked && self.cx.signature().builtins().opened.is_some()
+        !self.tracked
+            && self
+                .cx
+                .signature()
+                .builtins()
+                .global(Known::InvariantOpened)
+                .is_some()
     }
 
     /// Writes down a read or a write of a cell, or an instruction on the
@@ -2042,7 +2048,7 @@ impl<'a> Walk<'a> {
             // So does a field, a cell or a range of it, and its `Shell`.
             Value::Rigid(Head::Global(id), spine)
                 if Some(id) == builtins.global(Known::MemoryAccess)
-                    || Some(id) == builtins.shell =>
+                    || Some(id) == builtins.global(Known::MemoryShell) =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);
@@ -2054,9 +2060,14 @@ impl<'a> Walk<'a> {
             }
             // A `Device`, whatever its address and its part: a register
             // does not end (`lang.md` 4.2).
-            Value::Rigid(Head::Global(id), _) if Some(id) == builtins.device => Ok(true),
+            Value::Rigid(Head::Global(id), _)
+                if Some(id) == builtins.global(Known::DeviceDevice) =>
+            {
+                Ok(true)
+            }
             Value::Rigid(Head::Global(id), spine)
-                if builtins.first_root.is_some() && Some(id) == builtins.root_mask =>
+                if builtins.first_root.is_some()
+                    && Some(id) == builtins.global(Known::InvariantRootMask) =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);
@@ -2647,7 +2658,11 @@ impl<'a> Walk<'a> {
         known: &mut Vec<Value>,
         rec: u32,
     ) -> Result<(), CoreError> {
-        let former = self.cx.signature().builtins().objective;
+        let former = self
+            .cx
+            .signature()
+            .builtins()
+            .global(Known::PreludeObjective);
         if super::nosize::is_fact_of(self.cx, former, ty, rec)? {
             known.push(ty.clone());
             return Ok(());
@@ -3630,7 +3645,7 @@ fn inside_static(cx: &Cx, at: &Value, rec: u32) -> Result<bool, CoreError> {
             Value::Rigid(Head::Global(id), spine)
                 if Some(*id) == builtins.global(Known::MemoryAtCell)
                     || Some(*id) == builtins.global(Known::MemoryAtOffset)
-                    || Some(*id) == builtins.retype =>
+                    || Some(*id) == builtins.global(Known::MemoryRetype) =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);

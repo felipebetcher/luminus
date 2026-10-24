@@ -21,7 +21,7 @@ use crate::contents::{self, Scope};
 /// The type `T` and the content `c` of a goal `Full(T, c)`, or `None` when
 /// the type is no such goal.
 pub fn full_goal(cx: &Cx, goal: &Value) -> Result<Option<(Value, Value)>, CoreError> {
-    let Some(full) = cx.signature().builtins().full else {
+    let Some(full) = cx.signature().builtins().type_con(Known::PreludeFull) else {
         return Ok(None);
     };
     Ok(match force_at(cx, goal.clone(), 0)? {

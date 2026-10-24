@@ -32,6 +32,7 @@ use lus_core::ids::{
 };
 use lus_core::index_unify::{Indices, unify_indices};
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
@@ -1576,11 +1577,13 @@ fn same_constructor(ctx: &mut Ctx, equation: &OpenEquation) -> Elab<Option<Vec<O
         }
         (Value::Nat(number), Value::Ctor(id, args))
         | (Value::Ctor(id, args), Value::Nat(number))
-            if builtins.succ == Some(*id) =>
+            if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) =>
         {
-            let (Some(before), Some(nat), [inner]) =
-                (lus_core::nat::pred(number), builtins.nat, args.as_ref())
-            else {
+            let (Some(before), Some(nat), [inner]) = (
+                lus_core::nat::pred(number),
+                builtins.type_con(Known::PreludeNat),
+                args.as_ref(),
+            ) else {
                 return Ok(None);
             };
             let before = Value::Nat(before);
@@ -2231,7 +2234,11 @@ fn fields_of_the_value(
     if !shape.binding {
         return Ok(());
     }
-    let succ = ctx.cx().signature().builtins().succ;
+    let succ = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .ctor(Known::PreludeNatCtorSucc);
     let given: Vec<Value> = match (ctx.force(&shape.value)?, ctor) {
         (Value::Tuple(_, elements), None) => elements.to_vec(),
         (Value::Ctor(found, args), Some(ctor)) if found == ctor => {
@@ -2313,7 +2320,7 @@ fn push_hypotheses(ctx: &mut Ctx, owed: &[Owed], pat: PatId) -> Elab<Vec<Binder>
 /// The same, for a branch that stands at a place of the source and has no
 /// pattern there.
 fn hypotheses_at(ctx: &mut Ctx, owed: &[Owed], at: Loc) -> Elab<Vec<Binder>> {
-    let Some(eq) = ctx.cx().signature().builtins().eq else {
+    let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
         return Ok(Vec::new());
     };
     let mut binders = Vec::with_capacity(owed.len());

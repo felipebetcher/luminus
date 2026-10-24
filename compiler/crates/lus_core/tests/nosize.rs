@@ -15,6 +15,7 @@ use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, apply, eval};
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::meta::MetaMode;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, SortClass, Unfold, Written};
@@ -104,7 +105,9 @@ fn extern_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
     let id = b.declare_global(name, sort, None, Unfold::Transparent, GlobalKind::Extern);
     // It stands where `Byte` does in the backend's table, so it has a size
     // (`lang.md` 3.3).
-    b.signature.builtins_mut().byte = Some(id);
+    b.signature
+        .builtins_mut()
+        .set(Known::PreludeByte, Found::Global(id));
     let ty = b.global(id);
     (id, ty)
 }
@@ -127,7 +130,9 @@ fn one_parameter(b: &mut Builder, name: &str, in_table: bool) -> GlobalId {
     let ty = b.pi(&[param], result);
     let id = b.declare_global(name, ty, None, Unfold::Transparent, GlobalKind::Extern);
     if in_table {
-        b.signature.builtins_mut().ref_type = Some(id);
+        b.signature
+            .builtins_mut()
+            .set(Known::MemoryRef, Found::Global(id));
     }
     id
 }
@@ -530,7 +535,9 @@ fn a_former_that_does_not_hold_every_argument_says_nothing() {
 fn declared_with_classes(b: &mut Builder) -> (TermId, TermId) {
     let many = b.sort_of(SortClass::Many);
     let num = b.declare_global("Byte", many, None, Unfold::Transparent, GlobalKind::Extern);
-    b.signature.builtins_mut().byte = Some(num);
+    b.signature
+        .builtins_mut()
+        .set(Known::PreludeByte, Found::Global(num));
     let one = b.sort_of(SortClass::One);
     let heap = b.declare("Heap", one);
     (b.global(num), b.global(heap))
@@ -779,7 +786,9 @@ fn no_size_former(b: &mut Builder) -> TermId {
     let result = b.sort();
     let ty = b.pi(&[param], result);
     let id = b.declare("NoSize", ty);
-    b.signature.builtins_mut().no_size = Some(id);
+    b.signature
+        .builtins_mut()
+        .set(Known::PreludeNoSize, Found::Global(id));
     b.global(id)
 }
 
@@ -840,7 +849,9 @@ fn family() -> Family {
     let one =
         p.b.declare_global("Q", ty, None, Unfold::Transparent, GlobalKind::Extern);
     // `Q` stands where `Ref` does in the backend's table, so it has a size.
-    p.b.signature.builtins_mut().ref_type = Some(one);
+    p.b.signature
+        .builtins_mut()
+        .set(Known::MemoryRef, Found::Global(one));
     Family {
         p,
         no_size,

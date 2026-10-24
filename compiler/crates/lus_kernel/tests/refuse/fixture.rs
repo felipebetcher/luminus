@@ -501,7 +501,7 @@ impl Fx {
 
     /// `Eq(ty, a, b)`.
     pub fn eq_of(&mut self, ty: TermId, a: TermId, b: TermId) -> TermId {
-        let Some(eq) = self.b.signature.builtins().eq else {
+        let Some(eq) = self.b.signature.builtins().type_con(Known::PreludeEq) else {
             panic!("the fixture has Eq");
         };
         self.type_app(eq, &[ty, a, b])
@@ -822,7 +822,7 @@ pub fn with_eq(b: &mut Builder, term: TermId, scrutinee_ty: TermId) -> TermId {
     let Some(data) = b.store.match_data(id) else {
         panic!("the store does not hold that match");
     };
-    let Some(eq) = b.signature.builtins().eq else {
+    let Some(eq) = b.signature.builtins().type_con(Known::PreludeEq) else {
         panic!("with_eq needs Eq");
     };
     let origin = b.store.origin(term).unwrap_or(Origin::CHECKER);

@@ -241,14 +241,6 @@ impl Operation {
         }
     }
 
-    /// Where `Builtins` holds its extern.
-    pub fn slot(self) -> usize {
-        Operation::ALL
-            .into_iter()
-            .position(|op| op == self)
-            .unwrap_or(0)
-    }
-
     /// The operator a program writes for it.
     pub fn written(self) -> &'static str {
         match self {
@@ -391,7 +383,10 @@ pub fn nat_at(
     value: &Value,
     rec: u32,
 ) -> Result<Option<Value>, CoreError> {
-    let (Some(keys), Some(nat)) = (nat_keys(cx, ty), cx.signature().builtins().nat_of) else {
+    let (Some(keys), Some(nat)) = (
+        nat_keys(cx, ty),
+        cx.signature().builtins().global(Known::MachineNat),
+    ) else {
         return Ok(None);
     };
     let mut args: Vec<Value> = keys

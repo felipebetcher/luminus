@@ -307,7 +307,7 @@ impl Walk<'_> {
             return Ok(());
         }
         let at = self.cx.store().origin(term).unwrap_or(Origin::CHECKER);
-        let instructions = self.cx.signature().builtins().instructions;
+        let instructions = self.cx.signature().builtins().globals(Known::INSTRUCTIONS);
         if let Some(slot) = instructions.iter().position(|one| *one == Some(id)) {
             for (ordinal, &(place, key)) in keys.iter().enumerate() {
                 let (Some(admitted), Some(&arg)) = (admitted(slot, ordinal), args.get(place))

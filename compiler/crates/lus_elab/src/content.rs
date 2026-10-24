@@ -40,19 +40,24 @@ fn apply(ctx: &mut Ctx, global: GlobalId, args: &[Value]) -> Elab<Value> {
 
 /// `Nat` of the prelude.
 pub fn nat_type(ctx: &Ctx) -> Elab<Value> {
-    let nat = builtin(ctx.cx().signature().builtins().nat)?;
+    let nat = builtin(ctx.cx().signature().builtins().type_con(Known::PreludeNat))?;
     Ok(Value::TypeCon(nat, Args::from(Vec::new())))
 }
 
 /// `List(T)`.
 pub fn list_type(ctx: &Ctx, elem: Value) -> Elab<Value> {
-    let list = builtin(ctx.cx().signature().builtins().list)?;
+    let list = builtin(ctx.cx().signature().builtins().type_con(Known::PreludeList))?;
     Ok(Value::TypeCon(list, Args::from(vec![elem])))
 }
 
 /// `contents(T, items)`: a list of values as a list of full contents.
 pub fn contents(ctx: &mut Ctx, elem: Value, items: Value) -> Elab<Value> {
-    let id = builtin(ctx.cx().signature().builtins().contents)?;
+    let id = builtin(
+        ctx.cx()
+            .signature()
+            .builtins()
+            .global(Known::PreludeContents),
+    )?;
     apply(ctx, id, &[elem, items])
 }
 
@@ -68,7 +73,13 @@ pub fn contents(ctx: &mut Ctx, elem: Value, items: Value) -> Elab<Value> {
 /// contents of its cells, every one full.
 pub fn as_named(ctx: &mut Ctx, ty: &Value, value: Value) -> Elab<Value> {
     // A library with no `contents` names no content of a cell.
-    if ctx.cx().signature().builtins().contents.is_none() {
+    if ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeContents)
+        .is_none()
+    {
         return Ok(value);
     }
     Ok(named(ctx, ty, &value, 0)?.unwrap_or(value))
@@ -77,7 +88,13 @@ pub fn as_named(ctx: &mut Ctx, ty: &Value, value: Value) -> Elab<Value> {
 /// [`as_named`] of a value whose type holds an array, or `None` when it
 /// stands as it is: a type with no array names nothing.
 pub fn named_cells_of(ctx: &mut Ctx, ty: &Value, value: &Value) -> Elab<Option<Value>> {
-    if ctx.cx().signature().builtins().contents.is_none() {
+    if ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeContents)
+        .is_none()
+    {
         return Ok(None);
     }
     named(ctx, ty, value, 0)
@@ -350,7 +367,11 @@ fn named_fields(
 
 /// `T` when a type is `Content(T)`.
 pub fn content_elem(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Value>> {
-    let content = ctx.cx().signature().builtins().content;
+    let content = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeContent);
     Ok(match ctx.force(ty)? {
         Value::TypeCon(id, args) if Some(id) == content => args.first().cloned(),
         _ => None,
@@ -359,7 +380,7 @@ pub fn content_elem(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Value>> {
 
 /// `T` when a type is `List(T)`.
 pub fn list_elem(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Value>> {
-    let list = ctx.cx().signature().builtins().list;
+    let list = ctx.cx().signature().builtins().type_con(Known::PreludeList);
     Ok(match ctx.force(ty)? {
         Value::TypeCon(id, args) if Some(id) == list => args.first().cloned(),
         _ => None,
@@ -409,7 +430,12 @@ pub fn coercion(ctx: &mut Ctx, found: &Value, expected: &Value) -> Elab<Coercion
 
 /// The term `.Init(value)` of `Content(elem)`.
 pub fn init_term(ctx: &mut Ctx, elem: &Value, value: TermId, origin: Origin) -> Elab<TermId> {
-    let id = builtin(ctx.cx().signature().builtins().init)?;
+    let id = builtin(
+        ctx.cx()
+            .signature()
+            .builtins()
+            .ctor(Known::PreludeContentCtorInit),
+    )?;
     let head = ctx.add(Term::Ctor(id), origin);
     let elem = ctx.quote(elem)?;
     let range = ctx.cx_mut().store_mut().add_terms(&[elem, value]);
@@ -418,7 +444,12 @@ pub fn init_term(ctx: &mut Ctx, elem: &Value, value: TermId, origin: Origin) -> 
 
 /// The term `contents(elem, items)` of `List(Content(elem))`.
 pub fn contents_term(ctx: &mut Ctx, elem: &Value, items: TermId, origin: Origin) -> Elab<TermId> {
-    let id = builtin(ctx.cx().signature().builtins().contents)?;
+    let id = builtin(
+        ctx.cx()
+            .signature()
+            .builtins()
+            .global(Known::PreludeContents),
+    )?;
     let head = ctx.add(Term::Global(id), origin);
     let elem = ctx.quote(elem)?;
     let range = ctx.cx_mut().store_mut().add_terms(&[elem, items]);
