@@ -3696,7 +3696,7 @@ pub struct Doubt {
     /// splits on a local that nothing defined, and binds with no name any
     /// other scrutinee it can write in front of the statement (`lang.md`
     /// 4.6).
-    pub scrutinees: Vec<(String, &'static str)>,
+    pub scrutinees: Vec<(String, crate::cases::NotBound)>,
 }
 
 /// The scrutinees an address is stuck on: each `match` that waits on a
@@ -4015,20 +4015,27 @@ fn stuck_on_scrutinees(
     ctx: &Ctx,
     request: &Request,
     asked: &str,
-    scrutinees: &[(String, &'static str)],
+    scrutinees: &[(String, crate::cases::NotBound)],
 ) -> ElabError {
     let listed = scrutinees
         .iter()
-        .map(|(scrutinee, why)| format!("`{scrutinee}`, which {why}"))
+        .map(|(scrutinee, why)| format!("`{scrutinee}`, which {}", why.text()))
         .collect::<Vec<String>>()
         .join("; ");
+    let through = scrutinees
+        .iter()
+        .any(|(_, why)| *why == crate::cases::NotBound::BindsInABody);
+    let hint = match through {
+        true => ": bind the call to a name in a statement before this one",
+        false => "",
+    };
     ElabError::of(
         Diagnostic::new(
             codes::NOT_BUILT_YET,
             ctx.loc(request.origin),
             format!(
                 "the address `{asked}` is a `match` on {listed}; the checker does not bind it \
-                 in front of the statement to answer the request under each case"
+                 in front of the statement to answer the request under each case{hint}"
             ),
         )
         .with_data("binder", Data::str(&request.name))

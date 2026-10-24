@@ -1,4 +1,4 @@
-# elab (#239): items and their state
+# elab (#393, before #239): items and their state
 
 Group B lead: holes, decide, unifier. Feeds: layout (#240), messages (#289).
 
@@ -29,45 +29,51 @@ Group B lead: holes, decide, unifier. Feeds: layout (#240), messages (#289).
   than 64 tokens that each need a cut. lang.md section 8 makes that
   LUS9002, a limit of the compiler, which stays. L547d is data's.
 
-## Paused
+## Resumed
 
-Development paused by the owner. Branch `classes-atkt1t-g2hjyr`, last
-commit 10a04b7a (`wip:`). The trunk is at 4483c6c2, merged in (54dba46c).
-Nothing of group B is on the train.
+Resumed 2026-10-24 as #393. Trunk 4483c6c2 and the notes of
+`classes-y7xtmu` merged in (4a569764, d7f53e73). clang 21 is needed for
+the build tests: `apt.llvm.org` noble `llvm-toolchain-noble-21`, then
+`LUS_CLANG=/usr/bin/clang-21`.
 
 ## In progress
 
-- left.md:41, L566: a field a pattern binds in a value held `tracked` is
-  out of the program (lang.md 2.4). The elaborator side is 4f14333e and the
-  kernel side 39d654a5 (`classes-k16wfw`). Walk's group D batch 2 carries
-  both (candidate 5b923a4e, T4 running at the pause). My branch carries
-  neither: 6b6dd31b reverts 4f14333e here. Next: check it reached the trunk.
-- left.md:23: an address that is a `match` on a call or on a name with a
-  value, answered under each constructor (lang.md 4.6). `wip:` 10a04b7a on
-  this branch: cases.rs, matching.rs, memory.rs, the tests and snapshots of
-  elab_tokens_cases, an elab/fail fixture renamed, and the lang.md 4.6 and
-  rationale.md text. Next: read the diff and the new snapshots, run fmt,
-  clippy and nextest of lus_elab and lus_cli, then fix what fails. Reword
-  the commit (no `wip:`) before it goes into a candidate.
-- data's rule of lang.md 2.15 (7c1af0a5, narrowed by ea0da7a8, on
-  `classes-atkt1t-3vnbt3`): a result `const U` is written only on the type
-  of a top-level definition or a declared function. Mine: (1) a function
-  with a body other than a top-level definition's value (a lambda, a local
-  function, a `Fix`, a fuelled one, a curried result) whose result is
-  `const U` is LUS2018 at the `const`; today it runs in the checker
-  (function.rs `SelfAs::Local`, `note_checker_function`). (2) A `const`
-  result written on any other function type (a binder's type, a field, a
-  tuple, a type argument, a result type, an annotation) is LUS2018 at the
-  `const`; syntactic, no mark on values (#238 rejected a core flag). Then
-  remove `note_checker_function` / `is_checker_function` and their uses in
-  call.rs and block.rs. Nothing is written yet. The keys and `Type` binders
-  are data's core check.
-- data's L471b (6a6b14e1, lang.md 1.3 rule 6): one change in the core's
-  `fill_actions`, which the elaborator uses (top.rs `actions_of`); call
-  sites already read a callee by type (hoist.rs `calls_an_action`). Next:
-  when data's commit lands, run `via` and a caller of it through the
-  pipeline.
-- left.md:78, the 64 moves: settled, under Closed.
+- left.md:23, an address that is a `match` on a call or on a name with a
+  value (lang.md 4.6). The `wip:` 10a04b7a passed T2 as it was (the
+  `wip:` subject stays: pushed history is not rewritten). Then 6b90cfda:
+  the scrutinee's terms are kept past the undo of the statement, so one
+  that holds a function is bound. e4cb5978: a hole of the program in an
+  address the search compares is decided there (lang.md 3.1 "When"), so a
+  call that takes a proof found by a hole splits; the binding reads a
+  local in scope whose value the scrutinee is; a call of a definition is
+  read as written in the token types (`matching.rs` `keyed`). Left as
+  LUS9001, written in lang.md 4.6: a scrutinee that names an unknown not
+  solved yet, and one that holds a function whose body binds a value with
+  no local holding it (re-quoting loses the body's `let`; the usage pass
+  wants a path as scrutinee). The way through is a name bound before.
+- From loops (#397): a cell written in each branch of a `match` on a call
+  is LUS4005 at the read after. lang.md 2.6 makes the full content `.Init`
+  of the `match` of the values only where the scrutinee is a variable;
+  elsewhere the content is an erased field, so the cell is not known full.
+  Next: 2.6 changed so that where every branch left the cell full the
+  content stays `.Init` and its value is the erased field (meets.rs
+  `contents_by_branch`, loops.rs `carried_tuple`).
+- From data (#390), left.md:40, L318d: LUS2028 names `x + 1` and not the
+  block `{ x: u64 = 3; x + 1 }`: constant.rs `closed_computations` steps
+  into a block written as an expression. Next.
+- data's rule of lang.md 2.15 (e37ea7e9, 7c1af0a5, ea0da7a8): settled with
+  data. Mine: a result `const U` anywhere but on the type of a top-level
+  definition or a declared function is LUS2018 at the `const`, syntactic
+  (function.rs `signature_of_class`, `Ctx::own_functions` set per item in
+  top.rs); `note_checker_function` and its uses removed; lang.md 2.15 and
+  rationale 2.15 edited. Keys and `Type` binders are data's core check.
+  Written on the local branch `const-result` (worktree), not built yet.
+- LUS4026, settled with data and kernel: the elaborator judges the direct
+  case at the call and skips a call that stands erased; the core pass
+  judges a key passed through chains of definitions. On `const-result`.
+  data sends the table in lus_core and the `passes.rs` row in its commit.
+- data's L471b (6a6b14e1): data sends the sha; then run `via` and a caller
+  through the pipeline.
 
 ## Group B, given out
 

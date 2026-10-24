@@ -178,9 +178,31 @@ enum Stop {
     TooMany,
 }
 
+/// Why the search does not bind a scrutinee that is no local (`lang.md`
+/// 4.6).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NotBound {
+    /// It names an unknown not solved yet, which the undo of the statement
+    /// takes back.
+    Unknown,
+    /// It holds a function whose body binds a value, and no local in scope
+    /// holds it: written again from its value, the body loses the binding.
+    BindsInABody,
+}
+
+impl NotBound {
+    /// What a message says of the scrutinee.
+    pub fn text(self) -> &'static str {
+        match self {
+            NotBound::Unknown => "names an unknown not solved yet",
+            NotBound::BindsInABody => "holds a function whose body binds a value",
+        }
+    }
+}
+
 /// Why the search does not split on the scrutinee a stuck `match` waits on
 /// (`lang.md` 4.6), and `None` where it does.
-pub fn not_split_on(ctx: &mut Ctx, scrutinee: &Value) -> Elab<Option<&'static str>> {
+pub fn not_split_on(ctx: &mut Ctx, scrutinee: &Value) -> Elab<Option<NotBound>> {
     if split_on(ctx, scrutinee)?.is_some() {
         return Ok(None);
     }
@@ -188,11 +210,8 @@ pub fn not_split_on(ctx: &mut Ctx, scrutinee: &Value) -> Elab<Option<&'static st
     let written = ctx.quote(&forced)?;
     Ok(Some(
         match lus_core::zonk::has_unsolved_meta(ctx.cx(), written) {
-            Some(_) => "names an unknown not solved yet",
-            None => {
-                "holds a function whose body binds a value, which the checker does not write \
-                 again: bind it to a name in a statement before this one"
-            }
+            Some(_) => NotBound::Unknown,
+            None => NotBound::BindsInABody,
         },
     ))
 }

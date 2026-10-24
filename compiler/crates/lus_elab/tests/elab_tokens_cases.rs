@@ -377,7 +377,7 @@ fn a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_not_split_on() 
          \x20   (value = got)\n\
          };\n",
     );
-    assert!(out.text.contains("bind it to a name"), "{}", out.text);
+    assert!(out.text.contains("bind the call to a name"), "{}", out.text);
 }
 
 /// The way through: the call bound to a name in a statement before. The
