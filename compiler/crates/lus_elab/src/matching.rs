@@ -379,6 +379,7 @@ fn walk(
     // What the environment holds where the `Match` stands: the variable the
     // binding made, or nothing more than the caller had.
     let env_match = ctx.env().clone();
+    let depth_match = ctx.depth();
     // The same at run time, where the binding holds the scrutinee's value.
     let env_runtime = match bound {
         Some(_) => env_outer.push(outer_value.clone()),
@@ -417,6 +418,7 @@ fn walk(
         value: outer_value.clone(),
         outer_ty,
         env_match,
+        depth_match,
         motive_name,
         motive_term,
         unrefined,
@@ -1014,6 +1016,8 @@ struct Shape<'a> {
     outer_ty: TermId,
     /// The environment the `Match` stands in.
     env_match: Env,
+    /// The depth the `Match` stands at, where `scrutinee` is written.
+    depth_match: Lvl,
     /// The name of the motive's binder.
     motive_name: Name,
     /// The motive, under that binder.
@@ -1691,6 +1695,7 @@ fn branch(
                 let owed = Owed {
                     ty: shape.subject.ty.clone(),
                     left: shape.value.clone(),
+                    written: Some((shape.scrutinee, shape.depth_match)),
                     right: applied.clone(),
                 };
                 (known, vec![owed])
@@ -1708,6 +1713,7 @@ fn branch(
                     .map(|equation| Owed {
                         ty: equation.scrutinee_ty,
                         left: equation.scrutinee,
+                        written: None,
                         right: equation.ctor,
                     })
                     .collect();
@@ -1850,6 +1856,7 @@ pub(crate) fn open_token(
                 vec![Owed {
                     ty: ty.clone(),
                     left: value.clone(),
+                    written: Some((scrutinee, depth)),
                     right: applied,
                 }]
             }
@@ -1860,6 +1867,7 @@ pub(crate) fn open_token(
                 .map(|equation| Owed {
                     ty: equation.scrutinee_ty,
                     left: equation.scrutinee,
+                    written: None,
                     right: equation.ctor,
                 })
                 .collect(),
@@ -1985,6 +1993,7 @@ pub(crate) fn checker_branch_of<T>(
                 vec![Owed {
                     ty: ty.clone(),
                     left: value.clone(),
+                    written: None,
                     right: applied,
                 }]
             }
@@ -1994,6 +2003,7 @@ pub(crate) fn checker_branch_of<T>(
                 .map(|equation| Owed {
                     ty: equation.scrutinee_ty,
                     left: equation.scrutinee,
+                    written: None,
                     right: equation.ctor,
                 })
                 .collect(),
@@ -2262,6 +2272,9 @@ fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Value {
 struct Owed {
     ty: Value,
     left: Value,
+    /// The path the `Match` takes apart, and the depth it is written at,
+    /// which the core term of the hypothesis reads in place of `left`.
+    written: Option<(TermId, Lvl)>,
     right: Value,
 }
 
@@ -2275,6 +2288,13 @@ struct Owed {
 /// the `match` stands, not the name the branch refines: the hypothesis speaks
 /// of that value (`lang.md` 2.6), and for a scrutinee that is not a path it is
 /// the call itself, which is what a hole needs to read.
+///
+/// The core term reads the scrutinee by the path the `Match` takes apart,
+/// as the core does (`lang.md` 2.10): that path holds the value, and its
+/// term is the one the program wrote. Quoting the value instead would write
+/// a function it holds again, and a binding in that function's body that
+/// gives a new value (rule 6 of `lang.md` 1.3) would be a second binding
+/// there, which is another value.
 fn push_hypotheses(ctx: &mut Ctx, owed: &[Owed], pat: PatId) -> Elab<Vec<Binder>> {
     let origin = ctx.origin_of_pat(pat);
     let at = ctx.loc(origin);
@@ -2291,7 +2311,17 @@ fn hypotheses_at(ctx: &mut Ctx, owed: &[Owed], at: Loc) -> Elab<Vec<Binder>> {
     for one in owed {
         let args = vec![one.ty.clone(), one.left.clone(), one.right.clone()];
         let ty = Value::TypeCon(eq, Rc::from(args));
-        let term = ctx.quote(&ty)?;
+        let term = match one.written {
+            Some((path, depth)) => {
+                let by = ctx.depth().0.checked_sub(depth.0).ok_or(CoreError::BadId)?;
+                let left = lus_core::weaken::weaken(ctx.cx_mut(), path, by)?;
+                let parts = [ctx.quote(&one.ty)?, left, ctx.quote(&one.right)?];
+                let head = ctx.add(Term::TypeCon(eq), Origin::CHECKER);
+                let parts = ctx.cx_mut().store_mut().add_terms(&parts);
+                ctx.add(Term::App(head, parts), Origin::CHECKER)
+            }
+            None => ctx.quote(&ty)?,
+        };
         let name = ctx.no_name();
         ctx.push_bound(None, name, ty, Some(Mark::Erased));
         ctx.set_anonymous(Anonymous::Branch(at));
@@ -3194,6 +3224,7 @@ fn tuple_branch(
         let owed = Owed {
             ty: shape.subject.ty.clone(),
             left: shape.value.clone(),
+            written: Some((shape.scrutinee, shape.depth_match)),
             right: applied.clone(),
         };
         let hypotheses = push_hypotheses(ctx, &[owed], case.pat)?;
