@@ -939,7 +939,7 @@ part no bytes make is erased or tracked, and which part has no known
 layout.
 
 The backend lays out each type it compiles by its own rule
-(`lus_backend::lower::leaves`, `layout`). `lus_cli::layouts` holds that
+(`lus_backend::lower::leaves`, `lus_backend::layout`). `lus_cli::layouts` holds that
 against `layout(T)` as the kernel computes it: the size, the alignment, the
 offset and the size of each leaf, and of a type of several constructors
 where its fields start and which constructor of one word holds the address.
