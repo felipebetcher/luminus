@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 use lus_core::check::Kind;
 use lus_core::ids::{Class, CtorId, FixId, GlobalId, Lvl, MatchId, Origin, TelescopeId, TypeConId};
+use lus_core::library::Known;
 use lus_core::term::{Binder, PiClass, SortClass, Written};
 
 use crate::eval::{binder_type, binders, enter, leave, open, whnf};
@@ -788,7 +789,7 @@ impl Walk<'_, '_> {
                 }
             }
             ValueKind::Global(id, spine) => {
-                if Some(*id) == builtins.str_type && spine.is_empty() {
+                if Some(*id) == builtins.global(Known::EffectsStr) && spine.is_empty() {
                     return Ok(Class4::Many);
                 }
                 self.global(cx, *id, spine)

@@ -23,6 +23,7 @@ use crate::eval::{Cx, Unfolding, apply, eval_at, force_at_with, global_value};
 use crate::ids::{CtorId, GlobalId, Lvl, Origin, TermId};
 use crate::layout::{Laid, Scalar, closed_laid, ctor_fields};
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote};
 use crate::term::Term;
@@ -491,7 +492,8 @@ impl Build<'_> {
         let builtins = *self.cx.signature().builtins();
         match kind {
             Scalar::Number(_) => {
-                let Some(args) = self.declared_args(forced, builtins.integer) else {
+                let Some(args) = self.declared_args(forced, builtins.global(Known::MachineInteger))
+                else {
                     return Ok(None);
                 };
                 let [sign, width] = args.as_slice() else {
@@ -540,7 +542,8 @@ impl Build<'_> {
                 Ok(Some(self.global(self.names.steps[11], vec![values, from])?))
             }
             Scalar::Address => {
-                let Some(args) = self.declared_args(forced, builtins.ref_type) else {
+                let Some(args) = self.declared_args(forced, builtins.global(Known::MemoryRef))
+                else {
                     return Ok(None);
                 };
                 let [to] = args.as_slice() else {
@@ -956,15 +959,17 @@ impl Build<'_> {
     fn length_lemmas(&mut self, left: &Value) -> Result<Vec<(TermId, Value)>, CoreError> {
         let builtins = *self.cx.signature().builtins();
         let mut lemmas = Vec::new();
-        let (Some(length), Some(append), Some(replicate)) =
-            (builtins.length, builtins.append, builtins.replicate)
-        else {
+        let (Some(length), Some(append), Some(replicate)) = (
+            builtins.global(Known::PreludeLength),
+            builtins.global(Known::PreludeAppend),
+            builtins.global(Known::PreludeReplicate),
+        ) else {
             return Ok(lemmas);
         };
         let (Some(length_append), Some(length_replicate), Some(length_contents)) = (
-            builtins.length_append,
-            builtins.length_replicate,
-            builtins.length_contents,
+            builtins.global(Known::PreludeLengthAppend),
+            builtins.global(Known::PreludeLengthReplicate),
+            builtins.global(Known::PreludeLengthContents),
         ) else {
             return Ok(lemmas);
         };
@@ -1303,7 +1308,10 @@ pub fn array_over_numbers(
 /// or once the calls that hold it, as `append` of no entry, unfold.
 fn numbers_of(cx: &Cx, list: &Value) -> Result<Option<Value>, CoreError> {
     let builtins = cx.signature().builtins();
-    let (Some(contents), Some(numbers)) = (builtins.contents, builtins.numbers) else {
+    let (Some(contents), Some(numbers)) = (
+        builtins.global(Known::PreludeContents),
+        builtins.global(Known::BytesNumbers),
+    ) else {
         return Ok(None);
     };
     let mut current = list.clone();

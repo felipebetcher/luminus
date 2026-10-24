@@ -2016,6 +2016,7 @@ fn an_equation_past_its_edge_is_no_value() {
 mod machine {
     use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Mark, TermId, TypeConId};
     use lus_core::integer::Operation;
+    use lus_core::library::Known;
     use lus_core::term::{Binder, SortClass, Term};
     use lus_core::testing::Prelude;
 
@@ -2064,10 +2065,10 @@ mod machine {
             let nat_of = b.nat_of_integers(nat);
             let builtins = *b.signature.builtins();
             let (Some(sign), Some(unsigned), Some(width), Some(w64)) = (
-                builtins.sign,
-                builtins.unsigned,
-                builtins.width,
-                builtins.widths[3],
+                builtins.type_con(Known::MachineSign),
+                builtins.ctor(Known::MachineSignCtorUnsigned),
+                builtins.type_con(Known::MachineWidth),
+                builtins.ctor(Known::MachineWidthCtorW64),
             ) else {
                 unreachable!("the integers set their builtins");
             };
@@ -2243,7 +2244,10 @@ mod machine {
 
         fn declare_externs(&mut self, result: TypeConId) {
             let builtins = *self.p.b.signature.builtins();
-            let (Some(add), Some(sub)) = (builtins.add, builtins.sub) else {
+            let (Some(add), Some(sub)) = (
+                builtins.global(Known::PreludeAdd),
+                builtins.global(Known::PreludeSub),
+            ) else {
                 return;
             };
             let lt = self.lt;

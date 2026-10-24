@@ -42,6 +42,7 @@ use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::integer::{Operation, keys_at};
+use lus_core::library::Known;
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
 use lus_core::value::{Closure, Lazy, Value};
 use lus_diag::codes;
@@ -1212,9 +1213,9 @@ fn operation_call(
     }
     let builtins = *ctx.cx().signature().builtins();
     let (found, name, module) = match address {
-        true => (builtins.eq_ref, "eq_ref", "memory"),
+        true => (builtins.global(Known::MemoryEqRef), "eq_ref", "memory"),
         false => (
-            builtins.operations.get(operation.slot()).copied().flatten(),
+            builtins.global(operation.known()),
             operation.known().name(),
             operation.known().module(),
         ),
@@ -1232,7 +1233,10 @@ fn operation_call(
 /// gives none, and the call says what it expected of the operand.
 fn key_entries(ctx: &mut Ctx, ty: &Value, entries: &mut Vec<(&str, Entry)>) -> Elab<()> {
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(sign_type), Some(width_type)) = (builtins.sign, builtins.width) else {
+    let (Some(sign_type), Some(width_type)) = (
+        builtins.type_con(Known::MachineSign),
+        builtins.type_con(Known::MachineWidth),
+    ) else {
         return Ok(());
     };
     let Some((sign, width)) = keys_at(ctx.cx(), ty, 0)? else {
