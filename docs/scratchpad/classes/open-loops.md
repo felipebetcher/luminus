@@ -210,3 +210,22 @@ value". Reproduces on the trunk.
 - Sent: FOUND to elab #393, a lambda against a function type to a fact
   over a concrete type is LUS2008 (`function (a) { .Refl }` for
   `function (a: Nat) -> Eq(a, a)`).
+
+## left.md:24, the last case (from #389, after the trunk cbda8dc4)
+
+- Taken from backend #396. Merged the trunk cbda8dc4 and backend's branch
+  (c906e755, with a03a48d9 and 99a497d9); the one conflict, the
+  `mutex_counter.rir` snapshot, made again from the merged compiler.
+- An array of more than 4,096 leaves in one constructor of a type of
+  several constructors: no source reaches the NotBuilt any more. Since
+  a03a48d9 a constructor held in memory is laid out as a struct of its
+  fields, each with its own layout (`layout.rs` `ctor_payloads`), and
+  `held_parts` checks the array's cells against the same offsets
+  (`leaf_offsets`), so they agree. The site is LUS9003 now, compiler.md
+  says the lowering has no LUS9001 left. Build test
+  `held_array_in_a_constructor` (5000 words between a `u8` and a `u32`,
+  both ends and the fields around read), with and without attributes.
+  db3d4923. `LowerError::NotBuilt` has no producer left in `lus_backend`;
+  it is backend's to keep or remove.
+- Review of the mutex by model #398: no defect; the model restates its
+  mutex with tickets and adds a code for a ghost token in a content.
