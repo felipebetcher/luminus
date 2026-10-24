@@ -1,18 +1,16 @@
 //! The names of `std/` the compiler knows, in one table: the file under the
-//! root `std`, the name, what the name is, and the field of [`Builtins`] it
-//! fills when it has one (`lang.md` 2.9 and 2.11).
+//! root `std`, the name, and what the name is (`lang.md` 2.9 and 2.11).
 //!
 //! The elaborator finds each name as the library declares it and says so to
 //! the signature by its [`Known`] id. Every other pass reads the id, through
-//! [`Builtins`] or [`Signature::known_global`](crate::signature::Signature),
-//! and never the name: a file of a program named like a file of the library
-//! is not the library, since it is not under the root `std`.
+//! [`Builtins`](crate::signature::Builtins), and never the name: a file of a
+//! program named like a file of the library is not the library, since it is
+//! not under the root `std`.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use crate::ids::{CtorId, GlobalId, TypeConId};
-use crate::signature::Builtins;
 
 /// What a name of the table is in the library.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -36,20 +34,19 @@ pub enum Found {
     Ctor(CtorId),
 }
 
-/// The table. Each line is the id, the file under the root `std`, the name,
-/// its kind, and the field of [`Builtins`] it fills, when it fills one. A
-/// name with no field is read by its id alone, by the backend's table of
-/// externs or by one of the columns below.
+/// The table. Each line is the id, the file under the root `std`, the name
+/// and its kind, after what the checker reads the name for.
 macro_rules! table {
     ($(
-        $known:ident: $module:literal $name:literal $kind:ident $(($of:ident))?
-            $(=> $field:ident $([$slot:literal])?)?;
+        $(#[$what:meta])*
+        $known:ident: $module:literal $name:literal $kind:ident $(($of:ident))?;
     )*) => {
         /// A name of `std/` the compiler knows.
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
         pub enum Known {
             $(
                 #[doc = concat!("`", $name, "` of `", $module, ".lus`.")]
+                $(#[$what])*
                 $known,
             )*
         }
@@ -80,405 +77,970 @@ macro_rules! table {
                 }
             }
         }
-
-        /// Sets the field of `Builtins` that `known` fills, if it fills one
-        /// and `found` is of its kind.
-        pub(crate) fn fill(builtins: &mut Builtins, known: Known, found: Found) {
-            match (known, found) {
-                $($(
-                    (Known::$known, Found::$kind(id)) => {
-                        builtins.$field $([$slot])? = Some(id);
-                    }
-                )?)*
-                _ => {}
-            }
-        }
-
-        /// Empties the field of `Builtins` that `known` fills, if it fills one.
-        pub(crate) fn clear(builtins: &mut Builtins, known: Known) {
-            match known {
-                $($(
-                    Known::$known => builtins.$field $([$slot])? = None,
-                )?)*
-                #[allow(unreachable_patterns)]
-                _ => {}
-            }
-        }
-
-        /// What the field of `Builtins` that `known` fills holds, as what the
-        /// library declared. `None` for a name that fills no field.
-        pub(crate) fn read(builtins: &Builtins, known: Known) -> Option<Found> {
-            match known {
-                $($(
-                    Known::$known => builtins.$field $([$slot])?.map(Found::$kind),
-                )?)*
-                #[allow(unreachable_patterns)]
-                _ => None,
-            }
-        }
     };
 }
 
 table! {
     // `prelude.lus`
-    PreludeObjective: "prelude" "Objective" Global => objective;
-    PreludeNoMask: "prelude" "NoMask" Global => no_mask;
-    PreludeDepth: "prelude" "depth" Global => depth;
-    PreludeNat: "prelude" "Nat" Type => nat;
-    PreludeArrayLen: "prelude" "array_len" Global => array_len;
-    PreludeAdd: "prelude" "add" Global => add;
-    PreludeSub: "prelude" "sub" Global => sub;
-    PreludeHalf: "prelude" "half" Global => half;
-    PreludePow2: "prelude" "pow2" Global => pow2;
-    PreludeMul: "prelude" "mul" Global => mul;
-    PreludeDiv: "prelude" "div" Global => div;
-    PreludeRem: "prelude" "rem" Global => rem;
-    PreludeBitwise: "prelude" "bitwise" Global => bitwise;
-    PreludeIntDiff: "prelude" "int_diff" Global => int_diff;
-    PreludeLe: "prelude" "Le" Type => le;
-    PreludeLt: "prelude" "Lt" Global => lt;
-    PreludeEq: "prelude" "Eq" Type => eq;
-    PreludeSym: "prelude" "sym" Global => sym;
-    PreludeTrans: "prelude" "trans" Global => trans;
-    PreludeCong: "prelude" "cong" Global => cong;
-    PreludeCast: "prelude" "cast" Global => cast;
-    PreludeCongWith: "prelude" "cong_with" Global => cong_with;
-    PreludeCastWith: "prelude" "cast_with" Global => cast_with;
-    PreludeNot: "prelude" "Not" Global => not;
-    PreludeEmpty: "prelude" "Empty" Type => empty;
-    PreludeLex: "prelude" "Lex" Type => lex;
-    PreludeNoSize: "prelude" "NoSize" Global => no_size;
-    PreludeFilled: "prelude" "Filled" Global => filled;
-    PreludeAcc: "prelude" "Acc" Type => acc_type;
-    PreludeWfNat: "prelude" "wf_nat" Global => wf_nat;
-    PreludeInt: "prelude" "Int" Type => int;
-    PreludeIntNeg: "prelude" "int_neg" Global => int_neg;
-    PreludeIntAdd: "prelude" "int_add" Global => int_add;
-    PreludeIntSub: "prelude" "int_sub" Global => int_sub;
-    PreludeIntMul: "prelude" "int_mul" Global => int_mul;
-    PreludeIntDiv: "prelude" "int_div" Global => int_div;
-    PreludeIntRem: "prelude" "int_rem" Global => int_rem;
-    PreludeIntFloor: "prelude" "int_floor" Global => int_floor;
-    PreludeIntMod: "prelude" "int_mod" Global => int_mod;
-    PreludeIntLe: "prelude" "IntLe" Global => int_le;
-    PreludeIntLt: "prelude" "IntLt" Global => int_lt;
-    PreludeUnit: "prelude" "Unit" Type => unit;
+    ///
+    /// `Objective` of the prelude, which says that a type does not depend
+    /// on what a thread has seen (`lang.md` 3.8).
+    PreludeObjective: "prelude" "Objective" Global;
+    ///
+    /// `NoMask` of the prelude, which says that a type mentions no `Mask`,
+    /// `RootMask`, `Above` or `Opened` (`lang.md` 4.8).
+    PreludeNoMask: "prelude" "NoMask" Global;
+    ///
+    /// `depth` of the prelude, the largest bound of a `Mask` a type reaches
+    /// (`lang.md` 3.6).
+    PreludeDepth: "prelude" "depth" Global;
+    ///
+    /// `Nat` of the prelude.
+    PreludeNat: "prelude" "Nat" Type;
+    ///
+    /// `array_len` of the prelude, the length of the content of an array.
+    PreludeArrayLen: "prelude" "array_len" Global;
+    ///
+    /// `add` of the prelude.
+    PreludeAdd: "prelude" "add" Global;
+    ///
+    /// `sub` of the prelude, which truncates at zero.
+    PreludeSub: "prelude" "sub" Global;
+    ///
+    /// `half` of the prelude.
+    PreludeHalf: "prelude" "half" Global;
+    ///
+    /// `pow2` of the prelude, which a closed width makes a closed number
+    /// (`lang.md` 2.11).
+    PreludePow2: "prelude" "pow2" Global;
+    ///
+    /// `mul`, `div` and `rem` of the prelude, which compute in binary on
+    /// closed numbers as `add` does (`lang.md` 2.11).
+    PreludeMul: "prelude" "mul" Global;
+    ///
+    /// `div` of the prelude: the quotient rounded down, and zero by zero.
+    PreludeDiv: "prelude" "div" Global;
+    ///
+    /// `rem` of the prelude: the remainder, and the dividend by zero.
+    PreludeRem: "prelude" "rem" Global;
+    ///
+    /// `bitwise` of the prelude, the operation its `Bitwise` names on the
+    /// low bits of two numbers (`lang.md` 2.11).
+    PreludeBitwise: "prelude" "bitwise" Global;
+    ///
+    /// `int_diff` of the prelude, the difference of two `Nat` as an `Int`:
+    /// the one function of `Int` that counts, which every other is written
+    /// with (`lang.md` 2.11).
+    PreludeIntDiff: "prelude" "int_diff" Global;
+    ///
+    /// `Le` of the prelude, a `type`.
+    PreludeLe: "prelude" "Le" Type;
+    ///
+    /// `Lt` of the prelude, a function that gives `Le(succ(m), n)`.
+    PreludeLt: "prelude" "Lt" Global;
+    ///
+    /// `Eq` of the prelude, a `type`.
+    PreludeEq: "prelude" "Eq" Type;
+    ///
+    /// `sym` of the prelude, which reads an equality the other way round.
+    PreludeSym: "prelude" "sym" Global;
+    ///
+    /// `trans` of the prelude, which joins two equalities.
+    PreludeTrans: "prelude" "trans" Global;
+    ///
+    /// `cong` of the prelude, which applies a function to both sides
+    /// (`lang.md` 3.2).
+    PreludeCong: "prelude" "cong" Global;
+    ///
+    /// `cast` of the prelude, which transports a value along an equality
+    /// (`lang.md` 3.4).
+    PreludeCast: "prelude" "cast" Global;
+    ///
+    /// `cong_with` of the prelude: `cong` over a function that takes what
+    /// it would capture as its first binder (`lang.md` 2.5).
+    PreludeCongWith: "prelude" "cong_with" Global;
+    ///
+    /// `cast_with` of the prelude: `cast` under a family that takes what it
+    /// would capture as its first binder (`lang.md` 2.5).
+    PreludeCastWith: "prelude" "cast_with" Global;
+    ///
+    /// `Not` of the prelude, a function that gives a function type.
+    PreludeNot: "prelude" "Not" Global;
+    ///
+    /// `Empty` of the prelude, the one goal form with no atom: what a hole of
+    /// it decides is that the hypotheses contradict each other (`lang.md`
+    /// 3.1).
+    PreludeEmpty: "prelude" "Empty" Type;
+    ///
+    /// `Lex` of the prelude, a `type`.
+    PreludeLex: "prelude" "Lex" Type;
+    ///
+    /// `NoSize` of the prelude, a declared type former.
+    PreludeNoSize: "prelude" "NoSize" Global;
+    ///
+    /// `Filled` of the prelude, a declared type former: every cell of every
+    /// array in a value is full (`lang.md` 3.1).
+    PreludeFilled: "prelude" "Filled" Global;
+    ///
+    /// `Acc` of the prelude, the type of a fuel (`lang.md` 2.8).
+    PreludeAcc: "prelude" "Acc" Type;
+    ///
+    /// `wf_nat` of the prelude, the first fuel of one measure.
+    PreludeWfNat: "prelude" "wf_nat" Global;
+    ///
+    /// `Int` of the prelude, the integers of specification (`lang.md` 2.11).
+    PreludeInt: "prelude" "Int" Type;
+    ///
+    /// `int_neg` of the prelude.
+    PreludeIntNeg: "prelude" "int_neg" Global;
+    ///
+    /// `int_add` of the prelude.
+    PreludeIntAdd: "prelude" "int_add" Global;
+    ///
+    /// `int_sub` of the prelude, which is not truncated.
+    PreludeIntSub: "prelude" "int_sub" Global;
+    ///
+    /// `int_mul` of the prelude.
+    PreludeIntMul: "prelude" "int_mul" Global;
+    ///
+    /// `int_div` of the prelude, the quotient rounded towards zero.
+    PreludeIntDiv: "prelude" "int_div" Global;
+    ///
+    /// `int_rem` of the prelude, the remainder that goes with `int_div`.
+    PreludeIntRem: "prelude" "int_rem" Global;
+    ///
+    /// `int_floor` of the prelude, the quotient by a `Nat` rounded down.
+    PreludeIntFloor: "prelude" "int_floor" Global;
+    ///
+    /// `int_mod` of the prelude, the remainder that goes with `int_floor`,
+    /// a `Nat`.
+    PreludeIntMod: "prelude" "int_mod" Global;
+    ///
+    /// `IntLe` of the prelude, the order of `Int`.
+    PreludeIntLe: "prelude" "IntLe" Global;
+    ///
+    /// `IntLt` of the prelude, the strict order of `Int`.
+    PreludeIntLt: "prelude" "IntLt" Global;
+    ///
+    /// `Unit` of the prelude, the type of what gives no value.
+    PreludeUnit: "prelude" "Unit" Type;
     PreludeOption: "prelude" "Option" Type;
     PreludeResult: "prelude" "Result" Type;
-    PreludeFull: "prelude" "Full" Type => full;
-    PreludeSplits: "prelude" "Splits" Global => splits;
-    PreludeArray: "prelude" "Array" Global => array;
-    PreludeContent: "prelude" "Content" Type => content;
-    PreludeContents: "prelude" "contents" Global => contents;
-    PreludeList: "prelude" "List" Type => list;
-    PreludeContentAt: "prelude" "content_at" Global => content_at;
-    PreludeUpdate: "prelude" "update" Global => update;
-    PreludeTake: "prelude" "take" Global => take;
-    PreludeDrop: "prelude" "drop" Global => drop;
-    PreludeAppend: "prelude" "append" Global => append;
-    PreludeReplicate: "prelude" "replicate" Global => replicate;
-    PreludeSetNth: "prelude" "set_nth" Global => set_nth;
-    PreludeLength: "prelude" "length" Global => length;
-    PreludeEqNat: "prelude" "eq_nat" Global => eq_nat;
-    PreludeContentAtUpdateSame: "prelude" "content_at_update_same" Global => content_at_update_same;
-    PreludeContentAtUpdateOther: "prelude" "content_at_update_other" Global => content_at_update_other;
-    PreludeContentAtAppendLeft: "prelude" "content_at_append_left" Global => content_at_append_left;
-    PreludeContentAtAppendRight: "prelude" "content_at_append_right" Global => content_at_append_right;
-    PreludeContentAtReplicate: "prelude" "content_at_replicate" Global => content_at_replicate;
-    PreludeContentAtContents: "prelude" "content_at_contents" Global => content_at_contents;
-    PreludeContentAtTake: "prelude" "content_at_take" Global => content_at_take;
-    PreludeTakeOne: "prelude" "take_one" Global => take_one;
-    PreludeDropOne: "prelude" "drop_one" Global => drop_one;
-    PreludeAppendTakeDrop: "prelude" "append_take_drop" Global => append_take_drop;
-    PreludeMendCell: "prelude" "mend_cell" Global => mend_cell;
-    PreludeMendUpdate: "prelude" "mend_update" Global => mend_update;
-    PreludeMendUpdateAfter: "prelude" "mend_update_after" Global => mend_update_after;
-    PreludeArrayEq: "prelude" "array_eq" Global => array_eq;
-    PreludeDropDrop: "prelude" "drop_drop" Global => drop_drop;
-    PreludeMendRange: "prelude" "mend_range" Global => pieces_of_range;
-    PreludeContentAtDrop: "prelude" "content_at_drop" Global => content_at_drop;
-    PreludeLengthUpdate: "prelude" "length_update" Global => length_update;
-    PreludeLengthAppend: "prelude" "length_append" Global => length_append;
-    PreludeLengthTake: "prelude" "length_take" Global => length_take;
-    PreludeLengthTakeAny: "prelude" "length_take_any" Global => length_take_any;
-    PreludeLengthDrop: "prelude" "length_drop" Global => length_drop;
-    PreludeLengthContents: "prelude" "length_contents" Global => length_contents;
-    PreludeLengthReplicate: "prelude" "length_replicate" Global => length_replicate;
-    PreludeLengthSetNth: "prelude" "length_set_nth" Global => length_set_nth;
-    PreludeSetNthAppend: "prelude" "set_nth_append" Global => set_nth_append;
+    ///
+    /// `Full` of the prelude, which says that a content is full: a goal form
+    /// (`lang.md` 3.1).
+    PreludeFull: "prelude" "Full" Type;
+    ///
+    /// `Splits` of the prelude, a declared type former: every token a content
+    /// of the type holds has a part (`lang.md` 3.7).
+    PreludeSplits: "prelude" "Splits" Global;
+    ///
+    /// `Array` of the prelude, the `extern` former of the type of `n` values of
+    /// a `T` (`lang.md` 2.10).
+    PreludeArray: "prelude" "Array" Global;
+    ///
+    /// `Content` of the prelude, what one cell holds.
+    PreludeContent: "prelude" "Content" Type;
+    ///
+    /// `contents` of the prelude, which reads a list of values as a list of
+    /// full contents.
+    PreludeContents: "prelude" "contents" Global;
+    ///
+    /// `List` of the prelude, what `[a, b]` is in an erased position.
+    PreludeList: "prelude" "List" Type;
+    ///
+    /// `content_at` of the prelude, which reads one cell of the content of an
+    /// array.
+    PreludeContentAt: "prelude" "content_at" Global;
+    ///
+    /// `update` of the prelude, which writes one cell of the content of an
+    /// array.
+    PreludeUpdate: "prelude" "update" Global;
+    ///
+    /// `take` of the prelude, the content of the left piece of a `split`.
+    PreludeTake: "prelude" "take" Global;
+    ///
+    /// `drop` of the prelude, the content of the right piece of a `split`.
+    PreludeDrop: "prelude" "drop" Global;
+    ///
+    /// `append` of the prelude, the content of what `join` gives.
+    PreludeAppend: "prelude" "append" Global;
+    ///
+    /// `replicate` of the prelude, what `[e; n]` is.
+    PreludeReplicate: "prelude" "replicate" Global;
+    ///
+    /// `set_nth` of the prelude.
+    PreludeSetNth: "prelude" "set_nth" Global;
+    ///
+    /// `length` of the prelude, the length of a content.
+    PreludeLength: "prelude" "length" Global;
+    ///
+    /// `eq_nat` of the prelude, the decision a split on an index of a content
+    /// is a `match` on (`lang.md` 3.1).
+    PreludeEqNat: "prelude" "eq_nat" Global;
+    ///
+    /// `content_at_update_same` of the prelude, a step of the contents
+    /// (`lang.md` 3.1).
+    PreludeContentAtUpdateSame: "prelude" "content_at_update_same" Global;
+    ///
+    /// `content_at_update_other` of the prelude, a step of the contents.
+    PreludeContentAtUpdateOther: "prelude" "content_at_update_other" Global;
+    ///
+    /// `content_at_append_left` of the prelude, a step of the contents.
+    PreludeContentAtAppendLeft: "prelude" "content_at_append_left" Global;
+    ///
+    /// `content_at_append_right` of the prelude, a step of the contents.
+    PreludeContentAtAppendRight: "prelude" "content_at_append_right" Global;
+    ///
+    /// `content_at_replicate` of the prelude, a step of the contents.
+    PreludeContentAtReplicate: "prelude" "content_at_replicate" Global;
+    ///
+    /// `content_at_contents` of the prelude, a step of the contents.
+    PreludeContentAtContents: "prelude" "content_at_contents" Global;
+    ///
+    /// `content_at_take` of the prelude, a step of the contents.
+    PreludeContentAtTake: "prelude" "content_at_take" Global;
+    ///
+    /// `take_one` of the prelude: a range of one cell holds that cell.
+    PreludeTakeOne: "prelude" "take_one" Global;
+    ///
+    /// `drop_one` of the prelude: dropping one more is dropping the next.
+    PreludeDropOne: "prelude" "drop_one" Global;
+    ///
+    /// `append_take_drop` of the prelude: the two pieces of a cut by
+    /// range, mended as they were cut, are the list.
+    PreludeAppendTakeDrop: "prelude" "append_take_drop" Global;
+    ///
+    /// `mend_cell` of the prelude: the pieces of a cut around one cell,
+    /// mended as they were cut, are the list.
+    PreludeMendCell: "prelude" "mend_cell" Global;
+    ///
+    /// `mend_update` of the prelude: mended with the cell changed, they
+    /// are the list with that cell written.
+    PreludeMendUpdate: "prelude" "mend_update" Global;
+    ///
+    /// `mend_update_after` of the prelude: mended with a cell after the one
+    /// taken changed too, that change comes out of the mend.
+    PreludeMendUpdateAfter: "prelude" "mend_update_after" Global;
+    ///
+    /// `array_eq` of the prelude: an equation between two lists is one
+    /// between the arrays they are.
+    PreludeArrayEq: "prelude" "array_eq" Global;
+    ///
+    /// `drop_drop` of the prelude: the back of a back is a back of the
+    /// list.
+    PreludeDropDrop: "prelude" "drop_drop" Global;
+    ///
+    /// `mend_range` of the prelude: the three pieces of a cut around a
+    /// range, mended as they were cut, are the list.
+    PreludeMendRange: "prelude" "mend_range" Global;
+    ///
+    /// `content_at_drop` of the prelude, a step of the contents.
+    PreludeContentAtDrop: "prelude" "content_at_drop" Global;
+    ///
+    /// `length_update` of the prelude, a step of the contents.
+    PreludeLengthUpdate: "prelude" "length_update" Global;
+    ///
+    /// `length_append` of the prelude, a step of the contents.
+    PreludeLengthAppend: "prelude" "length_append" Global;
+    ///
+    /// `length_take` of the prelude, a step of the contents.
+    PreludeLengthTake: "prelude" "length_take" Global;
+    ///
+    /// `length_take_any` of the prelude: the length of a `take`, with no
+    /// premise (`lang.md` 2.10).
+    PreludeLengthTakeAny: "prelude" "length_take_any" Global;
+    ///
+    /// `length_drop` of the prelude, a step of the contents.
+    PreludeLengthDrop: "prelude" "length_drop" Global;
+    ///
+    /// `length_contents` of the prelude, a step of the contents.
+    PreludeLengthContents: "prelude" "length_contents" Global;
+    ///
+    /// `length_replicate` of the prelude, a step of the contents.
+    PreludeLengthReplicate: "prelude" "length_replicate" Global;
+    ///
+    /// `length_set_nth` of the prelude, a step of the contents.
+    PreludeLengthSetNth: "prelude" "length_set_nth" Global;
+    ///
+    /// `set_nth_append` of the prelude, a step of the contents.
+    PreludeSetNthAppend: "prelude" "set_nth_append" Global;
     PreludeBool: "prelude" "Bool" Type;
     PreludeScalar: "prelude" "Scalar" Type;
-    PreludeLayout: "prelude" "Layout" Type => layout_type;
-    PreludeLayoutOf: "prelude" "layout" Global => layout;
-    PreludeRep: "prelude" "rep" Global => rep;
-    PreludeRepOf: "prelude" "Rep" Global => rep_type;
-    PreludeRepCells: "prelude" "rep_cells" Global => rep_cells;
-    PreludeByte: "prelude" "Byte" Global => byte;
-    PreludeHeld: "prelude" "held" Global => held;
-    PreludeFilledNoArray: "prelude" "filled_no_array" Global => filled_steps[0];
-    PreludeSolidNoArray: "prelude" "solid_no_array" Global => filled_steps[1];
-    PreludeFilledCons: "prelude" "filled_cons" Global => filled_steps[2];
-    PreludeFilledAppend: "prelude" "filled_append" Global => filled_steps[3];
-    PreludeFilledContents: "prelude" "filled_contents" Global => filled_steps[4];
-    PreludeFilledReplicate: "prelude" "filled_replicate" Global => filled_steps[5];
-    PreludeFilledTake: "prelude" "filled_take" Global => filled_steps[6];
-    PreludeFilledDrop: "prelude" "filled_drop" Global => filled_steps[7];
-    PreludeFilledUpdate: "prelude" "filled_update" Global => filled_steps[8];
-    PreludeHasArray: "prelude" "has_array" Global => filled_steps[9];
-    PreludeFilledAt: "prelude" "filled_at" Global => filled_at;
-    PreludeNth: "prelude" "nth" Global => nth;
-    PreludeFilledNth: "prelude" "filled_nth" Global => filled_nth;
-    PreludeFullParts: "prelude" "full_parts" Global => full_parts;
-    PreludeNatCtorZero: "prelude" "Zero" Ctor(PreludeNat) => zero;
-    PreludeNatCtorSucc: "prelude" "Succ" Ctor(PreludeNat) => succ;
-    PreludeAccCtorAcc: "prelude" "Acc" Ctor(PreludeAcc) => acc;
-    PreludeContentCtorUninit: "prelude" "Uninit" Ctor(PreludeContent) => uninit;
-    PreludeContentCtorInit: "prelude" "Init" Ctor(PreludeContent) => init;
-    PreludeListCtorNil: "prelude" "Nil" Ctor(PreludeList) => nil;
-    PreludeListCtorCons: "prelude" "Cons" Ctor(PreludeList) => cons;
-    PreludeFullCtorFull: "prelude" "Full" Ctor(PreludeFull) => full_of;
-    PreludeIntCtorNonNeg: "prelude" "NonNeg" Ctor(PreludeInt) => non_neg;
-    PreludeIntCtorNeg: "prelude" "Neg" Ctor(PreludeInt) => neg;
-    PreludeUnitCtorUnit: "prelude" "Unit" Ctor(PreludeUnit) => unit_value;
-    PreludeOptionCtorNone: "prelude" "None" Ctor(PreludeOption) => options[0];
-    PreludeOptionCtorSome: "prelude" "Some" Ctor(PreludeOption) => options[1];
-    PreludeResultCtorOk: "prelude" "Ok" Ctor(PreludeResult) => results[0];
-    PreludeResultCtorError: "prelude" "Error" Ctor(PreludeResult) => results[1];
-    PreludeBoolCtorYes: "prelude" "Yes" Ctor(PreludeBool) => yes;
-    PreludeBoolCtorNo: "prelude" "No" Ctor(PreludeBool) => no;
-    PreludeScalarCtorNumber: "prelude" "Number" Ctor(PreludeScalar) => scalars[0];
-    PreludeScalarCtorByte: "prelude" "Byte" Ctor(PreludeScalar) => scalars[1];
-    PreludeScalarCtorAddress: "prelude" "Address" Ctor(PreludeScalar) => scalars[2];
-    PreludeScalarCtorCode: "prelude" "Code" Ctor(PreludeScalar) => scalars[3];
-    PreludeLayoutCtorScalar: "prelude" "Scalar" Ctor(PreludeLayout) => layouts[0];
-    PreludeLayoutCtorArray: "prelude" "Array" Ctor(PreludeLayout) => layouts[1];
-    PreludeLayoutCtorUnaligned: "prelude" "Unaligned" Ctor(PreludeLayout) => layouts[2];
-    PreludeLayoutCtorRecord: "prelude" "Record" Ctor(PreludeLayout) => layouts[3];
-    PreludeLayoutCtorField: "prelude" "Field" Ctor(PreludeLayout) => layouts[4];
-    PreludeLayoutCtorErased: "prelude" "Erased" Ctor(PreludeLayout) => layouts[5];
-    PreludeLayoutCtorEnd: "prelude" "End" Ctor(PreludeLayout) => layouts[6];
-    PreludeLayoutCtorTagged: "prelude" "Tagged" Ctor(PreludeLayout) => layouts[7];
-    PreludeLayoutCtorUntagged: "prelude" "Untagged" Ctor(PreludeLayout) => layouts[8];
-    PreludeLayoutCtorChoice: "prelude" "Choice" Ctor(PreludeLayout) => layouts[9];
-    PreludeLayoutCtorLast: "prelude" "Last" Ctor(PreludeLayout) => layouts[10];
-    PreludeLayoutCtorOneWord: "prelude" "OneWord" Ctor(PreludeLayout) => layouts[11];
-    PreludeLexCtorFirst: "prelude" "LexFirst" Ctor(PreludeLex) => lex_first;
-    PreludeLexCtorSecond: "prelude" "LexSecond" Ctor(PreludeLex) => lex_second;
+    ///
+    /// `Layout` of the prelude, the type of its result.
+    PreludeLayout: "prelude" "Layout" Type;
+    ///
+    /// `layout` of the prelude, the layout of a type as data: declared with
+    /// no body, and computed by the checker (`lang.md` 2.10, section 5).
+    PreludeLayoutOf: "prelude" "layout" Global;
+    ///
+    /// `rep` of the prelude, a value seen through the layout of its type:
+    /// declared with no body, and computed by the checker (`lang.md` 2.10).
+    PreludeRep: "prelude" "rep" Global;
+    ///
+    /// `Rep` of the prelude, the type of a value seen through a layout.
+    PreludeRepOf: "prelude" "Rep" Global;
+    ///
+    /// `rep_cells` of the prelude, the cells of an array seen so.
+    PreludeRepCells: "prelude" "rep_cells" Global;
+    ///
+    /// `Byte` of the prelude, one byte (`lang.md` 2.10).
+    PreludeByte: "prelude" "Byte" Global;
+    ///
+    /// `held` of the prelude: a value the program has in hand is filled
+    /// (`lang.md` 2.10). The kernel takes it of such a value alone.
+    PreludeHeld: "prelude" "held" Global;
+    PreludeFilledNoArray: "prelude" "filled_no_array" Global;
+    PreludeSolidNoArray: "prelude" "solid_no_array" Global;
+    PreludeFilledCons: "prelude" "filled_cons" Global;
+    PreludeFilledAppend: "prelude" "filled_append" Global;
+    PreludeFilledContents: "prelude" "filled_contents" Global;
+    PreludeFilledReplicate: "prelude" "filled_replicate" Global;
+    PreludeFilledTake: "prelude" "filled_take" Global;
+    PreludeFilledDrop: "prelude" "filled_drop" Global;
+    PreludeFilledUpdate: "prelude" "filled_update" Global;
+    PreludeHasArray: "prelude" "has_array" Global;
+    ///
+    /// `filled_at` of the prelude: a cell of full cells, at an index inside
+    /// them, is full (`lang.md` 3.1).
+    PreludeFilledAt: "prelude" "filled_at" Global;
+    ///
+    /// `nth` of the prelude, the element of a list at an index.
+    PreludeNth: "prelude" "nth" Global;
+    ///
+    /// `filled_nth` of the prelude: an element of filled values, at an index
+    /// inside them, is filled (`lang.md` 3.1).
+    PreludeFilledNth: "prelude" "filled_nth" Global;
+    ///
+    /// `full_parts` of the prelude: a full content taken apart into its
+    /// value, the proof that the value is filled, and the equation with
+    /// `.Init` of it (`lang.md` 4.6).
+    PreludeFullParts: "prelude" "full_parts" Global;
+    ///
+    /// Its `zero` constructor.
+    PreludeNatCtorZero: "prelude" "Zero" Ctor(PreludeNat);
+    ///
+    /// Its `succ` constructor.
+    PreludeNatCtorSucc: "prelude" "Succ" Ctor(PreludeNat);
+    ///
+    /// Its `acc` constructor, which a loop body takes apart to reach `below`.
+    PreludeAccCtorAcc: "prelude" "Acc" Ctor(PreludeAcc);
+    ///
+    /// `.Uninit`, the constructor of an empty cell, of `Content`.
+    PreludeContentCtorUninit: "prelude" "Uninit" Ctor(PreludeContent);
+    ///
+    /// `.Init`, the constructor of a full cell, of `Content`. A value where a
+    /// `Content` is expected is its `.Init`.
+    PreludeContentCtorInit: "prelude" "Init" Ctor(PreludeContent);
+    ///
+    /// Its `Nil` constructor.
+    PreludeListCtorNil: "prelude" "Nil" Ctor(PreludeList);
+    ///
+    /// Its `Cons` constructor.
+    PreludeListCtorCons: "prelude" "Cons" Ctor(PreludeList);
+    ///
+    /// Its `.Full` constructor.
+    PreludeFullCtorFull: "prelude" "Full" Ctor(PreludeFull);
+    ///
+    /// Its `.NonNeg` constructor, of a `Nat`.
+    PreludeIntCtorNonNeg: "prelude" "NonNeg" Ctor(PreludeInt);
+    ///
+    /// Its `.Neg` constructor, of the `Nat` before the distance to zero:
+    /// `.Neg(pred)` is `-(pred + 1)`.
+    PreludeIntCtorNeg: "prelude" "Neg" Ctor(PreludeInt);
+    ///
+    /// `.Unit` of the prelude, the value of a record with no field seen so.
+    PreludeUnitCtorUnit: "prelude" "Unit" Ctor(PreludeUnit);
+    PreludeOptionCtorNone: "prelude" "None" Ctor(PreludeOption);
+    PreludeOptionCtorSome: "prelude" "Some" Ctor(PreludeOption);
+    PreludeResultCtorOk: "prelude" "Ok" Ctor(PreludeResult);
+    PreludeResultCtorError: "prelude" "Error" Ctor(PreludeResult);
+    ///
+    /// `.Yes` of `Bool` of the prelude.
+    PreludeBoolCtorYes: "prelude" "Yes" Ctor(PreludeBool);
+    ///
+    /// `.No` of `Bool`.
+    PreludeBoolCtorNo: "prelude" "No" Ctor(PreludeBool);
+    PreludeScalarCtorNumber: "prelude" "Number" Ctor(PreludeScalar);
+    PreludeScalarCtorByte: "prelude" "Byte" Ctor(PreludeScalar);
+    PreludeScalarCtorAddress: "prelude" "Address" Ctor(PreludeScalar);
+    PreludeScalarCtorCode: "prelude" "Code" Ctor(PreludeScalar);
+    PreludeLayoutCtorScalar: "prelude" "Scalar" Ctor(PreludeLayout);
+    PreludeLayoutCtorArray: "prelude" "Array" Ctor(PreludeLayout);
+    PreludeLayoutCtorUnaligned: "prelude" "Unaligned" Ctor(PreludeLayout);
+    PreludeLayoutCtorRecord: "prelude" "Record" Ctor(PreludeLayout);
+    PreludeLayoutCtorField: "prelude" "Field" Ctor(PreludeLayout);
+    PreludeLayoutCtorErased: "prelude" "Erased" Ctor(PreludeLayout);
+    PreludeLayoutCtorEnd: "prelude" "End" Ctor(PreludeLayout);
+    PreludeLayoutCtorTagged: "prelude" "Tagged" Ctor(PreludeLayout);
+    PreludeLayoutCtorUntagged: "prelude" "Untagged" Ctor(PreludeLayout);
+    PreludeLayoutCtorChoice: "prelude" "Choice" Ctor(PreludeLayout);
+    PreludeLayoutCtorLast: "prelude" "Last" Ctor(PreludeLayout);
+    PreludeLayoutCtorOneWord: "prelude" "OneWord" Ctor(PreludeLayout);
+    ///
+    /// `Lex.LexFirst`: the first measure goes down.
+    PreludeLexCtorFirst: "prelude" "LexFirst" Ctor(PreludeLex);
+    ///
+    /// `Lex.LexSecond`: the first measure stays and the second goes down.
+    PreludeLexCtorSecond: "prelude" "LexSecond" Ctor(PreludeLex);
     // `machine.lus`
-    MachineInteger: "machine" "Integer" Global => integer;
-    MachineSign: "machine" "Sign" Type => sign;
-    MachineWidth: "machine" "Width" Type => width;
-    MachineNat: "machine" "nat" Global => nat_of;
-    MachineNatInj: "machine" "nat_inj" Global => nat_inj;
-    MachineIntInj: "machine" "int_inj" Global => int_inj;
-    MachineInt: "machine" "int" Global => int_of;
-    MachineNatOp: "machine" "nat_op" Global => nat_op;
-    MachineIntOp: "machine" "int_op" Global => int_op;
-    MachineAddWrap: "machine" "add_wrap" Global => wrapping[0];
-    MachineSubWrap: "machine" "sub_wrap" Global => wrapping[1];
-    MachineMulWrap: "machine" "mul_wrap" Global => wrapping[2];
-    MachineAddChecked: "machine" "add_checked" Global => checked[0];
-    MachineSubChecked: "machine" "sub_checked" Global => checked[1];
-    MachineMulChecked: "machine" "mul_checked" Global => checked[2];
-    MachineDivChecked: "machine" "div_checked" Global => checked[3];
-    MachineRemChecked: "machine" "rem_checked" Global => checked[4];
-    MachineShlChecked: "machine" "shl_checked" Global => checked[5];
-    MachineShrChecked: "machine" "shr_checked" Global => checked[6];
-    MachineConvert: "machine" "convert" Global => conversions[0];
-    MachineConvertChecked: "machine" "convert_checked" Global => conversions[1];
-    MachineConvertWrap: "machine" "convert_wrap" Global => conversions[2];
-    MachineAddExact: "machine" "add_exact" Global => operations[0];
-    MachineSubExact: "machine" "sub_exact" Global => operations[1];
-    MachineMulExact: "machine" "mul_exact" Global => operations[2];
-    MachineDivExact: "machine" "div_exact" Global => operations[3];
-    MachineRemExact: "machine" "rem_exact" Global => operations[4];
-    MachineAnd: "machine" "and" Global => operations[5];
-    MachineOr: "machine" "or" Global => operations[6];
-    MachineXor: "machine" "xor" Global => operations[7];
-    MachineShl: "machine" "shl" Global => operations[8];
-    MachineShr: "machine" "shr" Global => operations[9];
-    MachineLt: "machine" "lt" Global => operations[10];
-    MachineEq: "machine" "eq" Global => operations[11];
-    MachineSignCtorUnsigned: "machine" "Unsigned" Ctor(MachineSign) => unsigned;
-    MachineSignCtorSigned: "machine" "Signed" Ctor(MachineSign) => signed;
-    MachineWidthCtorW8: "machine" "W8" Ctor(MachineWidth) => widths[0];
-    MachineWidthCtorW16: "machine" "W16" Ctor(MachineWidth) => widths[1];
-    MachineWidthCtorW32: "machine" "W32" Ctor(MachineWidth) => widths[2];
-    MachineWidthCtorW64: "machine" "W64" Ctor(MachineWidth) => widths[3];
+    ///
+    /// `Integer` of `machine.lus`, the one declared former of the integer
+    /// types: injective, as every declared former is (`lang.md` 2.11 and
+    /// 3.4).
+    MachineInteger: "machine" "Integer" Global;
+    ///
+    /// `Sign` of `machine.lus`, the type of the first key of `Integer`.
+    MachineSign: "machine" "Sign" Type;
+    ///
+    /// `Width` of `machine.lus`, the type of the second key of `Integer`.
+    MachineWidth: "machine" "Width" Type;
+    ///
+    /// `nat` of `machine.lus`, the value of an integer of an unsigned type
+    /// as a `Nat`. Where the library declares the integer types by their
+    /// keys it takes the width first (`lang.md` 2.11).
+    MachineNat: "machine" "nat" Global;
+    ///
+    /// `nat_inj` of `machine.lus`, which reads an equality of two `u64` from
+    /// the equality of their numbers: what `Not(Eq(u64, a, b))` means to
+    /// decided arithmetic (`lang.md` 3.1).
+    MachineNatInj: "machine" "nat_inj" Global;
+    ///
+    /// `int_inj` of `machine.lus`, the same for two integers of a signed
+    /// type, from the equality of their values as `Int`.
+    MachineIntInj: "machine" "int_inj" Global;
+    ///
+    /// `int` of `machine.lus`, the value of an integer of either sign as an
+    /// `Int` (`lang.md` 2.11).
+    MachineInt: "machine" "int" Global;
+    ///
+    /// `nat_op` of `machine.lus`, what an operation of arithmetic computes
+    /// of two `Nat`: the function its `op` names (`lang.md` 2.11).
+    MachineNatOp: "machine" "nat_op" Global;
+    ///
+    /// `int_op` of `machine.lus`, what an operation of arithmetic computes
+    /// of two `Int`: the function its `op` names (`lang.md` 2.11).
+    MachineIntOp: "machine" "int_op" Global;
+    MachineAddWrap: "machine" "add_wrap" Global;
+    MachineSubWrap: "machine" "sub_wrap" Global;
+    MachineMulWrap: "machine" "mul_wrap" Global;
+    MachineAddChecked: "machine" "add_checked" Global;
+    MachineSubChecked: "machine" "sub_checked" Global;
+    MachineMulChecked: "machine" "mul_checked" Global;
+    MachineDivChecked: "machine" "div_checked" Global;
+    MachineRemChecked: "machine" "rem_checked" Global;
+    MachineShlChecked: "machine" "shl_checked" Global;
+    MachineShrChecked: "machine" "shr_checked" Global;
+    MachineConvert: "machine" "convert" Global;
+    MachineConvertChecked: "machine" "convert_checked" Global;
+    MachineConvertWrap: "machine" "convert_wrap" Global;
+    MachineAddExact: "machine" "add_exact" Global;
+    MachineSubExact: "machine" "sub_exact" Global;
+    MachineMulExact: "machine" "mul_exact" Global;
+    MachineDivExact: "machine" "div_exact" Global;
+    MachineRemExact: "machine" "rem_exact" Global;
+    MachineAnd: "machine" "and" Global;
+    MachineOr: "machine" "or" Global;
+    MachineXor: "machine" "xor" Global;
+    MachineShl: "machine" "shl" Global;
+    MachineShr: "machine" "shr" Global;
+    MachineLt: "machine" "lt" Global;
+    MachineEq: "machine" "eq" Global;
+    ///
+    /// Its `.Unsigned` constructor.
+    MachineSignCtorUnsigned: "machine" "Unsigned" Ctor(MachineSign);
+    ///
+    /// Its `.Signed` constructor.
+    MachineSignCtorSigned: "machine" "Signed" Ctor(MachineSign);
+    MachineWidthCtorW8: "machine" "W8" Ctor(MachineWidth);
+    MachineWidthCtorW16: "machine" "W16" Ctor(MachineWidth);
+    MachineWidthCtorW32: "machine" "W32" Ctor(MachineWidth);
+    MachineWidthCtorW64: "machine" "W64" Ctor(MachineWidth);
     // `memory.lus`
-    MemoryStatic: "memory" "static" Global => static_cell;
-    MemoryCheckerHeap: "memory" "checker_heap" Global => checker_heap;
-    MemoryCloseCheckerHeap: "memory" "close_checker_heap" Global => close_checker_heap;
-    MemoryEqRef: "memory" "eq_ref" Global => eq_ref;
-    MemoryPart: "memory" "Part" Type => part;
-    MemoryPartCtorWhole: "memory" "Whole" Ctor(MemoryPart) => part_whole;
-    MemoryPartCtorFrac: "memory" "Frac" Ctor(MemoryPart) => part_frac;
-    MemoryAbove: "memory" "Above" Type => above_type;
-    MemoryAboveCtorLast: "memory" "Last" Ctor(MemoryAbove) => above_last;
-    MemoryAboveCtorMore: "memory" "More" Ctor(MemoryAbove) => above_more;
-    MemoryPartSum: "memory" "part_sum" Global => part_sum;
-    MemoryPartHalf: "memory" "part_half" Global => part_half;
-    MemoryPartOf: "memory" "part_of" Global => part_of;
-    MemoryPartLe: "memory" "PartLe" Global => part_le;
-    MemoryPartLt: "memory" "PartLt" Global => part_lt;
-    MemorySize: "memory" "size" Global => size;
-    MemoryAddress: "memory" "address" Global => address;
-    MemoryAlign: "memory" "align" Global => align;
-    MemoryRef: "memory" "Ref" Global => ref_type;
-    MemoryAccess: "memory" "Access" Global => access;
-    MemoryAlloc: "memory" "Alloc" Global => alloc;
-    MemoryFrozen: "memory" "Frozen" Global => frozen;
-    MemoryShell: "memory" "Shell" Global => shell;
-    MemoryRead: "memory" "read" Global => read;
-    MemoryMoveOut: "memory" "move_out" Global => move_out;
-    MemoryWrite: "memory" "write" Global => write;
-    MemorySet: "memory" "set" Global => set;
-    MemoryReadAt: "memory" "read_at" Global => read_at;
-    MemoryMoveOutAt: "memory" "move_out_at" Global => move_out_at;
-    MemoryWriteAt: "memory" "write_at" Global => write_at;
-    MemorySetAt: "memory" "set_at" Global => set_at;
-    MemoryAtCell: "memory" "at_cell" Global => at_cell;
-    MemoryAtOffset: "memory" "at_offset" Global => at_offset;
-    MemoryRetype: "memory" "retype" Global => retype;
-    MemoryIndex: "memory" "index" Global => index;
-    MemorySlice: "memory" "slice" Global => slice;
-    MemoryAlloca: "memory" "alloca" Global => alloca;
-    MemoryOffsetOfOffset: "memory" "offset_of_offset" Global => offset_of_offset;
-    MemoryCellOfOffset: "memory" "cell_of_offset" Global => cell_of_offset;
-    MemoryForget: "memory" "forget" Global => forget;
-    MemoryForgetAt: "memory" "forget_at" Global => forget_at;
-    MemorySpread: "memory" "spread" Global => spread;
-    MemoryGather: "memory" "gather" Global => gather;
-    MemorySplitPart: "memory" "split_part" Global => split_part;
-    MemoryJoinPart: "memory" "join_part" Global => join_part;
-    MemoryCut: "memory" "cut" Global => cut_range;
-    MemoryMend: "memory" "mend" Global => mend_range;
-    MemoryAsCell: "memory" "as_cell" Global => as_cell;
-    MemoryAsArray: "memory" "as_array" Global => as_array;
-    MemoryFreeze: "memory" "freeze" Global => freeze;
-    MemoryThaw: "memory" "thaw" Global => thaw;
-    MemorySplitAlloc: "memory" "split_alloc" Global => split_alloc;
-    MemoryJoinAlloc: "memory" "join_alloc" Global => join_alloc;
-    MemoryBounded: "memory" "bounded" Global => bounded;
-    MemoryApart: "memory" "apart" Global => apart;
-    MemoryApartRanges: "memory" "apart_ranges" Global => apart_ranges;
-    MemoryAgree: "memory" "agree" Global => agree;
-    MemoryBelowFrozen: "memory" "below_frozen" Global => below_frozen;
-    MemoryPlaced: "memory" "placed" Global => placed;
-    MemoryAllocFunction: "memory" "alloc" Global => allocate;
-    MemoryAllocArray: "memory" "alloc_array" Global => allocate_array;
-    MemoryResizeArray: "memory" "resize_array" Global => resize_array;
-    MemoryFree: "memory" "free" Global => free;
-    MemoryFreeArray: "memory" "free_array" Global => free_array;
+    ///
+    /// `static` of `memory.lus`, which makes a cell of static memory as the
+    /// value of a definition at the top level (`lang.md` 2.2 and 2.15).
+    MemoryStatic: "memory" "static" Global;
+    ///
+    /// `checker_heap` of `memory.lus`, which gives the `Heap` of the
+    /// checker's memory (`lang.md` 2.15).
+    MemoryCheckerHeap: "memory" "checker_heap" Global;
+    ///
+    /// `close_checker_heap` of `memory.lus`, which takes it back.
+    MemoryCloseCheckerHeap: "memory" "close_checker_heap" Global;
+    ///
+    /// `eq_ref` of `memory.lus`, what `a == b` stands for on two addresses
+    /// (`lang.md` 2.12).
+    MemoryEqRef: "memory" "eq_ref" Global;
+    ///
+    /// `Part` of `memory.lus`, the positive rationals: how much of a right a
+    /// token is, written as a continued fraction (`lang.md` 2.10).
+    MemoryPart: "memory" "Part" Type;
+    ///
+    /// `Part.Whole`: the part `n + 1`.
+    MemoryPartCtorWhole: "memory" "Whole" Ctor(MemoryPart);
+    ///
+    /// `Part.Frac`: the part `whole + 1/rest`, with `rest` above 1.
+    MemoryPartCtorFrac: "memory" "Frac" Ctor(MemoryPart);
+    ///
+    /// `Above` of `memory.lus`, the rationals above 1, the tail of a part.
+    MemoryAbove: "memory" "Above" Type;
+    ///
+    /// `Above.Last`: `n + 2`.
+    MemoryAboveCtorLast: "memory" "Last" Ctor(MemoryAbove);
+    ///
+    /// `Above.More`: `n + 1 + 1/rest`, with `rest` above 1.
+    MemoryAboveCtorMore: "memory" "More" Ctor(MemoryAbove);
+    ///
+    /// `part_sum` of `memory.lus`, the sum of two parts.
+    MemoryPartSum: "memory" "part_sum" Global;
+    ///
+    /// `part_half` of `memory.lus`, the half of a part.
+    MemoryPartHalf: "memory" "part_half" Global;
+    ///
+    /// `part_of` of `memory.lus`, the product of two parts: the part of a
+    /// token held inside a content whose access has a part.
+    MemoryPartOf: "memory" "part_of" Global;
+    ///
+    /// `PartLe` of `memory.lus`, the order of parts.
+    MemoryPartLe: "memory" "PartLe" Global;
+    ///
+    /// `PartLt` of `memory.lus`, the strict order of parts.
+    MemoryPartLt: "memory" "PartLt" Global;
+    ///
+    /// `size` of `memory.lus`, the size of a type in bytes.
+    MemorySize: "memory" "size" Global;
+    ///
+    /// `address` of `memory.lus`, the number of an address (`lang.md`
+    /// 2.10).
+    MemoryAddress: "memory" "address" Global;
+    ///
+    /// `align` of `memory.lus`, the alignment of a type in bytes
+    /// (`lang.md` 2.10).
+    MemoryAlign: "memory" "align" Global;
+    ///
+    /// `Ref` of `memory.lus`, the former of the type of an address: one word,
+    /// never null, of class `*` whatever it points to (`lang.md` 2.10).
+    MemoryRef: "memory" "Ref" Global;
+    ///
+    /// `Access` of `memory.lus`, the token that is the right to use a cell
+    /// (`lang.md` 2.10).
+    MemoryAccess: "memory" "Access" Global;
+    ///
+    /// `Alloc` of `memory.lus`, the token that is the right to free an
+    /// allocation (`lang.md` 4.2).
+    MemoryAlloc: "memory" "Alloc" Global;
+    ///
+    /// `Frozen` of `memory.lus`, the fact that a part of the access to a
+    /// cell is gone for good (`lang.md` 4.6).
+    MemoryFrozen: "memory" "Frozen" Global;
+    ///
+    /// `Shell` of `memory.lus`, what is left of the access to a record when
+    /// its fields are taken. Only the cut by field makes one and only the
+    /// mend takes one.
+    MemoryShell: "memory" "Shell" Global;
+    ///
+    /// `read` of `memory.lus`, a read at a type of class `*`: what `p.deref`
+    /// stands for where a value is expected (`lang.md` 2.10).
+    MemoryRead: "memory" "read" Global;
+    ///
+    /// `move_out` of `memory.lus`, a read at any other type.
+    MemoryMoveOut: "memory" "move_out" Global;
+    ///
+    /// `write` of `memory.lus`, a write over `.Uninit`: what `mut p.deref = e`
+    /// stands for.
+    MemoryWrite: "memory" "write" Global;
+    ///
+    /// `set` of `memory.lus`, a write over a content of class `*`.
+    MemorySet: "memory" "set" Global;
+    ///
+    /// `read_at` of `memory.lus`, `read` at an index.
+    MemoryReadAt: "memory" "read_at" Global;
+    ///
+    /// `move_out_at` of `memory.lus`, `move_out` at an index.
+    MemoryMoveOutAt: "memory" "move_out_at" Global;
+    ///
+    /// `write_at` of `memory.lus`, `write` at an index.
+    MemoryWriteAt: "memory" "write_at" Global;
+    ///
+    /// `set_at` of `memory.lus`, `set` at an index.
+    MemorySetAt: "memory" "set_at" Global;
+    ///
+    /// `at_cell` of `memory.lus`, the address of one cell of an array.
+    MemoryAtCell: "memory" "at_cell" Global;
+    ///
+    /// `at_offset` of `memory.lus`, the address of a range of an array.
+    MemoryAtOffset: "memory" "at_offset" Global;
+    ///
+    /// `retype` of `memory.lus`, the same address at another type
+    /// (`lang.md` 2.10).
+    MemoryRetype: "memory" "retype" Global;
+    ///
+    /// `index` of `memory.lus`, what `x[i].ref` stands for.
+    MemoryIndex: "memory" "index" Global;
+    ///
+    /// `slice` of `memory.lus`, the address of a range of an array.
+    MemorySlice: "memory" "slice" Global;
+    ///
+    /// `alloca` of `memory.lus`, an array in the frame whose length runs.
+    MemoryAlloca: "memory" "alloca" Global;
+    ///
+    /// `offset_of_offset` of `memory.lus`, a law of addresses: a range of a
+    /// range is a range of the array.
+    MemoryOffsetOfOffset: "memory" "offset_of_offset" Global;
+    ///
+    /// `cell_of_offset` of `memory.lus`, a law of addresses: a cell of a
+    /// range is a cell of the array.
+    MemoryCellOfOffset: "memory" "cell_of_offset" Global;
+    ///
+    /// `forget` of `memory.lus`, the move that empties a content of class
+    /// `*` (`lang.md` 2.10).
+    MemoryForget: "memory" "forget" Global;
+    ///
+    /// `forget_at` of `memory.lus`, `forget` at one cell of an array.
+    MemoryForgetAt: "memory" "forget_at" Global;
+    ///
+    /// `spread` of `memory.lus`, the move from an empty array to its empty
+    /// cells.
+    MemorySpread: "memory" "spread" Global;
+    ///
+    /// `gather` of `memory.lus`, the move from empty cells to an empty array.
+    MemoryGather: "memory" "gather" Global;
+    ///
+    /// `split_part` of `memory.lus`, the split of an access by part
+    /// (`lang.md` 4.6).
+    MemorySplitPart: "memory" "split_part" Global;
+    ///
+    /// `join_part` of `memory.lus`, the join of two parts of an access.
+    MemoryJoinPart: "memory" "join_part" Global;
+    ///
+    /// `cut` of `memory.lus`, the cut of an access to an array at an index.
+    MemoryCut: "memory" "cut" Global;
+    ///
+    /// `mend` of `memory.lus`, the mend of the accesses to two ranges.
+    MemoryMend: "memory" "mend" Global;
+    ///
+    /// `as_cell` of `memory.lus`, the access to an array of one cell as the
+    /// access to that cell.
+    MemoryAsCell: "memory" "as_cell" Global;
+    ///
+    /// `as_array` of `memory.lus`, the other way.
+    MemoryAsArray: "memory" "as_array" Global;
+    ///
+    /// `freeze` of `memory.lus`, which gives a part of an access up for the
+    /// fact `Frozen`.
+    MemoryFreeze: "memory" "freeze" Global;
+    ///
+    /// `thaw` of `memory.lus`, which reads through a `Frozen`.
+    MemoryThaw: "memory" "thaw" Global;
+    ///
+    /// `split_alloc` of `memory.lus`, the split of an `Alloc` by part.
+    MemorySplitAlloc: "memory" "split_alloc" Global;
+    ///
+    /// `join_alloc` of `memory.lus`, the join of two parts of an `Alloc`.
+    MemoryJoinAlloc: "memory" "join_alloc" Global;
+    ///
+    /// `bounded` of `memory.lus`, the fact that the part of an access held
+    /// is at most 1 (`lang.md` 4.6).
+    MemoryBounded: "memory" "bounded" Global;
+    ///
+    /// `apart` of `memory.lus`, the fact that two accesses whose parts sum
+    /// above 1 are at two addresses.
+    MemoryApart: "memory" "apart" Global;
+    ///
+    /// `apart_ranges` of `memory.lus`, the same of two ranges of one array.
+    MemoryApartRanges: "memory" "apart_ranges" Global;
+    ///
+    /// `agree` of `memory.lus`, the fact that two parts of one address hold
+    /// the same content.
+    MemoryAgree: "memory" "agree" Global;
+    ///
+    /// `below_frozen` of `memory.lus`, the fact that every part held of a
+    /// frozen cell is below 1.
+    MemoryBelowFrozen: "memory" "below_frozen" Global;
+    ///
+    /// `placed` of `memory.lus`, the fact that the address of an access is
+    /// aligned for its type, is not null and is inside its allocation.
+    MemoryPlaced: "memory" "placed" Global;
+    ///
+    /// `alloc` of `memory.lus`, which gives a new cell of the heap: it has
+    /// an equation in the checker's memory (`lang.md` 2.15).
+    MemoryAllocFunction: "memory" "alloc" Global;
+    ///
+    /// `alloc_array` of `memory.lus`, which gives a new array of the heap.
+    MemoryAllocArray: "memory" "alloc_array" Global;
+    ///
+    /// `resize_array` of `memory.lus`, `realloc`.
+    MemoryResizeArray: "memory" "resize_array" Global;
+    ///
+    /// `free` of `memory.lus`, which ends a cell of the heap.
+    MemoryFree: "memory" "free" Global;
+    ///
+    /// `free_array` of `memory.lus`, which ends an array of the heap.
+    MemoryFreeArray: "memory" "free_array" Global;
     MemoryFreeLibc: "memory" "free_libc" Global;
-    MemoryMoveArray: "memory" "move_array" Global => move_array;
+    ///
+    /// `move_array` of `memory.lus`, `memmove` into an empty array.
+    MemoryMoveArray: "memory" "move_array" Global;
     MemoryWithAddress: "memory" "with_address" Global;
     MemoryExpose: "memory" "expose" Global;
     MemoryFromExposed: "memory" "from_exposed" Global;
     MemoryExposed: "memory" "Exposed" Global;
-    MemoryAligned: "memory" "Aligned" Global => aligned;
+    ///
+    /// `Aligned` of `memory.lus`, which a fact of `placed` speaks of.
+    MemoryAligned: "memory" "Aligned" Global;
     // `bytes.lus`
-    BytesUnaligned: "bytes" "Unaligned" Global => unaligned;
-    BytesPack: "bytes" "pack" Global => pack;
-    BytesBytesOf: "bytes" "bytes_of" Global => bytes_of;
-    BytesValueAt: "bytes" "value_at" Global => value_at;
-    BytesValueAtBytesOf: "bytes" "value_at_bytes_of" Global => value_at_bytes_of;
-    BytesBytesOfValueAt: "bytes" "bytes_of_value_at" Global => bytes_of_value_at;
-    BytesFromToBytes: "bytes" "from_to_bytes" Global => from_to_bytes;
-    BytesAlignedBytes: "bytes" "aligned_bytes" Global => aligned_bytes;
-    BytesValid: "bytes" "Valid" Type => valid;
-    BytesValidCtorValid: "bytes" "Valid" Ctor(BytesValid) => valid_ctor;
-    BytesAddressRep: "bytes" "address_rep" Global => address_rep;
-    BytesLowByte: "bytes" "low_byte" Global => low_byte;
-    BytesHeldBounded: "bytes" "held_bounded" Global => held_bounded;
-    BytesFromNumbers: "bytes" "from_numbers" Global => valid_steps[0];
-    BytesAddressAs: "bytes" "address_as" Global => valid_steps[1];
-    BytesReadNumbers: "bytes" "read_numbers" Global => valid_steps[2];
-    BytesReadNumbersAt: "bytes" "read_numbers_at" Global => valid_steps[3];
-    BytesReadAddress: "bytes" "read_address" Global => valid_steps[4];
-    BytesBoundedAs: "bytes" "bounded_as" Global => valid_steps[5];
-    BytesBoundedSmaller: "bytes" "bounded_smaller" Global => valid_steps[6];
-    BytesBounded: "bytes" "Bounded" Global => valid_steps[7];
-    BytesBoundedScalar: "bytes" "BoundedScalar" Global => valid_steps[8];
-    BytesBytesLen: "bytes" "bytes_len" Global => valid_steps[9];
-    BytesReadsToBytes: "bytes" "reads_to_bytes" Global => valid_steps[10];
-    BytesNumberAt: "bytes" "number_at" Global => valid_steps[11];
-    BytesReadNumberAt: "bytes" "read_number_at" Global => valid_steps[12];
-    BytesExactToBytes: "bytes" "exact_to_bytes" Global => valid_steps[13];
-    BytesPlainArray: "bytes" "plain_array" Global => plain_array;
-    BytesKept: "bytes" "Kept" Type => kept;
-    BytesKeptAlone: "bytes" "Alone" Ctor(BytesKept) => kept_alone;
-    BytesKeptExact: "bytes" "Exact" Ctor(BytesKept) => kept_exact;
-    BytesNumbers: "bytes" "numbers" Global => numbers;
-    BytesToBytes: "bytes" "to_bytes" Global => to_bytes;
-    BytesContentBytes: "bytes" "content_bytes" Global => content_bytes;
-    BytesNumber: "bytes" "number" Global => byte_number;
-    BytesPiece: "bytes" "piece" Global => byte_piece;
-    BytesIntegerBytes: "bytes" "integer_bytes" Global => integer_bytes;
-    BytesAsBytes: "bytes" "as_bytes" Global => as_bytes;
-    BytesAsFullBytes: "bytes" "as_full_bytes" Global => as_full_bytes;
-    BytesAsValue: "bytes" "as_value" Global => as_value;
-    BytesAsUninit: "bytes" "as_uninit" Global => as_uninit;
+    ///
+    /// `Unaligned` of `bytes.lus`: a type at alignment 1 (`lang.md`
+    /// section 5).
+    BytesUnaligned: "bytes" "Unaligned" Global;
+    ///
+    /// `pack` of `bytes.lus`, a value at alignment 1.
+    BytesPack: "bytes" "pack" Global;
+    ///
+    /// `bytes_of` of `bytes.lus`, the address of the bytes of a cell
+    /// (`lang.md` 2.10).
+    BytesBytesOf: "bytes" "bytes_of" Global;
+    ///
+    /// `value_at` of `bytes.lus`, the address of a cell over bytes.
+    BytesValueAt: "bytes" "value_at" Global;
+    ///
+    /// `value_at_bytes_of` of `bytes.lus`, the law that the cell over the
+    /// bytes of a cell is that cell.
+    BytesValueAtBytesOf: "bytes" "value_at_bytes_of" Global;
+    ///
+    /// `bytes_of_value_at` of `bytes.lus`, the law that the bytes of the
+    /// cell over some bytes are those bytes (`lang.md` 2.10).
+    BytesBytesOfValueAt: "bytes" "bytes_of_value_at" Global;
+    ///
+    /// `from_to_bytes` of `bytes.lus`, the law that the value the bytes of
+    /// a value are is that value.
+    BytesFromToBytes: "bytes" "from_to_bytes" Global;
+    ///
+    /// `aligned_bytes` of `bytes.lus`, the lemma that the bytes of a cell
+    /// are aligned for its type where the cell is.
+    BytesAlignedBytes: "bytes" "aligned_bytes" Global;
+    ///
+    /// `Valid` of `bytes.lus`: bytes that are a value of a type, a type of
+    /// one constructor (`lang.md` 3.5).
+    BytesValid: "bytes" "Valid" Type;
+    ///
+    /// Its constructor, of the value and the proofs.
+    BytesValidCtorValid: "bytes" "Valid" Ctor(BytesValid);
+    ///
+    /// `address_rep` of `bytes.lus`, what `rep` gives of an address.
+    BytesAddressRep: "bytes" "address_rep" Global;
+    ///
+    /// `low_byte` of `bytes.lus`, the lowest byte of a number, which
+    /// computes on a literal.
+    BytesLowByte: "bytes" "low_byte" Global;
+    ///
+    /// `held_bounded` of `bytes.lus`: a value in hand has every address
+    /// bounded.
+    BytesHeldBounded: "bytes" "held_bounded" Global;
+    BytesFromNumbers: "bytes" "from_numbers" Global;
+    BytesAddressAs: "bytes" "address_as" Global;
+    BytesReadNumbers: "bytes" "read_numbers" Global;
+    BytesReadNumbersAt: "bytes" "read_numbers_at" Global;
+    BytesReadAddress: "bytes" "read_address" Global;
+    BytesBoundedAs: "bytes" "bounded_as" Global;
+    BytesBoundedSmaller: "bytes" "bounded_smaller" Global;
+    BytesBounded: "bytes" "Bounded" Global;
+    BytesBoundedScalar: "bytes" "BoundedScalar" Global;
+    BytesBytesLen: "bytes" "bytes_len" Global;
+    BytesReadsToBytes: "bytes" "reads_to_bytes" Global;
+    BytesNumberAt: "bytes" "number_at" Global;
+    BytesReadNumberAt: "bytes" "read_number_at" Global;
+    BytesExactToBytes: "bytes" "exact_to_bytes" Global;
+    ///
+    /// `plain_array` of `bytes.lus`, the lemma that an array of a type of
+    /// which every list of numbers is a value is such a type too: the proof
+    /// of `Valid` at an array over numbers (`lang.md` 3.5).
+    BytesPlainArray: "bytes" "plain_array" Global;
+    ///
+    /// `Kept` of `bytes.lus`: bytes that an access at a part may become a
+    /// cell of a type over, a type of two constructors (`lang.md` 3.5).
+    BytesKept: "bytes" "Kept" Type;
+    ///
+    /// Its constructor at part 1.
+    BytesKeptAlone: "bytes" "Alone" Ctor(BytesKept);
+    ///
+    /// Its constructor of a filled value whose bytes they are.
+    BytesKeptExact: "bytes" "Exact" Ctor(BytesKept);
+    ///
+    /// `numbers` of `bytes.lus`, the bytes that a list of `u8` is.
+    BytesNumbers: "bytes" "numbers" Global;
+    ///
+    /// `to_bytes` of `bytes.lus`, the bytes that a value is.
+    BytesToBytes: "bytes" "to_bytes" Global;
+    ///
+    /// `content_bytes` of `bytes.lus`, the bytes of the content of a cell.
+    BytesContentBytes: "bytes" "content_bytes" Global;
+    ///
+    /// `number` of `bytes.lus`, the byte that is a number.
+    BytesNumber: "bytes" "number" Global;
+    ///
+    /// `piece` of `bytes.lus`, one byte of an address.
+    BytesPiece: "bytes" "piece" Global;
+    ///
+    /// `integer_bytes` of `bytes.lus`, the bytes of an integer: what `rep`
+    /// gives of one.
+    BytesIntegerBytes: "bytes" "integer_bytes" Global;
+    ///
+    /// `as_bytes` of `bytes.lus`, the move from the access to a cell to the
+    /// access to its bytes (`lang.md` 4.6).
+    BytesAsBytes: "bytes" "as_bytes" Global;
+    ///
+    /// `as_full_bytes` of `bytes.lus`, the same move below part 1, from a
+    /// cell that holds a value.
+    BytesAsFullBytes: "bytes" "as_full_bytes" Global;
+    ///
+    /// `as_value` of `bytes.lus`, the move from the access to bytes that
+    /// are a value to the access to the cell.
+    BytesAsValue: "bytes" "as_value" Global;
+    ///
+    /// `as_uninit` of `bytes.lus`, the same move over bytes that nothing
+    /// defined.
+    BytesAsUninit: "bytes" "as_uninit" Global;
     BytesValue: "bytes" "value" Global;
     BytesUnpack: "bytes" "unpack" Global;
     BytesCopyBytes: "bytes" "copy_bytes" Global;
     BytesFreezeBytes: "bytes" "freeze_bytes" Global;
     // `effects.lus`
-    EffectsStr: "effects" "Str" Global => str_type;
-    EffectsHost: "effects" "Host" Global => host;
+    ///
+    /// `Str` of `effects.lus`, the type of a string literal.
+    EffectsStr: "effects" "Str" Global;
+    ///
+    /// The token `main` takes and gives back (`lang.md` 5).
+    EffectsHost: "effects" "Host" Global;
     EffectsPuts: "effects" "puts" Global;
     EffectsExit: "effects" "exit" Global;
     // `device.lus`
-    DeviceDevice: "device" "Device" Global => device;
-    DeviceSplitDevice: "device" "split_device" Global => split_device;
-    DeviceJoinDevice: "device" "join_device" Global => join_device;
-    DeviceCutDevice: "device" "cut_device" Global => cut_device;
-    DeviceMendDevice: "device" "mend_device" Global => mend_device;
-    DeviceAsCellDevice: "device" "as_cell_device" Global => as_cell_device;
-    DeviceAsArrayDevice: "device" "as_array_device" Global => as_array_device;
+    ///
+    /// `Device` of `device.lus`, the right to use a register of the
+    /// hardware (`lang.md` 4.2).
+    DeviceDevice: "device" "Device" Global;
+    ///
+    /// `split_device` of `device.lus`, the split of a `Device` by part.
+    DeviceSplitDevice: "device" "split_device" Global;
+    ///
+    /// `join_device` of `device.lus`, the join of two parts of a `Device`.
+    DeviceJoinDevice: "device" "join_device" Global;
+    ///
+    /// `cut_device` of `device.lus`, the cut of the `Device` of an array at
+    /// an index (`lang.md` 4.6).
+    DeviceCutDevice: "device" "cut_device" Global;
+    ///
+    /// `mend_device` of `device.lus`, the mend of the `Device`s of two
+    /// ranges.
+    DeviceMendDevice: "device" "mend_device" Global;
+    ///
+    /// `as_cell_device` of `device.lus`, the `Device` of an array of one
+    /// register as the `Device` of that register.
+    DeviceAsCellDevice: "device" "as_cell_device" Global;
+    ///
+    /// `as_array_device` of `device.lus`, the other way.
+    DeviceAsArrayDevice: "device" "as_array_device" Global;
     DeviceRead: "device" "read" Global;
     DeviceWrite: "device" "write" Global;
     // `threads.lus`
     ThreadsSpawn: "threads" "spawn" Global;
-    ThreadsThread: "threads" "Thread" Global => thread;
+    ///
+    /// `Thread` of `threads.lus`, the handle of a thread: one word, the
+    /// address of the block of the thread (`lang.md` section 5).
+    ThreadsThread: "threads" "Thread" Global;
     ThreadsJoin: "threads" "join" Global;
     // `invariant.lus`
-    InvariantMask: "invariant" "Mask" Global => mask;
-    InvariantRootMask: "invariant" "RootMask" Global => root_mask;
-    InvariantAbove: "invariant" "Above" Global => above;
-    InvariantFirst: "invariant" "first" Global => first;
+    ///
+    /// `Mask` of `invariant.lus`, the right of a thread to open the
+    /// invariants below a bound (`lang.md` 4.8).
+    InvariantMask: "invariant" "Mask" Global;
+    ///
+    /// `RootMask` of `invariant.lus`, where the `Mask` of a thread comes
+    /// from (`lang.md` 4.8).
+    InvariantRootMask: "invariant" "RootMask" Global;
+    ///
+    /// `Above` of `invariant.lus`, what is left of a `RootMask` while its
+    /// `Mask` is out.
+    InvariantAbove: "invariant" "Above" Global;
+    ///
+    /// `first` of `invariant.lus`, the thread that runs `main`.
+    InvariantFirst: "invariant" "first" Global;
     InvariantCreate: "invariant" "create" Global;
-    InvariantInvariant: "invariant" "Invariant" Global => invariant;
-    InvariantOpened: "invariant" "Opened" Global => opened;
-    InvariantKind: "invariant" "Kind" Type => kind;
-    InvariantStake: "invariant" "Stake" Global => stake;
-    InvariantSplitStake: "invariant" "split_stake" Global => split_stake;
-    InvariantJoinStake: "invariant" "join_stake" Global => join_stake;
-    InvariantKindCtorAtomic: "invariant" "Atomic" Ctor(InvariantKind) => kind_atomic;
-    InvariantKindCtorSequential: "invariant" "Sequential" Ctor(InvariantKind) => kind_sequential;
+    ///
+    /// `Invariant` of `invariant.lus`, the fact of an invariant.
+    InvariantInvariant: "invariant" "Invariant" Global;
+    ///
+    /// `Opened` of `invariant.lus`, what `open` gives and `close` takes:
+    /// while one of an `.Atomic` or a `.Sequential` invariant is held, at
+    /// most one atomic instruction runs (`lang.md` 4.8).
+    InvariantOpened: "invariant" "Opened" Global;
+    ///
+    /// `Kind` of `invariant.lus`, the kind of an invariant.
+    InvariantKind: "invariant" "Kind" Type;
+    ///
+    /// `Stake` of `invariant.lus`, the right to cancel an invariant, a
+    /// token with a part (`lang.md` 4.8).
+    InvariantStake: "invariant" "Stake" Global;
+    ///
+    /// `split_stake` of `invariant.lus`, the split of a `Stake` by part.
+    InvariantSplitStake: "invariant" "split_stake" Global;
+    ///
+    /// `join_stake` of `invariant.lus`, the join of two parts of a `Stake`.
+    InvariantJoinStake: "invariant" "join_stake" Global;
+    ///
+    /// Its `Atomic` constructor.
+    InvariantKindCtorAtomic: "invariant" "Atomic" Ctor(InvariantKind);
+    ///
+    /// Its `Sequential` constructor.
+    InvariantKindCtorSequential: "invariant" "Sequential" Ctor(InvariantKind);
     InvariantPermanent: "invariant" "Permanent" Global;
     // `atomic.lus`
-    AtomicAt: "atomic" "At" Global => at;
-    AtomicOrder: "atomic" "Order" Type => order;
-    AtomicOrderCtorRelaxed: "atomic" "Relaxed" Ctor(AtomicOrder) => relaxed;
-    AtomicOrderCtorAcquire: "atomic" "Acquire" Ctor(AtomicOrder) => acquire;
-    AtomicOrderCtorRelease: "atomic" "Release" Ctor(AtomicOrder) => release;
-    AtomicOrderCtorAcquireRelease: "atomic" "AcquireRelease" Ctor(AtomicOrder) => acquire_release;
-    AtomicOrderCtorSequential: "atomic" "Sequential" Ctor(AtomicOrder) => sequential;
-    AtomicLoad: "atomic" "load" Global => instructions[0];
-    AtomicStore: "atomic" "store" Global => instructions[1];
-    AtomicCompareExchange: "atomic" "compare_exchange" Global => instructions[2];
-    AtomicFetchAdd: "atomic" "fetch_add" Global => instructions[3];
-    AtomicFetchSub: "atomic" "fetch_sub" Global => instructions[4];
-    AtomicFence: "atomic" "fence" Global => instructions[5];
-    AtomicSeqLoad: "atomic" "seq_load" Global => sequential_instructions[0];
-    AtomicSeqStore: "atomic" "seq_store" Global => sequential_instructions[1];
-    AtomicSeqCompareExchange: "atomic" "seq_compare_exchange" Global => sequential_instructions[2];
-    AtomicSeqFetchAdd: "atomic" "seq_fetch_add" Global => sequential_instructions[3];
-    AtomicSeqFetchSub: "atomic" "seq_fetch_sub" Global => sequential_instructions[4];
-    AtomicSeen: "atomic" "Seen" Global => seen;
-    AtomicSplitSeen: "atomic" "split_seen" Global => split_seen;
-    AtomicJoinSeen: "atomic" "join_seen" Global => join_seen;
+    ///
+    /// `At` of `atomic.lus`: a type as a thread that has seen a view holds
+    /// it, which is objective whatever the type is.
+    AtomicAt: "atomic" "At" Global;
+    ///
+    /// `Order` of `atomic.lus`, the memory order an instruction takes as a
+    /// key (`lang.md` 4.10).
+    AtomicOrder: "atomic" "Order" Type;
+    ///
+    /// Its `Relaxed` constructor.
+    AtomicOrderCtorRelaxed: "atomic" "Relaxed" Ctor(AtomicOrder);
+    ///
+    /// Its `Acquire` constructor.
+    AtomicOrderCtorAcquire: "atomic" "Acquire" Ctor(AtomicOrder);
+    ///
+    /// Its `Release` constructor.
+    AtomicOrderCtorRelease: "atomic" "Release" Ctor(AtomicOrder);
+    ///
+    /// Its `AcquireRelease` constructor.
+    AtomicOrderCtorAcquireRelease: "atomic" "AcquireRelease" Ctor(AtomicOrder);
+    ///
+    /// Its `Sequential` constructor.
+    AtomicOrderCtorSequential: "atomic" "Sequential" Ctor(AtomicOrder);
+    AtomicLoad: "atomic" "load" Global;
+    AtomicStore: "atomic" "store" Global;
+    AtomicCompareExchange: "atomic" "compare_exchange" Global;
+    AtomicFetchAdd: "atomic" "fetch_add" Global;
+    AtomicFetchSub: "atomic" "fetch_sub" Global;
+    AtomicFence: "atomic" "fence" Global;
+    AtomicSeqLoad: "atomic" "seq_load" Global;
+    AtomicSeqStore: "atomic" "seq_store" Global;
+    AtomicSeqCompareExchange: "atomic" "seq_compare_exchange" Global;
+    AtomicSeqFetchAdd: "atomic" "seq_fetch_add" Global;
+    AtomicSeqFetchSub: "atomic" "seq_fetch_sub" Global;
+    ///
+    /// `Seen` of `atomic.lus`, what a thread has seen of an atomic cell, a
+    /// token with a part (`lang.md` 4.10).
+    AtomicSeen: "atomic" "Seen" Global;
+    ///
+    /// `split_seen` of `atomic.lus`, the split of a `Seen` by part.
+    AtomicSplitSeen: "atomic" "split_seen" Global;
+    ///
+    /// `join_seen` of `atomic.lus`, the join of two parts of a `Seen`.
+    AtomicJoinSeen: "atomic" "join_seen" Global;
     AtomicCell: "atomic" "Cell" Global;
     AtomicSeqCell: "atomic" "SeqCell" Global;
     AtomicWrote: "atomic" "Wrote" Global;
@@ -490,9 +1052,14 @@ table! {
     AtomicReleases: "atomic" "Releases" Global;
     // `trade.lus`
     TradeMake: "trade" "make" Global;
-    TradeTrade: "trade" "Trade" Global => trade;
+    ///
+    /// `Trade` of `trade.lus`, which records a bound as a `Mask` does.
+    TradeTrade: "trade" "Trade" Global;
     // `prophecy.lus`
-    ProphecyResolve: "prophecy" "resolve" Global => resolve;
+    ///
+    /// `resolve` of `prophecy.lus`, which runs and compiles to nothing
+    /// (`lang.md` 4.8).
+    ProphecyResolve: "prophecy" "resolve" Global;
     ProphecyProphecy: "prophecy" "Prophecy" Global;
     // `ghost.lus`
     GhostOwn: "ghost" "Own" Global;
@@ -512,7 +1079,7 @@ impl Known {
     ];
 
     /// The externs of the operators of `lang.md` 2.12, in the order of the
-    /// slots of [`Operation`](crate::integer::Operation).
+    /// operators of [`Operation::ALL`](crate::integer::Operation::ALL).
     pub const OPERATIONS: [Known; 12] = [
         Known::MachineAddExact,
         Known::MachineSubExact,
@@ -713,16 +1280,7 @@ impl Known {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A `Builtins` with every field set, each to an id of its own: the
-    /// place of its name in the table.
-    fn every_field_set() -> Builtins {
-        let mut builtins = Builtins::default();
-        for (at, known) in Known::ALL.iter().enumerate() {
-            fill(&mut builtins, *known, found_at(at, *known));
-        }
-        builtins
-    }
+    use crate::signature::Builtins;
 
     /// What the library declares for the name at `at`, of its kind.
     fn found_at(at: usize, known: Known) -> Found {
@@ -735,34 +1293,42 @@ mod tests {
     }
 
     #[test]
-    fn a_name_reads_what_it_fills() {
-        let builtins = every_field_set();
+    fn a_name_reads_what_was_set_for_it_alone() {
+        let mut builtins = Builtins::default();
         for (at, known) in Known::ALL.iter().enumerate() {
-            if let Some(found) = builtins.found(*known) {
-                assert_eq!(found, found_at(at, *known), "{known:?}");
-            }
+            builtins.set(*known, found_at(at, *known));
+        }
+        builtins.clear(Known::PreludeNat);
+        for (at, known) in Known::ALL.iter().enumerate() {
+            let wanted = (*known != Known::PreludeNat).then(|| found_at(at, *known));
+            assert_eq!(builtins.found(*known), wanted, "{known:?}");
         }
     }
 
+    /// A group is read by `globals` or by `ctors`, which see only names of
+    /// that kind.
     #[test]
-    fn a_group_reads_its_names_in_the_order_of_its_field() {
-        let builtins = every_field_set();
-        assert_eq!(builtins.ctors(Known::WIDTHS), builtins.widths);
-        assert_eq!(builtins.globals(Known::OPERATIONS), builtins.operations);
-        assert_eq!(builtins.globals(Known::WRAPPING), builtins.wrapping);
-        assert_eq!(builtins.globals(Known::CHECKED), builtins.checked);
-        assert_eq!(builtins.globals(Known::CONVERSIONS), builtins.conversions);
-        assert_eq!(builtins.globals(Known::INSTRUCTIONS), builtins.instructions);
-        assert_eq!(
-            builtins.globals(Known::SEQUENTIAL_INSTRUCTIONS),
-            builtins.sequential_instructions
-        );
-        assert_eq!(builtins.ctors(Known::LAYOUTS), builtins.layouts);
-        assert_eq!(builtins.ctors(Known::SCALARS), builtins.scalars);
-        assert_eq!(builtins.globals(Known::FILLED_STEPS), builtins.filled_steps);
-        assert_eq!(builtins.ctors(Known::OPTIONS), builtins.options);
-        assert_eq!(builtins.ctors(Known::RESULTS), builtins.results);
-        assert_eq!(builtins.globals(Known::VALID_STEPS), builtins.valid_steps);
+    fn a_group_holds_names_of_one_kind() {
+        let groups: [&[Known]; 13] = [
+            &Known::WIDTHS,
+            &Known::OPERATIONS,
+            &Known::WRAPPING,
+            &Known::CHECKED,
+            &Known::CONVERSIONS,
+            &Known::INSTRUCTIONS,
+            &Known::SEQUENTIAL_INSTRUCTIONS,
+            &Known::LAYOUTS,
+            &Known::SCALARS,
+            &Known::FILLED_STEPS,
+            &Known::OPTIONS,
+            &Known::RESULTS,
+            &Known::VALID_STEPS,
+        ];
+        for group in groups {
+            let ctor = |known: &Known| matches!(known.kind(), Kind::Ctor(_));
+            let globals = group.iter().all(|known| known.kind() == Kind::Global);
+            assert!(globals || group.iter().all(ctor), "{group:?}");
+        }
     }
 
     #[test]

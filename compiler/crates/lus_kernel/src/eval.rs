@@ -1852,7 +1852,7 @@ fn of_kept(
                 return Ok(Some(kept.below(&index).clone()));
             }
             Ok(builtins
-                .uninit
+                .ctor(Known::PreludeContentCtorUninit)
                 .map(|uninit| Value::new(ValueKind::Ctor(uninit, few![of.clone()]))))
         }
     }

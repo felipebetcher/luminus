@@ -284,7 +284,7 @@ impl Fx {
         let integer = b
             .signature
             .builtins()
-            .integer
+            .global(Known::MachineInteger)
             .expect("`integers` sets `Integer`");
         order.push(integer);
         // A function to `Type` is erased (`lang.md` 1.3, rule 3).
