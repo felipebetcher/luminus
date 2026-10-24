@@ -10,5 +10,8 @@ area 42 0
 square 1 5 5
 through 1 42 9
 seven 42
+wide_last 42
+wide_of 7 21
+pair_flip 4 3
 alias 1
 exit 0

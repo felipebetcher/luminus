@@ -7,7 +7,10 @@
 // their own; a struct of two words crosses in registers and one of three
 // through memory, both ways; a struct narrower than a word crosses as the
 // bytes it has; a variant with fields crosses as its tag and its payload;
-// and an address is read through.
+// and an address is read through. A struct the function reads in its
+// block takes the address C hands over, and one it writes into a block
+// takes the address C passes for the result, both of a struct of more
+// leaves than a struct lists and of one of two words.
 // What it stands for: a `pub` definition of the root module is a C symbol,
 // and a second name of one function is an alias of the first (lang.md 5).
 
@@ -17,6 +20,7 @@ layout Pair = struct { i64, i64 }
 layout Triple = struct { i64, i64, i64 }
 layout Small = struct { i8, i16 }
 layout Mixed = struct { ptr, i32, i8 }
+layout Wide = struct { i64, [i64; 5000] }
 
 function add(v0: i64, v1: i64) -> (i64) {
 b0(v0: i64, v1: i64):
@@ -101,6 +105,44 @@ b0():
     return
 }
 
+function wide_last(v0: ptr) -> (i64) {
+b0(v0: ptr):
+    v1 = fieldaddr v0, Wide, 0
+    v2 = load v1 : i64
+    v3 = fieldaddr v0, Wide, 1
+    v4 = const 4999
+    v5 = elemaddr inbounds v3, i64, v4
+    v6 = load v5 : i64
+    v7 = int add i64 v2, v6
+    return v7
+}
+
+function wide_of(v0: i64, v1: ptr) -> () {
+b0(v0: i64, v1: ptr):
+    v2 = fieldaddr v1, Wide, 0
+    store v2, v0
+    v3 = fieldaddr v1, Wide, 1
+    v4 = const 4999
+    v5 = elemaddr inbounds v3, i64, v4
+    v6 = const 3
+    v7 = int mul i64 v0, v6
+    store v5, v7
+    return
+}
+
+function pair_flip(v0: ptr, v1: ptr) -> () {
+b0(v0: ptr, v1: ptr):
+    v2 = fieldaddr v0, Pair, 0
+    v3 = load v2 : i64
+    v4 = fieldaddr v0, Pair, 1
+    v5 = load v4 : i64
+    v6 = fieldaddr v1, Pair, 0
+    store v6, v5
+    v7 = fieldaddr v1, Pair, 1
+    store v7, v3
+    return
+}
+
 export lus_add(i64, i64) -> i64 = add
 export lus_sum(i64, i64) -> i64 = add
 export lus_swap(Pair) -> Pair = swap
@@ -114,3 +156,6 @@ export lus_square(i64) -> Shape = square
 export lus_through(Mixed) -> Mixed = through
 export lus_seven(i64, i64, i64, i64, i64, i64, Pair) -> i64 = seven
 export lus_nothing() = nothing
+export lus_wide_last(at Wide) -> i64 = wide_last
+export lus_wide_of(i64) -> into Wide = wide_of
+export lus_pair_flip(at Pair) -> into Pair = pair_flip

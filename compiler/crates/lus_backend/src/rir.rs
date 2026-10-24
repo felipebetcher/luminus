@@ -635,12 +635,22 @@ pub struct Export {
     /// The name the linker sees.
     pub name: String,
     /// The function it calls. It has no cycle, and it takes the leaves of
-    /// `params` and gives back the leaves of `result`, in order.
+    /// `params` and gives back the leaves of `result`, in order, except
+    /// what crosses through a block (`at` and `into`).
     pub func: FuncId,
     /// What C hands it.
     pub params: Vec<CType>,
     /// What C takes back, if anything.
     pub result: Option<CType>,
+    /// One for each of `params`: true when the function takes the address
+    /// of the block that holds the struct C handed over, one `ptr`, and
+    /// reads the struct there. Nothing writes that block while the call
+    /// runs.
+    pub at: Vec<bool>,
+    /// True when the function takes, after its arguments, the address of
+    /// the block the result goes into, writes the result there and gives
+    /// nothing back.
+    pub into: bool,
 }
 
 /// A type that crosses the C boundary: one leaf, a signed integer, a `const`

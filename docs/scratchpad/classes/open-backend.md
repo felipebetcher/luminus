@@ -156,20 +156,23 @@ has its erased value parameters left out (lang.md 2.10).
 statement, with code after it, is LUS2002 "cannot infer ?2": an empty
 `match` in a statement has no type to take.
 
+**Done since.** A `pub` function C calls with a struct that holds a held
+value is a symbol (bd76ca41, `fix-export`): an export marks a parameter
+`at` (the function reads it in the block C handed over) and the result
+`into` (written in the block C passes); the lowering makes an entry
+`NAME_dexport`. Build case `held_struct_from_c`, lang.md 5 and rationale 5.
+`[e; n]` fields of a value held whole are filled by their loop (fix-fill,
+on the trunk). A held array copied into one field of a record cell, from a
+block that does not change, is that block (9f5e9f41, `lower/elide.rs`
+`unwritten_part`): `counted_last` reads the parameter, no slot copy; lang.md
+5 and rationale 5.
+
 **Next, not started.**
 
-- On `fix-lowering`, found with the four sites:
-  - a `pub` function C calls with such a struct is silently not exported
-    (`prototype` gives `None` in `lower/body.rs`): build it, the mirror of
-    607508b5, or refuse it with a code;
-  - a record held whole made of `[e; n]` fields is one store per leaf,
-    against rationale 5 (`held_record.rir` on the trunk has 6,000 stores,
-    `held_struct_to_c.rir` 6,000): fill the field by the loop of `[e; n]`
-    at its offset;
-  - a field of a struct C gave back cannot be read in place in the checker
-    ("not known to be full", or too deep), so `held_struct_to_c` reads
-    through helpers. Reduce it; it belongs with the read errors layout
-    (#240) works on.
+- A field of a struct C gave back cannot be read in place in the checker
+  ("not known to be full", or too deep), so `held_struct_to_c` reads
+  through helpers. Reduce it; it belongs with the read errors layout
+  (#394) works on.
 - L471b, a call through a function value not held at `0` is an action: on
   the trunk since 41ce3211 (data and kernel). The backend asks lus_core
   `check::action::binds_a_new_value`, so it needed no change. To add: a

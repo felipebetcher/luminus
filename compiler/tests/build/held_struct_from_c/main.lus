@@ -1,0 +1,41 @@
+// A `pub` function of the root module is a C symbol (lang.md 5), and C may
+// hand it a struct that holds a value held in memory, or take one back. The
+// function reads such a struct where C put it, a held part being its place
+// in the block C handed over, and writes one it gives back into the block C
+// passes for the result, a held array copied there.
+//
+// `held_struct_from_c.c` defines `drive`, which calls each function and
+// says what it found.
+
+(Host, puts) = std.effects;
+
+pub Pair = (a: Array(u64, 3000), b: Array(u64, 3000));
+
+pub Counted = (count: u64, items: Array(u64, 5000));
+
+pub Pick = type (wide: Bool) {
+    Wide(low: u64, high: u64): Self(.Yes),
+    Narrow(small: u32): Self(.No),
+};
+
+pub pair_ends = function (pair: Pair) -> u64 { pair.a[2999] ^ pair.b[2999] };
+
+pub pair_of = function (seed: u64) -> Pair { (a = [seed; 3000], b = [7; 3000]) };
+
+pub counted_last = function (counted: Counted) -> u64 { counted.count ^ counted.items[4999] };
+
+pub counted_of = function (count: u64) -> Counted { (count, items = [count; 5000]) };
+
+pub wide_sum = function (pick: Pick(.Yes)) -> u64 {
+    match pick {
+        .Wide(low, high) { low ^ high }
+    }
+};
+
+pub narrow_of = function (small: u32) -> Pick(.No) { .Narrow(small) };
+
+extern drive: function () -> u64;
+
+main = function (host: Host) -> (host) {
+    match drive() == 6 { .Yes { puts(text = "every check of C went right"); } .No { puts(text = "a check of C went wrong"); } };
+};
