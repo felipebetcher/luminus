@@ -108,8 +108,10 @@ again). Not yet fed to backend.
   on a call (`b == 1`) is LUS4005 at the read after (3.1 `Full`); taken.
   FOUND to kernel #392, `z = loop {...}; a ^ z` is LUS7001 (the loop's
   call in the type of `^`), on the trunk too.
-- Dekker under `.Sequential`, left.md:54: build test `dekker` (c5df4745),
-  three marks per thread and a crown; two crowns clash.
+- Dekker under `.Sequential`, left.md:54: my build test `dekker`
+  (c5df4745, a crown two threads never both hold) met the trunk's
+  `dekker` of backend (361a3b34, the whole algorithm with a turn and a
+  room) at the merge 366c0208; the trunk's is kept, mine dropped.
 - left.md:18, the fourth case, a change that leaves a block with a type
   naming a local of the block: reached. A write may change the type of a
   local (2.7), and the tuple of a block or a `match` carried the local at
@@ -176,3 +178,35 @@ value computed there, `{ mut at.deref = a ^ 3; }` or `{ mut x = a ^ 3; }`
 with `x.ref` taken, is LUS4018 after the block; by 2.6 the content names
 what only the block has, so the code should be LUS4023, "give it in the
 value". Reproduces on the trunk.
+
+## From #389, after the trunk 8a16afba
+
+- The last LUS9001 of a change to an outer local read after a block:
+  reached, in an erased position. `p: 0 u64 = match c { .Some(v) {
+  mut x = v; v } ... }; x` was LUS9001, and `p: 0 u64 = { mut x = b; x };`
+  passed and changed `x` for the code after it, by code that does not
+  run. Rule (lang.md 2.7, rationale 2.7, after Dafny and F*): a write in
+  an erased position writes only a local that position binds; one bound
+  outside is LUS4030 (new code). A block, a `match` or a loop in an
+  erased position that changes such a local is bound in front of its
+  statement there: `in_front`, `nested` and `hoist::point_of` no longer
+  skip an erased position. With that, every construct that changes a
+  local from outside it is bound in front or ends a path whose tuple
+  carries the change, so the read site is LUS9003 (`unbound_change`), and
+  compiler.md's line is gone. 24715ad9. Operators in an erased block:
+  messages #395 makes them hoist there (2.12), on its branch.
+- left.md:55: the `spawn` part is stale (the three examples use what the
+  join gives back). The aborts left: `halves.lus:43`, `:98`, a checked
+  add over cells nothing bounds, the program's choice, stated in its
+  comment; `arc_shared.lus:50`, `clone` at a full count, which 4.10 does
+  not bound, so the program ends there; `mutex_counter.lus:91`, the
+  language's: after both joins main could not prove the flag 0. Fixed at
+  its root in `mutex.lus` (1d4439b0, 6d4947b9): tickets of ghost state,
+  a counter whose total is a parameter of the `Law` (`issued(total)`);
+  `lock` puts one in the content while the flag is held, `unlock` takes
+  it back, and `cancel` with every ticket gives `Eq(state, 0)` and the
+  `P`. `was_free` and `was_taken` are gone. The example has no test and
+  no abort.
+- Sent: FOUND to elab #393, a lambda against a function type to a fact
+  over a concrete type is LUS2008 (`function (a) { .Refl }` for
+  `function (a: Nat) -> Eq(a, a)`).
