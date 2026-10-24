@@ -26,12 +26,12 @@ From iris.prelude Require Import options.
     [A]: that of memory, that of the atomic cells of the machine, that of
     the cells of the library, and the registry of the invariants. *)
 Definition modelΣ (A : Type) : gFunctors :=
-  #[memΣ A; atomicΣ; cellΣ; levΣ code].
+  #[memΣ A; atomicΣ; cellΣ; levΣ (codes A)].
 
 (** What the codes mean, once the ghost state of the machine is there. *)
 Definition model_universe (A : Type)
-    `{!noprolG (modelΣ A), !levGS (modelΣ A) code} :
-    Universe (vPropI (modelΣ A)) code :=
+    `{!noprolG (modelΣ A), !levGS (modelΣ A) (codes A)} :
+    Universe (vPropI (modelΣ A)) (codes A) :=
   weak_universe (memG0:=memG_of A (modelΣ A) _).
 
 (** A program is proved when, for every signature with the model, it has a
@@ -47,7 +47,7 @@ Theorem soundness_invariants (A : Type) (e : expr) (φ : val → Prop) :
 Proof.
   intros Hwp.
   assert (adequate NotStuck (start e) empty_memory (λ v _, φ v)) as Had.
-  { apply (vlwp_adequacy_start (modelΣ A) code (@model_universe A)).
+  { apply (vlwp_adequacy_start (modelΣ A) (codes A) (@model_universe A)).
     iIntros (Hn Hl tid) "_ Hroot".
     iApply (Hwp (modelΣ A) (memG_of A (modelΣ A) Hn) _ _ Hl eq_refl tid
               with "[] Hroot").
@@ -64,8 +64,8 @@ Definition programΣ (A : Type) (G : gFunctors) : gFunctors :=
   #[modelΣ A; G].
 
 Definition program_universe (A : Type) (G : gFunctors)
-    `{!noprolG (programΣ A G), !levGS (programΣ A G) code} :
-    Universe (vPropI (programΣ A G)) code :=
+    `{!noprolG (programΣ A G), !levGS (programΣ A G) (codes A)} :
+    Universe (vPropI (programΣ A G)) (codes A) :=
   weak_universe (memG0:=memG_of A (programΣ A G) _).
 
 (** [soundness_invariants] for a program with ghost state of its own: the
@@ -79,7 +79,7 @@ Theorem soundness_program (A : Type) (G : gFunctors) (e : expr)
 Proof.
   intros Hwp.
   assert (adequate NotStuck (start e) empty_memory (λ v _, φ v)) as Had.
-  { apply (vlwp_adequacy_start (programΣ A G) code (@program_universe A G)).
+  { apply (vlwp_adequacy_start (programΣ A G) (codes A) (@program_universe A G)).
     iIntros (Hn Hl tid) "_ Hroot".
     iApply (Hwp (programΣ A G) (memG_of A (programΣ A G) Hn) _ _ Hl _ eq_refl
               tid with "[] Hroot").

@@ -535,10 +535,6 @@ struct Run {
     inputs: Vec<PathBuf>,
 }
 
-/// The cases of `holes/ok` the checker does not accept yet, as
-/// `lus_cli/tests/kernel.rs` lists them: they are left out.
-const WAITS: &[&str] = &[];
-
 /// Every run of the corpus, as `lus_cli/tests/kernel.rs` makes them: a step
 /// of the ladder is the prelude it is a prefix of, the file `prelude.lus` of
 /// a directory that is the root `std`.
@@ -580,10 +576,6 @@ fn corpus() -> Vec<Run> {
     runs.extend(
         listed(tests.join("holes").join("ok"), Some("main.lus"))
             .into_iter()
-            .filter(|path| {
-                let case = path.parent().and_then(|dir| dir.file_name());
-                !case.is_some_and(|case| WAITS.iter().any(|wait| *wait == case))
-            })
             .map(alone),
     );
     for step in listed(tests.join("elab").join("ladder"), None) {

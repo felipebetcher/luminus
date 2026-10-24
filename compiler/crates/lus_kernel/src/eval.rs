@@ -2348,7 +2348,7 @@ pub(crate) fn refl_pair(
 /// `.Refl` of the equality `ty`, when `ty` is the prelude's `Eq` and its one
 /// constructor, at the parameters of `ty`, has the indices of `ty`: the sides
 /// convert.
-fn refl_of(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
+pub(crate) fn refl_of(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
     let ValueKind::TypeCon(eq, args) = ty.kind() else {
         return Ok(None);
     };

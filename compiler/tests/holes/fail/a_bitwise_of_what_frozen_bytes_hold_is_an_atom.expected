@@ -1,8 +1,8 @@
 error[LUS3001]: an arithmetic hole fails: this hole has to prove `Fits(Add, result, 9)`, and these numbers break it
-  --> compiler/tests/holes/fail/a_bitwise_of_what_frozen_bytes_hold_is_an_atom/main.lus:24:29
+  --> compiler/tests/holes/fail/a_bitwise_of_what_frozen_bytes_hold_is_an_atom/main.lus:24:27
    |
 24 |             exit(status = { seen ^ seen } + 9);   //~ ERROR LUS3001
-   |                             ^^^^^^^^^^^^^^^^^
+   |                           ^^^^^^^^^^^^^^^^^^^
    = goal: Fits(Add, result, 9)
    = hypotheses: at.placed.aligned, at.placed.inside, the `aligned` of the operator at line 15, the `inside` of the operator at line 15, the fact of the statement at line 15, the `same` of `seen ^ seen` at line 24, placed(bytes_of(at)).aligned, placed(bytes_of(at)).inside, placed(at'1).aligned, placed(at'1).inside
    = counterexample: nat(memory.address(at = at'2)) = 8, nat(memory.address(at = bytes.bytes_of(at = at'2))) = 8, length(bytes.numbers(values)) = 8, pattern(result) = 18446744073709551607, bitwise(Xor, bits(W64), pattern(bytes.from_numbers(take(8, drop(0, values)))), pattern(bytes.from_numbers(take(8, drop(0, values))))) = 18446744073709551607, nat(memory.address(at = bytes.value_at(raw = bytes.bytes_of(at = at'2)))) = 8

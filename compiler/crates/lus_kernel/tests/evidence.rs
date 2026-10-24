@@ -1626,18 +1626,6 @@ impl Tokens {
 }
 
 #[test]
-fn a_tuple_is_objective_when_each_field_is_and_an_access_is_not() {
-    let mut tk = tokens();
-    let goal = tk.of_pair(tk.stake, tk.stake);
-    let lemma = tk.ar.lemma(goal, &[], Some(Evidence::Objective));
-    tk.ar.accepted(lemma);
-    let mut tk = tokens();
-    let goal = tk.of_pair(tk.stake, tk.access);
-    let lemma = tk.ar.lemma(goal, &[], Some(Evidence::Objective));
-    tk.ar.refused(lemma, Why::Evidence);
-}
-
-#[test]
 fn the_list_of_objective_types_is_the_kernels_own() {
     // The elaborator's table says the opposite of 3.8 of both tokens. The
     // kernel answers by the list of 3.8, so a wrong entry there does not

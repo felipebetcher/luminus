@@ -1,0 +1,58 @@
+// A store at `.Relaxed` that tries to publish the access to a cell that is
+// not atomic. A write with no `.Release` carries only what its thread
+// released, a `Released(P, thread)`. With no `fence(.Release)` the one way to
+// get that is `released_objective`, which owes `Objective(P)` (lang.md 4.10).
+// An `Access` says what its thread has seen, so it is not objective (lang.md
+// 3.8), and `.Relaxed` does not move it. The hole of `released_objective`
+// fails at the call (LUS3007). The same program with a `Stake` in the place of
+// the `Access` checks: a `Stake` is objective, and `.Relaxed` moves it.
+//
+// The flag is the one of examples/flag.lus: 0 is .Held and every other value
+// is .Final. The holder of the Turn stores 1, and what it publishes stands
+// under the view of that write.
+
+atomic = std.atomic;
+(Name) = std.ghost;
+(Ref, Part, Access) = std.memory;
+(ThreadId, Mask) = std.invariant;
+(Phase, Write, Cell, Seen, Turn, At, view) = std.atomic;
+
+phase = function (value: u64) -> Phase {
+    match eq(a = value, b = 0) {
+        .Yes { .Held }
+        .No { .Final }
+    }
+};
+
+publish = function (
+    at: Ref(u64),
+    id: Name,
+    w: Write,
+    part: Part,
+    data: Ref(u64),
+    thread: ThreadId,
+    bound: Nat,
+    cell: Cell(at, id, phase, 0, w),
+    seen: Seen(at, id, part),
+    turn: Turn(at, id, w),
+    gift: Access(data, 7),
+    mask: Mask(thread, bound),
+) -> (next: Write, cell: Cell(at, id, phase, 1, next), seen, published: At(Access(data, 7), view(next)), mask) {
+    (saw = start) = atomic.in_none();
+    (released = out) = atomic.released_objective(P = Access(data, 7), thread = thread, held = gift);   //~ ERROR LUS3007
+    (v = shown, did = done, kept = stamped) = atomic.released_view(released = out);
+    // The one atomic instruction. Its write carries what the thread released.
+    (next = written, seen = lent, saw = here, turn = spent, carries = carried) = atomic.store(
+        at,
+        value = 1,
+        order = .Relaxed,
+        released = shown,
+        saw = start,
+        did = done,
+    );
+    (kept = moved) = atomic.at_mono(le = carried, kept = stamped);
+    atomic.at_elim(saw = here, kept = lent);
+    // 1 is .Final: the write leaves no Turn.
+    atomic.at_objective(kept = spent);
+    (next = written, published = moved)
+};

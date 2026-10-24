@@ -1,0 +1,23 @@
+// A forward-declared name stands for its definition inside its own cycle
+// (lang.md 2.2), the label too. `count` has a label and needs a fuel: a
+// call by the forward name is a back edge of the recursion as a call by the
+// label is, and owes the same decrease.
+
+count: function (n: u64) -> u64;
+
+count = function counter(n: u64) -> u64 {
+    match n == 0 {
+        .Yes { 0 }
+        .No {
+            d: u64 = loop (k: u64 = n) {
+                match k == 0 {
+                    .Yes { counter(n = n - 1) }
+                    .No { self(k = k - 1) }
+                }
+            };
+            count(n = n - 1)
+        }
+    }
+};
+
+pub start = function (n: u64) -> u64 { count(n) };

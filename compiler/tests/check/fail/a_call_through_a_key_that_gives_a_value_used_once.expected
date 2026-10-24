@@ -1,0 +1,16 @@
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: `via(n = 1, ops = o)` stands in a type: a call that is no term stands in code only; bind it where the program runs, and name what it gives
+  --> compiler/tests/check/fail/a_call_through_a_key_that_gives_a_value_used_once/main.lus:18:11
+   |
+18 |     t: Eq(via(n = 1, ops = o), via(n = 1, ops = o)) = .Refl;   //~ ERROR LUS4021
+   |           ^^^^^^^^^^^^^^^^^^^
+   = call: via(n = 1, ops = o)
+   = where: a type
+
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: `by_pattern(n = 1, ops = o)` stands in a type: a call that is no term stands in code only; bind it where the program runs, and name what it gives
+  --> compiler/tests/check/fail/a_call_through_a_key_that_gives_a_value_used_once/main.lus:32:11
+   |
+32 |     t: Eq(by_pattern(n = 1, ops = o), by_pattern(n = 1, ops = o)) = .Refl;   //~ ERROR LUS4021
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = call: by_pattern(n = 1, ops = o)
+   = where: a type
+2 errors

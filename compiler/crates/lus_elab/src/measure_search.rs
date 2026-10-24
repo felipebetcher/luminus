@@ -86,8 +86,10 @@ pub struct Search {
 /// What the search reads from the loop: the name a call uses, the state in
 /// declaration order, and the body.
 pub struct Head {
-    /// The name the body calls itself by, when it has one.
-    pub self_name: Option<Symbol>,
+    /// The names the body calls itself by: its label, and the name a
+    /// forward declaration gave it, which stands for it inside its own cycle
+    /// (`lang.md` 2.2).
+    pub self_names: Vec<Symbol>,
     /// The state variables, or the parameters of a `function`, in order.
     pub states: Vec<Symbol>,
     /// The body.
@@ -438,7 +440,7 @@ fn is_a_nat(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
 pub fn tests(ctx: &Ctx, head: &Head) -> Vec<(ExprId, ExprId)> {
     let mut walk = Walk {
         ctx,
-        self_name: head.self_name,
+        self_names: &head.self_names,
         bound: Vec::new(),
         found: Vec::new(),
     };
@@ -449,8 +451,8 @@ pub fn tests(ctx: &Ctx, head: &Head) -> Vec<(ExprId, ExprId)> {
 /// The walk over a body that finds its tests.
 struct Walk<'c, 's> {
     ctx: &'c Ctx<'s>,
-    /// The name of the loop, whose calls are the back edges.
-    self_name: Option<Symbol>,
+    /// The names of the loop, whose calls are the back edges.
+    self_names: &'c [Symbol],
     /// The names the body bound so far, where the walk stands.
     bound: Vec<Symbol>,
     /// The tests found so far.
@@ -651,7 +653,7 @@ impl Walk<'_, '_> {
             if let NodeId::Expr(expr) = node
                 && let Expr::Call { head, .. } = *ast.expr(expr)
                 && match *ast.expr(head) {
-                    Expr::Name(name) => Some(name.sym) == self.self_name,
+                    Expr::Name(name) => self.self_names.contains(&name.sym),
                     Expr::SelfFn => true,
                     _ => false,
                 }

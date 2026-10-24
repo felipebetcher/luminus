@@ -7,9 +7,14 @@
 //! program a pass of the checker refuses, the kernel refuses. The two share
 //! no code, so they agree by accident only when both are right.
 //!
-//! Every answer where the two differ is a finding, gathered with both answers
-//! and compared at the end with `KNOWN`, where each one is written down with
-//! the rule of `lang.md` that settles it.
+//! Types are compared only on terms that are well formed. The checker's
+//! `type_of` infers: it reads the declared type of a `let` and the branches of
+//! a `match`, which the elaborator checked when it wrote them, so it gives a
+//! type to some terms no elaborator writes. Each such term here is one the
+//! kernel has to refuse, for the rule it breaks; where a source form of it
+//! exists, a fixture of `tests/check/fail` or `tests/elab/fail` shows the
+//! checker refusing that form. Every answer where the two differ is a
+//! finding, and any finding fails the test.
 
 use lus_core::check::CheckInfo;
 use lus_core::check::typing::{Locals, type_of as core_type_of};
@@ -27,65 +32,7 @@ use lus_kernel::conv::conv;
 use lus_kernel::eval::{eval, whnf};
 use lus_kernel::typing::{Context, Local, type_of};
 use lus_kernel::value::{Env, Value};
-use lus_kernel::{Kernel, Refusal};
-
-/// The terms where the two answer differently, each with the rule that says
-/// the kernel is right. Each entry is the name of the case and what differs.
-///
-/// Each is by design, and no program reaches the kernel with one. The
-/// checker's `type_of` infers a type; it checks no rule a term must keep.
-/// The elaborator checks those as it writes the core, so a program whose
-/// core would hold one of these terms is refused there, with the code named
-/// at each group below. The kernel checks every term it is given, so it
-/// refuses them all.
-const KNOWN: &[(&str, &str)] = &[
-    // The checker's `type_of` reads the declared type of a `let` and the
-    // motive of a `match`, and leaves the value and the branches to the
-    // elaboration that made them. The kernel checks them, since a binding's
-    // value has its declared type (`lang.md` 2.2) and the branches of a
-    // `match` are exactly the constructors that fit, in order, each binding
-    // every field of a tuple (2.6, 2.13). From source, a value of another
-    // type is LUS2001, a constructor with no branch LUS2014 and a branch that
-    // cannot fit LUS2003; the elaborator writes the branches in the order of
-    // the type, and a tuple branch with every field, the ones a pattern
-    // leaves out unnamed (2.6).
-    (
-        "a_let_in_its_body",
-        "the checker types it, the kernel refuses with Mismatch",
-    ),
-    (
-        "a_match_that_misses_a_constructor",
-        "the checker types it, the kernel refuses with Coverage",
-    ),
-    (
-        "a_match_out_of_order",
-        "the checker types it, the kernel refuses with Coverage",
-    ),
-    (
-        "a_match_with_a_branch_that_cannot_fit",
-        "the checker types it, the kernel refuses with Coverage",
-    ),
-    (
-        "a_tuple_branch_that_names_too_few",
-        "the checker types it, the kernel refuses with Malformed",
-    ),
-    // The checker's typing does not read what is written at the head of a
-    // binder's type, and the kernel does: `1` before `Nat`, which is of class
-    // `0`, says what the type cannot be (`lang.md` 1.2). From source it is
-    // LUS2018, before the core is made.
-    (
-        "a_lambda",
-        "the checker types it, the kernel refuses with Class",
-    ),
-    (
-        "a_tuple",
-        "the checker types it, the kernel refuses with Class",
-    ),
-    (
-        "a_tuple_type",
-        "the checker types it, the kernel refuses with Class",
-    ),
-];
+use lus_kernel::{Kernel, Refusal, Why};
 
 // ---- the two checkers side by side -------------------------------------------
 
@@ -210,6 +157,26 @@ impl Run {
         }
     }
 
+    /// What is wrong with the kernel's answer on `term`, a term that breaks
+    /// a rule, if anything is: the kernel has to refuse it, for that rule.
+    /// The checker's answer is not asked; its `type_of` checks no rule.
+    fn refuses(&mut self, term: TermId, why: Why) -> Option<String> {
+        let info = answers(&self.cx, self.p.add);
+        let mut kernel = Kernel::new(self.cx.store(), self.cx.signature(), &info);
+        let kcx = match context(&mut kernel, &self.scope) {
+            Ok(kcx) => kcx,
+            Err(refusal) => return Some(format!("the kernel refuses the scope: {refusal:?}")),
+        };
+        match type_of(&mut kernel, &kcx, term) {
+            Ok(_) => Some(format!("the kernel types it, where it breaks {why:?}")),
+            Err(refusal) if refusal.why == why => None,
+            Err(refusal) => Some(format!(
+                "the kernel refuses with {:?}, where it breaks {why:?}",
+                refusal.why
+            )),
+        }
+    }
+
     /// Where the two disagree on whether two terms under `depth` variables
     /// are the same value, if they do. Only the checker's yes binds the
     /// kernel; a no of the checker that the kernel calls yes is a finding too.
@@ -327,15 +294,16 @@ fn declare_vect(p: &mut Prelude) -> Vect {
     }
 }
 
-/// `tuple (* len: Nat, 1 data: Vect(Nat, len))`.
-fn vector_tuple(p: &mut Prelude, vect: &Vect) -> TermId {
+/// `tuple (* len: Nat, data: Vect(Nat, len))`, with `data` held as `mark`
+/// says.
+fn vector_tuple(p: &mut Prelude, vect: &Vect, mark: Mark) -> TermId {
     let nat_ty = p.nat_ty;
     let len = p.b.binder(Mark::Many, "len", nat_ty);
     let head = p.b.type_con(vect.type_con);
     let nat = p.b.type_con(p.nat);
     let len_in_ty = p.b.var(0);
     let data_ty = p.b.app(head, &[nat, len_in_ty]);
-    let data = p.b.binder(Mark::One, "data", data_ty);
+    let data = p.b.binder(mark, "data", data_ty);
     p.b.tuple_ty(&[len, data])
 }
 
@@ -448,39 +416,56 @@ fn typing(findings: &mut Findings) {
         let vect = declare_vect(&mut p);
         let nat_ty = p.nat_ty;
         let a = p.b.binder(Mark::Many, "a", nat_ty);
-        let b = p.b.binder(Mark::One, "b", nat_ty);
+        let b = p.b.binder(Mark::Many, "b", nat_ty);
         let body = p.b.var(0);
         let lam = p.b.lam(&[a, b], body);
+        // `1` before `Nat`, of class `0`, is a mark the type cannot have
+        // (`lang.md` 1.2): from source, LUS2018 in
+        // `elab/fail/a_mark_the_type_cannot_have`.
+        let a = p.b.binder(Mark::Many, "a", nat_ty);
+        let b = p.b.binder(Mark::One, "b", nat_ty);
+        let body = p.b.var(0);
+        let once = p.b.lam(&[a, b], body);
 
-        let sort = p.b.sort();
-        let big_a = p.b.erased("A", sort);
+        // A lambda that runs chooses no type (`lang.md` 2.15): the element
+        // is `Nat`, and the length is the parameter the result mentions.
         let n = p.b.binder(Mark::Many, "n", nat_ty);
         let head = p.b.type_con(vect.type_con);
-        let a_in_ty = p.b.var(1);
+        let nat = p.b.type_con(p.nat);
         let n_in_ty = p.b.var(0);
-        let vect_ty = p.b.app(head, &[a_in_ty, n_in_ty]);
+        let vect_ty = p.b.app(head, &[nat, n_in_ty]);
         let items = p.b.binder(Mark::Many, "items", vect_ty);
         let body = p.b.var(0);
-        let dependent = p.b.lam(&[big_a, n, items], body);
+        let dependent = p.b.lam(&[n, items], body);
 
-        let three = p.b.nat_lit(3);
-        let head = p.b.type_con(vect.type_con);
-        let nat = p.b.type_con(p.nat);
-        let n_in_ty = p.b.var(0);
-        let items_ty = p.b.app(head, &[nat, n_in_ty]);
-        let vnil = p.b.ctor(vect.vnil);
-        let nat_again = p.b.type_con(p.nat);
-        let empty = p.b.app(vnil, &[nat_again]);
-        let use_items = p.b.var(0);
-        let inner = p.b.let_in("items", items_ty, empty, use_items);
-        let lets = p.b.let_in("n", nat_ty, three, inner);
+        // `n = 0; items: Vect(Nat, n) = vnil(Nat); items`, and the same with
+        // `n = 3`, where the value of `items` has another type than the one
+        // declared (`lang.md` 2.2): from source, LUS2001 in
+        // `elab/fail/mismatch_in_a_declared_binding`.
+        let [lets, mismatched] = [p.b.ctor(p.zero), p.b.nat_lit(3)].map(|n_value| {
+            let head = p.b.type_con(vect.type_con);
+            let nat = p.b.type_con(p.nat);
+            let n_in_ty = p.b.var(0);
+            let items_ty = p.b.app(head, &[nat, n_in_ty]);
+            let vnil = p.b.ctor(vect.vnil);
+            let nat_again = p.b.type_con(p.nat);
+            let empty = p.b.app(vnil, &[nat_again]);
+            let use_items = p.b.var(0);
+            let inner = p.b.let_in("items", items_ty, empty, use_items);
+            p.b.let_in("n", nat_ty, n_value, inner)
+        });
 
-        let tuple_ty = vector_tuple(&mut p, &vect);
-        let zero = p.b.ctor(p.zero);
-        let vnil = p.b.ctor(vect.vnil);
-        let nat = p.b.type_con(p.nat);
-        let empty = p.b.app(vnil, &[nat]);
-        let tuple = p.b.tuple(tuple_ty, &[zero, empty]);
+        // The same tuple with `1` before `data`, whose type is of class `0`
+        // (`lang.md` 1.2): from source, LUS2018 in
+        // `elab/fail/a_mark_the_type_cannot_have`.
+        let [(tuple_ty, tuple), (once_ty, once_tuple)] = [Mark::Many, Mark::One].map(|mark| {
+            let ty = vector_tuple(&mut p, &vect, mark);
+            let zero = p.b.ctor(p.zero);
+            let vnil = p.b.ctor(vect.vnil);
+            let nat = p.b.type_con(p.nat);
+            let empty = p.b.app(vnil, &[nat]);
+            (ty, p.b.tuple(ty, &[zero, empty]))
+        });
 
         let pair = p.b.type_con(p.pair);
         let nat = p.b.type_con(p.nat);
@@ -499,6 +484,22 @@ fn typing(findings: &mut Findings) {
         findings.note("a_let_in_its_body", run.typed(lets));
         findings.note("a_tuple", run.typed(tuple));
         findings.note("a_tuple_type", run.typed(tuple_ty));
+        findings.note(
+            "a_lambda_that_holds_a_nat_once",
+            run.refuses(once, Why::Class),
+        );
+        findings.note(
+            "a_let_whose_value_has_another_type",
+            run.refuses(mismatched, Why::Mismatch),
+        );
+        findings.note(
+            "a_tuple_that_holds_a_vector_once",
+            run.refuses(once_tuple, Why::Class),
+        );
+        findings.note(
+            "a_tuple_type_that_holds_a_vector_once",
+            run.refuses(once_ty, Why::Class),
+        );
         findings.note("a_projection_of_a_number", run.typed(of_number));
 
         run.bind(tuple_ty, Mark::Many);
@@ -642,8 +643,21 @@ fn matching(findings: &mut Findings) {
         run.bind(nat_ty, Mark::Many);
         run.bind(v_ty, Mark::Many);
         findings.note("a_match_on_a_number", run.typed(on_n));
-        findings.note("a_match_that_misses_a_constructor", run.typed(missing));
-        findings.note("a_match_out_of_order", run.typed(swapped));
+        // The branches of a `match` are exactly the constructors that fit,
+        // in the order of the type (`lang.md` 2.6). From source, a
+        // constructor with no branch is LUS2014 in
+        // `elab/fail/a_constructor_with_no_branch`; branches out of order
+        // have no source form, since the elaborator writes them in that
+        // order.
+        let (zero, succ) = (run.p.zero, run.p.succ);
+        findings.note(
+            "a_match_that_misses_a_constructor",
+            run.refuses(missing, Why::Coverage(succ)),
+        );
+        findings.note(
+            "a_match_out_of_order",
+            run.refuses(swapped, Why::Coverage(zero)),
+        );
         findings.note("a_match_on_a_vector_of_any_length", run.typed(on_v));
     }
     // A vector of length `succ(m)`: `vnil` does not fit, `vcons` does and
@@ -691,7 +705,12 @@ fn matching(findings: &mut Findings) {
         run.bind(nat_ty, Mark::Many);
         run.bind(v_ty, Mark::Many);
         findings.note("a_match_where_one_constructor_fits", run.typed(only_cons));
-        findings.note("a_match_with_a_branch_that_cannot_fit", run.typed(with_nil));
+        // A branch for a constructor the indices rule out (`lang.md` 2.6):
+        // from source, LUS2003 in `elab/fail/a_branch_that_indices_rule_out`.
+        findings.note(
+            "a_match_with_a_branch_that_cannot_fit",
+            run.refuses(with_nil, Why::Coverage(vect.vnil)),
+        );
         findings.note(
             "a_branch_that_reads_what_unification_taught",
             run.typed(refined),
@@ -732,7 +751,13 @@ fn matching(findings: &mut Findings) {
         let mut run = Run::of(p);
         run.bind(pair_ty, Mark::Many);
         findings.note("a_match_on_a_tuple", run.typed(on_tuple));
-        findings.note("a_tuple_branch_that_names_too_few", run.typed(too_few));
+        // A tuple branch binds every field (`lang.md` 2.6, 2.13). From
+        // source, a pattern that takes fewer fields by position is LUS2008
+        // in `elab/fail/too_few_fields_for_a_tuple_pattern`.
+        findings.note(
+            "a_tuple_branch_that_names_too_few",
+            run.refuses(too_few, Why::Malformed),
+        );
         findings.note("a_match_with_a_catch_all", run.typed(catch_all));
     }
 }
@@ -1367,27 +1392,6 @@ fn the_kernel_agrees_with_the_checker_on_its_terms() {
         conversion(&mut findings);
         passes(&mut findings);
     });
-    for (case, found) in &findings.0 {
-        println!("{case}: {found}");
-    }
-    let unknown: Vec<&(String, String)> = findings
-        .0
-        .iter()
-        .filter(|(case, found)| {
-            !KNOWN
-                .iter()
-                .any(|(known, what)| known == case && found.starts_with(what))
-        })
-        .collect();
-    assert!(unknown.is_empty(), "disagreements: {unknown:#?}");
-    for (known, what) in KNOWN {
-        assert!(
-            findings
-                .0
-                .iter()
-                .any(|(case, found)| case == known && found.starts_with(what)),
-            "{known} agrees now ({what}): take it off the list"
-        );
-    }
+    assert!(findings.0.is_empty(), "disagreements: {:#?}", findings.0);
     let _ = CoreError::Malformed;
 }

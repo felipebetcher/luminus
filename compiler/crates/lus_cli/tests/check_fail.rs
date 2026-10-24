@@ -14,11 +14,8 @@
 //! the whole output in order with duplicates kept, so that a change of wording
 //! shows up as a diff to this file.
 //!
-//! The library is read by every case and reports errors of its own, which
-//! `support::LIBRARY_STILL_REPORTS` names one by one with the reason. They are
-//! left out of the comparison of a case and checked against that list
-//! instead: they belong to the library and not to the case, and a case that
-//! had to list them would say nothing about itself.
+//! The library is read by every case and reports nothing of its own, so an
+//! error in it is one no marker expects and fails the case.
 
 mod support;
 
@@ -32,28 +29,7 @@ use lus_testkit::{expectations, repo_root, snapshot};
 /// the 1-based line of its `span.start`, and its code.
 type Found = (String, u32, String);
 
-/// The cases whose errors are not the ones their markers expect, each with
-/// what they wait on. The test asserts that this is exactly the set that
-/// disagrees, so a case that starts passing, or one that breaks, is seen here.
-const WAITS: &[(&str, &str)] = &[];
-
-/// The cases that disagree with their markers are the ones [`WAITS`]
-/// lists, in the order of the cases: the test of each case holds it to
-/// its entry.
-fn every_failing_case_reports_what_its_markers_say() {
-    let names: Vec<String> = cases().iter().map(|case| leaf(case)).collect();
-    let places: Vec<Option<usize>> = WAITS
-        .iter()
-        .map(|(case, _)| names.iter().position(|name| name == case))
-        .collect();
-    assert!(
-        places.iter().all(Option::is_some) && places.is_sorted(),
-        "the cases that disagree with their markers are not the ones this test lists"
-    );
-}
-
-/// One case exits with 1 and reports what its markers say, and what the
-/// library reports is as it was; or it waits, and disagrees.
+/// One case exits with 1 and reports what its markers say.
 fn reports_what_its_markers_say(case: PathBuf) {
     let name = leaf(&case);
     let expected = match markers_of(&case) {
@@ -69,36 +45,13 @@ fn reports_what_its_markers_say(case: PathBuf) {
         Ok(found) => found,
         Err(message) => panic!("{name}: {message}"),
     };
-    let (library, own): (Vec<Found>, Vec<Found>) = found
-        .into_iter()
-        .partition(|(file, _, _)| file.starts_with("std/"));
-    let mut differs = String::new();
-    if let Err(message) = compare(&support::library_still_reports(), &library) {
-        let _ = write!(
-            differs,
-            "  the library reports more or less than it did:\n{message}"
-        );
-    }
-    if let Err(message) = compare(&expected, &own) {
-        differs.push_str(&message);
-    }
-    if differs.is_empty() {
-        assert!(
-            !waits(&name),
-            "the cases that disagree with their markers are not the ones this test lists"
-        );
-    } else {
-        assert!(waits(&name), "{name}:\n{differs}");
+    if let Err(message) = compare(&expected, &found) {
+        panic!("{name}:\n{message}");
     }
 }
 
 /// The text one case writes is its snapshot.
 fn the_text_output_is_the_snapshot_beside_it(case: PathBuf) {
-    // What comes out of a case that disagrees is not the text to keep, so
-    // no snapshot stands beside it.
-    if waits(&leaf(&case)) {
-        return;
-    }
     let (_, out, err) = check(&case, &[]);
     snapshot(&case.with_extension("expected"), &format!("{out}{err}"));
 }
@@ -141,11 +94,6 @@ fn every_error_code_has_a_failing_case() {
 fn a_case_is_run_the_same_way_twice() {
     let case = fail_dir().join("an_owned_name_that_is_not_used");
     assert_eq!(check(&case, &[]), check(&case, &[]));
-}
-
-/// True when the case is one the list above says is waiting.
-fn waits(name: &str) -> bool {
-    WAITS.iter().any(|(case, _)| *case == name)
 }
 
 /// Where the failing files live.
@@ -302,10 +250,6 @@ fn compare(expected: &[Found], found: &[Found]) -> Result<(), String> {
 /// their own.
 fn main() {
     let mut trials = vec![
-        support::plain(
-            "every_failing_case_reports_what_its_markers_say",
-            every_failing_case_reports_what_its_markers_say,
-        ),
         support::plain(
             "every_error_code_has_a_failing_case",
             every_error_code_has_a_failing_case,

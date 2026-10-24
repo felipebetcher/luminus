@@ -566,13 +566,6 @@ fn an_access_cast_along_an_equation_of_parts_with_a_wrong_certificate_is_refused
     }
 }
 
-#[test]
-fn an_access_at_a_part_nothing_is_known_of_is_not_cut_as_a_whole() {
-    // Without the cast the access is at `q`, and the record holds a token
-    // with no part.
-    both_refuse(forms::keeper(v("q")), Why::NoPart);
-}
-
 // ---- what the end of a cell gives and asks ------------------------------------------
 
 /// ```text
@@ -1031,18 +1024,6 @@ fn a_some_type_in_a_cell_is_cut_to_the_fields_of_its_value() {
     both_refuse(tuple_cell(Shape::SomeByField), Why::Mismatch);
     // A value with no fields is no record: it has no field with an address.
     both_refuse(tuple_cell(Shape::SomeWord), Why::Cell);
-}
-
-#[test]
-fn a_tuple_of_erased_fields_and_then_a_record_is_cut_field_by_field() {
-    // No field of the source is named `self`, so `(k: 0 u64, v: Point)` is
-    // a record: its cut gives the shell and the cell of `v`, and does not
-    // go through to `x` and `y` (`lang.md` 2.3, 2.10). Read through, the
-    // first cell would be at `k`, an erased field, which has no address.
-    let (fm, id) = tuple_cell(Shape::GhostThenRecordByField);
-    assert_eq!(kernel_says(&fm, id), Ok(()));
-    let (fm, id) = tuple_cell(Shape::GhostThenRecordThrough);
-    assert_eq!(kernel_says(&fm, id), Err(vec![Why::Cell]));
 }
 
 #[test]

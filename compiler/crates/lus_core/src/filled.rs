@@ -8,6 +8,9 @@
 //!   cells, and each is `.Init(x)` with `x` filled at `U`. The list is read
 //!   as it is written: a list written out, `contents`, `append`,
 //!   `replicate`, `take`, `drop` and `update`;
+//! - `nth(items, i, ..)`, an element of a list at an index that may not be
+//!   known, is filled when every value of `items` is, read as `contents`
+//!   reads them;
 //! - at a tuple type and at a `type`, a value written out is read field by
 //!   field, each field in the program at its type;
 //! - at `Unaligned(U)`, `pack(x)` is read at `U`;
@@ -747,6 +750,22 @@ impl Read<'_> {
             return Ok(Ok(held));
         }
         let builtins = *self.cx.signature().builtins();
+        // An element of a list at an index that is not known: every value
+        // of the list is filled, as `contents` of it reads them.
+        let made = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
+        if let (Some(nth), Some(filled_nth)) = (builtins.nth, builtins.filled_nth)
+            && let Some((head, [_, items, index, in_bounds])) = call_of(&made)
+            && head == nth
+        {
+            let (items, index, in_bounds) = (items.clone(), index.clone(), in_bounds.clone());
+            return Ok(match self.items(ty, items.clone(), next)? {
+                Ok(all) => Ok(Steps::call(
+                    filled_nth,
+                    vec![ty.clone(), items, index, in_bounds, all],
+                )),
+                Err(stops) => Err(stops),
+            });
+        }
         let forced = force_at(self.cx, ty.clone(), rec)?;
         // A type that holds no array but whose layout does not compute has
         // no proof but by its fields.

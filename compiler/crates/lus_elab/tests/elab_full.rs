@@ -257,3 +257,33 @@ fn a_fact_at_another_type_says_nothing_of_the_cells() {
          \x20   -> Filled(append(xs, []), T = Array(Array(u8, 1), 1)) { _ };\n",
     );
 }
+
+// ---- a cell every branch left full ----------------------------------------------
+
+/// A local written in each branch of a `match` on a call is full after it:
+/// the scrutinee is no variable, so the value is a field of the value of
+/// the `match`, and the content is `.Init` of it (`lang.md` 2.6).
+#[test]
+fn a_local_written_in_each_branch_of_a_match_on_a_call_is_full_after_it() {
+    accepted(
+        "pub f = function (a: u64, b: u64) -> u64 {\n\
+         \x20   x: u64 = a;\n\
+         \x20   r = x.ref;\n\
+         \x20   match b == 1 { .Yes { mut x = 2; } .No { mut x = 3; } };\n\
+         \x20   x\n\
+         };\n",
+    );
+}
+
+/// The same of a cell reached through an address.
+#[test]
+fn a_cell_written_in_each_branch_of_a_match_on_a_call_is_full_after_it() {
+    accepted(
+        "pub f = function (b: u64, buf: Ref(u64), access: Access(buf, .Uninit))\n\
+         \x20   -> (x: u64, access: Access(buf, .Uninit)) {\n\
+         \x20   match b == 1 { .Yes { mut buf.deref = 2; } .No { mut buf.deref = 3; } };\n\
+         \x20   x = buf.deref;\n\
+         \x20   (x)\n\
+         };\n",
+    );
+}

@@ -476,7 +476,13 @@ fn motive(ctx: &mut Ctx, result: &Value, scrutinee: Option<&Value>) -> Elab<(Ter
     let Some(key) = key_of(ctx, target_term, 0) else {
         return Ok((written, false));
     };
-    let (abstracted, changed) = abstract_in(ctx, written, key, target, 0, 0)?;
+    let sought = Sought {
+        key,
+        target,
+        stands_for: 0,
+        through_definitions: false,
+    };
+    let (abstracted, changed) = abstract_in(ctx, written, &sought, 0, 0)?;
     if !changed {
         return Ok((written, false));
     }
@@ -497,7 +503,7 @@ enum Key {
     Ctor(CtorId),
     /// A type former.
     TypeCon(TypeConId),
-    /// A local, by its index where the motive stands.
+    /// A local, by its index where the walk starts.
     Var(Ix),
     /// A projection of that field.
     Proj(u32),
@@ -505,7 +511,7 @@ enum Key {
 
 /// The key of a term that stands under `under` binders of its own: the head of
 /// an application, or the term itself. A local is keyed by its index where
-/// the motive stands, and one of those binders has no key.
+/// the walk starts, and one of those binders has no key.
 fn key_of(ctx: &Ctx, term: TermId, under: u32) -> Option<Key> {
     match ctx.cx().store().term(term)? {
         Term::App(head, _) => key_of(ctx, head, under),
@@ -518,18 +524,51 @@ fn key_of(ctx: &Ctx, term: TermId, under: u32) -> Option<Key> {
     }
 }
 
-/// `term` with every subterm that has the key and converts with `target`
-/// replaced by the motive's binder, and whether anything was replaced.
-/// `under` counts the binders of `term` the walk has entered, so the binder
-/// is the variable `under` there. The scrutinee is a value of the context
-/// outside them, and occurs under them as often as outside: in a tuple type
-/// or a function type of the result (`lang.md` 2.6). A `match` or a local
-/// function is taken as it is.
+/// Whether a subterm under `under` binders of its own may be the scrutinee
+/// sought: it has its key, or, where the walk reads through definitions, it
+/// is a call of a definition with a body, which may compute to a term of
+/// that key.
+fn keyed(ctx: &Ctx, term: TermId, under: u32, sought: &Sought<'_>) -> bool {
+    match key_of(ctx, term, under) {
+        Some(found) if found == sought.key => true,
+        Some(Key::Global(global)) if sought.through_definitions => ctx
+            .cx()
+            .signature()
+            .global(global)
+            .is_some_and(|decl| decl.body.is_some()),
+        _ => false,
+    }
+}
+
+/// What the walk that abstracts a scrutinee looks for, and what it puts in
+/// its place.
+struct Sought<'a> {
+    /// The key of the scrutinee.
+    key: Key,
+    /// The scrutinee, where the walk starts.
+    target: &'a Value,
+    /// The index, where the walk starts, of the local that stands for the
+    /// scrutinee: the motive's binder, or a binding the checker made.
+    stands_for: u32,
+    /// Whether a call of a definition may be the scrutinee computed. A
+    /// `match` the checker finds stuck holds its scrutinee computed, while
+    /// a type that names it keeps the call as it was written. The scrutinee
+    /// of a `match` the program writes is the call as written.
+    through_definitions: bool,
+}
+
+/// `term` with every subterm that has the key and converts with the
+/// scrutinee replaced by the local that stands for it, and whether anything
+/// was replaced. `under` counts the binders of `term` the walk has entered,
+/// so the local is the variable `under` past its index there. The scrutinee
+/// is a value of the context outside them, and occurs under them as often
+/// as outside: in a tuple type or a function type of the result, and in a
+/// `match` on it, whose branch hypotheses speak of it (`lang.md` 2.6). A
+/// local function is taken as it is.
 fn abstract_in(
     ctx: &mut Ctx,
     term: TermId,
-    key: Key,
-    target: &Value,
+    sought: &Sought<'_>,
     under: u32,
     rec: u32,
 ) -> Elab<(TermId, bool)> {
@@ -541,49 +580,46 @@ fn abstract_in(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
-    if key_of(ctx, term, under) == Some(key) && is_scrutinee(ctx, term, target, under)? {
-        return Ok((ctx.add(Term::Var(Ix(under)), origin), true));
+    if keyed(ctx, term, under, sought) && is_scrutinee(ctx, term, sought.target, under)? {
+        let ix = Ix(sought.stands_for.saturating_add(under));
+        return Ok((ctx.add(Term::Var(ix), origin), true));
     }
     let made = match node {
         Term::App(head, args) => {
-            let (head, head_changed) = abstract_in(ctx, head, key, target, under, next)?;
-            let (args, args_changed) = abstract_terms(ctx, args, key, target, under, next)?;
+            let (head, head_changed) = abstract_in(ctx, head, sought, under, next)?;
+            let (args, args_changed) = abstract_terms(ctx, args, sought, under, next)?;
             (head_changed || args_changed).then_some(Term::App(head, args))
         }
         Term::Proj(base, field, name) => {
-            let (base, changed) = abstract_in(ctx, base, key, target, under, next)?;
+            let (base, changed) = abstract_in(ctx, base, sought, under, next)?;
             changed.then_some(Term::Proj(base, field, name))
         }
         Term::Pi(telescope, result, class) => {
-            let (telescope, bound, one) =
-                abstract_telescope(ctx, telescope, key, target, under, next)?;
-            let (result, other) = abstract_in(ctx, result, key, target, bound, next)?;
+            let (telescope, bound, one) = abstract_telescope(ctx, telescope, sought, under, next)?;
+            let (result, other) = abstract_in(ctx, result, sought, bound, next)?;
             (one || other).then_some(Term::Pi(telescope, result, class))
         }
         Term::Lam(telescope, body) => {
-            let (telescope, bound, one) =
-                abstract_telescope(ctx, telescope, key, target, under, next)?;
-            let (body, other) = abstract_in(ctx, body, key, target, bound, next)?;
+            let (telescope, bound, one) = abstract_telescope(ctx, telescope, sought, under, next)?;
+            let (body, other) = abstract_in(ctx, body, sought, bound, next)?;
             (one || other).then_some(Term::Lam(telescope, body))
         }
         Term::TupleTy(telescope, class) => {
-            let (telescope, _, changed) =
-                abstract_telescope(ctx, telescope, key, target, under, next)?;
+            let (telescope, _, changed) = abstract_telescope(ctx, telescope, sought, under, next)?;
             changed.then_some(Term::TupleTy(telescope, class))
         }
         Term::Tuple(ty, fields) => {
-            let (ty, one) = abstract_in(ctx, ty, key, target, under, next)?;
-            let (fields, other) = abstract_terms(ctx, fields, key, target, under, next)?;
+            let (ty, one) = abstract_in(ctx, ty, sought, under, next)?;
+            let (fields, other) = abstract_terms(ctx, fields, sought, under, next)?;
             (one || other).then_some(Term::Tuple(ty, fields))
         }
         Term::Let(id) => {
             let Some(data) = ctx.cx().store().let_data(id) else {
                 return Err(ElabError::Core(CoreError::BadId));
             };
-            let (ty, one) = abstract_in(ctx, data.ty, key, target, under, next)?;
-            let (value, two) = abstract_in(ctx, data.value, key, target, under, next)?;
-            let (body, three) =
-                abstract_in(ctx, data.body, key, target, under.saturating_add(1), next)?;
+            let (ty, one) = abstract_in(ctx, data.ty, sought, under, next)?;
+            let (value, two) = abstract_in(ctx, data.value, sought, under, next)?;
+            let (body, three) = abstract_in(ctx, data.body, sought, under.saturating_add(1), next)?;
             if one || two || three {
                 let made = ctx.cx_mut().store_mut().add_let(LetData {
                     ty,
@@ -596,6 +632,7 @@ fn abstract_in(
                 None
             }
         }
+        Term::Match(id) => abstract_match(ctx, id, sought, under, next)?.map(Term::Match),
         _ => None,
     };
     match made {
@@ -608,8 +645,7 @@ fn abstract_in(
 fn abstract_terms(
     ctx: &mut Ctx,
     range: TermRange<TermId>,
-    key: Key,
-    target: &Value,
+    sought: &Sought<'_>,
     under: u32,
     rec: u32,
 ) -> Elab<(TermRange<TermId>, bool)> {
@@ -617,7 +653,7 @@ fn abstract_terms(
     let mut made = Vec::with_capacity(written.len());
     let mut changed = false;
     for term in written {
-        let (term, one) = abstract_in(ctx, term, key, target, under, rec)?;
+        let (term, one) = abstract_in(ctx, term, sought, under, rec)?;
         changed |= one;
         made.push(term);
     }
@@ -633,8 +669,7 @@ fn abstract_terms(
 fn abstract_telescope(
     ctx: &mut Ctx,
     telescope: TelescopeId,
-    key: Key,
-    target: &Value,
+    sought: &Sought<'_>,
     under: u32,
     rec: u32,
 ) -> Elab<(TelescopeId, u32, bool)> {
@@ -650,10 +685,10 @@ fn abstract_telescope(
     let mut changed = false;
     let mut here = under;
     for binder in written {
-        let (ty, one) = abstract_in(ctx, binder.ty, key, target, here, rec)?;
+        let (ty, one) = abstract_in(ctx, binder.ty, sought, here, rec)?;
         let default = match binder.default {
             Some(default) => {
-                let (default, other) = abstract_in(ctx, default, key, target, here, rec)?;
+                let (default, other) = abstract_in(ctx, default, sought, here, rec)?;
                 changed |= other;
                 Some(default)
             }
@@ -671,6 +706,98 @@ fn abstract_telescope(
         return Ok((telescope, here, false));
     }
     Ok((ctx.cx_mut().store_mut().add_telescope(&made), here, true))
+}
+
+/// [`abstract_in`] on a `match`: its scrutinee, its motive under its binder,
+/// each branch's hypotheses under its fields and its body under both, and
+/// the catch-all. A `match` on the scrutinee becomes one on the local that
+/// stands for it, and the hypothesis of each branch, which speaks of the
+/// scrutinee, speaks of that local (`lang.md` 2.6). `None` where nothing
+/// was replaced.
+fn abstract_match(
+    ctx: &mut Ctx,
+    id: MatchId,
+    sought: &Sought<'_>,
+    under: u32,
+    rec: u32,
+) -> Elab<Option<MatchId>> {
+    let Some(data) = ctx.cx().store().match_data(id) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let (scrutinee, mut changed) = abstract_in(ctx, data.scrutinee, sought, under, rec)?;
+    let (motive, one) = abstract_in(ctx, data.motive, sought, under.saturating_add(1), rec)?;
+    changed |= one;
+    let written = ctx.cx().store().branches(data.branches).to_vec();
+    let mut branches = Vec::with_capacity(written.len());
+    for branch in written {
+        let fields =
+            lus_core::children::branch_fields(ctx.cx().store(), ctx.cx().signature(), &branch)?;
+        let (hypotheses, bound, one) = abstract_telescope(
+            ctx,
+            branch.hypotheses,
+            sought,
+            under.saturating_add(fields),
+            rec,
+        )?;
+        let (body, other) = abstract_in(ctx, branch.body, sought, bound, rec)?;
+        changed |= one || other;
+        branches.push(BranchData {
+            hypotheses,
+            body,
+            ..branch
+        });
+    }
+    let default = match data.default {
+        Some(default) => {
+            let (default, one) = abstract_in(ctx, default, sought, under, rec)?;
+            changed |= one;
+            Some(default)
+        }
+        None => None,
+    };
+    if !changed {
+        return Ok(None);
+    }
+    let branches = ctx.cx_mut().store_mut().add_branches(&branches);
+    Ok(Some(ctx.cx_mut().store_mut().add_match(MatchData {
+        scrutinee,
+        motive,
+        branches,
+        default,
+        ..data
+    })))
+}
+
+/// `value` with every place that is `target` read as the local at `level`,
+/// where the checker stands: the walk of a motive (`lang.md` 2.6), with a
+/// binding the checker made for the scrutinee in place of the motive's
+/// binder. `None` where `value` does not mention `target`.
+pub(crate) fn read_as_local(
+    ctx: &mut Ctx,
+    value: &Value,
+    target: &Value,
+    level: Lvl,
+) -> Elab<Option<Value>> {
+    let depth = ctx.depth();
+    let Some(stands_for) = level.to_index(depth) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let written = ctx.quote(value)?;
+    let target_term = quote(ctx.cx_mut(), depth, target, QuoteMode::Folded)?;
+    let Some(key) = key_of(ctx, target_term, 0) else {
+        return Ok(None);
+    };
+    let sought = Sought {
+        key,
+        target,
+        stands_for: stands_for.0,
+        through_definitions: true,
+    };
+    let (read, changed) = abstract_in(ctx, written, &sought, 0, 0)?;
+    if !changed {
+        return Ok(None);
+    }
+    Ok(Some(ctx.eval(read)?))
 }
 
 /// Whether a subterm of the motive, under `under` binders of its own, is the
@@ -1789,6 +1916,20 @@ pub(crate) fn checker_branch<T>(
     at: Origin,
     inside: &mut dyn FnMut(&mut Ctx) -> Elab<T>,
 ) -> Elab<Option<CheckerBranch<T>>> {
+    checker_branch_of(ctx, (level, &Value::var(level)), ctor, at, inside)
+}
+
+/// The same branch on the local at `level` that the checker bound to
+/// `value` with no name, as a `match` binds a scrutinee that is no name
+/// (`lang.md` 2.6): the hypothesis of the branch speaks of `value`, which
+/// is what the core owes there.
+pub(crate) fn checker_branch_of<T>(
+    ctx: &mut Ctx,
+    (level, value): (Lvl, &Value),
+    ctor: CtorId,
+    at: Origin,
+    inside: &mut dyn FnMut(&mut Ctx) -> Elab<T>,
+) -> Elab<Option<CheckerBranch<T>>> {
     let Some(local) = ctx.local_at(level).cloned() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -1843,7 +1984,7 @@ pub(crate) fn checker_branch<T>(
                 }
                 vec![Owed {
                     ty: ty.clone(),
-                    left: Value::var(level),
+                    left: value.clone(),
                     right: applied,
                 }]
             }

@@ -439,7 +439,13 @@ position that runs or is tracked is reported at the mention (LUS4002).
    included: the mark says that it is used once. A
    definition is an **action** when its type is such a type, or when its
    body mentions an action where it runs or binds a local with an address
-   (section 2.10). A mention is enough, a call is not needed:
+   (section 2.10). A call where it runs through a function value of such a
+   type, a parameter or a field of a key, is a mention of an action, as a
+   call of an action by its name is: with `take` of a type that takes a
+   value used once, `via = function (ops: const Ops(id), n: u64) -> … {
+   ops.take(n) }` is an action, as the same body with a global name in
+   place of `ops.take` is. A call through a function value held at `0` is
+   no such mention: nothing there runs. A mention is enough, a call is not needed:
    `twice(f = boxed, n = a)` hands `boxed` to `twice`, which calls it, as
    `apply(spin)` hands on what may not end (section 2.8). A mention runs
    unless it stands in an erased position (section 1.1): a type, an
@@ -1840,7 +1846,10 @@ later `match` on the same scrutinee reads it back. Where every branch left
 the cell full, the content is `.Init` of the `match` of the values they left,
 so the cell is known to be full after it. Where the scrutinee is
 not a variable, nothing after the `match` names it: the content is an erased
-field of the value of the branch, which the type of the access names. A
+field of the value of the branch, which the type of the access names. Where
+every branch left the cell full, that field is the value they left, and the
+content is `.Init` of it, so the cell is known to be full after the `match`
+here too. A
 content that names what only a branch has does not leave it: "give it in the
 value of the branch" (LUS4023). A local that the branches rebind has, after
 the `match`, the value they agree on, or the `match` of the scrutinee over
@@ -4429,6 +4438,29 @@ addresses, so every call through it is direct (section 4.7). A default on a key
 is closed by its rule (section 2.3) and is allowed. `0` on a key is an error
 (LUS2018): a key is erased at the call already.
 
+**What is chosen at compile time belongs to a definition.** A key, a result
+written `const U`, and a `Type` binder or a binder of a family of types of a
+function that runs are chosen where the function is compiled, and a
+definition is what is compiled once per choice. Each stands on the first
+binders a definition at the top level or a declared function opens, or on its
+result. On a lambda or a local function, or on a function a definition gives
+back, it is an error (LUS2018): such a function is written at the top level.
+The function the checker makes of a body whose measure it infers (sections
+2.8 and 2.14) is that definition again: the body is its call, given every
+binder of the definition unchanged, and each of its own calls passes them on
+unchanged (LUS6004), so it chooses what the definition chose.
+A result `const U` is written only on the type of such a definition, since a
+function value is never run by the checker: on any other function type it is
+LUS2018 where it is written. A function type with a key or a `Type` or family
+binder may be written, but no value of it is in the
+program: a value of it is held at `0`, or is a key or a field of a key, and
+every call through it is then direct (section 4.7), as through
+`A: const Allocator(id)`. A binder or a result in the program of a type that
+holds such a function type, itself or in a field at any depth, is LUS2018. A
+call through a function value has no definition to copy, so nothing could
+choose. In a function the checker runs, a binder written `const T` is a
+binder of that function and no key.
+
 A definition has one body per distinct value of its keys reached from `main`,
 as per `Type` argument, and that is code size: a key that takes many values is
 an input, not a key. A self call, or a call inside the cycle of forward
@@ -4514,11 +4546,9 @@ entry = table.ref;                      // the address of the table in static da
 ```
 
 `const e` still calls any function in the checker, once, where the program
-asks. A function with a `const` result is one that only the checker runs.
-A local function written with a `const` result is one too: each call of it
-runs in the checker, by the rules above, and its binding is no action,
-whatever its body does, since the body runs only there. A variable of the
-program that it captures stops the call there (LUS2029). A
+asks. A function with a `const` result is one that only the checker runs,
+and it is a definition at the top level or a declared function: a lambda or
+a local function with a `const` result is an error (LUS2018). A
 function whose result is a type is the checker's already (section 2.5), and its
 body may use the checker's memory the same way.
 
@@ -4900,7 +4930,9 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   `_` of a lemma bound one line before. That hole is decided then, where the
   goal needs it, when its expected type holds no unknown: it is decided under
   the hypotheses in scope where it stands, so the answer is the one it has
-  last. When it fails, the error is its own, at the `_`. A hole in a `type`
+  last. So is a hole of the program in an address the search compares, such
+  as the proof given to a call that a `match` in the address is on (section
+  4.6). When it fails, the error is its own, at the `_`. A hole in a `type`
   written in a block is decided at the end of that `type`: what it reads is
   a parameter of the former, which is closed (section 2.4).
 
@@ -5354,6 +5386,10 @@ reading amounts to, with the lemmas of the prelude:
   value is where `U` holds no array; `append(a, b)`, both; `replicate(k, c)`,
   the cell `c`; `take(k, a)` and `drop(k, a)`, the list `a`; `update(a, i,
   c)`, the list `a` and the cell `c`. A cell `.Uninit` fails it;
+- `nth(items, i, in_bounds)`, the element of a list at an index that may not
+  be known, is filled when every value of `items` is, read as `contents(items)`
+  is read. It is the value a read of `c[i]` reaches, with `c` an array of
+  arrays and `i` not known;
 - at a tuple type and at a `type`, a value written out is read field by
   field, each field in the program at its type;
 - at `Unaligned(U)`, `pack(x)` is read at `U`;
@@ -5369,7 +5405,8 @@ reading amounts to, with the lemmas of the prelude:
 Each form of a list of cells is a lemma, proved in the prelude over
 `FilledCells(U, cells)`, which `Filled` of an `Array(U, n)` computes to:
 `filled_cons`, `filled_append`, `filled_contents` with `Solid(U)`,
-`filled_replicate`, `filled_take`, `filled_drop` and `filled_update`. A
+`filled_replicate`, `filled_take`, `filled_drop` and `filled_update`, and
+`filled_nth` of an element, from `FilledCells(U, contents(items))`. A
 value written out is the tuple of the proofs of its fields with bytes. The
 proof is a term, and the kernel types it against the goal.
 
@@ -5417,6 +5454,8 @@ closure over the `Eq` hypotheses in scope. They come from where the ones of 3.1
 do: erased variables, the facts `_` kept, erased fields of records in scope,
 equations left by operators, the facts the checker states of the tokens in
 scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
+A lemma is no hypothesis: what it states is one only where the program calls
+it, and the closure instantiates no lemma on the terms of the goal.
 
 - Both sides and every hypothesis are first brought to normal form by
   computation. Computation includes the externs of `machine.lus` on literals
@@ -7014,13 +7053,25 @@ argument of the found binder, `nodes = .Cons` (section 2.3).
 **An address that is a `match`.** A request whose address is stuck on the
 scrutinee of a `match` is answered under each constructor of the scrutinee.
 So is a request whose address an equation in scope ties to such an address,
-and one that a token in scope at such an address would answer. The
-scrutinee is a local that nothing defined: a parameter, a field that a
-pattern bound, a field of a result taken apart. In each case the scrutinee
-is its constructor, as in a branch (section 2.6), and the search runs there
-as above: by conversion, then by 3.2 and 3.1. A token that a case proves at
-the address asked is cast to it. A case whose address is still stuck is
-answered under each constructor of the next scrutinee.
+and one that a token in scope at such an address would answer. In each case
+the scrutinee is its constructor, as in a branch (section 2.6), and the
+search runs there as above: by conversion, then by 3.2 and 3.1. A token that
+a case proves at the address asked is cast to it. A case whose address is
+still stuck is answered under each constructor of the next scrutinee.
+
+A scrutinee that is a local nothing defined, a parameter, a field that a
+pattern bound or a field of a result taken apart, is split on as it is. Any
+other scrutinee, a call or a name with a value, is first a binding with no
+name, as the scrutinee of a `match` the program writes is (section 2.6),
+and each case defines that binding. A case reads the address asked and the
+types of the tokens in scope with the binding where they name the
+scrutinee. A token whose type names the scrutinee is cast to its type read
+so, along the hypothesis of the branch, `Eq(e, .C(fields))`. An equation in
+scope that ties an address to a `match` on such a scrutinee names the
+scrutinee, and no case defines it, so the cases read the address it is tied
+to in its place: for the address asked, and the request asked again then
+finds the token by 3.2 along the equation; and for the address of a token
+in scope, which the token is cast to by 3.2 first.
 
 What the cases find is taken apart in front of the statement by a `match` on
 the scrutinee, written by the checker as a cut is. Each branch gives every
@@ -7031,13 +7082,15 @@ share with the `match` of the scrutinee at each argument that differs. So an
 address, a content or a part that differs by case is such a `match`, and 3.1
 reads it as an atom. A content that is `.Init` in every case is `.Init` of
 the `match` of the values, so the cell is known to be full. A later `match`
-on the same scrutinee reduces each of them. The request asked again finds
-the token there.
+on the same local reduces each of them. The request asked again finds the
+token there.
 
-The compiler does not take apart a `match` on anything else, a call or a
-name with a value, which a branch learns nothing of (LUS9001): the program
-writes the `match` around the statement. A request stuck on more than eight
-scrutinees is refused as a limit of the compiler, not of the language
+A scrutinee that names an unknown the statement has not solved where the
+request is asked is not taken apart (LUS9001). Nor is one that holds a
+function whose body binds a value and that no local in scope holds
+(LUS9001): a statement before that binds the call to a name is the way
+through. A request stuck on more than
+eight scrutinees is refused as a limit of the compiler, not of the language
 (LUS9006).
 
 ```
@@ -9623,7 +9676,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
 | LUS2016 | an operator cannot be used here | The reason: a type or an erased argument has no statement to put the operator in front of. A type speaks of numbers through `nat`, `int` and the functions of `Nat` and of `Int`. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `0 Type`, `tracked Type`, `1 Type` or `* Type`. |
-| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `* Heap` and `1 Heap` do not fit, `tracked Heap`, `* u64` and `0 Nat` say nothing, `tracked u64` says "write `0 u64`", `Option(0 Thread(R))` stands inside a larger type. So are `1 function` and `* function`, `0 function` on a function that its result erases already, a binder of a type known to be used once in a `0 function` that does not write `0`, `0` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `const` on a value form, on a term of class `0`, a proof or a `Nat`, or inside `const`, `0` on a key, and the type `const T` anywhere but at the head of the type of a binder or of a result. The type `const T` on a key and at the head of a result stands on a type of any class: `-> const Unit` is no error (section 2.15). |
+| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `* Heap` and `1 Heap` do not fit, `tracked Heap`, `* u64` and `0 Nat` say nothing, `tracked u64` says "write `0 u64`", `Option(0 Thread(R))` stands inside a larger type. So are `1 function` and `* function`, `0 function` on a function that its result erases already, a binder of a type known to be used once in a `0 function` that does not write `0`, `0` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `const` on a value form, on a term of class `0`, a proof or a `Nat`, or inside `const`, `0` on a key, the type `const T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `const U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `const T` on a key and at the head of a result stands on a type of any class: `-> const Unit` is no error (section 2.15). |
 | LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: * Type` given a type that is not `*`, a `T: 1 Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `1` whose type at the call is not in the program: "`x` is written `1`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). |
 | LUS2020 | an entry is not written as the callee asks | The entry and the rule: "missing `name = ...`", "`base` comes before `len`", "`T` is erased; write it after `cap`", "write `name`", "leave it out", "write `.Yes`", "`new` takes its arguments by name: write `cap = 16`", "`le_trans` takes its arguments by position". An entry that a call gives twice: "write it once". |
 | LUS2021 | a hole in a runtime position | The hole, and the value unification gives: "write `head` here". A hole stands in an erased position only. A token is never a hole: the search finds it, or the call names it. |

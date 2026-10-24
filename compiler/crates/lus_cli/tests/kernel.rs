@@ -134,14 +134,9 @@ fn ladder_step(step: &Path) -> Run {
     }
 }
 
-/// The cases of `holes/ok` the checker does not accept yet, each with what
-/// it waits for. The test asserts that the checker still refuses each, so a
-/// case that starts checking is seen here.
-const WAITS: &[(&str, &str)] = &[];
-
 /// Every run of the corpus: the library with the examples, then each program
-/// on its own, each with whether it waits (an entry of [`WAITS`]).
-fn corpus() -> Vec<(Run, bool)> {
+/// on its own.
+fn corpus() -> Vec<Run> {
     let repo = lus_testkit::repo_root();
     let tests = repo.join("compiler").join("tests");
     let std = repo.join("std");
@@ -153,31 +148,25 @@ fn corpus() -> Vec<(Run, bool)> {
         std: std.clone(),
         inputs: vec![path],
     };
-    let mut runs = vec![(
-        Run {
-            name: "std+examples".to_string(),
-            std: std.clone(),
-            inputs: vec![repo.join("std"), repo.join("examples")],
-        },
-        false,
-    )];
+    let mut runs = vec![Run {
+        name: "std+examples".to_string(),
+        std: std.clone(),
+        inputs: vec![repo.join("std"), repo.join("examples")],
+    }];
     runs.extend(
         each(&tests.join("build"), "main.lus")
             .into_iter()
-            .map(|path| (alone(path), false)),
+            .map(alone),
     );
-    for path in each(&tests.join("holes").join("ok"), "main.lus") {
-        let case = path
-            .parent()
-            .and_then(Path::file_name)
-            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-        let waits = WAITS.iter().any(|(name, _)| *name == case);
-        runs.push((alone(path), waits));
-    }
+    runs.extend(
+        each(&tests.join("holes").join("ok"), "main.lus")
+            .into_iter()
+            .map(alone),
+    );
     runs.extend(
         sources(&tests.join("elab").join("ladder"))
             .iter()
-            .map(|step| (ladder_step(step), false)),
+            .map(|step| ladder_step(step)),
     );
     runs
 }
@@ -189,27 +178,16 @@ fn the_kernel_refuses_nothing_the_checker_accepts() {
     assert!(runs.len() > 60, "the corpus is {} runs", runs.len());
 }
 
-/// The kernel refuses nothing of one run the checker accepts, and the
-/// checker refuses a run that waits.
-fn refuses_nothing_the_checker_accepts((run, waits): (Run, bool)) {
+/// The checker accepts one run, and the kernel refuses nothing of it.
+fn refuses_nothing_the_checker_accepts(run: Run) {
     let mut all: Vec<Refused> = Vec::new();
-    lus_testkit::with_big_stack(|| match (refusals(&run), waits) {
-        (Ok(found), false) => all.extend(found),
-        (Err(_), true) => {}
-        (Ok(_), true) => panic!("{:?} checks now: take it out of WAITS", run.inputs),
-        (Err(errors), false) => panic!("{:?}:\n{}", run.inputs, errors.join("\n")),
+    lus_testkit::with_big_stack(|| match refusals(&run) {
+        Ok(found) => all.extend(found),
+        Err(errors) => panic!("{:?}:\n{}", run.inputs, errors.join("\n")),
     });
     all.sort();
     all.dedup();
     assert!(all.is_empty(), "the kernel refuses {all:?}");
-}
-
-fn every_case_that_waits_is_a_case_of_holes_ok() {
-    let tests = lus_testkit::repo_root().join("compiler").join("tests");
-    for (case, _) in WAITS {
-        let path = tests.join("holes").join("ok").join(case).join("main.lus");
-        assert!(path.is_file(), "{case} is in WAITS and is no case");
-    }
 }
 
 /// The milliseconds of one lap of `--timings`.
@@ -1723,10 +1701,6 @@ fn main() {
             the_kernel_refuses_nothing_the_checker_accepts,
         ),
         support::plain(
-            "every_case_that_waits_is_a_case_of_holes_ok",
-            every_case_that_waits_is_a_case_of_holes_ok,
-        ),
-        support::plain(
             "the_kernel_has_a_lap_of_its_own_and_the_library_checks_within_its_budget",
             the_kernel_has_a_lap_of_its_own_and_the_library_checks_within_its_budget,
         ),
@@ -1945,7 +1919,7 @@ fn main() {
     ];
     let runs = corpus()
         .into_iter()
-        .map(|(run, waits)| (run.name.clone(), (run, waits)))
+        .map(|run| (run.name.clone(), run))
         .collect();
     trials.extend(support::each(
         "the_kernel_refuses_nothing_the_checker_accepts",
