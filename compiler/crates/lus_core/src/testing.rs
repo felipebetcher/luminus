@@ -684,7 +684,8 @@ impl Builder {
             .and_then(|(module, name)| crate::library::Known::of(module, name));
         if let Some(known) = known {
             self.signature
-                .set_known(known, crate::library::Found::Global(id));
+                .builtins_mut()
+                .set(known, crate::library::Found::Global(id));
         }
     }
 
@@ -1853,11 +1854,15 @@ impl Cells {
             b,
             u64: u64_id,
             u64_ty,
-            integer: known.integer.expect(missing),
-            sign: known.sign.expect(missing),
-            signs: [known.unsigned, known.signed].map(|ctor| ctor.expect(missing)),
-            width: known.width.expect(missing),
-            widths: known.widths.map(|ctor| ctor.expect(missing)),
+            integer: known.global(Known::MachineInteger).expect(missing),
+            sign: known.type_con(Known::MachineSign).expect(missing),
+            signs: [
+                known.ctor(Known::MachineSignCtorUnsigned),
+                known.ctor(Known::MachineSignCtorSigned),
+            ]
+            .map(|ctor| ctor.expect(missing)),
+            width: known.type_con(Known::MachineWidth).expect(missing),
+            widths: known.ctors(Known::WIDTHS).map(|ctor| ctor.expect(missing)),
             str_ty,
             part_ty,
             unit,

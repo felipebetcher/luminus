@@ -889,7 +889,7 @@ pub flip = function (b: Bit) -> Bit {
         with_the_library(|signature| {
             let missing: Vec<_> = lus_core::library::Known::ALL
                 .iter()
-                .filter(|known| signature.known(**known).is_none())
+                .filter(|known| signature.builtins().found(**known).is_none())
                 .map(|known| format!("{}.{}", known.module(), known.name()))
                 .collect();
             assert!(missing.is_empty(), "std/ declares none of {missing:?}");
@@ -901,7 +901,8 @@ pub flip = function (b: Bit) -> Bit {
         with_the_library(|signature| {
             for (known, row) in lus_backend::lower::externs::Row::table() {
                 let kind = signature
-                    .known_global(known)
+                    .builtins()
+                    .global(known)
                     .and_then(|id| signature.global(id))
                     .map(|decl| decl.kind);
                 assert_eq!(

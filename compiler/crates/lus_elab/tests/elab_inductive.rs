@@ -15,6 +15,7 @@ mod elab_lib;
 use std::path::PathBuf;
 
 use lus_core::ids::TypeConId;
+use lus_core::library::Known;
 use lus_diag::diagnostic::Diagnostic;
 use lus_elab::{dump, top};
 
@@ -909,13 +910,16 @@ fn the_builtin_types_and_constructors_are_read_by_the_names_of_the_prelude() {
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
     let known = *run.ctx().cx().signature().builtins();
     for (name, set) in [
-        ("zero", known.zero.is_some()),
-        ("succ", known.succ.is_some()),
-        ("acc", known.acc.is_some()),
-        ("content", known.content.is_some()),
-        ("uninit", known.uninit.is_some()),
-        ("init", known.init.is_some()),
-        ("unit", known.unit.is_some()),
+        ("zero", known.ctor(Known::PreludeNatCtorZero).is_some()),
+        ("succ", known.ctor(Known::PreludeNatCtorSucc).is_some()),
+        ("acc", known.ctor(Known::PreludeAccCtorAcc).is_some()),
+        ("content", known.type_con(Known::PreludeContent).is_some()),
+        (
+            "uninit",
+            known.ctor(Known::PreludeContentCtorUninit).is_some(),
+        ),
+        ("init", known.ctor(Known::PreludeContentCtorInit).is_some()),
+        ("unit", known.type_con(Known::PreludeUnit).is_some()),
     ] {
         assert!(set, "{name}");
     }

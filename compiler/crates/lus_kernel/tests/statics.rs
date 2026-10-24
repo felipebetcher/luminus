@@ -295,7 +295,7 @@ fn a_call_of_static_in_a_body_is_refused() {
         let cell = cell_of(signature, find("counter"));
         let maker = signature
             .builtins()
-            .static_cell
+            .global(Known::MemoryStatic)
             .expect("the library declares `static`");
         let head = store.add(Term::Global(maker), Origin::CHECKER);
         let args = store.add_terms(&[cell.ty, cell.value]);

@@ -336,7 +336,11 @@ impl<'f> Walk<'f> {
                 if held == Held::AtZero && class::class_of(kernel, cx, normal)? == Class4::Tracked {
                     return Ok(Some(true));
                 }
-                let named = kernel.signature.known_of(id).and_then(objective::by_name);
+                let named = kernel
+                    .signature
+                    .builtins()
+                    .known_of(id)
+                    .and_then(objective::by_name);
                 if let Some(answer) = named {
                     return Ok(Some(answer));
                 }
