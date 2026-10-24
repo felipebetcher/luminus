@@ -3,14 +3,15 @@
 //! `held` of the prelude proves `Filled` of it (`lang.md` 3.1). A local that
 //! is closed, as the parameter of an erased function is, holds a list of
 //! contents nothing is known of. A top-level constant is in hand by its
-//! name, and a top-level definition of class `0` is not. Each judgment on a
-//! local is asked under that one local.
+//! name, and a top-level definition of class `0` is not. A call that is a
+//! term is in hand where a global that runs is given values. Each judgment
+//! on a local is asked under that one local.
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{GlobalId, TermId, TypeConId};
+use lus_core::ids::{GlobalId, Mark, TermId, TypeConId};
 use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{SortClass, Unfold};
+use lus_core::term::{PiClass, SortClass, Unfold};
 use lus_core::testing::Memory;
 use lus_kernel::eval::eval;
 use lus_kernel::typing::{Closedness, Context, Local};
@@ -190,4 +191,185 @@ fn a_top_level_definition_of_class_zero_is_not_filled() {
         Fx::constant_filled(SortClass::Zero, false),
         Err(Why::Evidence)
     );
+}
+
+/// How `f` of `held(Array(Byte, 8), f(..))` is declared, an `extern` in
+/// each case but `Local`.
+#[derive(Clone, Copy)]
+enum Callee {
+    /// `function (x: Array(Byte, 8)) -> Array(Byte, 8)`.
+    Runs,
+    /// The same, written `0 function`.
+    Erased,
+    /// The same, written `tracked function`.
+    Tracked,
+    /// `function (x: 0 Array(Byte, 8)) -> Array(Byte, 8)`.
+    ZeroBinder,
+    /// `function (T: Type, x: T) -> T`, at `Array(Byte, 8)`.
+    Unknown,
+    /// `function (T: * Type, x: T) -> T`, at `Array(Byte, 8)`.
+    Generic,
+    /// `function (x: Array(Byte, 8), k: Integer) -> Array(Byte, 8)`, given
+    /// `k`, which is closed.
+    Integer,
+    /// `function (x: Array(Byte, 8)) -> (a: Array(Byte, 8), k: Integer)`,
+    /// read at its field `a`.
+    Field,
+    /// A local `f: 0 function (x: Array(Byte, 8)) -> Array(Byte, 8)`, whose
+    /// call is a term.
+    Local,
+}
+
+impl Fx {
+    /// What the kernel says of `held(Array(Byte, 8), f(.., x))` as a proof of
+    /// `Filled`, under `[f, x, k]`: `f` the local of [`Callee::Local`], `x`
+    /// in hand where `in_hand` holds and closed otherwise, and `k: Integer`
+    /// closed.
+    fn call_filled(callee: Callee, in_hand: bool) -> Result<(), Why> {
+        let mut fx = Fx::new();
+        let word = fx.word;
+        let b = &mut fx.m.b;
+        let many = b.sort_of(SortClass::Many);
+        let integer = b.declare_global(
+            "Integer",
+            many,
+            None,
+            Unfold::Transparent,
+            GlobalKind::Extern,
+        );
+        b.signature
+            .builtins_mut()
+            .set(Known::MachineInteger, Found::Global(integer));
+        let integer = b.global(integer);
+        let x = b.binder(Mark::Many, "x", word);
+        let erased = b.pi_of(&[x], word, PiClass::Zero);
+        let ty = match callee {
+            Callee::Runs | Callee::Local => b.pi(&[x], word),
+            Callee::Erased => erased,
+            Callee::Tracked => b.tracked_pi(&[x], word),
+            Callee::ZeroBinder => {
+                let x = b.erased("x", word);
+                b.pi(&[x], word)
+            }
+            Callee::Unknown | Callee::Generic => {
+                let sort = match callee {
+                    Callee::Unknown => b.sort(),
+                    _ => b.sort_of(SortClass::Many),
+                };
+                let t = b.erased("T", sort);
+                let of = b.var(0);
+                let x = b.binder(Mark::Many, "x", of);
+                let result = b.var(1);
+                b.pi(&[t, x], result)
+            }
+            Callee::Integer => {
+                let k = b.binder(Mark::Many, "k", integer);
+                b.pi(&[x, k], word)
+            }
+            Callee::Field => {
+                let a = b.binder(Mark::Many, "a", word);
+                let k = b.binder(Mark::Many, "k", integer);
+                let pair = b.tuple_ty(&[a, k]);
+                b.pi(&[x], pair)
+            }
+        };
+        let f = b.declare_global("f", ty, None, Unfold::Transparent, GlobalKind::Extern);
+        // Under [f, x, k].
+        let head = match callee {
+            Callee::Local => b.var(2),
+            _ => b.global(f),
+        };
+        let (x, k) = (b.var(1), b.var(0));
+        let args = match callee {
+            Callee::Unknown | Callee::Generic => vec![word, x],
+            Callee::Integer => vec![x, k],
+            _ => vec![x],
+        };
+        let mut call = b.app(head, &args);
+        if let Callee::Field = callee {
+            call = b.proj(call, 0, "a");
+        }
+        let held = b.global(fx.held);
+        let proof = b.app(held, &[word, call]);
+        let info = fx.info();
+        let mut kernel = Kernel::new(&fx.m.b.store, &fx.m.b.signature, &info);
+        let mut locals = Vec::new();
+        for (ty, closedness) in [
+            (erased, Closedness::ByType),
+            (
+                word,
+                if in_hand {
+                    Closedness::ByType
+                } else {
+                    Closedness::Closed
+                },
+            ),
+            (integer, Closedness::Closed),
+        ] {
+            locals.push((
+                eval(&mut kernel, &Env::new(), ty).expect("a type"),
+                closedness,
+            ));
+        }
+        let mut cx = Context::new();
+        for (ty, closedness) in locals {
+            cx = cx.push_as(
+                Local {
+                    ty,
+                    definition: None,
+                },
+                closedness,
+            );
+        }
+        lus_kernel::typing::type_of(&mut kernel, &cx, proof)
+            .map(|_| ())
+            .map_err(|refusal| refusal.why)
+    }
+}
+
+/// A function that runs, given values, gives values (`lang.md` 2.10): its
+/// call is in hand, and `held` proves `Filled` of it.
+#[test]
+fn a_call_of_a_function_that_runs_given_values_is_filled() {
+    assert_eq!(Fx::call_filled(Callee::Runs, true), Ok(()));
+    assert_eq!(Fx::call_filled(Callee::Generic, true), Ok(()));
+}
+
+/// A field in the program of such a call is in hand, as a field of a name
+/// is.
+#[test]
+fn a_field_of_a_call_given_values_is_filled() {
+    assert_eq!(Fx::call_filled(Callee::Field, true), Ok(()));
+}
+
+/// An argument for a binder held at `0` is not looked at, and one of an
+/// integer type is given whatever it is.
+#[test]
+fn an_argument_at_zero_or_of_an_integer_type_is_not_asked_in_hand() {
+    assert_eq!(Fx::call_filled(Callee::ZeroBinder, false), Ok(()));
+    assert_eq!(Fx::call_filled(Callee::Integer, true), Ok(()));
+}
+
+/// An argument for a binder held in the program that is no value in hand
+/// makes the call none: `id(cells)` with `cells` held at `0`.
+#[test]
+fn a_call_given_a_value_not_in_hand_is_not_filled() {
+    assert_eq!(Fx::call_filled(Callee::Runs, false), Err(Why::Evidence));
+    assert_eq!(Fx::call_filled(Callee::Field, false), Err(Why::Evidence));
+}
+
+/// A `0` or a `tracked` function runs nothing, and a result declared of a
+/// class not known, as `absurd`'s and `cast`'s, is out though the call is
+/// at a type of class `*`.
+#[test]
+fn a_call_of_a_function_that_runs_nothing_or_of_no_known_class_is_not_filled() {
+    assert_eq!(Fx::call_filled(Callee::Erased, true), Err(Why::Evidence));
+    assert_eq!(Fx::call_filled(Callee::Tracked, true), Err(Why::Evidence));
+    assert_eq!(Fx::call_filled(Callee::Unknown, true), Err(Why::Evidence));
+}
+
+/// The callee is a global name: a call of a local function is none.
+#[test]
+fn a_call_of_a_local_function_is_not_filled() {
+    assert_eq!(Fx::call_filled(Callee::Local, true), Err(Why::Evidence));
 }
