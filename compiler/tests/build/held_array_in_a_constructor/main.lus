@@ -1,0 +1,59 @@
+// A type of several constructors one of which holds an array of more than
+// 4096 leaves is held whole in memory (lang.md 5): a value of it is the
+// address of a block, its tag first, then the fields of its constructor as
+// a struct of their own. The array is a field of that struct, so its cells
+// lie in one piece, in the order and at the offsets an array of its own
+// has, between a byte before it and a word of 32 bits after it. Making one
+// stores each field at its offset, and a `match` reads a field, or a cell
+// of the array, where it lies in the block.
+
+(Host, puts) = std.effects;
+
+Block = type {
+    Small(value: u32),
+    Large(first: u8, cells: Array(u64, 5000), last: u32),
+};
+
+large = function (seed: u64) -> Block {
+    .Large(first = 1, cells = [seed; 5000], last = 9)
+};
+
+small = function (value: u32) -> Block {
+    .Small(value)
+};
+
+// The cell at `index` of a large block, and the field of a small one.
+cell = function (block: Block, index: u64, inside: Lt(nat(index), 5000)) -> u64 {
+    match block {
+        .Small(value) {
+            (to) = convert(x = value, sign = .Unsigned, width = .W64);
+            to
+        }
+        .Large(cells) { cells[index] }
+    }
+};
+
+// The two fields around the array of a large block.
+around = function (block: Block) -> u64 {
+    match block {
+        .Small { 0 }
+        .Large(first, last) {
+            (to = low) = convert(x = first, sign = .Unsigned, width = .W64);
+            (to = high) = convert(x = last, sign = .Unsigned, width = .W64);
+            (sum) = add_wrap(a = low, b = high);
+            sum
+        }
+    }
+};
+
+main = function (host: Host) -> (host) {
+    inputs: Array(u64, 1) = [42];
+    seed = inputs[0];
+    sizes: Array(u32, 1) = [7];
+    seven = sizes[0];
+    big = large(seed);
+    match cell(block = big, index = 0) == 42 { .Yes { puts(text = "the first cell of the array is in the block"); } .No { puts(text = "the first cell is wrong"); } };
+    match cell(block = big, index = 4999) == 42 { .Yes { puts(text = "the last cell of the array is in the block"); } .No { puts(text = "the last cell is wrong"); } };
+    match around(block = big) == 10 { .Yes { puts(text = "the fields around the array keep their values"); } .No { puts(text = "a field around the array is wrong"); } };
+    match cell(block = small(value = seven), index = 0) == 7 { .Yes { puts(text = "a small block gives its field"); } .No { puts(text = "the small block is wrong"); } };
+};

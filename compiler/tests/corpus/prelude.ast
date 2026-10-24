@@ -2679,40 +2679,21 @@
                     (name n1))))
               (block
                 (tail
-                  (match
-                    (name smaller)
-                    (branch
-                      (ctor LeRefl)
-                      (block
-                        (tail
-                          (call
-                            (ctor Acc)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name lower))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (self_fn)
-                                        (arg
-                                          (name n1))
-                                        (arg
-                                          (name lower))))))))))))
-                    (branch
-                      (ctor LeStep
-                        (fields
-                          (field_pat
-                            (name rest))))
-                      (block
-                        (tail
-                          (call
-                            (self_fn)
-                            (arg
-                              (name n1))
-                            (arg
-                              (name rest))))))))))))))))
+                  (call
+                    (ctor Acc)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name lower))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name n1))
+                                (arg
+                                  (hole))))))))))))))))))
 (def (pub) wf_nat
   (function
     (binder n

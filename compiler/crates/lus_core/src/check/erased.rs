@@ -16,8 +16,8 @@
 //!
 //! A binder is declared used once when it is declared `1` or `tracked`. A
 //! binder of a type of class `1` or `tracked` in a `0 function` writes its
-//! `0`, which is LUS2018. A binder is declared used once by a class that is known: one
-//! whose type is a variable, whatever its sort, is not.
+//! `0`, which is LUS2018. A binder is declared used once by a class that is
+//! known: one whose type is a variable, whatever its sort, is not.
 //!
 //! A declaration exists at runtime unless its type is of class `0`. A
 //! declaration of a `0 function` produces no code: it may stand in runtime

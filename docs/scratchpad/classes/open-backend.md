@@ -87,9 +87,26 @@ trunk cbda8dc4:
   sites, LUS4030; the trunk merged in by loops, who resolved its own
   conflicts.
 
-**Next candidate.** Loops 3de62c0b (left.md:55: `mutex.lus` with tickets,
-`mutex_counter` with no abort). Loops builds the last site of :24 (a held
-array a constructor does not lay out in one piece) from this branch.
+**On the trunk since 978bff1e** (the second candidate, T4 green): all of
+the list above.
+
+**On the branch, T3 green (7977 tests) at the third candidate**, on the
+trunk b559b1ff:
+
+- Data's FOUND, both sides: 9c02f7f8 (core: `Array(T, 0)` has no size;
+  lang.md 5: a field of no size keeps its alignment) and f9c2c6a9 (the
+  lowering gives such a field an array of no element at its alignment, so
+  `(a: u8, rest: Array(u64, 0))` is 8 bytes at alignment 8, as in C); build
+  case `empty_array_field`. 2cd09e88 changes the unit test that said
+  `Array(u64, 0)` alone has a layout.
+- Loops 3de62c0b (left.md:55: `mutex.lus` with tickets, `mutex_counter`
+  with no abort) and 1cff6fcc: the last site of left.md:24 (a held array a
+  constructor does not lay out in one piece) is LUS9003, since a03a48d9 lays
+  a constructor out as a struct of its fields, with the build case
+  `held_array_in_a_constructor`; the revert of the fuel passed on whole,
+  which took 8 GB on one fixture.
+
+So no LUS9001 of the lowering is left.
 
 **Given to others.** left.md:27 (`.ref` of a key two levels deep) is
 data's (#390), with its :28. The LUS7001 after a loop that exits by `else`

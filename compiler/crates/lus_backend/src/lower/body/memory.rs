@@ -1274,12 +1274,15 @@ pub(in crate::lower) fn held_parts(
                         .get(first.saturating_add(place))
                         .is_some_and(|found| found.checked_sub(start) == Some(*offset))
                 });
+                // A constructor in memory is laid out as a struct of its
+                // fields, each with its own layout (`lang.md` 5,
+                // `layout.rs`), so a held array or record is in one piece
+                // there, at the offsets it has alone.
                 if !in_one_piece {
-                    return Err(LowerError::NotBuilt {
+                    return Err(internal(
                         origin,
-                        what: "a type of several constructors whose array of more than 4096 \
-                               leaves is not in one piece in its constructor",
-                    });
+                        "a held field not in one piece in its constructor",
+                    ));
                 }
             }
             let at = laid.payload_offset.saturating_add(start);
