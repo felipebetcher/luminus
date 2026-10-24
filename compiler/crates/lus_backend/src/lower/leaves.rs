@@ -80,11 +80,14 @@
 //! earlier field is answered and kept like any other.
 //!
 //! **Variants and structs** are kept by what they are made of: a variant by
-//! its former and the leaves of each constructor, so `Dec(Eq(u64, 1, 2))` and
-//! `Dec(Eq(u64, 3, 4))` are one variant, and a struct by its former, or
-//! `tuple`, and the layout of each field. A variant is named after its former
-//! when no constructor holds a leaf (`Dec`), and after its former and its
-//! leaves otherwise (`Option_i64`); a struct after its former. The names go
+//! its former and the leaves of each constructor, with the layout of each
+//! field where one is a struct, an array or at alignment 1, since memory
+//! lays a constructor out as a struct of its fields (`lang.md` 5). So
+//! `Dec(Eq(u64, 1, 2))` and `Dec(Eq(u64, 3, 4))` are one variant. A struct
+//! is kept by its former, or `tuple`, and the layout of each field. A
+//! variant is named after its former when no constructor holds a leaf
+//! (`Dec`), and after its former and its leaves otherwise (`Option_i64`); a
+//! struct after its former. The names go
 //! through the rewriting of `names.rs`, and a name that is taken gets `_1`,
 //! `_2`, and so on until it is free.
 
@@ -223,8 +226,9 @@ pub struct MemoryVariant {
 }
 
 /// A variant as it is kept: its former, then each constructor with its
-/// leaves.
-type VariantEntry = (TypeConId, Vec<(CtorId, Vec<Ty>)>);
+/// leaves and, when one of its fields is a struct, an array or at
+/// alignment 1, what each field holds in memory.
+type VariantEntry = (TypeConId, Vec<(CtorId, Vec<Ty>, Option<Vec<Lay>>)>);
 
 /// The constructors of a type of two constructors or more, each with its
 /// fields, and whether the type needs a tag (`lang.md` 3.3).
@@ -987,7 +991,7 @@ impl Leaves {
             for lay in &own {
                 self.memory_leaves(lay, &mut leaves, 0)?;
             }
-            found.push((ctor, leaves));
+            found.push((ctor, leaves, in_memory(&own)));
             lays.push(own);
         }
         let entry = (tagged, (former, found));
@@ -997,16 +1001,18 @@ impl Leaves {
         let base = rewrite(&former_text(ask, former)?);
         let mut defs = Vec::with_capacity(entry.1.1.len());
         let mut tags = Vec::with_capacity(entry.1.1.len());
-        for (ctor, leaves) in &entry.1.1 {
+        for (ctor, leaves, memory) in &entry.1.1 {
             let decl = ask.cx.signature().ctor(*ctor).ok_or(CoreError::BadId)?;
             let name = rewrite(&(ask.names)(decl.name));
             tags.push(CtorDef {
                 name: name.clone(),
                 fields: Vec::new(),
+                memory: None,
             });
             defs.push(CtorDef {
                 name,
                 fields: leaves.clone(),
+                memory: memory.clone(),
             });
         }
         let name = self.free_name(&format!("{base}_held"));
@@ -1061,14 +1067,14 @@ impl Leaves {
         &mut self,
         ask: &mut Ask<'_>,
         former: TypeConId,
-        ctors: Vec<(CtorId, Vec<Ty>)>,
+        ctors: Vec<(CtorId, Vec<Ty>, Option<Vec<Lay>>)>,
     ) -> Result<VariantId, LeafError> {
         let entry = (former, ctors);
         if let Some(id) = self.variants.get(&entry) {
             return Ok(*id);
         }
         let mut defs: Vec<CtorDef> = Vec::with_capacity(entry.1.len());
-        for (ctor, fields) in &entry.1 {
+        for (ctor, fields, memory) in &entry.1 {
             let decl = ask.cx.signature().ctor(*ctor).ok_or(CoreError::BadId)?;
             let base = rewrite(&(ask.names)(decl.name));
             let mut name = base.clone();
@@ -1080,10 +1086,11 @@ impl Leaves {
             defs.push(CtorDef {
                 name,
                 fields: fields.clone(),
+                memory: memory.clone(),
             });
         }
         let mut base = rewrite(&former_text(ask, former)?);
-        for (_, fields) in &entry.1 {
+        for (_, fields, _) in &entry.1 {
             for leaf in fields {
                 base.push('_');
                 base.push_str(&self.leaf_text(*leaf));
@@ -1271,7 +1278,13 @@ impl Answer for AskLeaves {
         let mut found = Vec::with_capacity(ctors.ctors.len());
         for (ctor, fields) in ctors.ctors {
             let members = table.members::<AskLeaves>(ask, depth, &fields)?;
-            found.push((ctor, members.into_iter().flatten().flatten().collect()));
+            let leaves = members.into_iter().flatten().flatten().collect();
+            // The variant is laid out in memory, in a cell, with each field
+            // as its own layout says (`lang.md` 5): a record keeps its
+            // padding there.
+            let lays = table.members::<AskLay>(ask, depth, &fields)?;
+            let lays: Vec<Lay> = lays.into_iter().flatten().collect();
+            found.push((ctor, leaves, in_memory(&lays)));
         }
         let id = table.make_variant(ask, former, found)?;
         Ok(vec![Ty::Variant(id)])
@@ -1591,6 +1604,14 @@ fn repeated<T: Clone>(
         found.extend_from_slice(&one);
     }
     Ok(found)
+}
+
+/// What the fields of a constructor hold in memory, when one of them is a
+/// struct, an array or at alignment 1, and `None` when each is its one
+/// leaf: the variant then lays the leaves out itself.
+fn in_memory(lays: &[Lay]) -> Option<Vec<Lay>> {
+    let leaves_only = lays.iter().all(|lay| matches!(lay, Lay::Leaf(_)));
+    (!leaves_only).then(|| lays.to_vec())
 }
 
 /// Whether a record of this many leaves is past what a value lists, and so

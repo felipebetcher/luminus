@@ -937,6 +937,7 @@ mod tests {
                     CtorDef {
                         name: "some".to_string(),
                         fields: vec![Ty::I64],
+                        memory: None,
                     },
                     bare("none"),
                 ],
@@ -948,10 +949,12 @@ mod tests {
                     CtorDef {
                         name: "word".to_string(),
                         fields: vec![Ty::I64],
+                        memory: None,
                     },
                     CtorDef {
                         name: "address".to_string(),
                         fields: vec![Ty::Ptr],
+                        memory: None,
                     },
                 ],
                 untagged: false,
@@ -962,10 +965,12 @@ mod tests {
                     CtorDef {
                         name: "address".to_string(),
                         fields: vec![Ty::Ptr],
+                        memory: None,
                     },
                     CtorDef {
                         name: "word".to_string(),
                         fields: vec![Ty::I64],
+                        memory: None,
                     },
                 ],
                 untagged: false,
@@ -1009,6 +1014,7 @@ mod tests {
         CtorDef {
             name: name.to_string(),
             fields: Vec::new(),
+            memory: None,
         }
     }
 
@@ -1373,6 +1379,7 @@ mod tests {
         let ctor = |name: &str, fields: Vec<Ty>| CtorDef {
             name: name.to_string(),
             fields,
+            memory: None,
         };
         let mut program = Program::new();
         program.layouts = vec![

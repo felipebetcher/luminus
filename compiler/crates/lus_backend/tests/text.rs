@@ -392,10 +392,12 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
                 CtorDef {
                     name: "yes".to_string(),
                     fields: Vec::new(),
+                    memory: None,
                 },
                 CtorDef {
                     name: "no".to_string(),
                     fields: Vec::new(),
+                    memory: None,
                 },
             ],
         )
@@ -712,6 +714,64 @@ variant niche OptionPtr { some(ptr); none; }
     let found = only_error("variant niche untagged Link { next(ptr); end; }\n");
     // The two words do not go together: `untagged` is then the name.
     assert!(found.starts_with("1:24:"), "{found}");
+}
+
+#[test]
+fn a_constructor_that_holds_a_struct_is_written_as_it_holds_it() {
+    // The leaves of `wide` are those of `Pair` and then the byte, and the
+    // text writes the struct, which says where they lie in memory.
+    let text = "variant Shape { wide(Pair, i8); rows([Pair; 2]); packed(unaligned i64); none; }
+layout Pair = struct { i64, i8 }
+";
+    let program = parse_program(text).expect("the program reads");
+    let wide = &program.variants[0].ctors[0];
+    assert_eq!(wide.fields, vec![Ty::I64, Ty::I8, Ty::I8]);
+    assert!(wide.memory.is_some());
+    let rows = &program.variants[0].ctors[1];
+    assert_eq!(rows.fields, vec![Ty::I64, Ty::I8, Ty::I64, Ty::I8]);
+    assert_eq!(program.variants[0].ctors[2].fields, vec![Ty::I64]);
+    assert_eq!(program.variants[0].ctors[3].memory, None);
+    assert_eq!(print_program(&program), text);
+    assert!(verify(&program).is_ok());
+}
+
+#[test]
+fn the_builder_keeps_a_constructor_in_memory_only_where_it_holds_its_fields() {
+    let mut b = Builder::new();
+    let pair = b
+        .struct_layout("Pair", &[Lay::Leaf(Ty::I64), Lay::Leaf(Ty::I8)])
+        .expect("the struct");
+    let ctor = |name: &str, fields: Vec<Ty>, memory: Option<Vec<Lay>>| CtorDef {
+        name: name.to_string(),
+        fields,
+        memory,
+    };
+    // Leaves alone are the plain form.
+    let plain = b
+        .variant(
+            "Plain",
+            vec![
+                ctor("a", vec![Ty::I64], Some(vec![Lay::Leaf(Ty::I64)])),
+                ctor("b", vec![], None),
+            ],
+        )
+        .expect("the variant");
+    assert_eq!(
+        b.program()
+            .variant(plain)
+            .map(|def| def.ctors[0].memory.clone()),
+        Some(None)
+    );
+    // A struct holds exactly its leaves, or the constructor is refused.
+    let held = Some(vec![Lay::Struct(pair), Lay::Leaf(Ty::I8)]);
+    let fits = ctor("wide", vec![Ty::I64, Ty::I8, Ty::I8], held.clone());
+    b.variant("Shape", vec![fits, ctor("none", vec![], None)])
+        .expect("the variant");
+    let short = ctor("wide", vec![Ty::I64, Ty::I8], held);
+    assert!(
+        b.variant("Short", vec![short, ctor("none", vec![], None)])
+            .is_err()
+    );
 }
 
 #[test]

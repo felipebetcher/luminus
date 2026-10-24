@@ -478,10 +478,12 @@ mod tests {
                 CtorDef {
                     name: "number".to_string(),
                     fields: vec![Ty::I8, Ty::I64],
+                    memory: None,
                 },
                 CtorDef {
                     name: "piece".to_string(),
                     fields: vec![Ty::Byte, Ty::I8],
+                    memory: None,
                 },
             ],
             untagged: false,
@@ -499,6 +501,7 @@ mod tests {
         CtorDef {
             name: name.to_string(),
             fields,
+            memory: None,
         }
     }
 

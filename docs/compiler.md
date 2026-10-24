@@ -408,7 +408,9 @@ the target.
 **The runtime IR** (`rir`) is what is left when everything erased is gone:
 first order, monomorphic, SSA with block parameters. A record is its leaves,
 so a field path, taking a record apart and putting it back are nothing.
-Struct layouts exist for memory alone. A program holds variants, layouts,
+Struct layouts exist for memory alone. A constructor of a variant lists its
+leaves, and also the struct or array each field is in memory where one is,
+since memory lays a constructor out as a struct of its fields. A program holds variants, layouts,
 C symbols, strings, constants of static data, declared values, functions,
 exports and `main`.
 

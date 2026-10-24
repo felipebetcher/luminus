@@ -41,9 +41,13 @@ pub fn print_program(program: &Program) -> String {
         for ctor in &def.ctors {
             out.push(' ');
             out.push_str(&ctor.name);
-            if !ctor.fields.is_empty() {
-                let fields: Vec<String> =
-                    ctor.fields.iter().map(|ty| ty_text(program, *ty)).collect();
+            // A constructor that holds a struct or an array in memory is
+            // written as it holds them.
+            let fields: Vec<String> = match &ctor.memory {
+                Some(lays) => lays.iter().map(|lay| lay_text(program, lay)).collect(),
+                None => ctor.fields.iter().map(|ty| ty_text(program, *ty)).collect(),
+            };
+            if !fields.is_empty() {
                 let _ = write!(out, "({})", fields.join(", "));
             }
             out.push(';');
@@ -922,10 +926,12 @@ mod tests {
                 CtorDef {
                     name: "some".to_string(),
                     fields: vec![Ty::I64],
+                    memory: None,
                 },
                 CtorDef {
                     name: "none".to_string(),
                     fields: Vec::new(),
+                    memory: None,
                 },
             ],
             untagged: false,

@@ -190,10 +190,12 @@ mod tests {
                 CtorDef {
                     name: "some".to_string(),
                     fields: vec![Ty::I64],
+                    memory: None,
                 },
                 CtorDef {
                     name: "none".to_string(),
                     fields: Vec::new(),
+                    memory: None,
                 },
             ],
             untagged: false,

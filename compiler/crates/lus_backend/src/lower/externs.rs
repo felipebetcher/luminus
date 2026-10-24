@@ -1382,10 +1382,12 @@ impl Externs {
             CtorDef {
                 name: "value".to_string(),
                 fields: vec![ty],
+                memory: None,
             },
             CtorDef {
                 name: "overflow".to_string(),
                 fields: Vec::new(),
+                memory: None,
             },
         ];
         let id = declare_variant(ask, name, ctors)?;
@@ -1407,10 +1409,12 @@ impl Externs {
             CtorDef {
                 name: "equal".to_string(),
                 fields: Vec::new(),
+                memory: None,
             },
             CtorDef {
                 name: "differ".to_string(),
                 fields: Vec::new(),
+                memory: None,
             },
         ];
         let id = declare_variant_in(leaves, origin, "ptr_test", ctors)?;
@@ -3518,7 +3522,7 @@ impl<'a> Emit<'_, 'a> {
                 to: slot,
                 value: tag,
                 volatile: false,
-                unaligned: false,
+                unaligned: parts.loose,
             })?;
         }
         for ((offset, _, held), value) in places.iter().zip(fields) {
@@ -3536,7 +3540,7 @@ impl<'a> Emit<'_, 'a> {
                         to: at,
                         value: *value,
                         volatile: false,
-                        unaligned: false,
+                        unaligned: parts.loose,
                     })?;
                 }
             }

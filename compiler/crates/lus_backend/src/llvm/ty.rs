@@ -355,6 +355,7 @@ mod tests {
         let bare = |name: &str| CtorDef {
             name: name.to_string(),
             fields: Vec::new(),
+            memory: None,
         };
         program.variants = vec![
             VariantDef {
@@ -373,6 +374,7 @@ mod tests {
                     CtorDef {
                         name: "some".to_string(),
                         fields: vec![Ty::I64],
+                        memory: None,
                     },
                     bare("none"),
                 ],
@@ -421,6 +423,7 @@ mod tests {
                 ctors: vec![CtorDef {
                     name: "only".to_string(),
                     fields: Vec::new(),
+                    memory: None,
                 }],
                 untagged: false,
             },

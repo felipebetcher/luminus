@@ -75,6 +75,12 @@ pub enum BuildError {
     /// An array nested inside arrays deeper than the text form writes one,
     /// [`MOST_ARRAY_DEPTH`].
     ArrayTooDeep,
+    /// A constructor whose places in memory do not hold its fields, in
+    /// order.
+    CtorMemory {
+        /// What the constructor is called.
+        name: String,
+    },
     /// Facts that do not have one entry for each parameter.
     WrongFacts {
         /// How many parameters the function has.
@@ -124,6 +130,10 @@ impl std::fmt::Display for BuildError {
             BuildError::ArrayTooDeep => {
                 write!(out, "an array nests at most {MOST_ARRAY_DEPTH} deep")
             }
+            BuildError::CtorMemory { name } => write!(
+                out,
+                "what the constructor `{name}` holds in memory is not its fields"
+            ),
             BuildError::WrongFacts { want, got } => {
                 write!(
                     out,
@@ -236,6 +246,30 @@ impl Builder {
             seen.push(&ctor.name);
             for field in &ctor.fields {
                 self.check_ty(*field)?;
+            }
+            for lay in ctor.memory.iter().flatten() {
+                self.check_lay(lay)?;
+            }
+        }
+        // A constructor each of whose fields is its one leaf holds no place
+        // in memory of its own, so that one variant has one form.
+        let counts = match ctors.iter().any(|ctor| ctor.memory.is_some()) {
+            true => self.program.leaf_counts(),
+            false => Vec::new(),
+        };
+        let mut ctors = ctors;
+        for ctor in &mut ctors {
+            if !self.program.ctor_memory_fits(&counts, ctor) {
+                return Err(BuildError::CtorMemory {
+                    name: ctor.name.clone(),
+                });
+            }
+            let leaves_only = ctor
+                .memory
+                .as_ref()
+                .is_some_and(|lays| lays.iter().all(|lay| matches!(lay, Lay::Leaf(_))));
+            if leaves_only {
+                ctor.memory = None;
             }
         }
         let id = VariantId::new(as_index(self.program.variants.len()));
@@ -1056,10 +1090,12 @@ mod tests {
             CtorDef {
                 name: "yes".to_string(),
                 fields: Vec::new(),
+                memory: None,
             },
             CtorDef {
                 name: "no".to_string(),
                 fields: Vec::new(),
+                memory: None,
             },
         ]
     }
@@ -1272,6 +1308,7 @@ mod tests {
                     vec![CtorDef {
                         name: "only".to_string(),
                         fields: Vec::new(),
+                        memory: None,
                     }]
                 )
                 .is_err()
@@ -1301,10 +1338,12 @@ mod tests {
                         CtorDef {
                             name: "a".to_string(),
                             fields: vec![Ty::Variant(VariantId::new(3))],
+                            memory: None,
                         },
                         CtorDef {
                             name: "b".to_string(),
                             fields: Vec::new(),
+                            memory: None,
                         },
                     ]
                 )

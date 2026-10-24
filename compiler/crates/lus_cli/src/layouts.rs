@@ -217,6 +217,7 @@ mod tests {
         let ctor = |name: &str, fields: Vec<Ty>| CtorDef {
             name: name.to_string(),
             fields,
+            memory: None,
         };
         let tagged = b
             .variant(
@@ -309,6 +310,7 @@ mod tests {
         let ctor = |name: &str, fields: Vec<Ty>| CtorDef {
             name: name.to_string(),
             fields,
+            memory: None,
         };
         let pick = b
             .untagged_variant(
@@ -348,6 +350,7 @@ mod tests {
         let ctor = |name: &str, fields: Vec<Ty>| CtorDef {
             name: name.to_string(),
             fields,
+            memory: None,
         };
         let long = b
             .variant(

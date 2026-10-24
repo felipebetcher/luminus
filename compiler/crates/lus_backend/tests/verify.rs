@@ -408,6 +408,7 @@ fn a_variant_has_two_constructors_or_more() {
         one_of(&with_ctors(vec![CtorDef {
             name: "only".to_string(),
             fields: vec![Ty::I64, Ty::Ptr],
+            memory: None,
         }])),
         want
     );
@@ -419,10 +420,12 @@ fn a_variant_of_two_constructors_passes_although_nothing_uses_it() {
         CtorDef {
             name: "yes".to_string(),
             fields: Vec::new(),
+            memory: None,
         },
         CtorDef {
             name: "no".to_string(),
             fields: vec![Ty::I64],
+            memory: None,
         },
     ]);
     assert!(verify(&built).is_ok());
@@ -444,6 +447,7 @@ fn one_ctor() -> Program {
     with_ctors(vec![CtorDef {
         name: "only".to_string(),
         fields: Vec::new(),
+        memory: None,
     }])
 }
 
@@ -563,6 +567,28 @@ fn a_variant_with_no_tag_is_held_by_no_value() {
     assert_eq!(one(&held_by(text, "Pick")), refused);
     let outer = format!("{text}variant Outer {{ a(Pick); b; }}\n");
     assert_eq!(one(&held_by(&outer, "Outer")), refused);
+}
+
+#[test]
+fn what_a_constructor_holds_in_memory_holds_its_fields() {
+    // The text lists the leaves from the struct, so the program is built by
+    // hand with a leaf too many.
+    let text = "variant Shape { wide(Pair, i8); none; }\nlayout Pair = struct { i64, i8 }\n";
+    clean(text);
+    let mut built = program(text);
+    built.variants[0].ctors[0].fields.push(Ty::I64);
+    assert_eq!(
+        one_of(&built),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::CtorMemory {
+                variant: VariantId::new(0),
+                ctor: 0
+            }
+        )
+    );
 }
 
 #[test]

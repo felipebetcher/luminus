@@ -12,6 +12,11 @@ use crate::rir::{
     VariantId,
 };
 
+/// How deep the leaves of one constructor are looked for inside the structs
+/// and arrays it holds. A struct that holds itself is refused before this;
+/// the bound keeps the walk off the end of the stack.
+const MOST_NESTING: usize = 256;
+
 /// The machine the layout is for. A target names nothing today but its C ABI.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
@@ -145,8 +150,9 @@ pub struct VariantLayout {
     pub tag_offset: u64,
     /// Where the payload starts: the next offset its alignment divides.
     pub payload_offset: u64,
-    /// The leaves of each constructor as a struct. The offsets are from the
-    /// start of the payload.
+    /// The fields of each constructor as a struct, with the offset of each
+    /// of its leaves from the start of the payload, in the order of its
+    /// leaves.
     pub ctors: Vec<StructLayout>,
     /// The constructor that holds the address, when the variant is a niche.
     pub niche: Option<u32>,
@@ -617,6 +623,17 @@ impl<'a> Walk<'a> {
                         kids.push(variant_node(*id, layout_count));
                     }
                 }
+                // A struct a constructor holds in memory is laid out before
+                // the variant, as one a struct holds is.
+                for lay in ctor.memory.iter().flatten() {
+                    if let Lay::Struct(id) = lay.innermost().0 {
+                        let index = id.index() as usize;
+                        if index >= layout_count {
+                            return Err(LayoutError::UnknownLayout(*id));
+                        }
+                        kids.push(index);
+                    }
+                }
             }
             children.push(kids);
         }
@@ -718,19 +735,7 @@ impl<'a> Walk<'a> {
             .ok_or(LayoutError::UnknownLayout(id))?;
         let mut sizes = Vec::with_capacity(layout.fields.len());
         for field in &layout.fields {
-            let (inner, times) = field.innermost();
-            let one = match inner {
-                Lay::Leaf(ty) => self.of_ty(*ty)?,
-                Lay::Struct(id) => self.laid_out_layout(*id)?,
-                // `innermost` never stops at an array.
-                Lay::Array { .. } | Lay::Unaligned(_) => return Err(LayoutError::Overflow),
-            };
-            let size = times
-                .and_then(|times| one.size.checked_mul(times))
-                .ok_or(LayoutError::Overflow)?;
-            // A field at alignment 1 sits right after the one before it.
-            let align = if field.is_unaligned() { 1 } else { one.align };
-            sizes.push(SizeAlign::new(size, align));
+            sizes.push(self.of_field(field)?);
         }
         let found = struct_layout(&sizes)?;
         self.put_layout(index, found.size_align(), Some(found))
@@ -802,17 +807,109 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The payload of each constructor: its leaves, as a struct.
+    /// The payload of each constructor: its fields as a struct of their own
+    /// (`lang.md` 5), with the offset of each of its leaves. A field that is
+    /// a record keeps the record's own layout, padding and all, so a leaf
+    /// after it sits where the struct of the constructor puts it and not
+    /// right after the record's last leaf.
     fn ctor_payloads(&self, ctors: &[CtorDef]) -> Result<Vec<StructLayout>, LayoutError> {
         let mut found = Vec::with_capacity(ctors.len());
         for ctor in ctors {
-            let mut sizes = Vec::with_capacity(ctor.fields.len());
-            for field in &ctor.fields {
-                sizes.push(self.of_ty(*field)?);
+            let Some(lays) = &ctor.memory else {
+                let mut sizes = Vec::with_capacity(ctor.fields.len());
+                for field in &ctor.fields {
+                    sizes.push(self.of_ty(*field)?);
+                }
+                found.push(struct_layout(&sizes)?);
+                continue;
+            };
+            let mut sizes = Vec::with_capacity(lays.len());
+            for lay in lays {
+                sizes.push(self.of_field(lay)?);
             }
-            found.push(struct_layout(&sizes)?);
+            let fields = struct_layout(&sizes)?;
+            let mut offsets = Vec::with_capacity(ctor.fields.len());
+            for (lay, at) in lays.iter().zip(&fields.offsets) {
+                self.leaf_offsets_into(lay, *at, &mut offsets, 0)?;
+            }
+            found.push(StructLayout {
+                size: fields.size,
+                align: fields.align,
+                offsets,
+            });
         }
         Ok(found)
+    }
+
+    /// The size and alignment of one field of a struct or a constructor,
+    /// whose structs and variants are laid out already.
+    fn of_field(&self, field: &Lay) -> Result<SizeAlign, LayoutError> {
+        let (inner, times) = field.innermost();
+        let one = match inner {
+            Lay::Leaf(ty) => self.of_ty(*ty)?,
+            Lay::Struct(id) => self.laid_out_layout(*id)?,
+            // `innermost` never stops at an array.
+            Lay::Array { .. } | Lay::Unaligned(_) => return Err(LayoutError::Overflow),
+        };
+        let size = times
+            .and_then(|times| one.size.checked_mul(times))
+            .ok_or(LayoutError::Overflow)?;
+        // A field at alignment 1 sits right after the one before it.
+        let align = if field.is_unaligned() { 1 } else { one.align };
+        Ok(SizeAlign::new(size, align))
+    }
+
+    /// The offset of each leaf of what a place of `lay` at `base` holds, in
+    /// order, its structs laid out already. An element with no leaf adds
+    /// none.
+    fn leaf_offsets_into(
+        &self,
+        lay: &Lay,
+        base: u64,
+        out: &mut Vec<u64>,
+        rec: usize,
+    ) -> Result<(), LayoutError> {
+        if rec >= MOST_NESTING {
+            return Err(LayoutError::Overflow);
+        }
+        let next = rec.saturating_add(1);
+        match lay {
+            Lay::Leaf(_) => out.push(base),
+            Lay::Unaligned(of) => self.leaf_offsets_into(of, base, out, next)?,
+            Lay::Struct(id) => {
+                let def = self
+                    .program
+                    .layout(*id)
+                    .ok_or(LayoutError::UnknownLayout(*id))?;
+                let laid = self
+                    .structs
+                    .get(id.index() as usize)
+                    .and_then(Option::as_ref)
+                    .ok_or(LayoutError::UnknownLayout(*id))?;
+                for (field, at) in def.fields.iter().zip(&laid.offsets) {
+                    let at = base.checked_add(*at).ok_or(LayoutError::Overflow)?;
+                    self.leaf_offsets_into(field, at, out, next)?;
+                }
+            }
+            Lay::Array { of, count } => {
+                let size = self.of_field(of)?.size;
+                let mut one = Vec::new();
+                self.leaf_offsets_into(of, 0, &mut one, next)?;
+                if one.is_empty() {
+                    return Ok(());
+                }
+                for index in 0..*count {
+                    let start = size
+                        .checked_mul(index)
+                        .and_then(|at| at.checked_add(base))
+                        .ok_or(LayoutError::Overflow)?;
+                    for at in &one {
+                        out.push(start.checked_add(*at).ok_or(LayoutError::Overflow)?);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The size and alignment of a type whose variants are laid out already.
@@ -1019,6 +1116,7 @@ mod tests {
         let ctor = |name: &str, fields: Vec<Ty>| crate::rir::CtorDef {
             name: name.to_string(),
             fields,
+            memory: None,
         };
         program.variants.push(VariantDef {
             name: "Link".to_string(),

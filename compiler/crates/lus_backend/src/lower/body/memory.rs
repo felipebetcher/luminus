@@ -1220,6 +1220,9 @@ pub(in crate::lower) struct HeldParts {
     /// in bytes from its start, its scalar, and the layout of the held array
     /// or type it is the address of.
     pub(in crate::lower) ctors: Vec<Vec<(u64, Ty, Option<Lay>)>>,
+    /// A leaf of a constructor may sit below its own alignment, held by a
+    /// field at alignment 1: every load and store of a leaf says so.
+    pub(in crate::lower) loose: bool,
 }
 
 /// What the lowering needs of the type whose place holds `lay`, or `None`
@@ -1246,6 +1249,7 @@ pub(in crate::lower) fn held_parts(
         .of_variant(memory)
         .ok_or_else(|| internal(origin, "a variant with no layout"))?;
     let mut ctors = Vec::with_capacity(found.ctors.len());
+    let mut loose = false;
     for (number, lays) in found.ctors.iter().enumerate() {
         let offsets = &laid
             .ctor(count(number))
@@ -1278,7 +1282,12 @@ pub(in crate::lower) fn held_parts(
                     });
                 }
             }
-            own.push((laid.payload_offset.saturating_add(start), leaf, held));
+            let at = laid.payload_offset.saturating_add(start);
+            let align = layouts.of_ty(leaf).map_or(1, |one| one.align).max(1);
+            if held.is_none() && (at % align != 0 || laid.align < align) {
+                loose = true;
+            }
+            own.push((at, leaf, held));
         }
         ctors.push(own);
     }
@@ -1287,6 +1296,7 @@ pub(in crate::lower) fn held_parts(
         memory,
         tag: found.tag,
         ctors,
+        loose,
     }))
 }
 

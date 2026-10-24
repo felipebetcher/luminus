@@ -69,7 +69,9 @@
 //! emitter enforces where it makes the slots of one, each reported at the
 //! outermost variant, the depth before the count. A variant no value holds
 //! is a layout of memory alone, as the one of a type held whole in memory
-//! is (`lang.md` 5), and one with no tag is never held by a value; and no C
+//! is (`lang.md` 5), and one with no tag is never held by a value; what a
+//! constructor holds in memory, when it names it, holds its fields in order;
+//! and no C
 //! type of a
 //! symbol holds a code address, straight, in the struct it names, or in a
 //! field of a constructor of a variant it holds, however deep. A variant
@@ -241,6 +243,14 @@ pub enum RirErrorKind {
     /// The variant has no tag, and a value of a function holds it in
     /// registers, where nothing tells its constructor.
     UntaggedInRegisters(VariantId),
+    /// What a constructor holds in memory does not hold its fields, in
+    /// order.
+    CtorMemory {
+        /// The variant.
+        variant: VariantId,
+        /// The constructor, by its number.
+        ctor: u32,
+    },
     /// The struct layout holds itself, straight or through another.
     LayoutHoldsItself(LayoutId),
     /// The function has no block, so it has no entry.
@@ -477,15 +487,23 @@ fn check_variants(program: &Program, errors: &mut Vec<RirError>) {
     let cycles = on_a_cycle(&edges);
     let sizes = variant_sizes(program, &edges);
     let held = in_registers(program, &edges);
+    let counts = program.leaf_counts();
     let at = Place::program();
     for (index, def) in program.variants.iter().enumerate() {
         let id = VariantId::new(as_index(index));
         if def.ctors.len() < 2 {
             report(errors, at, RirErrorKind::TooFewCtors(id));
         }
-        for ctor in &def.ctors {
+        for (number, ctor) in def.ctors.iter().enumerate() {
             for &field in &ctor.fields {
                 check_ty(program, field, at, errors);
+            }
+            for lay in ctor.memory.iter().flatten() {
+                check_lay(program, lay, at, errors);
+            }
+            if ctor.memory.is_some() && !program.ctor_memory_fits(&counts, ctor) {
+                let ctor = as_index(number);
+                report(errors, at, RirErrorKind::CtorMemory { variant: id, ctor });
             }
         }
         if cycles.get(index).copied().unwrap_or(false) {
@@ -2460,6 +2478,11 @@ fn write_kind(
             out,
             "the variant {} has no tag, and a value holds it in registers",
             variant_text(names, *id)
+        ),
+        RirErrorKind::CtorMemory { variant, ctor } => write!(
+            out,
+            "what the constructor {ctor} of the variant {} holds in memory is not its fields",
+            variant_text(names, *variant)
         ),
         RirErrorKind::LayoutHoldsItself(id) => write!(
             out,
