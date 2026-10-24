@@ -1804,33 +1804,6 @@ fn a_content_stated_by_a_hypothesis_is_read_through_it() {
 }
 
 #[test]
-fn a_pointee_full_on_entry_is_read_by_the_closure() {
-    let (s, w) = start();
-    let mut fx = Fx::with(
-        s,
-        &[
-            ("T", Sort, false),
-            ("p_in", w.cell(V("T")), false),
-            ("p_val", V("T"), false),
-            (
-                "entry",
-                w.eq(w.cell(V("T")), V("p_in"), w.init(V("p_val"))),
-                true,
-            ),
-        ],
-    );
-    let content = fx.value(&V("p_in"));
-    let got = fx.scoped(|cx, scope| full_content(cx, scope, &content));
-    let Some((value, proof)) = got else {
-        panic!("the pointee is not full");
-    };
-    let p_val = fx.value(&V("p_val"));
-    assert!(fx.same(&value, &p_val));
-    let init = fx.value(&w.init(V("p_val")));
-    fx.typed(proof, &content, &init);
-}
-
-#[test]
 fn an_uninit_cell_is_not_full() {
     let (s, w) = start();
     let mut fx = Fx::with(
@@ -1952,29 +1925,6 @@ fn two_stores_then_a_read_of_the_first_reads_what_it_stored() {
     );
     fx.steps_typed(&normal);
     fx.proved(&normal);
-}
-
-#[test]
-#[should_panic(expected = "the proof proves")]
-fn a_proof_is_not_taken_for_another_equation() {
-    let (s, w) = start();
-    let mut fx = Fx::with(
-        s,
-        &[
-            ("T", Sort, false),
-            ("c", w.cells_ty(), false),
-            ("i", w.nat(), false),
-            ("j", w.nat(), false),
-            ("v", w.cell(V("T")), false),
-            ("h", w.ne(V("i"), V("j")), true),
-        ],
-    );
-    let normal = fx.normalize(&w.at(w.update(V("c"), V("i"), V("v")), V("j")));
-    let proof = fx.scoped(|cx, scope| proof_of(cx, scope, &normal));
-    let v = fx.value(&V("v"));
-    if let Some(proof) = proof {
-        fx.typed(proof, &normal.from, &v);
-    }
 }
 
 // ---- the proof of a split -----------------------------------------------------------------

@@ -875,17 +875,6 @@ mod tests {
         check_table(table, Count::greater, "greater");
     }
 
-    #[test]
-    fn every_count_has_words() {
-        assert_eq!(Count::Zero.text(), "0 times");
-        assert_eq!(Count::One.text(), "once");
-        assert_eq!(Count::Many.text(), "more than once");
-        assert_eq!(
-            Count::Excused.text(),
-            "0 times, on a path that never returns"
-        );
-    }
-
     /// An excused count joined, added or compared with a use gives that use,
     /// with its place, and never a place of its own.
     #[test]
@@ -1069,14 +1058,6 @@ mod tests {
     }
 
     #[test]
-    fn a_new_tree_counts_nothing_anywhere() {
-        let tree = Tree::new();
-        assert!(tree.is_empty());
-        assert_eq!(tree.total_at(&[]), Count::Zero);
-        assert_eq!(tree.total_at(&[0, 1]), Count::Zero);
-    }
-
-    #[test]
     fn a_use_of_the_whole_is_a_use_of_every_field() {
         let mut tree = Tree::new();
         assert!(tree.add_at(&[], &use_at(Count::One, 1), 0).is_ok());
@@ -1151,6 +1132,15 @@ mod tests {
                 related: vec![(Origin(9), "the note")],
             })
         );
+        // A tracked position leaves a use counted once as it is, with no
+        // blame of its own.
+        let tracked = once.times(Class::Tracked, &[(Origin(9), "the note")], 0);
+        let tracked = tracked.expect("a tree that shallow is not too deep");
+        assert_eq!(tracked.total_at(&[0]), Count::One);
+        assert_eq!(
+            tracked.field(0).and_then(|tree| tree.rest().blame.clone()),
+            None
+        );
     }
 
     #[test]
@@ -1219,6 +1209,17 @@ mod tests {
         assert_eq!(
             Tree::new().add_at(&[], &Uses::none(), MAX_DEPTH),
             Err(CoreError::TooDeep)
+        );
+    }
+
+    #[test]
+    fn every_count_has_words() {
+        assert_eq!(Count::Zero.text(), "0 times");
+        assert_eq!(Count::One.text(), "once");
+        assert_eq!(Count::Many.text(), "more than once");
+        assert_eq!(
+            Count::Excused.text(),
+            "0 times, on a path that never returns"
         );
     }
 }

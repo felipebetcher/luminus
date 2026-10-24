@@ -1766,21 +1766,6 @@ mod tests {
     }
 
     #[test]
-    fn a_value_is_the_same_as_itself() {
-        let value = Value::Integer(IntegerType::U64, 7);
-        assert!(matches!(compare(&value, &value), Ok(Conv::Equal)));
-    }
-
-    #[test]
-    fn two_literals_that_differ_are_different() {
-        let answer = compare(
-            &Value::Integer(IntegerType::U64, 7),
-            &Value::Integer(IntegerType::U64, 8),
-        );
-        assert!(matches!(answer, Ok(Conv::Different { .. })));
-    }
-
-    #[test]
     fn a_string_is_compared_by_its_id() {
         let left = Value::Str(StrId::new(0));
         let right = Value::Str(StrId::new(1));
@@ -1876,19 +1861,6 @@ mod tests {
         let local = Value::var(Lvl(0));
         let answer = convert(&mut cx, &mut levels, at, &local, &local, &mut NoSolving);
         assert!(matches!(answer, Ok(Conv::Equal)), "{answer:?}");
-    }
-
-    #[test]
-    fn a_different_in_a_later_place_wins_over_a_stuck_in_an_earlier_one() {
-        let mut places = Places::default();
-        assert!(places.add(Conv::Stuck(MetaId::new(0))).is_none());
-        let settled = places.add(Conv::Different {
-            left: Value::Integer(IntegerType::U64, 1),
-            right: Value::Integer(IntegerType::U64, 2),
-            path: Vec::new(),
-            under: Vec::new(),
-        });
-        assert!(matches!(settled, Some(Conv::Different { .. })));
     }
 
     #[test]

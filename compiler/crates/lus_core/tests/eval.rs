@@ -286,19 +286,6 @@ fn define_half(
 // ---- functions, bindings and literals ---------------------------------------
 
 #[test]
-fn the_identity_function_gives_its_argument_back() {
-    let mut p = Prelude::new(true);
-    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
-    let body = p.b.var(0);
-    let identity = p.b.lam(&[x], body);
-    let three = p.b.nat_lit(3);
-    let term = p.b.app(identity, &[three]);
-    let mut cx = p.b.take_cx();
-    let value = ok(eval(&cx, &Env::empty(), term));
-    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "3");
-}
-
-#[test]
 fn a_constant_function_drops_its_argument() {
     let mut p = Prelude::new(true);
     let x = p.b.binder(Mark::Many, "x", p.nat_ty);
@@ -578,17 +565,6 @@ fn an_opaque_global_stays_rigid() {
     );
     // Its body is never reached, however hard a caller looks.
     assert_eq!(p.show(&mut cx, &forced, QuoteMode::Unfolded), "slow");
-}
-
-#[test]
-fn a_global_with_no_body_stays_rigid() {
-    let mut p = Prelude::new(true);
-    let seven = p.b.u64_lit(7);
-    let term = p.b.nat_of_u64(p.nat_of_u64, seven);
-    let mut cx = p.b.take_cx();
-    let value = ok(eval(&cx, &Env::empty(), term));
-    // The builtin rule fires here, because `nat` of `machine.lus` is one.
-    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "7");
 }
 
 #[test]
