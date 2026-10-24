@@ -44,15 +44,19 @@ use crate::class::{Class4, Locals, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply, eval_at, force_at, force_at_with, global_value};
-use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TypeConId};
+use crate::ids::{GlobalId, Lvl, Name, Origin, TypeConId};
 use crate::integer::{Integer, integer_at};
 use crate::level::LevelGraph;
+use crate::nat::BigUint;
 use crate::term::{Binder, Term, Written};
 use crate::value::{Elim, Env, Head, UnfoldHead, Value};
 
 /// The most runs a layout or a list of bytes is read as. A type or a list
 /// past it is not decided.
 const MAX_RUNS: usize = 1 << 16;
+
+/// One word, in bytes.
+const WORD: u64 = 8;
 
 /// What `Valid` says of a type and bytes.
 #[derive(Clone, Debug)]
@@ -550,11 +554,17 @@ struct Judge<'a> {
     padding: bool,
 }
 
-/// One walk over a type, which gives its layout. It is the one computation
-/// of a layout the checker has: `Valid` reads the bytes at what it gives,
-/// and `size(T)` and `align(T)` are its numbers (`lang.md` 3.1). The
-/// variables below `outer.depth()` are the caller's; the ones above are the
-/// fields the walk opened.
+/// One walk over a type, which gives what 3.5 asks of each of its bytes.
+/// It holds what a [`crate::layout::Laid`] does not: the name of each
+/// field, the type behind each `Ref`, whether a field no bytes make is
+/// erased or tracked, and which part of the type has no known layout. It
+/// stops at the first field that no bytes make or whose layout is not
+/// known, so it places the fields of a record itself, by the rule of
+/// section 5. A function type and a `Thread` are read as 3.5 reads them:
+/// no bytes are a function, and a handle is not decided. Where a type has
+/// several constructors, its shape and its numbers are those of
+/// [`crate::layout::laid`]. The variables below `outer.depth()` are the
+/// caller's; the ones above are the fields the walk opened.
 struct Walk<'a> {
     outer: Locals<'a>,
     /// The type of each field the walk opened.
@@ -843,7 +853,7 @@ impl Walk<'_> {
         self.formers.push(id);
         let mut records = Vec::with_capacity(ctors.len());
         for ctor in &ctors {
-            let fields = self.ctor_fields(cx, *ctor)?;
+            let fields = crate::layout::ctor_fields(cx, *ctor)?;
             match self.fields(cx, &fields, env.clone(), rec)? {
                 Ok(laid) => records.push(laid),
                 Err(fails) => {
@@ -856,56 +866,41 @@ impl Walk<'_> {
         if records.len() == 1 {
             return Ok(Ok(records.pop().ok_or(CoreError::Malformed)?));
         }
-        // Whether the type has a tag, is one word, or has no tag is what its
-        // layout says. Bytes with no tag tell no constructor, so they are
-        // read as no value here.
+        // Whether the type has a tag, is one word, or has no tag, and where
+        // its fields start, is what its layout says. Bytes with no tag tell
+        // no constructor, so they are read as no value here.
         let lookup = |level: Lvl| self.type_of(level);
         let seen = Locals::Lookup(self.level(), &lookup);
-        let word = match crate::layout::laid(cx, seen, &whole)? {
-            Some(crate::layout::Laid::OneWord(_, full, _, _)) => Some(full),
-            Some(crate::layout::Laid::Tagged(..)) => None,
+        let laid = crate::layout::laid(cx, seen, &whole)?;
+        let (word, start) = match &laid {
+            Some(crate::layout::Laid::OneWord(_, full, _, _)) => (Some(*full), BigUint::ZERO),
+            Some(crate::layout::Laid::Tagged(_, start, _, _)) => (None, start.clone()),
             _ => return self.open(whole),
         };
-        self.several(records, word, whole)
-    }
-
-    /// The fields of a constructor.
-    fn ctor_fields(&self, cx: &Cx, ctor: CtorId) -> Result<Vec<Binder>, CoreError> {
-        let fields = cx
-            .signature()
-            .ctor(ctor)
-            .and_then(|decl| cx.store().telescope(decl.fields))
-            .ok_or(CoreError::BadId)?;
-        Ok(fields.to_vec())
+        let number = |of: &BigUint| u64::try_from(of).ok();
+        let numbers =
+            laid.map(|laid| (number(&start), number(&laid.size()), number(&laid.align())));
+        let Some((Some(fields_at), Some(size), Some(align))) = numbers else {
+            return self.open(whole);
+        };
+        Ok(Ok(self.several(records, word, fields_at, size, align)))
     }
 
     /// A type of several constructors, whose fields are laid out as
     /// `records`, one struct each (`lang.md` section 5): one word, the
-    /// address of the constructor at `word`, or a tag.
+    /// address of the constructor at `word`, or a tag, then the fields of
+    /// each constructor at `fields_at`.
     fn several(
         &mut self,
         records: Vec<Layout>,
         word: Option<usize>,
-        whole: Value,
-    ) -> Result<Laid, CoreError> {
-        const WORD: u64 = 8;
+        fields_at: u64,
+        size: u64,
+        align: u64,
+    ) -> Layout {
         let partial = records
             .iter()
             .find_map(|laid| laid.never.clone().or_else(|| laid.partial.clone()));
-        let among = records.iter().map(|laid| laid.align).max().unwrap_or(1);
-        let largest = records.iter().map(|laid| laid.size).max().unwrap_or(0);
-        let align = among.max(WORD);
-        let sizes = round_up(WORD, among).and_then(|fields_at| {
-            let size = round_up(fields_at.checked_add(largest)?, align)?;
-            Some((fields_at, size))
-        });
-        let (fields_at, size) = match (word, sizes) {
-            (Some(_), _) => (0, WORD),
-            (None, Some(sizes)) => sizes,
-            (None, None) => {
-                return self.open(whole);
-            }
-        };
         let free = |count: u64, path: &[Name]| Asked {
             need: Need::Free,
             count,
@@ -943,7 +938,7 @@ impl Walk<'_> {
             fields_at,
             alternatives,
         });
-        Ok(Ok(Layout {
+        Layout {
             size,
             align,
             runs: vec![Asked {
@@ -959,7 +954,7 @@ impl Walk<'_> {
             partial,
             holds: Holds::More,
             target: None,
-        }))
+        }
     }
 
     /// A run of fields, laid out as a C struct: each at the next offset its
@@ -1469,7 +1464,7 @@ impl Judge<'_> {
                 let params = self.cx.store().telescope_len(decl.params) as usize;
                 let ctors = decl.ctors.clone();
                 let number = ctors.iter().position(|known| known == ctor);
-                let fields = self.walk.ctor_fields(self.cx, *ctor)?;
+                let fields = crate::layout::ctor_fields(self.cx, *ctor)?;
                 if let Some(number) = number
                     && let Some(given) = args.get(..params)
                     && let Some(values) = values.get(params..)
