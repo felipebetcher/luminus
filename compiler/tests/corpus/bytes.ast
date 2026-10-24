@@ -903,6 +903,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))))
               (block
                 (tail
@@ -1262,6 +1264,8 @@
             (branch
               (ctor OneWord
                 (fields
+                  (field_pat
+                    (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
@@ -1866,6 +1870,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (name held))))
               (block
                 (tail
@@ -2152,13 +2158,23 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (name none))
+                  (field_pat
                     (name held))))
               (block
                 (tail
                   (call
-                    (self_fn)
+                    (name both)
                     (arg
-                      (name held))))))))))))
+                      (call
+                        (self_fn)
+                        (arg
+                          (name none))))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name held))))))))))))))
 (def (pub) OnOption
   (function
     (binder A
@@ -2689,6 +2705,8 @@
             (branch
               (ctor OneWord
                 (fields
+                  (field_pat
+                    (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
@@ -3514,6 +3532,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))))
               (block
                 (tail
@@ -4026,6 +4046,8 @@
             (branch
               (ctor OneWord
                 (fields
+                  (field_pat
+                    (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
@@ -6064,6 +6086,8 @@
             (branch
               (ctor OneWord
                 (fields
+                  (field_pat
+                    (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
@@ -8743,6 +8767,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (name held))))
               (block
                 (let
@@ -9846,6 +9872,8 @@
             (branch
               (ctor OneWord
                 (fields
+                  (field_pat
+                    (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
@@ -13449,6 +13477,8 @@
             (branch
               (ctor OneWord
                 (fields
+                  (field_pat
+                    (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
@@ -19109,6 +19139,8 @@
             (branch
               (ctor OneWord
                 (fields
+                  (field_pat
+                    (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
