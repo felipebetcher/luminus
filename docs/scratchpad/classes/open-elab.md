@@ -76,6 +76,17 @@ the build tests: `apt.llvm.org` noble `llvm-toolchain-noble-21`, then
   `elab_settled a_call_through_a_field_of_a_key_makes_an_action`, which
   waits for the kernel side of L471b (kernel #392).
 - Trunk 7c8bb004 (walk's batch, L566) merged in (78d2cf31).
+- From messages (#395): an operator spans the braces of its grouped
+  operands, 4b9fecd4 (lus_syntax parser/expr.rs); the LUS2028 text leaves
+  out the comments of a block on many lines.
+- Feed of layout 65de82bd (with messages 5dbfbce0) merged, 8c12cc2e: T3
+  green but the L471b test. Kernel's 40ddf8e0 (L471b kernel side) and the
+  trunk 8a16afba merged: candidate e4bbf57e. T4 failed at clippy in
+  kernel's tests/key_places.rs (type complexity, 44a8558d); patch sent to
+  kernel, T4 run again with it.
+- Asked data (copy kernel): the last LUS9001 of 4.6, a scrutinee holding a
+  function whose body binds a value, needs the usage pass to accept a
+  `match` on a scrutinee that is no path, or a term shift in lus_core.
 
 ## Group B, given out
 
