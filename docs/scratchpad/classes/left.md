@@ -31,7 +31,7 @@ complete". `docs/compiler.md:748-794` lists them.
 ### Decisions not written
 
 - L471b: a definition whose only action is a call through a parameter or a key field, whose type takes or gives a value used once, is not marked an action. Rule 6 of 1.3 needs a clause on the callee's type. Nothing is decided or written yet. open-data.md:10-18; findings-pass.md:57-66 calls it "moved to the next round". lang.md 1.3, the lus_core action walk, lus_kernel, lus_elab, lus_backend. **large**, needs the owner.
-- D73 lists five field kinds for a `Law`: a variable, a map, a multiset, a counter, a constant. lang.md 4.9 and section 6 (lang.md:9367) name only the variable and the counter. rationale.md:1278 says "a map and a multiset have no form under `Eq` yet", and nothing says the constant was dropped. README.md:922-925. lang.md 4.9, rationale 4.9, `std/ghost.lus`. **medium**, needs the owner.
+- D73, the kinds of field of a `Law`: decided 2026-10-24, see D73 in README.md. `ghost.lus` gives three joins of one value (exclusive, sum, idempotent), a canonical binary trie `Map(K, F)`, and from them the map, set, multiset and the persistent kinds; a constant is a parameter of the `Law`. To write: lang.md 4.9 and its table in section 6, rationale 4.9 (the entry at rationale.md:1282 is edited in place), `std/ghost.lus` with every law proved. **medium**
 
 ### Open defects
 
@@ -53,7 +53,7 @@ complete". `docs/compiler.md:748-794` lists them.
 
 - Dekker under a `.Sequential` invariant, a step-17 test, has no program. README.md:1774. examples or `compiler/tests/build`. **small to medium**
 - Three examples abort where `spawn` gives the state back: `examples/mutex_counter.lus:91`, `arc_shared.lus:50`, `halves.lus:43` and `:98`. language-left.md:653. examples. **small**
-- The extra `Law` kinds of D73 are missing from `ghost.lus`. This waits for the decision above. std. **medium**
+- The kinds of field of D73 in `ghost.lus`, as decided above, and one example that uses a map and a persistent kind. std, examples. **medium**
 
 ### Markers
 
@@ -61,7 +61,7 @@ complete". `docs/compiler.md:748-794` lists them.
 - `lus_elab/src/matching.rs:2360`: "The memory terms of `lang.md` 2.10 are not built here yet". `Term::Array`, `List` and `Repeat` give `Malformed` in the rewrite of a branch term. **small to medium**
 - Stale comments, **small**: `lus_core/tests/zonk.rs:418` "Conversion is not built yet"; `lus_elab/tests/elab.rs:976` header "forms not yet implemented"; `lus_cli/tests/elab_fail.rs:117` comment on cases "refused as not built yet" while `WAITS_FOR_A_FORM` is empty.
 - `docs/rationale.md:894`: "Rejected for now" (hints in 3.2). **small** (a decision: rejected, or open)
-- `docs/rationale.md:1278`: "no form under `Eq` yet" (map and multiset). Goes with D73. **small**
+- `docs/rationale.md:1282`: "no form under `Eq` yet" (map and multiset). Goes with D73, which gives them one. **small**
 - `model/theories/gpfsl/**`: 25 TODO and FIXME comments in 14 files, inherited from upstream gpfsl (for example `base_lifting.v:1123`, `:1820`). model. **small** (keep as upstream, or strip)
 - LUS9001 itself, lang.md:9639 and compiler.md:719 ("does not build yet"), stays until the LUS9001 items above are gone. No `TODO`, `FIXME`, `todo!()`, `unimplemented!()` or `#[ignore]` is in `compiler/`, `std/`, `examples/` or `docs/` outside the scratchpad. Every other `LATER` and `WAITS` list is empty. No `Admitted` or `Axiom` is in `model/`. `invariants/paradox.v` has `Hypothesis` entries, but they are inside a Section for the counterexample proof, not axioms.
 
@@ -72,7 +72,7 @@ complete". `docs/compiler.md:748-794` lists them.
 
 ## Unsure
 
-- `lus_kernel/tests/agree.rs:34`, `KNOWN`, lists 8 cases where the core's `type_of` accepts and the kernel refuses, each with "the kernel is right". Five are refused later by the core when it goes into the branches. Three, a `1` mark on a type of class `0`, are refused only by the elaborator. Whether these are design (an inferring `type_of`) or disagreements that the definition of "complete" counts, I cannot tell.
+- `lus_kernel/tests/agree.rs:34`, `KNOWN`: decided 2026-10-24, see D86 in README.md. The core's `type_of` infers by design; the eight cases become refusals of the kernel, each with its source fixture where one exists, and `KNOWN` goes. lus_kernel tests, `tests/check/fail`, `tests/elab/fail`. **small**
 - arith-3.1.md:186-191: `lus_core`'s rational step also reads a derived integer fact with no unknown, which the text refuses. It was to be fixed "when parts are wired to the core". I did not find whether it was.
 - `lus_core/src/valid.rs:696` keeps a layout walk of its own beside `layout.rs`. S2 step 1 (language-left.md:475-479, reflection.md step 1) said the core's extra layouts go. It may be needed to build `Valid` proofs.
 - L456i, 64 moves in a statement (findings-pass.md:30): the Device and Access case that met the limit is closed (open-backend.md:37-42), and the limit is in compiler.md's table. I cannot tell whether any valid program still meets it besides L547d.
