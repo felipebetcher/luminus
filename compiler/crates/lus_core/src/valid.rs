@@ -47,6 +47,7 @@ use crate::eval::{Cx, Unfolding, apply, eval_at, force_at, force_at_with, global
 use crate::ids::{GlobalId, Lvl, Name, Origin, TypeConId};
 use crate::integer::{Integer, integer_at};
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::nat::BigUint;
 use crate::term::{Binder, Term, Written};
 use crate::value::{Elim, Env, Head, UnfoldHead, Value};
@@ -197,6 +198,12 @@ pub enum Why {
     Erased,
     /// A field is tracked.
     Tracked,
+    /// An array of this many cells, not zero, whose cells have no size: one
+    /// list of bytes is the value of every such array.
+    NoSizeCells(u64),
+    /// A type of several constructors with no tag: no bytes tell which
+    /// constructor a value is.
+    NoTag,
     /// A byte of a tag is no closed number.
     NotTag(Found),
     /// The tag is this number, and the type has this many constructors.
@@ -220,7 +227,7 @@ pub enum Why {
 
 /// The `T` and the `bytes` of a type that is `Valid(T, bytes)`.
 pub fn valid_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, CoreError> {
-    let Some(former) = cx.signature().builtins().valid else {
+    let Some(former) = cx.signature().builtins().type_con(Known::BytesValid) else {
         return Ok(None);
     };
     let Value::TypeCon(id, args) = force_at(cx, ty.clone(), rec)? else {
@@ -240,7 +247,7 @@ pub fn kept_goal(
     cx: &mut Cx,
     (ty, bytes, part): (&Value, &Value, &Value),
 ) -> Result<Option<Value>, CoreError> {
-    let Some(former) = cx.signature().builtins().kept else {
+    let Some(former) = cx.signature().builtins().type_con(Known::BytesKept) else {
         return Ok(None);
     };
     let args = vec![ty.clone(), bytes.clone(), part.clone()];
@@ -718,8 +725,23 @@ impl Walk<'_> {
             Integer::Other => {}
         }
         let builtins = *cx.signature().builtins();
+        if let Value::Pi(..) = &forced {
+            return self.no(Why::Function);
+        }
+        // A type of class `0` or `tracked` that is no array, no `Unaligned`
+        // and no declared scalar is laid out with a part no byte holds,
+        // wherever it stands (`lang.md` 3.5, section 5).
+        let laid_by_class = !matches!(&forced, Value::Array(..))
+            && !matches!(&forced, Value::Rigid(Head::Global(id), _)
+                if crate::layout::declared(cx, *id).is_some());
+        if laid_by_class {
+            match self.class(cx, &forced)? {
+                Class4::Zero => return self.no(Why::Erased),
+                Class4::Tracked => return self.no(Why::Tracked),
+                Class4::One | Class4::Many | Class4::Unknown => {}
+            }
+        }
         match &forced {
-            Value::Pi(..) => self.no(Why::Function),
             Value::TupleTy(closure, _) => {
                 let binders = cx.store().telescope(closure.telescope);
                 let binders = binders.ok_or(CoreError::BadId)?.to_vec();
@@ -734,19 +756,21 @@ impl Walk<'_> {
                     _ => return self.open(forced.clone()),
                 };
                 match args {
-                    [] if builtins.byte == Some(*id) => self.one(Need::Full(Leaf::Byte), 1, 1),
-                    [to] if builtins.ref_type == Some(*id) => {
+                    [] if builtins.global(Known::PreludeByte) == Some(*id) => {
+                        self.one(Need::Full(Leaf::Byte), 1, 1)
+                    }
+                    [to] if builtins.global(Known::MemoryRef) == Some(*id) => {
                         let target = self.target(cx, to)?;
                         self.leaf(Need::Address, 8, 8, target)
                     }
-                    [of] if builtins.unaligned == Some(*id) => {
+                    [of] if builtins.global(Known::BytesUnaligned) == Some(*id) => {
                         Ok(self.layout(cx, of.clone(), next)?.map(|laid| Layout {
                             align: 1,
                             holds: Holds::More,
                             ..laid
                         }))
                     }
-                    [elem, length] if builtins.array == Some(*id) => {
+                    [elem, length] if builtins.global(Known::PreludeArray) == Some(*id) => {
                         self.array(cx, elem.clone(), length, forced.clone(), next)
                     }
                     _ => self.open(forced.clone()),
@@ -765,18 +789,29 @@ impl Walk<'_> {
         whole: Value,
         rec: u32,
     ) -> Result<Laid, CoreError> {
-        let of_one = match self.layout(cx, elem, rec)? {
-            Ok(of_one) => of_one,
-            Err(fails) => return Ok(Err(fails)),
-        };
         let length = match force_at(cx, length.clone(), rec)? {
             Value::Nat(number) => u64::try_from(&number).ok(),
             Value::Ctor(id, args)
-                if cx.signature().builtins().zero == Some(id) && args.is_empty() =>
+                if cx.signature().builtins().ctor(Known::PreludeNatCtorZero) == Some(id)
+                    && args.is_empty() =>
             {
                 Some(0)
             }
             _ => None,
+        };
+        // Cells of no size, an erased cell among them, make an array no
+        // bytes give the cells of, unless it has none (`lang.md` 3.5).
+        let of_one = match (self.layout(cx, elem, rec)?, length) {
+            (Ok(of_one), Some(count)) if of_one.size == 0 && count > 0 => {
+                return self.no(Why::NoSizeCells(count));
+            }
+            (Err((true, fails)), Some(count))
+                if count > 0 && matches!(fails.why, Why::Erased | Why::Tracked) =>
+            {
+                return self.no(Why::NoSizeCells(count));
+            }
+            (Ok(of_one), _) => of_one,
+            (Err(fails), _) => return Ok(Err(fails)),
         };
         let Some(length) = length else {
             return self.open(whole);
@@ -867,14 +902,15 @@ impl Walk<'_> {
             return Ok(Ok(records.pop().ok_or(CoreError::Malformed)?));
         }
         // Whether the type has a tag, is one word, or has no tag, and where
-        // its fields start, is what its layout says. Bytes with no tag tell
-        // no constructor, so they are read as no value here.
+        // its fields start, is what its layout says.
         let lookup = |level: Lvl| self.type_of(level);
         let seen = Locals::Lookup(self.level(), &lookup);
         let laid = crate::layout::laid(cx, seen, &whole)?;
         let (word, start) = match &laid {
             Some(crate::layout::Laid::OneWord(_, full, _, _)) => (Some(*full), BigUint::ZERO),
             Some(crate::layout::Laid::Tagged(_, start, _, _)) => (None, start.clone()),
+            // Bytes with no tag tell no constructor (`lang.md` 3.5).
+            Some(crate::layout::Laid::Untagged(..)) => return self.no(Why::NoTag),
             _ => return self.open(whole),
         };
         let number = |of: &BigUint| u64::try_from(of).ok();
@@ -1087,7 +1123,7 @@ impl Judge<'_> {
 
     /// The type and the value of bytes that are `to_bytes(value)`.
     fn value_bytes(&mut self, bytes: &Value) -> Result<Option<(Value, Value)>, CoreError> {
-        let Some(to_bytes) = self.cx.signature().builtins().to_bytes else {
+        let Some(to_bytes) = self.cx.signature().builtins().global(Known::BytesToBytes) else {
             return Ok(None);
         };
         // Forcing stops at a call of `to_bytes`: it is read as it is written.
@@ -1102,7 +1138,10 @@ impl Judge<'_> {
     fn read(&mut self, bytes: Value, into: &mut Vec<Given>, rec: u32) -> Result<(), CoreError> {
         let builtins = *self.cx.signature().builtins();
         // The type of each entry: `Content(Byte)`.
-        let entry = match (builtins.content, builtins.byte) {
+        let entry = match (
+            builtins.type_con(Known::PreludeContent),
+            builtins.global(Known::PreludeByte),
+        ) {
             (Some(content), Some(byte)) => {
                 let byte = Value::Rigid(Head::Global(byte), Vec::new());
                 Some(Value::TypeCon(content, vec![byte].into()))
@@ -1124,7 +1163,7 @@ impl Judge<'_> {
         let Some(ty) = self.walk.outer.type_of(*level) else {
             return Ok(None);
         };
-        let array = self.cx.signature().builtins().array;
+        let array = self.cx.signature().builtins().global(Known::PreludeArray);
         let length = match force_at(self.cx, ty, 0)? {
             Value::Array(parts) => parts.1.clone(),
             Value::Rigid(Head::Global(id), spine) if array == Some(id) => match spine.as_slice() {
@@ -1145,7 +1184,10 @@ impl Judge<'_> {
         entry: Option<&Value>,
         list: &Value,
     ) -> Result<Option<Value>, CoreError> {
-        let (Some(length), Some(entry)) = (self.cx.signature().builtins().length, entry) else {
+        let (Some(length), Some(entry)) = (
+            self.cx.signature().builtins().global(Known::PreludeLength),
+            entry,
+        ) else {
             return Ok(None);
         };
         let length = self
@@ -1193,17 +1235,19 @@ impl Judge<'_> {
             let folded = force_at_with(self.cx, list.clone(), 0, Unfolding::No)?;
             if let Some((id, args)) = call_of(&folded) {
                 match args {
-                    [of, values] if contents && builtins.contents == Some(id) => {
+                    [of, values]
+                        if contents && builtins.global(Known::PreludeContents) == Some(id) =>
+                    {
                         let of = Some(of.clone());
                         return self.list(values.clone(), of, false, into, steps);
                     }
-                    [_, left, right] if builtins.append == Some(id) => {
+                    [_, left, right] if builtins.global(Known::PreludeAppend) == Some(id) => {
                         self.list(left.clone(), entry.clone(), contents, into, steps)?;
                         list = right.clone();
                         written = None;
                         continue;
                     }
-                    [_, times, item] if builtins.replicate == Some(id) => {
+                    [_, times, item] if builtins.global(Known::PreludeReplicate) == Some(id) => {
                         let count = match force_at(self.cx, times.clone(), 0)? {
                             Value::Nat(number) => u64::try_from(&number).ok(),
                             _ => None,
@@ -1217,12 +1261,15 @@ impl Judge<'_> {
                         });
                         return Ok(());
                     }
-                    [of, value] if contents && builtins.to_bytes == Some(id) => {
+                    [of, value] if contents && builtins.global(Known::BytesToBytes) == Some(id) => {
                         let (of, value) = (of.clone(), value.clone());
                         return self.bytes_of_value(of, value, folded.clone(), into, steps);
                     }
                     // Each byte of `numbers(values)` is a number.
-                    [_] if !contents && self.exact && builtins.numbers == Some(id) => {
+                    [_] if !contents
+                        && self.exact
+                        && builtins.global(Known::BytesNumbers) == Some(id) =>
+                    {
                         numbers = true;
                     }
                     _ => {}
@@ -1234,10 +1281,12 @@ impl Judge<'_> {
                 continue;
             }
             match force_at(self.cx, folded.clone(), 0)? {
-                Value::Ctor(id, args) if builtins.nil == Some(id) && args.len() <= 1 => {
+                Value::Ctor(id, args)
+                    if builtins.ctor(Known::PreludeListCtorNil) == Some(id) && args.len() <= 1 =>
+                {
                     return Ok(());
                 }
-                Value::Ctor(id, args) if builtins.cons == Some(id) => {
+                Value::Ctor(id, args) if builtins.ctor(Known::PreludeListCtorCons) == Some(id) => {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);
                     };
@@ -1294,11 +1343,15 @@ impl Judge<'_> {
         }
         let builtins = *self.cx.signature().builtins();
         match force_at(self.cx, entry.clone(), 0)? {
-            Value::Ctor(id, _) if builtins.uninit == Some(id) => Ok(Kind::Uninit),
-            Value::Ctor(id, args) if builtins.init == Some(id) => match args.last() {
-                Some(byte) => self.byte(byte),
-                None => Ok(Kind::Unknown),
-            },
+            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentCtorUninit) == Some(id) => {
+                Ok(Kind::Uninit)
+            }
+            Value::Ctor(id, args) if builtins.ctor(Known::PreludeContentCtorInit) == Some(id) => {
+                match args.last() {
+                    Some(byte) => self.byte(byte),
+                    None => Ok(Kind::Unknown),
+                }
+            }
             _ => Ok(Kind::Unknown),
         }
     }
@@ -1309,16 +1362,19 @@ impl Judge<'_> {
         let builtins = *self.cx.signature().builtins();
         let forced = force_at(self.cx, byte.clone(), 0)?;
         Ok(match call_of(&forced) {
-            Some((id, [number])) if builtins.byte_number == Some(id) => {
+            Some((id, [number])) if builtins.global(Known::BytesNumber) == Some(id) => {
                 Kind::Number(match force_at(self.cx, number.clone(), 0)? {
                     Value::Integer(_, bits) => u8::try_from(bits).ok(),
                     _ => None,
                 })
             }
-            Some((id, [points, of, piece])) if builtins.byte_piece == Some(id) => {
+            Some((id, [points, of, piece])) if builtins.global(Known::BytesPiece) == Some(id) => {
                 let piece = match force_at(self.cx, piece.clone(), 0)? {
                     Value::Nat(number) => u64::try_from(&number).ok(),
-                    Value::Ctor(id, args) if builtins.zero == Some(id) && args.is_empty() => {
+                    Value::Ctor(id, args)
+                        if builtins.ctor(Known::PreludeNatCtorZero) == Some(id)
+                            && args.is_empty() =>
+                    {
                         Some(0)
                     }
                     _ => None,
@@ -1424,7 +1480,7 @@ impl Judge<'_> {
         let forced = force_at(self.cx, of.clone(), rec)?;
         let made = force_at(self.cx, value.clone(), rec)?;
         // An array is the list of the contents of its cells.
-        let array = self.cx.signature().builtins().array;
+        let array = self.cx.signature().builtins().global(Known::PreludeArray);
         let cells = match &forced {
             Value::Array(parts) => Some((parts.0.clone(), parts.1.clone())),
             Value::Rigid(Head::Global(id), spine) if array == Some(*id) => match spine.as_slice() {
@@ -1519,7 +1575,7 @@ impl Judge<'_> {
         let is_ref = matches!(
             &forced,
             Value::Rigid(Head::Global(id), _)
-                if self.cx.signature().builtins().ref_type == Some(*id)
+                if self.cx.signature().builtins().global(Known::MemoryRef) == Some(*id)
         );
         let whole = is_ref && matches!(laid.runs.as_slice(), [only] if only.need == Need::Address);
         let mut offset = 0u64;
@@ -1603,8 +1659,8 @@ impl Judge<'_> {
                     // Where more of the array follows, nothing says how
                     // many they are, so no cell from here on has a place
                     // (`lang.md` 3.5).
-                    [_, _] if builtins.contents == Some(id) && !last => break,
-                    [_, _] if builtins.contents == Some(id) => {
+                    [_, _] if builtins.global(Known::PreludeContents) == Some(id) && !last => break,
+                    [_, _] if builtins.global(Known::PreludeContents) == Some(id) => {
                         for _ in 0..(*left).min(MAX_RUNS as u64) {
                             for asked in &each.runs {
                                 let kind = match asked.need {
@@ -1619,14 +1675,14 @@ impl Judge<'_> {
                         }
                         break;
                     }
-                    [_, first, second] if builtins.append == Some(id) => {
+                    [_, first, second] if builtins.global(Known::PreludeAppend) == Some(id) => {
                         if !self.cells_runs(cell, first.clone(), (left, false), from, into, next)? {
                             return Ok(false);
                         }
                         list = second.clone();
                         continue;
                     }
-                    [_, times, item] if builtins.replicate == Some(id) => {
+                    [_, times, item] if builtins.global(Known::PreludeReplicate) == Some(id) => {
                         let count = match force_at(self.cx, times.clone(), 0)? {
                             Value::Nat(number) => u64::try_from(&number).ok(),
                             _ => None,
@@ -1637,7 +1693,7 @@ impl Judge<'_> {
                         let count = count.min(*left);
                         let uninit = matches!(
                             force_at(self.cx, item.clone(), 0)?,
-                            Value::Ctor(id, _) if builtins.uninit == Some(id)
+                            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentCtorUninit) == Some(id)
                         );
                         if uninit {
                             into.push(run(Kind::Uninit, count.saturating_mul(each.size)));
@@ -1665,10 +1721,12 @@ impl Judge<'_> {
                 continue;
             }
             match force_at(self.cx, folded, 0)? {
-                Value::Ctor(id, args) if builtins.nil == Some(id) && args.len() <= 1 => {
+                Value::Ctor(id, args)
+                    if builtins.ctor(Known::PreludeListCtorNil) == Some(id) && args.len() <= 1 =>
+                {
                     return Ok(true);
                 }
-                Value::Ctor(id, args) if builtins.cons == Some(id) => {
+                Value::Ctor(id, args) if builtins.ctor(Known::PreludeListCtorCons) == Some(id) => {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);
                     };
@@ -1701,11 +1759,15 @@ impl Judge<'_> {
         let builtins = *self.cx.signature().builtins();
         let (elem, each) = cell;
         let kind = match force_at(self.cx, content.clone(), 0)? {
-            Value::Ctor(id, _) if builtins.uninit == Some(id) => Kind::Uninit,
-            Value::Ctor(id, args) if builtins.init == Some(id) => match args.last() {
-                Some(item) => return self.value_runs(elem, item, from, into, rec),
-                None => Kind::Unknown,
-            },
+            Value::Ctor(id, _) if builtins.ctor(Known::PreludeContentCtorUninit) == Some(id) => {
+                Kind::Uninit
+            }
+            Value::Ctor(id, args) if builtins.ctor(Known::PreludeContentCtorInit) == Some(id) => {
+                match args.last() {
+                    Some(item) => return self.value_runs(elem, item, from, into, rec),
+                    None => Kind::Unknown,
+                }
+            }
             _ => Kind::Unknown,
         };
         if each.size > 0 {
@@ -2058,7 +2120,10 @@ impl Judge<'_> {
         if named && target.outer && self.same(&target.ty, &from)? {
             return Ok(None);
         }
-        let size = match (target.size, self.cx.signature().builtins().size) {
+        let size = match (
+            target.size,
+            self.cx.signature().builtins().global(Known::MemorySize),
+        ) {
             (Some(size), _) => Some(Value::Nat(size.into())),
             (None, Some(size)) if target.outer => {
                 let size = global_value(self.cx, size)?;

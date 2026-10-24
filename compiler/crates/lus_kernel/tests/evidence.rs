@@ -1591,8 +1591,12 @@ fn tokens() -> Tokens {
         .fx
         .declare("Objective", former, None, GlobalKind::Extern, true);
     let signature = &mut ar.fx.b.signature;
-    signature.set_known(Known::InvariantStake, Found::Global(stake));
-    signature.set_known(Known::MemoryAccess, Found::Global(access));
+    signature
+        .builtins_mut()
+        .set(Known::InvariantStake, Found::Global(stake));
+    signature
+        .builtins_mut()
+        .set(Known::MemoryAccess, Found::Global(access));
     signature
         .builtins_mut()
         .set(Known::PreludeObjective, Found::Global(objective));

@@ -223,7 +223,7 @@ fn instruction(kernel: &Kernel, callee: GlobalId) -> Option<&'static [Option<&'s
     let at = kernel
         .signature
         .builtins()
-        .instructions
+        .globals(Known::INSTRUCTIONS)
         .iter()
         .position(|one| *one == Some(callee))?;
     // `load`, `store`, `compare_exchange` (`success`, then `failure`),

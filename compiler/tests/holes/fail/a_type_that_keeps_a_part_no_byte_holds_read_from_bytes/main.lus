@@ -1,7 +1,7 @@
 // The bytes of a value give all of it only where its type keeps no part
-// that no byte holds: a field held at `0`, or cells of no size. At such a
-// type no bytes are a value, the bytes of a value of it included (lang.md
-// 3.5).
+// that no byte holds: a field held at `0`, cells of no size, or several
+// constructors with no tag. At such a type no bytes are a value, the bytes
+// of a value of it included (lang.md 3.5).
 
 bytes = std.bytes;
 
@@ -14,3 +14,18 @@ again = function (item: Proved) -> (n: u8, valid: bytes.Valid(Proved, bytes.to_b
 };
 
 nothing = function () -> bytes.Valid(Array(Unit, 2), []) { _ };   //~ ERROR LUS3005
+
+unit = function () -> bytes.Valid(Unit, []) { _ };   //~ ERROR LUS3005
+
+Tok = 1 type { Tok };
+
+tokens = function () -> bytes.Valid(Array(Tok, 3), []) { _ };   //~ ERROR LUS3005
+
+// The index leaves one constructor at each instance, so the type has no
+// tag, and no bytes tell which constructor a value is.
+Pick = type (wide: Bool) {
+    Wide(low: u64, high: u64): Self(.Yes),
+    Narrow(small: u32): Self(.No),
+};
+
+picked = function () -> bytes.Valid(Pick(.Yes), [.Uninit; 16]) { _ };   //~ ERROR LUS3005
