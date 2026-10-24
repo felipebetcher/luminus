@@ -1247,7 +1247,7 @@ Section types.
       record of [.Some], one field of one word at offset 0, is held in the
       word, and [.None] is zero. *)
   Definition option_ref_layout : Layout :=
-    OneWord 0 1 (Record' (Field 0 (Scalar' Address 8 8) End') 8 8).
+    OneWord 0 1 (Record' End' 0 1) (Record' (Field 0 (Scalar' Address 8 8) End') 8 8).
 
   Definition option_ref_view (T : type) (o : option loc) : Rep option_ref_layout :=
     match o with
