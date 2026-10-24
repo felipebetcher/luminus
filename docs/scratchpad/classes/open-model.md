@@ -279,6 +279,12 @@ of a whole program is pinned by a `tests/holes/ok` case.
      `cast`; with `std/` unreachable (probed).
 6. Externs: met (639 of 639 closed).
 
+Item 5 again on trunk d1dad6e9 (with 4eac535f, fa156de6, db3d4923, dc501054):
+met but for the four sites of a library that lacks a name (`.ref`
+memory.rs:3506, index write block.rs:2047, list expr.rs:263, cast
+tokens.rs:2494), which messages #395 turns into an error of the rule. No other
+emitter of LUS9001 is left, and no test expects it.
+
 ## Step 18, corpus
 
 Split with walk #391: model takes the differential generator
