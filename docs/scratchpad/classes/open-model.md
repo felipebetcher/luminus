@@ -247,6 +247,8 @@ of a whole program is pinned by a `tests/holes/ok` case.
    2.15. Open, for #389: the library function `vec.lend` (std/vec.lus:390,
    a Trade, not a lend), `examples/lend.lus`, and elab's tests that follow
    it keep the word. Also `compiler/Cargo.toml:28` names "M0.7".
+   Ruled by #389: `vec.lend` and its example and tests keep the word
+   (library code, not the construct); "M0.7" goes with messages' 71813cfa.
 2. `check.sh`: met. Run here, exit 0: 7948 passed, 0 failed, 0 ignored. No
    `#[ignore]`, no `LATER`, `WAITS` or `KNOWN` list, no skip flag.
 3. `lus check` of `std` and `examples`: met. Release, exit 0, nothing
