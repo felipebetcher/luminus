@@ -422,7 +422,11 @@ impl Currying<'_> {
         // defined variables, and leaves `sub(a, b)` the call the source wrote.
         // The call is then read as what it computes to, when that is a value.
         let forced = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
-        let forced = if terms.folded {
+        // A repeat of a closed count is read as it is written: a long repeat
+        // is never its cells (`lang.md` 2.11), and no atom of a goal needs
+        // them one by one.
+        let forced = if terms.folded || lus_core::eval::repeat_of(self.cx, &forced, rec)?.is_some()
+        {
             forced
         } else {
             computed(self.cx, forced, rec)?
@@ -1992,6 +1996,17 @@ fn call_term(
 /// form names no local and is written with a constructor or a literal. The
 /// calls it may take are counted, as [`computed`] counts them.
 fn closed_value(cx: &mut Cx, value: &Value) -> Result<Option<Value>, CoreError> {
+    // A repeat of a closed count is read as it is written, and a long one
+    // is never its cells (`lang.md` 2.11): it is closed where its copy is.
+    let glued = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+    if let Some((elem, _, item)) = lus_core::eval::repeat_of(cx, &glued, 0)? {
+        let names = |of: &Value, cx: &mut Cx| quote_at(cx, Lvl(0), of, QuoteMode::Folded, 0);
+        return Ok(match (names(&elem, cx), names(&item, cx)) {
+            (Ok(_), Ok(_)) => Some(glued),
+            (Err(CoreError::BadId), _) | (_, Err(CoreError::BadId)) => None,
+            (Err(error), _) | (_, Err(error)) => return Err(error),
+        });
+    }
     let allowed = cx.work_left();
     let before = cx.set_work(allowed.min(MAX_CALLS));
     let normal = quote_at(cx, Lvl(0), value, QuoteMode::Unfolded, 0);
