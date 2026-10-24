@@ -4,9 +4,8 @@
 //! file did.
 //!
 //! A refusal is a bug in the compiler (`lang.md` section 8, LUS7001): in the
-//! kernel, or in what made the term. The ones listed here are known, each
-//! with the rule that says who is wrong. A refusal that is not listed fails
-//! the test, and so does a listed one that is gone.
+//! kernel, or in what made the term. Any refusal fails the test, and so does
+//! a file that does not end within the time it is given.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -23,15 +22,9 @@ use lus_elab::{DiskFiles, Elaboration, Session, collect, load};
 
 mod support;
 
-/// How long one file may take. A file that does not end is skipped and
-/// named.
+/// How long one file may take. A file that does not end is left behind and
+/// fails its test.
 const LIMIT: Duration = Duration::from_secs(120);
-
-/// The files that do not end within [`LIMIT`], known.
-const ENDLESS: &[&str] = &[];
-
-/// The refusals that are known: the file, the declaration and the reason.
-const KNOWN: &[(&str, &str, &str)] = &[];
 
 /// One refusal of the kernel: the file under the library, the declaration,
 /// and the reason as LUS7001 words it.
@@ -264,87 +257,48 @@ fn library_files() -> Vec<String> {
     files
 }
 
-/// The library holds files, and each refusal and each file that does not
-/// end that is listed names a file of it, in the order of the files: the
-/// test of each file holds what it finds against its own entries.
-fn the_kernel_refuses_of_the_library_only_what_is_listed() {
-    let files = library_files();
-    assert!(!files.is_empty(), "the library holds no file");
-    let place = |file: &str| files.iter().position(|named| named == file);
-    let known: Vec<Option<usize>> = KNOWN.iter().map(|(file, _, _)| place(file)).collect();
-    assert!(
-        known.iter().all(Option::is_some) && known.is_sorted(),
-        "the refusals of the kernel are not the ones listed"
-    );
-    let endless: Vec<Option<usize>> = ENDLESS.iter().map(|file| place(file)).collect();
-    assert!(
-        endless.iter().all(Option::is_some) && endless.is_sorted(),
-        "the files that do not end are not the ones listed"
-    );
+/// The library holds files: the test of each file asks the kernel about it.
+fn the_kernel_refuses_nothing_of_the_library() {
+    assert!(!library_files().is_empty(), "the library holds no file");
 }
 
-/// The kernel refuses of one file only what is listed for it, and the file
-/// ends within [`LIMIT`] unless it is listed as one that does not.
-fn refuses_of_the_file_only_what_is_listed(file: String) {
+/// The kernel refuses nothing of one file, and the file ends within
+/// [`LIMIT`].
+fn refuses_nothing_of_the_file(file: String) {
     let library = lus_testkit::repo_root();
-    let mut endless: Vec<String> = Vec::new();
-    let mut refused: Vec<Refused> = Vec::new();
-    match read_within(&library, &file) {
-        Some(read) => {
-            eprintln!(
-                "{file}: {} declared, {} accepted, {} asked, {} refused by the kernel",
-                read.declared,
-                read.accepted,
-                read.asked,
-                read.refused.len()
-            );
-            refused.extend(read.refused);
-        }
-        None => {
-            eprintln!("{file}: skipped, it did not end in {} s", LIMIT.as_secs());
-            endless.push(file.clone());
-        }
-    }
-    let known: Vec<Refused> = KNOWN
-        .iter()
-        .filter(|(known, _, _)| *known == file)
-        .map(|(file, declaration, why)| Refused {
-            file: (*file).to_string(),
-            declaration: (*declaration).to_string(),
-            why: (*why).to_string(),
-        })
-        .collect();
-    assert_eq!(
-        refused, known,
-        "the refusals of the kernel are not the ones listed"
+    let Some(read) = read_within(&library, &file) else {
+        panic!("{file} did not end in {} s", LIMIT.as_secs());
+    };
+    eprintln!(
+        "{file}: {} declared, {} accepted, {} asked, {} refused by the kernel",
+        read.declared,
+        read.accepted,
+        read.asked,
+        read.refused.len()
     );
-    let known: Vec<String> = ENDLESS
-        .iter()
-        .filter(|known| **known == file)
-        .map(|file| (*file).to_string())
-        .collect();
-    assert_eq!(
-        endless, known,
-        "the files that do not end are not the ones listed"
+    assert!(
+        read.refused.is_empty(),
+        "the kernel refuses {:?}",
+        read.refused
     );
 }
 
 /// One test for each file of the library, named
-/// `the_kernel_refuses_of_the_library_only_what_is_listed::<file>`, beside
-/// the check of the lists.
+/// `the_kernel_refuses_nothing_of_the_library::<file>`, beside the check
+/// that the library holds files.
 fn main() {
     let mut trials = vec![support::plain(
-        "the_kernel_refuses_of_the_library_only_what_is_listed",
-        the_kernel_refuses_of_the_library_only_what_is_listed,
+        "the_kernel_refuses_nothing_of_the_library",
+        the_kernel_refuses_nothing_of_the_library,
     )];
     let files = library_files()
         .into_iter()
         .map(|file| (file.clone(), file))
         .collect();
     trials.extend(support::each(
-        "the_kernel_refuses_of_the_library_only_what_is_listed",
+        "the_kernel_refuses_nothing_of_the_library",
         files,
-        refuses_of_the_file_only_what_is_listed,
+        refuses_nothing_of_the_file,
     ));
     support::run(trials)
 }

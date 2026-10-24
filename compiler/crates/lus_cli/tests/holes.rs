@@ -31,108 +31,29 @@ use lus_testkit::{expectations, repo_root, snapshot};
 /// the 1-based line of its `span.start`, and its code.
 type Found = (String, u32, String);
 
-/// The cases of `ok/` that do not check yet, each with what still stands in
-/// the way. They are right programs, and what they wait for is a
-/// rule of the language that fills their hole, or of the kernel. The test
-/// asserts that this is exactly the set of cases that do not check, so a case
-/// that starts or stops checking is seen here.
-const WAITS_OK: &[(&str, &str)] = &[];
-
-/// The cases of `fail/` whose markers no build meets yet, each with what it
-/// waits for. The test asserts that this is exactly the set of cases that
-/// disagree with their markers, so a case that stops meeting them is seen
-/// here. None is left.
-const WAITS: &[(&str, &str)] = &[];
-
-/// The cases of `ok/` and of `fail/` skipped until the compiler builds what
-/// they need, by the name of their folder, under what they wait for. None is
-/// left.
-const LATER: &[&str] = &[];
-
-fn every_later_entry_names_a_case() {
-    let names: Vec<String> = [ok_dir(), fail_dir()]
-        .iter()
-        .flat_map(|dir| all_cases(dir))
-        .map(|case| leaf(&case))
-        .collect();
-    for entry in LATER {
-        assert!(
-            names.iter().any(|name| name == entry),
-            "{entry} is in LATER and is no case"
-        );
-    }
-}
-
-/// The cases of `ok/` that do not check are the ones [`WAITS_OK`] lists,
-/// in the order of the cases: the test of each case holds it to its entry.
-fn every_case_of_ok_checks() {
+/// One case of `ok/` checks and has a hole. The library is read by every
+/// case and reports nothing of its own, so any error fails the case.
+fn checks(case: PathBuf) {
+    let name = leaf(&case);
+    let (status, out, err) = check(&case, &[]);
     assert!(
-        listed_in_order(WAITS_OK, &cases(&ok_dir())),
-        "the cases of ok/ that do not check are not the ones this test lists"
+        codes_of_text(&format!("{out}{err}")).is_empty(),
+        "{name}: a case of ok/ checks, and this run exited with {status}\n{out}{err}"
+    );
+    assert!(
+        dump_holes(&case).contains("hole "),
+        "{name}: it has no hole, so it exercises nothing"
     );
 }
 
-/// One case of `ok/` checks, has a hole, and leaves what the library
-/// reports as it was; or it waits, and does not check.
-fn checks(case: PathBuf) {
-    let name = leaf(&case);
-    let mut failures = Vec::new();
-    let (status, out, err) = check(&case, &[]);
-    // The library is read by every case, and what it still reports belongs
-    // to it and not to the case: `support::LIBRARY_STILL_REPORTS` names it,
-    // and a case checks when nothing of its own is reported.
-    let (library, own) = split(codes_of_text(&format!("{out}{err}")));
-    // A case that waits may wait for the library too.
-    if !waits(WAITS_OK, &name)
-        && let Err(message) = compare(&support::library_still_reports(), &library)
-    {
-        failures.push(format!(
-            "{name}: the library reports more or less than it did:\n{message}"
-        ));
-    }
-    if !own.is_empty() {
-        if !waits(WAITS_OK, &name) {
-            failures.push(format!(
-                "{name}: a case of ok/ checks, and this run exited with \
-                 {status}\n{out}{err}"
-            ));
-        }
-    } else if waits(WAITS_OK, &name) {
-        failures.push(format!(
-            "{name}: the cases of ok/ that do not check are not the ones this test lists"
-        ));
-    } else if !dump_holes(&case).contains("hole ") {
-        failures.push(format!("{name}: it has no hole, so it exercises nothing"));
-    }
-    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
-}
-
-/// True when every case `table` names is one of `cases`, in their order.
-fn listed_in_order(table: &[(&str, &str)], cases: &[PathBuf]) -> bool {
-    let names: Vec<String> = cases.iter().map(|case| leaf(case)).collect();
-    let places: Vec<Option<usize>> = table
-        .iter()
-        .map(|(case, _)| names.iter().position(|name| name == case))
-        .collect();
-    places.iter().all(Option::is_some) && places.is_sorted()
-}
-
-/// What `dump holes` writes of one case of `ok/` is its snapshot. A case
-/// that does not check reports an error and not the holes it was written
-/// for, so there is no list worth keeping beside it.
+/// What `dump holes` writes of one case of `ok/` is its snapshot.
 fn the_holes_are_the_snapshot_beside_it(case: PathBuf) {
-    if waits(WAITS_OK, &leaf(&case)) {
-        return;
-    }
     snapshot(&case.with_extension("holes"), &dump_holes(&case));
 }
 
 /// Every hole of one case of `ok/` is decided.
 fn every_hole_is_decided(case: PathBuf) {
     let name = leaf(&case);
-    if waits(WAITS_OK, &name) {
-        return;
-    }
     let text = dump_holes(&case);
     for line in text.lines() {
         let Some(rest) = line.strip_prefix("  ") else {
@@ -145,18 +66,9 @@ fn every_hole_is_decided(case: PathBuf) {
     }
 }
 
-/// The cases of `fail/` that disagree with their markers are the ones
-/// [`WAITS`] lists, in the order of the cases: the test of each case holds
-/// it to its entry.
-fn every_failing_case_reports_what_its_markers_say() {
-    assert!(
-        listed_in_order(WAITS, &cases(&fail_dir())),
-        "the cases of fail/ that disagree with their markers are not the ones this test lists"
-    );
-}
-
-/// One case of `fail/` exits with 1 and reports what its markers say, and
-/// what the library reports is as it was; or it waits, and disagrees.
+/// One case of `fail/` exits with 1 and reports what its markers say. The
+/// library reports nothing of its own, so an error in it is one no marker
+/// expects.
 fn reports_what_its_markers_say(case: PathBuf) {
     let name = leaf(&case);
     let mut failures = Vec::new();
@@ -169,41 +81,20 @@ fn reports_what_its_markers_say(case: PathBuf) {
         Ok(found) => found,
         Err(message) => panic!("{name}: {message}"),
     };
-    let (library, own) = split(found);
-    if let Err(message) = compare(&support::library_still_reports(), &library) {
+    if status != 1 {
         failures.push(format!(
-            "{name}: the library reports more or less than it did:\n{message}"
+            "{name}: a case with errors exits with 1, and this run exited with \
+             {status}\n{err}"
         ));
     }
-    let agrees = compare(&expected, &own);
-    if status != 1 || agrees.is_err() {
-        if !waits(WAITS, &name) {
-            if status != 1 {
-                failures.push(format!(
-                    "{name}: a case with errors exits with 1, and this run exited with \
-                     {status}\n{err}"
-                ));
-            }
-            if let Err(message) = agrees {
-                failures.push(format!("{name}:\n{message}"));
-            }
-        }
-    } else if waits(WAITS, &name) {
-        failures.push(format!(
-            "{name}: the cases of fail/ that disagree with their markers are not the ones \
-             this test lists"
-        ));
+    if let Err(message) = compare(&expected, &found) {
+        failures.push(format!("{name}:\n{message}"));
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
-/// The text one case of `fail/` writes is its snapshot. What comes out of
-/// a case that waits is not the text the case was written for, so no
-/// snapshot stands beside it.
+/// The text one case of `fail/` writes is its snapshot.
 fn the_text_output_is_the_snapshot_beside_it(case: PathBuf) {
-    if waits(WAITS, &leaf(&case)) {
-        return;
-    }
     let (_, out, err) = check(&case, &[]);
     snapshot(&case.with_extension("expected"), &format!("{out}{err}"));
 }
@@ -211,10 +102,6 @@ fn the_text_output_is_the_snapshot_beside_it(case: PathBuf) {
 /// One case of `fail/` reports only codes about a hole.
 fn reaches_its_hole(case: PathBuf) {
     let name = leaf(&case);
-    // A case that waits may report the very thing it waits on.
-    if waits(WAITS, &name) {
-        return;
-    }
     // The program around the hole is right, so a code that is not about a
     // hole is a typo in the case: the error the case is written for would
     // never be reached. LUS2001 is about a hole too: the equation a cast
@@ -226,8 +113,7 @@ fn reaches_its_hole(case: PathBuf) {
     // is a hole that a limit of its reading kept from being decided
     // (lang.md 3.1).
     let (_, out, err) = check(&case, &[]);
-    let (_, own) = split(codes_of_text(&format!("{out}{err}")));
-    for (_, _, code) in own {
+    for (_, _, code) in codes_of_text(&format!("{out}{err}")) {
         assert!(
             code.starts_with("LUS3")
                 || code == "LUS2001"
@@ -300,12 +186,6 @@ fn a_case_is_run_the_same_way_twice() {
     assert_eq!(check(&case, &[]), check(&case, &[]));
 }
 
-/// True when the table names the case, which is how a case that is waiting for
-/// a rule of the language is told from one that is not.
-fn waits(table: &[(&str, &str)], name: &str) -> bool {
-    table.iter().any(|(case, _)| *case == name)
-}
-
 /// Where the cases that check live.
 fn ok_dir() -> PathBuf {
     repo_root().join("compiler/tests/holes/ok")
@@ -316,17 +196,8 @@ fn fail_dir() -> PathBuf {
     repo_root().join("compiler/tests/holes/fail")
 }
 
-/// The folders of one of those directories that are not [`LATER`], in the
-/// order of their names.
-fn cases(dir: &Path) -> Vec<PathBuf> {
-    all_cases(dir)
-        .into_iter()
-        .filter(|case| !LATER.contains(&leaf(case).as_str()))
-        .collect()
-}
-
 /// The folders of one of those directories, in the order of their names.
-fn all_cases(dir: &Path) -> Vec<PathBuf> {
+fn cases(dir: &Path) -> Vec<PathBuf> {
     let entries = std::fs::read_dir(dir)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));
     let mut found: Vec<PathBuf> = entries
@@ -447,14 +318,6 @@ fn errors_of_json(out: &str) -> Result<Vec<Found>, String> {
 
 /// The code and the place of every error in the text of a run, in order. An
 /// error writes `error[CODE]: ...` and the place it points at on the next line.
-/// The errors of the library apart from the case's own: every case reads the
-/// real `std/`, so what the library still reports comes with every run.
-fn split(found: Vec<Found>) -> (Vec<Found>, Vec<Found>) {
-    found
-        .into_iter()
-        .partition(|(file, _, _)| file.starts_with("std/"))
-}
-
 fn codes_of_text(text: &str) -> Vec<Found> {
     let mut found = Vec::new();
     let mut lines = text.lines();
@@ -520,15 +383,6 @@ fn named(dir: &Path) -> Vec<(String, PathBuf)> {
 /// tests of their own.
 fn main() {
     let mut trials = vec![
-        support::plain("every_case_of_ok_checks", every_case_of_ok_checks),
-        support::plain(
-            "every_failing_case_reports_what_its_markers_say",
-            every_failing_case_reports_what_its_markers_say,
-        ),
-        support::plain(
-            "every_later_entry_names_a_case",
-            every_later_entry_names_a_case,
-        ),
         support::plain(
             "every_code_of_a_hole_has_a_failing_case",
             every_code_of_a_hole_has_a_failing_case,

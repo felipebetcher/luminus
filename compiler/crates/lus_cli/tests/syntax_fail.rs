@@ -75,36 +75,13 @@ fn syntax_lib() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/syntax_lib")
 }
 
-/// The files skipped until they are written in the grammar of `lang.md` 2.1,
-/// by the name of their file without `.lus`.
-const LATER: &[&str] = &[];
-
-/// The files of `compiler/tests/syntax/fail/` that are not [`LATER`]. There
-/// has to be one for each code, so an empty folder is a failure and not a
-/// suite that passes.
+/// The files of `compiler/tests/syntax/fail/`. There has to be one for each
+/// code, so an empty folder is a failure and not a suite that passes.
 fn failing_files() -> Vec<PathBuf> {
     let dir = repo_root().join("compiler/tests/syntax/fail");
     let files = support::lus_files(&dir);
     assert!(!files.is_empty(), "no .lus file under {}", dir.display());
     files
-        .into_iter()
-        .filter(|path| !LATER.contains(&support::stem(path).as_str()))
-        .collect()
-}
-
-#[test]
-fn every_later_entry_names_a_failing_file() {
-    let dir = repo_root().join("compiler/tests/syntax/fail");
-    let names: Vec<String> = support::lus_files(&dir)
-        .iter()
-        .map(|path| support::stem(path))
-        .collect();
-    for entry in LATER {
-        assert!(
-            names.iter().any(|name| name == entry),
-            "{entry} is in LATER and is no failing file"
-        );
-    }
 }
 
 /// Runs `lus check` on one file with the arguments in front of the path, and
