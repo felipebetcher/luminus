@@ -60,7 +60,7 @@ extern:
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
 | `memory.lus` | 58 | 7 | 1 | 50 | 50 | | |
-| `atomic.lus` | 51 | 11 | | 40 | 40 | | |
+| `atomic.lus` | 49 | 11 | | 38 | 38 | | |
 | `invariant.lus` | 19 | 9 | | 10 | 10 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
@@ -71,7 +71,7 @@ extern:
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
-| all | 229 | 51 | 1 | 177 | 177 | | |
+| all | 227 | 51 | 1 | 175 | 175 | | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -290,13 +290,13 @@ one.
 | `load` | instruction | `load_thread`, over `cell_load` | `std/atomic.v` | same |
 | `store` | instruction | `store_thread`, over `cell_store` | `std/atomic.v` | same |
 | `compare_exchange` | instruction | `compare_exchange_thread`, over `cell_cas` | `std/atomic.v` | same |
-| `fetch_add`, `fetch_sub` | instruction | `rmw_thread`, over `cell_rmw` | `std/atomic.v` | same |
+| `rmw` | instruction | `rmw_thread`, over `cell_rmw` | `std/atomic.v` | same |
 | `seq_share` | move | `seqcell_make` | `atomics/sequential.v` | same |
 | `seq_unshare` | move | `seqcell_unmake` | `atomics/sequential.v` | same |
 | `seq_load` | instruction | `seq_load_thread`, over `seqcell_load` | `std/atomic.v` | same |
 | `seq_store` | instruction | `seq_store_thread`, over `seqcell_store` | `std/atomic.v` | same |
 | `seq_compare_exchange` | instruction | `seq_compare_exchange_thread`, over `seqcell_cas` | `std/atomic.v` | same |
-| `seq_fetch_add`, `seq_fetch_sub` | instruction | `seq_fetch_add_thread`, `seq_fetch_sub_thread`, over `seqcell_rmw` | `std/atomic.v` | same |
+| `seq_rmw` | instruction | `seq_rmw_thread`, over `seqcell_rmw` | `std/atomic.v` | same |
 
 `fence` is one lemma for each order. At `.Acquire`, `.Release` and
 `.Sequential` it is one instruction of the machine. At `.Relaxed` it is no
@@ -305,14 +305,16 @@ the two fences, `FenceAcq` then `FenceRel`, and takes and gives what
 `.Sequential` does. These two are stated of a program (`thread_wp`), and
 not of one instruction (`instr`).
 
-`fetch_add` and `fetch_sub` take `never_held` and `open`, which
-`rmw_thread` takes as `∀ x, rule x ≠ Held` and `rule z = Open`, and
-`fits`, which it takes as a result below `2^64` and not below zero: the
-machine writes the result modulo `2^64`, and `fits` says it is whole. An
-instruction of a `SeqCell` names no order: it is the instruction of the
-machine at `SeqCst`. `seq_compare_exchange` gives the state of the cell
-and leaves the cell at `swapped z e d`. `fits` of `seq_fetch_add` and of
-`seq_fetch_sub` says, as for `fetch_add`, that the result is whole.
+`rmw` takes `never_held` and `open`, which `rmw_thread` takes as
+`∀ x, rule x ≠ Held` and `rule z = Open`, and `fits`, which it takes as a
+result below `2^64` and not below zero: the machine writes the result
+modulo `2^64`, and `fits` says it is whole. Its key `op` is the `op` of
+`rmw_eval`: `PlusOp` at `.Add` and `MinusOp` at `.Sub`, so `rmw_value` is
+`rmw_eval` and `RmwFits` is the premise on the result. An instruction of
+a `SeqCell` names no order: it is the instruction of the machine at
+`SeqCst`. `seq_compare_exchange` gives the state of the cell and leaves
+the cell at `swapped z e d`. `fits` of `seq_rmw` says, as for `rmw`, that
+the result is whole.
 
 ### `invariant.lus`
 
@@ -628,7 +630,7 @@ reaches:
 | What the language has | A layer over the machine as it is | The copy, changed |
 |---|---|---|
 | A compare-and-exchange that gives the value it found | No. The instruction gives a boolean, and a load after it is a second step, which may read another write. | Yes: the result of the two cases of the step, in `lang.v`. |
-| `fetch_add` and `fetch_sub` as one instruction | No. A load and a compare-and-exchange in a loop are several steps, and several steps do not stand where an invariant of kind `.Atomic` is open. | Yes: one instruction more in `lang.v`. ORC11 has its event already, the update. |
+| `rmw` as one instruction | No. A load and a compare-and-exchange in a loop are several steps, and several steps do not stand where an invariant of kind `.Atomic` is open. | Yes: one instruction more in `lang.v`. ORC11 has its event already, the update. |
 | An access at `.Sequential` that reads the last write at that order | No. Which write a load reads is the step of the machine. | Yes, and ORC11 is not copied for it: the step of the language, in `lang.v`, asks more of the step of ORC11 where the order is `SeqCst`. |
 | Prophecies | No. A step of the language has no observation: their type is empty. | Yes: observations in `lang.v`, and the prophecies beside the state in `weakestpre.v`. `erasure.v` proves they cost nothing. |
 | A number for an address | In part. A placement of the blocks at numbers, taken as a parameter as the layout is, states `address` and alignment. It gives `expose`, `from_exposed` and `==` no step, and the allocator does not know it. | Yes: the placement is a function fixed once, the step of an allocation gives a block whose numbers no live cell has, three operators read the numbers, and the machine keeps the addresses it exposed. |
@@ -703,7 +705,7 @@ Every other file is the file of gpfsl with its imports renamed.
 **The update in place.** `Rmw op #l #k or ow` reads a write of the cell
 `l` that the thread has not seen past, writes `op` of its value and `k`
 right after it, and gives the value it read. `op` is `PlusOp` or
-`MinusOp`: `fetch_add` and `fetch_sub`. `or` is the order of the read and
+`MinusOp`: `rmw` at `.Add` and at `.Sub`. `or` is the order of the read and
 `ow` the order of the write. It is stuck where a write it may read does
 not hold an integer. It never fails: the last write of a cell has no write
 right after it, and the thread may always read it (`rmw_base_step`). Its
@@ -1205,9 +1207,9 @@ What changed above it:
   `0 ≤ z < 2^64` of what they write, which the library has from the
   type of the value. A load gives a `u64` (`cell_wrote_range`).
 - An update in place writes its result modulo `2^64`, as the machine
-  does. `rmw_thread` takes `fits` of `fetch_add` and `fetch_sub`, and
-  so does `seq_fetch_add_thread`: the result is the sum, or the
-  difference, with no wrap.
+  does. `rmw_thread` takes `fits` of `rmw`, and so does
+  `seq_rmw_thread`: the result is the sum, or the difference, with no
+  wrap.
 - `clone` of `arc.v` is a loop of a load and a compare-and-exchange, as
   `arc.lus` is: a count of handles with no bound would wrap. It gives up
   where one more handle would not fit.
@@ -2434,7 +2436,7 @@ So holding the `Mask` of a thread is running as that thread:
 | `fence`, at each order | `fence_relaxed_thread`, `fence_acquire_thread`, `fence_release_thread`, `fence_acquire_release_thread`, `fence_sequential_thread` | `std/atomic.v` |
 | `load`, `store` | `load_thread`, `store_thread` | `std/atomic.v` |
 | `compare_exchange` | `compare_exchange_thread` | `std/atomic.v` |
-| `fetch_add`, `fetch_sub` | `rmw_thread` | `std/atomic.v` |
+| `rmw` | `rmw_thread` | `std/atomic.v` |
 | `open`, an instruction and `close`, in one step | `load_open_thread` | `std/atomic.v` |
 | one atomic instruction while open, tracked moves, sequencing | `thread_wp_atomic`, `thread_wp_tracked`, `thread_wp_tracked_post`, `thread_wp_instr`, `thread_wp_bind`, `thread_wp_pure_step`, `thread_wp_value`, `thread_wp_wand` | `invariants/thread.v` |
 | the two weakest preconditions | `thread_wp_run`, `thread_wp_vlwp` | `invariants/thread.v` |
@@ -2667,7 +2669,7 @@ So the reading is sound for these uses, each an instance of the one rule:
 
 | Use | The rule | Proved on |
 |---|---|---|
-| every write is a compare-and-exchange that succeeds, or a `fetch_add` | every value `.Open` | `Arc`, the counter |
+| every write is a compare-and-exchange that succeeds, or an `rmw` | every value `.Open` | `Arc`, the counter |
 | one writer at a time, which stores | every value `.Held`, or `.Final` at the end | `spawn` and `join` |
 | a compare-and-exchange takes the turn, and a store gives it back | 0 is `.Open`, the rest `.Held` | the `Mutex` |
 
@@ -2731,12 +2733,12 @@ the order of the machine, and the lemma says what it gives by cases on
 | `compare_exchange` | `success` `.AcquireRelease` | `CAS _ AcqRel AcqRel` | `cell_cas` |
 | `compare_exchange` | `success` `.Sequential` | `CAS _ AcqRel AcqRel` | `cell_cas` |
 | `compare_exchange` | `failure` `.Relaxed`, `.Acquire`, `.Sequential` | the first order of `CAS`: `Relaxed`, `AcqRel`, `AcqRel` | `cell_cas` |
-| `fetch_add` | `.Relaxed` | `Rmw PlusOp _ _ Relaxed Relaxed` | `cell_rmw` |
-| `fetch_add` | `.Acquire` | `Rmw PlusOp _ _ AcqRel Relaxed` | `cell_rmw` |
-| `fetch_add` | `.Release` | `Rmw PlusOp _ _ Relaxed AcqRel` | `cell_rmw` |
-| `fetch_add` | `.AcquireRelease` | `Rmw PlusOp _ _ AcqRel AcqRel` | `cell_rmw` |
-| `fetch_add` | `.Sequential` | `Rmw PlusOp _ _ AcqRel AcqRel` | `cell_rmw` |
-| `fetch_sub` | every order | `Rmw MinusOp`, at the same orders | `cell_rmw` |
+| `rmw` at `.Add` | `.Relaxed` | `Rmw PlusOp _ _ Relaxed Relaxed` | `cell_rmw` |
+| `rmw` at `.Add` | `.Acquire` | `Rmw PlusOp _ _ AcqRel Relaxed` | `cell_rmw` |
+| `rmw` at `.Add` | `.Release` | `Rmw PlusOp _ _ Relaxed AcqRel` | `cell_rmw` |
+| `rmw` at `.Add` | `.AcquireRelease` | `Rmw PlusOp _ _ AcqRel AcqRel` | `cell_rmw` |
+| `rmw` at `.Add` | `.Sequential` | `Rmw PlusOp _ _ AcqRel AcqRel` | `cell_rmw` |
+| `rmw` at `.Sub` | every order | `Rmw MinusOp`, at the same orders | `cell_rmw` |
 
 `unshare` is an update under a mask, as `thaw` is: it opens the invariant
 of the machine's memory, which `vlwp_hist_inv` hands before any step.
@@ -2746,7 +2748,7 @@ What a lemma says less than its signature, or otherwise:
 - **`compare_exchange` gives the value it found**, as `lang.md` 4.10 has
   it. `cell_cas` states the outcome by cases on whether that value is the
   one expected, which is how the program finds out.
-- **`fetch_add` asks that the rule has no `.Held` value**, beside the
+- **`rmw` asks that the rule has no `.Held` value**, beside the
   `.Open` value of the cell, as the extern does: `never_held` is
   `∀ x, rule x ≠ Held` of `cell_rmw`. It reads some write that the thread has not
   seen past, and it puts its own right after it. Take the rule of the
@@ -2757,7 +2759,7 @@ What a lemma says less than its signature, or otherwise:
   every write that is not the last has a write right after it, so the
   instruction read the last write. A compare-and-exchange is not caught
   by this: it names the value it expects, and that value is `.Open`.
-- **`fetch_add` leaves no `Turn`.** No value of its rule is `.Held`, so
+- **`rmw` leaves no `Turn`.** No value of its rule is `.Held`, so
   `TurnOf` of the extern is `Unit` at every value.
 - **`store` gives no `ViewLe(view(w), view(next))`**, as the extern
   gives none. A store does not read, so its write does not carry the view
@@ -2877,7 +2879,7 @@ a store do not.
 | `open`, `load`, `close` | `shared_load` |
 | `open`, `store`, the step, `close` | `shared_store` |
 | `open`, `compare_exchange`, the step, `close` | `shared_cas` |
-| `open`, `fetch_add`, the step, `close` | `shared_rmw`; `fetch_add_spec`, `fetch_sub_spec` |
+| `open`, `rmw`, the step, `close` | `shared_rmw`; `fetch_add_spec`, `fetch_sub_spec`, at `.Add` and at `.Sub` |
 
 - `shared_load` gives the value of a write. Where it is `.Final` the write
   is the last, and the load runs a step on `R(value)`, which it does not
@@ -2980,7 +2982,7 @@ What is proved:
 
 `Own(count, handles, _)` is the one algebra the model has for a library:
 `count_auth` and `count_frag` of `cell.v`, a count of units with the sum
-of their parts. `fetch_add` and `fetch_sub` are one instruction each.
+of their parts. `rmw` is one instruction.
 
 ### `prophecy.lus`
 
@@ -3045,7 +3047,7 @@ pub extern SeqCell: function (at: Ref(u64), id: Name, value: u64) -> tracked Typ
 | `seq_load` gives `value` | `seqcell_load` |
 | `seq_store`, by any thread | `seqcell_store` |
 | `seq_compare_exchange` gives `value`, and leaves `swapped(value, desired, ok)` | `seqcell_cas` |
-| `seq_fetch_add`, `seq_fetch_sub` give `value` | `seqcell_rmw` |
+| `seq_rmw` gives `value` | `seqcell_rmw` |
 
 There is no rule, no `Turn` and no `Wrote`: a load gives the value of the
 cell and not the value of some write, and any thread stores. Each
@@ -3082,7 +3084,7 @@ Peterson's lock is not proved. It is Dekker's argument with a third cell.
 it: a `Cell` made from the access by `share` and given back by `unshare`,
 one state under a rule of `.Open`, `.Held` and `.Final` values, a `Turn`
 for the one that stores, a part of the `Seen` taken by every instruction,
-what a state guards at the view of its write, and `fetch_add` at a rule
+what a state guards at the view of its write, and `rmw` at a rule
 with no `.Held` value. So each extern of `atomic.lus` is read one for one,
 and its row is "same". What the target owes stands in `lang.md` 5: the
 instructions over a sequential cell are the machine's `SeqCst`, stronger
@@ -3102,5 +3104,5 @@ access at `.Sequential` to a `Cell` carries none.
   `.Atomic`, and "same".
 - Peterson's lock. No extern states it: it is a program of the library
   that is not written, and the model owes no lemma for it.
-- A width for an integer: `fetch_add` adds integers.
+- A width for an integer: `rmw` adds integers.
 - A cell of another type than one integer.

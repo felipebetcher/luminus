@@ -36,10 +36,11 @@ From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
-(** [fetch_add] and [fetch_sub] are each one instruction of the machine,
-    the update in place of the eight bytes of a [u64]: it gives the value
-    it read, and writes the low [64] bits of the result. [or] is the order
-    of its read and [ow] the order of its write. *)
+(** [fetch_add] and [fetch_sub] are [rmw] of [atomic.lus] at [.Add] and at
+    [.Sub]: one instruction of the machine, the update in place of the
+    eight bytes of a [u64], which gives the value it read, and writes the
+    low [64] bits of the result. [or] is the order of its read and [ow]
+    the order of its write. *)
 Notation fetch_add or ow l k := (RmwN 8 PlusOp l%E k%E or ow) (only parsing).
 Notation fetch_sub or ow l k := (RmwN 8 MinusOp l%E k%E or ow) (only parsing).
 

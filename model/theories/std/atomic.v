@@ -235,10 +235,11 @@ Section instructions.
     iApply ("HΦ" with "Hm HV'' Hsh HV0 Hcase").
   Qed.
 
-  (** [fetch_add] and [fetch_sub]: the update in place, on a cell whose
-      rule has no [Held] value and whose value is [Open]. It gives the
-      value of the cell. [fits] says that the result is a [u64], so the
-      cell holds it whole: the machine writes it modulo [2 ^ 64]. *)
+  (** [rmw]: the update in place, an add or a subtract by its key [op],
+      on a cell whose rule has no [Held] value and whose value is [Open].
+      It gives the value of the cell. [fits] says that the result is a
+      [u64], so the cell holds it whole: the machine writes it modulo
+      [2 ^ 64]. *)
   Lemma rmw_thread th b l γ rule z t V q op or ow k V0 Vrel E Φ :
     Relaxed ⊑ or → Relaxed ⊑ ow → ↑histN ⊆ E →
     (∀ x, is_Some (rmw_eval op x k)) →
@@ -324,42 +325,25 @@ Section instructions.
     iApply ("HΦ" with "Hm Hcell HV'' Hsh HV0").
   Qed.
 
-  (** [seq_fetch_add] gives the state of the cell, and the cell holds the
-      sum. [fits] says that the sum is a [u64], so it is whole in the cell:
-      the machine writes it modulo [2 ^ 64]. *)
-  Lemma seq_fetch_add_thread th b l γ z q (k : Z) V0 E Φ :
-    ↑histN ⊆ E → (0 ≤ k)%Z → (z + k < 2 ^ 64)%Z →
+  (** [seq_rmw] gives the state of the cell, and the cell holds [op] of
+      the state and [k]: the sum, or the difference. [fits] says that the
+      result is a [u64], so it is whole in the cell: the machine writes it
+      modulo [2 ^ 64]. *)
+  Lemma seq_rmw_thread th b l γ z q op (k : Z) V0 E Φ :
+    ↑histN ⊆ E →
+    (∀ x, is_Some (rmw_eval op x k)) →
+    (∀ zn, rmw_eval op z k = Some zn → (0 ≤ zn < 2 ^ 64)%Z) →
     Mask th b -∗ seqcell l γ z -∗ aseen l γ q -∗ ⊒V0 -∗
-    (∀ V'',
-      Mask th b -∗ seqcell l γ (z + k) -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
-      ⌜V0 ⊑ V''⌝ -∗ Φ #z) -∗
-    instr th E (RmwN 8 PlusOp #l #k SeqCst SeqCst) Φ.
+    (∀ (zn : Z) V'',
+      Mask th b -∗ ⌜rmw_eval op z k = Some zn⌝ -∗ seqcell l γ zn -∗ ⊒V'' -∗
+      @{V''} aseen l γ q -∗ ⌜V0 ⊑ V''⌝ -∗ Φ #z) -∗
+    instr th E (RmwN 8 op #l #k SeqCst SeqCst) Φ.
   Proof.
-    iIntros (? Hk Hfit) "Hm Hcell Hsh HV0 HΦ". iApply (instr_mask with "Hm"); [done|].
-    iDestruct (seqcell_range with "Hcell") as %Hz.
-    iApply (seqcell_rmw with "[$Hcell $Hsh $HV0]"); [done|by eexists|].
+    iIntros (? Hop Hfit) "Hm Hcell Hsh HV0 HΦ". iApply (instr_mask with "Hm"); [done|].
+    iApply (seqcell_rmw with "[$Hcell $Hsh $HV0]"); [done..|].
     iIntros "!>" (zn V'') "(%Hzn & Hcell & HV'' & Hsh & HV0) Hm".
-    simpl in Hzn. simplify_eq. rewrite Z.mod_small; [|lia].
-    iApply ("HΦ" with "Hm Hcell HV'' Hsh HV0").
-  Qed.
-
-  (** [seq_fetch_sub] gives the state of the cell, and the cell holds the
-      difference. [fits] says that it is not below zero, so it is whole in
-      the cell. *)
-  Lemma seq_fetch_sub_thread th b l γ z q (k : Z) V0 E Φ :
-    ↑histN ⊆ E → (0 ≤ k)%Z → (k ≤ z)%Z →
-    Mask th b -∗ seqcell l γ z -∗ aseen l γ q -∗ ⊒V0 -∗
-    (∀ V'',
-      Mask th b -∗ seqcell l γ (z - k) -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
-      ⌜V0 ⊑ V''⌝ -∗ Φ #z) -∗
-    instr th E (RmwN 8 MinusOp #l #k SeqCst SeqCst) Φ.
-  Proof.
-    iIntros (? Hk Hfit) "Hm Hcell Hsh HV0 HΦ". iApply (instr_mask with "Hm"); [done|].
-    iDestruct (seqcell_range with "Hcell") as %Hz.
-    iApply (seqcell_rmw with "[$Hcell $Hsh $HV0]"); [done|by eexists|].
-    iIntros "!>" (zn V'') "(%Hzn & Hcell & HV'' & Hsh & HV0) Hm".
-    simpl in Hzn. simplify_eq. rewrite Z.mod_small; [|lia].
-    iApply ("HΦ" with "Hm Hcell HV'' Hsh HV0").
+    rewrite Z.mod_small; [|by apply Hfit].
+    iApply ("HΦ" with "Hm [//] Hcell HV'' Hsh HV0").
   Qed.
 
   (** ** An instruction where an invariant is open *)
@@ -451,7 +435,7 @@ Section instructions.
       [apply reads_at_atomic|apply reads_at_atomic|apply writes_at_atomic|done..].
   Qed.
 
-  (** [fetch_add] and [fetch_sub]. *)
+  (** [rmw]. *)
   Lemma rmw_order th b l γ rule z t V q op (o : order) k V0 Vrel E Φ :
     ↑histN ⊆ E →
     (∀ x, is_Some (rmw_eval op x k)) →

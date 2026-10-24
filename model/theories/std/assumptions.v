@@ -72,8 +72,7 @@ Print Assumptions rmw_order.
 Print Assumptions seq_load_thread.
 Print Assumptions seq_store_thread.
 Print Assumptions seq_compare_exchange_thread.
-Print Assumptions seq_fetch_add_thread.
-Print Assumptions seq_fetch_sub_thread.
+Print Assumptions seq_rmw_thread.
 
 (** The moves of an invariant, over every kind. *)
 Print Assumptions opened_agree.
