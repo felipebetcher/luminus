@@ -1,9 +1,9 @@
 variant niche Running_ptr { Started(ptr); Done; }
-variant Dec { Yes; No; }
 variant Result_ptr_ptr_ptr { Ok(ptr); Error(ptr, ptr); }
 variant ptr_test { equal; differ; }
 variant u64_checked { value(i64); overflow; }
 variant Result_i64 { Ok(i64); Error; }
+variant Dec { Yes; No; }
 layout tuple = struct { ptr, ptr }
 layout thread = struct { i64, code, tuple }
 symbol exit(int)
@@ -24,19 +24,8 @@ b0():
     v7 = call std_dthreads_dstart_d1(v1, v3, v6)
     call std_dthreads_dfinish_d3(v5)
     call std_dthreads_dfinish_d3(v7)
-    v8 = load v1 : i64
-    v9 = const 0
-    v10 = compare eq i64 v8, v9 : Dec
-    switch v10 { Yes => b1, No => b2 }
-b1():
-    jump b3()
-b2():
-    v11 = const 1
-    call std_deffects_dabort(v11)
-    unreachable
-b3():
-    v12 = load v3 : i64
-    callsymbol exit(v12)
+    v8 = load v3 : i64
+    callsymbol exit(v8)
     unreachable
 }
 
@@ -81,7 +70,7 @@ b7(v18: ptr, v19: ptr):
 
 function examples_dmutex__counter_dadd__one(v0: ptr nonnull, v1: ptr nonnull) -> () {
 b0(v0: ptr, v1: ptr):
-    call std_dmutex_dlock_d5(v0)
+    call std_dmutex_dlock_d4(v0)
     v2 = load v1 : i64
     v3 = const 1
     v4 = checked add i64 v2, v3 : u64_checked
@@ -100,7 +89,7 @@ b5():
     jump b6(v2)
 b6(v10: i64):
     store v1, v10
-    call std_dmutex_dunlock_d6(v0)
+    call std_dmutex_dunlock_d5(v0)
     return
 }
 
@@ -116,14 +105,6 @@ b2():
     return
 }
 
-function std_deffects_dabort(v0: i64) -> () {
-b0(v0: i64):
-    jump b1()
-b1():
-    callsymbol exit(v0)
-    unreachable
-}
-
 function thread_entry(v0: ptr) -> () {
 b0(v0: ptr):
     v1 = fieldaddr v0, thread, 1
@@ -137,7 +118,7 @@ b0(v0: ptr):
     return
 }
 
-function std_dmutex_dlock_d5(v0: ptr nonnull) -> () {
+function std_dmutex_dlock_d4(v0: ptr nonnull) -> () {
 b0(v0: ptr):
     jump b1()
 b1():
@@ -151,7 +132,7 @@ b3():
     jump b1()
 }
 
-function std_dmutex_dunlock_d6(v0: ptr nonnull) -> () total {
+function std_dmutex_dunlock_d5(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
     v1 = const 0
     atomicstore release v0, v1
