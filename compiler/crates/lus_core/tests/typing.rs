@@ -1389,25 +1389,27 @@ fn a_binding_taken_apart_is_its_constructor_in_the_whole_branch() {
 }
 
 /// A hypothesis is read before the branch refines the scrutinee, so one
-/// that names the binding names the value it had: `Eq(b, succ(k))` is
-/// `Eq(f(x), succ(k))`, inside the branch where `b` is `succ(k)` too
-/// (`lang.md` 2.6).
+/// that names a binding names the value it had: `Eq(b, succ(k))` and
+/// `Eq(y, succ(k))`, with `y = b`, are both `Eq(f(x), succ(k))`, inside the
+/// branch where `b` and `y` are `succ(k)` (`lang.md` 2.6).
 #[test]
-fn a_hypothesis_that_names_the_binding_names_the_value_it_had() {
-    let (mut run, term, b, _) = on_a_binding(|w| {
-        // Under [f, x, b, y, k]: `b` is index 2.
-        w.p.b.var(2)
-    });
-    let entered = run.enter(term, 1, &["k", "h"]);
-    let Some(&h) = entered.hypotheses.first() else {
-        panic!("the branch lost its hypothesis");
-    };
-    let h_use = run.at(h);
-    assert_eq!(run.type_text_under_defs(h_use), "Eq(Nat, f(x), succ(k))");
-    let used = run.at(b);
-    let inside = run.value(used);
-    assert_eq!(run.show_with(&inside, QuoteMode::Unfolded), "succ(k)");
-    run.leave(entered);
+fn a_hypothesis_that_names_a_binding_names_the_value_it_had() {
+    // Under [f, x, b, y, k]: `b` is index 2 and `y` index 1.
+    for index in [2, 1] {
+        let (mut run, term, b, y) = on_a_binding(|w| w.p.b.var(index));
+        let entered = run.enter(term, 1, &["k", "h"]);
+        let Some(&h) = entered.hypotheses.first() else {
+            panic!("the branch lost its hypothesis");
+        };
+        let h_use = run.at(h);
+        assert_eq!(run.type_text_under_defs(h_use), "Eq(Nat, f(x), succ(k))");
+        for level in [b, y] {
+            let used = run.at(level);
+            let inside = run.value(used);
+            assert_eq!(run.show_with(&inside, QuoteMode::Unfolded), "succ(k)");
+        }
+        run.leave(entered);
+    }
 }
 
 #[test]
@@ -1704,8 +1706,9 @@ fn a_solved_branch_owes_exactly_the_eq_of_its_constructor() {
         }),
         Err(CoreError::Malformed)
     );
-    // The name the branch refines on its left side: `n` is `succ(m)` there,
-    // so the two read the same.
+    // The constructor on its left side: the hypothesis is read before the
+    // branch refines `n`, so it owes `Eq(n, succ(m))`, and
+    // `Eq(succ(m), succ(m))` says nothing of `n` (`lang.md` 2.6).
     assert_eq!(
         succ_branch_opens(|w| {
             let nat_ty = w.p.nat_ty;
@@ -1716,7 +1719,7 @@ fn a_solved_branch_owes_exactly_the_eq_of_its_constructor() {
             let ty = w.eq_of(nat_ty, succ_m, succ_again);
             vec![w.p.b.erased("h", ty)]
         }),
-        Ok(())
+        Err(CoreError::Malformed)
     );
     // Another constructor on its right side.
     assert_eq!(
