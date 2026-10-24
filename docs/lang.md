@@ -6280,7 +6280,8 @@ counted.
 
 A resource made of copyable data declares its class, `1 type`, and keeps its
 constructor private. A token that a module makes is a `tracked type` with a
-private constructor (section 2.4).
+private constructor (section 2.4). The search never builds a value of either
+(section 4.6): the module writes the constructor where it makes one.
 
 ### 4.2 The tokens of the library
 
@@ -7119,18 +7120,22 @@ fields go into scope with no name.
 **Building.** A request that no candidate answers is built when its type
 leaves exactly one constructor, and that constructor is visible, or when
 its type is a tuple type. Where that one constructor is not visible the
-request is LUS4022. A token taken by part is never built: a `Device` is
-found, by its address and its part, and a request for one that no
-candidate answers is LUS4018 (section 4.2). The checker applies the one
-constructor that fits, or makes the tuple. Each `tracked` field is a request, asked of the
-candidates first and built in its turn where none answers. Each erased
-field is found as an implicit binder is (section 2.3). It is how the result
-of a function is found (section 2.5), and the kept part of a `Trade`
-(section 4.9). In `push` of `chain.lus` the chain of the `Stack` that
-leaves is built: only `.Cons` of `Holds` fits a chain that starts at a
-node, and its tokens are the access that the write left, the `Alloc` of the
-node and the old chain. More than eight builds nested in one request is
-refused as a limit of the compiler, not of the language (LUS9006).
+request is LUS4022. A value of class `1` or `tracked` whose constructor is
+not exported is never built, in the file of its type or in any other:
+every value of it comes out of a function of that file (section 4.1), so a
+request for one that no candidate answers is LUS4018. A `Device` is one: it
+is found, by its address and its part (section 4.2). A type whose
+constructor is exported, as `Heap`, is built. The checker applies the one
+constructor that fits, or makes the tuple. Each `tracked` field is a
+request, asked of the candidates first and built in its turn where none
+answers. Each erased field is found as an implicit binder is (section 2.3).
+It is how the result of a function is found (section 2.5), and the kept
+part of a `Trade` (section 4.9). In `push` of `chain.lus` the chain of the
+`Stack` that leaves is written, `nodes = .Cons`, since `Holds` keeps its
+constructors: its tokens are found, the access that the write left, the
+`Alloc` of the node and the old chain. More than eight builds nested in one
+request is refused as a limit of the compiler, not of the language
+(LUS9006).
 
 A type whose indices leave several constructors is neither opened nor
 built. The program writes the `match`, or the binding with a pattern, that
@@ -9740,7 +9745,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
-| `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and that the search builds; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
+| `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and whose constructor each function writes; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`, `Opened`; `take_mask`, `give_mask`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
