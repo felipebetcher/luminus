@@ -105,6 +105,20 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
 
 ## Open, in progress
 
+- **compiler.md against the code, for the close** (trunk 9d1ae3db). §4
+  read in full: 4.1-4.2 and 4.3-4.4 each by an audit, its findings checked
+  here before they went out. FOUND to data (8: lus_core in 4.1-4.3, among
+  them `Frozen` and the `Above` of memory.lus listed as tokens, and
+  `lus_core::valid` placing record fields by its own rule), to elab (7: the
+  search, moves and facts of 4.2, and the 16-field depth missing from §6),
+  to kernel (the externs trusted of bytes in 4.4 lack `value_piece`,
+  `value_number`, `as_*`, `pack`/`unpack` laws, `retype`; two stale
+  comments of `size.rs`), to backend (one module path). §3.6 and §5 on
+  LUS6011 hold; §5's count, 120 rows and 20 retired, holds. §3.3 has no
+  claim that the value in hand or LUS2038 contradicts.
+- **Paths into `docs/scratchpad/classes/`** outside it: none. `CLAUDE.md`
+  names `docs/scratchpad/<round>/` in general, which stays.
+- **The close candidate** waits for #389's word that the last fix is in.
 - **Rule of the train (from #389):** the trunk is pushed only after
   `check.sh` exits 0 on that exact commit, read from its exit code; a
   second worktree has its own `CARGO_TARGET_DIR`. Each of my trunk pushes
