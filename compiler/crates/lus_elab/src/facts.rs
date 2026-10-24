@@ -788,7 +788,9 @@ pub(crate) fn levels_of(ctx: &mut Ctx, values: &[Value]) -> Elab<Vec<Lvl>> {
 
 /// The variables that a problem with this goal names (`lang.md` 4.6): the
 /// ones of the goal, and the ones of each hypothesis in scope that the
-/// checker did not state of a token.
+/// checker did not state of a token and that the problem reads: one that
+/// mentions a variable the goal names, or one that a hypothesis it reads
+/// names. A goal that names no variable reads none.
 fn named_by(ctx: &mut Ctx, goal: &Value) -> Elab<Vec<Lvl>> {
     let mut found = levels_of(ctx, std::slice::from_ref(goal))?;
     let locals: Vec<Value> = ctx
@@ -806,13 +808,23 @@ fn named_by(ctx: &mut Ctx, goal: &Value) -> Elab<Vec<Lvl>> {
         })
         .map(|local| local.ty.clone())
         .collect();
+    let mut hypotheses = Vec::new();
     for ty in locals {
-        let levels = levels_of(ctx, std::slice::from_ref(&ty))?;
-        found.extend(levels.iter().copied());
+        hypotheses.push(levels_of(ctx, std::slice::from_ref(&ty))?);
     }
-    found.sort();
-    found.dedup();
-    Ok(found)
+    loop {
+        let before = found.len();
+        for levels in &hypotheses {
+            if levels.iter().any(|level| found.contains(level)) {
+                found.extend(levels.iter().copied());
+            }
+        }
+        found.sort();
+        found.dedup();
+        if found.len() == before {
+            return Ok(found);
+        }
+    }
 }
 
 /// Stops the statement where a problem with this goal reads a fact of two

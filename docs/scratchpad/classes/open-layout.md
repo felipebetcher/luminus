@@ -172,9 +172,37 @@ Where it stands:
   `a_function_named_read_keeps_the_half_it_takes`). FREEZE, the three
   `as_bytes` and two `as_value` sites, CASE and the pair facts use
   `used_by_kept`.
-- Open: messages' local case `r[2][1].b.ref` passes every statement, then
-  states 24 facts of two tokens and stops at LUS9002 (too deep or too many
-  calls).
+- Fed to elab at 2151d72a (T3 green, 7,984 tests).
+
+## m2, three addresses into a local array of arrays (from messages, via #389)
+
+`c = r[2][1].b.ref; d = r[0][2].a.ref; e = r[1][1].ref;` with writes and
+reads through them and `mut r[2][2].a = x.a`: LUS9002 after M4, then
+LUS4018 for smaller cuts of it. A valid small program at a limit, so the
+search is wrong. Three causes, each fixed by the rule it breaks:
+
+1. Pair facts (4.6). `named_by` added the variables of every hypothesis in
+   scope, so an index bound `Lt(2, 3)` read 11 `apart` pairs over the pieces
+   of `g` in front of one statement. Now a hypothesis is read through a
+   variable it shares with the goal, or with a hypothesis read (the chain
+   of lang.md 4.6's own example). lang.md 4.6 and rationale.md written;
+   facts.rs agreed by messages. Tests: `a_hypothesis_is_read_through_a_second_hypothesis`,
+   `a_goal_that_mentions_no_variable_reads_no_hypothesis`.
+2. Address comparison (3.2). `apart_by_path` compared paths step by step, so
+   `at_offset(at_cell(g,2), 0)` against `at_offset(at_offset(at_cell(g,2),1),0)`
+   went to three proofs (equality, its negation, a counterexample), 95
+   times. A run of range and cell steps over one array is now one interval
+   of cells by the laws of addresses (`address::parts`, `cells_of`): computed
+   where its numbers are written out, else `Le(add(i, m), j)` asked of 3.1.
+   This is the rule 3.2 already states.
+3. Content steps (3.1). A step condition over literal lists read every
+   hypothesis and normalized the lengths in each, nested up to 8 deep (one
+   hole: 4.1M calls of the 10M of a definition). A goal that names no binder
+   is now decided first with no hypothesis (lus_decide contents.rs
+   `Run::decide`; asked of elab). It changes no answer.
+
+m2 checks in 33 s (debug); elaboration went from 7.1M calls to 2.7M. Test:
+`three_addresses_into_an_array_of_arrays_are_written_and_read`.
 
 ## Handed on
 

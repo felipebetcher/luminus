@@ -621,6 +621,44 @@ fn a_goal_that_names_no_address_states_no_pair() {
     assert!(!out.dump.contains("= apart("), "{}", out.dump);
 }
 
+/// Two accesses to cells of `u64` beside `more` binders, and a hole of
+/// `goal` (`lang.md` 4.6).
+fn two_cells_beside(more: &str, goal: &str) -> String {
+    format!(
+        "pub probe = function (p: Ref(u64), q: Ref(u64), x: 0 u64, y: 0 u64, {more},\n\
+         \x20                    left: Access(p, x), right: Access(q, y))\n\
+         \x20   -> (fact: {goal}, left, right) {{\n\
+         \x20   fact: {goal} = _;\n\
+         \x20   (fact)\n\
+         }};\n"
+    )
+}
+
+/// A problem reads a hypothesis through a chain of variables: the goal
+/// names `r`, `Eq(r, s)` ties `r` to `s`, and `Eq(s, q)` ties `s` to `q`, so
+/// the goal names `q` and reads the pair of `p` and `q` (`lang.md` 4.6).
+#[test]
+fn a_hypothesis_is_read_through_a_second_hypothesis() {
+    let held = run(&two_cells_beside(
+        "r: Ref(u64), s: Ref(u64), tied: Eq(r, s), via: Eq(s, q)",
+        "Not(Eq(p, r))",
+    ));
+    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+    assert_eq!(held.dump.matches("= apart(u64").count(), 1, "{}", held.dump);
+}
+
+/// A goal that mentions no variable reads no hypothesis, though one in
+/// scope names both addresses: it states no pair (`lang.md` 4.6).
+#[test]
+fn a_goal_that_mentions_no_variable_reads_no_hypothesis() {
+    let out = run(&two_cells_beside(
+        "order: Le(nat(memory.address(at = p)), nat(memory.address(at = q)))",
+        "Le(0, 1)",
+    ));
+    assert_eq!(out.errors, Vec::new(), "{}", out.dump);
+    assert!(!out.dump.contains("= apart("), "{}", out.dump);
+}
+
 /// Two accesses at one address hold one content (`agree`), and with the
 /// second only mentioned nothing says so.
 #[test]

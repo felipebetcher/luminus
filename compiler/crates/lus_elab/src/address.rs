@@ -12,6 +12,7 @@
 use lus_core::error::CoreError;
 use lus_core::ids::GlobalId;
 use lus_core::library::Known;
+use lus_core::nat::BigUint;
 use lus_core::value::{FormValue, Head, Value};
 
 use crate::ctx::Ctx;
@@ -183,6 +184,85 @@ pub(crate) fn path(ctx: &mut Ctx, at: &Value) -> Elab<(Value, Vec<Step>)> {
         steps.push(one);
     }
     Err(ElabError::Core(CoreError::TooDeep))
+}
+
+/// A part of a path from its root: a field, the bytes of a cell, or a run
+/// of ranges and cells inside one array.
+pub(crate) enum Part {
+    /// The field of that number of a record.
+    Field(u32),
+    /// The bytes of a cell.
+    Bytes,
+    /// Ranges and cells of one array, outermost first. A cell ends a run:
+    /// what comes after it is inside the cell.
+    Run(Vec<Step>),
+}
+
+/// The parts of a path, from the steps [`path`] gives.
+pub(crate) fn parts(steps: Vec<Step>) -> Vec<Part> {
+    let mut parts = Vec::new();
+    let mut run = Vec::new();
+    for step in steps {
+        match step {
+            Step::Range { .. } => run.push(step),
+            Step::Cell { .. } => {
+                run.push(step);
+                parts.push(Part::Run(std::mem::take(&mut run)));
+            }
+            Step::Field { field, .. } => {
+                if !run.is_empty() {
+                    parts.push(Part::Run(std::mem::take(&mut run)));
+                }
+                parts.push(Part::Field(field));
+            }
+            Step::Bytes { .. } => {
+                if !run.is_empty() {
+                    parts.push(Part::Run(std::mem::take(&mut run)));
+                }
+                parts.push(Part::Bytes);
+            }
+        }
+    }
+    if !run.is_empty() {
+        parts.push(Part::Run(run));
+    }
+    parts
+}
+
+/// The cells of its array that a run covers, where every start, count and
+/// index of it is a number written out: the first cell, how many, and
+/// whether the run ends at a cell. By the laws of addresses
+/// (`lang.md` 3.2), a range of a range starts at the sum of the two
+/// starts, and a cell of a range is a cell of the array.
+pub(crate) fn cells_of(
+    ctx: &Ctx,
+    run: &[Step],
+) -> Elab<Option<(BigUint, BigUint, bool)>> {
+    let mut start = BigUint::from(0u32);
+    let mut count = None;
+    let mut cell = false;
+    for step in run {
+        let (from, cells) = match step {
+            Step::Range { from, count, .. } => (from, Some(count)),
+            Step::Cell { index, .. } => (index, None),
+            Step::Field { .. } | Step::Bytes { .. } => return Ok(None),
+        };
+        let Value::Nat(from) = ctx.force(from)? else {
+            return Ok(None);
+        };
+        start += from;
+        count = match cells {
+            Some(cells) => match ctx.force(cells)? {
+                Value::Nat(cells) => Some(cells),
+                _ => return Ok(None),
+            },
+            None => {
+                cell = true;
+                Some(BigUint::from(1u32))
+            }
+        };
+    }
+    Ok(count.map(|count| (start, count, cell)))
 }
 
 /// An address as it is written inside an array, `at_cell(..)` or

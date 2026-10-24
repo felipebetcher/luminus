@@ -7244,9 +7244,12 @@ where the problem names what the fact speaks of in each token.
 - A problem is a goal of a hole with the hypotheses it reads, or a question
   the search asks of two addresses: "is the address asked the address of
   this candidate" (section 3.2, "The same address").
-- A problem names a value when its goal, or a hypothesis in scope that the
-  program wrote or that a statement, a pattern or an operator left, mentions
-  every variable of the value, read through the definitions that unfold.
+- A problem reads a hypothesis in scope that the program wrote or that a
+  statement, a pattern or an operator left where the hypothesis mentions a
+  variable that the goal mentions, or one that a hypothesis it reads
+  mentions. A problem names a value when its goal, or a hypothesis it reads,
+  mentions every variable of the value, read through the definitions that
+  unfold. So a goal that mentions no variable, `Lt(2, 3)`, names nothing.
   The facts the checker states of a token, and the bindings it makes for
   itself, name nothing.
 - `apart` is read where the problem names the address of each access.
