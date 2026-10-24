@@ -974,12 +974,21 @@ It does not trust the search of `lus_decide`, which it calls for a goal of
 3.1 that no hole stands for (section 3.5): it runs the certificate the
 search proposes through its own checker.
 
-Of the externs, these say something of the primitives above, and are
-what is trusted of bytes: `layout_apart`, that the parts of a whole
-layout lie apart; `held` and `held_bounded`, that a value in hand is
-filled and has every address bounded, which the kernel checks only by
-whether the value is in hand; `low_byte`, `from_numbers` and `address_as`
-with their laws; and `from_to_bytes` (`lang.md` 0, 3.5).
+The kernel computes `layout` and `rep` (`size`), and many externs speak
+of what they give. Those `lang.md` 0 names as trusted of bytes are
+`layout_apart`, that the parts of a whole layout lie apart; `held` and
+`held_bounded`, that a value in hand is filled and has every address
+bounded, which the kernel checks only by whether the value is in hand;
+`low_byte`, `from_numbers` and `address_as` with their laws;
+`from_to_bytes`; and `value_piece`, the order of the bytes of an address
+(`lang.md` 0, 3.5). The others speak of `layout` or `rep` too, and the
+model proves them over its own reading of the two (`model/README.md`):
+`value_number`; `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`,
+the access to a cell as the access to its bytes; `pack_unpack` and
+`unpack_pack`, through which `rep` reads an `Unaligned`; `retype` and
+its laws; and `resolve` of `prophecy.lus`, which takes `Filled` and
+`Valid`. `copy_bytes` and `freeze_bytes` are what LLVM says of `memcpy`
+and `freeze`.
 
 ## 5. Errors
 

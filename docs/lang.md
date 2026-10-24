@@ -2854,7 +2854,20 @@ the position holds the value at, and the mark of a binder says which.
   read at a `Plain` type (section 4.2). No cell of it is empty.
 
 A value in hand is a name held in the program, a field in the program of one,
-and the value a call that is no term gave. A binding is its value, so a name
+and the value a call that is no term gave. A call that is a term is in hand too
+where its callee is a global name applied directly, a definition or an
+`extern`, that is a function that runs, not a `0` or a `tracked` function;
+its result is declared held in the program, at `1` or `*`; and each argument
+for a binder held in the program is a value in hand or of an integer type.
+An argument for a binder held at `0` is not looked at: what runs cannot read
+it. A function that runs, given values, gives values, and a field in the
+program of such a call is in hand as a field of a name is. So `counted =
+counted_of(count = n);`, with `counted_of` an `extern` or a definition, names
+a value in hand, and `counted.items[i]` reads a full cell. `id(cells)`, with
+`cells: 0 Array(T, n)`, is no value in hand, and neither is a call of a local
+function, of a function value or of a field of a key, a call stuck on a
+variable, nor `absurd` or `cast`, whose results are declared of a class not
+known (rule 6 of 1.3). A binding is its value, so a name
 bound to a value in hand is in hand too. A key is held in the program though
 it is closed (section 2.15): in each copy it is a value form, and it is in
 hand. A name held at `0` is not, whatever

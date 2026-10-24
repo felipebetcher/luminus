@@ -4,7 +4,9 @@
 //!
 //! And how many bytes a closed type takes, at which alignment, by the
 //! layouts of section 5: what `size(T)` and `align(T)` are to the
-//! arithmetic of 3.1.
+//! arithmetic of 3.1. From the same layouts, what `layout(T)` and
+//! `rep(T, value)` of the prelude compute to in conversion: the layout of a
+//! type as data, and a value seen through it (2.10, 3.5).
 
 use num_bigint::BigUint;
 
@@ -342,7 +344,8 @@ pub(crate) fn layout_value(kernel: &mut Kernel, ty: &Value) -> Result<Option<Val
 /// `rep(ty, value)` as conversion computes it (`lang.md` 2.10): `value`
 /// seen through the layout of `ty`, or `None` where the call is stuck. An
 /// array gives `rep_cells` of its cells, and an `Unaligned` what `pack` was
-/// given. A scalar gives `.Unit`. A record gives the chain of `rep` of each
+/// given. A scalar gives its bytes, as [`scalar_rep`] writes them. A record
+/// gives the chain of `rep` of each
 /// of its fields in the program, read by projection, so it computes on a
 /// value that is not written. A type of several constructors computes on a
 /// constructor alone: which one it is, and its record.
@@ -495,8 +498,6 @@ fn fields_of(
     Ok(Some((at, types, before)))
 }
 
-/// What writes a value seen through a layout: the names of the prelude it is
-/// written with.
 /// A scalar seen through its layout (`lang.md` 2.10): an integer is
 /// `integer_bytes` of it, a `Byte` the list of that one byte, and an address
 /// `at: Ref(T)` is `address_rep(T, at)`, its number, the size of a cell of
@@ -538,6 +539,8 @@ fn scalar_rep(kernel: &Kernel, ty: &Value, value: &Value) -> Option<Value> {
     }
 }
 
+/// What writes a value seen through a layout: the names of the prelude it is
+/// written with.
 struct Reps {
     rep: GlobalId,
     rep_type: GlobalId,
