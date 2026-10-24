@@ -148,7 +148,7 @@ codes! {
     /// out of the type is reached by its name, as a field is.
     PARAMETER_AND_FIELD_SHARE_A_NAME = 2037, "a parameter and a field of a type share a name";
     /// A `.ref` on an expression that has no address.
-    REF_OF_NO_PLACE = 2038, "`.ref` of what is no place";
+    REF_OF_NO_PLACE = 2038, "`.ref` or an index on what is no place";
     /// A part literal `m/n` whose `m` or `n` is zero.
     PART_WRITTEN_WITH_A_ZERO = 2039, "a part written with a zero";
     /// A `mut` on a name that no write changes: a top-level definition.

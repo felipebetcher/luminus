@@ -350,3 +350,44 @@ fn an_element_of_an_element_is_read_by_two_index_steps() {
          };\n",
     );
 }
+
+// ---- an index step stands on a place --------------------------------------------
+
+/// The element of an array is reached through the address of the array, so
+/// a value that is no place has none: LUS2038, with `Ref` in scope.
+#[test]
+fn an_index_of_a_call_is_refused() {
+    refused(
+        "pub give = function (n: u64) -> Array(u64, 3) { [n; 3] };\n\
+         pub any = function (n: u64, i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         \x20   give(n)[i]\n\
+         };\n",
+        "LUS2038",
+        &["keep the value in a variable first"],
+    );
+}
+
+/// The same value bound first is a place, and the step reads it.
+#[test]
+fn an_index_of_a_call_bound_first_is_read() {
+    accepted(
+        "pub give = function (n: u64) -> Array(u64, 3) { [n; 3] };\n\
+         pub any = function (n: u64, i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         \x20   cells = give(n);\n\
+         \x20   cells[i]\n\
+         };\n",
+    );
+}
+
+/// In a type the step goes through an address, which says nothing of what
+/// the cell holds: the content names the element there.
+#[test]
+fn an_index_in_a_type_is_refused() {
+    refused(
+        "pub any = function (a: Array(u64, 3), i: u64, inside: Lt(nat(i), 3), zero: Eq(a[i], 0)) -> u64 {\n\
+         \x20   a[i]\n\
+         };\n",
+        "LUS2011",
+        &["goes through an address"],
+    );
+}

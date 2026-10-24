@@ -786,9 +786,12 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
     }
 }
 
-/// LUS2011 for an index step on what is no array (`lang.md` 2.10). A base
-/// that has an error of its own gives that one. An array is indexed through
-/// its address, so a library with no `Ref` has no index: LUS1004.
+/// An index step that names no cell (`lang.md` 2.10). A base that has an
+/// error of its own gives that one. What is no array has no cells to index:
+/// LUS2011. An element is reached through the address of the array, so a
+/// library with no `Ref` has no index (LUS1004), a value that is no place has
+/// no address to index through (LUS2038), and in an erased position the
+/// address says nothing of what the cell holds (LUS2011).
 fn not_an_array(ctx: &mut Ctx, expr: ExprId, base: ExprId) -> ElabError {
     let ty = match infer(ctx, base) {
         Ok((_, ty)) => ty,
@@ -796,12 +799,24 @@ fn not_an_array(ctx: &mut Ctx, expr: ExprId, base: ExprId) -> ElabError {
     };
     let loc = ctx.expr_loc(expr);
     if let Ok(Value::Array(_)) = ctx.force(&ty) {
-        return operator::unknown_builtin(
-            loc,
-            "Ref",
-            "memory",
-            "an element of an array is reached through its address, and `Ref` is of the module `memory`",
-        );
+        if !crate::memory::addresses_are_values(ctx) {
+            return operator::unknown_builtin(
+                loc,
+                "Ref",
+                "memory",
+                "an element of an array is reached through its address, and `Ref` is of the module `memory`",
+            );
+        }
+        if !crate::memory::is_path(ctx, base) {
+            return crate::memory::no_place(loc, "it has no cells to index");
+        }
+        if ctx.position() == Position::Erased {
+            let text = crate::path::text_of(ctx, expr);
+            return crate::memory::through_an_address(loc, text);
+        }
+        // A path to an array in code names a cell, and the read binds it in
+        // front of its statement before any expression is inferred.
+        return ElabError::never_reached(loc, "an index of an array that is no cell");
     }
     let names = ctx.names();
     let shown = ctx.show(&ty, &names);
