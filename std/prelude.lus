@@ -1142,7 +1142,7 @@ pub Layout = 0 type {
     pub Untagged(ctors: Self, size: Nat, align: Nat),
     pub Choice(record: Self, rest: Self),
     pub Last(record: Self),
-    pub OneWord(empty: Nat, full: Nat, held: Self),
+    pub OneWord(empty: Nat, full: Nat, none: Self, held: Self),
 };
 
 pub extern layout: function (T: Type) -> Layout;
@@ -1161,7 +1161,7 @@ pub size_of = function (layout: Layout) -> Nat {
         .Untagged(_, size, _) { size }
         .Choice(_, _) { 0 }
         .Last(_) { 0 }
-        .OneWord(_, _, _) { 8 }
+        .OneWord(_, _, _, _) { 8 }
     }
 };
 
@@ -1178,7 +1178,7 @@ pub align_of = function (layout: Layout) -> Nat {
         .Untagged(_, _, align) { align }
         .Choice(_, _) { 1 }
         .Last(_) { 1 }
-        .OneWord(_, _, _) { 8 }
+        .OneWord(_, _, _, _) { 8 }
     }
 };
 
@@ -1266,7 +1266,7 @@ pub Rep = function (layout: Layout) -> Type {
         .Untagged(ctors, _, _) { self(ctors) }
         .Choice(record, rest) { Result(self(record), self(rest)) }
         .Last(record) { self(record) }
-        .OneWord(_, _, held) { Option(self(held)) }
+        .OneWord(_, _, _, held) { Option(self(held)) }
     }
 };
 
@@ -1344,7 +1344,7 @@ pub FilledRep = function (layout: Layout, value: Rep(layout)) -> 0 Type {
             OnSide(function (this) { self(record, this) }, function (other) { self(rest, other) }, value)
         }
         .Last(record) { self(record, value) }
-        .OneWord(_, _, held) { OnSome(function (this) { self(held, this) }, value) }
+        .OneWord(_, _, _, held) { OnSome(function (this) { self(held, this) }, value) }
     }
 };
 
@@ -1666,7 +1666,7 @@ pub has_array = function (layout: Layout) -> Bool {
         .Untagged(ctors, _, _) { self(ctors) }
         .Choice(record, rest) { either(self(record), self(rest)) }
         .Last(record) { self(record) }
-        .OneWord(_, _, held) { self(held) }
+        .OneWord(_, _, _, held) { self(held) }
     }
 };
 
@@ -1697,7 +1697,7 @@ pub filled_rep_no_array = function (
             }
         }
         .Last(record) { self(record, value, none) }
-        .OneWord(_, _, held) {
+        .OneWord(_, _, _, held) {
             match value {
                 .None { .Unit }
                 .Some(value = this) { self(held, this, none) }

@@ -108,7 +108,9 @@ Checked on the trunk at b2ff3e52.
   in `typing.rs` are the types of a former, a constructor and a lambda.
 - **L566**, the kernel side: 39d654a5, on the trunk at 7c8bb004 with elab's
   4f14333e.
-- **The compile-time rule** of 2.15: 44a8558d, with 8a2b8b7d. The local
+- **The compile-time rule** of 2.15: 44a8558d, with 8a2b8b7d and
+  05e3be99 (a lambda in an erased position chooses nothing; in a function
+  the checker runs `const T` is no key, in the judgment of a type too). The local
   function of an inferred fuel restates its definition's keys and `Type`
   binders: it is accepted when its call is the whole body of the
   definition's lambda, it is given the definition's binder at each chosen
@@ -119,10 +121,9 @@ Checked on the trunk at b2ff3e52.
   runs, through a function value whose type takes or gives a value used
   once and is not of class `0`, and not off a local held at `0`; the table
   of actions reads the record. The wip's separate typed walk (c6991903) is
-  gone. data's core side is b0179143, its fix for a tracked function value
-  f50ab9f4 (not yet merged here). Next: rewrite `tests/action_calls.rs` on
-  `Signature::unset_action` (f50ab9f4): the checker now writes the table
-  right, so a missed entry is made by taking one out.
+  gone. data's core side is b0179143 and f50ab9f4; the two agree, and
+  `tests/action_calls.rs` takes an entry out with `unset_action` to show
+  the kernel alone refuses a table that misses one.
 - **left.md:25**, LUS4026: cf4ec29c, `order.rs`. Typing records each call
   of a global with keys where it runs; a root call judges the instructions
   it reaches through the instances of the globals, each read once, and the
@@ -139,5 +140,9 @@ Checked on the trunk at b2ff3e52.
 
 ## To resume
 
-Branch `classes-k16wfw`, merged with the trunk at 7c8bb004 and data's
-4e278cec. Feed walk once T2 is green on 40ddf8e0 to 7c7d03b9 with f50ab9f4.
+Branch `classes-k16wfw` at 8c493561 plus this file: T2 green (lus_kernel,
+lus_cli, lus_elab, lus_core; 6450 tests), merged with the trunk 8a16afba and
+data's b0e52fb0. Fed to walk and data. Next: the kernel side of data's
+`Layout` change (`.OneWord` with `none`, patch f_6gvfjx8p9t), which lands
+with data's commit; `Form::ValueFrozen` at any depth once data's core side
+is pushed; walk's questions on D86.

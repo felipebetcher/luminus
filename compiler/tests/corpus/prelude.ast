@@ -5365,6 +5365,9 @@
           (binder full
             (type
               (name Nat)))
+          (binder none
+            (type
+              (self_type)))
           (binder held
             (type
               (self_type))))))))
@@ -5518,6 +5521,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (wildcard))))
               (block
                 (tail
@@ -5651,6 +5656,8 @@
             (branch
               (ctor OneWord
                 (fields
+                  (field_pat
+                    (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
@@ -5973,6 +5980,8 @@
             (branch
               (ctor OneWord
                 (fields
+                  (field_pat
+                    (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
@@ -6500,6 +6509,8 @@
             (branch
               (ctor OneWord
                 (fields
+                  (field_pat
+                    (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat
@@ -8470,6 +8481,8 @@
                   (field_pat
                     (wildcard))
                   (field_pat
+                    (wildcard))
+                  (field_pat
                     (name held))))
               (block
                 (tail
@@ -8741,6 +8754,8 @@
             (branch
               (ctor OneWord
                 (fields
+                  (field_pat
+                    (wildcard))
                   (field_pat
                     (wildcard))
                   (field_pat

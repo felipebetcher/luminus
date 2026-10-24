@@ -458,7 +458,7 @@ impl Build<'_> {
                 };
                 self.record(read, &forced, Some(choice), fields, place, next)
             }
-            Laid::OneWord(empty, full, held) => {
+            Laid::OneWord(empty, full, _, held) => {
                 let mut zero = true;
                 for k in 0..8 {
                     let place = at.saturating_add(k);
