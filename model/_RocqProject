@@ -54,6 +54,7 @@ theories/invariants/paradox.v
 theories/invariants/weak.v
 theories/invariants/soundness.v
 theories/invariants/thread.v
+theories/pieces.v
 theories/machine.v
 theories/wide.v
 theories/layout.v
