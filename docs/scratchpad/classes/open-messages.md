@@ -169,3 +169,14 @@ Merged the trunk 8a16afba and layout's classes-atkt1t-tfmz4j-wx2kn0 at
     `moves.rs`, `tokens.rs` and `memory.rs` until layout feeds it.
   - M7, `Builtins` as a lookup by `Known`: mine, when data sends "quiet"
     (after its candidate of the three rules and the one-word layout).
+
+From loops: an operator in a statement of a block in an erased value was
+LUS2016, though the block has statements of its own, erased with it.
+8716d9f7: `InFront::Operator` records whether the statement it was bound
+in front of is erased, and LUS2016 stands only where that statement runs
+or where none stands (a type, an erased argument, `p: 0 u64 = a ^ b;`);
+lang.md 2.12 and its LUS2016 row, rationale 2.12. It takes effect with
+loops' 24715ad9, where a hoist point inside an erased position binds:
+checked on a scratch tree with both, `p: 0 u64 = { z: u64 = a ^ b; z ^ 1 }`
+and a block in a type pass, `p: 0 u64 = a ^ b;` and `g(m = a, n = a ^ b)`
+stay LUS2016. Loops adds the test of the accepted case with its commit.
