@@ -2973,9 +2973,6 @@ fn inside(ctx: &mut Ctx, at: &Value) -> Elab<Inside> {
                 }
                 current = written(ctx, &base)?;
             }
-            // The array a step was taken in is a cell of another array: it
-            // holds an array of its own, and is the root (`lang.md` 2.10).
-            Some(Step::Cell { .. }) if steps > 0 => break,
             Some(Step::Cell { base, index }) => {
                 start = sum(ctx, &index, &start)?;
                 current = written(ctx, &base)?;
@@ -3126,17 +3123,7 @@ pub fn array_move(
         let (Some(cell), Some(address)) = (args.first(), args.get(1)) else {
             continue;
         };
-        // A token at the array asked into is the whole of it, though that
-        // array is itself a cell of another (`lang.md` 2.10).
-        let place = match crate::call::converts_as_is(ctx, &written(ctx, address)?, &asked.root)? {
-            true => Inside {
-                root: asked.root.clone(),
-                start: Value::Nat(0u32.into()),
-                count: None,
-                steps: 0,
-            },
-            false => inside(ctx, address)?,
-        };
+        let place = inside(ctx, address)?;
         if !crate::call::converts_as_is(ctx, &place.root, &asked.root)? {
             continue;
         }
