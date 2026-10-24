@@ -1,0 +1,9 @@
+// `1` before a type says the binder uses a copyable value once, and is
+// written on a type of class `*` (lang.md 1.2). `Nat` is of class `0`: no
+// value of it is in the program, so `1` is a mark it cannot have, before a
+// parameter and before a field of a tuple type alike. The marker is on the
+// type with its mark.
+
+bad = function (a: Nat, b: 1 Nat) -> Nat { b };   //~ ERROR LUS2018
+
+Sized = (len: Nat, data: 1 Nat);   //~ ERROR LUS2018

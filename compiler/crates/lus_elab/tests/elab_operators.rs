@@ -291,6 +291,67 @@ pub two: u64 = one + one;
     assert_eq!(out.codes(), vec!["LUS2028"]);
 }
 
+/// A closed block written as an expression is the largest closed term, and
+/// the error points at it whole, not at its last expression (`lang.md`
+/// 2.15). The statements of a body are no expression: there the error
+/// points at the value of the binding.
+#[test]
+fn a_closed_block_written_as_an_expression_is_named_whole() {
+    let out = run("\
+pub f = function (a: u64) -> u64 {
+    b: u64 = { x: u64 = 3; x + 1 };
+    a ^ b
+};
+");
+    assert_eq!(out.codes(), vec!["LUS2028"]);
+    let message = &out.diagnostics[0].message;
+    assert!(
+        message.contains("write `const { x: u64 = 3; x + 1 }`"),
+        "{message}"
+    );
+    let out = run("\
+pub g = function (a: u64) -> u64 {
+    x: u64 = 3;
+    y = x + 1;
+    a ^ y
+};
+");
+    assert_eq!(out.codes(), vec!["LUS2028"]);
+    let message = &out.diagnostics[0].message;
+    assert!(message.contains("write `const { x + 1 }`"), "{message}");
+}
+
+/// A grouped operand keeps its braces: the closed sum is named from the
+/// first brace to the last, and `const` takes it in braces of its own.
+#[test]
+fn a_closed_sum_of_grouped_operands_is_named_with_its_braces() {
+    let out = run("\
+pub f = function (a: u64) -> u64 {
+    y: u64 = { 0 } + { 3 };
+    a + y
+};
+");
+    assert_eq!(out.codes(), vec!["LUS2028"]);
+    let message = &out.diagnostics[0].message;
+    assert!(
+        message.contains("write `const { { 0 } + { 3 } }`"),
+        "{message}"
+    );
+}
+
+/// A literal in the first branch of a `match` with no type to go by waits
+/// for the type a later branch gives (`lang.md` 2.3 and 2.6).
+#[test]
+fn a_literal_in_a_first_branch_takes_the_type_a_later_branch_gives() {
+    let out = run("\
+pub f = function (a: u64, x: u64) -> u64 {
+    y = match a < x { .Yes { 0 } .No { x } };
+    y
+};
+");
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
 #[test]
 fn a_definition_with_no_declared_type_takes_the_type_of_its_value() {
     // The checker computes the sum, and the value settles the type.

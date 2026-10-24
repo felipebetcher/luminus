@@ -273,6 +273,65 @@ both = tracked function (
     assert!(shown.contains("the content holds a `SeqCell`"), "{shown}");
 }
 
+/// Two `.Sequential` invariants, each over one sequential cell: the outer
+/// one, at level 2, holds the cell at `b` and lists `wide`, and the inner
+/// one, at level 1, holds the cell at `a` and lists `a` alone. A function
+/// opens the outer one, then the inner one with the `Mask` the first `open`
+/// gave, runs one `seq_load` at `at`, and closes both.
+fn under_two_sequential(wide: &str, at: &str, id: &str) -> String {
+    format!(
+        "\
+Inside = function (at: Ref(u64), id: Name) -> tracked Type {{
+    (value: 0 u64, cell: SeqCell(at, id, value))
+}};
+
+read = function (
+    a: Ref(u64), b: Ref(u64), ida: Name, idb: Name, outer: Name, inner: Name,
+    sa: Part, sb: Part, part: Part, thread: ThreadId, bound: Nat, above: Lt(2, bound),
+    before: View,
+    wide: Invariant(outer, Inside(b, idb), .Sequential({wide}), 2),
+    narrow: Invariant(inner, Inside(a, ida), .Sequential(.Cons(a, .Nil)), 1),
+    first: Stake(outer, sa), second: Stake(inner, sb),
+    seen: Seen({at}, {id}, part), saw: In(before),
+    mask: Mask(thread, bound),
+) -> (got: u64, first, second, seen, mask) {{
+    (inside = (value = far)) = invariant.open(handle = wide);
+    (inside = (value = near)) = invariant.open(handle = narrow);
+    (got, seen = lent, saw = here) = atomic.seq_load(at = {at}, saw = saw);
+    invariant.close(handle = narrow, inside = (value = near));
+    invariant.close(handle = wide, inside = (value = far));
+    atomic.at_elim(saw = here, kept = lent);
+    (got)
+}};
+"
+    )
+}
+
+/// Both lists of cells.
+const BOTH: &str = ".Cons(a, .Cons(b, .Nil))";
+
+/// A `.Sequential` invariant opened inside another shares its one
+/// instruction, which is at an address each of them lists (`lang.md` 4.8):
+/// `a`, which both list, passes through the checker and the kernel.
+#[test]
+fn a_sequential_invariant_opens_inside_another_around_a_cell_both_list() {
+    accepted(&under_two_sequential(BOTH, "a", "ida"));
+}
+
+/// The one instruction at an address that one of the two does not list is
+/// refused where it stands (`lang.md` 4.8, LUS4029): `b`, which only the
+/// outer one lists, and `a` where the outer one lists `b` alone.
+#[test]
+fn under_two_sequential_invariants_a_cell_one_of_them_does_not_list_is_refused() {
+    for (wide, at, id) in [(BOTH, "b", "idb"), (".Cons(b, .Nil)", "a", "ida")] {
+        let shown = refused(&under_two_sequential(wide, at, id), "LUS4029");
+        assert!(
+            shown.contains("that is not one of the cells of the invariant"),
+            "{shown}"
+        );
+    }
+}
+
 /// A `SeqCell` is objective: it is the content of an invariant that any
 /// thread opens, of kind `.Atomic` or `.Sequential(cells)`.
 #[test]

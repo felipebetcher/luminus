@@ -591,7 +591,7 @@ End data.
     Each lemma is the move of [views.v] that it names, over the data of
     the library. *)
 Section reading.
-  Context `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
+  Context {code : Type} `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (P : vProp) (v a b : atomic.View) (V : view) (tid : thread_id).
 

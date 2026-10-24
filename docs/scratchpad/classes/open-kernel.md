@@ -88,33 +88,56 @@ backend, #243).
 
 Checked on the trunk at b2ff3e52.
 
-- **left.md:49**, the kernel's closures that were only on lanes (L832a,
-  L760d, L807c, L785d, L832c, L837e): all are on `classes-atkt1t-6ga50z`
-  (walk) and `classes-atkt1t-3vnbt3` (data), and reach the trunk with
-  group A's merge. Nothing to send again. This file goes with them.
+- **left.md:49**, the kernel's closures that were only on lanes (L832a
+  c8fd5d3, L760d and L807c 9da4012, L785d 8aafe61, L832c 8f0d09f, L837e
+  2d7150d): all are on the trunk at 7c8bb004. Nothing to merge.
 - **R1853a**, left.md:44: closed. A let-bound tuple matched ties the names
   of its fields to the tuple's items: `take_apart` in `matching.rs` reads
   the binding's value (2.7), tested by
-  `a_bound_tuple_matched_ties_its_names_to_its_fields`. A tuple index
-  against a tuple index is split by all three of the kernel, the core and
-  the elaborator; lang.md 2.6 now says so, in the rule of two applications
-  of one constructor (79eb02fe, layout).
+  `a_bound_tuple_matched_ties_its_names_to_its_fields`. Two tuple indices
+  are split field by field (`matching.rs`, `split`), which lang.md 2.6
+  says since layout's 79eb02fe; tested from source by
+  `two_tuples_of_one_tuple_type_split_field_by_field`, 56625f93.
 - **left.md:75**, the `KNOWN` cases of `tests/agree.rs`: all eight are by
-  design, 04263670. The core's `type_of` infers and checks no rule a term
-  must keep; the elaborator checks those as it writes the core, so no
-  program reaches the kernel with one: LUS2001 (a value of another type),
-  LUS2014 (a constructor with no branch), LUS2003 (a branch that cannot
-  fit), LUS2018 (`1` on `Nat`, three cases), branches written in the order
-  of the type, and a tuple branch that binds every field.
-- **left.md:84**, the type of a `Fix` self-name: closed, 4a253774.
-  `typing::self_name_type` builds it everywhere; each caller gives the kind
-  of function it knows, and only `fix_type` knows a tracked one.
-- **L566**, the kernel side: 39d654a5. A local held `tracked` is marked
-  in the context; the fields a branch binds are held as the table of 2.4
-  says for the class of the value they are read off, through
-  `class::field_held`; a local held at `0` or `tracked` is no variable of
-  the program (2.15). Tested from source in `tests/tracked_fields.rs`,
-  with elab's 4f14333e.
-- **left.md:25**, LUS4026: in progress. The text is lang.md 4.10 and the
-  LUS4026 row; data adds `Order` and its constructors to `Known`.
-- **L471b**, the kernel side: waits for data's clause of rule 6 of 1.3.
+  design, 04263670. D86 (README) makes them refusals of the kernel; walk
+  rewrites `agree.rs` for it.
+- **left.md:84**, the type of a `Fix` self-name: closed. The sha written
+  here before, 4a253774, names no commit; the work is 379f624f.
+  `typing::self_name_type` builds it at every site (`fix_type`,
+  `self_type`, `class.rs`, `action.rs`); the other `ValueKind::Pi` built
+  in `typing.rs` are the types of a former, a constructor and a lambda.
+- **L566**, the kernel side: 39d654a5, on the trunk at 7c8bb004 with elab's
+  4f14333e.
+- **The compile-time rule** of 2.15: 44a8558d, with 8a2b8b7d. The local
+  function of an inferred fuel restates its definition's keys and `Type`
+  binders: it is accepted when its call is the whole body of the
+  definition's lambda, it is given the definition's binder at each chosen
+  place, and its self calls pass that binder on unchanged (lang.md 2.15,
+  data's 4e278cec). The tests that typed a lambda with a key as a loose term
+  type it as a definition's value; the list of reasons counts `Chosen`.
+- **L471b**, the kernel side: 40ddf8e0. Typing records a call, where it
+  runs, through a function value whose type takes or gives a value used
+  once and is not of class `0`, and not off a local held at `0`; the table
+  of actions reads the record. The wip's separate typed walk (c6991903) is
+  gone. data's core side is b0179143, its fix for a tracked function value
+  f50ab9f4 (not yet merged here). Next: rewrite `tests/action_calls.rs` on
+  `Signature::unset_action` (f50ab9f4): the checker now writes the table
+  right, so a missed entry is made by taking one out.
+- **left.md:25**, LUS4026: cf4ec29c, `order.rs`. Typing records each call
+  of a global with keys where it runs; a root call judges the instructions
+  it reaches through the instances of the globals, each read once, and the
+  root is refused at its call (`Why::Order`). Past 65,536 instances a walk
+  stops with `Why::Limit`, which `compiler.md`'s table of limits should
+  list. Cases agreed with data (08652663) and elab: an erased position is
+  not judged. Tests in `tests/orders.rs` on `examples/flag.lus`.
+- **Found by loops**: a loop that stands in a type, through a local a type
+  names, was refused at the call of its own name (`Why::Action`): 30e4c7f7,
+  the name of a loop that is no action is a known function in its body.
+- **left.md:38**, the kernel side (data's FOUND): 7c7d03b9. `index` on an
+  address that is no cell of the run gives `at_cell(at, i)` and `.Refl`;
+  `slice` gives `at_offset`, no value form, as the core refuses it too.
+
+## To resume
+
+Branch `classes-k16wfw`, merged with the trunk at 7c8bb004 and data's
+4e278cec. Feed walk once T2 is green on 40ddf8e0 to 7c7d03b9 with f50ab9f4.

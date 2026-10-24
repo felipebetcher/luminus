@@ -4,14 +4,14 @@ symbol puts(const ptr) -> int
 symbol exit(int)
 string s0 = "the addresses in the table are followed"
 string s1 = "the table is wrong"
-cell d0: i64 = { 10 }
-cell d1: i64 = { 20 }
-cell d2: Pair = { 5, 6 }
-data d3: [i64; 4] = { 1, 2, 4, 8 }
-data d4: [ptr; 4] = { data d0, data d1, fieldaddr(data d2, Pair, 1), elemaddr(data d3, i64, 3) }
-cell d5: ptr = { data d1 }
-data d6: ptr = { data d0 }
-data d7: ptr = { data d1 }
+cell d0: Pair = { 5, 6 }
+data d1: [i64; 4] = { 1, 2, 4, 8 }
+cell d2: i64 = { 10 }
+cell d3: i64 = { 20 }
+data d4: [ptr; 4] = { data d2, data d3, fieldaddr(data d0, Pair, 1), elemaddr(data d1, i64, 3) }
+cell d5: ptr = { data d3 }
+data d6: ptr = { data d2 }
+data d7: ptr = { data d3 }
 
 function main_dmain() -> () {
 b0():
@@ -32,7 +32,7 @@ b0():
     v12 = const 3
     v13 = elemaddr v11, ptr, v12
     v14 = load v13 : ptr
-    v15 = data d3
+    v15 = data d1
     v16 = const 3
     v17 = elemaddr v15, i64, v16
     v18 = load v14 : i64
@@ -41,7 +41,7 @@ b0():
     v21 = const 21
     store v20, v21
     v22 = data d5
-    v23 = data d0
+    v23 = data d2
     store v22, v23
     v24 = data d5
     v25 = load v24 : ptr
@@ -66,12 +66,12 @@ b2():
     v38 = callsymbol puts(v37)
     jump b3()
 b3():
-    v39 = data d0
+    v39 = data d2
     v40 = load v39 : i64
-    v41 = data d1
+    v41 = data d3
     v42 = load v41 : i64
     v43 = int add i64 v40, v42
-    v44 = data d2
+    v44 = data d0
     v45 = fieldaddr v44, Pair, 1
     v46 = load v45 : i64
     v47 = int add i64 v46, v18

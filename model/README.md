@@ -14,6 +14,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `wide.v` | A load and a store of an integer and of an address over several cells of one byte, as programs over loads and stores of one byte. |
 | `layout.v` | A byte, `Layout`, and the definitions of `prelude.lus`, `bytes.lus` and `memory.lus` over it: the size, `Rep`, `Filled`, the bytes of a value, `Bounded`, `whole`, `Reads`, `Valid` and `laid_apart`, over `nat`, line against line. |
 | `types.v` | The reading of a type, of a content, of `Access`, `Alloc` and `Heap`. |
+| `variants.v` | The reading of a type of several constructors: with a tag, with none, and in one word. |
 | `access.v` | The tracked moves and the tracked facts of an access. |
 | `instructions.v` | The reads and the writes, and the addresses inside an array. |
 | `heap.v` | The allocator, and the part of an `Alloc`. |
@@ -787,17 +788,46 @@ and a write is always put after it. In the logic `sc_view 𝓢` is a lower
 bound of that view. A rule at `SeqCst` takes one and says the stamp it
 read is not below it, and a write gives one that holds its stamp.
 
-This is stronger than the C11 model of `seq_cst` as RC11 repairs it, in
-one case. Thread 1 stores 1 in `x` at `.Sequential`, then stores in `y` at
-`.Relaxed`. Thread 2 loads that write of `y` at `.Relaxed`, then stores 2
-in `x` at `.Sequential`. RC11 lets the store of 2 be before the store of 1
-in the order of `x`, since a `.Relaxed` load orders nothing. This machine
-does not: the store of 2 is made after the store of 1, so it is after it.
-No processor does it either: it takes a compiler that moves the
-`.Relaxed` store of thread 1 before its `.Sequential` store. So the
-backend owes that an access at `.Sequential` is not moved across another
-access of its thread, as it owes that a `.Relaxed` load does not pass a
-later store.
+This is stronger than the C11 model of `seq_cst` as RC11 repairs it, and
+than `stlr` and `ldar` on Arm, in two cases. Thread 1 stores 1 in `x` at
+`SeqCst`, then stores 1 in `y` at `Relaxed`. Thread 2 loads that write of
+`y` at `Relaxed`, then:
+
+- stores 2 in `x` at `SeqCst`. RC11 lets the store of 2 be before the
+  store of 1 in the order of `x`, since a `.Relaxed` load orders nothing,
+  and Arm does it where the store of `y` is done before the `stlr` of `x`.
+  This machine puts the store of 2 after the store of 1, which was made
+  before it.
+- or loads `x` at `SeqCst`. RC11 lets it read 0, and Arm does it where the
+  `ldar` of `x` is done before the `ldr` of `y`. This machine reads 1.
+
+A proof sees both: a token of ghost state that the write of `y` carries
+tells thread 2 that the store of 1 was made. The two cases are litmus tests
+that `herd7` runs, against `aarch64.cat`, against `rc11.cat`, and against
+the machine written as RC11 with its axiom of `seq_cst` replaced by
+`acyclic (sb | rf | [SC]; (mo | rb); [SC])`: one order of the steps, which
+a write at `SeqCst` of a cell follows and a load at `SeqCst` does not read
+back across.
+
+So two things of the language are read as two things of the machine:
+
+- An access at `.Sequential` to a `Cell` is the machine's access at
+  `AcqRel`. `lang.md` 4.10 gives it what `.Acquire` gives of a read and
+  `.Release` of a write, and nothing more, and the lemmas of `cell.v` hold
+  at `AcqRel`. `std/atomic.v` states the reading: `reads_at` and
+  `writes_at` give the orders of the machine for an order of the library,
+  never `SeqCst` (`cell_orders_not_sequential`), and `load_order`,
+  `store_order`, `compare_exchange_order` and `rmw_order` are the
+  instructions on a `Cell` at them. An access at `AcqRel` of ORC11 has every behaviour of one at
+  `seq_cst` of RC11, which asks more, so the target compiles it to `ldar`,
+  `stlr` and their updates with no barrier.
+- An instruction over a sequential cell is the machine's access at
+  `SeqCst`. The target pays for the two cases there (`lang.md` 5): on
+  arm64 a barrier `dmb ishld` before its read, which keeps the `ldar` after
+  every load before it, and `dmb ish` after its write, which keeps the
+  stores after it after the `stlr`. With both, `herd7` finds neither case
+  on `aarch64.cat`. On x86 a store at `seq_cst` is an exchange and no load
+  passes a load, so nothing is added.
 
 **The number of an address.** `place b` is the number of the first cell of
 the block `b`, a function fixed once, as the layout is: `Z.pos b`. `addr
@@ -1395,6 +1425,9 @@ A type has these laws, and every lemma below holds of every `type`:
 | `Ref(T)` | `ref T`: the eight pieces of a location, at the alignment 8, whose number has the bound of `T` (`fits_at`): above zero, and a cell of `T` there ends below `2^64`. `read_ref` is `load_ref` and `write_ref` is `store_word`. |
 | `Option(Ref(T))`, the one-word shape | `option_ref T`: the pieces of the address, or eight zero bytes for `.None`. `read_option_ref` and `write_option_ref`. |
 | `Unaligned(T)` | `unaligned T`: `T` at the alignment 1, the same values and bytes |
+| a type of several constructors with a tag | `tagged R Rs`, over the records of its constructors, `R` the first (`variants.v`): the number of the constructor in eight bytes, then its record at `tagged_start`, then padding. Its layout is the `.Tagged` the checker computes (`tagged_records_layout`). Where a constructor is not fixed, every cell keeps one level more, which holds the value. |
+| a type of several constructors with no tag | `untagged R Rs j`: the record of the constructor `j`, the one the indices leave at the instance, at offset 0, then padding. Its empty content marks the padding `2`, so that a constructor of no size is not read as empty. |
+| a type in one word | `one_word E F ne nf`: eight zero bytes for the empty constructor `E`, the record of the full one `F` otherwise. The layout `.OneWord(empty, full, none, held)` carries `E` as `none`, so `whole` sees its fields of no bits. A value carries what the shape asks of its record: `E` has no cell and is filled, and `F` defines a byte that is no zero, a piece of its address. |
 | an atomic cell | `u64`: eight cells of the machine, at the alignment 8. An atomic instruction of 8 bytes reads and writes the eight as one step (`atomics/cell.v`). |
 | `Content(T)` | `content T`: `Uninit` or `Init v` |
 | `Part` | `Qp`, the positive rationals: `part_top(p) / part_bottom(p)`, a bijection (`part_q`). `part_sum` is `+`, `part_half` is `/ 2`, `part_of` is `*` (`std/parts.v`, above). |
@@ -2048,6 +2081,33 @@ count of handles. `TCell`, `TWrote`, `TCount` and `THandle` do not depend
 on what a thread has seen, and need no stamp, and neither does `TAlloc`.
 The stamps are `At V` and `Obj`.
 
+A code of a type, `tcode A B`, is one for each former of `types.v`: a word,
+a run of bytes (an integer, a `Byte`, a `Ref`, an `Option(Ref)` and any type
+with a tag whose value is plain bytes), `Unaligned`, an array, a record
+over the codes of its fields, a type of several constructors in each of
+its three shapes, an erased value, and a field of no bits that holds a
+token with a part or with none. A code is syntax, and cannot carry a fact
+of what it means, so the reading decides the two that the shapes ask: that
+the number of the constructors fits the 64 bits of the tag, and that the
+full record of the one-word shape has eight bytes. A code that fails one
+is read as the type with no tag over the same values; no type of the
+language is such a code. `B` is the type of its values, and
+holds no logic: `tinterp` reads the code as the `type` it names, and `tval`
+its values as values of that type (`tinterp_word` to `tinterp_whole`). A
+field that holds a token holds a token of memory, a `Stake`, the fact of an
+invariant or a fact of logic: what a content holds as `PAtom`, `PStake`,
+`PInv` and `PPure` (`fsem_code`). So the access to a record of tokens and
+erased values is a code, and so is the access to any type that `types.v`
+reads. The tokens and the codes of types are defined
+together, since an access names a type and a type may hold a token.
+
+The order of the levels stays. No code of a type has codes as its values
+(`erases_a_code` and `accesses_a_code` fail): `B` is smaller than the type
+of codes, as the type `PExist` binds is. A field holds a code only as `PInv`
+does, as the fact of an invariant, which reaches no mask. And a token reads
+no mask: a type's meaning is the same under any mask, so the depth of a
+content is what its `PMask` say, as before.
+
 **Soundness.** `threads/soundness.v` states it in the form of `soundness`
 above, for memory and invariants together:
 
@@ -2112,9 +2172,9 @@ Against the invariants of Iris:
   the invariants of a family are opened from the higher level to the lower.
 - The logic is affine: a `Stake` that is dropped is not seen here. The
   checker of the language sees it.
-- A type whose access is a content has to be a code. `tokens.v` has the
-  words and the arrays. A record, an erased value and a token inside a
-  content are not there yet.
+- A type whose access is a content has to be a code. `tokens.v` has a
+  code for each former of `types.v`, so this asks nothing that the types
+  of the language do not have.
 
 What it does not give up: an invariant may hold the fact of an invariant of
 any level, its own and above (`create_holds_invariant`). The fact holds a
@@ -2492,10 +2552,11 @@ What the machine does, which the statements below have to be true of:
   has seen every access to the cell, and a load that is not atomic unless
   it has seen every write.
 
-- **An access at `.Sequential`** reads and moves the one view that
-  `fence(.Sequential)` keeps for all threads. A load reads no write older
-  than the last write at `.Sequential` of the cell. A store or an update
-  puts its write after it.
+- **An instruction over a sequential cell** is an access at `SeqCst`. It
+  reads and moves the one view that `fence(.Sequential)` keeps for all
+  threads. A load reads no write older than the last write at `SeqCst` of
+  the cell. A store or an update puts its write after it. An access at
+  `.Sequential` to a `Cell` is one at `AcqRel` (section "The machine").
 
 ### Views
 
@@ -2614,9 +2675,10 @@ It is not sound for:
 
 A cell whose every access is at `.Sequential` needs no rule: its last
 write is its state. That is the cell of the section "Sequential
-consistency" below. An access at `.Sequential` to a `Cell` with a rule is
-still stated as one at `.AcquireRelease`: `cell.v` does not use what
-`.Sequential` adds.
+consistency" below. An access at `.Sequential` to a `Cell` is the
+machine's access at `AcqRel`, as one at `.AcquireRelease` is: `lang.md`
+4.10 gives it nothing more, and the machine's `SeqCst` asks the target for
+barriers that a `Cell` does not need.
 
 **The `Seen`.** Every instruction takes a part of the `Seen` and gives it
 back. This is how "the thread has seen the cell" is carried: by a token
@@ -2650,21 +2712,21 @@ the order of the machine, and the lemma says what it gives by cases on
 | `turn_last` | | none | `cell_turn_last` |
 | `load` | `.Relaxed` | `Read Relaxed` | `cell_load` |
 | `load` | `.Acquire` | `Read AcqRel` | `cell_load` |
-| `load` | `.Sequential` | `Read SeqCst` | `cell_load` |
+| `load` | `.Sequential` | `Read AcqRel` | `cell_load` |
 | `store` | `.Relaxed` | `Write Relaxed` | `cell_store` |
 | `store` | `.Release` | `Write AcqRel` | `cell_store` |
-| `store` | `.Sequential` | `Write SeqCst` | `cell_store` |
+| `store` | `.Sequential` | `Write AcqRel` | `cell_store` |
 | `compare_exchange` | `success` `.Relaxed` | `CAS _ Relaxed Relaxed` | `cell_cas` |
 | `compare_exchange` | `success` `.Acquire` | `CAS _ AcqRel Relaxed` | `cell_cas` |
 | `compare_exchange` | `success` `.Release` | `CAS _ Relaxed AcqRel` | `cell_cas` |
 | `compare_exchange` | `success` `.AcquireRelease` | `CAS _ AcqRel AcqRel` | `cell_cas` |
-| `compare_exchange` | `success` `.Sequential` | `CAS _ SeqCst SeqCst` | `cell_cas` |
-| `compare_exchange` | `failure` `.Relaxed`, `.Acquire`, `.Sequential` | the first order of `CAS`: `Relaxed`, `AcqRel`, `SeqCst` | `cell_cas` |
+| `compare_exchange` | `success` `.Sequential` | `CAS _ AcqRel AcqRel` | `cell_cas` |
+| `compare_exchange` | `failure` `.Relaxed`, `.Acquire`, `.Sequential` | the first order of `CAS`: `Relaxed`, `AcqRel`, `AcqRel` | `cell_cas` |
 | `fetch_add` | `.Relaxed` | `Rmw PlusOp _ _ Relaxed Relaxed` | `cell_rmw` |
 | `fetch_add` | `.Acquire` | `Rmw PlusOp _ _ AcqRel Relaxed` | `cell_rmw` |
 | `fetch_add` | `.Release` | `Rmw PlusOp _ _ Relaxed AcqRel` | `cell_rmw` |
 | `fetch_add` | `.AcquireRelease` | `Rmw PlusOp _ _ AcqRel AcqRel` | `cell_rmw` |
-| `fetch_add` | `.Sequential` | `Rmw PlusOp _ _ SeqCst SeqCst` | `cell_rmw` |
+| `fetch_add` | `.Sequential` | `Rmw PlusOp _ _ AcqRel AcqRel` | `cell_rmw` |
 | `fetch_sub` | every order | `Rmw MinusOp`, at the same orders | `cell_rmw` |
 
 `unshare` is an update under a mask, as `thaw` is: it opens the invariant
@@ -3002,10 +3064,11 @@ one state under a rule of `.Open`, `.Held` and `.Final` values, a `Turn`
 for the one that stores, a part of the `Seen` taken by every instruction,
 what a state guards at the view of its write, and `fetch_add` at a rule
 with no `.Held` value. So each extern of `atomic.lus` is read one for one,
-and its row is "same". One difference stays, and it is the backend's:
-`.Sequential` of the model is stronger than `seq_cst` of C11 in one case,
-which the section "The machine" names, and the backend owes a barrier
-there.
+and its row is "same". What the target owes stands in `lang.md` 5: the
+instructions over a sequential cell are the machine's `SeqCst`, stronger
+than `seq_cst` of C11 in the two cases of the section "The machine", and
+on arm64 they carry a barrier before the read and one after the write. An
+access at `.Sequential` to a `Cell` carries none.
 
 ### What it does not have
 

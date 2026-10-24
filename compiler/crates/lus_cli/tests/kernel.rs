@@ -134,14 +134,9 @@ fn ladder_step(step: &Path) -> Run {
     }
 }
 
-/// The cases of `holes/ok` the checker does not accept yet, each with what
-/// it waits for. The test asserts that the checker still refuses each, so a
-/// case that starts checking is seen here.
-const WAITS: &[(&str, &str)] = &[];
-
 /// Every run of the corpus: the library with the examples, then each program
-/// on its own, each with whether it waits (an entry of [`WAITS`]).
-fn corpus() -> Vec<(Run, bool)> {
+/// on its own.
+fn corpus() -> Vec<Run> {
     let repo = lus_testkit::repo_root();
     let tests = repo.join("compiler").join("tests");
     let std = repo.join("std");
@@ -153,31 +148,25 @@ fn corpus() -> Vec<(Run, bool)> {
         std: std.clone(),
         inputs: vec![path],
     };
-    let mut runs = vec![(
-        Run {
-            name: "std+examples".to_string(),
-            std: std.clone(),
-            inputs: vec![repo.join("std"), repo.join("examples")],
-        },
-        false,
-    )];
+    let mut runs = vec![Run {
+        name: "std+examples".to_string(),
+        std: std.clone(),
+        inputs: vec![repo.join("std"), repo.join("examples")],
+    }];
     runs.extend(
         each(&tests.join("build"), "main.lus")
             .into_iter()
-            .map(|path| (alone(path), false)),
+            .map(alone),
     );
-    for path in each(&tests.join("holes").join("ok"), "main.lus") {
-        let case = path
-            .parent()
-            .and_then(Path::file_name)
-            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-        let waits = WAITS.iter().any(|(name, _)| *name == case);
-        runs.push((alone(path), waits));
-    }
+    runs.extend(
+        each(&tests.join("holes").join("ok"), "main.lus")
+            .into_iter()
+            .map(alone),
+    );
     runs.extend(
         sources(&tests.join("elab").join("ladder"))
             .iter()
-            .map(|step| (ladder_step(step), false)),
+            .map(|step| ladder_step(step)),
     );
     runs
 }
@@ -189,27 +178,16 @@ fn the_kernel_refuses_nothing_the_checker_accepts() {
     assert!(runs.len() > 60, "the corpus is {} runs", runs.len());
 }
 
-/// The kernel refuses nothing of one run the checker accepts, and the
-/// checker refuses a run that waits.
-fn refuses_nothing_the_checker_accepts((run, waits): (Run, bool)) {
+/// The checker accepts one run, and the kernel refuses nothing of it.
+fn refuses_nothing_the_checker_accepts(run: Run) {
     let mut all: Vec<Refused> = Vec::new();
-    lus_testkit::with_big_stack(|| match (refusals(&run), waits) {
-        (Ok(found), false) => all.extend(found),
-        (Err(_), true) => {}
-        (Ok(_), true) => panic!("{:?} checks now: take it out of WAITS", run.inputs),
-        (Err(errors), false) => panic!("{:?}:\n{}", run.inputs, errors.join("\n")),
+    lus_testkit::with_big_stack(|| match refusals(&run) {
+        Ok(found) => all.extend(found),
+        Err(errors) => panic!("{:?}:\n{}", run.inputs, errors.join("\n")),
     });
     all.sort();
     all.dedup();
     assert!(all.is_empty(), "the kernel refuses {all:?}");
-}
-
-fn every_case_that_waits_is_a_case_of_holes_ok() {
-    let tests = lus_testkit::repo_root().join("compiler").join("tests");
-    for (case, _) in WAITS {
-        let path = tests.join("holes").join("ok").join(case).join("main.lus");
-        assert!(path.is_file(), "{case} is in WAITS and is no case");
-    }
 }
 
 /// The milliseconds of one lap of `--timings`.
@@ -1497,6 +1475,30 @@ fn a_range_based_at_an_offset_is_mended_where_it_is_asked() {
     );
 }
 
+/// A range at an `at_offset`, cut by hand at 1, is asked at its first two
+/// cells: no piece covers them, so the checker mends the range they are a
+/// range of and cuts it again at 2, as it does over a plain array. The
+/// outermost array is held by nobody here, so it is not the one mended
+/// (`lang.md` 4.6).
+#[test]
+fn a_range_of_a_range_cut_elsewhere_is_mended_and_cut_again() {
+    accepted_over_the_library(
+        "range_of_a_range_cut_again",
+        "(Ref, Access, Part, at_offset) = std.memory;\n\
+         memory = std.memory;\n\
+         look = tracked function (T: 1 Type, at: Ref(Array(T, 2)), x: 0 Array(T, 2), p: Part, access: Access(at, x, p))\n\
+         \x20   -> (access: Access(at, x, p)) {};\n\
+         pub again = tracked function (\n\
+         \x20   T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat, m: Nat, two: Le(2, m),\n\
+         \x20   x: 0 Array(T, m), p: Part,\n\
+         \x20   left: Access(at_offset(at, i, count = m), x, p),\n\
+         ) -> (left) {\n\
+         \x20   (left = front, right = rest) = memory.cut(at = at_offset(at, i, count = m), cells = x, part = p, k = 1, access = left);\n\
+         \x20   look(at = at_offset(at_offset(at, i, count = m), 0, count = 2));\n\
+         };\n",
+    );
+}
+
 /// After writes at `i` and at `j`, the cell at `i` holds 2 where `i` is `j`
 /// and 1 where it is not: each side holds a value, so the read is full by
 /// cases, a `match` on the split with `.Full` in each branch (`lang.md`
@@ -1697,10 +1699,6 @@ fn main() {
         support::plain(
             "the_kernel_refuses_nothing_the_checker_accepts",
             the_kernel_refuses_nothing_the_checker_accepts,
-        ),
-        support::plain(
-            "every_case_that_waits_is_a_case_of_holes_ok",
-            every_case_that_waits_is_a_case_of_holes_ok,
         ),
         support::plain(
             "the_kernel_has_a_lap_of_its_own_and_the_library_checks_within_its_budget",
@@ -1921,7 +1919,7 @@ fn main() {
     ];
     let runs = corpus()
         .into_iter()
-        .map(|(run, waits)| (run.name.clone(), (run, waits)))
+        .map(|run| (run.name.clone(), run))
         .collect();
     trials.extend(support::each(
         "the_kernel_refuses_nothing_the_checker_accepts",

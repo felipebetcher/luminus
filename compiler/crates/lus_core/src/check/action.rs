@@ -11,7 +11,8 @@
 //!
 //! **By its body.** A mention of an action in a position that runs is
 //! enough, as for what may not end: `apply(act)` hands `act` to someone who
-//! calls it. The body is read as it is written, and a definition that is
+//! calls it. A call through a parameter or a field of a key whose type takes
+//! or gives a value used once is such a mention, read by that type. The body is read as it is written, and a definition that is
 //! erased by its type is no action whatever its body holds: a call of an
 //! action there is an error, which [`call_in_erased`] finds.
 //!
@@ -170,25 +171,34 @@ pub fn acts_by_type(
 /// whose type the environment knows, and that type is a function type that
 /// acts. A callee the environment knows no type of is not read.
 pub fn callee_acts(cx: &Cx, env: &Env, callee: &Value, rec: u32) -> Result<bool, CoreError> {
-    let Value::Rigid(crate::value::Head::Var(level), spine) = callee else {
+    let Some(ty) = path_type(cx, env, callee, rec)? else {
         return Ok(false);
     };
+    acts_by_type(cx, env.level(), &|at| env.type_at(at).cloned(), &ty)
+}
+
+/// The type of a path, a variable or a field of one, when the environment
+/// knows the type of the variable and the types carry every field.
+fn path_type(cx: &Cx, env: &Env, path: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+    let Value::Rigid(crate::value::Head::Var(level), spine) = path else {
+        return Ok(None);
+    };
     let Some(ty) = env.type_at(*level) else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut ty = ty.clone();
     let mut base = Value::var(*level);
     for elim in spine {
         let crate::value::Elim::Proj(field, name) = elim else {
-            return Ok(false);
+            return Ok(None);
         };
         let Ok((_, field_ty)) = field_type_at(cx, &base, &ty, *field, rec) else {
-            return Ok(false);
+            return Ok(None);
         };
         base = project_at(cx, base, *field, *name, rec)?;
         ty = field_ty;
     }
-    acts_by_type(cx, env.level(), &|at| env.type_at(at).cloned(), &ty)
+    Ok(Some(ty))
 }
 
 // ---- what a term runs --------------------------------------------------------
@@ -203,7 +213,9 @@ pub fn callee_acts(cx: &Cx, env: &Env, callee: &Value, rec: u32) -> Result<bool,
 /// 1.3): the value of a binding written `0`, an argument of a former, of a
 /// decided hole, or for a binder of a global held at `0`. The binders of a
 /// callee that is a variable or a function written in place are not read
-/// here, and their arguments are read as ones that run.
+/// here, and their arguments are read as ones that run. A call through a
+/// variable, or a field of one, is a mention of an action when the type of
+/// its callee acts: the binders the term brings carry their types for it.
 pub fn runs_an_action(
     cx: &Cx,
     env: &Env,
@@ -234,6 +246,23 @@ pub fn runs_an_action(
         // The address of a field is an addition, and a term.
         Term::Form(id) => store.form(id).ok_or(CoreError::BadId)?.acts(),
         Term::Fix(id) => loop_acts_by_type(cx, env, &|at| env.type_at(at).cloned(), id)?,
+        // A call through a parameter or a field of one is a mention of an
+        // action when the type of its callee takes or gives a value used
+        // once (rule 6 of `lang.md` 1.3). A value of a type of class `0`, an
+        // erased or a tracked function, is held at `0`: nothing runs
+        // through it, and the call is no mention.
+        Term::App(fun, _) if matches!(store.term(fun), Some(Term::Var(_) | Term::Proj(..))) => {
+            let callee = force_at(cx, eval_at(cx, env, fun, next)?, next)?;
+            match path_type(cx, env, &callee, next)? {
+                Some(ty) => {
+                    let lookup = |at: Lvl| env.type_at(at).cloned();
+                    let locals = class::Locals::Lookup(env.level(), &lookup);
+                    class_of(cx, locals, &ty)? != Class4::Zero
+                        && acts_by_type(cx, env.level(), &lookup, &ty)?
+                }
+                None => false,
+            }
+        }
         _ => false,
     };
     if here {
@@ -249,7 +278,7 @@ pub fn runs_an_action(
         if held && matches!(store.term(part), Some(Term::Global(_))) {
             continue;
         }
-        let inner = fresh_under(env, binders);
+        let inner = typed_under(cx, env, node, at, binders, next)?;
         let Some(origin) = runs_an_action(cx, &inner, acts, part, next)? else {
             continue;
         };
@@ -268,7 +297,7 @@ pub fn runs_an_action(
 /// `0`, an argument of a former or of a decided hole, or an argument for a
 /// binder of a global held at `0`. A call gives its callee first, and then
 /// its arguments; a binding gives its value first.
-fn erased_part(cx: &Cx, node: Term, at: usize) -> Result<bool, CoreError> {
+pub(crate) fn erased_part(cx: &Cx, node: Term, at: usize) -> Result<bool, CoreError> {
     let store = cx.store();
     match node {
         Term::Let(id) => {
@@ -420,7 +449,7 @@ fn loop_acts_by_type(
 /// its binders, the body of a `Let` under one, a branch under its fields and
 /// its hypotheses, and the body of a `Fix` under its binders and the
 /// function itself (`term.rs`).
-fn running_parts_under(
+pub(crate) fn running_parts_under(
     store: &TermStore,
     signature: &Signature,
     node: Term,
@@ -452,6 +481,123 @@ fn running_parts_under(
             .map(|(part, held)| (part, held, 0))
             .collect(),
     })
+}
+
+/// The environment of the part at `at` of those `running_parts_under` gives
+/// of `node`, with its `count` binders, each a variable that stands for
+/// itself. A binder gets its type where the term says it, so that a call
+/// through it is read by that type: a binder of a function or of a `Fix`,
+/// a binding, and a field of a branch whose scrutinee is a path of a known
+/// type. The function a `Fix` is gets its own function type. Any other
+/// binder, a hypothesis of a branch among them, has none.
+fn typed_under(
+    cx: &Cx,
+    env: &Env,
+    node: Term,
+    at: usize,
+    count: u32,
+    rec: u32,
+) -> Result<Env, CoreError> {
+    let store = cx.store();
+    let inner = match node {
+        Term::Lam(telescope, _) => typed_telescope(cx, env, env, telescope, rec)?.0,
+        Term::Let(id) if at == 1 => {
+            let data = store.let_data(id).ok_or(CoreError::BadId)?;
+            let ty = eval_at(cx, env, data.ty, rec)?;
+            env.push_typed(Value::var(env.level()), ty)
+        }
+        Term::Match(id) => {
+            let data = store.match_data(id).ok_or(CoreError::BadId)?;
+            match at
+                .checked_sub(1)
+                .and_then(|branch| store.branches(data.branches).get(branch).copied())
+            {
+                // The hypotheses after the fields have no type here.
+                Some(branch) => {
+                    let fields = branch_typed(cx, env, data.scrutinee, branch.ctor, rec)?;
+                    let typed = fields.len().saturating_sub(env.len());
+                    fresh_under(&fields, count.saturating_sub(typed))
+                }
+                None => env.clone(),
+            }
+        }
+        // A call of the function itself is read where the function is
+        // called, by the type of the name it is bound to: its body runs
+        // only there.
+        Term::Fix(id) => {
+            let data = store.fix_data(id).ok_or(CoreError::BadId)?;
+            let inner = typed_telescope(cx, env, env, data.telescope, rec)?.0;
+            fresh_under(&inner, 1)
+        }
+        _ => env.clone(),
+    };
+    // A term the checker built may bind what the reading above does not
+    // know: those binders have no type.
+    Ok(match inner.len().checked_sub(env.len()) {
+        Some(pushed) if pushed == count => inner,
+        _ => fresh_under(env, count),
+    })
+}
+
+/// `env` with the binders of a telescope, each a variable of its type.
+/// Their types are read in `types`, which stands for `env` or for the
+/// binders a type declares them under, and which gains each variable too.
+/// Gives both.
+fn typed_telescope(
+    cx: &Cx,
+    env: &Env,
+    types: &Env,
+    telescope: crate::ids::TelescopeId,
+    rec: u32,
+) -> Result<(Env, Env), CoreError> {
+    let binders = cx
+        .store()
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let (mut inner, mut types) = (env.clone(), types.clone());
+    for binder in &binders {
+        let ty = eval_at(cx, &types, binder.ty, rec)?;
+        let var = Value::var(inner.level());
+        inner = inner.push_typed(var.clone(), ty);
+        types = types.push(var);
+    }
+    Ok((inner, types))
+}
+
+/// `env` with the fields of a branch, each a variable of the type its
+/// constructor declares at the type of the scrutinee, when the scrutinee
+/// is a path whose type is known. Otherwise `env` itself.
+fn branch_typed(
+    cx: &Cx,
+    env: &Env,
+    scrutinee: TermId,
+    ctor: Option<crate::ids::CtorId>,
+    rec: u32,
+) -> Result<Env, CoreError> {
+    let value = force_at(cx, eval_at(cx, env, scrutinee, rec)?, rec)?;
+    let Some(ty) = path_type(cx, env, &value, rec)? else {
+        return Ok(env.clone());
+    };
+    let signature = cx.signature();
+    match (force_at(cx, ty, rec)?, ctor) {
+        // The fields of a constructor stand under the parameters of its
+        // type, which the type of the scrutinee holds first.
+        (Value::TypeCon(id, args), Some(ctor)) => {
+            let owner = signature.type_con(id).ok_or(CoreError::BadId)?;
+            let params = cx.store().telescope_len(owner.params) as usize;
+            let decl = signature.ctor(ctor).ok_or(CoreError::BadId)?;
+            let Some(given) = args.get(..params) else {
+                return Ok(env.clone());
+            };
+            let types = Env::empty().extend(given.iter().cloned());
+            Ok(typed_telescope(cx, env, &types, decl.fields, rec)?.0)
+        }
+        (Value::TupleTy(closure, _), None) => {
+            Ok(typed_telescope(cx, env, &closure.env, closure.telescope, rec)?.0)
+        }
+        _ => Ok(env.clone()),
+    }
 }
 
 /// The environment with `count` more variables that stand for themselves.

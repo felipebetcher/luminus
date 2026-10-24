@@ -52,6 +52,9 @@ const NO_LIST_PATTERN: &str = "`[a, ..rest]` is not a pattern: write `.Cons(a, r
 const A_PATH_IS_NO_PATTERN: &str = "a path is not a pattern: a write is `mut x.f = e`";
 /// What a write with no path before its `=` is told.
 const A_WRITE_TARGET: &str = "a write goes to a path: a name and its steps";
+/// What `.ref` among the steps of a write is told: it makes an address, and
+/// a write goes to a cell.
+const REF_IN_A_WRITE: &str = "`.ref` is no step of a write: a write goes to a place";
 /// How `expected` names a constructor, in the body of a `type`.
 const A_CONSTRUCTOR: &str = "a constructor";
 

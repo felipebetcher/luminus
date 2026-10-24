@@ -5,44 +5,105 @@ closed with its commit or moved to the next round with why. L<n> is the
 line of an entry of `findings.md` at `12e2a18`, and a letter one claim of
 it.
 
+## In progress
+
+Branch `classes-atkt1t-3vnbt3` (pushed also as `classes-atkt1t-3vnbt3-2i4nbg`).
+Merged the trunk at 7c8bb004. T2 (lus_core, lus_elab, lus_cli, lus_kernel)
+green at b6d1b8d6 but `elab_settled a_call_through_a_field_of_a_key_makes_an_action`,
+which waits for the kernel's side of L471b (40ddf8e0, not pushed yet).
+The three rules go to the trunk in one candidate with the kernel's sides
+(40ddf8e0, 8a2b8b7d, cf4ec29c).
+
+- Cargo here runs with `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+  CARGO_INCREMENTAL=0`, and the build tests with `LUS_CLANG=clang-21`: a
+  target with debug info does not fit the disk.
+
+- **What is chosen at compile time belongs to a definition** (lang.md
+  2.15; texts e37ea7e9, 7c1af0a5, ea0da7a8). Core check: the `wip`
+  11bcab3f built and passed its tests as it stood. T2 found one defect: the
+  loop of a fuel the checker makes for an inferred measure takes the keys
+  and `Type` binders of its definition, and was refused as a local
+  function. A `Fix` that is the whole body of its function restates that
+  function's binders and is judged there (`usage.rs`, `fuel`). The samples
+  of the backend's LUS9003/LUS6002 (c1, c1b, c2, c3, d1, d2, c5) stop at
+  LUS2018; c4e and c5d, erased, are accepted.
+  - elab (#393) writes the `const U` result refusal, syntactic; the core
+    sees no such mark, so it has no second reading, as agreed.
+  - The wip touched `lus_elab/src/passes.rs` (`code_of` and `message` of
+    the new code); elab knows.
+- **L471b** (lang.md 1.3 rule 6, 6a6b14e1). Core: `runs_an_action` reads a
+  call through a variable or a field of one by the type of its callee, and
+  the binders it passes carry their types: a function's, a binding's, a
+  `Fix`'s, and the fields of a branch whose scrutinee is a path of a known
+  type. A callee whose type is of class `0`, an erased or a tracked
+  function, is held at `0` and makes no action (f50ab9f4, kernel's FOUND). Repro closed: a call of `via` through a key passed on, in a type,
+  was accepted by the checker and refused by the kernel (LUS7001); it is
+  LUS4021.
+- **LUS4026** (left.md:25). Core: `check/order.rs`, the table of 4.10
+  (`order::admitted`, by instruction and key) and the walk: a closed order
+  is judged at its call; one that rests on keys is judged at each call of
+  the function that closes them, once per (function, key values), through
+  any chain. `Known` has `Order` and its five constructors for the kernel.
+  elab (#393) reads `order::admitted` in `orders_admitted` and keeps the
+  direct case; kernel (#392) writes its own from lang.md.
+
+- **The one-word layout keeps the record of its empty constructor**
+  (model's FOUND: `whole` was `.Yes` at `type { None(n: 0 Nat), Some(at:
+  Ref(u64)) }`, so `from_to_bytes` proved two values one).
+  `.OneWord(empty, full, none, held)`, `whole` reads both. Written in local
+  commit 69f9f8d4 (branch `oneword`, patch f_6gvfjx8p9t on Board): core,
+  std, lang.md 3.5, rationale 3.5. It lands with the kernel's `size.rs`
+  side, after the three rules; its snapshots are blessed then.
+- **left.md:28, local part**, closed in bcb44b9b: `filled_nth`, a form of
+  `Filled` for `nth(items, i, ..)` (lang.md 3.1), proved in the prelude;
+  `c[i][1]` and `r = c[i]; r[0]` on a local array of arrays build and run
+  (`tests/build/nested_array_at_an_index`).
+
+## Closed here
+
+- left.md:76: the rational step of 3.1 reads no derived integer fact,
+  with or without an unknown, in both checkers (`arith/certificate.rs`
+  `fraction`, `lus_kernel/src/arith.rs`), tested by
+  `a_derived_fact_of_the_integer_sort_with_no_unknown_is_not_read_over_rationals`.
+- left.md:63: 3.2 takes no hints, decided: lang.md 3.2 says a lemma is no
+  hypothesis, and rationale 3.2 says why, after Rocq's `auto`, F*'s
+  `SMTPat` and Verus's broadcast lemmas.
+- left.md:82: the claim of rationale 4.9 that a program function whose
+  body is `add` is an atom of 3.1 is stale; loops (#397) drops it in its
+  rewrite of that entry for D73.
+
 ## Open
 
-- L471b: a definition whose only action is a call through a parameter or a
-  field of a key, whose type takes or gives a value used once, is no
-  action (rule 6 of 1.3). Rule 6 needs a clause on the callee's type, not
-  "a call that is no term": `twice(succ, 1)` calls through a parameter and
-  stays a term. The core fills the table by an untyped walk of the body
-  right after each definition is elaborated; the kernel reads mentions
-  untyped too. The elaborator knows each callee's type at each call, so
-  one way is for it to mark the action. Needs elab, backend, walk and
-  kernel to agree.
-- L651b: the `Frozen` fact of a constant names only the outer array. A
-  nested array, or a record holding one, gives LUS7001 or LUS4005; a read
-  `r = m[1]; r[1]` of a nested top-level constant gives LUS9003. Sites:
-  the kernel's `Form::ConstantFrozen`, the core's `At::constant` and
-  `At::closed_value`. A read at a runtime index of a nested array is
-  LUS4005 even for a plain local, `c: Array(Array(u64, 2), 2)`. It follows
-  L644e, whose naming reaches any depth.
+- left.md:28, constant part, and left.md:27: layout (#394) took both: in
+  the moves, a cut at an index not known after the thaw of a `Frozen`
+  (`m[i][1]`), and a cut by field then at an index (`at =
+  pair.rest[2].ref; at.deref`, 64 moves).
+- L651b (left.md:28): the `Frozen` fact of a constant names only the outer
+  array. Tried again at 3b05cd62: `r = m[1]; r[1]` passes now; `m[i][1]`
+  on a top-level `Array(Array(u64, 2), 2)` is LUS4018 (no access at
+  `m[..].ref.cell`), and `c[i][1]` on such a local is LUS4005: the
+  content `content_at(cells, i)` of a nested array is not read as full,
+  which 3.1 decides when `Filled` holds of the cells and `i` is below
+  their length. Sites: the kernel's `Form::ConstantFrozen`, the core's
+  `At::constant` and `At::closed_value`, `lus_decide/src/full.rs`. It
+  follows L644e, whose naming reaches any depth.
 - L547d, L644a: `.ref` of a key works at one level; `pair.rest[1].ref`
   gives LUS9002 after 64 moves, in `lus_elab/src/memory.rs` (`bind`,
-  `in_constant`, `frozen_fact`, `bind_address`). That is the backend's
-  code; to settle with it.
+  `in_constant`, `frozen_fact`, `bind_address`).
 
-- L471b, decided: rule 6 of 1.3 gains the clause both checkers follow for
-  erased functions. A call through a function value is a term only where
-  the value is held at `0`; a call through a parameter or a field of a key
-  is an action where its function type allows one. To do: the clause in
-  lang.md 1.3 and rationale.md 1.3, the core's action walk, the text to
-  kernel and elab, and backend's check that it lowers the same.
-- LUS4026 (left.md:25): the order an instruction admits (4.10) is checked
-  only in the elaborator; the core checks it too, and the kernel from the
-  text.
-- left.md:38: `x = const { memory.index(at = table.ref, i = 1) };` at the
-  top level is LUS9003.
-- L318d (left.md:40): LUS2028 names a subterm that is not maximal
-  (`lus_core/src/check/closed.rs`).
-- left.md:76: the core's rational step may read a derived integer fact
-  with no unknown, which 3.1 refuses. To settle, and fix if so.
+- left.md:38: `x = const { memory.index(at = table.ref, i = 1) };`.
+  Checker side fixed here: `index` and `slice` gave their equation as a
+  name of the run, which could not be written back (LUS9003); it is
+  `.Refl`, and a name of the run in an erased part of a value form is
+  LUS2035. The kernel still refuses the `const` (LUS7001: its strict
+  evaluator does not compute `index` on a static address); sent to kernel
+  (#392) with the repro. The test of an accepted `const { index(..) }`
+  goes in with the kernel's fix.
+- L318d (left.md:40): LUS2028 names a subterm that is not maximal. The core
+  reports the block; `lus_elab/src/constant.rs` `closed_computations` steps
+  into a block written as an expression. Sent to elab (#393), its file.
+- left.md:27 (L547d, L644a): backend (#396) hands it to me with :28; I
+  keep clear of `memory.rs` `ends`, which `fix-rivals` changes.
 - left.md:84: `Builtins::nat_of_u64`; `Fact::name` and
   `memory::gives_back` as strings; one path of an address (M4);
   `Builtins` as a lookup (M7). Fix what simplifies, record the rest.

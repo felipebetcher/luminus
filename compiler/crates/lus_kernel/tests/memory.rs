@@ -1,17 +1,15 @@
 //! The built-in forms of memory on programs that keep the rules (`lang.md`
 //! 0, 2.10, 2.11, 3.7): the kernel accepts each. The programs are built by
-//! hand, and the same ones with one rule broken are refused beside the
-//! other refusals. The last ones run in the checker's memory (`lang.md`
+//! hand. Those of `refuse/forms.rs` are accepted in `agree_forms.rs`, by the
+//! kernel and the checker, and refused with one rule broken in
+//! `refuse/memory.rs`. The last ones run in the checker's memory (`lang.md`
 //! 2.15): reads and writes through the address of a field or an element.
 
 #[allow(dead_code)]
 #[path = "refuse/forms.rs"]
 mod forms;
 
-use forms::{
-    E, Fm, Local, Point, Proof, Resource, TwoCells, block, call, cell, field, ghost, half, lit, of,
-    plain, tuple, v, whole,
-};
+use forms::{E, Fm, Local, block, call, cell, field, ghost, lit, of, plain, tuple, v, whole};
 use lus_core::ids::{CtorId, GlobalId, TermId};
 use lus_core::integer::IntegerType;
 use lus_core::store::Evidence;
@@ -22,104 +20,6 @@ use lus_kernel::eval::{eval, whnf};
 use lus_kernel::strict::{self, Outcome, Stuck};
 use lus_kernel::typing::Context;
 use lus_kernel::value::{Elim, Env, Value, ValueKind};
-
-#[test]
-fn the_fixture_alone_passes() {
-    Fm::new().accepted();
-}
-
-#[test]
-fn a_local_with_an_address_is_written_read_and_ended() {
-    forms::local(Local::Kept).0.accepted();
-}
-
-#[test]
-fn a_resource_moved_out_of_its_cell_lets_the_cell_end() {
-    forms::resource(Resource::MovedOut).0.accepted();
-}
-
-#[test]
-fn two_cells_each_end_with_their_own_mark_and_access() {
-    forms::two_cells(TwoCells::Kept).0.accepted();
-}
-
-#[test]
-fn a_record_is_cut_one_field_written_and_mended_at_part_1() {
-    forms::point(whole(), Point::Written).0.accepted();
-}
-
-#[test]
-fn a_record_cut_and_mended_with_nothing_written_keeps_its_content_at_part_1() {
-    forms::point(whole(), Point::Same).0.accepted();
-}
-
-#[test]
-fn a_record_cut_and_mended_with_nothing_written_keeps_its_content_at_a_half() {
-    forms::point(half(), Point::Same).0.accepted();
-}
-
-#[test]
-fn a_record_cut_and_mended_at_a_part_that_is_a_variable_keeps_its_content() {
-    forms::point(v("q"), Point::Same).0.accepted();
-}
-
-#[test]
-fn a_field_that_mentions_another_is_written_with_it_and_mended() {
-    forms::grow(true).0.accepted();
-}
-
-#[test]
-fn an_empty_record_is_filled_field_by_field() {
-    forms::fill(true).0.accepted();
-}
-
-#[test]
-fn an_empty_record_is_cut_into_empty_fields_and_mended_from_them() {
-    forms::fill(false).0.accepted();
-}
-
-#[test]
-fn a_tracked_field_comes_out_at_the_cut_as_itself_at_part_1() {
-    forms::open(whole(), whole()).0.accepted();
-}
-
-#[test]
-fn a_tracked_field_with_a_part_comes_out_scaled_below_part_1() {
-    // `part_of(part, 1)`, as the fixture writes it: its `part_of` has no
-    // body.
-    let part_of = Fm::new().c.part_of;
-    let product = |outer: E, inner: E| call(E::Global(part_of), &[outer, inner]);
-    forms::open(half(), product(half(), whole())).0.accepted();
-    forms::open(E::Part(1, 4), product(E::Part(2, 8), whole()))
-        .0
-        .accepted();
-}
-
-#[test]
-fn a_token_with_no_part_comes_out_of_a_whole_access() {
-    forms::keeper(whole()).0.accepted();
-}
-
-#[test]
-fn a_cell_of_a_some_type_is_cut_to_the_fields_of_its_value() {
-    forms::through().0.accepted();
-}
-
-#[test]
-fn an_access_cast_along_an_equation_of_parts_proved_by_a_certificate_is_cut_as_a_whole() {
-    forms::whole_by_proof(Proof::Right).0.accepted();
-}
-
-#[test]
-fn a_mend_at_part_1_takes_a_content_whose_erased_field_is_well_typed() {
-    forms::tagged(5).0.accepted();
-}
-
-#[test]
-fn a_tracked_function_cuts_and_mends() {
-    forms::point_as(whole(), Point::Same, true).0.accepted();
-    forms::point_as(half(), Point::Same, true).0.accepted();
-}
 
 #[test]
 fn the_address_of_a_field_in_the_program_is_the_address_of_its_cell() {

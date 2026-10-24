@@ -75,6 +75,9 @@ struct Plan {
     name: Name,
     /// That name as the source wrote it, when there is one.
     sym: Option<Symbol>,
+    /// The name a forward declaration gave a labelled function, which a
+    /// call inside its cycle uses as well (`lang.md` 2.2).
+    forward: Option<Symbol>,
     /// Which statement made it (`lang.md` 2.8 and 2.14).
     kind: FixKind,
     /// The binders, with their types under the ones before them.
@@ -492,7 +495,7 @@ fn loop_pass(
         true => {
             open_binders(ctx, &base, &declared)?;
             let head = Head {
-                self_name: data.label.map(|label| label.sym),
+                self_names: data.label.map(|label| label.sym).into_iter().collect(),
                 states: declared
                     .iter()
                     .filter(|one| !one.captured)
@@ -516,6 +519,7 @@ fn loop_pass(
             None => ctx.no_name(),
         },
         sym: data.label.map(|label| label.sym),
+        forward: None,
         kind: FixKind::Loop,
         declared,
         result,
@@ -1582,7 +1586,7 @@ pub fn function_with_fuel(
 /// The same, for a function that a forward declaration named: inside its own
 /// cycle that name is read as the self name (`lang.md` 2.2), so a call by it
 /// is a call of the function with the fuel. A label, when there is one, is
-/// the name a call uses instead.
+/// a name a call uses as well.
 pub fn function_with_fuel_named(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -1665,9 +1669,10 @@ fn fuelled_body(
     // The measure stands with the declared binders in scope, as the result
     // does.
     let self_sym = data.label.map(|name| name.sym).or(forward);
+    let also = forward.filter(|name| Some(*name) != self_sym);
     function::open_signature(ctx, signature);
     let head = Head {
-        self_name: self_sym,
+        self_names: self_sym.into_iter().chain(also).collect(),
         states: declared.iter().filter_map(|one| one.sym).collect(),
         body,
     };
@@ -1683,6 +1688,7 @@ fn fuelled_body(
         loc,
         name,
         sym: self_sym,
+        forward: also,
         kind: FixKind::Function,
         declared,
         result: signature.result,
@@ -2076,6 +2082,7 @@ fn fix_term(
             search: plan.search,
             fuel: fuel.as_ref().map(|(_, _, written)| *written),
             entry: values.clone(),
+            forward: plan.forward,
         },
     );
     let framed = match &plan.exit {

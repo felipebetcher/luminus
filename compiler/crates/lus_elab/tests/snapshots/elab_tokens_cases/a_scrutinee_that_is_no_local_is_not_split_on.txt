@@ -1,8 +1,0 @@
-error[LUS9001]: this compiler cannot check this yet: the address `match lt(a = n, b = m) { Yes(proof: proof) with (_'4: 0 Eq(lt(a = n, b = m), Yes)) => second, No(refutation: refutation) with (_'4: 0 Eq(lt(a = n, b = m), No)) => first, }` is a `match` on `lt(a = n, b = m)`, and a request is answered under each case only of a local that nothing defined: write a `match` on `lt(a = n, b = m)` around the statement
-  --> main.lus:21:21
-   |
-21 |     (value = got) = peek(at);
-   |                     ^^^^^^^^
-   = binder: access
-   = request: match lt(a = n, b = m) { Yes(proof: proof) with (_'4: 0 Eq(lt(a = n, b = m), Yes)) => second, No(refutation: refutation) with (_'4: 0 Eq(lt(a = n, b = m), No)) => first, }
-   = scrutinees: lt(a = n, b = m)

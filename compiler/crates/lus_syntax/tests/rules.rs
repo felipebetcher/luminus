@@ -1201,15 +1201,10 @@ fn ref_is_a_postfix_after_an_operand() {
 
 #[test]
 fn ref_is_no_step_of_a_write() {
-    syntax(&in_block("mut x.ref = 1;"), "found `ref`, expected a name");
-    syntax(
-        &in_block("mut x.f.ref = 1;"),
-        "found `ref`, expected a name",
-    );
-    syntax(
-        &in_block("mut x[i].ref.f = 1;"),
-        "found `ref`, expected a name",
-    );
+    let told = "`.ref` is no step of a write: a write goes to a place";
+    syntax(&in_block("mut x.ref = 1;"), told);
+    syntax(&in_block("mut x.f.ref = 1;"), told);
+    syntax(&in_block("mut x[i].ref.f = 1;"), told);
     // `.deref` is one, and `.ref` stands in the value.
     same(
         &in_block("mut p.deref = q.ref;"),

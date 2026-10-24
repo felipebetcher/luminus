@@ -301,3 +301,16 @@ Print Assumptions widths.bytes_from_numbers.
 Print Assumptions widths.pattern_from_numbers.
 Print Assumptions widths.integer_bytes_num_bytes.
 Print Assumptions widths.from_numbers_decode.
+
+(** The types of several constructors, with a tag, with none and in one
+    word, the layout of a type with a tag as the checker computes it, and
+    their codes in the content of an invariant. *)
+From luminus Require variants.
+Print Assumptions variants.tagged.
+Print Assumptions variants.untagged.
+Print Assumptions variants.tagged_records_layout.
+Print Assumptions variants.one_word.
+From luminus.invariants Require tokens.
+Print Assumptions tokens.tinterp_tagged.
+Print Assumptions tokens.tinterp_untagged.
+Print Assumptions tokens.tinterp_one_word.

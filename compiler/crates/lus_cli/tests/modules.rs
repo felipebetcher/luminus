@@ -29,25 +29,6 @@ type Found = (String, u32, String);
 /// empty `machine.lus`.
 const LIB: &str = "compiler/tests/modules/lib";
 
-/// The cases skipped until the checker has what they need, by their folder
-/// under `compiler/tests/modules/`.
-const LATER: &[&str] = &[];
-
-#[test]
-fn every_later_entry_names_a_case() {
-    let names: Vec<String> = ["fail", "ok"]
-        .iter()
-        .flat_map(|kind| all_cases(kind))
-        .map(|case| name_of(&case))
-        .collect();
-    for entry in LATER {
-        assert!(
-            names.iter().any(|name| name == entry),
-            "{entry} is in LATER and is no case"
-        );
-    }
-}
-
 /// Every module and name error code of `lang.md` section 8 that a file can
 /// raise. LUS1012 is a label's, which `compiler/tests/elab/` covers. LUS1013
 /// is a file's for a name that is a file and a folder; its errors of the
@@ -242,8 +223,6 @@ fn check_on_the_prelude_and_machine_reports_only_the_counts_of_its_lemmas() {
     // `check` also checks the types, and the prelude and `machine.lus` pass
     // every pass: `lus check --root std=std std/prelude.lus
     // std/machine.lus` reports nothing, in either format.
-    // `support::LIBRARY_STILL_REPORTS` is what it would say if that stopped
-    // holding.
     let root = repo_root();
     for format in [&[][..], &["--format", "json"][..]] {
         let mut args: Vec<String> = vec!["check".to_string()];
@@ -255,39 +234,14 @@ fn check_on_the_prelude_and_machine_reports_only_the_counts_of_its_lemmas() {
         }
         let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
         let (status, out, err) = call(&borrowed);
-        let expected = u8::from(!support::LIBRARY_STILL_REPORTS.is_empty());
-        assert_eq!(status, expected, "{err}{out}");
-        for (file, line, code) in support::LIBRARY_STILL_REPORTS {
-            let seen = match format.is_empty() {
-                true => out.contains(&format!("{file}:{line}:")),
-                false => out.contains(&format!("\"line\": {line},")),
-            };
-            assert!(seen, "{code} at {file}:{line} did not come\n{out}");
-        }
+        assert_eq!(status, 0, "{err}{out}");
     }
-}
-
-/// The folders of `compiler/tests/modules/fail/` or of `.../ok/` that are not
-/// [`LATER`], in the order of their names.
-fn cases(kind: &str) -> Vec<PathBuf> {
-    all_cases(kind)
-        .into_iter()
-        .filter(|case| !LATER.contains(&name_of(case).as_str()))
-        .collect()
-}
-
-/// The name [`LATER`] gives a case: its folder under
-/// `compiler/tests/modules/`, as `fail/cycle_of_one`.
-fn name_of(case: &Path) -> String {
-    let dir = repo_root().join("compiler/tests/modules");
-    let short = case.strip_prefix(&dir).unwrap_or(case);
-    short.to_string_lossy().replace('\\', "/")
 }
 
 /// The folders of `compiler/tests/modules/fail/` or of `.../ok/`, in the order
 /// of their names. There has to be one for each code, so an empty folder is a
 /// failure and not a suite that passes.
-fn all_cases(kind: &str) -> Vec<PathBuf> {
+fn cases(kind: &str) -> Vec<PathBuf> {
     let dir = repo_root().join("compiler/tests/modules").join(kind);
     let entries = std::fs::read_dir(&dir)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));

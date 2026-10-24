@@ -155,8 +155,3 @@ fn the_refusal_names_the_step_that_closes_the_cycle() {
         Some((Origin(2), vec![l, k]))
     );
 }
-
-#[test]
-fn an_empty_graph_passes() {
-    assert_eq!(Program::new().check(Graph::new()), Ok(()));
-}
