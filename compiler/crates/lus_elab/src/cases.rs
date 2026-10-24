@@ -184,12 +184,6 @@ enum Stop {
     TooMany,
 }
 
-/// Whether the search splits on the scrutinee a stuck `match` waits on
-/// (`lang.md` 4.6).
-pub fn splits_on(ctx: &mut Ctx, scrutinee: &Value) -> Elab<bool> {
-    Ok(split_on(ctx, scrutinee)?.is_some())
-}
-
 /// What the search splits on where a stuck `match` waits on `scrutinee`: a
 /// local that nothing defined, or any other value of a `type` with no
 /// unknown left to solve, which is bound with no name first.
