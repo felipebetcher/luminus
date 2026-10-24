@@ -1823,7 +1823,11 @@ field of the value of the branch, which the type of the access names. A
 content that names what only a branch has does not leave it: "give it in the
 value of the branch" (LUS4023). A local that the branches rebind has, after
 the `match`, the value they agree on, or the `match` of the scrutinee over
-what each left. A branch that ends in a `loop` owes what the loop owes first
+what each left. Its type after the `match` is the type the first branch that
+falls through leaves it with, which a write may have changed (section 2.7);
+every other branch leaves it with that type, or the `match` is a type
+mismatch at that branch (LUS2001). A type that names what only a branch has
+does not leave it: "give it in the value of the branch" (LUS4023). A branch that ends in a `loop` owes what the loop owes first
 (section 2.14): at each exit of the loop a captured token is as the loop
 found it, or in its value. What the branch leaves is asked after that, at
 each exit. The same holds of the branches after `else` in a binding with

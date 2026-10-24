@@ -1109,15 +1109,19 @@ pub(crate) fn is_carried(carried: &[Carried], rebind: &crate::changes::Rebind) -
 /// A hidden state as it stands here: the local of its name.
 pub(crate) fn carried_now(ctx: &mut Ctx, one: &Carried, origin: Origin) -> Elab<TermId> {
     let at = ctx.lookup_local(one.sym).ok_or(CoreError::BadId)?;
-    let level = ctx.local(at).map(|local| local.level);
+    let (level, ty) = ctx
+        .local(at)
+        .map(|local| (local.level, local.ty.clone()))
+        .ok_or(CoreError::BadId)?;
     // A record with a field rebound is its fields as they are now
     // (`lang.md` 2.10).
-    if let Some(level) = level
-        && let Some((term, _)) = crate::opened::read_whole(ctx, origin, level, None)?
-    {
-        return Ok(term);
-    }
-    Ok(ctx.local_use(at, origin)?.0)
+    let (term, found) = match crate::opened::read_whole(ctx, origin, level, None)? {
+        Some(found) => found,
+        None => (ctx.local_use(at, origin)?.0, ty),
+    };
+    // A write may have changed the type of the local (`lang.md` 2.7): every
+    // path leaves it with the type its field has.
+    crate::expr::check_against(ctx, term, &found, &one.ty, origin)
 }
 
 /// The tuple type of a loop with hidden states: its result, then each
