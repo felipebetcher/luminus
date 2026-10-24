@@ -92,6 +92,13 @@ runs.
 - compiler.md 3.4, 4.1, 4.3 and the core's rows of 6 and 7, against the
   code: 2b33cbae. Merges with kernel's 8ef1db0f with no conflict.
 
+- On the trunk: d1dad6e9 (2.6 as settled: checked before the refinement,
+  read through it in the body; core, kernel a006ed69, elab a14797dd with
+  the hypothesis on the value where it has a term; lang.md and rationale
+  2.6; compiler.md 4.2 for layout's M4) and 8088441a (the `Valid` walk
+  says no value wherever the layout is not whole, layout's FOUND). Both T4
+  green.
+
 ## Open
 
 - `nosize` against `NoSize` at `Array(T, 0)`, decided by #389: an array

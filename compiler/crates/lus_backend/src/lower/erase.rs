@@ -1215,6 +1215,7 @@ pub fn core_error(origin: Origin, error: CoreError) -> LowerError {
         CoreError::BodyAlreadySet => "the body of this global was already set",
         CoreError::AlreadySolved => "this metavariable was solved already",
         CoreError::Malformed => "a core term that cannot be",
+        CoreError::Unreachable => "a branch that the indices rule out",
     };
     internal(origin, what)
 }

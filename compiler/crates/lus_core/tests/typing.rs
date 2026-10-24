@@ -892,7 +892,7 @@ fn a_branch_learns_what_index_unification_says() {
 }
 
 #[test]
-fn a_branch_that_index_unification_rules_out_is_malformed() {
+fn a_branch_that_index_unification_rules_out_cannot_be_reached() {
     // match v { vnil => 0; } on v: Vect(T, succ(m)): `zero = succ(m)` is `No`.
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
@@ -917,10 +917,178 @@ fn a_branch_that_index_unification_rules_out_is_malformed() {
     run.bind("v", v_ty);
     let locals = run.locals.len();
     let defs = run.cx.def_count();
-    assert_eq!(run.try_enter(term, 0).err(), Some(CoreError::Malformed));
+    assert_eq!(run.try_enter(term, 0).err(), Some(CoreError::Unreachable));
     // Nothing is left pushed on the error path.
     assert_eq!(run.locals.len(), locals);
     assert_eq!(run.cx.def_count(), defs);
+}
+
+/// `match v { vnil => 0; vcons(k, head, tail) with hypotheses => 0 }` on
+/// `v: Vect(T, add(1, 2))` under `[T, v]`: the copy, for `a = 1` and
+/// `b = 2`, of a body checked on `Vect(T, add(a, b))`, where `add(a, b) =
+/// succ(k)` stayed open. Each hypothesis is made under `[T, v, k, head,
+/// tail]` and the ones before it. What entering the branch at `at` gives:
+/// the scrutinee it refines.
+fn copy_of_vect(
+    at: usize,
+    make: impl FnOnce(&mut WithEq, &Vect) -> Vec<Binder>,
+) -> Result<Option<Lvl>, CoreError> {
+    let mut w = with_eq();
+    let vect = declare_vect(&mut w.p);
+    let nat_ty = w.p.nat_ty;
+    let sort = w.p.b.sort();
+    // Under [T]: `T` is index 0.
+    let t_in_ty = w.p.b.var(0);
+    let v_ty = vect_of_sum(&mut w, &vect, t_in_ty);
+    let hypotheses = make(&mut w, &vect);
+    let scrutinee = w.p.b.var(0);
+    let nil_body = w.p.b.nat_lit(0);
+    let cons_body = w.p.b.nat_lit(0);
+    let term = w.p.b.match_on(
+        scrutinee,
+        vect.type_con,
+        nat_ty,
+        &[(vect.vnil, nil_body), (vect.vcons, cons_body)],
+    );
+    let term = w.p.b.with_hypotheses(term, 1, &hypotheses);
+    let mut run = Run::of(w.p);
+    run.bind("T", sort);
+    run.bind("v", v_ty);
+    let (locals, defs) = (run.locals.len(), run.cx.def_count());
+    match run.try_enter(term, at) {
+        Ok(entered) => {
+            let refined = entered.scrutinee;
+            run.leave(entered);
+            Ok(refined)
+        }
+        Err(error) => {
+            // Nothing is left pushed on the error path.
+            assert_eq!(run.locals.len(), locals);
+            assert_eq!(run.cx.def_count(), defs);
+            Err(error)
+        }
+    }
+}
+
+/// `add(1, 2)`.
+fn one_and_two(w: &mut WithEq) -> TermId {
+    let one = w.p.b.nat_lit(1);
+    let two = w.p.b.nat_lit(2);
+    w.p.call(w.p.add, &[one, two])
+}
+
+/// `Vect(t, add(1, 2))`.
+fn vect_of_sum(w: &mut WithEq, vect: &Vect, t: TermId) -> TermId {
+    let sum = one_and_two(w);
+    let head = w.p.b.type_con(vect.type_con);
+    w.p.b.app(head, &[t, sum])
+}
+
+/// `Eq(Nat, add(1, 2), right)`, `right` made where the equation stands.
+fn sum_is(w: &mut WithEq, right: impl FnOnce(&mut WithEq) -> TermId) -> TermId {
+    let nat_ty = w.p.nat_ty;
+    let sum = one_and_two(w);
+    let right = right(w);
+    w.eq_of(nat_ty, sum, right)
+}
+
+/// `succ(k)` under `[T, v, k, head, tail]`.
+fn succ_k(w: &mut WithEq) -> TermId {
+    let k = w.p.b.var(2);
+    w.p.successor(k)
+}
+
+#[test]
+fn a_copy_where_an_open_equation_now_holds_keeps_its_written_hypothesis() {
+    let v = Some(Lvl(1));
+    // The body's hypothesis `Eq(Nat, add(1, 2), succ(k))`: under the values
+    // the unification now solves it, `k` is `2`, and its two sides convert
+    // (`lang.md` 2.6, 2.15). The scrutinee is the constructor in the branch.
+    assert_eq!(
+        copy_of_vect(1, |w, _| {
+            let ty = sum_is(w, succ_k);
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Ok(v)
+    );
+    // What a body checked with the values owes is taken as before:
+    // `Eq(Vect(T, add(1, 2)), v, vcons(T, k, head, tail))`, under `above`
+    // more binders.
+    let owed = |w: &mut WithEq, vect: &Vect, above: u32| {
+        let t = w.p.b.var(above + 4);
+        let v_ty = vect_of_sum(w, vect, t);
+        let v = w.p.b.var(above + 3);
+        let ctor = w.p.b.ctor(vect.vcons);
+        let t = w.p.b.var(above + 4);
+        let k = w.p.b.var(above + 2);
+        let head = w.p.b.var(above + 1);
+        let tail = w.p.b.var(above);
+        let applied = w.p.b.app(ctor, &[t, k, head, tail]);
+        w.eq_of(v_ty, v, applied)
+    };
+    assert_eq!(
+        copy_of_vect(1, |w, vect| {
+            let ty = owed(w, vect, 0);
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Ok(v)
+    );
+    // The equation that held, then what is owed.
+    assert_eq!(
+        copy_of_vect(1, |w, vect| {
+            let held = sum_is(w, succ_k);
+            let ty = owed(w, vect, 1);
+            vec![w.p.b.erased("h", held), w.p.b.erased("g", ty)]
+        }),
+        Ok(v)
+    );
+    // An equation whose sides do not convert: `add(1, 2)` is `3`, not `k`,
+    // which is `2`.
+    assert_eq!(
+        copy_of_vect(1, |w, _| {
+            let ty = sum_is(w, |w| w.p.b.var(2));
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Err(CoreError::Malformed)
+    );
+    // Two sides that convert but are no values of the type the `Eq` names.
+    assert_eq!(
+        copy_of_vect(1, |w, _| {
+            let word_ty = w.p.b.type_con(w.word);
+            let three = w.p.b.nat_lit(3);
+            let k = succ_k(w);
+            let ty = w.eq_of(word_ty, three, k);
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Err(CoreError::Malformed)
+    );
+    // What is owed, then an equation that holds: one too many.
+    assert_eq!(
+        copy_of_vect(1, |w, vect| {
+            let ty = owed(w, vect, 0);
+            let nat_ty = w.p.nat_ty;
+            let k = w.p.b.var(3);
+            let k_again = w.p.b.var(3);
+            let held = w.eq_of(nat_ty, k, k_again);
+            vec![w.p.b.erased("h", ty), w.p.b.erased("g", held)]
+        }),
+        Err(CoreError::Malformed)
+    );
+    // None at all.
+    assert_eq!(
+        copy_of_vect(1, |_, _| Vec::new()),
+        Err(CoreError::Malformed)
+    );
+}
+
+#[test]
+fn a_copy_where_the_indices_rule_a_branch_out_cannot_reach_it() {
+    // `zero = add(1, 2)` is `No`: `vnil` is never what reaches the branch,
+    // and the copy cannot reach it (`lang.md` 2.6, 2.15).
+    assert_eq!(
+        copy_of_vect(0, |_, _| Vec::new()),
+        Err(CoreError::Unreachable)
+    );
 }
 
 #[test]
