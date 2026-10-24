@@ -2042,9 +2042,16 @@ fn one_statement(
                 Target::Path(base, steps) => (base, steps),
                 Target::Indexed => {
                     // An index of what has no cells is the error a read of
-                    // it is (`lang.md` 2.10).
+                    // it is (`lang.md` 2.10). One of what has cells is a call
+                    // of `memory.lus` at a `Ref`, which the run has not got
+                    // (section 8, LUS1004).
                     infer(ctx, target)?;
-                    return Err(ElabError::not_implemented(loc, "a write through an index"));
+                    return Err(crate::operator::unknown_builtin(
+                        loc,
+                        "Ref",
+                        "memory",
+                        "a write through an index is a call of the module `memory` at a `Ref`",
+                    ));
                 }
                 // The target of a write is a name and its steps, and the
                 // parser reads nothing else after `mut` (`lang.md` 2.1).

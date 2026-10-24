@@ -296,7 +296,7 @@ main = start
 #[test]
 fn the_exports_print_after_the_functions_and_read_back() {
     let program = library();
-    assert_eq!(program.exports.len(), 13);
+    assert_eq!(program.exports.len(), 16);
     let first = &program.exports[0];
     assert_eq!(first.name, "lus_add");
     assert_eq!(
@@ -309,14 +309,43 @@ fn the_exports_print_after_the_functions_and_read_back() {
     let printed = print_program(&program);
     assert!(
         printed.ends_with(
-            "export lus_seven(i64, i64, i64, i64, i64, i64, Pair) -> i64 = seven\n\
-             export lus_nothing() = nothing\n"
+            "export lus_nothing() = nothing\n\
+             export lus_wide_last(at Wide) -> i64 = wide_last\n\
+             export lus_wide_of(i64) -> into Wide = wide_of\n\
+             export lus_pair_flip(at Pair) -> into Pair = pair_flip\n"
         ),
         "{printed}"
+    );
+    assert!(
+        printed.contains("export lus_seven(i64, i64, i64, i64, i64, i64, Pair) -> i64 = seven\n")
     );
     assert!(printed.contains("}\n\nexport lus_add(i64, i64) -> i64 = add\n"));
     assert!(printed.contains("export lus_halve(signed i16) -> signed i16 = halve\n"));
     assert_eq!(read(&printed), program);
+}
+
+#[test]
+fn a_layout_named_as_a_mark_is_a_c_type() {
+    let text = "\
+layout at = struct { i64, i64 }
+layout into = struct { i64, i64 }
+function f(v0: i64, v1: i64) -> (i64, i64) {
+b0(v0: i64, v1: i64):
+    return v0, v1
+}
+function g(v0: ptr, v1: ptr) -> () {
+b0(v0: ptr, v1: ptr):
+    return
+}
+export plain(at) -> into = f
+export marked(at at) -> into into = g
+";
+    let program = checked(text);
+    assert_eq!(program.exports[0].at, vec![false]);
+    assert!(!program.exports[0].into);
+    assert_eq!(program.exports[1].at, vec![true]);
+    assert!(program.exports[1].into);
+    assert_eq!(read(&print_program(&program)), program);
 }
 
 #[test]
@@ -405,6 +434,56 @@ fn the_c_types_of_an_export_hold_what_its_function_takes_and_gives_back() {
             "{wrong}"
         );
     }
+}
+
+#[test]
+fn a_c_type_that_crosses_through_a_block_is_one_address() {
+    let text = |rest: &str| {
+        with_f(&format!(
+            "\
+layout Wide = struct {{ i64, [i64; 5000] }}
+
+function h(v0: ptr, v1: ptr) -> () {{
+b0(v0: ptr, v1: ptr):
+    return
+}}
+
+function k(v0: ptr, v1: i64) -> (i64) {{
+b0(v0: ptr, v1: i64):
+    return v1
+}}
+
+{rest}"
+        ))
+    };
+    for right in [
+        "export out(at Pair) -> into Pair = h\n",
+        "export out(at Wide) -> into Wide = h\n",
+        "export out(at Wide, i64) -> i64 = k\n",
+    ] {
+        assert_eq!(refusals(&text(right)), vec![], "{right}");
+    }
+    for wrong in [
+        // A leaf crosses on its own, never through a block.
+        "export out(at i64, i64) -> i64 = k\n",
+        "export out(at Pair) -> into i64 = h\n",
+        // The block of the result comes after the arguments.
+        "export out(at Pair) -> into Pair = k\n",
+        "export out(Pair) -> into Pair = h\n",
+    ] {
+        assert_eq!(
+            refusals(&text(wrong)),
+            vec![RirErrorKind::ExportTypes { export: 0 }],
+            "{wrong}"
+        );
+    }
+    // A struct of more leaves than a struct lists crosses through a block
+    // alone.
+    assert!(
+        refusals(&text("export out(Wide, i64) -> i64 = k\n"))
+            .iter()
+            .any(|kind| matches!(kind, RirErrorKind::TooManyLeaves(_)))
+    );
 }
 
 #[test]
