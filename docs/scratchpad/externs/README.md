@@ -232,6 +232,23 @@ core; the full `check.sh` is about 8,000 tests, 25 minutes on four cores
   `grep -rl <name> compiler/crates/*/tests compiler/tests` before each
   piece, since this list goes stale.
 
+## Found while landing
+
+- **D.** A `Pending` given back with no name goes into scope as its
+  fields (2.7), and `fence`'s `P` takes its default `Unit` before the
+  search builds the tuple from them. So `drop` of `arc.lus` names the
+  result of `pending_at`. A search that builds a tuple from fields before
+  a default is applied would take the unnamed form again; that is a rule
+  of 2.3 and a change in `lus_elab`, not of this round.
+- **D and F remove names too.** `Pending`, `Released` and `Device` were
+  names and are definitions or types now, so the count of externs falls
+  by 9 for D and F together, not by 7; the count of statements falls as
+  planned. The target after A to F is 206 externs, 156 with a statement.
+- **F.** A `tracked type` whose constructor is not exported is never
+  built by the search (4.6, "Building"): with `Device` a type, the search
+  built one from its constructor inside `device.lus`, and outside it
+  reported LUS4022 for what was LUS4018.
+
 ## Under discussion
 
 - `Part` with its laws proved in Luminus, which unblocks `Stake` as
