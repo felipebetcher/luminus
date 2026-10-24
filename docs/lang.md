@@ -1809,7 +1809,9 @@ a branch in one of two ways: as a token of the scope outside the branch, one
 whose type names only what is in scope where the `match` starts, or in the
 value of the branch. The first branch that falls through gives the tokens
 the others have to leave: at the end of every other branch each of them is
-asked, as a call asks a found binder (section 4.6). A `match` whose every
+asked, as a call asks a found binder (section 4.6). A token of the scope
+outside the branch that is still at its own path there, unused, is that
+token: another of its type in scope does not stand for it. A `match` whose every
 branch never returns agrees with any tokens, as a `match` with no branches does: it never returns itself,
 control never gets past it, and the tokens its branches took are owed to no
 one. A token that one branch leaves and another does not is LUS4023. Where the branches leave an access

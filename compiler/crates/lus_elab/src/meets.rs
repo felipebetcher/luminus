@@ -844,9 +844,12 @@ fn ask_leaving(
         contents.push(value);
     }
     let asked = token.with_contents(&contents);
-    let found = match tokens::meet(ctx, &token.text, &asked, &unknowns, origin)? {
-        Met::Found(term) => term,
-        Met::Gone(went) => return Ok(Err(went)),
+    let found = match at_its_path(ctx, token, &asked, depth, origin)? {
+        Some(term) => term,
+        None => match tokens::meet(ctx, &token.text, &asked, &unknowns, origin)? {
+            Met::Found(term) => term,
+            Met::Gone(went) => return Ok(Err(went)),
+        },
     };
     // What a branch left in the cell is read after the `match` under the
     // scrutinee, so it names nothing that only the branch has.
@@ -858,6 +861,44 @@ fn ask_leaving(
     }
     terms.push(found);
     Ok(Ok(terms))
+}
+
+/// A token of the scope around the `match` that a branch leaves, where it
+/// is still at its own path, unused, with the type asked: that token
+/// leaves as the path found it, and no other of its type stands for it, so
+/// two tokens of one type in scope do not make the ask ambiguous (`lang.md`
+/// 2.6). `None` anywhere else: the token is then asked as a call asks a
+/// found binder. A token of the branch is a local of that branch, and the
+/// same level in another branch is another local, so it is always asked.
+fn at_its_path(
+    ctx: &mut Ctx,
+    token: &Leaving,
+    asked: &Value,
+    depth: Lvl,
+    origin: Origin,
+) -> Elab<Option<TermId>> {
+    let Some((root, steps)) = &token.path else {
+        return Ok(None);
+    };
+    if *root >= depth {
+        return Ok(None);
+    }
+    let fields: Vec<u32> = steps.iter().map(|(number, _)| *number).collect();
+    let here = tokens::unused(ctx)?
+        .into_iter()
+        .find(|one| one.root == *root && one.fields() == fields);
+    let Some(here) = here else {
+        return Ok(None);
+    };
+    let checkpoint = ctx.checkpoint();
+    if ctx.unify(origin, &here.ty, asked).is_err() {
+        ctx.rewind(checkpoint);
+        return Ok(None);
+    }
+    let (term, _, _) = tokens::at_path(ctx, *root, steps, origin)?;
+    let at = ctx.loc(origin);
+    tokens::used(ctx, term, at);
+    Ok(Some(term))
 }
 
 /// The end of a branch: each token the first branch left is asked here,
