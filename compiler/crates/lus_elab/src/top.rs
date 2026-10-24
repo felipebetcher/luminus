@@ -516,6 +516,20 @@ fn attempts(run: &mut Elaboration, attempt: &Attempt, fuelled: &mut Vec<SourceEx
 
 /// One elaboration of a statement, with the fuels the context holds.
 fn once(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
+    // The type and the value the item writes are its own: a result `const U`
+    // stands on them and on no other function (`lang.md` 2.15).
+    let written: Vec<ExprId> = match attempt.made {
+        Made::Declared(ty, _) => vec![ty],
+        Made::Defined(declared, value) => declared.into_iter().chain([value]).collect(),
+    };
+    let own = match run.ctx.ast() {
+        Some(ast) => written
+            .iter()
+            .filter_map(|one| function::function_written(ast, *one))
+            .collect(),
+        None => Vec::new(),
+    };
+    run.ctx.set_own_functions(own);
     let made = match attempt.made {
         Made::Declared(ty, kind) => declare(&mut run.ctx, attempt.item, attempt.name, ty, kind),
         Made::Defined(declared, value) => {

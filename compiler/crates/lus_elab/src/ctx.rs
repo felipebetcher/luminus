@@ -808,10 +808,9 @@ pub struct Ctx<'s> {
     inside_const: u32,
     /// True in the body of a function the checker runs (`lang.md` 2.15).
     checker_body: bool,
-    /// The binders of each local function of the definition whose result
-    /// is `const U`: a call of it runs in the checker (`lang.md` 2.15). Its
-    /// type is a function type of those binders, so a call finds it there.
-    checker_functions: BTreeSet<TelescopeId>,
+    /// The functions the item writes its own type or its value with: the
+    /// only ones whose result may be written `const U` (`lang.md` 2.15).
+    own_functions: Vec<FunctionId>,
     /// How many values made in a walk that is then undone were kept past
     /// it: each stands on terms of the store made in the walk. It is no part
     /// of a checkpoint.
@@ -992,7 +991,7 @@ impl<'s> Ctx<'s> {
             key_sites: Vec::new(),
             inside_const: 0,
             checker_body: false,
-            checker_functions: BTreeSet::new(),
+            own_functions: Vec::new(),
             kept_terms: 0,
             branches_on_input: 0,
             static_site: None,
@@ -3407,15 +3406,16 @@ impl<'s> Ctx<'s> {
         self.checker_body
     }
 
-    /// Says that the local function of these binders runs in the checker.
-    pub fn note_checker_function(&mut self, binders: TelescopeId) {
-        self.checker_functions.insert(binders);
+    /// Says which functions the item writes its own type or its value with:
+    /// a definition at the top level or a declared function.
+    pub fn set_own_functions(&mut self, functions: Vec<FunctionId>) {
+        self.own_functions = functions;
     }
 
-    /// True when a function type of these binders is that of a local
-    /// function the checker runs.
-    pub fn is_checker_function(&self, binders: TelescopeId) -> bool {
-        self.checker_functions.contains(&binders)
+    /// True when the item writes its own type or its value with this
+    /// function, so a result `const U` stands on it (`lang.md` 2.15).
+    pub fn is_own_function(&self, function: FunctionId) -> bool {
+        self.own_functions.contains(&function)
     }
 
     /// Says where the source wrote the type of the parameter at that level.
@@ -4026,7 +4026,7 @@ impl<'s> Ctx<'s> {
         self.body_runs = true;
         self.in_body = false;
         self.checker_body = false;
-        self.checker_functions.clear();
+        self.own_functions.clear();
         self.branches_on_input = 0;
         self.parameters = None;
         self.in_code.clear();

@@ -176,15 +176,6 @@ fn call(
             return Err(static_is_stuck(ctx, expr, callee));
         }
     }
-    // So does a local function whose result is `const U`, found by its
-    // type: its binders are those of the function written in the block.
-    if ctx.is_checker_function(closure.telescope) && crate::checker_call::stands_alone(ctx) {
-        let name = callee_name(ctx, callee).unwrap_or_default();
-        let expected = expected.cloned();
-        return crate::checker_call::stand(ctx, expr, &name, &mut |ctx| {
-            call(ctx, expr, callee, args, expected.as_ref())
-        });
-    }
     let written = ctx.args(args);
     let mut binders = Binders::of_function(&closure);
     let forced = ctx.force(&fun_ty)?;
@@ -284,9 +275,11 @@ fn admitted(instruction: usize, binder: &str) -> Option<&'static [&'static str]>
 }
 
 /// LUS4026 for a call of an atomic instruction given an order it does not
-/// admit (`lang.md` 4.10). The order is a key, closed at the call; one that
+/// admit (`lang.md` 4.10). The order is a key, closed at the call. One that
 /// is still a key of the function the call stands in is judged where that
-/// function is called.
+/// function is called with a closed key, by the pass over the core, which
+/// follows the key through the definitions that pass it on. A call that
+/// stands erased runs nothing and is not judged.
 fn orders_admitted(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -294,6 +287,9 @@ fn orders_admitted(
     binders: &Binders,
     matched: &Matched,
 ) -> Elab<()> {
+    if ctx.stands_erased() {
+        return Ok(());
+    }
     let Some(Term::Global(global)) = ctx.cx().store().term(fun) else {
         return Ok(());
     };
