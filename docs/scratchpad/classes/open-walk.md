@@ -105,6 +105,11 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
 
 ## Open, in progress
 
+- **Rule of the train (from #389):** the trunk is pushed only after
+  `check.sh` exits 0 on that exact commit, read from its exit code; a
+  second worktree has its own `CARGO_TARGET_DIR`. Each of my trunk pushes
+  read `exit 0` from the code of `check.sh` on the commit pushed, and my
+  side worktree builds into `/workspace/target-a`.
 - **Kernel's a006ed69** (the kernel side of 2.6: hypotheses checked before
   the refinement) rides data's 2.6 candidate with elab's side, not this
   branch.
