@@ -1475,6 +1475,30 @@ fn a_range_based_at_an_offset_is_mended_where_it_is_asked() {
     );
 }
 
+/// A range at an `at_offset`, cut by hand at 1, is asked at its first two
+/// cells: no piece covers them, so the checker mends the range they are a
+/// range of and cuts it again at 2, as it does over a plain array. The
+/// outermost array is held by nobody here, so it is not the one mended
+/// (`lang.md` 4.6).
+#[test]
+fn a_range_of_a_range_cut_elsewhere_is_mended_and_cut_again() {
+    accepted_over_the_library(
+        "range_of_a_range_cut_again",
+        "(Ref, Access, Part, at_offset) = std.memory;\n\
+         memory = std.memory;\n\
+         look = tracked function (T: 1 Type, at: Ref(Array(T, 2)), x: 0 Array(T, 2), p: Part, access: Access(at, x, p))\n\
+         \x20   -> (access: Access(at, x, p)) {};\n\
+         pub again = tracked function (\n\
+         \x20   T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat, m: Nat, two: Le(2, m),\n\
+         \x20   x: 0 Array(T, m), p: Part,\n\
+         \x20   left: Access(at_offset(at, i, count = m), x, p),\n\
+         ) -> (left) {\n\
+         \x20   (left = front, right = rest) = memory.cut(at = at_offset(at, i, count = m), cells = x, part = p, k = 1, access = left);\n\
+         \x20   look(at = at_offset(at_offset(at, i, count = m), 0, count = 2));\n\
+         };\n",
+    );
+}
+
 /// After writes at `i` and at `j`, the cell at `i` holds 2 where `i` is `j`
 /// and 1 where it is not: each side holds a value, so the read is full by
 /// cases, a `match` on the split with `.Full` in each branch (`lang.md`

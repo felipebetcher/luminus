@@ -1395,6 +1395,12 @@ fn length_computes(program: &Program, list: TermId) -> bool {
             Some(Form::Sized(list, _)) => length_computes(program, list),
             _ => false,
         },
+        // A binding in front of a list, such as the `Frozen` of a constant
+        // whose address it holds (`lang.md` 2.15), is unfolded: the length
+        // is that of the list under it.
+        Some(Term::Let(id)) => store
+            .let_data(id)
+            .is_some_and(|data| length_computes(program, data.body)),
         // A type names a top-level constant by its name, which unfolds to
         // its value where a step needs what it holds (`lang.md` 2.10): its
         // length is the length of its body.

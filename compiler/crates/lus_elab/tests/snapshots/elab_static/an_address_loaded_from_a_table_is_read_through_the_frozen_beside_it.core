@@ -3,7 +3,7 @@ low = 10
 high : u64
 high = 20
 bounds : Array(Ref(u64), 2)
-bounds = [low.ref, high.ref]
+bounds = { _: 0 Frozen(u64, low.ref, Init(u64, low)) = Frozen(low.ref); { _'1: 0 Frozen(u64, high.ref, Init(u64, high)) = Frozen(high.ref); [low.ref, high.ref]; }; }
 Bound : function (i: Nat) -> Type
 roles Bound(i positional)
 Bound = function (i: Nat) { (at: Ref(u64), same: Eq(Content(Ref(u64)), Init(Ref(u64), at), content_at(Ref(u64), contents(Ref(u64), [low.ref, high.ref]), i)), value: u64, frozen: Frozen(u64, at, Init(u64, value))); }
