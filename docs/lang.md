@@ -2455,9 +2455,9 @@ be dropped", or "cannot be freed" (LUS4006). Where no access to the cell is in
 scope the error is LUS4018, and where part 1 is asked and less is held it is
 LUS4019; both say where the access went (section 4.6).
 
-A read and a write are calls of four functions of `memory.lus`, as an operator
-is a call of an extern of `machine.lus` (section 2.12). Each is one load or one
-store (section 5):
+A read and a write are calls of three functions of `memory.lus`, as an
+operator is a call of an extern of `machine.lus` (section 2.12). Each is one
+load or one store (section 5):
 
 ```
 pub extern read: function (T: * Type, at: Ref(T), content: Content(T), part: Part,
@@ -2470,20 +2470,18 @@ pub extern move_out: function (T: 1 Type, at: Ref(T), content: Content(T),
 
 pub extern write: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), value: T)
     -> (access: Access(at, value));
-
-pub extern set: function (T: * Type, at: Ref(T), content: Content(T),
-                          access: Access(at, content), value: T)
-    -> (access: Access(at, value));
 ```
 
 A read at a type of class `*` is `read`, and at any other type it is
-`move_out`. A write over `.Uninit` is `write`, and a write over a content of
-class `*` is `set`. `part` of `read` is a binder that only the access found
-fixes, so a read takes all that is held of the access, any part, and gives it
-back (section 4.6). The call takes the access and so is no term (rule 6 of
-1.3): it is bound in front of its statement, and its tokens go back into scope
-with no name (section 2.7). A read stands in code only. A type speaks of what a
-cell holds through the content of its access, never through the address.
+`move_out`. A write over `.Uninit` is `write`. A write over a content of class
+`*` is `forget` (below) then `write`: the content needs nothing to end, so it
+is forgotten, and the store is the same. `part` of `read` is a binder that
+only the access found fixes, so a read takes all that is held of the access,
+any part, and gives it back (section 4.6). The call takes the access and so
+is no term (rule 6 of 1.3): it is bound in front of its statement, and its
+tokens go back into scope with no name (section 2.7). A read stands in code
+only. A type speaks of what a cell holds through the content of its access,
+never through the address.
 
 **Reading is knowing.** A read gives a value and the equation `same` between
 that value and the content. The checker takes the equation apart where it binds
@@ -2962,10 +2960,10 @@ section 4.7 takes `values: Ref(Array(T, length(items)))`, so the content
 `append(contents(items), [.Uninit; sub(nat(cap), nat(len))])`, which is
 `nat(cap)` cells long only by those two facts (section 4.7).
 
-A read or a write at an index is one of four more functions of `memory.lus`,
-`read_at`, `move_out_at`, `write_at` and `set_at`. Each is its function above
-at an index, takes the access to the array, owes `inside`, and leaves `update`
-in the content. `cells` is the content of the array, an erased array:
+A read or a write at an index is one of three more functions of `memory.lus`,
+`read_at`, `move_out_at` and `write_at`. Each is its function above at an
+index, takes the access to the array, owes `inside`, and leaves `update` in
+the content. `cells` is the content of the array, an erased array:
 
 ```
 pub extern read_at: function (T: * Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n),
@@ -2984,16 +2982,15 @@ pub extern write_at: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0
                                empty: Eq(content_at(cells, nat(i)), .Uninit),
                                access: Access(at, cells), value: T)
     -> (access: Access(at, update(cells, nat(i), value)));
-
-pub extern set_at: function (T: * Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n),
-                             i: u64, inside: Lt(nat(i), n), access: Access(at, cells), value: T)
-    -> (access: Access(at, update(cells, nat(i), value)));
 ```
 
 The content at `i` is `content_at(cells, nat(i))`, brought to a constructor by
 the steps of 3.1, which is how `full` is decided. `empty` of `write_at` says of
 the cell at `i` what `write` asks of its access: nothing is in it, so nothing
-is dropped.
+is dropped. A write at an index over a content of class `*` is `forget_at`
+then `write_at`, as a write over such a content is `forget` then `write`. The
+content it leaves is `update(cells, nat(i), value)`: the two updates at `i`
+are one, by `update_update` of the prelude, and the access is cast along it.
 
 ```
 .Some(value = (at = buf)) = memory.alloc_array(count = 4, T = u64).made else {
@@ -4302,7 +4299,8 @@ again (LUS7001) count the same steps. One step is each of these:
 - the cell of a local made, and the same cell ended.
 
 Nothing else is a step: building a constructor or a tuple, binding a value,
-reading a variable, and a call of a tracked function, which runs nothing. A
+reading a variable, a call of a tracked function, which runs nothing, and a
+field of a token or of what a tracked function gives, which is a token. A
 call that is no term runs where it is written, in the order of its block,
 whatever its binder, a binder at `0` too, so its steps are counted there. The
 checker's memory (below) is bounded as well: a `const` that asks for more is
@@ -9372,8 +9370,8 @@ definition and every tracked function. After that:
   closure. `fuel` is gone, and so is every state held at `0` or `tracked`;
 - a read is one load for each leaf of its type, and a write one store for
   each: a record is read and written field by field, at the offset of each.
-  `read` and `move_out` of `memory.lus` are loads, `write` and `set` stores,
-  and their forms at an index the same at the offset of `i` cells (section
+  `read` and `move_out` of `memory.lus` are loads, `write` is a store, and
+  their forms at an index the same at the offset of `i` cells (section
   2.10). A field step is
   a constant offset, and `index` and `slice` are an addition. A step through
   a `Ref` that is held in memory is a load of that word first;
@@ -9667,7 +9665,7 @@ for the cells of its fields, and not for a token the record holds.
   and no address made from `p` is stored, or given where it runs to a
   function value, to a declaration that is not of memory, or to a callee
   in a parameter of which this does not hold.
-- It is `readonly` too when no `write`, `set` or `move_out` takes an access
+- It is `readonly` too when no `write` or `move_out` takes an access
   of `p`, here or in a callee. An access held at a part below 1 is never
   written through, so this holds of it.
 - It is `dereferenceable`, for the size of `T`, when it is `noalias` and one
@@ -9699,9 +9697,9 @@ a program named like one of them, `app.memory`, is not the library: its
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the twelve lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`, with `integer_inj`, the same at either sign, and `nonneg_inj`, both proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
-| `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
+| `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
