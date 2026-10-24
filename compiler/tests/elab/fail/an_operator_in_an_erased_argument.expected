@@ -1,7 +1,7 @@
-error[LUS2016]: an operator cannot be used here: in a type or an erased argument, where there is no statement to put it in front of
+error[LUS2016]: an operator cannot be used here: in an erased position, with no statement of its own to put it in front of
   --> compiler/tests/elab/fail/an_operator_in_an_erased_argument/main.lus:10:22
    |
 10 |     width(x = a, n = a / 2)   //~ ERROR LUS2016
    |                      ^^^^^
-   = reason: in a type or an erased argument, where there is no statement to put it in front of
+   = reason: in an erased position, with no statement of its own to put it in front of
 1 error

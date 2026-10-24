@@ -1,0 +1,98 @@
+variant Dec { Yes; No; }
+layout tuple = struct { i8, [i64; 0] }
+layout tuple_1 = struct { tuple, i8 }
+symbol outer_sum(tuple_1) -> i64
+symbol puts(const ptr) -> int
+symbol outer_of(i8, i8) -> tuple_1
+string s0 = "C reads the fields of the record"
+string s1 = "C read the record at other offsets"
+string s2 = "and gives one back"
+string s3 = "the record C gave back is at other offsets"
+
+function main_dmain() -> () {
+b0():
+    v0 = const i8 3
+    v1 = const i8 4
+    v2 = slot tuple_1
+    v3 = fieldaddr v2, tuple_1, 0
+    v4 = fieldaddr v3, tuple, 0
+    store v4, v0
+    v5 = fieldaddr v2, tuple_1, 1
+    store v5, v1
+    v6 = fieldaddr v2, tuple_1, 0
+    v7 = fieldaddr v6, tuple, 0
+    v8 = load v7 : i8
+    v9 = fieldaddr v2, tuple_1, 1
+    v10 = load v9 : i8
+    v11 = callsymbol outer_sum(tuple_1{v8, v10})
+    v12 = const 1027
+    v13 = compare eq i64 v11, v12 : Dec
+    switch v13 { Yes => b1, No => b2 }
+b1():
+    v14 = string s0
+    v15 = callsymbol puts(v14)
+    jump b3()
+b2():
+    v16 = string s1
+    v17 = callsymbol puts(v16)
+    jump b3()
+b3():
+    v18 = const i8 5
+    v19 = const i8 6
+    v20, v21 = callsymbol outer_of(v18, v19)
+    v22 = call main_dsum(v20, v21)
+    v23 = const 1
+    v24 = compare eq i64 v22, v23 : Dec
+    switch v24 { Yes => b4, No => b5 }
+b4():
+    v25 = string s2
+    v26 = callsymbol puts(v25)
+    jump b6()
+b5():
+    v27 = string s3
+    v28 = callsymbol puts(v27)
+    jump b6()
+b6():
+    return
+}
+
+function main_dsum(v0: i8, v1: i8) -> (i64) total {
+b0(v0: i8, v1: i8):
+    v2 = slot tuple_1
+    v3 = fieldaddr v2, tuple_1, 0
+    v4 = fieldaddr v3, tuple, 0
+    store v4, v0
+    v5 = fieldaddr v2, tuple_1, 1
+    store v5, v1
+    v6 = fieldaddr v2, tuple_1, 0
+    v7 = fieldaddr v6, tuple, 0
+    v8 = load v7 : i8
+    v9 = const i8 5
+    v10 = compare eq i8 v8, v9 : Dec
+    v11 = fieldaddr v2, tuple_1, 0
+    v12 = fieldaddr v11, tuple, 0
+    v13 = load v12 : i8
+    switch v10 { Yes => b1, No => b2 }
+b1():
+    v14 = fieldaddr v2, tuple_1, 1
+    v15 = load v14 : i8
+    v16 = const i8 6
+    v17 = compare eq i8 v15, v16 : Dec
+    v18 = fieldaddr v2, tuple_1, 0
+    v19 = fieldaddr v18, tuple, 0
+    v20 = load v19 : i8
+    v21 = fieldaddr v2, tuple_1, 1
+    v22 = load v21 : i8
+    switch v17 { Yes => b3, No => b4 }
+b2():
+    v25 = const 0
+    return v25
+b3():
+    v23 = const 1
+    return v23
+b4():
+    v24 = const 0
+    return v24
+}
+
+main = main_dmain

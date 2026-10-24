@@ -3179,8 +3179,7 @@ fn tuple(
             (vec![made], None)
         }
         Pat::Ctor { name, .. } => return Err(no_constructor_of_a_tuple(ctx, name)),
-        Pat::As { .. } => return Err(as_on_as(ctx, pat)),
-        // A file the parser could not read is not checked.
+        Pat::As { .. } => return Err(as_on_as()),
         Pat::Error => {
             let origin = ctx.origin_of_pat(pat);
             let loc = ctx.loc(origin);
@@ -3301,8 +3300,7 @@ fn kind(ctx: &mut Ctx, pat: PatId, type_con: TypeConId) -> Elab<Kind> {
             None => Err(no_such_constructor(ctx, type_con, name)),
         },
         Pat::Tuple(_) => Ok(Kind::Tuple),
-        Pat::As { .. } => Err(as_on_as(ctx, pat)),
-        // A file the parser could not read is not checked.
+        Pat::As { .. } => Err(as_on_as()),
         Pat::Error => {
             let origin = ctx.origin_of_pat(pat);
             let loc = ctx.loc(origin);
@@ -3314,19 +3312,12 @@ fn kind(ctx: &mut Ctx, pat: PatId, type_con: TypeConId) -> Elab<Kind> {
     }
 }
 
-/// LUS2020: `as` on a pattern that already has one. One `as` stands on a
-/// pattern (`lang.md` 2.6).
-fn as_on_as(ctx: &mut Ctx, pat: PatId) -> ElabError {
-    let origin = ctx.origin_of_pat(pat);
-    let loc = ctx.loc(origin);
-    ElabError::of(
-        Diagnostic::new(
-            codes::ENTRY_NOT_WRITTEN_AS_ASKED,
-            loc,
-            "one `as` stands on a pattern: name the value once",
-        )
-        .with_data("rule", Data::str("one `as` on a pattern")),
-    )
+/// An `as` on a pattern that is an `as`. The parser puts one `as` after a
+/// pattern, and nothing groups in a pattern (`lang.md` 2.1), so a pattern
+/// that one `as` was taken off is never an `as`: this is the compiler's own
+/// fault.
+fn as_on_as() -> ElabError {
+    ElabError::Core(CoreError::Malformed)
 }
 
 /// The constructor of that name of that type, when it is visible here

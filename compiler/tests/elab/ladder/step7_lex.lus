@@ -637,20 +637,16 @@ pub Acc = 0 type (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) {
     pub Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),
 };
 
-// Everything below n is accessible. Recursion is on n: both calls are at n1,
-// the predecessor.
-//   smaller : Le(.Succ(m), .Succ(n1))
-//   .LeRefl        m is n1, and what lies below n1 is the recursive call
-//   .LeStep(rest)  rest : Lt(m, n1), so m was already below n1
+// Everything below n is accessible. Recursion is on n, at n1, the
+// predecessor: what lies below m lies below n1, since m is below n. It takes
+// apart n and never the proof, and gives an Acc at once, so a fuel made from
+// a closed number computes at every step: a recursion that the checker gives
+// a fuel computes at closed arguments (lang.md 2.14), and one whose measure
+// is not closed stops where the fuel is taken apart.
 pub acc_below = function (n: Nat, m: Nat, smaller: Lt(m, n)) -> Acc(Lt, m) {
     match n {
         .Zero { match smaller { } }
-        .Succ(n1) {
-            match smaller {
-                .LeRefl { .Acc(function (lower) { self(n1, lower) }) }
-                .LeStep(rest) { self(n1, rest) }
-            }
-        }
+        .Succ(n1) { .Acc(function (lower) { self(n1, _) }) }
     }
 };
 

@@ -1863,7 +1863,7 @@ impl Translation {
                         [_] if id == builtins.align => return self.align(kernel, value),
                         // `nat` of a literal is that literal, and of anything
                         // else an atom with the bound of its type.
-                        [.., machine] if id == builtins.nat_of_u64 => {
+                        [.., machine] if id == builtins.nat_of => {
                             if let Some((ty, bits)) = integers::literal(kernel, machine)?
                                 && ty.sign == Sign::Unsigned
                             {
@@ -2299,7 +2299,7 @@ impl Translation {
             return self.int_atom(kernel, value);
         };
         if sign == Sign::Unsigned {
-            let Some(nat) = kernel.signature.builtins().nat_of_u64 else {
+            let Some(nat) = kernel.signature.builtins().nat_of else {
                 return self.int_atom(kernel, value);
             };
             return self.term(kernel, &call(nat, width, x));
@@ -2447,7 +2447,7 @@ impl Translation {
     /// that call, and no `nat(x)` its body might reach (`lang.md` 3.1).
     fn machine_bound(&self, kernel: &mut Kernel, value: &Value) -> Result<Option<BigInt>, Refusal> {
         let builtins = *kernel.signature.builtins();
-        let Some(nat_of_u64) = builtins.nat_of_u64 else {
+        let Some(nat_of) = builtins.nat_of else {
             return Ok(None);
         };
         let normal = whnf_to(kernel, value, &rule_heads(&builtins))?;
@@ -2457,7 +2457,7 @@ impl Translation {
         let [Elim::App(args)] = spine.as_slice() else {
             return Ok(None);
         };
-        if *id != nat_of_u64 {
+        if *id != nat_of {
             return Ok(None);
         }
         let width = match args.as_slice() {
@@ -2988,7 +2988,7 @@ fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 12
         builtins.int_mod,
         builtins.size,
         builtins.align,
-        builtins.nat_of_u64,
+        builtins.nat_of,
         // `pow2(w)` is a closed number at a closed `w`. At any other it is
         // read through its body: `pow2(.Succ(k))` is the sum the body gives,
         // and `pow2(w)` of a variable is one atom.

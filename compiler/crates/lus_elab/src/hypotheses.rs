@@ -224,6 +224,11 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
         let Some(local) = site.locals.get(at).cloned() else {
             continue;
         };
+        // A parameter of the `type` being read stands for this local, and a
+        // hole there reads its facts through the parameter (`lang.md` 2.4).
+        if ctx.is_stood_for(local.level) {
+            continue;
+        }
         // A fact with no name is a hypothesis as a named one is, listed by
         // where it comes from (`lang.md` 3.1). It is read only when it is a
         // goal form: a record with no name has no path a reader could follow

@@ -922,9 +922,9 @@ parser could not read, since a file with a syntax error is not checked
 (`ElabError::never_reached`), and a block, a `match` or a loop inside an
 expression that no statement binds in front of itself.
 
-In the lowering: a type of several constructors that holds an array of
-more than 4,096 leaves whose cells its constructor does not lay out in one
-piece.
+In the lowering: none. A constructor held in memory is laid out as a
+struct of its fields, so an array held in it is in one piece, and a check
+that it is is a fault of the compiler (LUS9003).
 
 Four more sites of the elaborator fire only in a library that lacks a
 declaration `std/` has: `.ref` and a write through an index with no `Ref`,

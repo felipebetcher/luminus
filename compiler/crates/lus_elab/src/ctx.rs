@@ -170,9 +170,9 @@ pub struct SelfLoopData {
     pub kind: FixKind,
     /// The state binders, which a call gives new values for.
     pub state: TelescopeId,
-    /// The fuel binder, whose field `below` a call applies to get the fuel
+    /// `below` of `Acc(below) = fuel;`, which a call applies to get the fuel
     /// of the next turn. A recursion with no fuel has none, and owes nothing.
-    pub fuel_at: Option<Lvl>,
+    pub below: Option<Lvl>,
     /// The search for the measure of the fuel, by its place among the
     /// searches of the definition, when the checker was asked for the
     /// measure (`lang.md` 2.14). Every call owes a decrease of it.
@@ -257,8 +257,9 @@ pub enum StaleKind {
 /// reads the local that holds it (`lang.md` 2.7 and 2.12).
 #[derive(Clone, Debug)]
 pub enum InFront {
-    /// A hoisted operator: its value is the local.
-    Operator(Lvl),
+    /// A hoisted operator: its value is the local, and whether the statement
+    /// it was bound in front of is erased.
+    Operator(Lvl, bool),
     /// A block, a `match` or a `loop` elaborated in front of its statement:
     /// its value is the first field of the local, of this type.
     Block(Lvl, Value),
@@ -890,6 +891,11 @@ pub struct Ctx<'s> {
     /// of its statement when the statement is elaborated again (`lang.md`
     /// 2.7).
     bind_first: BTreeSet<ExprId>,
+    /// The locals the parameters of a `type` in a block stand for, while the
+    /// `type` is read over its parameters. Inside its constructors only the
+    /// parameters are names (`lang.md` 2.4), so a hole there reads no fact
+    /// of these locals.
+    stood_for: Vec<Lvl>,
     /// The block in front of its statement whose body is a branch of its own
     /// (`lang.md` 2.7), until its elaboration starts.
     own_path: Option<ExprId>,
@@ -1021,6 +1027,7 @@ impl<'s> Ctx<'s> {
             wanted: BTreeMap::new(),
             in_code: BTreeSet::new(),
             bind_first: BTreeSet::new(),
+            stood_for: Vec::new(),
             own_path: None,
             bind_types: BTreeMap::new(),
             pending_full: Vec::new(),
@@ -2233,6 +2240,17 @@ impl<'s> Ctx<'s> {
     /// Whether a call stands in code, where a binding holds what it gives.
     pub fn stands_in_code(&self, call: ExprId) -> bool {
         self.in_code.contains(&call)
+    }
+
+    /// Sets the locals the parameters of a `type` in a block stand for, and
+    /// gives back the ones set before.
+    pub fn stand_for(&mut self, levels: Vec<Lvl>) -> Vec<Lvl> {
+        std::mem::replace(&mut self.stood_for, levels)
+    }
+
+    /// Whether a parameter of the `type` being read stands for this local.
+    pub fn is_stood_for(&self, level: Lvl) -> bool {
+        self.stood_for.contains(&level)
     }
 
     /// Says that a call is bound in front of its statement: it was found to
