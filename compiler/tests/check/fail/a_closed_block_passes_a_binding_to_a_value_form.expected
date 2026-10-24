@@ -1,7 +1,7 @@
-error[LUS2028]: a closed computation without `const`: `a + 4` depends on nothing: write `const { a + 4 }` for the checker to compute it, or give it an input
-  --> compiler/tests/check/fail/a_closed_block_passes_a_binding_to_a_value_form/main.lus:11:13
+error[LUS2028]: a closed computation without `const`: `{ a: u64 = 3; b = a + 4; b }` depends on nothing: write `const { a: u64 = 3; b = a + 4; b }` for the checker to compute it, or give it an input
+  --> compiler/tests/check/fail/a_closed_block_passes_a_binding_to_a_value_form/main.lus:11:18
    |
-11 |         b = a + 4;   //~ ERROR LUS2028
-   |             ^^^^^
-   = term: a + 4
+11 |     total: u64 = {   //~ ERROR LUS2028
+   |                  ^^^^^^^^^^^^^^^^^^^^^
+   = term: { a: u64 = 3; b = a + 4; b }
 1 error

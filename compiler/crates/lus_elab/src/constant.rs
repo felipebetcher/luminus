@@ -1212,14 +1212,41 @@ pub fn top_level_value(ctx: &mut Ctx, table: &mut Table, term: TermId, loc: Loc)
     }
 }
 
-/// The text of the source at a place, on one line.
+/// The text of the source at a place, on one line, with no comment.
 pub(crate) fn source_text(ctx: &Ctx, loc: Loc) -> String {
     let text = ctx.session().sources.text(loc.file);
     let start = loc.span.start as usize;
     let end = loc.span.end as usize;
     text.get(start..end)
         .unwrap_or("")
-        .split_whitespace()
+        .lines()
+        .map(without_comment)
+        .flat_map(str::split_whitespace)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// A line of source with its `//` comment cut off, where the `//` stands
+/// outside a string literal.
+fn without_comment(line: &str) -> &str {
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut previous = None;
+    for (at, character) in line.char_indices() {
+        match character {
+            '\\' if in_string && !escaped => {
+                escaped = true;
+                previous = Some(character);
+                continue;
+            }
+            '"' if !escaped => in_string = !in_string,
+            '/' if !in_string && previous == Some('/') => {
+                return line.get(..at.saturating_sub(1)).unwrap_or(line);
+            }
+            _ => {}
+        }
+        escaped = false;
+        previous = Some(character);
+    }
+    line
 }

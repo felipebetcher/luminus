@@ -959,15 +959,6 @@ impl AstBuilder {
         ExprId::from_index(self.ast.exprs.len() - 1)
     }
 
-    /// Gives an expression the span of the braces written around it: a
-    /// block of one expression is that expression, and its span is all of
-    /// what was written.
-    pub fn widen_expr(&mut self, id: ExprId, span: Span) {
-        if let Some(slot) = self.ast.expr_spans.get_mut(id.index()) {
-            *slot = span;
-        }
-    }
-
     /// Adds a pattern with the span of all of it.
     pub fn add_pat(&mut self, pat: Pat, span: Span) -> PatId {
         self.ast.pats.push(pat);
