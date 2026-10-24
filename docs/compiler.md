@@ -777,13 +777,19 @@ the bytes of a cell, read as written or through the equation in scope that
 `index` or `slice` left. `memory::pieces` walks that path outwards once,
 and at each level takes the token held there, or cuts by the next step,
 so a field of a cell of an array, or a cell of an array of arrays, is
-reached step by step. Two addresses are apart where their paths part.
+reached step by step. Two addresses are apart where their paths part: at
+two fields, or at two runs of ranges and cells over one array that cover no
+cell in common. A run is brought to the cells it covers by the laws of
+addresses (`lang.md` 3.2), computed where its numbers are written out, and
+otherwise 3.1 is asked whether one ends at or before the start of the
+other (`memory::runs_apart`).
 A statement writes at most 64 moves, and a mend of an array nests at most
 64 deep (LUS9002, section 6). `lus_elab::facts` states the facts of tokens
 the same way, in front of the statement: for each access in scope with no
 fact yet, `placed`, `bounded` or `below_frozen`, a call that takes the
 access and gives it back with the fact; and for two tokens a request asks
-of, `apart`, `agree` or `apart_ranges`.
+of, `apart`, `agree` or `apart_ranges`. No pair is stated for a goal that
+names no variable and that 3.1 decides with no hypothesis.
 
 **Through a `match` and a loop** (`lus_elab::meets`). A `match`, and so an
 `else`, is walked once to find what its first branch that falls through
