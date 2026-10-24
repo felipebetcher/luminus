@@ -231,12 +231,12 @@ pub(crate) fn above(
         let Some(one) = step(ctx, &current)? else {
             return Ok(None);
         };
-        let goes = match (&one, through) {
-            (_, Through::All) => true,
-            (Step::Range { .. } | Step::Cell { .. }, Through::Arrays) => true,
-            (Step::Field { .. }, Through::Fields) => true,
-            _ => false,
-        };
+        let goes = matches!(
+            (&one, through),
+            (_, Through::All)
+                | (Step::Range { .. } | Step::Cell { .. }, Through::Arrays)
+                | (Step::Field { .. }, Through::Fields)
+        );
         if !goes {
             return Ok(None);
         }
