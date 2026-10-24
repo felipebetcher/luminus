@@ -178,10 +178,23 @@ enum Stop {
     TooMany,
 }
 
-/// Whether the search splits on the scrutinee a stuck `match` waits on
-/// (`lang.md` 4.6).
-pub fn splits_on(ctx: &mut Ctx, scrutinee: &Value) -> Elab<bool> {
-    Ok(split_on(ctx, scrutinee)?.is_some())
+/// Why the search does not split on the scrutinee a stuck `match` waits on
+/// (`lang.md` 4.6), and `None` where it does.
+pub fn not_split_on(ctx: &mut Ctx, scrutinee: &Value) -> Elab<Option<&'static str>> {
+    if split_on(ctx, scrutinee)?.is_some() {
+        return Ok(None);
+    }
+    let forced = ctx.force(scrutinee)?;
+    let written = ctx.quote(&forced)?;
+    Ok(Some(
+        match lus_core::zonk::has_unsolved_meta(ctx.cx(), written) {
+            Some(_) => "names an unknown not solved yet",
+            None => {
+                "holds a function whose body binds a value, which the checker does not write \
+                 again: bind it to a name in a statement before this one"
+            }
+        },
+    ))
 }
 
 /// What the search splits on where a stuck `match` waits on `scrutinee`: a
@@ -211,8 +224,89 @@ fn split_on(ctx: &mut Ctx, scrutinee: &Value) -> Elab<Option<On>> {
     if !matches!(ctx.force(&ty)?, Value::TypeCon(..)) {
         return Ok(None);
     }
+    if scrutinee_term(ctx, &scrutinee, Origin::CHECKER)?.is_none() {
+        return Ok(None);
+    }
     ctx.note_kept_terms();
     Ok(Some(On::Bound(scrutinee, ty)))
+}
+
+/// The value of the binding with no name of a scrutinee that is no local,
+/// where the checker stands: a local in scope whose value it is, read by
+/// its name as the program reads it, or else the scrutinee written again
+/// from its value. A function the scrutinee holds is written again from
+/// its value too, and a body that binds a value comes out with a `match`
+/// on the value it bound, which no binding stands for: such a scrutinee
+/// has no binding (`lang.md` 2.6 and 4.6).
+fn scrutinee_term(ctx: &mut Ctx, scrutinee: &Value, origin: Origin) -> Elab<Option<TermId>> {
+    let defined: Vec<(Lvl, Value)> = ctx
+        .locals()
+        .iter()
+        .rev()
+        .filter_map(|local| match &local.kind {
+            crate::ctx::LocalKind::Defined(value) => Some((local.level, value.clone())),
+            _ => None,
+        })
+        .collect();
+    for (level, value) in defined {
+        // A hole of the program in the value is decided here, as where the
+        // request asked it (`lang.md` 3.1, "When"): the undo of the
+        // statement took that answer back.
+        let mut same = crate::call::converts_as_is(ctx, &value, scrutinee)?;
+        if !same && ctx.decide_holes_in(&value)? {
+            same = crate::call::converts_as_is(ctx, &value, scrutinee)?;
+        }
+        if same {
+            let Some(ix) = level.to_index(ctx.depth()) else {
+                return Err(ElabError::Core(CoreError::BadId));
+            };
+            return Ok(Some(ctx.add(Term::Var(ix), origin)));
+        }
+    }
+    let depth = ctx.depth();
+    let Ok(written) = quote(ctx.cx_mut(), depth, scrutinee, QuoteMode::Folded) else {
+        return Ok(None);
+    };
+    match binds_in_a_body(ctx, written, false, 0)? {
+        true => Ok(None),
+        false => Ok(Some(written)),
+    }
+}
+
+/// Whether a term holds, in the body of a function, a `match` whose
+/// scrutinee is no path: what a binding of the body left once it was
+/// computed.
+fn binds_in_a_body(ctx: &Ctx, term: TermId, in_body: bool, rec: u32) -> Elab<bool> {
+    if rec >= MAX_READ * MAX_READ {
+        return Ok(true);
+    }
+    let store = ctx.cx().store();
+    let Some(node) = store.term(term) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    if in_body
+        && let Term::Match(id) = node
+        && let Some(data) = store.match_data(id)
+        && !is_path(ctx, data.scrutinee)
+    {
+        return Ok(true);
+    }
+    let inside = in_body || matches!(node, Term::Lam(..));
+    for child in lus_core::children::children(store, ctx.cx().signature(), node)? {
+        if binds_in_a_body(ctx, child.term, inside, rec.saturating_add(1))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a term is a path: a local or a global, and fields of it.
+fn is_path(ctx: &Ctx, term: TermId) -> bool {
+    match ctx.cx().store().term(term) {
+        Some(Term::Var(_) | Term::Global(_)) => true,
+        Some(Term::Proj(base, ..)) => is_path(ctx, base),
+        _ => false,
+    }
 }
 
 /// The move that answers a request of type `asked` whose address
@@ -826,7 +920,7 @@ pub fn split_by_case(
     for on in &split_on {
         let gone = match on {
             On::Local(level) => *level >= depth,
-            On::Bound(value, _) => quote(ctx.cx_mut(), depth, value, QuoteMode::Folded).is_err(),
+            On::Bound(value, _) => scrutinee_term(ctx, value, made.at)?.is_none(),
         };
         if gone {
             return Err(ElabError::Move(Box::new(made.clone())));
@@ -1225,7 +1319,9 @@ fn case_match(
         return Ok(made);
     };
     let ty = ctx.quote(ty)?;
-    let value = ctx.quote(value)?;
+    let Some(value) = scrutinee_term(ctx, value, origin)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
     let name = ctx.no_name();
     let id = ctx.cx_mut().store_mut().add_let(LetData {
         name,

@@ -189,7 +189,8 @@ fn a_read_whose_case_is_not_full_shows_that_case() {
 
 /// The scrutinee is a call, `n < m`, which no branch defines. It is bound
 /// with no name in front of the statement and the split is on the binding,
-/// which each case defines, so the address reduces there. At the end each
+/// which each case defines, so the address reduces there. The binding reads
+/// the one the program's `match` made for the call. At the end each
 /// of `left` and `right` is asked at its own address, and the tokens that
 /// came out are at a `match` on the call: they are split on it again, and
 /// each is cast in its case along the hypothesis of the branch.
@@ -208,7 +209,7 @@ fn a_scrutinee_that_is_a_call_is_split_on_its_binding() {
     );
     assert!(
         out.dump
-            .contains("Dec(Less(Unsigned, W64, n, m)) = lt(Unsigned, W64, n, m); match"),
+            .contains("Dec(Less(Unsigned, W64, n, m)) = _'2; match"),
         "{}",
         out.dump
     );
@@ -301,8 +302,8 @@ fn a_scrutinee_that_holds_a_function_is_split_on_its_binding() {
 }
 
 /// The same, with the `match` and the function written in the statement
-/// that asks: the binding in front of it holds the function as the
-/// statement wrote it.
+/// that asks: the binding in front of it holds the function written again
+/// from its value.
 #[test]
 fn a_scrutinee_that_holds_a_function_the_statement_writes_is_split_on() {
     passes(
@@ -311,9 +312,87 @@ fn a_scrutinee_that_holds_a_function_the_statement_writes_is_split_on() {
          pub larger = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,\n\
          \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
          \x20   -> (value: u64, left, right) {\n\
-         \x20   (value = got) = peek(at = match decide(test = function (v: u64) -> u64 { v + 1 }, v = n) {\n\
+         \x20   (value = got) = peek(at = match decide(test = function (v: u64) -> u64 { v }, v = n) {\n\
          \x20       .Yes { second } .No { first }\n\
          \x20   });\n\
+         \x20   (value = got)\n\
+         };\n",
+        &[],
+    );
+}
+
+/// The call takes a proof that a hole of the program gives. The address
+/// holds that hole, and the search decides it where it compares the
+/// address (`lang.md` 3.1, "When"), so the scrutinee has no unknown left
+/// and is bound.
+#[test]
+fn a_scrutinee_whose_call_takes_a_hole_is_split_on_its_binding() {
+    passes(
+        "a_scrutinee_whose_call_takes_a_hole_is_split_on_its_binding",
+        "pub extern decide: function (v: u64, small: Lt(nat(v), 10)) -> Dec(Eq(v, 0));\n\
+         pub larger = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,\n\
+         \x20                     left: Access(first, x), right: Access(second, y), n: u64,\n\
+         \x20                     ok: Lt(nat(n), 10))\n\
+         \x20   -> (value: u64, left, right) {\n\
+         \x20   (value = got) = peek(at = match decide(v = n) { .Yes { second } .No { first } });\n\
+         \x20   (value = got)\n\
+         };\n",
+        &[],
+    );
+}
+
+/// The callee is a definition: the `match` the search finds stuck is on
+/// what the call computes to, while the types of the tokens name the call
+/// as it is written. The cases read each as the binding.
+#[test]
+fn a_scrutinee_that_calls_a_definition_is_split_on_its_binding() {
+    passes(
+        "a_scrutinee_that_calls_a_definition_is_split_on_its_binding",
+        "decide = function (v: u64) -> Dec(Eq(v, 0)) { v == 0 };\n\
+         pub larger = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,\n\
+         \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
+         \x20   -> (value: u64, left, right) {\n\
+         \x20   at = match decide(v = n) { .Yes { second } .No { first } };\n\
+         \x20   (value = got) = peek(at);\n\
+         \x20   (value = got)\n\
+         };\n",
+        &[],
+    );
+}
+
+/// The function the scrutinee holds binds the value of `v + 0` in its
+/// body. Written again from its value, the body would `match` on a call,
+/// and no local in scope holds the scrutinee: it is not bound (LUS9001).
+#[test]
+fn a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_not_split_on() {
+    let out = fails(
+        "a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_not_split_on",
+        "LUS9001",
+        "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(Eq(v, 0));\n\
+         pub larger = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,\n\
+         \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
+         \x20   -> (value: u64, left, right) {\n\
+         \x20   at = match decide(test = function (v: u64) -> u64 { v + 0 }, v = n) { .Yes { second } .No { first } };\n\
+         \x20   (value = got) = peek(at);\n\
+         \x20   (value = got)\n\
+         };\n",
+    );
+    assert!(out.text.contains("bind it to a name"), "{}", out.text);
+}
+
+/// The way through: the call bound to a name in a statement before. The
+/// binding in front of the request reads that name.
+#[test]
+fn a_scrutinee_bound_to_a_name_before_is_split_on_through_that_name() {
+    passes(
+        "a_scrutinee_bound_to_a_name_before_is_split_on_through_that_name",
+        "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(Eq(v, 0));\n\
+         pub larger = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,\n\
+         \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
+         \x20   -> (value: u64, left, right) {\n\
+         \x20   d = decide(test = function (v: u64) -> u64 { v + 0 }, v = n);\n\
+         \x20   at = match d { .Yes { second } .No { first } };\n\
+         \x20   (value = got) = peek(at);\n\
          \x20   (value = got)\n\
          };\n",
         &[],

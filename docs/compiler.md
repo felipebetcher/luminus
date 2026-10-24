@@ -772,9 +772,11 @@ a rule of the language.
 - a mark on a pattern binding;
 - a `type` that mentions a name bound outside it;
 - a request for a token whose address is a `match` on a scrutinee that
-  names an unknown the statement has not solved where the request is asked
-  (`lang.md` 4.6, "An address that is a `match`"): the binding in front of
-  the statement cannot name it. The fix is a `match` around the statement;
+  names an unknown the statement has not solved where the request is asked,
+  or that holds a function whose body binds a value and that no local in
+  scope holds (`lang.md` 4.6, "An address that is a `match`"): the binding
+  in front of the statement cannot be written. The fix is a statement
+  before that binds the call to a name, or a `match` around the statement;
 - an expression, a statement or a pattern the parser could not read, where
   one is reached after its syntax error.
 

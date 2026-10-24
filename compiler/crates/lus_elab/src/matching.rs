@@ -480,6 +480,7 @@ fn motive(ctx: &mut Ctx, result: &Value, scrutinee: Option<&Value>) -> Elab<(Ter
         key,
         target,
         stands_for: 0,
+        through_definitions: false,
     };
     let (abstracted, changed) = abstract_in(ctx, written, &sought, 0, 0)?;
     if !changed {
@@ -523,6 +524,22 @@ fn key_of(ctx: &Ctx, term: TermId, under: u32) -> Option<Key> {
     }
 }
 
+/// Whether a subterm under `under` binders of its own may be the scrutinee
+/// sought: it has its key, or, where the walk reads through definitions, it
+/// is a call of a definition with a body, which may compute to a term of
+/// that key.
+fn keyed(ctx: &Ctx, term: TermId, under: u32, sought: &Sought<'_>) -> bool {
+    match key_of(ctx, term, under) {
+        Some(found) if found == sought.key => true,
+        Some(Key::Global(global)) if sought.through_definitions => ctx
+            .cx()
+            .signature()
+            .global(global)
+            .is_some_and(|decl| decl.body.is_some()),
+        _ => false,
+    }
+}
+
 /// What the walk that abstracts a scrutinee looks for, and what it puts in
 /// its place.
 struct Sought<'a> {
@@ -533,6 +550,11 @@ struct Sought<'a> {
     /// The index, where the walk starts, of the local that stands for the
     /// scrutinee: the motive's binder, or a binding the checker made.
     stands_for: u32,
+    /// Whether a call of a definition may be the scrutinee computed. A
+    /// `match` the checker finds stuck holds its scrutinee computed, while
+    /// a type that names it keeps the call as it was written. The scrutinee
+    /// of a `match` the program writes is the call as written.
+    through_definitions: bool,
 }
 
 /// `term` with every subterm that has the key and converts with the
@@ -558,9 +580,7 @@ fn abstract_in(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
-    if key_of(ctx, term, under) == Some(sought.key)
-        && is_scrutinee(ctx, term, sought.target, under)?
-    {
+    if keyed(ctx, term, under, sought) && is_scrutinee(ctx, term, sought.target, under)? {
         let ix = Ix(sought.stands_for.saturating_add(under));
         return Ok((ctx.add(Term::Var(ix), origin), true));
     }
@@ -771,6 +791,7 @@ pub(crate) fn read_as_local(
         key,
         target,
         stands_for: stands_for.0,
+        through_definitions: true,
     };
     let (read, changed) = abstract_in(ctx, written, &sought, 0, 0)?;
     if !changed {

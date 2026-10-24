@@ -2134,8 +2134,15 @@ fn same_argument(
     if crate::call::converts_as_is(ctx, &asked, held)? {
         return Ok(Answer::Yes);
     }
-    let known =
+    let mut known =
         crate::equal_types::is_known(ctx, &asked)? && crate::equal_types::is_known(ctx, held)?;
+    // A hole of the program that one of the two holds, the proof of an
+    // argument of a call, is decided here, where the search needs it
+    // (`lang.md` 3.1, "When").
+    if !known && (ctx.decide_holes_in(&asked)? | ctx.decide_holes_in(held)?) {
+        known =
+            crate::equal_types::is_known(ctx, &asked)? && crate::equal_types::is_known(ctx, held)?;
+    }
     if !known {
         // What the request leaves open under a former is found from the
         // candidate (`lang.md` 2.3). The former itself is fixed: a candidate

@@ -4872,7 +4872,9 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   `_` of a lemma bound one line before. That hole is decided then, where the
   goal needs it, when its expected type holds no unknown: it is decided under
   the hypotheses in scope where it stands, so the answer is the one it has
-  last. When it fails, the error is its own, at the `_`.
+  last. So is a hole of the program in an address the search compares, such
+  as the proof given to a call that a `match` in the address is on (section
+  4.6). When it fails, the error is its own, at the `_`.
 
 `Empty` has no atoms, so every hypothesis is set aside from it, and what is
 decided is that the hypotheses contradict each other. `absurd()` asks it
@@ -7008,7 +7010,10 @@ on the same local reduces each of them. The request asked again finds the
 token there.
 
 A scrutinee that names an unknown the statement has not solved where the
-request is asked is not taken apart (LUS9001). A request stuck on more than
+request is asked is not taken apart (LUS9001). Nor is one that holds a
+function whose body binds a value and that no local in scope holds
+(LUS9001): a statement before that binds the call to a name is the way
+through. A request stuck on more than
 eight scrutinees is refused as a limit of the compiler, not of the language
 (LUS9006).
 

@@ -2800,6 +2800,19 @@ impl<'s> Ctx<'s> {
         self.decide_hole_within(meta, 0)
     }
 
+    /// Decides here each hole of the program that `value` holds, the `_` of
+    /// a proof in an argument the search compares, when its type is fixed
+    /// (`lang.md` 3.1, "When"), and says whether any was decided.
+    pub fn decide_holes_in(&mut self, value: &Value) -> Elab<bool> {
+        let depth = self.depth();
+        let metas = crate::unify::mentioned_metas(&mut self.cx, depth, value)?;
+        let mut decided = false;
+        for meta in metas {
+            decided |= self.decide_hole_here(meta)?;
+        }
+        Ok(decided)
+    }
+
     fn decide_hole_within(&mut self, meta: MetaId, rec: u32) -> Elab<bool> {
         loop {
             if self.cx.metas().is_solved(meta)
