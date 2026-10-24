@@ -110,6 +110,26 @@ again). Not yet fed to backend.
   call in the type of `^`), on the trunk too.
 - Dekker under `.Sequential`, left.md:54: build test `dekker` (c5df4745),
   three marks per thread and a crown; two crowns clash.
+- left.md:18, the fourth case, a change that leaves a block with a type
+  naming a local of the block: reached. A write may change the type of a
+  local (2.7), and the tuple of a block or a `match` carried the local at
+  its old type: `{ mut q = Holds.Holds(v = b, same = .Refl); }` with `q`
+  a `Holds(nat(a))` was LUS7001, and after a pattern binding the checker
+  kept the old type. Fixed by 4d2ebb9a: the field has the type the first
+  branch leaves, every path is checked against it (`carried_now`), and a
+  type naming what only a branch has is LUS4023. The LUS9001 site is
+  gone; lang.md 2.6 and rationale 2.6 state the type. Tests in
+  `elab_nested.rs`.
+- D73 (left.md:34, :56, :64): 4483f039 std, 5fcbb298 example `slots.lus`,
+  8841a866 lang.md 4.9 and section 6, 589c04a1 rationale 4.9 (the counter
+  entry edited in place, the claim that `add` in a function is an atom
+  gone, as data #390 asked). Review asked of model #398 (Board file
+  f_z5pcgd160y).
+  - Settled in it: entries join by `Joins(F)` with no unit; no key for a
+    `Ref` (a freed number is reused, 2.10), its number is a `u64` key;
+    `Variable(V)` and `Agreed(V)` take `V: Type`; `duplicate`.
+  - Open: `positive_of_nat` builds a key by n unary steps, so a large
+    closed key costs n steps in the checker; a key by halving is O(bits).
 
 Next: the LUS9001 sites of a loop inside an expression (`loops.rs`
 given-back token, `LOOP_INSIDE`). With cells excluded, a loop that
