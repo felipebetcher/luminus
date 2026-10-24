@@ -7,9 +7,9 @@
 //!
 //! An address gives no right: a read and a write through it are calls of the
 //! externs of `memory.lus`, written here as any call is, whose access is a
-//! request that the search of `tokens.rs` answers. What the search does not
-//! do yet to answer one has one place each at the end of this file, and
-//! each refuses with LUS9001.
+//! request that the search of `tokens.rs` answers. The moves of the checker
+//! that answer a request no token answers as it is have one place each at
+//! the end of this file.
 
 use std::rc::Rc;
 
@@ -4735,7 +4735,7 @@ pub fn forget(
     ))
 }
 
-// ---- what the search does not do yet ---------------------------------------------------
+// ---- the moves that answer a request ---------------------------------------------------
 //
 // Each of the following is one thing the checker does to the tokens in scope
 // to answer a request (`lang.md` 4.6), with the one place it is done from.
