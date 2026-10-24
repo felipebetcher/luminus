@@ -8,6 +8,7 @@
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::{GlobalId, TermId, TypeConId};
+use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{SortClass, Unfold};
 use lus_core::testing::Memory;
@@ -56,9 +57,9 @@ impl Fx {
         let word = b.array(byte_ty, eight);
 
         let builtins = b.signature.builtins_mut();
-        builtins.byte = Some(byte);
-        builtins.filled = Some(filled);
-        builtins.held = Some(held);
+        builtins.set(Known::PreludeByte, Found::Global(byte));
+        builtins.set(Known::PreludeFilled, Found::Global(filled));
+        builtins.set(Known::PreludeHeld, Found::Global(held));
         Fx { m, held, word }
     }
 
@@ -144,8 +145,8 @@ impl Fx {
         let ty = b.pi(&[t, value], said);
         let held = b.declare("held", ty);
         let builtins = b.signature.builtins_mut();
-        builtins.filled = Some(filled);
-        builtins.held = Some(held);
+        builtins.set(Known::PreludeFilled, Found::Global(filled));
+        builtins.set(Known::PreludeHeld, Found::Global(held));
 
         let sort = b.sort_of(class);
         let elem = b.declare("E", sort);

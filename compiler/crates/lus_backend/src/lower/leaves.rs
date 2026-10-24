@@ -101,6 +101,7 @@ use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::term::Binder;
@@ -200,10 +201,10 @@ impl Declared {
     pub fn all(cx: &Cx) -> [(Declared, Option<GlobalId>); 4] {
         let builtins = cx.signature().builtins();
         [
-            (Declared::Thread, builtins.thread),
-            (Declared::Integer, builtins.integer),
-            (Declared::Byte, builtins.byte),
-            (Declared::Unaligned, builtins.unaligned),
+            (Declared::Thread, builtins.global(Known::ThreadsThread)),
+            (Declared::Integer, builtins.global(Known::MachineInteger)),
+            (Declared::Byte, builtins.global(Known::PreludeByte)),
+            (Declared::Unaligned, builtins.global(Known::BytesUnaligned)),
         ]
     }
 }
@@ -593,7 +594,9 @@ impl Leaves {
         let forced = force(cx, ty.clone()).ok()?;
         let builtins = *cx.signature().builtins();
         let of = match &forced {
-            Value::Rigid(Head::Global(id), spine) if builtins.ref_type == Some(*id) => {
+            Value::Rigid(Head::Global(id), spine)
+                if builtins.global(Known::MemoryRef) == Some(*id) =>
+            {
                 match spine.as_slice() {
                     [Elim::App(args)] => args.first().cloned()?,
                     _ => return None,
@@ -845,7 +848,7 @@ impl Leaves {
                 // the address of its own type, and `Ref(Str)` has a layout. It
                 // is never null, and says nothing of its cell: the right to use
                 // it is a token, which no signature shows.
-                if builtins.ref_type == Some(*id)
+                if builtins.global(Known::MemoryRef) == Some(*id)
                     && spine.iter().all(|elim| matches!(elim, Elim::App(_)))
                 {
                     return Ok(Shape::Scalar(Ty::Ptr, LeafFact::Address));
@@ -1827,7 +1830,7 @@ fn numbered(members: &[Option<Lay>]) -> Vec<Option<u32>> {
 fn is_bare_str(ask: &Ask<'_>, forced: &Value) -> bool {
     let builtins = ask.cx.signature().builtins();
     matches!(forced, Value::Rigid(Head::Global(id), spine)
-        if spine.is_empty() && builtins.str_type == Some(*id))
+        if spine.is_empty() && builtins.global(Known::EffectsStr) == Some(*id))
 }
 
 /// The length of an array as a count, when it is closed: a `Nat` literal, or
@@ -1847,10 +1850,14 @@ fn count_of(ask: &mut Ask<'_>, depth: Lvl, length: &Value) -> Result<u64, LeafEr
                     .and_then(|base| base.checked_add(layers))
                     .ok_or(LeafError::TooDeep);
             }
-            Value::Ctor(id, args) if builtins.zero == Some(id) && args.is_empty() => {
+            Value::Ctor(id, args)
+                if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() =>
+            {
                 return Ok(layers);
             }
-            Value::Ctor(id, args) if builtins.succ == Some(id) && args.len() == 1 => {
+            Value::Ctor(id, args)
+                if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id) && args.len() == 1 =>
+            {
                 let pred = args.first().cloned().ok_or(CoreError::Malformed)?;
                 layers = layers.checked_add(1).ok_or(LeafError::TooDeep)?;
                 current = force(ask.cx, pred)?;

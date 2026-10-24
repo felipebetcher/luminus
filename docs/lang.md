@@ -7249,6 +7249,11 @@ where the problem names what the fact speaks of in each token.
   every variable of the value, read through the definitions that unfold.
   The facts the checker states of a token, and the bindings it makes for
   itself, name nothing.
+- A goal that mentions no variable and that 3.1 decides with no
+  hypothesis, as the bound `Lt(2, 3)` of an index written out, reads no
+  pair: no fact of two tokens changes what it is. `Empty` mentions no
+  variable and reads every pair it names, since only a contradiction
+  decides it.
 - `apart` is read where the problem names the address of each access.
   `apart_ranges` is read where it names the start and the count of each
   range, or the array where both are numbers written out. `agree` is read

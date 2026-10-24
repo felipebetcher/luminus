@@ -8,7 +8,7 @@
 
 mod std_lib;
 
-use std_lib::{Out, accepted_but, refused};
+use std_lib::{Out, accepted_but, refused, run};
 
 const FILE: &str = "elab_tokens_arrays";
 
@@ -831,6 +831,33 @@ fn the_address_of_a_cell_of_an_array_of_arrays_is_cut_twice() {
          };\n",
         &[],
     );
+}
+
+/// Three addresses into a local array of arrays, written through and read
+/// in turn, and a write at a fourth cell beside them: each request cuts
+/// the outer array, then the inner one, then the record, and the end of the
+/// body mends them all. The pieces are told apart by the cells they cover
+/// (`lang.md` 3.2), and an index bound states no pair of tokens
+/// (`lang.md` 4.6). The core is checked by the kernel, and not kept: it is
+/// long and says nothing a shorter case does not.
+#[test]
+fn three_addresses_into_an_array_of_arrays_are_written_and_read() {
+    let out = run("pub In = type { pub In(a: u64, b: u64) };\n\
+         pub f = function () -> u64 {\n\
+         \x20   g: Array(Array(In, 3), 3) = [[.In(a = 1, b = 2); 3]; 3];\n\
+         \x20   r = g.ref;\n\
+         \x20   c = r[2][1].b.ref;\n\
+         \x20   d = r[0][2].a.ref;\n\
+         \x20   e = r[1][1].ref;\n\
+         \x20   mut c.deref = 5;\n\
+         \x20   mut d.deref = 6;\n\
+         \x20   x = e.deref;\n\
+         \x20   mut r[2][2].a = x.a;\n\
+         \x20   c.deref\n\
+         };\n");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    assert!(!out.dump.contains("= apart("), "{}", out.dump);
 }
 
 /// A field of a cell of an array that is a field of a record: the record

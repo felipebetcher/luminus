@@ -27,6 +27,7 @@ use lus_core::eval::{Cx, eval_at};
 use lus_core::ids::{Class, CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
     Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
@@ -510,7 +511,9 @@ fn where_an_address_is_a_value_a_zero_function_that_gives_one_is_erased() {
     let many = s.b.sort_of(SortClass::Many);
     let ref_ty = s.b.pi(&[t], many);
     let ref_type = s.b.declare("Ref", ref_ty);
-    s.b.signature.builtins_mut().ref_type = Some(ref_type);
+    s.b.signature
+        .builtins_mut()
+        .set(Known::MemoryRef, Found::Global(ref_type));
     let x = s.b.written(Written::None, "x", s.num);
     let ty = s.b.pi_of(&[x], s.num, PiClass::Zero);
     let at_cell = s.b.declare("at_cell", ty);
@@ -1375,7 +1378,9 @@ fn with_no_size(s: &mut Setup) -> TermId {
     let sort = s.b.sort_of(SortClass::Zero);
     let ty = s.b.pi(&[t], sort);
     let id = s.b.declare("NoSize", ty);
-    s.b.signature.builtins_mut().no_size = Some(id);
+    s.b.signature
+        .builtins_mut()
+        .set(Known::PreludeNoSize, Found::Global(id));
     s.b.global(id)
 }
 

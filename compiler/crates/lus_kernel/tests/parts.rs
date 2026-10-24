@@ -22,6 +22,7 @@ use lus_core::check::{CheckInfo, Kind};
 use lus_core::eval::{Cx, eval as core_eval};
 use lus_core::ids::{GlobalId, Lvl, Mark, TermId};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::testing::Prelude;
 use lus_core::value::{Env as CoreEnv, Value as CoreValue};
 use lus_decide::omega::{Decision, decide};
@@ -139,18 +140,18 @@ impl Fixture {
         let array = p.b.declare("Array", ty);
 
         let builtins = p.b.signature.builtins_mut();
-        builtins.le = Some(le_con);
-        builtins.lt = Some(lt);
-        builtins.eq = Some(eq_con);
-        builtins.empty = Some(empty_con);
-        builtins.not = Some(not);
-        builtins.part_sum = Some(part_sum);
-        builtins.part_half = Some(part_half);
-        builtins.part_of = Some(part_of);
-        builtins.part_le = Some(part_le);
-        builtins.part_lt = Some(part_lt);
-        builtins.size = Some(size);
-        builtins.array = Some(array);
+        builtins.set(Known::PreludeLe, Found::Type(le_con));
+        builtins.set(Known::PreludeLt, Found::Global(lt));
+        builtins.set(Known::PreludeEq, Found::Type(eq_con));
+        builtins.set(Known::PreludeEmpty, Found::Type(empty_con));
+        builtins.set(Known::PreludeNot, Found::Global(not));
+        builtins.set(Known::MemoryPartSum, Found::Global(part_sum));
+        builtins.set(Known::MemoryPartHalf, Found::Global(part_half));
+        builtins.set(Known::MemoryPartOf, Found::Global(part_of));
+        builtins.set(Known::MemoryPartLe, Found::Global(part_le));
+        builtins.set(Known::MemoryPartLt, Found::Global(part_lt));
+        builtins.set(Known::MemorySize, Found::Global(size));
+        builtins.set(Known::PreludeArray, Found::Global(array));
 
         Fixture {
             p,

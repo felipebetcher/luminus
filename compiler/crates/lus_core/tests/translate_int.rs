@@ -20,6 +20,7 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
 use lus_core::integer::Width;
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::testing::Prelude;
 use lus_core::value::{Env, Value};
 
@@ -177,33 +178,33 @@ impl Fixture {
         let less = p.b.define("Less", ty, body);
 
         let builtins = p.b.signature.builtins_mut();
-        builtins.int = Some(int);
-        builtins.non_neg = Some(non_neg);
-        builtins.neg = Some(neg);
-        builtins.le = Some(le);
-        builtins.eq = Some(eq);
-        builtins.not = Some(not);
-        builtins.sign = Some(sign);
-        builtins.unsigned = Some(unsigned);
-        builtins.signed = Some(signed);
-        builtins.width = Some(width);
-        builtins.widths = widths.map(Some);
-        builtins.nat_of = Some(nat_of);
-        builtins.int_of = Some(int_of);
-        builtins.mul = Some(mul);
-        builtins.div = Some(div);
-        builtins.rem = Some(rem);
-        builtins.int_diff = Some(int_diff);
-        builtins.int_neg = Some(int_neg);
-        builtins.int_add = Some(int_add);
-        builtins.int_sub = Some(int_sub);
-        builtins.int_mul = Some(int_mul);
-        builtins.int_div = Some(int_div);
-        builtins.int_rem = Some(int_rem);
-        builtins.int_floor = Some(int_floor);
-        builtins.int_mod = Some(int_mod);
-        builtins.int_le = Some(int_le);
-        builtins.int_lt = Some(int_lt);
+        builtins.set(Known::PreludeInt, Found::Type(int));
+        builtins.set(Known::PreludeIntCtorNonNeg, Found::Ctor(non_neg));
+        builtins.set(Known::PreludeIntCtorNeg, Found::Ctor(neg));
+        builtins.set(Known::PreludeLe, Found::Type(le));
+        builtins.set(Known::PreludeEq, Found::Type(eq));
+        builtins.set(Known::PreludeNot, Found::Global(not));
+        builtins.set(Known::MachineSign, Found::Type(sign));
+        builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(unsigned));
+        builtins.set(Known::MachineSignCtorSigned, Found::Ctor(signed));
+        builtins.set(Known::MachineWidth, Found::Type(width));
+        builtins.set_all(Known::WIDTHS, widths.map(Found::Ctor));
+        builtins.set(Known::MachineNat, Found::Global(nat_of));
+        builtins.set(Known::MachineInt, Found::Global(int_of));
+        builtins.set(Known::PreludeMul, Found::Global(mul));
+        builtins.set(Known::PreludeDiv, Found::Global(div));
+        builtins.set(Known::PreludeRem, Found::Global(rem));
+        builtins.set(Known::PreludeIntDiff, Found::Global(int_diff));
+        builtins.set(Known::PreludeIntNeg, Found::Global(int_neg));
+        builtins.set(Known::PreludeIntAdd, Found::Global(int_add));
+        builtins.set(Known::PreludeIntSub, Found::Global(int_sub));
+        builtins.set(Known::PreludeIntMul, Found::Global(int_mul));
+        builtins.set(Known::PreludeIntDiv, Found::Global(int_div));
+        builtins.set(Known::PreludeIntRem, Found::Global(int_rem));
+        builtins.set(Known::PreludeIntFloor, Found::Global(int_floor));
+        builtins.set(Known::PreludeIntMod, Found::Global(int_mod));
+        builtins.set(Known::PreludeIntLe, Found::Global(int_le));
+        builtins.set(Known::PreludeIntLt, Found::Global(int_lt));
 
         Fixture {
             p,

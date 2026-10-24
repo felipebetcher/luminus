@@ -1208,6 +1208,18 @@ impl Run<'_, '_> {
         if self.nesting >= MAX_NESTING {
             return Ok(None);
         }
+        // A goal that names no binder is decided from its own terms first.
+        // Reading the hypotheses normalizes the lengths in each of them, by
+        // steps whose conditions are decided the same way, so over many
+        // hypotheses a condition of numbers and lists written out costs
+        // more than the rest of the definition. A proof that reads no
+        // hypothesis is one (`lang.md` 3.1), and where none is found the
+        // hypotheses are read as for any goal.
+        if within(self.cx, Lvl(0), goal)?.is_some()
+            && let Some(found) = self.decide_at(goal, self.scope.depth(), 0)?
+        {
+            return Ok(Some(found));
+        }
         let (outer, outer_facts) = (self.scope.outer, self.scope.outer_facts);
         if self.scope.depth() > outer
             && let Some(found) = self.decide_at(goal, outer, outer_facts)?

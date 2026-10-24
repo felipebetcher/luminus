@@ -9,6 +9,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Operation};
+use lus_core::library::Found;
 use lus_core::library::Known;
 use lus_core::print::PrintOptions;
 use lus_core::strict::{self, Limit, NESTING_LIMIT, STEP_LIMIT, Scope, Stop, Stuck};
@@ -162,16 +163,16 @@ impl Fx {
             more,
         };
         let builtins = fx.b.signature.builtins_mut();
-        builtins.sub = Some(sub);
+        builtins.set(Known::PreludeSub, Found::Global(sub));
         fx.declare_externs(result);
         let builtins = fx.b.signature.builtins_mut();
-        builtins.nat_of = Some(nat_of);
-        builtins.eq = Some(eq);
+        builtins.set(Known::MachineNat, Found::Global(nat_of));
+        builtins.set(Known::PreludeEq, Found::Type(eq));
         builtins.operations[Operation::Add.slot()] = Some(fx.add_exact);
         builtins.operations[Operation::Sub.slot()] = Some(fx.sub_exact);
         builtins.operations[Operation::Lt.slot()] = Some(fx.lt_op);
         builtins.operations[Operation::Eq.slot()] = Some(fx.eq_op);
-        builtins.checked[0] = Some(fx.add_checked);
+        builtins.set(Known::MachineAddChecked, Found::Global(fx.add_checked));
         fx.declare_holes();
         fx
     }

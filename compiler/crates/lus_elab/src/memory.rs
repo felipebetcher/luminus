@@ -3919,38 +3919,99 @@ pub struct Doubt {
 
 /// Whether two addresses are apart by where their paths from one root part
 /// (`lang.md` 4.6): at two fields of one record, which are two cells, or at
-/// two cells of one array whose indices 3.1 tells apart (`lang.md` 3.1).
-/// Whatever lies inside the two is apart too.
+/// two runs of one array that cover no cell in common. Whatever lies inside
+/// the two is apart too.
 fn apart_by_path(ctx: &mut Ctx, asked: &Value, held: &Value, origin: Origin) -> Elab<bool> {
-    use crate::address::Step;
-    let builtins = *ctx.cx().signature().builtins();
-    let (Some(eq), Some(not), Some(nat)) = (
-        builtins.type_con(Known::PreludeEq),
-        builtins.global(Known::PreludeNot),
-        builtins.type_con(Known::PreludeNat),
-    ) else {
-        return Ok(false);
-    };
+    use crate::address::Part;
     let (one, first) = crate::address::path(ctx, asked)?;
     let (other, second) = crate::address::path(ctx, held)?;
     if !crate::call::converts_as_is(ctx, &one, &other)? {
         return Ok(false);
     }
-    for (step, other_step) in first.iter().zip(&second) {
-        match (step, other_step) {
-            (Step::Field { field: one, .. }, Step::Field { field: other, .. }) if one != other => {
-                return Ok(true);
-            }
-            (Step::Field { .. }, Step::Field { .. }) | (Step::Bytes { .. }, Step::Bytes { .. }) => {
-            }
-            (Step::Cell { index: one, .. }, Step::Cell { index: other, .. }) => {
-                if crate::call::converts_as_is(ctx, one, other)? {
-                    continue;
+    let (first, second) = (crate::address::parts(first), crate::address::parts(second));
+    for (part, other_part) in first.iter().zip(&second) {
+        match (part, other_part) {
+            (Part::Field(one), Part::Field(other)) if one != other => return Ok(true),
+            (Part::Field(_), Part::Field(_)) | (Part::Bytes, Part::Bytes) => {}
+            (Part::Run(one), Part::Run(other)) => {
+                if let Some(apart) = runs_apart(ctx, one, other, origin)? {
+                    return Ok(apart);
                 }
-                let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
-                let same = Value::TypeCon(eq, Rc::from(vec![nat, one.clone(), other.clone()]));
-                let differ = applied(ctx, not, vec![same])?;
-                return Ok(matches!(ctx.ask(&differ, origin)?, Asked::Proved(_)));
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
+/// Whether two runs of one array are apart: `Some(true)` where they cover
+/// no cell in common, `None` where they are one run and the paths go on
+/// inside it, `Some(false)` where nothing is known. Each run is brought to
+/// the cells of the array it covers by the laws of addresses
+/// (`lang.md` 3.2): computed where its numbers are written out, and
+/// otherwise asked of 3.1 as `Le(add(i, m), j)`, the first ending at or
+/// before the start of the second, or the other way.
+fn runs_apart(
+    ctx: &mut Ctx,
+    one: &[crate::address::Step],
+    other: &[crate::address::Step],
+    origin: Origin,
+) -> Elab<Option<bool>> {
+    if let (Some(first), Some(second)) = (
+        crate::address::cells_of(ctx, one)?,
+        crate::address::cells_of(ctx, other)?,
+    ) {
+        let ((start, count, _), (other_start, other_count, _)) = (&first, &second);
+        if start + count <= *other_start || other_start + other_count <= *start {
+            return Ok(Some(true));
+        }
+        return Ok(match first == second {
+            true => None,
+            false => Some(false),
+        });
+    }
+    if same_run(ctx, one, other)? {
+        return Ok(None);
+    }
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(add), Some(le)) = (
+        builtins.global(Known::PreludeAdd),
+        builtins.type_con(Known::PreludeLe),
+    ) else {
+        return Ok(Some(false));
+    };
+    let (Some((start, count)), Some((other_start, other_count))) =
+        (covered(ctx, one, add)?, covered(ctx, other, add)?)
+    else {
+        return Ok(Some(false));
+    };
+    for ((start, count), next) in [
+        ((&start, &count), &other_start),
+        ((&other_start, &other_count), &start),
+    ] {
+        let end = applied(ctx, add, vec![start.clone(), count.clone()])?;
+        let before = Value::TypeCon(le, Rc::from(vec![end, next.clone()]));
+        if let Asked::Proved(_) = ctx.ask(&before, origin)? {
+            return Ok(Some(true));
+        }
+    }
+    Ok(Some(false))
+}
+
+/// Whether two runs are written step for step the same.
+fn same_run(
+    ctx: &mut Ctx,
+    one: &[crate::address::Step],
+    other: &[crate::address::Step],
+) -> Elab<bool> {
+    use crate::address::Step;
+    if one.len() != other.len() {
+        return Ok(false);
+    }
+    for (step, other_step) in one.iter().zip(other) {
+        let same = match (step, other_step) {
+            (Step::Cell { index: one, .. }, Step::Cell { index: other, .. }) => {
+                crate::call::converts_as_is(ctx, one, other)?
             }
             (
                 Step::Range {
@@ -3963,12 +4024,42 @@ fn apart_by_path(ctx: &mut Ctx, asked: &Value, held: &Value, origin: Origin) -> 
                     count: other_cells,
                     ..
                 },
-            ) if crate::call::converts_as_is(ctx, one, other)?
-                && crate::call::converts_as_is(ctx, cells, other_cells)? => {}
-            _ => return Ok(false),
+            ) => {
+                crate::call::converts_as_is(ctx, one, other)?
+                    && crate::call::converts_as_is(ctx, cells, other_cells)?
+            }
+            _ => false,
+        };
+        if !same {
+            return Ok(false);
         }
     }
-    Ok(false)
+    Ok(true)
+}
+
+/// The first cell of its array that a run covers and how many, as values:
+/// the starts of its steps added up, and the count of its last range, or
+/// one for a cell.
+fn covered(
+    ctx: &mut Ctx,
+    run: &[crate::address::Step],
+    add: GlobalId,
+) -> Elab<Option<(Value, Value)>> {
+    use crate::address::Step;
+    let mut found: Option<(Value, Value)> = None;
+    for step in run {
+        let (from, count) = match step {
+            Step::Range { from, count, .. } => (from, count.clone()),
+            Step::Cell { index, .. } => (index, Value::Nat(BigUint::from(1u32))),
+            Step::Field { .. } | Step::Bytes { .. } => return Ok(None),
+        };
+        let start = match found {
+            Some((start, _)) => applied(ctx, add, vec![start, from.clone()])?,
+            None => from.clone(),
+        };
+        found = Some((start, count));
+    }
+    Ok(found)
 }
 
 /// Whether an address that is asked is the address of a candidate, where

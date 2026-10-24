@@ -833,7 +833,7 @@ impl<'a> Translation<'a> {
         let mut negated = false;
         let mut inner = ty.clone();
         if let Some((id, args)) = global_call(&folded)
-            && self.builtins.not == Some(id)
+            && self.builtins.global(Known::PreludeNot) == Some(id)
             && let [only] = args.as_ref()
         {
             negated = true;
@@ -854,11 +854,11 @@ impl<'a> Translation<'a> {
         if let Some((id, args)) = global_call(&folded)
             && let [left, right] = args.as_ref()
         {
-            if self.builtins.part_le == Some(id) {
+            if self.builtins.global(Known::MemoryPartLe) == Some(id) {
                 let prop = Prop::PartLe(left.clone(), right.clone());
                 return Ok(Some(Read { prop, negated }));
             }
-            if self.builtins.part_lt == Some(id) {
+            if self.builtins.global(Known::MemoryPartLt) == Some(id) {
                 let prop = Prop::PartLt(left.clone(), right.clone());
                 return Ok(Some(Read { prop, negated }));
             }
@@ -867,13 +867,13 @@ impl<'a> Translation<'a> {
         let Value::TypeCon(id, args) = forced else {
             return Ok(None);
         };
-        if self.builtins.le == Some(id)
+        if self.builtins.type_con(Known::PreludeLe) == Some(id)
             && let [left, right] = args.as_ref()
         {
             let prop = Prop::Le(left.clone(), right.clone());
             return Ok(Some(Read { prop, negated }));
         }
-        if self.builtins.eq == Some(id)
+        if self.builtins.type_con(Known::PreludeEq) == Some(id)
             && let [ty, left, right] = args.as_ref()
         {
             if is_nat(cx, &self.builtins, ty)? {
@@ -1099,7 +1099,10 @@ impl<'a> Translation<'a> {
                         jobs.push(Job::Read(inner));
                     }
                     Shape::Sized(call, elem, length) => {
-                        let size = self.builtins.size.ok_or(CoreError::Malformed)?;
+                        let size = self
+                            .builtins
+                            .global(Known::MemorySize)
+                            .ok_or(CoreError::Malformed)?;
                         let of_one =
                             apply_at(cx, global_value(cx, size)?, Args::from(vec![elem]), 0)?;
                         jobs.push(Job::Sized(call));
@@ -1587,7 +1590,7 @@ impl<'a> Translation<'a> {
         let Some((id, args)) = global_call(&forced) else {
             return Ok(None);
         };
-        if self.builtins.nat_of != Some(id) {
+        if self.builtins.global(Known::MachineNat) != Some(id) {
             return Ok(None);
         }
         match args.as_ref() {
@@ -2083,32 +2086,32 @@ fn one_step(cx: &Cx, value: &Value) -> Result<Option<Value>, CoreError> {
     // A function the table names, and `length`, was read through already
     // where conversion reduces it (`lang.md` 3.1): a call of one that is
     // left is stuck, or a `bitwise`, and is the atom it was written as.
-    let b = cx.signature().builtins();
+    let builtins = cx.signature().builtins();
     let named = [
-        b.add,
-        b.sub,
-        b.half,
-        b.pow2,
-        b.mul,
-        b.div,
-        b.rem,
-        b.bitwise,
-        b.length,
-        b.size,
-        b.align,
-        b.nat_of,
-        b.nat_op,
-        b.int_of,
-        b.int_op,
-        b.int_diff,
-        b.int_neg,
-        b.int_add,
-        b.int_sub,
-        b.int_mul,
-        b.int_div,
-        b.int_rem,
-        b.int_floor,
-        b.int_mod,
+        builtins.global(Known::PreludeAdd),
+        builtins.global(Known::PreludeSub),
+        builtins.global(Known::PreludeHalf),
+        builtins.global(Known::PreludePow2),
+        builtins.global(Known::PreludeMul),
+        builtins.global(Known::PreludeDiv),
+        builtins.global(Known::PreludeRem),
+        builtins.global(Known::PreludeBitwise),
+        builtins.global(Known::PreludeLength),
+        builtins.global(Known::MemorySize),
+        builtins.global(Known::MemoryAlign),
+        builtins.global(Known::MachineNat),
+        builtins.global(Known::MachineNatOp),
+        builtins.global(Known::MachineInt),
+        builtins.global(Known::MachineIntOp),
+        builtins.global(Known::PreludeIntDiff),
+        builtins.global(Known::PreludeIntNeg),
+        builtins.global(Known::PreludeIntAdd),
+        builtins.global(Known::PreludeIntSub),
+        builtins.global(Known::PreludeIntMul),
+        builtins.global(Known::PreludeIntDiv),
+        builtins.global(Known::PreludeIntRem),
+        builtins.global(Known::PreludeIntFloor),
+        builtins.global(Known::PreludeIntMod),
     ];
     if named.contains(&Some(*id)) {
         return Ok(None);

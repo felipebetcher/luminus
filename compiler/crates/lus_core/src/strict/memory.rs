@@ -363,24 +363,24 @@ impl Run<'_, '_> {
     /// The function with an equation in the checker's memory a global is, if
     /// it is one.
     pub(super) fn memory_op(&self, id: GlobalId) -> Option<Op> {
-        let b = self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         let found = [
-            (b.read, Op::Read),
-            (b.move_out, Op::MoveOut),
-            (b.write, Op::Write),
-            (b.set, Op::Set),
-            (b.read_at, Op::ReadAt),
-            (b.move_out_at, Op::MoveOutAt),
-            (b.write_at, Op::WriteAt),
-            (b.set_at, Op::SetAt),
-            (b.index, Op::Index),
-            (b.slice, Op::Slice),
-            (b.allocate, Op::Alloc),
-            (b.allocate_array, Op::AllocArray),
-            (b.resize_array, Op::ResizeArray),
-            (b.free, Op::Free),
-            (b.free_array, Op::FreeArray),
-            (b.move_array, Op::MoveArray),
+            (builtins.global(Known::MemoryRead), Op::Read),
+            (builtins.global(Known::MemoryMoveOut), Op::MoveOut),
+            (builtins.global(Known::MemoryWrite), Op::Write),
+            (builtins.global(Known::MemorySet), Op::Set),
+            (builtins.global(Known::MemoryReadAt), Op::ReadAt),
+            (builtins.global(Known::MemoryMoveOutAt), Op::MoveOutAt),
+            (builtins.global(Known::MemoryWriteAt), Op::WriteAt),
+            (builtins.global(Known::MemorySetAt), Op::SetAt),
+            (builtins.global(Known::MemoryIndex), Op::Index),
+            (builtins.global(Known::MemorySlice), Op::Slice),
+            (builtins.global(Known::MemoryAllocFunction), Op::Alloc),
+            (builtins.global(Known::MemoryAllocArray), Op::AllocArray),
+            (builtins.global(Known::MemoryResizeArray), Op::ResizeArray),
+            (builtins.global(Known::MemoryFree), Op::Free),
+            (builtins.global(Known::MemoryFreeArray), Op::FreeArray),
+            (builtins.global(Known::MemoryMoveArray), Op::MoveArray),
         ]
         .into_iter()
         .find(|(global, _)| *global == Some(id))?;

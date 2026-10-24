@@ -11,6 +11,7 @@
 //! token that a write or a move gives back at the same address says nothing
 //! new of where it is placed.
 
+use lus_core::arith::translate::translate;
 use lus_core::class::Class4;
 use lus_core::ids::Mark;
 use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
@@ -18,6 +19,7 @@ use lus_core::library::Known;
 use lus_core::signature::Builtins;
 use lus_core::strict::variables_named;
 use lus_core::value::{Head, Value};
+use lus_decide::omega::{Decision, decide};
 use lus_diag::codes;
 use lus_diag::diagnostic::Diagnostic;
 
@@ -845,7 +847,7 @@ pub fn pairs_read(
         return Ok(());
     }
     let held = accesses(ctx)?;
-    if held.len() < 2 {
+    if held.len() < 2 || (!of_a_request && holds_by_itself(ctx, goal)?) {
         return Ok(());
     }
     let mut named: Option<Vec<Lvl>> = None;
@@ -900,6 +902,24 @@ pub fn pairs_read(
         }
     }
     Ok(())
+}
+
+/// Whether a goal that mentions no variable holds by its own terms: 3.1
+/// decides it with no hypothesis (`lang.md` 3.1). No fact of two tokens
+/// changes what such a goal is, so it reads none (`lang.md` 4.6).
+fn holds_by_itself(ctx: &mut Ctx, goal: &Value) -> Elab<bool> {
+    if !levels_of(ctx, std::slice::from_ref(goal))?.is_empty() {
+        return Ok(false);
+    }
+    let depth = ctx.depth();
+    let (cx, levels) = ctx.core_mut();
+    let Ok(translated) = translate(cx, levels, depth, goal, &[])? else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        decide(&translated.problem, &translated.goal),
+        Decision::Proved(_)
+    ))
 }
 
 /// Which function body the checker stands in, by its first local.
