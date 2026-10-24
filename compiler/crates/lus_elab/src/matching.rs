@@ -2278,8 +2278,8 @@ struct Owed {
     ty: Value,
     left: Value,
     /// The path the `Match` takes apart, and the depth it is written at,
-    /// which the core term of the hypothesis reads in place of `left`: the
-    /// hypotheses are read before the branch refines it (`lang.md` 2.6).
+    /// which the core term of the hypothesis reads in place of `left` where
+    /// `left` has no term of its own.
     written: Option<(TermId, Lvl)>,
     right: Value,
 }
@@ -2293,16 +2293,17 @@ struct Owed {
 /// The left side of `Eq(e, .C(fields))` is the value the scrutinee had where
 /// the `match` stands, not the name the branch refines: the hypothesis speaks
 /// of that value (`lang.md` 2.6), and for a scrutinee that is not a path it is
-/// the call itself, which is what a hole needs to read.
+/// the call itself, which is what a hole needs to read. No refinement reaches
+/// that term, so in the body the hypothesis still says what the call is.
 ///
-/// The core term reads the scrutinee by the path the `Match` takes apart: a
-/// name the program bound, the binding the checker made of any other
-/// scrutinee, or a parameter. The hypotheses are read in the scope of the
-/// `match` with the fields, before the branch refines the scrutinee, so the
-/// path stands for the value it had (`lang.md` 2.6). Quoting the value
-/// instead would write a function it holds again, and a binding in that
-/// function's body that gives a new value (rule 6 of `lang.md` 1.3) would be
-/// a second binding there, which is another value.
+/// A value with no term of its own holds a binding that gives a new value
+/// (rule 6 of `lang.md` 1.3), such as one in the body of a function it holds:
+/// written again, that binding would be a second one, which is another
+/// value. The core term then names the path the `Match` takes apart, a name
+/// that stands for the value it had where the hypotheses are checked, before
+/// the branch refines it. In the body that name is the constructor, so the
+/// hypothesis is read there as `Eq(.C(fields), .C(fields))`, and the local
+/// has that type too (`lang.md` 2.6).
 fn push_hypotheses(ctx: &mut Ctx, owed: &[Owed], pat: PatId) -> Elab<Vec<Binder>> {
     let origin = ctx.origin_of_pat(pat);
     let at = ctx.loc(origin);
@@ -2319,16 +2320,18 @@ fn hypotheses_at(ctx: &mut Ctx, owed: &[Owed], at: Loc) -> Elab<Vec<Binder>> {
     for one in owed {
         let args = vec![one.ty.clone(), one.left.clone(), one.right.clone()];
         let ty = Value::TypeCon(eq, Rc::from(args));
-        let term = match one.written {
-            Some((path, depth)) => {
+        let (term, ty) = match one.written {
+            Some((path, depth)) if !has_a_term_of_its_own(ctx, &one.left)? => {
                 let by = ctx.depth().0.checked_sub(depth.0).ok_or(CoreError::BadId)?;
                 let left = lus_core::weaken::weaken(ctx.cx_mut(), path, by)?;
                 let parts = [ctx.quote(&one.ty)?, left, ctx.quote(&one.right)?];
                 let head = ctx.add(Term::TypeCon(eq), Origin::CHECKER);
                 let parts = ctx.cx_mut().store_mut().add_terms(&parts);
-                ctx.add(Term::App(head, parts), Origin::CHECKER)
+                let term = ctx.add(Term::App(head, parts), Origin::CHECKER);
+                let args = vec![one.ty.clone(), one.right.clone(), one.right.clone()];
+                (term, Value::TypeCon(eq, Rc::from(args)))
             }
-            None => ctx.quote(&ty)?,
+            _ => (ctx.quote(&ty)?, ty),
         };
         let name = ctx.no_name();
         ctx.push_bound(None, name, ty, Some(Mark::Erased));
@@ -2336,6 +2339,15 @@ fn hypotheses_at(ctx: &mut Ctx, owed: &[Owed], at: Loc) -> Elab<Vec<Binder>> {
         binders.push(Binder::new(name, term, Written::Ghost, false));
     }
     Ok(binders)
+}
+
+/// Whether a value is the value of the term it quotes to: it holds no
+/// binding that gives a new value, which a term written again would make a
+/// second time (rule 6 of `lang.md` 1.3).
+fn has_a_term_of_its_own(ctx: &mut Ctx, value: &Value) -> Elab<bool> {
+    let term = ctx.quote(value)?;
+    let again = ctx.eval(term)?;
+    crate::call::converts_as_is(ctx, &again, value)
 }
 
 /// The name of `pattern as name`, bound to the whole value the pattern took
