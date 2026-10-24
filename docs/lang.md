@@ -1960,6 +1960,14 @@ middle of a change, one field written and the next not yet: a use of it as a
 whole is checked in one go (section 2.10). A move, an argument by name, a
 tuple field and a loop state keep `=`: they create, and write nothing.
 
+A write in an erased position, inside the value of a binding written `0`, an
+argument for a binder held at `0` or a type, writes a local bound in that
+position only. Nothing there runs, so it changes nothing after it: a write
+there to a local bound outside it is an error (LUS4030), and the change is a
+statement of its own, `mut x = match c { ... };`. A block, a `match` and a
+loop in an erased position are bound in front of their statement there, as
+anywhere.
+
 **Bindings.** A binding may declare its type, `name: T = e;`. A mark at the
 head of `T` is the mark of the binder (section 1.2): `kept: 0 Vec(T = u64) =
 numbers;` only mentions `numbers`, and `nodes: tracked List(Entry) = .Nil;`
@@ -9783,6 +9791,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4026 | an order that its instruction does not admit | The instruction, the order the call gives, and the orders the instruction admits (section 4.10): a load or the `failure` of a compare and exchange at `.Release` or `.AcquireRelease`, a store at `.Acquire` or `.AcquireRelease`, a fence at `.Relaxed`. An order that is a key of the function the call stands in is judged where that function is called. |
 | LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A captured variable whose type `Objective` refutes or does not decide, of any class, is an `In`, an `Acquires`, a `Releases`, or a type that holds one in a field: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
 | LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add` or `seq_fetch_sub` at an address that `cells` lists (section 4.8). |
+| LUS4030 | a write in an erased position to a local bound outside it | The write and the local: "`x` is bound outside this erased position, where nothing runs: write the change as a statement, `mut x = ...;`" (section 2.7). |
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |
 | LUS5002 | a call to a loop is not in tail position | The call, and what runs after it. Inside a lambda, `self` is the loop: a label on the enclosing `function` reaches it. |
 | LUS5003 | something that may not end is in an erased position | The `unbounded` loop it comes from. A tracked function that may not end is the same error: a tracked function ends (section 2.8). |

@@ -344,3 +344,23 @@ fn a_block_with_a_binding_with_exits_writes_an_outer_local_beside_a_token() {
          (got = x)\n};\n",
     );
 }
+
+/// In an erased position a write changes a local bound there, and a
+/// `match` or a block that changes one, inside a block or inside an
+/// argument, is bound in front of its statement there as anywhere
+/// (`lang.md` 2.7).
+#[test]
+fn a_change_inside_an_erased_value_is_bound_in_front_there() {
+    accepted(
+        "id = function (n: u64) -> u64 { n };\n\
+         some: Option(u64) = .Some(value = 5);\n\
+         pub f = function (a: u64, b: u64, c: Option(u64)) -> u64 {\n    \
+         p: 0 u64 = { y: u64 = a; mut y = b; y };\n    \
+         same: Eq(p, b) = .Refl;\n    \
+         q: 0 u64 = { y: u64 = 7; match some { .Some(value = v) { mut y = v; } .None { } }; y };\n    \
+         five: Eq(q, 5) = .Refl;\n    \
+         r: 0 u64 = { y: u64 = a; z: u64 = id(n = match c { .Some(value = v) { mut y = v; v } .None { a } }); y };\n    \
+         s: 0 u64 = { y: u64 = a; z: u64 = id(n = { mut y = 3; y }); y };\n    \
+         a\n};\n",
+    );
+}

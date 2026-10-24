@@ -763,10 +763,6 @@ a rule of the language.
 - a call that is no term, a read through an address, or the address of an
   element, inside an expression that no statement stands in front of. The
   fix is to bind it first;
-- a change to an outer local made in a branch, when the block reads the
-  local after; a change inside an expression that a later part of the
-  statement reads; a value written inside a block to an outer local that is
-  not a name or a literal;
 - the address of a local bound where no cell is made for it;
 - a write to a place that is not a local, a path, an address or an index;
 - a mark on a pattern binding;

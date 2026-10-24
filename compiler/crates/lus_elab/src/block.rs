@@ -409,7 +409,7 @@ fn in_front(
     {
         return body(ctx);
     }
-    if ctx.position() == Position::Erased || crate::loops::leaves_a_loop(ctx, block) {
+    if crate::loops::leaves_a_loop(ctx, block) {
         return body(ctx);
     }
     let checkpoint = ctx.checkpoint();
@@ -660,8 +660,7 @@ pub fn nested(
     expected: Option<&Value>,
     make: &mut dyn FnMut(&mut Ctx) -> Elab<(TermId, Value)>,
 ) -> Elab<(TermId, Value)> {
-    let bindable = ctx.position() == Position::Runtime
-        && !ctx.binds_first(expr)
+    let bindable = !ctx.binds_first(expr)
         && ctx.point_binds(expr)
         && !ctx.is_point_root(expr)
         && !matches!(ctx.in_front(expr), Some(InFront::Block(..)));
@@ -1498,12 +1497,19 @@ fn statements_in_scope(
                 bound.push(rebind);
                 continue;
             };
-            // A branch changed the local, and which branch ran is known at
-            // run time only (`lang.md` 2.7).
+            // A change no statement binds after it. None is read: a block, a
+            // `match` or a loop that changes a local from outside it is bound
+            // in front of its statement, in an erased position too, and its
+            // tuple carries the change (`in_front`, `nested`); one in tail
+            // position ends a path, whose tuple carries it, or a body; a
+            // write in an erased position changes only what that position
+            // binds (`erased_write`); and a loop carries no write of a local
+            // from outside it (LUS4023). A read of such a change is the
+            // compiler's own fault (LUS9003).
             if let Some(ast) = ctx.ast()
                 && mentioned_after(ast, rebind.local, stmts, tail)
             {
-                return Err(ElabError::not_built_yet(branched.at, branched.why));
+                return Err(unbound_change(branched.at, branched.why));
             }
             passed.push(rebind);
         }
@@ -2019,6 +2025,7 @@ fn one_statement(
         // value from here on, and a field of a record opens it (`lang.md`
         // 2.7 and 2.10).
         Stmt::Write { target, value } => {
+            erased_write(ctx, target)?;
             // The operator's own binding gave the name its new value.
             if operator_binding(ctx, stmt).is_some() {
                 return statements(ctx, block, rest, tail, expected);
@@ -2261,6 +2268,56 @@ fn write_target(ctx: &Ctx, target: ExprId) -> Target {
         }
     }
     Target::Other
+}
+
+/// LUS4030: a write in an erased position to a local bound outside it.
+/// Nothing in an erased position runs, so a write there changes nothing
+/// after it; a change the program wants is a statement of its own (`lang.md`
+/// 2.7). A local bound in the erased position is the position's own.
+fn erased_write(ctx: &Ctx, target: ExprId) -> Elab<()> {
+    if ctx.position() != Position::Erased {
+        return Ok(());
+    }
+    let mut at = target;
+    for _ in 0..crate::path::MAX_PATH {
+        match ctx.expr(at) {
+            Expr::Path { base, .. } | Expr::Deref(base) | Expr::Index { base, .. } => at = base,
+            _ => break,
+        }
+    }
+    let Expr::Name(name) = ctx.expr(at) else {
+        return Ok(());
+    };
+    let Some(local) = ctx
+        .lookup_local(name.sym)
+        .and_then(|index| ctx.local(index))
+    else {
+        return Ok(());
+    };
+    if !local.kind.binds() || local.bound_erased {
+        return Ok(());
+    }
+    let text = ctx.text(name.sym).to_string();
+    Err(ElabError::of(
+        Diagnostic::new(
+            codes::WRITE_IN_AN_ERASED_POSITION,
+            ctx.expr_loc(target),
+            format!(
+                "`{text}` is bound outside this erased position, where nothing runs: write the change as a statement, `mut {text} = ...;`"
+            ),
+        )
+        .with_data("local", Data::str(text)),
+    ))
+}
+
+/// LUS9003 for a read of a change that no statement bound, which the
+/// elaborator never leaves (see `statements_in_scope`).
+pub(crate) fn unbound_change(at: Loc, why: &str) -> ElabError {
+    ElabError::at(
+        codes::INTERNAL_ERROR,
+        at,
+        format!("the compiler found its own data wrong: {why}, with no statement that binds it"),
+    )
 }
 
 /// The name a write gives a new value must be a local that is in scope

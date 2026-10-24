@@ -345,6 +345,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 2.7 Blocks
 
+**A write in an erased position writes only what that position binds.** Nothing in an erased position runs, so a write there to a local of the program would change the program by code that does not run; one to an erased local from outside would hand a change out of a value that is no statement. Dafny refuses an assignment to a variable that is not ghost from ghost code, and F* lets ghost code change ghost state only. A change the program wants is a statement of its own, whose value may be erased. Rejected: the change leaving the erased value, which let `p: 0 u64 = { mut x = b; x };` change `x` for the code after it; the change kept inside the erased value with no word, which reads as a write and is none.
+
 **A binding whose value runs a call that is no term at any depth is a new value.** The call is one new value wherever it stands, so a block that runs it and gives back what it gave cannot be unfolded where its name is mentioned: each unfolding would be the call again, written into a type where no call that is no term may stand, and each copy a value of its own. The top level already refuses such a value at any depth. Rejected: looking at the head of the value only, which let a block carry the call out of its scope and made two mentions of one binding two values.
 
 **`;` discards, and a block's last expression without `;` is its value.** It is Rust's rule. It gives a block worth nothing, and `{ .Zero }` for a one-expression branch. Rejected: "the last statement is the value" with a form for "no value", a second spelling of `;`; "no value" inferred from the expected type, `{ e; }` meaning two things.
