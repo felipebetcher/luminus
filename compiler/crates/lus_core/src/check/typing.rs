@@ -1724,11 +1724,11 @@ pub struct Entered {
 /// owes, in order: `Eq(T, e, .C(fields))` when every equation held,
 /// `Eq(T, e, (fields))` for a tuple, and the equations left open, up to the
 /// first whose two sides have two types, when one stayed open; a program
-/// with no `Eq` states none. On a type with indices, index equations whose
-/// two sides convert may come first, and stand for the `Eq` of the
-/// constructor when every equation held: see [`branch_hypotheses`]. Any
-/// other list is `CoreError::Malformed`. Nothing is left pushed on any
-/// error path.
+/// with no `Eq` states none. A written list may also be what the
+/// unification leaves of it, read as it reads the equations of the branch,
+/// which is what a copy of a body for a key's value has: see
+/// [`branch_hypotheses`]. Any other list is `CoreError::Malformed`.
+/// Nothing is left pushed on any error path.
 ///
 /// A catch-all is not a branch: `default` stands under no binder and takes no
 /// definition (`lang.md` 2.6), so a caller types it where the
@@ -2002,13 +2002,14 @@ struct Equation {
 /// A body is checked once, generic in its keys, and a copy of it for a key
 /// is that body with a value in place of the key (`lang.md` 2.15). The
 /// check has to keep the copy typed. Under the value, the unification of
-/// indices can go further than in the body: an equation that stayed open
-/// now holds, and the written hypothesis that kept it has two sides that
-/// convert. So on a type with indices the list may start with such
-/// equations, each `Eq(T, l, r)` with `l` and `r` values of `T` that
-/// convert, which `.Refl` proves; the rest is what the branch owes. Where
-/// every equation now held, those equations alone stand for the `Eq` of the
-/// constructor, which the body never named.
+/// indices can go further than in the body: an equation it kept open is
+/// now split, and some of its parts, or all, now hold. So where the written
+/// list is not what is owed, it is read as the unification reads the
+/// equations of the branch: see [`left_open`]. What stays open has to be
+/// exactly what is owed. Where every equation of the branch held on a type
+/// with indices and nothing written stays open, the written equations stand
+/// for the `Eq` of the constructor, which a body with an open equation
+/// never names.
 fn branch_hypotheses(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -2034,8 +2035,50 @@ fn branch_hypotheses(
         indexed,
         whole,
     } = owing;
+    let (start, first) = (locals.len(), entered.hypotheses.len());
+    let read = read_hypotheses(cx, levels, locals, &binders, eq, false, entered, rec)?;
+    if owes(cx, levels, &read, &owed, rec)? {
+        return Ok(());
+    }
+    // Read again, each side checked against its type, since a part that
+    // holds is dropped and no comparison with what is owed types it.
+    locals.truncate(start);
+    entered.hypotheses.truncate(first);
+    let read = read_hypotheses(cx, levels, locals, &binders, eq, true, entered, rec)?;
+    let open = left_open(cx, levels, locals.depth(), read, rec)?;
+    if owes(cx, levels, &open, &owed, rec)?
+        || (indexed && whole && open.is_empty() && !binders.is_empty())
+    {
+        return Ok(());
+    }
+    Err(CoreError::Malformed)
+}
+
+/// One written hypothesis, read: `Eq(of, left, right)` at `depth`.
+struct Read {
+    of: Value,
+    left: Value,
+    right: Value,
+    depth: Lvl,
+}
+
+/// Brings each hypothesis into scope after the ones before it, read as the
+/// `Eq` its type has to be. With `typed`, each side of the `Eq` is checked
+/// against the type it names: typing reads the type an `Eq` declares and
+/// not its arguments.
+#[allow(clippy::too_many_arguments)]
+fn read_hypotheses(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    binders: &[Binder],
+    eq: TypeConId,
+    typed: bool,
+    entered: &mut Entered,
+    rec: u32,
+) -> Result<Vec<Read>, CoreError> {
     let mut read = Vec::with_capacity(binders.len());
-    for binder in &binders {
+    for binder in binders {
         let sort = type_of_at(cx, levels, locals, binder.ty, rec)?;
         if !matches!(force_at(cx, sort, rec)?, Value::Sort(..)) {
             return Err(CoreError::Malformed);
@@ -2048,53 +2091,21 @@ fn branch_hypotheses(
         let [of, left, right] = args.as_ref() else {
             return Err(CoreError::Malformed);
         };
-        if id != eq {
+        if id != eq || (typed && !sides_typed(cx, levels, locals, binder.ty, of, rec)?) {
             return Err(CoreError::Malformed);
         }
-        let depth = locals.depth();
-        let holds = indexed && holding(cx, levels, locals, binder.ty, of, rec)?;
         read.push(Read {
             of: of.clone(),
             left: left.clone(),
             right: right.clone(),
-            depth,
-            holds,
+            depth: locals.depth(),
         });
         // In the body the hypothesis is read as every type there is: a
         // binding the branch refines is its constructor in it too.
         let level = locals.push_bound(ty);
         entered.hypotheses.push(level);
     }
-    if owes(cx, levels, &read, &owed, rec)? {
-        return Ok(());
-    }
-    if !indexed {
-        return Err(CoreError::Malformed);
-    }
-    // Equations that hold, then exactly what is owed; or, where every
-    // equation held, equations that hold and nothing else.
-    let ahead = read.iter().take_while(|one| one.holds).count();
-    let start = read.len().checked_sub(owed.len());
-    let after = match start {
-        Some(start) if start > 0 && start <= ahead => {
-            owes(cx, levels, read.get(start..).unwrap_or(&[]), &owed, rec)?
-        }
-        _ => false,
-    };
-    if after || (whole && ahead > 0 && ahead == read.len()) {
-        return Ok(());
-    }
-    Err(CoreError::Malformed)
-}
-
-/// One written hypothesis, read: `Eq(of, left, right)` at `depth`.
-struct Read {
-    of: Value,
-    left: Value,
-    right: Value,
-    depth: Lvl,
-    /// Whether its two sides are values of `of` that convert.
-    holds: bool,
+    Ok(read)
 }
 
 /// Whether the written hypotheses are exactly the owed ones, in order.
@@ -2119,11 +2130,62 @@ fn owes(
     Ok(true)
 }
 
-/// Whether `written`, an `Eq(T, l, r)` that evaluates to one at `of`, says
-/// two values of `T` that convert: `.Refl` proves it. Typing reads the type
-/// an `Eq` declares and not its arguments, so each side is checked against
-/// `T` here.
-fn holding(
+/// What the written equations leave open, read as index unification reads
+/// the equations of a branch (`lang.md` 2.6): one at a time, an equation
+/// whose two sides convert is dropped, one of two applications of one
+/// constructor, or of two tuples, is split into its fields, and the first
+/// that neither holds nor splits stops the reading, kept with every one
+/// after it as written. Nothing is solved here: the unification of the
+/// branch already solved what it could, and its definitions are in force.
+/// `depth` is where the last hypothesis stands.
+fn left_open(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    read: Vec<Read>,
+    rec: u32,
+) -> Result<Vec<Read>, CoreError> {
+    let mut queue: VecDeque<Equation> = read
+        .into_iter()
+        .map(|one| Equation {
+            scrutinee: one.left,
+            scrutinee_ty: one.of.clone(),
+            ctor: one.right,
+            ctor_ty: one.of,
+        })
+        .collect();
+    let mut steps: u32 = rec;
+    while let Some(equation) = queue.pop_front() {
+        steps = steps.saturating_add(1);
+        if steps >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        if same(cx, levels, depth, &equation.scrutinee, &equation.ctor, rec)? {
+            continue;
+        }
+        if let Some(pairs) = split(cx, &equation, rec)? {
+            for pair in pairs.into_iter().rev() {
+                queue.push_front(pair);
+            }
+            continue;
+        }
+        queue.push_front(equation);
+        break;
+    }
+    Ok(queue
+        .into_iter()
+        .map(|one| Read {
+            of: one.scrutinee_ty,
+            left: one.scrutinee,
+            right: one.ctor,
+            depth,
+        })
+        .collect())
+}
+
+/// Whether the two sides of `written`, an `Eq(T, l, r)` that evaluates to
+/// one at `of`, are values of `T`.
+fn sides_typed(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: &mut Locals,
@@ -2137,15 +2199,8 @@ fn holding(
     let [_, left, right] = *cx.store().terms(args) else {
         return Ok(false);
     };
-    if !typed_against(cx, levels, locals, left, of, rec)?
-        || !typed_against(cx, levels, locals, right, of, rec)?
-    {
-        return Ok(false);
-    }
-    let env = locals.env().clone();
-    let left = eval_at(cx, &env, left, rec)?;
-    let right = eval_at(cx, &env, right, rec)?;
-    same(cx, levels, locals.depth(), &left, &right, rec)
+    Ok(typed_against(cx, levels, locals, left, of, rec)?
+        && typed_against(cx, levels, locals, right, of, rec)?)
 }
 
 /// Whether a term is a value of the type `expected`, its arguments typed
