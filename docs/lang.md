@@ -6117,9 +6117,9 @@ pub extern depth: function (P: Type) -> Nat;
 - a `type` and a tuple type reach what the types of their fields reach, and
   nothing of their parameters but through a field. An applied declared former
   reaches what its parameters that are types reach, and a parameter that is a
-  family of types what the family reaches under its binders. So an `At(P, v)`, a
-  `Pending(P, thread)` and a `Released(P, thread)` reach what `P` reaches
-  (section 4.10);
+  family of types what the family reaches under its binders. So an `At(P, v)`
+  reaches what `P` reaches, and so do a `Pending(P, thread)` and a
+  `Released(P, thread)`, tuples that hold one (section 4.10);
 - a `type` that holds itself reaches, at `Self` with all the same parameters,
   nothing more than it already reaches, and at other parameters what it
   reaches there, read where the field stands: with `Step(back: Trade(P, Q,
@@ -6222,8 +6222,8 @@ class `*`, and its `.Yes` holds a fact of one thread.
   its cell wrote: neither is of what one thread has seen;
 - an `Access`, a `Frozen`, an `In`, a `Seen`, a `Turn`, a `Mask` and an
   `Above` are not: each says what its thread has seen;
-- a `Pending`, a `Released`, an `Acquires` and a `Releases` are not: each is of
-  one thread;
+- an `Acquires` and a `Releases` are not: each is of one thread. So a
+  `Pending` and a `Released`, tuples that hold one, are not either;
 - any other declared type of class `tracked` is not objective: a `Host`, a
   `Device`, a `Trade`;
 - any other declared type of class `0` or `*` is objective: an `Exposed`, an
@@ -8522,8 +8522,12 @@ pub extern In: function (v: View) -> 0 Type;
 pub extern Acquires: function (v: View, thread: ThreadId) -> 0 Type;
 pub extern Releases: function (v: View, thread: ThreadId) -> 0 Type;
 pub extern At: function (P: tracked Type, v: View) -> tracked Type;
-pub extern Pending: function (P: tracked Type, thread: ThreadId) -> tracked Type;
-pub extern Released: function (P: tracked Type, thread: ThreadId) -> tracked Type;
+pub Pending = function (P: tracked Type, thread: ThreadId) -> tracked Type {
+    (v: View, will: Acquires(v, thread), kept: At(P, v))
+};
+pub Released = function (P: tracked Type, thread: ThreadId) -> tracked Type {
+    (v: View, did: Releases(v, thread), kept: At(P, v))
+};
 ```
 
 | | |
@@ -8531,21 +8535,23 @@ pub extern Released: function (P: tracked Type, thread: ThreadId) -> tracked Typ
 | `In(v)` | a fact of the thread that holds it: it has seen `v` |
 | `ViewLe(a, b)` | a fact: every write of `a` is in `b` |
 | `At(P, v)` | a token: `P`, as a thread that has seen `v` holds it. It is objective, whatever `P` is |
-| `Pending(P, thread)` | a token: `P`, once the thread acquires |
-| `Released(P, thread)` | a token: `P`, at what the thread released |
+| `Pending(P, thread)` | a tuple: `P` under the stamp of a view that the thread will have seen once it acquires |
+| `Released(P, thread)` | a tuple: `P` under the stamp of a view that the thread has released |
 | `Acquires(v, thread)` | a fact: the thread will have seen `v` once it acquires |
 | `Releases(v, thread)` | a fact: the thread has released `v` |
 
 The constructors of `Stamp` and `View` are not exported: a view comes from
 `none`, `join`, a write, or a move of `atomic.lus`. `ViewLe` is a type of its
 own over the order at each location, so a call given one finds its two views
-by unification. Its two laws are proved, and the other moves are tracked
-functions, and facts:
+by unification. Its laws are proved, and so are the moves of `Pending` and
+`Released`; the other moves are tracked functions, and facts:
 
 ```
 pub le_refl = tracked function (a: View) -> (le: ViewLe(a, a)) { .. };
 pub le_trans = tracked function (a: View, b: View, c: View, left: ViewLe(a, b), right: ViewLe(b, c))
     -> (le: ViewLe(a, c)) { .. };
+pub le_join_left = tracked function (a: View, b: View) -> (le: ViewLe(a, join(a, b))) { .. };
+pub le_join_right = tracked function (a: View, b: View) -> (le: ViewLe(b, join(a, b))) { .. };
 pub extern in_none: tracked function () -> (saw: In(none));
 pub extern in_mono: tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b)) -> (saw: In(a));
 pub extern in_join: tracked function (a: View, b: View, left: In(a), right: In(b)) -> (saw: In(join(a, b)));
@@ -8566,26 +8572,36 @@ pub extern at_step: tracked function (P: tracked Type, Q: tracked Type, v: View,
                                       step: tracked function (held: P) -> (got: Q))
     -> (kept: At(Q, v));
 
-pub extern pending_at: tracked function (P: tracked Type, v: View, thread: ThreadId,
-                                         will: Acquires(v, thread), kept: At(P, v))
-    -> (pending: Pending(P, thread));
-pub extern pending_objective: tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
-                                                pending: Pending(P, thread))
-    -> (held: P);
-pub extern pending_pair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
-                                           left: Pending(P, thread), right: Pending(Q, thread))
-    -> (pending: Pending((left: P, right: Q), thread));
-pub extern pending_unpair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
-                                             pending: Pending((left: P, right: Q), thread))
-    -> (left: Pending(P, thread), right: Pending(Q, thread));
+pub extern acquires_join: tracked function (a: View, b: View, thread: ThreadId,
+                                            left: Acquires(a, thread), right: Acquires(b, thread))
+    -> (will: Acquires(join(a, b), thread));
+pub extern releases_join: tracked function (a: View, b: View, thread: ThreadId,
+                                            left: Releases(a, thread), right: Releases(b, thread))
+    -> (did: Releases(join(a, b), thread));
+
+pub pending_at = tracked function (P: tracked Type, v: View, thread: ThreadId,
+                                   will: Acquires(v, thread), kept: At(P, v))
+    -> (pending: Pending(P, thread)) { .. };
+pub pending_objective = tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
+                                          pending: Pending(P, thread))
+    -> (held: P) { .. };
+pub pending_pair = tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
+                                     left: Pending(P, thread), right: Pending(Q, thread))
+    -> (pending: Pending((left: P, right: Q), thread)) { .. };
+pub pending_unpair = tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
+                                       pending: Pending((left: P, right: Q), thread))
+    -> (left: Pending(P, thread), right: Pending(Q, thread)) { .. };
 
 pub extern released_none: tracked function (thread: ThreadId) -> (did: Releases(none, thread));
-pub extern released_at: tracked function (P: tracked Type, v: View, thread: ThreadId,
-                                          did: Releases(v, thread), kept: At(P, v))
-    -> (released: Released(P, thread));
-pub extern released_view: tracked function (P: tracked Type, thread: ThreadId, bound: Nat,
-                                            released: Released(P, thread), mask: Mask(thread, bound))
-    -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask);
+pub extern releases_in: tracked function (v: View, thread: ThreadId, bound: Nat,
+                                          did: Releases(v, thread), mask: Mask(thread, bound))
+    -> (saw: In(v), mask);
+pub released_at = tracked function (P: tracked Type, v: View, thread: ThreadId,
+                                    did: Releases(v, thread), kept: At(P, v))
+    -> (released: Released(P, thread)) { .. };
+pub released_view = tracked function (P: tracked Type, thread: ThreadId, bound: Nat,
+                                      released: Released(P, thread), mask: Mask(thread, bound))
+    -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask) { .. };
 pub released_objective = tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
                                           held: P)
     -> (released: Released(P, thread)) {
@@ -8593,12 +8609,12 @@ pub released_objective = tracked function (P: tracked Type, thread: ThreadId, ob
     (kept = stamped) = at_plain(P = P, v = none, objective = objective, held = held);
     released_at(P = P, v = none, thread = thread, did = nothing, kept = stamped)
 };
-pub extern released_pair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
-                                            left: Released(P, thread), right: Released(Q, thread))
-    -> (released: Released((left: P, right: Q), thread));
-pub extern released_unpair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
-                                              released: Released((left: P, right: Q), thread))
-    -> (left: Released(P, thread), right: Released(Q, thread));
+pub released_pair = tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
+                                      left: Released(P, thread), right: Released(Q, thread))
+    -> (released: Released((left: P, right: Q), thread)) { .. };
+pub released_unpair = tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
+                                        released: Released((left: P, right: Q), thread))
+    -> (left: Released(P, thread), right: Released(Q, thread)) { .. };
 ```
 
 - `at_intro` puts a token under a stamp, at a view that the thread has seen.
@@ -8612,19 +8628,35 @@ pub extern released_unpair: tracked function (P: tracked Type, Q: tracked Type, 
   `In` (section 2.5): what it needs is in `kept`. So `step` holds at every
   view, and at the view of the stamp, which its thread may not have seen.
   Nothing fixes `Q` but the call, which writes it.
-- `pending_at` makes what is under a stamp a `Pending`, where the thread
-  will have seen the view once it acquires. `released_at` makes it a
-  `Released`, where the thread has released the view, and `released_view`
-  gives the view back, with the `In` of it. That `In` is of the thread that
-  runs, so `released_view` takes the `Mask` of its thread and gives it back
-  (below).
+- `Pending(P, thread)` is `P` under the stamp of a view that the thread
+  will have seen once it acquires, and `Released(P, thread)` is `P` under
+  the stamp of a view that the thread has released. Each is a tuple, of
+  class `tracked`. A call that asks one finds it whole, or builds it field
+  by field from a view, its fact and an `At` in scope, as it builds the
+  content of an invariant (section 4.6). A `Pending` that a call gives back
+  in a field with no name is in scope as its fields, so a call that leaves
+  `P` to the search, `fence(order = .Acquire)`, finds no whole `Pending`
+  there and `P` takes its default: the program names it, `(pending =
+  waiting) = atomic.pending_at();`.
+- `pending_at` and `released_at` build the tuple. `pending_objective` takes
+  `P` out by `at_objective`. `pending_pair` and `released_pair` move both
+  stamps to the join of the two views by `at_mono`, over `le_join_left` and
+  `le_join_right`, pair them by `at_pair`, and join the facts of the thread
+  by `acquires_join` and `releases_join`. `pending_unpair` and
+  `released_unpair` are `at_unpair` under the one stamp.
+- `acquires_join` and `releases_join` say that what a thread will have seen
+  once it acquires, and what it has released, grow by joins.
+- `releases_in` says that the thread has seen what it released. That `In`
+  is of the thread that runs, so `releases_in` takes the `Mask` of its
+  thread and gives it back (below). `released_view` takes a `Released`
+  apart and gives its view with that `In`.
 - `released_objective` is proved from the others: what is objective goes
   under the stamp of `none` by `at_plain`, and `released_none` says that
   every thread has released `none`.
 - `In`, `ViewLe`, `Acquires` and `Releases` are facts that no search reads
   (section 4.6): a call gives one by name, `saw = seen`.
 
-**The thread that runs.** Every instruction, and `released_view`, takes the
+**The thread that runs.** Every instruction, and `releases_in`, takes the
 `Mask` of its thread at any bound, `mask: Mask(thread, bound)`, and gives it
 back. A thread holds one `Mask` (section 4.8), so the `thread` in the types
 of a call is the thread that runs it: a `Pending` or a `Released` of another
