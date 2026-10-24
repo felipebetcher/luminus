@@ -126,7 +126,23 @@ loading only the fields its arm names; a local array copied into a field
 held whole by `memcpy`.
 
 **Given to others.** The checker's LUS9002 on `w ^ p[0].y` over an array
-of 700 records (45 s) is elab's (#393).
+of 700 records (45 s) is elab's (#393), fixed on B's train (6b105d9c).
+
+**At the fifth candidate**, on walk's 74c77433: `fix-fill` (f1f7039e,
+42228654): a `[e; n]` field of a value held whole is filled where it lies
+(`held_record.rir` 24,038 lines to 58, `held_struct_to_c.rir` 24,296 to
+324); a `match` on a value held whole reads only the fields its branch
+names (lang.md 5, rationale 5). Build case `held_repeat_field`.
+
+**A decision to take.** A value of up to 4096 leaves read from one memory
+place and written whole to another is one load and one store per leaf
+(lang.md 5): `xs: Array(u32, 2100) = [6; 2100]; (.., a = xs)` is 2100 loads
+and 2100 stores, and so is a field read from a block to be indexed
+(`held_variant_of_scalars.rir`, 8,238 lines). One `memcpy` would do. To
+settle: where the fusion is (a pass on the runtime IR after the lowering,
+as LLVM's memcpyopt, or the walk keeping the source address of a value),
+from what size, and never on a register (volatile). lang.md 5 and
+rationale 5 change with it.
 
 **Given to others.** left.md:27 (`.ref` of a key two levels deep) is
 data's (#390), with its :28. The LUS7001 after a loop that exits by `else`
