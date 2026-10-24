@@ -179,7 +179,9 @@ lang.md 2.12 and its LUS2016 row, rationale 2.12. It takes effect with
 loops' 24715ad9, where a hoist point inside an erased position binds:
 checked on a scratch tree with both, `p: 0 u64 = { z: u64 = a ^ b; z ^ 1 }`
 and a block in a type pass, `p: 0 u64 = a ^ b;` and `g(m = a, n = a ^ b)`
-stay LUS2016. Loops adds the test of the accepted case with its commit.
+stay LUS2016. Both are on the trunk since 978bff1e; the merge needed the
+import of `Position` in `hoist.rs` back, and the tests of the accepted case
+are in `elab_operators.rs` (e3ea6b3c).
 
 ## compiler.md, the sections of this session (2026-10-24)
 
