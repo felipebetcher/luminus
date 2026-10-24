@@ -70,7 +70,8 @@ llvm-toolchain-noble-21, then `LUS_CLANG=/usr/bin/clang-21`.
 - Three `.rir` snapshots number their cycles one lower since std lost
   `mend_whole` (f78e971c): blessed in 2a001bd7.
 - The feed of messages, classes-51pr6c at 5dbfbce0, merged at 7266ebce.
-- The `Valid` walk (valid.rs) found two gaps against 3.5, not started: an
+- The `Valid` walk (valid.rs) found two gaps against 3.5, sent to data as a
+  FOUND and fixed there in 63eaa6c4: an
   array of a non-zero count of zero-size cells must not be whole
   (`Valid(Array(Unit, 2), [])` answers yes), and several constructors with
   no tag hold no value (it answers "not known"). Only the message of

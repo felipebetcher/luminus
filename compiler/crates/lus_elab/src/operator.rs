@@ -134,8 +134,10 @@ fn cannot_be_used(at: Loc, message: String, reason: &str) -> ElabError {
     )
 }
 
-/// LUS1004: one of the names the checker knows is not in the run, so what is
-/// sugar for it cannot be elaborated (`lang.md` 2.11).
+/// LUS1004: a name of the library that a form stands for is not in the run,
+/// so the form cannot be elaborated (`lang.md` section 8): the extern of an
+/// operator, `Ref` for `.ref` and a write through an index, `List` for a list
+/// literal, `cast` for a token found by a proof of its argument.
 pub(crate) fn unknown_builtin(at: Loc, name: &str, module: &str, note: &str) -> ElabError {
     ElabError::of(
         Diagnostic::new(
