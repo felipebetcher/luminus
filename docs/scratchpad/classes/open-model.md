@@ -239,6 +239,42 @@ of a whole program is pinned by a `tests/holes/ok` case.
 - The mutant "used binding at `0`": built, `Mutation::LetToZero`
   (e4a685c7), walk's.
 
+- **The constant shape through `.ref`** (daeaea03, after layout's c9fddbdc
+  on trunk c390dd2e): the generator reads the constant by name or through
+  `entry = table.ref`. T2 2188 of 2188, 200 of 200 seeds.
+
+## The done-when, read on trunk 978bff1e
+
+1. No lend, `Ptr`, twin or `Const`: met for the constructs. No grammar,
+   checker, kernel or backend form is left; the hits are history ("Was",
+   "Rejected"), the backend's `Ty::Ptr` (the LLVM pointer), and `const` of
+   2.15. Open, for #389: the library function `vec.lend` (std/vec.lus:390,
+   a Trade, not a lend), `examples/lend.lus`, and elab's tests that follow
+   it keep the word. Also `compiler/Cargo.toml:28` names "M0.7".
+   Ruled by #389: `vec.lend` and its example and tests keep the word
+   (library code, not the construct); "M0.7" goes with messages' 71813cfa.
+2. `check.sh`: met. Run here, exit 0: 7948 passed, 0 failed, 0 ignored. No
+   `#[ignore]`, no `LATER`, `WAITS` or `KNOWN` list, no skip flag.
+3. `lus check` of `std` and `examples`: met. Release, exit 0, nothing
+   printed; kernel 2.1 s of 24 s (speed moved to the next round).
+4. Every program builds and prints its `.expected` both ways: met. 19 of 19
+   examples have a case, 53 more in `tests/build`; `build.rs` runs each with
+   and without attributes (T2 2188 of 2188). Differential 200 of 200;
+   mutants 159 of 159.
+5. No LUS9001 reachable: not met on 978bff1e, being closed. Sites and claims:
+   - `memory.rs:4219` scrutinee: reachable (a fixture), gone in c390dd2e.
+   - `block.rs:698` nested unbound, `expr.rs:772`, `block.rs:2106`,
+     `matching.rs:3143/3260` parser errors: unreachable, elab 4eac535f makes
+     them LUS9003 with the reason.
+   - `inductive.rs:1231` a type naming a local: LUS9003 in messages'
+     fa156de6.
+   - `lower/body/memory.rs:1278` held array not in one piece: unreachable
+     since a03a48d9, LUS9003 in loops' db3d4923.
+   - `memory.rs:3466` `.ref`, `block.rs:2042` index write, `expr.rs:263`
+     list, `tokens.rs:2461` cast: only in a library without `Ref`, `List` or
+     `cast`; with `std/` unreachable (probed).
+6. Externs: met (639 of 639 closed).
+
 ## Step 18, corpus
 
 Split with walk #391: model takes the differential generator
