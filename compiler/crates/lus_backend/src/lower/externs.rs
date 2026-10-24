@@ -2740,7 +2740,14 @@ impl<'a> Emit<'_, 'a> {
         }
     }
 
-    fn built(&self, _error: BuildError) -> LowerError {
+    fn built(&self, error: BuildError) -> LowerError {
+        // A copy of an array nested past the one limit of nesting is a limit
+        // of the compiler (LUS9002).
+        if error == BuildError::ArrayTooDeep {
+            return LowerError::TooDeep {
+                origin: self.origin,
+            };
+        }
         self.internal("the runtime IR refused an instruction of an extern")
     }
 
