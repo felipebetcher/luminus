@@ -1372,7 +1372,9 @@ f = function (k: u64, small: Lt(nat(k), 10)) -> Type {
 ```
 
 the proof that `add_exact` leaves out is decided from `small`, so the former
-is over `k` and `small`. A hole that fails there is the error of that hole.
+is over `k` and `small`. Inside the `type` a fact of a local that is a
+parameter is read through the parameter. A hole that fails there is the error
+of that hole.
 
 Each parameter is a *parameter* (the same variable in every constructor's
 result) or an *index* (varies). The parameters are a prefix: once one is an
@@ -1701,7 +1703,7 @@ above `v` (section 4.10). With `seen` captured it would give `At(Inner, w)`:
 a token under a view that says nothing of the writes of `v`.
 
 A lambda binds no `self`. Inside a lambda `self` is the innermost enclosing
-`function` or `loop`: in `.Acc(function (lower) { self(n1, lower) })`, in
+`function` or `loop`: in `.Acc(function (lower) { self(n1, _) })`, in
 `acc_below` of the prelude, it is the enclosing function. A lambda's body is
 never in tail position (section 2.14), so where the innermost one is a
 `loop`, `self` inside the lambda is an error (LUS5002), and the message says
@@ -2144,7 +2146,9 @@ or a `loop` (LUS5001). A `loop` ends the same way, or says `unbounded`
 **Fuel.** Recursion on a measure is built from that, in the prelude and
 not in the core. `Acc(Lt, n)` says that every chain `n > m1 > m2 > ...` is
 finite. It has one constructor, whose field gives an `Acc(Lt, m)` for every
-`m` below `n`, and `wf_nat` proves `Acc(Lt, n)` for every `Nat`. A function
+`m` below `n`, and `wf_nat` proves `Acc(Lt, n)` for every `Nat`. Its
+`acc_below` takes the number apart, never the proof, and gives an `Acc` at
+once, so a fuel from a closed number computes at every step. A function
 that takes `fuel: Acc(Lt, m)` and calls itself with `fuel.below(less)`
 recurses structurally on `fuel`. `Acc` has one constructor and only `0`
 fields, so rule 5 of 1.3 lets code that runs take it apart, and nothing of
@@ -3816,9 +3820,13 @@ expression, after the block's own statements, so its equations stay in scope
 where the names it mentions are: `.Some(value = x) { x + 1 }` binds the sum
 inside the branch.
 
-An operator in a type is an error (LUS2016): there is no statement to hoist it
-in front of. Types speak of machine numbers through `nat`, `int` and the
-functions of `Nat` and of `Int`.
+An operator in an erased position is bound in front of a statement of that
+position, a statement of a block there, which is erased too, so nothing of it
+runs: `p: 0 u64 = { t: u64 = a ^ b; t ^ 1 };`. Where no such statement stands,
+in a type, an erased argument or the erased value of a binding, it is an error
+(LUS2016): a binding in front of a statement that runs would run. Types speak
+of machine numbers through `nat`, `int` and the functions of `Nat` and of
+`Int`.
 
 ### 2.13 Tuple types
 
@@ -9850,7 +9858,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern`, or what it is when it is not a declared type: a function type, `Type`. |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
-| LUS2016 | an operator cannot be used here | The reason: a type or an erased argument has no statement to put the operator in front of. A type speaks of numbers through `nat`, `int` and the functions of `Nat` and of `Int`. |
+| LUS2016 | an operator cannot be used here | The reason: an erased position with no statement of its own to put the operator in front of, such as a type or an erased argument. A type speaks of numbers through `nat`, `int` and the functions of `Nat` and of `Int`. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `0 Type`, `tracked Type`, `1 Type` or `* Type`. |
 | LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `* Heap` and `1 Heap` do not fit, `tracked Heap`, `* u64` and `0 Nat` say nothing, `tracked u64` says "write `0 u64`", `Option(0 Thread(R))` stands inside a larger type. So are `1 function` and `* function`, `0 function` on a function that its result erases already, a binder of a type known to be used once in a `0 function` that does not write `0`, `0` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `const` on a value form, on a term of class `0`, a proof or a `Nat`, or inside `const`, `0` on a key, the type `const T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `const U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `const T` on a key and at the head of a result stands on a type of any class: `-> const Unit` is no error (section 2.15). |
 | LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: * Type` given a type that is not `*`, a `T: 1 Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `1` whose type at the call is not in the program: "`x` is written `1`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). |

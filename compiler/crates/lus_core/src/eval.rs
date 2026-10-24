@@ -1549,7 +1549,7 @@ fn builtin_call(
         };
         return Ok(Some(Value::Integer(ty, low)));
     }
-    if builtins.nat_of_u64 == Some(id) || builtins.int_of == Some(id) {
+    if builtins.nat_of == Some(id) || builtins.int_of == Some(id) {
         let Some(last) = args.last() else {
             return Ok(None);
         };
@@ -1558,7 +1558,7 @@ fn builtin_call(
             return Ok(None);
         };
         let (negative, magnitude) = ty.number_of(bits);
-        if builtins.nat_of_u64 == Some(id) {
+        if builtins.nat_of == Some(id) {
             return Ok(match ty.sign {
                 crate::integer::Sign::Unsigned => Some(Value::Nat(BigUint::from(magnitude))),
                 crate::integer::Sign::Signed => None,

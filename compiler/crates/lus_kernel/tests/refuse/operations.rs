@@ -132,7 +132,7 @@ impl World {
         builtins.pow2 = Some(pow2);
         builtins.bitwise = Some(bitwise);
         builtins.int_diff = Some(int_diff);
-        builtins.nat_of_u64 = Some(nat_of);
+        builtins.nat_of = Some(nat_of);
         builtins.int_of = Some(int_of);
         World {
             m,
