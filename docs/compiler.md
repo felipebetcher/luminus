@@ -767,8 +767,6 @@ a rule of the language.
   statement reads; a value written inside a block to an outer local that is
   not a name or a literal; a change that leaves a block with a type that
   names a local of the block;
-- a `type` in a block whose terms, once its holes are decided, still name
-  a local of the scope directly where the former has a parameter for it;
 - a request for a token whose address is a `match` on a scrutinee that
   names an unknown the statement has not solved where the request is asked,
   or that holds a function whose body binds a value and that no local in

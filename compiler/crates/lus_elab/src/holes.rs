@@ -3386,9 +3386,9 @@ impl Decide<'_> {
         scope: &Scope,
     ) -> Result<Vec<(TermId, Value)>, CoreError> {
         let builtins = *cx.signature().builtins();
-        let (Some(nat_inj), Some(nat_of_u64), Some(not), Some(nat), Some(eq)) = (
+        let (Some(nat_inj), Some(nat_of), Some(not), Some(nat), Some(eq)) = (
             builtins.nat_inj,
-            builtins.nat_of_u64,
+            builtins.nat_of,
             builtins.not,
             builtins.nat,
             builtins.eq,
@@ -3416,7 +3416,7 @@ impl Decide<'_> {
             // keys it takes and the type of the value, and what says two
             // integers of one value are one, with the keys it takes.
             let (names, keys, inj, inj_keys) = match unsigned(cx, &of)? {
-                Some(keys) => ((nat_of_u64, nat, eq), keys.clone(), nat_inj, keys),
+                Some(keys) => ((nat_of, nat, eq), keys.clone(), nat_inj, keys),
                 None => match signed(cx, &of)? {
                     Some(found) => (
                         (found.int_of, found.int, eq),
@@ -3472,12 +3472,9 @@ impl Decide<'_> {
         scope: &Scope,
     ) -> Result<Vec<(TermId, Value)>, CoreError> {
         let builtins = *cx.signature().builtins();
-        let (Some(cong), Some(nat_of_u64), Some(nat), Some(eq)) = (
-            builtins.cong,
-            builtins.nat_of_u64,
-            builtins.nat,
-            builtins.eq,
-        ) else {
+        let (Some(cong), Some(nat_of), Some(nat), Some(eq)) =
+            (builtins.cong, builtins.nat_of, builtins.nat, builtins.eq)
+        else {
             return Ok(Vec::new());
         };
         // As the facts of the numbers that differ, each stands under the
@@ -3502,7 +3499,7 @@ impl Decide<'_> {
                 continue;
             }
             let (names, keys) = match unsigned(cx, &of)? {
-                Some(keys) => ((nat_of_u64, nat, eq), keys),
+                Some(keys) => ((nat_of, nat, eq), keys),
                 None => match signed(cx, &of)? {
                     Some(found) => ((found.int_of, found.int, eq), vec![found.sign, found.width]),
                     None => continue,
@@ -5094,16 +5091,14 @@ fn numbers_equal(
     depth: Lvl,
     sides: (&Value, &Value),
 ) -> Result<TermId, CoreError> {
-    let (nat_of_u64, nat, eq) = names;
+    let (nat_of, nat, eq) = names;
     let (left, right) = sides;
     let number = |cx: &mut Cx, value: &Value| -> Result<TermId, CoreError> {
         let written = quote(cx, depth, value, QuoteMode::Folded)?;
         let mut given = key_terms(cx, keys);
         given.push(written);
         let args = cx.store_mut().add_terms(&given);
-        let head = cx
-            .store_mut()
-            .add(Term::Global(nat_of_u64), Origin::CHECKER);
+        let head = cx.store_mut().add(Term::Global(nat_of), Origin::CHECKER);
         Ok(cx.store_mut().add(Term::App(head, args), Origin::CHECKER))
     };
     let a = number(cx, left)?;

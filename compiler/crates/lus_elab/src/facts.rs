@@ -14,6 +14,7 @@
 use lus_core::class::Class4;
 use lus_core::ids::Mark;
 use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::signature::Builtins;
 use lus_core::strict::variables_named;
 use lus_core::value::{Head, Value};
@@ -43,11 +44,12 @@ enum Fact {
 impl Fact {
     /// The name of the function, as a message names what took a token.
     fn name(self) -> &'static str {
-        match self {
-            Fact::Placed => "placed",
-            Fact::Bounded => "bounded",
-            Fact::BelowFrozen => "below_frozen",
-        }
+        let known = match self {
+            Fact::Placed => Known::MemoryPlaced,
+            Fact::Bounded => Known::MemoryBounded,
+            Fact::BelowFrozen => Known::MemoryBelowFrozen,
+        };
+        known.name()
     }
 
     /// What each fact of the result speaks of, after the token.
@@ -608,12 +610,14 @@ pub enum PairFact {
 }
 
 impl PairFact {
+    /// The name of the function, as a message names what took a token.
     fn name(self) -> &'static str {
-        match self {
-            PairFact::Apart => "apart",
-            PairFact::Agree => "agree",
-            PairFact::ApartRanges => "apart_ranges",
-        }
+        let known = match self {
+            PairFact::Apart => Known::MemoryApart,
+            PairFact::Agree => Known::MemoryAgree,
+            PairFact::ApartRanges => Known::MemoryApartRanges,
+        };
+        known.name()
     }
 
     fn function(self, builtins: &Builtins) -> Option<GlobalId> {

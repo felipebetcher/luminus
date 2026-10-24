@@ -188,7 +188,7 @@ impl Fixture {
         builtins.signed = Some(signed);
         builtins.width = Some(width);
         builtins.widths = widths.map(Some);
-        builtins.nat_of_u64 = Some(nat_of);
+        builtins.nat_of = Some(nat_of);
         builtins.int_of = Some(int_of);
         builtins.mul = Some(mul);
         builtins.div = Some(div);
