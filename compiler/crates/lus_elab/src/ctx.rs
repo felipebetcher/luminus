@@ -2816,7 +2816,7 @@ impl<'s> Ctx<'s> {
     /// A hypothesis it needs may itself hold a hole, the `_` of a fact
     /// stated some lines before: that one is decided first, by the same
     /// rule, and the hole is tried again.
-    fn decide_hole_here(&mut self, meta: MetaId) -> Elab<bool> {
+    pub(crate) fn decide_hole_here(&mut self, meta: MetaId) -> Elab<bool> {
         self.decide_hole_within(meta, 0)
     }
 

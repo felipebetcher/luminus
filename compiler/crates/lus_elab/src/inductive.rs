@@ -22,14 +22,14 @@ use std::collections::BTreeSet;
 
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{Class, CtorId, GlobalId, LevelId, Lvl, Mark, Name, Origin};
+use lus_core::ids::{Class, CtorId, GlobalId, LevelId, Lvl, Mark, MetaId, Name, Origin};
 use lus_core::ids::{TelescopeId, TermId, TypeConId};
 use lus_core::library::Found;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl, Visible};
 use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Unfold, Written};
 use lus_core::value::{Args, Env, Value};
-use lus_core::zonk::zonk;
+use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
@@ -105,10 +105,83 @@ pub fn infer_type_def_of_class(
     // Everything a `type` holds is a type, so all of it stands in an erased
     // position (`lang.md` 2.3).
     let was = ctx.set_position(Position::Erased);
-    let made = type_def(ctx, (expr, id), &data, outer, class);
+    let made = with_what_holes_read(ctx, (expr, id), &data, outer, class);
     ctx.set_position(was);
     ctx.truncate_locals(outer);
     made
+}
+
+/// What one reading of a `type` made: the former, or the locals of the scope
+/// that the solutions of its holes read and that are no parameter of it yet.
+enum Former {
+    Done(TermId, Value),
+    Reads(Vec<Lvl>),
+}
+
+/// How a reading of a `type` takes the names of the scope it mentions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    /// As parameters of the former: the reading that makes it.
+    Closed,
+    /// Each parameter defined as the name it stands for. Its holes are then
+    /// decided with the hypotheses of the scope about those names, and their
+    /// solutions say which other locals the former has to take.
+    Open,
+}
+
+/// A `type` read with what its holes read among its parameters.
+///
+/// A hole of a `type` in a block is decided at the end of the `type`, and
+/// each local of the scope that its solution reads is a parameter too
+/// (`lang.md` 2.4). A parameter stands for a name of the scope, and a fact
+/// of the scope speaks of the name: so where the first reading leaves a hole
+/// that fails or reads the scope, the `type` is read with each parameter
+/// defined as its name, and its holes say there what they read. The former
+/// is then made again with those as parameters, from where it began.
+fn with_what_holes_read(
+    ctx: &mut Ctx,
+    (expr, id): (ExprId, TypeDefId),
+    data: &TypeDefData,
+    outer: usize,
+    class: Option<Class>,
+) -> Elab<(TermId, Value)> {
+    let mut extra: Vec<Lvl> = Vec::new();
+    let mut opened = false;
+    loop {
+        let checkpoint = ctx.checkpoint();
+        let made = type_def(ctx, (expr, id), data, outer, class, (&extra, Taken::Closed));
+        let reads = match made {
+            Ok(Former::Done(term, value)) => return Ok((term, value)),
+            Ok(Former::Reads(more)) => more,
+            Err(ElabError::Hole(_)) if !opened && outer > 0 => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        ctx.rewind(checkpoint);
+        let mut more = reads;
+        if !opened {
+            opened = true;
+            let checkpoint = ctx.checkpoint();
+            let read = type_def(ctx, (expr, id), data, outer, class, (&extra, Taken::Open));
+            ctx.rewind(checkpoint);
+            if let Ok(Former::Reads(found)) = read {
+                more.extend(found);
+            }
+        }
+        let before = extra.len();
+        for level in more {
+            if !extra.contains(&level) {
+                extra.push(level);
+            }
+        }
+        if extra.len() == before {
+            // Nothing new to take: the reading as it is gives its own error.
+            let made = type_def(ctx, (expr, id), data, outer, class, (&extra, Taken::Closed))?;
+            return match made {
+                Former::Done(term, value) => Ok((term, value)),
+                Former::Reads(_) => Err(escaped(ctx)),
+            };
+        }
+    }
 }
 
 /// The walk for a type definition, with the locals of the caller already noted.
@@ -118,14 +191,16 @@ fn type_def(
     data: &TypeDefData,
     outer: usize,
     class: Option<Class>,
-) -> Elab<(TermId, Value)> {
+    (extra, taken): (&[Lvl], Taken),
+) -> Elab<Former> {
     let origin = ctx.origin_of_expr(expr);
     let level = ctx.fresh_level();
     let base = ctx.depth();
+    let first_site = ctx.hole_sites().len();
     // The names of the scope the `type` mentions are parameters of its
     // former, before the declared ones (`lang.md` 2.4).
-    let captured = captured(ctx, expr, outer)?;
-    let (binders, params) = parameters(ctx, data, &captured)?;
+    let captured = captured(ctx, expr, outer, extra)?;
+    let (binders, params) = parameters(ctx, data, &captured, taken)?;
     // Every value parameter of a type former is erased there, whatever the
     // class of its type (`lang.md` 2.3): one of a type known to be used once
     // is held at `0` in the type of the former, so the former takes nothing
@@ -164,7 +239,7 @@ fn type_def(
         (&binders, &params, &held, all),
         (sort, self_ty, &self_value, level),
         (outer, base, &captured),
-        class,
+        (class, first_site, taken),
     );
     // A `type` declares its type with its parameters, so one that failed
     // after them keeps that type, with no body and no constructor, and what
@@ -189,8 +264,8 @@ fn type_body(
     (binders, params, held, all): (&[Binder], &[Param], &[Binder], TelescopeId),
     (sort, self_ty, self_value, level): (TermId, TermId, &Value, LevelId),
     (outer, base, captured): (usize, Lvl, &[Captured]),
-    class: Option<Class>,
-) -> Elab<(TermId, Value)> {
+    (class, first_site, taken): (Option<Class>, usize, Taken),
+) -> Elab<Former> {
     let count = u32::try_from(captured.len()).unwrap_or(u32::MAX);
     // A `type` that names itself, by `Self` or by its label, has a self name
     // (`lang.md` 2.1).
@@ -232,8 +307,20 @@ fn type_body(
     // that is the context the core keeps its fields under, so the answer comes
     // before any constructor is read.
     let kept = parameter_count(ctx, data, params, binders);
-    for param in params.iter().take(kept) {
-        ctx.push_bound(param.sym, param.name, param.ty.clone(), Some(param.mark));
+    for (at, param) in params.iter().take(kept).enumerate() {
+        match captured.get(at) {
+            Some(one) if taken == Taken::Open => {
+                ctx.push_defined(
+                    param.sym,
+                    param.name,
+                    param.ty.clone(),
+                    Value::var(one.level),
+                );
+            }
+            _ => {
+                ctx.push_bound(param.sym, param.name, param.ty.clone(), Some(param.mark));
+            }
+        }
     }
     let type_con = declare(ctx, binders, kept, level, name, class);
     let kept_params = params.get(..kept).unwrap_or(params);
@@ -258,6 +345,19 @@ fn type_body(
         made.push(constructor(ctx, ctor, kept_params, binders, global, level)?);
     }
     if base.0 > 0 {
+        // The holes of the `type` are decided here, at its end, with the
+        // hypotheses in scope: the former is closed, so what they read has to
+        // be known before it is made (`lang.md` 2.4 and 3.1, "When").
+        let holes: Vec<MetaId> = ctx
+            .hole_sites()
+            .get(first_site..)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|site| site.meta)
+            .collect();
+        for hole in holes {
+            ctx.decide_hole_here(hole)?;
+        }
         // An unknown is a function of every name in scope, those around the
         // `type` among them, and only its solution says which it reads. So
         // what the checker solved goes in before the constructors are kept
@@ -273,6 +373,10 @@ fn type_body(
             for arg in &mut ctor.args {
                 *arg = zonk(ctx.cx_mut(), inner, *arg)?;
             }
+        }
+        let reads = read_outside(ctx, (self_ty, sort), &made, (base, captured))?;
+        if !reads.is_empty() || taken == Taken::Open {
+            return Ok(Former::Reads(reads));
         }
         escaping(ctx, self_ty, sort, &made, kept)?;
     }
@@ -311,9 +415,10 @@ fn type_body(
         },
     );
     if captured.is_empty() {
-        return Ok((body, self_value.clone()));
+        return Ok(Former::Done(body, self_value.clone()));
     }
-    applied_to_scope(ctx, type_con, held, sort, captured, origin)
+    let (term, value) = applied_to_scope(ctx, type_con, held, sort, captured, origin)?;
+    Ok(Former::Done(term, value))
 }
 
 /// LUS2037: a field of a constructor has the name of a parameter of its
@@ -347,6 +452,7 @@ fn parameters(
     ctx: &mut Ctx,
     data: &TypeDefData,
     captured: &[Captured],
+    taken: Taken,
 ) -> Elab<(Vec<Binder>, Vec<Param>)> {
     let written = ctx.binders(data.params);
     let size = written.len().saturating_add(captured.len());
@@ -359,7 +465,10 @@ fn parameters(
     for (at, one) in captured.iter().enumerate() {
         let ty = over_parameters(ctx, &one.ty, captured.get(..at).unwrap_or(&[]), base)?;
         let term = ctx.quote(&ty)?;
-        let level = ctx.push_bound(one.sym, one.name, ty.clone(), Some(Mark::Erased));
+        let level = match taken {
+            Taken::Closed => ctx.push_bound(one.sym, one.name, ty.clone(), Some(Mark::Erased)),
+            Taken::Open => ctx.push_defined(one.sym, one.name, ty.clone(), Value::var(one.level)),
+        };
         params.push(Param {
             sym: one.sym,
             name: one.name,
@@ -861,7 +970,7 @@ struct Captured {
 /// parameter or a field hides adds a parameter nothing reads, which changes
 /// no type. The types of what is taken are read on the core, since they hold
 /// what the checker found too.
-fn captured(ctx: &mut Ctx, expr: ExprId, outer: usize) -> Elab<Vec<Captured>> {
+fn captured(ctx: &mut Ctx, expr: ExprId, outer: usize, extra: &[Lvl]) -> Elab<Vec<Captured>> {
     if outer == 0 {
         return Ok(Vec::new());
     }
@@ -887,6 +996,19 @@ fn captured(ctx: &mut Ctx, expr: ExprId, outer: usize) -> Elab<Vec<Captured>> {
             levels.insert(local.level);
         }
     }
+    let written = with_their_types(ctx, levels, outer)?;
+    // What the solutions of its holes read comes after what the text names,
+    // in the order of the scope too (`lang.md` 2.4).
+    let read = with_their_types(ctx, extra.iter().copied().collect(), outer)?;
+    Ok(written
+        .iter()
+        .chain(read.difference(&written))
+        .filter_map(|level| binder_at(ctx, *level, outer))
+        .collect())
+}
+
+/// The levels, and those that their types mention, at any depth.
+fn with_their_types(ctx: &mut Ctx, mut levels: BTreeSet<Lvl>, outer: usize) -> Elab<BTreeSet<Lvl>> {
     let mut todo: Vec<Lvl> = levels.iter().copied().collect();
     while let Some(level) = todo.pop() {
         let Some(local) = binder_at(ctx, level, outer) else {
@@ -899,10 +1021,7 @@ fn captured(ctx: &mut Ctx, expr: ExprId, outer: usize) -> Elab<Vec<Captured>> {
             }
         }
     }
-    Ok(levels
-        .into_iter()
-        .filter_map(|level| binder_at(ctx, level, outer))
-        .collect())
+    Ok(levels)
 }
 
 /// The binder of the scope at a level, among the first `outer` locals.
@@ -1068,11 +1187,51 @@ fn escaping(
     if !out_of_scope {
         return Ok(());
     }
-    let loc = ctx.definition_loc();
-    Err(ElabError::not_built_yet(
-        loc,
+    Err(escaped(ctx))
+}
+
+/// The locals of the scope around a `type`, below `base`, that its
+/// parameters, its fields or the indices of its results mention once its
+/// holes are decided. An unknown left open is the error of an unknown
+/// (`lang.md` 3.1): nothing says what it reads.
+fn read_outside(
+    ctx: &mut Ctx,
+    (self_ty, sort): (TermId, TermId),
+    made: &[Made],
+    (base, captured): (Lvl, &[Captured]),
+) -> Elab<Vec<Lvl>> {
+    let depth = ctx.depth();
+    let mut terms = vec![(zonk(ctx.cx_mut(), base, self_ty)?, base)];
+    for ctor in made {
+        let fields = ctx.add(
+            Term::Pi(ctor.fields, sort, PiClass::Computed),
+            Origin::CHECKER,
+        );
+        terms.push((fields, depth));
+        let inner = Lvl(depth.0.saturating_add(ctor.field_count));
+        terms.extend(ctor.args.iter().map(|arg| (*arg, inner)));
+    }
+    let mut found = BTreeSet::new();
+    for (term, at) in terms {
+        if let Some(unknown) = has_unsolved_meta(ctx.cx(), term) {
+            return Err(ElabError::Unsolved(unknown));
+        }
+        found.extend(
+            free_levels(ctx, term, at)
+                .into_iter()
+                .filter(|level| level.0 < base.0 && captured.iter().all(|one| one.level != *level)),
+        );
+    }
+    Ok(found.into_iter().collect())
+}
+
+/// LUS9001 for a `type` whose terms mention the scope in a way no parameter
+/// can stand for.
+fn escaped(ctx: &Ctx) -> ElabError {
+    ElabError::not_built_yet(
+        ctx.definition_loc(),
         "a `type` that mentions a name bound outside it",
-    ))
+    )
 }
 
 /// True when a term has a free variable that reaches past `depth`. The term is

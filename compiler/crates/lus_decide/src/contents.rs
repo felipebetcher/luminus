@@ -427,6 +427,19 @@ pub struct Normal {
     /// The first read over a write whose two indices 3.1 decided neither equal
     /// nor apart: the index written and the index read.
     pub undecided: Option<(Value, Value)>,
+    /// The first read that no step took and that does not compute.
+    pub blocked: Option<Box<Blocked>>,
+}
+
+/// Why a read `content_at(c, j)` took no step (`lang.md` 3.1).
+#[derive(Clone, Debug)]
+pub enum Blocked {
+    /// The step at the head of `c` asks a condition that 3.1 did not prove:
+    /// the lemma and the condition.
+    Condition(Lemma, Value),
+    /// `c` has no head a step reads, and no hypothesis gives it one: a
+    /// binder, a path, or a value stuck on one.
+    List(Value),
 }
 
 /// What [`normalize`] gathers on its way.
@@ -434,6 +447,10 @@ pub struct Normal {
 struct Gathered {
     steps: Vec<Step>,
     undecided: Option<(Value, Value)>,
+    blocked: Option<Box<Blocked>>,
+    /// Why the read being stepped took no step, until it is known whether it
+    /// computes.
+    asked: Option<Blocked>,
 }
 
 /// Where a subterm stands, which says which steps may fire at its head.
@@ -473,6 +490,7 @@ fn normalize_at(
         term: normal,
         steps: gathered.steps,
         undecided: gathered.undecided,
+        blocked: gathered.blocked,
     })
 }
 
@@ -649,11 +667,17 @@ impl Run<'_, '_> {
                 let [t, content, index] = args else {
                     return Ok(None);
                 };
+                self.gathered.asked = None;
                 if let Some(found) = self.read_step(current, t, content, index, path)? {
                     return Ok(Some(found));
                 }
+                let asked = self.gathered.asked.take();
                 let ty = self.content_ty(t)?;
-                self.computation(current, path, ty)
+                let computed = self.computation(current, path, ty)?;
+                if computed.is_none() && self.gathered.blocked.is_none() {
+                    self.gathered.blocked = asked.map(Box::new);
+                }
+                Ok(computed)
             }
             Callee::Global(id) if id == n.length => {
                 let [_, list] = args else {
@@ -675,6 +699,13 @@ impl Run<'_, '_> {
         }
     }
 
+    /// A step whose condition 3.1 did not prove takes no step, and the read
+    /// says why.
+    fn unproved(&mut self, lemma: Lemma, condition: Value) -> Option<Value> {
+        self.gathered.asked = Some(Blocked::Condition(lemma, condition));
+        None
+    }
+
     /// `content_at(content, j)` by the head of `content`.
     fn read_step(
         &mut self,
@@ -686,7 +717,11 @@ impl Run<'_, '_> {
     ) -> Result<Option<Value>, CoreError> {
         let n = *self.scope.names;
         let content_ty = self.content_ty(t)?;
-        let Some((Callee::Global(id), inner)) = parts(self.cx, content, 0)? else {
+        let Some((head, inner)) = parts(self.cx, content, 0)? else {
+            self.gathered.asked = Some(Blocked::List(content.clone()));
+            return Ok(None);
+        };
+        let Callee::Global(id) = head else {
             return Ok(None);
         };
         if id == n.update {
@@ -717,7 +752,7 @@ impl Run<'_, '_> {
             let length = self.length_of(c, t)?;
             let in_range = self.lt(k, &length)?;
             let Some(range_proof) = self.decide(&in_range)? else {
-                return Ok(None);
+                return Ok(self.unproved(Lemma::ContentAtUpdateSame, in_range));
             };
             let at_k = self.lemma(Lemma::ContentAtUpdateSame, &[t, c, k, w], &[range_proof])?;
             let mut sides = vec![Side {
@@ -784,7 +819,7 @@ impl Run<'_, '_> {
                     instance,
                 );
             }
-            return Ok(None);
+            return Ok(self.unproved(Lemma::ContentAtAppendLeft, left));
         }
         if id == n.replicate {
             let [_, count, item] = inner.as_slice() else {
@@ -792,7 +827,7 @@ impl Run<'_, '_> {
             };
             let in_range = self.lt(index, count)?;
             let Some(proof) = self.decide(&in_range)? else {
-                return Ok(None);
+                return Ok(self.unproved(Lemma::ContentAtReplicate, in_range));
             };
             let instance = self.lemma(
                 Lemma::ContentAtReplicate,
@@ -819,7 +854,7 @@ impl Run<'_, '_> {
             let length = self.value(Term::Global(n.length), &[t.clone(), items.clone()])?;
             let in_bounds = self.lt(index, &length)?;
             let Some(proof) = self.decide(&in_bounds)? else {
-                return Ok(None);
+                return Ok(self.unproved(Lemma::ContentAtContents, in_bounds));
             };
             let instance = self.lemma(Lemma::ContentAtContents, &[t, items, index], &[proof])?;
             let sides = vec![Side {
@@ -841,7 +876,7 @@ impl Run<'_, '_> {
             };
             let in_range = self.lt(index, count)?;
             let Some(proof) = self.decide(&in_range)? else {
-                return Ok(None);
+                return Ok(self.unproved(Lemma::ContentAtTake, in_range));
             };
             let instance = self.lemma(Lemma::ContentAtTake, &[t, c, count, index], &[proof])?;
             let sides = vec![Side {

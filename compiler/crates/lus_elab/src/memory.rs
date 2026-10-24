@@ -23,6 +23,7 @@ use lus_core::term::{
     Binder, BranchData, CELL_ACCESS, CELL_AT, CELL_FRAME, Form, LetData, MatchData, Term, Written,
 };
 use lus_core::value::{Elim, FormValue, Head, Lazy, Value};
+use lus_decide::contents::{Blocked, Normal};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
@@ -1275,16 +1276,6 @@ type Then<'a, T> = &'a mut dyn FnMut(&mut Ctx, T) -> Elab<TermId>;
 /// an address is computed.
 type Front<'a> = Option<&'a Value>;
 
-/// LUS9001 for a read that no statement binds.
-fn no_statement(ctx: &Ctx, origin: Origin, text: &str) -> ElabError {
-    ElabError::not_built_yet(
-        ctx.loc(origin),
-        &format!(
-            "a read of `{text}` through its address where no statement stands in front of it: keep the value in a variable first"
-        ),
-    )
-}
-
 /// The place a path names, given to `then`. Each read on the way, of an
 /// address held in memory, is bound in front of what `then` makes.
 fn with_place(
@@ -1576,10 +1567,8 @@ fn materialized(
         return then(ctx, place);
     }
     let Some(expected) = front else {
-        return Err(ElabError::not_built_yet(
-            ctx.loc(origin),
-            "the address of an element where no statement stands in front of it",
-        ));
+        let place = erased_element(ctx, &place, number, origin)?;
+        return then(ctx, place);
     };
     let index = ctx
         .cx()
@@ -1627,6 +1616,59 @@ fn materialized(
             )
         },
     )
+}
+
+/// The address of an element where nothing binds a call of `index`: in an
+/// erased position, `buf[i].ref` in a type. It is `at_cell(at, nat(i))`,
+/// the name a cut gives the cell (`lang.md` 2.10), so a token is found at it
+/// as at any cell. The bound `x[i].ref` owes is decided here (`lang.md`
+/// 3.1); `at_cell` takes no proof, so the term keeps none. In code a
+/// statement binds `index` in front (`lang.md` 2.7), so code never gets
+/// here.
+fn erased_element(ctx: &mut Ctx, place: &Place, number: TermId, origin: Origin) -> Elab<Place> {
+    if ctx.position() != Position::Erased {
+        return Err(ElabError::Core(CoreError::Malformed));
+    }
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(at_cell), Some(lt)) = (builtins.at_cell, builtins.lt) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let Some(array) = pointee(ctx, &place.at_ty)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let Value::Array(parts) = ctx.force(&array)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let word = index_type(ctx)?;
+    let index = ctx.eval(number)?;
+    let Some(index) = lus_core::integer::nat_of(ctx.cx(), &word, &index, 0)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let goal = applied(ctx, lt, vec![index.clone(), parts.1.clone()])?;
+    match ctx.ask(&goal, origin)? {
+        Asked::Proved(_) => {}
+        Asked::Waits(_) => {
+            ctx.hole(&goal, origin)?;
+        }
+        Asked::Refuted(error) => {
+            let loc = ctx.loc(origin);
+            return Err(ElabError::of(crate::holes::diagnostic(loc, &error)));
+        }
+    }
+    let at = ctx.eval(place.at)?;
+    let made = applied(
+        ctx,
+        at_cell,
+        vec![parts.0.clone(), parts.1.clone(), at, index],
+    )?;
+    Ok(Place {
+        at: ctx.quote(&made)?,
+        at_ty: ref_of(ctx, place.cell.clone())?,
+        cell: place.cell.clone(),
+        index: None,
+        text: place.text.clone(),
+        of_field: false,
+    })
 }
 
 /// The element of an array inside a top-level address at a closed index
@@ -1816,8 +1858,13 @@ fn with_read(
     front: Front<'_>,
     then: Then<'_, (Lvl, Value)>,
 ) -> Elab<TermId> {
+    // Where nothing is bound, a path only computes an address. In an erased
+    // position it goes through no `Ref` held in memory (`lang.md` 2.10).
     let Some(expected) = front else {
-        return Err(no_statement(ctx, origin, &place.text));
+        return Err(match ctx.position() {
+            Position::Erased => through_an_address(ctx.loc(origin), place.text),
+            _ => unbound_read(),
+        });
     };
     let builtins = *ctx.cx().signature().builtins();
     let copies = crate::roles::class_here(ctx, &place.cell)? == Class4::Many;
@@ -2103,8 +2150,15 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
         let proof = Value::Ctor(full_of, Rc::from(vec![cell, value, filled]));
         return ctx.unify(origin, &proof, &unknown);
     }
+    let content = match ctx.force(&goal)? {
+        Value::TypeCon(_, args) => match args.as_ref() {
+            [_, content] => Some(content.clone()),
+            _ => None,
+        },
+        _ => None,
+    };
     let names = lus_decide::contents::ContentNames::from_builtins(ctx.cx().signature().builtins());
-    let (found, limit, failed) = match names {
+    let (found, limit, failed, reached) = match names {
         Some(names) => {
             let mut facts = hypotheses_in_scope(ctx)?;
             facts.extend(length_of_cells(ctx, made, origin)?);
@@ -2115,9 +2169,17 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
                     .made_by(crate::holes::made_hypotheses);
             let found = lus_decide::full::decide(cx, &mut scope, &goal)?;
             let failed = scope.failed_side().map(<[(Value, Value, bool)]>::to_vec);
-            (found, scope.limit().map(<[(Value, Value)]>::to_vec), failed)
+            // Where the steps of the contents stop, which the error names.
+            let reached = match (&found, &content) {
+                (None, Some(content)) => {
+                    Some(lus_decide::contents::normalize(cx, &mut scope, content)?)
+                }
+                _ => None,
+            };
+            let limit = scope.limit().map(<[(Value, Value)]>::to_vec);
+            (found, limit, failed, reached)
         }
-        None => (None, None, None),
+        None => (None, None, None, None),
     };
     if let Some(found) = found {
         let filled = filled_proof(ctx, &found.ty, &found.value, text, origin)?;
@@ -2144,13 +2206,15 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
     let loc = ctx.loc(origin);
     let empty = match made.argument(ctx, "content") {
         Some((content, _)) => is_uninit(ctx, &content)?,
-        // At an index, the content is the one of the cell there.
-        None => match ctx.force(&goal)? {
-            Value::TypeCon(_, args) => match args.as_ref() {
-                [_, content] => is_uninit(ctx, content)?,
-                _ => false,
-            },
-            _ => false,
+        // At an index, the content is the one of the cell there, as far as
+        // the steps take it.
+        None => match reached
+            .as_ref()
+            .map(|normal| &normal.term)
+            .or(content.as_ref())
+        {
+            Some(content) => is_uninit(ctx, content)?,
+            None => false,
         },
     };
     // The access that answered says where it was emptied.
@@ -2165,21 +2229,39 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             .find(|(moved, _)| *moved == level)
             .map(|(_, at)| crate::hypotheses::line_of(ctx, *at))
     });
-    let side = match ctx.force(&goal)? {
-        Value::TypeCon(_, args) => match args.as_ref() {
-            [_, content] => side_not_full_by_case(ctx, content)?,
-            _ => None,
-        },
+    let side = match &content {
+        Some(content) => side_not_full_by_case(ctx, content)?,
+        None => None,
+    };
+    let stuck = match (&side, &reached) {
+        (None, Some(reached)) => stuck_content(ctx, reached)?,
         _ => None,
     };
-    let message = match (empty, since, &side) {
-        (_, Some(line), _) => format!("`{text}` is uninit since line {line}, where it was moved"),
-        (_, None, Some(side)) => format!(
+    let message = match (empty, since, &side, &stuck) {
+        (_, Some(line), _, _) => {
+            format!("`{text}` is uninit since line {line}, where it was moved")
+        }
+        (_, None, Some(side), _) => format!(
             "`{text}` is not known to be full where `{}` is `{}`: the content there is `{}`",
             side.scrutinee, side.case, side.content
         ),
-        (true, None, None) => format!("`{text}` is uninit: nothing was written to it"),
-        (false, None, None) => format!("`{text}` is not known to be full"),
+        (_, None, None, Some(StuckContent::On { content, on })) => format!(
+            "`{text}` is not known to be full: its content `{content}` is stuck on `{on}`, which no step of the contents reads"
+        ),
+        (
+            _,
+            None,
+            None,
+            Some(StuckContent::Condition {
+                content,
+                lemma,
+                condition,
+            }),
+        ) => format!(
+            "`{text}` is not known to be full: its content `{content}` takes the step `{lemma}` only where `{condition}`, which is not proved"
+        ),
+        (true, None, None, None) => format!("`{text}` is uninit: nothing was written to it"),
+        (false, None, None, None) => format!("`{text}` is not known to be full"),
     };
     let mut diagnostic =
         Diagnostic::new(codes::CELL_NOT_FULL, loc, message).with_data("path", Data::str(text));
@@ -2188,6 +2270,24 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             .with_data("stuck_on", Data::str(side.scrutinee))
             .with_data("case", Data::str(side.case))
             .with_data("content", Data::str(side.content));
+    }
+    match stuck {
+        Some(StuckContent::On { content, on }) => {
+            diagnostic = diagnostic
+                .with_data("stuck_on", Data::str(on))
+                .with_data("content", Data::str(content));
+        }
+        Some(StuckContent::Condition {
+            content,
+            lemma,
+            condition,
+        }) => {
+            diagnostic = diagnostic
+                .with_data("step", Data::str(lemma))
+                .with_data("condition", Data::str(condition))
+                .with_data("content", Data::str(content));
+        }
+        None => {}
     }
     Err(ElabError::of(diagnostic))
 }
@@ -2405,11 +2505,18 @@ struct SideNotFull {
 /// The read asks `Full` of the content under each case, and that case is
 /// where the goal fails: LUS4005 says what the content is stuck on
 /// (`lang.md` 8).
+///
+/// The content is read as it is written. A call of a definition, as
+/// `content_at(cells, i)`, unfolds to a `match` on its argument too, but no
+/// split made that `match`, and its cases are no sides of the read: the
+/// `.Nil` case of `cells` is one the length of the array may exclude.
 fn side_not_full_by_case(ctx: &mut Ctx, content: &Value) -> Elab<Option<SideNotFull>> {
     let Some(init) = ctx.cx().signature().builtins().init else {
         return Ok(None);
     };
-    let Value::Rigid(Head::Var(level), spine) = ctx.force(content)? else {
+    let written =
+        lus_core::eval::force_at_with(ctx.cx(), content.clone(), 0, lus_core::eval::Unfolding::No)?;
+    let Value::Rigid(Head::Var(level), spine) = written else {
         return Ok(None);
     };
     let [Elim::Match(id, env)] = spine.as_slice() else {
@@ -2455,6 +2562,50 @@ fn side_not_full_by_case(ctx: &mut Ctx, content: &Value) -> Elab<Option<SideNotF
         }));
     }
     Ok(None)
+}
+
+/// Why the steps of the contents took a read no further (`lang.md` 3.1),
+/// which the row of LUS4005 asks (`lang.md` 8).
+enum StuckContent {
+    /// The array read has no head a step reads: a binder, a path, or a
+    /// value stuck on one. `content_at(cells, i)` with `cells` a binder.
+    On {
+        /// The read, as far as the steps took it.
+        content: String,
+        /// The array it is stuck on.
+        on: String,
+    },
+    /// The step at the head of the array asks a condition 3.1 did not
+    /// prove: a read of an `append` that is not known to be on either side.
+    Condition {
+        /// The read, as far as the steps took it.
+        content: String,
+        /// The lemma of the step.
+        lemma: &'static str,
+        /// What it asks.
+        condition: String,
+    },
+}
+
+/// What the error says of the first read the steps did not take, when the
+/// content still holds one.
+fn stuck_content(ctx: &mut Ctx, reached: &Normal) -> Elab<Option<StuckContent>> {
+    let Some(blocked) = &reached.blocked else {
+        return Ok(None);
+    };
+    let names = ctx.names();
+    let content = ctx.show(&reached.term, &names);
+    Ok(Some(match blocked.as_ref() {
+        Blocked::List(list) => StuckContent::On {
+            content,
+            on: ctx.show(list, &names),
+        },
+        Blocked::Condition(lemma, condition) => StuckContent::Condition {
+            content,
+            lemma: lemma.name(),
+            condition: ctx.show(condition, &names),
+        },
+    }))
 }
 
 /// LUS4008: a read that split on two indices, and a side of the split
@@ -2667,11 +2818,14 @@ fn facts_of(
     depth: u32,
     facts: &mut Vec<(TermId, Value)>,
 ) -> Elab<()> {
-    let forced = ctx.force(ty)?;
-    if crate::holes::goal_kind(ctx.cx(), &forced, 0).is_some() {
-        facts.push((term, forced));
+    // The type is asked as it is written: `Not` is a definition that gives a
+    // function type, and forced it is no goal form, so `Not(Eq(i, j))` would
+    // not tell a read over a write at `i` that the indices differ.
+    if crate::holes::goal_kind(ctx.cx(), ty, 0).is_some() {
+        facts.push((term, ty.clone()));
         return Ok(());
     }
+    let forced = ctx.force(ty)?;
     if depth >= crate::hypotheses::MAX_FIELDS {
         return Ok(());
     }
@@ -3314,8 +3468,8 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
     if !is_memory(ctx, inner) {
         let text = crate::path::text_of(ctx, inner);
         // A local of the program whose `.ref` is taken is a cell from its
-        // binding. One that is none is held at `0`, or is bound where no
-        // cell is made for it.
+        // binding, whatever binds it (`lang.md` 2.10). One that is none is
+        // held at `0`.
         let in_program = match root_of(ctx, inner) {
             Some((sym, _)) => ctx
                 .lookup_local(sym)
@@ -3324,10 +3478,7 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
             None => false,
         };
         if in_program {
-            return Err(ElabError::not_built_yet(
-                loc,
-                "the address of a local that is bound where no cell is made for it",
-            ));
+            return Err(ElabError::Core(CoreError::Malformed));
         }
         // A top-level definition that is a value in the program is a
         // constant, and `.ref` of it is the address of its value in static
@@ -3358,20 +3509,18 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
 
 /// The address of the place `inner` names, where nothing is bound.
 fn address_of_place(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Value)> {
+    let origin = ctx.origin_of_expr(expr);
     let mut found = None;
     let term = with_place(ctx, inner, None, &mut |ctx, place| {
         // An element at a closed index inside static memory has an address
         // that nothing binds (`lang.md` 2.15).
         let place = match place.index {
-            Some(number) => static_element(ctx, &place, number)?.unwrap_or(place),
+            Some(number) => match static_element(ctx, &place, number)? {
+                Some(place) => place,
+                None => erased_element(ctx, &place, number, origin)?,
+            },
             None => place,
         };
-        if place.index.is_some() {
-            return Err(ElabError::not_built_yet(
-                ctx.expr_loc(expr),
-                "the address of an element where no statement stands in front of it",
-            ));
-        }
         field_has_a_cell(ctx, expr, &place)?;
         found = Some(place.at_ty.clone());
         Ok(place.at)
@@ -3568,7 +3717,7 @@ pub fn read(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
     let origin = ctx.origin_of_expr(expr);
     let text = crate::path::text_of(ctx, expr);
     if ctx.position() != Position::Erased {
-        return Err(no_statement(ctx, origin, &text));
+        return Err(unbound_read());
     }
     if let Some(cell) = cell_of_name(ctx, expr) {
         return erased_content(ctx, &cell, origin).map(Some);
@@ -3578,14 +3727,27 @@ pub fn read(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
     if root_is_a_cell(ctx, expr) {
         return Ok(None);
     }
-    Err(ElabError::of(
+    Err(through_an_address(ctx.expr_loc(expr), text))
+}
+
+/// LUS2011: a path in an erased position that goes through an address,
+/// which says nothing of what its cell holds (`lang.md` 2.10).
+fn through_an_address(loc: Loc, text: String) -> ElabError {
+    ElabError::of(
         Diagnostic::new(
             codes::NO_SUCH_FIELD,
-            ctx.expr_loc(expr),
+            loc,
             format!("`{text}` goes through an address, which says nothing of what its cell holds: in an erased position the content is named through the access"),
         )
         .with_data("name", Data::str(text)),
-    ))
+    )
+}
+
+/// A read through an address in code that no hoist point bound. Every
+/// expression that runs stands under a statement, which binds its reads in
+/// front of it (`lang.md` 2.7 and 2.12), so this is the compiler's own fault.
+fn unbound_read() -> ElabError {
+    ElabError::Core(CoreError::Malformed)
 }
 
 /// Whether a path is fields of a local with an address and nothing else.
@@ -3608,8 +3770,7 @@ pub fn name_read(ctx: &mut Ctx, origin: Origin, level: Lvl) -> Elab<Option<(Term
         return Ok(None);
     };
     if ctx.position() != Position::Erased {
-        let text = ctx.text_of(cell.name);
-        return Err(no_statement(ctx, origin, &text));
+        return Err(unbound_read());
     }
     erased_content(ctx, &cell, origin).map(Some)
 }

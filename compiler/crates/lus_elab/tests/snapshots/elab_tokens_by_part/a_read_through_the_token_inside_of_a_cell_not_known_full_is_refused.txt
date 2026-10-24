@@ -1,6 +1,9 @@
-error[LUS4005]: a read of a cell that is not full: `row.buf[..]` is not known to be full
+error[LUS4005]: a read of a cell that is not full: `row.buf[..]` is not known to be full: its content `content_at(append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit)), nat(index))` takes the step `content_at_append_left` only where `Lt(nat(index), length(held.items))`, which is not proved
   --> main.lus:26:12
    |
 26 |     (got = row.buf[index])
    |            ^^^^^^^^^^^^^^
    = path: row.buf[..]
+   = step: content_at_append_left
+   = condition: Lt(nat(index), length(held.items))
+   = content: content_at(append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit)), nat(index))

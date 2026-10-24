@@ -391,8 +391,8 @@ fn an_unsolved_meta_inside_a_solution_is_found_through_it() {
 
 #[test]
 fn a_zonked_term_means_what_the_term_it_came_from_meant() {
-    // Conversion is not built yet, so the two are compared as the full normal
-    // form each one evaluates to.
+    // The two are compared as the full normal form each one evaluates to,
+    // which shows any difference a solution makes.
     let mut f = Fixture::new();
 
     // ?0 at the top.

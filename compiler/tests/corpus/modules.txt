@@ -352,15 +352,14 @@ module std.memory
   item pub bounded extern after 80
   item pub apart extern after 81
   item le_nat def after 82
-  item mend_whole def after 83
-  item meet_address def after 84
-  item apart_first def after 85
-  item meet_apart def after 86
-  item pub apart_ranges def after 87
-  item pub agree extern after 88
-  item pub below_frozen extern after 89
-  item pub Aligned def after 90
-  item pub placed extern after 91
+  item meet_address def after 83
+  item apart_first def after 84
+  item meet_apart def after 85
+  item pub apart_ranges def after 86
+  item pub agree extern after 87
+  item pub below_frozen extern after 88
+  item pub Aligned def after 89
+  item pub placed extern after 90
 module std.bytes
   path std/bytes.lus
   state ok

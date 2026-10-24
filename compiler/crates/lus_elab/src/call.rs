@@ -351,8 +351,10 @@ fn orders_admitted(
 /// that turns out to be no term, one through a function value that is not
 /// known or one that is given a code address that is not closed, is found
 /// here: the statement it stands in is elaborated again with the call bound
-/// in front of it. Where no statement stands around it, it is LUS9001. In an
-/// erased position such a call is LUS4021.
+/// in front of it. Every expression that runs stands under a statement, or
+/// under the value of a definition, which says LUS4021 itself, so a call no
+/// statement binds is the compiler's own fault. In an erased position such
+/// a call is LUS4021.
 fn in_code(ctx: &mut Ctx, expr: ExprId, term: TermId) -> Elab<()> {
     let erased = ctx.position() == Position::Erased;
     if !erased && ctx.stands_in_code(expr) {
@@ -364,12 +366,7 @@ fn in_code(ctx: &mut Ctx, expr: ExprId, term: TermId) -> Elab<()> {
     if erased {
         return Err(action_not_in_code(ctx, expr));
     }
-    let otherwise = Diagnostic::new(
-        codes::NOT_BUILT_YET,
-        ctx.expr_loc(expr),
-        UNBOUND.to_string(),
-    )
-    .with_data("what", Data::str(UNBOUND));
+    let otherwise = crate::error::core_error(&CoreError::Malformed, ctx.expr_loc(expr));
     Err(ElabError::Bind(Box::new(crate::error::Unbound {
         call: expr,
         otherwise,
@@ -377,10 +374,6 @@ fn in_code(ctx: &mut Ctx, expr: ExprId, term: TermId) -> Elab<()> {
         owned: false,
     })))
 }
-
-/// What LUS9001 says of a call that is no term where no statement can hold
-/// its binding.
-const UNBOUND: &str = "a call that is no term inside an expression that no statement stands in front of: bind it first, `x = f(...);`";
 
 /// LUS4021: a call that is no term written where nothing is counted, with
 /// the call and where it stands (rule 6 of `lang.md` 1.3).
