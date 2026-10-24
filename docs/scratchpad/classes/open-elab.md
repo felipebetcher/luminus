@@ -65,8 +65,16 @@ CARGO_INCREMENTAL=0` for the disk.
   `Match` takes apart; the core takes it, but the kernel then refuses
   build/alloca_each_turn and examples/binary_search (LUS7001), at
   `.Yes = i < 100000 else` with `_'3 = lt(..)` bound in front. Reverted in
-  9710a4b5; sent to kernel (#392) with the repro. Open until the two
-  checkers agree.
+  9710a4b5. #389 decided lang.md 2.6 (data writes it, dd17ff17): the
+  hypotheses of a branch are read in the scope of the `match` with the
+  fields, before the scrutinee is refined. 79cff6b3: the hypothesis names
+  the scrutinee the Match takes apart at every site; `f` is LUS4004, and a
+  `match d` whose value holds a function calling its own parameter passes
+  (elab_branch_hypotheses.rs). Needs the kernel's side; data gathers the
+  three into one candidate.
+- From model (#398): the LUS9001 sites no program reaches (a form the
+  parser could not read, a nested block no statement binds) are LUS9003
+  guards (4eac535f). inductive.rs's comes with messages' fa156de6.
 - From loops (#397): `function (a) { .Refl }` against `function (a: Nat)
   -> Eq(a, a)` is LUS2008. Not a defect: `a` occurs bare in the result of
   an erased function type, so it is implicit (lang.md 2.3) and a lambda
