@@ -135,7 +135,49 @@ the entry. Where the split into claims is unclear, the reading is given.
   `model/theories/gpfsl/`: upstream's, kept as gpfsl wrote them, and said
   so in `model/README.md` ("What was copied").
 
-## State at the pause
+## State now (resumed 2026-10-24)
+
+Branch `classes-atkt1t-cf59qc` (and `-j27yuw`, the same commits). Trunk
+merged at the start.
+
+**Closed:**
+- **left.md:71, any tracked content in an invariant:** 03e927a8. A code
+  for each former of `types.v`, `CRun` added (a run of bytes: integers,
+  `Byte`, `Ref`, `Option(Ref)`, plain types with a tag). The users moved
+  over (`threads/spawn.v`). The order of levels stays: the two `Fail`
+  checks hold, and a token reads no mask. README "What it gives up" and
+  the paragraph on codes updated.
+- **left.md:70, `.Sequential`:** aff6050a. Found that the machine's
+  `SeqCst` is stronger than RC11 and than arm64 in two cases, and the
+  second (a `.Relaxed` load, then a `.Sequential` load) is allowed on
+  arm64 even with the `dmb ish` after the store: the `SeqCell` rules were
+  unsound against the lowering. herd7 repro on Board, f_2z454mnt3g
+  (`aarch64.cat`, `rc11.cat`, and the machine as `luminus.cat`). Settled
+  with backend #396: a `Cell` at `.Sequential` is read as `AcqRel`
+  (`reads_at`, `writes_at`, `cell_orders_not_sequential`, `*_order`
+  lemmas in `std/atomic.v`) and lowers with no barrier; the `seq_*`
+  instructions keep `SeqCst`, with `dmb ishld` before the read and `dmb
+  ish` after the write on arm64. Backend writes lang.md 5, rationale 5
+  and `atomic.rs`. OCaml does the same for its atomics (Note [MM] of
+  `runtime/memory.c`).
+- **left.md:83, :65:** already closed on the trunk at 8209da63 (below).
+- **left.md:81, Peterson:** neither `lang.md` nor the library asks for it;
+  only `proposal.md` said it would be proved. No extern states it.
+- **D73 review** for loops #397: no soundness defect; one FOUND of
+  completeness (no `map_insert`, `map_delete`, `map_ext`).
+- Counts of externs checked against `std/` after the merge: unchanged.
+- Full build from clean at aff6050a: 625 of 625 `Print Assumptions`
+  closed under the global context.
+
+**Found, to do:**
+- `types.v` has no former for a type with a tag whose constructors hold a
+  token or an erased value: `layout.v` has `Tagged`, and `types.v` uses it
+  only through `run`, which is plain bytes. `lang.md` 1.3 allows a cell of
+  `Option(Access(at, value))` (class `1`, and `memory.alloc` takes any `1
+  Type`). So the externs of `memory.lus` are not proved at such a type.
+  A former `tagged` in a file of its own, with its laws, and its code.
+
+## State at the pause (2026-10-21)
 
 Branch `classes-atkt1t-cf59qc`. Everything below is on it.
 
