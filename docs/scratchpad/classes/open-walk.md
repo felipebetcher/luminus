@@ -60,6 +60,10 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   the case was stale. The same program is accepted in `elab_erased.rs`; the
   case and `LATER` go (a5d080d, in group D).
 
+- **Group D, third batch.** On the trunk at 99039713, T4 green (check.sh,
+  7775 passed): D86, the empty lists of waiting cases (bd9574d7, 24e8c867),
+  left.md:62, the step-17 `Access` refusal, model's b089b10f (lus_kernel
+  audit; the model built here with no axiom).
 - **The first train.** The trunk went to 7c8bb004 by fast-forward, T4
   green (check.sh, 7783 passed).
 - **Group D, second batch.** 4483c6c..5b923a4 (L566 in elab and kernel, the
@@ -93,20 +97,16 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
 
 ## Open, in progress
 
-- **Group D, third batch**, the candidate on the trunk 8a16afba: D86, the
-  step-17 `Access` refusal, the empty lists of waiting cases (bd9574d7 and
-  24e8c867: twenty-one lists in lus_cli, lus_elab, lus_kernel and
-  lus_syntax, so a case that fails is a failing test), the stale comments
-  of left.md:62, and model's feed b089b10f (the lus_kernel test audit,
-  9d498932; the model of types of several constructors; the model of
-  553e5ba5, which I built here: 625 of 625 closed). T3 green on b1818ad3
-  (7782 passed, 1215 s); T4 on the candidate.
-- **Kernel's side of 2.15, LUS4026 and L471b** went from kernel to data
-  and into elab's candidate e4bbf57e (data 31c08062, kernel 40ddf8e0),
-  not through this branch.
+- **Kernel's feed 4db2c254** (left.md:25 LUS4026, :33 L471b, :38, :44, :49,
+  :84 kernel sides; the 2.15 fuel function and the two `Chosen` refusals;
+  data's b0e52fb0 and elab's 4f14333e with it), merged on the trunk
+  99039713 as `walk-a`; clippy green, T3 running; then it feeds data.
+- **D86 is kernel's from here** (#389). Mine landed on 99039713.
 - **Step 18 with model.** Model takes the differential generator and
-  parity; walk keeps D86 (done) and the mutants of `lus_kernel/tests/mutants.rs`,
-  with the "used binding at 0" mutant of README "Reported, not confirmed".
+  parity; walk keeps the mutants of `lus_kernel/tests/mutants.rs`. The
+  "used binding at `0`" mutant of README "Reported, not confirmed" is
+  built: `Mutation::LetToZero` writes the `let` `Written::Ghost` and must
+  be refused (e4a685c7).
 
 ## Moved to the next round
 
