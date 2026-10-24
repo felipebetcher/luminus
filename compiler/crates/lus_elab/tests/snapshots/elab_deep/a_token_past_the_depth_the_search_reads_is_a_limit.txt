@@ -1,0 +1,9 @@
+error[LUS9002]: a term is too deep for the checker: no `memory.Access(deep.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.at, _, _)` is in scope for `access`
+  --> main.lus:26:19
+   |
+26 |     (value = v) = peek(at = deep.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.at);
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = binder: access
+   = request: memory.Access(deep.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.at, _, _)
+note: the search reads the fields of a value 16 deep, and a value in scope has fields deeper than that: a limit of the compiler
+  --> main.lus:26:19

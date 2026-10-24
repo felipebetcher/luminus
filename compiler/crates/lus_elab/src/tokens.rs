@@ -168,6 +168,9 @@ struct Scan {
     candidates: Vec<Candidate>,
     /// The tokens that no path goes into.
     wholes: Vec<Whole>,
+    /// Whether the walk stopped at [`MAX_FIELDS`] somewhere: a token past
+    /// it was not read, so finding none says nothing of the program.
+    cut: bool,
 }
 
 /// Whether a candidate answers a request.
@@ -1550,6 +1553,7 @@ fn everything(ctx: &mut Ctx, request: &Request) -> Elab<Scan> {
 /// be.
 fn walk(ctx: &mut Ctx, node: Candidate, held: Option<Held>, out: &mut Scan, rec: u32) -> Elab<()> {
     if rec >= MAX_FIELDS {
+        out.cut = true;
         return Ok(());
     }
     let forced = ctx.force(&node.ty)?;
@@ -2825,6 +2829,18 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
         diagnostic = diagnostic.with_data(
             "went",
             Data::List(went.into_iter().map(Data::Str).collect()),
+        );
+    }
+    // A token past the depth the search reads may be the one asked: that is
+    // a limit of the compiler, not an answer about the program.
+    if scan.cut {
+        diagnostic.code = codes::TERM_TOO_DEEP;
+        diagnostic = diagnostic.with_note(
+            loc,
+            format!(
+                "the search reads the fields of a value {MAX_FIELDS} deep, and a value in scope \
+                 has fields deeper than that: a limit of the compiler"
+            ),
         );
     }
     ElabError::of(diagnostic)
