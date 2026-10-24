@@ -85,33 +85,49 @@ b8():
     v31 = callsymbol puts(v30)
     jump b9()
 b9():
-    v35 = call main_dends(v2)
-    v36 = const 7
-    v37 = compare eq i64 v35, v36 : Dec
-    switch v37 { Yes => b10, No => b11 }
+    v32 = fieldaddr v2, tuple, 0
+    v33 = const 2999
+    v34 = elemaddr inbounds v32, i64, v33
+    v35 = load v34 : i64
+    v36 = fieldaddr v2, tuple, 1
+    v37 = const 2999
+    v38 = elemaddr inbounds v36, i64, v37
+    v39 = load v38 : i64
+    v40 = int xor i64 v35, v39
+    v41 = const 7
+    v42 = compare eq i64 v40, v41 : Dec
+    switch v42 { Yes => b10, No => b11 }
 b10():
-    v38 = string s2
-    v39 = callsymbol puts(v38)
+    v43 = string s2
+    v44 = callsymbol puts(v43)
     jump b12()
 b11():
-    v40 = string s3
-    v41 = callsymbol puts(v40)
+    v45 = string s3
+    v46 = callsymbol puts(v45)
     jump b12()
 b12():
-    v42 = const 5
-    v43 = slot tuple
-    callsymbol pair_of(v42) into v43
-    v44 = call main_dends(v43)
-    v45 = const 3
-    v46 = compare eq i64 v44, v45 : Dec
-    switch v46 { Yes => b13, No => b14 }
+    v47 = const 5
+    v48 = slot tuple
+    callsymbol pair_of(v47) into v48
+    v52 = fieldaddr v48, tuple, 0
+    v53 = const 2999
+    v54 = elemaddr inbounds v52, i64, v53
+    v55 = load v54 : i64
+    v56 = fieldaddr v48, tuple, 1
+    v57 = const 2999
+    v58 = elemaddr inbounds v56, i64, v57
+    v59 = load v58 : i64
+    v60 = int xor i64 v55, v59
+    v61 = const 3
+    v62 = compare eq i64 v60, v61 : Dec
+    switch v62 { Yes => b13, No => b14 }
 b13():
-    v47 = string s4
-    v48 = callsymbol puts(v47)
+    v63 = string s4
+    v64 = callsymbol puts(v63)
     jump b15()
 b14():
-    v49 = string s5
-    v50 = callsymbol puts(v49)
+    v65 = string s5
+    v66 = callsymbol puts(v65)
     jump b15()
 b15():
     return
@@ -161,7 +177,10 @@ b5():
 b6():
     v33 = fieldaddr v10, tuple_1, 0
     v34 = load v33 : i64
-    v39 = call main_dlast(v34, v2)
+    v36 = const 4999
+    v37 = elemaddr inbounds v2, i64, v36
+    v38 = load v37 : i64
+    v39 = int xor i64 v34, v38
     v40 = const 5007
     v41 = compare eq i64 v39, v40 : Dec
     switch v41 { Yes => b7, No => b8 }
@@ -174,25 +193,37 @@ b8():
     v45 = callsymbol puts(v44)
     jump b9()
 b9():
-    v46 = const 5000
-    v47 = slot tuple_1
-    callsymbol counted_of(v46) into v47
-    v48 = fieldaddr v47, tuple_1, 0
-    v49 = load v48 : i64
-    v50 = fieldaddr v47, tuple_1, 1
-    v51 = call main_dlast(v49, v50)
-    v52 = const 15
-    v53 = compare eq i64 v51, v52 : Dec
-    switch v53 { Yes => b10, No => b11 }
+    v46 = fieldaddr v10, tuple_1, 0
+    v47 = load v46 : i64
+    v52 = const 5000
+    v53 = slot tuple_1
+    callsymbol counted_of(v52) into v53
+    v54 = fieldaddr v53, tuple_1, 0
+    v55 = load v54 : i64
+    v56 = fieldaddr v53, tuple_1, 1
+    v57 = slot tuple_1
+    v58 = fieldaddr v57, tuple_1, 0
+    store v58, v55
+    v62 = fieldaddr v57, tuple_1, 0
+    v63 = load v62 : i64
+    v65 = const 4999
+    v66 = elemaddr inbounds v56, i64, v65
+    v67 = load v66 : i64
+    v68 = int xor i64 v63, v67
+    v69 = const 15
+    v70 = compare eq i64 v68, v69 : Dec
+    switch v70 { Yes => b10, No => b11 }
 b10():
-    v54 = string s10
-    v55 = callsymbol puts(v54)
+    v71 = string s10
+    v72 = callsymbol puts(v71)
     jump b12()
 b11():
-    v56 = string s11
-    v57 = callsymbol puts(v56)
+    v73 = string s11
+    v74 = callsymbol puts(v73)
     jump b12()
 b12():
+    v75 = fieldaddr v57, tuple_1, 0
+    v76 = load v75 : i64
     return
 }
 
@@ -252,64 +283,32 @@ b9():
     v34 = const 2
     v35 = slot Option_held
     callsymbol option_of(v34) into v35
-    v36 = call main_dpick(v35)
-    v37 = const 2
-    v38 = compare eq i64 v36, v37 : Dec
-    switch v38 { Yes => b10, No => b11 }
+    v36 = load v35 : Option_tag
+    switch v36 { None => b10, Some => b11 }
 b10():
-    v39 = string s16
-    v40 = callsymbol puts(v39)
-    jump b12()
+    v37 = const 0
+    jump b12(v37)
 b11():
-    v41 = string s17
-    v42 = callsymbol puts(v41)
-    jump b12()
-b12():
+    v39 = const 8
+    v40 = elemaddr inbounds v35, byte, v39
+    v44 = const 4999
+    v45 = elemaddr inbounds v40, i64, v44
+    v46 = load v45 : i64
+    jump b12(v46)
+b12(v38: i64):
+    v47 = const 2
+    v48 = compare eq i64 v38, v47 : Dec
+    switch v48 { Yes => b13, No => b14 }
+b13():
+    v49 = string s16
+    v50 = callsymbol puts(v49)
+    jump b15()
+b14():
+    v51 = string s17
+    v52 = callsymbol puts(v51)
+    jump b15()
+b15():
     return
-}
-
-function main_dends(v0: ptr) -> (i64) total {
-b0(v0: ptr):
-    v4 = fieldaddr v0, tuple, 0
-    v5 = const 2999
-    v6 = elemaddr inbounds v4, i64, v5
-    v7 = load v6 : i64
-    v8 = fieldaddr v0, tuple, 1
-    v9 = const 2999
-    v10 = elemaddr inbounds v8, i64, v9
-    v11 = load v10 : i64
-    v12 = int xor i64 v7, v11
-    return v12
-}
-
-function main_dlast(v0: i64, v1: ptr) -> (i64) total {
-b0(v0: i64, v1: ptr):
-    v2 = slot tuple_1
-    v3 = fieldaddr v2, tuple_1, 0
-    store v3, v0
-    v7 = fieldaddr v2, tuple_1, 0
-    v8 = load v7 : i64
-    v10 = const 4999
-    v11 = elemaddr inbounds v1, i64, v10
-    v12 = load v11 : i64
-    v13 = int xor i64 v8, v12
-    return v13
-}
-
-function main_dpick(v0: ptr) -> (i64) total {
-b0(v0: ptr):
-    v1 = load v0 : Option_tag
-    switch v1 { None => b1, Some => b2 }
-b1():
-    v2 = const 0
-    return v2
-b2():
-    v3 = const 8
-    v4 = elemaddr inbounds v0, byte, v3
-    v8 = const 4999
-    v9 = elemaddr inbounds v4, i64, v8
-    v10 = load v9 : i64
-    return v10
 }
 
 main = main_dmain
