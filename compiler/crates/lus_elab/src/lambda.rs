@@ -271,7 +271,10 @@ fn wrong_count(ctx: &Ctx, at: Loc, list: &[Binder], found: usize) -> ElabError {
         ));
     }
     let mut diagnostic = Diagnostic::new(codes::WRONG_NUMBER_OF_ARGUMENTS, at, message)
-        .with_data("parameters", Data::List(taken.into_iter().map(Data::Str).collect()))
+        .with_data(
+            "parameters",
+            Data::List(taken.into_iter().map(Data::Str).collect()),
+        )
         .with_data("found", Data::str(found.to_string()));
     if leaves {
         diagnostic = diagnostic.with_data(
