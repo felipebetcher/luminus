@@ -187,6 +187,66 @@ merged at the start.
 - **D73 review:** loops #397 takes the FOUND (`map_insert`, `map_delete`,
   `map_ext`, `agreed_known_same`).
 
+## README "Reported, not confirmed", tried again on trunk 8a16afba
+
+Each entry with what the trunk does now. A case that passed with no test
+of a whole program is pinned by a `tests/holes/ok` case.
+
+- `mut x = 1` and `mut r.item = 5` (LUS2002): pass. Pinned by
+  `holes/ok/a_local_rebound_to_a_literal` and
+  `a_field_of_a_local_rebound_to_a_literal`; the field form also by
+  `lus_elab/tests/elab_rebind.rs`.
+- Nested branches that each fill a cell: pass,
+  `elab_nested.rs::a_cell_that_each_branch_fills_inside_a_block_is_full_after_it`
+  (67540293), run again green.
+- Arguments that grow at each nesting: stop at the walk's limit,
+  `formation.rs::a_type_whose_arguments_grow_at_each_level_is_never_found_clear`
+  and `a_reach_that_does_not_end_stops_at_the_limit_of_the_kernel`
+  (8d5ff11), green. That is the rule of 3.6.
+- A fuel inferred across a cycle of forward declarations: refused by rule.
+  rationale 2.14 rejects an inferred measure across a cycle, and LUS5001
+  says how each member writes its fuel.
+- A call by the forward name in a function that has a label: reproduced,
+  FOUND to elab #393; fixed by 4cb0ad3c (the label and the forward name
+  are both back edges), fixture
+  `holes/ok/a_forward_name_in_a_labelled_function_with_a_fuel`.
+- An array with `update`s of stuck contents: what 3.1 and 3.5 state
+  passes, `elab_full.rs::an_array_updated_over_cells_not_known_is_read_whole_where_they_are_filled`
+  (67540293), green.
+- Hole goals without module paths: a goal over another module prints
+  `memory.size(u64)`; the prelude's names stand bare, as they are in scope.
+  Pass errors are placed in the imported file (R1851b, above). The core
+  printer writes no `p.val`.
+- A tuple index against a tuple index, a let-bound tuple: R1853a above,
+  `matching.rs::a_bound_tuple_matched_ties_its_names_to_its_fields`, green.
+- `abort` as an exit: `match abort(status = 1) { }` with a vector and a
+  local cell that cannot die in scope passes, as 2.6 says. Pinned by
+  `holes/ok/a_branch_that_aborts_with_a_cell_that_cannot_die_in_scope`, and
+  by `build/key_table`, `prophecy`, `sequential`.
+- A loop's own result in the kernel: checked,
+  `refuse/typing.rs::a_loop_whose_body_has_not_its_result_is_refused`.
+- `Value` drops by recursion: R1857a above, green. `const count_down(n =
+  100000)`: speed, moved (left.md, "Moved"). The step counts of the two
+  evaluators: `computed.rs::the_kernel_counts_the_steps_the_checker_counted`
+  (7af7e417), green.
+- `lus check --root case=.`: no longer prints "lus: : not found". With a
+  path it checks, with none it prints the usage, an empty root is LUS1013,
+  and a missing file is "lus: nothing.lus: not found".
+- Names from before `Content`: `lus_decide` ones gone (ed95eb7). No
+  `FreeArray` and no `ERASED_*` in `lus_backend`; `Op::FreeArray` of
+  `lus_core/src/strict/memory.rs` is the operation of today's
+  `memory.free_array`, and the `ERASED_*` of `lus_diag` name LUS codes.
+- The mutant "used binding at `0`": built, `Mutation::LetToZero`
+  (e4a685c7), walk's.
+
+## Step 18, corpus
+
+Split with walk #391: model takes the differential generator
+(`lus_testkit/src/generate.rs`, `lus_cli/tests/differential.rs`) and
+parity; walk keeps D86 (`agree.rs`) and the mutants. clang 21 installs in
+this container from apt.llvm.org, so the backend tests run here
+(`LUS_CLANG=clang-21`).
+
 ## State at the pause (2026-10-21)
 
 Branch `classes-atkt1t-cf59qc`. Everything below is on it.
