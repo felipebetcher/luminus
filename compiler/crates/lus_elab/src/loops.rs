@@ -55,6 +55,9 @@ use lus_syntax::ast::Mark as AstMark;
 struct Declared {
     /// Its name as the source wrote it, for a name in the body to find.
     sym: Option<Symbol>,
+    /// Whether it is a token from outside that the loop captures: no state
+    /// the source wrote, though its name reaches it in the body.
+    captured: bool,
     /// The binder as it was declared, its type and its default under the
     /// binders before it. Loop state carries no mark, so it is `0` until the
     /// usage pass infers it (`lang.md` 1.2).
@@ -253,6 +256,7 @@ fn loop_pass(
     let all: Vec<StateOf<'_>> = states.iter().map(StateOf::Written).chain(hidden).collect();
     for state in all {
         ctx.truncate_locals(outer);
+        let captured = matches!(state, StateOf::Token(_));
         let (start, first, binder, sym) = match state {
             StateOf::Written(state) => {
                 let name = ctx.name(state.name.sym);
@@ -415,13 +419,28 @@ fn loop_pass(
                 };
                 let mut binder = Binder::new(one.name, ty, written, false);
                 binder.role = Role::Found;
-                (start, first, binder, None)
+                // In the body the token's name reaches the loop's binder,
+                // which holds it from turn to turn, not the one outside.
+                let named = match steps.is_empty() {
+                    true => ctx
+                        .locals()
+                        .iter()
+                        .rev()
+                        .find(|local| local.kind.binds() && local.level == *root)
+                        .and_then(|local| local.sym),
+                    false => None,
+                };
+                (start, first, binder, named)
             }
         };
         firsts.push(first);
         first_values.push(start.value.clone());
         starts.push(start);
-        declared.push(Declared { sym, binder });
+        declared.push(Declared {
+            sym,
+            captured,
+            binder,
+        });
     }
 
     // 2. The result type, with the state in scope.
@@ -474,7 +493,11 @@ fn loop_pass(
             open_binders(ctx, &base, &declared)?;
             let head = Head {
                 self_name: data.label.map(|label| label.sym),
-                states: declared.iter().filter_map(|one| one.sym).collect(),
+                states: declared
+                    .iter()
+                    .filter(|one| !one.captured)
+                    .filter_map(|one| one.sym)
+                    .collect(),
                 body: data.body,
             };
             let made = measure_search::begin(ctx, expr, &head, origin);
@@ -907,6 +930,12 @@ pub(crate) fn carried_changes(
         if !local.kind.binds() || local.level >= depth {
             continue;
         }
+        // A write to a local with an address writes its cell (`lang.md`
+        // 2.7), so the turns pass on the access, a token the loop captures,
+        // and the name keeps reaching the cell.
+        if crate::memory::has_a_cell(ctx, local.level) {
+            continue;
+        }
         let ty = local.ty.clone();
         carried.push(Carried {
             sym,
@@ -1007,7 +1036,10 @@ fn outer_rebinds(ctx: &mut Ctx, data: &LoopData, depth: Lvl) -> Elab<()> {
             continue;
         }
         let (level, ty) = (local.level, local.ty.clone());
-        if crate::memory::has_a_cell(ctx, level) || crate::memory::pointee(ctx, &ty)?.is_some() {
+        // A path from an address writes through it; the address itself,
+        // written whole, is rebound as any other local is.
+        let through = root != target && crate::memory::pointee(ctx, &ty)?.is_some();
+        if crate::memory::has_a_cell(ctx, level) || through {
             continue;
         }
         let text = ctx.text(name.sym).to_string();
@@ -1077,15 +1109,19 @@ pub(crate) fn is_carried(carried: &[Carried], rebind: &crate::changes::Rebind) -
 /// A hidden state as it stands here: the local of its name.
 pub(crate) fn carried_now(ctx: &mut Ctx, one: &Carried, origin: Origin) -> Elab<TermId> {
     let at = ctx.lookup_local(one.sym).ok_or(CoreError::BadId)?;
-    let level = ctx.local(at).map(|local| local.level);
+    let (level, ty) = ctx
+        .local(at)
+        .map(|local| (local.level, local.ty.clone()))
+        .ok_or(CoreError::BadId)?;
     // A record with a field rebound is its fields as they are now
     // (`lang.md` 2.10).
-    if let Some(level) = level
-        && let Some((term, _)) = crate::opened::read_whole(ctx, origin, level, None)?
-    {
-        return Ok(term);
-    }
-    Ok(ctx.local_use(at, origin)?.0)
+    let (term, found) = match crate::opened::read_whole(ctx, origin, level, None)? {
+        Some(found) => found,
+        None => (ctx.local_use(at, origin)?.0, ty),
+    };
+    // A write may have changed the type of the local (`lang.md` 2.7): every
+    // path leaves it with the type its field has.
+    crate::expr::check_against(ctx, term, &found, &one.ty, origin)
 }
 
 /// The tuple type of a loop with hidden states: its result, then each
@@ -1663,6 +1699,7 @@ fn fuelled_body(
     for (binder, local) in written.iter().zip(signature.locals.iter()) {
         declared.push(Declared {
             sym: local.sym,
+            captured: false,
             binder: *binder,
         });
     }

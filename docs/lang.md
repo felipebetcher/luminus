@@ -1825,7 +1825,11 @@ field of the value of the branch, which the type of the access names. A
 content that names what only a branch has does not leave it: "give it in the
 value of the branch" (LUS4023). A local that the branches rebind has, after
 the `match`, the value they agree on, or the `match` of the scrutinee over
-what each left. A branch that ends in a `loop` owes what the loop owes first
+what each left. Its type after the `match` is the type the first branch that
+falls through leaves it with, which a write may have changed (section 2.7);
+every other branch leaves it with that type, or the `match` is a type
+mismatch at that branch (LUS2001). A type that names what only a branch has
+does not leave it: "give it in the value of the branch" (LUS4023). A branch that ends in a `loop` owes what the loop owes first
 (section 2.14): at each exit of the loop a captured token is as the loop
 found it, or in its value. What the branch leaves is asked after that, at
 each exit. The same holds of the branches after `else` in a binding with
@@ -8002,14 +8006,126 @@ pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked T
   `from`, and gives a `Token` of `to`. It owes `stepped: Objective(law.Step(from,
   to))`: its proof of `framed` is a lambda that captures `by`, and no lambda
   captures a fact that is not objective (section 2.5).
-- A field of the state is a field of `S`, and its kind is how `join` puts two
-  pieces of it together. `Variable(V)` is a field that one piece holds, with
-  three constructors: `.Free`, `.Held(value)`, and `.Clash`, which two pieces
-  that both hold it join to, and which the invariant of the machine refuses.
-  `variable_join` is its join, and `variable_assoc` and `variable_comm` are
-  proved. A counter is a `Nat` whose join is `add`: `counter_assoc` and
-  `counter_comm` are its laws, proved. The count of handles of `arc.lus` is
-  a `Law` of two fields, a variable and a counter.
+- `duplicate(law, piece, twice, token)` takes a `Token` of a piece that
+  joins itself to itself, `twice: Eq(law.join(piece, piece), piece)`, and
+  gives two `Token`s of it. It is a definition: `cut` at `a = piece` and `b =
+  piece`.
+
+**The kinds of a field.** A field of the state is a field of `S`, and its
+kind is how `join` puts two pieces of it together. `ghost.lus` gives these
+kinds, each with its join and its laws, proved:
+
+- `Variable(V)` is a field that one piece holds, with three constructors:
+  `.Free`, `.Held(value)`, and `.Clash`, which two pieces that both hold it
+  join to, and which the invariant of the machine refuses. `variable_join`
+  is its join, and `variable_assoc` and `variable_comm` are its laws. `V` is
+  of any class.
+- A counter is a `Nat` whose join is `add`: `counter_assoc` and
+  `counter_comm` are its laws. The count of handles of `arc.lus` is a `Law`
+  of two fields, a variable and a counter.
+- `Agreed(V)` is a value set once and known for ever, with three
+  constructors: `.Free`, `.Known(value)` and `.Clash`. `agreed_join(eq, a,
+  b)` takes `eq: 0 function (a: V, b: V) -> Dec(Eq(a, b))`. Two `.Known` of
+  equal values join to the first, `agreed_same`, and two of values that
+  differ join to `.Clash`, `agreed_clash`. `agreed_assoc` and `agreed_comm`
+  are its laws, and `agreed_twice` says that every value joins itself to
+  itself.
+- `AtLeast` is a lower bound that only grows, with one constructor,
+  `.AtLeast(bound)`. `at_least_join` joins two bounds to the larger, written
+  `add(n, sub(m, n))`, so section 3.1 decides its laws: `at_least_assoc`,
+  `at_least_comm`, `at_least_unit` at `.AtLeast(0)`, and `at_least_twice`.
+- `Map(K, F)` is a finite map from keys of type `K` to entries of type `F`,
+  below. Two maps join key by key.
+
+A piece of `Agreed` or of `AtLeast`, and a map of them, joins itself to
+itself: it is **persistent**. Its holder gives a copy to another holder by
+`duplicate`. A piece of a state of several fields is persistent where each
+field is persistent, `.Free` at a `Variable` and zero at a counter.
+
+**Maps.** `Map(K, F)` is a binary trie:
+
+```
+pub Positive = 0 type { pub One, pub Even(half: Self), pub Odd(half: Self) };
+
+pub Node = 0 type (F: 0 Type) {
+    pub Right(right: Self(F)),
+    pub Here(value: F),
+    pub HereRight(value: F, right: Self(F)),
+    pub Left(left: Self(F)),
+    pub LeftRight(left: Self(F), right: Self(F)),
+    pub LeftHere(left: Self(F), value: F),
+    pub LeftHereRight(left: Self(F), value: F, right: Self(F)),
+};
+
+pub Map = 0 type (K: Type, F: 0 Type) { pub Nothing, pub Nodes(node: Node(F)) };
+
+pub Joins = 0 type (F: 0 Type) {
+    pub Joins(
+        join: function (a: F, b: F) -> F,
+        assoc: function (a: F, b: F, c: F) -> Eq(join(join(a, b), c), join(a, join(b, c))),
+        comm: function (a: F, b: F) -> Eq(join(a, b), join(b, a)),
+    ),
+};
+
+pub Key = 0 type (K: Type) {
+    pub Key(
+        at: function (key: K) -> Positive,
+        inj: function (a: K, b: K, same: Eq(at(a), at(b))) -> Eq(a, b),
+    ),
+};
+```
+
+- A `Positive` is a number above zero in binary, read from its low bit:
+  `.One` is 1, `.Even(p)` is 2p and `.Odd(p)` is 2p + 1. A key goes down the
+  left of a node where its bit is 0 and down the right where it is 1, and
+  stops at `.One`.
+- A `Node` holds a left subtree, an entry and a right subtree, one of them
+  at least: it has one constructor for each of the seven ways. `.Nothing` is
+  the map that holds nothing, and `.Nodes(node)` any other. So a map that
+  holds nothing at a key does not store it, two maps with the same entries
+  are one value, and the laws of the join hold under `Eq`.
+- `Joins(F)` is how two entries join where both maps hold one: a join and
+  its laws. An entry that holds nothing is not stored, so it has no unit.
+- `Key(K)` is a type of keys: where each key goes, and that two keys that go
+  to one place are one key. `K` is in the type of a map and nowhere in its
+  value. `positive_key`, `nat_key` and `integer_key(sign, width)` are the
+  keys of `Positive`, of `Nat` and of the machine integers, by their value.
+  A `Ref` is no key: two addresses of two allocations may have one number
+  (section 2.10). Its number, `address(at)`, is a `u64`, and a key of
+  `integer_key`.
+- `map_join(joins, a, b)` is the join of two maps, `map_singleton(keys, key,
+  value)` the map of one entry, and `map_lookup(keys, map, key)` the entry at
+  a key, an `Option(F)`. `option_join(joins, a, b)` joins two entries that
+  may be `.None`.
+- `map_assoc`, `map_comm` and `map_unit` are the laws of `map_join`, at any
+  `Joins`. `map_twice` says that a map whose entries join themselves to
+  themselves joins itself to itself.
+- `map_lookup_join` says that the entry of a join is the join of the
+  entries, `map_lookup_singleton` that the map of one entry holds it at its
+  key, `map_lookup_other` that it holds nothing at a key that differs, and
+  `map_lookup_empty` that `.Nothing` holds nothing.
+
+The kinds of map are `Map` at a `Joins`:
+
+| Kind | Type | Joins |
+|---|---|---|
+| a map | `VariableMap(K, V)`, `Map(K, Variable(V))` | `variable_joins(V)` |
+| a set | `VariableSet(K)`, `Map(K, Variable(Unit))` | `variable_joins(Unit)` |
+| a multiset | `Multiset(K)`, `Map(K, Nat)` | `count_joins` |
+| a persistent map | `AgreedMap(K, V)`, `Map(K, Agreed(V))` | `agreed_joins(V, eq)` |
+| a persistent set | `AgreedSet(K)`, `Map(K, Agreed(Unit))` | `agreed_joins(Unit, eq_unit)` |
+
+A multiset stores a count as one less, so that zero is never stored: the
+entry `c` says `c + 1` times, and `count_joins` joins `a` and `b` to `a + b +
+1`. `at_least_joins` is the `Joins` of `AtLeast`, for a map of lower
+bounds. `agreed_map_twice` and `agreed_set_twice` are `map_twice` at the two
+persistent kinds.
+
+**A constant.** A constant of a state machine, as the capacity of a table,
+is no field of the state. It is a parameter of the function that makes the
+`Law`: `slots(capacity)` of `examples/slots.lus`. A `Token` names its `Law`
+in its type, so every holder has the constant, and the invariant speaks of
+it: the holder of a slot knows that the slot is below the capacity.
 
 **Prophecies.** `prophecy.lus` declares a token for a value that the program
 has not read yet:
@@ -9396,7 +9512,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and that the search builds; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`, `Opened`; `take_mask`, `give_mask`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
-| `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm` (section 4.9) |
+| `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
@@ -9425,6 +9541,7 @@ Rosetta Code. The C file is what the compiled loop is measured against.
 | `flag.lus` | a flag that one thread sets when it ends, and that another waits for (section 4.10) |
 | `mutex_counter.lus` | two threads that add one to a counter, under a mutex (section 4.10) |
 | `arc_shared.lus` | one value, shared by four threads through an `Arc` (section 4.10) |
+| `slots.lus` | a table of slots held through a map in ghost state, whose capacity is a parameter of its `Law`, and a setting agreed on (section 4.9) |
 
 The pattern for machine operations is always the same: a proof of "no
 overflow" as an erased argument, and a tuple result carrying the equality

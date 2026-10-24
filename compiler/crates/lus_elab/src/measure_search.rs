@@ -640,25 +640,36 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// Whether a node holds a call of the loop's name anywhere. A `self` of
-    /// a function or a loop inside counts too, which only keeps a test out.
+    /// Whether a node holds a call of this loop or function. Inside a loop
+    /// written in it, `self` names that loop, and only the name of this one
+    /// calls it; a lambda or a function written in it calls neither
+    /// (`lang.md` 2.14).
     fn calls_in(&self, node: NodeId) -> bool {
         let Some(ast) = self.ctx.ast() else {
             return false;
         };
-        let mut todo = vec![node];
-        while let Some(node) = todo.pop() {
-            if let NodeId::Expr(expr) = node
-                && let Expr::Call { head, .. } = *ast.expr(expr)
-                && match *ast.expr(head) {
-                    Expr::Name(name) => Some(name.sym) == self.self_name,
-                    Expr::SelfFn => true,
-                    _ => false,
+        let mut todo = vec![(node, false)];
+        while let Some((node, inner)) = todo.pop() {
+            if let NodeId::Expr(expr) = node {
+                match *ast.expr(expr) {
+                    Expr::Lambda { .. } | Expr::Function(_) => continue,
+                    Expr::Loop(_) => {
+                        todo.extend(ast.children(node).map(|one| (one, true)));
+                        continue;
+                    }
+                    Expr::Call { head, .. }
+                        if match *ast.expr(head) {
+                            Expr::Name(name) => Some(name.sym) == self.self_name,
+                            Expr::SelfFn => !inner,
+                            _ => false,
+                        } =>
+                    {
+                        return true;
+                    }
+                    _ => {}
                 }
-            {
-                return true;
             }
-            todo.extend(ast.children(node));
+            todo.extend(ast.children(node).map(|one| (one, inner)));
         }
         false
     }

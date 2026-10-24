@@ -1,0 +1,2409 @@
+(def ghost
+  (path
+    (name std)
+    ghost))
+(let
+  (tuple
+    (field_pat
+      (name Name))
+    (field_pat
+      (name Variable))
+    (field_pat
+      (name Agreed))
+    (field_pat
+      (name Admits))
+    (field_pat
+      (name Key))
+    (field_pat
+      (name Joins))
+    (field_pat
+      (name Token))
+    (field_pat
+      (name VariableMap)))
+  (path
+    (name std)
+    ghost))
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Access)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name exit)))
+  (path
+    (name std)
+    effects))
+(def keys
+  (type
+    (call
+      (name Key)
+      (arg
+        (name u64))))
+  (call
+    (path
+      (name ghost)
+      integer_key)))
+(def owned
+  (type
+    (call
+      (name Joins)
+      (arg
+        (call
+          (name Variable)
+          (arg
+            (name u64))))))
+  (call
+    (path
+      (name ghost)
+      variable_joins)))
+(def same
+  (mark 0
+    (function
+      (binder a
+        (type
+          (name u64)))
+      (binder b
+        (type
+          (name u64)))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (name a))
+              (arg
+                (name b))))))
+      (body
+        (block
+          (tail
+            (call
+              (name eq)
+              (arg
+                (name a))
+              (arg
+                (name b)))))))))
+(def Table
+  (mark 0
+    (type_def
+      (ctor_decl Table
+        (fields
+          (binder owners
+            (type
+              (call
+                (name VariableMap)
+                (arg
+                  (name u64))
+                (arg
+                  (name u64)))))
+          (binder setting
+            (type
+              (call
+                (name Agreed)
+                (arg
+                  (name u64))))))))))
+(def table_join
+  (function
+    (binder a
+      (type
+        (name Table)))
+    (binder b
+      (type
+        (name Table)))
+    (result
+      (name Table))
+    (body
+      (block
+        (tail
+          (call
+            (ctor Table)
+            (arg
+              (call
+                (path
+                  (name ghost)
+                  map_join)
+                (arg
+                  (name owned))
+                (arg
+                  (path
+                    (name a)
+                    owners))
+                (arg
+                  (path
+                    (name b)
+                    owners))))
+            (arg
+              (call
+                (path
+                  (name ghost)
+                  agreed_join)
+                (arg
+                  (name same))
+                (arg
+                  (path
+                    (name a)
+                    setting))
+                (arg
+                  (path
+                    (name b)
+                    setting))))))))))
+(def table_assoc
+  (function
+    (binder a
+      (type
+        (name Table)))
+    (binder b
+      (type
+        (name Table)))
+    (binder c
+      (type
+        (name Table)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name table_join)
+            (arg
+              (call
+                (name table_join)
+                (arg
+                  (name a))
+                (arg
+                  (name b))))
+            (arg
+              (name c))))
+        (arg
+          (call
+            (name table_join)
+            (arg
+              (name a))
+            (arg
+              (call
+                (name table_join)
+                (arg
+                  (name b))
+                (arg
+                  (name c))))))))
+    (body
+      (block
+        (let
+          (name owners_same)
+          (call
+            (path
+              (name ghost)
+              map_assoc)
+            (arg
+              (name owned))
+            (arg
+              (path
+                (name a)
+                owners))
+            (arg
+              (path
+                (name b)
+                owners))
+            (arg
+              (path
+                (name c)
+                owners))))
+        (let
+          (name setting_same)
+          (call
+            (path
+              (name ghost)
+              agreed_assoc)
+            (arg
+              (name same))
+            (arg
+              (path
+                (name a)
+                setting))
+            (arg
+              (path
+                (name b)
+                setting))
+            (arg
+              (path
+                (name c)
+                setting))))
+        (tail
+          (hole))))))
+(def table_comm
+  (function
+    (binder a
+      (type
+        (name Table)))
+    (binder b
+      (type
+        (name Table)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name table_join)
+            (arg
+              (name a))
+            (arg
+              (name b))))
+        (arg
+          (call
+            (name table_join)
+            (arg
+              (name b))
+            (arg
+              (name a))))))
+    (body
+      (block
+        (let
+          (name owners_same)
+          (call
+            (path
+              (name ghost)
+              map_comm)
+            (arg
+              (name owned))
+            (arg
+              (path
+                (name a)
+                owners))
+            (arg
+              (path
+                (name b)
+                owners))))
+        (let
+          (name setting_same)
+          (call
+            (path
+              (name ghost)
+              agreed_comm)
+            (arg
+              (name same))
+            (arg
+              (path
+                (name a)
+                setting))
+            (arg
+              (path
+                (name b)
+                setting))))
+        (tail
+          (hole))))))
+(def table_unit
+  (function
+    (binder a
+      (type
+        (name Table)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name table_join)
+            (arg
+              (call
+                (ctor Table)
+                (arg
+                  (ctor Nothing))
+                (arg
+                  (ctor Free))))
+            (arg
+              (name a))))
+        (arg
+          (name a))))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Table
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (ctor Refl))))))))))
+(def owns
+  (function
+    (binder slot
+      (type
+        (name u64)))
+    (binder value
+      (type
+        (name u64)))
+    (result
+      (name Table))
+    (body
+      (block
+        (tail
+          (call
+            (ctor Table)
+            (arg
+              (call
+                (path
+                  (name ghost)
+                  map_singleton)
+                (arg
+                  (name keys))
+                (arg
+                  (name slot))
+                (arg
+                  (call
+                    (ctor Held)
+                    (arg
+                      (name value))))))
+            (arg
+              (ctor Free))))))))
+(def setting
+  (function
+    (binder value
+      (type
+        (name u64)))
+    (result
+      (name Table))
+    (body
+      (block
+        (tail
+          (call
+            (ctor Table)
+            (arg
+              (ctor Nothing))
+            (arg
+              (call
+                (ctor Known)
+                (arg
+                  (name value))))))))))
+(def Fine
+  (function
+    (binder capacity
+      (type
+        (name Nat)))
+    (binder slot
+      (type
+        (name u64)))
+    (binder entry
+      (type
+        (call
+          (name Option)
+          (arg
+            (call
+              (name Variable)
+              (arg
+                (name u64)))))))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (match
+            (name entry)
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (name Unit))))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (name held))))
+              (block
+                (tail
+                  (match
+                    (name held)
+                    (branch
+                      (ctor Free)
+                      (block
+                        (tail
+                          (name Unit))))
+                    (branch
+                      (ctor Held
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (call
+                            (name Lt)
+                            (arg
+                              (call
+                                (name nat)
+                                (arg
+                                  (name slot))))
+                            (arg
+                              (name capacity))))))
+                    (branch
+                      (ctor Clash)
+                      (block
+                        (tail
+                          (name Empty))))))))))))))
+(def Settled
+  (function
+    (binder value
+      (type
+        (call
+          (name Agreed)
+          (arg
+            (name u64)))))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (match
+            (name value)
+            (branch
+              (ctor Free)
+              (block
+                (tail
+                  (name Unit))))
+            (branch
+              (ctor Known
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (name Unit))))
+            (branch
+              (ctor Clash)
+              (block
+                (tail
+                  (name Empty))))))))))
+(def Sound
+  (mark 0
+    (type_def
+      (params
+        (binder capacity
+          (type
+            (name Nat)))
+        (binder state
+          (type
+            (name Table))))
+      (ctor_decl Sound
+        (fields
+          (binder slots
+            (type
+              (function
+                (binder slot
+                  (type
+                    (name u64)))
+                (result
+                  (call
+                    (name Fine)
+                    (arg
+                      (name capacity))
+                    (arg
+                      (name slot))
+                    (arg
+                      (call
+                        (path
+                          (name ghost)
+                          map_lookup)
+                        (arg
+                          (name keys))
+                        (arg
+                          (path
+                            (name state)
+                            owners))
+                        (arg
+                          (name slot)))))))))
+          (binder settled
+            (type
+              (call
+                (name Settled)
+                (arg
+                  (path
+                    (name state)
+                    setting))))))))))
+(def Moves
+  (mark 0
+    (type_def
+      (params
+        (binder from
+          (type
+            (name Table)))
+        (binder to
+          (type
+            (name Table))))
+      (ctor_decl Write
+        (fields
+          (binder slot
+            (type
+              (name u64)))
+          (binder old
+            (type
+              (name u64)))
+          (binder new
+            (type
+              (name u64))))
+        (type
+          (call
+            (self_type)
+            (arg
+              (call
+                (name owns)
+                (arg
+                  (name slot))
+                (arg
+                  (name old))))
+            (arg
+              (call
+                (name owns)
+                (arg
+                  (name slot))
+                (arg
+                  (name new))))))))))
+(def with_slot
+  (function
+    (binder slot
+      (type
+        (name u64)))
+    (binder value
+      (type
+        (call
+          (name Variable)
+          (arg
+            (name u64)))))
+    (binder rest
+      (type
+        (call
+          (name VariableMap)
+          (arg
+            (name u64))
+          (arg
+            (name u64)))))
+    (result
+      (call
+        (name VariableMap)
+        (arg
+          (name u64))
+        (arg
+          (name u64))))
+    (body
+      (block
+        (tail
+          (call
+            (path
+              (name ghost)
+              map_join)
+            (arg
+              (name owned))
+            (arg
+              (call
+                (path
+                  (name ghost)
+                  map_singleton)
+                (arg
+                  (name keys))
+                (arg
+                  (name slot))
+                (arg
+                  (name value))))
+            (arg
+              (name rest))))))))
+(def here
+  (function
+    (binder slot
+      (type
+        (name u64)))
+    (binder value
+      (type
+        (call
+          (name Variable)
+          (arg
+            (name u64)))))
+    (binder rest
+      (type
+        (call
+          (name VariableMap)
+          (arg
+            (name u64))
+          (arg
+            (name u64)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (path
+              (name ghost)
+              map_lookup)
+            (arg
+              (name keys))
+            (arg
+              (call
+                (name with_slot)
+                (arg
+                  (name slot))
+                (arg
+                  (name value))
+                (arg
+                  (name rest))))
+            (arg
+              (name slot))))
+        (arg
+          (call
+            (path
+              (name ghost)
+              option_join)
+            (arg
+              (name owned))
+            (arg
+              (call
+                (ctor Some)
+                (arg
+                  (name value))))
+            (arg
+              (call
+                (path
+                  (name ghost)
+                  map_lookup)
+                (arg
+                  (name keys))
+                (arg
+                  (name rest))
+                (arg
+                  (name slot))))))))
+    (body
+      (block
+        (let
+          (name joined)
+          (call
+            (path
+              (name ghost)
+              map_lookup_join)
+            (arg
+              (name owned))
+            (arg
+              (name keys))
+            (arg
+              (call
+                (path
+                  (name ghost)
+                  map_singleton)
+                (arg
+                  (name keys))
+                (arg
+                  (name slot))
+                (arg
+                  (name value))))
+            (arg
+              (name rest))
+            (arg
+              (name slot))))
+        (let
+          (name alone)
+          (call
+            (path
+              (name ghost)
+              map_lookup_singleton)
+            (arg
+              (name keys))
+            (arg
+              (name slot))
+            (arg value
+              (name value))))
+        (let
+          (name entry)
+          (call
+            (path
+              (name ghost)
+              map_lookup)
+            (arg
+              (name keys))
+            (arg
+              (name rest))
+            (arg
+              (name slot))))
+        (tail
+          (call
+            (name trans)
+            (arg
+              (name joined))
+            (arg
+              (call
+                (name cong)
+                (arg
+                  (lambda
+                    (field_pat
+                      (name e))
+                    (body
+                      (block
+                        (tail
+                          (call
+                            (path
+                              (name ghost)
+                              option_join)
+                            (arg
+                              (name owned))
+                            (arg
+                              (name e))
+                            (arg
+                              (name entry))))))))
+                (arg
+                  (name alone))))))))))
+(def there
+  (function
+    (binder slot
+      (type
+        (name u64)))
+    (binder other
+      (type
+        (name u64)))
+    (binder value
+      (type
+        (call
+          (name Variable)
+          (arg
+            (name u64)))))
+    (binder rest
+      (type
+        (call
+          (name VariableMap)
+          (arg
+            (name u64))
+          (arg
+            (name u64)))))
+    (binder differ
+      (type
+        (call
+          (name Not)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (name slot))
+              (arg
+                (name other)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (path
+              (name ghost)
+              map_lookup)
+            (arg
+              (name keys))
+            (arg
+              (call
+                (name with_slot)
+                (arg
+                  (name slot))
+                (arg
+                  (name value))
+                (arg
+                  (name rest))))
+            (arg
+              (name other))))
+        (arg
+          (call
+            (path
+              (name ghost)
+              map_lookup)
+            (arg
+              (name keys))
+            (arg
+              (name rest))
+            (arg
+              (name other))))))
+    (body
+      (block
+        (let
+          (name alone)
+          (call
+            (path
+              (name ghost)
+              map_singleton)
+            (arg
+              (name keys))
+            (arg
+              (name slot))
+            (arg
+              (name value))))
+        (let
+          (name joined)
+          (call
+            (path
+              (name ghost)
+              map_lookup_join)
+            (arg
+              (name owned))
+            (arg
+              (name keys))
+            (arg
+              (name alone))
+            (arg
+              (name rest))
+            (arg
+              (name other))))
+        (let
+          (name none)
+          (call
+            (path
+              (name ghost)
+              map_lookup_other)
+            (arg
+              (name keys))
+            (arg
+              (name slot))
+            (arg
+              (name other))
+            (arg
+              (name value))
+            (arg
+              (name differ))))
+        (let
+          (name entry)
+          (call
+            (path
+              (name ghost)
+              map_lookup)
+            (arg
+              (name keys))
+            (arg
+              (name rest))
+            (arg
+              (name other))))
+        (tail
+          (call
+            (name trans)
+            (arg
+              (name joined))
+            (arg
+              (call
+                (name cong)
+                (arg
+                  (lambda
+                    (field_pat
+                      (name e))
+                    (body
+                      (block
+                        (tail
+                          (call
+                            (path
+                              (name ghost)
+                              option_join)
+                            (arg
+                              (name owned))
+                            (arg
+                              (name e))
+                            (arg
+                              (name entry))))))))
+                (arg
+                  (name none))))))))))
+(def held_below
+  (function
+    (binder capacity
+      (type
+        (name Nat)))
+    (binder slot
+      (type
+        (name u64)))
+    (binder value
+      (type
+        (name u64)))
+    (binder entry
+      (type
+        (call
+          (name Option)
+          (arg
+            (call
+              (name Variable)
+              (arg
+                (name u64)))))))
+    (binder fine
+      (type
+        (call
+          (name Fine)
+          (arg
+            (name capacity))
+          (arg
+            (name slot))
+          (arg
+            (call
+              (path
+                (name ghost)
+                option_join)
+              (arg
+                (name owned))
+              (arg
+                (call
+                  (ctor Some)
+                  (arg value
+                    (call
+                      (ctor Held)
+                      (arg
+                        (name value))))))
+              (arg
+                (name entry)))))))
+    (result
+      (call
+        (name Lt)
+        (arg
+          (call
+            (name nat)
+            (arg
+              (name slot))))
+        (arg
+          (name capacity))))
+    (body
+      (block
+        (tail
+          (match
+            (name entry)
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (name fine))))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (name held))))
+              (block
+                (tail
+                  (match
+                    (name held)
+                    (branch
+                      (ctor Free)
+                      (block
+                        (tail
+                          (name fine))))
+                    (branch
+                      (ctor Held
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (match
+                            (name fine)))))
+                    (branch
+                      (ctor Clash)
+                      (block
+                        (tail
+                          (match
+                            (name fine)))))))))))))))
+(def rewrite
+  (function
+    (binder capacity
+      (type
+        (name Nat)))
+    (binder slot
+      (type
+        (name u64)))
+    (binder old
+      (type
+        (name u64)))
+    (binder new
+      (type
+        (name u64)))
+    (binder entry
+      (type
+        (call
+          (name Option)
+          (arg
+            (call
+              (name Variable)
+              (arg
+                (name u64)))))))
+    (binder fine
+      (type
+        (call
+          (name Fine)
+          (arg
+            (name capacity))
+          (arg
+            (name slot))
+          (arg
+            (call
+              (path
+                (name ghost)
+                option_join)
+              (arg
+                (name owned))
+              (arg
+                (call
+                  (ctor Some)
+                  (arg value
+                    (call
+                      (ctor Held)
+                      (arg
+                        (name old))))))
+              (arg
+                (name entry)))))))
+    (result
+      (call
+        (name Fine)
+        (arg
+          (name capacity))
+        (arg
+          (name slot))
+        (arg
+          (call
+            (path
+              (name ghost)
+              option_join)
+            (arg
+              (name owned))
+            (arg
+              (call
+                (ctor Some)
+                (arg value
+                  (call
+                    (ctor Held)
+                    (arg
+                      (name new))))))
+            (arg
+              (name entry))))))
+    (body
+      (block
+        (tail
+          (match
+            (name entry)
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (name fine))))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (name held))))
+              (block
+                (tail
+                  (match
+                    (name held)
+                    (branch
+                      (ctor Free)
+                      (block
+                        (tail
+                          (name fine))))
+                    (branch
+                      (ctor Held
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (match
+                            (name fine)))))
+                    (branch
+                      (ctor Clash)
+                      (block
+                        (tail
+                          (match
+                            (name fine)))))))))))))))
+(def moved
+  (function
+    (binder capacity
+      (type
+        (name Nat)))
+    (binder slot
+      (type
+        (name u64)))
+    (binder old
+      (type
+        (name u64)))
+    (binder new
+      (type
+        (name u64)))
+    (binder rest
+      (type
+        (call
+          (name VariableMap)
+          (arg
+            (name u64))
+          (arg
+            (name u64)))))
+    (binder at
+      (type
+        (name u64)))
+    (binder before
+      (type
+        (call
+          (name Fine)
+          (arg
+            (name capacity))
+          (arg
+            (name at))
+          (arg
+            (call
+              (path
+                (name ghost)
+                map_lookup)
+              (arg
+                (name keys))
+              (arg
+                (call
+                  (name with_slot)
+                  (arg
+                    (name slot))
+                  (arg
+                    (call
+                      (ctor Held)
+                      (arg
+                        (name old))))
+                  (arg
+                    (name rest))))
+              (arg
+                (name at)))))))
+    (result
+      (call
+        (name Fine)
+        (arg
+          (name capacity))
+        (arg
+          (name at))
+        (arg
+          (call
+            (path
+              (name ghost)
+              map_lookup)
+            (arg
+              (name keys))
+            (arg
+              (call
+                (name with_slot)
+                (arg
+                  (name slot))
+                (arg
+                  (call
+                    (ctor Held)
+                    (arg
+                      (name new))))
+                (arg
+                  (name rest))))
+            (arg
+              (name at))))))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name same)
+              (arg a
+                (name at))
+              (arg b
+                (name slot)))
+            (branch
+              (ctor Yes
+                (fields
+                  (field_pat proof
+                    (name one))))
+              (block
+                (tail
+                  (match
+                    (name one)
+                    (branch
+                      (ctor Refl)
+                      (block
+                        (let
+                          (name entry)
+                          (call
+                            (path
+                              (name ghost)
+                              map_lookup)
+                            (arg
+                              (name keys))
+                            (arg
+                              (name rest))
+                            (arg
+                              (name slot))))
+                        (let
+                          (name then)
+                          (call
+                            (name cast)
+                            (arg value
+                              (name before))
+                            (arg Family
+                              (lambda
+                                (field_pat
+                                  (name e))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (name Fine)
+                                        (arg
+                                          (name capacity))
+                                        (arg
+                                          (name slot))
+                                        (arg
+                                          (name e))))))))
+                            (arg eq
+                              (call
+                                (name here)
+                                (arg
+                                  (name slot))
+                                (arg
+                                  (call
+                                    (ctor Held)
+                                    (arg
+                                      (name old))))
+                                (arg
+                                  (name rest))))))
+                        (let
+                          (name now)
+                          (call
+                            (name rewrite)
+                            (arg
+                              (name capacity))
+                            (arg
+                              (name slot))
+                            (arg
+                              (name old))
+                            (arg
+                              (name new))
+                            (arg
+                              (name entry))
+                            (arg
+                              (name then))))
+                        (tail
+                          (call
+                            (name cast)
+                            (arg value
+                              (name now))
+                            (arg Family
+                              (lambda
+                                (field_pat
+                                  (name e))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (name Fine)
+                                        (arg
+                                          (name capacity))
+                                        (arg
+                                          (name slot))
+                                        (arg
+                                          (name e))))))))
+                            (arg eq
+                              (call
+                                (name sym)
+                                (arg
+                                  (call
+                                    (name here)
+                                    (arg
+                                      (name slot))
+                                    (arg
+                                      (call
+                                        (ctor Held)
+                                        (arg
+                                          (name new))))
+                                    (arg
+                                      (name rest))))))))))))))
+            (branch
+              (ctor No
+                (fields
+                  (field_pat refutation
+                    (name differ))))
+              (block
+                (let
+                  (name then)
+                  (call
+                    (name cast)
+                    (arg value
+                      (name before))
+                    (arg Family
+                      (lambda
+                        (field_pat
+                          (name e))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name Fine)
+                                (arg
+                                  (name capacity))
+                                (arg
+                                  (name at))
+                                (arg
+                                  (name e))))))))
+                    (arg eq
+                      (call
+                        (name there)
+                        (arg
+                          (name slot))
+                        (arg
+                          (name at))
+                        (arg
+                          (call
+                            (ctor Held)
+                            (arg
+                              (name old))))
+                        (arg
+                          (name rest))
+                        (arg
+                          (hole))))))
+                (tail
+                  (call
+                    (name cast)
+                    (arg value
+                      (name then))
+                    (arg Family
+                      (lambda
+                        (field_pat
+                          (name e))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name Fine)
+                                (arg
+                                  (name capacity))
+                                (arg
+                                  (name at))
+                                (arg
+                                  (name e))))))))
+                    (arg eq
+                      (call
+                        (name sym)
+                        (arg
+                          (call
+                            (name there)
+                            (arg
+                              (name slot))
+                            (arg
+                              (name at))
+                            (arg
+                              (call
+                                (ctor Held)
+                                (arg
+                                  (name new))))
+                            (arg
+                              (name rest))
+                            (arg
+                              (hole))))))))))))))))
+(def keeps
+  (function
+    (binder capacity
+      (type
+        (name Nat)))
+    (binder from
+      (type
+        (name Table)))
+    (binder to
+      (type
+        (name Table)))
+    (binder rest
+      (type
+        (name Table)))
+    (binder step
+      (type
+        (call
+          (name Moves)
+          (arg
+            (name from))
+          (arg
+            (name to)))))
+    (binder inv
+      (type
+        (call
+          (name Sound)
+          (arg
+            (name capacity))
+          (arg
+            (call
+              (name table_join)
+              (arg
+                (name from))
+              (arg
+                (name rest)))))))
+    (result
+      (call
+        (name Sound)
+        (arg
+          (name capacity))
+        (arg
+          (call
+            (name table_join)
+            (arg
+              (name to))
+            (arg
+              (name rest))))))
+    (body
+      (block
+        (tail
+          (match
+            (name step)
+            (branch
+              (ctor Write
+                (fields
+                  (field_pat
+                    (name slot))
+                  (field_pat
+                    (name old))
+                  (field_pat
+                    (name new))))
+              (block
+                (tail
+                  (match
+                    (name rest)
+                    (branch
+                      (ctor Table
+                        (fields
+                          (field_pat
+                            (name others))
+                          (field_pat
+                            (name value))))
+                      (block
+                        (let
+                          (ctor Sound
+                            (fields
+                              (field_pat
+                                (name slots))
+                              (field_pat
+                                (name settled))))
+                          (name inv))
+                        (tail
+                          (call
+                            (ctor Sound)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name at))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (name moved)
+                                        (arg
+                                          (name capacity))
+                                        (arg
+                                          (name slot))
+                                        (arg
+                                          (name old))
+                                        (arg
+                                          (name new))
+                                        (arg
+                                          (name others))
+                                        (arg
+                                          (name at))
+                                        (arg
+                                          (call
+                                            (name slots)
+                                            (arg
+                                              (name at))))))))))
+                            (arg
+                              (name settled))))))))))))))))
+(def slots
+  (function
+    (binder capacity
+      (type
+        (name Nat)))
+    (result
+      (call
+        (path
+          (name ghost)
+          Law)
+        (arg
+          (name Table))))
+    (body
+      (block
+        (tail
+          (call
+            (ctor Law)
+            (arg
+              (name table_join))
+            (arg
+              (call
+                (ctor Table)
+                (arg
+                  (ctor Nothing))
+                (arg
+                  (ctor Free))))
+            (arg
+              (lambda
+                (field_pat
+                  (name state))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name Sound)
+                        (arg
+                          (name capacity))
+                        (arg
+                          (name state))))))))
+            (arg
+              (name Moves))
+            (arg
+              (hole))
+            (arg
+              (name table_assoc))
+            (arg
+              (name table_comm))
+            (arg
+              (name table_unit))
+            (arg
+              (lambda
+                (field_pat
+                  (name from))
+                (field_pat
+                  (name to))
+                (field_pat
+                  (name rest))
+                (field_pat
+                  (name step))
+                (field_pat
+                  (name inv))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name keeps)
+                        (arg
+                          (name rest))
+                        (arg
+                          (name step))
+                        (arg
+                          (name inv))))))))))))))
+(def below
+  (function
+    (binder capacity
+      (type
+        (name Nat)))
+    (binder slot
+      (type
+        (name u64)))
+    (binder value
+      (type
+        (name u64)))
+    (binder admitted
+      (type
+        (call
+          (name Admits)
+          (arg
+            (call
+              (name slots)
+              (arg
+                (name capacity))))
+          (arg
+            (call
+              (name owns)
+              (arg
+                (name slot))
+              (arg
+                (name value)))))))
+    (result
+      (call
+        (name Lt)
+        (arg
+          (call
+            (name nat)
+            (arg
+              (name slot))))
+        (arg
+          (name capacity))))
+    (body
+      (block
+        (let
+          (ctor Admits
+            (fields
+              (field_pat
+                (name rest))
+              (field_pat
+                (name holds))))
+          (name admitted))
+        (tail
+          (match
+            (name rest)
+            (branch
+              (ctor Table
+                (fields
+                  (field_pat
+                    (name others))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (let
+                  (ctor Sound
+                    (fields
+                      (field_pat
+                        (name fine))
+                      (field_pat
+                        (wildcard))))
+                  (name holds))
+                (let
+                  (name entry)
+                  (call
+                    (path
+                      (name ghost)
+                      map_lookup)
+                    (arg
+                      (name keys))
+                    (arg
+                      (name others))
+                    (arg
+                      (name slot))))
+                (let
+                  (name at)
+                  (call
+                    (name cast)
+                    (arg value
+                      (call
+                        (name fine)
+                        (arg
+                          (name slot))))
+                    (arg Family
+                      (lambda
+                        (field_pat
+                          (name e))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name Fine)
+                                (arg
+                                  (name capacity))
+                                (arg
+                                  (name slot))
+                                (arg
+                                  (name e))))))))
+                    (arg eq
+                      (call
+                        (name here)
+                        (arg
+                          (name slot))
+                        (arg
+                          (call
+                            (ctor Held)
+                            (arg
+                              (name value))))
+                        (arg
+                          (name others))))))
+                (tail
+                  (call
+                    (name held_below)
+                    (arg
+                      (name capacity))
+                    (arg
+                      (name slot))
+                    (arg
+                      (name value))
+                    (arg
+                      (name entry))
+                    (arg
+                      (name at))))))))))))
+(def agreed
+  (function
+    (binder capacity
+      (type
+        (name Nat)))
+    (binder x
+      (type
+        (name u64)))
+    (binder y
+      (type
+        (name u64)))
+    (binder admitted
+      (type
+        (call
+          (name Admits)
+          (arg
+            (call
+              (name slots)
+              (arg
+                (name capacity))))
+          (arg
+            (call
+              (name table_join)
+              (arg
+                (call
+                  (name setting)
+                  (arg
+                    (name x))))
+              (arg
+                (call
+                  (name setting)
+                  (arg
+                    (name y)))))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name x))
+        (arg
+          (name y))))
+    (body
+      (block
+        (let
+          (ctor Admits
+            (fields
+              (field_pat
+                (name rest))
+              (field_pat
+                (name holds))))
+          (name admitted))
+        (tail
+          (match
+            (name rest)
+            (branch
+              (ctor Table
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name value))))
+              (block
+                (let
+                  (ctor Sound
+                    (fields
+                      (field_pat
+                        (wildcard))
+                      (field_pat
+                        (name settled))))
+                  (name holds))
+                (tail
+                  (match
+                    (call
+                      (name same)
+                      (arg a
+                        (name x))
+                      (arg b
+                        (name y)))
+                    (branch
+                      (ctor Yes
+                        (fields
+                          (field_pat proof
+                            (name one))))
+                      (block
+                        (tail
+                          (name one))))
+                    (branch
+                      (ctor No
+                        (fields
+                          (field_pat refutation
+                            (name differ))))
+                      (block
+                        (let
+                          (name clash)
+                          (call
+                            (path
+                              (name ghost)
+                              agreed_clash)
+                            (arg
+                              (name same))
+                            (arg
+                              (name x))
+                            (arg
+                              (name y))
+                            (arg
+                              (name differ))))
+                        (let
+                          (name none)
+                          (type
+                            (call
+                              (name Settled)
+                              (arg
+                                (ctor Clash))))
+                          (call
+                            (name cast)
+                            (arg value
+                              (name settled))
+                            (arg Family
+                              (lambda
+                                (field_pat
+                                  (name v))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (name Settled)
+                                        (arg
+                                          (call
+                                            (path
+                                              (name ghost)
+                                              agreed_join)
+                                            (arg
+                                              (name same))
+                                            (arg
+                                              (name v))
+                                            (arg
+                                              (name value))))))))))
+                            (arg eq
+                              (name clash))))
+                        (tail
+                          (match
+                            (name none)))))))))))))))
+(def setting_twice
+  (function
+    (binder value
+      (type
+        (name u64)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name table_join)
+            (arg
+              (call
+                (name setting)
+                (arg
+                  (name value))))
+            (arg
+              (call
+                (name setting)
+                (arg
+                  (name value))))))
+        (arg
+          (call
+            (name setting)
+            (arg
+              (name value))))))
+    (body
+      (block
+        (let
+          (name known)
+          (call
+            (path
+              (name ghost)
+              agreed_twice)
+            (arg
+              (name same))
+            (arg a
+              (call
+                (ctor Known)
+                (arg
+                  (name value))))))
+        (tail
+          (hole))))))
+(def start_owners
+  (type
+    (call
+      (name VariableMap)
+      (arg
+        (name u64))
+      (arg
+        (name u64))))
+  (call
+    (path
+      (name ghost)
+      map_singleton)
+    (arg
+      (name keys))
+    (arg
+      (number 2))
+    (arg
+      (call
+        (ctor Held)
+        (arg
+          (number 30))))))
+(def fresh
+  (function
+    (binder slot
+      (type
+        (name u64)))
+    (result
+      (call
+        (name Fine)
+        (arg
+          (number 4))
+        (arg
+          (name slot))
+        (arg
+          (call
+            (path
+              (name ghost)
+              map_lookup)
+            (arg
+              (name keys))
+            (arg
+              (name start_owners))
+            (arg
+              (name slot))))))
+    (body
+      (block
+        (let
+          (name held)
+          (type
+            (call
+              (name Variable)
+              (arg
+                (name u64))))
+          (call
+            (ctor Held)
+            (arg
+              (number 30))))
+        (tail
+          (match
+            (call
+              (name same)
+              (arg a
+                (name slot))
+              (arg b
+                (number 2)))
+            (branch
+              (ctor Yes
+                (fields
+                  (field_pat proof
+                    (name one))))
+              (block
+                (let
+                  (name two)
+                  (type
+                    (name u64))
+                  (number 2))
+                (let
+                  (name inside)
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name two))))
+                      (arg
+                        (number 4))))
+                  (hole))
+                (let
+                  (name alone)
+                  (call
+                    (path
+                      (name ghost)
+                      map_lookup_singleton)
+                    (arg
+                      (name keys))
+                    (arg
+                      (name two))
+                    (arg value
+                      (name held))))
+                (let
+                  (name at_two)
+                  (call
+                    (name cast)
+                    (arg value
+                      (name inside))
+                    (arg Family
+                      (lambda
+                        (field_pat
+                          (name e))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name Fine)
+                                (arg
+                                  (number 4))
+                                (arg
+                                  (name two))
+                                (arg
+                                  (name e))))))))
+                    (arg eq
+                      (call
+                        (name sym)
+                        (arg
+                          (name alone))))))
+                (tail
+                  (call
+                    (name cast)
+                    (arg value
+                      (name at_two))
+                    (arg Family
+                      (lambda
+                        (field_pat
+                          (name k))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name Fine)
+                                (arg
+                                  (number 4))
+                                (arg
+                                  (name k))
+                                (arg
+                                  (call
+                                    (path
+                                      (name ghost)
+                                      map_lookup)
+                                    (arg
+                                      (name keys))
+                                    (arg
+                                      (name start_owners))
+                                    (arg
+                                      (name k))))))))))
+                    (arg eq
+                      (call
+                        (name sym)
+                        (arg
+                          (name one))))))))
+            (branch
+              (ctor No
+                (fields
+                  (field_pat refutation
+                    (name differ))))
+              (block
+                (let
+                  (name none)
+                  (call
+                    (path
+                      (name ghost)
+                      map_lookup_other)
+                    (arg
+                      (name keys))
+                    (arg
+                      (number 2))
+                    (arg
+                      (name slot))
+                    (arg
+                      (name held))
+                    (arg
+                      (hole))))
+                (tail
+                  (call
+                    (name cast)
+                    (arg value
+                      (ctor Unit))
+                    (arg Family
+                      (lambda
+                        (field_pat
+                          (name e))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name Fine)
+                                (arg
+                                  (number 4))
+                                (arg
+                                  (name slot))
+                                (arg
+                                  (name e))))))))
+                    (arg eq
+                      (call
+                        (name sym)
+                        (arg
+                          (name none))))))))))))))
+(def read
+  (function
+    (binder name
+      (type
+        (name Name)))
+    (binder slot
+      (type
+        (name u64)))
+    (binder value
+      (type
+        (mark 0
+          (name u64))))
+    (binder token
+      (type
+        (call
+          (name Token)
+          (arg
+            (call
+              (name slots)
+              (arg
+                (number 4))))
+          (arg
+            (name name))
+          (arg
+            (call
+              (name owns)
+              (arg
+                (name slot))
+              (arg
+                (name value)))))))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 4)))))))
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder long
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name length)
+              (arg
+                (name items))))
+          (arg
+            (number 4)))))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name at))
+          (arg
+            (name items)))))
+    (result
+      (tuple_type
+        (binder got
+          (type
+            (name u64)))
+        (binder token
+          (type
+            (call
+              (name Token)
+              (arg
+                (call
+                  (name slots)
+                  (arg
+                    (number 4))))
+              (arg
+                (name name))
+              (arg
+                (call
+                  (name owns)
+                  (arg
+                    (name slot))
+                  (arg
+                    (name value)))))))
+        (given access)))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat own
+              (name held))
+            (field_pat fact
+              (name admitted)))
+          (call
+            (path
+              (name ghost)
+              valid)
+            (arg own
+              (name token))))
+        (let
+          (name inside)
+          (call
+            (name below)
+            (arg
+              (number 4))
+            (arg
+              (name slot))
+            (arg
+              (name value))
+            (arg
+              (name admitted))))
+        (let
+          (name got)
+          (index
+            (name at)
+            (name slot)))
+        (tail
+          (tuple
+            (arg
+              (name got))
+            (arg token
+              (name held))))))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (name cells)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 4))))
+          (list
+            (number 5)
+            (number 6)
+            (number 7)
+            (number 8)))
+        (let
+          (tuple
+            (field_pat name
+              (name table))
+            (field_pat token
+              (name whole)))
+          (call
+            (path
+              (name ghost)
+              start)
+            (arg law
+              (call
+                (name slots)
+                (arg
+                  (number 4))))
+            (arg state
+              (call
+                (ctor Table)
+                (arg
+                  (name start_owners))
+                (arg
+                  (call
+                    (ctor Known)
+                    (arg
+                      (number 7))))))
+            (arg holds
+              (call
+                (ctor Sound)
+                (arg
+                  (name fresh))
+                (arg
+                  (ctor Unit))))))
+        (let
+          (tuple
+            (field_pat left
+              (name mine))
+            (field_pat right
+              (name shared)))
+          (call
+            (path
+              (name ghost)
+              cut)
+            (arg algebra
+              (call
+                (path
+                  (name ghost)
+                  algebra)
+                (arg
+                  (call
+                    (name slots)
+                    (arg
+                      (number 4))))))
+            (arg a
+              (call
+                (name owns)
+                (arg
+                  (number 2))
+                (arg
+                  (number 30))))
+            (arg b
+              (call
+                (name setting)
+                (arg
+                  (number 7))))
+            (arg own
+              (name whole))))
+        (let
+          (tuple
+            (field_pat token
+              (name kept))
+            (field_pat copy
+              (name given)))
+          (call
+            (path
+              (name ghost)
+              duplicate)
+            (arg law
+              (call
+                (name slots)
+                (arg
+                  (number 4))))
+            (arg piece
+              (call
+                (name setting)
+                (arg
+                  (number 7))))
+            (arg twice
+              (call
+                (name setting_twice)
+                (arg
+                  (number 7))))
+            (arg token
+              (name shared))))
+        (let
+          (tuple
+            (field_pat
+              (name got))
+            (field_pat token
+              (name slot)))
+          (call
+            (name read)
+            (arg slot
+              (number 2))
+            (arg at
+              (address_of
+                (name cells)))
+            (arg token
+              (name mine))))
+        (let
+          (tuple
+            (field_pat token
+              (name written)))
+          (call
+            (path
+              (name ghost)
+              step)
+            (arg law
+              (call
+                (name slots)
+                (arg
+                  (number 4))))
+            (arg by
+              (call
+                (ctor Write)
+                (arg
+                  (number 2))
+                (arg
+                  (number 30))
+                (arg
+                  (number 31))))
+            (arg token
+              (name slot))))
+        (expr
+          (call
+            (path
+              (name ghost)
+              forget)
+            (arg own
+              (name written))))
+        (expr
+          (call
+            (path
+              (name ghost)
+              forget)
+            (arg own
+              (name kept))))
+        (expr
+          (call
+            (path
+              (name ghost)
+              forget)
+            (arg own
+              (name given))))
+        (expr
+          (call
+            (name exit)
+            (arg status
+              (name got))))))))
