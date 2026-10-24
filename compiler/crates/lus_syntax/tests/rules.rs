@@ -1010,6 +1010,10 @@ fn a_write_goes_to_a_path_and_to_a_block() {
         "a write goes to a path: a name and its steps",
     );
     syntax(&in_block("mut (x) = 1;"), "found `(`, expected a name");
+    syntax(
+        &in_block("mut x.ref = 1;"),
+        "`.ref` is no step of a write: a write goes to a place",
+    );
     syntax(&in_block("mut x.f = 1"), "found `}`, expected `;`");
     syntax(
         &in_block("mut x.f = ;"),

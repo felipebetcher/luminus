@@ -1816,12 +1816,11 @@ fn one_statement(
                 Pat::Name(name) if exits.is_none() => Some(name),
                 _ => None,
             };
+            // A mark is written on a declared type, and a binding declares
+            // a type only on a name (`lang.md` 2.1): anything else is no tree
+            // the parser builds.
             if name.is_none() && written != Written::None {
-                let loc = ctx.loc(origin);
-                return Err(ElabError::not_implemented(
-                    loc,
-                    "a mark on a pattern binding",
-                ));
+                return Err(ElabError::Core(lus_core::error::CoreError::Malformed));
             }
             let Some(bound) = name else {
                 // Any other pattern, and any `else`, is a `match` around the
@@ -1917,8 +1916,10 @@ fn one_statement(
                     infer(ctx, target)?;
                     return Err(ElabError::not_implemented(loc, "a write through an index"));
                 }
+                // A write goes to a name and its steps (`lang.md` 2.1):
+                // anything else is no tree the parser builds.
                 Target::Other => {
-                    return Err(ElabError::not_built_yet(loc, "a write to this place"));
+                    return Err(ElabError::Core(lus_core::error::CoreError::Malformed));
                 }
             };
             let constant = steps.is_empty() && writes_a_constant(ctx, target);
@@ -2107,7 +2108,7 @@ enum Target {
     Path(Ident, Vec<Selector>),
     /// A path with an index in it, which writes a cell of an array.
     Indexed,
-    /// Anything else, which the parser does not give.
+    /// Anything else, which the parser does not build.
     Other,
 }
 

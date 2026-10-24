@@ -1,0 +1,7 @@
+// write_to_an_address.lus
+// `.ref` makes an address and is no step of a write: a write goes to a
+// place (lang.md 2.1).
+
+f = function (p: Ref(Buf)) {
+    mut p.count.ref = 1;   //~ ERROR LUS0001 `.ref` is no step of a write: a write goes to a place
+};
