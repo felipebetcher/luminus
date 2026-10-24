@@ -39,8 +39,31 @@ use crate::{Kernel, Refusal, Why, ending};
 
 /// The declarations of the library a form speaks of, each known by its name
 /// (`lang.md` 2.10, 2.11). A form in a program that lacks one cannot be.
-fn named(kernel: &Kernel, id: Option<GlobalId>, at: Origin) -> Result<GlobalId, Refusal> {
+fn named<T>(kernel: &Kernel, id: Option<T>, at: Origin) -> Result<T, Refusal> {
     id.ok_or_else(|| kernel.refuse(at, Why::Malformed))
+}
+
+/// A former of tokens the kernel reads by name: a declared one, a global
+/// such as `Access`, or a `type` such as `Device` (`lang.md` 4.2). A token
+/// of either is taken apart the same way, by the former and its arguments.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Former {
+    /// A declared former, rigid once applied.
+    Global(GlobalId),
+    /// A `type`, applied to its parameters and then its indices.
+    Type(TypeConId),
+}
+
+impl From<GlobalId> for Former {
+    fn from(id: GlobalId) -> Former {
+        Former::Global(id)
+    }
+}
+
+impl From<TypeConId> for Former {
+    fn from(id: TypeConId) -> Former {
+        Former::Type(id)
+    }
 }
 
 /// A list given for an array with the proof of its length (`lang.md`
@@ -108,9 +131,12 @@ fn sized_type(
     Ok(Value::new(ValueKind::Array(elem, count)))
 }
 
-/// A declared former applied to every argument.
-fn applied_to(id: GlobalId, args: Vec<Value>) -> Value {
-    Value::new(ValueKind::Global(id, few![Elim::App(args.into())]))
+/// A former applied to every argument.
+fn applied_to(former: impl Into<Former>, args: Vec<Value>) -> Value {
+    match former.into() {
+        Former::Global(id) => Value::new(ValueKind::Global(id, few![Elim::App(args.into())])),
+        Former::Type(id) => Value::new(ValueKind::TypeCon(id, args.into())),
+    }
 }
 
 /// The arguments of `ty` when it computes to the former `id` applied to
@@ -118,18 +144,25 @@ fn applied_to(id: GlobalId, args: Vec<Value>) -> Value {
 fn arguments(
     kernel: &mut Kernel,
     ty: &Value,
-    id: Option<GlobalId>,
+    id: Option<impl Into<Former>>,
     count: usize,
 ) -> Result<Option<Vec<Value>>, Refusal> {
     let Some(id) = id else {
         return Ok(None);
     };
     let normal = whnf(kernel, ty)?;
-    Ok(match normal.kind() {
-        ValueKind::Global(head, spine) if *head == id => match spine.as_slice() {
-            [Elim::App(args)] if args.len() == count => Some(args.to_vec()),
-            _ => None,
-        },
+    Ok(match (id.into(), normal.kind()) {
+        (Former::Global(id), ValueKind::Global(head, spine)) if *head == id => {
+            match spine.as_slice() {
+                [Elim::App(args)] if args.len() == count => Some(args.to_vec()),
+                _ => None,
+            }
+        }
+        (Former::Type(id), ValueKind::TypeCon(head, args))
+            if *head == id && args.len() == count =>
+        {
+            Some(args.to_vec())
+        }
         _ => None,
     })
 }
@@ -887,9 +920,9 @@ enum Piece {
 enum Taken {
     /// An access to a record, with its content.
     Access,
-    /// The `Device` of a record, `Device` of `device.lus`. It has no
+    /// The `Device` of a record, the `type` `Device` of `device.lus`. It has no
     /// content, so its cut has no shell and gives no token.
-    Device(GlobalId),
+    Device(TypeConId),
 }
 
 /// A token at a record taken apart: what a cut of it gives, and what a
@@ -930,7 +963,7 @@ fn cutting(
         Some(_) => Taken::Access,
         None => Taken::Device(named(
             kernel,
-            kernel.signature.builtins().global(Known::DeviceDevice),
+            kernel.signature.builtins().type_con(Known::DeviceDevice),
             origin,
         )?),
     };
@@ -994,7 +1027,7 @@ type TakenArgs = (Value, Value, Option<Value>, Value);
 /// `Device`.
 fn taken_args(kernel: &mut Kernel, ty: &Value) -> Result<Option<TakenArgs>, Refusal> {
     let builtins = *kernel.signature.builtins();
-    if let Some(args) = arguments(kernel, ty, builtins.global(Known::DeviceDevice), 3)? {
+    if let Some(args) = arguments(kernel, ty, builtins.type_con(Known::DeviceDevice), 3)? {
         let [ty, at, part] = args.as_slice() else {
             return Ok(None);
         };
@@ -1055,11 +1088,14 @@ fn scaled(
     let builtins = *kernel.signature.builtins();
     let part_of = named(kernel, builtins.global(Known::MemoryPartOf), at)?;
     let parted = [
-        (builtins.global(Known::MemoryAccess), 4),
-        (builtins.global(Known::MemoryAlloc), 4),
-        (builtins.global(Known::DeviceDevice), 3),
-        (builtins.global(Known::InvariantStake), 2),
-        (builtins.global(Known::AtomicSeen), 3),
+        (builtins.global(Known::MemoryAccess).map(Former::Global), 4),
+        (builtins.global(Known::MemoryAlloc).map(Former::Global), 4),
+        (builtins.type_con(Known::DeviceDevice).map(Former::Type), 3),
+        (
+            builtins.global(Known::InvariantStake).map(Former::Global),
+            2,
+        ),
+        (builtins.global(Known::AtomicSeen).map(Former::Global), 3),
     ];
     for (former, arity) in parted {
         let (Some(id), Some(mut args)) = (former, arguments(kernel, token, former, arity)?) else {
@@ -1089,8 +1125,15 @@ fn fits(
         Piece::Cell(number) => *number,
     };
     let (former, arity) = match cut.taken {
-        Taken::Access => (kernel.signature.builtins().global(Known::MemoryAccess), 4),
-        Taken::Device(device) => (Some(device), 3),
+        Taken::Access => (
+            kernel
+                .signature
+                .builtins()
+                .global(Known::MemoryAccess)
+                .map(Former::Global),
+            4,
+        ),
+        Taken::Device(device) => (Some(Former::Type(device)), 3),
     };
     let Some(args) = arguments(kernel, given, former, arity)? else {
         return Ok(false);
@@ -1743,7 +1786,7 @@ fn mend_type(
     let shell_ty = type_of(kernel, cx, shell)?;
     // The mend of a `Device` has no shell: every part is the `Device` of a
     // field, and what stands first is the address of the record.
-    if let Some(first) = arguments(kernel, &shell_ty, builtins.global(Known::DeviceDevice), 3)? {
+    if let Some(first) = arguments(kernel, &shell_ty, builtins.type_con(Known::DeviceDevice), 3)? {
         return mend_device_type(kernel, cx, content, parts, &first, at);
     }
     let Some(args) = arguments(kernel, &shell_ty, builtins.global(Known::MemoryShell), 4)? else {

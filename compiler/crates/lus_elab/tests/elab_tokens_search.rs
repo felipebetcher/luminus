@@ -528,19 +528,20 @@ fn a_tuple_of_tokens_is_built_field_by_field() {
     );
 }
 
-/// Eight builds nested in one request are made (`lang.md` 4.6).
+/// Eight builds nested in one request are made (`lang.md` 4.6). Each
+/// constructor is exported: one that is not is never built.
 #[test]
 fn eight_builds_nest_in_one_request() {
     accepted(
         "eight_builds_nest_in_one_request",
-        "N1 = tracked type { N1(token: Token) };\n\
-         N2 = tracked type { N2(inner: N1) };\n\
-         N3 = tracked type { N3(inner: N2) };\n\
-         N4 = tracked type { N4(inner: N3) };\n\
-         N5 = tracked type { N5(inner: N4) };\n\
-         N6 = tracked type { N6(inner: N5) };\n\
-         N7 = tracked type { N7(inner: N6) };\n\
-         N8 = tracked type { N8(inner: N7) };\n\
+        "pub N1 = tracked type { pub N1(token: Token) };\n\
+         pub N2 = tracked type { pub N2(inner: N1) };\n\
+         pub N3 = tracked type { pub N3(inner: N2) };\n\
+         pub N4 = tracked type { pub N4(inner: N3) };\n\
+         pub N5 = tracked type { pub N5(inner: N4) };\n\
+         pub N6 = tracked type { pub N6(inner: N5) };\n\
+         pub N7 = tracked type { pub N7(inner: N6) };\n\
+         pub N8 = tracked type { pub N8(inner: N7) };\n\
          extern take_deep: tracked function (deep: N8);\n\
          deep = tracked function (token: Token) {\n\
          \x20   take_deep();\n\
@@ -856,12 +857,13 @@ fn a_value_opened_outside_its_module_is_refused() {
     );
 }
 
-/// Nor is one built there.
+/// Nor is one built there: a value used once whose constructor is not
+/// exported is never built, and the request is LUS4018 (`lang.md` 4.6).
 #[test]
 fn a_value_built_outside_its_module_is_refused() {
     refused(
         "a_value_built_outside_its_module_is_refused",
-        "LUS4022",
+        "LUS4018",
         "forge = tracked function (token: Token) {\n\
          \x20   take_sealed();\n\
          };\n",
@@ -875,15 +877,15 @@ fn nine_builds_nested_in_one_request_are_refused() {
     refused(
         "nine_builds_nested_in_one_request_are_refused",
         "LUS9006",
-        "N1 = tracked type { N1(token: Token) };\n\
-         N2 = tracked type { N2(inner: N1) };\n\
-         N3 = tracked type { N3(inner: N2) };\n\
-         N4 = tracked type { N4(inner: N3) };\n\
-         N5 = tracked type { N5(inner: N4) };\n\
-         N6 = tracked type { N6(inner: N5) };\n\
-         N7 = tracked type { N7(inner: N6) };\n\
-         N8 = tracked type { N8(inner: N7) };\n\
-         N9 = tracked type { N9(inner: N8) };\n\
+        "pub N1 = tracked type { pub N1(token: Token) };\n\
+         pub N2 = tracked type { pub N2(inner: N1) };\n\
+         pub N3 = tracked type { pub N3(inner: N2) };\n\
+         pub N4 = tracked type { pub N4(inner: N3) };\n\
+         pub N5 = tracked type { pub N5(inner: N4) };\n\
+         pub N6 = tracked type { pub N6(inner: N5) };\n\
+         pub N7 = tracked type { pub N7(inner: N6) };\n\
+         pub N8 = tracked type { pub N8(inner: N7) };\n\
+         pub N9 = tracked type { pub N9(inner: N8) };\n\
          extern take_deep: tracked function (deep: N9);\n\
          deep = tracked function (token: Token) {\n\
          \x20   take_deep();\n\

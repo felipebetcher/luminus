@@ -4274,6 +4274,18 @@ impl<'s> Ctx<'s> {
         self.ctors_by_name.get(&sym).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether a constructor of that type is exported: the constructor and
+    /// the item of the type are both `pub` (`lang.md` 2.9).
+    pub fn ctor_is_exported(&self, type_con: TypeConId, ctor: CtorId) -> bool {
+        self.types.get(&type_con).is_some_and(|info| {
+            info.is_pub
+                && info
+                    .ctors
+                    .iter()
+                    .any(|found| found.ctor == ctor && found.is_pub)
+        })
+    }
+
     /// Whether a constructor of that type is visible in the module being
     /// elaborated: in the module that defines the type always, and elsewhere
     /// when the constructor and the item of the type are both `pub`

@@ -1,0 +1,8 @@
+error[LUS3007]: `Objective` fails: the content holds `effects.Host`: put it under `At`
+  --> main.lus:10:40
+   |
+10 | pub probe = function () -> Unit { need(_, P = Host) };
+   |                                        ^
+   = type: effects.Host
+   = holds: effects.Host
+   = objective: no

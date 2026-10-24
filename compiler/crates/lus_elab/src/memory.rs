@@ -23,7 +23,7 @@ use lus_core::nat::BigUint;
 use lus_core::term::{
     Binder, BranchData, CELL_ACCESS, CELL_AT, CELL_FRAME, Form, LetData, MatchData, Term, Written,
 };
-use lus_core::value::{Elim, FormValue, Head, Lazy, Value};
+use lus_core::value::{Elim, FormValue, Former, Head, Lazy, Value};
 use lus_decide::contents::{Blocked, Normal};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -664,26 +664,30 @@ pub(crate) fn ref_of(ctx: &Ctx, ty: Value) -> Elab<Value> {
 }
 
 /// A declared name of the library applied to these arguments.
-pub(crate) fn applied(ctx: &mut Ctx, global: GlobalId, args: Vec<Value>) -> Elab<Value> {
-    let head = ctx.add(Term::Global(global), Origin::CHECKER);
-    let head = ctx.eval(head)?;
-    Ok(lus_core::eval::apply(ctx.cx(), head, args.into())?)
+pub(crate) fn applied(ctx: &mut Ctx, former: impl Into<Former>, args: Vec<Value>) -> Elab<Value> {
+    match former.into() {
+        Former::Global(global) => {
+            let head = ctx.add(Term::Global(global), Origin::CHECKER);
+            let head = ctx.eval(head)?;
+            Ok(lus_core::eval::apply(ctx.cx(), head, args.into())?)
+        }
+        former @ Former::Type(_) => Ok(former.applied(args.into())),
+    }
 }
 
-/// The arguments of a type that is this declared former applied to as many.
+/// The arguments of a type that is this former applied to as many.
 pub(crate) fn arguments_of(
     ctx: &Ctx,
     ty: &Value,
-    former: GlobalId,
+    former: impl Into<Former>,
     arity: usize,
 ) -> Elab<Option<Vec<Value>>> {
-    let Value::Rigid(Head::Global(id), spine) = ctx.force(ty)? else {
-        return Ok(None);
-    };
-    Ok(match spine.as_slice() {
-        [Elim::App(args)] if id == former && args.len() == arity => Some(args.to_vec()),
-        _ => None,
-    })
+    let forced = ctx.force(ty)?;
+    Ok(former
+        .into()
+        .arguments(&forced)
+        .filter(|args| args.len() == arity)
+        .map(|args| args.to_vec()))
 }
 
 /// The type of a built-in form of memory where the checker stands.
@@ -3012,7 +3016,8 @@ pub fn write_statement(
                 // call: `write` over `.Uninit`, `set` over a content of
                 // class `*`.
                 let at = ctx.eval(place.at)?;
-                let held = match crate::tokens::token_at(ctx, access, &at, origin)? {
+                let held = match crate::tokens::token_at(ctx, Former::Global(access), &at, origin)?
+                {
                     Some(held) => arguments_of(ctx, &held, access, 4)?,
                     None => None,
                 };
@@ -3905,7 +3910,7 @@ fn erased_content(ctx: &mut Ctx, cell: &CellLocal, origin: Origin) -> Elab<(Term
     let at = ctx.eval(at)?;
     let text = ctx.text_of(cell.name);
     let loc = ctx.loc(origin);
-    let held = match crate::tokens::token_at(ctx, access, &at, origin)? {
+    let held = match crate::tokens::token_at(ctx, Former::Global(access), &at, origin)? {
         Some(held) => arguments_of(ctx, &held, access, 4)?,
         None => None,
     };
@@ -4265,15 +4270,9 @@ fn innermost(ctx: &mut Ctx, one: &Value, other: &Value, rec: u32) -> Elab<(Value
     if rec > 16 {
         return Ok(whole);
     }
-    let (
-        Value::Rigid(Head::Global(left), left_spine),
-        Value::Rigid(Head::Global(right), right_spine),
-    ) = (ctx.force(one)?, ctx.force(other)?)
-    else {
-        return Ok(whole);
-    };
-    let ([Elim::App(left_args)], [Elim::App(right_args)]) =
-        (left_spine.as_slice(), right_spine.as_slice())
+    let (left, right) = (ctx.force(one)?, ctx.force(other)?);
+    let (Some((left, left_args)), Some((right, right_args))) =
+        (Former::of(&left), Former::of(&right))
     else {
         return Ok(whole);
     };

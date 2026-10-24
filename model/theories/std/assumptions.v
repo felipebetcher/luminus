@@ -115,12 +115,6 @@ Print Assumptions trade.trade_local.
 (** A [Device]. *)
 Print Assumptions device.read.
 Print Assumptions device.write.
-Print Assumptions device.split_device.
-Print Assumptions device.join_device.
-Print Assumptions device.cut_device.
-Print Assumptions device.mend_device.
-Print Assumptions device.as_cell_device.
-Print Assumptions device.as_array_device.
 
 (** The effects of [std/effects.lus]. *)
 Print Assumptions effects.puts_spec.

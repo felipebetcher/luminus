@@ -305,6 +305,59 @@ fn a_device_of_what_is_no_declared_address_is_refused() {
     );
 }
 
+/// Only `device.lus` and the checker make a `Device`: a function of the
+/// program that applies its constructor makes one where the constructor is
+/// not visible (`lang.md` 4.1, 4.2).
+#[test]
+fn a_device_made_by_a_function_of_the_program_is_refused() {
+    let refused = kernel_says(&|store, signature, find| {
+        let keep = find("keep");
+        let device = device_of(signature, find("UART0"));
+        let made = signature
+            .global(device)
+            .and_then(|decl| decl.body)
+            .expect("the device has a value");
+        let made = store.term(made).expect("the value");
+        let made = store.add(made, Origin::CHECKER);
+        let ty = signature.global(keep).expect("the function").ty;
+        let Some(Term::Pi(_, result, _)) = store.term(ty) else {
+            panic!("the function has a function type");
+        };
+        let fields = store.add_terms(&[made]);
+        let body = store.add(Term::Tuple(result, fields), Origin::CHECKER);
+        rewrite(store, signature, keep, body);
+    });
+    assert_eq!(refused, vec![("keep".to_string(), Why::Hidden)]);
+}
+
+/// The `Device` of a register is the constructor of `Device` at its type,
+/// its address and the part 1 (`lang.md` 4.2): one whose value is the
+/// `Device` of another register is not the token `main` holds of it. Its
+/// value is then of another type than the global, which is refused first.
+#[test]
+fn a_device_whose_value_is_another_register_s_is_refused() {
+    let refused = kernel_says(&|store, signature, find| {
+        let first = device_of(signature, find("UART0"));
+        let second = device_of(signature, find("UART1"));
+        let body = signature
+            .global(second)
+            .and_then(|decl| decl.body)
+            .expect("the device has a value");
+        let copied = store.term(body).expect("the value");
+        let body = store.add(copied, Origin::CHECKER);
+        signature
+            .replace_global_body(first, body)
+            .expect("the device");
+    });
+    assert!(
+        refused
+            .iter()
+            .any(|(name, why)| name == "the device of `UART0`"
+                && matches!(why, Why::Device | Why::Mismatch)),
+        "{refused:?}"
+    );
+}
+
 /// Two blocks of two registers, and a function that writes one register of
 /// the first: the `Device` of the block is cut by field, and mended for
 /// the result.

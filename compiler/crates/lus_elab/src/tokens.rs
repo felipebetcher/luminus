@@ -351,27 +351,29 @@ pub(crate) fn open_access(ctx: &mut Ctx, request: &Request) -> Elab<Option<Value
 /// former of its type and the arguments that say which token it is, the
 /// address of an `Access` and every argument but the part of an `Alloc`, a
 /// `Stake` or a `Seen` (`lang.md` 4.6).
-fn open_part(ctx: &mut Ctx, request: &Request) -> Elab<Option<(GlobalId, Vec<Value>)>> {
+fn open_part(
+    ctx: &mut Ctx,
+    request: &Request,
+) -> Elab<Option<(lus_core::value::Former, Vec<Value>)>> {
     if request.fact {
         return Ok(None);
     }
-    let Value::Rigid(Head::Global(id), spine) = ctx.force(&request.ty)? else {
+    let forced = ctx.force(&request.ty)?;
+    let Some((former, args)) = lus_core::value::Former::of(&forced) else {
         return Ok(None);
     };
-    if Some(id) == ctx.cx().signature().builtins().global(Known::MemoryAccess) {
-        return Ok(open_access(ctx, request)?.map(|at| (id, vec![at])));
+    let access = ctx.cx().signature().builtins().global(Known::MemoryAccess);
+    if access.map(lus_core::value::Former::Global) == Some(former) {
+        return Ok(open_access(ctx, request)?.map(|at| (former, vec![at])));
     }
-    if crate::moves::parted(ctx, id).is_none() {
+    if crate::moves::parted(ctx, former).is_none() {
         return Ok(None);
     }
-    let [Elim::App(args)] = spine.as_slice() else {
-        return Ok(None);
-    };
     let Some((part, which)) = args.split_last() else {
         return Ok(None);
     };
     Ok(match ctx.force(part)? {
-        Value::Flex(meta, _) if request.own.contains(&meta) => Some((id, which.to_vec())),
+        Value::Flex(meta, _) if request.own.contains(&meta) => Some((former, which.to_vec())),
         _ => None,
     })
 }
@@ -380,8 +382,8 @@ fn open_part(ctx: &mut Ctx, request: &Request) -> Elab<Option<(GlobalId, Vec<Val
 /// which its address chooses, an `Alloc`, a `Stake` or a `Seen`.
 fn fit_by_part(ctx: &Ctx, asked: &Value) -> bool {
     fit_by_address(ctx, asked)
-        || matches!(asked, Value::Rigid(Head::Global(id), _)
-            if crate::moves::parted(ctx, *id).is_some())
+        || matches!(lus_core::value::Former::of(asked), Some((former, _))
+            if crate::moves::parted(ctx, former).is_some())
 }
 
 /// The other requests of the same call that ask any part of what this one
@@ -920,8 +922,12 @@ fn unused_of(ctx: &Ctx, scan: &Scan) -> Vec<Unused> {
 
 /// Whether a request is for a `Device`.
 fn is_device(ctx: &Ctx, asked: &Value) -> bool {
-    let device = ctx.cx().signature().builtins().global(Known::DeviceDevice);
-    device.is_some() && matches!(asked, Value::Rigid(Head::Global(id), _) if Some(*id) == device)
+    let device = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::DeviceDevice);
+    device.is_some() && matches!(asked, Value::TypeCon(id, _) if Some(*id) == device)
 }
 
 /// Whether a request is for an `Access`, which its address chooses.
@@ -1088,13 +1094,8 @@ fn another_part(
     scan: &Scan,
 ) -> Elab<ElabError> {
     let part_of = |ctx: &mut Ctx, ty: &Value| -> Elab<Option<Value>> {
-        let Value::Rigid(Head::Global(_), spine) = ctx.force(ty)? else {
-            return Ok(None);
-        };
-        let [Elim::App(args)] = spine.as_slice() else {
-            return Ok(None);
-        };
-        Ok(args.last().cloned())
+        let forced = ctx.force(ty)?;
+        Ok(lus_core::value::Former::of(&forced).and_then(|(_, args)| args.last().cloned()))
     };
     let (Some(wanted), Some(held)) = (part_of(ctx, asked)?, part_of(ctx, &candidate.ty)?) else {
         return Err(ElabError::Core(CoreError::Malformed));
@@ -1145,13 +1146,7 @@ fn taken_by_its_call(ctx: &mut Ctx, request: &Request, asked: &Value) -> Elab<Op
     if !found {
         return Ok(None);
     }
-    let Value::Rigid(Head::Global(_), spine) = asked else {
-        return Ok(None);
-    };
-    let wanted = match spine.as_slice() {
-        [Elim::App(args)] => args.last().cloned(),
-        _ => None,
-    };
+    let wanted = lus_core::value::Former::of(asked).and_then(|(_, args)| args.last().cloned());
     let Some(wanted) = wanted else {
         return Ok(None);
     };
@@ -1194,13 +1189,8 @@ fn not_whole(
         ) {
             continue;
         }
-        let Value::Rigid(Head::Global(_), spine) = ctx.force(&candidate.ty)? else {
-            continue;
-        };
-        let part = match spine.as_slice() {
-            [Elim::App(args)] => args.last().cloned(),
-            _ => None,
-        };
+        let forced = ctx.force(&candidate.ty)?;
+        let part = lus_core::value::Former::of(&forced).and_then(|(_, args)| args.last().cloned());
         let part = match part {
             Some(part) => ctx.show(&part, &names),
             None => continue,
@@ -1237,7 +1227,7 @@ fn not_whole(
 /// checker stands, with nothing taken (`lang.md` 2.10).
 pub fn token_at(
     ctx: &mut Ctx,
-    former: lus_core::ids::GlobalId,
+    former: lus_core::value::Former,
     at: &Value,
     origin: Origin,
 ) -> Elab<Option<Value>> {
@@ -1260,18 +1250,12 @@ pub fn token_at(
         proposition: false,
         after: None,
     };
-    let declared = Some(Former::Declared(former));
-    let scan = scan_unused(ctx, request.limit, None, request.fact, declared)?;
+    let scan = scan_unused(ctx, request.limit, None, request.fact, Some(former.into()))?;
     for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
-        let Value::Rigid(Head::Global(id), spine) = ctx.force(&candidate.ty)? else {
+        let forced = ctx.force(&candidate.ty)?;
+        let Some(args) = former.arguments(&forced) else {
             continue;
         };
-        let [Elim::App(args)] = spine.as_slice() else {
-            continue;
-        };
-        if id != former {
-            continue;
-        }
         if let Some(address) = args.get(1)
             && crate::call::converts_as_is(ctx, address, at)?
         {
@@ -1318,7 +1302,7 @@ pub fn at_path(
 
 /// Where each token of a declared former whose address is `at` went, when
 /// it was used and did not come back at that address.
-pub fn went_at(ctx: &mut Ctx, former: lus_core::ids::GlobalId, at: &Value) -> Elab<Vec<String>> {
+pub fn went_at(ctx: &mut Ctx, former: lus_core::value::Former, at: &Value) -> Elab<Vec<String>> {
     let scan = scan(ctx, ctx.locals_len(), None, false)?;
     let mut went = Vec::new();
     for candidate in &scan.candidates {
@@ -1328,15 +1312,10 @@ pub fn went_at(ctx: &mut Ctx, former: lus_core::ids::GlobalId, at: &Value) -> El
         if crate::memory::gives_back(used.by.as_ref()) {
             continue;
         }
-        let Value::Rigid(Head::Global(id), spine) = ctx.force(&candidate.ty)? else {
+        let forced = ctx.force(&candidate.ty)?;
+        let Some(args) = former.arguments(&forced) else {
             continue;
         };
-        let [Elim::App(args)] = spine.as_slice() else {
-            continue;
-        };
-        if id != former {
-            continue;
-        }
         if let Some(address) = args.get(1)
             && crate::call::converts_as_is(ctx, address, at)?
         {
@@ -1983,6 +1962,10 @@ fn answers(
             if one != other || left.len() != right.len() {
                 return Ok(Answer::No);
             }
+            // A `Device` is taken by part (`lang.md` 4.2).
+            if crate::moves::parted(ctx, lus_core::value::Former::Type(*one)).is_some() {
+                return parted_answers(ctx, request, (asked, left), right, last, fit);
+            }
             arguments(ctx, request, (asked, left), right, last, fit)
         }
         (Value::Rigid(Head::Global(one), left), Value::Rigid(Head::Global(other), right)) => {
@@ -1999,7 +1982,7 @@ fn answers(
                     {
                         return access_answers(ctx, request, (asked, left), right, last, fit);
                     }
-                    if crate::moves::parted(ctx, *one).is_some() {
+                    if crate::moves::parted(ctx, lus_core::value::Former::Global(*one)).is_some() {
                         return parted_answers(ctx, request, (asked, left), right, last, fit);
                     }
                     arguments(ctx, request, (asked, left), right, last, fit)
@@ -2043,6 +2026,15 @@ pub(crate) enum Former {
     Declared(GlobalId),
     /// Anything else: a tuple type, a variable, an unknown.
     Other,
+}
+
+impl From<lus_core::value::Former> for Former {
+    fn from(former: lus_core::value::Former) -> Former {
+        match former {
+            lus_core::value::Former::Global(id) => Former::Declared(id),
+            lus_core::value::Former::Type(id) => Former::Type(id),
+        }
+    }
 }
 
 /// The former of a type whose head is forced.
@@ -2617,6 +2609,17 @@ fn build(ctx: &mut Ctx, request: &Request, asked: &Value, pass: Pass) -> Elab<Bu
             if !found_only(&binders) {
                 return Ok(Built::No);
             }
+            // A value used once whose constructor is not exported comes out
+            // of a function of its module, and is never built, there or
+            // elsewhere (`lang.md` 4.1, 4.6).
+            if !ctx.ctor_is_exported(*type_con, *only)
+                && matches!(
+                    crate::roles::class_here(ctx, asked)?,
+                    Class4::One | Class4::Tracked
+                )
+            {
+                return Ok(Built::No);
+            }
             if !ctx.ctor_is_visible(*type_con, *only) {
                 return Ok(Built::Closed(*type_con));
             }
@@ -2884,13 +2887,8 @@ fn other_count(
     origin: Origin,
 ) -> Elab<Option<(Value, Value)>> {
     let address = |ctx: &mut Ctx, ty: &Value| -> Elab<Option<Value>> {
-        let Value::Rigid(Head::Global(_), spine) = ctx.force(ty)? else {
-            return Ok(None);
-        };
-        Ok(match spine.as_slice() {
-            [Elim::App(args)] => args.get(1).cloned(),
-            _ => None,
-        })
+        let forced = ctx.force(ty)?;
+        Ok(lus_core::value::Former::of(&forced).and_then(|(_, args)| args.get(1).cloned()))
     };
     let (Some(wanted), Some(found)) = (address(ctx, asked)?, address(ctx, held)?) else {
         return Ok(None);

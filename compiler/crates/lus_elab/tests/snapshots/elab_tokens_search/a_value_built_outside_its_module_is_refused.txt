@@ -1,8 +1,7 @@
-error[LUS4022]: a value that holds tokens is opened outside its module: no `tokens.Sealed` is in scope for `sealed`, and only `tokens.lus` builds one from its fields
+error[LUS4018]: there is no access here: no `tokens.Sealed` is in scope for `sealed`
  --> main.lus:4:5
   |
 4 |     take_sealed();
   |     ^^^^^^^^^^^^^
   = binder: sealed
   = request: tokens.Sealed
-  = module: tokens.lus

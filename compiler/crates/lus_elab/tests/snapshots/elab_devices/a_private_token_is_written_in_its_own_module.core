@@ -1,0 +1,7 @@
+extern UART0 : Ref(u64)
+Token : Type
+Token = Token
+make : tracked function () -> (made: Token)
+roles make()
+make = function () { (Token); }
+roles Token.Token()

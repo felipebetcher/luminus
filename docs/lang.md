@@ -6175,8 +6175,7 @@ It is what a split by part asks (section 4.6), so an access of a part below 1
 never holds a token with no part, at any depth. A hole of that type is decided
 by looking at `T`:
 
-- an `Alloc`, a `Stake`, a `Device`, a `Seen` and a `Shell` have a part:
-  each splits. A `Shell` holds the erased fields and the padding of a record,
+- an `Alloc`, a `Stake`, a `Seen` and a `Shell` have a part: each splits. A `Shell` holds the erased fields and the padding of a record,
   and no token;
 - an `Access` to a cell of `U` has a part, and its content is split with it:
   it splits when `U` does;
@@ -6185,7 +6184,8 @@ by looking at `T`:
 - a declared type of class `*`, `1` or `0` holds no token and splits. An
   `Array(T, n)` splits when `T` does;
 - a `type` and a tuple type split when the type of every field of every
-  constructor does, `Self` counting as one that does. `Self` is the former at
+  constructor does, `Self` counting as one that does. A `Device` has a part
+  and no field (section 4.2), so it splits. `Self` is the former at
   all the same parameters, the value parameters included: any other
   application of the former is read by the rules;
 - a function type holds no token and splits;
@@ -6225,7 +6225,7 @@ class `*`, and its `.Yes` holds a fact of one thread.
 - an `Acquires` and a `Releases` are not: each is of one thread. So a
   `Pending` and a `Released`, tuples that hold one, are not either;
 - any other declared type of class `tracked` is not objective: a `Host`, a
-  `Device`, a `Trade`;
+  `Trade`;
 - any other declared type of class `0` or `*` is objective: an `Exposed`, an
   integer type, a `Ref`. It is a fact of no thread,
   or bytes;
@@ -6236,7 +6236,8 @@ class `*`, and its `.Yes` holds a fact of one thread.
   field of every constructor is, the erased fields included, `Self` counting
   as one that is. `Self` is the former at all the same parameters, as in
   section 3.7: any other application of the former is read by the rules. A
-  `Vec` is not: it holds the `Access` to its buffer;
+  `Vec` is not: it holds the `Access` to its buffer. A `Device` is: its
+  constructor has no field (section 4.2);
 - a sort is objective: a `Type` as a field holds no token;
 - what an index of a type names does not count: `Objective` is decided on
   fields, never on the terms a type is applied to. `Eq(seen, seen)` is
@@ -6279,7 +6280,8 @@ counted.
 
 A resource made of copyable data declares its class, `1 type`, and keeps its
 constructor private. A token that a module makes is a `tracked type` with a
-private constructor (section 2.4).
+private constructor (section 2.4). The search never builds a value of either
+(section 4.6): the module writes the constructor where it makes one.
 
 ### 4.2 The tokens of the library
 
@@ -6544,10 +6546,11 @@ another is in scope is LUS4018 too, and never LUS4008. A constant has no
 access: it gives its `Frozen` wherever its address is made (section 2.15).
 
 **Devices.** The right to use a register of the hardware is a token of
-`device.lus`:
+`device.lus`, a `tracked type` whose constructor is not exported (sections
+2.4 and 4.1):
 
 ```
-pub extern Device: function (T: Type, at: Ref(T), part: Part = 1) -> tracked Type;
+pub Device = tracked type (T: Type, at: Ref(T), part: Part = 1) { Device };
 
 pub extern read: function (T: * Type, at: Ref(T), part: Part, device: Device(at, part),
                            plain: Plain(T))
@@ -6556,28 +6559,59 @@ pub extern read: function (T: * Type, at: Ref(T), part: Part, device: Device(at,
 pub extern write: function (T: * Type, at: Ref(T), part: Part, device: Device(at, part), value: T)
     -> (device);
 
-pub extern split_device: tracked function (T: Type, at: Ref(T), p: Part, q: Part,
-    device: Device(at, part_sum(p, q))) -> (left: Device(at, p), right: Device(at, q));
-pub extern join_device: tracked function (T: Type, at: Ref(T), p: Part, q: Part,
-    left: Device(at, p), right: Device(at, q)) -> (device: Device(at, part_sum(p, q)));
+pub split_device = tracked function (T: Type, at: Ref(T), p: Part, q: Part,
+    device: Device(at, part_sum(p, q))) -> (left: Device(at, p), right: Device(at, q)) {
+    .Device = device;
+    (left = .Device, right = .Device)
+};
+pub join_device = tracked function (T: Type, at: Ref(T), p: Part, q: Part,
+    left: Device(at, p), right: Device(at, q)) -> (device: Device(at, part_sum(p, q))) {
+    .Device = left;
+    .Device = right;
+    (device = .Device)
+};
 
-pub extern cut_device: tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), part: Part,
+pub cut_device = tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), part: Part,
     k: Nat, within: Le(k, n), device: Device(at, part))
     -> (left: Device(at_offset(at, 0, count = k), part),
-        right: Device(at_offset(at, k, count = sub(n, k)), part));
-pub extern mend_device: tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), k: Nat,
+        right: Device(at_offset(at, k, count = sub(n, k)), part)) {
+    .Device = device;
+    (left = .Device, right = .Device)
+};
+pub mend_device = tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), k: Nat,
     within: Le(k, n), part: Part,
     left: Device(at_offset(at, 0, count = k), part),
-    right: Device(at_offset(at, k, count = sub(n, k)), part)) -> (device: Device(at, part));
-pub extern as_cell_device: tracked function (T: 1 Type, at: Ref(Array(T, 1)), part: Part,
-    device: Device(at, part)) -> (device: Device(at_cell(at, 0), part));
-pub extern as_array_device: tracked function (T: 1 Type, at: Ref(Array(T, 1)), part: Part,
-    device: Device(at_cell(at, 0), part)) -> (device: Device(at, part));
+    right: Device(at_offset(at, k, count = sub(n, k)), part)) -> (device: Device(at, part)) {
+    .Device = left;
+    .Device = right;
+    (device = .Device)
+};
+pub as_cell_device = tracked function (T: 1 Type, at: Ref(Array(T, 1)), part: Part,
+    device: Device(at, part)) -> (device: Device(at_cell(at, 0), part)) {
+    .Device = device;
+    (device = .Device)
+};
+pub as_array_device = tracked function (T: 1 Type, at: Ref(Array(T, 1)), part: Part,
+    device: Device(at_cell(at, 0), part)) -> (device: Device(at, part)) {
+    .Device = device;
+    (device = .Device)
+};
 ```
 
+A `Device` has a part and no field: it says nothing of what the register
+holds, since the hardware changes the cell. So it is objective (section
+3.8) and it splits (section 3.7). Only `device.lus` makes one or takes one
+apart, and the six moves above are its definitions: each takes the
+`Device` it is given apart and makes the ones it gives, as `open_heap` and
+`close_heap` of `effects.lus` make and take a `Heap`. The checker writes
+their calls (section 4.6).
+
 A declared value whose type is a `Ref(T)`, `extern UART0: Ref(u64);`, is a
-symbol (section 2.2). Its `Device`, whole, is in scope in `main` from its
-first statement, with no name. `device.read` and `device.write` take any
+symbol (section 2.2). Its `Device` is `.Device` at `(T, UART0, 1)`, whole:
+the checker makes it, and it is in scope in `main` from its first statement,
+with no name. No program writes it: a value of class `tracked` at the top
+level is LUS2031 (section 2.2), and the constructor is not exported.
+`device.read` and `device.write` take any
 part of it and give it back. They are volatile: each is a load or a store
 that is kept as it is written (section 5). A value read has no fact: the
 result says nothing of `got`, since the hardware changes the cell.
@@ -6594,11 +6628,10 @@ at a type variable takes `plain: Plain(T)` and passes it on, `device.read(at,
 plain = plain)`. `device.write` asks nothing of `T`: it stores a value that
 the program has, and the hardware reads its bytes as numbers.
 
-A `Device` has a part and no content, and no `Access` is at a
-declared value: `UART0.deref` is LUS4018. A `Device` is cut by field, by
-range and by part, as an access is (section 4.6): a block of registers is
-one record, declared once, and the `Device` of one register is cut from the
-`Device` of the block.
+No `Access` is at a declared value: `UART0.deref` is LUS4018. A `Device` is
+cut by field, by range and by part, as an access is (section 4.6): a block
+of registers is one record, declared once, and the `Device` of one register
+is cut from the `Device` of the block.
 
 **What `main` holds.** Three kinds of token are in scope in `main` from its
 first statement, with no name: the access to each cell of static memory, the
@@ -7087,16 +7120,22 @@ fields go into scope with no name.
 **Building.** A request that no candidate answers is built when its type
 leaves exactly one constructor, and that constructor is visible, or when
 its type is a tuple type. Where that one constructor is not visible the
-request is LUS4022. The checker applies the one constructor that
-fits, or makes the tuple. Each `tracked` field is a request, asked of the
-candidates first and built in its turn where none answers. Each erased
-field is found as an implicit binder is (section 2.3). It is how the result
-of a function is found (section 2.5), and the kept part of a `Trade`
-(section 4.9). In `push` of `chain.lus` the chain of the `Stack` that
-leaves is built: only `.Cons` of `Holds` fits a chain that starts at a
-node, and its tokens are the access that the write left, the `Alloc` of the
-node and the old chain. More than eight builds nested in one request is
-refused as a limit of the compiler, not of the language (LUS9006).
+request is LUS4022. A value of class `1` or `tracked` whose constructor is
+not exported is never built, in the file of its type or in any other:
+every value of it comes out of a function of that file (section 4.1), so a
+request for one that no candidate answers is LUS4018. A `Device` is one: it
+is found, by its address and its part (section 4.2). A type whose
+constructor is exported, as `Heap`, is built. The checker applies the one
+constructor that fits, or makes the tuple. Each `tracked` field is a
+request, asked of the candidates first and built in its turn where none
+answers. Each erased field is found as an implicit binder is (section 2.3).
+It is how the result of a function is found (section 2.5), and the kept
+part of a `Trade` (section 4.9). In `push` of `chain.lus` the chain of the
+`Stack` that leaves is written, `nodes = .Cons`, since `Holds` keeps its
+constructors: its tokens are found, the access that the write left, the
+`Alloc` of the node and the old chain. More than eight builds nested in one
+request is refused as a limit of the compiler, not of the language
+(LUS9006).
 
 A type whose indices leave several constructors is neither opened nor
 built. The program writes the `match`, or the binding with a pattern, that
@@ -7415,11 +7454,12 @@ with no rule of its own.
 **The moves of the checker.** Each thing the checker does to a token is a
 call that it writes of a `tracked function` declared in `memory.lus`, in
 `bytes.lus` for the four that go between a cell and its bytes, in
-`invariant.lus` for the two of a `Stake` and for `open_permanent`, in
-`device.lus` for the six of a `Device`, and in `atomic.lus` for the two of
-a `Seen`. So the kernel
+`invariant.lus` for the two of a `Stake` and for `open_permanent`, and in
+`atomic.lus` for the two of a `Seen`, or defined in `device.lus` for the
+six of a `Device` (section 4.2). So the kernel
 counts it as any call, and what the library assumes of memory is in the
-types of those declarations (section 0). The cell of a local, the
+types of those declarations (section 0); the six of a `Device` are
+definitions, and assume nothing. The cell of a local, the
 address of a field and the cut of a record by field, with its mend, are
 built in, and are no declaration.
 
@@ -7431,8 +7471,8 @@ built in, and are no declaration.
 | `split_alloc`, `join_alloc` | splits an `Alloc` by part, and joins two parts |
 | `split_stake`, `join_stake` | splits a `Stake` by part, and joins two parts. These two are of `invariant.lus` (section 4.8) |
 | `open_permanent` | opens an invariant with its `Permanent`, where no `Stake` answers. It is of `invariant.lus` (section 4.8) |
-| `split_device`, `join_device` | splits a `Device` by part, and joins two parts. These two are of `device.lus` (section 4.2) |
-| `cut_device`, `mend_device`, `as_cell_device`, `as_array_device` | cuts the `Device` of an array by range and mends it, and goes between the `Device` of an array of one cell and the `Device` of that cell: `cut`, `mend`, `as_cell` and `as_array` with no content. These four are of `device.lus` (section 4.2) |
+| `split_device`, `join_device` | splits a `Device` by part, and joins two parts. These two are definitions of `device.lus` (section 4.2) |
+| `cut_device`, `mend_device`, `as_cell_device`, `as_array_device` | cuts the `Device` of an array by range and mends it, and goes between the `Device` of an array of one cell and the `Device` of that cell: `cut`, `mend`, `as_cell` and `as_array` with no content. These four are definitions of `device.lus` (section 4.2) |
 | `split_seen`, `join_seen` | splits a `Seen` by part, and joins two parts. These two are of `atomic.lus` (section 4.10) |
 | `cut`, `mend` | cuts an access to an array by range, and mends it |
 | `as_cell`, `as_array` | goes between the access to an array of one cell and the access to that cell |
@@ -9750,7 +9790,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
-| `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and that the search builds; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
+| `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and whose constructor each function writes; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`, `Opened`; `take_mask`, `give_mask`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
@@ -9758,7 +9798,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `Rmw`, `rmw_value`, `RmwFits`, `rmw`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_rmw` (section 4.10) |
 | `bytes.lus` | `number`, `piece`, `value`, `value_number`, `value_piece`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; an array of a `Plain` type, `same_take`, `same_skip`, `same_move`, `cells_same`, `room_split`, `place_shift`, `part_fits`, `part_split`, `part_inside`, `split_at`, `past_both`, `reads_same`, `rep_cells_len`, `room_head`, `room_tail`, `window_inside`, `as_long`, `numbers_cells`, `when_sized`, `when_sized_yes`, `whole_array`, `all_room`, `valid_cells` and `plain_array`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `to_bytes_pack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
-| `device.lus` | `Device`, `read`, `write`; the moves of the checker `split_device`, `join_device`, `cut_device`, `mend_device`, `as_cell_device` and `as_array_device` (sections 4.2 and 4.6) |
+| `device.lus` | `Device`, `read`, `write`; the moves of the checker `split_device`, `join_device`, `cut_device`, `mend_device`, `as_cell_device` and `as_array_device`, which are definitions (sections 4.2 and 4.6) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free, and a ticket while it is taken. `issued(tickets)`, the `Law` of the tickets, a counter at or below `tickets`; `Tickets(book, tickets, count)`, a `Token` of `count` tickets; `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`, which takes the number of tickets and gives them all; `lock`, a compare and exchange at `.Acquire` in a loop, which takes a ticket and gives the `P` and the guard; `unlock`, which takes the guard and the `P`, gives the ticket back, and is a store at `.Release`; `cancel`, which takes the whole `Stake`, the whole `Seen` and every ticket, and gives the access to the flag back, with `Eq(state, 0)` and the `P` (section 4.10) |
 | `arc.lus` | `Arc`, a shared handle over a block of a count and a value. The count is an atomic cell whose value 0 is `.Final` and whose every other value is `.Open`, in an `.Atomic` invariant with the count of the handles in ghost state. A handle holds a part of the `Stake`, of the `Seen` of the count, of the access to the value and of the `Alloc`, so the value is objective and `new`, `clone` and `drop` owe `Objective(T)` (section 3.8). `new`; `clone`, a compare and exchange at `.Relaxed` in a loop with a checked add, which gives `.None` where the count is full; `get`; `drop`, a subtract at `.Release`, and on the last handle a fence at `.Acquire`, a `cancel`, an `unshare` and a `free` (section 4.10) |

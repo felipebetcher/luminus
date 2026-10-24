@@ -1,0 +1,8 @@
+error[LUS2024]: an unknown constructor: `.Device` is no constructor of `Device`, which has none
+ --> main.lus:8:6
+  |
+8 |     .Device = held;
+  |      ^^^^^^
+  = name: Device
+  = expected: Device
+  = constructors: 

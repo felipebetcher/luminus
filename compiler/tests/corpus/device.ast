@@ -20,26 +20,25 @@
   (path
     (name std)
     bytes))
-(extern (pub) Device
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (binder at
-        (type
-          (call
-            (name Ref)
-            (arg
-              (name T)))))
-      (binder part
-        (type
-          (name Part))
-        (default
-          (number 1)))
-      (result
-        (mark tracked
-          (type))))))
+(def (pub) Device
+  (mark tracked
+    (type_def
+      (params
+        (binder T
+          (type
+            (type)))
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name T)))))
+        (binder part
+          (type
+            (name Part))
+          (default
+            (number 1))))
+      (ctor_decl Device))))
 (extern (pub) read
   (type
     (function
@@ -106,355 +105,413 @@
       (result
         (tuple_type
           (given device))))))
-(extern (pub) split_device
-  (type
-    (mark tracked
-      (function
-        (binder T
-          (type
-            (type)))
-        (binder at
-          (type
-            (call
-              (name Ref)
-              (arg
-                (name T)))))
-        (binder p
-          (type
-            (name Part)))
-        (binder q
-          (type
-            (name Part)))
-        (binder device
-          (type
-            (call
-              (name Device)
-              (arg
-                (name at))
-              (arg
-                (call
-                  (name part_sum)
-                  (arg
-                    (name p))
-                  (arg
-                    (name q)))))))
-        (result
-          (tuple_type
-            (binder left
-              (type
-                (call
-                  (name Device)
-                  (arg
-                    (name at))
-                  (arg
-                    (name p)))))
-            (binder right
-              (type
-                (call
-                  (name Device)
-                  (arg
-                    (name at))
-                  (arg
-                    (name q)))))))))))
-(extern (pub) join_device
-  (type
-    (mark tracked
-      (function
-        (binder T
-          (type
-            (type)))
-        (binder at
-          (type
-            (call
-              (name Ref)
-              (arg
-                (name T)))))
-        (binder p
-          (type
-            (name Part)))
-        (binder q
-          (type
-            (name Part)))
-        (binder left
-          (type
-            (call
-              (name Device)
-              (arg
-                (name at))
-              (arg
-                (name p)))))
-        (binder right
-          (type
-            (call
-              (name Device)
-              (arg
-                (name at))
-              (arg
-                (name q)))))
-        (result
-          (tuple_type
-            (binder device
-              (type
-                (call
-                  (name Device)
-                  (arg
-                    (name at))
-                  (arg
-                    (call
-                      (name part_sum)
-                      (arg
-                        (name p))
-                      (arg
-                        (name q)))))))))))))
-(extern (pub) cut_device
-  (type
-    (mark tracked
-      (function
-        (binder T
-          (type
-            (mark 1
-              (type))))
-        (binder n
-          (type
-            (name Nat)))
-        (binder at
-          (type
-            (call
-              (name Ref)
-              (arg
-                (call
-                  (name Array)
-                  (arg
-                    (name T))
-                  (arg
-                    (name n)))))))
-        (binder part
-          (type
-            (name Part)))
-        (binder k
-          (type
-            (name Nat)))
-        (binder within
-          (type
-            (call
-              (name Le)
-              (arg
-                (name k))
-              (arg
-                (name n)))))
-        (binder device
-          (type
-            (call
-              (name Device)
-              (arg
-                (name at))
-              (arg
-                (name part)))))
-        (result
-          (tuple_type
-            (binder left
-              (type
-                (call
-                  (name Device)
-                  (arg
-                    (call
-                      (name at_offset)
-                      (arg
-                        (name at))
-                      (arg
-                        (number 0))
-                      (arg count
-                        (name k))))
-                  (arg
-                    (name part)))))
-            (binder right
-              (type
-                (call
-                  (name Device)
-                  (arg
-                    (call
-                      (name at_offset)
-                      (arg
-                        (name at))
-                      (arg
-                        (name k))
-                      (arg count
-                        (call
-                          (name sub)
-                          (arg
-                            (name n))
-                          (arg
-                            (name k))))))
-                  (arg
-                    (name part)))))))))))
-(extern (pub) mend_device
-  (type
-    (mark tracked
-      (function
-        (binder T
-          (type
-            (mark 1
-              (type))))
-        (binder n
-          (type
-            (name Nat)))
-        (binder at
-          (type
-            (call
-              (name Ref)
-              (arg
-                (call
-                  (name Array)
-                  (arg
-                    (name T))
-                  (arg
-                    (name n)))))))
-        (binder k
-          (type
-            (name Nat)))
-        (binder within
-          (type
-            (call
-              (name Le)
-              (arg
-                (name k))
-              (arg
-                (name n)))))
-        (binder part
-          (type
-            (name Part)))
-        (binder left
-          (type
-            (call
-              (name Device)
-              (arg
-                (call
-                  (name at_offset)
-                  (arg
-                    (name at))
-                  (arg
-                    (number 0))
-                  (arg count
-                    (name k))))
-              (arg
-                (name part)))))
-        (binder right
-          (type
-            (call
-              (name Device)
-              (arg
-                (call
-                  (name at_offset)
-                  (arg
-                    (name at))
-                  (arg
-                    (name k))
-                  (arg count
-                    (call
-                      (name sub)
-                      (arg
-                        (name n))
-                      (arg
-                        (name k))))))
-              (arg
-                (name part)))))
-        (result
-          (tuple_type
-            (binder device
-              (type
-                (call
-                  (name Device)
-                  (arg
-                    (name at))
-                  (arg
-                    (name part)))))))))))
-(extern (pub) as_cell_device
-  (type
-    (mark tracked
-      (function
-        (binder T
-          (type
-            (mark 1
-              (type))))
-        (binder at
-          (type
-            (call
-              (name Ref)
-              (arg
-                (call
-                  (name Array)
-                  (arg
-                    (name T))
-                  (arg
-                    (number 1)))))))
-        (binder part
-          (type
-            (name Part)))
-        (binder device
-          (type
-            (call
-              (name Device)
-              (arg
-                (name at))
-              (arg
-                (name part)))))
-        (result
-          (tuple_type
-            (binder device
-              (type
-                (call
-                  (name Device)
-                  (arg
-                    (call
-                      (name at_cell)
-                      (arg
-                        (name at))
-                      (arg
-                        (number 0))))
-                  (arg
-                    (name part)))))))))))
-(extern (pub) as_array_device
-  (type
-    (mark tracked
-      (function
-        (binder T
-          (type
-            (mark 1
-              (type))))
-        (binder at
-          (type
-            (call
-              (name Ref)
-              (arg
-                (call
-                  (name Array)
-                  (arg
-                    (name T))
-                  (arg
-                    (number 1)))))))
-        (binder part
-          (type
-            (name Part)))
-        (binder device
-          (type
-            (call
-              (name Device)
-              (arg
-                (call
-                  (name at_cell)
-                  (arg
-                    (name at))
-                  (arg
-                    (number 0))))
-              (arg
-                (name part)))))
-        (result
-          (tuple_type
-            (binder device
-              (type
-                (call
-                  (name Device)
-                  (arg
-                    (name at))
-                  (arg
-                    (name part)))))))))))
+(def (pub) split_device
+  (mark tracked
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (binder p
+        (type
+          (name Part)))
+      (binder q
+        (type
+          (name Part)))
+      (binder device
+        (type
+          (call
+            (name Device)
+            (arg
+              (name at))
+            (arg
+              (call
+                (name part_sum)
+                (arg
+                  (name p))
+                (arg
+                  (name q)))))))
+      (result
+        (tuple_type
+          (binder left
+            (type
+              (call
+                (name Device)
+                (arg
+                  (name at))
+                (arg
+                  (name p)))))
+          (binder right
+            (type
+              (call
+                (name Device)
+                (arg
+                  (name at))
+                (arg
+                  (name q)))))))
+      (body
+        (block
+          (let
+            (ctor Device)
+            (name device))
+          (tail
+            (tuple
+              (arg left
+                (ctor Device))
+              (arg right
+                (ctor Device)))))))))
+(def (pub) join_device
+  (mark tracked
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (binder p
+        (type
+          (name Part)))
+      (binder q
+        (type
+          (name Part)))
+      (binder left
+        (type
+          (call
+            (name Device)
+            (arg
+              (name at))
+            (arg
+              (name p)))))
+      (binder right
+        (type
+          (call
+            (name Device)
+            (arg
+              (name at))
+            (arg
+              (name q)))))
+      (result
+        (tuple_type
+          (binder device
+            (type
+              (call
+                (name Device)
+                (arg
+                  (name at))
+                (arg
+                  (call
+                    (name part_sum)
+                    (arg
+                      (name p))
+                    (arg
+                      (name q)))))))))
+      (body
+        (block
+          (let
+            (ctor Device)
+            (name left))
+          (let
+            (ctor Device)
+            (name right))
+          (tail
+            (tuple
+              (arg device
+                (ctor Device)))))))))
+(def (pub) cut_device
+  (mark tracked
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder n
+        (type
+          (name Nat)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name T))
+                (arg
+                  (name n)))))))
+      (binder part
+        (type
+          (name Part)))
+      (binder k
+        (type
+          (name Nat)))
+      (binder within
+        (type
+          (call
+            (name Le)
+            (arg
+              (name k))
+            (arg
+              (name n)))))
+      (binder device
+        (type
+          (call
+            (name Device)
+            (arg
+              (name at))
+            (arg
+              (name part)))))
+      (result
+        (tuple_type
+          (binder left
+            (type
+              (call
+                (name Device)
+                (arg
+                  (call
+                    (name at_offset)
+                    (arg
+                      (name at))
+                    (arg
+                      (number 0))
+                    (arg count
+                      (name k))))
+                (arg
+                  (name part)))))
+          (binder right
+            (type
+              (call
+                (name Device)
+                (arg
+                  (call
+                    (name at_offset)
+                    (arg
+                      (name at))
+                    (arg
+                      (name k))
+                    (arg count
+                      (call
+                        (name sub)
+                        (arg
+                          (name n))
+                        (arg
+                          (name k))))))
+                (arg
+                  (name part)))))))
+      (body
+        (block
+          (let
+            (ctor Device)
+            (name device))
+          (tail
+            (tuple
+              (arg left
+                (ctor Device))
+              (arg right
+                (ctor Device)))))))))
+(def (pub) mend_device
+  (mark tracked
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder n
+        (type
+          (name Nat)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name T))
+                (arg
+                  (name n)))))))
+      (binder k
+        (type
+          (name Nat)))
+      (binder within
+        (type
+          (call
+            (name Le)
+            (arg
+              (name k))
+            (arg
+              (name n)))))
+      (binder part
+        (type
+          (name Part)))
+      (binder left
+        (type
+          (call
+            (name Device)
+            (arg
+              (call
+                (name at_offset)
+                (arg
+                  (name at))
+                (arg
+                  (number 0))
+                (arg count
+                  (name k))))
+            (arg
+              (name part)))))
+      (binder right
+        (type
+          (call
+            (name Device)
+            (arg
+              (call
+                (name at_offset)
+                (arg
+                  (name at))
+                (arg
+                  (name k))
+                (arg count
+                  (call
+                    (name sub)
+                    (arg
+                      (name n))
+                    (arg
+                      (name k))))))
+            (arg
+              (name part)))))
+      (result
+        (tuple_type
+          (binder device
+            (type
+              (call
+                (name Device)
+                (arg
+                  (name at))
+                (arg
+                  (name part)))))))
+      (body
+        (block
+          (let
+            (ctor Device)
+            (name left))
+          (let
+            (ctor Device)
+            (name right))
+          (tail
+            (tuple
+              (arg device
+                (ctor Device)))))))))
+(def (pub) as_cell_device
+  (mark tracked
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name T))
+                (arg
+                  (number 1)))))))
+      (binder part
+        (type
+          (name Part)))
+      (binder device
+        (type
+          (call
+            (name Device)
+            (arg
+              (name at))
+            (arg
+              (name part)))))
+      (result
+        (tuple_type
+          (binder device
+            (type
+              (call
+                (name Device)
+                (arg
+                  (call
+                    (name at_cell)
+                    (arg
+                      (name at))
+                    (arg
+                      (number 0))))
+                (arg
+                  (name part)))))))
+      (body
+        (block
+          (let
+            (ctor Device)
+            (name device))
+          (tail
+            (tuple
+              (arg device
+                (ctor Device)))))))))
+(def (pub) as_array_device
+  (mark tracked
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name T))
+                (arg
+                  (number 1)))))))
+      (binder part
+        (type
+          (name Part)))
+      (binder device
+        (type
+          (call
+            (name Device)
+            (arg
+              (call
+                (name at_cell)
+                (arg
+                  (name at))
+                (arg
+                  (number 0))))
+            (arg
+              (name part)))))
+      (result
+        (tuple_type
+          (binder device
+            (type
+              (call
+                (name Device)
+                (arg
+                  (name at))
+                (arg
+                  (name part)))))))
+      (body
+        (block
+          (let
+            (ctor Device)
+            (name device))
+          (tail
+            (tuple
+              (arg device
+                (ctor Device)))))))))

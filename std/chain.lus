@@ -40,10 +40,11 @@ Node = type {
 // constructors never unify, so the indices say which one a value has (lang.md
 // 3.3).
 //
-// Where one constructor fits the type that is asked, the search builds the
-// chain from the tokens in scope: no function below writes `.Nil` or `.Cons`
-// to make one (lang.md 4.6). Taking a chain apart is written, since that is
-// where the indices teach what the list is.
+// Its constructors are private, so the search never builds a chain: each
+// function below writes `.Nil` or `.Cons` where it makes one, as the argument
+// of the binder that holds it, and the tokens of `.Cons` are found in scope
+// (lang.md 4.1, 4.6). Taking a chain apart is written too, since that is where
+// the indices teach what the list is.
 Holds = tracked type (id: Region, head: Option(Ref(Node)), items: List(u64)) {
     Nil: Self(id, .None, .Nil),
     Cons(
@@ -68,9 +69,9 @@ pub Stack = type (items: List(u64), id: Region = heap) {
 
 // Nothing is allocated: an empty Stack is one zero word, and the chain of no
 // node holds no token. So it takes no allocator and no state. The chain is
-// built: only .Nil starts at .None and holds nothing.
+// .Nil, which starts at .None and holds nothing.
 pub empty = function (id: Region) -> Stack(.Nil, id) {
-    .Stack(head = .None)
+    .Stack(head = .None, nodes = .Nil)
 };
 
 // ---- push ------------------------------------------------------------------
@@ -98,10 +99,10 @@ pub push = function (
     .Stack(head) = stack;
     mut p.deref = .Node(item, next = head);
     // The new node holds `item` and the old head, and the old chain goes on
-    // from there. The chain that starts at `p` is built: only .Cons fits, and
-    // its three tokens are the access the write left, the Alloc of `p`, and
-    // the old chain.
-    (pushed = .Ok(value = .Stack(head = .Some(value = p))))
+    // from there. The chain that starts at `p` is a .Cons, and its three
+    // tokens are found: the access the write left, the Alloc of `p`, and the
+    // old chain.
+    (pushed = .Ok(value = .Stack(head = .Some(value = p), nodes = .Cons)))
 };
 
 // ---- pop -------------------------------------------------------------------
@@ -157,10 +158,10 @@ pub drain = function (
         .Some = head else {
             .None {
                 // A chain that starts at .None holds nothing: only .Nil fits,
-                // so `items` is .Nil. The chain of the Stack that leaves is
-                // built again.
+                // so `items` is .Nil. The Stack that leaves holds a .Nil
+                // again.
                 .Nil = chain;
-                .Stack(head = .None)
+                .Stack(head = .None, nodes = .Nil)
             }
         };
         // A chain that starts at a node holds an item: only .Cons fits, so

@@ -90,6 +90,78 @@ fn each_register_has_its_own_device() {
     );
 }
 
+/// Only `device.lus` makes a `Device`: its constructor is not exported
+/// (`lang.md` 4.1, 4.2).
+#[test]
+fn a_program_does_not_make_a_device() {
+    fails(
+        "a_program_does_not_make_a_device",
+        "LUS1005",
+        "pub forge = tracked function () -> (held: Device(UART0)) {\n\
+         \x20   (held = .Device)\n\
+         };\n",
+    );
+}
+
+/// Only `device.lus` takes a `Device` apart (`lang.md` 4.1, 4.2).
+#[test]
+fn a_program_does_not_take_a_device_apart() {
+    fails(
+        "a_program_does_not_take_a_device_apart",
+        "LUS2024",
+        "pub drop = tracked function (held: Device(UART0)) -> Unit {\n\
+         \x20   .Device = held;\n\
+         \x20   .Unit\n\
+         };\n",
+    );
+}
+
+/// A token whose constructor is not exported is never built by the search,
+/// in its own module either: the module writes the constructor where it
+/// makes one (`lang.md` 4.1, 4.6). One whose constructor is exported is
+/// built.
+#[test]
+fn a_private_token_is_not_built_in_its_own_module() {
+    fails(
+        "a_private_token_is_not_built_in_its_own_module",
+        "LUS4018",
+        "pub Token = tracked type { Token };\n\
+         pub make = tracked function () -> (made: Token) {\n\
+         };\n",
+    );
+    passes(
+        "a_private_token_is_written_in_its_own_module",
+        "pub Token = tracked type { Token };\n\
+         pub make = tracked function () -> (made: Token) {\n\
+         \x20   (made = .Token)\n\
+         };\n",
+    );
+    passes(
+        "an_exported_token_is_built",
+        "pub Token = tracked type { pub Token };\n\
+         pub make = tracked function () -> (made: Token) {\n\
+         };\n",
+    );
+}
+
+/// A `Device` is objective: its constructor has no field (`lang.md` 3.8).
+/// A `Host` is not.
+#[test]
+fn a_device_is_objective() {
+    const NEED: &str = "pub need = function (P: tracked Type, objective: Objective(P)) -> Unit {\n\
+         \x20   .Unit\n\
+         };\n";
+    passes(
+        "a_device_is_objective",
+        &format!("{NEED}pub probe = function () -> Unit {{ need(_, P = Device(UART0)) }};\n"),
+    );
+    fails(
+        "a_host_is_not_objective",
+        "LUS3007",
+        &format!("{NEED}pub probe = function () -> Unit {{ need(_, P = Host) }};\n"),
+    );
+}
+
 /// A value read has no fact: the hardware changes the cell, so a goal about
 /// what was read is refused with numbers that break it (`lang.md` 4.2).
 #[test]

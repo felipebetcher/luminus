@@ -1,0 +1,7 @@
+error[LUS1005]: a name is not pub: `.Device` is a constructor of `Device` that `std.device` does not export: build it with a function of `std.device`
+ --> main.lus:8:14
+  |
+8 |     (held = .Device)
+  |              ^^^^^^
+  = name: Device
+  = module: std.device

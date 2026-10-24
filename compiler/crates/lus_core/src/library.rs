@@ -919,8 +919,13 @@ table! {
     // `device.lus`
     ///
     /// `Device` of `device.lus`, the right to use a register of the
-    /// hardware (`lang.md` 4.2).
-    DeviceDevice: "device" "Device" Global;
+    /// hardware: a `tracked type` with no field (`lang.md` 4.2).
+    DeviceDevice: "device" "Device" Type;
+    ///
+    /// Its one constructor, which `device.lus` does not export. The
+    /// checker makes the `Device` of each declared value with it
+    /// (`lang.md` 4.2).
+    DeviceDeviceCtorDevice: "device" "Device" Ctor(DeviceDevice);
     ///
     /// `split_device` of `device.lus`, the split of a `Device` by part.
     DeviceSplitDevice: "device" "split_device" Global;
