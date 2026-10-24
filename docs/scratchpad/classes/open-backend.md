@@ -173,9 +173,7 @@ block that does not change, is that block (9f5e9f41, `lower/elide.rs`
   ("not known to be full", or too deep), so `held_struct_to_c` reads
   through helpers. Reduce it; it belongs with the read errors layout
   (#394) works on.
-- L471b, a call through a function value not held at `0` is an action: on
-  the trunk since 41ce3211 (data and kernel). The backend asks lus_core
-  `check::action::binds_a_new_value`, so it needed no change. To add: a
-  build case, `via` called twice through a key whose `take` counts, so a
-  folded or shared call fails the run.
+- L471b: done. Build case `via_key`: two calls of `via` through a key
+  whose `take` gives a value used once both run (C's `flip` gives `.up`
+  and `.down` in turn).
 
