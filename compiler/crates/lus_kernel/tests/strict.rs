@@ -7,6 +7,7 @@
 use lus_core::check::CheckInfo;
 use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Operation};
+use lus_core::library::{Found, Known};
 use lus_core::term::{
     Binder, FixKind, LetData, PiClass, SOME_VALUE, SortClass, Term, Unfold, Written,
 };
@@ -136,13 +137,13 @@ impl Fx {
         let error = b.declare_ctor(result, "error", &[reason], &[]);
 
         let builtins = b.signature.builtins_mut();
-        builtins.integer = Some(integer);
-        builtins.sign = Some(sign);
-        builtins.unsigned = Some(signs[0]);
-        builtins.signed = Some(signs[1]);
-        builtins.width = Some(width);
-        builtins.widths = widths.map(Some);
-        builtins.eq = Some(eq);
+        builtins.set(Known::MachineInteger, Found::Global(integer));
+        builtins.set(Known::MachineSign, Found::Type(sign));
+        builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(signs[0]));
+        builtins.set(Known::MachineSignCtorSigned, Found::Ctor(signs[1]));
+        builtins.set(Known::MachineWidth, Found::Type(width));
+        builtins.set_all(Known::WIDTHS, widths.map(Found::Ctor));
+        builtins.set(Known::PreludeEq, Found::Type(eq));
 
         let unset = GlobalId::new(0);
         let mut fx = Fx {
@@ -1833,7 +1834,6 @@ struct Heaps {
 }
 
 fn heaps(fx: &mut Fx) -> Heaps {
-    use lus_core::library::{Found, Known};
     let b = &mut fx.b;
     let tracked = b.sort_of(SortClass::Tracked);
     let heap_id = b.declare("Heap", tracked);
@@ -1873,7 +1873,9 @@ fn heaps(fx: &mut Fx) -> Heaps {
     let all = [t, binders[0], binders[1], binders[2], binders[3]];
     let ty = b.pi(&all, result);
     let free = b.declare("free", ty);
-    b.signature.builtins_mut().checker_heap = Some(checker_heap);
+    b.signature
+        .builtins_mut()
+        .set(Known::MemoryCheckerHeap, Found::Global(checker_heap));
     b.signature
         .set_known(Known::MemoryAllocFunction, Found::Global(alloc));
     b.signature
@@ -1998,8 +2000,8 @@ fn indexing(fx: &mut Fx) -> (GlobalId, GlobalId) {
     let ty = b.pi(&[t, n, at, i, inside], result);
     let index = b.declare("index", ty);
     let builtins = b.signature.builtins_mut();
-    builtins.at_cell = Some(at_cell);
-    builtins.index = Some(index);
+    builtins.set(Known::MemoryAtCell, Found::Global(at_cell));
+    builtins.set(Known::MemoryIndex, Found::Global(index));
     (at_cell, index)
 }
 

@@ -21,6 +21,7 @@ use lus_backend::rir::{End, FuncId, Function, Op, Program, Ty};
 use lus_core::check::{CheckInfo, Kind};
 use lus_core::eval::{eval, force};
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
+use lus_core::library::{Found, Known};
 use lus_core::term::{Binder, SortClass, Written};
 use lus_core::testing::{Arm, Builder};
 use lus_core::value::Env;
@@ -73,7 +74,9 @@ impl Hand {
         // The checker gives a declared type a size when it knows it by name
         // (`lang.md` 3.3), and the backend's table knows `Integer` by its
         // qualified name (`lang.md` 5).
-        b.signature.builtins_mut().integer = Some(integer);
+        b.signature
+            .builtins_mut()
+            .set(Known::MachineInteger, Found::Global(integer));
         let names = BTreeMap::from([(integer, "machine.Integer".to_string())]);
         Hand {
             b,

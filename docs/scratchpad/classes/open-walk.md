@@ -64,6 +64,9 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   7775 passed): D86, the empty lists of waiting cases (bd9574d7, 24e8c867),
   left.md:62, the step-17 `Access` refusal, model's b089b10f (lus_kernel
   audit; the model built here with no axiom).
+- **Group D, fourth batch.** On the trunk at b559b1ff, T4 green (check.sh,
+  7966 passed): the mutants of the new rules and their judge, kernel's
+  d642cf96/8ef1db0f/6d45bfc3, model's 2c7d7e87 (built here, no axiom).
 - **The first train.** The trunk went to 7c8bb004 by fast-forward, T4
   green (check.sh, 7783 passed).
 - **Group D, second batch.** 4483c6c..5b923a4 (L566 in elab and kernel, the
@@ -97,11 +100,9 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
 
 ## Open, in progress
 
-- **Group D, fourth batch**, candidate on the trunk 978bff1e: the mutants
-  below, kernel's feeds d642cf96, 8ef1db0f and 6d45bfc3 (a binder an
-  erased term brings held at 0; compiler.md's kernel sections; the tests of
-  LUS4030), and model's 5237b522 (the generator's new shapes; an `Own` of
-  any algebra with a code, the mutex with tickets).
+- **Group D, fifth batch**: origin/classes-y7xtmu (a ruling on done-when
+  item 1) and kernel's 45fadf31, which closes the FOUND below.
+
 - **The mutants of the new rules** (`lus_kernel/tests/mutants.rs`,
   2a15c952). Four mutations that must be refused, each refused for its own
   rule: an order its instruction does not admit (`Order`), at the call or
@@ -121,9 +122,18 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   of the same value, and a list given the proof of a list that is the same
   through a `let` or an array view. No accepted mutant is left: no FOUND
   for the kernel from the mutants.
-- **FOUND to kernel, low:** `check_program` given a subset of the globals
-  admits an order passed on by a global outside the subset (its key calls
-  come from typing it). lus_cli gives every global, so no program meets it.
+- **FOUND to kernel, closed by 45fadf31:** `check_program` given a subset
+  of the globals admitted an order passed on by a global outside the
+  subset; the order walk now types such a global when it reaches it.
+- **With 45fadf31 the order mutant of `an_order_a_key_passes_on` is
+  refused for `Order` at the check of `main` alone**, as the whole run
+  refuses it.
+- **A capture mutant was tried and dropped**: a variable bound in a lambda
+  or a local function replaced by an outer one of the same type, held in
+  the program. In the corpus (5 places) the kernel refuses it by
+  `Mismatch` first: the variable stands in the type of a binding. It tests
+  typing, not the capture of 2.5, which kernel's `captures` suite reaches
+  by changing one term of an accepted program.
 - **Not built as mutants yet:** the rules of memory forms and tokens with
   no mutation (`Dies`, `Whole`, `Cut`, `NoPart`, `Cell`, `Atomic`,
   `Sequential`, `Stored`, `Subjective`, `Hidden`, `Capture`, `Chosen`).

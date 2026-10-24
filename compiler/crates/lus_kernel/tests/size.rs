@@ -12,6 +12,7 @@ mod tokens;
 use fixture::Fx;
 use lus_core::arith::problem::Problem;
 use lus_core::ids::{Class, CtorId, GlobalId, Mark, TermId, TypeConId};
+use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{SortClass, Unfold};
 use lus_decide::omega::{Decision, decide};
@@ -66,7 +67,9 @@ fn a_declared_type_has_a_size_only_in_the_backends_table() {
     let ty = fx.b.pi(&[t], many);
     let reference =
         fx.b.declare_global("Ref", ty, None, Unfold::Transparent, GlobalKind::Extern);
-    fx.b.signature.builtins_mut().ref_type = Some(reference);
+    fx.b.signature
+        .builtins_mut()
+        .set(Known::MemoryRef, Found::Global(reference));
     let (head, token) = (fx.b.global(reference), fx.b.global(fx.token));
     let address = fx.b.app(head, &[token]);
     assert!(!flat(&fx, address));
@@ -504,20 +507,17 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
     let size = over(fx, "size", size_of);
     let align = over(fx, "align", align_of);
     let builtins = fx.b.signature.builtins_mut();
-    builtins.size = Some(size);
-    builtins.align = Some(align);
-    builtins.mul = Some(mul);
-    builtins.layout = Some(layout);
-    builtins.layout_type = Some(layout_type);
-    builtins.layouts = layouts
-        .clone()
-        .try_into()
-        .ok()
-        .map(|all: [CtorId; 12]| all.map(Some))
-        .unwrap_or([None; 12]);
-    builtins.scalars = scalars.map(Some);
-    builtins.yes = Some(yes);
-    builtins.no = Some(no);
+    builtins.set(Known::MemorySize, Found::Global(size));
+    builtins.set(Known::MemoryAlign, Found::Global(align));
+    builtins.set(Known::PreludeMul, Found::Global(mul));
+    builtins.set(Known::PreludeLayoutOf, Found::Global(layout));
+    builtins.set(Known::PreludeLayout, Found::Type(layout_type));
+    if let Ok(all) = <[CtorId; 12]>::try_from(layouts.clone()) {
+        builtins.set_all(Known::LAYOUTS, all.map(Found::Ctor));
+    }
+    builtins.set_all(Known::SCALARS, scalars.map(Found::Ctor));
+    builtins.set(Known::PreludeBoolCtorYes, Found::Ctor(yes));
+    builtins.set(Known::PreludeBoolCtorNo, Found::Ctor(no));
     (size, align, mul)
 }
 
@@ -549,9 +549,9 @@ impl Machine {
         let (size, align, mul) = layouts(&mut fx);
 
         let builtins = fx.b.signature.builtins_mut();
-        builtins.ref_type = Some(reference);
-        builtins.byte = Some(byte);
-        builtins.unaligned = Some(unaligned);
+        builtins.set(Known::MemoryRef, Found::Global(reference));
+        builtins.set(Known::PreludeByte, Found::Global(byte));
+        builtins.set(Known::BytesUnaligned, Found::Global(unaligned));
         Machine {
             fx,
             integer,
@@ -798,7 +798,10 @@ fn a_type_with_no_value_or_not_in_the_program_has_no_byte() {
     // `Str` has no size of its own, and no layout.
     let many = m.fx.b.sort_of(SortClass::Many);
     let str_type = m.fx.declare("Str", many, None, GlobalKind::Extern, true);
-    m.fx.b.signature.builtins_mut().str_type = Some(str_type);
+    m.fx.b
+        .signature
+        .builtins_mut()
+        .set(Known::EffectsStr, Found::Global(str_type));
     let text = m.fx.b.global(str_type);
     assert_eq!(m.laid(text), None);
     let line = m.record("Line", &[tag, text]);
@@ -1106,10 +1109,12 @@ fn a_signature_with_no_entry_lays_out_an_address_alone() {
     // declared `* Type` it does not know, has none.
     let mut m = Machine::new();
     let builtins = m.fx.b.signature.builtins_mut();
-    builtins.integer = None;
-    builtins.widths = [None; 4];
-    builtins.byte = None;
-    builtins.unaligned = None;
+    builtins.clear(Known::MachineInteger);
+    for known in Known::WIDTHS {
+        builtins.clear(known);
+    }
+    builtins.clear(Known::PreludeByte);
+    builtins.clear(Known::BytesUnaligned);
     let word = m.unsigned(3);
     assert_eq!(m.laid(word), None);
     let byte = m.byte();
@@ -1133,8 +1138,8 @@ fn with_arithmetic() -> (Machine, [GlobalId; 3]) {
     let [add, rem] =
         ["add", "rem"].map(|name| m.fx.declare(name, nat_nat, None, GlobalKind::Extern, true));
     let builtins = m.fx.b.signature.builtins_mut();
-    builtins.add = Some(add);
-    builtins.rem = Some(rem);
+    builtins.set(Known::PreludeAdd, Found::Global(add));
+    builtins.set(Known::PreludeRem, Found::Global(rem));
     let mul = m.mul;
     (m, [add, mul, rem])
 }

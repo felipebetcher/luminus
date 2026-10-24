@@ -14,6 +14,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::testing::Builder;
 use lus_core::value::Value;
@@ -441,37 +442,37 @@ impl Sig {
         let cast = s.b.declare("cast", cast_ty);
 
         let builtins = s.b.signature.builtins_mut();
-        builtins.full = Some(s.full);
-        builtins.full_of = Some(full_of);
-        builtins.cast = Some(cast);
-        builtins.nat = Some(nat);
-        builtins.zero = Some(zero);
-        builtins.succ = Some(succ);
-        builtins.add = Some(s.add);
-        builtins.sub = Some(s.sub);
-        builtins.le = Some(le);
-        builtins.lt = Some(s.lt);
-        builtins.eq = Some(eq);
-        builtins.not = Some(s.not);
-        builtins.sym = Some(sym);
-        builtins.trans = Some(trans);
-        builtins.cong = Some(cong);
-        builtins.content = Some(cell);
-        builtins.contents = Some(s.cells);
-        builtins.uninit = Some(uninit);
-        builtins.init = Some(init);
-        builtins.list = Some(list);
-        builtins.nil = Some(nil);
-        builtins.cons = Some(cons);
-        builtins.content_at = Some(s.content_at);
-        builtins.update = Some(s.update);
-        builtins.append = Some(s.append);
-        builtins.replicate = Some(s.replicate);
-        builtins.take = Some(s.take);
-        builtins.drop = Some(s.drop);
-        builtins.length = Some(s.length);
-        builtins.set_nth = Some(s.set_nth);
-        builtins.eq_nat = Some(s.eq_nat);
+        builtins.set(Known::PreludeFull, Found::Type(s.full));
+        builtins.set(Known::PreludeFullCtorFull, Found::Ctor(full_of));
+        builtins.set(Known::PreludeCast, Found::Global(cast));
+        builtins.set(Known::PreludeNat, Found::Type(nat));
+        builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
+        builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
+        builtins.set(Known::PreludeAdd, Found::Global(s.add));
+        builtins.set(Known::PreludeSub, Found::Global(s.sub));
+        builtins.set(Known::PreludeLe, Found::Type(le));
+        builtins.set(Known::PreludeLt, Found::Global(s.lt));
+        builtins.set(Known::PreludeEq, Found::Type(eq));
+        builtins.set(Known::PreludeNot, Found::Global(s.not));
+        builtins.set(Known::PreludeSym, Found::Global(sym));
+        builtins.set(Known::PreludeTrans, Found::Global(trans));
+        builtins.set(Known::PreludeCong, Found::Global(cong));
+        builtins.set(Known::PreludeContent, Found::Type(cell));
+        builtins.set(Known::PreludeContents, Found::Global(s.cells));
+        builtins.set(Known::PreludeContentCtorUninit, Found::Ctor(uninit));
+        builtins.set(Known::PreludeContentCtorInit, Found::Ctor(init));
+        builtins.set(Known::PreludeList, Found::Type(list));
+        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
+        builtins.set(Known::PreludeContentAt, Found::Global(s.content_at));
+        builtins.set(Known::PreludeUpdate, Found::Global(s.update));
+        builtins.set(Known::PreludeAppend, Found::Global(s.append));
+        builtins.set(Known::PreludeReplicate, Found::Global(s.replicate));
+        builtins.set(Known::PreludeTake, Found::Global(s.take));
+        builtins.set(Known::PreludeDrop, Found::Global(s.drop));
+        builtins.set(Known::PreludeLength, Found::Global(s.length));
+        builtins.set(Known::PreludeSetNth, Found::Global(s.set_nth));
+        builtins.set(Known::PreludeEqNat, Found::Global(s.eq_nat));
         s
     }
 
@@ -1151,7 +1152,7 @@ fn a_signature_without_the_lemmas_gives_no_names() {
     let b = Builder::new();
     assert!(ContentNames::from_builtins(b.signature.builtins()).is_none());
     let (mut s, _) = start();
-    s.b.signature.builtins_mut().length_drop = None;
+    s.b.signature.builtins_mut().clear(Known::PreludeLengthDrop);
     assert!(ContentNames::from_builtins(s.b.signature.builtins()).is_none());
 }
 

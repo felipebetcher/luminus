@@ -11,6 +11,7 @@
 
 use lus_core::ids::{CtorId, DecidedId, GlobalId, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Operation, Sign, Width};
+use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, DecidedData, Range, Term};
 use lus_kernel::eval::{eval, whnf};
@@ -121,19 +122,19 @@ impl World {
         let int_of = fx.declare("int", of_int, None, GlobalKind::Extern, true);
 
         let builtins = fx.b.signature.builtins_mut();
-        builtins.int = Some(int);
-        builtins.non_neg = Some(non_neg);
-        builtins.neg = Some(neg);
-        builtins.add = Some(add);
-        builtins.sub = Some(sub);
-        builtins.mul = Some(mul);
-        builtins.div = Some(div);
-        builtins.rem = Some(rem);
-        builtins.pow2 = Some(pow2);
-        builtins.bitwise = Some(bitwise);
-        builtins.int_diff = Some(int_diff);
-        builtins.nat_of = Some(nat_of);
-        builtins.int_of = Some(int_of);
+        builtins.set(Known::PreludeInt, Found::Type(int));
+        builtins.set(Known::PreludeIntCtorNonNeg, Found::Ctor(non_neg));
+        builtins.set(Known::PreludeIntCtorNeg, Found::Ctor(neg));
+        builtins.set(Known::PreludeAdd, Found::Global(add));
+        builtins.set(Known::PreludeSub, Found::Global(sub));
+        builtins.set(Known::PreludeMul, Found::Global(mul));
+        builtins.set(Known::PreludeDiv, Found::Global(div));
+        builtins.set(Known::PreludeRem, Found::Global(rem));
+        builtins.set(Known::PreludePow2, Found::Global(pow2));
+        builtins.set(Known::PreludeBitwise, Found::Global(bitwise));
+        builtins.set(Known::PreludeIntDiff, Found::Global(int_diff));
+        builtins.set(Known::MachineNat, Found::Global(nat_of));
+        builtins.set(Known::MachineInt, Found::Global(int_of));
         World {
             m,
             int,
@@ -993,7 +994,7 @@ impl Checked {
             certificate: None,
         });
         let builtins = fx.b.signature.builtins_mut();
-        builtins.checked[0] = Some(add_checked);
+        builtins.set(Known::MachineAddChecked, Found::Global(add_checked));
         builtins.equations.misses[0] = Some(misses);
         Checked {
             world,
@@ -1181,7 +1182,10 @@ impl Conversions {
             false,
         );
         let wrap = fx.declare("convert_wrap", exact_ty, None, GlobalKind::Extern, false);
-        fx.b.signature.builtins_mut().conversions = [Some(exact), Some(checked), Some(wrap)];
+        fx.b.signature.builtins_mut().set_all(
+            Known::CONVERSIONS,
+            [exact, checked, wrap].map(Found::Global),
+        );
         Conversions {
             world,
             option,

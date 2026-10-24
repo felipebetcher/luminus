@@ -24,6 +24,7 @@ use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::Cx;
 use lus_core::ids::{Class, CtorId, FixId, GlobalId, Ix, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
     Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
@@ -1382,7 +1383,9 @@ fn the_type_of_a_hypothesis_is_read_under_the_binders_before_it() {
     let eq = s.b.declare_type("Eq", &[param, left], &[right]);
     let same = s.b.var(0);
     s.b.declare_ctor(eq, "Refl", &[], &[same]);
-    s.b.signature.builtins_mut().eq = Some(eq);
+    s.b.signature
+        .builtins_mut()
+        .set(Known::PreludeEq, Found::Type(eq));
 
     let coder = s.b.declare_type("Coder", &[], &[]);
     let coder_ty = s.b.type_con(coder);
@@ -3968,7 +3971,9 @@ fn cells() -> Memory {
     // value of a binding of it, which runs.
     let unit = m.b.declare_type_of("Unit", &[], &[], Some(Class::Many));
     let _ = m.b.declare_ctor(unit, "unit", &[], &[]);
-    m.b.signature.builtins_mut().unit = Some(unit);
+    m.b.signature
+        .builtins_mut()
+        .set(Known::PreludeUnit, Found::Type(unit));
     m
 }
 

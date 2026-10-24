@@ -12,6 +12,7 @@ use lus_backend::rir::{Lay, Ty};
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, Lvl, Mark, Name, TermId};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::term::{SortClass, Written};
 use lus_core::testing::Prelude;
 use lus_core::value::{Env, Value};
@@ -48,7 +49,9 @@ impl Hand {
         let u64_ty = b.app(head, &keys);
         // The checker gives a declared type a size when it knows it by name
         // (`lang.md` 3.3), and the backend's table its layout.
-        b.signature.builtins_mut().integer = Some(integer);
+        b.signature
+            .builtins_mut()
+            .set(Known::MachineInteger, Found::Global(integer));
         Hand { p, u64_ty }
     }
 

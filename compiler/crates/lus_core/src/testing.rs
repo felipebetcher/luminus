@@ -14,6 +14,7 @@ use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, LevelId, Mark};
 use crate::ids::{MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId};
 use crate::integer::IntegerType;
 use crate::level::LevelGraph;
+use crate::library::Found;
 use crate::library::Known;
 use crate::meta::MetaStore;
 use crate::print::{PrintOptions, print_term_with};
@@ -319,12 +320,12 @@ impl Builder {
         let rest = self.written(Written::None, "rest", above_ty);
         let frac = self.declare_ctor(part, "Frac", &[w, rest], &[]);
         let builtins = self.signature.builtins_mut();
-        builtins.part = Some(part);
-        builtins.part_whole = Some(whole);
-        builtins.part_frac = Some(frac);
-        builtins.above_type = Some(above);
-        builtins.above_last = Some(last);
-        builtins.above_more = Some(more);
+        builtins.set(Known::MemoryPart, Found::Type(part));
+        builtins.set(Known::MemoryPartCtorWhole, Found::Ctor(whole));
+        builtins.set(Known::MemoryPartCtorFrac, Found::Ctor(frac));
+        builtins.set(Known::MemoryAbove, Found::Type(above));
+        builtins.set(Known::MemoryAboveCtorLast, Found::Ctor(last));
+        builtins.set(Known::MemoryAboveCtorMore, Found::Ctor(more));
         part
     }
 
@@ -626,12 +627,12 @@ impl Builder {
         let many = self.sort_of(SortClass::Many);
         let u64_id = self.define("u64", many, body);
         let builtins = self.signature.builtins_mut();
-        builtins.integer = Some(integer);
-        builtins.sign = Some(sign);
-        builtins.unsigned = Some(unsigned);
-        builtins.signed = Some(signed);
-        builtins.width = Some(width);
-        builtins.widths = widths.map(Some);
+        builtins.set(Known::MachineInteger, Found::Global(integer));
+        builtins.set(Known::MachineSign, Found::Type(sign));
+        builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(unsigned));
+        builtins.set(Known::MachineSignCtorSigned, Found::Ctor(signed));
+        builtins.set(Known::MachineWidth, Found::Type(width));
+        builtins.set_all(Known::WIDTHS, widths.map(Found::Ctor));
         u64_id
     }
 
@@ -886,10 +887,10 @@ impl Prelude {
 
         if binary {
             let builtins = b.signature.builtins_mut();
-            builtins.nat = Some(nat);
-            builtins.zero = Some(zero);
-            builtins.succ = Some(succ);
-            builtins.add = Some(add);
+            builtins.set(Known::PreludeNat, Found::Type(nat));
+            builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
+            builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
+            builtins.set(Known::PreludeAdd, Found::Global(add));
         }
 
         Prelude {
@@ -1068,18 +1069,18 @@ impl Memory {
         let cells = b.declare("cells", cells_ty);
 
         let builtins = b.signature.builtins_mut();
-        builtins.nat = Some(nat);
-        builtins.zero = Some(zero);
-        builtins.succ = Some(succ);
-        builtins.str_type = Some(str_type);
-        builtins.list = Some(list);
-        builtins.nil = Some(nil);
-        builtins.cons = Some(cons);
-        builtins.content = Some(cell);
-        builtins.uninit = Some(uninit);
-        builtins.init = Some(init);
-        builtins.replicate = Some(replicate);
-        builtins.contents = Some(cells);
+        builtins.set(Known::PreludeNat, Found::Type(nat));
+        builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
+        builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
+        builtins.set(Known::EffectsStr, Found::Global(str_type));
+        builtins.set(Known::PreludeList, Found::Type(list));
+        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
+        builtins.set(Known::PreludeContent, Found::Type(cell));
+        builtins.set(Known::PreludeContentCtorUninit, Found::Ctor(uninit));
+        builtins.set(Known::PreludeContentCtorInit, Found::Ctor(init));
+        builtins.set(Known::PreludeReplicate, Found::Global(replicate));
+        builtins.set(Known::PreludeContents, Found::Global(cells));
 
         Memory {
             b,
@@ -1219,7 +1220,9 @@ impl Tokens {
         let thread_ty = b.global(thread_id);
         // A declared `1 Type` is a type of the backend's table (`lang.md`
         // 2.2): `Thread` is one.
-        b.signature.builtins_mut().thread = Some(thread_id);
+        b.signature
+            .builtins_mut()
+            .set(Known::ThreadsThread, Found::Global(thread_id));
         let tracked = b.sort_of(SortClass::Tracked);
         let heap_id = b.declare("Heap", tracked);
         let heap_ty = b.global(heap_id);
@@ -1597,9 +1600,9 @@ impl Cells {
         let nat_succ = b.declare_ctor(nat, "Succ", &[pred], &[]);
         {
             let builtins = b.signature.builtins_mut();
-            builtins.nat = Some(nat);
-            builtins.zero = Some(nat_zero);
-            builtins.succ = Some(nat_succ);
+            builtins.set(Known::PreludeNat, Found::Type(nat));
+            builtins.set(Known::PreludeNatCtorZero, Found::Ctor(nat_zero));
+            builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(nat_succ));
         }
         let part = b.parts(nat_ty);
         let part_ty = b.type_con(part);
@@ -1821,28 +1824,28 @@ impl Cells {
         let thaw = b.declare("thaw", ty);
 
         let builtins = b.signature.builtins_mut();
-        builtins.str_type = Some(str_id);
-        builtins.unit = Some(unit);
-        builtins.eq = Some(eq);
-        builtins.content = Some(content);
-        builtins.uninit = Some(uninit);
-        builtins.init = Some(init);
-        builtins.full = Some(full);
-        builtins.full_of = Some(full_of);
-        builtins.splits = Some(splits);
-        builtins.ref_type = Some(ref_type);
-        builtins.part_sum = Some(part_sum);
-        builtins.part_of = Some(part_of);
-        builtins.access = Some(access);
-        builtins.shell = Some(shell);
-        builtins.alloc = Some(alloc);
-        builtins.frozen = Some(frozen);
-        builtins.read = Some(read);
-        builtins.move_out = Some(move_out);
-        builtins.write = Some(write);
-        builtins.set = Some(set);
-        builtins.forget = Some(forget);
-        builtins.thaw = Some(thaw);
+        builtins.set(Known::EffectsStr, Found::Global(str_id));
+        builtins.set(Known::PreludeUnit, Found::Type(unit));
+        builtins.set(Known::PreludeEq, Found::Type(eq));
+        builtins.set(Known::PreludeContent, Found::Type(content));
+        builtins.set(Known::PreludeContentCtorUninit, Found::Ctor(uninit));
+        builtins.set(Known::PreludeContentCtorInit, Found::Ctor(init));
+        builtins.set(Known::PreludeFull, Found::Type(full));
+        builtins.set(Known::PreludeFullCtorFull, Found::Ctor(full_of));
+        builtins.set(Known::PreludeSplits, Found::Global(splits));
+        builtins.set(Known::MemoryRef, Found::Global(ref_type));
+        builtins.set(Known::MemoryPartSum, Found::Global(part_sum));
+        builtins.set(Known::MemoryPartOf, Found::Global(part_of));
+        builtins.set(Known::MemoryAccess, Found::Global(access));
+        builtins.set(Known::MemoryShell, Found::Global(shell));
+        builtins.set(Known::MemoryAlloc, Found::Global(alloc));
+        builtins.set(Known::MemoryFrozen, Found::Global(frozen));
+        builtins.set(Known::MemoryRead, Found::Global(read));
+        builtins.set(Known::MemoryMoveOut, Found::Global(move_out));
+        builtins.set(Known::MemoryWrite, Found::Global(write));
+        builtins.set(Known::MemorySet, Found::Global(set));
+        builtins.set(Known::MemoryForget, Found::Global(forget));
+        builtins.set(Known::MemoryThaw, Found::Global(thaw));
 
         let known = *b.signature.builtins();
         let missing = "`integers` sets every name of the integer types";
