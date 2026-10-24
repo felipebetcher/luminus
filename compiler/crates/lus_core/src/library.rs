@@ -203,6 +203,8 @@ table! {
     PreludeFilledUpdate: "prelude" "filled_update" Global => filled_steps[8];
     PreludeHasArray: "prelude" "has_array" Global => filled_steps[9];
     PreludeFilledAt: "prelude" "filled_at" Global => filled_at;
+    PreludeNth: "prelude" "nth" Global => nth;
+    PreludeFilledNth: "prelude" "filled_nth" Global => filled_nth;
     PreludeFullParts: "prelude" "full_parts" Global => full_parts;
     PreludeNatCtorZero: "prelude" "Zero" Ctor(PreludeNat) => zero;
     PreludeNatCtorSucc: "prelude" "Succ" Ctor(PreludeNat) => succ;

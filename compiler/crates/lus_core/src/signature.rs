@@ -556,6 +556,11 @@ pub struct Builtins {
     /// `filled_at` of the prelude: a cell of full cells, at an index inside
     /// them, is full (`lang.md` 3.1).
     pub filled_at: Option<GlobalId>,
+    /// `nth` of the prelude, the element of a list at an index.
+    pub nth: Option<GlobalId>,
+    /// `filled_nth` of the prelude: an element of filled values, at an index
+    /// inside them, is filled (`lang.md` 3.1).
+    pub filled_nth: Option<GlobalId>,
     /// `full_parts` of the prelude: a full content taken apart into its
     /// value, the proof that the value is filled, and the equation with
     /// `.Init` of it (`lang.md` 4.6).
