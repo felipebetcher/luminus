@@ -4,10 +4,13 @@
 //! of the case as literals. A case calls functions of the shapes the backend
 //! lowers: the operators and the externs of the integers at every width and
 //! sign, their checked and wrapping forms, the three conversions, a `loop`, a
-//! cell written through its address and through a copy of it, an array read
-//! through its address in a loop, a record given back in place, a type of
-//! several constructors, a cell of the heap, a cell of static memory, an array
-//! filled with `[e; n]`, a function value and a key. The generator computes
+//! call in tail position, a cell written through its address and through a
+//! copy of it, an array read through its address in a loop, a record given
+//! back in place, a type of several constructors, a cell of the heap, a cell
+//! of static memory, a cell of `alloca`, an array filled with `[e; n]`, held in
+//! memory past 4096 leaves, an array constant in static data, the bytes of a
+//! word, an address exposed and given back, the instructions of a sequential
+//! cell, a function value and a key. The generator computes
 //! what each call gives, and the case compares: it prints `case N` where a
 //! value differs. `main` prints `done` at its end. A program that runs right
 //! prints `done` alone, built with the facts of its proofs or without them, or
@@ -65,8 +68,12 @@ pub fn program(seed: u64) -> Generated {
 /// What every program imports, and the helpers its cells use.
 const HEADER: &str = "\
 (Host, puts, open_heap, close_heap) = std.effects;
-(Ref, Access) = std.memory;
+(Ref, Access, alloca) = std.memory;
 memory = std.memory;
+bytes = std.bytes;
+(RootMask, first) = std.invariant;
+invariant = std.invariant;
+atomic = std.atomic;
 orders = std.ord;
 Ord = std.ord.Ord;
 
@@ -193,6 +200,12 @@ const INTS: [Int; 8] = [
 const U64: Int = Int {
     signed: false,
     bits: 64,
+};
+
+/// `u8`, the type of the number of a byte.
+const U8: Int = Int {
+    signed: false,
+    bits: 8,
 };
 
 impl Int {
@@ -1082,7 +1095,7 @@ impl Writer {
     fn write_all(&mut self) {
         let ints = usize::try_from(self.rng.between(4, 7)).unwrap_or(4);
         let mut shapes: Vec<u8> = vec![0; ints];
-        shapes.extend([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        shapes.extend([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
         if self.rng.chance(1, 2) {
             shapes.extend([1, 2]);
         }
@@ -1104,6 +1117,12 @@ impl Writer {
                 6 => self.heap_case(),
                 7 => tokens = Some(self.static_case()),
                 9 => self.fill_case(),
+                10 => tokens = Some(self.seq_case()),
+                11 => self.bytes_case(),
+                12 => self.tail_case(),
+                13 => self.constant_case(),
+                14 => self.alloca_case(),
+                15 => self.exposed_case(),
                 _ => {
                     self.apply_case();
                     self.key_case();
@@ -1713,6 +1732,269 @@ impl Writer {
         )
     }
 
+    /// A sequential cell: a local shared, a chain of its instructions, and
+    /// the access given back with what the last one left (`lang.md` 4.10).
+    /// Each instruction is the target's at `seq_cst`, with the barriers of
+    /// section 5. The case takes the `RootMask` of the first thread, for the
+    /// `Mask` the instructions ask, and gives it back.
+    fn seq_case(&mut self) -> (String, String) {
+        let cell = self.fresh("sc");
+        let start = U64.value(&mut self.rng);
+        let first = self.inputs(U64, &[start]);
+        let _ = writeln!(self.main, "    {cell}: u64 = {};", first[0]);
+        let _ = writeln!(self.main, "    invariant.take_mask(bound = 1);");
+        let _ = writeln!(self.main, "    atomic.seq_share(at = {cell}.ref);");
+        // What the cell holds, and whether the checker knows it as a number,
+        // which an add and a subtract owe a proof of.
+        let mut value = start;
+        let mut known = false;
+        let steps = self.rng.between(2, 7);
+        for _ in 0..steps {
+            let (saw, lent, here) = (self.fresh("saw"), self.fresh("lent"), self.fresh("here"));
+            let _ = writeln!(self.main, "    (saw = {saw}) = atomic.in_none();");
+            let kind = self.rng.below(6);
+            match kind {
+                0 => {
+                    let literal = U64.operand(&mut self.rng);
+                    let _ = writeln!(
+                        self.main,
+                        "    (seen = {lent}, saw = {here}) = atomic.seq_store(at = {cell}.ref, value = {literal}, saw = {saw});"
+                    );
+                    value = literal;
+                    known = true;
+                }
+                1 => {
+                    let stored = U64.value(&mut self.rng);
+                    let given = self.inputs(U64, &[stored]);
+                    let _ = writeln!(
+                        self.main,
+                        "    (seen = {lent}, saw = {here}) = atomic.seq_store(at = {cell}.ref, value = {}, saw = {saw});",
+                        given[0]
+                    );
+                    value = stored;
+                    known = false;
+                }
+                2 => {
+                    let got = self.fresh("load");
+                    let _ = writeln!(
+                        self.main,
+                        "    (got = {got}, seen = {lent}, saw = {here}) = atomic.seq_load(at = {cell}.ref, saw = {saw});"
+                    );
+                    self.compare(&got, U64, value);
+                }
+                3 => {
+                    let expected = if self.rng.chance(1, 2) {
+                        value
+                    } else {
+                        U64.value(&mut self.rng)
+                    };
+                    let desired = U64.value(&mut self.rng);
+                    let given = self.inputs(U64, &[expected, desired]);
+                    let found = self.fresh("found");
+                    let _ = writeln!(
+                        self.main,
+                        "    (found = {found}, seen = {lent}, saw = {here}) = atomic.seq_compare_exchange(at = {cell}.ref, expected = {}, desired = {}, saw = {saw});",
+                        given[0], given[1]
+                    );
+                    self.compare(&found, U64, value);
+                    if value == expected {
+                        value = desired;
+                    }
+                    known = false;
+                }
+                4 if known => {
+                    let room = i128::from(u64::MAX) - value;
+                    let by = self.rng.between(0, room.min(1000));
+                    let (old, new, added) =
+                        (self.fresh("old"), self.fresh("new"), self.fresh("added"));
+                    let _ = writeln!(
+                        self.main,
+                        "    (old = {old}, new = {new}, added = {added}, seen = {lent}, saw = {here}) = atomic.seq_fetch_add(at = {cell}.ref, by = {by}, saw = {saw});"
+                    );
+                    self.compare(&old, U64, value);
+                    value += by;
+                }
+                5 if known => {
+                    let by = self.rng.between(0, value.min(1000));
+                    let (old, new, taken) =
+                        (self.fresh("old"), self.fresh("new"), self.fresh("taken"));
+                    let _ = writeln!(
+                        self.main,
+                        "    (old = {old}, new = {new}, taken = {taken}, seen = {lent}, saw = {here}) = atomic.seq_fetch_sub(at = {cell}.ref, by = {by}, saw = {saw});"
+                    );
+                    self.compare(&old, U64, value);
+                    value -= by;
+                }
+                _ => {
+                    let got = self.fresh("load");
+                    let _ = writeln!(
+                        self.main,
+                        "    (got = {got}, seen = {lent}, saw = {here}) = atomic.seq_load(at = {cell}.ref, saw = {saw});"
+                    );
+                    self.compare(&got, U64, value);
+                }
+            }
+            let _ = writeln!(
+                self.main,
+                "    atomic.at_elim(saw = {here}, kept = {lent});"
+            );
+        }
+        let _ = writeln!(self.main, "    atomic.seq_unshare(at = {cell}.ref);");
+        let _ = writeln!(self.main, "    invariant.give_mask();");
+        self.compare(&cell, U64, value);
+        (
+            "root: RootMask(first)".to_string(),
+            "root: RootMask(first)".to_string(),
+        )
+    }
+
+    /// The bytes of a word of the frame: its address seen as eight `Byte`s,
+    /// frozen to numbers, and read one by one, the lowest first (`lang.md`
+    /// 2.10, 3.5). The word is read again after.
+    fn bytes_case(&mut self) {
+        let value = U64.value(&mut self.rng);
+        let given = self.inputs(U64, &[value]);
+        let (word, raw, numbers) = (self.fresh("word"), self.fresh("raw"), self.fresh("numbers"));
+        let _ = writeln!(self.main, "    {word}: u64 = {};", given[0]);
+        let _ = writeln!(self.main, "    {raw} = bytes.bytes_of(at = {word}.ref);");
+        let _ = writeln!(
+            self.main,
+            "    (values = {numbers}) = bytes.freeze_bytes(count = 8, at = {raw});"
+        );
+        for _ in 0..self.rng.between(1, 4) {
+            let at = self.rng.between(0, 7);
+            let byte = self.fresh("byte");
+            let _ = writeln!(self.main, "    {byte} = bytes.value(b = {raw}[{at}]);");
+            let pattern = U64.pattern(value);
+            let expected = i128::try_from((pattern >> (8 * at)) & 0xff).unwrap_or(0);
+            self.compare(&byte, U8, expected);
+        }
+        let back = self.fresh("back");
+        let _ = writeln!(self.main, "    {back} = {word};");
+        self.compare(&back, U64, value);
+    }
+
+    /// A function that calls itself in tail position, which is a jump
+    /// (`lang.md` 5): a count of turns down to zero, and a value each turn
+    /// changes.
+    fn tail_case(&mut self) {
+        let ty = INTS[self.rng.index(INTS.len())];
+        let ty_name = ty.name();
+        let name = self.fresh("tail");
+        let by = ty.operand(&mut self.rng);
+        let kind = self.rng.below(3);
+        let step = match kind {
+            0 => format!("(sum = next) = add_wrap(a = acc, b = {by});"),
+            1 => format!("next: {ty_name} = {{ acc ^ {by} }};"),
+            _ => format!("next: {ty_name} = {{ acc | {by} }};"),
+        };
+        let _ = writeln!(
+            self.top,
+            "{name} = function (n: u64, acc: {ty_name}) -> {ty_name} {{
+    match n == 0 {{
+        .Yes {{ acc }}
+        .No {{
+            {step}
+            self(n = n - 1, acc = next)
+        }}
+    }}
+}};
+"
+        );
+        let turns = self.rng.between(0, 60);
+        let start = ty.value(&mut self.rng);
+        let mut acc = start;
+        for _ in 0..turns {
+            acc = match kind {
+                0 => Arith::Add.wrapped(ty, acc, by),
+                1 => Bitwise::Xor.apply(ty, acc, by),
+                _ => Bitwise::Or.apply(ty, acc, by),
+            };
+        }
+        let count = self.inputs(U64, &[turns]);
+        let first = self.inputs(ty, &[start]);
+        let got = format!("{name}(n = {}, acc = {})", count[0], first[0]);
+        self.compare(&got, ty, acc);
+    }
+
+    /// An array constant read in place, in read-only static data, through
+    /// its `Frozen` (`lang.md` 2.10, 5), at an index that arrives when the
+    /// program runs.
+    fn constant_case(&mut self) {
+        let name = self.fresh("table");
+        let length = self.rng.between(1, 16);
+        let items: Vec<i128> = (0..length).map(|_| U64.operand(&mut self.rng)).collect();
+        let list: Vec<String> = items.iter().map(ToString::to_string).collect();
+        let _ = writeln!(
+            self.top,
+            "{name}: Array(u64, {length}) = [{}];\n",
+            list.join(", ")
+        );
+        let index = self.rng.between(0, length - 1);
+        let given = self.inputs(U64, &[index]);
+        let got = self.fresh("item");
+        let _ = writeln!(
+            self.main,
+            "    {got}: u64 = match {} < {length} {{ .Yes {{ {name}[{}] }} .No {{ 0 }} }};",
+            given[0], given[0]
+        );
+        let at = usize::try_from(index).unwrap_or(0);
+        self.compare(&got, U64, items.get(at).copied().unwrap_or(0));
+    }
+
+    /// A cell of the frame whose length arrives when the program runs:
+    /// `alloca`, written at its two ends and read there (`lang.md` 4.2, 5).
+    fn alloca_case(&mut self) {
+        let name = self.fresh("va");
+        let _ = writeln!(
+            self.top,
+            "{name} = function (n: u64, some: Lt(0, nat(n)), x: u64, y: u64) -> u64 {{
+    (at, access) = alloca(count = n, T = u64);
+    mut at[0] = y;
+    mut at[n - 1] = x;
+    a = at[0];
+    b = at[n - 1];
+    a ^ b
+}};
+"
+        );
+        let n = self.rng.between(1, 64);
+        let (x, y) = (U64.value(&mut self.rng), U64.value(&mut self.rng));
+        let given = self.inputs(U64, &[n, x, y]);
+        let got = self.fresh("ends");
+        let _ = writeln!(
+            self.main,
+            "    {got}: u64 = match {} == 0 {{ .Yes {{ 0 }} .No {{ {name}(n = {}, x = {}, y = {}) }} }};",
+            given[0], given[0], given[1], given[2]
+        );
+        let first = if n == 1 { x } else { y };
+        self.compare(&got, U64, Bitwise::Xor.apply(U64, first, x));
+    }
+
+    /// The address of a cell exposed, kept as a number, and given back from
+    /// it, and the cell read through what came back (`lang.md` 2.10).
+    fn exposed_case(&mut self) {
+        let value = U64.value(&mut self.rng);
+        let given = self.inputs(U64, &[value]);
+        let (cell, number, back, got) = (
+            self.fresh("home"),
+            self.fresh("number"),
+            self.fresh("back"),
+            self.fresh("read"),
+        );
+        let _ = writeln!(self.main, "    {cell}: u64 = {};", given[0]);
+        let _ = writeln!(
+            self.main,
+            "    (number = {number}) = memory.expose(at = {cell}.ref);"
+        );
+        let _ = writeln!(
+            self.main,
+            "    (back = {back}) = memory.from_exposed(a = {number}, at = {cell}.ref);"
+        );
+        let _ = writeln!(self.main, "    {got} = {back}.deref;");
+        self.compare(&got, U64, value);
+    }
+
     /// A function value: a function of one argument given to one that calls
     /// it twice.
     fn apply_case(&mut self) {
@@ -1743,7 +2025,12 @@ impl Writer {
     /// `memset` where `e` is a literal of one byte repeated (`lang.md` 5).
     fn fill_case(&mut self) {
         let ty = INTS[self.rng.index(INTS.len())];
-        let count = self.rng.between(17, 300);
+        // Above 4096 leaves an array value is held in memory (`lang.md` 5).
+        let count = if self.rng.chance(1, 4) {
+            self.rng.between(4097, 6000)
+        } else {
+            self.rng.between(17, 300)
+        };
         let (item, value) = match self.rng.below(3) {
             0 => {
                 let value = ty.value(&mut self.rng);
