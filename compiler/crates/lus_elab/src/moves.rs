@@ -4012,7 +4012,8 @@ fn found_at(
         if !crate::call::converts_as_is(ctx, &held_ty, &at_ty)? {
             continue;
         }
-        if let Some(Some(proof)) = crate::memory::same_or_proved(ctx, at, address, &at_ty, origin)? {
+        if let Some(Some(proof)) = crate::memory::same_or_proved(ctx, at, address, &at_ty, origin)?
+        {
             return Ok(Some((token, Some(proof))));
         }
     }
@@ -4438,8 +4439,13 @@ fn record_cut_at(
             };
             let mut here =
                 |ctx: &mut Ctx, base: &Value| at_or_proved(ctx, base, (cell_at, cell_ty), origin);
-            Ok(cut_below(ctx, (device, 3), Through::Fields, &mut here)?
-                .map(|at| Mended::Device { at }))
+            // The record as its fields name it, `at_cell` folded.
+            match cut_below(ctx, (device, 3), Through::Fields, &mut here)? {
+                Some(at) => Ok(Some(Mended::Device {
+                    at: ctx.force(&at)?,
+                })),
+                None => Ok(None),
+            }
         }
         Taken::Access => {
             let Some(shell) = ctx.cx().signature().builtins().shell else {
@@ -4484,7 +4490,8 @@ fn cell_here(
         if !crate::call::converts_as_is(ctx, held, elem)? {
             continue;
         }
-        if let Some(proof) = crate::memory::same_or_proved(ctx, cell_at, address, cell_ty, origin)? {
+        if let Some(proof) = crate::memory::same_or_proved(ctx, cell_at, address, cell_ty, origin)?
+        {
             return Ok(Some((token, proof)));
         }
     }
