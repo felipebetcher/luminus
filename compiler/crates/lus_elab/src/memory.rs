@@ -4801,7 +4801,9 @@ pub fn pieces(
             {
                 return stop(kind);
             }
+            // The bytes of a record that are held are the record first.
             if taken == crate::moves::Taken::Access
+                && reached == Some(true)
                 && let Some(kind) =
                     crate::moves::bytes_move(ctx, &current, held, false, request.origin)?
             {
