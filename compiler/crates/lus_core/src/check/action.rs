@@ -12,9 +12,10 @@
 //! **By its body.** A mention of an action in a position that runs is
 //! enough, as for what may not end: `apply(act)` hands `act` to someone who
 //! calls it. A call through a parameter or a field of a key whose type takes
-//! or gives a value used once is such a mention, read by that type. The body is read as it is written, and a definition that is
-//! erased by its type is no action whatever its body holds: a call of an
-//! action there is an error, which [`call_in_erased`] finds.
+//! or gives a value used once is such a mention, read by that type. The body
+//! is read as it is written, and a definition that is erased by its type is
+//! no action whatever its body holds: a call of an action there is an error,
+//! which [`call_in_erased`] finds.
 //!
 //! **A loop** is a function called where it is written (`lang.md` 2.14), so
 //! it is an action where it stands when a function of its type would be
