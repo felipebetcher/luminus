@@ -8,7 +8,15 @@ it.
 ## In progress
 
 Branch `classes-atkt1t-3vnbt3` (pushed also as `classes-atkt1t-3vnbt3-2i4nbg`).
-Merged the trunk at 4c3c3bab and the notes of `classes-y7xtmu`.
+Merged the trunk at 7c8bb004. T2 (lus_core, lus_elab, lus_cli, lus_kernel)
+green at b6d1b8d6 but `elab_settled a_call_through_a_field_of_a_key_makes_an_action`,
+which waits for the kernel's side of L471b (40ddf8e0, not pushed yet).
+The three rules go to the trunk in one candidate with the kernel's sides
+(40ddf8e0, 8a2b8b7d, cf4ec29c).
+
+- Cargo here runs with `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+  CARGO_INCREMENTAL=0`, and the build tests with `LUS_CLANG=clang-21`: a
+  target with debug info does not fit the disk.
 
 - **What is chosen at compile time belongs to a definition** (lang.md
   2.15; texts e37ea7e9, 7c1af0a5, ea0da7a8). Core check: the `wip`
@@ -27,7 +35,8 @@ Merged the trunk at 4c3c3bab and the notes of `classes-y7xtmu`.
   call through a variable or a field of one by the type of its callee, and
   the binders it passes carry their types: a function's, a binding's, a
   `Fix`'s, and the fields of a branch whose scrutinee is a path of a known
-  type. Repro closed: a call of `via` through a key passed on, in a type,
+  type. A callee whose type is of class `0`, an erased or a tracked
+  function, is held at `0` and makes no action (f50ab9f4, kernel's FOUND). Repro closed: a call of `via` through a key passed on, in a type,
   was accepted by the checker and refused by the kernel (LUS7001); it is
   LUS4021.
 - **LUS4026** (left.md:25). Core: `check/order.rs`, the table of 4.10
@@ -37,6 +46,18 @@ Merged the trunk at 4c3c3bab and the notes of `classes-y7xtmu`.
   any chain. `Known` has `Order` and its five constructors for the kernel.
   elab (#393) reads `order::admitted` in `orders_admitted` and keeps the
   direct case; kernel (#392) writes its own from lang.md.
+
+- **The one-word layout keeps the record of its empty constructor**
+  (model's FOUND: `whole` was `.Yes` at `type { None(n: 0 Nat), Some(at:
+  Ref(u64)) }`, so `from_to_bytes` proved two values one).
+  `.OneWord(empty, full, none, held)`, `whole` reads both. Written in local
+  commit 69f9f8d4 (branch `oneword`, patch f_6gvfjx8p9t on Board): core,
+  std, lang.md 3.5, rationale 3.5. It lands with the kernel's `size.rs`
+  side, after the three rules; its snapshots are blessed then.
+- **left.md:28, local part**, closed in bcb44b9b: `filled_nth`, a form of
+  `Filled` for `nth(items, i, ..)` (lang.md 3.1), proved in the prelude;
+  `c[i][1]` and `r = c[i]; r[0]` on a local array of arrays build and run
+  (`tests/build/nested_array_at_an_index`).
 
 ## Closed here
 
@@ -53,6 +74,10 @@ Merged the trunk at 4c3c3bab and the notes of `classes-y7xtmu`.
 
 ## Open
 
+- left.md:28, constant part, and left.md:27: layout (#394) took both: in
+  the moves, a cut at an index not known after the thaw of a `Frozen`
+  (`m[i][1]`), and a cut by field then at an index (`at =
+  pair.rest[2].ref; at.deref`, 64 moves).
 - L651b (left.md:28): the `Frozen` fact of a constant names only the outer
   array. Tried again at 3b05cd62: `r = m[1]; r[1]` passes now; `m[i][1]`
   on a top-level `Array(Array(u64, 2), 2)` is LUS4018 (no access at
