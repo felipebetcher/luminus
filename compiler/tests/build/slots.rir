@@ -1,0 +1,35 @@
+symbol exit(int)
+
+function examples_dslots_dmain() -> () {
+b0():
+    v0 = const 5
+    v1 = const 6
+    v2 = const 7
+    v3 = const 8
+    v4 = slot [i64; 4]
+    v5 = const 0
+    v6 = elemaddr inbounds v4, i64, v5
+    store v6, v0
+    v7 = const 1
+    v8 = elemaddr inbounds v4, i64, v7
+    store v8, v1
+    v9 = const 2
+    v10 = elemaddr inbounds v4, i64, v9
+    store v10, v2
+    v11 = const 3
+    v12 = elemaddr inbounds v4, i64, v11
+    store v12, v3
+    v13 = const 2
+    v14 = call examples_dslots_dread(v13, v4)
+    callsymbol exit(v14)
+    unreachable
+}
+
+function examples_dslots_dread(v0: i64, v1: ptr noalias readonly nonnull deref 32) -> (i64) total {
+b0(v0: i64, v1: ptr):
+    v2 = elemaddr inbounds v1, i64, v0
+    v3 = load v2 : i64
+    return v3
+}
+
+main = examples_dslots_dmain
