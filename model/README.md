@@ -10,6 +10,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | File | What it holds |
 |---|---|
 | `ground.v` | One small lemma against each thing the model stands on. If it builds, the toolchain is whole. |
+| `pieces.v` | `Algebra(M)` of `ghost.lus`, and one camera that holds the pieces of every algebra over `M`. |
 | `machine.v` | The machine: a cell, a run of cells, a load, a store, an allocation, a free, and the ghost state of a cell. |
 | `wide.v` | A load and a store of an integer and of an address over several cells of one byte, as programs over loads and stores of one byte. |
 | `layout.v` | A byte, `Layout`, and the definitions of `prelude.lus`, `bytes.lus` and `memory.lus` over it: the size, `Rep`, `Filled`, the bytes of a value, `Bounded`, `whole`, `Reads`, `Valid` and `laid_apart`, over `nat`, line against line. |
@@ -350,15 +351,20 @@ give get`, read as `Trade M give get`),
 | `threads.spawn` | call to C | `spawn_spec` | `threads/spawn.v` | same | |
 | `threads.join` | call to C | `join_spec` | `threads/spawn.v` | same | |
 
-`Algebra(M)` is `algebra M`, with the fields and the laws of the library,
-which are those of a resource algebra with a total core. `Own` is the
-`own` of Iris at that camera, for a signature that has it, which
-`algebraΣ` gives. A program that makes ghost state of its own algebras is
-proved in every signature that has the model and the `algebraΣ` of each,
-and `soundness_threads_program` (`std/invariant.v`, over
-`soundness_program` of `threads/soundness.v`) says that it is safe. So
-the model needs no signature that names every algebra a program may use,
-nor one algebra over all of them.
+`Algebra(M)` is `algebra M` (`pieces.v`), with the fields and the laws of
+the library, which are those of a resource algebra with a total core.
+`Own A γ a` is the `own` of Iris at one camera for every algebra over `M`,
+`piecesR M` of `pieces.v`, of the piece `(A, a)`. A value of that camera
+is a list of pieces; two lists are equal when they are of the same
+algebras and their values join to the same value at each, and a list is
+valid when its pieces are of one algebra and their join is valid there.
+So the piece of a join is the two pieces (`piece_join`), and an update of
+the algebra is one of the camera (`piece_update`). The content of an
+invariant is a code, made before the logic is, and may hold an `Own`: a
+camera per algebra cannot be named by it, and one camera can. The model
+has it at the erased values, the values of an `M: 0 Type`: `mem_piecesG`
+of `machine.v`, so every program has it, and an `Own` of any algebra is
+the code `TOwn L γ a` of `tokens.v` (`own_code`).
 
 `Prophecy T p vs` is the prophecy of the machine, `prophecy p pvs`, read
 by the second word of each pair: `vs` is the list of the values of `T`
@@ -2077,8 +2083,10 @@ The tokens of memory are codes in `tokens.v`: `TAccess T l c q` is
 `TAtomic` the whole of an atomic cell as the machine has it, `TSeen` and
 `TIn`. The tokens of `std/atomic.lus` are there too: `TCell`, `TShare`,
 `TTurn` and `TWrote` (section "Atomics"), and `TCount` and `THandle`, a
-count of handles. `TCell`, `TWrote`, `TCount` and `THandle` do not depend
-on what a thread has seen, and need no stamp, and neither does `TAlloc`.
+count of handles. `TOwn L γ a` is an `Own` of `std/ghost.lus` of any
+algebra over the erased values. `TCell`, `TWrote`, `TCount`, `THandle` and
+`TOwn` do not depend on what a thread has seen, and need no stamp, and
+neither does `TAlloc`.
 The stamps are `At V` and `Obj`.
 
 A code of a type, `tcode A B`, is one for each former of `types.v`: a word,
@@ -2173,8 +2181,9 @@ Against the invariants of Iris:
 - The logic is affine: a `Stake` that is dropped is not seen here. The
   checker of the language sees it.
 - A type whose access is a content has to be a code. `tokens.v` has a
-  code for each former of `types.v`, so this asks nothing that the types
-  of the language do not have.
+  code for each former of `types.v`, and one for an `Own` of any algebra
+  of `ghost.lus`, so this asks nothing that the types of the language do
+  not have.
 
 What it does not give up: an invariant may hold the fact of an invariant of
 any level, its own and above (`create_holds_invariant`). The fact holds a
@@ -2891,29 +2900,40 @@ machine and proves it with the lemmas of `shared.v`: a check that they
 compose into a program with no undefined behaviour. The flag holds 0 where
 the mutex is free, and its rule makes 0 `.Open` and the rest `.Held`. The
 invariant holds the `Cell` of the flag, and what the state guards at the
-view of its last write. `lock` is a loop on one compare-and-exchange from 0
-to 1, which takes the `Turn`. `unlock` is one store of 0 by the holder of
-the `Turn`, at `.Release`.
+view of its last write: the data at 0, and one ticket at any other value.
+`lock` is a loop on one compare-and-exchange from 0 to 1, which takes the
+`Turn`. `unlock` is one store of 0 by the holder of the `Turn`, at
+`.Release`.
+
+The tickets are the `Law` `issued(total)` of the library: `tickets total`,
+an algebra over the erased values whose value is a count, `tick n`, joined
+by `add` and valid at or below `total`. A tree that is no count is never
+valid, and the laws hold of it too. `make` gives every ticket, `lock`
+takes one and leaves it in the content, and `unlock` takes it back.
 
 | Function | Lemma, in `mutex.v` | What it uses of `shared.v` |
 |---|---|---|
 | `make` | `mutex_make` | `shared_create` |
 | `lock` | `mutex_lock` | `shared_cas`, at `CAS _ AcqRel Relaxed` |
-| `unlock` | `mutex_unlock` | `shared_store`, at `Write AcqRel` |
+| `unlock` | `mutex_unlock` | `shared_store_held`, at `Write AcqRel` |
 | `cancel` | `mutex_cancel` | `shared_cancel` |
 
 The two programs, `lock` and `unlock`, are a loop on one
 compare-and-exchange, whose result is compared with 0, and one store. What
 is proved:
 
-- `lock` gives what the mutex protects and the guard. `unlock` takes both.
-  The guard is the `Turn`: only the thread that locked stores 0.
-- `cancel` gives the flag back as a cell that is not atomic, with its
-  state, and what the state guards: the data where the flag holds 0. A
-  thread that holds the guard holds the data already.
+- `lock` takes a ticket and gives what the mutex protects and the guard.
+  `unlock` takes both and gives the ticket back: `shared_store_held` gives
+  the thread what the old state guarded, under the view of the old write,
+  and a ticket is objective. The guard is the `Turn`: only the thread that
+  locked stores 0.
+- `cancel` takes every ticket. A taken state would hold one more, which
+  is not valid (`tickets_too_many`): so the flag comes back as a cell that
+  is not atomic, holding 0, with the data.
 - `mutex_client_safe`: two threads add to a cell under the mutex, by a
-  load and a store that are not atomic. The first joins the second, locks,
-  cancels, reads the cell with no order, and frees the block of the flag
+  load and a store that are not atomic, with a ticket each. The first
+  joins the second, which gives its ticket back, cancels with no test of
+  the flag, reads the cell with no order, and frees the block of the flag
   and the cell. No thread is ever stuck.
 
 ### `arc.lus`

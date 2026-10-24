@@ -364,3 +364,17 @@ fn a_change_inside_an_erased_value_is_bound_in_front_there() {
          a\n};\n",
     );
 }
+
+/// An operator in a statement of a block in an erased position is bound in
+/// front of that statement, which is erased too, so nothing runs: in the
+/// value of a binding written `0`, and in a block inside a type
+/// (`lang.md` 2.12).
+#[test]
+fn an_operator_in_a_statement_of_an_erased_block_is_bound_in_front_of_it() {
+    accepted(
+        "pub f = function (a: u64, b: u64) -> u64 {\n    \
+         p: 0 u64 = { z: u64 = a ^ b; z ^ 1 };\n    \
+         q: Eq({ z: u64 = a ^ 1; z }, { y: u64 = a ^ 1; y }) = .Refl;\n    \
+         a\n};\n",
+    );
+}

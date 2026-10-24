@@ -10,7 +10,10 @@
 //! variables. Only a field that exists has leaves; the others are gone at
 //! runtime (`lang.md` 5: a field held at `0` or `tracked` and a field of no
 //! size have no representation). So a tuple of an address and its two
-//! tokens is the address.
+//! tokens is the address. A field of no size whose layout is aligned above
+//! a byte, an array of no element, still aligns the record it is in: in
+//! memory it is an array of no element at that alignment, and it holds no
+//! leaf.
 //!
 //! **The tag.** A type of two constructors or more that has a size and
 //! needs a tag is a variant, whatever its fields: `Option` of a token is
@@ -748,17 +751,35 @@ impl Leaves {
         let under = above(fields, depth);
         let mut members = Vec::with_capacity(fields.len());
         for field in fields {
-            if !field.presence.exists() {
-                members.push(None);
-                continue;
-            }
-            members.push(match self.walk::<A>(ask, under, &field.ty) {
-                Ok(found) => Some(found),
-                Err(LeafError::NoLayout(NoLayout::NoSize)) => None,
-                Err(error) => return Err(error),
+            members.push(match field.presence {
+                Presence::Erased => None,
+                Presence::Empty => self.empty::<A>(ask, under, &field.ty)?,
+                Presence::Leaves => match self.walk::<A>(ask, under, &field.ty) {
+                    Ok(found) => Some(found),
+                    Err(LeafError::NoLayout(NoLayout::NoSize)) => {
+                        self.empty::<A>(ask, under, &field.ty)?
+                    }
+                    Err(error) => return Err(error),
+                },
             });
         }
         Ok(members)
+    }
+
+    /// What a field of no size is among the fields of a record: no byte at
+    /// the alignment its layout has, which only a layout reads (`lang.md`
+    /// 5). An array of no element aligns the record as its element does.
+    fn empty<A: Answer>(
+        &mut self,
+        ask: &mut Ask<'_>,
+        depth: Lvl,
+        ty: &Value,
+    ) -> Result<Option<A::Out>, LeafError> {
+        let lookup = |_: Lvl| None;
+        let locals = lus_core::class::Locals::Lookup(depth, &lookup);
+        Ok(lus_core::layout::size_align(ask.cx, locals, ty)?
+            .and_then(|(_, align)| u64::try_from(align).ok())
+            .and_then(A::empty))
     }
 
     // ---- structs, variants and names -------------------------------------------
@@ -1163,6 +1184,15 @@ trait Answer {
     /// The answer of a type with no size.
     fn no_size() -> Result<Self::Out, LeafError>;
 
+    /// What a field of no size whose layout has this alignment is among the
+    /// fields of a record, or `None` where it takes no part. It holds no
+    /// leaf and takes no byte, and keeps its alignment (`lang.md` 5): only
+    /// where the record lies does that count.
+    fn empty(align: u64) -> Option<Self::Out> {
+        let _ = align;
+        None
+    }
+
     /// One scalar, with what it is as an address.
     fn scalar(ty: Ty, fact: LeafFact) -> Self::Out;
 
@@ -1306,6 +1336,18 @@ impl Answer for AskLay {
 
     fn no_size() -> Result<Lay, LeafError> {
         Err(NoLayout::NoSize.into())
+    }
+
+    /// No element of an integer as wide as the alignment: no byte, at that
+    /// alignment, as C lays out an array of no element.
+    fn empty(align: u64) -> Option<Lay> {
+        let ty = match align {
+            8 => Ty::I64,
+            4 => Ty::I32,
+            2 => Ty::I16,
+            _ => return None,
+        };
+        Some(Lay::array(Lay::Leaf(ty), 0))
     }
 
     fn scalar(ty: Ty, _: LeafFact) -> Lay {

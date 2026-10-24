@@ -60,6 +60,10 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   the case was stale. The same program is accepted in `elab_erased.rs`; the
   case and `LATER` go (a5d080d, in group D).
 
+- **Group D, third batch.** On the trunk at 99039713, T4 green (check.sh,
+  7775 passed): D86, the empty lists of waiting cases (bd9574d7, 24e8c867),
+  left.md:62, the step-17 `Access` refusal, model's b089b10f (lus_kernel
+  audit; the model built here with no axiom).
 - **The first train.** The trunk went to 7c8bb004 by fast-forward, T4
   green (check.sh, 7783 passed).
 - **Group D, second batch.** 4483c6c..5b923a4 (L566 in elab and kernel, the
@@ -93,20 +97,40 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
 
 ## Open, in progress
 
-- **Group D, third batch**, the candidate on the trunk 8a16afba: D86, the
-  step-17 `Access` refusal, the empty lists of waiting cases (bd9574d7 and
-  24e8c867: twenty-one lists in lus_cli, lus_elab, lus_kernel and
-  lus_syntax, so a case that fails is a failing test), the stale comments
-  of left.md:62, and model's feed b089b10f (the lus_kernel test audit,
-  9d498932; the model of types of several constructors; the model of
-  553e5ba5, which I built here: 625 of 625 closed). T3 green on b1818ad3
-  (7782 passed, 1215 s); T4 on the candidate.
-- **Kernel's side of 2.15, LUS4026 and L471b** went from kernel to data
-  and into elab's candidate e4bbf57e (data 31c08062, kernel 40ddf8e0),
-  not through this branch.
+- **Group D, fourth batch**, candidate on the trunk 978bff1e: the mutants
+  below, kernel's feeds d642cf96, 8ef1db0f and 6d45bfc3 (a binder an
+  erased term brings held at 0; compiler.md's kernel sections; the tests of
+  LUS4030), and model's 5237b522 (the generator's new shapes; an `Own` of
+  any algebra with a code, the mutex with tickets).
+- **The mutants of the new rules** (`lus_kernel/tests/mutants.rs`,
+  2a15c952). Four mutations that must be refused, each refused for its own
+  rule: an order its instruction does not admit (`Order`), at the call or
+  through keys that pass it on (the build case `an_order_a_key_passes_on`
+  gives the corpus one); a key given a variable (`Key`); a `const` with
+  another value form (`Const`); the table of actions turned over
+  (`Actions`, L471b). At a direct call, a wrong order is refused by the
+  types first (a load's result names its order); only a key passed on
+  reaches the check of instances.
+- **The judge of the mutants was wrong.** It rebuilt the signature by hand
+  and lost modules, devices, known names and objectivity; with it the
+  kernel refused unrelated globals in 7 programs (std+examples among
+  them), so every must-refuse mutant there passed for refused at the last
+  check. Now a clone with one body replaced (`replace_global_body`, behind
+  lus_core's `testing`, c1594306; asked data). Two mutants it had hidden
+  were flaws of the mutations, not of the kernel: a part swapped for one
+  of the same value, and a list given the proof of a list that is the same
+  through a `let` or an array view. No accepted mutant is left: no FOUND
+  for the kernel from the mutants.
+- **FOUND to kernel, low:** `check_program` given a subset of the globals
+  admits an order passed on by a global outside the subset (its key calls
+  come from typing it). lus_cli gives every global, so no program meets it.
+- **Not built as mutants yet:** the rules of memory forms and tokens with
+  no mutation (`Dies`, `Whole`, `Cut`, `NoPart`, `Cell`, `Atomic`,
+  `Sequential`, `Stored`, `Subjective`, `Hidden`, `Capture`, `Chosen`).
+  The fixtures of `lus_kernel/tests/refuse` cover them one by one. D73's
+  kinds of field are in std, so the generic mutations reach them.
 - **Step 18 with model.** Model takes the differential generator and
-  parity; walk keeps D86 (done) and the mutants of `lus_kernel/tests/mutants.rs`,
-  with the "used binding at 0" mutant of README "Reported, not confirmed".
+  parity; walk keeps the mutants.
 
 ## Moved to the next round
 

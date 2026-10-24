@@ -188,7 +188,9 @@ impl Context {
         Context::default()
     }
 
-    /// This context with one more local, bound last.
+    /// This context with one more local, bound last. A local that a term in
+    /// an erased position binds, a parameter of a lambda there among them,
+    /// is held at `0` (`lang.md` 1.1).
     pub fn push(&self, local: Local) -> Self {
         let value = match &local.definition {
             Some(value) => value.clone(),
@@ -198,7 +200,7 @@ impl Context {
             local,
             closedness: Closedness::ByType,
             refined: false,
-            zero: false,
+            zero: self.position == Position::Erased,
             tracked: false,
             names_loop: false,
         });

@@ -77,8 +77,29 @@ runs.
 - left.md:82: the claim of rationale 4.9 that a program function whose
   body is `add` is an atom of 3.1 is stale; loops (#397) drops it in its
   rewrite of that entry for D73.
+- left.md:77: one walk cannot serve `valid.rs` and `layout.rs` with no
+  loss. Valid stops at the first field no bytes make or whose layout is not
+  known, naming it; a `Laid` that is stuck says neither, so Valid would need
+  a second descent, and the order of its answers would change (a function
+  field before an open one is "no value" today). Kept apart, as rustc's
+  validity visitor walks the type beside one layout: 071b99cb takes the
+  numbers of a type of several constructors and `ctor_fields` from
+  `layout`, and the doc of the walk says what it holds that `Laid` does not.
+  No answer changed: no alignment is above the word.
+- lang.md 5 said a field of no size takes alignment 1; `Array(u64, 0)` has
+  no size (`NoSize` is a size of 0) and all three layouts give it 8, as C.
+  Rule and rationale corrected, e65168fc.
+- compiler.md 3.4, 4.1, 4.3 and the core's rows of 6 and 7, against the
+  code: 2b33cbae. Merges with kernel's 8ef1db0f with no conflict.
 
 ## Open
+
+- `nosize` (3.3) says `Array(T, 0)` of a `T` with a size has a size, while
+  `NoSize` holds of it by `.Refl`: the judgment says less than 3.3's first
+  sentence, which is sound (code for zero bytes). Making it say no size
+  would make the backend leave the field out (`leaves.rs` `no_size`) and
+  change the alignment of the record against `layout`, so both move
+  together or neither does. Not started.
 
 - left.md:28, constant part, and left.md:27: layout (#394) took both, in
   the moves, and has them fixed on its branch: a cut at an index not known
