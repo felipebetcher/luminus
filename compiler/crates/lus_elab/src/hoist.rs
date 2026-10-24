@@ -949,10 +949,11 @@ fn one_operator(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let origin = ctx.origin_of_expr(expr);
-    // Two literals take their type from what is expected of the operator:
-    // the type of the value of the point, through every arithmetic operator
-    // between it and the point (`lang.md` 2.12).
-    let asked = match is_literal(ctx, lhs) && is_literal(ctx, rhs) && reached(ast, roots, expr) {
+    // Two operands with no type of their own take it from what is expected
+    // of the operator: the type of the value of the point, through every
+    // arithmetic operator between it and the point (`lang.md` 2.12).
+    let untyped = no_type_of_its_own(ctx, lhs) && no_type_of_its_own(ctx, rhs);
+    let asked = match untyped && reached(ast, roots, expr) {
         false => None,
         true => match root {
             Root::Expected => expected.cloned(),
@@ -1160,9 +1161,10 @@ fn operation_of(op: BinOp) -> Operation {
 /// sign and the width found from the type of an operand, and with what the
 /// operation owes left out, which is a hole (`lang.md` 2.12 and 3.1).
 ///
-/// A literal takes the type of the other operand, so the operand that has a
-/// type of its own is read first, whichever side it stands on. `asked` is
-/// the type the place asks for, which gives the keys of two literals.
+/// An operand with no type of its own takes the type of the other, so the
+/// operand that has one is read first, whichever side it stands on. `asked`
+/// is the type the place asks for, which gives the keys where neither has
+/// one; with none asked, the left one is read first.
 ///
 /// `==` on two addresses is `eq_ref` of `memory.lus`, which takes the type
 /// they point to and no key.
@@ -1176,10 +1178,11 @@ fn operation_call(
     let origin = ctx.origin_of_expr(expr);
     let at = ctx.expr_loc(expr);
     let (lhs, rhs) = operands;
-    let typed = match (is_literal(ctx, lhs), is_literal(ctx, rhs)) {
+    let typed = match (no_type_of_its_own(ctx, lhs), no_type_of_its_own(ctx, rhs)) {
         (false, _) => Some(("a", lhs, "b", rhs)),
         (true, false) => Some(("b", rhs, "a", lhs)),
-        (true, true) => None,
+        (true, true) if asked.is_some() || is_literal(ctx, lhs) => None,
+        (true, true) => Some(("a", lhs, "b", rhs)),
     };
     let mut entries: Vec<(&str, Entry)> = Vec::with_capacity(4);
     let mut address = false;
@@ -1283,6 +1286,24 @@ fn is_address(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
 /// (`lang.md` 2.11).
 fn is_literal(ctx: &Ctx, expr: ExprId) -> bool {
     matches!(ctx.expr(expr), Expr::Number(_) | Expr::Negative(_))
+}
+
+/// Whether an operand has no type of its own (`lang.md` 2.12): a literal,
+/// or a block or a `match` whose value is one in some branch, where nothing
+/// gives the value a type.
+fn no_type_of_its_own(ctx: &Ctx, expr: ExprId) -> bool {
+    match ctx.expr(expr) {
+        Expr::Number(_) | Expr::Negative(_) => true,
+        Expr::Block {
+            tail: Some(tail), ..
+        } => no_type_of_its_own(ctx, tail),
+        Expr::Match { branches, .. } => ctx.ast().is_some_and(|ast| {
+            ast.branches(branches)
+                .iter()
+                .any(|branch| no_type_of_its_own(ctx, branch.body))
+        }),
+        _ => false,
+    }
 }
 
 /// `m / n` of two literals, read where it stands (`lang.md` 2.11 and 2.12):

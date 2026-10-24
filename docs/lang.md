@@ -3706,12 +3706,14 @@ of those is one instruction (section 5). How they bind is section 2.1.
 
 An operator takes two operands of one integer type, and it takes their sign and
 their width: the keys of its extern are found from the type of an operand, and
-the result of an arithmetic operator has that type. A literal operand takes the
-type of the other. The type that is expected of `+`, `-`, `*`, `/`, `%`, `&`,
-`|`, `^`, `<<` and `>>` is the type of its operands, so it reaches two
-literals: `limit: u64 = const { 4000 + 96 };`. `<` and `==` give a `Dec`, and
-what is expected of it says nothing of their operands: two literals there are
-LUS2002, "cannot infer". Two operands of two types are a type error, and one of them
+the result of an arithmetic operator has that type. An operand with no type of
+its own takes the type of the other: a literal, and a `match` or a block whose
+value is a literal in some branch, `match done { .Yes { 0 } .No { 1 } } ^ x`.
+The type that is expected of `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<` and
+`>>` is the type of its operands, so it reaches two such operands: `limit: u64
+= const { 4000 + 96 };`. `<` and `==` give a `Dec`, and what is expected of it
+says nothing of their operands: two literals there are LUS2002, "cannot
+infer". Two operands of two types are a type error, and one of them
 is converted by name first (section 2.11).
 
 What each operator owes is a hole, decided as in 3.1. Each is a former of
