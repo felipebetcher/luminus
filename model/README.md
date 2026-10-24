@@ -69,9 +69,9 @@ extern:
 | `device.lus` | 9 | 1 | | 8 | 8 | | |
 | `effects.lus` | 4 | 2 | | 2 | 2 | | |
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
-| `machine.lus` | 34 | 3 | | 31 | 31 | | |
+| `machine.lus` | 32 | 3 | | 29 | 29 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
-| all | 227 | 51 | 1 | 175 | 175 | | |
+| all | 225 | 51 | 1 | 173 | 173 | | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -81,7 +81,9 @@ of `atomic.lus` is proved from `at_plain`, `released_none` and
 `released_at`. `le_refl` and `le_trans` of `atomic.lus` are proved from the
 order of `Nat`, and `open_heap`, `close_heap`, `checker_heap` and
 `close_checker_heap` build a `Heap`, which is data with one constructor.
-The model has a lemma of each still, which no extern asks.
+`nat_bound` and `nat_inj` of `machine.lus` are proved from `int_nat`,
+`int_range_high` and `int_inj`. The model has a lemma of each still, which
+no extern asks.
 
 `cell_of_offset` of `memory.lus` is proved from `offset_of_offset`. The
 model keeps its lemma, `at_cell_at_offset` of `access.v`, which `piece`
@@ -1758,7 +1760,7 @@ width. `Print Assumptions` says "Closed under the global context" of each.
 | Extern | Lemma | The program |
 |---|---|---|
 | `nat`, `int` | `nat_of`, `int_of` | |
-| `int_nat`, `nat_bound`, `int_bound_low`, `int_bound_high`, `nat_inj`, `int_inj` | the same names | |
+| `int_nat`, `int_range_low`, `int_range_high`, `int_inj` | the same names | |
 | `pattern` | `pattern`, with `pattern_bound`, `pattern_unsigned` | |
 | `add_exact`, `sub_exact`, `mul_exact` | `add_exact_spec`, `sub_exact_spec`, `mul_exact_spec` | The operator. |
 | `div_exact` | `div_exact_spec`, over `udiv_spec`, `sdiv_spec` | `udiv` on an unsigned type, `sdiv` on a signed one. |

@@ -249,10 +249,8 @@ Print Assumptions types.bytes_held_below.
 (** The integers of every width, and the operations of [machine.lus]. *)
 From luminus Require widths.
 Print Assumptions widths.int_nat.
-Print Assumptions widths.nat_bound.
-Print Assumptions widths.int_bound_low.
-Print Assumptions widths.int_bound_high.
-Print Assumptions widths.nat_inj.
+Print Assumptions widths.int_range_low.
+Print Assumptions widths.int_range_high.
 Print Assumptions widths.int_inj.
 Print Assumptions widths.pattern_bound.
 Print Assumptions widths.pattern_unsigned.
