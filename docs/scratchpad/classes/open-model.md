@@ -276,6 +276,9 @@ this container from apt.llvm.org, so the backend tests run here
   loop of `binary_search` is 10 instructions to C's 11 on arm64, 11 to 12
   on x86-64, one load each, no call, no trap. Blessed with `LUS_BLESS=1`:
   the four goldens come out byte for byte the same, so they stand.
+- **Trunk 978bff1e** (backend's LUS9002 fix on it): 200 of 200 seeds pass;
+  T2 green (lus_testkit, lus_cli: 2188 of 2188 under clang 21). Externs of
+  `std/` unchanged.
 - **The mutex with tickets** (loops 1d4439b0, 6d4947b9; read for #389 and
   #397): no defect in `std/mutex.lus`. A ghost token inside the `At` of an
   `.Atomic` content is sound: ghost ownership is objective. `issued(total)`
@@ -294,7 +297,20 @@ this container from apt.llvm.org, so the backend tests run here
   `atomics/mutex.v` restated with tickets: `shared_store_held` gives the old
   content to the holder of the `Turn`; `mutex_cancel` takes every ticket and
   gives the flag at 0 with the data (`tickets_too_many`); the client ends the
-  mutex with no lock. Full build; 612 of 612 `Print Assumptions` closed.
+  mutex with no lock. Full build: 639 of 639 `Print Assumptions` closed.
+- **The count of `Print Assumptions`:** 632 at d3287eb4, 639 at bc135415,
+  counted over every file (`assumptions.v` of `theories/`, `atomics/`,
+  `std/`, `threads/`, and `wide.v`, `bytes.v`, `wide_lifting.v`). The
+  "612" said before counted the four `assumptions.v` only. Gone: 3, for
+  the camera of one algebra (`ghost.carrier_ra_mixin`,
+  `ghost.carrier_update`, `ghost.subG_algebraΣ`), replaced by the one
+  camera of `pieces.v`. Added: 10 (`pieces.pieces_ra_mixin`,
+  `pieces_ucmra_mixin`, `piece_valid`, `piece_join`, `piece_update`,
+  `shared_store_held`, `tickets`, `tickets_too_many`, `tokens.own_code`,
+  `own_code_objective`). No extern lost its lemma: `ghost.make`, `cut`,
+  `join`, `valid`, `update`, `forget` keep their statements word for word;
+  only the camera in their context changed (`piecesUR M` for `carrierR
+  A`).
 - **"Reported, not confirmed" again on trunk 41ce3211:** the 24 tests
   that pin the list above pass (nextest, `lus_elab`, `lus_kernel`), the
   `holes/ok` cases pass in T2, `lus check --root case=.` prints the
