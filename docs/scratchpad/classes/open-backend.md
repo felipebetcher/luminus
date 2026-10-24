@@ -43,78 +43,62 @@ Group C: addresses, memory, statements and loops in `lus_elab`. Loops
 - L1077c, LUS4022 of a `Device`: closed by b07667b6. The message names
   "the `Device` of `p`", in a mend and in a cut; lang.md 8 says so.
 
-## Paused
+## Now
 
-Development paused on 2026-10-21. To resume, read this section first.
+Resumed on 2026-10-24 by #396. Loops is #397; model is #398.
 
-**The branch.** `classes-atkt1t-hqa7ft` holds the trunk 4483c6c2, and on top
-of it the merges of `fix-examples` (361a3b34, 3b8bb71b) and `fix-lowering`
-(19b9156e to 607508b5). Each was tested by its author at T2: lus_cli for
-the first, lus_backend and lus_cli for the second. The merged branch has
-not had T3 or T4. So: merge the trunk, run T3 and T4, take the train.
+**Environment.** The build tests need LLVM 21: `LUS_CLANG=/usr/bin/clang-21`
+(apt.llvm.org, `llvm-toolchain-noble-21`); the system clang is 18. The
+disk allowance is about 39 GB, and full debug info makes the test binaries
+24 GB: `~/.cargo/config.toml` sets `debug = "line-tables-only"` and no
+incremental build for dev and test.
 
-**Closed on the branch, not yet on the trunk.**
+**On the branch, T3 green (7826 tests) at the candidate.** The trunk
+7c8bb004, and on top:
 
-- left.md:24, the four LUS9001 sites of the lowering (`fix-lowering`):
-  - A declared value with a size whose type is not a `Ref`: unreachable,
-    LUS2031 of the elaborator comes first; the line is gone (19b9156e).
-  - An array value whose length is not closed: LUS6002, "`n` runs;
-    allocate it", as lang.md 2.10 and 5 say (00affa57). No hidden
-    allocation.
-  - An array of empty cells outside a cell: unreachable, LUS2024 or
-    LUS2019 come first, now with a fixture (63a47ef1).
-  - A struct C takes or gives back that holds a held value: built, by its
-    bytes, `byval` and `sret`; lang.md 5 and rationale 5 (607508b5).
-- left.md:54, Dekker under a `.Sequential` invariant: closed by 361a3b34,
-  the build case `dekker`. Two flags and a turn in one `.Sequential`
-  invariant; ghost marks prove one thread inside; it guards a `SeqCell`.
-  Plain data is not guarded by the flags: a sequential cell publishes no
-  token (rationale 4.10, "A sequential cell is a token of its own"), so
-  such data goes through a `Cell` at release and acquire.
-- left.md:55, the examples that abort where `spawn` gives the state back:
-  stale. On 70622834 all three use what the join gives back, and build and
-  run with and without threads. The aborts at the cited lines are other
-  checks: an add over a list with no bound (`halves`), `clone` at a full
-  count (`arc_shared`, lang.md 4.10 bounds no count of handles), and a
-  flag not known to be 0 after `cancel` (`mutex_counter`). The last needs
-  `mutex.lus` to let a joined thread prove it holds no guard, a design of
-  that library, not a defect of the join.
-- left.md:80, the step-17 refusals: closed by 3b8bb71b. No fixture had
-  them. "`drop` with no fence" is the fixture
-  `a_last_handle_with_no_fence_ends_the_invariant_and_not_the_cell`
-  (LUS4019 at `unshare`; with the fence it checks). "A `Stake` moved by a
-  `.Relaxed` write" is no refusal now: lang.md 4.10 lets `.Relaxed` move
-  what is objective, and the same fixture takes such a `Stake`.
+- The merges of `fix-examples` and `fix-lowering` from the pause
+  (left.md:24, :54, :80, and :55 found stale). T3 green on e4f02eca.
+- left.md:26, `fix-rivals` 908947ad merged as it was: T2 green on lus_elab
+  and lus_cli; the three new snapshots and `register_cut.rir` read (the
+  new call `peek` and the numbers after it).
+- The miscount of a `match` whose branches all end in an empty `match`:
+  `fix-meets` 8167377f with its tests (ba1b33f1) and 06e44669. Such a
+  `match` never returns, as an empty `match` does: no token leaves it,
+  and none is in hand after it, as after a bare `match abort(..) { }`
+  (lang.md 2.6). Two tests had asserted the old reading, that the tokens
+  leave as found; they are rewritten, with a refusal test beside them.
+  Found with it and fixed in 06e44669: a token of the scope around that
+  one branch used and another left was asked by type at the end of the
+  branch that left it, so a second token of its type in scope made it
+  LUS4020 with nowhere to answer. It is asked at its own path first
+  (lang.md 2.6, rationale 2.6).
+- Loops's feed 996e296d (left.md:39 and three cases of :18).
+- left.md:70 and model's FOUND (#398): `fix-seq-arm` 0506b95e. A read of a
+  sequential cell has `dmb ishld` in front on arm64 (a plain load before
+  `ldar` may pass it, the litmus model ran in herd7); a write keeps
+  `dmb ish` after it; an instruction at `.Sequential` over a `Cell` has no
+  barrier, which model proved sound at aff6050a on
+  `classes-atkt1t-cf59qc` (`cell_orders_not_sequential`). The runtime IR
+  marks the instructions over a sequential cell `seqcell`. lang.md 5 and
+  rationale 5.
 
-**In progress, `wip` on its own branch, not merged.**
+**Given to others.** left.md:27 (`.ref` of a key two levels deep) is
+data's (#390), with its :28; data keeps clear of `memory.rs` `ends`.
 
-- left.md:26, open parts at a field and at the whole in one call (LUS4018
-  for `Access` and `Device`), and a local `Access` split by such a call
-  (LUS4019 at its `}`). Branch `fix-rivals`, wip 908947ad, on 70622834. The
-  fix is written: a request at a step below another of its call shares the
-  token above and waits for it; the end of a local's cell asks part 1,
-  mending pieces and joining parts. lang.md 4.6 and rationale 4.6 are
-  edited. Tests and three new snapshots are written. The final run of
-  lus_elab and lus_cli was stopped before it ended. Next: run T2 on it,
-  read the new snapshots and the changed `register_cut` ones, fix what
-  fails, commit as a fix, merge.
-- A `match` whose branches all end in an empty `match` miscounts their
-  uses: LUS4001 "_.held is a token that has no name, and it is used 0
-  times" (lang.md 2.6 and 2.14). Found writing Dekker; the smallest case
-  is in the commit of `dekker`'s report: `match box { .Box(held = other) {
-  match clash(left = other, right = mine).never { } } }`. Branch
-  `fix-meets`, wip 8167377f, on 4483c6c2: a 7-line change in
-  `meets.rs` `end_probe`, so that where no path falls through no token
-  leaves. Not tested. Next: tests (the smallest accepted case, a branch
-  that falls through beside an empty one, a refusal that stays), T2,
-  merge.
+**Running.** The tagless values (the first LUS9001 of the lowering below):
+a value of a type of several constructors that needs no tag is held whole,
+as a type that holds a held array is; branch `fix-tagless`, not pushed yet.
+
+**Found, not fixed.** `match clash(left = other, right = mine) { };` as a
+statement, with code after it, is LUS2002 "cannot infer ?2": an empty
+`match` in a statement has no type to take.
 
 **Next, not started.**
 
 - On `fix-lowering`, found with the four sites:
-  - two more LUS9001 sites of the lowering: a type of several
-    constructors that needs no tag; one that holds a held array its
-    constructor does not lay out in one piece (compiler.md lists both);
+  - the second LUS9001 site of the lowering: a type of several
+    constructors that holds a held array its constructor does not lay
+    out in one piece (compiler.md lists it);
   - a `pub` function C calls with such a struct is silently not exported
     (`prototype` gives `None` in `lower/body.rs`): build it, the mirror of
     607508b5, or refuse it with a code;
@@ -132,5 +116,5 @@ not had T3 or T4. So: merge the trunk, run T3 and T4, take the train.
   `check::action::binds_a_new_value`, so it needs no change once that
   reaches it. Then add a build case: `via` called twice through a key whose
   `take` counts, so a folded or shared call fails the run.
-- Loops (#288) has a feed coming: block.rs, hoist.rs, loops.rs,
-  matching.rs and a new lus_core `weaken.rs`.
+- Loops's feed 495195d5 (supersedes 996e296d): left.md:17, :18, :54, D73
+  (:34, :56, :64). Next candidate.
