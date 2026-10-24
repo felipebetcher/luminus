@@ -167,6 +167,11 @@ block that does not change, is that block (9f5e9f41, `lower/elide.rs`
 `unwritten_part`): `counted_last` reads the parameter, no slot copy; lang.md
 5 and rationale 5.
 
+On the trunk at 9d1ae3db: LUS6011 (0cb8f936), an `extern` that takes or
+gives a code address, which was LUS9003 at the verifier; a `pub` function
+with no C prototype stays no symbol (lang.md 5, rationale 5 beside the
+generic one).
+
 **Next, not started.**
 
 - A field of a struct C gave back cannot be read in place in the checker:
