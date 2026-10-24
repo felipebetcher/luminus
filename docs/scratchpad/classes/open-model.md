@@ -243,6 +243,10 @@ of a whole program is pinned by a `tests/holes/ok` case.
   on trunk c390dd2e): the generator reads the constant by name or through
   `entry = table.ref`. T2 2188 of 2188, 200 of 200 seeds.
 
+- **Trunk e27cfd82:** T2 2197 of 2197, 200 of 200 seeds. Trunk eeb7a0ea
+  merged after; externs of `std/` unchanged at both. Item 5 waits on elab's
+  4eac535f; fa156de6 and db3d4923 are on the trunk.
+
 ## The done-when, read on trunk 978bff1e
 
 1. No lend, `Ptr`, twin or `Const`: met for the constructs. No grammar,
