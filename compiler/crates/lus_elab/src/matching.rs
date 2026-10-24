@@ -2833,9 +2833,14 @@ fn branch_body(
             let mut body = |ctx: &mut Ctx| check(ctx, expr, expected);
             let mut hoisted =
                 |ctx: &mut Ctx| hoist::tail_point_of(ctx, expr, (Some(&made), expected), &mut body);
+            // The body is a statement of its own too: a move that what it
+            // binds in front asks is written in front of it, inside the
+            // branch (`lang.md` 4.6), as a body with statements has it.
+            let mut statement =
+                |ctx: &mut Ctx| crate::moves::statement(ctx, Some(&made), &mut hoisted);
             let origin = ctx.origin_of_expr(expr);
             let nodes = [lus_syntax::ast::NodeId::Expr(expr)];
-            crate::memory::with_cells(ctx, first, &nodes, expr, origin, &mut hoisted)
+            crate::memory::with_cells(ctx, first, &nodes, expr, origin, &mut statement)
         }
         None => match rest {
             Some(run) => run(ctx),
