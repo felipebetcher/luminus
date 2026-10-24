@@ -11,7 +11,9 @@ use std::path::PathBuf;
 
 use lus_backend::rir::build::Builder;
 use lus_backend::rir::parse::parse_program;
-use lus_backend::rir::verify::{CPlace, Count, RirError, RirErrorKind, Want, verify};
+use lus_backend::rir::verify::{
+    CPlace, Count, RirError, RirErrorKind, VARIANT_DEPTH_LIMIT, Want, verify,
+};
 use lus_backend::rir::{
     Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, DeclaredId, End, FuncId,
     Function, FunctionFacts, Inst, Lay, LayoutId, Op, Order, ParamFacts, Program, StringId, Symbol,
@@ -474,15 +476,15 @@ fn variants_nest_sixty_four_levels_deep() {
 }
 
 #[test]
-fn variants_do_not_nest_sixty_five_levels_deep() {
-    // Only the outermost is reported: the one below it is sixty-four deep.
+fn variants_do_not_nest_past_the_limit() {
+    // Only the outermost is reported: the one below it is at the limit.
     assert_eq!(
-        one(&nested_variants(64, 1)),
+        one(&nested_variants(VARIANT_DEPTH_LIMIT, 1)),
         at(
             None,
             None,
             None,
-            RirErrorKind::VariantTooDeep(VariantId::new(64))
+            RirErrorKind::VariantTooDeep(VariantId::new(VARIANT_DEPTH_LIMIT))
         )
     );
 }
@@ -514,16 +516,16 @@ fn a_variant_does_not_hold_more_scalars_than_the_limit() {
 }
 
 #[test]
-fn a_chain_that_doubles_eighty_times_is_answered_at_once() {
+fn a_chain_that_doubles_three_hundred_times_is_answered_at_once() {
     // The scalars saturate instead of overflowing, and the walk reads each
-    // variant once. Every level from 12 up is too big and every level from 64
-    // up is too deep as well, the depth before the count.
+    // variant once. Every level from 12 up is too big and every level from
+    // the limit up is too deep as well, the depth before the count.
     let started = std::time::Instant::now();
-    let found = errors(&held_by(&nested_variants(80, 2), "L80"));
+    let found = errors(&held_by(&nested_variants(300, 2), "L300"));
     let took = started.elapsed();
     let mut want = Vec::new();
-    for level in 12..=80u32 {
-        if level >= 64 {
+    for level in 12..=300u32 {
+        if level >= VARIANT_DEPTH_LIMIT {
             want.push(at(
                 None,
                 None,

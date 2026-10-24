@@ -2155,8 +2155,9 @@ fn turn(ctx: &mut Ctx, plan: &Plan, first: usize, result: &Value) -> Elab<TermId
 }
 
 /// `acc(below) = fuel;` around the body: a `Match` on the fuel whose one
-/// branch is the `acc` constructor (`lang.md` 2.8). `first` is where the
-/// states start among the locals.
+/// branch is the `acc` constructor (`lang.md` 2.14). A call then computes
+/// only when its fuel is a constructor, so a comparison never unfolds a
+/// loop without end. `first` is where the states start among the locals.
 fn open_fuel(
     ctx: &mut Ctx,
     plan: &Plan,

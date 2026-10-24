@@ -118,9 +118,10 @@ use super::{
     LeavesError, Op, Order, Program, StringId, SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
-/// How deep one variant may nest inside another. The variant itself is level
-/// one, and the emitter enforces the same limit.
-pub const VARIANT_DEPTH_LIMIT: u32 = 64;
+/// How deep one variant may nest inside another: the one limit of nesting
+/// ([`super::MOST_NESTING`]). The variant itself is level one, and the
+/// emitter enforces the same limit.
+pub const VARIANT_DEPTH_LIMIT: u32 = super::MOST_NESTING as u32;
 
 /// How many scalars a variant may hold: its tag, every scalar field of every
 /// constructor, and the scalars of every field that is a variant. It is an

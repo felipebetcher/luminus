@@ -1,0 +1,31 @@
+// A type of several constructors whose constructors together hold more
+// scalars than a variant in registers lists is held whole (lang.md 5): each
+// constructor holds 1366 cells, under the bound, but a variant in registers
+// would hold a slot for each of 4098 and its tag. Its value is the address
+// of a block laid out as the type is, passed to a function and taken apart
+// there.
+//
+// The program exits with 3.
+
+(Host, exit) = std.effects;
+
+Mixed = type {
+    Words(w: Array(u64, 1366)),
+    Halves(h: Array(u32, 1366)),
+    Bytes(b: Array(u8, 1366)),
+};
+
+pick = function (m: Mixed) -> u8 {
+    match m {
+        .Words { 1 }
+        .Halves { 2 }
+        .Bytes(b) { b[1365] }
+    }
+};
+
+main = function (host: Host) -> (host) {
+    bytes: Mixed = .Bytes(b = [3; 1366]);
+    got = pick(m = bytes);
+    (to) = convert(x = got, sign = .Unsigned, width = .W64);
+    exit(status = to);
+};

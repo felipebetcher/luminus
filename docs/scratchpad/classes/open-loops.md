@@ -244,3 +244,15 @@ value". Reproduces on the trunk.
   `an_operator_in_a_statement_of_an_erased_block_is_bound_in_front_of_it`.
 - Elab #393 judged my lambda FOUND no defect: in `function (a: Nat) ->
   Eq(a, a)` the binder is implicit (2.3), so `function () { .Refl }`.
+- #389 asked whether reverting 57c46575 brought back the stop at the
+  second turn. It did not: `a_recursion_with_an_inferred_measure_computes_at_closed_arguments`
+  (bits(5) = 2, and a counting loop) passes on 1cff6fcc, and the fixture
+  `a_loop_that_never_ends_in_a_proof_of_the_body` is LUS5005 in 1 s.
+  Why 57c46575 took 8 GB: the core unfolds a function once it has all its
+  arguments, so with `fuel.below(_)` read at each call and no match before
+  the body, no call ever waited, and a comparison unfolded the loop with
+  no end to the depth limit. The match on the fuel is the gate, as in
+  Rocq (a fixpoint unfolds on a constructor) and Lean (well-founded
+  recursion is irreducible). What stopped at the second turn was
+  `acc_below` taking the proof apart; e4761839 fixed that. The gate is now
+  a rule in lang.md 2.14 with its entry in rationale 2.14.

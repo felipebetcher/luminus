@@ -1133,7 +1133,7 @@ mod tests {
         );
         assert_eq!(
             BuildError::ArrayTooDeep.to_string(),
-            "an array nests at most 16 deep"
+            format!("an array nests at most {MOST_ARRAY_DEPTH} deep")
         );
         // What the builder takes, the text form reads back.
         let text = format!(
