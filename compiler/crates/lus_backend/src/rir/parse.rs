@@ -59,10 +59,14 @@
 //!            | NAME "." NAME "(" [ datum {"," datum} ] ")"   a variant, nested
 //!                                                     at most
 //!                                                     `VARIANT_DEPTH_LIMIT` deep
-//! export   ::= "export" NAME "(" [ cty {"," cty} ] ")" [ "->" cty ] "=" NAME
-//!                                                     a function C calls under
+//! export   ::= "export" NAME "(" [ xparam {"," xparam} ] ")"
+//!              [ "->" [ "into" ] cty ] "=" NAME       a function C calls under
 //!                                                     the first name, with
-//!                                                     these C types
+//!                                                     these C types; the
+//!                                                     result `into` a block
+//!                                                     whose address it takes
+//! xparam   ::= [ "at" ] cty                           `at`: the address of
+//!                                                     the block that holds it
 //! main     ::= "main" "=" NAME
 //!
 //! ty       ::= int | "byte" | "ptr" | "code" | NAME   a variant
@@ -725,8 +729,11 @@ struct RawProgram {
 
 struct RawExport {
     name: Named,
-    params: Vec<RawTyAt>,
+    /// Each C type, after whether it is marked `at`.
+    params: Vec<(bool, RawTyAt)>,
     result: Option<RawTyAt>,
+    /// Whether the result is marked `into`.
+    into: bool,
     func: Named,
 }
 
@@ -1406,13 +1413,16 @@ fn read_datum(line: &mut Line, depth: u32) -> Result<RawDatum, TextError> {
     }
 }
 
-/// `export NAME(cty, cty) -> cty = NAME`
+/// `export NAME(cty, at cty) -> into cty = NAME`
 fn read_export(line: &mut Line) -> Result<RawExport, TextError> {
     let name = line.named()?;
-    let params = line.list("(", ")", read_cty)?;
-    let result = match line.eat_punct("->") {
-        true => Some(read_cty(line)?),
-        false => None,
+    let params = line.list("(", ")", |line| {
+        let at = eat_mark(line, "at");
+        Ok((at, read_cty(line)?))
+    })?;
+    let (into, result) = match line.eat_punct("->") {
+        true => (eat_mark(line, "into"), Some(read_cty(line)?)),
+        false => (false, None),
     };
     line.punct("=")?;
     let func = line.named()?;
@@ -1421,8 +1431,16 @@ fn read_export(line: &mut Line) -> Result<RawExport, TextError> {
         name,
         params,
         result,
+        into,
         func,
     })
+}
+
+/// True when the word to be read is the mark `want` before a C type, and
+/// then it is read. A layout may have the name of the mark: then no word
+/// follows it.
+fn eat_mark(line: &mut Line, want: &str) -> bool {
+    matches!(line.peek_next(), Some(Tok::Word(_))) && line.eat_word(want)
 }
 
 /// `main = NAME`
@@ -2549,11 +2567,11 @@ fn resolve_exports(raw: &RawProgram, names: &Names, program: &mut Program, error
             );
         }
         taken.push(&item.name.name);
-        let params = item
+        let (params, at) = item
             .params
             .iter()
-            .filter_map(|param| resolve_ctype(param, names, errors))
-            .collect();
+            .filter_map(|(at, param)| Some((resolve_ctype(param, names, errors)?, *at)))
+            .unzip();
         let result = item
             .result
             .as_ref()
@@ -2566,6 +2584,8 @@ fn resolve_exports(raw: &RawProgram, names: &Names, program: &mut Program, error
             func,
             params,
             result,
+            at,
+            into: item.into,
         });
     }
 }

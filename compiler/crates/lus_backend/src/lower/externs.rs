@@ -167,15 +167,16 @@ use lus_core::value::Value;
 use super::body::memory::{
     Access, HeldParts, LeafPaths, held_at, held_parts, holds_held, is_unaligned, leaf_paths,
 };
+use super::elide::Role;
 use super::erase::{Presence, open_fields};
 use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
 use super::{LowerError, NoLayout, no_layout};
 use crate::layout::Target;
 use crate::rir::build::{Body, BuildError, Builder, is_name};
-use crate::rir::verify::crosses;
+use crate::rir::verify::{crosses, holds_code};
 use crate::rir::{
-    BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, FuncId, IntOp, Lay, LayoutId, Op,
-    Order, Program, SymbolId, Ty, ValueId, VariantId, Wrap,
+    BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Export, FuncId, IntOp, Lay, LayoutId,
+    Op, Order, Program, SymbolId, Ty, ValueId, VariantId, Wrap,
 };
 
 /// What an extern of the table lowers to: an instruction of `lang.md` 5, or
@@ -527,8 +528,42 @@ impl Row {
     }
 }
 
-/// The C types a function takes and the one it gives back.
-pub type Prototype = (Vec<CType>, Option<CType>);
+/// The C prototype of a definition C calls (`lang.md` 5): the C type of
+/// each binder that holds a leaf, and the one of the result. A part that
+/// holds a value held in memory crosses through a block, and says where
+/// each of its leaves sits there.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Prototype {
+    params: Vec<CPart>,
+    result: Option<CPart>,
+}
+
+/// One part of a C prototype: its C type, and where its leaves sit in its
+/// block when it crosses through one.
+type CPart = (CType, Option<InMemory>);
+
+impl Prototype {
+    /// The export of `func` under `name`, with these C types.
+    pub fn export(&self, name: String, func: FuncId) -> Export {
+        Export {
+            name,
+            func,
+            params: self.params.iter().map(|(ctype, _)| *ctype).collect(),
+            result: self.result.as_ref().map(|(ctype, _)| *ctype),
+            at: self.params.iter().map(|(_, held)| held.is_some()).collect(),
+            into: self.result.as_ref().is_some_and(|(_, held)| held.is_some()),
+        }
+    }
+
+    /// True when a part crosses through a block, so that C calls an entry
+    /// made for it ([`Externs::export_entry`]).
+    fn through_a_block(&self) -> bool {
+        self.params
+            .iter()
+            .chain(self.result.iter())
+            .any(|(_, held)| held.is_some())
+    }
+}
 
 /// One argument of a call of an extern, as the lowering of a body has it.
 #[derive(Clone, Debug)]
@@ -1252,7 +1287,7 @@ impl Externs {
     /// `None` when the definition has no C type: it takes or gives back an
     /// array by value, which C passes none of, or a code address, which C
     /// would call with its own convention, or a struct of more leaves than
-    /// cross.
+    /// cross that holds no value held in memory.
     pub fn prototype(
         cx: &mut Cx,
         levels: &mut LevelGraph,
@@ -1273,7 +1308,7 @@ impl Externs {
                 continue;
             }
             match ask.crossing(&arg.ty)? {
-                Some(Some(ctype)) => params.push(ctype),
+                Some(Some(part)) => params.push(part),
                 Some(None) => {}
                 None => return Ok(None),
             }
@@ -1281,7 +1316,118 @@ impl Externs {
         let Some(result) = ask.crossing(call.result)? else {
             return Ok(None);
         };
-        Ok(Some((params, result)))
+        Ok(Some(Prototype { params, result }))
+    }
+
+    /// The function an export calls: `func` itself, or, where a part of the
+    /// prototype crosses through a block, an entry that reads the struct C
+    /// handed over in its block, a held part being its place there, calls
+    /// `func`, and writes the result into the block C passed for it, a held
+    /// part of it copied there by `func` as into the slot of any caller
+    /// (`lang.md` 5). Gives the role of each parameter of the function.
+    pub fn export_entry(
+        leaves: &mut Leaves,
+        origin: Origin,
+        func: FuncId,
+        prototype: &Prototype,
+    ) -> Result<(FuncId, Vec<Role>), LowerError> {
+        if !prototype.through_a_block() {
+            return Ok((func, Vec::new()));
+        }
+        let internal = |what: &'static str| LowerError::Internal { origin, what };
+        let refused = |_: BuildError| internal("the runtime IR refused the entry of an export");
+        let builder = leaves.builder_mut();
+        let program = builder.program();
+        let function = program
+            .function(func)
+            .ok_or_else(|| internal("an export of a function the program does not hold"))?;
+        let name = format!("{}_dexport", function.name);
+        // `func` is declared and not yet lowered: what it takes is read off
+        // the prototype, as the verifier checks the export of it.
+        let gives = function.results.clone();
+        // What the entry takes for each part of the prototype: the leaves
+        // `func` takes for it, or the address of its block.
+        let mut params = Vec::new();
+        let mut roles = Vec::new();
+        for (ctype, held) in &prototype.params {
+            match held {
+                Some(_) => {
+                    params.push(Ty::Ptr);
+                    roles.push(Role::Held);
+                }
+                None => {
+                    let own = program
+                        .ctype_leaves(*ctype)
+                        .ok_or_else(|| internal("a C type of an export has no leaves"))?;
+                    roles.extend(std::iter::repeat_n(Role::Other, own.len()));
+                    params.extend(own);
+                }
+            }
+        }
+        // The block C passes for the result. `func` takes a slot for each
+        // held part of its result after its arguments, and gives back the
+        // other leaves.
+        let into = match &prototype.result {
+            Some((_, Some(InMemory { paths, .. }))) => {
+                params.push(Ty::Ptr);
+                roles.push(Role::Other);
+                Some(paths)
+            }
+            _ => None,
+        };
+        let results = match into {
+            Some(_) => Vec::new(),
+            None => gives,
+        };
+        let entry = builder.declare_function(&name, results).map_err(refused)?;
+        let mut body = builder.open(entry).map_err(refused)?;
+        let (_, values) = body.block(builder.program(), &params).map_err(refused)?;
+        let mut out = Emit {
+            program: builder.program(),
+            body: &mut body,
+            operands: Vec::new(),
+            origin,
+        };
+        let mut values = values.as_slice();
+        let mut args = Vec::new();
+        for (ctype, held) in &prototype.params {
+            let taken = match held {
+                Some(_) => 1,
+                None => out.program.ctype_leaves(*ctype).map_or(0, |own| own.len()),
+            };
+            let (own, after) = values
+                .split_at_checked(taken)
+                .ok_or_else(|| internal("an entry has fewer parameters than it was given"))?;
+            values = after;
+            match (held, own) {
+                (Some(InMemory { paths, .. }), [block]) => {
+                    args.extend(out.load_leaves(*block, paths)?);
+                }
+                (Some(_), _) => return Err(internal("a block that is not one address")),
+                (None, _) => args.extend_from_slice(own),
+            }
+        }
+        match (into, values) {
+            (Some(paths), [block]) => {
+                let mut kept = Vec::new();
+                for (path, ty) in paths {
+                    match held_at(path) {
+                        Some(_) => args.push(out.leaf_address(*block, path)?),
+                        None => kept.push((path.clone(), *ty)),
+                    }
+                }
+                let returned = out.op(Op::Call { func, args })?;
+                out.store_leaves(*block, &kept, &returned, Mover::None)?;
+                out.end(End::Return(Vec::new()))?;
+            }
+            (None, []) => {
+                let returned = out.op(Op::Call { func, args })?;
+                out.end(End::Return(returned))?;
+            }
+            _ => return Err(internal("an entry has other parameters than it was given")),
+        }
+        builder.define(body).map_err(refused)?;
+        Ok((entry, roles))
     }
 
     /// The symbol of one of the fixed C functions, declared the first time.
@@ -1978,10 +2124,11 @@ impl Ask<'_, '_> {
         ))
     }
 
-    /// The C type a value of a type crosses as when C calls the program:
-    /// `Some(None)` when it has no leaf and nothing crosses, and `None` when
-    /// it has no C type.
-    fn crossing(&mut self, ty: &Value) -> Result<Option<Option<CType>>, LowerError> {
+    /// The C type a value of a type crosses as when C calls the program,
+    /// with where its leaves sit in its block when it holds a value held in
+    /// memory: `Some(None)` when it has no leaf and nothing crosses, and
+    /// `None` when it has no C type.
+    fn crossing(&mut self, ty: &Value) -> Result<Option<Option<CPart>>, LowerError> {
         if self.leaves_of(ty)?.is_empty() {
             return Ok(Some(None));
         }
@@ -1996,8 +2143,15 @@ impl Ask<'_, '_> {
         let Some(ctype) = self.ctype(ty)? else {
             return Ok(Some(None));
         };
+        let held = self.in_memory(ty)?;
         let program = self.leaves.builder().program();
-        Ok(crosses(program, ctype).then_some(Some(ctype)))
+        // A struct that crosses through a block is never taken apart into
+        // its leaves, so it may have more than a struct lists.
+        let fits = match held {
+            Some(_) => !holds_code(program, ctype),
+            None => crosses(program, ctype),
+        };
+        Ok(fits.then_some(Some((ctype, held))))
     }
 
     /// The C type of a value of a type, or `None` when it has no leaf.
