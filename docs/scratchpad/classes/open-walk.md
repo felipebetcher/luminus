@@ -126,8 +126,10 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
 - **The close, one candidate, walk the only integrator.** Merged on this
   branch over the trunk a2fb8978: layout 2ff015cc (two LUS9002), data
   38764281 (compiler.md 4; `open_branch` under a key's copy). To come:
-  data 3413d1df on top, elab's LUS4023 and the 16-field point, backend's
-  `fix-keys` with 2c98af61. Tests-profile's `checked` profile (42528df)
+  data 3413d1df on top, backend's `fix-keys` with 2c98af61. Elab's
+  bc51ab12 is merged: LUS4023 (dbde65e4) and the 16-field point, fixed
+  (the search reads every field; a type that holds itself or the depth
+  limit gives LUS9002), with its row in compiler.md 6. Tests-profile's `checked` profile (42528df)
   came first and is merged: the T4 runs under it. Then the speed README, `git rm -r docs/scratchpad/classes/`
   and one T4.
 - **What the close waited on (before the plan above):** layout's LUS9002 fixes (through elab),
