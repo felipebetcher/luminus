@@ -98,9 +98,10 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
 ## Open, in progress
 
 - **Kernel's feed 4db2c254** (left.md:25 LUS4026, :33 L471b, :38, :44, :49,
-  :84 kernel sides; the 2.15 fuel function and the two `Chosen` refusals;
-  data's b0e52fb0 and elab's 4f14333e with it), merged on the trunk
-  99039713 as `walk-a`; clippy green, T3 running; then it feeds data.
+  :84 kernel sides; the 2.15 fuel function and the two `Chosen` refusals).
+  T3 green here on the trunk 99039713 (7820 passed); merged with the trunk
+  41ce3211, clippy green. Data took it directly into its candidate
+  cbda8dc4, so it reaches the trunk there.
 - **D86 is kernel's from here** (#389). Mine landed on 99039713.
 - **Step 18 with model.** Model takes the differential generator and
   parity; walk keeps the mutants of `lus_kernel/tests/mutants.rs`. The
