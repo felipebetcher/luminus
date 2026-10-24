@@ -5620,8 +5620,8 @@ the locals in scope, has no byte (section 2.10, section 5). That comes to:
   Type`;
 - a declared type of class `*` or `1` has the size the backend's table gives
   it: `u64` has eight bytes, and a `Ref(T)` one word, whatever it points to.
-  An `Array(T, n)` of a closed `n` has no size when `T` has none, and neither
-  has an `Unaligned(T)`;
+  An `Array(T, n)` of a closed `n` has no size when `n` is 0 or `T` has none,
+  and neither has an `Unaligned(T)` of a `T` with none;
 - a tuple type has no size when every field in the program has none;
 - a `type` of class `*` or `1` has no size when every field in the program of
   every constructor has none and it needs no tag. A `1 type` with one
@@ -9055,12 +9055,12 @@ definition and every tracked function. After that:
   `Dec` is one tag; a tuple is its fields in the program, in order. A field
   held at `0` or `tracked` has no representation, and every other field
   takes the bytes and the alignment of its own layout. A field of no size
-  (section 3.3) takes no byte, at alignment 1 where its layout has it, so
-  it moves no other field; `Array(u64, 0)` has no byte at the alignment of
-  `u64`, as a C array of no element. A
-  type of class `0` or `tracked` has no byte, and neither has a type of no
-  constructor. A `Ref(T)` is one word whatever `T` is, the address of a
-  cell, so a record may hold the address of its own type. An `Array(T, n)`
+  (section 3.3) takes no byte and keeps its alignment: `Array(u64, 0)`
+  aligns the record as a `u64` does, as a C array of no element, and one
+  at alignment 1 moves no other field. A type of class `0` or `tracked`
+  has no byte, and neither has a type of no constructor. A `Ref(T)` is one
+  word whatever `T` is, the address of a cell, so a record may hold the
+  address of its own type. An `Array(T, n)`
   is `n` times the layout of `T`, with the alignment of `T`. An
   `Integer(sign, width)` has as many bits as its width, whatever its sign,
   and its alignment is its size. A `Ref(T)` is aligned to the word, and

@@ -1254,3 +1254,18 @@ fn an_array_has_no_size_when_its_element_has_none() {
     // The array has a size because its element has one.
     assert!(matches!(why(answer(&answers, 1)), SizeReason::Extern(_)));
 }
+
+/// An array of no cell has no byte, whatever its element holds, so it has
+/// no size, as `NoSize(Array(u64, 0))` computes (`lang.md` 3.3).
+#[test]
+fn an_array_of_no_cell_has_no_size() {
+    let (_, answers) = memory_answers(|m| {
+        let zero = m.b.nat_lit(0);
+        let one = m.b.nat_lit(1);
+        let empty = m.b.array(m.u64_ty, zero);
+        let single = m.b.array(m.u64_ty, one);
+        vec![empty, single]
+    });
+    assert!(answer(&answers, 0).is_yes());
+    assert!(matches!(why(answer(&answers, 1)), SizeReason::Extern(_)));
+}

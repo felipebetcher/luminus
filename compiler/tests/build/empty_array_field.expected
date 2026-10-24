@@ -1,0 +1,3 @@
+C reads the fields of the record
+and gives one back
+exit 0
