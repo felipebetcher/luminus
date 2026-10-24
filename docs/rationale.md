@@ -383,6 +383,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 2.8 Termination
 
+**`acc_below` takes the number apart, never the proof.** A fuel is taken apart at each turn, so a recursion with a fuel computes in the checker only where each `Acc` below the first is a constructor. The proof that the measure went down is a hole, which 3.1 decides and which is no constructor, so an `acc_below` that matched on it stopped at the second turn: a function whose measure the checker found did not compute at closed arguments. Taking `n` apart gives the `Acc` at once at a closed `n`, and stops where `n` is not closed, which keeps the checker from unfolding a recursion that may not end. Rejected: passing the fuel on without taking it apart, which computes but lets a comparison unfold a loop with no end until the checker runs out of memory; a hole whose proof is built of `.LeRefl` and `.LeStep`, as long as the number.
+
 **No keyword for non-termination on definitions; the loop says `unbounded`.** Dropping totality is visible where it happens, and repeating it on every caller up to `main` adds nothing. Rejected: `unbounded` on a function; a recursion without a proof is told to write a `loop`, so the stack grows only where a proof bounds it.
 
 **No `decreases`: termination is structural, on a parameter or on a fuel.** "Every self call passes a piece of a parameter" already accepts `fuel.below(p)`, for any type and any order, and nothing of the fuel runs. Rejected: `decreases m`, sugar for a state `fuel: Acc(Lt, m)`, for `Nat` and pairs of `Nat` only, and a second spelling of what the prelude writes by hand; `decreases = m` as an entry of the state list, an `=` that gives a type index and not a value.

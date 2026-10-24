@@ -1701,7 +1701,7 @@ above `v` (section 4.10). With `seen` captured it would give `At(Inner, w)`:
 a token under a view that says nothing of the writes of `v`.
 
 A lambda binds no `self`. Inside a lambda `self` is the innermost enclosing
-`function` or `loop`: in `.Acc(function (lower) { self(n1, lower) })`, in
+`function` or `loop`: in `.Acc(function (lower) { self(n1, _) })`, in
 `acc_below` of the prelude, it is the enclosing function. A lambda's body is
 never in tail position (section 2.14), so where the innermost one is a
 `loop`, `self` inside the lambda is an error (LUS5002), and the message says
@@ -2144,7 +2144,9 @@ or a `loop` (LUS5001). A `loop` ends the same way, or says `unbounded`
 **Fuel.** Recursion on a measure is built from that, in the prelude and
 not in the core. `Acc(Lt, n)` says that every chain `n > m1 > m2 > ...` is
 finite. It has one constructor, whose field gives an `Acc(Lt, m)` for every
-`m` below `n`, and `wf_nat` proves `Acc(Lt, n)` for every `Nat`. A function
+`m` below `n`, and `wf_nat` proves `Acc(Lt, n)` for every `Nat`. Its
+`acc_below` takes the number apart, never the proof, and gives an `Acc` at
+once, so a fuel from a closed number computes at every step. A function
 that takes `fuel: Acc(Lt, m)` and calls itself with `fuel.below(less)`
 recurses structurally on `fuel`. `Acc` has one constructor and only `0`
 fields, so rule 5 of 1.3 lets code that runs take it apart, and nothing of
