@@ -1,0 +1,67 @@
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a key stands on a definition at the top level or a declared function, which is compiled once per value: write this function at the top level
+  --> compiler/tests/check/fail/a_key_on_a_function_that_is_no_definition/main.lus:11:28
+   |
+11 |     f = function (n: const u64, y: u64) -> u64 { y };   //~ ERROR LUS2018
+   |                            ^^^
+   = type: u64
+   = reason: a key stands on a definition at the top level or a declared function, which is compiled once per value: write this function at the top level
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a key stands on a definition at the top level or a declared function, which is compiled once per value: write this function at the top level
+  --> compiler/tests/check/fail/a_key_on_a_function_that_is_no_definition/main.lus:16:31
+   |
+16 |     down = function (n: const u64, left: Nat) -> u64 {   //~ ERROR LUS2018
+   |                               ^^^
+   = type: u64
+   = reason: a key stands on a definition at the top level or a declared function, which is compiled once per value: write this function at the top level
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a function type with a key has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+  --> compiler/tests/check/fail/a_key_on_a_function_that_is_no_definition/main.lus:25:22
+   |
+25 | apply = function (f: function (n: const u64, y: u64) -> u64, x: u64) -> u64 {   //~ ERROR LUS2018
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = type: function (n: const u64, y: u64) -> u64
+   = binder: n
+   = reason: a function type with a key has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+note: the key of the function type
+  --> compiler/tests/check/fail/a_key_on_a_function_that_is_no_definition/main.lus:25:41
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a key stands on a definition at the top level or a declared function, which is compiled once per value: write this function at the top level
+  --> compiler/tests/check/fail/a_key_on_a_function_that_is_no_definition/main.lus:30:34
+   |
+30 |     apply(f = function (n: const u64, y: u64) -> u64 { y }, x)   //~ ERROR LUS2018
+   |                                  ^^^
+   = type: u64
+   = reason: a key stands on a definition at the top level or a declared function, which is compiled once per value: write this function at the top level
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a function type with a key has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+  --> compiler/tests/check/fail/a_key_on_a_function_that_is_no_definition/main.lus:34:5
+   |
+34 |     g: function (n: const u64, y: u64) -> u64 = pick;   //~ ERROR LUS2018
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = type: function (n: const u64, y: u64) -> u64
+   = binder: n
+   = reason: a function type with a key has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a function type with a key has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+  --> compiler/tests/check/fail/a_key_on_a_function_that_is_no_definition/main.lus:46:27
+   |
+46 | held = function (machine: Machine, x: u64) -> u64 {   //~ ERROR LUS2018
+   |                           ^^^^^^^
+   = type: Machine
+   = binder: n
+   = field: step.run
+   = reason: a function type with a key has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+note: the key of the function type
+  --> compiler/tests/check/fail/a_key_on_a_function_that_is_no_definition/main.lus:39:34
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a function type with a key has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+  --> compiler/tests/check/fail/a_key_on_a_function_that_is_no_definition/main.lus:50:31
+   |
+50 | make = function (a: u64) -> { function (n: const u64) -> u64 } {   //~ ERROR LUS2018
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = type: function (n: const u64) -> u64
+   = binder: n
+   = reason: a function type with a key has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+note: the key of the function type
+  --> compiler/tests/check/fail/a_key_on_a_function_that_is_no_definition/main.lus:50:50
+7 errors

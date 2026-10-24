@@ -1,0 +1,4 @@
+f : function (k: u64, small: Lt(nat(W64, k), 10)) -> Type
+roles f(k positional, small positional)
+f = function (k: u64, small: Lt(nat(W64, k), 10)) { { Holder: Type = Holder(k, small); Holder; }; }
+roles Holder.Hold(cells named)

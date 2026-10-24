@@ -257,6 +257,41 @@ fn a_half_of_a_part_that_is_a_variable_is_split_off() {
     );
 }
 
+/// A part that the call does not write and that another of its tokens fixes
+/// is split off as a written one is (`lang.md` 4.6), as in `clone` of
+/// `arc.lus`. `q` of `.Held` is fixed by the `Ticket`, and the `Stake` at `q`
+/// is a half of the one held. The split stands in front of the statement,
+/// which is elaborated again under it, where the unknown of `q` is solved
+/// no more: the part split off is `part_half(mine)` and not that unknown,
+/// which stood for nothing there (LUS9003).
+#[test]
+fn a_part_that_another_token_fixes_is_split_off_in_front_of_its_statement() {
+    let out = passes(
+        "a_part_that_another_token_fixes_is_split_off_in_front_of_its_statement",
+        "pub extern Ticket: function (part: Part) -> tracked Type;\n\
+         pub Held = tracked type (name: Name) {\n\
+         \x20   pub Held(q: Part, ticket: Ticket(q), stake: Stake(name, q)),\n\
+         };\n\
+         pub halve = tracked function (name: Name, mine: Part,\n\
+         \x20   ticket: Ticket(memory.part_half(mine)), stake: Stake(name, mine))\n\
+         \x20   -> (held: Held(name), rest: Stake(name, memory.part_half(mine))) {\n\
+         \x20   (held = .Held(ticket = ticket))\n\
+         };\n",
+    );
+    assert!(
+        out.dump
+            .contains("split_stake(name, part_half(mine), part_half(mine),"),
+        "{}",
+        out.dump
+    );
+    assert!(
+        out.dump
+            .contains("Held(name, part_half(mine), ticket, name'1)"),
+        "{}",
+        out.dump
+    );
+}
+
 /// The value of a loop takes a captured token in two halves (`lang.md`
 /// 2.14): the checker splits the `Stake` for the two fields, both halves go
 /// into the value, and the exit leaves nothing of it.

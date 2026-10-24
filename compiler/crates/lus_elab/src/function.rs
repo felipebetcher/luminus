@@ -256,11 +256,6 @@ pub fn infer_function_of_class(
     ctx.take_rebinds(0);
     let body = body?;
     ctx.truncate_locals(outer);
-    // A local function whose result is `const U` runs in the checker at
-    // every call, as a top-level one does (`lang.md` 2.15).
-    if checker_runs && self_as == SelfAs::Local {
-        ctx.note_checker_function(signature.telescope);
-    }
     let term = ctx.add(Term::Lam(signature.telescope, body), origin);
     Ok((term, pi_value))
 }
@@ -317,6 +312,21 @@ pub fn signature_of_class(
     let Some(data) = ctx.function(id) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
+    // A result `const U` stands on the type of a definition at the top
+    // level or of a declared function, and on no other function type: the
+    // checker never runs a function value (`lang.md` 2.15).
+    if let Some(result) = data.result
+        && !ctx.is_own_function(id)
+        && ctx
+            .ast()
+            .is_some_and(|ast| under_const(ast, result).is_some())
+    {
+        return Err(plain_prefix_error(
+            ctx,
+            result,
+            CONST_RESULT_ON_A_DEFINITION,
+        ));
+    }
     let origin = ctx.origin_of_expr(expr);
     let list = ctx.binders(data.params);
     let outer = ctx.locals_len();
@@ -599,16 +609,31 @@ pub fn is_const_of_type(ast: &Ast, expr: ExprId) -> bool {
 /// runs in the checker at every call (`lang.md` 2.15). A class written before
 /// `function` is looked through.
 pub fn result_is_const(ast: &Ast, written: ExprId) -> bool {
-    let mut at = written;
-    while let Expr::Marked { inner, .. } = *ast.expr(at) {
-        at = inner;
-    }
-    let Expr::Function(id) = *ast.expr(at) else {
+    let Some(id) = function_written(ast, written) else {
         return false;
     };
     ast.function(id)
         .and_then(|data| data.result)
         .is_some_and(|result| under_const(ast, result).is_some())
+}
+
+/// Why a result `const U` anywhere but on the type of a definition at the
+/// top level or of a declared function is LUS2018 (`lang.md` 2.15).
+const CONST_RESULT_ON_A_DEFINITION: &str = "a result `const U` stands only on the type of a \
+     definition at the top level or of a declared function, since the checker never runs a \
+     function value: write this function at the top level";
+
+/// The function a written type or value is, under a class written before
+/// `function`.
+pub fn function_written(ast: &Ast, written: ExprId) -> Option<FunctionId> {
+    let mut at = written;
+    while let Expr::Marked { inner, .. } = *ast.expr(at) {
+        at = inner;
+    }
+    match *ast.expr(at) {
+        Expr::Function(id) => Some(id),
+        _ => None,
+    }
 }
 
 /// Whether a mark stands on a form whose class it declares: `c Type`,

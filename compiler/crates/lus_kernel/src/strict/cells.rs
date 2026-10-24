@@ -17,6 +17,7 @@ use crate::memory::{Content, Fault, Head, Parts, Step};
 use crate::value::few;
 use crate::value::{Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, class};
+use num_bigint::BigUint;
 
 /// A field of a record in a cell: how it is held, and what it holds.
 type Held = (lus_core::ids::Class, Option<Value>);
@@ -651,9 +652,11 @@ impl Machine<'_, '_, '_> {
             if args.len() != if sliced { 6 } else { 5 } {
                 return Err(self.kernel.refuse(at, Why::Arity));
             }
-            let (Some((cell, mut path)), Some(from)) = (self.place_of(&args[2]), word(&args[3]))
-            else {
+            let Some(from) = word(&args[3]) else {
                 return stuck(self);
+            };
+            let Some((cell, mut path)) = self.place_of(&args[2]) else {
+                return self.address_inside(sliced, args, from, at);
             };
             let Some(len) = self.length(&args[1], cell, &path)? else {
                 return stuck(self);
@@ -746,6 +749,85 @@ impl Machine<'_, '_, '_> {
             )))));
         }
         Ok(None)
+    }
+
+    /// A call of `index` or `slice` of `memory.lus` on an address that is
+    /// no cell of this memory but an address of static memory, as `.ref` of
+    /// a constant or the name of a cell of static memory: the address it
+    /// gives is the one its type names,
+    /// `at_cell(at, i)` or `at_offset(at, from, count)`, at a closed index
+    /// inside the array. Such an address is a symbol and a constant offset,
+    /// and no call runs (`lang.md` 2.15). `args` are those of the call, and
+    /// `from` its index.
+    fn address_inside(
+        &mut self,
+        sliced: bool,
+        args: &[Value],
+        from: u64,
+        at: Origin,
+    ) -> Result<Option<Next>, Refusal> {
+        let builtins = *self.kernel.signature.builtins();
+        let (made, id) = match sliced {
+            true => (builtins.at_offset, builtins.slice),
+            false => (builtins.at_cell, builtins.index),
+        };
+        let (Some(made), Some(id)) = (made, id) else {
+            return Ok(Some(Next::Stuck(Stuck::Other)));
+        };
+        let stuck = |machine: &Self| Ok(Some(Next::Stuck(machine.waiting(id, args.to_vec()))));
+        if !apart(self.kernel, |kernel| {
+            crate::statics::is_address_value(kernel, &args[2])
+        })? {
+            return stuck(self);
+        }
+        let len = apart(self.kernel, |kernel| eval::closed_number(kernel, &args[1]))?;
+        let Some(len) = len.and_then(|len| u64::try_from(len).ok()) else {
+            return stuck(self);
+        };
+        let nat = |number: u64| Value::new(ValueKind::Nat(BigUint::from(number)));
+        let mut given = vec![args[0].clone(), args[1].clone(), args[2].clone(), nat(from)];
+        if sliced {
+            let ValueKind::Integer(_, count) = args[4].kind() else {
+                return stuck(self);
+            };
+            let count = *count;
+            if from.checked_add(count).is_none_or(|end| end > len) {
+                return stuck(self);
+            }
+            given.push(nat(count));
+        } else if from >= len {
+            return stuck(self);
+        }
+        self.tick()?;
+        let place = Value::new(ValueKind::Global(made, few![Elim::App(given.into())]));
+        // The address is the one the equation names, so the equation is
+        // `.Refl`. A range is no value form (`lang.md` 2.15), and its
+        // equation, erased, is a token of the run.
+        let same = match self.cell_equation(&args[0], &place)? {
+            Some(same) if !sliced => same,
+            _ => self.token(at)?,
+        };
+        Ok(Some(Next::Go(Control::Return(Value::new(
+            ValueKind::Tuple(few![place, same]),
+        )))))
+    }
+
+    /// `.Refl` of `Eq(Ref(ty), place, place)`, the equation `index` gives
+    /// for the address `place` of a cell of type `ty`.
+    fn cell_equation(&mut self, ty: &Value, place: &Value) -> Result<Option<Value>, Refusal> {
+        let builtins = *self.kernel.signature.builtins();
+        let (Some(reference), Some(eq)) = (builtins.ref_type, builtins.eq) else {
+            return Ok(None);
+        };
+        let reference = Value::new(ValueKind::Global(
+            reference,
+            few![Elim::App(few![ty.clone()])],
+        ));
+        let proposition = Value::new(ValueKind::TypeCon(
+            eq,
+            few![reference, place.clone(), place.clone()],
+        ));
+        apart(self.kernel, |kernel| eval::refl_of(kernel, &proposition))
     }
 
     /// The type of the record a cell of type `ty` holds: the type of the

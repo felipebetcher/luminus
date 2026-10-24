@@ -1,0 +1,41 @@
+hole compiler/tests/holes/ok/a_forward_name_in_a_labelled_function_with_a_fuel/main.lus:14:40
+  goal Fits(Sub, n, 1)
+  hypothesis the `refutation` that `.No` leaves out at line 11: Not(Eq(n, 0))
+  hypothesis the hypothesis of the branch `.No` at line 11: Eq(eq(a = n, b = 0), No)
+  hypothesis the `proof` that `.Yes` leaves out at line 14: Eq(k, 0)
+  hypothesis the hypothesis of the branch `.Yes` at line 14: Eq(eq(a = k, b = 0), Yes)
+  decided
+hole compiler/tests/holes/ok/a_forward_name_in_a_labelled_function_with_a_fuel/main.lus:14:28
+  goal Lt(nat(diff), nat(n))
+  hypothesis the `refutation` that `.No` leaves out at line 11: Not(Eq(n, 0))
+  hypothesis the hypothesis of the branch `.No` at line 11: Eq(eq(a = n, b = 0), No)
+  hypothesis the `proof` that `.Yes` leaves out at line 14: Eq(k, 0)
+  hypothesis the hypothesis of the branch `.Yes` at line 14: Eq(eq(a = k, b = 0), Yes)
+  hypothesis the `same` of `n - 1` at line 14: Is(Sub, diff, n, 1)
+  decided
+hole compiler/tests/holes/ok/a_forward_name_in_a_labelled_function_with_a_fuel/main.lus:15:36
+  goal Fits(Sub, k, 1)
+  hypothesis the `refutation` that `.No` leaves out at line 11: Not(Eq(n, 0))
+  hypothesis the hypothesis of the branch `.No` at line 11: Eq(eq(a = n, b = 0), No)
+  hypothesis the `refutation` that `.No` leaves out at line 15: Not(Eq(k, 0))
+  hypothesis the hypothesis of the branch `.No` at line 15: Eq(eq(a = k, b = 0), No)
+  decided
+hole compiler/tests/holes/ok/a_forward_name_in_a_labelled_function_with_a_fuel/main.lus:15:27
+  goal Lt(nat(diff), nat(k))
+  hypothesis the `refutation` that `.No` leaves out at line 11: Not(Eq(n, 0))
+  hypothesis the hypothesis of the branch `.No` at line 11: Eq(eq(a = n, b = 0), No)
+  hypothesis the `refutation` that `.No` leaves out at line 15: Not(Eq(k, 0))
+  hypothesis the hypothesis of the branch `.No` at line 15: Eq(eq(a = k, b = 0), No)
+  hypothesis the `same` of `k - 1` at line 15: Is(Sub, diff, k, 1)
+  decided
+hole compiler/tests/holes/ok/a_forward_name_in_a_labelled_function_with_a_fuel/main.lus:18:23
+  goal Fits(Sub, n, 1)
+  hypothesis the `refutation` that `.No` leaves out at line 11: Not(Eq(n, 0))
+  hypothesis the hypothesis of the branch `.No` at line 11: Eq(eq(a = n, b = 0), No)
+  decided
+hole compiler/tests/holes/ok/a_forward_name_in_a_labelled_function_with_a_fuel/main.lus:18:13
+  goal Lt(nat(diff), nat(n))
+  hypothesis the `refutation` that `.No` leaves out at line 11: Not(Eq(n, 0))
+  hypothesis the hypothesis of the branch `.No` at line 11: Eq(eq(a = n, b = 0), No)
+  hypothesis the `same` of `n - 1` at line 18: Is(Sub, diff, n, 1)
+  decided

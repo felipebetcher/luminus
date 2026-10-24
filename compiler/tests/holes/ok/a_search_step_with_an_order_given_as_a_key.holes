@@ -3,7 +3,7 @@ hole compiler/tests/holes/ok/a_search_step_with_an_order_given_as_a_key/main.lus
   hypothesis the `proof` that `.Yes` leaves out at line 18: Less(lower, upper)
   hypothesis the hypothesis of the branch `.Yes` at line 18: Eq(lt(a = lower, b = upper), Yes)
   decided
-hole compiler/tests/holes/ok/a_search_step_with_an_order_given_as_a_key/main.lus:21:21
+hole compiler/tests/holes/ok/a_search_step_with_an_order_given_as_a_key/main.lus:21:19
   goal NotZero(2)
   hypothesis the `proof` that `.Yes` leaves out at line 18: Less(lower, upper)
   hypothesis the hypothesis of the branch `.Yes` at line 18: Eq(lt(a = lower, b = upper), Yes)
@@ -15,14 +15,14 @@ hole compiler/tests/holes/ok/a_search_step_with_an_order_given_as_a_key/main.lus
   hypothesis the `proof` that `.Yes` leaves out at line 18: Less(lower, upper)
   hypothesis the hypothesis of the branch `.Yes` at line 18: Eq(lt(a = lower, b = upper), Yes)
   hypothesis the `same` of `upper - lower` at line 21: Is(Sub, diff, upper, lower)
-  hypothesis the `same` of `upper - lower } / 2` at line 21: Is(Div, quotient, diff, 2)
+  hypothesis the `same` of `{ upper - lower } / 2` at line 21: Is(Div, quotient, diff, 2)
   decided
 hole compiler/tests/holes/ok/a_search_step_with_an_order_given_as_a_key/main.lus:28:37
   goal Fits(Add, mid, 1)
   hypothesis the `proof` that `.Yes` leaves out at line 18: Less(lower, upper)
   hypothesis the hypothesis of the branch `.Yes` at line 18: Eq(lt(a = lower, b = upper), Yes)
   hypothesis the `same` of `upper - lower` at line 21: Is(Sub, diff, upper, lower)
-  hypothesis the `same` of `upper - lower } / 2` at line 21: Is(Div, quotient, diff, 2)
+  hypothesis the `same` of `{ upper - lower } / 2` at line 21: Is(Div, quotient, diff, 2)
   hypothesis the `same` of `lower + { upper - lower } / 2` at line 21: Is(Add, mid, lower, quotient)
   hypothesis the `refutation` that `.No` leaves out at line 25: Not(Eq(found, key))
   hypothesis the hypothesis of the branch `.No` at line 25: Eq(ord.eq(found, key), No)

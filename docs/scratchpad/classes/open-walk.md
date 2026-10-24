@@ -1,4 +1,4 @@
-# Open items of walk (#242)
+# Open items of walk (#242, then #391)
 
 Each item is closed, with its commit, or moved to the next round, with why.
 Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
@@ -60,25 +60,53 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   the case was stale. The same program is accepted in `elab_erased.rs`; the
   case and `LATER` go (a5d080d, in group D).
 
+- **The first train.** The trunk went to 7c8bb004 by fast-forward, T4
+  green (check.sh, 7783 passed).
+- **Group D, second batch.** 4483c6c..5b923a4 (L566 in elab and kernel, the
+  reasons of `KNOWN`, the lus_decide and lus_core audits, two step-counting
+  tests), merged with the trunk 4c3c3ba and the notes of D73 and D86:
+  candidate 7c8bb004. T3 green (fmt, clippy, nextest 7783 passed, 1949 s).
+- **left.md:42, :43, :60** are on the trunk: bbe67d93 (L640), 5f295be7
+  (L657c), a5d080d2 (the stale `LATER` case).
+- **left.md:61**, an array or a repeat in a branch with `as`, was LUS9003
+  (repro sent to elab); messages closed it at 59ba786 (`elab_as_arrays.rs`),
+  on its way through group B.
+- **D86, `agree.rs`.** Types are compared on well-formed terms only; the
+  eight malformed terms are refusals the kernel gives for the rule each
+  breaks (`Mismatch`, `Coverage` with its constructor, `Malformed`,
+  `Class`); `KNOWN` is gone. Source forms: `mismatch_in_a_declared_binding`
+  (LUS2001), `a_constructor_with_no_branch` (LUS2014),
+  `a_branch_that_indices_rule_out` (LUS2003), and two new fixtures,
+  `a_mark_the_type_cannot_have` (LUS2018) and
+  `too_few_fields_for_a_tuple_pattern` (LUS2008). Branches out of order have
+  none. 2b3a5fc2 on `walk-d86`, T1 green; T2 with the next batch.
+- **left.md:80**, the step-17 refusals. Backend closed it first (3b8bb71b,
+  `a_last_handle_with_no_fence_ends_the_invariant_and_not_the_cell`), so my
+  copy of `arc.lus` for the same refusal went. "A `Stake` moved by a
+  `.Relaxed` write refused" is stale against lang.md 4.10 (8678-8681), which
+  lets `.Relaxed` move what is objective, a `Stake` among it. What 4.10
+  refuses is an `Access` moved so:
+  `holes/fail/an_access_released_with_no_fence_is_not_objective`, LUS3007 at
+  `released_objective` (0e7a29ea).
+- **left.md:62**, the stale comments of `zonk.rs` and `elab.rs` (2b3a5fc2);
+  the one of `elab_fail.rs` goes with the empty lists below.
+
 ## Open, in progress
 
-- **Group D, second batch.** Commits 4483c6c..5b923a4 on this branch (merged
-  in 7a4b41a), cherry-picked onto the trunk 4483c6c:
-  - e5d1354 (elab 4f14333) and 28ff2ff (kernel 39d654a): L566, a field of a
-    value held tracked, as the table of 2.4 says; they gate together.
-  - c01183c (kernel 0426367): why each case of `agree.rs` `KNOWN` is by design;
-    91ecc6f (kernel 17d0b63): open-kernel.md.
-  - 6d4de12 (model 43fe368): lus_decide audit, 172 → 139 tests.
-  - 5c19bb2 (model 145d9d3): lus_core audit, 1,269 → 1,161, four dead
-    functions; 109501d and 5b923a4: the strict loop and the omega chain count
-    steps or work, not seconds.
-
-  T3 green on 4483c6c..6d4de12 (fmt, clippy, nextest 7891 passed). T4 was
-  stopped at its start by the pause. To resume: merge the trunk into
-  5b923a4, run `LUS_CLANG=/usr/bin/clang-21 compiler/check.sh`, and push to
-  `classes-atkt1t` as a fast-forward.
-- **Group D, what is left.** Model's lus_kernel audit (#244, on 4483c6c, not
-  yet fed); it goes in a third batch, cherry-picked onto the trunk.
+- **Group D, third batch**, the candidate on the trunk 8a16afba: D86, the
+  step-17 `Access` refusal, the empty lists of waiting cases (bd9574d7 and
+  24e8c867: twenty-one lists in lus_cli, lus_elab, lus_kernel and
+  lus_syntax, so a case that fails is a failing test), the stale comments
+  of left.md:62, and model's feed b089b10f (the lus_kernel test audit,
+  9d498932; the model of types of several constructors; the model of
+  553e5ba5, which I built here: 625 of 625 closed). T3 green on b1818ad3
+  (7782 passed, 1215 s); T4 on the candidate.
+- **Kernel's side of 2.15, LUS4026 and L471b** went from kernel to data
+  and into elab's candidate e4bbf57e (data 31c08062, kernel 40ddf8e0),
+  not through this branch.
+- **Step 18 with model.** Model takes the differential generator and
+  parity; walk keeps D86 (done) and the mutants of `lus_kernel/tests/mutants.rs`,
+  with the "used binding at 0" mutant of README "Reported, not confirmed".
 
 ## Moved to the next round
 

@@ -760,9 +760,6 @@ a rule of the language.
 
 **What is LUS9001 today.** In the elaborator:
 
-- a call that is no term, a read through an address, or the address of an
-  element, inside an expression that no statement stands in front of. The
-  fix is to bind it first;
 - a loop inside an expression that gives back a token, or that changes a
   local the block reads after;
 - a change to an outer local made in a branch, when the block reads the
@@ -770,14 +767,14 @@ a rule of the language.
   statement reads; a value written inside a block to an outer local that is
   not a name or a literal; a change that leaves a block with a type that
   names a local of the block;
-- the address of a local bound where no cell is made for it;
-- a write to a place that is not a local, a path, an address or an index;
-- a mark on a pattern binding;
-- a `type` that mentions a name bound outside it;
-- a request for a token whose address is a `match` on a value that is no
-  constructor (`lang.md` 4.6, "An address that is a `match`"): the search
-  under each case is not built, so no request meets the limit of eight
-  scrutinees of LUS9006. The fix is a `match` around the statement;
+- a `type` in a block whose terms, once its holes are decided, still name
+  a local of the scope directly where the former has a parameter for it;
+- a request for a token whose address is a `match` on a scrutinee that
+  names an unknown the statement has not solved where the request is asked,
+  or that holds a function whose body binds a value and that no local in
+  scope holds (`lang.md` 4.6, "An address that is a `match`"): the binding
+  in front of the statement cannot be written. The fix is a statement
+  before that binds the call to a name, or a `match` around the statement;
 - an expression, a statement or a pattern the parser could not read, where
   one is reached after its syntax error.
 

@@ -1,0 +1,54 @@
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a function type with a `Type` binder has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+  --> compiler/tests/check/fail/a_type_binder_on_a_function_value/main.lus:10:22
+   |
+10 | apply = function (f: function (T: Type, x: T) -> T, a: u64, b: u8) -> u64 {   //~ ERROR LUS2018
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = type: function (T: Type, x: T) -> T
+   = binder: T
+   = reason: a function type with a `Type` binder has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+note: the `Type` binder of the function type
+  --> compiler/tests/check/fail/a_type_binder_on_a_function_value/main.lus:10:35
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a `Type` binder of a function that runs stands on a definition at the top level or a declared function, which is compiled once per type: write this function at the top level
+  --> compiler/tests/check/fail/a_type_binder_on_a_function_value/main.lus:20:28
+   |
+20 |     apply(f = function (T: Type, x: T) -> T { x }, a = 7, b)   //~ ERROR LUS2018
+   |                            ^^^^
+   = type: Type
+   = reason: a `Type` binder of a function that runs stands on a definition at the top level or a declared function, which is compiled once per type: write this function at the top level
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a function type with a `Type` binder has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+  --> compiler/tests/check/fail/a_type_binder_on_a_function_value/main.lus:27:25
+   |
+27 | run_both = function (p: Poly, a: u64, b: u8) -> u64 {   //~ ERROR LUS2018
+   |                         ^^^^
+   = type: Poly
+   = binder: T
+   = field: run
+   = reason: a function type with a `Type` binder has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+note: the `Type` binder of the function type
+  --> compiler/tests/check/fail/a_type_binder_on_a_function_value/main.lus:24:28
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a function type with a `Type` binder has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+  --> compiler/tests/check/fail/a_type_binder_on_a_function_value/main.lus:37:5
+   |
+37 |     p: Poly = .Poly(run = id);   //~ ERROR LUS2018
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = type: Poly
+   = binder: T
+   = field: run
+   = reason: a function type with a `Type` binder has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+note: the `Type` binder of the function type
+  --> compiler/tests/check/fail/a_type_binder_on_a_function_value/main.lus:24:28
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a function type with a binder of a family of types has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+  --> compiler/tests/check/fail/a_type_binder_on_a_function_value/main.lus:43:31
+   |
+43 | family = function (a: u64, f: function (F: function (n: u64) -> Type, x: F(0)) -> F(0)) -> u64 {   //~ ERROR LUS2018
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = type: function (F: function (n: u64) -> Type, x: F(0)) -> F(0)
+   = binder: F
+   = reason: a function type with a binder of a family of types has no value in the program, since a call through a function value has no definition to copy: hold it at `0`, or take it as a key
+note: the binder of a family of types of the function type
+  --> compiler/tests/check/fail/a_type_binder_on_a_function_value/main.lus:43:44
+5 errors

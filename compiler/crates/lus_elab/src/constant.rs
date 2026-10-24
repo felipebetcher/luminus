@@ -25,7 +25,7 @@ use lus_core::zonk::zonk;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
-use lus_syntax::ast::{Expr, NodeId, Pat, Stmt};
+use lus_syntax::ast::{Expr, ExprId, NodeId, Pat, Stmt};
 use lus_syntax::intern::Symbol;
 
 use crate::ctx::{ConstKind, ConstSite, Ctx, KeySite, LocalKind, SelfFunction};
@@ -1028,7 +1028,7 @@ fn instances_of(ctx: &mut Ctx, ty: &Value) -> Elab<Vec<String>> {
 pub fn closed_computations(
     ctx: &mut Ctx,
     table: &mut Table,
-    term: TermId,
+    (term, root): (TermId, ExprId),
     kept: &BTreeSet<Origin>,
 ) -> Elab<()> {
     let skip = |origin: Origin| origin.is_checker() || kept.contains(&origin);
@@ -1040,9 +1040,11 @@ pub fn closed_computations(
         return Ok(());
     };
     // `const` stands on an expression and never on a statement (`lang.md`
-    // 2.15): a closed block that starts with a binding the source writes is
-    // pointed at by the value of that binding, where the word goes. A binding
-    // the checker made for an operator stands where its value does.
+    // 2.15): a closed body that starts with a binding the source writes is
+    // pointed at by the value of that binding, where the word goes. A block
+    // written as an expression is pointed at whole: it is the largest closed
+    // term. A binding the checker made for an operator stands where its value
+    // does.
     let mut origin = first.origin;
     let mut at = first.term;
     // A loop is named by the loop, and not by its first start value, which
@@ -1055,6 +1057,16 @@ pub fn closed_computations(
         && let Some(Term::Let(id)) = ctx.cx().store().term(at)
         && let Some(data) = ctx.cx().store().let_data(id)
     {
+        if let Some(block) = ctx
+            .cx()
+            .store()
+            .origin(at)
+            .filter(|found| !found.is_checker())
+            .and_then(|found| expression_block(ctx, root, ctx.loc(found).span.start))
+        {
+            origin = ctx.origin_of_expr(block);
+            break;
+        }
         // A binding to a value form is never this error (`lang.md` 2.15):
         // the computation is a binding further in, `b = a + 4` after `a:
         // u64 = 3`.
@@ -1077,7 +1089,10 @@ pub fn closed_computations(
     let text = source_text(ctx, loc);
     // `const` binds tighter than an operator (`lang.md` 2.15), so a sum takes
     // braces to be computed whole.
-    let written = if [" + ", " - ", " / ", " < ", " == "]
+    let written = if !one_block(&text)
+        && [
+            " + ", " - ", " * ", " / ", " % ", " << ", " >> ", " & ", " ^ ", " | ", " < ", " == ",
+        ]
         .iter()
         .any(|operator| text.contains(operator))
     {
@@ -1095,6 +1110,59 @@ pub fn closed_computations(
         )
         .with_data("term", Data::str(text)),
     ))
+}
+
+/// Whether a text is one block, `{ ... }` from its first character to its
+/// last, which `const` takes as it is.
+fn one_block(text: &str) -> bool {
+    if !text.starts_with('{') {
+        return false;
+    }
+    let mut depth = 0u32;
+    for (at, character) in text.char_indices() {
+        match character {
+            '{' => depth = depth.saturating_add(1),
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return at.saturating_add(1) == text.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The block written as an expression whose first statement starts at
+/// `start`, in the definition whose value is `root`. The braces of a body, of
+/// a function, of a loop or of a branch, are no expression: a `const` does
+/// not stand there.
+fn expression_block(ctx: &Ctx, root: ExprId, start: u32) -> Option<ExprId> {
+    let ast = ctx.ast()?;
+    let mut todo = vec![(NodeId::Expr(root), None)];
+    while let Some((node, parent)) = todo.pop() {
+        if let NodeId::Expr(expr) = node
+            && let Expr::Block { stmts, .. } = ast.expr(expr)
+            && let Some(first) = ast.stmt_list(*stmts).first()
+            && ast.stmt_span(*first).start == start
+        {
+            let body = match parent {
+                Some(NodeId::Branch(_)) => true,
+                Some(NodeId::Expr(around)) => match ast.expr(around) {
+                    Expr::Function(id) => {
+                        ast.function(*id).and_then(|data| data.body) == Some(expr)
+                    }
+                    Expr::Loop(id) => ast.loop_data(*id).map(|data| data.body) == Some(expr),
+                    _ => false,
+                },
+                _ => false,
+            };
+            return (!body).then_some(expr);
+        }
+        todo.extend(ast.children(node).map(|child| (child, Some(node))));
+    }
+    None
 }
 
 /// Where the loop stands that a closed computation is a call of, through the
@@ -1144,14 +1212,41 @@ pub fn top_level_value(ctx: &mut Ctx, table: &mut Table, term: TermId, loc: Loc)
     }
 }
 
-/// The text of the source at a place, on one line.
+/// The text of the source at a place, on one line, with no comment.
 pub(crate) fn source_text(ctx: &Ctx, loc: Loc) -> String {
     let text = ctx.session().sources.text(loc.file);
     let start = loc.span.start as usize;
     let end = loc.span.end as usize;
     text.get(start..end)
         .unwrap_or("")
-        .split_whitespace()
+        .lines()
+        .map(without_comment)
+        .flat_map(str::split_whitespace)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// A line of source with its `//` comment cut off, where the `//` stands
+/// outside a string literal.
+fn without_comment(line: &str) -> &str {
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut previous = None;
+    for (at, character) in line.char_indices() {
+        match character {
+            '\\' if in_string && !escaped => {
+                escaped = true;
+                previous = Some(character);
+                continue;
+            }
+            '"' if !escaped => in_string = !in_string,
+            '/' if !in_string && previous == Some('/') => {
+                return line.get(..at.saturating_sub(1)).unwrap_or(line);
+            }
+            _ => {}
+        }
+        escaped = false;
+        previous = Some(character);
+    }
+    line
 }
