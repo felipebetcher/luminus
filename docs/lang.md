@@ -8016,9 +8016,10 @@ kinds, each with its join and its laws, proved:
   constructors: `.Free`, `.Known(value)` and `.Clash`. `agreed_join(eq, a,
   b)` takes `eq: 0 function (a: V, b: V) -> Dec(Eq(a, b))`. Two `.Known` of
   equal values join to the first, `agreed_same`, and two of values that
-  differ join to `.Clash`, `agreed_clash`. `agreed_assoc` and `agreed_comm`
-  are its laws, and `agreed_twice` says that every value joins itself to
-  itself.
+  differ join to `.Clash`, `agreed_clash`. Two `.Known` whose join is not
+  `.Clash` hold equal values, `agreed_known_same`. `agreed_assoc` and
+  `agreed_comm` are its laws, and `agreed_twice` says that every value joins
+  itself to itself.
 - `AtLeast` is a lower bound that only grows, with one constructor,
   `.AtLeast(bound)`. `at_least_join` joins two bounds to the larger, written
   `add(n, sub(m, n))`, so section 3.1 decides its laws: `at_least_assoc`,
@@ -8086,6 +8087,10 @@ pub Key = 0 type (K: Type) {
   value)` the map of one entry, and `map_lookup(keys, map, key)` the entry at
   a key, an `Option(F)`. `option_join(joins, a, b)` joins two entries that
   may be `.None`.
+- `map_insert(keys, map, key, value)` is the map with `value` at `key`, and
+  `map_delete(keys, map, key)` the map with nothing there. Both build again
+  the nodes on the way to the key, so the map stays canonical.
+- `map_find(map, at)` is the entry at a `Positive`, whatever `K` is.
 - `map_assoc`, `map_comm` and `map_unit` are the laws of `map_join`, at any
   `Joins`. `map_twice` says that a map whose entries join themselves to
   themselves joins itself to itself.
@@ -8093,6 +8098,13 @@ pub Key = 0 type (K: Type) {
   entries, `map_lookup_singleton` that the map of one entry holds it at its
   key, `map_lookup_other` that it holds nothing at a key that differs, and
   `map_lookup_empty` that `.Nothing` holds nothing.
+- `map_lookup_insert` says that an insert holds its value at its key,
+  `map_lookup_delete` that a delete holds nothing there, and
+  `map_lookup_insert_other` and `map_lookup_delete_other` that each keeps
+  the entry at a key that differs.
+- `map_ext` says that two maps with the same entry at every `Positive`, by
+  `map_find`, are one map. Its fact is over `Positive` and not over the keys
+  of a `Key`, which need not reach every `Positive`.
 
 The kinds of map are `Map` at a `Joins`:
 
@@ -9489,7 +9501,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and that the search builds; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`, `Opened`; `take_mask`, `give_mask`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
-| `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
+| `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |

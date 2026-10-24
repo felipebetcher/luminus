@@ -3095,6 +3095,107 @@
                   (name y))))
             (arg
               (name differ))))))))
+(def (pub) agreed_known_same
+  (function
+    (binder V
+      (type
+        (type)))
+    (binder eq
+      (type
+        (mark 0
+          (function
+            (binder a
+              (type
+                (name V)))
+            (binder b
+              (type
+                (name V)))
+            (result
+              (call
+                (name Dec)
+                (arg
+                  (call
+                    (name Eq)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))))))))))
+    (binder x
+      (type
+        (name V)))
+    (binder y
+      (type
+        (name V)))
+    (binder valid
+      (type
+        (call
+          (name Not)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name agreed_join)
+                  (arg
+                    (name eq))
+                  (arg
+                    (call
+                      (ctor Known)
+                      (arg
+                        (name x))))
+                  (arg
+                    (call
+                      (ctor Known)
+                      (arg
+                        (name y))))))
+              (arg
+                (ctor Clash)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name x))
+        (arg
+          (name y))))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name eq)
+              (arg a
+                (name x))
+              (arg b
+                (name y)))
+            (branch
+              (ctor Yes
+                (fields
+                  (field_pat proof
+                    (name same))))
+              (block
+                (tail
+                  (name same))))
+            (branch
+              (ctor No
+                (fields
+                  (field_pat refutation
+                    (name differ))))
+              (block
+                (tail
+                  (match
+                    (call
+                      (name valid)
+                      (arg
+                        (call
+                          (name agreed_clash)
+                          (arg
+                            (name eq))
+                          (arg
+                            (name x))
+                          (arg
+                            (name y))
+                          (arg
+                            (name differ)))))))))))))))
 (def (pub) agreed_twice
   (function
     (binder V
@@ -10390,6 +10491,2590 @@
                               (name value))
                             (arg
                               (hole))))))))))))))))
+(def set
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder map
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder at
+      (type
+        (name Positive)))
+    (binder value
+      (type
+        (call
+          (name Option)
+          (arg
+            (name F)))))
+    (result
+      (call
+        (name Map)
+        (arg
+          (name K))
+        (arg
+          (name F))))
+    (body
+      (block
+        (tail
+          (match
+            (name at)
+            (branch
+              (ctor One)
+              (block
+                (tail
+                  (call
+                    (name node)
+                    (arg
+                      (call
+                        (name left_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (name value))
+                    (arg
+                      (call
+                        (name right_of)
+                        (arg
+                          (name map))))))))
+            (branch
+              (ctor Even
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (name node)
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (call
+                            (name left_of)
+                            (arg
+                              (name map))))
+                        (arg
+                          (name rest))
+                        (arg
+                          (name value))))
+                    (arg
+                      (call
+                        (name value_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (call
+                        (name right_of)
+                        (arg
+                          (name map))))))))
+            (branch
+              (ctor Odd
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (name node)
+                    (arg
+                      (call
+                        (name left_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (call
+                        (name value_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (call
+                            (name right_of)
+                            (arg
+                              (name map))))
+                        (arg
+                          (name rest))
+                        (arg
+                          (name value))))))))))))))
+(def find_set
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder map
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder at
+      (type
+        (name Positive)))
+    (binder value
+      (type
+        (call
+          (name Option)
+          (arg
+            (name F)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name find)
+            (arg
+              (call
+                (name set)
+                (arg
+                  (name map))
+                (arg
+                  (name at))
+                (arg
+                  (name value))))
+            (arg
+              (name at))))
+        (arg
+          (name value))))
+    (body
+      (block
+        (tail
+          (match
+            (name at)
+            (branch
+              (ctor One)
+              (block
+                (tail
+                  (call
+                    (name node_value)
+                    (arg
+                      (call
+                        (name left_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (call
+                        (name right_of)
+                        (arg
+                          (name map))))
+                    (arg o
+                      (name value))))))
+            (branch
+              (ctor Even
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (let
+                  (name view)
+                  (call
+                    (name node_left)
+                    (arg
+                      (call
+                        (name value_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (call
+                        (name right_of)
+                        (arg
+                          (name map))))
+                    (arg l
+                      (call
+                        (name set)
+                        (arg
+                          (call
+                            (name left_of)
+                            (arg
+                              (name map))))
+                        (arg
+                          (name rest))
+                        (arg
+                          (name value))))))
+                (let
+                  (name inner)
+                  (call
+                    (self_fn)
+                    (arg
+                      (call
+                        (name left_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (name rest))
+                    (arg value
+                      (name value))))
+                (tail
+                  (hole))))
+            (branch
+              (ctor Odd
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (let
+                  (name view)
+                  (call
+                    (name node_right)
+                    (arg
+                      (call
+                        (name left_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (call
+                        (name value_of)
+                        (arg
+                          (name map))))
+                    (arg r
+                      (call
+                        (name set)
+                        (arg
+                          (call
+                            (name right_of)
+                            (arg
+                              (name map))))
+                        (arg
+                          (name rest))
+                        (arg
+                          (name value))))))
+                (let
+                  (name inner)
+                  (call
+                    (self_fn)
+                    (arg
+                      (call
+                        (name right_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (name rest))
+                    (arg value
+                      (name value))))
+                (tail
+                  (hole))))))))))
+(def find_set_other
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder map
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder at
+      (type
+        (name Positive)))
+    (binder other
+      (type
+        (name Positive)))
+    (binder value
+      (type
+        (call
+          (name Option)
+          (arg
+            (name F)))))
+    (binder differ
+      (type
+        (call
+          (name Not)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (name at))
+              (arg
+                (name other)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name find)
+            (arg
+              (call
+                (name set)
+                (arg
+                  (name map))
+                (arg
+                  (name at))
+                (arg
+                  (name value))))
+            (arg
+              (name other))))
+        (arg
+          (call
+            (name find)
+            (arg
+              (name map))
+            (arg
+              (name other))))))
+    (body
+      (block
+        (tail
+          (match
+            (name at)
+            (branch
+              (ctor One)
+              (block
+                (tail
+                  (match
+                    (name other)
+                    (branch
+                      (ctor One)
+                      (block
+                        (tail
+                          (match
+                            (call
+                              (name differ)
+                              (arg
+                                (ctor Refl)))))))
+                    (branch
+                      (ctor Even
+                        (fields
+                          (field_pat
+                            (name rest))))
+                      (block
+                        (let
+                          (name view)
+                          (call
+                            (name node_left)
+                            (arg
+                              (name value))
+                            (arg
+                              (call
+                                (name right_of)
+                                (arg
+                                  (name map))))
+                            (arg l
+                              (call
+                                (name left_of)
+                                (arg
+                                  (name map))))))
+                        (tail
+                          (hole))))
+                    (branch
+                      (ctor Odd
+                        (fields
+                          (field_pat
+                            (name rest))))
+                      (block
+                        (let
+                          (name view)
+                          (call
+                            (name node_right)
+                            (arg
+                              (call
+                                (name left_of)
+                                (arg
+                                  (name map))))
+                            (arg
+                              (name value))
+                            (arg r
+                              (call
+                                (name right_of)
+                                (arg
+                                  (name map))))))
+                        (tail
+                          (hole))))))))
+            (branch
+              (ctor Even
+                (fields
+                  (field_pat
+                    (name a1))))
+              (block
+                (tail
+                  (match
+                    (name other)
+                    (branch
+                      (ctor One)
+                      (block
+                        (tail
+                          (call
+                            (name node_value)
+                            (arg
+                              (call
+                                (name set)
+                                (arg
+                                  (call
+                                    (name left_of)
+                                    (arg
+                                      (name map))))
+                                (arg
+                                  (name a1))
+                                (arg
+                                  (name value))))
+                            (arg
+                              (call
+                                (name right_of)
+                                (arg
+                                  (name map))))
+                            (arg o
+                              (call
+                                (name value_of)
+                                (arg
+                                  (name map))))))))
+                    (branch
+                      (ctor Even
+                        (fields
+                          (field_pat
+                            (name rest))))
+                      (block
+                        (let
+                          (name view)
+                          (call
+                            (name node_left)
+                            (arg
+                              (call
+                                (name value_of)
+                                (arg
+                                  (name map))))
+                            (arg
+                              (call
+                                (name right_of)
+                                (arg
+                                  (name map))))
+                            (arg l
+                              (call
+                                (name set)
+                                (arg
+                                  (call
+                                    (name left_of)
+                                    (arg
+                                      (name map))))
+                                (arg
+                                  (name a1))
+                                (arg
+                                  (name value))))))
+                        (let
+                          (name inner)
+                          (call
+                            (self_fn)
+                            (arg
+                              (call
+                                (name left_of)
+                                (arg
+                                  (name map))))
+                            (arg
+                              (name a1))
+                            (arg
+                              (name rest))
+                            (arg
+                              (name value))
+                            (arg
+                              (hole))))
+                        (tail
+                          (hole))))
+                    (branch
+                      (ctor Odd
+                        (fields
+                          (field_pat
+                            (name rest))))
+                      (block
+                        (let
+                          (name view)
+                          (call
+                            (name node_right)
+                            (arg
+                              (call
+                                (name set)
+                                (arg
+                                  (call
+                                    (name left_of)
+                                    (arg
+                                      (name map))))
+                                (arg
+                                  (name a1))
+                                (arg
+                                  (name value))))
+                            (arg
+                              (call
+                                (name value_of)
+                                (arg
+                                  (name map))))
+                            (arg r
+                              (call
+                                (name right_of)
+                                (arg
+                                  (name map))))))
+                        (tail
+                          (hole))))))))
+            (branch
+              (ctor Odd
+                (fields
+                  (field_pat
+                    (name a1))))
+              (block
+                (tail
+                  (match
+                    (name other)
+                    (branch
+                      (ctor One)
+                      (block
+                        (tail
+                          (call
+                            (name node_value)
+                            (arg
+                              (call
+                                (name left_of)
+                                (arg
+                                  (name map))))
+                            (arg
+                              (call
+                                (name set)
+                                (arg
+                                  (call
+                                    (name right_of)
+                                    (arg
+                                      (name map))))
+                                (arg
+                                  (name a1))
+                                (arg
+                                  (name value))))
+                            (arg o
+                              (call
+                                (name value_of)
+                                (arg
+                                  (name map))))))))
+                    (branch
+                      (ctor Even
+                        (fields
+                          (field_pat
+                            (name rest))))
+                      (block
+                        (let
+                          (name view)
+                          (call
+                            (name node_left)
+                            (arg
+                              (call
+                                (name value_of)
+                                (arg
+                                  (name map))))
+                            (arg
+                              (call
+                                (name set)
+                                (arg
+                                  (call
+                                    (name right_of)
+                                    (arg
+                                      (name map))))
+                                (arg
+                                  (name a1))
+                                (arg
+                                  (name value))))
+                            (arg l
+                              (call
+                                (name left_of)
+                                (arg
+                                  (name map))))))
+                        (tail
+                          (hole))))
+                    (branch
+                      (ctor Odd
+                        (fields
+                          (field_pat
+                            (name rest))))
+                      (block
+                        (let
+                          (name view)
+                          (call
+                            (name node_right)
+                            (arg
+                              (call
+                                (name left_of)
+                                (arg
+                                  (name map))))
+                            (arg
+                              (call
+                                (name value_of)
+                                (arg
+                                  (name map))))
+                            (arg r
+                              (call
+                                (name set)
+                                (arg
+                                  (call
+                                    (name right_of)
+                                    (arg
+                                      (name map))))
+                                (arg
+                                  (name a1))
+                                (arg
+                                  (name value))))))
+                        (let
+                          (name inner)
+                          (call
+                            (self_fn)
+                            (arg
+                              (call
+                                (name right_of)
+                                (arg
+                                  (name map))))
+                            (arg
+                              (name a1))
+                            (arg
+                              (name rest))
+                            (arg
+                              (name value))
+                            (arg
+                              (hole))))
+                        (tail
+                          (hole))))))))))))))
+(def extend
+  (function
+    (binder path
+      (type
+        (name Positive)))
+    (binder at
+      (type
+        (name Positive)))
+    (result
+      (name Positive))
+    (body
+      (block
+        (tail
+          (match
+            (name path)
+            (branch
+              (ctor One)
+              (block
+                (tail
+                  (name at))))
+            (branch
+              (ctor Even
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (ctor Even)
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name rest))
+                        (arg
+                          (name at))))))))
+            (branch
+              (ctor Odd
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (ctor Odd)
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name rest))
+                        (arg
+                          (name at))))))))))))))
+(def below
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder map
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder path
+      (type
+        (name Positive)))
+    (result
+      (call
+        (name Map)
+        (arg
+          (name K))
+        (arg
+          (name F))))
+    (body
+      (block
+        (tail
+          (match
+            (name path)
+            (branch
+              (ctor One)
+              (block
+                (tail
+                  (name map))))
+            (branch
+              (ctor Even
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (call
+                        (name left_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (name rest))))))
+            (branch
+              (ctor Odd
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (call
+                        (name right_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (name rest))))))))))))
+(def find_extend
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder map
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder path
+      (type
+        (name Positive)))
+    (binder at
+      (type
+        (name Positive)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name find)
+            (arg
+              (name map))
+            (arg
+              (call
+                (name extend)
+                (arg
+                  (name path))
+                (arg
+                  (name at))))))
+        (arg
+          (call
+            (name find)
+            (arg
+              (call
+                (name below)
+                (arg
+                  (name map))
+                (arg
+                  (name path))))
+            (arg
+              (name at))))))
+    (body
+      (block
+        (tail
+          (match
+            (name path)
+            (branch
+              (ctor One)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Even
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (call
+                        (name left_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (name rest))
+                    (arg
+                      (name at))))))
+            (branch
+              (ctor Odd
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (call
+                        (name right_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (name rest))
+                    (arg
+                      (name at))))))))))))
+(def below_extend
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder map
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder path
+      (type
+        (name Positive)))
+    (binder at
+      (type
+        (name Positive)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name below)
+            (arg
+              (name map))
+            (arg
+              (call
+                (name extend)
+                (arg
+                  (name path))
+                (arg
+                  (name at))))))
+        (arg
+          (call
+            (name below)
+            (arg
+              (call
+                (name below)
+                (arg
+                  (name map))
+                (arg
+                  (name path))))
+            (arg
+              (name at))))))
+    (body
+      (block
+        (tail
+          (match
+            (name path)
+            (branch
+              (ctor One)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Even
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (call
+                        (name left_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (name rest))
+                    (arg
+                      (name at))))))
+            (branch
+              (ctor Odd
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (call
+                        (name right_of)
+                        (arg
+                          (name map))))
+                    (arg
+                      (name rest))
+                    (arg
+                      (name at))))))))))))
+(def step_left
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder a
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder path
+      (type
+        (name Positive)))
+    (binder m
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder here
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name below)
+              (arg
+                (name a))
+              (arg
+                (name path))))
+          (arg
+            (name m)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name below)
+            (arg
+              (name a))
+            (arg
+              (call
+                (name extend)
+                (arg
+                  (name path))
+                (arg
+                  (call
+                    (ctor Even)
+                    (arg
+                      (ctor One))))))))
+        (arg
+          (call
+            (name left_of)
+            (arg
+              (name m))))))
+    (body
+      (block
+        (tail
+          (match
+            (name here)
+            (branch
+              (ctor Refl)
+              (block
+                (tail
+                  (call
+                    (name below_extend)
+                    (arg
+                      (name a))
+                    (arg
+                      (name path))
+                    (arg
+                      (call
+                        (ctor Even)
+                        (arg
+                          (ctor One))))))))))))))
+(def step_right
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder a
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder path
+      (type
+        (name Positive)))
+    (binder m
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder here
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name below)
+              (arg
+                (name a))
+              (arg
+                (name path))))
+          (arg
+            (name m)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name below)
+            (arg
+              (name a))
+            (arg
+              (call
+                (name extend)
+                (arg
+                  (name path))
+                (arg
+                  (call
+                    (ctor Odd)
+                    (arg
+                      (ctor One))))))))
+        (arg
+          (call
+            (name right_of)
+            (arg
+              (name m))))))
+    (body
+      (block
+        (tail
+          (match
+            (name here)
+            (branch
+              (ctor Refl)
+              (block
+                (tail
+                  (call
+                    (name below_extend)
+                    (arg
+                      (name a))
+                    (arg
+                      (name path))
+                    (arg
+                      (call
+                        (ctor Odd)
+                        (arg
+                          (ctor One))))))))))))))
+(def some_key
+  (function
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder n
+      (type
+        (call
+          (name Node)
+          (arg
+            (name F)))))
+    (result
+      (name Positive))
+    (body
+      (block
+        (tail
+          (match
+            (name n)
+            (branch
+              (ctor Right
+                (fields
+                  (field_pat
+                    (name r))))
+              (block
+                (tail
+                  (call
+                    (ctor Odd)
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name r))))))))
+            (branch
+              (ctor Here
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (ctor One))))
+            (branch
+              (ctor HereRight
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (ctor One))))
+            (branch
+              (ctor Left
+                (fields
+                  (field_pat
+                    (name l))))
+              (block
+                (tail
+                  (call
+                    (ctor Even)
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name l))))))))
+            (branch
+              (ctor LeftRight
+                (fields
+                  (field_pat
+                    (name l))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (ctor Even)
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name l))))))))
+            (branch
+              (ctor LeftHere
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (ctor One))))
+            (branch
+              (ctor LeftHereRight
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (ctor One))))))))))
+(def some_entry
+  (function
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder n
+      (type
+        (call
+          (name Node)
+          (arg
+            (name F)))))
+    (result
+      (name F))
+    (body
+      (block
+        (tail
+          (match
+            (name n)
+            (branch
+              (ctor Right
+                (fields
+                  (field_pat
+                    (name r))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (name r))))))
+            (branch
+              (ctor Here
+                (fields
+                  (field_pat
+                    (name x))))
+              (block
+                (tail
+                  (name x))))
+            (branch
+              (ctor HereRight
+                (fields
+                  (field_pat
+                    (name x))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (name x))))
+            (branch
+              (ctor Left
+                (fields
+                  (field_pat
+                    (name l))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (name l))))))
+            (branch
+              (ctor LeftRight
+                (fields
+                  (field_pat
+                    (name l))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (name l))))))
+            (branch
+              (ctor LeftHere
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name x))))
+              (block
+                (tail
+                  (name x))))
+            (branch
+              (ctor LeftHereRight
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name x))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (name x))))))))))
+(def find_some
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder n
+      (type
+        (call
+          (name Node)
+          (arg
+            (name F)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name find)
+            (arg
+              (call
+                (ctor Nodes)
+                (arg
+                  (name n))))
+            (arg
+              (call
+                (name some_key)
+                (arg
+                  (name n))))
+            (arg K
+              (name K))))
+        (arg
+          (call
+            (ctor Some)
+            (arg value
+              (call
+                (name some_entry)
+                (arg
+                  (name n))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name n)
+            (branch
+              (ctor Right
+                (fields
+                  (field_pat
+                    (name r))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (name K))
+                    (arg
+                      (name r))))))
+            (branch
+              (ctor Here
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor HereRight
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Left
+                (fields
+                  (field_pat
+                    (name l))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (name K))
+                    (arg
+                      (name l))))))
+            (branch
+              (ctor LeftRight
+                (fields
+                  (field_pat
+                    (name l))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (name K))
+                    (arg
+                      (name l))))))
+            (branch
+              (ctor LeftHere
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor LeftHereRight
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (ctor Refl))))))))))
+(def ext_nothing
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder a
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder b
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder same
+      (type
+        (function
+          (binder at
+            (type
+              (name Positive)))
+          (result
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name find)
+                  (arg
+                    (name a))
+                  (arg
+                    (name at))))
+              (arg
+                (call
+                  (name find)
+                  (arg
+                    (name b))
+                  (arg
+                    (name at)))))))))
+    (binder path
+      (type
+        (name Positive)))
+    (binder empty
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name below)
+              (arg
+                (name a))
+              (arg
+                (name path))))
+          (arg
+            (ctor Nothing)))))
+    (binder other
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder there
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name below)
+              (arg
+                (name b))
+              (arg
+                (name path))))
+          (arg
+            (name other)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name below)
+            (arg
+              (name a))
+            (arg
+              (name path))))
+        (arg
+          (call
+            (name below)
+            (arg
+              (name b))
+            (arg
+              (name path))))))
+    (body
+      (block
+        (tail
+          (match
+            (name other)
+            (branch
+              (ctor Nothing)
+              (block
+                (tail
+                  (hole))))
+            (branch
+              (ctor Nodes
+                (fields
+                  (field_pat
+                    (name n))))
+              (block
+                (let
+                  (name at)
+                  (call
+                    (name some_key)
+                    (arg
+                      (name n))))
+                (let
+                  (name held)
+                  (call
+                    (name find_some)
+                    (arg
+                      (name K))
+                    (arg
+                      (name n))))
+                (let
+                  (name agree)
+                  (call
+                    (name same)
+                    (arg
+                      (call
+                        (name extend)
+                        (arg
+                          (name path))
+                        (arg
+                          (name at))))))
+                (let
+                  (name from_a)
+                  (call
+                    (name find_extend)
+                    (arg
+                      (name a))
+                    (arg
+                      (name path))
+                    (arg
+                      (name at))))
+                (let
+                  (name from_b)
+                  (call
+                    (name find_extend)
+                    (arg
+                      (name b))
+                    (arg
+                      (name path))
+                    (arg
+                      (name at))))
+                (let
+                  (name none)
+                  (call
+                    (name find_nothing)
+                    (arg
+                      (name K))
+                    (arg
+                      (name at))
+                    (arg F
+                      (name F))))
+                (let
+                  (name bad)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (path
+                            (name Option)
+                            Some)
+                          (arg value
+                            (call
+                              (name some_entry)
+                              (arg
+                                (name n))))))
+                      (arg
+                        (ctor None))))
+                  (hole))
+                (tail
+                  (match
+                    (name bad)))))))))))
+(def ext_join
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder a
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder b
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder same
+      (type
+        (function
+          (binder at
+            (type
+              (name Positive)))
+          (result
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name find)
+                  (arg
+                    (name a))
+                  (arg
+                    (name at))))
+              (arg
+                (call
+                  (name find)
+                  (arg
+                    (name b))
+                  (arg
+                    (name at)))))))))
+    (binder path
+      (type
+        (name Positive)))
+    (binder left
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name below)
+              (arg
+                (name a))
+              (arg
+                (call
+                  (name extend)
+                  (arg
+                    (name path))
+                  (arg
+                    (call
+                      (ctor Even)
+                      (arg
+                        (ctor One))))))))
+          (arg
+            (call
+              (name below)
+              (arg
+                (name b))
+              (arg
+                (call
+                  (name extend)
+                  (arg
+                    (name path))
+                  (arg
+                    (call
+                      (ctor Even)
+                      (arg
+                        (ctor One)))))))))))
+    (binder right
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name below)
+              (arg
+                (name a))
+              (arg
+                (call
+                  (name extend)
+                  (arg
+                    (name path))
+                  (arg
+                    (call
+                      (ctor Odd)
+                      (arg
+                        (ctor One))))))))
+          (arg
+            (call
+              (name below)
+              (arg
+                (name b))
+              (arg
+                (call
+                  (name extend)
+                  (arg
+                    (name path))
+                  (arg
+                    (call
+                      (ctor Odd)
+                      (arg
+                        (ctor One)))))))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name below)
+            (arg
+              (name a))
+            (arg
+              (name path))))
+        (arg
+          (call
+            (name below)
+            (arg
+              (name b))
+            (arg
+              (name path))))))
+    (body
+      (block
+        (let
+          (name la)
+          (call
+            (name below_extend)
+            (arg
+              (name a))
+            (arg
+              (name path))
+            (arg
+              (call
+                (ctor Even)
+                (arg
+                  (ctor One))))))
+        (let
+          (name lb)
+          (call
+            (name below_extend)
+            (arg
+              (name b))
+            (arg
+              (name path))
+            (arg
+              (call
+                (ctor Even)
+                (arg
+                  (ctor One))))))
+        (let
+          (name ra)
+          (call
+            (name below_extend)
+            (arg
+              (name a))
+            (arg
+              (name path))
+            (arg
+              (call
+                (ctor Odd)
+                (arg
+                  (ctor One))))))
+        (let
+          (name rb)
+          (call
+            (name below_extend)
+            (arg
+              (name b))
+            (arg
+              (name path))
+            (arg
+              (call
+                (ctor Odd)
+                (arg
+                  (ctor One))))))
+        (let
+          (name va)
+          (call
+            (name find_extend)
+            (arg
+              (name a))
+            (arg
+              (name path))
+            (arg
+              (ctor One))))
+        (let
+          (name vb)
+          (call
+            (name find_extend)
+            (arg
+              (name b))
+            (arg
+              (name path))
+            (arg
+              (ctor One))))
+        (let
+          (name agree)
+          (call
+            (name same)
+            (arg
+              (call
+                (name extend)
+                (arg
+                  (name path))
+                (arg
+                  (ctor One))))))
+        (let
+          (name l)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name left_of)
+                  (arg
+                    (call
+                      (name below)
+                      (arg
+                        (name a))
+                      (arg
+                        (name path))))))
+              (arg
+                (call
+                  (name left_of)
+                  (arg
+                    (call
+                      (name below)
+                      (arg
+                        (name b))
+                      (arg
+                        (name path))))))))
+          (hole))
+        (let
+          (name v)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name value_of)
+                  (arg
+                    (call
+                      (name below)
+                      (arg
+                        (name a))
+                      (arg
+                        (name path))))))
+              (arg
+                (call
+                  (name value_of)
+                  (arg
+                    (call
+                      (name below)
+                      (arg
+                        (name b))
+                      (arg
+                        (name path))))))))
+          (hole))
+        (let
+          (name r)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name right_of)
+                  (arg
+                    (call
+                      (name below)
+                      (arg
+                        (name a))
+                      (arg
+                        (name path))))))
+              (arg
+                (call
+                  (name right_of)
+                  (arg
+                    (call
+                      (name below)
+                      (arg
+                        (name b))
+                      (arg
+                        (name path))))))))
+          (hole))
+        (let
+          (name views)
+          (call
+            (name node_cong)
+            (arg
+              (name l))
+            (arg
+              (name v))
+            (arg
+              (name r))))
+        (let
+          (name whole_a)
+          (call
+            (name rebuild)
+            (arg map
+              (call
+                (name below)
+                (arg
+                  (name a))
+                (arg
+                  (name path))))))
+        (let
+          (name whole_b)
+          (call
+            (name rebuild)
+            (arg map
+              (call
+                (name below)
+                (arg
+                  (name b))
+                (arg
+                  (name path))))))
+        (tail
+          (hole))))))
+(def ext_node
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder a
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder b
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder same
+      (type
+        (function
+          (binder at
+            (type
+              (name Positive)))
+          (result
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name find)
+                  (arg
+                    (name a))
+                  (arg
+                    (name at))))
+              (arg
+                (call
+                  (name find)
+                  (arg
+                    (name b))
+                  (arg
+                    (name at)))))))))
+    (binder path
+      (type
+        (name Positive)))
+    (binder n
+      (type
+        (call
+          (name Node)
+          (arg
+            (name F)))))
+    (binder here
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name below)
+              (arg
+                (name a))
+              (arg
+                (name path))))
+          (arg
+            (call
+              (ctor Nodes)
+              (arg
+                (name n)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name below)
+            (arg
+              (name a))
+            (arg
+              (name path))))
+        (arg
+          (call
+            (name below)
+            (arg
+              (name b))
+            (arg
+              (name path))))))
+    (body
+      (block
+        (let
+          (name to_left)
+          (call
+            (name extend)
+            (arg
+              (name path))
+            (arg
+              (call
+                (ctor Even)
+                (arg
+                  (ctor One))))))
+        (let
+          (name to_right)
+          (call
+            (name extend)
+            (arg
+              (name path))
+            (arg
+              (call
+                (ctor Odd)
+                (arg
+                  (ctor One))))))
+        (tail
+          (match
+            (name n)
+            (branch
+              (ctor Right
+                (fields
+                  (field_pat
+                    (name r))))
+              (block
+                (let
+                  (name left)
+                  (call
+                    (name ext_nothing)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name to_left))
+                    (arg
+                      (call
+                        (name step_left)
+                        (arg
+                          (name a))
+                        (arg
+                          (name path))
+                        (arg
+                          (name here))))
+                    (arg
+                      (ctor Refl))))
+                (let
+                  (name right)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name to_right))
+                    (arg
+                      (call
+                        (name step_right)
+                        (arg
+                          (name a))
+                        (arg
+                          (name path))
+                        (arg
+                          (name here))))
+                    (arg n
+                      (name r))))
+                (tail
+                  (call
+                    (name ext_join)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name path))
+                    (arg
+                      (name left))
+                    (arg
+                      (name right))))))
+            (branch
+              (ctor Here
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (let
+                  (name left)
+                  (call
+                    (name ext_nothing)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name to_left))
+                    (arg
+                      (call
+                        (name step_left)
+                        (arg
+                          (name a))
+                        (arg
+                          (name path))
+                        (arg
+                          (name here))))
+                    (arg
+                      (ctor Refl))))
+                (let
+                  (name right)
+                  (call
+                    (name ext_nothing)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name to_right))
+                    (arg
+                      (call
+                        (name step_right)
+                        (arg
+                          (name a))
+                        (arg
+                          (name path))
+                        (arg
+                          (name here))))
+                    (arg
+                      (ctor Refl))))
+                (tail
+                  (call
+                    (name ext_join)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name path))
+                    (arg
+                      (name left))
+                    (arg
+                      (name right))))))
+            (branch
+              (ctor HereRight
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name r))))
+              (block
+                (let
+                  (name left)
+                  (call
+                    (name ext_nothing)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name to_left))
+                    (arg
+                      (call
+                        (name step_left)
+                        (arg
+                          (name a))
+                        (arg
+                          (name path))
+                        (arg
+                          (name here))))
+                    (arg
+                      (ctor Refl))))
+                (let
+                  (name right)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name to_right))
+                    (arg
+                      (call
+                        (name step_right)
+                        (arg
+                          (name a))
+                        (arg
+                          (name path))
+                        (arg
+                          (name here))))
+                    (arg n
+                      (name r))))
+                (tail
+                  (call
+                    (name ext_join)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name path))
+                    (arg
+                      (name left))
+                    (arg
+                      (name right))))))
+            (branch
+              (ctor Left
+                (fields
+                  (field_pat
+                    (name l))))
+              (block
+                (let
+                  (name left)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name to_left))
+                    (arg
+                      (call
+                        (name step_left)
+                        (arg
+                          (name a))
+                        (arg
+                          (name path))
+                        (arg
+                          (name here))))
+                    (arg n
+                      (name l))))
+                (let
+                  (name right)
+                  (call
+                    (name ext_nothing)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name to_right))
+                    (arg
+                      (call
+                        (name step_right)
+                        (arg
+                          (name a))
+                        (arg
+                          (name path))
+                        (arg
+                          (name here))))
+                    (arg
+                      (ctor Refl))))
+                (tail
+                  (call
+                    (name ext_join)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name path))
+                    (arg
+                      (name left))
+                    (arg
+                      (name right))))))
+            (branch
+              (ctor LeftRight
+                (fields
+                  (field_pat
+                    (name l))
+                  (field_pat
+                    (name r))))
+              (block
+                (let
+                  (name left)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name to_left))
+                    (arg
+                      (call
+                        (name step_left)
+                        (arg
+                          (name a))
+                        (arg
+                          (name path))
+                        (arg
+                          (name here))))
+                    (arg n
+                      (name l))))
+                (let
+                  (name right)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name to_right))
+                    (arg
+                      (call
+                        (name step_right)
+                        (arg
+                          (name a))
+                        (arg
+                          (name path))
+                        (arg
+                          (name here))))
+                    (arg n
+                      (name r))))
+                (tail
+                  (call
+                    (name ext_join)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name path))
+                    (arg
+                      (name left))
+                    (arg
+                      (name right))))))
+            (branch
+              (ctor LeftHere
+                (fields
+                  (field_pat
+                    (name l))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (let
+                  (name left)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name to_left))
+                    (arg
+                      (call
+                        (name step_left)
+                        (arg
+                          (name a))
+                        (arg
+                          (name path))
+                        (arg
+                          (name here))))
+                    (arg n
+                      (name l))))
+                (let
+                  (name right)
+                  (call
+                    (name ext_nothing)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name to_right))
+                    (arg
+                      (call
+                        (name step_right)
+                        (arg
+                          (name a))
+                        (arg
+                          (name path))
+                        (arg
+                          (name here))))
+                    (arg
+                      (ctor Refl))))
+                (tail
+                  (call
+                    (name ext_join)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name path))
+                    (arg
+                      (name left))
+                    (arg
+                      (name right))))))
+            (branch
+              (ctor LeftHereRight
+                (fields
+                  (field_pat
+                    (name l))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name r))))
+              (block
+                (let
+                  (name left)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name to_left))
+                    (arg
+                      (call
+                        (name step_left)
+                        (arg
+                          (name a))
+                        (arg
+                          (name path))
+                        (arg
+                          (name here))))
+                    (arg n
+                      (name l))))
+                (let
+                  (name right)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name to_right))
+                    (arg
+                      (call
+                        (name step_right)
+                        (arg
+                          (name a))
+                        (arg
+                          (name path))
+                        (arg
+                          (name here))))
+                    (arg n
+                      (name r))))
+                (tail
+                  (call
+                    (name ext_join)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (name path))
+                    (arg
+                      (name left))
+                    (arg
+                      (name right))))))))))))
 (def (pub) map_lookup
   (function
     (binder K
@@ -10435,6 +13120,40 @@
                   at)
                 (arg
                   (name key))))))))))
+(def (pub) map_find
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder map
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder at
+      (type
+        (name Positive)))
+    (result
+      (call
+        (name Option)
+        (arg
+          (name F))))
+    (body
+      (block
+        (tail
+          (call
+            (name find)
+            (arg
+              (name map))
+            (arg
+              (name at))))))))
 (def (pub) map_singleton
   (function
     (binder K
@@ -10813,6 +13532,623 @@
                       (name value))
                     (arg
                       (name apart))))))))))))
+(def (pub) map_insert
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder keys
+      (type
+        (call
+          (name Key)
+          (arg
+            (name K)))))
+    (binder map
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder key
+      (type
+        (name K)))
+    (binder value
+      (type
+        (name F)))
+    (result
+      (call
+        (name Map)
+        (arg
+          (name K))
+        (arg
+          (name F))))
+    (body
+      (block
+        (tail
+          (call
+            (name set)
+            (arg
+              (name map))
+            (arg
+              (call
+                (path
+                  (name keys)
+                  at)
+                (arg
+                  (name key))))
+            (arg
+              (call
+                (ctor Some)
+                (arg
+                  (name value))))))))))
+(def (pub) map_delete
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder keys
+      (type
+        (call
+          (name Key)
+          (arg
+            (name K)))))
+    (binder map
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder key
+      (type
+        (name K)))
+    (result
+      (call
+        (name Map)
+        (arg
+          (name K))
+        (arg
+          (name F))))
+    (body
+      (block
+        (tail
+          (call
+            (name set)
+            (arg
+              (name map))
+            (arg
+              (call
+                (path
+                  (name keys)
+                  at)
+                (arg
+                  (name key))))
+            (arg
+              (ctor None))))))))
+(def (pub) map_lookup_insert
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder keys
+      (type
+        (call
+          (name Key)
+          (arg
+            (name K)))))
+    (binder map
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder key
+      (type
+        (name K)))
+    (binder value
+      (type
+        (name F)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name map_lookup)
+            (arg
+              (name keys))
+            (arg
+              (call
+                (name map_insert)
+                (arg
+                  (name keys))
+                (arg
+                  (name map))
+                (arg
+                  (name key))
+                (arg
+                  (name value))))
+            (arg
+              (name key))))
+        (arg
+          (call
+            (ctor Some)
+            (arg
+              (name value))))))
+    (body
+      (block
+        (tail
+          (call
+            (name find_set)
+            (arg
+              (name map))
+            (arg
+              (call
+                (path
+                  (name keys)
+                  at)
+                (arg
+                  (name key))))
+            (arg value
+              (call
+                (ctor Some)
+                (arg
+                  (name value))))))))))
+(def (pub) map_lookup_insert_other
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder keys
+      (type
+        (call
+          (name Key)
+          (arg
+            (name K)))))
+    (binder map
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder key
+      (type
+        (name K)))
+    (binder other
+      (type
+        (name K)))
+    (binder value
+      (type
+        (name F)))
+    (binder differ
+      (type
+        (call
+          (name Not)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (name key))
+              (arg
+                (name other)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name map_lookup)
+            (arg
+              (name keys))
+            (arg
+              (call
+                (name map_insert)
+                (arg
+                  (name keys))
+                (arg
+                  (name map))
+                (arg
+                  (name key))
+                (arg
+                  (name value))))
+            (arg
+              (name other))))
+        (arg
+          (call
+            (name map_lookup)
+            (arg
+              (name keys))
+            (arg
+              (name map))
+            (arg
+              (name other))))))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name eq_positive)
+              (arg a
+                (call
+                  (path
+                    (name keys)
+                    at)
+                  (arg
+                    (name key))))
+              (arg b
+                (call
+                  (path
+                    (name keys)
+                    at)
+                  (arg
+                    (name other)))))
+            (branch
+              (ctor Yes
+                (fields
+                  (field_pat proof
+                    (name same))))
+              (block
+                (tail
+                  (match
+                    (call
+                      (name differ)
+                      (arg
+                        (call
+                          (path
+                            (name keys)
+                            inj)
+                          (arg
+                            (name same)))))))))
+            (branch
+              (ctor No
+                (fields
+                  (field_pat refutation
+                    (name apart))))
+              (block
+                (tail
+                  (call
+                    (name find_set_other)
+                    (arg
+                      (name map))
+                    (arg
+                      (call
+                        (path
+                          (name keys)
+                          at)
+                        (arg
+                          (name key))))
+                    (arg
+                      (call
+                        (path
+                          (name keys)
+                          at)
+                        (arg
+                          (name other))))
+                    (arg
+                      (call
+                        (ctor Some)
+                        (arg
+                          (name value))))
+                    (arg
+                      (name apart))))))))))))
+(def (pub) map_lookup_delete
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder keys
+      (type
+        (call
+          (name Key)
+          (arg
+            (name K)))))
+    (binder map
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder key
+      (type
+        (name K)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name map_lookup)
+            (arg
+              (name keys))
+            (arg
+              (call
+                (name map_delete)
+                (arg
+                  (name keys))
+                (arg
+                  (name map))
+                (arg
+                  (name key))))
+            (arg
+              (name key))))
+        (arg
+          (ctor None))))
+    (body
+      (block
+        (tail
+          (call
+            (name find_set)
+            (arg
+              (name map))
+            (arg
+              (call
+                (path
+                  (name keys)
+                  at)
+                (arg
+                  (name key))))
+            (arg value
+              (ctor None))))))))
+(def (pub) map_lookup_delete_other
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder keys
+      (type
+        (call
+          (name Key)
+          (arg
+            (name K)))))
+    (binder map
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder key
+      (type
+        (name K)))
+    (binder other
+      (type
+        (name K)))
+    (binder differ
+      (type
+        (call
+          (name Not)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (name key))
+              (arg
+                (name other)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name map_lookup)
+            (arg
+              (name keys))
+            (arg
+              (call
+                (name map_delete)
+                (arg
+                  (name keys))
+                (arg
+                  (name map))
+                (arg
+                  (name key))))
+            (arg
+              (name other))))
+        (arg
+          (call
+            (name map_lookup)
+            (arg
+              (name keys))
+            (arg
+              (name map))
+            (arg
+              (name other))))))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name eq_positive)
+              (arg a
+                (call
+                  (path
+                    (name keys)
+                    at)
+                  (arg
+                    (name key))))
+              (arg b
+                (call
+                  (path
+                    (name keys)
+                    at)
+                  (arg
+                    (name other)))))
+            (branch
+              (ctor Yes
+                (fields
+                  (field_pat proof
+                    (name same))))
+              (block
+                (tail
+                  (match
+                    (call
+                      (name differ)
+                      (arg
+                        (call
+                          (path
+                            (name keys)
+                            inj)
+                          (arg
+                            (name same)))))))))
+            (branch
+              (ctor No
+                (fields
+                  (field_pat refutation
+                    (name apart))))
+              (block
+                (tail
+                  (call
+                    (name find_set_other)
+                    (arg
+                      (name map))
+                    (arg
+                      (call
+                        (path
+                          (name keys)
+                          at)
+                        (arg
+                          (name key))))
+                    (arg
+                      (call
+                        (path
+                          (name keys)
+                          at)
+                        (arg
+                          (name other))))
+                    (arg
+                      (ctor None))
+                    (arg
+                      (name apart))))))))))))
+(def (pub) map_ext
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder a
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder b
+      (type
+        (call
+          (name Map)
+          (arg
+            (name K))
+          (arg
+            (name F)))))
+    (binder same
+      (type
+        (function
+          (binder at
+            (type
+              (name Positive)))
+          (result
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name map_find)
+                  (arg
+                    (name a))
+                  (arg
+                    (name at))))
+              (arg
+                (call
+                  (name map_find)
+                  (arg
+                    (name b))
+                  (arg
+                    (name at)))))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name a))
+        (arg
+          (name b))))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Nothing)
+              (block
+                (tail
+                  (call
+                    (name ext_nothing)
+                    (arg
+                      (ctor Nothing))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (ctor One))
+                    (arg
+                      (ctor Refl))
+                    (arg
+                      (ctor Refl))))))
+            (branch
+              (ctor Nodes
+                (fields
+                  (field_pat
+                    (name n))))
+              (block
+                (tail
+                  (call
+                    (name ext_node)
+                    (arg
+                      (call
+                        (ctor Nodes)
+                        (arg
+                          (name n))))
+                    (arg
+                      (name b))
+                    (arg
+                      (name same))
+                    (arg
+                      (ctor One))
+                    (arg
+                      (ctor Refl))))))))))))
 (def (pub) VariableMap
   (function
     (binder K
