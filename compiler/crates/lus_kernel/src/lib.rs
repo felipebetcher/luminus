@@ -334,6 +334,12 @@ pub struct Kernel<'a> {
     /// call that is no term: each stands in code whatever the class of what
     /// it gives (rule 6 of `lang.md` 1.3).
     pub code_bindings: BTreeSet<LetId>,
+    /// The globals whose body typing found to call, where it runs, through
+    /// a function value of a type that takes or gives a value used once:
+    /// each such call is a mention of an action (rule 6 of `lang.md` 1.3).
+    /// Only the types of the locals tell it, so the table of actions reads
+    /// it after typing.
+    pub(crate) calls_through_once: BTreeSet<GlobalId>,
     /// The values that calls that are no term gave, in the global being
     /// checked, each with the type a binding gave it: each is a value the
     /// program has in hand (`lang.md` 2.10).
@@ -430,6 +436,7 @@ impl<'a> Kernel<'a> {
             refinements: BTreeMap::new(),
             tracked_functions: Vec::new(),
             code_bindings: BTreeSet::new(),
+            calls_through_once: BTreeSet::new(),
             given: BTreeMap::new(),
             loop_bodies: BTreeMap::new(),
             declared_types: Vec::new(),

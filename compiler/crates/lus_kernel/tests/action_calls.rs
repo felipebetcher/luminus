@@ -257,8 +257,8 @@ fn a_call_through_a_parameter_that_takes_and_gives_nothing_used_once_reduces_in_
 
 #[test]
 fn a_call_through_a_function_value_held_at_zero_is_no_mention_of_an_action() {
-    // `lang.md` 1.2, 1.3 rule 6: a tracked function holds its binder `f`,
-    // declared `*`, at `0`, so the call through it in `step` runs nothing,
+    // `lang.md` 1.3 rule 6, 2.5: a tracked function type is of class `0`,
+    // so `f` is held at `0` and the call through it in `step` runs nothing,
     // though the type of `f` takes and gives a token: `step` is no action.
     let text = "Tok = tracked type { Tok };\n\
                 step = tracked function (f: tracked function (tok: Tok) -> (tok: Tok)) -> u64 {\n\
@@ -268,4 +268,25 @@ fn a_call_through_a_function_value_held_at_zero_is_no_mention_of_an_action() {
                 };\n";
     let refused = kernel_says("held-at-zero", text, &["step"], &|_, _, _| {});
     assert_eq!(refused, Vec::new());
+}
+
+#[test]
+fn a_definition_that_calls_a_local_function_that_takes_a_token_is_an_action() {
+    // `lang.md` 1.3, rule 6: a function written in the body and bound to a
+    // local is a function value as a parameter is, and its type takes a
+    // value used once.
+    let text = "Tok = tracked type { Tok };\n\
+                spend = function (n: u64) -> u64 {\n\
+                \x20   take = function (n: u64, tok: Tok) -> u64 { .Tok = tok; n };\n\
+                \x20   take(n, tok = .Tok)\n\
+                };\n";
+    let refused = kernel_says("local", text, &["spend"], &|_, signature, find| {
+        an_action(signature, find, "spend");
+    });
+    assert_eq!(refused, Vec::new());
+    let as_written = kernel_says("local-written", text, &["spend"], &|_, _, _| {});
+    assert!(
+        matches!(as_written.as_slice(), [(name, Why::Actions(_))] if name == "spend"),
+        "{as_written:?}"
+    );
 }

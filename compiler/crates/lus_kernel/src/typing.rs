@@ -1965,6 +1965,9 @@ fn app_type(
         if !in_code && !action::is_term(kernel, cx, fun, args)? {
             return Err(kernel.refuse(at, Why::Action));
         }
+        if action::acts_through(kernel, cx, fun, &fun_ty, kind)? {
+            kernel.calls_through_once.insert(kernel.global);
+        }
     }
     eval::open(kernel, closure, &values, at)
 }

@@ -1,10 +1,11 @@
 //! Actions (rule 6 of `lang.md` 1.3). A definition is an action when it runs
 //! or is tracked and takes or gives a value used once, or when its body calls
 //! an action or binds a local with an address (2.10). A body calls an action
-//! when it mentions one in a position that runs or is tracked, or calls there
-//! through a function value of a type that takes or gives a value used once,
-//! a parameter or a field of a key, that is not held at `0`. A call of one
-//! is no term: it never reduces, and what it gives is a new value that only
+//! when it mentions one in a position that runs or is tracked, or calls
+//! there through a function value of a type that takes or gives a value
+//! used once, not held at `0`: a parameter, a field of a key. Typing, which
+//! knows the types of the locals, finds such calls ([`acts_through`]). A
+//! call of an action is no term: it never reduces, and what it gives is a new value that only
 //! its result type speaks of. The signature carries
 //! the table of actions, since evaluation reads it; the table is checked
 //! here, entry by entry, as the table of what may not end is.
@@ -20,7 +21,7 @@ use lus_core::ids::{Class, FixId, GlobalId, Ix, Lvl, Origin, TelescopeId, TermId
 use lus_core::term::{FixKind, Form, PiClass, Term};
 
 use crate::eval::{binder_type, binders, eval, whnf};
-use crate::typing::{self, Closedness, Context};
+use crate::typing::{self, Closedness, Context, Position};
 use crate::value::{Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, class, ending, forms, running};
 
@@ -68,7 +69,7 @@ fn is_action(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Resu
             || acts_by_type(kernel, member)?
             || binds_cell(kernel, member)?
             || runs_loop_that_acts(kernel, member)?
-            || calls_through_once(kernel, member)?
+            || kernel.calls_through_once.contains(&member)
         {
             actions.insert(member);
         }
@@ -145,31 +146,6 @@ fn runs_loop_that_acts(kernel: &mut Kernel, id: GlobalId) -> Result<bool, Refusa
         return Ok(false);
     }
     Ok(running::mentions(kernel, body, 0, &[])?.acting_loop)
-}
-
-/// True when the body of the global `id` calls, where it runs, through a
-/// function value of a type that takes or gives a value used once, held in
-/// the program: a parameter or a field of a key (rule 6 of `lang.md` 1.3).
-/// `via = function (ops: const Ops(id), n: u64) -> u64 { ops.take(n) }` is
-/// an action as the same body with a global name in place of `ops.take` is.
-/// A definition erased by its type runs nothing, and a declaration has no
-/// body.
-fn calls_through_once(kernel: &mut Kernel, id: GlobalId) -> Result<bool, Refusal> {
-    let Some(decl) = kernel.signature.global(id).copied() else {
-        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-    };
-    let Some(body) = decl.body else {
-        return Ok(false);
-    };
-    if kernel.info.erased.get(id.index() as usize) == Some(&Kind::Erased) {
-        return Ok(false);
-    }
-    let ty = eval(kernel, &Env::new(), decl.ty)?;
-    let kind = kind_of(kernel, id, &ty)?;
-    if kind == Kind::Erased {
-        return Ok(false);
-    }
-    running::calls_through_once(kernel, body, kind)
 }
 
 /// True when `body` binds a local with an address (`lang.md` 2.10).
@@ -457,6 +433,48 @@ fn held_at_zero(kernel: &mut Kernel, cx: &Context, fun: TermId) -> Result<bool, 
         return Ok(false);
     }
     Ok(class::kind_of_function(kernel, cx, &fun_ty)? == Some(Kind::Erased))
+}
+
+/// True when a call of `fun`, of type `fun_ty` and kind `kind`, in `cx` is a
+/// call through a function value of a type that takes or gives a value used
+/// once, where it runs (rule 6 of `lang.md` 1.3): a mention of an action, as
+/// a call of an action by its name is. `via = function (ops: const Ops(id),
+/// n: u64) -> … { ops.take(n) }` is an action as the same body with a global
+/// name in place of `ops.take` is. A global is read by the table of
+/// actions. A function value held at `0` runs nothing: one of an erased or
+/// a tracked function type, which is of class `0` (1.2, 2.5), or one read
+/// off a local held at `0`.
+pub(crate) fn acts_through(
+    kernel: &mut Kernel,
+    cx: &Context,
+    fun: TermId,
+    fun_ty: &Value,
+    kind: Option<Kind>,
+) -> Result<bool, Refusal> {
+    if cx.position() == Position::Erased
+        || matches!(kind, Some(Kind::Erased | Kind::Tracked))
+        || matches!(kernel.store.term(fun), Some(Term::Global(_)))
+        || off_a_local_held_at_zero(kernel, cx, fun)
+    {
+        return Ok(false);
+    }
+    class::takes_or_gives_once_in(kernel, cx, fun_ty)
+}
+
+/// True when `term`, among the locals of `cx`, is a local held at `0`, or a
+/// projection of a projection, and so on, of one: a field of a value held
+/// at `0` is held there too (`lang.md` 2.4).
+fn off_a_local_held_at_zero(kernel: &Kernel, cx: &Context, term: TermId) -> bool {
+    let mut at = term;
+    loop {
+        match kernel.store.term(at) {
+            Some(Term::Proj(base, _, _)) => at = base,
+            Some(Term::Var(ix)) => {
+                return Lvl::of_index(cx.depth(), ix).is_some_and(|lvl| cx.zero_at(lvl));
+            }
+            _ => return false,
+        }
+    }
 }
 
 /// True when the call of `fun` with `args`, typed already in `cx`, is a term
