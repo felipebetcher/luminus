@@ -1363,6 +1363,27 @@ pub on_key = function (count: u64, n: const u64) -> u64 {
     assert!(out.is_empty(), "{out}");
 }
 
+// ---- a call through a function value ---------------------------------------------
+
+/// A value of a tracked function type is of class `0`, so a parameter of
+/// that type is held at `0`, and a call through it is no mention of an
+/// action (rule 6 of `lang.md` 1.3): `step` is no action, in the checker and
+/// in the kernel alike.
+#[test]
+fn a_call_through_a_tracked_function_value_makes_no_action() {
+    let text = "\
+Tok = tracked type { Tok };
+step = tracked function (f: tracked function (tok: Tok) -> (tok: Tok)) -> u64 {
+    (tok = t) = f(tok = .Tok);
+    .Tok = t;
+    0
+};
+";
+    let (status, out, _) = check_on_the_library("tracked_function_value", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
 // ---- what is chosen at compile time ------------------------------------------------
 
 /// A key stands on a definition at the top level, which is compiled once

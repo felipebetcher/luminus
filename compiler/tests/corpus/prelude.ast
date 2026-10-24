@@ -9483,6 +9483,107 @@
                                             tail))
                                         (arg
                                           (name here))))))))))))))))))))))
+(def (pub) filled_nth
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder index
+      (type
+        (name Nat)))
+    (binder in_bounds
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name index))
+          (arg
+            (call
+              (name length)
+              (arg
+                (name items)))))))
+    (binder all
+      (type
+        (call
+          (name FilledCells)
+          (arg
+            (call
+              (name contents)
+              (arg
+                (name items)))))))
+    (result
+      (call
+        (name Filled)
+        (arg
+          (call
+            (name nth)
+            (arg
+              (name items))
+            (arg
+              (name index))
+            (arg
+              (name in_bounds))))))
+    (body
+      (block
+        (tail
+          (match
+            (name items)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (match
+                    (name in_bounds)))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name head))
+                  (field_pat
+                    (name tail))))
+              (block
+                (tail
+                  (match
+                    (name index)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (path
+                            (name all)
+                            head))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name index1))))
+                      (block
+                        (tail
+                          (call
+                            (self_fn)
+                            (arg
+                              (name tail))
+                            (arg
+                              (name index1))
+                            (arg
+                              (call
+                                (name lt_pred)
+                                (arg
+                                  (hole))
+                                (arg
+                                  (hole))
+                                (arg
+                                  (name in_bounds))))
+                            (arg
+                              (path
+                                (name all)
+                                tail))))))))))))))))
 (def (pub) filled_at
   (function
     (binder T

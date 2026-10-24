@@ -33,6 +33,7 @@ pub mod marks;
 pub mod matching;
 pub mod memory;
 pub mod objective;
+pub mod order;
 pub mod positivity;
 pub mod reading;
 pub mod running;
@@ -197,6 +198,10 @@ pub enum Why {
     /// An access below part 1 is cut or mended whose content holds a token
     /// with no part (`lang.md` 2.10, 3.7).
     NoPart,
+    /// An atomic instruction is given an order it does not admit, at the
+    /// call or at an instance of the definition the call stands in, whose
+    /// key the order rests on (`lang.md` 2.15, 4.10).
+    Order,
     /// Something that runs stands while the `Opened` of an `.Atomic` or a
     /// `.Sequential` invariant is held, other than one atomic instruction:
     /// a second instruction, another call that runs, a `match` on a value in
@@ -275,6 +280,7 @@ impl fmt::Display for Why {
             Why::Cut => "an access is cut that is to no record, or whose content is not known",
             Why::Mend => "a mend is given a piece that the cut of its content does not give",
             Why::NoPart => "a content that holds a token with no part is cut below part 1",
+            Why::Order => "an atomic instruction is given an order it does not admit",
             Why::Atomic => "more than one instruction runs while an atomic invariant is open",
             Why::Sequential => {
                 "an instruction runs while a sequential invariant is open that is not over one of its cells"
@@ -340,6 +346,11 @@ pub struct Kernel<'a> {
     /// Only the types of the locals tell it, so the table of actions reads
     /// it after typing.
     pub(crate) calls_through_once: BTreeSet<GlobalId>,
+    /// The calls of globals with keys that typing met where they run, by
+    /// the global they stand in, each with the values of its keys: the
+    /// orders of the atomic instructions are judged at each instance they
+    /// reach (`lang.md` 2.15, 4.10).
+    pub(crate) key_calls: BTreeMap<GlobalId, Vec<order::KeyCall>>,
     /// The values that calls that are no term gave, in the global being
     /// checked, each with the type a binding gave it: each is a value the
     /// program has in hand (`lang.md` 2.10).
@@ -437,6 +448,7 @@ impl<'a> Kernel<'a> {
             tracked_functions: Vec::new(),
             code_bindings: BTreeSet::new(),
             calls_through_once: BTreeSet::new(),
+            key_calls: BTreeMap::new(),
             given: BTreeMap::new(),
             loop_bodies: BTreeMap::new(),
             declared_types: Vec::new(),
@@ -635,7 +647,8 @@ fn check_types(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
 
 /// Positivity, recursion and ending, the table of actions, the mentions of
 /// the `RootMask` of the first thread, then marks, then
-/// what stands while an atomic invariant is open, of one global that typing
+/// what stands while an atomic invariant is open, then the orders of the
+/// atomic instructions its calls reach, of one global that typing
 /// accepted. It stops at the first refusal.
 fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
@@ -660,7 +673,8 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
     let former = bound_type_con(kernel, id);
     held::check_held(kernel, id, former)?;
     marks::check_marks(kernel, id)?;
-    atomic::check_atomic(kernel, id)
+    atomic::check_atomic(kernel, id)?;
+    order::check_orders(kernel, id)
 }
 
 /// Checks every type former that no global is bound to, in id order, as a
@@ -912,6 +926,7 @@ mod tests {
             Why::Cut,
             Why::Mend,
             Why::NoPart,
+            Why::Order,
             Why::Atomic,
             Why::Sequential,
             Why::Root,
@@ -958,6 +973,7 @@ mod tests {
                 | Why::Cut
                 | Why::Mend
                 | Why::NoPart
+                | Why::Order
                 | Why::Atomic
                 | Why::Sequential
                 | Why::Root
@@ -969,7 +985,7 @@ mod tests {
                 | Why::Hidden => 1,
             };
         }
-        assert_eq!(counted, 41);
+        assert_eq!(counted, 43);
         all
     }
 

@@ -511,6 +511,10 @@ pub(crate) fn is_term(
                 return Ok(false);
             }
         }
+        // The name of a loop that is no action, called in its body, is a
+        // known function (`lang.md` 2.14).
+        Some(Term::Var(ix))
+            if Lvl::of_index(cx.depth(), ix).is_some_and(|lvl| cx.names_loop_at(lvl)) => {}
         _ => {
             if holds_action(kernel, cx, fun)? {
                 return Ok(false);

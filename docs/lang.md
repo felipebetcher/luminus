@@ -5382,6 +5382,10 @@ reading amounts to, with the lemmas of the prelude:
   value is where `U` holds no array; `append(a, b)`, both; `replicate(k, c)`,
   the cell `c`; `take(k, a)` and `drop(k, a)`, the list `a`; `update(a, i,
   c)`, the list `a` and the cell `c`. A cell `.Uninit` fails it;
+- `nth(items, i, in_bounds)`, the element of a list at an index that may not
+  be known, is filled when every value of `items` is, read as `contents(items)`
+  is read. It is the value a read of `c[i]` reaches, with `c` an array of
+  arrays and `i` not known;
 - at a tuple type and at a `type`, a value written out is read field by
   field, each field in the program at its type;
 - at `Unaligned(U)`, `pack(x)` is read at `U`;
@@ -5397,7 +5401,8 @@ reading amounts to, with the lemmas of the prelude:
 Each form of a list of cells is a lemma, proved in the prelude over
 `FilledCells(U, cells)`, which `Filled` of an `Array(U, n)` computes to:
 `filled_cons`, `filled_append`, `filled_contents` with `Solid(U)`,
-`filled_replicate`, `filled_take`, `filled_drop` and `filled_update`. A
+`filled_replicate`, `filled_take`, `filled_drop` and `filled_update`, and
+`filled_nth` of an element, from `FilledCells(U, contents(items))`. A
 value written out is the tuple of the proofs of its fields with bytes. The
 proof is a term, and the kernel types it against the goal.
 

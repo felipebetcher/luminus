@@ -101,6 +101,9 @@ struct Entry {
     /// out of the program, so it is no variable of it (2.15), and a value it
     /// names is no value in hand.
     tracked: bool,
+    /// Whether the local is the name of a loop that is no action, in the
+    /// body of that loop: a known function (`lang.md` 2.14, rule 6 of 1.3).
+    names_loop: bool,
 }
 
 /// How many entries a chunk of [`Entries`] holds.
@@ -197,6 +200,7 @@ impl Context {
             refined: false,
             zero: false,
             tracked: false,
+            names_loop: false,
         });
         Context {
             entries,
@@ -239,6 +243,23 @@ impl Context {
             last.tracked = true;
         }
         self
+    }
+
+    /// The same context, with its last local the name of a loop that is no
+    /// action, in the body of that loop: a call of it is a term (`lang.md`
+    /// 2.14, rule 6 of 1.3).
+    pub(crate) fn last_names_loop(mut self) -> Self {
+        if let Some(last) = self.entries.last_mut() {
+            last.names_loop = true;
+        }
+        self
+    }
+
+    /// Whether the local at `lvl` is the name of a loop that is no action.
+    pub(crate) fn names_loop_at(&self, lvl: Lvl) -> bool {
+        self.entries
+            .get(lvl.0 as usize)
+            .is_some_and(|entry| entry.names_loop)
     }
 
     /// Whether the local at `lvl` is held `tracked`.
@@ -294,19 +315,20 @@ impl Context {
     }
 
     /// This context, with each of its locals standing to the rule of closed
-    /// terms as the one at the same level of `other` does: what a context
-    /// read again under new definitions keeps.
+    /// terms as the one at the same level of `other` does, and naming a
+    /// loop where that one does: what a context read again under new
+    /// definitions keeps.
     pub fn closedness_of(&self, other: &Context) -> Self {
         let mut cx = self.clone();
         for at in 0..cx.entries.len.min(other.entries.len) {
             let (Some(found), Some(entry)) = (other.entries.get(at), cx.entries.get(at)) else {
                 continue;
             };
-            if (found.closedness, found.zero) != (entry.closedness, entry.zero)
+            let kept = (found.closedness, found.zero, found.names_loop);
+            if kept != (entry.closedness, entry.zero, entry.names_loop)
                 && let Some(entry) = cx.entries.get_mut(at)
             {
-                entry.closedness = found.closedness;
-                entry.zero = found.zero;
+                (entry.closedness, entry.zero, entry.names_loop) = kept;
             }
         }
         cx
@@ -1210,25 +1232,121 @@ enum Binds {
 /// `telescope` under `cx`, with a binder chosen at compile time: a key, a
 /// `Type` binder or a binder of a family of types (`lang.md` 2.15). It is
 /// compiled with the definition it stands in, so nothing could choose: such
-/// a function is written at the top level. The lambda that is the value of a
-/// definition at the top level is that definition. In a function the checker
-/// runs a binder written `const T` is no key.
+/// a function is written at the top level. One in an erased position, as
+/// the argument of a binder held at `0`, is no value of the program and is
+/// compiled nowhere. The lambda that is the value of a
+/// definition at the top level is that definition, and so is the local
+/// function `restated` names, whose choices are the definition's (see
+/// [`restates_definition`]). In a function the checker runs a binder
+/// written `const T` is no key.
 fn written_in_place(
     kernel: &mut Kernel,
     cx: &Context,
     telescope: TelescopeId,
     kind: Kind,
+    restated: Option<FixId>,
     at: Origin,
 ) -> Result<(), Refusal> {
-    if kind != Kind::Runs || is_definition_value(kernel, telescope) {
+    // A function in an erased position is no value of the program, so
+    // nothing of it is compiled.
+    let erased = cx.position() == Position::Erased;
+    if kind != Kind::Runs || erased || is_definition_value(kernel, telescope) {
         return Ok(());
     }
     let keys = !kernel.signature.runs_in_checker(kernel.global);
     let binders = Telescope::of_term(cx.env().clone(), telescope);
-    if formation::chooses(kernel, cx, &binders, keys)? {
-        return Err(kernel.refuse(at, Why::Chosen));
+    let chosen = formation::chosen(kernel, cx, &binders, keys)?;
+    if chosen.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    if let Some(id) = restated
+        && restates_definition(kernel, id, &chosen)
+    {
+        return Ok(());
+    }
+    Err(kernel.refuse(at, Why::Chosen))
+}
+
+/// True when the local function `id` makes each choice of the definition
+/// being checked again, and no other: the call of it is the whole body of
+/// the lambda that is the definition's value, at each place in `chosen` it
+/// is given the definition's binder at that place, and each call of its own
+/// name passes that binder on unchanged. It is compiled once per instance
+/// of the definition, as its body is (`lang.md` 2.15). The function that
+/// carries a fuel the checker infers is of this form: it takes the binders
+/// of the definition and the fuel after them (2.8, 2.14).
+fn restates_definition(kernel: &Kernel, id: FixId, chosen: &[usize]) -> bool {
+    let store = kernel.store;
+    let Some(Term::Lam(outer, body)) = kernel
+        .signature
+        .global(kernel.global)
+        .and_then(|decl| decl.body)
+        .and_then(|body| store.term(body))
+    else {
+        return false;
+    };
+    let Some(Term::App(head, args)) = store.term(body) else {
+        return false;
+    };
+    if store.term(head) != Some(Term::Fix(id)) {
+        return false;
+    }
+    let outer = store.telescope_len(outer) as usize;
+    let args = store.terms(args);
+    // The binder at `place` of the definition, read right under its lambda.
+    let given = |place: usize| {
+        place < outer
+            && args.get(place).and_then(|&arg| store.term(arg))
+                == Some(Term::Var(Ix((outer - 1 - place) as u32)))
+    };
+    if !chosen.iter().all(|&place| given(place)) {
+        return false;
+    }
+    let Some(data) = store.fix_data(id) else {
+        return false;
+    };
+    passed_on_unchanged(kernel, data.body, data.telescope, chosen)
+}
+
+/// True when each call, in `body`, of the name of the local function of
+/// the binders `telescope` gives each binder at a place of `chosen` the
+/// binder itself. The body stands under the binders and then the name.
+fn passed_on_unchanged(
+    kernel: &Kernel,
+    body: TermId,
+    telescope: TelescopeId,
+    chosen: &[usize],
+) -> bool {
+    let store = kernel.store;
+    let count = store.telescope_len(telescope);
+    // Each term with how many binders past the body it stands under.
+    let mut todo = vec![(body, 0u32)];
+    while let Some((at, under)) = todo.pop() {
+        let Some(term) = store.term(at) else {
+            return false;
+        };
+        if let Term::App(head, args) = term
+            && store.term(head) == Some(Term::Var(Ix(under)))
+        {
+            let args = store.terms(args);
+            let same = chosen.iter().all(|&place| {
+                let own = Ix(under + count - place as u32);
+                args.get(place).and_then(|&arg| store.term(arg)) == Some(Term::Var(own))
+            });
+            if !same {
+                return false;
+            }
+        }
+        let Ok(children) = lus_core::children::children(store, kernel.signature, term) else {
+            return false;
+        };
+        todo.extend(
+            children
+                .iter()
+                .map(|child| (child.term, under + child.binders)),
+        );
+    }
+    true
 }
 
 /// Refuses a result in the program, of a function of kind `kind`, whose type
@@ -1714,7 +1832,7 @@ fn lam_type(
     let kind = cx.opens.unwrap_or(Kind::Runs);
     let asked = cx.asked.clone();
     let cx = &cx.opening(None);
-    written_in_place(kernel, cx, telescope, kind, at)?;
+    written_in_place(kernel, cx, telescope, kind, None, at)?;
     let (inner, _) = open_telescope(kernel, cx, telescope, kind, Binds::Function, at)?;
     let inner = match kind {
         Kind::Tracked => inner.tracked_function(),
@@ -1967,6 +2085,25 @@ fn app_type(
         }
         if action::acts_through(kernel, cx, fun, &fun_ty, kind)? {
             kernel.calls_through_once.insert(kernel.global);
+        }
+        // The keys of a global called where it runs choose its instance,
+        // and the orders of the instructions it reaches (`lang.md` 2.15,
+        // 4.10).
+        if counted && let Some(Term::Global(callee)) = store.term(fun) {
+            let keys: Vec<Value> = list
+                .iter()
+                .zip(&values)
+                .filter(|(binder, _)| binder.key)
+                .map(|(_, value)| value.clone())
+                .collect();
+            if !keys.is_empty() {
+                let at_call = crate::order::KeyCall { callee, keys, at };
+                kernel
+                    .key_calls
+                    .entry(kernel.global)
+                    .or_default()
+                    .push(at_call);
+            }
         }
     }
     eval::open(kernel, closure, &values, at)
@@ -2796,7 +2933,7 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
     let function = data.kind == FixKind::Function;
     let cx = &cx.opening(None);
     if function {
-        written_in_place(kernel, cx, data.telescope, kind, at)?;
+        written_in_place(kernel, cx, data.telescope, kind, Some(id), at)?;
     }
     let (inner, _) = open_telescope(kernel, cx, data.telescope, kind, Binds::Function, at)?;
     let inner = match kind {
@@ -2822,7 +2959,12 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
         ty: pi.clone(),
         definition: None,
     };
-    let body_cx = inner.push_as(local, closedness);
+    let mut body_cx = inner.push_as(local, closedness);
+    // A loop is called where it is written and its name only in its body,
+    // so the name is a known function (`lang.md` 2.14).
+    if data.kind == FixKind::Loop && !action::loop_acts_at(kernel, id, cx.env())? {
+        body_cx = body_cx.last_names_loop();
+    }
     check(kernel, &body_cx, data.body, &result)?;
     if data.unfold == Unfold::Opaque {
         let global = kernel.global;

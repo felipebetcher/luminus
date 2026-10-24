@@ -13,7 +13,8 @@
 //! was wrong would give them: the binder `m` of one kind of function made a
 //! key.
 
-use lus_core::ids::{GlobalId, Name, Origin, TelescopeId, TermId};
+use lus_core::ids::{GlobalId, Ix, Name, Origin, TelescopeId, TermId};
+use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::{Binder, PiClass, Term};
 use lus_elab::{DiskFiles, collect, load};
@@ -23,7 +24,7 @@ use lus_kernel::Why;
 type Text<'a> = &'a dyn Fn(Name) -> String;
 
 /// One change to the terms of the program.
-type Change<'a> = &'a (dyn Fn(&mut TermStore, Text) + Sync);
+type Change<'a> = &'a (dyn Fn(&mut TermStore, &Signature, Text) + Sync);
 
 /// What the kernel refuses of the definitions named in `names`, of `text`
 /// over the library of the repository, once `change` has rewritten its
@@ -70,7 +71,7 @@ fn kernel_says(name: &str, text: &str, names: &[&str], change: Change) -> Vec<(S
                 .map_or_else(String::new, |decl| ctx.text_of(decl.name))
         };
         let mut store = cx.store().clone();
-        change(&mut store, &|name| ctx.text_of(name));
+        change(&mut store, cx.signature(), &|name| ctx.text_of(name));
         let some_value = |name| ctx.text_of(name) == "self";
         let answer = lus_kernel::check_program(
             &store,
@@ -134,16 +135,19 @@ fn key_on_m(store: &mut TermStore, text: Text, of: &[Of]) {
     assert!(changed > 0, "the program has a binder `m` of that kind");
 }
 
+/// The refusals of a program, each as the name of its global and why.
+type Refused = Vec<(String, Why)>;
+
 /// The refusal of `f` that what is chosen out of its place gives.
-fn misplaced() -> Vec<(String, Why)> {
+fn misplaced() -> Refused {
     vec![("f".to_string(), Why::Chosen)]
 }
 
 /// What the kernel says of `text` as the checker wrote it, and once the
 /// binder `m` of the functions of the kinds `of` is a key.
-fn keyed_says(name: &str, text: &str, of: &[Of]) -> (Vec<(String, Why)>, Vec<(String, Why)>) {
-    let written = kernel_says(name, text, &["f"], &|_, _| {});
-    let keyed = kernel_says(&format!("{name}-key"), text, &["f"], &|store, text| {
+fn keyed_says(name: &str, text: &str, of: &[Of]) -> (Refused, Refused) {
+    let written = kernel_says(name, text, &["f"], &|_, _, _| {});
+    let keyed = kernel_says(&format!("{name}-key"), text, &["f"], &|store, _, text| {
         key_on_m(store, text, of);
     });
     (written, keyed)
@@ -159,7 +163,7 @@ fn a_key_of_a_definition_at_the_top_level_is_chosen_at_each_call() {
                 \x20   one ^ two\n\
                 };\n";
     assert_eq!(
-        kernel_says("top", text, &["pick", "f"], &|_, _| {}),
+        kernel_says("top", text, &["pick", "f"], &|_, _, _| {}),
         Vec::new()
     );
 }
@@ -262,11 +266,68 @@ fn a_function_type_with_a_type_binder_holds_no_value_in_the_program() {
     // call through it would have to choose `T` with no definition to copy.
     let text = "f = function (k: 0 function (T: Type, x: T) -> T, a: u64) -> u64 { a };\n";
     assert_eq!(
-        kernel_says("type-binder", text, &["f"], &|_, _| {}),
+        kernel_says("type-binder", text, &["f"], &|_, _, _| {}),
         Vec::new()
     );
-    let refused = kernel_says("type-binder-held", text, &["f"], &|store, text| {
+    let refused = kernel_says("type-binder-held", text, &["f"], &|store, _, text| {
         made_to_run(store, text);
+    });
+    assert_eq!(refused, misplaced());
+}
+
+/// Gives the key at `place`, at each call a local function makes of its
+/// own name, the literal `0` in place of the binder it passes on.
+fn key_changed_in_self_calls(store: &mut TermStore, signature: &Signature, place: usize) {
+    let mut calls = Vec::new();
+    for index in 0..store.term_count() {
+        let Some(Term::Fix(id)) = store.term(TermId::new(index)) else {
+            continue;
+        };
+        let Some(data) = store.fix_data(id) else {
+            continue;
+        };
+        // The body stands under the binders and then the name, the
+        // variable `0` there.
+        let mut todo = vec![(data.body, 0u32)];
+        while let Some((at, under)) = todo.pop() {
+            let Some(term) = store.term(at) else { continue };
+            if let Term::App(head, args) = term
+                && store.term(head) == Some(Term::Var(Ix(under)))
+            {
+                calls.push((at, head, store.terms(args).to_vec()));
+            }
+            let children = lus_core::children::children(store, signature, term)
+                .unwrap_or_else(|error| panic!("a term of the program: {error:?}"));
+            todo.extend(
+                children
+                    .iter()
+                    .map(|child| (child.term, under + child.binders)),
+            );
+        }
+    }
+    assert!(!calls.is_empty(), "a local function calls its own name");
+    let zero = store.add_nat(num_bigint::BigUint::from(0u32));
+    let zero = store.add(Term::Nat(zero), Origin::CHECKER);
+    for (at, head, mut args) in calls {
+        args[place] = zero;
+        let args = store.add_terms(&args);
+        assert!(store.overwrite(at, Term::App(head, args), Origin::CHECKER));
+    }
+}
+
+#[test]
+fn the_function_of_an_inferred_fuel_passes_the_keys_of_its_definition_on() {
+    // `lang.md` 2.15: the function that carries the fuel the checker infers
+    // (2.8) makes the choices of `f` again and is compiled with `f`, once
+    // per value of `k`. A call of it that gives `k` another value would
+    // need another copy, which nothing makes.
+    let text = "f: function (x: u64, k: const Nat) -> u64;\n\
+                f = function (x: u64, k: const Nat) -> u64 {\n\
+                \x20   match x == 0 { .Yes { x } .No { f(x = x - 1, k = k) } }\n\
+                };\n";
+    assert_eq!(kernel_says("fuel", text, &["f"], &|_, _, _| {}), Vec::new());
+    let refused = kernel_says("fuel-changed", text, &["f"], &|store, signature, _| {
+        key_changed_in_self_calls(store, signature, 1);
     });
     assert_eq!(refused, misplaced());
 }
