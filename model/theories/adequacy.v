@@ -31,20 +31,22 @@ From iris.base_logic.lib Require Import ghost_var.
 From iris.proofmode Require Import proofmode.
 From luminus.gpfsl.base_logic Require Import adequacy.
 From luminus.gpfsl.logic Require Import lifting proofmode.
-From luminus Require Import types.
+From luminus Require Import types pieces.
 From iris.prelude Require Import options.
 
 (** The ghost state of the model, over the erased atoms [A]: that of the
     machine, the shares of the right to free, the marks of the cells, and
     the erased part of what the cells hold. *)
 Definition memΣ (A : Type) : gFunctors :=
-  #[noprolΣ; GFunctor (authR shareUR); ghost_varΣ nat; GFunctor (towerUR A)].
+  #[noprolΣ; GFunctor (authR shareUR); ghost_varΣ nat; GFunctor (towerUR A);
+    GFunctor (piecesUR (gen_tree A))].
 
 Class memGpreS (A : Type) Σ := MemGpreS {
   #[global] mem_pre_noprolG :: noprolGpreS Σ;
   #[global] mem_pre_shareG :: inG Σ (authR shareUR);
   #[global] mem_pre_fillG :: ghost_varG Σ nat;
   #[global] mem_pre_towerG :: inG Σ (towerUR A);
+  #[global] mem_pre_piecesG :: inG Σ (piecesUR (gen_tree A));
 }.
 
 Global Instance subG_memGpreS A Σ : subG (memΣ A) Σ → memGpreS A Σ.

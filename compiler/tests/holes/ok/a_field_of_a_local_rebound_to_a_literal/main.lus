@@ -1,0 +1,9 @@
+// A field of a local record rebound to a literal reads as the literal after
+// it, and the other field as it was (lang.md 2.7).
+pub Pair = type { pub Pair(item: u64, other: u64) };
+
+pub f = function (a: u64, b: u64) -> (got: u64, five: Eq(got, 5), kept: u64, same: Eq(kept, b)) {
+    r: Pair = .Pair(item = a, other = b);
+    mut r.item = 5;
+    (got = r.item, kept = r.other)
+};

@@ -145,6 +145,7 @@ metavariables and the side tables.
 
 | Work | Module |
 |---|---|
+| The walk over modules and items, one statement until its recursions end, the end of a definition | `top` |
 | What a name or a `.name` reaches | `names`, `lookup`, `path` |
 | Which binders are implicit, and how a call writes each binder (roles) | `function`, `roles` |
 | Calls: binders matched with arguments, unknowns made for what is left out | `call`, `tuple`, `lambda` |
@@ -153,17 +154,19 @@ metavariables and the side tables.
 | `match`, index unification, the hypotheses of a branch, where paths meet | `matching`, `meets` |
 | `loop`, local functions, fuels | `loops`, `fix`, `measure`, `measure_search` |
 | `type` definitions, some-types | `inductive`, `some` |
-| Literals, operators and the bindings they are hoisted to | `literal`, `operator`, `hoist` |
+| Literals, operators, string literals and the bindings they are hoisted to | `literal`, `operator`, `hoist` |
 | Memory: `Part` literals, `.ref`, `.deref`, a local with an address, reads and writes | `memory`, `content` |
 | Tokens: what a body holds and the search for the one a `tracked` binder asks | `tokens`, `tokens/scope` |
 | Moves: the cut, mend, split or join the search asks for | `moves` |
 | A request whose address is a `match` | `cases` |
 | Facts of tokens | `facts` |
-| Casts between equal types (3.4) | `equal_types` |
+| Casts between equal types (3.4), and the casts and congs the checker writes, closed over what they would capture | `equal_types`, `bundled` |
 | Holes and their hypotheses | `holes`, `hypotheses`, `reads` |
-| `const`, keys, closed computations, functions the checker runs | `constant`, `checker_call` |
+| `const`, bindings of type `const T`, keys, closed computations | `constant` |
+| A call of a function whose result is `const U` | `checker_call` |
 | Static cells, devices | `statics`, `devices` |
 | `pub` signatures name `pub` things | `pub_signature` |
+| The passes over the core, driven a module at a time, and their errors | `passes` |
 | Errors to diagnostics, the dumps | `error`, `closest`, `print`, `dump` |
 
 **Implicit arguments.** Whether a binder is implicit is read off the text of
@@ -177,35 +180,80 @@ and never goes back: exactly one candidate answers. It never changes a
 token. Where a request needs one cut, mended, split or joined, the search
 stops with a move. `moves` undoes the elaboration of the statement, writes
 the move in front of it, as a call of a `tracked function` of `memory.lus`
-or `device.lus` or as a built-in form, and elaborates the statement again. So the core and
-the kernel check a move as they check any call.
+or `device.lus` or as a built-in form, and elaborates the statement again.
+So the core and the kernel check a move as they check any call.
+
+**A request whose address is a `match`** (`cases`, `lang.md` 4.6). The
+request is answered under each constructor of the scrutinee the address is
+stuck on, up to eight scrutinees. A local that nothing defined is split on
+as it is: each branch defines it as its constructor. Any other scrutinee is
+first bound with no name in front of the statement, and the split is on
+that binding. The split is a move: the statement is undone and elaborated
+again under it. A function the scrutinee holds is written again with each
+`match` in its body on a binding of its scrutinee, with its type
+(`cases::rebound`). The `match` joins the tokens the branches leave, each
+with the type every branch gives it.
 
 **Facts of tokens.** A fact is the result of a `tracked function` that
 `memory.lus` declares. `facts` states it by writing that call in front of a
 statement, as a move is written. Nothing is assumed that the library does
 not declare.
 
-**The end of a definition** (`Ctx::end_of_definition`, then `top::define`),
-in this order:
+**The end of a definition.** `top::define` ends a definition in this order.
+Steps 2 to 7 are `Ctx::end_of_definition`.
 
-1. every `const` is run (`constant::settle`): what it runs never reads a
-   proof;
-2. the last requests for tokens are asked;
-3. the equations that wait are tried again;
-4. the casts that waited are settled;
-5. a measure is searched for each recursion that owes one;
-6. the holes are decided;
-7. the types given where `c Type` is expected are checked by class;
-8. the keys are checked;
-9. the body is written with every unknown replaced, and an unknown nothing
-   solved is the error of its hole;
-10. closed computations are asked their `const` (`lus_core::check::closed`).
+1. `constant::settle`: the literals whose type waited are typed
+   (`literal::settle`), then every `const`, binding of type `const T` and
+   call of a function the checker runs that waited is run. What it runs
+   never reads a proof. One stuck only on a key stays as it is written, and
+   each instance computes it.
+2. The last requests for tokens are asked.
+3. A literal whose type still waits is typed by what the definition fixed,
+   or is LUS2002.
+4. The equations that wait are tried again, and the pinned step of 2.3 is
+   taken.
+5. The casts that waited are settled.
+6. A measure is searched for each recursion that owes one
+   (`measure_search::run`).
+7. The holes left are decided.
+8. The types given where `c Type` is expected are checked by class.
+9. The keys are checked (`constant::check_keys`).
+10. The body is written with every unknown replaced, and an unknown nothing
+    solved is the error of its hole. A mention of `main` is LUS2041.
+11. A value that is a call of `memory.static` makes a cell
+    (`statics::define`), and the definition ends there.
+12. Closed computations are asked their `const`
+    (`constant::closed_computations`, over `lus_core::check::closed`),
+    and a top-level value that is no function is run
+    (`constant::top_level_value`). A ghost, a definition of class `0` and
+    a function the checker runs skip this step.
+13. The body is set, and a top-level value of class `1` or `tracked` is
+    refused.
 
-**Holes.** A hole reads its hypotheses where the `_` is written and is
-decided at the end of the definition. `holes` picks the procedure by the
-head of the goal and stores the evidence in a `Decided` term: the closed
-goal, the hypotheses it read, and the evidence. A fact in scope whose type
-is the goal is the proof.
+**Holes.** A hole reads its hypotheses where the `_` is written. It is
+decided at the end of the definition, so that unification fixes its type
+first (`lang.md` 3.1, "When"). A hole whose type is fixed is decided earlier
+where the checker needs it, and the answer is the one the end would give:
+
+- in a value the token search compares, the proof of an argument of a call
+  (`Ctx::decide_holes_in`);
+- in a goal the checker asks where it stands, or in a hypothesis of it
+  set aside because it mentions the hole (`Ctx::decide_hole_here`);
+- in a `type` written in a block, at the end of the `type`: its former is
+  closed, so what its holes read is known before it is made.
+
+The checker asks goals of 3.1 and 3.2 of its own where it stands, with the
+hypotheses in scope there (`Ctx::ask`): the bound of a read, what a move
+or a fact needs. A proof is the term a hole of that goal written there
+would be filled with.
+
+`holes` picks the procedure by the head of the goal and stores the evidence
+in a `Decided` term: the closed goal, the hypotheses it read, and the
+evidence. A fact in scope that is the goal of `Valid` or `Kept` is the
+proof. When a limit of the reading left a note and the goal is not proved,
+the hole is LUS9002, "a limit of the checker kept this hole from reading
+what it needs: the goal is neither proved nor refuted", with the note and
+no counterexample (`holes.rs` `not_decided`).
 
 | Goal | Procedure | Evidence |
 |---|---|---|
@@ -243,10 +291,23 @@ LUS5005.
 **`const` and functions the checker runs.** `const e` keeps the term written
 and its value form (`Term::Const`). `lus_core::strict` runs the term: an
 argument is a value before the call, a tail call is an iteration, what is
-erased is not run. A function whose result is `const U` is run the same way
-at each call (`checker_call`). `lus_core::strict::memory` is the checker's
-memory: the cells such a run makes, where an address is a symbol and not a
-number, and where `read` and `write` of `memory.lus` have their equations.
+erased is not run. A `const` whose term is closed and holds no unknown is
+run where it stands (`constant::settle_now`), so what reads it after reads
+its value form; any other waits for the end of the definition. A binding
+of type `const T` with no `const` written is computed the same way.
+
+A result `const U` stands only on the type of a top-level definition or of
+a declared function (`lang.md` 2.15): `top` names those as the item's own
+functions (`Ctx::set_own_functions`), and on any other function type it is
+LUS2018. A call of such a function is run as a `const` is (`checker_call`),
+and may not stand in the body of a loop that runs or in a branch of a
+`match` on a value of the program. Its body is run by the checker alone,
+so no call in it is asked a `const`. `memory.static` is the one such
+function that is not run: it makes a cell.
+
+`lus_core::strict::memory` is the checker's memory: the cells such a run
+makes, where an address is a symbol and not a number, and where `read` and
+`write` of `memory.lus` have their equations.
 
 **Universe levels** are checked once, after the last module
 (`lus_core::level`).
@@ -816,13 +877,14 @@ a rule of the language.
 | Nesting of calls not in tail position in one `const` | 2,000 | `lus_core::strict` | LUS9005 |
 | Cells and elements alive in the checker's memory | 2^24 | `lus_core::strict::memory` | LUS9005 |
 | Turns of one `const` that see through a definition, a solved unknown or a local before a step | 100,000 | `lus_core::strict` | LUS9005, named as the limit of depth |
-| Hypotheses one hole reads | 128 | `lus_elab::hypotheses` | the rest are not read, and the error of the hole, LUS3001 or the one of its form, says so in a note |
-| Depth of the fields of a record read for hypotheses | 3 | `lus_elab::hypotheses` | deeper fields are not read, and the error of the hole says so in a note |
+| Depth of the fields of a record read for hypotheses | 3 | `lus_elab::hypotheses` | deeper fields are not read, and a note says so. A goal not proved then is LUS9002, with the note and no counterexample |
+| Equations between constructors one hole takes apart | 64 | `lus_elab::holes` | the rest are not taken apart, and a note says so. A goal not proved then is LUS9002, with the note and no counterexample |
 | Work of the Omega search | 100,000,000 facts read | `lus_decide::omega` | LUS9003 |
 | Work of the search over rationals | 10,000,000 facts read | `lus_decide::fourier` | LUS9003 |
 | Splits on an undecided index in one content | 8 | `lus_decide::contents` | LUS9006 at a read |
 | Builds nested in one request for a token | 8 | `lus_elab::tokens` | LUS9006 |
-| Moves written for one statement | 64 | `lus_elab::moves` | the request is the error it would be with no move, with a note that says the limit was met; a fact of two tokens left unstated is LUS9006. Freeing a block of more than about 40 full cells meets LUS9002 first |
+| Moves written for one statement | 64 | `lus_elab::moves` | LUS9002, with the message of the error the request would be with no move and a note that says the checker met the limit. An error that is LUS9006 already, as a fact of two tokens the checker could not state, stays LUS9006 |
+| Moves nested in one mend of an array | 64 | `lus_elab::moves` | the same, with a note that names this limit |
 | Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
 | Types nested by value | 256 | `lus_backend::lower::leaves` | LUS9002 |
 | Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it, or a type of several constructors that holds one, or a record whose fields have more, is held in a slot of the frame, or in static data for a constant |
@@ -851,26 +913,20 @@ a rule of the language.
 
 **What is LUS9001 today.** In the elaborator:
 
-- a `type` in a block whose terms, once its holes are decided, still name
-  a local of the scope directly where the former has a parameter for it;
-- a request for a token whose address is a `match` on a scrutinee that
-  names an unknown the statement has not solved where the request is asked,
-  or that holds a function whose body binds a value and that no local in
-  scope holds (`lang.md` 4.6, "An address that is a `match`"): the binding
-  in front of the statement cannot be written. The fix is a statement
-  before that binds the call to a name, or a `match` around the statement;
-- an expression, a statement or a pattern the parser could not read, where
-  one is reached after its syntax error.
+- a `type` in a block whose terms still name a local of the scope once each
+  local its holes read is a parameter of the former (`inductive`).
+
+A file with a syntax error is not checked, so the sites of an expression,
+a statement or a pattern the parser could not read are never reached.
 
 In the lowering: a type of several constructors that holds an array of
 more than 4,096 leaves whose cells its constructor does not lay out in one
 piece.
 
-Five more sites fire only in a library that lacks a declaration `std/` has:
-the operators other than `+`, `-`, `/ 2`, `<`, `==` in a library that
-declares `u64` alone, `.ref` and a write through an index with no `Ref`, a
-list or array literal with no `List`, and a token cast with no `cast`. The
-passes have the code and raise it nowhere.
+Four more sites of the elaborator fire only in a library that lacks a
+declaration `std/` has: `.ref` and a write through an index with no `Ref`,
+a list or array literal with no `List`, and a token cast with no `cast`.
+The passes have the code and raise it nowhere.
 
 ## 7. Tests
 
@@ -893,9 +949,9 @@ A missing `clang` fails a test and never skips it.
 | `corpus/` | The AST of every file of `std/` and `examples/`, and `modules.txt`, what `lus dump modules` says of the library | `lus_cli/tests/snapshots.rs`, `modules.rs` | The parser and the module graph on the real library |
 | `syntax/ok`, `syntax/fail` | One small file for each form of the grammar, with its AST or its errors | `snapshots.rs`, `syntax_fail.rs`, `lus_syntax/tests/fixtures.rs` | Each rule of 2.1, and each syntax error |
 | `modules/ok`, `modules/fail`, `modules/lib` | Cases of roots, paths and names, over a small library | `modules.rs` | 2.9 and the errors of the top level |
-| `elab/dump` | For every file of `std/` and `examples/`: its core (`.core`) and what `lus check` says of it (`.check`) | `library.rs` | The library is the corpus: any change to what it elaborates to is a diff |
-| `elab/ladder` | `std/prelude.lus` cut into eight steps, each with its core | `lus_elab/tests/ladder.rs` | The prelude elaborates from its first line up |
-| `elab/fail` | Programs the elaborator refuses, over the real `std/` | `elab_fail.rs` | Each error of types |
+| `elab/dump` | For every file of `std/` and `examples/`: its core (`.core`) and what `lus check` says of it (`.check`) | `library.rs` | The library is the corpus: every file checks with no error, and any change to what it elaborates to is a diff |
+| `elab/ladder` | `std/prelude.lus` cut into eight steps, each a prefix of the one after, each with its core. The last is the whole prelude | `lus_elab/tests/ladder.rs` | The prelude elaborates from its first line up |
+| `elab/fail` | Programs the elaborator refuses, each a folder with a `main.lus` and its output (`.expected`), over the real `std/` | `elab_fail.rs` | Each error of the elaborator outside the holes: the errors found are exactly the ones marked, and each code of a fixed list, of names, types, recursion and LUS9002, has a case |
 | `holes/ok`, `holes/fail` | Programs whose holes are decided, with what `lus dump holes` writes, and programs whose holes fail, with their errors | `holes.rs` | Section 3 |
 | `check/fail`, `check/erased.txt` | One folder for each program the passes refuse, over the real `std/`, its errors marked on their lines; and, for every definition of `prelude.lus` and `machine.lus`, whether it is erased and what it is still refused with | `check_fail.rs`, `lus_elab/tests/passes.rs` | The errors of the passes and of the checks at the end of a definition: usage, recursion, positivity, kinds, actions, what is chosen at compile time, closed computations, the orders; and that every lemma of the library is erased and every function that runs is not |
 | `build/` | Programs with what they print and their status (`.expected`) and their runtime IR (`.rir`). `NAME.example` names a file of `examples/` | `build.rs` | Each is built with and without `--no-attributes` and run: the two agree with the expected output |
@@ -911,7 +967,7 @@ A missing `clang` fails a test and never skips it.
 | `lus_core` | by module: `eval`, `conv`, `typing`, `usage`, `recursion`, `positivity`, `ends`, `action`, `erased`, `class`, `objective`, `depth`, `nosize`, `filled`, `strict`, `memory`, `tokens`, `closed`, `translate`, `translate_int`, `index_unify`, `print`, `weaken`, `zonk`; across modules: `decided` and `written`, a form followed through every module that reads it | Core terms built with `lus_core::testing`, and snapshots of what `eval`, `conv`, `print` and `zonk` give. `layout`, `valid`, `order` and `chosen` are tested from source, in `lus_elab` and `lus_cli` |
 | `lus_core` | `arith`, `arith_rational`, `count` | The certificates of 3.1, written by hand step by step as the checker reads them, over integers and over rationals; and the tree of uses at the depth limit, on a stack of its own |
 | `lus_decide` | `omega`, `rationals`, `parts`, `closure`, `proof`, `computed`, `cells` | Every answer of a search is read back: a certificate through the checker, a counterexample against the problem, a proof term by its type |
-| `lus_elab` | `elab_*.rs`, `unify`, `rollback`, `ladder`, `passes`, `binder_order` | Source elaborated over small libraries in memory or over the real `std/`, with snapshots of the core. `elab_valid`, `elab_bytes` and `elab_in_hand` hold the proofs of `Valid` and `Kept` the checker writes, each typed again by the kernel |
+| `lus_elab` | `elab`, `elab_*.rs`, `unify`, `rollback`, `ladder`, `passes`, `binder_order` | Source elaborated over a small prelude written by hand in memory (`elab_lib`), over two small files for the operators (`machine_lib`), or over the real `std/` (`std_lib`), with snapshots of the core. A suite over `std/` runs the passes and then the kernel on the program, so each proof the checker writes is typed again by the kernel: `elab_valid`, `elab_bytes` and `elab_in_hand` hold those of `Valid` and `Kept`. `unify` solves equations built by hand; `rollback` holds that a rewind to a checkpoint leaves no trace |
 | `lus_kernel` | by rule: `spine`, `matching`, `marks`, `ending`, `positivity`, `levels`, `size`, `cells`, `in_hand`, `memory`, `certificate`, `integers`, `parts`, `same_goal`, `cut_types`, and `strict` and `evidence`, which add programs on source | Each rule on core terms built with `lus_core::testing`: a term it accepts and one it refuses |
 | `lus_kernel` | `refuse/` | One program for each rule the kernel checks, built by hand to break exactly that rule, beside the same program with the rule kept. The refusal has to name the term. A wrong core never comes out of the elaborator on purpose, so these are core terms |
 | `lus_kernel` | on source, over `std/` or a small library: `source`, `formation`, `computed`, `atomic`, `nested_invariants`, `open_branches`, `statics`, `devices`, `table` | Programs elaborated by the real checker and asked of the kernel: what it accepts, and what it refuses for its reason |

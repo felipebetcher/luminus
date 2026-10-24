@@ -113,8 +113,18 @@ Closed:
   tail, a branch, an argument, a loop state, a local function and an index
   all bind in front. The last site, the address of an element in an erased
   position, is built by c8368708: it is `at_cell(at, nat(i))` and owes
-  its bound (lang.md 2.10, rationale 2.10). Tests: `elab_bound_in_front.rs`, two in
-  `elab_address_bounds.rs`, the fixture
+  its bound (lang.md 2.10, rationale 2.10). Tests:
+  `elab_bound_in_front.rs`, two in `elab_address_bounds.rs`, the fixture
   `a_path_in_a_type_through_an_address_held_in_memory`.
+- From loops through elab: `match done { .Yes { 0 } .No { 1 } } ^ x` was
+  LUS2002. An operand with no type of its own is now a literal, or a
+  `match` or a block with a literal in some branch (lang.md and rationale
+  2.12). Test: `elab_untyped_operands.rs`.
+
+Found, sent to elab on 2026-10-24:
+- A `match` with no expected type whose first branch is a literal is
+  LUS2002 even when a later branch gives the type (lang.md 2.6).
+- `y: u64 = { 0 } ^ { 3 };` is LUS2028 quoting `0 } ^ { 3`: the parser
+  folds a grouping block into its value with the value's span.
 
 Moved by elab to layout: L148b, L1123d, the split-read LUS4005.

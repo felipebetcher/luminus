@@ -28,6 +28,10 @@
 //! the binding is written, and what it made is gone. A scrutinee that is no
 //! local is the one value the move keeps. It is made again from its quoted
 //! term, with every unknown solved, and its terms stay past the undo.
+//! Written in front of the statement, it reads a local in scope whose value
+//! it is, by its name; else it is written from its value, and a `match` in
+//! the body of a function it holds is put on a binding of its scrutinee
+//! again, with its type, as the program writes one (`lang.md` 2.6).
 //!
 //! A scrutinee that is a local nothing defined is split on as it is: a
 //! branch defines it as its constructor, so what is written over it reduces
@@ -50,8 +54,10 @@
 //! address of a token in scope, the token is read at the address it is tied
 //! to, and cast there by 3.2 where the binding takes it.
 
+use std::collections::BTreeMap;
+
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
 use lus_core::value::{Elim, Env, Head, Value};
@@ -178,44 +184,6 @@ enum Stop {
     TooMany,
 }
 
-/// Why the search does not bind a scrutinee that is no local (`lang.md`
-/// 4.6).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum NotBound {
-    /// It names an unknown not solved yet, which the undo of the statement
-    /// takes back.
-    Unknown,
-    /// It holds a function whose body binds a value, and no local in scope
-    /// holds it: written again from its value, the body loses the binding.
-    BindsInABody,
-}
-
-impl NotBound {
-    /// What a message says of the scrutinee.
-    pub fn text(self) -> &'static str {
-        match self {
-            NotBound::Unknown => "names an unknown not solved yet",
-            NotBound::BindsInABody => "holds a function whose body binds a value",
-        }
-    }
-}
-
-/// Why the search does not split on the scrutinee a stuck `match` waits on
-/// (`lang.md` 4.6), and `None` where it does.
-pub fn not_split_on(ctx: &mut Ctx, scrutinee: &Value) -> Elab<Option<NotBound>> {
-    if split_on(ctx, scrutinee)?.is_some() {
-        return Ok(None);
-    }
-    let forced = ctx.force(scrutinee)?;
-    let written = ctx.quote(&forced)?;
-    Ok(Some(
-        match lus_core::zonk::has_unsolved_meta(ctx.cx(), written) {
-            Some(_) => NotBound::Unknown,
-            None => NotBound::BindsInABody,
-        },
-    ))
-}
-
 /// What the search splits on where a stuck `match` waits on `scrutinee`: a
 /// local that nothing defined, or any other value of a `type` with no
 /// unknown left to solve, which is bound with no name first.
@@ -286,37 +254,365 @@ fn scrutinee_term(ctx: &mut Ctx, scrutinee: &Value, origin: Origin) -> Elab<Opti
     let Ok(written) = quote(ctx.cx_mut(), depth, scrutinee, QuoteMode::Folded) else {
         return Ok(None);
     };
-    match binds_in_a_body(ctx, written, false, 0)? {
-        true => Ok(None),
-        false => Ok(Some(written)),
+    Ok(Some(rebound(ctx, written)?))
+}
+
+/// A scrutinee written again from its value, with each `match` in the body
+/// of a function it holds on a binding of its scrutinee, as the program
+/// writes one (`lang.md` 2.6). Computing the body inlined the binding the
+/// program had, and a `match` that runs is on a path.
+fn rebound(ctx: &mut Ctx, written: TermId) -> Elab<TermId> {
+    let mut types = BTreeMap::new();
+    let scope = Inside {
+        env: ctx.env().clone(),
+        depth: ctx.depth(),
+        types: Vec::new(),
+    };
+    scrutinee_types(ctx, written, &scope, false, &mut types, 0)?;
+    if types.is_empty() {
+        return Ok(written);
+    }
+    let name = ctx.no_name();
+    Ok(rebind(ctx.cx_mut(), written, (&types, name), 0)?)
+}
+
+/// Where a walk of a written term stands: the values of the binders in
+/// scope, a variable for each one the term itself binds, and the type of
+/// each of those where it is known.
+#[derive(Clone)]
+struct Inside {
+    env: Env,
+    depth: Lvl,
+    types: Vec<Option<Value>>,
+}
+
+impl Inside {
+    /// The same under one more binder of the term, of that type.
+    fn under(&self, ty: Option<Value>) -> Inside {
+        let mut types = self.types.clone();
+        types.push(ty);
+        Inside {
+            env: self.env.push(Value::var(self.depth)),
+            depth: Lvl(self.depth.0.saturating_add(1)),
+            types,
+        }
     }
 }
 
-/// Whether a term holds, in the body of a function, a `match` whose
-/// scrutinee is no path: what a binding of the body left once it was
-/// computed.
-fn binds_in_a_body(ctx: &Ctx, term: TermId, in_body: bool, rec: u32) -> Elab<bool> {
+/// The type of the scrutinee of each `match` in the body of a function that
+/// is no path, by the `match`, as a term where the `match` stands. A type
+/// never runs, so a `match` in one is left as it is.
+fn scrutinee_types(
+    ctx: &mut Ctx,
+    term: TermId,
+    inside: &Inside,
+    in_body: bool,
+    types: &mut BTreeMap<MatchId, TermId>,
+    rec: u32,
+) -> Elab<()> {
     if rec >= MAX_READ * MAX_READ {
-        return Ok(true);
+        return Err(ElabError::Core(CoreError::TooDeep));
     }
-    let store = ctx.cx().store();
-    let Some(node) = store.term(term) else {
+    let Some(node) = ctx.cx().store().term(term) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    if in_body
-        && let Term::Match(id) = node
-        && let Some(data) = store.match_data(id)
-        && !is_path(ctx, data.scrutinee)
+    let next = rec.saturating_add(1);
+    if let Term::Match(id) = node
+        && let Some(data) = ctx.cx().store().match_data(id)
     {
-        return Ok(true);
+        // A type is read only in code that runs: a `match` there may need a
+        // binding, and a branch there types its fields by it.
+        let ty = match in_body {
+            true => scrutinee_type(ctx, inside, &data)?,
+            false => None,
+        };
+        if in_body && !is_path(ctx, data.scrutinee) {
+            // Every binder on the way to code that runs has its type, so
+            // the core reads the type of any scrutinee there.
+            let Some(ty) = ty else {
+                return Err(ElabError::Core(CoreError::Malformed));
+            };
+            types.insert(id, ty);
+        }
+        let ty = match ty {
+            Some(ty) => Some(ctx.eval_in(&inside.env, ty)?),
+            None => None,
+        };
+        return match_types(ctx, (&data, ty), inside, in_body, types, next);
     }
-    let inside = in_body || matches!(node, Term::Lam(..));
-    for child in lus_core::children::children(store, ctx.cx().signature(), node)? {
-        if binds_in_a_body(ctx, child.term, inside, rec.saturating_add(1))? {
-            return Ok(true);
+    // The binders of a function and of a binding have their types, which a
+    // call through one of them needs.
+    if let Term::Lam(telescope, body) | Term::Pi(telescope, body, _) = node {
+        let binders = ctx
+            .cx()
+            .store()
+            .telescope(telescope)
+            .unwrap_or_default()
+            .to_vec();
+        let mut here = inside.clone();
+        for binder in binders {
+            scrutinee_types(ctx, binder.ty, &here, false, types, next)?;
+            let ty = ctx.eval_in(&here.env, binder.ty)?;
+            here = here.under(Some(ty));
+        }
+        // The result of a function type is a type, which never runs.
+        let in_body = matches!(node, Term::Lam(..));
+        return scrutinee_types(ctx, body, &here, in_body, types, next);
+    }
+    // A local recursive function stands under its binders, and its body
+    // under the function too, of the type its binders and result make.
+    if let Term::Fix(id) = node
+        && let Some(data) = ctx.cx().store().fix_data(id)
+    {
+        let binders = ctx
+            .cx()
+            .store()
+            .telescope(data.telescope)
+            .unwrap_or_default()
+            .to_vec();
+        let mut here = inside.clone();
+        for binder in binders {
+            scrutinee_types(ctx, binder.ty, &here, false, types, next)?;
+            let ty = ctx.eval_in(&here.env, binder.ty)?;
+            here = here.under(Some(ty));
+        }
+        scrutinee_types(ctx, data.result, &here, false, types, next)?;
+        let itself = Value::Pi(
+            lus_core::value::Closure {
+                env: inside.env.clone(),
+                telescope: data.telescope,
+                body: data.result,
+            },
+            lus_core::term::PiClass::Computed,
+        );
+        return scrutinee_types(ctx, data.body, &here.under(Some(itself)), true, types, next);
+    }
+    if let Term::Let(id) = node
+        && let Some(data) = ctx.cx().store().let_data(id)
+    {
+        scrutinee_types(ctx, data.ty, inside, false, types, next)?;
+        scrutinee_types(ctx, data.value, inside, in_body, types, next)?;
+        let ty = ctx.eval_in(&inside.env, data.ty)?;
+        return scrutinee_types(
+            ctx,
+            data.body,
+            &inside.under(Some(ty)),
+            in_body,
+            types,
+            next,
+        );
+    }
+    let held = lus_core::children::children(ctx.cx().store(), ctx.cx().signature(), node)?;
+    for child in held {
+        let mut here = inside.clone();
+        for _ in 0..child.binders {
+            here = here.under(None);
+        }
+        scrutinee_types(ctx, child.term, &here, in_body, types, next)?;
+    }
+    Ok(())
+}
+
+/// [`scrutinee_types`] inside a `match` whose scrutinee is of type `ty`,
+/// where it is known: the motive stands under the scrutinee, and a branch
+/// under its fields, of the types its constructor gives them there, then
+/// under its hypotheses.
+fn match_types(
+    ctx: &mut Ctx,
+    (data, ty): (&MatchData, Option<Value>),
+    inside: &Inside,
+    in_body: bool,
+    types: &mut BTreeMap<MatchId, TermId>,
+    rec: u32,
+) -> Elab<()> {
+    scrutinee_types(ctx, data.scrutinee, inside, in_body, types, rec)?;
+    scrutinee_types(
+        ctx,
+        data.motive,
+        &inside.under(ty.clone()),
+        false,
+        types,
+        rec,
+    )?;
+    if let Some(default) = data.default {
+        scrutinee_types(ctx, default, inside, in_body, types, rec)?;
+    }
+    let branches = ctx.cx().store().branches(data.branches).to_vec();
+    for branch in branches {
+        let mut here = inside.clone();
+        for field in field_types(ctx, ty.as_ref(), &branch, inside)? {
+            here = here.under(field);
+        }
+        let hypotheses = ctx
+            .cx()
+            .store()
+            .telescope(branch.hypotheses)
+            .unwrap_or_default()
+            .to_vec();
+        for hypothesis in hypotheses {
+            scrutinee_types(ctx, hypothesis.ty, &here, false, types, rec)?;
+            let stated = ctx.eval_in(&here.env, hypothesis.ty)?;
+            here = here.under(Some(stated));
+        }
+        scrutinee_types(ctx, branch.body, &here, in_body, types, rec)?;
+    }
+    Ok(())
+}
+
+/// The type of each field a branch binds, where the type of the scrutinee
+/// is known: the fields of its constructor at the parameters of the type,
+/// or the fields of a tuple type.
+fn field_types(
+    ctx: &mut Ctx,
+    ty: Option<&Value>,
+    branch: &BranchData,
+    inside: &Inside,
+) -> Elab<Vec<Option<Value>>> {
+    let count = lus_core::children::branch_fields(ctx.cx().store(), ctx.cx().signature(), branch)?;
+    let unknown = vec![None; count as usize];
+    let Some(ty) = ty else {
+        return Ok(unknown);
+    };
+    let (mut env, telescope) = match (ctx.force(ty)?, branch.ctor) {
+        (Value::TypeCon(type_con, args), Some(ctor)) => {
+            let signature = ctx.cx().signature();
+            let (Some(decl), Some(made)) = (signature.type_con(type_con), signature.ctor(ctor))
+            else {
+                return Ok(unknown);
+            };
+            let params = ctx.cx().store().telescope_len(decl.params) as usize;
+            let mut env = Env::empty();
+            for arg in args.iter().take(params) {
+                env = env.push(arg.clone());
+            }
+            (env, made.fields)
+        }
+        (Value::TupleTy(closure, _), None) => (closure.env.clone(), closure.telescope),
+        _ => return Ok(unknown),
+    };
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(telescope)
+        .unwrap_or_default()
+        .to_vec();
+    if binders.len() != count as usize {
+        return Ok(unknown);
+    }
+    let mut out = Vec::with_capacity(binders.len());
+    for (step, binder) in binders.iter().enumerate() {
+        out.push(Some(ctx.eval_in(&env, binder.ty)?));
+        let step = u32::try_from(step).unwrap_or(u32::MAX);
+        env = env.push(Value::var(Lvl(inside.depth.0.saturating_add(step))));
+    }
+    Ok(out)
+}
+
+/// The type of the scrutinee of a `match`, as a term where it stands: the
+/// core reads it as it reads any term's, where every binder of the term on
+/// the way has its type, and otherwise the hypothesis of a branch states
+/// it, `Eq(T, scrutinee, .C(fields))`.
+fn scrutinee_type(ctx: &mut Ctx, inside: &Inside, data: &MatchData) -> Elab<Option<TermId>> {
+    if inside.types.iter().all(Option::is_some) {
+        let mut locals = ctx.scope_locals();
+        for ty in inside.types.iter().flatten() {
+            locals.push_bound(ty.clone());
+        }
+        let (cx, levels) = ctx.core_mut();
+        if let Ok(ty) = lus_core::check::typing::type_of(cx, levels, &mut locals, data.scrutinee)
+            && let Ok(term) = quote(ctx.cx_mut(), inside.depth, &ty, QuoteMode::Folded)
+        {
+            return Ok(Some(term));
         }
     }
-    Ok(false)
+    let Some(eq) = ctx.cx().signature().builtins().eq else {
+        return Ok(None);
+    };
+    let branches = ctx.cx().store().branches(data.branches).to_vec();
+    for branch in branches {
+        let fields =
+            lus_core::children::branch_fields(ctx.cx().store(), ctx.cx().signature(), &branch)?;
+        let Some(first) = ctx
+            .cx()
+            .store()
+            .telescope(branch.hypotheses)
+            .and_then(|binders| binders.first().copied())
+        else {
+            continue;
+        };
+        let mut here = inside.clone();
+        for _ in 0..fields {
+            here = here.under(None);
+        }
+        let stated = ctx.eval_in(&here.env, first.ty)?;
+        let Value::TypeCon(id, sides) = ctx.force(&stated)? else {
+            continue;
+        };
+        let Some(ty) = sides.first().filter(|_| id == eq) else {
+            continue;
+        };
+        if let Ok(term) = quote(ctx.cx_mut(), inside.depth, ty, QuoteMode::Folded) {
+            return Ok(Some(term));
+        }
+    }
+    Ok(None)
+}
+
+/// `term` with each `match` of `types` on a binding of its scrutinee,
+/// `let s: T = e; match s`: the `match` moves under the binding, and its
+/// scrutinee is the binding. Inner ones first, so an outer binding moves
+/// them with the rest.
+fn rebind(
+    cx: &mut lus_core::eval::Cx,
+    term: TermId,
+    (types, name): (&BTreeMap<MatchId, TermId>, Name),
+    rec: u32,
+) -> Result<TermId, CoreError> {
+    if rec >= MAX_READ * MAX_READ {
+        return Err(CoreError::TooDeep);
+    }
+    let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+    let origin = cx.store().origin(term).ok_or(CoreError::BadId)?;
+    let mapped = lus_core::children::map_children(cx, node, &mut |cx, child| {
+        rebind(cx, child.term, (types, name), rec.saturating_add(1))
+    })?;
+    let made = match mapped {
+        Some(node) => cx.store_mut().add(node, origin),
+        None => term,
+    };
+    let Term::Match(id) = node else {
+        return Ok(made);
+    };
+    let Some(ty) = types.get(&id).copied() else {
+        return Ok(made);
+    };
+    let Some(Term::Match(now)) = cx.store().term(made) else {
+        return Err(CoreError::Malformed);
+    };
+    let scrutinee = cx
+        .store()
+        .match_data(now)
+        .ok_or(CoreError::BadId)?
+        .scrutinee;
+    let moved = lus_core::weaken::weaken(cx, made, 1)?;
+    let Some(Term::Match(moved)) = cx.store().term(moved) else {
+        return Err(CoreError::Malformed);
+    };
+    let data = cx.store().match_data(moved).ok_or(CoreError::BadId)?;
+    let binding = cx.store_mut().add(Term::Var(lus_core::ids::Ix(0)), origin);
+    let on_binding = cx.store_mut().add_match(MatchData {
+        scrutinee: binding,
+        ..data
+    });
+    let body = cx.store_mut().add(Term::Match(on_binding), origin);
+    let id = cx.store_mut().add_let(LetData {
+        name,
+        ty,
+        written: Written::None,
+        value: scrutinee,
+        body,
+    });
+    Ok(cx.store_mut().add(Term::Let(id), origin))
 }
 
 /// Whether a term is a path: a local or a global, and fields of it.
