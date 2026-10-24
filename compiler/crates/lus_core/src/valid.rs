@@ -197,6 +197,12 @@ pub enum Why {
     Erased,
     /// A field is tracked.
     Tracked,
+    /// An array of this many cells, not zero, whose cells have no size: one
+    /// list of bytes is the value of every such array.
+    NoSizeCells(u64),
+    /// A type of several constructors with no tag: no bytes tell which
+    /// constructor a value is.
+    NoTag,
     /// A byte of a tag is no closed number.
     NotTag(Found),
     /// The tag is this number, and the type has this many constructors.
@@ -718,8 +724,17 @@ impl Walk<'_> {
             Integer::Other => {}
         }
         let builtins = *cx.signature().builtins();
+        if let Value::Pi(..) = &forced {
+            return self.no(Why::Function);
+        }
+        // A type of class `0` or `tracked` is laid out with a part no byte
+        // holds, wherever it stands (`lang.md` 3.5).
+        match self.class(cx, &forced)? {
+            Class4::Zero => return self.no(Why::Erased),
+            Class4::Tracked => return self.no(Why::Tracked),
+            Class4::One | Class4::Many | Class4::Unknown => {}
+        }
         match &forced {
-            Value::Pi(..) => self.no(Why::Function),
             Value::TupleTy(closure, _) => {
                 let binders = cx.store().telescope(closure.telescope);
                 let binders = binders.ok_or(CoreError::BadId)?.to_vec();
@@ -765,10 +780,6 @@ impl Walk<'_> {
         whole: Value,
         rec: u32,
     ) -> Result<Laid, CoreError> {
-        let of_one = match self.layout(cx, elem, rec)? {
-            Ok(of_one) => of_one,
-            Err(fails) => return Ok(Err(fails)),
-        };
         let length = match force_at(cx, length.clone(), rec)? {
             Value::Nat(number) => u64::try_from(&number).ok(),
             Value::Ctor(id, args)
@@ -777,6 +788,20 @@ impl Walk<'_> {
                 Some(0)
             }
             _ => None,
+        };
+        // Cells of no size, an erased cell among them, make an array no
+        // bytes give the cells of, unless it has none (`lang.md` 3.5).
+        let of_one = match (self.layout(cx, elem, rec)?, length) {
+            (Ok(of_one), Some(count)) if of_one.size == 0 && count > 0 => {
+                return self.no(Why::NoSizeCells(count));
+            }
+            (Err((true, fails)), Some(count))
+                if count > 0 && matches!(fails.why, Why::Erased | Why::Tracked) =>
+            {
+                return self.no(Why::NoSizeCells(count));
+            }
+            (Ok(of_one), _) => of_one,
+            (Err(fails), _) => return Ok(Err(fails)),
         };
         let Some(length) = length else {
             return self.open(whole);
@@ -867,14 +892,15 @@ impl Walk<'_> {
             return Ok(Ok(records.pop().ok_or(CoreError::Malformed)?));
         }
         // Whether the type has a tag, is one word, or has no tag, and where
-        // its fields start, is what its layout says. Bytes with no tag tell
-        // no constructor, so they are read as no value here.
+        // its fields start, is what its layout says.
         let lookup = |level: Lvl| self.type_of(level);
         let seen = Locals::Lookup(self.level(), &lookup);
         let laid = crate::layout::laid(cx, seen, &whole)?;
         let (word, start) = match &laid {
             Some(crate::layout::Laid::OneWord(_, full, _, _)) => (Some(*full), BigUint::ZERO),
             Some(crate::layout::Laid::Tagged(_, start, _, _)) => (None, start.clone()),
+            // Bytes with no tag tell no constructor (`lang.md` 3.5).
+            Some(crate::layout::Laid::Untagged(..)) => return self.no(Why::NoTag),
             _ => return self.open(whole),
         };
         let number = |of: &BigUint| u64::try_from(of).ok();
