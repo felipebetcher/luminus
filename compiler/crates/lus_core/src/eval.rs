@@ -533,7 +533,7 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
             let replicate = cx
                 .signature
                 .builtins()
-                .replicate
+                .global(Known::PreludeReplicate)
                 .ok_or(CoreError::Malformed)?;
             let head = global_value(cx, replicate)?;
             let args = eval_list(cx, env, vec![elem, count, item], next)?;

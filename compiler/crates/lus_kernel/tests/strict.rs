@@ -1877,9 +1877,11 @@ fn heaps(fx: &mut Fx) -> Heaps {
         .builtins_mut()
         .set(Known::MemoryCheckerHeap, Found::Global(checker_heap));
     b.signature
-        .set_known(Known::MemoryAllocFunction, Found::Global(alloc));
+        .builtins_mut()
+        .set(Known::MemoryAllocFunction, Found::Global(alloc));
     b.signature
-        .set_known(Known::MemoryFree, Found::Global(free));
+        .builtins_mut()
+        .set(Known::MemoryFree, Found::Global(free));
     Heaps {
         heap,
         option,

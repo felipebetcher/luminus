@@ -755,7 +755,7 @@ fn lay(
                         return Ok(None);
                     };
                     let at = builtins
-                        .widths
+                        .ctors(Known::WIDTHS)
                         .iter()
                         .position(|known| *known == Some(*ctor));
                     Ok(at.and_then(|at| u32::try_from(at).ok()).map(|at| {

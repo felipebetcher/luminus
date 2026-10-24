@@ -329,7 +329,7 @@ pub fn whole(cx: &Cx) -> Result<Value, CoreError> {
     let whole = cx
         .signature()
         .builtins()
-        .part_whole
+        .ctor(Known::MemoryPartCtorWhole)
         .ok_or(CoreError::BadId)?;
     Ok(Value::Ctor(
         whole,
@@ -1151,7 +1151,7 @@ impl At<'_> {
             .cx
             .signature()
             .builtins()
-            .unit
+            .type_con(Known::PreludeUnit)
             .ok_or(CoreError::BadId)?;
         Ok(Ok(Value::TypeCon(unit, Args::from(Vec::new()))))
     }
@@ -1298,7 +1298,7 @@ impl At<'_> {
             .cx
             .signature()
             .builtins()
-            .device
+            .global(Known::DeviceDevice)
             .ok_or(CoreError::BadId)?;
         let depth = self.depth();
         let fresh =
@@ -1332,7 +1332,7 @@ impl At<'_> {
             .cx
             .signature()
             .builtins()
-            .device
+            .global(Known::DeviceDevice)
             .ok_or(CoreError::BadId)?;
         let at = self.value(at)?;
         let first = *fields.first().ok_or(CoreError::Malformed)?;
@@ -1520,7 +1520,7 @@ impl At<'_> {
             .cx
             .signature()
             .builtins()
-            .frozen
+            .global(Known::MemoryFrozen)
             .ok_or(CoreError::BadId)?;
         let held = self.named(&ty, value, self.rec)?;
         let content = self.content(&ty, Some(&held));

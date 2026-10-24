@@ -1642,7 +1642,7 @@ fn materialized(
         .cx()
         .signature()
         .builtins()
-        .index
+        .global(Known::MemoryIndex)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let word = index_type(ctx)?;
     let floor = ctx.request_floor();
@@ -3888,7 +3888,7 @@ fn erased_content(ctx: &mut Ctx, cell: &CellLocal, origin: Origin) -> Elab<(Term
         .cx()
         .signature()
         .builtins()
-        .access
+        .global(Known::MemoryAccess)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let at = cell_field(ctx, cell.cell, CELL_AT, origin)?;
     let at = ctx.eval(at)?;

@@ -48,7 +48,7 @@ impl Machine<'_, '_, '_> {
         }
         table
             .iter()
-            .find(|(known, _)| signature.known_global(*known) == Some(id))
+            .find(|(known, _)| signature.builtins().global(*known) == Some(id))
             .map(|&(_, call)| call)
     }
 
