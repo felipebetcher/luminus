@@ -1342,6 +1342,26 @@ pub on_key = function (count: u64, n: const u64) -> u64 {
     assert!(out.is_empty(), "{out}");
 }
 
+// ---- a local constant ------------------------------------------------------------
+
+/// A local of type `const T` given the name of a top-level constant is that
+/// constant's value, a key form as it is written (`lang.md` 2.15): its
+/// value is known where it stands, so a read of a place inside it and the
+/// types after it name that value.
+#[test]
+fn a_local_constant_given_a_constant_by_its_name_is_its_value() {
+    let text = "\
+pub Pair = * type { pub Pair(first: u64, rest: Array(u64, 3)) };
+pub pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
+pub first = function () -> u64 { p: const Pair = pair; p.first };
+pub unused = function () -> u64 { p: const Pair = pair; 0 };
+pub second = function () -> u64 { p: const Pair = pair; p.rest[1] };
+";
+    let (status, out, _) = check_on_the_library("local_constant_by_name", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
 // ---- a call through a function value ---------------------------------------------
 
 /// A value of a tracked function type is of class `0`, so a parameter of

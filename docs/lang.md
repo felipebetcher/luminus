@@ -4441,6 +4441,8 @@ definition is what is compiled once per choice. Each stands on the first
 binders a definition at the top level or a declared function opens, or on its
 result. On a lambda or a local function, or on a function a definition gives
 back, it is an error (LUS2018): such a function is written at the top level.
+One that stands where nothing runs, in an erased position or as a value held
+at `0`, is never compiled and chooses nothing: there it is no error.
 The function the checker makes of a body whose measure it infers (sections
 2.8 and 2.14) is that definition again: the body is its call, given every
 binder of the definition unchanged, and each of its own calls passes them on

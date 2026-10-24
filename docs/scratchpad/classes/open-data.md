@@ -8,11 +8,11 @@ it.
 ## In progress
 
 Branch `classes-atkt1t-3vnbt3` (pushed also as `classes-atkt1t-3vnbt3-2i4nbg`).
-Merged the trunk at 7c8bb004. T2 (lus_core, lus_elab, lus_cli, lus_kernel)
-green at b6d1b8d6 but `elab_settled a_call_through_a_field_of_a_key_makes_an_action`,
-which waits for the kernel's side of L471b (40ddf8e0, not pushed yet).
-The three rules go to the trunk in one candidate with the kernel's sides
-(40ddf8e0, 8a2b8b7d, cf4ec29c).
+Merged the trunk at 8a16afba and kernel's `classes-k16wfw` at 4db2c254
+(its sides of 2.15, L471b and LUS4026, and left.md:38): the candidate of
+the three rules. Elab's sides go with elab's train; its 8f1424de refuses a
+call through a field of a value held `tracked` (trunk's
+`lus_kernel::tracked_fields`), sent back to elab.
 
 - Cargo here runs with `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
   CARGO_INCREMENTAL=0`, and the build tests with `LUS_CLANG=clang-21`: a
@@ -54,6 +54,12 @@ The three rules go to the trunk in one candidate with the kernel's sides
   commit 69f9f8d4 (branch `oneword`, patch f_6gvfjx8p9t on Board): core,
   std, lang.md 3.5, rationale 3.5. It lands with the kernel's `size.rs`
   side, after the three rules; its snapshots are blessed then.
+- **A local constant given a constant's name** (layout's FOUND, LUS9003
+  on `p: const Pair = pair; p.rest[j]`): 723e6a35, in the elaborator's
+  constants. **The `Frozen` of a local constant names its value at any
+  depth** (lang.md 2.10), 585638a7: `p.rest[j]` of a record written out
+  passes the checker; the kernel's `Form::ValueFrozen` names a top-level
+  array only and refuses it (LUS7001), sent to kernel (#392).
 - **left.md:28, local part**, closed in bcb44b9b: `filled_nth`, a form of
   `Filled` for `nth(items, i, ..)` (lang.md 3.1), proved in the prelude;
   `c[i][1]` and `r = c[i]; r[0]` on a local array of arrays build and run
@@ -74,10 +80,11 @@ The three rules go to the trunk in one candidate with the kernel's sides
 
 ## Open
 
-- left.md:28, constant part, and left.md:27: layout (#394) took both: in
-  the moves, a cut at an index not known after the thaw of a `Frozen`
-  (`m[i][1]`), and a cut by field then at an index (`at =
-  pair.rest[2].ref; at.deref`, 64 moves).
+- left.md:28, constant part, and left.md:27: layout (#394) took both, in
+  the moves, and has them fixed on its branch: a cut at an index not known
+  after the thaw of a `Frozen` (`m[i][1]`), and a cut by field then at an
+  index (`at = pair.rest[2].ref; at.deref`, 64 moves).
+- L318d (left.md:40): elab fixed it, 3f62d314 and 4b9fecd4, on its train.
 - L651b (left.md:28): the `Frozen` fact of a constant names only the outer
   array. Tried again at 3b05cd62: `r = m[1]; r[1]` passes now; `m[i][1]`
   on a top-level `Array(Array(u64, 2), 2)` is LUS4018 (no access at
@@ -99,9 +106,6 @@ The three rules go to the trunk in one candidate with the kernel's sides
   evaluator does not compute `index` on a static address); sent to kernel
   (#392) with the repro. The test of an accepted `const { index(..) }`
   goes in with the kernel's fix.
-- L318d (left.md:40): LUS2028 names a subterm that is not maximal. The core
-  reports the block; `lus_elab/src/constant.rs` `closed_computations` steps
-  into a block written as an expression. Sent to elab (#393), its file.
 - left.md:27 (L547d, L644a): backend (#396) hands it to me with :28; I
   keep clear of `memory.rs` `ends`, which `fix-rivals` changes.
 - left.md:84: `Builtins::nat_of_u64`; `Fact::name` and
