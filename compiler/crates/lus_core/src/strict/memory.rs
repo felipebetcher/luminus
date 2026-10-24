@@ -37,6 +37,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{self, force};
 use crate::ids::{CtorId, GlobalId, Lvl, TermId};
 use crate::integer::IntegerType;
+use crate::library::Known;
 use crate::term::Written;
 use crate::value::{Args, Elim, Env, FormValue, Head, Lazy, UnfoldHead, Value};
 
@@ -342,15 +343,17 @@ impl Run<'_, '_> {
     /// other global.
     pub(super) fn checker_heap(&mut self, id: GlobalId) -> Result<Option<Value>, Stop> {
         let builtins = *self.cx.signature().builtins();
-        if builtins.checker_heap == Some(id) {
+        if builtins.global(Known::MemoryCheckerHeap) == Some(id) {
             self.step()?;
             let (_, heap) = self.symbol()?;
             return Ok(Some(heap));
         }
-        if builtins.close_checker_heap != Some(id) {
+        if builtins.global(Known::MemoryCloseCheckerHeap) != Some(id) {
             return Ok(None);
         }
-        let unit = builtins.unit.ok_or(CoreError::Malformed)?;
+        let unit = builtins
+            .type_con(Known::PreludeUnit)
+            .ok_or(CoreError::Malformed)?;
         let decl = self.cx.signature().type_con(unit).ok_or(CoreError::BadId)?;
         let ctor = *decl.ctors.first().ok_or(CoreError::Malformed)?;
         self.step()?;
@@ -360,24 +363,24 @@ impl Run<'_, '_> {
     /// The function with an equation in the checker's memory a global is, if
     /// it is one.
     pub(super) fn memory_op(&self, id: GlobalId) -> Option<Op> {
-        let b = self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         let found = [
-            (b.read, Op::Read),
-            (b.move_out, Op::MoveOut),
-            (b.write, Op::Write),
-            (b.set, Op::Set),
-            (b.read_at, Op::ReadAt),
-            (b.move_out_at, Op::MoveOutAt),
-            (b.write_at, Op::WriteAt),
-            (b.set_at, Op::SetAt),
-            (b.index, Op::Index),
-            (b.slice, Op::Slice),
-            (b.allocate, Op::Alloc),
-            (b.allocate_array, Op::AllocArray),
-            (b.resize_array, Op::ResizeArray),
-            (b.free, Op::Free),
-            (b.free_array, Op::FreeArray),
-            (b.move_array, Op::MoveArray),
+            (builtins.global(Known::MemoryRead), Op::Read),
+            (builtins.global(Known::MemoryMoveOut), Op::MoveOut),
+            (builtins.global(Known::MemoryWrite), Op::Write),
+            (builtins.global(Known::MemorySet), Op::Set),
+            (builtins.global(Known::MemoryReadAt), Op::ReadAt),
+            (builtins.global(Known::MemoryMoveOutAt), Op::MoveOutAt),
+            (builtins.global(Known::MemoryWriteAt), Op::WriteAt),
+            (builtins.global(Known::MemorySetAt), Op::SetAt),
+            (builtins.global(Known::MemoryIndex), Op::Index),
+            (builtins.global(Known::MemorySlice), Op::Slice),
+            (builtins.global(Known::MemoryAllocFunction), Op::Alloc),
+            (builtins.global(Known::MemoryAllocArray), Op::AllocArray),
+            (builtins.global(Known::MemoryResizeArray), Op::ResizeArray),
+            (builtins.global(Known::MemoryFree), Op::Free),
+            (builtins.global(Known::MemoryFreeArray), Op::FreeArray),
+            (builtins.global(Known::MemoryMoveArray), Op::MoveArray),
         ]
         .into_iter()
         .find(|(global, _)| *global == Some(id))?;
@@ -416,8 +419,10 @@ impl Run<'_, '_> {
                 },
                 other => match call_of(other) {
                     Some((id, args))
-                        if (Some(id) == builtins.at_cell && args.len() == 4)
-                            || (Some(id) == builtins.at_offset && args.len() == 5) =>
+                        if (Some(id) == builtins.global(Known::MemoryAtCell)
+                            && args.len() == 4)
+                            || (Some(id) == builtins.global(Known::MemoryAtOffset)
+                                && args.len() == 5) =>
                     {
                         args[2].clone()
                     }
@@ -473,13 +478,13 @@ impl Run<'_, '_> {
                 _ => {}
             }
             if let Some((head, args)) = call_of(&current) {
-                if Some(head) == builtins.at_cell && args.len() == 4 {
+                if Some(head) == builtins.global(Known::MemoryAtCell) && args.len() == 4 {
                     let at = self.count_of(id, args[3].clone())?;
                     steps.push(Step::Element(at));
                     current = args[2].clone();
                     continue;
                 }
-                if Some(head) == builtins.at_offset && args.len() == 5 {
+                if Some(head) == builtins.global(Known::MemoryAtOffset) && args.len() == 5 {
                     let from = self.count_of(id, args[3].clone())?;
                     let count = self.count_of(id, args[4].clone())?;
                     steps.push(Step::Range(from, count));
@@ -642,13 +647,17 @@ impl Run<'_, '_> {
         let mut items = Vec::new();
         loop {
             match self.whnf(rest)? {
-                Value::Ctor(id, args) if Some(id) == builtins.cons && args.len() == 3 => {
+                Value::Ctor(id, args)
+                    if Some(id) == builtins.ctor(Known::PreludeListCtorCons) && args.len() == 3 =>
+                {
                     items.push(Content::Whole(
                         args.get(1).cloned().ok_or(CoreError::Malformed)?,
                     ));
                     rest = args.get(2).cloned().ok_or(CoreError::Malformed)?;
                 }
-                Value::Ctor(id, args) if Some(id) == builtins.nil && args.len() == 1 => {
+                Value::Ctor(id, args)
+                    if Some(id) == builtins.ctor(Known::PreludeListCtorNil) && args.len() == 1 =>
+                {
                     let elem = args.first().cloned().ok_or(CoreError::Malformed)?;
                     return Ok((elem, items));
                 }
@@ -925,7 +934,10 @@ impl Run<'_, '_> {
             let mut rest = value;
             loop {
                 match force(self.cx, rest)? {
-                    Value::Ctor(id, args) if Some(id) == builtins.cons && args.len() == 3 => {
+                    Value::Ctor(id, args)
+                        if Some(id) == builtins.ctor(Known::PreludeListCtorCons)
+                            && args.len() == 3 =>
+                    {
                         total = total.saturating_add(1);
                         let item = args.get(1).cloned().ok_or(CoreError::Malformed)?;
                         todo.push((elem.clone(), item));
@@ -1270,7 +1282,11 @@ impl Run<'_, '_> {
         let state = self.symbol()?.1;
         let made = self.result_field_type(id, args, std::slice::from_ref(&state), 1)?;
         let cell = vec![at, self.symbol()?.1, self.symbol()?.1];
-        let some = self.cx.signature().builtins().options[1];
+        let some = self
+            .cx
+            .signature()
+            .builtins()
+            .ctor(Known::PreludeOptionCtorSome);
         Ok(vec![state, self.made_of(made, some, cell)?])
     }
 
@@ -1290,7 +1306,11 @@ impl Run<'_, '_> {
         let state = self.symbol()?.1;
         let made = self.result_field_type(id, args, std::slice::from_ref(&state), 1)?;
         let cell = vec![at, self.symbol()?.1, self.symbol()?.1];
-        let some = self.cx.signature().builtins().options[1];
+        let some = self
+            .cx
+            .signature()
+            .builtins()
+            .ctor(Known::PreludeOptionCtorSome);
         Ok(vec![state, self.made_of(made, some, cell)?])
     }
 
@@ -1325,7 +1345,11 @@ impl Run<'_, '_> {
         let state = self.symbol()?.1;
         let made = self.result_field_type(id, args, std::slice::from_ref(&state), 1)?;
         let cell = vec![to, self.symbol()?.1, self.symbol()?.1];
-        let ok = self.cx.signature().builtins().results[0];
+        let ok = self
+            .cx
+            .signature()
+            .builtins()
+            .ctor(Known::PreludeResultCtorOk);
         Ok(vec![state, self.made_of(made, ok, cell)?])
     }
 
@@ -1382,7 +1406,10 @@ impl Run<'_, '_> {
     /// array is as a value (`lang.md` 2.10).
     pub(super) fn list_of(&mut self, elem: Value, items: Vec<Value>) -> Result<Value, Stop> {
         let builtins = *self.cx.signature().builtins();
-        let (Some(nil), Some(cons)) = (builtins.nil, builtins.cons) else {
+        let (Some(nil), Some(cons)) = (
+            builtins.ctor(Known::PreludeListCtorNil),
+            builtins.ctor(Known::PreludeListCtorCons),
+        ) else {
             return Err(Stop::Core(CoreError::Malformed));
         };
         let mut list = Value::Ctor(nil, Args::from(vec![elem.clone()]));

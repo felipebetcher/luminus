@@ -29,6 +29,11 @@ struct mixed {
     uint8_t tag;
 };
 
+struct wide {
+    uint64_t first;
+    uint64_t rows[5000];
+};
+
 // A variant with fields: one word for the tag, then the leaves of the
 // largest constructor.
 struct shape {
@@ -53,6 +58,11 @@ struct mixed lus_through(struct mixed m);
 uint64_t lus_seven(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e,
                    uint64_t f, struct pair last);
 void lus_nothing(void);
+uint64_t lus_wide_last(struct wide w);
+struct wide lus_wide_of(uint64_t n);
+struct pair lus_pair_flip(struct pair p);
+
+static struct wide wide;
 
 int main(void) {
     printf("add %llu\n", (unsigned long long)lus_add(40, 2));
@@ -93,6 +103,16 @@ int main(void) {
            (unsigned long long)lus_seven(1, 2, 3, 4, 5, 6, (struct pair){50, 8}));
 
     lus_nothing();
+
+    wide.first = 40;
+    wide.rows[4999] = 2;
+    printf("wide_last %llu\n", (unsigned long long)lus_wide_last(wide));
+    wide = lus_wide_of(7);
+    printf("wide_of %llu %llu\n", (unsigned long long)wide.first,
+           (unsigned long long)wide.rows[4999]);
+    struct pair flipped = lus_pair_flip((struct pair){3, 4});
+    printf("pair_flip %llu %llu\n", (unsigned long long)flipped.a,
+           (unsigned long long)flipped.b);
     // The alias is the very function. The addresses are read at run time,
     // since the compiler takes two names for two functions.
     void *volatile first = (void *)lus_add;

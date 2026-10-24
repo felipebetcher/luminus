@@ -35,6 +35,7 @@ use lus_core::eval::{Cx, eval, force, project};
 use lus_core::ids::{GlobalId, Ix, Lvl, Name, Origin, TelescopeId, TermId};
 use lus_core::level::LevelGraph;
 
+use lus_core::library::Known;
 use lus_core::objective::{Objective, objective};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::strict::decided_reads;
@@ -216,10 +217,10 @@ fn chain(run: &mut Run<'_>, proof: TermId) -> Core<TermId> {
     let builtins = *run.cx.signature().builtins();
     let head = run.cx.store().term(fun);
     if let (Some(Term::Global(id)), Ok(six)) = (head, <[TermId; 6]>::try_from(made.as_slice())) {
-        if Some(id) == builtins.cong {
+        if Some(id) == builtins.global(Known::PreludeCong) {
             return cong_in(run, id, six, origin);
         }
-        if Some(id) == builtins.cast {
+        if Some(id) == builtins.global(Known::PreludeCast) {
             return cast_in(run, id, six, origin);
         }
     }
@@ -236,7 +237,7 @@ fn cast_in(
     [ty, from, to, family, value, eq]: [TermId; 6],
     origin: Origin,
 ) -> Core<TermId> {
-    let with = run.cx.signature().builtins().cast_with;
+    let with = run.cx.signature().builtins().global(Known::PreludeCastWith);
     if let Some(with) = with
         && let Some(closed) = close(run, family, &[ty], origin)?
         && let [ty] = closed.types.as_slice()
@@ -263,7 +264,7 @@ fn cong_in(
     [from, into, function, a, b, eq]: [TermId; 6],
     origin: Origin,
 ) -> Core<TermId> {
-    let with = run.cx.signature().builtins().cong_with;
+    let with = run.cx.signature().builtins().global(Known::PreludeCongWith);
     if let Some(with) = with
         && let Some(closed) = close(run, function, &[from, into], origin)?
         && let [from, into] = closed.types.as_slice()
@@ -753,7 +754,11 @@ struct Rule {
 
 impl Rule {
     fn new(run: &Run<'_>) -> Core<Rule> {
-        let former = run.cx.signature().builtins().objective;
+        let former = run
+            .cx
+            .signature()
+            .builtins()
+            .global(Known::PreludeObjective);
         let mut known = Vec::new();
         for ty in run.scope.types.iter() {
             if is_fact_of(run.cx, former, ty, 0)? {

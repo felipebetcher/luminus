@@ -1809,7 +1809,10 @@ name the program cannot write, so that the hypothesis can mention it. A
 binding with a pattern (section 2.7) gets the same hypothesis. The
 hypothesis speaks of the value the scrutinee had: a write inside the
 branch, to the scrutinee or to a field of it, does not change what it
-says. A branch whose unification stopped has the index equations as its
+says. It is checked in the scope of the `match` with the fields of the
+branch, before the branch refines the scrutinee, so a binding it names
+there is the value the binding had. In the body it is read as every type
+there is, so a binding the branch refines is its constructor in it too. A branch whose unification stopped has the index equations as its
 hypotheses, and no `Eq(e, .C(fields))`: that one would equate values of two
 different types.
 
@@ -7252,6 +7255,11 @@ where the problem names what the fact speaks of in each token.
   every variable of the value, read through the definitions that unfold.
   The facts the checker states of a token, and the bindings it makes for
   itself, name nothing.
+- A goal that mentions no variable and that 3.1 decides with no
+  hypothesis, as the bound `Lt(2, 3)` of an index written out, reads no
+  pair: no fact of two tokens changes what it is. `Empty` mentions no
+  variable and reads every pair it names, since only a contradiction
+  decides it.
 - `apart` is read where the problem names the address of each access.
   `apart_ranges` is read where it names the start and the count of each
   range, or the array where both are numbers written out. `agree` is read
@@ -9393,32 +9401,41 @@ definition and every tracked function. After that:
   nothing writes. A type of two constructors or more one of whose
   constructors holds one is held whole the same way: its value is the
   address of a block that holds its tag and its fields as its layout says. A
-  `match` on it loads the tag from the start of the block, and a field is
-  read from the block, a held array where it lies. A type of several
+  `match` on it loads the tag from the start of the block, and a field its
+  branch names is read from the block, a held array where it lies; a field
+  the branch does not name is not read. A type of several
   constructors that needs no tag is held whole too, whatever its fields: no
   byte of it tells its constructor, so a value of it moves as its bytes
   alone, where it is stored, copied, passed or given back. Its block holds
   the fields of its constructor at offset 0 and no tag. A constructor value
   makes a new slot and stores its fields there, and a `match`, which takes
   the value apart only where its indices leave one constructor (rule 5 of
-  1.3), reads the fields of that one from the block. A record whose fields
-  together have more than 4096 leaves is held whole too: its value is the
-  address of a block laid out as its struct, the record value makes it by a
-  store of each field at its offset, and a field is read at its offset. A
-  type of several constructors whose constructors together hold more than
-  4096 scalars is held whole the same way: a variant in registers holds its
-  tag and every scalar of every constructor, a variant inside counted so
-  too, so such a variant has no place in registers. A
-  struct that C takes or gives back may hold any of these, and it crosses
-  as its bytes, laid out as above: the caller hands over the block of a
-  value held whole, or writes the value into a new slot of the frame, and C
-  gets a copy of those bytes. One that C gives back comes into a new slot
+  1.3), reads the fields of that one its branch names from the block. A
+  record whose fields together have more than 4096 leaves is held whole
+  too: its value is the address of a block laid out as its struct, the
+  record value makes it by a store of each field at its offset, and a field
+  is read at its offset, alone. A type of several constructors whose
+  constructors together hold more than 4096 scalars is held whole the same
+  way: a variant in registers holds its tag and every scalar of every
+  constructor, a variant inside counted so too, so such a variant has no
+  place in registers. A struct that C takes or gives back may hold any of
+  these, and it crosses as its bytes, laid out as above: the caller hands
+  over the block of a value held whole, or writes the value into a new
+  slot of the frame, and C gets a copy of those bytes. One that C gives back comes into a new slot
   of the frame, and a value held in memory inside it is its place there.
+  A `pub` function C calls reads such a struct in the block C hands over,
+  which nothing writes while the call runs, and a value held in memory
+  inside it is its place there. It writes one it gives back into the block
+  C passes for the result, as it writes into the slot of a caller of the
+  program.
   A copy of such a block is dropped where the two blocks can be one. A
   copy into a slot that nothing writes after it, from a block that nothing
   writes while the slot is read, makes the slot that block: a cell filled
   once and only read is the block it was filled from, and a read of it is
-  the cell. A copy that is the last use of a slot of the frame makes the
+  the cell. A copy into one field of such a slot, as the held array of a
+  record cell, makes that field the block the same way, where no other
+  address of the slot reaches the field: the rest of the slot stays. A
+  copy that is the last use of a slot of the frame makes the
   slot it fills that slot. A copy of a slot of the frame into the slot of
   the result, the only one given back there, makes the slot the caller's
   from the start: `[e; n]`, a record or the result of a call is made where
@@ -9840,7 +9857,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS1001 | retired | Was "a binding takes the name of a module". A module is a value, and a binding may hide one (section 2.9). |
 | LUS1002 | a path from a root reaches no file | The path, the name that was not found, and the directory that was looked in: "`std` has no `vec`". A path whose last name is a folder: "a path from a root ends in a file". A file that is there and cannot be read: the file and why. |
 | LUS1003 | modules form a cycle | The modules along the cycle. |
-| LUS1004 | unknown name | The name, where it was looked for, and up to three names that are close to it. `self` outside a function or a `loop`, and `Self` outside a `type`, are unknown there. So is a name of the prelude or of `machine.lus` that an operator or the fuel of a recursion stands for, when the run does not have it. |
+| LUS1004 | unknown name | The name, where it was looked for, and up to three names that are close to it. `self` outside a function or a `loop`, and `Self` outside a `type`, are unknown there. So is a name of the library that a form of the language stands for, when the run does not have it: the extern of an operator and the fuel of a recursion (the prelude and `machine.lus`), `Ref` of `memory.lus` for `.ref` and a write through an index, `List` of the prelude for a list or array literal, and `cast` of the prelude for a token found by a proof of its argument (section 4.6). The error names the form in a note. |
 | LUS1005 | a name is not pub | The name, its module, and where it is defined. A constructor that its type's module does not export, written where the type is expected: "`.Vec` is a constructor of `Vec` that `std.vec` does not export: build it with a function of `std.vec`". |
 | LUS1006 | a forward declaration has no definition | The name. |
 | LUS1007 | a name is defined twice | The name and the first definition. A name that one pattern binds twice: "give each variable its own name". |
@@ -9943,7 +9960,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `* Type` or `1 Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `0 Type`, held behind a `Ref` (section 2.2). Every run reports it, whether or not the program holds a value of the type. |
 | LUS6010 | an array crosses to C by value | The call and the `extern`: "pass its address, a `Ref(Array(..))`, or put the array in a record". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
-| LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
+| LUS9001 | retired | Was "this compiler cannot check this yet". The compiler checks every form of the language. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |

@@ -16,6 +16,7 @@ use lus_core::check::CheckInfo;
 use lus_core::ids::{
     Class, CtorId, GlobalId, Ix, LevelId, Mark, Origin, TelescopeId, TermId, TypeConId,
 };
+use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::store::{Evidence, Refutation};
 use lus_core::term::{
@@ -339,21 +340,21 @@ impl Fx {
         let acc = b.declare_ctor(acc_type, "acc", &[below], &[]);
 
         let builtins = b.signature.builtins_mut();
-        builtins.nat = Some(nat);
-        builtins.zero = Some(zero);
-        builtins.succ = Some(succ);
-        builtins.le = Some(le);
-        builtins.lt = Some(lt);
-        builtins.eq = Some(eq);
-        builtins.lex = Some(lex);
-        builtins.lex_first = Some(lex_first);
-        builtins.lex_second = Some(lex_second);
-        builtins.no_size = Some(no_size);
-        builtins.uninit = Some(uninit);
-        builtins.init = Some(init);
-        builtins.acc_type = Some(acc_type);
-        builtins.acc = Some(acc);
-        builtins.unit = Some(unit_ty);
+        builtins.set(Known::PreludeNat, Found::Type(nat));
+        builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
+        builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
+        builtins.set(Known::PreludeLe, Found::Type(le));
+        builtins.set(Known::PreludeLt, Found::Global(lt));
+        builtins.set(Known::PreludeEq, Found::Type(eq));
+        builtins.set(Known::PreludeLex, Found::Type(lex));
+        builtins.set(Known::PreludeLexCtorFirst, Found::Ctor(lex_first));
+        builtins.set(Known::PreludeLexCtorSecond, Found::Ctor(lex_second));
+        builtins.set(Known::PreludeNoSize, Found::Global(no_size));
+        builtins.set(Known::PreludeContentCtorUninit, Found::Ctor(uninit));
+        builtins.set(Known::PreludeContentCtorInit, Found::Ctor(init));
+        builtins.set(Known::PreludeAcc, Found::Type(acc_type));
+        builtins.set(Known::PreludeAccCtorAcc, Found::Ctor(acc));
+        builtins.set(Known::PreludeUnit, Found::Type(unit_ty));
 
         Fx {
             b,
@@ -500,7 +501,7 @@ impl Fx {
 
     /// `Eq(ty, a, b)`.
     pub fn eq_of(&mut self, ty: TermId, a: TermId, b: TermId) -> TermId {
-        let Some(eq) = self.b.signature.builtins().eq else {
+        let Some(eq) = self.b.signature.builtins().type_con(Known::PreludeEq) else {
             panic!("the fixture has Eq");
         };
         self.type_app(eq, &[ty, a, b])
@@ -821,7 +822,7 @@ pub fn with_eq(b: &mut Builder, term: TermId, scrutinee_ty: TermId) -> TermId {
     let Some(data) = b.store.match_data(id) else {
         panic!("the store does not hold that match");
     };
-    let Some(eq) = b.signature.builtins().eq else {
+    let Some(eq) = b.signature.builtins().type_con(Known::PreludeEq) else {
         panic!("with_eq needs Eq");
     };
     let origin = b.store.origin(term).unwrap_or(Origin::CHECKER);

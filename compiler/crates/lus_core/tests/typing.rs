@@ -19,6 +19,7 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
@@ -625,8 +626,12 @@ fn a_literal_has_the_type_it_carries_or_the_checker_knows() {
     let ref_ty = p.b.pi(&[pointee], sort);
     let ref_type =
         p.b.declare_global("Ref", ref_ty, None, Unfold::Transparent, GlobalKind::Extern);
-    p.b.signature.builtins_mut().str_type = Some(str_type);
-    p.b.signature.builtins_mut().ref_type = Some(ref_type);
+    p.b.signature
+        .builtins_mut()
+        .set(Known::EffectsStr, Found::Global(str_type));
+    p.b.signature
+        .builtins_mut()
+        .set(Known::MemoryRef, Found::Global(ref_type));
     let three = p.b.nat_lit(3);
     let word = p.b.u64_lit(7);
     let text = p.b.str_lit("hello");
@@ -1316,6 +1321,116 @@ fn the_branch_of_a_tuple_binds_every_field_and_tells_the_scrutinee() {
     run.leave(entered);
 }
 
+/// `b = f(x); y = b; match b { zero => 0; succ(k) with (h) => 0 }` under
+/// `[f, x]`: the branch `succ(k)` with the hypothesis `h` that `left` makes,
+/// under `[f, x, b, y, k]`. The run stands under `[f, x, b, y]`.
+fn on_a_binding(left: impl FnOnce(&mut WithEq) -> TermId) -> (Run, TermId, Lvl, Lvl) {
+    let mut w = with_eq();
+    let nat_ty = w.p.nat_ty;
+    let a = w.p.b.written(Written::None, "a", nat_ty);
+    let fun_ty = w.p.b.pi(&[a], nat_ty);
+    // Under [f, x]: `f` is index 1 and `x` index 0.
+    let f = w.p.b.var(1);
+    let x = w.p.b.var(0);
+    let call = w.p.b.app(f, &[x]);
+    // Under [f, x, b]: `b` is index 0.
+    let b_for_y = w.p.b.var(0);
+    // Under [f, x, b, y]: `b` is index 1.
+    let scrutinee = w.p.b.var(1);
+    let body = w.p.b.ctor(w.p.zero);
+    let term = w.p.b.match_on(
+        scrutinee,
+        w.p.nat,
+        nat_ty,
+        &[(w.p.zero, body), (w.p.succ, body)],
+    );
+    let left = left(&mut w);
+    // Under [f, x, b, y, k]: `k` is index 0.
+    let k = w.p.b.var(0);
+    let succ = w.p.b.ctor(w.p.succ);
+    let succ_k = w.p.b.app(succ, &[k]);
+    let h_ty = w.eq_of(nat_ty, left, succ_k);
+    let h = w.p.b.erased("h", h_ty);
+    let term = w.p.b.with_hypotheses(term, 1, &[h]);
+    let mut run = Run::of(w.p);
+    run.bind("f", fun_ty);
+    run.bind("x", nat_ty);
+    let ty = run.value(nat_ty);
+    let value = run.value(call);
+    let name = run.p.b.name("b");
+    run.scope.push(name);
+    let b = run.locals.push_defined(ty.clone(), value);
+    let value = run.value(b_for_y);
+    let name = run.p.b.name("y");
+    run.scope.push(name);
+    let y = run.locals.push_defined(ty, value);
+    (run, term, b, y)
+}
+
+/// Inside a branch the binding taken apart is not unfolded: it is the
+/// constructor of the branch, and so is every binding that read it, `y`
+/// here. Past the branch each is its value again (`lang.md` 2.6, 2.7). The
+/// hypothesis speaks of the value `b` had.
+#[test]
+fn a_binding_taken_apart_is_its_constructor_in_the_whole_branch() {
+    let (mut run, term, b, y) = on_a_binding(|w| {
+        // Under [f, x, b, y, k]: `f` is index 4 and `x` index 3.
+        let f = w.p.b.var(4);
+        let x = w.p.b.var(3);
+        w.p.b.app(f, &[x])
+    });
+    let entered = run.enter(term, 1, &["k", "h"]);
+    for level in [b, y] {
+        let used = run.at(level);
+        let inside = run.value(used);
+        assert_eq!(run.show_with(&inside, QuoteMode::Unfolded), "succ(k)");
+    }
+    run.leave(entered);
+    for level in [b, y] {
+        let used = run.at(level);
+        let after = run.value(used);
+        assert_eq!(run.show_with(&after, QuoteMode::Unfolded), "f(x)");
+    }
+}
+
+/// A hypothesis is checked before the branch refines the scrutinee, so one
+/// that names a binding names the value it had: `Eq(b, succ(k))` and
+/// `Eq(y, succ(k))`, with `y = b`, are both owed as `Eq(f(x), succ(k))`. In
+/// the body each is read as every type there is: through the refinement,
+/// `Eq(succ(k), succ(k))`, while one written on the value `f(x)` keeps it
+/// (`lang.md` 2.6).
+#[test]
+fn a_hypothesis_is_checked_before_the_refinement_and_read_through_it() {
+    // Under [f, x, b, y, k]: `f` is index 4, `x` index 3, `b` index 2 and
+    // `y` index 1.
+    for (index, read) in [
+        (None, "Eq(Nat, f(x), succ(k))"),
+        (Some(2), "Eq(Nat, succ(k), succ(k))"),
+        (Some(1), "Eq(Nat, succ(k), succ(k))"),
+    ] {
+        let (mut run, term, b, y) = on_a_binding(|w| match index {
+            Some(index) => w.p.b.var(index),
+            None => {
+                let f = w.p.b.var(4);
+                let x = w.p.b.var(3);
+                w.p.b.app(f, &[x])
+            }
+        });
+        let entered = run.enter(term, 1, &["k", "h"]);
+        let Some(&h) = entered.hypotheses.first() else {
+            panic!("the branch lost its hypothesis");
+        };
+        let h_use = run.at(h);
+        assert_eq!(run.type_text_under_defs(h_use), read);
+        for level in [b, y] {
+            let used = run.at(level);
+            let inside = run.value(used);
+            assert_eq!(run.show_with(&inside, QuoteMode::Unfolded), "succ(k)");
+        }
+        run.leave(entered);
+    }
+}
+
 #[test]
 fn a_match_on_something_with_no_constructors_is_malformed() {
     let mut p = Prelude::new(true);
@@ -1484,7 +1599,9 @@ fn with_eq() -> WithEq {
     let eq = p.b.declare_type("Eq", &[t_param, left], &[right]);
     let left_in_result = p.b.var(0);
     let refl = p.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
-    p.b.signature.builtins_mut().eq = Some(eq);
+    p.b.signature
+        .builtins_mut()
+        .set(Known::PreludeEq, Found::Type(eq));
     let word = p.b.declare_type_of("Word", &[], &[], Some(Class::Many));
     p.b.declare_ctor(word, "word", &[], &[]);
     WithEq { p, eq, refl, word }
@@ -1610,8 +1727,9 @@ fn a_solved_branch_owes_exactly_the_eq_of_its_constructor() {
         }),
         Err(CoreError::Malformed)
     );
-    // The name the branch refines on its left side: `n` is `succ(m)` there,
-    // so the two read the same.
+    // The constructor on its left side: the hypothesis is read before the
+    // branch refines `n`, so it owes `Eq(n, succ(m))`, and
+    // `Eq(succ(m), succ(m))` says nothing of `n` (`lang.md` 2.6).
     assert_eq!(
         succ_branch_opens(|w| {
             let nat_ty = w.p.nat_ty;
@@ -1622,7 +1740,7 @@ fn a_solved_branch_owes_exactly_the_eq_of_its_constructor() {
             let ty = w.eq_of(nat_ty, succ_m, succ_again);
             vec![w.p.b.erased("h", ty)]
         }),
-        Ok(())
+        Err(CoreError::Malformed)
     );
     // Another constructor on its right side.
     assert_eq!(
@@ -2254,10 +2372,14 @@ fn cells() -> Cells {
     let eq = m.b.declare_type("Eq", &[t_param, left], &[right]);
     let left_in_result = m.b.var(0);
     let _ = m.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
-    m.b.signature.builtins_mut().eq = Some(eq);
+    m.b.signature
+        .builtins_mut()
+        .set(Known::PreludeEq, Found::Type(eq));
     let unit = m.b.declare_type_of("Unit", &[], &[], Some(Class::Many));
     let _ = m.b.declare_ctor(unit, "unit", &[], &[]);
-    m.b.signature.builtins_mut().unit = Some(unit);
+    m.b.signature
+        .builtins_mut()
+        .set(Known::PreludeUnit, Found::Type(unit));
     Cells { m }
 }
 

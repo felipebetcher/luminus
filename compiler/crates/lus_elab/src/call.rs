@@ -10,6 +10,7 @@ use lus_core::check::order::Order;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::error::CoreError;
 use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId};
+use lus_core::library::Known;
 use lus_core::meta::MetaMode;
 use lus_core::term::{Binder, PiClass, Role, Term};
 use lus_core::value::{Closure, Env, Head, Value};
@@ -165,7 +166,8 @@ fn call(
     if let Some(Term::Global(global)) = ctx.cx().store().term(fun)
         && ctx.cx().signature().runs_in_checker(global)
     {
-        let makes_a_cell = ctx.cx().signature().builtins().static_cell == Some(global);
+        let makes_a_cell =
+            ctx.cx().signature().builtins().global(Known::MemoryStatic) == Some(global);
         if !makes_a_cell && crate::checker_call::stands_alone(ctx) {
             let name = callee_name(ctx, callee).unwrap_or_default();
             let expected = expected.cloned();
@@ -203,9 +205,14 @@ fn call(
         let name = callee_name(ctx, callee);
         return crate::some::former(ctx, origin, (fun, &closure), &written, name, expected);
     }
+    let global = match ctx.cx().store().term(fun) {
+        Some(Term::Global(global)) => Some(global),
+        _ => None,
+    };
     let call = Call {
         callee: Some(callee_kind),
         name: callee_name(ctx, callee),
+        global,
         inside: from_inside(ctx, callee, fun),
         one_entry: OneEntry::No,
         constructor: false,
@@ -278,7 +285,7 @@ fn orders_admitted(
     let Some(Term::Global(global)) = ctx.cx().store().term(fun) else {
         return Ok(());
     };
-    let instructions = ctx.cx().signature().builtins().instructions;
+    let instructions = ctx.cx().signature().builtins().globals(Known::INSTRUCTIONS);
     let Some(instruction) = instructions.iter().position(|one| *one == Some(global)) else {
         return Ok(());
     };
@@ -549,6 +556,9 @@ pub struct Call {
     pub callee: Option<Callee>,
     /// The name of what is called, for the messages.
     pub name: Option<String>,
+    /// What is called, when it is a declared name: whether a token given
+    /// to it comes back at its address is read off it.
+    pub global: Option<lus_core::ids::GlobalId>,
     /// True for a call from inside the definition's own body: through `self`,
     /// a label or a name of its cycle of forward declarations. A binder with
     /// a default it leaves out is asked of the checker (`lang.md` 2.3).
@@ -1092,7 +1102,7 @@ fn build_units(
     left_out: &[bool],
     origin: Origin,
 ) -> Elab<()> {
-    let Some(unit) = ctx.cx().signature().builtins().unit else {
+    let Some(unit) = ctx.cx().signature().builtins().type_con(Known::PreludeUnit) else {
         return Ok(());
     };
     let only = ctx
@@ -1198,7 +1208,7 @@ pub fn put_in_defaults(ctx: &mut Ctx, from: usize) -> Elab<()> {
 /// The binders left out whose type waited: each that is `Unit` now is
 /// `.Unit` (`lang.md` 2.3).
 pub fn settle_units(ctx: &mut Ctx) -> Elab<()> {
-    let Some(unit) = ctx.cx().signature().builtins().unit else {
+    let Some(unit) = ctx.cx().signature().builtins().type_con(Known::PreludeUnit) else {
         return Ok(());
     };
     let only = ctx
@@ -1278,6 +1288,9 @@ fn requests(
         ctx.push_request(crate::tokens::Request {
             name: ctx.text_of(binder.name),
             callee: call.name.clone(),
+            back: call
+                .global
+                .is_some_and(|global| crate::memory::gives_back_global(ctx, global)),
             ty,
             stands_for: stands_for.clone(),
             node: *node,
@@ -1419,7 +1432,7 @@ pub fn apply_named(
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let binders = Binders::of_function(&closure);
-    let given = apply_binders(ctx, &binders, entries, origin, name)?;
+    let given = apply_binders(ctx, &binders, entries, origin, (name, Some(global)))?;
     let fun = ctx.add(Term::Global(global), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&given.terms);
     let term = ctx.add(Term::App(fun, range), origin);
@@ -1455,7 +1468,7 @@ pub fn apply_binders(
     binders: &Binders,
     entries: &[(&str, Entry)],
     origin: Origin,
-    name: &str,
+    (name, global): (&str, Option<lus_core::ids::GlobalId>),
 ) -> Elab<Given> {
     let list = ctx
         .cx()
@@ -1466,6 +1479,7 @@ pub fn apply_binders(
     let call = Call {
         callee: Some(Callee::Runtime),
         name: Some(name.to_string()),
+        global,
         inside: false,
         one_entry: OneEntry::No,
         constructor: false,
@@ -2068,7 +2082,7 @@ fn source_of(ctx: &Ctx, expr: ExprId) -> Option<String> {
 /// piece of the fuel there (`lang.md` 2.3).
 fn left_out_slot(ctx: &Ctx, binder: &Binder, ty: &Value, inside: bool) -> Elab<LeftOut> {
     let name = ctx.text_of(binder.name);
-    let acc = ctx.cx().signature().builtins().acc_type;
+    let acc = ctx.cx().signature().builtins().type_con(Known::PreludeAcc);
     let fuel = inside
         && binder.default.is_some()
         && matches!(ctx.force(ty)?, Value::TypeCon(found, _) if Some(found) == acc);
@@ -2331,7 +2345,11 @@ fn note_class_checks(
 /// the checker's own term (`lang.md` 2.10). The head
 /// is read through what it stands for, so `Array = prelude.Array;` is `Array`.
 fn array_parts(ctx: &mut Ctx, fun: TermId, matched: &Matched) -> Option<(TermId, TermId)> {
-    let array = ctx.cx().signature().builtins().array?;
+    let array = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeArray)?;
     let head = ctx.eval(fun).and_then(|head| ctx.force(&head)).ok()?;
     match head {
         Value::Rigid(Head::Global(id), ref spine) if id == array && spine.is_empty() => {}
@@ -2469,7 +2487,13 @@ fn given_by(
     if binder.role == Role::Found
         && let Some(name) = &call.name
     {
-        ctx.token_uses_went_to(used, name);
+        let by = crate::ctx::By {
+            text: name.clone(),
+            back: call
+                .global
+                .is_some_and(|global| crate::memory::gives_back_global(ctx, global)),
+        };
+        ctx.token_uses_went_to(used, &by);
     }
     Ok(value)
 }

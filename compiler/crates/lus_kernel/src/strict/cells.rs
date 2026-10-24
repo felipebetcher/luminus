@@ -9,6 +9,7 @@
 //! in a cell is taken apart into its fields where a field is written.
 
 use lus_core::ids::{GlobalId, Lvl, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::term::{Form, Range, Term};
 
 use super::{Control, Frame, Kind, Machine, Next, Stuck, address, discard};
@@ -46,14 +47,18 @@ fn list_items(kernel: &Kernel, value: &Value) -> Option<Vec<Value>> {
     let mut rest = value.clone();
     loop {
         let next = match rest.kind() {
-            ValueKind::Ctor(ctor, args) if Some(*ctor) == builtins.cons => {
+            ValueKind::Ctor(ctor, args)
+                if Some(*ctor) == builtins.ctor(Known::PreludeListCtorCons) =>
+            {
                 let [_, item, tail] = args.as_slice() else {
                     return None;
                 };
                 items.push(item.clone());
                 tail.clone()
             }
-            ValueKind::Ctor(ctor, _) if Some(*ctor) == builtins.nil => return Some(items),
+            ValueKind::Ctor(ctor, _) if Some(*ctor) == builtins.ctor(Known::PreludeListCtorNil) => {
+                return Some(items);
+            }
             _ => return None,
         };
         rest = next;
@@ -123,7 +128,12 @@ impl Machine<'_, '_, '_> {
 
     /// The empty list of elements of type `elem`.
     pub(super) fn nil(&self, elem: &Value, at: Origin) -> Result<Value, Refusal> {
-        match self.kernel.signature.builtins().nil {
+        match self
+            .kernel
+            .signature
+            .builtins()
+            .ctor(Known::PreludeListCtorNil)
+        {
             Some(nil) => Ok(Value::new(ValueKind::Ctor(nil, few![elem.clone()]))),
             None => Err(self.malformed(at)),
         }
@@ -137,7 +147,12 @@ impl Machine<'_, '_, '_> {
         list: Value,
         at: Origin,
     ) -> Result<Value, Refusal> {
-        match self.kernel.signature.builtins().cons {
+        match self
+            .kernel
+            .signature
+            .builtins()
+            .ctor(Known::PreludeListCtorCons)
+        {
             Some(cons) => Ok(Value::new(ValueKind::Ctor(
                 cons,
                 few![elem.clone(), item, list],
@@ -264,7 +279,10 @@ impl Machine<'_, '_, '_> {
         };
         let nested = self.element(&elem)?.is_some();
         let builtins = self.kernel.signature.builtins();
-        let (nil, cons) = (builtins.nil, builtins.cons);
+        let (nil, cons) = (
+            builtins.ctor(Known::PreludeListCtorNil),
+            builtins.ctor(Known::PreludeListCtorCons),
+        );
         let mut cells = Vec::new();
         let mut rest = value.clone();
         loop {
@@ -512,21 +530,21 @@ impl Machine<'_, '_, '_> {
     fn shape(&self, id: GlobalId) -> Option<Shape> {
         let builtins = self.kernel.signature.builtins();
         let id = Some(id);
-        let shape = if id == builtins.read {
+        let shape = if id == builtins.global(Known::MemoryRead) {
             Shape::read(0, 1, false)
-        } else if id == builtins.move_out {
+        } else if id == builtins.global(Known::MemoryMoveOut) {
             Shape::read(0, 1, true)
-        } else if id == builtins.write {
+        } else if id == builtins.global(Known::MemoryWrite) {
             Shape::write(0, 1, 3)
-        } else if id == builtins.set {
+        } else if id == builtins.global(Known::MemorySet) {
             Shape::write(0, 1, 4)
-        } else if id == builtins.read_at {
+        } else if id == builtins.global(Known::MemoryReadAt) {
             Shape::read(0, 2, false).at_index(1, 5)
-        } else if id == builtins.move_out_at {
+        } else if id == builtins.global(Known::MemoryMoveOutAt) {
             Shape::read(0, 2, true).at_index(1, 4)
-        } else if id == builtins.write_at {
+        } else if id == builtins.global(Known::MemoryWriteAt) {
             Shape::write(0, 2, 8).at_index(1, 4)
-        } else if id == builtins.set_at {
+        } else if id == builtins.global(Known::MemorySetAt) {
             Shape::write(0, 2, 7).at_index(1, 4)
         } else {
             return None;
@@ -647,8 +665,8 @@ impl Machine<'_, '_, '_> {
             ValueKind::Integer(_, number) => Some(*number),
             _ => None,
         };
-        if id == builtins.index || id == builtins.slice {
-            let sliced = id == builtins.slice;
+        if id == builtins.global(Known::MemoryIndex) || id == builtins.global(Known::MemorySlice) {
+            let sliced = id == builtins.global(Known::MemorySlice);
             if args.len() != if sliced { 6 } else { 5 } {
                 return Err(self.kernel.refuse(at, Why::Arity));
             }
@@ -688,7 +706,7 @@ impl Machine<'_, '_, '_> {
                 ValueKind::Tuple(few![place, same]),
             )))));
         }
-        if id == builtins.alloca {
+        if id == builtins.global(Known::MemoryAlloca) {
             if args.len() != 2 {
                 return Err(self.kernel.refuse(at, Why::Arity));
             }
@@ -713,7 +731,7 @@ impl Machine<'_, '_, '_> {
                 ValueKind::Tuple(few![place, access]),
             )))));
         }
-        if id == builtins.move_array {
+        if id == builtins.global(Known::MemoryMoveArray) {
             if args.len() != 9 {
                 return Err(self.kernel.refuse(at, Why::Arity));
             }
@@ -768,8 +786,14 @@ impl Machine<'_, '_, '_> {
     ) -> Result<Option<Next>, Refusal> {
         let builtins = *self.kernel.signature.builtins();
         let (made, id) = match sliced {
-            true => (builtins.at_offset, builtins.slice),
-            false => (builtins.at_cell, builtins.index),
+            true => (
+                builtins.global(Known::MemoryAtOffset),
+                builtins.global(Known::MemorySlice),
+            ),
+            false => (
+                builtins.global(Known::MemoryAtCell),
+                builtins.global(Known::MemoryIndex),
+            ),
         };
         let (Some(made), Some(id)) = (made, id) else {
             return Ok(Some(Next::Stuck(Stuck::Other)));
@@ -816,7 +840,10 @@ impl Machine<'_, '_, '_> {
     /// for the address `place` of a cell of type `ty`.
     fn cell_equation(&mut self, ty: &Value, place: &Value) -> Result<Option<Value>, Refusal> {
         let builtins = *self.kernel.signature.builtins();
-        let (Some(reference), Some(eq)) = (builtins.ref_type, builtins.eq) else {
+        let (Some(reference), Some(eq)) = (
+            builtins.global(Known::MemoryRef),
+            builtins.type_con(Known::PreludeEq),
+        ) else {
             return Ok(None);
         };
         let reference = Value::new(ValueKind::Global(
@@ -948,7 +975,7 @@ impl Machine<'_, '_, '_> {
             let shell = eval::binder_type(kernel, telescope, first, &[])?;
             eval::whnf(kernel, &shell)
         })?;
-        let shell_id = self.kernel.signature.builtins().shell;
+        let shell_id = self.kernel.signature.builtins().global(Known::MemoryShell);
         let (record, place) = match shell_ty.kind() {
             ValueKind::Global(id, spine) if Some(*id) == shell_id => match spine.as_slice() {
                 [Elim::App(args)] if args.len() >= 2 => (args[0].clone(), args[1].clone()),

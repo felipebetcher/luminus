@@ -21,6 +21,7 @@
 
 use lus_core::ids::{CtorId, GlobalId};
 use lus_core::integer::{IntegerType, Operation, Sign, Width};
+use lus_core::library::Known;
 use num_bigint::{BigInt, BigUint};
 
 use crate::eval::{self, whnf};
@@ -96,8 +97,11 @@ pub fn number(ty: IntegerType, bits: u64) -> BigInt {
 pub fn int_value(kernel: &Kernel, number: &BigInt) -> Option<Value> {
     let builtins = kernel.signature.builtins();
     let (ctor, field) = match number.to_biguint() {
-        Some(value) => (builtins.non_neg?, value),
-        None => (builtins.neg?, number.magnitude() - 1u32),
+        Some(value) => (builtins.ctor(Known::PreludeIntCtorNonNeg)?, value),
+        None => (
+            builtins.ctor(Known::PreludeIntCtorNeg)?,
+            number.magnitude() - 1u32,
+        ),
     };
     let field = Value::new(ValueKind::Nat(field));
     Some(Value::new(ValueKind::Ctor(ctor, few![field])))
@@ -145,7 +149,7 @@ fn plain_ctor(kernel: &mut Kernel, value: &Value, count: usize) -> Result<Option
 
 /// The width `value` computes to, when it is a constructor of `Width`.
 pub fn width_of(kernel: &mut Kernel, value: &Value) -> Result<Option<Width>, Refusal> {
-    let widths = kernel.signature.builtins().widths;
+    let widths = kernel.signature.builtins().ctors(Known::WIDTHS);
     let value = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args) = value.kind() else {
         return Ok(None);
@@ -171,8 +175,8 @@ fn keys_of(
 ) -> Result<bool, Refusal> {
     let builtins = *kernel.signature.builtins();
     let wanted_sign = match ty.sign {
-        Sign::Unsigned => builtins.unsigned,
-        Sign::Signed => builtins.signed,
+        Sign::Unsigned => builtins.ctor(Known::MachineSignCtorUnsigned),
+        Sign::Signed => builtins.ctor(Known::MachineSignCtorSigned),
     };
     let sign = whnf(kernel, sign)?;
     let signed = matches!(
@@ -485,8 +489,8 @@ pub fn sign_of(kernel: &mut Kernel, value: &Value) -> Result<Option<Sign>, Refus
     };
     Ok(match Some(*id) {
         _ if !args.is_empty() => None,
-        id if id == builtins.unsigned => Some(Sign::Unsigned),
-        id if id == builtins.signed => Some(Sign::Signed),
+        id if id == builtins.ctor(Known::MachineSignCtorUnsigned) => Some(Sign::Unsigned),
+        id if id == builtins.ctor(Known::MachineSignCtorSigned) => Some(Sign::Signed),
         _ => None,
     })
 }

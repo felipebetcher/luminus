@@ -68,12 +68,12 @@ fn arith() -> Arith {
     let not = fx.define("Not", not_ty, not_value, true);
     let fx_empty = fx.empty;
     let builtins = fx.b.signature.builtins_mut();
-    builtins.add = Some(add);
-    builtins.sub = Some(sub);
-    builtins.half = Some(half);
-    builtins.nat_of = Some(nat_of);
-    builtins.not = Some(not);
-    builtins.empty = Some(fx_empty);
+    builtins.set(Known::PreludeAdd, Found::Global(add));
+    builtins.set(Known::PreludeSub, Found::Global(sub));
+    builtins.set(Known::PreludeHalf, Found::Global(half));
+    builtins.set(Known::MachineNat, Found::Global(nat_of));
+    builtins.set(Known::PreludeNot, Found::Global(not));
+    builtins.set(Known::PreludeEmpty, Found::Type(fx_empty));
     Arith {
         fx,
         add,
@@ -444,7 +444,7 @@ fn an_equality_of_two_u64_states_no_fact() {
     // problem is the negated goal `nat(x) - nat(y) != 0` and the two bounds,
     // and nothing ends it.
     let mut ar = arith();
-    let Some(eq) = ar.fx.b.signature.builtins().eq else {
+    let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEq) else {
         panic!("the fixture has Eq");
     };
     let u64 = ar.fx.u64_ty();
@@ -468,7 +468,7 @@ fn an_equality_of_two_u64_states_no_fact() {
     // `nat(x) - nat(y) >= 0` and `nat(y) - nat(x) >= 0`, and they pin the
     // difference to zero.
     let mut ar = arith();
-    let Some(eq) = ar.fx.b.signature.builtins().eq else {
+    let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEq) else {
         panic!("the fixture has Eq");
     };
     let u64 = ar.fx.u64_ty();
@@ -522,9 +522,11 @@ fn the_bound_of_a_machine_number_comes_after_every_other_fact() {
 /// the four, and that width.
 fn widths(ar: &mut Arith, number: usize) -> (TermId, TermId) {
     let builtins = *ar.fx.b.signature.builtins();
-    let (Some(integer), Some(unsigned), Some(width)) =
-        (builtins.integer, builtins.unsigned, builtins.widths[number])
-    else {
+    let (Some(integer), Some(unsigned), Some(width)) = (
+        builtins.global(Known::MachineInteger),
+        builtins.ctor(Known::MachineSignCtorUnsigned),
+        builtins.ctors(Known::WIDTHS)[number],
+    ) else {
         panic!("the fixture has the integers");
     };
     let unsigned = ar.fx.ctor(unsigned);
@@ -592,7 +594,9 @@ fn nat_op(ar: &mut Arith, number: usize, a: TermId, b: TermId) -> TermId {
     let by = fx.b.match_on(on, ops, nat, &branches);
     let body = fx.b.lam(&[op, x, y], by);
     let function = fx.b.define("nat_op", ty, body);
-    fx.b.signature.builtins_mut().nat_op = Some(function);
+    fx.b.signature
+        .builtins_mut()
+        .set(Known::MachineNatOp, Found::Global(function));
     let op = fx.ctor(all[number]);
     fx.call(function, &[op, a, b])
 }
@@ -662,7 +666,7 @@ fn an_equation_states_its_left_side_minus_its_right_first() {
     // `a - b - 1 >= 0`. Facts 1 and 2 sum to `-1 >= 0`; facts 0 and 2 do not.
     fn lemma_with(parts: &[FactRef]) -> (Arith, GlobalId) {
         let mut ar = arith();
-        let Some(eq) = ar.fx.b.signature.builtins().eq else {
+        let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEq) else {
             panic!("the fixture has Eq");
         };
         let nat = ar.fx.nat_ty();
@@ -800,7 +804,7 @@ fn eq_of(ar: &mut Arith, m: u64, n: u64) -> TermId {
     let fx = &mut ar.fx;
     let nat = fx.nat_ty();
     let (m, n) = (fx.lit(m), fx.lit(n));
-    let Some(eq) = fx.b.signature.builtins().eq else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
         panic!("the fixture declares `Eq`");
     };
     fx.type_app(eq, &[nat, m, n])
@@ -1589,7 +1593,9 @@ fn tokens() -> Tokens {
     let signature = &mut ar.fx.b.signature;
     signature.set_known(Known::InvariantStake, Found::Global(stake));
     signature.set_known(Known::MemoryAccess, Found::Global(access));
-    signature.builtins_mut().objective = Some(objective);
+    signature
+        .builtins_mut()
+        .set(Known::PreludeObjective, Found::Global(objective));
     Tokens {
         ar,
         objective,
@@ -1713,8 +1719,8 @@ fn masks() -> Masks {
         .fx
         .declare("Mask", mask_ty, None, GlobalKind::Extern, true);
     let builtins = ar.fx.b.signature.builtins_mut();
-    builtins.depth = Some(depth);
-    builtins.mask = Some(mask);
+    builtins.set(Known::PreludeDepth, Found::Global(depth));
+    builtins.set(Known::InvariantMask, Found::Global(mask));
     Masks {
         ar,
         depth,

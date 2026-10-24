@@ -15,6 +15,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::term::{DecidedData, Range, Term};
 use lus_core::testing::Builder;
 use lus_core::value::Value;
@@ -198,13 +199,13 @@ impl Fixture {
 
         {
             let builtins = b.signature.builtins_mut();
-            builtins.nat = Some(nat_con);
-            builtins.zero = Some(zero);
-            builtins.succ = Some(succ);
-            builtins.eq = Some(eq);
-            builtins.sym = Some(sym);
-            builtins.trans = Some(trans);
-            builtins.cong = Some(cong);
+            builtins.set(Known::PreludeNat, Found::Type(nat_con));
+            builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
+            builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
+            builtins.set(Known::PreludeEq, Found::Type(eq));
+            builtins.set(Known::PreludeSym, Found::Global(sym));
+            builtins.set(Known::PreludeTrans, Found::Global(trans));
+            builtins.set(Known::PreludeCong, Found::Global(cong));
         }
 
         let levels = b.level_graph();
@@ -1277,13 +1278,28 @@ fn calls(fixture: &Fixture, term: TermId, global: GlobalId) -> bool {
 }
 
 fn sym_of(fixture: &Fixture) -> GlobalId {
-    fixture.cx.signature().builtins().sym.expect("`sym`")
+    fixture
+        .cx
+        .signature()
+        .builtins()
+        .global(Known::PreludeSym)
+        .expect("`sym`")
 }
 
 fn trans_of(fixture: &Fixture) -> GlobalId {
-    fixture.cx.signature().builtins().trans.expect("`trans`")
+    fixture
+        .cx
+        .signature()
+        .builtins()
+        .global(Known::PreludeTrans)
+        .expect("`trans`")
 }
 
 fn cong_of(fixture: &Fixture) -> GlobalId {
-    fixture.cx.signature().builtins().cong.expect("`cong`")
+    fixture
+        .cx
+        .signature()
+        .builtins()
+        .global(Known::PreludeCong)
+        .expect("`cong`")
 }

@@ -17,6 +17,7 @@ use lus_core::eval::{Cx, SavedDefs, close_body, eval, force};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TypeConId};
 use lus_core::ids::{LevelId, MetaId, Name, TelescopeId, TermId};
 use lus_core::level::{LevelGraph, LevelMark};
+use lus_core::library::Known;
 use lus_core::meta::{MetaMark, MetaMode};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{GlobalDecl, GlobalKind, SignatureMark};
@@ -382,7 +383,25 @@ pub struct TokenUse {
     /// Where the use stands.
     pub at: Loc,
     /// What took it, when a call or a constructor did.
-    pub by: Option<String>,
+    pub by: Option<By>,
+}
+
+/// What took a token: the name a message gives it, and whether the use
+/// gives the token back at its address, as a read, a write and a move of
+/// the checker do (`lang.md` 2.10 and 4.6). Such a use is not where the
+/// token went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct By {
+    /// The name a message gives what took the token.
+    pub text: String,
+    /// Whether the token comes back at its address.
+    pub back: bool,
+}
+
+impl std::fmt::Display for By {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
 }
 
 impl TokenUse {
@@ -2015,10 +2034,10 @@ impl<'s> Ctx<'s> {
 
     /// Says who took the tokens used since `from`: the call or the
     /// constructor whose binder they were written for.
-    pub fn token_uses_went_to(&mut self, from: usize, by: &str) {
+    pub fn token_uses_went_to(&mut self, from: usize, by: &By) {
         for used in self.token_uses.iter_mut().skip(from) {
             if used.by.is_none() {
-                used.by = Some(by.to_string());
+                used.by = Some(by.clone());
             }
         }
     }
@@ -2727,7 +2746,7 @@ impl<'s> Ctx<'s> {
         };
         // A function type to `Empty` is a `Not`, written or under a name:
         // its `P` is read where the goal stands (`lang.md` 3.1).
-        let empty = self.cx.signature().builtins().empty;
+        let empty = self.cx.signature().builtins().type_con(Known::PreludeEmpty);
         if matches!(self.force(&result)?, Value::TypeCon(id, _) if Some(id) == empty) {
             self.truncate_locals(here);
             return Ok(None);

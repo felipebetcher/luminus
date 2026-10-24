@@ -30,6 +30,8 @@
 //! is read from the block, a held array where it lies. So is one that needs
 //! no tag, whose block holds the fields of its constructor at offset 0 and
 //! nothing else: no byte tells the constructor, which only an index does.
+//! A field of a value held whole that is `[e; n]` is filled where it lies
+//! in the block, by the loop or `memset` of a write.
 //!
 //! **Erased memory.** A content and a fact have class `0`, so no runtime
 //! position holds one, and they lower to nothing.
@@ -41,6 +43,7 @@ use lus_core::error::MAX_DEPTH;
 use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{FormId, Lvl, Origin, TermId};
 use lus_core::integer::Width;
+use lus_core::library::Known;
 use lus_core::term::{Binder, Form, Term};
 use lus_core::value::{Elim, Env, Head, Value};
 
@@ -106,6 +109,92 @@ impl Repeat {
     /// True when the write of it is `memset`.
     pub(super) fn is_bytes(&self) -> bool {
         self.byte.is_some()
+    }
+
+    /// How many leaves its value has: those of `e`, `n` times.
+    pub(super) fn len(&self) -> u64 {
+        u64::try_from(self.item.len())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(self.times)
+    }
+}
+
+/// A field of a value held whole in memory, lowered (`lang.md` 5).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum Part {
+    /// Its leaves.
+    Leaves(Vec<ValueId>),
+    /// `[e; n]` of at least one leaf and no more than a value lists, filled
+    /// where the field lies in the block by the loop or `memset` of a write.
+    Repeat(Repeat),
+}
+
+impl Part {
+    /// How many leaves the field has.
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Part::Leaves(leaves) => leaves.len(),
+            Part::Repeat(repeat) => usize::try_from(repeat.len()).unwrap_or(usize::MAX),
+        }
+    }
+}
+
+/// The leaves of each field in order, as a value lists them.
+pub(super) fn flat(parts: Vec<Part>, origin: Origin) -> Result<Vec<ValueId>, LowerError> {
+    let mut out = Vec::new();
+    for part in parts {
+        match part {
+            Part::Leaves(leaves) => out.extend(leaves),
+            Part::Repeat(repeat) => out.extend(
+                repeat
+                    .leaves()
+                    .ok_or_else(|| internal(origin, "a field of more leaves than a value lists"))?,
+            ),
+        }
+    }
+    Ok(out)
+}
+
+/// Where the leaves of a value held whole lie in its block (`lang.md` 5).
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Block<'a> {
+    /// A record laid out as this struct: the path of each leaf of its
+    /// fields from the start of the block.
+    Record(LayoutId, &'a LeafPaths),
+    /// A constructor of a type of several: the place of each leaf in bytes
+    /// from the start of the block, its scalar and the layout of what a held
+    /// leaf is the address of; and whether a leaf may lie below its own
+    /// alignment.
+    Ctor(&'a [(u64, Ty, Option<Lay>)], bool),
+}
+
+impl Block<'_> {
+    /// How many leaves the block holds.
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Block::Record(_, paths) => paths.len(),
+            Block::Ctor(places, _) => places.len(),
+        }
+    }
+}
+
+/// What a `match` takes apart: the leaves of the fields, or the block of a
+/// value held whole, where they lie (`lang.md` 5).
+#[derive(Clone, Debug)]
+pub(super) enum Fields<'a> {
+    /// The leaves of every field, in order.
+    Leaves(Vec<ValueId>),
+    /// The block at this address, laid out so.
+    InBlock(ValueId, Block<'a>),
+}
+
+impl Fields<'_> {
+    /// How many leaves the fields have together.
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Fields::Leaves(leaves) => leaves.len(),
+            Fields::InBlock(_, block) => block.len(),
+        }
     }
 }
 
@@ -503,7 +592,11 @@ impl Lowering<'_> {
     /// Whether a term is `.Uninit`, the content of an empty cell.
     fn is_uninit(&self, term: TermId) -> bool {
         let store = self.cx.store();
-        let uninit = self.cx.signature().builtins().uninit;
+        let uninit = self
+            .cx
+            .signature()
+            .builtins()
+            .ctor(Known::PreludeContentCtorUninit);
         let head = match store.term(term) {
             Some(Term::App(head, _)) => store.term(head),
             other => other,
@@ -694,6 +787,104 @@ impl Lowering<'_> {
         Ok(slot)
     }
 
+    /// Writes the fields of a value held whole into its block at `base`:
+    /// the leaves of each where the block lays them, a held array copied
+    /// in, and `[e; n]` filled where its field lies by the loop or `memset`
+    /// of a write (`lang.md` 5).
+    pub(super) fn write_parts(
+        &mut self,
+        w: &mut Walk<'_>,
+        base: ValueId,
+        block: Block<'_>,
+        parts: &[Part],
+        origin: Origin,
+    ) -> Result<(), LowerError> {
+        let total = parts
+            .iter()
+            .map(Part::len)
+            .fold(0usize, usize::saturating_add);
+        if total != block.len() {
+            return Err(internal(
+                origin,
+                "a value held whole given other leaves than its block holds",
+            ));
+        }
+        let mut start = 0usize;
+        for part in parts {
+            match part {
+                Part::Leaves(leaves) => self.store_leaves(w, base, block, start, leaves, origin)?,
+                Part::Repeat(repeat) => match field_at(w, base, block, start, origin)? {
+                    Some(at) => {
+                        let fill =
+                            self.externs
+                                .fill(w.leaves, origin, self.current, repeat.is_bytes())?;
+                        self.fill(w, at, repeat, fill, origin)?;
+                    }
+                    // Where a loop may not store, at a leaf that may lie
+                    // below its alignment, each leaf is stored as such.
+                    None => {
+                        let leaves = repeat.leaves().ok_or_else(|| {
+                            internal(origin, "a field of more leaves than a value lists")
+                        })?;
+                        self.store_leaves(w, base, block, start, &leaves, origin)?;
+                    }
+                },
+            }
+            start = start.saturating_add(part.len());
+        }
+        Ok(())
+    }
+
+    /// Stores leaves of a value held whole into its block at `base`, the
+    /// first at the place of its leaf `start`.
+    fn store_leaves(
+        &mut self,
+        w: &mut Walk<'_>,
+        base: ValueId,
+        block: Block<'_>,
+        start: usize,
+        leaves: &[ValueId],
+        origin: Origin,
+    ) -> Result<(), LowerError> {
+        let past = || internal(origin, "a field past the leaves of its block");
+        let end = start.saturating_add(leaves.len());
+        match block {
+            Block::Record(_, paths) => {
+                store_all(
+                    w,
+                    base,
+                    paths.get(start..end).ok_or_else(past)?,
+                    leaves,
+                    origin,
+                )?;
+            }
+            Block::Ctor(places, loose) => {
+                let places = places.get(start..end).ok_or_else(past)?;
+                for ((offset, _, held), value) in places.iter().zip(leaves) {
+                    let at = at_byte(w, base, *offset, origin)?;
+                    match held {
+                        Some(lay) => {
+                            self.ready_memcpy(w, origin)?;
+                            copy_held(w, at, *value, lay, origin)?;
+                        }
+                        None => {
+                            w.op(
+                                Op::Store {
+                                    to: at,
+                                    value: *value,
+                                    volatile: false,
+                                    unaligned: loose,
+                                },
+                                origin,
+                            )?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// `[a, b]` of more leaves than a value lists, as a value: a new slot of
     /// the frame with each element stored in its cell, whose address is the
     /// value (`lang.md` 5).
@@ -830,7 +1021,7 @@ fn ref_pointee(cx: &Cx, forced: &Value) -> Option<Value> {
     let [Elim::App(args)] = spine.as_slice() else {
         return None;
     };
-    if cx.signature().builtins().ref_type != Some(*id) {
+    if cx.signature().builtins().global(Known::MemoryRef) != Some(*id) {
         return None;
     }
     args.first().cloned()
@@ -1331,7 +1522,7 @@ pub(super) fn at_byte(
 pub(super) fn read_in_place(
     w: &mut Walk<'_>,
     base: ValueId,
-    paths: &LeafPaths,
+    paths: &[(Vec<Access>, Ty)],
     origin: Origin,
 ) -> Result<Vec<ValueId>, LowerError> {
     let mut out = Vec::with_capacity(paths.len());
@@ -1355,6 +1546,51 @@ pub(super) fn read_in_place(
         )?);
     }
     Ok(out)
+}
+
+/// Reads `len` leaves of a value held whole from its block at `base`, the
+/// first the leaf `start`: a load of each, and for a held array or type its
+/// address in the block, since nothing writes the block after it is made
+/// (`lang.md` 5).
+pub(super) fn read_leaves(
+    w: &mut Walk<'_>,
+    base: ValueId,
+    block: Block<'_>,
+    start: usize,
+    len: usize,
+    origin: Origin,
+) -> Result<Vec<ValueId>, LowerError> {
+    let past = || internal(origin, "a field past the leaves of its block");
+    let end = start.saturating_add(len);
+    match block {
+        Block::Record(_, paths) => {
+            read_in_place(w, base, paths.get(start..end).ok_or_else(past)?, origin)
+        }
+        Block::Ctor(places, loose) => {
+            let places = places.get(start..end).ok_or_else(past)?;
+            let mut out = Vec::with_capacity(places.len());
+            for (offset, ty, held) in places {
+                let at = at_byte(w, base, *offset, origin)?;
+                if held.is_some() {
+                    out.push(at);
+                    continue;
+                }
+                out.push(one_of(
+                    w.one(
+                        Op::Load {
+                            from: at,
+                            ty: *ty,
+                            volatile: false,
+                            unaligned: loose,
+                        },
+                        origin,
+                    )?,
+                    origin,
+                )?);
+            }
+            Ok(out)
+        }
+    }
 }
 
 /// The scalar of every leaf of what a place of this layout holds, in order,
@@ -1409,7 +1645,7 @@ fn every_leaf_into(
 pub(super) fn store_all(
     w: &mut Walk<'_>,
     base: ValueId,
-    paths: &LeafPaths,
+    paths: &[(Vec<Access>, Ty)],
     leaves: &[ValueId],
     origin: Origin,
 ) -> Result<(), LowerError> {
@@ -1436,6 +1672,42 @@ pub(super) fn store_all(
         )?;
     }
     Ok(())
+}
+
+/// The address of the field of an array whose first leaf is the leaf
+/// `start` of the block at `base`, where a loop of `[e; n]` fills it; `None`
+/// where a leaf may lie below its alignment, which such a loop does not
+/// store at.
+fn field_at(
+    w: &mut Walk<'_>,
+    base: ValueId,
+    block: Block<'_>,
+    start: usize,
+    origin: Origin,
+) -> Result<Option<ValueId>, LowerError> {
+    match block {
+        Block::Record(id, paths) => match paths.get(start).map(|(path, _)| path.as_slice()) {
+            Some([Access::Field(of, field), Access::Elem(..), ..]) if *of == id => {
+                let at = w.one(
+                    Op::FieldAddr {
+                        base,
+                        of: id,
+                        field: *field,
+                    },
+                    origin,
+                )?;
+                one_of(at, origin).map(Some)
+            }
+            _ => Ok(None),
+        },
+        Block::Ctor(_, true) => Ok(None),
+        Block::Ctor(places, false) => {
+            let (offset, _, _) = places
+                .get(start)
+                .ok_or_else(|| internal(origin, "a field past the leaves of its block"))?;
+            at_byte(w, base, *offset, origin).map(Some)
+        }
+    }
 }
 
 /// Opens `from`, a block of no parameters, and goes on from it to `to`.

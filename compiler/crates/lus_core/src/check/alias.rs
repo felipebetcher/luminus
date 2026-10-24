@@ -33,6 +33,7 @@ use std::collections::HashMap;
 
 use crate::error::MAX_DEPTH;
 use crate::ids::{Class, FixId, GlobalId, Ix, LetId, MatchId, TermId};
+use crate::library::Known;
 use crate::signature::{Builtins, GlobalKind, Signature};
 use crate::store::TermStore;
 use crate::term::{Binder, FixKind, Form, PiClass, Range, Term, Written};
@@ -307,7 +308,7 @@ fn is_ref(store: &TermStore, builtins: &Builtins, ty: TermId) -> bool {
     let Some(Term::App(head, _)) = store.term(ty) else {
         return false;
     };
-    matches!(store.term(head), Some(Term::Global(id)) if builtins.ref_type == Some(id))
+    matches!(store.term(head), Some(Term::Global(id)) if builtins.global(Known::MemoryRef) == Some(id))
 }
 
 /// The address of the type of a token, `Access(T, at, ..)` or
@@ -319,8 +320,8 @@ fn token_address(store: &TermStore, builtins: &Builtins, ty: TermId) -> Option<(
     let Term::Global(id) = store.term(head)? else {
         return None;
     };
-    let access = builtins.access == Some(id);
-    if !access && builtins.shell != Some(id) {
+    let access = builtins.global(Known::MemoryAccess) == Some(id);
+    if !access && builtins.global(Known::MemoryShell) != Some(id) {
         return None;
     }
     let at = store.terms(args).get(1).copied()?;
@@ -345,9 +346,9 @@ fn made_from(store: &TermStore, builtins: &Builtins, term: TermId, ix: u32, rec:
             let Some(Term::Global(id)) = store.term(head) else {
                 return false;
             };
-            if builtins.at_cell != Some(id)
-                && builtins.at_offset != Some(id)
-                && builtins.retype != Some(id)
+            if builtins.global(Known::MemoryAtCell) != Some(id)
+                && builtins.global(Known::MemoryAtOffset) != Some(id)
+                && builtins.global(Known::MemoryRetype) != Some(id)
             {
                 return false;
             }

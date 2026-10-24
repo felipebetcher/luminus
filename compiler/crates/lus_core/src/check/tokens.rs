@@ -82,6 +82,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, apply_at, eval_at, force_at, form_value, global_value, project_at};
 use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Name, Origin, TermId, TypeConId};
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
@@ -223,12 +224,22 @@ impl Names {
     fn of(cx: &Cx) -> Result<Names, CoreError> {
         let builtins = cx.signature().builtins();
         Ok(Names {
-            ref_type: builtins.ref_type.ok_or(CoreError::BadId)?,
-            access: builtins.access.ok_or(CoreError::BadId)?,
-            shell: builtins.shell.ok_or(CoreError::BadId)?,
-            content: builtins.content.ok_or(CoreError::BadId)?,
-            uninit: builtins.uninit.ok_or(CoreError::BadId)?,
-            init: builtins.init.ok_or(CoreError::BadId)?,
+            ref_type: builtins.global(Known::MemoryRef).ok_or(CoreError::BadId)?,
+            access: builtins
+                .global(Known::MemoryAccess)
+                .ok_or(CoreError::BadId)?,
+            shell: builtins
+                .global(Known::MemoryShell)
+                .ok_or(CoreError::BadId)?,
+            content: builtins
+                .type_con(Known::PreludeContent)
+                .ok_or(CoreError::BadId)?,
+            uninit: builtins
+                .ctor(Known::PreludeContentCtorUninit)
+                .ok_or(CoreError::BadId)?,
+            init: builtins
+                .ctor(Known::PreludeContentCtorInit)
+                .ok_or(CoreError::BadId)?,
         })
     }
 }
@@ -258,14 +269,18 @@ fn arguments(
 
 /// `Ref(ty)`, the type of the address of a cell of `ty`.
 pub fn ref_of(cx: &Cx, ty: Value, rec: u32) -> Result<Value, CoreError> {
-    let former = cx.signature().builtins().ref_type.ok_or(CoreError::BadId)?;
+    let former = cx
+        .signature()
+        .builtins()
+        .global(Known::MemoryRef)
+        .ok_or(CoreError::BadId)?;
     applied(cx, former, vec![ty], rec)
 }
 
 /// What an address of this type points to: `T` for a `Ref(T)`, and `None`
 /// for any other type.
 pub fn pointee(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
-    let Some(former) = cx.signature().builtins().ref_type else {
+    let Some(former) = cx.signature().builtins().global(Known::MemoryRef) else {
         return Ok(None);
     };
     Ok(arguments(cx, ty, former, 1, rec)?.and_then(|args| args.first().cloned()))
@@ -756,14 +771,17 @@ impl At<'_> {
                 let items = force_at(self.cx, value.clone(), next)?;
                 let of = match &items {
                     Value::Ctor(id, args)
-                        if Some(*id) == builtins.cons || Some(*id) == builtins.nil =>
+                        if Some(*id) == builtins.ctor(Known::PreludeListCtorCons)
+                            || Some(*id) == builtins.ctor(Known::PreludeListCtorNil) =>
                     {
                         args.first().cloned()
                     }
                     _ => None,
                 };
                 let of_contents = match of.map(|of| force_at(self.cx, of, next)).transpose()? {
-                    Some(Value::TypeCon(id, _)) => Some(id) == builtins.content,
+                    Some(Value::TypeCon(id, _)) => {
+                        Some(id) == builtins.type_con(Known::PreludeContent)
+                    }
                     Some(_) => false,
                     None => true,
                 };
@@ -772,7 +790,9 @@ impl At<'_> {
                 }
                 let elem = parts.0.clone();
                 let items = self.named_items(&elem, items, next)?;
-                let contents = builtins.contents.ok_or(CoreError::BadId)?;
+                let contents = builtins
+                    .global(Known::PreludeContents)
+                    .ok_or(CoreError::BadId)?;
                 applied(self.cx, contents, vec![elem, items], next)
             }
             Value::TypeCon(id, args) => {
@@ -839,7 +859,10 @@ impl At<'_> {
     /// whose end is not written out stands as it is.
     fn named_items(&mut self, elem: &Value, items: Value, rec: u32) -> Result<Value, CoreError> {
         let builtins = *self.cx.signature().builtins();
-        let (Some(cons), Some(nil)) = (builtins.cons, builtins.nil) else {
+        let (Some(cons), Some(nil)) = (
+            builtins.ctor(Known::PreludeListCtorCons),
+            builtins.ctor(Known::PreludeListCtorNil),
+        ) else {
             return Ok(items);
         };
         let mut read = Vec::new();
@@ -945,14 +968,16 @@ impl At<'_> {
     /// part.
     fn scaled(&mut self, ty: &Value, outer: &Value) -> Result<Option<Value>, CoreError> {
         let builtins = *self.cx.signature().builtins();
-        let part_of = builtins.part_of.ok_or(CoreError::BadId)?;
+        let part_of = builtins
+            .global(Known::MemoryPartOf)
+            .ok_or(CoreError::BadId)?;
         // Each former with the number of its arguments.
         let parted = [
             (Some(self.names.access), 4),
-            (builtins.alloc, 4),
-            (builtins.device, 3),
-            (builtins.stake, 2),
-            (builtins.seen, 3),
+            (builtins.global(Known::MemoryAlloc), 4),
+            (builtins.global(Known::DeviceDevice), 3),
+            (builtins.global(Known::InvariantStake), 2),
+            (builtins.global(Known::AtomicSeen), 3),
         ];
         for (former, arity) in parted {
             let Some(former) = former else {
@@ -1245,7 +1270,7 @@ impl At<'_> {
     /// The type of the cell, the address and the part of a `Device`, or
     /// `None` for any other type.
     fn device(&mut self, ty: &Value) -> Result<Option<(Value, Value, Value)>, CoreError> {
-        let Some(device) = self.cx.signature().builtins().device else {
+        let Some(device) = self.cx.signature().builtins().global(Known::DeviceDevice) else {
             return Ok(None);
         };
         let Some(args) = arguments(self.cx, ty, device, 3, self.rec)? else {
@@ -1391,13 +1416,18 @@ impl At<'_> {
     /// The bytes of a string literal, and the fact that holds of it.
     fn literal(&mut self, form: Form) -> Result<Judged, CoreError> {
         let builtins = *self.cx.signature().builtins();
-        let text = global_value(self.cx, builtins.str_type.ok_or(CoreError::BadId)?)?;
+        let text = global_value(
+            self.cx,
+            builtins.global(Known::EffectsStr).ok_or(CoreError::BadId)?,
+        )?;
         let id = match form {
             Form::Bytes(_) => return Ok(Ok(text)),
             Form::Frozen(id) => id,
             _ => return Err(CoreError::Malformed),
         };
-        let frozen = builtins.frozen.ok_or(CoreError::BadId)?;
+        let frozen = builtins
+            .global(Known::MemoryFrozen)
+            .ok_or(CoreError::BadId)?;
         let bytes = form_value(FormValue::Bytes(id));
         let content = self.content(&text, Some(&bytes));
         applied(
@@ -1448,7 +1478,9 @@ impl At<'_> {
             _ => return Err(CoreError::Malformed),
         }
         let builtins = *self.cx.signature().builtins();
-        let frozen = builtins.frozen.ok_or(CoreError::BadId)?;
+        let frozen = builtins
+            .global(Known::MemoryFrozen)
+            .ok_or(CoreError::BadId)?;
         let held = global_value(self.cx, global)?;
         let content = self.content(&ty, Some(&held));
         applied(self.cx, frozen, vec![ty, at, content], self.rec).map(Ok)

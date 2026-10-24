@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::ids::{Class, CtorId, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::term::{Binder, BranchData, MatchData, SortClass, Term, Written};
 use num_bigint::BigUint;
 
@@ -374,6 +375,8 @@ fn ctor_branch(
         list,
         fields,
         map,
+        before,
+        scope_fields,
         taken,
         open,
     } = part(kernel, cx, data, scrutinee, piece, list, at)?;
@@ -386,10 +389,11 @@ fn ctor_branch(
         taken.clone()
     };
     let expected = eval(kernel, &outer.env().push(at_motive), data.motive)?;
-    // The scrutinee is read as the value it had, or as the branch reads it:
-    // a name the branch refines is the constructor there, and a hypothesis
-    // that names it says so (`lang.md` 2.6).
-    let as_named = eval(kernel, outer.env(), data.scrutinee)?;
+    // The hypotheses are read before the branch refines the scrutinee, so
+    // one that names it speaks of the value it had (`lang.md` 2.6).
+    let scope = refine(kernel, cx, &before)?;
+    let scope = bind_fields(kernel, cx, data, scrutinee, scope, &list, scope_fields)?;
+    let had = eval::substitute(kernel, scrutinee, &before)?;
     let inner = bind_fields(kernel, cx, data, scrutinee, outer, &list, fields)?;
     let owed: Vec<Owed> = if stuck {
         // A hypothesis equates two values of one type, so the list stops
@@ -405,39 +409,44 @@ fn ctor_branch(
             }
             owed.push(Owed {
                 ty: None,
-                left: vec![equation.left],
+                left: equation.left,
                 right: equation.right,
             });
         }
         owed
     } else {
         vec![Owed {
-            ty: Some(eval::substitute(kernel, ty, &map)?),
-            left: vec![scrutinee_now, as_named],
+            ty: Some(eval::substitute(kernel, ty, &before)?),
+            left: had,
             right: taken,
         }]
     };
-    let inner = hypotheses(kernel, &inner, branch.hypotheses, owed, at)?;
+    let inner = hypotheses(kernel, &scope, &inner, branch.hypotheses, owed, at)?;
     let expected = asked_sort(kernel, asked, expected)?;
     typing::check(kernel, &inner, branch.body, &expected)
 }
 
-/// One hypothesis a branch owes: `Eq(ty, left, right)`, with `left` one of
-/// the values it lists. An index equation leaves the type out; its sides
-/// decide it, since the hypothesis is typed.
+/// One hypothesis a branch owes: `Eq(ty, left, right)`. An index equation
+/// leaves the type out; its sides decide it, since the hypothesis is typed.
 struct Owed {
     ty: Option<Value>,
-    left: Vec<Value>,
+    left: Value,
     right: Value,
 }
 
 /// The context `cx` of a branch's body with its hypotheses bound after it,
 /// erased binders with no definition, once each is exactly the `Eq` the
-/// branch owes, in order (`lang.md` 2.6). A hypothesis of another type is
-/// `Why::Mismatch` at its type; one too many or too few is `Why::Malformed`
-/// at `at`.
+/// branch owes, in order (`lang.md` 2.6). Each is read in `scope`, the scope
+/// of the `match` with the fields of the branch, before the branch refines
+/// the scrutinee, so a binding it names is the value the binding had there;
+/// the levels of the two contexts are the same. In the body it is read as
+/// every type there is, under what the branch defines, so a binding the
+/// branch refines is its constructor in it too. A hypothesis of another
+/// type is `Why::Mismatch` at its type; one too many or too few is
+/// `Why::Malformed` at `at`.
 fn hypotheses(
     kernel: &mut Kernel,
+    scope: &Context,
     cx: &Context,
     telescope: TelescopeId,
     owed: Vec<Owed>,
@@ -449,7 +458,7 @@ fn hypotheses(
     let list = list.to_vec();
     // With no `Eq` in the program no hypothesis can be stated, and a branch
     // owes none.
-    let Some(eq) = kernel.signature.builtins().eq else {
+    let Some(eq) = kernel.signature.builtins().type_con(Known::PreludeEq) else {
         if list.is_empty() {
             return Ok(cx.clone());
         }
@@ -459,11 +468,12 @@ fn hypotheses(
         return Err(kernel.refuse(at, Why::Malformed));
     }
     let mut inner = cx.clone();
+    let mut read = scope.clone();
     for (binder, owed) in list.iter().zip(owed) {
-        typing::is_type(kernel, &inner.erased(), binder.ty)?;
-        let ty = eval(kernel, inner.env(), binder.ty)?;
+        typing::is_type(kernel, &read.erased(), binder.ty)?;
+        let ty = eval(kernel, read.env(), binder.ty)?;
         let normal = whnf(kernel, &ty)?;
-        let depth = inner.depth();
+        let depth = read.depth();
         let holds = match normal.kind() {
             ValueKind::TypeCon(id, args) if *id == eq => match args.as_slice() {
                 [of, left, right] => {
@@ -471,14 +481,9 @@ fn hypotheses(
                         Some(expected) => crate::conv::conv(kernel, depth, of, expected)?,
                         None => true,
                     };
-                    let mut same_left = false;
-                    for each in &owed.left {
-                        if crate::conv::conv(kernel, depth, left, each)? {
-                            same_left = true;
-                            break;
-                        }
-                    }
-                    same_type && same_left && crate::conv::conv(kernel, depth, right, &owed.right)?
+                    same_type
+                        && crate::conv::conv(kernel, depth, left, &owed.left)?
+                        && crate::conv::conv(kernel, depth, right, &owed.right)?
                 }
                 _ => false,
             },
@@ -487,8 +492,13 @@ fn hypotheses(
         if !holds {
             return Err(kernel.refuse_at(binder.ty, Why::Mismatch));
         }
-        inner = inner.push(Local {
+        let in_body = eval(kernel, inner.env(), binder.ty)?;
+        read = read.push(Local {
             ty,
+            definition: None,
+        });
+        inner = inner.push(Local {
+            ty: in_body,
             definition: None,
         });
     }
@@ -513,7 +523,7 @@ pub(crate) fn proofs(
     if list.is_empty() {
         return Ok(Vec::new());
     }
-    let eq = kernel.signature.builtins().eq;
+    let eq = kernel.signature.builtins().type_con(Known::PreludeEq);
     let refl = eq
         .and_then(|eq| kernel.signature.type_con(eq))
         .and_then(|decl| decl.ctors.first().copied());
@@ -597,19 +607,24 @@ fn tuple_match(
         list,
         fields,
         map,
+        before,
+        scope_fields,
         taken: tuple,
         ..
     } = part(kernel, cx, data, scrutinee, piece, list, at)?;
     learned(kernel, branch.body, depth, &map);
     let expected = eval(kernel, &outer.env().push(tuple.clone()), data.motive)?;
-    let as_named = eval(kernel, outer.env(), data.scrutinee)?;
+    // The hypothesis is read before the branch refines the scrutinee
+    // (`lang.md` 2.6).
     let owed = vec![Owed {
-        ty: Some(eval::substitute(kernel, ty, &map)?),
-        left: vec![eval::substitute(kernel, scrutinee, &map)?, as_named],
+        ty: Some(eval::substitute(kernel, ty, &before)?),
+        left: eval::substitute(kernel, scrutinee, &before)?,
         right: tuple,
     }];
+    let scope = refine(kernel, cx, &before)?;
+    let scope = bind_fields(kernel, cx, data, scrutinee, scope, &list, scope_fields)?;
     let inner = bind_fields(kernel, cx, data, scrutinee, outer, &list, fields)?;
-    let inner = hypotheses(kernel, &inner, branch.hypotheses, owed, at)?;
+    let inner = hypotheses(kernel, &scope, &inner, branch.hypotheses, owed, at)?;
     let expected = asked_sort(kernel, asked, expected)?;
     typing::check(kernel, &inner, branch.body, &expected)
 }
@@ -641,6 +656,9 @@ struct TakenApart {
     /// What the branch defines: the locals and the fields the unification
     /// bound, the fields of a binding, and the scrutinee.
     map: BTreeMap<Lvl, Value>,
+    /// The same, but for the scrutinee: the scope the hypotheses of the
+    /// branch are read in (`lang.md` 2.6).
+    before: BTreeMap<Lvl, Value>,
     /// The constructor applied to the parameters and the fields, or the
     /// tuple of the fields.
     taken: Value,
@@ -736,6 +754,7 @@ fn take_apart(
     // that `v` is its constructor applied to its fields (`lang.md` 2.10).
     // Not where an equation stayed open: the two have types with different
     // indices.
+    let before = map.clone();
     if !stuck && !known {
         define_scrutinee(kernel, cx, data, scrutinee, &taken, &mut map)?;
     }
@@ -743,6 +762,7 @@ fn take_apart(
         telescope,
         fields,
         map,
+        before,
         taken,
         open,
     })
@@ -782,6 +802,10 @@ struct Parted {
     fields: Vec<BranchField>,
     /// What the branch defines, as [`TakenApart`] says.
     map: BTreeMap<Lvl, Value>,
+    /// What it defines before it refines the scrutinee, and each field typed
+    /// there: the scope of the hypotheses of the branch (`lang.md` 2.6).
+    before: BTreeMap<Lvl, Value>,
+    scope_fields: Vec<BranchField>,
     /// The constructor applied to the parameters and the fields, or the
     /// tuple of the fields.
     taken: Value,
@@ -806,20 +830,27 @@ fn part(
         telescope,
         fields: values,
         map,
+        before,
         taken,
         open,
     } = take_apart(kernel, cx, data, scrutinee, piece, list.len(), at)?;
     let outer = refine(kernel, cx, &map)?;
     let depth = cx.depth();
     let mut fields = Vec::with_capacity(list.len());
+    let mut scope_fields = Vec::with_capacity(list.len());
     for (number, binder) in list.iter().enumerate() {
-        let before = values.get(..number).unwrap_or(&[]);
-        let ty = eval::binder_type(kernel, &telescope, binder, before)?;
+        let earlier = values.get(..number).unwrap_or(&[]);
+        let ty = eval::binder_type(kernel, &telescope, binder, earlier)?;
         let lvl = Lvl(depth.0.saturating_add(count(number)));
         fields.push(BranchField {
             written: binder.written,
             ty: eval::substitute(kernel, &ty, &map)?,
             definition: map.get(&lvl).cloned(),
+        });
+        scope_fields.push(BranchField {
+            written: binder.written,
+            ty: eval::substitute(kernel, &ty, &before)?,
+            definition: before.get(&lvl).cloned(),
         });
     }
     Ok(Parted {
@@ -827,6 +858,8 @@ fn part(
         list,
         fields,
         map,
+        before,
+        scope_fields,
         taken,
         open,
     })
@@ -1337,7 +1370,7 @@ fn split(
     types: Option<&(Value, Value)>,
 ) -> Result<Split, Refusal> {
     use ValueKind as V;
-    let succ = kernel.signature.builtins().succ;
+    let succ = kernel.signature.builtins().ctor(Known::PreludeNatCtorSucc);
     let found = match (left.kind(), right.kind()) {
         (V::Ctor(one, a), V::Ctor(other, b)) => {
             if one != other {

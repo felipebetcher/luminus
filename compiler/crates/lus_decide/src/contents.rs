@@ -34,6 +34,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, Unfolding, eval_at, force_at, force_at_with};
 use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote_at};
 use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, Refutation};
@@ -567,12 +568,17 @@ impl Run<'_, '_> {
             }
             Callee::Global(id) if id == n.replicate => vec![(1, Place::Free), (2, Place::Free)],
             Callee::Global(id) if id == n.contents => vec![(1, Place::Free)],
-            Callee::Global(id) if Some(id) == builtins.add || Some(id) == builtins.sub => {
+            Callee::Global(id)
+                if Some(id) == builtins.global(Known::PreludeAdd)
+                    || Some(id) == builtins.global(Known::PreludeSub) =>
+            {
                 vec![(0, Place::Free), (1, Place::Free)]
             }
             Callee::Ctor(id) if id == n.init => vec![(1, Place::Free)],
             Callee::Ctor(id) if id == n.cons => vec![(1, Place::Free), (2, Place::Free)],
-            Callee::Ctor(id) if Some(id) == builtins.succ => vec![(0, Place::Free)],
+            Callee::Ctor(id) if Some(id) == builtins.ctor(Known::PreludeNatCtorSucc) => {
+                vec![(0, Place::Free)]
+            }
             _ => Vec::new(),
         }
     }
@@ -1130,7 +1136,7 @@ impl Run<'_, '_> {
                 return Ok(Some(right));
             }
             if self.convertible(value, &right)? && self.known_list(&left)? {
-                let Some(sym) = self.cx.signature().builtins().sym else {
+                let Some(sym) = self.cx.signature().builtins().global(Known::PreludeSym) else {
                     continue;
                 };
                 let ty = self.quote(&a_ty)?;
@@ -1204,6 +1210,18 @@ impl Run<'_, '_> {
     fn decide(&mut self, goal: &Value) -> Result<Option<TermId>, CoreError> {
         if self.nesting >= MAX_NESTING {
             return Ok(None);
+        }
+        // A goal that names no binder is decided from its own terms first.
+        // Reading the hypotheses normalizes the lengths in each of them, by
+        // steps whose conditions are decided the same way, so over many
+        // hypotheses a condition of numbers and lists written out costs
+        // more than the rest of the definition. A proof that reads no
+        // hypothesis is one (`lang.md` 3.1), and where none is found the
+        // hypotheses are read as for any goal.
+        if within(self.cx, Lvl(0), goal)?.is_some()
+            && let Some(found) = self.decide_at(goal, self.scope.depth(), 0)?
+        {
+            return Ok(Some(found));
         }
         let (outer, outer_facts) = (self.scope.outer, self.scope.outer_facts);
         if self.scope.depth() > outer
@@ -1535,7 +1553,7 @@ fn within(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<Option<TermId>, Core
 
 /// `(A, a, b)` when the type is `Eq(A, a, b)`.
 fn sides_of_eq(cx: &Cx, ty: &Value) -> Result<Option<(Value, Value, Value)>, CoreError> {
-    let Some(eq) = cx.signature().builtins().eq else {
+    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
         return Ok(None);
     };
     Ok(match force_at(cx, ty.clone(), 0)? {
@@ -1574,7 +1592,7 @@ fn refl(
     ty: &Value,
     value: &Value,
 ) -> Result<Option<TermId>, CoreError> {
-    let Some(eq) = cx.signature().builtins().eq else {
+    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
         return Ok(None);
     };
     let Some(decl) = cx.signature().type_con(eq) else {
@@ -1702,7 +1720,11 @@ fn cong(
     sides: (&Value, &Value),
     eq: TermId,
 ) -> Result<TermId, CoreError> {
-    let cong = cx.signature().builtins().cong.ok_or(CoreError::BadId)?;
+    let cong = cx
+        .signature()
+        .builtins()
+        .global(Known::PreludeCong)
+        .ok_or(CoreError::BadId)?;
     let args = [
         quote(cx, scope, types.0)?,
         quote(cx, scope, types.1)?,
@@ -1725,7 +1747,11 @@ fn trans(
     ab: TermId,
     bc: TermId,
 ) -> Result<TermId, CoreError> {
-    let trans = cx.signature().builtins().trans.ok_or(CoreError::BadId)?;
+    let trans = cx
+        .signature()
+        .builtins()
+        .global(Known::PreludeTrans)
+        .ok_or(CoreError::BadId)?;
     let args = [
         quote(cx, scope, ty)?,
         quote(cx, scope, ends.0)?,
@@ -1961,7 +1987,7 @@ pub fn equations(
     scope: &mut Scope<'_>,
     values: &[Value],
 ) -> Result<Vec<(Value, Value, TermId)>, CoreError> {
-    let Some(eq) = cx.signature().builtins().eq else {
+    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
         return Ok(Vec::new());
     };
     let names = *scope.names;
@@ -2403,7 +2429,11 @@ fn decision_branches(
     let [of] = args.as_ref() else {
         return Err(CoreError::Malformed);
     };
-    let eq = cx.signature().builtins().eq.ok_or(CoreError::Malformed)?;
+    let eq = cx
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEq)
+        .ok_or(CoreError::Malformed)?;
     let decl = cx.signature().type_con(*dec).ok_or(CoreError::BadId)?;
     let [yes, no] = decl.ctors.as_slice() else {
         return Err(CoreError::Malformed);
@@ -2776,7 +2806,7 @@ fn normal_hypothesis(
         let Some(steps) = proof_of(cx, scope, &on_left)? else {
             return Ok(None);
         };
-        let Some(sym) = cx.signature().builtins().sym else {
+        let Some(sym) = cx.signature().builtins().global(Known::PreludeSym) else {
             return Ok(None);
         };
         let args = [

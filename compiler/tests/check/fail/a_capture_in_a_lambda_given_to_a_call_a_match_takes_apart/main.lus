@@ -1,0 +1,12 @@
+// A lambda given to a call captures erased variables only (lang.md 1.3),
+// whatever is done with the call. Here the call is bound to `d` and a `match`
+// takes `d` apart, so each branch has the hypothesis that `d` is its
+// constructor (lang.md 2.6). That hypothesis speaks of `d` as the program
+// wrote it, and the mention of the runtime `h` inside the lambda is LUS4004.
+
+pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(Eq(v, 0));
+
+pub f = function (n: u64, h: function (y: u64) -> Dec(Eq(y, 0))) -> u64 {
+    d = decide(test = function (v: u64) -> u64 { match h(y = v) { .Yes { 0 } .No { 1 } } }, v = n);   //~ ERROR LUS4004
+    match d { .Yes { 0 } .No { 1 } }
+};

@@ -49,6 +49,7 @@ use crate::eval::{self, Cx, force, open_telescope, reduce_builtin};
 use crate::ids::{
     Class, CtorId, FixId, GlobalId, Lvl, MatchId, MetaId, Name, TelescopeId, TermId, TypeConId,
 };
+use crate::library::Known;
 use crate::nat;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::{Computed, GlobalKind};
@@ -1222,8 +1223,14 @@ impl<'c, 's> Run<'c, 's> {
     /// True for a global a rule of `lang.md` 2.11 or 2.15 computes on its
     /// literals.
     fn has_rule(&self, id: GlobalId) -> bool {
-        let b = self.cx.signature().builtins();
-        b.computed(id).is_some() || [b.add, b.sub, b.half].contains(&Some(id))
+        let builtins = self.cx.signature().builtins();
+        builtins.computed(id).is_some()
+            || [
+                builtins.global(Known::PreludeAdd),
+                builtins.global(Known::PreludeSub),
+                builtins.global(Known::PreludeHalf),
+            ]
+            .contains(&Some(id))
     }
 
     /// How many keys an extern of `machine.lus` that computes takes before
@@ -1231,8 +1238,8 @@ impl<'c, 's> Run<'c, 's> {
     /// of a wrapping form and of a checked form, and those of the source and
     /// of the target of a conversion. Zero for any other global.
     fn keys_of_rule(&self, id: GlobalId) -> usize {
-        let b = self.cx.signature().builtins();
-        b.computed(id).map_or(0, Computed::keys)
+        let builtins = self.cx.signature().builtins();
+        builtins.computed(id).map_or(0, Computed::keys)
     }
 
     /// A call of a top-level function: a rule of `lang.md` 2.11 or 2.15 when
@@ -1413,8 +1420,11 @@ impl<'c, 's> Run<'c, 's> {
                 (Some(ctor), args.iter().skip(params).cloned().collect())
             }
             Value::Nat(value) => match nat::pred(&value) {
-                None => (builtins.zero, Vec::new()),
-                Some(before) => (builtins.succ, vec![Value::Nat(before)]),
+                None => (builtins.ctor(Known::PreludeNatCtorZero), Vec::new()),
+                Some(before) => (
+                    builtins.ctor(Known::PreludeNatCtorSucc),
+                    vec![Value::Nat(before)],
+                ),
             },
             Value::Tuple(_, fields) => (None, fields.to_vec()),
             other => {
@@ -1583,6 +1593,10 @@ impl<'c, 's> Run<'c, 's> {
                     if !matches!(current, Value::Unfold(UnfoldHead::Global(_), _, _)) {
                         return Ok(current);
                     }
+                }
+                Value::Unfold(UnfoldHead::Local(level), spine, work) => {
+                    let found = eval::local_value(self.cx, level, &work, 0)?;
+                    current = eval::apply_spine(self.cx, found, spine, 0)?;
                 }
                 Value::Unfold(UnfoldHead::Fix(id, made_in), spine, work) => {
                     if spine.is_empty() {

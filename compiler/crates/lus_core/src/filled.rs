@@ -33,6 +33,7 @@ use crate::eval::{Cx, Unfolding, eval_at, force_at, force_at_with};
 use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TypeConId};
 use crate::integer::{Integer, integer_at};
 use crate::level::LevelGraph;
+use crate::library;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::GlobalKind;
 use crate::term::{Binder, Unfold, Written};
@@ -89,7 +90,11 @@ pub enum Known {
 
 /// The `T` and the `value` of a type that is `Filled(T, value)`.
 pub fn filled_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, CoreError> {
-    let Some(former) = cx.signature().builtins().filled else {
+    let Some(former) = cx
+        .signature()
+        .builtins()
+        .global(library::Known::PreludeFilled)
+    else {
         return Ok(None);
     };
     // `Filled` is a definition, so the goal is read as it is written.
@@ -194,7 +199,11 @@ pub fn filled(
 /// constructor with no field, as `Filled` of a scalar computes to `Unit`:
 /// that constructor.
 fn by_computation(cx: &Cx, ty: &Value, value: &Value) -> Result<Option<Value>, CoreError> {
-    let Some(filled) = cx.signature().builtins().filled else {
+    let Some(filled) = cx
+        .signature()
+        .builtins()
+        .global(library::Known::PreludeFilled)
+    else {
         return Ok(None);
     };
     let head = crate::eval::global_value(cx, filled)?;
@@ -350,8 +359,12 @@ impl Types<'_> {
                     _ => return Ok(None),
                 };
                 match args {
-                    [_, _] if builtins.array == Some(*id) => Ok(Some(true)),
-                    [of] if builtins.unaligned == Some(*id) => self.holds(cx, of.clone(), next),
+                    [_, _] if builtins.global(library::Known::PreludeArray) == Some(*id) => {
+                        Ok(Some(true))
+                    }
+                    [of] if builtins.global(library::Known::BytesUnaligned) == Some(*id) => {
+                        self.holds(cx, of.clone(), next)
+                    }
                     // A declared type: a word, a byte, an address, or a
                     // type with no bytes. A definition that stays a name
                     // has no layout that is known (`lang.md` 3.1).
@@ -561,11 +574,11 @@ impl Steps {
             drop,
             update,
             has_array,
-        ] = builtins.filled_steps;
+        ] = builtins.globals(library::Known::FILLED_STEPS);
         Some(Steps {
-            filled: builtins.filled?,
-            layout: builtins.layout?,
-            held: builtins.held?,
+            filled: builtins.global(library::Known::PreludeFilled)?,
+            layout: builtins.global(library::Known::PreludeLayoutOf)?,
+            held: builtins.global(library::Known::PreludeHeld)?,
             has_array: has_array?,
             no_array: no_array?,
             solid_no_array: solid_no_array?,
@@ -576,8 +589,8 @@ impl Steps {
             take: take?,
             drop: drop?,
             update: update?,
-            unit: builtins.unit_value?,
-            no: builtins.no?,
+            unit: builtins.ctor(library::Known::PreludeUnitCtorUnit)?,
+            no: builtins.ctor(library::Known::PreludeBoolCtorNo)?,
         })
     }
 
@@ -652,7 +665,11 @@ impl Read<'_> {
     /// cells of `elem`. It is stated at an array of `elem`: at another type
     /// it says nothing of these cells.
     fn assumed_cells(&mut self, elem: &Value, list: &Value) -> Result<Option<Value>, CoreError> {
-        let array = self.cx.signature().builtins().array;
+        let array = self
+            .cx
+            .signature()
+            .builtins()
+            .global(library::Known::PreludeArray);
         for fact in self.known {
             let Known::Value(of, held, proof) = fact else {
                 continue;
@@ -695,7 +712,12 @@ impl Read<'_> {
         else {
             return Err(CoreError::BadId);
         };
-        let Some(eq) = self.cx.signature().builtins().eq else {
+        let Some(eq) = self
+            .cx
+            .signature()
+            .builtins()
+            .type_con(library::Known::PreludeEq)
+        else {
             return Ok(None);
         };
         let goal = Value::TypeCon(
@@ -753,8 +775,10 @@ impl Read<'_> {
         // An element of a list at an index that is not known: every value
         // of the list is filled, as `contents` of it reads them.
         let made = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
-        if let (Some(nth), Some(filled_nth)) = (builtins.nth, builtins.filled_nth)
-            && let Some((head, [_, items, index, in_bounds])) = call_of(&made)
+        if let (Some(nth), Some(filled_nth)) = (
+            builtins.global(library::Known::PreludeNth),
+            builtins.global(library::Known::PreludeFilledNth),
+        ) && let Some((head, [_, items, index, in_bounds])) = call_of(&made)
             && head == nth
         {
             let (items, index, in_bounds) = (items.clone(), index.clone(), in_bounds.clone());
@@ -784,14 +808,16 @@ impl Read<'_> {
                     _ => return unwritten(self),
                 };
                 match args {
-                    [elem, _] if builtins.array == Some(*id) => {
+                    [elem, _] if builtins.global(library::Known::PreludeArray) == Some(*id) => {
                         self.cells(&elem.clone(), value.clone(), &mut 0, next)
                     }
                     // `Filled` of `pack(item)` is `Filled` of `item`.
-                    [of] if builtins.unaligned == Some(*id) => {
+                    [of] if builtins.global(library::Known::BytesUnaligned) == Some(*id) => {
                         let made = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
                         match call_of(&made) {
-                            Some((pack, [_, item])) if builtins.pack == Some(pack) => {
+                            Some((pack, [_, item]))
+                                if builtins.global(library::Known::BytesPack) == Some(pack) =>
+                            {
                                 self.value(&of.clone(), &item.clone(), next)
                             }
                             _ => unwritten(self),
@@ -950,14 +976,14 @@ impl Read<'_> {
                 let id = Some(id);
                 match args {
                     // Every cell is full, of a value of the list.
-                    [_, items] if id == builtins.contents => {
+                    [_, items] if id == builtins.global(library::Known::PreludeContents) => {
                         let proof = match self.items(elem, items.clone(), next)? {
                             Ok(proof) => proof,
                             Err(stops) => return Ok(Err(stops)),
                         };
                         return Ok(Ok(finish(wraps, proof)));
                     }
-                    [_, left, right] if id == builtins.append => {
+                    [_, left, right] if id == builtins.global(library::Known::PreludeAppend) => {
                         let first = match self.cells(elem, left.clone(), at, next)? {
                             Ok(proof) => proof,
                             Err(stops) => return Ok(Err(stops)),
@@ -970,7 +996,7 @@ impl Read<'_> {
                         }));
                         continue;
                     }
-                    [_, times, item] if id == builtins.replicate => {
+                    [_, times, item] if id == builtins.global(library::Known::PreludeReplicate) => {
                         let none = matches!(
                             force_at(self.cx, times.clone(), 0)?,
                             Value::Nat(number) if number == 0u8.into()
@@ -988,8 +1014,11 @@ impl Read<'_> {
                         );
                         return Ok(Ok(finish(wraps, proof)));
                     }
-                    [_, count, cells] if id == builtins.take || id == builtins.drop => {
-                        let lemma = match id == builtins.take {
+                    [_, count, cells]
+                        if id == builtins.global(library::Known::PreludeTake)
+                            || id == builtins.global(library::Known::PreludeDrop) =>
+                    {
+                        let lemma = match id == builtins.global(library::Known::PreludeTake) {
                             true => self.steps.take,
                             false => self.steps.drop,
                         };
@@ -1000,7 +1029,9 @@ impl Read<'_> {
                         }));
                         continue;
                     }
-                    [_, cells, index, cell] if id == builtins.update => {
+                    [_, cells, index, cell]
+                        if id == builtins.global(library::Known::PreludeUpdate) =>
+                    {
                         let (value, here) = match self.content(elem, &cell.clone(), *at, next)? {
                             Ok(read) => read,
                             Err(stops) => return Ok(Err(stops)),
@@ -1029,10 +1060,15 @@ impl Read<'_> {
                 continue;
             }
             match force_at(self.cx, folded.clone(), 0)? {
-                Value::Ctor(id, args) if builtins.nil == Some(id) && args.len() <= 1 => {
+                Value::Ctor(id, args)
+                    if builtins.ctor(library::Known::PreludeListCtorNil) == Some(id)
+                        && args.len() <= 1 =>
+                {
                     return Ok(Ok(finish(wraps, self.steps.unit())));
                 }
-                Value::Ctor(id, args) if builtins.cons == Some(id) => {
+                Value::Ctor(id, args)
+                    if builtins.ctor(library::Known::PreludeListCtorCons) == Some(id) =>
+                {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);
                     };
@@ -1062,21 +1098,29 @@ impl Read<'_> {
     ) -> Result<Result<(Value, Value), Box<Stops>>, CoreError> {
         let builtins = *self.cx.signature().builtins();
         match force_at(self.cx, content.clone(), 0)? {
-            Value::Ctor(id, _) if builtins.uninit == Some(id) => Ok(Err(Box::new(Stops {
-                path: self.path.clone(),
-                cell: Some(at),
-                why: Why::Uninit,
-            }))),
-            Value::Ctor(id, args) if builtins.init == Some(id) => match args.last() {
-                Some(item) => Ok(self
-                    .value(elem, item, rec)?
-                    .map(|proof| (item.clone(), proof))),
-                None => Ok(Err(Box::new(Stops {
+            Value::Ctor(id, _)
+                if builtins.ctor(library::Known::PreludeContentCtorUninit) == Some(id) =>
+            {
+                Ok(Err(Box::new(Stops {
                     path: self.path.clone(),
                     cell: Some(at),
-                    why: Why::Cells(content.clone()),
-                }))),
-            },
+                    why: Why::Uninit,
+                })))
+            }
+            Value::Ctor(id, args)
+                if builtins.ctor(library::Known::PreludeContentCtorInit) == Some(id) =>
+            {
+                match args.last() {
+                    Some(item) => Ok(self
+                        .value(elem, item, rec)?
+                        .map(|proof| (item.clone(), proof))),
+                    None => Ok(Err(Box::new(Stops {
+                        path: self.path.clone(),
+                        cell: Some(at),
+                        why: Why::Cells(content.clone()),
+                    }))),
+                }
+            }
             _ => Ok(Err(Box::new(Stops {
                 path: self.path.clone(),
                 cell: Some(at),
@@ -1115,8 +1159,15 @@ impl Read<'_> {
                 return Ok(self.stops(Why::NotWritten(items, elem.clone())));
             }
             match force_at(self.cx, items.clone(), 0)? {
-                Value::Ctor(id, args) if builtins.nil == Some(id) && args.len() <= 1 => break,
-                Value::Ctor(id, args) if builtins.cons == Some(id) => {
+                Value::Ctor(id, args)
+                    if builtins.ctor(library::Known::PreludeListCtorNil) == Some(id)
+                        && args.len() <= 1 =>
+                {
+                    break;
+                }
+                Value::Ctor(id, args)
+                    if builtins.ctor(library::Known::PreludeListCtorCons) == Some(id) =>
+                {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);
                     };
@@ -1142,5 +1193,8 @@ impl Read<'_> {
 
 /// `contents` of the prelude.
 fn contents_of(cx: &Cx) -> Result<GlobalId, CoreError> {
-    cx.signature().builtins().contents.ok_or(CoreError::BadId)
+    cx.signature()
+        .builtins()
+        .global(library::Known::PreludeContents)
+        .ok_or(CoreError::BadId)
 }

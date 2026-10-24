@@ -32,6 +32,7 @@ use lus_core::ids::{
 };
 use lus_core::index_unify::{Indices, unify_indices};
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
@@ -379,6 +380,7 @@ fn walk(
     // What the environment holds where the `Match` stands: the variable the
     // binding made, or nothing more than the caller had.
     let env_match = ctx.env().clone();
+    let depth_match = ctx.depth();
     // The same at run time, where the binding holds the scrutinee's value.
     let env_runtime = match bound {
         Some(_) => env_outer.push(outer_value.clone()),
@@ -417,6 +419,7 @@ fn walk(
         value: outer_value.clone(),
         outer_ty,
         env_match,
+        depth_match,
         motive_name,
         motive_term,
         unrefined,
@@ -1014,6 +1017,8 @@ struct Shape<'a> {
     outer_ty: TermId,
     /// The environment the `Match` stands in.
     env_match: Env,
+    /// The depth the `Match` stands at, where `scrutinee` is written.
+    depth_match: Lvl,
     /// The name of the motive's binder.
     motive_name: Name,
     /// The motive, under that binder.
@@ -1572,11 +1577,13 @@ fn same_constructor(ctx: &mut Ctx, equation: &OpenEquation) -> Elab<Option<Vec<O
         }
         (Value::Nat(number), Value::Ctor(id, args))
         | (Value::Ctor(id, args), Value::Nat(number))
-            if builtins.succ == Some(*id) =>
+            if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) =>
         {
-            let (Some(before), Some(nat), [inner]) =
-                (lus_core::nat::pred(number), builtins.nat, args.as_ref())
-            else {
+            let (Some(before), Some(nat), [inner]) = (
+                lus_core::nat::pred(number),
+                builtins.type_con(Known::PreludeNat),
+                args.as_ref(),
+            ) else {
                 return Ok(None);
             };
             let before = Value::Nat(before);
@@ -1691,6 +1698,7 @@ fn branch(
                 let owed = Owed {
                     ty: shape.subject.ty.clone(),
                     left: shape.value.clone(),
+                    written: Some((shape.scrutinee, shape.depth_match)),
                     right: applied.clone(),
                 };
                 (known, vec![owed])
@@ -1708,6 +1716,7 @@ fn branch(
                     .map(|equation| Owed {
                         ty: equation.scrutinee_ty,
                         left: equation.scrutinee,
+                        written: None,
                         right: equation.ctor,
                     })
                     .collect();
@@ -1850,6 +1859,7 @@ pub(crate) fn open_token(
                 vec![Owed {
                     ty: ty.clone(),
                     left: value.clone(),
+                    written: Some((scrutinee, depth)),
                     right: applied,
                 }]
             }
@@ -1860,6 +1870,7 @@ pub(crate) fn open_token(
                 .map(|equation| Owed {
                     ty: equation.scrutinee_ty,
                     left: equation.scrutinee,
+                    written: None,
                     right: equation.ctor,
                 })
                 .collect(),
@@ -1951,6 +1962,11 @@ pub(crate) fn checker_branch_of<T>(
     // `lang.md` 1.3, and 2.10): nothing says its cells are full. A token in
     // it stays the token it is.
     let erased = held_at_zero(&local);
+    let depth = ctx.depth();
+    let Some(ix) = level.to_index(depth) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let scrutinee = ctx.add(Term::Var(ix), at);
     let here = ctx.locals_len();
     let defs = ctx.cx().def_count();
     let loc = ctx.loc(at);
@@ -1985,6 +2001,7 @@ pub(crate) fn checker_branch_of<T>(
                 vec![Owed {
                     ty: ty.clone(),
                     left: value.clone(),
+                    written: Some((scrutinee, depth)),
                     right: applied,
                 }]
             }
@@ -1994,6 +2011,7 @@ pub(crate) fn checker_branch_of<T>(
                 .map(|equation| Owed {
                     ty: equation.scrutinee_ty,
                     left: equation.scrutinee,
+                    written: None,
                     right: equation.ctor,
                 })
                 .collect(),
@@ -2216,7 +2234,11 @@ fn fields_of_the_value(
     if !shape.binding {
         return Ok(());
     }
-    let succ = ctx.cx().signature().builtins().succ;
+    let succ = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .ctor(Known::PreludeNatCtorSucc);
     let given: Vec<Value> = match (ctx.force(&shape.value)?, ctor) {
         (Value::Tuple(_, elements), None) => elements.to_vec(),
         (Value::Ctor(found, args), Some(ctor)) if found == ctor => {
@@ -2262,6 +2284,10 @@ fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Value {
 struct Owed {
     ty: Value,
     left: Value,
+    /// The path the `Match` takes apart, and the depth it is written at,
+    /// which the core term of the hypothesis reads in place of `left` where
+    /// `left` has no term of its own.
+    written: Option<(TermId, Lvl)>,
     right: Value,
 }
 
@@ -2274,7 +2300,17 @@ struct Owed {
 /// The left side of `Eq(e, .C(fields))` is the value the scrutinee had where
 /// the `match` stands, not the name the branch refines: the hypothesis speaks
 /// of that value (`lang.md` 2.6), and for a scrutinee that is not a path it is
-/// the call itself, which is what a hole needs to read.
+/// the call itself, which is what a hole needs to read. No refinement reaches
+/// that term, so in the body the hypothesis still says what the call is.
+///
+/// A value with no term of its own holds a binding that gives a new value
+/// (rule 6 of `lang.md` 1.3), such as one in the body of a function it holds:
+/// written again, that binding would be a second one, which is another
+/// value. The core term then names the path the `Match` takes apart, a name
+/// that stands for the value it had where the hypotheses are checked, before
+/// the branch refines it. In the body that name is the constructor, so the
+/// hypothesis is read there as `Eq(.C(fields), .C(fields))`, and the local
+/// has that type too (`lang.md` 2.6).
 fn push_hypotheses(ctx: &mut Ctx, owed: &[Owed], pat: PatId) -> Elab<Vec<Binder>> {
     let origin = ctx.origin_of_pat(pat);
     let at = ctx.loc(origin);
@@ -2284,20 +2320,41 @@ fn push_hypotheses(ctx: &mut Ctx, owed: &[Owed], pat: PatId) -> Elab<Vec<Binder>
 /// The same, for a branch that stands at a place of the source and has no
 /// pattern there.
 fn hypotheses_at(ctx: &mut Ctx, owed: &[Owed], at: Loc) -> Elab<Vec<Binder>> {
-    let Some(eq) = ctx.cx().signature().builtins().eq else {
+    let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
         return Ok(Vec::new());
     };
     let mut binders = Vec::with_capacity(owed.len());
     for one in owed {
         let args = vec![one.ty.clone(), one.left.clone(), one.right.clone()];
         let ty = Value::TypeCon(eq, Rc::from(args));
-        let term = ctx.quote(&ty)?;
+        let (term, ty) = match one.written {
+            Some((path, depth)) if !has_a_term_of_its_own(ctx, &one.left)? => {
+                let by = ctx.depth().0.checked_sub(depth.0).ok_or(CoreError::BadId)?;
+                let left = lus_core::weaken::weaken(ctx.cx_mut(), path, by)?;
+                let parts = [ctx.quote(&one.ty)?, left, ctx.quote(&one.right)?];
+                let head = ctx.add(Term::TypeCon(eq), Origin::CHECKER);
+                let parts = ctx.cx_mut().store_mut().add_terms(&parts);
+                let term = ctx.add(Term::App(head, parts), Origin::CHECKER);
+                let args = vec![one.ty.clone(), one.right.clone(), one.right.clone()];
+                (term, Value::TypeCon(eq, Rc::from(args)))
+            }
+            _ => (ctx.quote(&ty)?, ty),
+        };
         let name = ctx.no_name();
         ctx.push_bound(None, name, ty, Some(Mark::Erased));
         ctx.set_anonymous(Anonymous::Branch(at));
         binders.push(Binder::new(name, term, Written::Ghost, false));
     }
     Ok(binders)
+}
+
+/// Whether a value is the value of the term it quotes to: it holds no
+/// binding that gives a new value, which a term written again would make a
+/// second time (rule 6 of `lang.md` 1.3).
+fn has_a_term_of_its_own(ctx: &mut Ctx, value: &Value) -> Elab<bool> {
+    let term = ctx.quote(value)?;
+    let again = ctx.eval(term)?;
+    crate::call::converts_as_is(ctx, &again, value)
 }
 
 /// The name of `pattern as name`, bound to the whole value the pattern took
@@ -3142,10 +3199,14 @@ fn tuple(
         }
         Pat::Ctor { name, .. } => return Err(no_constructor_of_a_tuple(ctx, name)),
         Pat::As { .. } => return Err(as_on_as()),
+        // A file the parser could not read is not checked.
         Pat::Error => {
             let origin = ctx.origin_of_pat(pat);
             let loc = ctx.loc(origin);
-            return Err(ElabError::not_built_yet(loc, "this pattern"));
+            return Err(ElabError::never_reached(
+                loc,
+                "a pattern the parser could not read",
+            ));
         }
     };
     let range = ctx.cx_mut().store_mut().add_branches(&branches);
@@ -3199,6 +3260,7 @@ fn tuple_branch(
         let owed = Owed {
             ty: shape.subject.ty.clone(),
             left: shape.value.clone(),
+            written: Some((shape.scrutinee, shape.depth_match)),
             right: applied.clone(),
         };
         let hypotheses = push_hypotheses(ctx, &[owed], case.pat)?;
@@ -3259,10 +3321,11 @@ fn kind(ctx: &mut Ctx, pat: PatId, type_con: TypeConId) -> Elab<Kind> {
         },
         Pat::Tuple(_) => Ok(Kind::Tuple),
         Pat::As { .. } => Err(as_on_as()),
+        // A file the parser could not read is not checked.
         Pat::Error => {
             let origin = ctx.origin_of_pat(pat);
             let loc = ctx.loc(origin);
-            Err(ElabError::not_built_yet(
+            Err(ElabError::never_reached(
                 loc,
                 "a pattern the parser could not read",
             ))

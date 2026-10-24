@@ -32,6 +32,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, eval_at, force_at, force_at_with, open_telescope};
 use crate::ids::{Class, GlobalId, Origin, TermId};
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::signature::GlobalKind;
 use crate::term::{FixKind, Term, Unfold, Written};
 use crate::value::{Env, Value};
@@ -219,7 +220,9 @@ pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
         return Ok(false);
     }
     // The checker runs these two in its own memory (`lang.md` 2.15).
-    if builtins.checker_heap == Some(id) || builtins.close_checker_heap == Some(id) {
+    if builtins.global(Known::MemoryCheckerHeap) == Some(id)
+        || builtins.global(Known::MemoryCloseCheckerHeap) == Some(id)
+    {
         return Ok(false);
     }
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
@@ -307,7 +310,7 @@ pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
                 _ => return false,
             },
             Some(Term::App(head, args)) => {
-                let at_cell = cx.signature().builtins().at_cell;
+                let at_cell = cx.signature().builtins().global(Known::MemoryAtCell);
                 let Some(Term::Global(id)) = store.term(head) else {
                     return false;
                 };
@@ -330,7 +333,7 @@ pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
 /// nothing applied, which is a value form already.
 pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
     use crate::value::{Elim, FormValue, Head, UnfoldHead};
-    let at_cell = cx.signature().builtins().at_cell;
+    let at_cell = cx.signature().builtins().global(Known::MemoryAtCell);
     // Each address is forced, but a call of `at_cell` is kept as it is
     // written: its index says which element.
     let forced = |value: Value| -> Result<Value, CoreError> {

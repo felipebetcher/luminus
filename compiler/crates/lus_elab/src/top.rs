@@ -678,11 +678,11 @@ fn made_unproved(ctx: &mut Ctx, first_term: u32, fuelled: &[SourceExpr]) -> Vec<
 /// structural check reports what it refused.
 fn can_fuel(ctx: &Ctx) -> bool {
     let builtins = ctx.cx().signature().builtins();
-    builtins.nat.is_some()
-        && builtins.lt.is_some()
-        && builtins.acc_type.is_some()
-        && builtins.acc.is_some()
-        && builtins.wf_nat.is_some()
+    builtins.type_con(Known::PreludeNat).is_some()
+        && builtins.global(Known::PreludeLt).is_some()
+        && builtins.type_con(Known::PreludeAcc).is_some()
+        && builtins.ctor(Known::PreludeAccCtorAcc).is_some()
+        && builtins.global(Known::PreludeWfNat).is_some()
 }
 
 /// LUS2017: a declaration writes bare `Type` where its class goes, as the
@@ -738,7 +738,11 @@ fn value_kind(ctx: &mut Ctx, ty: TermId, kind: GlobalKind, loc: Loc) -> Elab<Glo
     // believes what a declaration assumes (`lang.md` 2.2). A declared
     // function whose result is `Empty` only says that its binders never
     // hold together.
-    let empty = ctx.cx().signature().builtins().empty;
+    let empty = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEmpty);
     if matches!(forced, Value::TypeCon(id, _) if Some(id) == empty) {
         return Err(ElabError::of(
             Diagnostic::new(
@@ -756,7 +760,7 @@ fn value_kind(ctx: &mut Ctx, ty: TermId, kind: GlobalKind, loc: Loc) -> Elab<Glo
         // gives: any other would be a load from a symbol at each mention
         // (`lang.md` 2.2).
         Class4::Many | Class4::Unknown => {
-            let reference = ctx.cx().signature().builtins().ref_type;
+            let reference = ctx.cx().signature().builtins().global(Known::MemoryRef);
             match &forced {
                 Value::Rigid(Head::Global(former), _) if Some(*former) == reference => Ok(kind),
                 _ => Err(value_from_a_symbol(ctx, &value, loc)),
@@ -888,7 +892,7 @@ fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKin
     // (`lang.md` 4.2). The ones declared before `Device` get theirs where
     // `device.lus` declares it.
     if is_extern {
-        match ctx.cx().signature().builtins().device == Some(global) {
+        match ctx.cx().signature().builtins().global(Known::DeviceDevice) == Some(global) {
             true => crate::devices::declare_all(ctx)?,
             false => crate::devices::declare(ctx, global)?,
         }
@@ -1319,7 +1323,12 @@ fn zonked(ctx: &mut Ctx, term: TermId) -> Elab<TermId> {
 /// it: it is bound around the body of `main`, and nowhere else (`lang.md`
 /// 4.2 and 4.8). It is a token, so nothing of it is in the program.
 fn declare_first_root(ctx: &mut Ctx, root_mask: GlobalId) {
-    let Some(first) = ctx.cx().signature().builtins().first else {
+    let Some(first) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::InvariantFirst)
+    else {
         return;
     };
     let origin = Origin::CHECKER;
@@ -1416,7 +1425,7 @@ fn note_equations(ctx: &mut Ctx, known: Known, id: GlobalId) -> Elab<()> {
         return Ok(());
     }
     use lus_core::term::{DecidedData, Range, Term};
-    let not = ctx.cx().signature().builtins().not;
+    let not = ctx.cx().signature().builtins().global(Known::PreludeNot);
     let Some(ty) = ctx.cx().signature().global(id).map(|decl| decl.ty) else {
         return Ok(());
     };
@@ -1471,7 +1480,7 @@ fn note_equations(ctx: &mut Ctx, known: Known, id: GlobalId) -> Elab<()> {
         }
         (_, [_, reason]) => {
             // The refutation a checked form carries in its `.Error`.
-            let checked = ctx.cx().signature().builtins().checked;
+            let checked = ctx.cx().signature().builtins().globals(Known::CHECKED);
             if let Some(form) = checked.iter().position(|slot| *slot == Some(id)) {
                 let refuted = pi(ctx, *reason);
                 let misses = decided(ctx, refuted);

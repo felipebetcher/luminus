@@ -29,6 +29,7 @@ use fixture::{Fx, HERE};
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::arith::linear::Unknown;
 use lus_core::ids::{Class, CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
+use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::term::SortClass;
 use lus_kernel::typing::check_global;
@@ -206,38 +207,38 @@ fn ints() -> Ints {
 
     let fx_empty = fx.empty;
     let builtins = fx.b.signature.builtins_mut();
-    builtins.add = Some(add);
-    builtins.sub = Some(sub);
-    builtins.half = Some(half);
-    builtins.mul = Some(mul);
-    builtins.div = Some(div);
-    builtins.rem = Some(rem);
-    builtins.int = Some(int_former);
-    builtins.non_neg = Some(non_neg);
-    builtins.neg = Some(neg);
-    builtins.int_diff = Some(int_diff);
-    builtins.int_neg = Some(int_neg);
-    builtins.int_add = Some(int_add);
-    builtins.int_sub = Some(int_sub);
-    builtins.int_mul = Some(int_mul);
-    builtins.int_div = Some(int_div);
-    builtins.int_rem = Some(int_rem);
-    builtins.int_floor = Some(int_floor);
-    builtins.int_mod = Some(int_mod);
-    builtins.int_le = Some(int_le);
-    builtins.int_lt = Some(int_lt);
-    builtins.not = Some(not);
-    builtins.empty = Some(fx_empty);
-    builtins.integer = Some(integer);
-    builtins.sign = Some(sign);
-    builtins.unsigned = Some(signs[0]);
-    builtins.signed = Some(signs[1]);
-    builtins.width = Some(width);
-    builtins.widths = widths.map(Some);
-    builtins.nat_of = Some(nat_of);
-    builtins.int_of = Some(int_of);
-    builtins.nat_op = Some(nat_op);
-    builtins.int_op = Some(int_op);
+    builtins.set(Known::PreludeAdd, Found::Global(add));
+    builtins.set(Known::PreludeSub, Found::Global(sub));
+    builtins.set(Known::PreludeHalf, Found::Global(half));
+    builtins.set(Known::PreludeMul, Found::Global(mul));
+    builtins.set(Known::PreludeDiv, Found::Global(div));
+    builtins.set(Known::PreludeRem, Found::Global(rem));
+    builtins.set(Known::PreludeInt, Found::Type(int_former));
+    builtins.set(Known::PreludeIntCtorNonNeg, Found::Ctor(non_neg));
+    builtins.set(Known::PreludeIntCtorNeg, Found::Ctor(neg));
+    builtins.set(Known::PreludeIntDiff, Found::Global(int_diff));
+    builtins.set(Known::PreludeIntNeg, Found::Global(int_neg));
+    builtins.set(Known::PreludeIntAdd, Found::Global(int_add));
+    builtins.set(Known::PreludeIntSub, Found::Global(int_sub));
+    builtins.set(Known::PreludeIntMul, Found::Global(int_mul));
+    builtins.set(Known::PreludeIntDiv, Found::Global(int_div));
+    builtins.set(Known::PreludeIntRem, Found::Global(int_rem));
+    builtins.set(Known::PreludeIntFloor, Found::Global(int_floor));
+    builtins.set(Known::PreludeIntMod, Found::Global(int_mod));
+    builtins.set(Known::PreludeIntLe, Found::Global(int_le));
+    builtins.set(Known::PreludeIntLt, Found::Global(int_lt));
+    builtins.set(Known::PreludeNot, Found::Global(not));
+    builtins.set(Known::PreludeEmpty, Found::Type(fx_empty));
+    builtins.set(Known::MachineInteger, Found::Global(integer));
+    builtins.set(Known::MachineSign, Found::Type(sign));
+    builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(signs[0]));
+    builtins.set(Known::MachineSignCtorSigned, Found::Ctor(signs[1]));
+    builtins.set(Known::MachineWidth, Found::Type(width));
+    builtins.set_all(Known::WIDTHS, widths.map(Found::Ctor));
+    builtins.set(Known::MachineNat, Found::Global(nat_of));
+    builtins.set(Known::MachineInt, Found::Global(int_of));
+    builtins.set(Known::MachineNatOp, Found::Global(nat_op));
+    builtins.set(Known::MachineIntOp, Found::Global(int_op));
     Ints {
         fx,
         add,
@@ -288,7 +289,7 @@ impl Ints {
     }
 
     fn int(&mut self) -> TermId {
-        let Some(int) = self.fx.b.signature.builtins().int else {
+        let Some(int) = self.fx.b.signature.builtins().type_con(Known::PreludeInt) else {
             panic!("the fixture has Int");
         };
         self.fx.b.type_con(int)
@@ -597,7 +598,7 @@ fn an_int_of_an_unsigned_type_is_the_unknown_of_its_nat() {
 /// goal`, where `stated` gives the hypotheses and the goal from `int(x)`.
 fn at_any_width(stated: &'static Open) -> impl Fn(&mut Ints) -> Stated {
     move |ints: &mut Ints| {
-        let Some(width) = ints.fx.b.signature.builtins().width else {
+        let Some(width) = ints.fx.b.signature.builtins().type_con(Known::MachineWidth) else {
             panic!("the fixture has Width");
         };
         let width = ints.fx.b.type_con(width);
@@ -1459,7 +1460,7 @@ fn unsigned_at_any_width(
     conclusion: &'static dyn Fn(&mut Ints, TermId, TermId) -> TermId,
 ) -> impl Fn(&mut Ints) -> Stated {
     move |ints: &mut Ints| {
-        let Some(width) = ints.fx.b.signature.builtins().width else {
+        let Some(width) = ints.fx.b.signature.builtins().type_con(Known::MachineWidth) else {
             panic!("the fixture has Width");
         };
         let width = ints.fx.b.type_con(width);
@@ -1522,7 +1523,7 @@ fn is_the_number(call: fn(&mut Ints) -> TermId, expected: u64) -> impl Fn(&mut I
 
 /// `sub` of the fixture.
 fn sub_of(ints: &Ints) -> GlobalId {
-    let Some(sub) = ints.fx.b.signature.builtins().sub else {
+    let Some(sub) = ints.fx.b.signature.builtins().global(Known::PreludeSub) else {
         panic!("the fixture has sub");
     };
     sub
@@ -1586,7 +1587,11 @@ fn floor_with_a_body(ints: &mut Ints) -> GlobalId {
     let value = ints.non_neg(more);
     let body = ints.fx.b.lam(&[x, m], value);
     let floor = ints.fx.define("int_floor", ty, body, true);
-    ints.fx.b.signature.builtins_mut().int_floor = Some(floor);
+    ints.fx
+        .b
+        .signature
+        .builtins_mut()
+        .set(Known::PreludeIntFloor, Found::Global(floor));
     floor
 }
 

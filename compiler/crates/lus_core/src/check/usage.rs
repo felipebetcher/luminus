@@ -77,6 +77,7 @@ use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope,
 use crate::ids::{Class, FixId, FormId, GlobalId, LetId, Lvl, Mark, MatchId, Name, Origin};
 use crate::ids::{TelescopeId, TermId};
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::objective::{Objective, objective_captured};
 use crate::strict::{HolePaths, lambdas_in, mentions_outside};
 use crate::term::{BranchData, FixData, FixKind, Form, MatchData, PiClass};
@@ -1315,7 +1316,13 @@ impl<'a> Walk<'a> {
     /// walk stands (`lang.md` 4.8): the library declares `Opened`, and the
     /// function runs.
     fn watches(&self) -> bool {
-        !self.tracked && self.cx.signature().builtins().opened.is_some()
+        !self.tracked
+            && self
+                .cx
+                .signature()
+                .builtins()
+                .global(Known::InvariantOpened)
+                .is_some()
     }
 
     /// Writes down a read or a write of a cell, or an instruction on the
@@ -1371,7 +1378,11 @@ impl<'a> Walk<'a> {
         // argument, `at` (`lang.md` 4.10).
         let builtins = *self.cx.signature().builtins();
         let sequential = match self.cx.store().term(fun) {
-            Some(Term::Global(id)) if builtins.sequential_instructions.contains(&Some(id)) => {
+            Some(Term::Global(id))
+                if builtins
+                    .globals(Known::SEQUENTIAL_INSTRUCTIONS)
+                    .contains(&Some(id)) =>
+            {
                 match self.cx.store().term(term) {
                     Some(Term::App(_, args)) => {
                         let first = self.cx.store().terms(args).first().copied();
@@ -1410,13 +1421,17 @@ impl<'a> Walk<'a> {
                 Term::Fix(_) => return Ok(None),
                 Term::Ctor(_) | Term::TypeCon(_) => Runs::Nothing,
                 Term::Global(id)
-                    if builtins.instructions.contains(&Some(id))
-                        || builtins.sequential_instructions.contains(&Some(id)) =>
+                    if builtins.globals(Known::INSTRUCTIONS).contains(&Some(id))
+                        || builtins
+                            .globals(Known::SEQUENTIAL_INSTRUCTIONS)
+                            .contains(&Some(id)) =>
                 {
                     Runs::Instruction
                 }
                 // `resolve` runs and compiles to nothing.
-                Term::Global(id) if builtins.resolve == Some(id) => Runs::Nothing,
+                Term::Global(id) if builtins.global(Known::ProphecyResolve) == Some(id) => {
+                    Runs::Nothing
+                }
                 // A function with no code is no instruction; one that may
                 // not end runs whatever its type says (`lang.md` 1.2).
                 Term::Global(id) => {
@@ -1516,10 +1531,10 @@ impl<'a> Walk<'a> {
     /// Whether a type is an `Access` or a `Full`: what a read or a write is
     /// given of the cell.
     fn access_or_full(&self, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-        let b = self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         Ok(match force_at(self.cx, ty.clone(), rec)? {
-            Value::Rigid(Head::Global(id), _) => b.access == Some(id),
-            Value::TypeCon(id, _) => b.full == Some(id),
+            Value::Rigid(Head::Global(id), _) => builtins.global(Known::MemoryAccess) == Some(id),
+            Value::TypeCon(id, _) => builtins.type_con(Known::PreludeFull) == Some(id),
             _ => false,
         })
     }
@@ -1530,16 +1545,16 @@ impl<'a> Walk<'a> {
         let Some(Term::Global(id)) = self.cx.store().term(fun) else {
             return false;
         };
-        let b = self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         [
-            b.read,
-            b.move_out,
-            b.write,
-            b.set,
-            b.read_at,
-            b.move_out_at,
-            b.write_at,
-            b.set_at,
+            builtins.global(Known::MemoryRead),
+            builtins.global(Known::MemoryMoveOut),
+            builtins.global(Known::MemoryWrite),
+            builtins.global(Known::MemorySet),
+            builtins.global(Known::MemoryReadAt),
+            builtins.global(Known::MemoryMoveOutAt),
+            builtins.global(Known::MemoryWriteAt),
+            builtins.global(Known::MemorySetAt),
         ]
         .contains(&Some(id))
     }
@@ -2032,7 +2047,8 @@ impl<'a> Walk<'a> {
             // (`lang.md` 4.2).
             // So does a field, a cell or a range of it, and its `Shell`.
             Value::Rigid(Head::Global(id), spine)
-                if Some(id) == builtins.access || Some(id) == builtins.shell =>
+                if Some(id) == builtins.global(Known::MemoryAccess)
+                    || Some(id) == builtins.global(Known::MemoryShell) =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);
@@ -2044,9 +2060,14 @@ impl<'a> Walk<'a> {
             }
             // A `Device`, whatever its address and its part: a register
             // does not end (`lang.md` 4.2).
-            Value::Rigid(Head::Global(id), _) if Some(id) == builtins.device => Ok(true),
+            Value::Rigid(Head::Global(id), _)
+                if Some(id) == builtins.global(Known::DeviceDevice) =>
+            {
+                Ok(true)
+            }
             Value::Rigid(Head::Global(id), spine)
-                if builtins.first_root.is_some() && Some(id) == builtins.root_mask =>
+                if builtins.first_root.is_some()
+                    && Some(id) == builtins.global(Known::InvariantRootMask) =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);
@@ -2058,7 +2079,7 @@ impl<'a> Walk<'a> {
                 Ok(matches!(
                     thread,
                     Value::Rigid(Head::Global(id), ref spine)
-                        if Some(id) == builtins.first && spine.is_empty()
+                        if Some(id) == builtins.global(Known::InvariantFirst) && spine.is_empty()
                 ))
             }
             forced @ Value::TupleTy(..) => {
@@ -2637,7 +2658,11 @@ impl<'a> Walk<'a> {
         known: &mut Vec<Value>,
         rec: u32,
     ) -> Result<(), CoreError> {
-        let former = self.cx.signature().builtins().objective;
+        let former = self
+            .cx
+            .signature()
+            .builtins()
+            .global(Known::PreludeObjective);
         if super::nosize::is_fact_of(self.cx, former, ty, rec)? {
             known.push(ty.clone());
             return Ok(());
@@ -3618,9 +3643,9 @@ fn inside_static(cx: &Cx, at: &Value, rec: u32) -> Result<bool, CoreError> {
             // A cell, a range, or the same address at another type: each
             // names its base third.
             Value::Rigid(Head::Global(id), spine)
-                if Some(*id) == builtins.at_cell
-                    || Some(*id) == builtins.at_offset
-                    || Some(*id) == builtins.retype =>
+                if Some(*id) == builtins.global(Known::MemoryAtCell)
+                    || Some(*id) == builtins.global(Known::MemoryAtOffset)
+                    || Some(*id) == builtins.global(Known::MemoryRetype) =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);

@@ -22,6 +22,7 @@
 use std::collections::BTreeSet;
 
 use lus_core::ids::{CtorId, DecidedId, FixId, Lvl, MatchId, Origin};
+use lus_core::library::Known;
 use lus_core::term::Unfold;
 use num_bigint::BigUint;
 
@@ -253,7 +254,7 @@ fn unfold_height(kernel: &mut Kernel, value: &Value, rests: bool) -> Result<Opti
 fn kept_head(kernel: &Kernel, value: &Value) -> bool {
     let builtins = kernel.signature.builtins();
     matches!(value.kind(), ValueKind::Global(id, _)
-        if builtins.replicate == Some(*id) || builtins.update == Some(*id))
+        if builtins.global(Known::PreludeReplicate) == Some(*id) || builtins.global(Known::PreludeUpdate) == Some(*id))
 }
 
 /// Two lists kept as calls, closed repeats under writes at closed indices,
@@ -323,7 +324,7 @@ fn writes_fit(kernel: &mut Kernel, depth: Lvl, kept: &eval::Kept) -> Result<bool
     if kept.writes.is_empty() {
         return Ok(true);
     }
-    let Some(content) = kernel.signature.builtins().content else {
+    let Some(content) = kernel.signature.builtins().type_con(Known::PreludeContent) else {
         return Ok(false);
     };
     for (of, _, _) in &kept.writes {
@@ -645,10 +646,10 @@ fn peel(
     mode: Mode,
 ) -> Result<Answer, Refusal> {
     let builtins = kernel.signature.builtins();
-    if builtins.zero == Some(id) {
+    if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) {
         return Ok(Answer::of(args.is_empty() && *number == BigUint::ZERO));
     }
-    if builtins.succ != Some(id) || *number == BigUint::ZERO {
+    if builtins.ctor(Known::PreludeNatCtorSucc) != Some(id) || *number == BigUint::ZERO {
         return Ok(Answer::Different);
     }
     let [pred] = args else {
@@ -663,10 +664,12 @@ fn peel(
         eval::step(kernel, Origin::CHECKER)?;
         let next = eval::whnf(kernel, &pred)?;
         let inner = match next.kind() {
-            ValueKind::Ctor(id, args) if builtins.succ == Some(*id) => match args.as_slice() {
-                [inner] => inner.clone(),
-                _ => break,
-            },
+            ValueKind::Ctor(id, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) => {
+                match args.as_slice() {
+                    [inner] => inner.clone(),
+                    _ => break,
+                }
+            }
             _ => break,
         };
         less -= 1u32;

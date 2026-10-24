@@ -54,6 +54,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::Kind;
 use lus_core::ids::{Class, FixId, GlobalId, Lvl, MatchId, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Form, PiClass, Range, Term, Unfold, Written};
 use num_bigint::BigUint;
@@ -1415,14 +1416,16 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         // of its own, and `close_checker_heap` takes it back and gives the
         // one value of `Unit` (`lang.md` 2.15).
         let builtins = *self.kernel.signature.builtins();
-        if Some(id) == builtins.checker_heap && args.is_empty() {
+        if Some(id) == builtins.global(Known::MemoryCheckerHeap) && args.is_empty() {
             self.tick()?;
             let heap = eval::new_value(self.kernel, at)?;
             return Ok(Next::Go(Control::Return(heap)));
         }
-        if Some(id) == builtins.close_checker_heap && args.len() == 1 {
+        if Some(id) == builtins.global(Known::MemoryCloseCheckerHeap) && args.len() == 1 {
             let signature = self.kernel.signature;
-            let only = builtins.unit.and_then(|unit| signature.type_con(unit));
+            let only = builtins
+                .type_con(Known::PreludeUnit)
+                .and_then(|unit| signature.type_con(unit));
             let Some(&[unit]) = only.map(|decl| decl.ctors.as_slice()) else {
                 return Err(self.malformed(at));
             };
@@ -1560,10 +1563,13 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             ValueKind::Nat(number) => {
                 let builtins = self.kernel.signature.builtins();
                 let (ctor, fields) = if *number == BigUint::ZERO {
-                    (builtins.zero, Vec::new())
+                    (builtins.ctor(Known::PreludeNatCtorZero), Vec::new())
                 } else {
                     let pred = number - 1u32;
-                    (builtins.succ, vec![Value::new(ValueKind::Nat(pred))])
+                    (
+                        builtins.ctor(Known::PreludeNatCtorSucc),
+                        vec![Value::new(ValueKind::Nat(pred))],
+                    )
                 };
                 branches
                     .iter()

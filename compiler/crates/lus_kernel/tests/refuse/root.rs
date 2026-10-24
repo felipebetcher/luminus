@@ -4,6 +4,7 @@
 
 use lus_core::check::Kind;
 use lus_core::ids::{GlobalId, TermId};
+use lus_core::library::{Found, Known};
 use lus_core::term::{SortClass, Written};
 use lus_kernel::Why;
 
@@ -88,11 +89,11 @@ impl Masks {
         let root_ty = b.app(root_ty, &[of_first]);
         let first_root = b.declare("RootMask(invariant.first)", root_ty);
         let builtins = b.signature.builtins_mut();
-        builtins.host = Some(host_id);
-        builtins.first = Some(first);
-        builtins.root_mask = Some(root_mask);
-        builtins.mask = Some(mask);
-        builtins.above = Some(above);
+        builtins.set(Known::EffectsHost, Found::Global(host_id));
+        builtins.set(Known::InvariantFirst, Found::Global(first));
+        builtins.set(Known::InvariantRootMask, Found::Global(root_mask));
+        builtins.set(Known::InvariantMask, Found::Global(mask));
+        builtins.set(Known::InvariantAbove, Found::Global(above));
         builtins.first_root = Some(first_root);
         for id in [take_mask, give_mask] {
             tk.kind(id, Kind::Tracked);

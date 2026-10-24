@@ -16,6 +16,7 @@ use std::rc::Rc;
 use lus_core::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, MatchId, Origin};
 use lus_core::ids::{TermId, TypeConId};
 use lus_core::integer::{Operation, Sign};
+use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, Form, Term, Unfold, Written};
 use num_bigint::{BigInt, BigUint};
@@ -265,8 +266,8 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         Term::List(elem, items) => {
             let elem = eval(kernel, env, elem)?;
             let (Some(nil), Some(cons)) = (
-                kernel.signature.builtins().nil,
-                kernel.signature.builtins().cons,
+                kernel.signature.builtins().ctor(Known::PreludeListCtorNil),
+                kernel.signature.builtins().ctor(Known::PreludeListCtorCons),
             ) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
@@ -282,7 +283,8 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         }
         // `[e; n]` is the prelude's `replicate`.
         Term::Repeat(elem, item, count) => {
-            let Some(replicate) = kernel.signature.builtins().replicate else {
+            let Some(replicate) = kernel.signature.builtins().global(Known::PreludeReplicate)
+            else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             let elem = eval(kernel, env, elem)?;
@@ -408,11 +410,11 @@ fn make_ctor(
     at: Origin,
 ) -> Result<Value, Refusal> {
     let builtins = kernel.signature.builtins();
-    if builtins.zero == Some(id) && args.is_empty() {
+    if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() {
         step(kernel, at)?;
         return Ok(Value::new(ValueKind::Nat(BigUint::ZERO)));
     }
-    if builtins.succ == Some(id)
+    if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id)
         && let [pred] = args.as_slice()
         && let ValueKind::Nat(number) = pred.kind()
     {
@@ -545,7 +547,7 @@ pub fn apply(
         // type, which has no other spelling (`lang.md` 2.10).
         ValueKind::Global(id, spine)
             if spine.is_empty()
-                && Some(*id) == kernel.signature.builtins().array
+                && Some(*id) == kernel.signature.builtins().global(Known::PreludeArray)
                 && args.len() == 2 =>
         {
             let mut args = args.into_iter();
@@ -672,10 +674,13 @@ pub fn take_apart(
         ValueKind::Nat(number) => {
             let builtins = kernel.signature.builtins();
             let (ctor, fields) = if *number == BigUint::ZERO {
-                (builtins.zero, Few::new())
+                (builtins.ctor(Known::PreludeNatCtorZero), Few::new())
             } else {
                 let pred = number - 1u32;
-                (builtins.succ, few![Value::new(ValueKind::Nat(pred))])
+                (
+                    builtins.ctor(Known::PreludeNatCtorSucc),
+                    few![Value::new(ValueKind::Nat(pred))],
+                )
             };
             branches
                 .iter()
@@ -1627,7 +1632,7 @@ fn layout_rule(
         return Ok(None);
     };
     let computed = match args.as_slice() {
-        [of] if kernel.signature.builtins().layout == Some(id) => {
+        [of] if kernel.signature.builtins().global(Known::PreludeLayoutOf) == Some(id) => {
             crate::size::layout_value(kernel, of)?
         }
         [of, value] => crate::size::rep_value(kernel, of, value)?,
@@ -1682,7 +1687,14 @@ fn repeat_rule(
         (Reads::ContentAt, [of, list, index]) => (of, list, Some(index)),
         _ => return Ok(None),
     };
-    let list = whnf_to(kernel, list, &[builtins.replicate, builtins.update])?;
+    let list = whnf_to(
+        kernel,
+        list,
+        &[
+            builtins.global(Known::PreludeReplicate),
+            builtins.global(Known::PreludeUpdate),
+        ],
+    )?;
     let computed = match kept_list(kernel, &list, true)? {
         Some(kept) => of_kept(kernel, reads, of, &kept, index)?,
         None => None,
@@ -1705,11 +1717,11 @@ fn repeat_rule(
 /// 2.11).
 fn reads_kept(kernel: &Kernel, id: GlobalId) -> Option<Reads> {
     let builtins = kernel.signature.builtins();
-    if builtins.length == Some(id) {
+    if builtins.global(Known::PreludeLength) == Some(id) {
         Some(Reads::Length)
-    } else if builtins.content_at == Some(id) {
+    } else if builtins.global(Known::PreludeContentAt) == Some(id) {
         Some(Reads::ContentAt)
-    } else if builtins.contents == Some(id) {
+    } else if builtins.global(Known::PreludeContents) == Some(id) {
         Some(Reads::Contents)
     } else {
         None
@@ -1752,10 +1764,10 @@ pub(crate) fn kept_list(
     read: bool,
 ) -> Result<Option<Kept>, Refusal> {
     let builtins = *kernel.signature.builtins();
-    let Some(replicate) = builtins.replicate else {
+    let Some(replicate) = builtins.global(Known::PreludeReplicate) else {
         return Ok(None);
     };
-    let heads = [Some(replicate), builtins.update];
+    let heads = [Some(replicate), builtins.global(Known::PreludeUpdate)];
     let mut writes = Vec::new();
     let mut at = list.clone();
     loop {
@@ -1779,7 +1791,7 @@ pub(crate) fn kept_list(
                 writes,
             }));
         }
-        if builtins.update != Some(*head) {
+        if builtins.global(Known::PreludeUpdate) != Some(*head) {
             return Ok(None);
         }
         let [of, inner, index, value] = args.as_slice() else {
@@ -1811,9 +1823,11 @@ fn of_kept(
     match reads {
         Reads::Length => Ok(Some(Value::new(ValueKind::Nat(kept.count.clone())))),
         Reads::Contents => {
-            let (Some(replicate), Some(content), Some(init)) =
-                (builtins.replicate, builtins.content, builtins.init)
-            else {
+            let (Some(replicate), Some(content), Some(init)) = (
+                builtins.global(Known::PreludeReplicate),
+                builtins.type_con(Known::PreludeContent),
+                builtins.ctor(Known::PreludeContentCtorInit),
+            ) else {
                 return Ok(None);
             };
             if !kept.writes.is_empty() {
@@ -1848,25 +1862,26 @@ fn of_kept(
 /// 2.10 and have no body.
 fn layout_primitive(kernel: &Kernel, id: GlobalId) -> bool {
     let builtins = kernel.signature.builtins();
-    builtins.layout == Some(id) || builtins.rep == Some(id)
+    builtins.global(Known::PreludeLayoutOf) == Some(id)
+        || builtins.global(Known::PreludeRep) == Some(id)
 }
 
 /// Which literal rule computes a call of this global, if one does.
 fn builtin(kernel: &Kernel, id: GlobalId) -> Option<Builtin> {
     let builtins = kernel.signature.builtins();
     let known = [
-        (builtins.add, Builtin::Add),
-        (builtins.sub, Builtin::Sub),
-        (builtins.half, Builtin::Half),
-        (builtins.pow2, Builtin::Pow2),
-        (builtins.mul, Builtin::Mul),
-        (builtins.div, Builtin::Div),
-        (builtins.rem, Builtin::Rem),
-        (builtins.bitwise, Builtin::Bitwise),
-        (builtins.int_diff, Builtin::IntDiff),
-        (builtins.nat_of, Builtin::Nat),
-        (builtins.int_of, Builtin::Int),
-        (builtins.low_byte, Builtin::LowByte),
+        (builtins.global(Known::PreludeAdd), Builtin::Add),
+        (builtins.global(Known::PreludeSub), Builtin::Sub),
+        (builtins.global(Known::PreludeHalf), Builtin::Half),
+        (builtins.global(Known::PreludePow2), Builtin::Pow2),
+        (builtins.global(Known::PreludeMul), Builtin::Mul),
+        (builtins.global(Known::PreludeDiv), Builtin::Div),
+        (builtins.global(Known::PreludeRem), Builtin::Rem),
+        (builtins.global(Known::PreludeBitwise), Builtin::Bitwise),
+        (builtins.global(Known::PreludeIntDiff), Builtin::IntDiff),
+        (builtins.global(Known::MachineNat), Builtin::Nat),
+        (builtins.global(Known::MachineInt), Builtin::Int),
+        (builtins.global(Known::BytesLowByte), Builtin::LowByte),
     ];
     known
         .iter()
@@ -2025,16 +2040,20 @@ fn read_closed(kernel: &mut Kernel, value: &Value) -> Result<Option<BigUint>, Re
     loop {
         let next = match at.kind() {
             ValueKind::Nat(number) => return Ok(Some(number + peeled)),
-            ValueKind::Ctor(id, args) if builtins.zero == Some(*id) && args.is_empty() => {
+            ValueKind::Ctor(id, args)
+                if builtins.ctor(Known::PreludeNatCtorZero) == Some(*id) && args.is_empty() =>
+            {
                 return Ok(Some(peeled));
             }
-            ValueKind::Ctor(id, args) if builtins.succ == Some(*id) => match args.as_slice() {
-                [pred] => {
-                    peeled += 1u32;
-                    pred.clone()
+            ValueKind::Ctor(id, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) => {
+                match args.as_slice() {
+                    [pred] => {
+                        peeled += 1u32;
+                        pred.clone()
+                    }
+                    _ => return Ok(None),
                 }
-                _ => return Ok(None),
-            },
+            }
             ValueKind::Global(id, spine) => {
                 if let Some(which) = builtin(kernel, *id) {
                     let [Elim::App(args)] = spine.as_slice() else {
@@ -2132,19 +2151,22 @@ pub fn machine(kernel: &Kernel, id: GlobalId) -> Option<Machine> {
     let conversions = [Conversion::Exact, Conversion::Checked, Conversion::Wrap];
     let operation = Operation::ALL
         .into_iter()
-        .zip(builtins.operations)
+        .zip(builtins.globals(Known::OPERATIONS))
         .find(|(_, global)| named(global))
         .map(|(operation, _)| Machine::Operation(operation));
     let wrapping = || {
-        let at = builtins.wrapping.iter().position(named)?;
+        let at = builtins.globals(Known::WRAPPING).iter().position(named)?;
         arithmetic.get(at).copied().map(Machine::Wrapping)
     };
     let checked = || {
-        let at = builtins.checked.iter().position(named)?;
+        let at = builtins.globals(Known::CHECKED).iter().position(named)?;
         CHECKED.get(at).copied().map(Machine::Checked)
     };
     let conversion = || {
-        let at = builtins.conversions.iter().position(named)?;
+        let at = builtins
+            .globals(Known::CONVERSIONS)
+            .iter()
+            .position(named)?;
         conversions.get(at).copied().map(Machine::Conversion)
     };
     operation
@@ -2244,7 +2266,7 @@ pub fn hole_extern(kernel: &Kernel, hole: Hole, count: usize) -> Option<GlobalId
     let of = |operation: Operation| {
         Operation::ALL
             .into_iter()
-            .zip(builtins.operations)
+            .zip(builtins.globals(Known::OPERATIONS))
             .find(|(one, _)| *one == operation)
             .and_then(|(_, global)| global)
     };
@@ -2256,7 +2278,7 @@ pub fn hole_extern(kernel: &Kernel, hole: Hole, count: usize) -> Option<GlobalId
         Hole::EqNo => of(Operation::Eq),
         Hole::Misses(operation) => {
             let at = CHECKED.iter().position(|each| *each == operation)?;
-            builtins.checked.get(at).copied().flatten()
+            builtins.globals(Known::CHECKED).get(at).copied().flatten()
         }
     }
 }
@@ -2352,7 +2374,7 @@ pub(crate) fn refl_of(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, 
     let ValueKind::TypeCon(eq, args) = ty.kind() else {
         return Ok(None);
     };
-    if kernel.signature.builtins().eq != Some(*eq) {
+    if kernel.signature.builtins().type_con(Known::PreludeEq) != Some(*eq) {
         return Ok(None);
     }
     let Some(decl) = kernel.signature.type_con(*eq) else {

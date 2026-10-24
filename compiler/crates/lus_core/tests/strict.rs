@@ -9,6 +9,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Operation};
+use lus_core::library::{Found, Known};
 use lus_core::print::PrintOptions;
 use lus_core::strict::{self, Limit, NESTING_LIMIT, STEP_LIMIT, Scope, Stop, Stuck};
 use lus_core::term::{Binder, FixKind, SortClass, Term, Unfold};
@@ -69,10 +70,10 @@ impl Fx {
         let nat_of = b.nat_of_integers(nat);
         let builtins = *b.signature.builtins();
         let (Some(sign), Some(unsigned), Some(width), Some(w64)) = (
-            builtins.sign,
-            builtins.unsigned,
-            builtins.width,
-            builtins.widths[3],
+            builtins.type_con(Known::MachineSign),
+            builtins.ctor(Known::MachineSignCtorUnsigned),
+            builtins.type_con(Known::MachineWidth),
+            builtins.ctor(Known::MachineWidthCtorW64),
         ) else {
             unreachable!("the integers set their builtins");
         };
@@ -161,16 +162,16 @@ impl Fx {
             more,
         };
         let builtins = fx.b.signature.builtins_mut();
-        builtins.sub = Some(sub);
+        builtins.set(Known::PreludeSub, Found::Global(sub));
         fx.declare_externs(result);
         let builtins = fx.b.signature.builtins_mut();
-        builtins.nat_of = Some(nat_of);
-        builtins.eq = Some(eq);
-        builtins.operations[Operation::Add.slot()] = Some(fx.add_exact);
-        builtins.operations[Operation::Sub.slot()] = Some(fx.sub_exact);
-        builtins.operations[Operation::Lt.slot()] = Some(fx.lt_op);
-        builtins.operations[Operation::Eq.slot()] = Some(fx.eq_op);
-        builtins.checked[0] = Some(fx.add_checked);
+        builtins.set(Known::MachineNat, Found::Global(nat_of));
+        builtins.set(Known::PreludeEq, Found::Type(eq));
+        builtins.set(Operation::Add.known(), Found::Global(fx.add_exact));
+        builtins.set(Operation::Sub.known(), Found::Global(fx.sub_exact));
+        builtins.set(Operation::Lt.known(), Found::Global(fx.lt_op));
+        builtins.set(Operation::Eq.known(), Found::Global(fx.eq_op));
+        builtins.set(Known::MachineAddChecked, Found::Global(fx.add_checked));
         fx.declare_holes();
         fx
     }
@@ -258,7 +259,10 @@ impl Fx {
 
     fn declare_externs(&mut self, result: TypeConId) {
         let builtins = *self.b.signature.builtins();
-        let (Some(add), Some(sub)) = (builtins.add, builtins.sub) else {
+        let (Some(add), Some(sub)) = (
+            builtins.global(Known::PreludeAdd),
+            builtins.global(Known::PreludeSub),
+        ) else {
             return;
         };
         let lt = self.lt;

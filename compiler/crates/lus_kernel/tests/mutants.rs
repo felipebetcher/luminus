@@ -33,6 +33,7 @@ use lus_core::ids::{
     TelescopeId, TermId, TypeConId,
 };
 use lus_core::integer::IntegerType;
+use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::signature::{GlobalKind, Signature};
 use lus_core::store::TermStore;
@@ -92,9 +93,10 @@ enum Mutation {
     OtherVar,
     MarkUp,
     TransparentToOpaque,
-    /// The two sides of a hypothesis of a branch swapped. A branch refines a
-    /// scrutinee that is a name to its constructor, and there the two sides
-    /// are one value, so it is the same equation.
+    /// The two sides of a hypothesis of a branch swapped. The hypothesis is
+    /// read before the branch refines the scrutinee (`lang.md` 2.6), so it
+    /// is another equation, but where the value the scrutinee had already
+    /// computes to the constructor: there the two sides are one value.
     EquationReversed,
     /// A used binder written `tracked` written `0`: the tokens it owns would
     /// only be mentioned (`lang.md` 1.2).
@@ -1215,12 +1217,12 @@ impl Finder<'_> {
         let store = &self.program.store;
         let builtins = self.program.signature.builtins();
         let facts = [
-            builtins.bounded,
-            builtins.apart,
-            builtins.apart_ranges,
-            builtins.agree,
-            builtins.below_frozen,
-            builtins.placed,
+            builtins.global(Known::MemoryBounded),
+            builtins.global(Known::MemoryApart),
+            builtins.global(Known::MemoryApartRanges),
+            builtins.global(Known::MemoryAgree),
+            builtins.global(Known::MemoryBelowFrozen),
+            builtins.global(Known::MemoryPlaced),
         ];
         // The argument of a fact, the variable itself or a field of it.
         let mut holders = path.iter().rev();
@@ -1261,7 +1263,7 @@ impl Finder<'_> {
         let builtins = *self.program.signature.builtins();
         match store.term(head) {
             Some(Term::Global(callee)) => {
-                if Some(callee) == builtins.retype && args.len() == 4 {
+                if Some(callee) == builtins.global(Known::MemoryRetype) && args.len() == 4 {
                     self.node(Mutation::RetypeLarger, path, term, Make::RetypeLarger);
                 }
                 let Some(binders) = callee_binders(self.program, callee) else {
@@ -1269,7 +1271,7 @@ impl Finder<'_> {
                 };
                 for (at, binder) in binders.iter().enumerate().take(args.len()) {
                     let is_part = matches!(store.term(binder.ty), Some(Term::TypeCon(id))
-                        if Some(id) == builtins.part);
+                        if Some(id) == builtins.type_con(Known::MemoryPart));
                     // Only a part written out is swapped: another part is
                     // then another value. A part that computes, a sum of
                     // two halves, may be the whole it would be swapped for.
@@ -1281,7 +1283,8 @@ impl Finder<'_> {
                 self.keys_of_call(term, callee, &binders, args, path, scope);
             }
             Some(Term::Ctor(ctor))
-                if (Some(ctor) == builtins.lex_first || Some(ctor) == builtins.lex_second)
+                if (Some(ctor) == builtins.ctor(Known::PreludeLexCtorFirst)
+                    || Some(ctor) == builtins.ctor(Known::PreludeLexCtorSecond))
                     && args.len() > 5
                     && !same_term(store, args[4], args[5]) =>
             {
@@ -1420,11 +1423,11 @@ fn refused_orders(
     // `load`, `store`, `compare_exchange` (`success`, then `failure`),
     // `fetch_add`, `fetch_sub`, `fence`.
     Some(match at {
-        0 => [builtins.release, None],
-        1 => [builtins.acquire, None],
-        2 => [None, builtins.release],
+        0 => [builtins.ctor(Known::AtomicOrderCtorRelease), None],
+        1 => [builtins.ctor(Known::AtomicOrderCtorAcquire), None],
+        2 => [None, builtins.ctor(Known::AtomicOrderCtorRelease)],
         3 | 4 => [None, None],
-        _ => [builtins.relaxed, None],
+        _ => [builtins.ctor(Known::AtomicOrderCtorRelaxed), None],
     })
 }
 
@@ -1640,22 +1643,26 @@ fn length_computes(program: &Program, list: TermId) -> bool {
         Some(Term::List(..) | Term::Repeat(..) | Term::Ctor(_)) => true,
         Some(Term::App(head, args)) => match store.term(head) {
             Some(Term::Ctor(_)) => true,
-            Some(Term::Global(id)) if Some(id) == builtins.replicate => true,
+            Some(Term::Global(id)) if Some(id) == builtins.global(Known::PreludeReplicate) => true,
             // The bytes of a value are cut to the size of its type by `fit`,
             // so their length is that size (`lang.md` 3.5).
             Some(Term::Global(id))
-                if [builtins.to_bytes, builtins.content_bytes].contains(&Some(id)) =>
+                if [
+                    builtins.global(Known::BytesToBytes),
+                    builtins.global(Known::BytesContentBytes),
+                ]
+                .contains(&Some(id)) =>
             {
                 true
             }
             Some(Term::Global(id))
                 if [
-                    builtins.append,
-                    builtins.take,
-                    builtins.drop,
-                    builtins.update,
-                    builtins.contents,
-                    builtins.set_nth,
+                    builtins.global(Known::PreludeAppend),
+                    builtins.global(Known::PreludeTake),
+                    builtins.global(Known::PreludeDrop),
+                    builtins.global(Known::PreludeUpdate),
+                    builtins.global(Known::PreludeContents),
+                    builtins.global(Known::PreludeSetNth),
                 ]
                 .contains(&Some(id)) =>
             {
@@ -2972,10 +2979,10 @@ fn hypothesis_mutants(fx: &fixture::Fx, global: GlobalId) -> Vec<(Mutation, Verd
 
 /// `function (n: Nat, k: Nat) -> Nat { match n { zero => k, succ(p) => p }
 /// }`, each branch with its hypothesis, as a program of its own: every
-/// hypothesis dropped is refused. An equation read the other way is
-/// accepted as the same program: the branch refines `n` to its constructor,
-/// so both sides are one value there. `Nat` has no index, so no branch has
-/// index equations.
+/// hypothesis dropped is refused, and so is an equation read the other way:
+/// the hypothesis is read before the branch refines `n`, where `n` is no
+/// constructor (`lang.md` 2.6). `Nat` has no index, so no branch has index
+/// equations.
 fn the_hypotheses_of_a_branch_are_mutated() {
     let mut fx = fixture::Fx::new();
     let nat = fx.nat_ty();
@@ -2998,9 +3005,9 @@ fn the_hypotheses_of_a_branch_are_mutated() {
     let found = hypothesis_mutants(&fx, global);
     let expected = vec![
         (Mutation::DropHypothesisOfBranch, Verdict::Refused),
-        (Mutation::EquationReversed, Verdict::Convertible),
+        (Mutation::EquationReversed, Verdict::Refused),
         (Mutation::DropHypothesisOfBranch, Verdict::Refused),
-        (Mutation::EquationReversed, Verdict::Convertible),
+        (Mutation::EquationReversed, Verdict::Refused),
     ];
     assert_eq!(found, expected);
 }
@@ -3060,10 +3067,10 @@ fn a_solved_branch_given_its_index_equations_is_refused() {
     let expected = vec![
         (Mutation::IndexEquationsForSolved, Verdict::Refused),
         (Mutation::DropHypothesisOfBranch, Verdict::Refused),
-        (Mutation::EquationReversed, Verdict::Convertible),
+        (Mutation::EquationReversed, Verdict::Refused),
         (Mutation::IndexEquationsForSolved, Verdict::Refused),
         (Mutation::DropHypothesisOfBranch, Verdict::Refused),
-        (Mutation::EquationReversed, Verdict::Convertible),
+        (Mutation::EquationReversed, Verdict::Refused),
     ];
     assert_eq!(found, expected);
 }

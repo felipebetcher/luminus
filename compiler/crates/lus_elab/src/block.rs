@@ -37,6 +37,7 @@ use crate::operator;
 use crate::path::Selector;
 use crate::pattern;
 use lus_core::ids::Lvl;
+use lus_core::library::Known;
 
 /// `{ stmts tail }` against the type its place asks for. The expected type
 /// goes to the tail, or to the `Unit` of a block with no tail.
@@ -695,10 +696,14 @@ pub fn nested(
     {
         ctx.note_bind_type(expr, ty);
     }
+    // The point of the statement binds the construct, and the retry of the
+    // statement writes it in front (`moves::statement`). Every expression
+    // that runs stands under a statement, so one that no statement binds is
+    // the compiler's own fault.
     let otherwise = Diagnostic::new(
-        codes::NOT_BUILT_YET,
+        codes::INTERNAL_ERROR,
         ctx.expr_loc(expr),
-        NESTED_UNBOUND.to_string(),
+        format!("the compiler found its own data wrong: {NESTED_UNBOUND}"),
     )
     .with_data("what", Data::str(NESTED_UNBOUND));
     Err(ElabError::Bind(Box::new(crate::error::Unbound {
@@ -709,9 +714,10 @@ pub fn nested(
     })))
 }
 
-/// What LUS9001 says of a construct inside an expression that has to be
+/// What LUS9003 says of a construct inside an expression that has to be
 /// bound in front of a statement where none stands.
-const NESTED_UNBOUND: &str = "a block, a `match` or a loop inside an expression that no statement stands in front of: bind it first, `x = match ...;`";
+const NESTED_UNBOUND: &str =
+    "a block, a `match` or a loop inside an expression that no statement stands in front of";
 
 /// A construct the point binds in front of its statement: elaborated there
 /// against the type noted where it was found, or one it gives, and what it
@@ -1617,7 +1623,7 @@ fn no_value(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<TermId> {
 /// The `Unit` of the prelude and its one constructor. A run whose prelude
 /// declares none has no type for what gives no value (`lang.md` 2.7).
 pub fn unit_of(ctx: &Ctx, at: Loc) -> Elab<(TypeConId, lus_core::ids::CtorId)> {
-    let unit = ctx.cx().signature().builtins().unit;
+    let unit = ctx.cx().signature().builtins().type_con(Known::PreludeUnit);
     let ctor = unit.and_then(|unit| {
         let decl = ctx.cx().signature().type_con(unit)?;
         match decl.ctors.as_slice() {
@@ -1648,7 +1654,7 @@ fn asks_for_a_value(ctx: &mut Ctx, expected: &Value, unit: TypeConId) -> Elab<bo
 
 /// Whether the place asks for no value: its type is `Unit`.
 fn asks_for_no_value(ctx: &mut Ctx, expected: &Value) -> Elab<bool> {
-    let unit = ctx.cx().signature().builtins().unit;
+    let unit = ctx.cx().signature().builtins().type_con(Known::PreludeUnit);
     Ok(match ctx.force(expected)? {
         Value::TypeCon(id, args) => Some(id) == unit && args.is_empty(),
         _ => false,
@@ -2037,9 +2043,16 @@ fn one_statement(
                 Target::Path(base, steps) => (base, steps),
                 Target::Indexed => {
                     // An index of what has no cells is the error a read of
-                    // it is (`lang.md` 2.10).
+                    // it is (`lang.md` 2.10). One of what has cells is a call
+                    // of `memory.lus` at a `Ref`, which the run has not got
+                    // (section 8, LUS1004).
                     infer(ctx, target)?;
-                    return Err(ElabError::not_implemented(loc, "a write through an index"));
+                    return Err(crate::operator::unknown_builtin(
+                        loc,
+                        "Ref",
+                        "memory",
+                        "a write through an index is a call of the module `memory` at a `Ref`",
+                    ));
                 }
                 // The target of a write is a name and its steps, and the
                 // parser reads nothing else after `mut` (`lang.md` 2.1).
@@ -2103,7 +2116,7 @@ fn one_statement(
         // read is not checked.
         _ => {
             let loc = ctx.loc(origin);
-            Err(ElabError::not_built_yet(
+            Err(ElabError::never_reached(
                 loc,
                 "a statement the parser could not read",
             ))

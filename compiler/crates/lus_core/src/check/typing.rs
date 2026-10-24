@@ -35,12 +35,13 @@ use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::force_at_with;
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, open_telescope};
-use crate::eval::{apply, global_value, project_at};
+use crate::eval::{apply, global_value, project_at, see_through_local};
 use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, TelescopeId};
 use crate::ids::{TermId, TypeConId};
 use crate::index_unify::{Indices, unify_indices_at};
 use crate::integer::integer_type_value;
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::nat;
 use crate::quote::{QuoteMode, quote_at};
 use crate::term::{
@@ -153,7 +154,10 @@ impl Locals {
     }
 
     /// Brings a transparent binding into scope and gives its level. The
-    /// environment holds its value, so a use of it unfolds to that value.
+    /// environment holds its value glued to the level, so a use of it
+    /// unfolds to that value, and inside a branch that takes it apart to
+    /// the constructor of the branch, in every value that read it
+    /// (`lang.md` 2.6).
     pub fn push_defined(&mut self, ty: Value, value: Value) -> Lvl {
         let level = self.depth();
         self.entries.push(Entry {
@@ -162,7 +166,8 @@ impl Locals {
             env_before: self.env.clone(),
             stamp: next_stamp(),
         });
-        self.env = self.env.push(value);
+        let glued = Value::Unfold(UnfoldHead::Local(level), Vec::new(), Lazy::ready(value));
+        self.env = self.env.push(glued);
         level
     }
 
@@ -323,7 +328,11 @@ pub fn type_of_at(
         // 2.11). A builtin the signature never got is a declaration the core
         // does not hold, which is `BadId`.
         Term::Nat(_) => {
-            let id = cx.signature().builtins().nat.ok_or(CoreError::BadId)?;
+            let id = cx
+                .signature()
+                .builtins()
+                .type_con(Known::PreludeNat)
+                .ok_or(CoreError::BadId)?;
             Ok(Value::TypeCon(id, Args::from(Vec::new())))
         }
         // A literal of an integer type carries it: `Integer` of
@@ -332,7 +341,11 @@ pub fn type_of_at(
         // A string literal is the address of its bytes, a `Ref(Str)`
         // (`lang.md` 2.11).
         Term::Str(_) => {
-            let id = cx.signature().builtins().str_type.ok_or(CoreError::BadId)?;
+            let id = cx
+                .signature()
+                .builtins()
+                .global(Known::EffectsStr)
+                .ok_or(CoreError::BadId)?;
             let text = global_type(cx, id, next)?;
             super::tokens::ref_of(cx, text, next)
         }
@@ -368,10 +381,10 @@ fn sized_type(
 ) -> Result<Value, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(list_id), Some(content), Some(eq), Some(length)) = (
-        builtins.list,
-        builtins.content,
-        builtins.eq,
-        builtins.length,
+        builtins.type_con(Known::PreludeList),
+        builtins.type_con(Known::PreludeContent),
+        builtins.type_con(Known::PreludeEq),
+        builtins.global(Known::PreludeLength),
     ) else {
         return Err(CoreError::Malformed);
     };
@@ -714,7 +727,10 @@ fn is_content_of_array(
         return Ok(false);
     };
     let builtins = *cx.signature().builtins();
-    let (Some(list), Some(content)) = (builtins.list, builtins.content) else {
+    let (Some(list), Some(content)) = (
+        builtins.type_con(Known::PreludeList),
+        builtins.type_con(Known::PreludeContent),
+    ) else {
         return Ok(false);
     };
     let depth = locals.depth();
@@ -747,7 +763,7 @@ pub fn has_length(
     {
         return Ok(true);
     }
-    let Some(length) = cx.signature().builtins().length else {
+    let Some(length) = cx.signature().builtins().global(Known::PreludeLength) else {
         return Ok(false);
     };
     let length = global_value(cx, length)?;
@@ -786,7 +802,9 @@ pub fn content_length(
     let mut rest = force_at_with(cx, list.clone(), rec, Unfolding::No)?;
     loop {
         let tail = match &rest {
-            Value::Ctor(id, fields) if Some(*id) == builtins.cons => fields.last().cloned(),
+            Value::Ctor(id, fields) if Some(*id) == builtins.ctor(Known::PreludeListCtorCons) => {
+                fields.last().cloned()
+            }
             _ => None,
         };
         let Some(tail) = tail else {
@@ -796,16 +814,17 @@ pub fn content_length(
         rest = force_at_with(cx, tail, rec, Unfolding::No)?;
     }
     let of_rest = 'read: {
-        if matches!(&rest, Value::Ctor(id, _) if Some(*id) == builtins.nil) {
+        if matches!(&rest, Value::Ctor(id, _) if Some(*id) == builtins.ctor(Known::PreludeListCtorNil))
+        {
             break 'read Some(Value::Nat(BigUint::ZERO));
         }
         let args_of = |global: Option<GlobalId>| global.and_then(|id| call_args(&rest, id));
-        if let Some(args) = args_of(builtins.replicate)
+        if let Some(args) = args_of(builtins.global(Known::PreludeReplicate))
             && let [_, count, _] = args.as_ref()
         {
             break 'read Some(count.clone());
         }
-        if let Some(args) = args_of(builtins.append)
+        if let Some(args) = args_of(builtins.global(Known::PreludeAppend))
             && let [of, left, right] = args.as_ref()
         {
             let left = content_length(cx, levels, locals, left, of, next)?;
@@ -813,9 +832,9 @@ pub fn content_length(
             let (Some(left), Some(right)) = (left, right) else {
                 return Ok(None);
             };
-            break 'read call(cx, builtins.add, vec![left, right])?;
+            break 'read call(cx, builtins.global(Known::PreludeAdd), vec![left, right])?;
         }
-        if let Some(args) = args_of(builtins.take)
+        if let Some(args) = args_of(builtins.global(Known::PreludeTake))
             && let [of, count, items] = args.as_ref()
         {
             // The lesser of the two, as `lang.md` 2.10 writes it:
@@ -824,32 +843,41 @@ pub fn content_length(
             let Some(all) = all else {
                 return Ok(None);
             };
-            let Some(left) = call(cx, builtins.sub, vec![all.clone(), count.clone()])? else {
+            let Some(left) = call(
+                cx,
+                builtins.global(Known::PreludeSub),
+                vec![all.clone(), count.clone()],
+            )?
+            else {
                 return Ok(None);
             };
-            break 'read call(cx, builtins.sub, vec![all, left])?;
+            break 'read call(cx, builtins.global(Known::PreludeSub), vec![all, left])?;
         }
-        if let Some(args) = args_of(builtins.drop)
+        if let Some(args) = args_of(builtins.global(Known::PreludeDrop))
             && let [of, count, items] = args.as_ref()
         {
             let all = content_length(cx, levels, locals, items, of, next)?;
             let Some(all) = all else {
                 return Ok(None);
             };
-            break 'read call(cx, builtins.sub, vec![all, count.clone()])?;
+            break 'read call(
+                cx,
+                builtins.global(Known::PreludeSub),
+                vec![all, count.clone()],
+            )?;
         }
-        if let Some(args) = args_of(builtins.update)
+        if let Some(args) = args_of(builtins.global(Known::PreludeUpdate))
             && let [of, cells, _, _] = args.as_ref()
         {
             let cell = cell_of(cx, of.clone())?;
             break 'read content_length(cx, levels, locals, cells, &cell, next)?;
         }
-        if let Some(args) = args_of(builtins.set_nth)
+        if let Some(args) = args_of(builtins.global(Known::PreludeSetNth))
             && let [of, items, _, _] = args.as_ref()
         {
             break 'read content_length(cx, levels, locals, items, of, next)?;
         }
-        if let Some(args) = args_of(builtins.contents)
+        if let Some(args) = args_of(builtins.global(Known::PreludeContents))
             && let [of, items] = args.as_ref()
         {
             break 'read content_length(cx, levels, locals, items, of, next)?;
@@ -862,7 +890,11 @@ pub fn content_length(
         {
             break 'read Some(parts.1.clone());
         }
-        call(cx, builtins.length, vec![item.clone(), rest.clone()])?
+        call(
+            cx,
+            builtins.global(Known::PreludeLength),
+            vec![item.clone(), rest.clone()],
+        )?
     };
     let Some(of_rest) = of_rest else {
         return Ok(None);
@@ -875,7 +907,7 @@ pub fn content_length(
     }
     call(
         cx,
-        builtins.add,
+        builtins.global(Known::PreludeAdd),
         vec![Value::Nat(BigUint::from(written)), of_rest],
     )
 }
@@ -895,7 +927,10 @@ fn is_array_as_content(
         return Ok(false);
     };
     let builtins = *cx.signature().builtins();
-    let (Some(list), Some(content)) = (builtins.list, builtins.content) else {
+    let (Some(list), Some(content)) = (
+        builtins.type_con(Known::PreludeList),
+        builtins.type_con(Known::PreludeContent),
+    ) else {
         return Ok(false);
     };
     let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
@@ -964,7 +999,11 @@ fn is_nat(
     rec: u32,
 ) -> Result<(), CoreError> {
     let ty = type_of_at(cx, levels, locals, term, rec)?;
-    let nat = cx.signature().builtins().nat.ok_or(CoreError::BadId)?;
+    let nat = cx
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeNat)
+        .ok_or(CoreError::BadId)?;
     match force_at(cx, ty, rec)? {
         Value::TypeCon(id, args) if id == nat && args.is_empty() => Ok(()),
         _ => Err(CoreError::Malformed),
@@ -973,13 +1012,21 @@ fn is_nat(
 
 /// `List(elem)`, the prelude's list.
 fn list_of(cx: &Cx, elem: Value) -> Result<Value, CoreError> {
-    let list = cx.signature().builtins().list.ok_or(CoreError::BadId)?;
+    let list = cx
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeList)
+        .ok_or(CoreError::BadId)?;
     Ok(Value::TypeCon(list, Args::from(vec![elem])))
 }
 
 /// `Content(elem)`, the prelude's content of one cell.
 fn cell_of(cx: &Cx, elem: Value) -> Result<Value, CoreError> {
-    let cell = cx.signature().builtins().content.ok_or(CoreError::BadId)?;
+    let cell = cx
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeContent)
+        .ok_or(CoreError::BadId)?;
     Ok(Value::TypeCon(cell, Args::from(vec![elem])))
 }
 
@@ -1031,7 +1078,7 @@ fn decided_equal(
     if same(cx, levels, depth, one, other, rec)? {
         return Ok(true);
     }
-    let Some(eq) = cx.signature().builtins().eq else {
+    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
         return Ok(false);
     };
     let mut sides = Vec::new();
@@ -1763,7 +1810,10 @@ fn open_branch(
     // takes a scrutinee the other refuses.
     let forced = check_scrutinee(cx, data, &written, rec)?;
     let env = locals.env().clone();
-    let scrutinee = eval_at(cx, &env, data.scrutinee, rec)?;
+    // The value the scrutinee has where the `match` stands: a binding is
+    // read through to the value it was bound to, which the hypothesis of
+    // the branch speaks of (`lang.md` 2.6).
+    let scrutinee = see_through_local(cx, eval_at(cx, &env, data.scrutinee, rec)?, rec)?;
     // The scrutinee is a path (`lang.md` 2.10), and only a bare variable that
     // nothing has defined learns what the branch says it is.
     let variable = match &scrutinee {
@@ -1773,10 +1823,11 @@ fn open_branch(
     // A name a binding gave a value stands for that value. A parameter does
     // not, nor a field of a pattern, whatever a branch said it is.
     let outer = locals.depth();
-    let binding = match cx.store().term(data.scrutinee) {
-        Some(Term::Var(ix)) => Lvl::of_index(outer, ix).is_some_and(|own| variable != Some(own)),
-        _ => false,
+    let named = match cx.store().term(data.scrutinee) {
+        Some(Term::Var(ix)) => Lvl::of_index(outer, ix),
+        _ => None,
     };
+    let binding = named.is_some_and(|own| locals.definition(own).is_some());
     // The fields are held by the table of `lang.md` 2.4, at the class the
     // type of the scrutinee gives it: none of a value out of the program is
     // held in it.
@@ -1792,27 +1843,29 @@ fn open_branch(
         Some(_) => ctor_branch(cx, levels, locals, &subject, branch, entered, rec)?,
         None => Taken::Whole(tuple_branch(cx, locals, &subject, branch, entered, rec)?),
     };
+    let mut refines = None;
     let owed = match taken {
         // The one hypothesis `Eq(e, .C(fields))`, or `Eq(e, (fields))` for a
         // tuple, at the scrutinee's type (`lang.md` 2.6). Its left side is
-        // the value the scrutinee had or the name the branch refines: under
-        // the definition pushed here the two convert.
+        // the value the scrutinee had.
         Taken::Whole(applied) => {
             if binding {
                 fields_of_the_value(cx, outer, &scrutinee, &applied, rec)?;
             }
-            let owed = Owed {
-                ty: subject.written.clone(),
-                left: scrutinee,
-                right: applied.clone(),
-            };
-            if let Some(level) = variable
+            // A name is refined in the whole context (`lang.md` 2.6): a
+            // variable, and a binding, whose value inside the branch is the
+            // constructor. One an enclosing branch defined keeps that value.
+            let refined = if binding { named } else { variable };
+            if let Some(level) = refined
                 && cx.def(level).is_none()
             {
-                cx.push_def(level, applied);
-                entered.scrutinee = Some(level);
+                refines = Some((level, applied.clone()));
             }
-            vec![owed]
+            vec![Owed {
+                ty: subject.written.clone(),
+                left: scrutinee,
+                right: applied,
+            }]
         }
         // The equations left open, each at the type of its sides.
         Taken::Open(kept) => kept
@@ -1824,7 +1877,15 @@ fn open_branch(
             })
             .collect(),
     };
-    branch_hypotheses(cx, levels, locals, branch.hypotheses, owed, entered, rec)
+    // The hypotheses are checked in the scope of the `match` with the
+    // fields, before the branch refines the scrutinee: there every binding
+    // is the value it had (`lang.md` 2.6).
+    branch_hypotheses(cx, levels, locals, branch.hypotheses, owed, entered, rec)?;
+    if let Some((level, applied)) = refines {
+        cx.push_def(level, applied);
+        entered.scrutinee = Some(level);
+    }
+    Ok(())
 }
 
 /// A binding is its value (`lang.md` 2.7). Where the value of the binding a
@@ -1840,7 +1901,7 @@ fn fields_of_the_value(
     applied: &Value,
     rec: u32,
 ) -> Result<(), CoreError> {
-    let succ = cx.signature().builtins().succ;
+    let succ = cx.signature().builtins().ctor(Known::PreludeNatCtorSucc);
     let pairs: Vec<(Value, Value)> = match (force_at(cx, scrutinee.clone(), rec)?, applied) {
         (Value::Tuple(_, given), Value::Tuple(_, bound)) if given.len() == bound.len() => {
             bound.iter().cloned().zip(given.iter().cloned()).collect()
@@ -1919,7 +1980,7 @@ fn branch_hypotheses(
         .telescope(hypotheses)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let Some(eq) = cx.signature().builtins().eq else {
+    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
         if binders.is_empty() {
             return Ok(());
         }
@@ -1949,6 +2010,8 @@ fn branch_hypotheses(
         if !holds {
             return Err(CoreError::Malformed);
         }
+        // In the body the hypothesis is read as every type there is: a
+        // binding the branch refines is its constructor in it too.
         let level = locals.push_bound(ty);
         entered.hypotheses.push(level);
     }
@@ -1981,7 +2044,7 @@ pub fn typed_against(
     let next = rec.saturating_add(1);
     // A list stands where an array is asked, and its length is a fact the
     // elaborator decided (`lang.md` 2.10): no conversion makes it an array.
-    let array = cx.signature().builtins().array;
+    let array = cx.signature().builtins().global(Known::PreludeArray);
     match force_at(cx, expected.clone(), next)? {
         Value::Sort(..) | Value::Array(..) => return Ok(true),
         Value::Rigid(Head::Global(id), _) if Some(id) == array => return Ok(true),
@@ -2240,11 +2303,13 @@ fn split(cx: &Cx, equation: &Equation, rec: u32) -> Result<Option<Vec<Equation>>
         }
         (Value::Nat(number), Value::Ctor(id, args))
         | (Value::Ctor(id, args), Value::Nat(number))
-            if builtins.succ == Some(*id) =>
+            if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) =>
         {
-            let (Some(before), Some(nat), [inner]) =
-                (nat::pred(number), builtins.nat, args.as_ref())
-            else {
+            let (Some(before), Some(nat), [inner]) = (
+                nat::pred(number),
+                builtins.type_con(Known::PreludeNat),
+                args.as_ref(),
+            ) else {
                 return Ok(None);
             };
             let before = Value::Nat(before);

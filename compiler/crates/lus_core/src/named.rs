@@ -11,6 +11,7 @@ use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply_at, eval_at, force_at, force_at_with, global_value};
 use crate::ids::{CtorId, GlobalId, TypeConId};
+use crate::library::Known;
 use crate::term::{Binder, Term};
 use crate::value::{Args, Closure, Elim, Env, Head, UnfoldHead, Value};
 
@@ -26,7 +27,10 @@ pub(crate) fn named_constant(
     let Some(decl) = cx.signature().global(id) else {
         return Ok(value);
     };
-    let (Some(body), Some(_)) = (decl.body, cx.signature().builtins().contents) else {
+    let (Some(body), Some(_)) = (
+        decl.body,
+        cx.signature().builtins().global(Known::PreludeContents),
+    ) else {
         return Ok(value);
     };
     if matches!(cx.store().term(body), Some(Term::Lam(..) | Term::Fix(_))) {
@@ -72,10 +76,10 @@ fn named_cells(
 ) -> Result<Option<Value>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(contents), Some(content), Some(init), Some(replicate)) = (
-        builtins.contents,
-        builtins.content,
-        builtins.init,
-        builtins.replicate,
+        builtins.global(Known::PreludeContents),
+        builtins.type_con(Known::PreludeContent),
+        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.global(Known::PreludeReplicate),
     ) else {
         return Ok(None);
     };
@@ -99,7 +103,10 @@ fn named_cells(
     }
     let list = force_at(cx, value.clone(), depth)?;
     let of = match &list {
-        Value::Ctor(id, args) if Some(*id) == builtins.cons || Some(*id) == builtins.nil => {
+        Value::Ctor(id, args)
+            if Some(*id) == builtins.ctor(Known::PreludeListCtorCons)
+                || Some(*id) == builtins.ctor(Known::PreludeListCtorNil) =>
+        {
             args.first().cloned()
         }
         _ => None,
@@ -127,7 +134,7 @@ fn is_content(cx: &Cx, of: &Value, content: TypeConId, depth: u32) -> Result<boo
 
 /// The list `list`, each element named at `elem`.
 fn named_items(cx: &Cx, elem: &Value, list: &Value, depth: u32) -> Result<Value, CoreError> {
-    let Some(cons) = cx.signature().builtins().cons else {
+    let Some(cons) = cx.signature().builtins().ctor(Known::PreludeListCtorCons) else {
         return Ok(list.clone());
     };
     if !may_hold_an_array(cx, elem, depth)? {

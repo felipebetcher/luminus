@@ -8,6 +8,7 @@
 //! order changed in its terms as a checker that was wrong would give it.
 
 use lus_core::ids::{CtorId, GlobalId, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::Term;
@@ -130,11 +131,11 @@ fn edited(text: &str, from: &str, to: &str) -> String {
 fn orders(signature: &Signature) -> [CtorId; 5] {
     let builtins = signature.builtins();
     [
-        builtins.relaxed,
-        builtins.acquire,
-        builtins.release,
-        builtins.acquire_release,
-        builtins.sequential,
+        builtins.ctor(Known::AtomicOrderCtorRelaxed),
+        builtins.ctor(Known::AtomicOrderCtorAcquire),
+        builtins.ctor(Known::AtomicOrderCtorRelease),
+        builtins.ctor(Known::AtomicOrderCtorAcquireRelease),
+        builtins.ctor(Known::AtomicOrderCtorSequential),
     ]
     .map(|ctor| ctor.unwrap_or_else(|| panic!("the library declares every order")))
 }
@@ -203,7 +204,10 @@ fn a_load_at_an_order_that_releases_is_refused() {
     // types of the program stay as they were.
     let refused = kernel_says("load", &flag(), &["wait"], &|store, signature, find| {
         let [_, acquire, _, both, _] = orders(signature);
-        let load = signature.builtins().instructions[0].expect("`load`");
+        let load = signature
+            .builtins()
+            .global(Known::AtomicLoad)
+            .expect("`load`");
         give_order(store, signature, find("wait"), load, acquire, both);
     });
     assert_eq!(refused, vec![("wait".to_string(), Why::Order)]);
@@ -216,7 +220,10 @@ fn a_store_at_an_order_that_acquires_is_refused() {
     // types of the program stay as they were.
     let refused = kernel_says("store", &flag(), &["set"], &|store, signature, find| {
         let [_, _, release, both, _] = orders(signature);
-        let store_at = signature.builtins().instructions[1].expect("`store`");
+        let store_at = signature
+            .builtins()
+            .global(Known::AtomicStore)
+            .expect("`store`");
         give_order(store, signature, find("set"), store_at, release, both);
     });
     assert_eq!(refused, vec![("set".to_string(), Why::Order)]);

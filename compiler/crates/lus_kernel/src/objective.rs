@@ -16,7 +16,7 @@ use crate::{Kernel, Refusal};
 
 /// `P` when `fact` is `Objective(P)`.
 pub(crate) fn objective_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<Value>, Refusal> {
-    let Some(objective) = kernel.signature.builtins().objective else {
+    let Some(objective) = kernel.signature.builtins().global(Known::PreludeObjective) else {
         return Ok(None);
     };
     let normal = whnf(kernel, fact)?;

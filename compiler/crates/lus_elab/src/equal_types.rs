@@ -17,6 +17,7 @@ use lus_core::check::typing::type_of;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Ix, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, Term, Written};
 use lus_core::value::{Args, Elim, Env, Head, Value};
@@ -219,8 +220,8 @@ pub fn try_cast(
     mismatch: &Mismatch,
 ) -> Elab<Cast> {
     let (Some(cast), Some(eq)) = (
-        ctx.cx().signature().builtins().cast,
-        ctx.cx().signature().builtins().eq,
+        ctx.cx().signature().builtins().global(Known::PreludeCast),
+        ctx.cx().signature().builtins().type_con(Known::PreludeEq),
     ) else {
         return Ok(Cast::Nothing);
     };
@@ -314,7 +315,7 @@ pub fn cast_along(
     (place, to): (usize, &Value),
     proof: TermId,
 ) -> Elab<Option<(TermId, Value)>> {
-    let Some(cast) = ctx.cx().signature().builtins().cast else {
+    let Some(cast) = ctx.cx().signature().builtins().global(Known::PreludeCast) else {
         return Ok(None);
     };
     let Some(left) = applied(ctx, found)? else {
@@ -356,7 +357,9 @@ pub fn cast_along(
 fn formed(ctx: &Ctx, former: Former, args: Vec<Value>) -> Value {
     match former {
         Former::Inductive(id) => Value::TypeCon(id, Args::from(args)),
-        Former::Declared(id) if Some(id) == ctx.cx().signature().builtins().array => {
+        Former::Declared(id)
+            if Some(id) == ctx.cx().signature().builtins().global(Known::PreludeArray) =>
+        {
             match <[Value; 2]>::try_from(args) {
                 Ok([of, count]) => Value::Array(std::rc::Rc::new((of, count))),
                 Err(args) => Value::Rigid(Head::Global(id), vec![Elim::App(Args::from(args))]),
@@ -385,7 +388,7 @@ pub fn cast_over(
     family: &dyn Fn(&mut Ctx, &Value) -> Elab<Value>,
     proof: TermId,
 ) -> Elab<Option<TermId>> {
-    let Some(cast) = ctx.cx().signature().builtins().cast else {
+    let Some(cast) = ctx.cx().signature().builtins().global(Known::PreludeCast) else {
         return Ok(None);
     };
     let ty_term = ctx.quote(ty)?;
@@ -522,7 +525,7 @@ fn steps_under(
                 ctx, &binders, place,
             ))));
         };
-        let access = ctx.cx().signature().builtins().access;
+        let access = ctx.cx().signature().builtins().global(Known::MemoryAccess);
         let cells = match right.former {
             Former::Declared(id) if Some(id) == access && place == CONTENT && around.is_empty() => {
                 crate::memory::cells_of_contents(ctx, &ty, &from, &to)?.map(|(list, from, to)| {
@@ -557,7 +560,10 @@ fn taken_apart(ctx: &Ctx, former: Former) -> bool {
     let builtins = ctx.cx().signature().builtins();
     match former {
         Former::Inductive(_) => true,
-        Former::Declared(id) => builtins.ref_type == Some(id) || builtins.array == Some(id),
+        Former::Declared(id) => {
+            builtins.global(Known::MemoryRef) == Some(id)
+                || builtins.global(Known::PreludeArray) == Some(id)
+        }
     }
 }
 
@@ -621,10 +627,15 @@ fn applied(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Applied>> {
             }
         }
         // `Array(T, n)` is the former of the prelude at its two arguments.
-        Value::Array(of) => ctx.cx().signature().builtins().array.map(|id| Applied {
-            former: Former::Declared(id),
-            args: vec![of.0.clone(), of.1.clone()],
-        }),
+        Value::Array(of) => ctx
+            .cx()
+            .signature()
+            .builtins()
+            .global(Known::PreludeArray)
+            .map(|id| Applied {
+                former: Former::Declared(id),
+                args: vec![of.0.clone(), of.1.clone()],
+            }),
         _ => None,
     })
 }
@@ -780,7 +791,7 @@ fn family(
         // `Array(T, n)` is a form of the core, as `formed` makes its value,
         // and no call of the extern of the prelude: the two would not
         // convert (`lang.md` 2.10).
-        let array = ctx.cx().signature().builtins().array;
+        let array = ctx.cx().signature().builtins().global(Known::PreludeArray);
         if let (Former::Declared(id), [elem, len]) = (level.former, written.as_slice())
             && Some(id) == array
         {

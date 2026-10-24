@@ -42,6 +42,7 @@ use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::integer::{Operation, keys_at};
+use lus_core::library::Known;
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
 use lus_core::value::{Closure, Lazy, Value};
 use lus_diag::codes;
@@ -154,9 +155,10 @@ pub fn point_of(
 ) -> Elab<TermId> {
     // A point is a statement, or the last expression of a block, wherever
     // it stands: one inside a block that is erased binds in front of it as
-    // any does (`lang.md` 2.7). An operator in an erased position is the
-    // error of 2.12 where it is elaborated, and a call of an action there is
-    // LUS4021, which the passes over the core report.
+    // any does (`lang.md` 2.7). An operator is bound there too, and is the
+    // error of 2.12 only where it stands in an erased position and the
+    // point runs (`operator::binary`). A call of an action in an erased
+    // position is LUS4021, which the passes over the core report.
     let Some(ast) = ctx.ast() else {
         return body(ctx);
     };
@@ -1108,7 +1110,7 @@ fn tuple_of_value_and_equation(
     // `Eq(v, (value, equation))` after its fields, as every branch has
     // (`lang.md` 2.6). What it says is in scope by the fields already, so it
     // is no fact a hole lists.
-    let hypotheses = match ctx.cx().signature().builtins().eq {
+    let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
         Some(eq) => {
             let tuple = Value::Tuple(Lazy::ready(result.clone()), fields.into());
             let args = vec![result.clone(), Value::var(bound), tuple];
@@ -1211,9 +1213,9 @@ fn operation_call(
     }
     let builtins = *ctx.cx().signature().builtins();
     let (found, name, module) = match address {
-        true => (builtins.eq_ref, "eq_ref", "memory"),
+        true => (builtins.global(Known::MemoryEqRef), "eq_ref", "memory"),
         false => (
-            builtins.operations.get(operation.slot()).copied().flatten(),
+            builtins.global(operation.known()),
             operation.known().name(),
             operation.known().module(),
         ),
@@ -1231,7 +1233,10 @@ fn operation_call(
 /// gives none, and the call says what it expected of the operand.
 fn key_entries(ctx: &mut Ctx, ty: &Value, entries: &mut Vec<(&str, Entry)>) -> Elab<()> {
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(sign_type), Some(width_type)) = (builtins.sign, builtins.width) else {
+    let (Some(sign_type), Some(width_type)) = (
+        builtins.type_con(Known::MachineSign),
+        builtins.type_con(Known::MachineWidth),
+    ) else {
         return Ok(());
     };
     let Some((sign, width)) = keys_at(ctx.cx(), ty, 0)? else {
@@ -1275,7 +1280,7 @@ fn no_integer(ctx: &mut Ctx, operand: ExprId, operation: Operation, ty: &Value) 
 
 /// Whether a type is `Ref(T)`, the type of an address.
 fn is_address(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
-    let ref_type = ctx.cx().signature().builtins().ref_type;
+    let ref_type = ctx.cx().signature().builtins().global(Known::MemoryRef);
     Ok(match ctx.force(ty)? {
         Value::Rigid(lus_core::value::Head::Global(id), _) => Some(id) == ref_type,
         _ => false,

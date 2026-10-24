@@ -60,6 +60,7 @@ use lus_core::term::{Binder, Term, Written};
 use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
 
 use crate::closure::{Closure, Node, Reason, Shape, Step};
+use lus_core::library;
 
 // ---- the table between the closure and the core ------------------------------
 
@@ -603,7 +604,11 @@ pub fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
     // arguments twice, so what it unfolds to is a tree of `pow2` of the
     // width nodes.
     if let Value::Unfold(UnfoldHead::Global(id), _, _) = &value
-        && cx.signature().builtins().bitwise == Some(*id)
+        && cx
+            .signature()
+            .builtins()
+            .global(library::Known::PreludeBitwise)
+            == Some(*id)
     {
         return Ok(value);
     }
@@ -630,7 +635,10 @@ pub fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
 /// gives one copy and a shorter repeat, and reading that on would walk every
 /// cell (`lang.md` 2.11).
 fn kept_written(cx: &Cx, value: &Value) -> bool {
-    let to_bytes = cx.signature().builtins().to_bytes;
+    let to_bytes = cx
+        .signature()
+        .builtins()
+        .global(library::Known::BytesToBytes);
     matches!(value, Value::Unfold(UnfoldHead::Global(id), _, _)
         if to_bytes == Some(*id))
 }
@@ -950,12 +958,16 @@ pub fn proof(
         return Ok(None);
     };
     let builtins = *cx.signature().builtins();
-    let (Some(sym), Some(trans), Some(cong)) = (builtins.sym, builtins.trans, builtins.cong) else {
+    let (Some(sym), Some(trans), Some(cong)) = (
+        builtins.global(library::Known::PreludeSym),
+        builtins.global(library::Known::PreludeTrans),
+        builtins.global(library::Known::PreludeCong),
+    ) else {
         // Without the lemmas of the prelude there is nothing to build the term
         // out of, so the hole stays open.
         return Ok(None);
     };
-    let refl = refl_of(cx, builtins.eq);
+    let refl = refl_of(cx, builtins.type_con(library::Known::PreludeEq));
     let mut run = Proofs {
         cx,
         terms,
@@ -1554,8 +1566,8 @@ fn at_declared(
     let builtins = *run.cx.signature().builtins();
     match force_at(run.cx, have, 0)? {
         Value::Array(_) => Ok(Some((node_ty, made))),
-        Value::TypeCon(id, _) if Some(id) == builtins.list => {
-            let Some(array_eq) = builtins.array_eq else {
+        Value::TypeCon(id, _) if Some(id) == builtins.type_con(library::Known::PreludeList) => {
+            let Some(array_eq) = builtins.global(library::Known::PreludeArrayEq) else {
                 return Ok(None);
             };
             let elem = quote_at(run.cx, run.depth, &array.0, QuoteMode::Folded, 0)?;
@@ -1743,7 +1755,10 @@ pub fn evaluate(
     if terms.depth() != Some(depth) {
         return Ok(deep);
     }
-    let eq = cx.signature().builtins().eq;
+    let eq = cx
+        .signature()
+        .builtins()
+        .type_con(library::Known::PreludeEq);
     let Some((refl, arity)) = refl_of(cx, eq) else {
         return Ok(deep);
     };

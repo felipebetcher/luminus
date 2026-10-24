@@ -18,6 +18,7 @@
 use std::collections::BTreeSet;
 
 use lus_core::ids::{GlobalId, LetId, Lvl, Origin, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::signature::{GlobalKind, Signature};
 use lus_core::term::Term;
 
@@ -69,7 +70,7 @@ impl Held {
     /// definition is the cell.
     fn maker(self, signature: &Signature) -> Option<GlobalId> {
         match self {
-            Held::Access => signature.builtins().static_cell,
+            Held::Access => signature.builtins().global(Known::MemoryStatic),
             Held::Root | Held::Device => None,
         }
     }
@@ -101,7 +102,7 @@ fn start_of_main(
 ) -> Result<Vec<(LetId, TermId, TermId, GlobalId)>, Refusal> {
     let store = kernel.store;
     let signature = kernel.signature;
-    let Some(host) = signature.builtins().host else {
+    let Some(host) = signature.builtins().global(Known::EffectsHost) else {
         return Ok(Vec::new());
     };
     if !kernel.is_main(id) {
@@ -171,7 +172,10 @@ pub fn bindings_of_main(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<(LetId,
 /// the `RootMask` of the first thread.
 fn is_first_root(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Refusal> {
     let builtins = kernel.signature.builtins();
-    let (Some(root_mask), Some(first)) = (builtins.root_mask, builtins.first) else {
+    let (Some(root_mask), Some(first)) = (
+        builtins.global(Known::InvariantRootMask),
+        builtins.global(Known::InvariantFirst),
+    ) else {
         return Ok(false);
     };
     let thread = Value::new(ValueKind::Global(first, Few::new()));
@@ -182,7 +186,7 @@ fn is_first_root(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Re
 /// True when `ty` is the type of an access to a cell of static memory,
 /// whatever the cell holds and whatever the part.
 fn is_access(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
-    let Some(access) = kernel.signature.builtins().access else {
+    let Some(access) = kernel.signature.builtins().global(Known::MemoryAccess) else {
         return Ok(false);
     };
     let ty = whnf(kernel, ty)?;
@@ -209,7 +213,7 @@ fn is_access(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
 /// True when `ty` is the type of a `Device`, whatever its address and its
 /// part.
 fn is_device(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
-    let Some(device) = kernel.signature.builtins().device else {
+    let Some(device) = kernel.signature.builtins().global(Known::DeviceDevice) else {
         return Ok(false);
     };
     let ty = whnf(kernel, ty)?;
@@ -239,7 +243,9 @@ fn is_inside(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
     let ValueKind::Global(former, spine) = ty.kind() else {
         return Ok(false);
     };
-    if Some(*former) != builtins.access && Some(*former) != builtins.shell {
+    if Some(*former) != builtins.global(Known::MemoryAccess)
+        && Some(*former) != builtins.global(Known::MemoryShell)
+    {
         return Ok(false);
     }
     let [Elim::App(args)] = spine.as_slice() else {
@@ -260,9 +266,9 @@ fn is_inside(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
             // A cell, a range, or the same address at another type
             // (`lang.md` 2.10): each names its base third.
             ValueKind::Global(step, spine)
-                if Some(*step) == builtins.at_cell
-                    || Some(*step) == builtins.at_offset
-                    || Some(*step) == builtins.retype =>
+                if Some(*step) == builtins.global(Known::MemoryAtCell)
+                    || Some(*step) == builtins.global(Known::MemoryAtOffset)
+                    || Some(*step) == builtins.global(Known::MemoryRetype) =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);
@@ -415,7 +421,10 @@ fn check_device(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
         return Ok(());
     };
     let refuse = |kernel: &Kernel| kernel.refuse_at(decl.ty, Why::Device);
-    let (Some(device), Some(at)) = (signature.builtins().device, signature.global(value)) else {
+    let (Some(device), Some(at)) = (
+        signature.builtins().global(Known::DeviceDevice),
+        signature.global(value),
+    ) else {
         return Err(refuse(kernel));
     };
     // One value has one `Device`, and neither is defined.

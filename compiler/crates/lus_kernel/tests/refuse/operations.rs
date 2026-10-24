@@ -11,6 +11,7 @@
 
 use lus_core::ids::{CtorId, DecidedId, GlobalId, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Operation, Sign, Width};
+use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, DecidedData, Range, Term};
 use lus_kernel::eval::{eval, whnf};
@@ -121,19 +122,19 @@ impl World {
         let int_of = fx.declare("int", of_int, None, GlobalKind::Extern, true);
 
         let builtins = fx.b.signature.builtins_mut();
-        builtins.int = Some(int);
-        builtins.non_neg = Some(non_neg);
-        builtins.neg = Some(neg);
-        builtins.add = Some(add);
-        builtins.sub = Some(sub);
-        builtins.mul = Some(mul);
-        builtins.div = Some(div);
-        builtins.rem = Some(rem);
-        builtins.pow2 = Some(pow2);
-        builtins.bitwise = Some(bitwise);
-        builtins.int_diff = Some(int_diff);
-        builtins.nat_of = Some(nat_of);
-        builtins.int_of = Some(int_of);
+        builtins.set(Known::PreludeInt, Found::Type(int));
+        builtins.set(Known::PreludeIntCtorNonNeg, Found::Ctor(non_neg));
+        builtins.set(Known::PreludeIntCtorNeg, Found::Ctor(neg));
+        builtins.set(Known::PreludeAdd, Found::Global(add));
+        builtins.set(Known::PreludeSub, Found::Global(sub));
+        builtins.set(Known::PreludeMul, Found::Global(mul));
+        builtins.set(Known::PreludeDiv, Found::Global(div));
+        builtins.set(Known::PreludeRem, Found::Global(rem));
+        builtins.set(Known::PreludePow2, Found::Global(pow2));
+        builtins.set(Known::PreludeBitwise, Found::Global(bitwise));
+        builtins.set(Known::PreludeIntDiff, Found::Global(int_diff));
+        builtins.set(Known::MachineNat, Found::Global(nat_of));
+        builtins.set(Known::MachineInt, Found::Global(int_of));
         World {
             m,
             int,
@@ -292,7 +293,12 @@ impl World {
             GlobalKind::Extern,
             false,
         );
-        self.m.fx.b.signature.builtins_mut().operations[operation.slot()] = Some(id);
+        self.m
+            .fx
+            .b
+            .signature
+            .builtins_mut()
+            .set(operation.known(), Found::Global(id));
         id
     }
 
@@ -641,7 +647,13 @@ fn the_result_is_built_only_when_its_equation_holds() {
             .m
             .fx
             .declare("add_exact", ty, None, GlobalKind::Extern, false);
-        world.m.fx.b.signature.builtins_mut().operations[Operation::Add.slot()] = Some(id);
+        world
+            .m
+            .fx
+            .b
+            .signature
+            .builtins_mut()
+            .set(Operation::Add.known(), Found::Global(id));
         id
     };
     let mut world = World::new();
@@ -663,7 +675,13 @@ fn the_result_is_built_only_when_its_equation_holds() {
 fn an_extern_the_signature_does_not_name_stays_stuck() {
     let mut world = World::new();
     let id = world.declare_operation(Operation::Add);
-    world.m.fx.b.signature.builtins_mut().operations[Operation::Add.slot()] = None;
+    world
+        .m
+        .fx
+        .b
+        .signature
+        .builtins_mut()
+        .clear(Operation::Add.known());
     let found = world.result_of(id, U8, 1, 2);
     let wanted = world.lit(U8, 3);
     let of = world.m.ty(U8);
@@ -751,8 +769,8 @@ impl Decisions {
         let eq_no = hole(fx, not_equal);
 
         let builtins = fx.b.signature.builtins_mut();
-        builtins.operations[Operation::Lt.slot()] = Some(lt);
-        builtins.operations[Operation::Eq.slot()] = Some(eq);
+        builtins.set(Operation::Lt.known(), Found::Global(lt));
+        builtins.set(Operation::Eq.known(), Found::Global(eq));
         builtins.equations.lt_yes = Some(lt_yes);
         builtins.equations.lt_no = Some(lt_no);
         builtins.equations.eq_no = Some(eq_no);
@@ -868,7 +886,7 @@ fn eq_on_two_equal_literals_is_yes_of_refl() {
         let found = d.world.m.fx.call(d.eq, &args);
         let (equal, of) = d.equal(ty, value, value);
         let fx = &mut d.world.m.fx;
-        let Some(eq) = fx.b.signature.builtins().eq else {
+        let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
             panic!("the fixture has Eq");
         };
         let refl = fx.b.signature.type_con(eq).map(|decl| decl.ctors.clone());
@@ -920,7 +938,13 @@ fn wrapped(world: &mut World, slot: usize, ty: IntegerType, a: i128, b: i128) ->
         .m
         .fx
         .declare("wrap", pi, None, GlobalKind::Extern, false);
-    world.m.fx.b.signature.builtins_mut().wrapping[slot] = Some(id);
+    world
+        .m
+        .fx
+        .b
+        .signature
+        .builtins_mut()
+        .set(Known::WRAPPING[slot], Found::Global(id));
     world.result_of(id, ty, a, b)
 }
 
@@ -993,7 +1017,7 @@ impl Checked {
             certificate: None,
         });
         let builtins = fx.b.signature.builtins_mut();
-        builtins.checked[0] = Some(add_checked);
+        builtins.set(Known::MachineAddChecked, Found::Global(add_checked));
         builtins.equations.misses[0] = Some(misses);
         Checked {
             world,
@@ -1055,7 +1079,7 @@ impl Checked {
         let equation = fx.eq_of(of, left, right);
         let same = fx.erased("same", equation);
         let pair = fx.b.tuple_ty(&[first, same]);
-        let Some(eq) = fx.b.signature.builtins().eq else {
+        let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
             panic!("the fixture has Eq");
         };
         let refl = fx.b.signature.type_con(eq).map(|decl| decl.ctors.clone());
@@ -1181,7 +1205,10 @@ impl Conversions {
             false,
         );
         let wrap = fx.declare("convert_wrap", exact_ty, None, GlobalKind::Extern, false);
-        fx.b.signature.builtins_mut().conversions = [Some(exact), Some(checked), Some(wrap)];
+        fx.b.signature.builtins_mut().set_all(
+            Known::CONVERSIONS,
+            [exact, checked, wrap].map(Found::Global),
+        );
         Conversions {
             world,
             option,
@@ -1282,7 +1309,7 @@ fn a_checked_conversion_is_some_of_the_value_or_none() {
     let pair = c.pair(I16);
     let of = c.world.m.ty(I16);
     let fx = &mut c.world.m.fx;
-    let Some(eq) = fx.b.signature.builtins().eq else {
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
         panic!("the fixture has Eq");
     };
     let refl = fx.b.signature.type_con(eq).map(|decl| decl.ctors.clone());
