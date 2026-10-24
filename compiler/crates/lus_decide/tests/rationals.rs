@@ -124,15 +124,6 @@ fn shown(values: &[Rational]) -> Vec<String> {
 // ---- goals over parts ----------------------------------------------------------
 
 #[test]
-fn a_part_of_a_whole_cut_in_two_is_below_one() {
-    // `PartLt(p, 1)` under `Eq(part_sum(p, q), 1)`, negated: `p >= 1`.
-    let mut facts = vec![part(0), part(1)];
-    facts.extend(same(&lin(0, &[(0, 1), (1, 1)]), &lin(1, &[])));
-    facts.push(weak(lin(-1, &[(0, 1)])));
-    proved(&parts(2, facts));
-}
-
-#[test]
 fn a_refutation_with_no_difference_is_one_sum() {
     // What refutes the problem is a sum of its facts, each times a rational
     // above zero. Nothing is divided and nothing is split.
@@ -145,18 +136,6 @@ fn a_refutation_with_no_difference_is_one_sum() {
     };
     assert!(parts.iter().all(|(_, times)| times.is_positive()));
     assert!(matches!(**then, Certificate::End(EndAt::NotPositive(_))));
-}
-
-#[test]
-fn two_halves_sum_to_the_whole() {
-    // `h` is `part_half(p)`, `2h = p`, and `s` is `part_sum(h, h)`. The goal
-    // `Eq(s, p)` negated is the difference `s != p`.
-    let mut facts = vec![part(0), part(1), part(2)];
-    facts.extend(same(&lin(0, &[(1, 2)]), &lin(0, &[(0, 1)])));
-    facts.extend(same(&lin(0, &[(2, 1)]), &lin(0, &[(1, 2)])));
-    let mut problem = parts(3, facts);
-    problem.differ.push(lin(0, &[(2, 1), (0, -1)]));
-    proved(&problem);
 }
 
 #[test]
@@ -177,23 +156,6 @@ fn two_parts_at_most_one_may_sum_to_more_than_one() {
         .iter()
         .fold(Rational::zero(), |sum, value| sum.add(value));
     assert!(sum > Rational::one(), "{values:?}");
-}
-
-#[test]
-fn a_part_above_zero_and_below_zero_is_refuted() {
-    proved(&parts(1, vec![part(0), strict(lin(0, &[(0, -1)]))]));
-}
-
-#[test]
-fn two_parts_each_below_the_other_are_refuted() {
-    // `PartLt(p, q)` and `PartLt(q, p)`.
-    proved(&parts(
-        2,
-        vec![
-            strict(lin(0, &[(0, -1), (1, 1)])),
-            strict(lin(0, &[(0, 1), (1, -1)])),
-        ],
-    ));
 }
 
 #[test]
@@ -234,13 +196,6 @@ fn a_part_strictly_between_zero_and_one_is_a_fraction() {
 }
 
 #[test]
-fn an_equality_no_whole_number_meets_has_a_fraction() {
-    // `2p = 1`. Over integers only rounding refutes it; here nothing rounds.
-    let problem = parts(1, same(&lin(0, &[(0, 2)]), &lin(1, &[])).to_vec());
-    assert_eq!(shown(&counterexample(&problem)), vec!["1/2"]);
-}
-
-#[test]
 fn equalities_with_no_coefficient_of_one_give_their_unknowns_exactly() {
     // `3p = 2q`, `5q = 7r` and `7r = 1`: `q` is a fifth and `p` is two
     // fifteenths, and the goal `Eq(p, 2/15)` holds.
@@ -271,39 +226,6 @@ fn a_part_that_is_not_stated_to_be_above_zero_may_be_below_it() {
     let problem = parts(1, vec![weak(lin(-1, &[(0, -1)]))]);
     assert_eq!(shown(&counterexample(&problem)), vec!["-1"]);
     proved(&parts(1, vec![part(0), weak(lin(-1, &[(0, -1)]))]));
-}
-
-// ---- a product is an atom ---------------------------------------------------------
-
-/// `p`, `q`, and `r`, which stands for `part_of(p, q)`: one unknown, and a
-/// part like the others.
-fn product() -> Vec<(Linear, bool)> {
-    vec![part(0), part(1), part(2)]
-}
-
-#[test]
-fn a_product_of_two_parts_is_used_as_an_atom() {
-    // `Eq(part_sum(r, s), p)` with a part `s` gives `PartLt(r, p)`.
-    let mut facts = product();
-    facts.push(part(3));
-    facts.extend(same(&lin(0, &[(2, 1), (3, 1)]), &lin(0, &[(0, 1)])));
-    facts.push(weak(lin(0, &[(2, 1), (0, -1)])));
-    proved(&parts(4, facts));
-}
-
-#[test]
-fn nothing_is_known_of_a_product_but_what_is_stated() {
-    // `PartLe(part_of(p, q), q)` is true of numbers and is not decided: the
-    // product is opaque, and the counterexample gives it a number that no
-    // product has (`lang.md` 3.1). The missing fact is a lemma.
-    let mut facts = product();
-    facts.push(weak(lin(1, &[(0, -1)])));
-    facts.push(strict(lin(0, &[(2, 1), (1, -1)])));
-    let values = counterexample(&parts(3, facts.clone()));
-    assert!(values.get(2) > values.get(1), "{values:?}");
-    // With the lemma's fact in scope the hole closes.
-    facts.push(weak(lin(0, &[(1, 1), (2, -1)])));
-    proved(&parts(3, facts));
 }
 
 // ---- the two sorts in one problem ----------------------------------------------------

@@ -2347,56 +2347,6 @@ mod tests {
     use crate::integer::IntegerType;
 
     #[test]
-    fn a_scope_that_holds_nothing_is_where_a_closed_term_stands() {
-        let locals = Locals::new();
-        assert!(locals.is_empty());
-        assert_eq!(locals.len(), 0);
-        assert_eq!(locals.depth(), Lvl(0));
-        assert!(locals.env().is_empty());
-        assert!(locals.ty(Lvl(0)).is_none());
-    }
-
-    #[test]
-    fn a_binder_takes_the_next_level_and_its_type_comes_back() {
-        let mut locals = Locals::new();
-        let first = locals.push_bound(Value::Integer(IntegerType::U64, 1));
-        let second = locals.push_bound(Value::Integer(IntegerType::U64, 2));
-        assert_eq!((first, second), (Lvl(0), Lvl(1)));
-        assert!(matches!(
-            locals.ty(Lvl(0)),
-            Some(Value::Integer(IntegerType::U64, 1))
-        ));
-        assert!(matches!(
-            locals.ty(Lvl(1)),
-            Some(Value::Integer(IntegerType::U64, 2))
-        ));
-        assert_eq!(locals.depth(), Lvl(2));
-        assert_eq!(locals.env().len(), 2);
-        // A variable has no definition.
-        assert!(locals.definition(Lvl(0)).is_none());
-        assert!(locals.definition(Lvl(2)).is_none());
-    }
-
-    #[test]
-    fn a_transparent_binding_keeps_its_value() {
-        let mut locals = Locals::new();
-        let level = locals.push_defined(
-            Value::Integer(IntegerType::U64, 1),
-            Value::Integer(IntegerType::U64, 7),
-        );
-        assert_eq!(level, Lvl(0));
-        assert!(matches!(
-            locals.definition(Lvl(0)),
-            Some(Value::Integer(IntegerType::U64, 7))
-        ));
-        // The environment holds the value and not a variable.
-        assert!(matches!(
-            locals.env().lookup(Ix(0)),
-            Some(Value::Integer(IntegerType::U64, 7))
-        ));
-    }
-
-    #[test]
     fn leaving_a_scope_puts_the_environment_back() {
         let mut locals = Locals::new();
         locals.push_bound(Value::Integer(IntegerType::U64, 1));

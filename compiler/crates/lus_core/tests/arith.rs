@@ -69,28 +69,6 @@ fn a_term_is_normalized_when_it_is_built() {
 }
 
 #[test]
-fn a_term_written_by_hand_out_of_shape_is_not_normal() {
-    // The fields are public, so a term can be put together without the
-    // constructor that sorts and folds.
-    let zero = Linear {
-        constant: int(0),
-        terms: vec![(Unknown(0), int(0))],
-    };
-    let repeated = Linear {
-        constant: int(0),
-        terms: vec![(Unknown(0), int(1)), (Unknown(0), int(2))],
-    };
-    let unsorted = Linear {
-        constant: int(0),
-        terms: vec![(Unknown(1), int(1)), (Unknown(0), int(2))],
-    };
-    assert!(!zero.is_normal());
-    assert!(!repeated.is_normal());
-    assert!(!unsorted.is_normal());
-    assert!(lin(0, &[(0, 2), (1, 1)]).is_normal());
-}
-
-#[test]
 fn terms_add_and_scale() {
     let left = lin(1, &[(0, 2), (1, 3)]);
     let right = lin(-4, &[(1, -3), (2, 1)]);

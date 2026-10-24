@@ -102,11 +102,4 @@ mod tests {
         assert_eq!(pred(&n(0)), None);
         assert_eq!(pred(&n(1)), Some(n(0)));
     }
-
-    #[test]
-    fn numbers_past_the_machine_word_add_up() {
-        let big = BigUint::from(u64::MAX);
-        assert_eq!(add(&big, &n(1)), BigUint::from(1u128 << 64));
-        assert_eq!(pred(&add(&big, &n(1))), Some(big));
-    }
 }

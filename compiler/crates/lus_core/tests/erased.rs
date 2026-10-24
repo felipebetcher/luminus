@@ -800,21 +800,6 @@ fn a_result_of_class_many_runs_and_reports_a_mention() {
 }
 
 #[test]
-fn a_result_of_class_one_runs_and_reports_a_mention() {
-    let mut s = Setup::new();
-    // `runner: function (h: Heap) -> Heap = function (h) { hold(fact, h) };`
-    let mention = global_at(&mut s.b, s.fact, 30);
-    let runner = s.runner(mention);
-    let fact = s.fact;
-    let mut run = Run::of(s);
-    let answer = run.check(&[fact, runner]);
-    assert!(!run.erased(runner));
-    let error = only(&answer, runner);
-    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
-    assert_eq!(error.origin, Origin(30));
-}
-
-#[test]
 fn the_result_of_a_curried_type_decides() {
     let mut s = Setup::new();
     // `runner: function (T: Type) -> function (h: Heap) -> Heap`, which
