@@ -128,9 +128,10 @@
 //!            | "call" NAME "(" [ VALUE {"," VALUE} ] ")"
 //!            | "callcode" VALUE "(" [ VALUE {"," VALUE} ] ")"
 //!                         ":" "(" [ ty {"," ty} ] ")" "->" "(" [ ty {"," ty} ] ")"
-//!            | "callsymbol" NAME "(" [ carg {"," carg} ] ")"
+//!            | "callsymbol" NAME "(" [ carg {"," carg} ] ")" [ "into" VALUE ]
 //! carg     ::= VALUE | NAME "{" [ VALUE {"," VALUE} ] "}"   a struct layout
-//! order    ::= "relaxed" | "acquire" | "release" | "acqrel" | "seqcst"
+//!            | "at" VALUE                                 a block it is read from
+//! order    ::= "relaxed" | "acquire" | "release" | "acqrel" | "seqcst" | "seqcell"
 //! intop    ::= "add" | "addnuw" | "addnsw" | "sub" | "subnuw" | "subnsw"
 //!            | "mul" | "mulnuw" | "mulnsw" | "udiv" | "sdiv" | "urem" | "srem"
 //!            | "and" | "or" | "xor" | "shl" | "lshr" | "ashr"
@@ -496,6 +497,11 @@ impl Line {
     /// The token to be read.
     fn peek(&self) -> Option<&Tok> {
         self.tokens.get(self.at).map(|token| &token.tok)
+    }
+
+    /// The token after the one to be read.
+    fn peek_next(&self) -> Option<&Tok> {
+        self.tokens.get(self.at + 1).map(|token| &token.tok)
     }
 
     /// True when the line holds nothing more.
@@ -951,6 +957,7 @@ enum RawOp {
     CallSymbol {
         symbol: Named,
         args: Vec<RawCArg>,
+        into: Option<Tagged>,
     },
 }
 
@@ -958,6 +965,7 @@ enum RawOp {
 enum RawCArg {
     Leaf(Tagged),
     Struct(RawTyAt, Vec<Tagged>),
+    Block(Tagged),
 }
 
 /// How a block ends, as written.
@@ -1950,7 +1958,11 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "callsymbol" => {
             let symbol = line.named()?;
             let args = line.list("(", ")", read_carg)?;
-            Ok(RawOp::CallSymbol { symbol, args })
+            let into = match line.eat_word("into") {
+                true => Some(line.tagged('v', "a value")?),
+                false => None,
+            };
+            Ok(RawOp::CallSymbol { symbol, args, into })
         }
         other => Err(error(pos, format!("`{other}` is no instruction"))),
     }
@@ -1987,12 +1999,21 @@ fn read_atomic_arith(line: &mut Line, sub: bool) -> Result<RawOp, TextError> {
     })
 }
 
-/// One argument of a `callsymbol`: a value, or a struct from its leaves.
+/// One argument of a `callsymbol`: a value, a struct from its leaves, or
+/// `at` a value, the block a struct is read from.
 fn read_carg(line: &mut Line) -> Result<RawCArg, TextError> {
     if let Some(Tok::Word(word)) = line.peek()
         && digits_after(word, 'v').is_some()
     {
         return Ok(RawCArg::Leaf(line.tagged('v', "a value")?));
+    }
+    // A layout may be called `at`: it is followed by its leaves, and a
+    // block by a value.
+    if let Some(Tok::Word(next)) = line.peek_next()
+        && digits_after(next, 'v').is_some()
+        && line.eat_word("at")
+    {
+        return Ok(RawCArg::Block(line.tagged('v', "a value")?));
     }
     let layout = read_ty(line)?;
     let leaves = line.list("{", "}", |line| line.tagged('v', "a value"))?;
@@ -3098,7 +3119,7 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
                 .collect(),
             args: body.values(args, errors),
         },
-        RawOp::CallSymbol { symbol, args } => {
+        RawOp::CallSymbol { symbol, args, into } => {
             let id = find(&body.names.symbols, symbol, "symbol", errors)?;
             let mut resolved = Vec::new();
             for arg in args {
@@ -3108,11 +3129,19 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
                         let layout = resolve_layout_id(at, body.names, errors)?;
                         resolved.push(CArg::Struct(layout, body.values(leaves, errors)));
                     }
+                    RawCArg::Block(at) => resolved.push(CArg::Block(body.value(*at, errors)?)),
                 }
             }
-            Op::CallSymbol {
-                symbol: id,
-                args: resolved,
+            match into {
+                Some(into) => Op::CallSymbolInto {
+                    symbol: id,
+                    args: resolved,
+                    into: body.value(*into, errors)?,
+                },
+                None => Op::CallSymbol {
+                    symbol: id,
+                    args: resolved,
+                },
             }
         }
     };

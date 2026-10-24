@@ -43,14 +43,78 @@ Group C: addresses, memory, statements and loops in `lus_elab`. Loops
 - L1077c, LUS4022 of a `Device`: closed by b07667b6. The message names
   "the `Device` of `p`", in a mend and in a cut; lang.md 8 says so.
 
-## Moved on
+## Now
 
-- Open parts at a field and at the whole in one call, such as `both(p:
-  Part, q: Part, one: Device(BLOCK.status.ref, p), all: Device(BLOCK, q))`,
-  are still LUS4018 for `Access` and `Device`. Counting requests at a step
-  below or above as rivals is a change to the search, not to `Device`.
-- A local `Access` split by such a call gives LUS4019 at the `}` of its
-  scope: the request there asks an open part and mends no pieces. Writing
-  the local whole before it works.
+Resumed on 2026-10-24 by #396. Loops is #397; model is #398.
 
-## Open
+**Environment.** The build tests need LLVM 21: `LUS_CLANG=/usr/bin/clang-21`
+(apt.llvm.org, `llvm-toolchain-noble-21`); the system clang is 18. The
+disk allowance is about 39 GB, and full debug info makes the test binaries
+24 GB: `~/.cargo/config.toml` sets `debug = "line-tables-only"` and no
+incremental build for dev and test.
+
+**On the branch, T3 green (7826 tests) at the candidate.** The trunk
+7c8bb004, and on top:
+
+- The merges of `fix-examples` and `fix-lowering` from the pause
+  (left.md:24, :54, :80, and :55 found stale). T3 green on e4f02eca.
+- left.md:26, `fix-rivals` 908947ad merged as it was: T2 green on lus_elab
+  and lus_cli; the three new snapshots and `register_cut.rir` read (the
+  new call `peek` and the numbers after it).
+- The miscount of a `match` whose branches all end in an empty `match`:
+  `fix-meets` 8167377f with its tests (ba1b33f1) and 06e44669. Such a
+  `match` never returns, as an empty `match` does: no token leaves it,
+  and none is in hand after it, as after a bare `match abort(..) { }`
+  (lang.md 2.6). Two tests had asserted the old reading, that the tokens
+  leave as found; they are rewritten, with a refusal test beside them.
+  Found with it and fixed in 06e44669: a token of the scope around that
+  one branch used and another left was asked by type at the end of the
+  branch that left it, so a second token of its type in scope made it
+  LUS4020 with nowhere to answer. It is asked at its own path first
+  (lang.md 2.6, rationale 2.6).
+- Loops's feed 996e296d (left.md:39 and three cases of :18).
+- left.md:70 and model's FOUND (#398): `fix-seq-arm` 0506b95e. A read of a
+  sequential cell has `dmb ishld` in front on arm64 (a plain load before
+  `ldar` may pass it, the litmus model ran in herd7); a write keeps
+  `dmb ish` after it; an instruction at `.Sequential` over a `Cell` has no
+  barrier, which model proved sound at aff6050a on
+  `classes-atkt1t-cf59qc` (`cell_orders_not_sequential`). The runtime IR
+  marks the instructions over a sequential cell `seqcell`. lang.md 5 and
+  rationale 5.
+
+**Given to others.** left.md:27 (`.ref` of a key two levels deep) is
+data's (#390), with its :28; data keeps clear of `memory.rs` `ends`.
+
+**Running.** The tagless values (the first LUS9001 of the lowering below):
+a value of a type of several constructors that needs no tag is held whole,
+as a type that holds a held array is; branch `fix-tagless`, not pushed yet.
+
+**Found, not fixed.** `match clash(left = other, right = mine) { };` as a
+statement, with code after it, is LUS2002 "cannot infer ?2": an empty
+`match` in a statement has no type to take.
+
+**Next, not started.**
+
+- On `fix-lowering`, found with the four sites:
+  - the second LUS9001 site of the lowering: a type of several
+    constructors that holds a held array its constructor does not lay
+    out in one piece (compiler.md lists it);
+  - a `pub` function C calls with such a struct is silently not exported
+    (`prototype` gives `None` in `lower/body.rs`): build it, the mirror of
+    607508b5, or refuse it with a code;
+  - a record held whole made of `[e; n]` fields is one store per leaf,
+    against rationale 5 (`held_record.rir` on the trunk has 6,000 stores,
+    `held_struct_to_c.rir` 6,000): fill the field by the loop of `[e; n]`
+    at its offset;
+  - a field of a struct C gave back cannot be read in place in the checker
+    ("not known to be full", or too deep), so `held_struct_to_c` reads
+    through helpers. Reduce it; it belongs with the read errors layout
+    (#240) works on.
+- L471b, a call through a function value not held at `0` is an action:
+  rule written by data (#241), 6a6b14e1 on `classes-atkt1t-3vnbt3`; the
+  core side is data's. The backend asks lus_core
+  `check::action::binds_a_new_value`, so it needs no change once that
+  reaches it. Then add a build case: `via` called twice through a key whose
+  `take` counts, so a folded or shared call fails the run.
+- Loops's feed 495195d5 (supersedes 996e296d): left.md:17, :18, :54, D73
+  (:34, :56, :64). Next candidate.
