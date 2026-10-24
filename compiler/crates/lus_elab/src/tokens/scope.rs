@@ -49,6 +49,8 @@ pub(crate) struct Walked {
     candidates: Vec<Candidate>,
     /// The tokens that no path goes into.
     wholes: Vec<Whole>,
+    /// Whether the read stopped at the depth the search reads.
+    cut: bool,
     /// Under what it was read.
     under: Under,
 }
@@ -238,6 +240,7 @@ pub(super) fn read(
         let Some(walked) = under(ctx, at, fact, &defs)? else {
             continue;
         };
+        out.cut |= walked.cut;
         for candidate in &walked.candidates {
             let used = uses.of(ctx, candidate);
             let asked = match wanted {
@@ -307,6 +310,7 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
     let walked = Rc::new(Walked {
         candidates: found.candidates,
         wholes: found.wholes,
+        cut: found.cut,
         under: now,
     });
     let through = ctx.cx().def_reads() != reads;
@@ -339,7 +343,7 @@ fn read_under(
         former: Former::Other,
     };
     let mut found = Scan::default();
-    walk(ctx, node, held, &mut found, 0)?;
+    walk(ctx, node, held, &mut found, &mut Vec::new())?;
     Ok(found)
 }
 
