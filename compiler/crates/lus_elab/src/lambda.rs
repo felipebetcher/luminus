@@ -18,7 +18,6 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{ExprId, FieldPat, Ident, Pat, PatId, Range};
 
-use crate::call;
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
@@ -99,14 +98,7 @@ pub fn check_lambda(
     if listed != plain.len() {
         // It points at the lambda, which is what the reader has to change.
         let loc = ctx.expr_loc(expr);
-        return Err(call::wrong_count(
-            ctx,
-            loc,
-            &list,
-            plain.len(),
-            "this lambda",
-            "parameter",
-        ));
+        return Err(wrong_count(ctx, loc, &list, plain.len()));
     }
 
     let outer = ctx.locals_len();
@@ -253,6 +245,41 @@ fn take_apart(
 /// binds it by name and not by its place in the list (`lang.md` 2.3).
 fn left_out(binder: &Binder) -> bool {
     matches!(binder.role, Role::Implicit | Role::Defaulted | Role::Found)
+}
+
+/// LUS2008: a lambda whose plain parameters are not as many as the binders
+/// its type does not leave out. Where it wrote more, and the type leaves
+/// some out, the message names those: a binder the type leaves out is bound
+/// by name or not at all (`lang.md` 2.3), so a plain parameter never takes
+/// one, though the lambda means it to.
+fn wrong_count(ctx: &Ctx, at: Loc, list: &[Binder], found: usize) -> ElabError {
+    let names = |leaves: bool| -> Vec<String> {
+        list.iter()
+            .filter(|binder| left_out(binder) == leaves)
+            .map(|binder| ctx.text_of(binder.name))
+            .collect()
+    };
+    let (taken, left) = (names(false), names(true));
+    let wanted = crate::error::counted(taken.len(), "parameter");
+    let mut message = format!("this lambda takes {wanted} and got {found}");
+    let leaves = found > taken.len() && !left.is_empty();
+    if leaves {
+        let listed: Vec<String> = left.iter().map(|name| format!("`{name}`")).collect();
+        message.push_str(&format!(
+            ": its type leaves out {}, which a lambda binds by name, `name = pattern`, or leaves out",
+            listed.join(", ")
+        ));
+    }
+    let mut diagnostic = Diagnostic::new(codes::WRONG_NUMBER_OF_ARGUMENTS, at, message)
+        .with_data("parameters", Data::List(taken.into_iter().map(Data::Str).collect()))
+        .with_data("found", Data::str(found.to_string()));
+    if leaves {
+        diagnostic = diagnostic.with_data(
+            "left_out",
+            Data::List(left.into_iter().map(Data::Str).collect()),
+        );
+    }
+    ElabError::of(diagnostic)
 }
 
 /// LUS2009: a name that is no binder the lambda may bind by name, with the
