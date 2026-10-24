@@ -444,6 +444,14 @@ struct Walk<'a> {
     /// result is `const U`, or the term a `const` computes. Nothing there
     /// is compiled, so nothing is chosen at compile time (`lang.md` 2.15).
     checker: bool,
+    /// The `Fix` the function counted last hands its binders to, whole:
+    /// the loop the checker makes around a body whose measure it infers
+    /// (`lang.md` 2.14). Its binders and result are that function's, passed
+    /// on unchanged (LUS6004), and are judged there.
+    fuel: Option<FixId>,
+    /// Whether the binders the walk opens now are the binders of `fuel`,
+    /// which say again what the function's own said.
+    restated: bool,
 }
 
 impl<'a> Walk<'a> {
@@ -470,6 +478,8 @@ impl<'a> Walk<'a> {
             result_read: false,
             definition: false,
             checker: false,
+            fuel: None,
+            restated: false,
         }
     }
 
@@ -2141,6 +2151,11 @@ impl<'a> Walk<'a> {
     ) -> Result<(), CoreError> {
         let declared = self.declared.take();
         let definition = std::mem::take(&mut self.definition);
+        // Only a function whose body is such a call sets it: a lambda an
+        // argument of that call holds leaves it alone.
+        if let Some(fuel) = self.fuel_of(body) {
+            self.fuel = Some(fuel);
+        }
         let expected = match expected {
             Some(ty) => match force_at(self.cx, ty, rec)? {
                 Value::Pi(closure, kind) => Some((closure, kind)),
@@ -2812,7 +2827,27 @@ impl<'a> Walk<'a> {
     /// Whether what the walk stands in is compiled once per choice: neither
     /// a tracked function nor what the checker runs (`lang.md` 2.15).
     fn compiles(&self) -> bool {
-        !self.tracked && !self.checker
+        !self.tracked && !self.checker && !self.restated
+    }
+
+    /// The `Fix` a function body hands every binder to when the body is
+    /// its call and nothing else: the loop of a fuel the checker made.
+    fn fuel_of(&self, body: TermId) -> Option<FixId> {
+        let Some(Term::App(fun, _)) = self.cx.store().term(body) else {
+            return None;
+        };
+        match self.cx.store().term(fun) {
+            Some(Term::Fix(id))
+                if self
+                    .cx
+                    .store()
+                    .fix_data(id)
+                    .is_some_and(|data| data.kind == FixKind::Function) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        }
     }
 
     /// LUS2018 at each binder of a lambda or a local function that runs and
@@ -3005,13 +3040,20 @@ impl<'a> Walk<'a> {
         if data.kind == FixKind::Function {
             self.fix_facts(data, here, origin, rec)?;
         }
-        let classes = self.open_telescope(data.telescope, origin, rec)?;
+        // The loop of a fuel restates the binders of its function.
+        let restated = self.fuel.take() == Some(id);
+        let outside = std::mem::replace(&mut self.restated, restated);
+        let classes = self.open_telescope(data.telescope, origin, rec);
         // A local function is no definition: nothing of it is chosen at
         // compile time (`lang.md` 2.15). A loop is no function a call
         // reaches.
-        if data.kind == FixKind::Function {
-            self.no_choice(data.telescope, here, origin, rec)?;
-        }
+        let chosen = match (&classes, data.kind) {
+            (Ok(_), FixKind::Function) => self.no_choice(data.telescope, here, origin, rec),
+            _ => Ok(()),
+        };
+        self.restated = outside;
+        let classes = classes?;
+        chosen?;
         if self.watches() {
             self.seen.fixes.insert(id, origin);
         }
@@ -3020,7 +3062,9 @@ impl<'a> Walk<'a> {
         self.erased_position(data.result, rec)?;
         let env = self.locals.env().clone();
         let result = eval_at(self.cx, &env, data.result, rec)?;
-        self.result_in_program(&result, data.result, origin, rec)?;
+        if !restated {
+            self.result_in_program(&result, data.result, origin, rec)?;
+        }
         if data.kind == FixKind::Function {
             self.see_function(data.body, here, (Some(&result), origin), rec)?;
         }
@@ -3037,6 +3081,9 @@ impl<'a> Walk<'a> {
         // (`lang.md` 2.14).
         self.tail = Tail::Result;
         let read_outside = std::mem::replace(&mut self.result_read, true);
+        if let Some(fuel) = self.fuel_of(data.body) {
+            self.fuel = Some(fuel);
+        }
         let counted = self.count(data.body, position, rec);
         self.result_read = read_outside;
         let waiting = match data.kind {
