@@ -125,6 +125,15 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
 - **FOUND to kernel, closed by 45fadf31:** `check_program` given a subset
   of the globals admitted an order passed on by a global outside the
   subset; the order walk now types such a global when it reaches it.
+- **With 45fadf31 the order mutant of `an_order_a_key_passes_on` is
+  refused for `Order` at the check of `main` alone**, as the whole run
+  refuses it.
+- **A capture mutant was tried and dropped**: a variable bound in a lambda
+  or a local function replaced by an outer one of the same type, held in
+  the program. In the corpus (5 places) the kernel refuses it by
+  `Mismatch` first: the variable stands in the type of a binding. It tests
+  typing, not the capture of 2.5, which kernel's `captures` suite reaches
+  by changing one term of an accepted program.
 - **Not built as mutants yet:** the rules of memory forms and tokens with
   no mutation (`Dies`, `Whole`, `Cut`, `NoPart`, `Cell`, `Atomic`,
   `Sequential`, `Stored`, `Subjective`, `Hidden`, `Capture`, `Chosen`).
