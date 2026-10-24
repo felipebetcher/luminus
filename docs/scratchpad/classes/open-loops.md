@@ -229,3 +229,18 @@ value". Reproduces on the trunk.
   it is backend's to keep or remove.
 - Review of the mutex by model #398: no defect; the model restates its
   mutex with tickets and adds a code for a ghost token in a content.
+- Found in T2 and fixed: 57c46575 (an inferred fuel passed on without
+  being taken apart) let a comparison unfold a loop with no end until the
+  depth limit: the fixture `a_loop_that_never_ends_in_a_proof_of_the_body`
+  took more than 8 GB and was SIGKILLed. Reverted, with its snapshots.
+  The root of what it fixed was `acc_below` of the prelude, which took
+  the proof of `Lt` apart: a hole, never a constructor. It now takes `n`
+  apart and gives an `Acc` at once (e4761839, lang.md 2.5 and 2.8,
+  rationale 2.8): a recursion with an inferred measure computes at closed
+  arguments, and the fixture is LUS5005 in 1 s. The trunk 978bff1e still
+  has 57c46575; backend #396 is told.
+- Merged messages' 8716d9f7 (an operator in a statement of an erased
+  block is bound in front of it, lang.md 2.12) with the test it asked for,
+  `an_operator_in_a_statement_of_an_erased_block_is_bound_in_front_of_it`.
+- Elab #393 judged my lambda FOUND no defect: in `function (a: Nat) ->
+  Eq(a, a)` the binder is implicit (2.3), so `function () { .Refl }`.
