@@ -1044,8 +1044,6 @@ table! {
     AtomicWrote: "atomic" "Wrote" Global;
     AtomicIn: "atomic" "In" Global;
     AtomicTurn: "atomic" "Turn" Global;
-    AtomicPending: "atomic" "Pending" Global;
-    AtomicReleased: "atomic" "Released" Global;
     AtomicAcquires: "atomic" "Acquires" Global;
     AtomicReleases: "atomic" "Releases" Global;
     // `trade.lus`
@@ -1252,8 +1250,6 @@ impl Known {
             | Known::AtomicIn
             | Known::AtomicSeen
             | Known::AtomicTurn
-            | Known::AtomicPending
-            | Known::AtomicReleased
             | Known::AtomicAcquires
             | Known::AtomicReleases => Some(false),
             _ => None,

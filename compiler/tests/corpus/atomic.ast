@@ -337,32 +337,76 @@
       (result
         (mark tracked
           (type))))))
-(extern (pub) Pending
-  (type
-    (function
-      (binder P
-        (type
-          (mark tracked
-            (type))))
-      (binder thread
-        (type
-          (name ThreadId)))
-      (result
+(def (pub) Pending
+  (function
+    (binder P
+      (type
         (mark tracked
-          (type))))))
-(extern (pub) Released
-  (type
-    (function
-      (binder P
-        (type
-          (mark tracked
-            (type))))
-      (binder thread
-        (type
-          (name ThreadId)))
-      (result
+          (type))))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (result
+      (mark tracked
+        (type)))
+    (body
+      (block
+        (tail
+          (tuple_type
+            (binder v
+              (type
+                (name View)))
+            (binder will
+              (type
+                (call
+                  (name Acquires)
+                  (arg
+                    (name v))
+                  (arg
+                    (name thread)))))
+            (binder kept
+              (type
+                (call
+                  (name At)
+                  (arg
+                    (name P))
+                  (arg
+                    (name v)))))))))))
+(def (pub) Released
+  (function
+    (binder P
+      (type
         (mark tracked
-          (type))))))
+          (type))))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (result
+      (mark tracked
+        (type)))
+    (body
+      (block
+        (tail
+          (tuple_type
+            (binder v
+              (type
+                (name View)))
+            (binder did
+              (type
+                (call
+                  (name Releases)
+                  (arg
+                    (name v))
+                  (arg
+                    (name thread)))))
+            (binder kept
+              (type
+                (call
+                  (name At)
+                  (arg
+                    (name P))
+                  (arg
+                    (name v)))))))))))
 (def (pub) le_refl
   (mark tracked
     (function
@@ -463,6 +507,444 @@
                                 (name at))))
                           (tail
                             (hole)))))))))))))))
+(def time_step_mono
+  (function
+    (binder first
+      (type
+        (name Stamp)))
+    (binder at
+      (type
+        (name Nat)))
+    (binder x
+      (type
+        (name Nat)))
+    (binder y
+      (type
+        (name Nat)))
+    (binder le
+      (type
+        (call
+          (name Le)
+          (arg
+            (name x))
+          (arg
+            (name y)))))
+    (result
+      (call
+        (name Le)
+        (arg
+          (match
+            (call
+              (name eq_nat)
+              (arg a
+                (path
+                  (name first)
+                  at))
+              (arg b
+                (name at)))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (call
+                    (name add)
+                    (arg
+                      (name x))
+                    (arg
+                      (call
+                        (name sub)
+                        (arg
+                          (path
+                            (name first)
+                            time))
+                        (arg
+                          (name x))))))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (name x))))))
+        (arg
+          (match
+            (call
+              (name eq_nat)
+              (arg a
+                (path
+                  (name first)
+                  at))
+              (arg b
+                (name at)))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (call
+                    (name add)
+                    (arg
+                      (name y))
+                    (arg
+                      (call
+                        (name sub)
+                        (arg
+                          (path
+                            (name first)
+                            time))
+                        (arg
+                          (name y))))))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (name y))))))))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name eq_nat)
+              (arg a
+                (path
+                  (name first)
+                  at))
+              (arg b
+                (name at)))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (hole))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (hole))))))))))
+(def time_step_above
+  (function
+    (binder first
+      (type
+        (name Stamp)))
+    (binder at
+      (type
+        (name Nat)))
+    (binder z
+      (type
+        (name Nat)))
+    (binder x
+      (type
+        (name Nat)))
+    (binder le
+      (type
+        (call
+          (name Le)
+          (arg
+            (name z))
+          (arg
+            (name x)))))
+    (result
+      (call
+        (name Le)
+        (arg
+          (name z))
+        (arg
+          (match
+            (call
+              (name eq_nat)
+              (arg a
+                (path
+                  (name first)
+                  at))
+              (arg b
+                (name at)))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (call
+                    (name add)
+                    (arg
+                      (name x))
+                    (arg
+                      (call
+                        (name sub)
+                        (arg
+                          (path
+                            (name first)
+                            time))
+                        (arg
+                          (name x))))))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (name x))))))))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name eq_nat)
+              (arg a
+                (path
+                  (name first)
+                  at))
+              (arg b
+                (name at)))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (hole))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (hole))))))))))
+(def time_append_left
+  (function
+    (binder left
+      (type
+        (call
+          (name List)
+          (arg
+            (name Stamp)))))
+    (binder right
+      (type
+        (call
+          (name List)
+          (arg
+            (name Stamp)))))
+    (binder at
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Le)
+        (arg
+          (call
+            (name time_in)
+            (arg
+              (name left))
+            (arg
+              (name at))))
+        (arg
+          (call
+            (name time_in)
+            (arg
+              (call
+                (name append)
+                (arg
+                  (name left))
+                (arg
+                  (name right))))
+            (arg
+              (name at))))))
+    (body
+      (block
+        (tail
+          (match
+            (name left)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (hole))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name first))
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (name time_step_mono)
+                    (arg
+                      (name first))
+                    (arg
+                      (name at))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name rest))
+                        (arg
+                          (name right))
+                        (arg
+                          (name at))))))))))))))
+(def time_append_right
+  (function
+    (binder left
+      (type
+        (call
+          (name List)
+          (arg
+            (name Stamp)))))
+    (binder right
+      (type
+        (call
+          (name List)
+          (arg
+            (name Stamp)))))
+    (binder at
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Le)
+        (arg
+          (call
+            (name time_in)
+            (arg
+              (name right))
+            (arg
+              (name at))))
+        (arg
+          (call
+            (name time_in)
+            (arg
+              (call
+                (name append)
+                (arg
+                  (name left))
+                (arg
+                  (name right))))
+            (arg
+              (name at))))))
+    (body
+      (block
+        (tail
+          (match
+            (name left)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (hole))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name first))
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (name time_step_above)
+                    (arg
+                      (name first))
+                    (arg
+                      (name at))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name rest))
+                        (arg
+                          (name right))
+                        (arg
+                          (name at))))))))))))))
+(def (pub) le_join_left
+  (mark tracked
+    (function
+      (binder a
+        (type
+          (name View)))
+      (binder b
+        (type
+          (name View)))
+      (result
+        (tuple_type
+          (binder le
+            (type
+              (call
+                (name ViewLe)
+                (arg
+                  (name a))
+                (arg
+                  (call
+                    (name join)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b)))))))))
+      (body
+        (block
+          (tail
+            (tuple
+              (arg le
+                (call
+                  (ctor ViewLe)
+                  (arg
+                    (lambda
+                      (field_pat
+                        (name at))
+                      (body
+                        (block
+                          (tail
+                            (call
+                              (name time_append_left)
+                              (arg
+                                (path
+                                  (name a)
+                                  stamps))
+                              (arg
+                                (path
+                                  (name b)
+                                  stamps))
+                              (arg
+                                (name at)))))))))))))))))
+(def (pub) le_join_right
+  (mark tracked
+    (function
+      (binder a
+        (type
+          (name View)))
+      (binder b
+        (type
+          (name View)))
+      (result
+        (tuple_type
+          (binder le
+            (type
+              (call
+                (name ViewLe)
+                (arg
+                  (name b))
+                (arg
+                  (call
+                    (name join)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b)))))))))
+      (body
+        (block
+          (tail
+            (tuple
+              (arg le
+                (call
+                  (ctor ViewLe)
+                  (arg
+                    (lambda
+                      (field_pat
+                        (name at))
+                      (body
+                        (block
+                          (tail
+                            (call
+                              (name time_append_right)
+                              (arg
+                                (path
+                                  (name a)
+                                  stamps))
+                              (arg
+                                (path
+                                  (name b)
+                                  stamps))
+                              (arg
+                                (name at)))))))))))))))))
 (extern (pub) in_none
   (type
     (mark tracked
@@ -841,170 +1323,465 @@
                     (name Q))
                   (arg
                     (name v)))))))))))
-(extern (pub) pending_at
+(extern (pub) acquires_join
   (type
     (mark tracked
       (function
-        (binder P
-          (type
-            (mark tracked
-              (type))))
-        (binder v
+        (binder a
           (type
             (name View)))
-        (binder thread
+        (binder b
           (type
-            (name ThreadId)))
-        (binder will
-          (type
-            (call
-              (name Acquires)
-              (arg
-                (name v))
-              (arg
-                (name thread)))))
-        (binder kept
-          (type
-            (call
-              (name At)
-              (arg
-                (name P))
-              (arg
-                (name v)))))
-        (result
-          (tuple_type
-            (binder pending
-              (type
-                (call
-                  (name Pending)
-                  (arg
-                    (name P))
-                  (arg
-                    (name thread)))))))))))
-(extern (pub) pending_objective
-  (type
-    (mark tracked
-      (function
-        (binder P
-          (type
-            (mark tracked
-              (type))))
-        (binder thread
-          (type
-            (name ThreadId)))
-        (binder objective
-          (type
-            (call
-              (name Objective)
-              (arg
-                (name P)))))
-        (binder pending
-          (type
-            (call
-              (name Pending)
-              (arg
-                (name P))
-              (arg
-                (name thread)))))
-        (result
-          (tuple_type
-            (binder held
-              (type
-                (name P)))))))))
-(extern (pub) pending_pair
-  (type
-    (mark tracked
-      (function
-        (binder P
-          (type
-            (mark tracked
-              (type))))
-        (binder Q
-          (type
-            (mark tracked
-              (type))))
+            (name View)))
         (binder thread
           (type
             (name ThreadId)))
         (binder left
           (type
             (call
-              (name Pending)
+              (name Acquires)
               (arg
-                (name P))
+                (name a))
               (arg
                 (name thread)))))
         (binder right
           (type
             (call
-              (name Pending)
+              (name Acquires)
               (arg
-                (name Q))
+                (name b))
               (arg
                 (name thread)))))
         (result
           (tuple_type
-            (binder pending
+            (binder will
               (type
                 (call
-                  (name Pending)
+                  (name Acquires)
                   (arg
-                    (tuple_type
-                      (binder left
-                        (type
-                          (name P)))
-                      (binder right
-                        (type
-                          (name Q)))))
+                    (call
+                      (name join)
+                      (arg
+                        (name a))
+                      (arg
+                        (name b))))
                   (arg
                     (name thread)))))))))))
-(extern (pub) pending_unpair
+(extern (pub) releases_join
   (type
     (mark tracked
       (function
-        (binder P
+        (binder a
           (type
-            (mark tracked
-              (type))))
-        (binder Q
+            (name View)))
+        (binder b
           (type
-            (mark tracked
-              (type))))
+            (name View)))
         (binder thread
           (type
             (name ThreadId)))
-        (binder pending
+        (binder left
           (type
             (call
-              (name Pending)
+              (name Releases)
               (arg
-                (tuple_type
-                  (binder left
-                    (type
-                      (name P)))
-                  (binder right
-                    (type
-                      (name Q)))))
+                (name a))
+              (arg
+                (name thread)))))
+        (binder right
+          (type
+            (call
+              (name Releases)
+              (arg
+                (name b))
               (arg
                 (name thread)))))
         (result
           (tuple_type
-            (binder left
+            (binder did
               (type
                 (call
-                  (name Pending)
+                  (name Releases)
                   (arg
-                    (name P))
-                  (arg
-                    (name thread)))))
-            (binder right
-              (type
-                (call
-                  (name Pending)
-                  (arg
-                    (name Q))
+                    (call
+                      (name join)
+                      (arg
+                        (name a))
+                      (arg
+                        (name b))))
                   (arg
                     (name thread)))))))))))
+(def (pub) pending_at
+  (mark tracked
+    (function
+      (binder P
+        (type
+          (mark tracked
+            (type))))
+      (binder v
+        (type
+          (name View)))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder will
+        (type
+          (call
+            (name Acquires)
+            (arg
+              (name v))
+            (arg
+              (name thread)))))
+      (binder kept
+        (type
+          (call
+            (name At)
+            (arg
+              (name P))
+            (arg
+              (name v)))))
+      (result
+        (tuple_type
+          (binder pending
+            (type
+              (call
+                (name Pending)
+                (arg
+                  (name P))
+                (arg
+                  (name thread)))))))
+      (body
+        (block
+          (tail
+            (tuple
+              (arg pending
+                (tuple
+                  (arg v
+                    (name v))
+                  (arg will
+                    (name will))
+                  (arg kept
+                    (name kept)))))))))))
+(def (pub) pending_objective
+  (mark tracked
+    (function
+      (binder P
+        (type
+          (mark tracked
+            (type))))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder objective
+        (type
+          (call
+            (name Objective)
+            (arg
+              (name P)))))
+      (binder pending
+        (type
+          (call
+            (name Pending)
+            (arg
+              (name P))
+            (arg
+              (name thread)))))
+      (result
+        (tuple_type
+          (binder held
+            (type
+              (name P)))))
+      (body
+        (block
+          (let
+            (tuple
+              (field_pat v
+                (name seen))
+              (field_pat kept
+                (name stamped)))
+            (name pending))
+          (tail
+            (call
+              (name at_objective)
+              (arg P
+                (name P))
+              (arg v
+                (name seen))
+              (arg objective
+                (name objective))
+              (arg kept
+                (name stamped)))))))))
+(def (pub) pending_pair
+  (mark tracked
+    (function
+      (binder P
+        (type
+          (mark tracked
+            (type))))
+      (binder Q
+        (type
+          (mark tracked
+            (type))))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder left
+        (type
+          (call
+            (name Pending)
+            (arg
+              (name P))
+            (arg
+              (name thread)))))
+      (binder right
+        (type
+          (call
+            (name Pending)
+            (arg
+              (name Q))
+            (arg
+              (name thread)))))
+      (result
+        (tuple_type
+          (binder pending
+            (type
+              (call
+                (name Pending)
+                (arg
+                  (tuple_type
+                    (binder left
+                      (type
+                        (name P)))
+                    (binder right
+                      (type
+                        (name Q)))))
+                (arg
+                  (name thread)))))))
+      (body
+        (block
+          (let
+            (tuple
+              (field_pat v
+                (name a))
+              (field_pat will
+                (name left_will))
+              (field_pat kept
+                (name left_kept)))
+            (name left))
+          (let
+            (tuple
+              (field_pat v
+                (name b))
+              (field_pat will
+                (name right_will))
+              (field_pat kept
+                (name right_kept)))
+            (name right))
+          (let
+            (tuple
+              (field_pat will
+                (name both)))
+            (call
+              (name acquires_join)
+              (arg a
+                (name a))
+              (arg b
+                (name b))
+              (arg thread
+                (name thread))
+              (arg left
+                (name left_will))
+              (arg right
+                (name right_will))))
+          (let
+            (tuple
+              (field_pat le
+                (name left_le)))
+            (call
+              (name le_join_left)
+              (arg a
+                (name a))
+              (arg b
+                (name b))))
+          (let
+            (tuple
+              (field_pat le
+                (name right_le)))
+            (call
+              (name le_join_right)
+              (arg a
+                (name a))
+              (arg b
+                (name b))))
+          (let
+            (tuple
+              (field_pat kept
+                (name left_up)))
+            (call
+              (name at_mono)
+              (arg P
+                (name P))
+              (arg a
+                (name a))
+              (arg b
+                (call
+                  (name join)
+                  (arg
+                    (name a))
+                  (arg
+                    (name b))))
+              (arg le
+                (name left_le))
+              (arg kept
+                (name left_kept))))
+          (let
+            (tuple
+              (field_pat kept
+                (name right_up)))
+            (call
+              (name at_mono)
+              (arg P
+                (name Q))
+              (arg a
+                (name b))
+              (arg b
+                (call
+                  (name join)
+                  (arg
+                    (name a))
+                  (arg
+                    (name b))))
+              (arg le
+                (name right_le))
+              (arg kept
+                (name right_kept))))
+          (let
+            (tuple
+              (field_pat kept
+                (name paired)))
+            (call
+              (name at_pair)
+              (arg P
+                (name P))
+              (arg Q
+                (name Q))
+              (arg v
+                (call
+                  (name join)
+                  (arg
+                    (name a))
+                  (arg
+                    (name b))))
+              (arg left
+                (name left_up))
+              (arg right
+                (name right_up))))
+          (tail
+            (tuple
+              (arg pending
+                (tuple
+                  (arg v
+                    (call
+                      (name join)
+                      (arg
+                        (name a))
+                      (arg
+                        (name b))))
+                  (arg will
+                    (name both))
+                  (arg kept
+                    (name paired)))))))))))
+(def (pub) pending_unpair
+  (mark tracked
+    (function
+      (binder P
+        (type
+          (mark tracked
+            (type))))
+      (binder Q
+        (type
+          (mark tracked
+            (type))))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder pending
+        (type
+          (call
+            (name Pending)
+            (arg
+              (tuple_type
+                (binder left
+                  (type
+                    (name P)))
+                (binder right
+                  (type
+                    (name Q)))))
+            (arg
+              (name thread)))))
+      (result
+        (tuple_type
+          (binder left
+            (type
+              (call
+                (name Pending)
+                (arg
+                  (name P))
+                (arg
+                  (name thread)))))
+          (binder right
+            (type
+              (call
+                (name Pending)
+                (arg
+                  (name Q))
+                (arg
+                  (name thread)))))))
+      (body
+        (block
+          (let
+            (tuple
+              (field_pat v
+                (name seen))
+              (field_pat will
+                (name will))
+              (field_pat kept
+                (name paired)))
+            (name pending))
+          (let
+            (tuple
+              (field_pat left
+                (name left_kept))
+              (field_pat right
+                (name right_kept)))
+            (call
+              (name at_unpair)
+              (arg P
+                (name P))
+              (arg Q
+                (name Q))
+              (arg v
+                (name seen))
+              (arg kept
+                (name paired))))
+          (tail
+            (tuple
+              (arg left
+                (tuple
+                  (arg v
+                    (name seen))
+                  (arg will
+                    (name will))
+                  (arg kept
+                    (name left_kept))))
+              (arg right
+                (tuple
+                  (arg v
+                    (name seen))
+                  (arg will
+                    (name will))
+                  (arg kept
+                    (name right_kept)))))))))))
 (extern (pub) released_none
   (type
     (mark tracked
@@ -1022,66 +1799,25 @@
                     (name none))
                   (arg
                     (name thread)))))))))))
-(extern (pub) released_at
+(extern (pub) releases_in
   (type
     (mark tracked
       (function
-        (binder P
-          (type
-            (mark tracked
-              (type))))
         (binder v
           (type
             (name View)))
         (binder thread
           (type
             (name ThreadId)))
+        (binder bound
+          (type
+            (name Nat)))
         (binder did
           (type
             (call
               (name Releases)
               (arg
                 (name v))
-              (arg
-                (name thread)))))
-        (binder kept
-          (type
-            (call
-              (name At)
-              (arg
-                (name P))
-              (arg
-                (name v)))))
-        (result
-          (tuple_type
-            (binder released
-              (type
-                (call
-                  (name Released)
-                  (arg
-                    (name P))
-                  (arg
-                    (name thread)))))))))))
-(extern (pub) released_view
-  (type
-    (mark tracked
-      (function
-        (binder P
-          (type
-            (mark tracked
-              (type))))
-        (binder thread
-          (type
-            (name ThreadId)))
-        (binder bound
-          (type
-            (name Nat)))
-        (binder released
-          (type
-            (call
-              (name Released)
-              (arg
-                (name P))
               (arg
                 (name thread)))))
         (binder mask
@@ -1094,32 +1830,156 @@
                 (name bound)))))
         (result
           (tuple_type
-            (binder v
-              (type
-                (name View)))
             (binder saw
               (type
                 (call
                   (name In)
                   (arg
                     (name v)))))
-            (binder did
-              (type
-                (call
-                  (name Releases)
-                  (arg
-                    (name v))
-                  (arg
-                    (name thread)))))
-            (binder kept
-              (type
-                (call
-                  (name At)
-                  (arg
-                    (name P))
-                  (arg
-                    (name v)))))
             (given mask)))))))
+(def (pub) released_at
+  (mark tracked
+    (function
+      (binder P
+        (type
+          (mark tracked
+            (type))))
+      (binder v
+        (type
+          (name View)))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder did
+        (type
+          (call
+            (name Releases)
+            (arg
+              (name v))
+            (arg
+              (name thread)))))
+      (binder kept
+        (type
+          (call
+            (name At)
+            (arg
+              (name P))
+            (arg
+              (name v)))))
+      (result
+        (tuple_type
+          (binder released
+            (type
+              (call
+                (name Released)
+                (arg
+                  (name P))
+                (arg
+                  (name thread)))))))
+      (body
+        (block
+          (tail
+            (tuple
+              (arg released
+                (tuple
+                  (arg v
+                    (name v))
+                  (arg did
+                    (name did))
+                  (arg kept
+                    (name kept)))))))))))
+(def (pub) released_view
+  (mark tracked
+    (function
+      (binder P
+        (type
+          (mark tracked
+            (type))))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder bound
+        (type
+          (name Nat)))
+      (binder released
+        (type
+          (call
+            (name Released)
+            (arg
+              (name P))
+            (arg
+              (name thread)))))
+      (binder mask
+        (type
+          (call
+            (name Mask)
+            (arg
+              (name thread))
+            (arg
+              (name bound)))))
+      (result
+        (tuple_type
+          (binder v
+            (type
+              (name View)))
+          (binder saw
+            (type
+              (call
+                (name In)
+                (arg
+                  (name v)))))
+          (binder did
+            (type
+              (call
+                (name Releases)
+                (arg
+                  (name v))
+                (arg
+                  (name thread)))))
+          (binder kept
+            (type
+              (call
+                (name At)
+                (arg
+                  (name P))
+                (arg
+                  (name v)))))
+          (given mask)))
+      (body
+        (block
+          (let
+            (tuple
+              (field_pat v
+                (name seen))
+              (field_pat did
+                (name done))
+              (field_pat kept
+                (name stamped)))
+            (name released))
+          (let
+            (tuple
+              (field_pat saw
+                (name shown)))
+            (call
+              (name releases_in)
+              (arg v
+                (name seen))
+              (arg thread
+                (name thread))
+              (arg bound
+                (name bound))
+              (arg did
+                (name done))))
+          (tail
+            (tuple
+              (arg v
+                (name seen))
+              (arg saw
+                (name shown))
+              (arg did
+                (name done))
+              (arg kept
+                (name stamped)))))))))
 (def (pub) released_objective
   (mark tracked
     (function
@@ -1186,100 +2046,277 @@
                 (name nothing))
               (arg kept
                 (name stamped)))))))))
-(extern (pub) released_pair
-  (type
-    (mark tracked
-      (function
-        (binder P
-          (type
-            (mark tracked
-              (type))))
-        (binder Q
-          (type
-            (mark tracked
-              (type))))
-        (binder thread
-          (type
-            (name ThreadId)))
-        (binder left
-          (type
+(def (pub) released_pair
+  (mark tracked
+    (function
+      (binder P
+        (type
+          (mark tracked
+            (type))))
+      (binder Q
+        (type
+          (mark tracked
+            (type))))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder left
+        (type
+          (call
+            (name Released)
+            (arg
+              (name P))
+            (arg
+              (name thread)))))
+      (binder right
+        (type
+          (call
+            (name Released)
+            (arg
+              (name Q))
+            (arg
+              (name thread)))))
+      (result
+        (tuple_type
+          (binder released
+            (type
+              (call
+                (name Released)
+                (arg
+                  (tuple_type
+                    (binder left
+                      (type
+                        (name P)))
+                    (binder right
+                      (type
+                        (name Q)))))
+                (arg
+                  (name thread)))))))
+      (body
+        (block
+          (let
+            (tuple
+              (field_pat v
+                (name a))
+              (field_pat did
+                (name left_did))
+              (field_pat kept
+                (name left_kept)))
+            (name left))
+          (let
+            (tuple
+              (field_pat v
+                (name b))
+              (field_pat did
+                (name right_did))
+              (field_pat kept
+                (name right_kept)))
+            (name right))
+          (let
+            (tuple
+              (field_pat did
+                (name both)))
             (call
-              (name Released)
-              (arg
+              (name releases_join)
+              (arg a
+                (name a))
+              (arg b
+                (name b))
+              (arg thread
+                (name thread))
+              (arg left
+                (name left_did))
+              (arg right
+                (name right_did))))
+          (let
+            (tuple
+              (field_pat le
+                (name left_le)))
+            (call
+              (name le_join_left)
+              (arg a
+                (name a))
+              (arg b
+                (name b))))
+          (let
+            (tuple
+              (field_pat le
+                (name right_le)))
+            (call
+              (name le_join_right)
+              (arg a
+                (name a))
+              (arg b
+                (name b))))
+          (let
+            (tuple
+              (field_pat kept
+                (name left_up)))
+            (call
+              (name at_mono)
+              (arg P
                 (name P))
-              (arg
-                (name thread)))))
-        (binder right
-          (type
+              (arg a
+                (name a))
+              (arg b
+                (call
+                  (name join)
+                  (arg
+                    (name a))
+                  (arg
+                    (name b))))
+              (arg le
+                (name left_le))
+              (arg kept
+                (name left_kept))))
+          (let
+            (tuple
+              (field_pat kept
+                (name right_up)))
             (call
-              (name Released)
-              (arg
+              (name at_mono)
+              (arg P
                 (name Q))
-              (arg
-                (name thread)))))
-        (result
-          (tuple_type
-            (binder released
-              (type
+              (arg a
+                (name b))
+              (arg b
                 (call
-                  (name Released)
+                  (name join)
                   (arg
-                    (tuple_type
-                      (binder left
-                        (type
-                          (name P)))
-                      (binder right
-                        (type
-                          (name Q)))))
+                    (name a))
                   (arg
-                    (name thread)))))))))))
-(extern (pub) released_unpair
-  (type
-    (mark tracked
-      (function
-        (binder P
-          (type
-            (mark tracked
-              (type))))
-        (binder Q
-          (type
-            (mark tracked
-              (type))))
-        (binder thread
-          (type
-            (name ThreadId)))
-        (binder released
-          (type
+                    (name b))))
+              (arg le
+                (name right_le))
+              (arg kept
+                (name right_kept))))
+          (let
+            (tuple
+              (field_pat kept
+                (name paired)))
             (call
-              (name Released)
-              (arg
-                (tuple_type
-                  (binder left
-                    (type
-                      (name P)))
-                  (binder right
-                    (type
-                      (name Q)))))
-              (arg
-                (name thread)))))
-        (result
-          (tuple_type
-            (binder left
-              (type
+              (name at_pair)
+              (arg P
+                (name P))
+              (arg Q
+                (name Q))
+              (arg v
                 (call
-                  (name Released)
+                  (name join)
                   (arg
-                    (name P))
+                    (name a))
                   (arg
-                    (name thread)))))
-            (binder right
-              (type
-                (call
-                  (name Released)
-                  (arg
-                    (name Q))
-                  (arg
-                    (name thread)))))))))))
+                    (name b))))
+              (arg left
+                (name left_up))
+              (arg right
+                (name right_up))))
+          (tail
+            (tuple
+              (arg released
+                (tuple
+                  (arg v
+                    (call
+                      (name join)
+                      (arg
+                        (name a))
+                      (arg
+                        (name b))))
+                  (arg did
+                    (name both))
+                  (arg kept
+                    (name paired)))))))))))
+(def (pub) released_unpair
+  (mark tracked
+    (function
+      (binder P
+        (type
+          (mark tracked
+            (type))))
+      (binder Q
+        (type
+          (mark tracked
+            (type))))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder released
+        (type
+          (call
+            (name Released)
+            (arg
+              (tuple_type
+                (binder left
+                  (type
+                    (name P)))
+                (binder right
+                  (type
+                    (name Q)))))
+            (arg
+              (name thread)))))
+      (result
+        (tuple_type
+          (binder left
+            (type
+              (call
+                (name Released)
+                (arg
+                  (name P))
+                (arg
+                  (name thread)))))
+          (binder right
+            (type
+              (call
+                (name Released)
+                (arg
+                  (name Q))
+                (arg
+                  (name thread)))))))
+      (body
+        (block
+          (let
+            (tuple
+              (field_pat v
+                (name seen))
+              (field_pat did
+                (name done))
+              (field_pat kept
+                (name paired)))
+            (name released))
+          (let
+            (tuple
+              (field_pat left
+                (name left_kept))
+              (field_pat right
+                (name right_kept)))
+            (call
+              (name at_unpair)
+              (arg P
+                (name P))
+              (arg Q
+                (name Q))
+              (arg v
+                (name seen))
+              (arg kept
+                (name paired))))
+          (tail
+            (tuple
+              (arg left
+                (tuple
+                  (arg v
+                    (name seen))
+                  (arg did
+                    (name done))
+                  (arg kept
+                    (name left_kept))))
+              (arg right
+                (tuple
+                  (arg v
+                    (name seen))
+                  (arg did
+                    (name done))
+                  (arg kept
+                    (name right_kept)))))))))))
 (extern (pub) fence
   (type
     (function

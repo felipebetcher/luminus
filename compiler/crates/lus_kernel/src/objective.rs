@@ -59,11 +59,9 @@ pub(crate) fn by_name(known: Known) -> Option<bool> {
         | Known::AtomicTurn
         | Known::InvariantMask
         | Known::InvariantAbove => Some(false),
-        // Each is of one thread.
-        Known::AtomicPending
-        | Known::AtomicReleased
-        | Known::AtomicAcquires
-        | Known::AtomicReleases => Some(false),
+        // Each is of one thread, and so is a `Pending` or a `Released`,
+        // a tuple that holds one (`lang.md` 3.8 and 4.10).
+        Known::AtomicAcquires | Known::AtomicReleases => Some(false),
         _ => None,
     }
 }

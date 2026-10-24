@@ -989,66 +989,75 @@ module std.atomic
   item pub Acquires extern after 14
   item pub Releases extern after 15
   item pub At extern after 16
-  item pub Pending extern after 17
-  item pub Released extern after 18
+  item pub Pending def after 17
+  item pub Released def after 18
   item pub le_refl def after 19
   item pub le_trans def after 20
-  item pub in_none extern after 21
-  item pub in_mono extern after 22
-  item pub in_join extern after 23
-  item pub at_intro extern after 24
-  item pub at_elim extern after 25
-  item pub at_mono extern after 26
-  item pub at_pair extern after 27
-  item pub at_unpair extern after 28
-  item pub at_plain extern after 29
-  item pub at_objective extern after 30
-  item pub at_step extern after 31
-  item pub pending_at extern after 32
-  item pub pending_objective extern after 33
-  item pub pending_pair extern after 34
-  item pub pending_unpair extern after 35
-  item pub released_none extern after 36
-  item pub released_at extern after 37
-  item pub released_view extern after 38
-  item pub released_objective def after 39
-  item pub released_pair extern after 40
-  item pub released_unpair extern after 41
-  item pub fence extern after 42
-  item pub Phase def after 43
-  item pub Write def after 44
-  item pub view def after 45
-  item pub Cell extern after 46
-  item pub Seen extern after 47
-  item pub Turn extern after 48
-  item pub Wrote extern after 49
-  item pub TurnOf def after 50
-  item pub share extern after 51
-  item pub unshare extern after 52
-  item pub split_seen extern after 53
-  item pub join_seen extern after 54
-  item pub whole_seen extern after 55
-  item pub wrote_last extern after 56
-  item pub turn_last extern after 57
-  item pub Did def after 58
-  item pub Carries def after 59
-  item pub Acquired def after 60
-  item pub load extern after 61
-  item pub store extern after 62
-  item pub Exchanged def after 63
-  item pub compare_exchange extern after 64
-  item pub Rmw def after 65
-  item pub rmw_value def after 66
-  item pub RmwFits def after 67
-  item pub rmw extern after 68
-  item pub SeqCell extern after 69
-  item pub seq_share extern after 70
-  item pub seq_unshare extern after 71
-  item pub seq_load extern after 72
-  item pub seq_store extern after 73
-  item pub swapped def after 74
-  item pub seq_compare_exchange extern after 75
-  item pub seq_rmw extern after 76
+  item time_step_mono def after 21
+  item time_step_above def after 22
+  item time_append_left def after 23
+  item time_append_right def after 24
+  item pub le_join_left def after 25
+  item pub le_join_right def after 26
+  item pub in_none extern after 27
+  item pub in_mono extern after 28
+  item pub in_join extern after 29
+  item pub at_intro extern after 30
+  item pub at_elim extern after 31
+  item pub at_mono extern after 32
+  item pub at_pair extern after 33
+  item pub at_unpair extern after 34
+  item pub at_plain extern after 35
+  item pub at_objective extern after 36
+  item pub at_step extern after 37
+  item pub acquires_join extern after 38
+  item pub releases_join extern after 39
+  item pub pending_at def after 40
+  item pub pending_objective def after 41
+  item pub pending_pair def after 42
+  item pub pending_unpair def after 43
+  item pub released_none extern after 44
+  item pub releases_in extern after 45
+  item pub released_at def after 46
+  item pub released_view def after 47
+  item pub released_objective def after 48
+  item pub released_pair def after 49
+  item pub released_unpair def after 50
+  item pub fence extern after 51
+  item pub Phase def after 52
+  item pub Write def after 53
+  item pub view def after 54
+  item pub Cell extern after 55
+  item pub Seen extern after 56
+  item pub Turn extern after 57
+  item pub Wrote extern after 58
+  item pub TurnOf def after 59
+  item pub share extern after 60
+  item pub unshare extern after 61
+  item pub split_seen extern after 62
+  item pub join_seen extern after 63
+  item pub whole_seen extern after 64
+  item pub wrote_last extern after 65
+  item pub turn_last extern after 66
+  item pub Did def after 67
+  item pub Carries def after 68
+  item pub Acquired def after 69
+  item pub load extern after 70
+  item pub store extern after 71
+  item pub Exchanged def after 72
+  item pub compare_exchange extern after 73
+  item pub Rmw def after 74
+  item pub rmw_value def after 75
+  item pub RmwFits def after 76
+  item pub rmw extern after 77
+  item pub SeqCell extern after 78
+  item pub seq_share extern after 79
+  item pub seq_unshare extern after 80
+  item pub seq_load extern after 81
+  item pub seq_store extern after 82
+  item pub swapped def after 83
+  item pub seq_compare_exchange extern after 84
+  item pub seq_rmw extern after 85
 module examples.seq_cell
   path examples/seq_cell.lus
   state ok
