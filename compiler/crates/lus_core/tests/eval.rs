@@ -52,7 +52,7 @@ struct Prelude {
     add: GlobalId,
     sub: GlobalId,
     half: GlobalId,
-    nat_of_u64: GlobalId,
+    nat_of: GlobalId,
     pair: TypeConId,
     pair_of: CtorId,
 }
@@ -74,7 +74,7 @@ impl Prelude {
 
         // The integers of `machine.lus` and its `nat`.
         b.integers();
-        let nat_of_u64 = b.nat_of_integers(nat_ty);
+        let nat_of = b.nat_of_integers(nat_ty);
 
         // Pair = type Pair(A: Type, B: Type) { pair(first: A, second: B); };
         // One constructor whose result is the type applied to its parameters,
@@ -100,7 +100,7 @@ impl Prelude {
             builtins.add = Some(add);
             builtins.sub = Some(sub);
             builtins.half = Some(half);
-            builtins.nat_of_u64 = Some(nat_of_u64);
+            builtins.nat_of = Some(nat_of);
         }
 
         Prelude {
@@ -112,7 +112,7 @@ impl Prelude {
             add,
             sub,
             half,
-            nat_of_u64,
+            nat_of,
             pair,
             pair_of,
         }
@@ -963,10 +963,10 @@ fn the_nat_of_u64_rule_reads_a_machine_integer_as_a_number() {
     let mut terms = Vec::new();
     for number in 0..=UP_TO {
         let literal = binary.b.u64_lit(number);
-        terms.push(binary.b.nat_of_u64(binary.nat_of_u64, literal));
+        terms.push(binary.b.nat_of(binary.nat_of, literal));
     }
     let biggest = binary.b.u64_lit(u64::MAX);
-    let last = binary.b.nat_of_u64(binary.nat_of_u64, biggest);
+    let last = binary.b.nat_of(binary.nat_of, biggest);
     let cx = binary.b.take_cx();
     for (number, term) in terms.into_iter().enumerate() {
         let value = ok(eval(&cx, &Env::empty(), term));
@@ -979,7 +979,7 @@ fn the_nat_of_u64_rule_reads_a_machine_integer_as_a_number() {
     // is stuck.
     let mut unary = Prelude::new(false);
     let seven = unary.b.u64_lit(7);
-    let term = unary.b.nat_of_u64(unary.nat_of_u64, seven);
+    let term = unary.b.nat_of(unary.nat_of, seven);
     let mut cx = unary.b.take_cx();
     let value = ok(eval(&cx, &Env::empty(), term));
     assert!(
@@ -2057,7 +2057,7 @@ mod machine {
             builtins.sub = Some(sub);
             fx.declare_externs(result);
             let builtins = fx.p.b.signature.builtins_mut();
-            builtins.nat_of_u64 = Some(nat_of);
+            builtins.nat_of = Some(nat_of);
             builtins.eq = Some(eq);
             builtins.operations[Operation::Add.slot()] = Some(fx.add_exact);
             builtins.operations[Operation::Sub.slot()] = Some(fx.sub_exact);
@@ -2118,7 +2118,7 @@ mod machine {
 
         pub fn nat_of(&mut self, term: TermId) -> TermId {
             let nat_of = self.nat_of;
-            self.p.b.nat_of_u64(nat_of, term)
+            self.p.b.nat_of(nat_of, term)
         }
 
         fn eq_nat(&mut self, left: TermId, right: TermId) -> TermId {

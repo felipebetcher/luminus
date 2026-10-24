@@ -113,8 +113,59 @@ Closed:
   tail, a branch, an argument, a loop state, a local function and an index
   all bind in front. The last site, the address of an element in an erased
   position, is built by c8368708: it is `at_cell(at, nat(i))` and owes
-  its bound (lang.md 2.10, rationale 2.10). Tests: `elab_bound_in_front.rs`, two in
-  `elab_address_bounds.rs`, the fixture
+  its bound (lang.md 2.10, rationale 2.10). Tests:
+  `elab_bound_in_front.rs`, two in `elab_address_bounds.rs`, the fixture
   `a_path_in_a_type_through_an_address_held_in_memory`.
+- From loops through elab: `match done { .Yes { 0 } .No { 1 } } ^ x` was
+  LUS2002. An operand with no type of its own is now a literal, or a
+  `match` or a block with a literal in some branch (lang.md and rationale
+  2.12). Test: `elab_untyped_operands.rs`.
+
+Found, sent to elab on 2026-10-24:
+- A `match` with no expected type whose first branch is a literal is
+  LUS2002 even when a later branch gives the type (lang.md 2.6).
+- `y: u64 = { 0 } ^ { 3 };` is LUS2028 quoting `0 } ^ { 3`: the parser
+  folds a grouping block into its value with the value's span.
 
 Moved by elab to layout: L148b, L1123d, the split-read LUS4005.
+
+On 2026-10-24 the fixture `mark_on_a_pattern_binding` of 426bbf9 failed
+`lus_syntax::fixtures`, which T2 had not run; layout fixed its markers in
+65de82bd, merged here. T2 here now runs `lus_syntax` and `lus_decide` too.
+Elab fixed the two defects sent on (f3ebc7f6, 4b9fecd4, on its branch).
+
+## The second task of 2026-10-24, from the coordinator
+
+Merged the trunk 8a16afba and layout's classes-atkt1t-tfmz4j-wx2kn0 at
+52b84082 (its fix of left.md:27 and :28).
+
+- left.md:22 and :79. The one LUS9001 left of a `type` in a block was
+  reached by a fact that mentions no local, `ok: Lt(nat(size_of(n = 3)),
+  10)`: read over its parameters, the `type` still saw the fact of the
+  scope, which has the type of its parameter, and a hole took it. While a
+  `type` is read over its parameters, no hole reads a fact of a local a
+  parameter stands for (`Ctx::stand_for`, lang.md and rationale 2.4), and
+  the site is LUS9003 (fa156de6). Test: in
+  `elab_holes_of_a_type_in_a_block.rs`. Not changed, by the first rule of
+  2.4: a defined local `j = k` that a `type` mentions is a parameter, so a
+  fact of `k` says nothing of it there (`Fits(Add, j, 1)` is LUS3001).
+- left.md:40: fixed by elab (3f62d314, 4b9fecd4), not here.
+- left.md:78, the limit of 64 moves. L547d, `pair.rest[1].ref` of a key,
+  passes with layout's fix. With the limit lowered to 8 for a run, std,
+  examples, and every program of `tests/build` and `tests/corpus` still
+  check; at 4 one of each meets it. So real programs ask 4 to 7 moves of a
+  statement. Probes of deep records and arrays of arrays met no limit;
+  two arrays-of-arrays cases are LUS4008 and LUS4018 instead, sent to
+  layout, which folds them into M4.
+- left.md:84, the points of lus_elab:
+  - `matching.rs` `as_on_as` is unreachable (the parser puts one `as` on a
+    pattern and nothing groups in one): LUS9003 (f4bbe2db).
+  - `Fact::name`, `PairFact::name` read `Known` (6ada7d39).
+  - `nat_of_u64` is `nat_of`, beside `int_of`, agreed with data (2222bb83;
+    `nat` is the type `Nat`).
+  - M4, one path of an address: layout writes it, with the arrays of
+    arrays, and with `memory::gives_back` keyed by the kind of move (its
+    strings are made in those walks). Keep out of the walks of
+    `moves.rs`, `tokens.rs` and `memory.rs` until layout feeds it.
+  - M7, `Builtins` as a lookup by `Known`: mine, when data sends "quiet"
+    (after its candidate of the three rules and the one-word layout).
