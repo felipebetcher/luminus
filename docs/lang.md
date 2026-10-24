@@ -116,7 +116,11 @@ position, and a position **runs**, **is tracked** or **is erased**:
   binder held at `0`, the value of a binding written `0`, the body of an
   erased function (section 1.2), a lambda where an erased value is expected
   (section 2.5). The body of a lambda for a tracked function type is no such
-  position: it is tracked wherever the lambda stands (section 2.5).
+  position: it is tracked wherever the lambda stands (section 2.5). Every
+  binder that a term in an erased position brings, a parameter of a lambda
+  there among them, is held at `0`: nothing there runs, so a call through
+  such a parameter is a call through a function value held at `0` (rule 6
+  of 1.3).
 
 A use in an erased position counts 0. A use in a position that runs or is
 tracked counts 1. A variable that flows into a binder held at `*` is counted
