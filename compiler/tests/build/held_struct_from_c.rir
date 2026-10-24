@@ -74,14 +74,10 @@ b0(v0: i64, v1: ptr):
     v2 = slot tuple_1
     v3 = fieldaddr v2, tuple_1, 0
     store v3, v0
-    v4 = fieldaddr v2, tuple_1, 1
-    v5 = sizeof [i64; 5000]
-    v6 = callsymbol memcpy(v4, v1, v5)
     v7 = fieldaddr v2, tuple_1, 0
     v8 = load v7 : i64
-    v9 = fieldaddr v2, tuple_1, 1
     v10 = const 4999
-    v11 = elemaddr inbounds v9, i64, v10
+    v11 = elemaddr inbounds v1, i64, v10
     v12 = load v11 : i64
     v13 = int xor i64 v8, v12
     return v13
