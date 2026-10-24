@@ -56,7 +56,6 @@ pub(crate) use scope::{
 /// How many builds one request nests (`lang.md` 4.6). More is LUS9006.
 pub const MAX_BUILDS: u32 = 8;
 
-
 /// A binder declared `tracked` that a call, a constructor or a tuple value
 /// leaves out (`lang.md` 4.6), or an implicit binder of a fact that the
 /// search reads.
