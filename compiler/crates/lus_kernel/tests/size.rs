@@ -416,7 +416,10 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
         ),
         ("Choice", vec![("record", me), ("rest", me)]),
         ("Last", vec![("record", me)]),
-        ("OneWord", vec![("empty", nat), ("full", nat), ("held", me)]),
+        (
+            "OneWord",
+            vec![("empty", nat), ("full", nat), ("none", me), ("held", me)],
+        ),
     ];
     let mut layouts = Vec::new();
     for (name, fields) in shapes {

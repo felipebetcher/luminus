@@ -85,17 +85,91 @@ again). Not yet fed to backend.
     branches end the block with its tuple.
   - a type that names a local of the block: no repro found.
 - left.md:17, a loop inside an expression that gives back a token or
-  changes a local read after: does not reproduce (`Host` given back,
-  a cell written in the loop and read after both pass, the second pinned by
-  the build test above).
+  changes a local read after: the build test above passed on a defect.
+  A loop body that wrote a local with an address, `mut x = i;` with
+  `x.ref` taken, carried `x` as a hidden state and rebound it, so the
+  cell was never written: `x` read 2 and `at.deref` read the old value
+  (a miscompile), and under a `match` branch the checker proved the old
+  value. By 2.14 "Writes" the access is then a state. Fixed on
+  classes-t39y0f (session #397): `carried_changes` skips a local with a
+  cell, so the write goes to the cell and the access is LUS4023 unless
+  it is a state. The build test is now `loop_writes_the_cell_of_a_local`,
+  with the access as a state; tests in `elab_loops.rs`.
+- Found and fixed with it (loops, `lus_elab`):
+  - `mut t = s;` in a loop body on a `Ref` local from outside was carried
+    silently; it is LUS4023 now, as any rebinding (2.14).
+  - The measure search counted the `self` of an inner loop as a call of
+    the outer one, so a test whose leaving side holds an inner loop was
+    dropped (LUS5005 on a loop 2.14 accepts). `calls_in` fixed.
+  - A captured token used by its name in the body reached the binder
+    outside the loop: `pass(mark = mark); self(...)` was LUS4020 at the
+    `self`. The loop's binder of the token now carries the name.
+- Sent: FOUND to elab #393, a cell written in each branch of a `match`
+  on a call (`b == 1`) is LUS4005 at the read after (3.1 `Full`); taken.
+  FOUND to kernel #392, `z = loop {...}; a ^ z` is LUS7001 (the loop's
+  call in the type of `^`), on the trunk too.
+- Dekker under `.Sequential`, left.md:54: build test `dekker` (c5df4745),
+  three marks per thread and a crown; two crowns clash.
+- left.md:18, the fourth case, a change that leaves a block with a type
+  naming a local of the block: reached. A write may change the type of a
+  local (2.7), and the tuple of a block or a `match` carried the local at
+  its old type: `{ mut q = Holds.Holds(v = b, same = .Refl); }` with `q`
+  a `Holds(nat(a))` was LUS7001, and after a pattern binding the checker
+  kept the old type. Fixed by 4d2ebb9a: the field has the type the first
+  branch leaves, every path is checked against it (`carried_now`), and a
+  type naming what only a branch has is LUS4023. The LUS9001 site is
+  gone; lang.md 2.6 and rationale 2.6 state the type. Tests in
+  `elab_nested.rs`.
+- D73 (left.md:34, :56, :64): 4483f039 std, 5fcbb298 example `slots.lus`,
+  8841a866 lang.md 4.9 and section 6, 589c04a1 rationale 4.9 (the counter
+  entry edited in place, the claim that `add` in a function is an atom
+  gone, as data #390 asked). Review asked of model #398 (Board file
+  f_z5pcgd160y).
+  - Settled in it: entries join by `Joins(F)` with no unit; no key for a
+    `Ref` (a freed number is reused, 2.10), its number is a `u64` key;
+    `Variable(V)` and `Agreed(V)` take `V: Type`; `duplicate`.
+  - Open: `positive_of_nat` builds a key by n unary steps, so a large
+    closed key costs n steps in the checker; a key by halving is O(bits).
 
-Next: the LUS9001 sites stay in the code (`block.rs` `in_front` type
-naming a block local, `statements_in_scope` branch, `ctx.rs`
-`read_of_local`, `loops.rs` given-back token). Each still fires where a
-construct is not bound in front: in an erased position, or one that
-leaves a loop. Find a program for each or show it cannot be reached,
-then fix it or remove it, and take its line out of `docs/compiler.md`
-748-794. Then feed backend (#243) with dec7e489 and 61687e4c.
+- The two LUS9001 of a loop inside an expression (`loops.rs`, a token
+  given back, a local changed and read after): no program reaches them,
+  and 8ed58c40 makes them a check of a well-formed term. A loop in code
+  that uses a token is bound in front by `nested`; one in tail position
+  hands its tokens on (a tail loop of a function body that keeps one is
+  LUS4001); a loop that does not jump carries only a local its body
+  writes whole, LUS4023 first; one that jumps carries the `used` locals.
+  compiler.md's line is gone.
+- Review of D73 by model #398: no defect. Taken from it: `map_insert`,
+  `map_delete`, their lookup lemmas, `map_ext` (by a path from the root,
+  no lambda), `agreed_known_same`, `map_find`: 8f53c241.
+- Map keys by halving, as #389 asked: 640e9f76. `positive_of_nat` builds
+  n + 1 in binary under a written fuel; `nat_inj_positive` proved again;
+  `slots.lus` computes a lookup at 2^40 + 5 and at the next key.
+- Found and fixed (57c46575): a measure the checker infers did not compute
+  at closed arguments (`bits(5)` stopped at the second turn): the body
+  took the fuel apart by a `match`, and `acc_below` stuck on the decided
+  proof of `Lt`. lang.md 2.14 gives the translation of a written fuel,
+  `fuel.below(_)` at each call, which is built now. A loop with no measure
+  forced in a type now runs to the depth limit first; the searches run
+  before that is reported, so it stays LUS5005 (slower, about 15 s).
+- Closed by others: elab d68f76ff, a cell written in each branch of a
+  `match` on a call; kernel 30e4c7f7, a loop in a type (also backend's
+  program after a loop with `else`); messages 97faa91e, a `match` of
+  literals as an operand.
+
+- Found and fixed (250741a9): with a token in scope, a block with a
+  binding with exits whose `else` branch and rest both write an outer
+  local was LUS7001: the `else` body was an end of two path frames of one
+  `match`, and its value went into the tuple twice.
+- Probed with no LUS9001 reached: a block in a loop's start value, in an
+  exit value, in a `self` argument, in a branch value, two blocks in one
+  operator chain, a block after a pattern binding with a call.
+  `z = loop {...}; x ^ z` there is the kernel's (#392 fixing).
+
+Next: the LUS9001 of a change to an outer local read after a block
+(`statements_in_scope` branch, `ctx.rs` `read_of_local`, whys
+`IN_A_BRANCH`, `NOT_A_COPY`, `STALE_IN_A_STATEMENT`): find a program for
+each or show it cannot be reached.
 
 Seen, not mine (memory, backend): a cell written inside a block from a
 value computed there, `{ mut at.deref = a ^ 3; }` or `{ mut x = a ^ 3; }`

@@ -402,6 +402,7 @@ impl Named {
         let ctor = |name: &str, fields: Vec<Ty>| CtorDef {
             name: name.to_string(),
             fields,
+            memory: None,
         };
         let dec = builder
             .variant("Same", vec![ctor("yes", vec![]), ctor("no", vec![])])

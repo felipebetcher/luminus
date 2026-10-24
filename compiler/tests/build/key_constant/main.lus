@@ -1,0 +1,35 @@
+// A key given a top-level constant, read at an index that runs.
+//
+// A key is compiled into each copy of the function that takes it (lang.md
+// 2.15), and stands there for its value. A constant whose type holds an
+// array unfolds, where a type names it, to the list of its full cells
+// (lang.md 2.10); the copy takes the value of the constant all the same:
+// an array, a record that holds one, an array of arrays and `[e; n]`.
+//
+// The program exits with 3 ^ 30 ^ 300 ^ 7, 310, which the exit status
+// holds as 54.
+
+(Host, exit) = std.effects;
+
+Pair = * type { Pair(first: u64, rest: Array(u64, 3)) };
+
+table: Array(u64, 3) = [1, 2, 3];
+pair: Pair = .Pair(first = 10, rest = [20, 30, 40]);
+grid: Array(Array(u64, 2), 2) = [[100, 200], [300, 400]];
+sevens: Array(u64, 4) = [7; 4];
+
+at = function (i: u64, p: const Array(u64, 3), inside: Lt(nat(i), 3)) -> u64 { p[i] };
+rest_at = function (i: u64, p: const Pair, inside: Lt(nat(i), 3)) -> u64 { p.rest[i] };
+row_first = function (i: u64, g: const Array(Array(u64, 2), 2), inside: Lt(nat(i), 2)) -> u64 {
+    row = g[i];
+    row[0]
+};
+any = function (i: u64, s: const Array(u64, 4), inside: Lt(nat(i), 4)) -> u64 { s[i] };
+
+main = function (host: Host) -> (host) {
+    a = at(i = 2, p = table);
+    b = rest_at(i = 1, p = pair);
+    c = row_first(i = 1, g = grid);
+    d = any(i = 3, s = sevens);
+    exit(status = a ^ b ^ c ^ d);
+};

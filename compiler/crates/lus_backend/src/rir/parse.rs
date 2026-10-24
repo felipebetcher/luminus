@@ -11,9 +11,13 @@
 //! item     ::= variant | layout | symbol | declared | string | data | function
 //!            | export | main
 //!
-//! variant  ::= "variant" [ "niche" ] NAME "{" (ctor ";")* "}"
+//! variant  ::= "variant" [ "niche" | "untagged" ] NAME "{" (ctor ";")* "}"
 //!                                                     two constructors or more
-//! ctor     ::= NAME [ "(" [ ty {"," ty} ] ")" ]
+//! ctor     ::= NAME [ "(" [ lay {"," lay} ] ")" ]   a field that is a struct,
+//!                                                     an array or at
+//!                                                     alignment 1 is held so
+//!                                                     in memory, and its
+//!                                                     leaves are fields
 //! layout   ::= "layout" NAME "=" "struct" "{" [ lay {"," lay} ] "}"
 //! symbol   ::= "symbol" NAME "(" [ cty {"," cty} ] ")" [ "->" cty ]
 //! declared ::= "declared" NAME ":" lay                a declared value: a data
@@ -167,7 +171,9 @@
 //! - `deref 0` says nothing, and the printer leaves it out;
 //! - `niche` is written exactly on a variant of two constructors, one of which
 //!   holds one `ptr` and the other nothing: the shape decides the layout, and
-//!   the word says it where a reader sees it.
+//!   the word says it where a reader sees it;
+//! - `untagged` is written on a variant with no tag, which is a layout of
+//!   memory alone: no shape tells it, so the word is what makes it one.
 //!
 //! A name may be used before it is defined, so a function may call one written
 //! later. A `LayoutId` names a struct and nothing else: a `lay` that is a type
@@ -728,6 +734,8 @@ struct RawVariant {
     name: Named,
     /// Where `niche` is written, when it is.
     niche: Option<Pos>,
+    /// `untagged` is written.
+    untagged: bool,
     ctors: Vec<RawCtor>,
 }
 
@@ -1134,22 +1142,29 @@ fn push_item<T>(into: &mut Vec<T>, item: Result<T, TextError>) -> Result<(), Tex
     Ok(())
 }
 
-/// `variant niche NAME { ctor; ctor; }`, where `niche` may be left out.
+/// `variant niche NAME { ctor; ctor; }`, where `niche` may be left out or be
+/// `untagged`.
 fn read_variant(line: &mut Line) -> Result<RawVariant, TextError> {
-    // `niche` is the word only when a name follows it: a variant may be
-    // called `niche` itself.
+    // `niche` and `untagged` are the word only when a name follows: a
+    // variant may be called so itself.
     let pos = line.pos();
-    let marked = matches!(line.peek(), Some(Tok::Word(word)) if word == "niche")
-        && matches!(
-            line.tokens.get(line.at + 1).map(|token| &token.tok),
-            Some(Tok::Word(_))
-        );
-    let niche = if marked {
+    let marked = |line: &Line, mark: &str| {
+        matches!(line.peek(), Some(Tok::Word(word)) if word == mark)
+            && matches!(
+                line.tokens.get(line.at + 1).map(|token| &token.tok),
+                Some(Tok::Word(_))
+            )
+    };
+    let niche = if marked(line, "niche") {
         line.at += 1;
         Some(pos)
     } else {
         None
     };
+    let untagged = niche.is_none() && marked(line, "untagged");
+    if untagged {
+        line.at += 1;
+    }
     let name = line.named()?;
     line.punct("{")?;
     let mut ctors = Vec::new();
@@ -1163,7 +1178,12 @@ fn read_variant(line: &mut Line) -> Result<RawVariant, TextError> {
         ctors.push(RawCtor { name: ctor, fields });
     }
     line.nothing_more("a variant")?;
-    Ok(RawVariant { name, niche, ctors })
+    Ok(RawVariant {
+        name,
+        niche,
+        untagged,
+        ctors,
+    })
 }
 
 /// `layout NAME = struct { lay, lay }`
@@ -2083,8 +2103,10 @@ fn resolve(raw: &RawProgram, errors: &mut Errors) -> Program {
     let mut program = Program::new();
     let mut names = Names::default();
     declare(raw, &mut names, errors);
-    resolve_variants(raw, &names, &mut program, errors);
+    // The layouts first: a constructor that holds a struct in memory lists
+    // the struct's leaves.
     resolve_layouts(raw, &names, &mut program, errors);
+    resolve_variants(raw, &names, &mut program, errors);
     resolve_symbols(raw, &names, &mut program, errors);
     resolve_declared(raw, &names, &mut program, errors);
     resolve_strings(raw, &mut program, errors);
@@ -2354,6 +2376,7 @@ fn resolve_ctype(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<CTy
 
 /// The variants, in the order they are written.
 fn resolve_variants(raw: &RawProgram, names: &Names, program: &mut Program, errors: &mut Errors) {
+    let counts = program.leaf_counts();
     for item in &raw.variants {
         if item.ctors.len() < 2 {
             errors.at(
@@ -2373,27 +2396,23 @@ fn resolve_variants(raw: &RawProgram, names: &Names, program: &mut Program, erro
                     format!("a constructor is already named `{}`", ctor.name.name),
                 );
             }
-            let fields = ctor
+            let lays: Vec<Lay> = ctor
                 .fields
                 .iter()
-                .filter_map(|field| resolve_ty(field, names, errors))
+                .filter_map(|field| resolve_lay(field, names, errors))
                 .collect();
-            ctors.push(CtorDef {
-                name: ctor.name.name.clone(),
-                fields,
-            });
+            ctors.push(ctor_of(ctor, lays, program, &counts, errors));
         }
         let def = VariantDef {
             name: item.name.name.clone(),
             ctors,
+            untagged: item.untagged,
         };
         // A constructor whose field did not resolve has been reported, and
         // the shape is not worth a second word then.
-        let whole = item
-            .ctors
-            .iter()
-            .zip(&def.ctors)
-            .all(|(raw, ctor)| raw.fields.len() == ctor.fields.len());
+        let whole = item.ctors.iter().zip(&def.ctors).all(|(raw, ctor)| {
+            raw.fields.len() == ctor.memory.as_ref().map_or(ctor.fields.len(), Vec::len)
+        });
         match (item.niche, def.niche().is_some()) {
             (Some(pos), false) if whole => errors.at(
                 pos,
@@ -2412,6 +2431,61 @@ fn resolve_variants(raw: &RawProgram, names: &Names, program: &mut Program, erro
             _ => {}
         }
         program.variants.push(def);
+    }
+}
+
+/// How many leaves a constructor written in the text may hold in memory.
+const MOST_CTOR_LEAVES: usize = 1 << 22;
+
+/// A constructor from what each of its fields holds in memory. A field that
+/// is a leaf is that leaf; one that is a struct, an array or at alignment 1
+/// is held as written, and its leaves are the constructor's.
+fn ctor_of(
+    raw: &RawCtor,
+    lays: Vec<Lay>,
+    program: &Program,
+    counts: &[Option<u64>],
+    errors: &mut Errors,
+) -> CtorDef {
+    let name = raw.name.name.clone();
+    let mut fields = Vec::with_capacity(lays.len());
+    if lays.iter().all(|lay| matches!(lay, Lay::Leaf(_))) {
+        fields.extend(lays.iter().filter_map(|lay| match lay {
+            Lay::Leaf(ty) => Some(*ty),
+            _ => None,
+        }));
+        return CtorDef {
+            name,
+            fields,
+            memory: None,
+        };
+    }
+    for lay in &lays {
+        let room = MOST_CTOR_LEAVES
+            .saturating_sub(fields.len())
+            .saturating_add(1);
+        match program.first_leaves(counts, lay, room) {
+            Some(found) => fields.extend(found),
+            None => {
+                errors.at(
+                    raw.name.pos,
+                    format!("the constructor `{name}` holds a struct that holds itself"),
+                );
+                break;
+            }
+        }
+        if fields.len() > MOST_CTOR_LEAVES {
+            errors.at(
+                raw.name.pos,
+                format!("the constructor `{name}` holds more than {MOST_CTOR_LEAVES} leaves"),
+            );
+            break;
+        }
+    }
+    CtorDef {
+        name,
+        fields,
+        memory: Some(lays),
     }
 }
 

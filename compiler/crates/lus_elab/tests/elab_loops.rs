@@ -426,6 +426,26 @@ fn a_loop_with_no_measure_cannot_be_proved_to_end() {
     assert_eq!(diag.loc.span.start as usize, at, "{diag:#?}");
 }
 
+/// A side of a test that holds a loop leaves when that loop's `self` is its
+/// only call: inside the inner loop `self` names it, not the outer one
+/// (`lang.md` 2.14). So `sub(2, nat(k))` is a candidate, and goes down.
+const AN_INNER_LOOP_ON_THE_SIDE_THAT_LEAVES: &str = "\
+pub f = function (a: u64) -> u64 {
+    loop (k: u64 = a & 1) {
+        .Yes = k < 2 else {
+            .No { loop (i: u64 = a & 1) { .Yes = i < 3 else { .No { i } }; self(i = i + 1) } }
+        };
+        self(k = k + 1)
+    }
+};
+";
+
+#[test]
+fn an_inner_loop_on_the_side_that_leaves_keeps_the_test() {
+    let out = run(AN_INNER_LOOP_ON_THE_SIDE_THAT_LEAVES);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+}
+
 /// A function stands at the first call that does not go down.
 const A_FUNCTION_WITH_NO_MEASURE: &str = "\
 pub bad = function (n: Nat) -> Nat {
@@ -846,6 +866,35 @@ fn a_loop_that_never_ends_forced_by_the_body_is_refused_for_its_end() {
     assert_eq!(out.codes(), vec!["LUS5005"], "{:#?}", out.shown());
 }
 
+/// A function whose measure the checker found computes at closed
+/// arguments as one with a written fuel does: every call passes
+/// `fuel.below(_)`, and nothing takes the fuel apart (`lang.md` 2.14).
+const AN_INFERRED_MEASURE_COMPUTES: &str = "\
+bits = function (n: Nat) -> Nat {
+    match n {
+        .Zero { 0 }
+        .Succ(m) { .Succ(self(half(m))) }
+    }
+};
+
+two: Eq(bits(5), 2) = .Refl;
+
+count = function (from: u64) -> u64 {
+    loop (i: u64 = from, k: u64 = 0) {
+        .Yes = i < 5 else { .No { k } };
+        self(i = i + 1, k = k ^ 1)
+    }
+};
+
+one: Eq(count(from = 0), 1) = .Refl;
+";
+
+#[test]
+fn a_recursion_with_an_inferred_measure_computes_at_closed_arguments() {
+    let out = run(AN_INFERRED_MEASURE_COMPUTES);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+}
+
 /// A definition refused with LUS5005 keeps its declared type and no body, so
 /// a later proof that needs it to reduce reports its own mistake
 /// (`lang.md` 2.8 and section 8).
@@ -895,6 +944,117 @@ fn a_local_from_outside_rebound_in_the_body_is_refused() {
             "{message}"
         );
     }
+}
+
+/// A write in the body to a local with an address writes its cell, so the
+/// access to the cell changes from turn to turn and is a state (`lang.md`
+/// 2.14 "Writes"). Left out of the states, the `self` asks the access as
+/// the loop found it, and that hole fails: the cell holds what the turn
+/// wrote.
+const A_CELL_WRITTEN_WITH_NO_STATE: &str = "\
+pub last = function (a: u64) -> u64 {
+    x: u64 = a;
+    at = x.ref;
+    loop (i: u64 = 0) {
+        .Yes = i < 3 else { .No { i } };
+        mut x = i;
+        self(i = i + 1)
+    }
+};
+";
+
+#[test]
+fn a_cell_written_in_the_body_with_no_state_for_its_access_is_refused() {
+    let out = run(A_CELL_WRITTEN_WITH_NO_STATE);
+    assert_eq!(out.codes(), vec!["LUS3002"], "{:#?}", out.shown());
+    let message = &out.shown()[0];
+    assert!(
+        message.contains("`x.access` asks the cell to hold `a`")
+            && message.contains("says it holds `i`"),
+        "{message}"
+    );
+}
+
+/// The same with the access as a state: the write goes to the cell, and
+/// the local and a read through its address both give what the last turn
+/// wrote.
+const A_CELL_WRITTEN_WITH_ITS_ACCESS_AS_A_STATE: &str = "\
+(Access) = std.memory;
+
+pub last = function (a: u64) -> (by_name: u64, by_address: u64) {
+    x: u64 = a;
+    at = x.ref;
+    done: (held: 0 u64, access: Access(x.ref, held)) = loop (
+        i: u64 = 0,
+        held: 0 u64 = a,
+        access: Access(x.ref, held),
+    ) {
+        .Yes = i < 3 else { .No { } };
+        mut x = i;
+        self(i = i + 1)
+    };
+    by_address = at.deref;
+    (by_name = x, by_address)
+};
+";
+
+#[test]
+fn a_cell_written_in_the_body_with_its_access_as_a_state_is_written() {
+    let out = run(A_CELL_WRITTEN_WITH_ITS_ACCESS_AS_A_STATE);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    // The body writes the cell, and carries no hidden copy of the local.
+    let body = body_of(&out, "last");
+    assert!(body.contains("write(u64, x"), "{body}");
+}
+
+/// An address from outside written whole in the body is a rebinding, as
+/// any other local is: a write through it would be a path from it.
+const AN_ADDRESS_REBOUND_IN_THE_BODY: &str = "\
+(Ref) = std.memory;
+
+pub last = function (a: u64, r: Ref(u64), s: Ref(u64)) -> u64 {
+    t = r;
+    loop (i: u64 = a & 1) {
+        .Yes = i < 2 else { .No { i } };
+        mut t = s;
+        self(i = i + 1)
+    }
+};
+";
+
+#[test]
+fn an_address_from_outside_rebound_in_the_body_is_refused() {
+    let out = run(AN_ADDRESS_REBOUND_IN_THE_BODY);
+    assert_eq!(out.codes(), vec!["LUS4023"], "{:#?}", out.shown());
+    assert!(
+        out.shown()[0].contains("`t` is a local from outside the loop, with no address"),
+        "{:#?}",
+        out.shown()
+    );
+}
+
+/// A token from outside that the body uses by its name: the name reaches
+/// the token the loop holds from turn to turn, so the one the call gives
+/// back is what the `self` finds (`lang.md` 2.14 "Tokens").
+const A_CAPTURED_TOKEN_USED_BY_ITS_NAME: &str = "\
+pub Mark = tracked type { Mark };
+
+pass = tracked function (mark: Mark) -> (mark: Mark) { (mark) };
+
+pub f = function (a: u64, mark: Mark) -> (got: u64, mark: Mark) {
+    got: u64 = loop (i: u64 = a & 1) {
+        .Yes = i < 3 else { .No { i } };
+        pass(mark = mark);
+        self(i = i + 1)
+    };
+    (got)
+};
+";
+
+#[test]
+fn a_captured_token_used_by_its_name_is_the_one_the_loop_holds() {
+    let out = run(A_CAPTURED_TOKEN_USED_BY_ITS_NAME);
+    assert!(out.is_clean(), "{:#?}", out.shown());
 }
 
 /// The same value carried as a state is what the next turn sees.

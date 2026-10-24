@@ -738,6 +738,136 @@ impl At<'_> {
         form_value(FormValue::Field(at.clone(), count(field), name))
     }
 
+    /// A value written out as a type names it (`lang.md` 2.10): an array
+    /// written as a list of its values is the list of the contents of its
+    /// cells, every one full, `contents` of those values. The rule reaches
+    /// into the fields in the program of a record and of a tuple written
+    /// out, and into the elements of a list written out, at any depth. A
+    /// list of contents, a name, and any value not written out stand as
+    /// they are.
+    fn named(&mut self, ty: &Value, value: Value, rec: u32) -> Result<Value, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let builtins = *self.cx.signature().builtins();
+        match force_at(self.cx, ty.clone(), next)? {
+            Value::Array(parts) => {
+                let items = force_at(self.cx, value.clone(), next)?;
+                let of = match &items {
+                    Value::Ctor(id, args)
+                        if Some(*id) == builtins.cons || Some(*id) == builtins.nil =>
+                    {
+                        args.first().cloned()
+                    }
+                    _ => None,
+                };
+                let of_contents = match of.map(|of| force_at(self.cx, of, next)).transpose()? {
+                    Some(Value::TypeCon(id, _)) => Some(id) == builtins.content,
+                    Some(_) => false,
+                    None => true,
+                };
+                if of_contents {
+                    return Ok(value);
+                }
+                let elem = parts.0.clone();
+                let items = self.named_items(&elem, items, next)?;
+                let contents = builtins.contents.ok_or(CoreError::BadId)?;
+                applied(self.cx, contents, vec![elem, items], next)
+            }
+            Value::TypeCon(id, args) => {
+                let Value::Ctor(ctor, values) = force_at(self.cx, value.clone(), next)? else {
+                    return Ok(value);
+                };
+                let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+                let params = self.cx.store().telescope_len(decl.params) as usize;
+                let fields = self
+                    .cx
+                    .signature()
+                    .ctor(ctor)
+                    .and_then(|decl| self.cx.store().telescope(decl.fields))
+                    .ok_or(CoreError::BadId)?
+                    .to_vec();
+                let (Some(given), Some(written)) = (args.get(..params), values.get(params..))
+                else {
+                    return Ok(value);
+                };
+                if written.len() != fields.len() {
+                    return Ok(value);
+                }
+                let mut env = Env::empty().extend(given.iter().cloned());
+                let mut made: Vec<Value> = values.get(..params).unwrap_or_default().to_vec();
+                for (binder, field) in fields.iter().zip(written) {
+                    let field_ty = eval_at(self.cx, &env, binder.ty, next)?;
+                    made.push(self.named_field(binder.written, &field_ty, field, next)?);
+                    env = env.push(field.clone());
+                }
+                Ok(Value::Ctor(ctor, Rc::from(made)))
+            }
+            Value::TupleTy(closure, _) => {
+                let Value::Tuple(written_ty, fields) = force_at(self.cx, value.clone(), next)?
+                else {
+                    return Ok(value);
+                };
+                let opened = crate::eval::open_telescope(self.cx, &closure, &fields, next)?;
+                let mut made = Vec::with_capacity(fields.len());
+                for (binder, field) in opened.iter().zip(fields.iter()) {
+                    made.push(self.named_field(binder.written, &binder.ty, field, next)?);
+                }
+                Ok(Value::Tuple(written_ty, Rc::from(made)))
+            }
+            _ => Ok(value),
+        }
+    }
+
+    /// A field of a value written out, named at its type where it is in the
+    /// program: an erased field is no value the program has.
+    fn named_field(
+        &mut self,
+        written: Written,
+        ty: &Value,
+        field: &Value,
+        rec: u32,
+    ) -> Result<Value, CoreError> {
+        if written == Written::Ghost || self.class(ty)? == Class4::Zero {
+            return Ok(field.clone());
+        }
+        self.named(ty, field.clone(), rec)
+    }
+
+    /// The elements of a list written out, each named at `elem`. A list
+    /// whose end is not written out stands as it is.
+    fn named_items(&mut self, elem: &Value, items: Value, rec: u32) -> Result<Value, CoreError> {
+        let builtins = *self.cx.signature().builtins();
+        let (Some(cons), Some(nil)) = (builtins.cons, builtins.nil) else {
+            return Ok(items);
+        };
+        let mut read = Vec::new();
+        let mut rest = items.clone();
+        let end = loop {
+            if read.len() >= MAX_DEPTH as usize {
+                return Ok(items);
+            }
+            match force_at(self.cx, rest, rec)? {
+                Value::Ctor(id, args) if id == cons => {
+                    let [of, head, tail] = args.as_ref() else {
+                        return Ok(items);
+                    };
+                    read.push((of.clone(), head.clone()));
+                    rest = tail.clone();
+                }
+                end @ Value::Ctor(id, _) if id == nil => break end,
+                _ => return Ok(items),
+            }
+        };
+        let mut list = end;
+        for (of, head) in read.into_iter().rev() {
+            let head = self.named(elem, head, rec)?;
+            list = Value::Ctor(cons, Rc::from(vec![of, head, list]));
+        }
+        Ok(list)
+    }
+
     /// `.Uninit` or `.Init(value)` at the type of a cell.
     fn content(&self, ty: &Value, value: Option<&Value>) -> Value {
         match value {
@@ -1354,37 +1484,13 @@ impl At<'_> {
             Form::ValueFrozen(..) => {}
             _ => return Err(CoreError::Malformed),
         }
-        let builtins = *self.cx.signature().builtins();
-        let frozen = builtins.frozen.ok_or(CoreError::BadId)?;
-        // A literal, and a constant whose value is one, is the list of its
-        // full cells; a key is a name of an array, which is a list of
-        // contents already (`lang.md` 2.10).
-        let held = match forced {
-            Value::Array(parts) => {
-                let items = force_at(self.cx, value.clone(), self.rec)?;
-                let of = match &items {
-                    Value::Ctor(id, args)
-                        if Some(*id) == builtins.cons || Some(*id) == builtins.nil =>
-                    {
-                        args.first().cloned()
-                    }
-                    _ => None,
-                };
-                let of_contents = match of.map(|of| force_at(self.cx, of, self.rec)).transpose()? {
-                    Some(Value::TypeCon(id, _)) => Some(id) == builtins.content,
-                    Some(_) => false,
-                    None => true,
-                };
-                match of_contents {
-                    true => value,
-                    false => {
-                        let contents = builtins.contents.ok_or(CoreError::BadId)?;
-                        applied(self.cx, contents, vec![parts.0.clone(), items], self.rec)?
-                    }
-                }
-            }
-            _ => value,
-        };
+        let frozen = self
+            .cx
+            .signature()
+            .builtins()
+            .frozen
+            .ok_or(CoreError::BadId)?;
+        let held = self.named(&ty, value, self.rec)?;
         let content = self.content(&ty, Some(&held));
         applied(self.cx, frozen, vec![ty, at, content], self.rec).map(Ok)
     }
