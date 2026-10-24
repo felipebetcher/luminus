@@ -169,10 +169,30 @@ pub(super) enum Block<'a> {
 
 impl Block<'_> {
     /// How many leaves the block holds.
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         match self {
             Block::Record(_, paths) => paths.len(),
             Block::Ctor(places, _) => places.len(),
+        }
+    }
+}
+
+/// What a `match` takes apart: the leaves of the fields, or the block of a
+/// value held whole, where they lie (`lang.md` 5).
+#[derive(Clone, Debug)]
+pub(super) enum Fields<'a> {
+    /// The leaves of every field, in order.
+    Leaves(Vec<ValueId>),
+    /// The block at this address, laid out so.
+    InBlock(ValueId, Block<'a>),
+}
+
+impl Fields<'_> {
+    /// How many leaves the fields have together.
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Fields::Leaves(leaves) => leaves.len(),
+            Fields::InBlock(_, block) => block.len(),
         }
     }
 }
@@ -1497,7 +1517,7 @@ pub(super) fn at_byte(
 pub(super) fn read_in_place(
     w: &mut Walk<'_>,
     base: ValueId,
-    paths: &LeafPaths,
+    paths: &[(Vec<Access>, Ty)],
     origin: Origin,
 ) -> Result<Vec<ValueId>, LowerError> {
     let mut out = Vec::with_capacity(paths.len());
@@ -1521,6 +1541,51 @@ pub(super) fn read_in_place(
         )?);
     }
     Ok(out)
+}
+
+/// Reads `len` leaves of a value held whole from its block at `base`, the
+/// first the leaf `start`: a load of each, and for a held array or type its
+/// address in the block, since nothing writes the block after it is made
+/// (`lang.md` 5).
+pub(super) fn read_leaves(
+    w: &mut Walk<'_>,
+    base: ValueId,
+    block: Block<'_>,
+    start: usize,
+    len: usize,
+    origin: Origin,
+) -> Result<Vec<ValueId>, LowerError> {
+    let past = || internal(origin, "a field past the leaves of its block");
+    let end = start.saturating_add(len);
+    match block {
+        Block::Record(_, paths) => {
+            read_in_place(w, base, paths.get(start..end).ok_or_else(past)?, origin)
+        }
+        Block::Ctor(places, loose) => {
+            let places = places.get(start..end).ok_or_else(past)?;
+            let mut out = Vec::with_capacity(places.len());
+            for (offset, ty, held) in places {
+                let at = at_byte(w, base, *offset, origin)?;
+                if held.is_some() {
+                    out.push(at);
+                    continue;
+                }
+                out.push(one_of(
+                    w.one(
+                        Op::Load {
+                            from: at,
+                            ty: *ty,
+                            volatile: false,
+                            unaligned: loose,
+                        },
+                        origin,
+                    )?,
+                    origin,
+                )?);
+            }
+            Ok(out)
+        }
+    }
 }
 
 /// The scalar of every leaf of what a place of this layout holds, in order,

@@ -9956,10 +9956,8 @@ b1():
     v8418 = call main_dcells(v4, v8409, v8411, v8415, v8417)
     return v8418
 b2():
-    v8419 = const 8
-    v8420 = elemaddr inbounds v0, byte, v8419
-    v8421 = const 0
-    return v8421
+    v8419 = const 0
+    return v8419
 }
 
 function main_dcells(v0: i8, v1: i32, v2: i64, v3: i32, v4: i64) -> (i64) total {

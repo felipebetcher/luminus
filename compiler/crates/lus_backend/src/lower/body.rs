@@ -136,7 +136,7 @@ use crate::rir::{
 mod constant;
 pub(super) mod memory;
 
-use memory::{Block, HeldParts, LeafPaths, Part, Repeat, SlotPlan};
+use memory::{Block, Fields, HeldParts, LeafPaths, Part, Repeat, SlotPlan};
 
 /// Lowers every instance that a runtime position reaches from `main`, and
 /// from each of `roots`, each once, into one program. Every instance that
@@ -3972,22 +3972,18 @@ impl<'a> Lowering<'a> {
         Ok(slot)
     }
 
-    /// The leaves of the fields of a record from its value: the value, or
-    /// for a record held whole what its block holds, read where it lies,
-    /// since nothing writes the block (`lang.md` 5).
-    fn unfold_record(
+    /// The struct of a record held whole and where each leaf of its fields
+    /// lies in its block, or `None` for any other type (`lang.md` 5).
+    fn record_paths(
         &mut self,
-        w: &mut Walk<'_>,
+        leaves: &mut Leaves,
         ty: &Value,
-        value: Vec<ValueId>,
         origin: Origin,
-    ) -> Result<Vec<ValueId>, LowerError> {
-        let Some(id) = self.held_record(w.leaves, ty, origin)? else {
-            return Ok(value);
+    ) -> Result<Option<(LayoutId, LeafPaths)>, LowerError> {
+        let Some(id) = self.held_record(leaves, ty, origin)? else {
+            return Ok(None);
         };
-        let paths = memory::inner_paths(w.leaves, id, origin)?;
-        let block = memory::one_of(value, origin)?;
-        memory::read_in_place(w, block, &paths, origin)
+        Ok(Some((id, memory::inner_paths(leaves, id, origin)?)))
     }
 
     /// A type held whole in memory, made of the constructor `number` and
@@ -4044,45 +4040,6 @@ impl<'a> Lowering<'a> {
         let block_of = Block::Ctor(places, parts.loose);
         self.write_parts(w, block, block_of, &fields, origin)?;
         Ok(slot)
-    }
-
-    /// The leaves of the fields of the constructor `number` of a type held
-    /// whole in memory, read from its block: a load of each, and for a held
-    /// array or type its address there, since nothing writes the block
-    /// after it is made (`lang.md` 5).
-    fn held_fields(
-        &mut self,
-        w: &mut Walk<'_>,
-        parts: &HeldParts,
-        number: u32,
-        block: ValueId,
-        origin: Origin,
-    ) -> Result<Vec<ValueId>, LowerError> {
-        let places = parts
-            .ctors
-            .get(number as usize)
-            .ok_or_else(|| internal(origin, "a constructor past its variant"))?;
-        let mut out = Vec::with_capacity(places.len());
-        for (offset, ty, held) in places {
-            let at = memory::at_byte(w, block, *offset, origin)?;
-            if held.is_some() {
-                out.push(at);
-                continue;
-            }
-            out.push(memory::one_of(
-                w.one(
-                    Op::Load {
-                        from: at,
-                        ty: *ty,
-                        volatile: false,
-                        unaligned: parts.loose,
-                    },
-                    origin,
-                )?,
-                origin,
-            )?);
-        }
-        Ok(out)
     }
 
     /// What the walk needs of a type held whole in memory, or `None` for any
@@ -4182,11 +4139,11 @@ impl<'a> Lowering<'a> {
     ) -> Result<Vec<ValueId>, LowerError> {
         let (start, len) = self.field_place(w.leaves, base, field, origin)?;
         let record = self.type_here(base, origin)?;
-        let whole = self.held_record(w.leaves, &record, origin)?.is_some();
+        let whole = self.record_paths(w.leaves, &record, origin)?;
         // A field of a binder given back in place is read where it sits in
         // the binder's cell: the leaves of the field, and no other
         // (`lang.md` 5).
-        if !whole
+        if whole.is_none()
             && let Some(Term::Var(ix)) = self.cx.store().term(base)
             && let Some(level) = Lvl::of_index(self.scope.depth(), ix)
             && w.back_at(level).is_some()
@@ -4210,14 +4167,18 @@ impl<'a> Lowering<'a> {
         if !w.live {
             return Ok(Vec::new());
         }
-        let lowered = match whole {
-            true => self.unfold_record(w, &record, lowered, origin)?,
-            false => lowered,
+        // A record held whole is read where its block lies: the leaves of
+        // the field, and no other (`lang.md` 5).
+        let leaves = match whole {
+            Some((id, paths)) => {
+                let block = memory::one_of(lowered, origin)?;
+                memory::read_leaves(w, block, Block::Record(id, &paths), start, len, origin)?
+            }
+            None => lowered
+                .get(start..start.saturating_add(len))
+                .map(<[ValueId]>::to_vec)
+                .ok_or_else(|| internal(origin, "a field past the leaves of its record"))?,
         };
-        let leaves = lowered
-            .get(start..start.saturating_add(len))
-            .map(<[ValueId]>::to_vec)
-            .ok_or_else(|| internal(origin, "a field past the leaves of its record"))?;
         self.finish_value(w, tail, leaves, origin)
     }
 
@@ -4444,11 +4405,21 @@ impl<'a> Lowering<'a> {
                 }
                 // A record held whole is taken apart where its block lies.
                 let ty = self.type_here(data.scrutinee, origin)?;
-                let leaves = self.unfold_record(w, &ty, leaves, origin)?;
+                let whole = match leaves.is_empty() {
+                    true => None,
+                    false => self.record_paths(w.leaves, &ty, origin)?,
+                };
                 let branches = self.cx.store().branches(data.branches).to_vec();
                 match (branches.first(), data.default) {
                     (Some(branch), _) => {
-                        self.branch(w, &data, branch, Some(leaves), origin, tail, rec)
+                        let fields = match &whole {
+                            Some((id, paths)) => Fields::InBlock(
+                                memory::one_of(leaves, origin)?,
+                                Block::Record(*id, paths),
+                            ),
+                            None => Fields::Leaves(leaves),
+                        };
+                        self.branch(w, &data, branch, fields, origin, tail, rec)
                     }
                     (None, Some(default)) => self.lower(w, default, tail, rec),
                     (None, None) => Err(internal(origin, "a match of one branch with none")),
@@ -4465,8 +4436,25 @@ impl<'a> Lowering<'a> {
                     data.default,
                 ) {
                     (Some(branch), _) => {
-                        let fields = self.one_of_fields(w, &data, ctor, leaves, origin)?;
-                        self.branch(w, &data, branch, Some(fields), origin, tail, rec)
+                        let Some((block, parts, number)) =
+                            self.one_of_block(&data, ctor, leaves, w.leaves, origin)?
+                        else {
+                            return self.branch(
+                                w,
+                                &data,
+                                branch,
+                                Fields::Leaves(Vec::new()),
+                                origin,
+                                tail,
+                                rec,
+                            );
+                        };
+                        let places = parts
+                            .ctors
+                            .get(number as usize)
+                            .ok_or_else(|| internal(origin, "a constructor past its variant"))?;
+                        let fields = Fields::InBlock(block, Block::Ctor(places, parts.loose));
+                        self.branch(w, &data, branch, fields, origin, tail, rec)
                     }
                     (None, Some(default)) => self.lower(w, default, tail, rec),
                     (None, None) => {
@@ -4477,25 +4465,26 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// The leaves of the fields of `ctor`, the one constructor a `match` with
-    /// no tag to read takes apart: none for a value with nothing to read,
-    /// and for a value of a type that needs no tag what its block holds at
-    /// the offsets of that constructor, since no byte tells which one it
-    /// holds and the indices do (`lang.md` 1.3 rule 5 and section 5).
-    fn one_of_fields(
+    /// Where the fields of `ctor`, the one constructor a `match` with no tag
+    /// to read takes apart, lie: `None` for a value with nothing to read,
+    /// and for a value of a type that needs no tag its block, read at the
+    /// offsets of that constructor, since no byte tells which one it holds
+    /// and the indices do (`lang.md` 1.3 rule 5 and section 5). Gives the
+    /// block, what the type holds, and the number of the constructor.
+    fn one_of_block(
         &mut self,
-        w: &mut Walk<'_>,
         data: &lus_core::term::MatchData,
         ctor: lus_core::ids::CtorId,
         leaves: Vec<ValueId>,
+        table: &mut Leaves,
         origin: Origin,
-    ) -> Result<Vec<ValueId>, LowerError> {
+    ) -> Result<Option<(ValueId, HeldParts, u32)>, LowerError> {
         if leaves.is_empty() {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let ty = self.type_here(data.scrutinee, origin)?;
         let depth = self.scope.depth();
-        let Some(parts) = self.held_parts(w.leaves, depth, &ty, origin)? else {
+        let Some(parts) = self.held_parts(table, depth, &ty, origin)? else {
             return Err(internal(
                 origin,
                 "a value with leaves taken apart with no tag that is not held whole",
@@ -4511,7 +4500,7 @@ impl<'a> Lowering<'a> {
             .and_then(|decl| decl.ctors.iter().position(|one| *one == ctor))
             .ok_or_else(|| internal(origin, "a constructor of another type"))?;
         let block = memory::one_of(leaves, origin)?;
-        self.held_fields(w, &parts, count(number), block, origin)
+        Ok(Some((block, parts, count(number))))
     }
 
     /// A `match` on a value closed over the keys of the instance: the key is
@@ -4649,7 +4638,7 @@ impl<'a> Lowering<'a> {
         w: &mut Walk<'_>,
         data: &lus_core::term::MatchData,
         branch: &lus_core::term::BranchData,
-        leaves: Option<Vec<ValueId>>,
+        given: Fields<'_>,
         origin: Origin,
         tail: Tail,
         rec: u32,
@@ -4677,7 +4666,7 @@ impl<'a> Lowering<'a> {
             self.binder_names.insert(level.0, name);
             w.bind(*level, None);
         }
-        let result = self.branch_body(w, &fields, leaves, branch.body, origin, tail, rec);
+        let result = self.branch_body(w, &fields, given, branch.body, origin, tail, rec);
         self.scope.leave_branch(self.cx, entered);
         result
     }
@@ -4697,12 +4686,16 @@ impl<'a> Lowering<'a> {
             .collect()
     }
 
+    /// The body of a branch, its fields bound to what the scrutinee gives.
+    /// Fields that lie in a block are read from it only when the body names
+    /// them: a field the body does not name is never read at runtime, so
+    /// nothing of it is loaded (`lang.md` 5).
     #[allow(clippy::too_many_arguments)]
     fn branch_body(
         &mut self,
         w: &mut Walk<'_>,
         fields: &[(Lvl, Class)],
-        leaves: Option<Vec<ValueId>>,
+        given: Fields<'_>,
         body: TermId,
         origin: Origin,
         tail: Tail,
@@ -4712,19 +4705,38 @@ impl<'a> Lowering<'a> {
         for (level, _) in fields {
             self.origins.insert(level.0, origin);
         }
-        let leaves = leaves.unwrap_or_default();
         let total: usize = sizes.iter().map(Vec::len).sum();
-        if total != leaves.len() {
+        if total != given.len() {
             return Err(internal(
                 origin,
                 "a branch whose fields have other leaves than its scrutinee",
             ));
         }
-        let mut rest = leaves.as_slice();
-        for ((level, _), tys) in fields.iter().zip(sizes.iter()) {
-            let presence = self.scope.presence(*level).unwrap_or(Presence::Erased);
-            let leaves = split(&mut rest, tys.len(), presence, origin)?;
-            w.bind(*level, leaves);
+        match given {
+            Fields::Leaves(leaves) => {
+                let mut rest = leaves.as_slice();
+                for ((level, _), tys) in fields.iter().zip(sizes.iter()) {
+                    let presence = self.scope.presence(*level).unwrap_or(Presence::Erased);
+                    let leaves = split(&mut rest, tys.len(), presence, origin)?;
+                    w.bind(*level, leaves);
+                }
+            }
+            Fields::InBlock(base, block) => {
+                let named = free_levels(self.cx, body, self.scope.depth())
+                    .map_err(|error| core_error(origin, error))?;
+                let mut start = 0usize;
+                for ((level, _), tys) in fields.iter().zip(sizes.iter()) {
+                    let leaves = match self.scope.presence(*level) {
+                        Some(Presence::Leaves) if named.contains(level) => Some(
+                            memory::read_leaves(w, base, block, start, tys.len(), origin)?,
+                        ),
+                        Some(Presence::Empty) => Some(Vec::new()),
+                        _ => None,
+                    };
+                    start = start.saturating_add(tys.len());
+                    w.bind(*level, leaves);
+                }
+            }
         }
         self.lower(w, body, tail, rec)
     }
@@ -4836,7 +4848,8 @@ impl<'a> Lowering<'a> {
         }
         for (branch, (block, params)) in branches.iter().zip(arm_blocks) {
             w.resume(block, origin)?;
-            self.branch(w, data, branch, Some(params), origin, Tail::To(exit), rec)?;
+            let given = Fields::Leaves(params);
+            self.branch(w, data, branch, given, origin, Tail::To(exit), rec)?;
         }
         if let Some(block) = default_block {
             let default = data
@@ -4947,8 +4960,12 @@ impl<'a> Lowering<'a> {
         w.end(End::Switch { on, arms: table }, origin)?;
         for ((branch, arm), number) in branches.iter().zip(arm_blocks).zip(numbers) {
             w.resume(arm, origin)?;
-            let leaves = self.held_fields(w, parts, number, block, origin)?;
-            self.branch(w, data, branch, Some(leaves), origin, Tail::To(exit), rec)?;
+            let places = parts
+                .ctors
+                .get(number as usize)
+                .ok_or_else(|| internal(origin, "a constructor past its variant"))?;
+            let given = Fields::InBlock(block, Block::Ctor(places, parts.loose));
+            self.branch(w, data, branch, given, origin, Tail::To(exit), rec)?;
         }
         if let Some(arm) = default_block {
             let default = data
