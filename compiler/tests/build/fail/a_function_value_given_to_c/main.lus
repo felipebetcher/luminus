@@ -1,0 +1,24 @@
+// A function of the program has the convention of the program, not C's, so
+// C could not call it through its address: a code address crosses to C in
+// no way, alone or in a record (lang.md 5).
+
+(Host, exit) = std.effects;
+
+Holder = (run: function (n: u64) -> u64, n: u64);
+
+extern apply: function (f: function (n: u64) -> u64) -> u64;
+extern apply_held: function (holder: Holder) -> u64;
+
+one = function (n: u64) -> u64 { n };
+
+alone = function (n: u64) -> u64 {
+    apply(f = one) ^ n   //~ ERROR LUS6011
+};
+
+held = function (n: u64) -> u64 {
+    apply_held(holder = (run = one, n))   //~ ERROR LUS6011
+};
+
+pub main = function (host: Host) -> (host) {
+    exit(status = alone(n = 1) ^ held(n = 2));
+};
