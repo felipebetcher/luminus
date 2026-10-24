@@ -1270,8 +1270,8 @@ impl Finder<'_> {
                     return;
                 };
                 for (at, binder) in binders.iter().enumerate().take(args.len()) {
-                    let is_part = matches!(store.term(binder.ty), Some(Term::TypeCon(id))
-                        if Some(id) == builtins.type_con(Known::MemoryPart));
+                    let is_part =
+                        former_of(self.program, binder.ty) == builtins.type_con(Known::MemoryPart);
                     // Only a part written out is swapped: another part is
                     // then another value. A part that computes, a sum of
                     // two halves, may be the whole it would be swapped for.
@@ -2574,6 +2574,21 @@ fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> 
         (node, make) => panic!("{make:?} does not apply to {node:?}"),
     };
     store.add(term, origin)
+}
+
+/// The type former a type names: the former itself, or a definition whose
+/// body names it, as the checker keeps a name as written.
+fn former_of(program: &Program, ty: TermId) -> Option<TypeConId> {
+    let mut ty = ty;
+    // A chain of names is as long as the definitions that name one another.
+    for _ in 0..=program.signature.global_count() {
+        match program.store.term(ty)? {
+            Term::TypeCon(id) => return Some(id),
+            Term::Global(id) => ty = program.signature.global(id)?.body?,
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// A part that is not `part`, a part written out: the half where `part` is

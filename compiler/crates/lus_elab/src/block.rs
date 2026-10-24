@@ -1012,8 +1012,16 @@ pub fn bound_part_use(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value
 /// and their fields only: such a value outlives the run that found it.
 pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<Option<Value>> {
     use lus_core::value::{Elim, Head};
-    if rec > 64 {
-        return Ok(None);
+    if rec >= lus_core::error::MAX_DEPTH {
+        return Err(ElabError::Core(lus_core::error::CoreError::TooDeep));
+    }
+    // A call of a global whose arguments are settled is settled as it is
+    // written. Unfolding it would only write its value out, and a content
+    // such as `replicate(n, x)` would become a list of `n` cells.
+    if let Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) = ty
+        && let Some(made) = settled_call(ctx, *id, spine, depth, rec)?
+    {
+        return Ok(Some(made));
     }
     let forced = ctx.force(ty)?;
     Ok(match &forced {
@@ -1096,6 +1104,29 @@ fn settled_match(ctx: &mut Ctx, value: &Value, depth: Lvl) -> Elab<Option<Value>
     }
     let made = ctx.eval(term)?;
     ctx.note_kept_terms();
+    Ok(Some(made))
+}
+
+/// A call of the global `id` with the arguments of `spine`, each
+/// [`settled`], or `None` when one is not or the spine is no list of calls.
+fn settled_call(
+    ctx: &mut Ctx,
+    id: lus_core::ids::GlobalId,
+    spine: &[lus_core::value::Elim],
+    depth: Lvl,
+    rec: u32,
+) -> Elab<Option<Value>> {
+    let head = ctx.add(Term::Global(id), Origin::CHECKER);
+    let mut made = ctx.eval(head)?;
+    for elim in spine {
+        let lus_core::value::Elim::App(list) = elim else {
+            return Ok(None);
+        };
+        let Some(list) = settled_all(ctx, list, depth, rec)? else {
+            return Ok(None);
+        };
+        made = lus_core::eval::apply(ctx.cx(), made, list.into())?;
+    }
     Ok(Some(made))
 }
 

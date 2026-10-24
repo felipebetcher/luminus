@@ -892,7 +892,7 @@ fn a_branch_learns_what_index_unification_says() {
 }
 
 #[test]
-fn a_branch_that_index_unification_rules_out_is_malformed() {
+fn a_branch_that_index_unification_rules_out_cannot_be_reached() {
     // match v { vnil => 0; } on v: Vect(T, succ(m)): `zero = succ(m)` is `No`.
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
@@ -917,10 +917,362 @@ fn a_branch_that_index_unification_rules_out_is_malformed() {
     run.bind("v", v_ty);
     let locals = run.locals.len();
     let defs = run.cx.def_count();
-    assert_eq!(run.try_enter(term, 0).err(), Some(CoreError::Malformed));
+    assert_eq!(run.try_enter(term, 0).err(), Some(CoreError::Unreachable));
     // Nothing is left pushed on the error path.
     assert_eq!(run.locals.len(), locals);
     assert_eq!(run.cx.def_count(), defs);
+}
+
+/// `match v { vnil => 0; vcons(k, head, tail) with hypotheses => 0 }` on
+/// `v: Vect(T, add(1, 2))` under `[T, v]`: the copy, for `a = 1` and
+/// `b = 2`, of a body checked on `Vect(T, add(a, b))`, where `add(a, b) =
+/// succ(k)` stayed open. Each hypothesis is made under `[T, v, k, head,
+/// tail]` and the ones before it. What entering the branch at `at` gives:
+/// the scrutinee it refines.
+fn copy_of_vect(
+    at: usize,
+    make: impl FnOnce(&mut WithEq, &Vect) -> Vec<Binder>,
+) -> Result<Option<Lvl>, CoreError> {
+    let mut w = with_eq();
+    let vect = declare_vect(&mut w.p);
+    let nat_ty = w.p.nat_ty;
+    let sort = w.p.b.sort();
+    // Under [T]: `T` is index 0.
+    let t_in_ty = w.p.b.var(0);
+    let v_ty = vect_of_sum(&mut w, &vect, t_in_ty);
+    let hypotheses = make(&mut w, &vect);
+    let scrutinee = w.p.b.var(0);
+    let nil_body = w.p.b.nat_lit(0);
+    let cons_body = w.p.b.nat_lit(0);
+    let term = w.p.b.match_on(
+        scrutinee,
+        vect.type_con,
+        nat_ty,
+        &[(vect.vnil, nil_body), (vect.vcons, cons_body)],
+    );
+    let term = w.p.b.with_hypotheses(term, 1, &hypotheses);
+    let mut run = Run::of(w.p);
+    run.bind("T", sort);
+    run.bind("v", v_ty);
+    let (locals, defs) = (run.locals.len(), run.cx.def_count());
+    match run.try_enter(term, at) {
+        Ok(entered) => {
+            let refined = entered.scrutinee;
+            run.leave(entered);
+            Ok(refined)
+        }
+        Err(error) => {
+            // Nothing is left pushed on the error path.
+            assert_eq!(run.locals.len(), locals);
+            assert_eq!(run.cx.def_count(), defs);
+            Err(error)
+        }
+    }
+}
+
+/// `add(1, 2)`.
+fn one_and_two(w: &mut WithEq) -> TermId {
+    let one = w.p.b.nat_lit(1);
+    let two = w.p.b.nat_lit(2);
+    w.p.call(w.p.add, &[one, two])
+}
+
+/// `Vect(t, add(1, 2))`.
+fn vect_of_sum(w: &mut WithEq, vect: &Vect, t: TermId) -> TermId {
+    let sum = one_and_two(w);
+    let head = w.p.b.type_con(vect.type_con);
+    w.p.b.app(head, &[t, sum])
+}
+
+/// `Eq(Nat, add(1, 2), right)`, `right` made where the equation stands.
+fn sum_is(w: &mut WithEq, right: impl FnOnce(&mut WithEq) -> TermId) -> TermId {
+    let nat_ty = w.p.nat_ty;
+    let sum = one_and_two(w);
+    let right = right(w);
+    w.eq_of(nat_ty, sum, right)
+}
+
+/// `succ(k)` under `[T, v, k, head, tail]`.
+fn succ_k(w: &mut WithEq) -> TermId {
+    let k = w.p.b.var(2);
+    w.p.successor(k)
+}
+
+#[test]
+fn a_copy_where_an_open_equation_now_holds_keeps_its_written_hypothesis() {
+    let v = Some(Lvl(1));
+    // The body's hypothesis `Eq(Nat, add(1, 2), succ(k))`: under the values
+    // the unification now solves it, `k` is `2`, and its two sides convert
+    // (`lang.md` 2.6, 2.15). The scrutinee is the constructor in the branch.
+    assert_eq!(
+        copy_of_vect(1, |w, _| {
+            let ty = sum_is(w, succ_k);
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Ok(v)
+    );
+    // What a body checked with the values owes is taken as before:
+    // `Eq(Vect(T, add(1, 2)), v, vcons(T, k, head, tail))`, under `above`
+    // more binders.
+    let owed = |w: &mut WithEq, vect: &Vect, above: u32| {
+        let t = w.p.b.var(above + 4);
+        let v_ty = vect_of_sum(w, vect, t);
+        let v = w.p.b.var(above + 3);
+        let ctor = w.p.b.ctor(vect.vcons);
+        let t = w.p.b.var(above + 4);
+        let k = w.p.b.var(above + 2);
+        let head = w.p.b.var(above + 1);
+        let tail = w.p.b.var(above);
+        let applied = w.p.b.app(ctor, &[t, k, head, tail]);
+        w.eq_of(v_ty, v, applied)
+    };
+    assert_eq!(
+        copy_of_vect(1, |w, vect| {
+            let ty = owed(w, vect, 0);
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Ok(v)
+    );
+    // The equation that held, then what is owed.
+    assert_eq!(
+        copy_of_vect(1, |w, vect| {
+            let held = sum_is(w, succ_k);
+            let ty = owed(w, vect, 1);
+            vec![w.p.b.erased("h", held), w.p.b.erased("g", ty)]
+        }),
+        Ok(v)
+    );
+    // An equation whose sides do not convert: `add(1, 2)` is `3`, not `k`,
+    // which is `2`.
+    assert_eq!(
+        copy_of_vect(1, |w, _| {
+            let ty = sum_is(w, |w| w.p.b.var(2));
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Err(CoreError::Malformed)
+    );
+    // Two sides that convert but are no values of the type the `Eq` names.
+    assert_eq!(
+        copy_of_vect(1, |w, _| {
+            let word_ty = w.p.b.type_con(w.word);
+            let three = w.p.b.nat_lit(3);
+            let k = succ_k(w);
+            let ty = w.eq_of(word_ty, three, k);
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Err(CoreError::Malformed)
+    );
+    // What is owed, then an equation that holds: one too many.
+    assert_eq!(
+        copy_of_vect(1, |w, vect| {
+            let ty = owed(w, vect, 0);
+            let nat_ty = w.p.nat_ty;
+            let k = w.p.b.var(3);
+            let k_again = w.p.b.var(3);
+            let held = w.eq_of(nat_ty, k, k_again);
+            vec![w.p.b.erased("h", ty), w.p.b.erased("g", held)]
+        }),
+        Err(CoreError::Malformed)
+    );
+    // None at all.
+    assert_eq!(
+        copy_of_vect(1, |_, _| Vec::new()),
+        Err(CoreError::Malformed)
+    );
+}
+
+#[test]
+fn a_copy_where_the_indices_rule_a_branch_out_cannot_reach_it() {
+    // `zero = add(1, 2)` is `No`: `vnil` is never what reaches the branch,
+    // and the copy cannot reach it (`lang.md` 2.6, 2.15).
+    assert_eq!(
+        copy_of_vect(0, |_, _| Vec::new()),
+        Err(CoreError::Unreachable)
+    );
+}
+
+/// `Pair = type { pair(x: Nat, y: Nat) }`, `P = type (p: Pair) { mk(m: Nat,
+/// k: Nat): P(pair(succ(m), succ(k))) }` and `match x { mk(m, k) with
+/// hypotheses => 0 }` on `x: P(pair(first, add(c, d)))` under `[c, d, x]`:
+/// the copy of a body checked on `x: P(f(c, d))`, for a key `f` whose value
+/// gives that pair. The body kept `f(c, d) = pair(succ(m), succ(k))` open,
+/// and the copy splits it. `first` is made under `[c, d]`, each hypothesis
+/// under `[c, d, x, m, k]` and the ones before it. What entering the
+/// branch gives: the scrutinee it refines.
+fn copy_of_pair(
+    first: impl FnOnce(&mut WithEq) -> TermId,
+    make: impl FnOnce(&mut WithEq, &Paired) -> Vec<Binder>,
+) -> Result<Option<Lvl>, CoreError> {
+    let mut w = with_eq();
+    let nat_ty = w.p.nat_ty;
+    let x_field = w.p.b.written(Written::None, "x", nat_ty);
+    let y_field = w.p.b.written(Written::None, "y", nat_ty);
+    let pair_type = w.p.b.declare_type("Pair", &[], &[]);
+    let pair =
+        w.p.b
+            .declare_ctor(pair_type, "pair", &[x_field, y_field], &[]);
+    let pair_ty = w.p.b.type_con(pair_type);
+    let p_index = w.p.b.written(Written::None, "p", pair_ty);
+    let p_type = w.p.b.declare_type("P", &[], &[p_index]);
+    let m = w.p.b.written(Written::None, "m", nat_ty);
+    let k = w.p.b.written(Written::None, "k", nat_ty);
+    // Under [m, k]: `m` is index 1 and `k` index 0.
+    let m_in_result = w.p.b.var(1);
+    let succ_m = w.p.successor(m_in_result);
+    let k_in_result = w.p.b.var(0);
+    let succ_k = w.p.successor(k_in_result);
+    let head = w.p.b.ctor(pair);
+    let index = w.p.b.app(head, &[succ_m, succ_k]);
+    let mk = w.p.b.declare_ctor(p_type, "mk", &[m, k], &[index]);
+    let paired = Paired { pair, pair_ty };
+    // Under [c, d]: `c` is index 1 and `d` index 0.
+    let first = first(&mut w);
+    let c = w.p.b.var(1);
+    let d = w.p.b.var(0);
+    let sum = w.p.call(w.p.add, &[c, d]);
+    let head = w.p.b.ctor(pair);
+    let given = w.p.b.app(head, &[first, sum]);
+    let p_head = w.p.b.type_con(p_type);
+    let x_ty = w.p.b.app(p_head, &[given]);
+    let hypotheses = make(&mut w, &paired);
+    let scrutinee = w.p.b.var(0);
+    let body = w.p.b.nat_lit(0);
+    let term = w.p.b.match_on(scrutinee, p_type, nat_ty, &[(mk, body)]);
+    let term = w.p.b.with_hypotheses(term, 0, &hypotheses);
+    let mut run = Run::of(w.p);
+    run.bind("c", nat_ty);
+    run.bind("d", nat_ty);
+    run.bind("x", x_ty);
+    let (locals, defs) = (run.locals.len(), run.cx.def_count());
+    match run.try_enter(term, 0) {
+        Ok(entered) => {
+            let refined = entered.scrutinee;
+            run.leave(entered);
+            Ok(refined)
+        }
+        Err(error) => {
+            // Nothing is left pushed on the error path.
+            assert_eq!(run.locals.len(), locals);
+            assert_eq!(run.cx.def_count(), defs);
+            Err(error)
+        }
+    }
+}
+
+/// What a hypothesis of [`copy_of_pair`] names.
+struct Paired {
+    pair: CtorId,
+    pair_ty: TermId,
+}
+
+/// `Eq(Nat, add(c, d), right)` under `[c, d, x, m, k]` and `above` more
+/// binders, `right` made there.
+fn sum_of_c_and_d_is(
+    w: &mut WithEq,
+    above: u32,
+    right: impl FnOnce(&mut WithEq) -> TermId,
+) -> TermId {
+    let nat_ty = w.p.nat_ty;
+    let c = w.p.b.var(above + 4);
+    let d = w.p.b.var(above + 3);
+    let sum = w.p.call(w.p.add, &[c, d]);
+    let right = right(w);
+    w.eq_of(nat_ty, sum, right)
+}
+
+/// `Eq(Pair, pair(first, add(c, d)), pair(succ(m), right))` under
+/// `[c, d, x, m, k]`, `first` and `right` made there.
+fn pair_is(
+    w: &mut WithEq,
+    paired: &Paired,
+    first: impl FnOnce(&mut WithEq) -> TermId,
+    right: impl FnOnce(&mut WithEq) -> TermId,
+) -> TermId {
+    let first = first(w);
+    let c = w.p.b.var(4);
+    let d = w.p.b.var(3);
+    let sum = w.p.call(w.p.add, &[c, d]);
+    let head = w.p.b.ctor(paired.pair);
+    let given = w.p.b.app(head, &[first, sum]);
+    let m = w.p.b.var(1);
+    let succ_m = w.p.successor(m);
+    let right = right(w);
+    let head = w.p.b.ctor(paired.pair);
+    let taken = w.p.b.app(head, &[succ_m, right]);
+    w.eq_of(paired.pair_ty, given, taken)
+}
+
+/// `succ(k)` under `[c, d, x, m, k]` and `above` more binders.
+fn succ_of_k(w: &mut WithEq, above: u32) -> TermId {
+    let k = w.p.b.var(above);
+    w.p.successor(k)
+}
+
+#[test]
+fn a_copy_that_fixes_one_part_of_an_index_owes_the_part_left_open() {
+    // Under the value `pair(3, add(c, d))`, unification splits the index,
+    // solves `m` as `2` and stops at `add(c, d) = succ(k)`, which the
+    // branch now owes (`lang.md` 2.6, 2.15). The scrutinee is not refined.
+    let three = |w: &mut WithEq| w.p.b.nat_lit(3);
+    // The body's hypothesis, read as the unification reads it: the part
+    // `3 = succ(m)` holds and the part left open is what is owed.
+    assert_eq!(
+        copy_of_pair(three, |w, paired| {
+            let ty = pair_is(w, paired, |w| w.p.b.nat_lit(3), |w| succ_of_k(w, 0));
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Ok(None)
+    );
+    // What a body checked with the value owes is taken as before.
+    assert_eq!(
+        copy_of_pair(three, |w, _| {
+            let ty = sum_of_c_and_d_is(w, 0, |w| succ_of_k(w, 0));
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Ok(None)
+    );
+    // The part left open has to be what is owed: `add(c, d) = k` is not.
+    assert_eq!(
+        copy_of_pair(three, |w, paired| {
+            let ty = pair_is(w, paired, |w| w.p.b.nat_lit(3), |w| w.p.b.var(0));
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Err(CoreError::Malformed)
+    );
+    // A part that does not hold stops the reading there: `zero = succ(m)`
+    // is kept, and is not what is owed.
+    assert_eq!(
+        copy_of_pair(three, |w, paired| {
+            let ty = pair_is(w, paired, |w| w.p.b.ctor(w.p.zero), |w| succ_of_k(w, 0));
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Err(CoreError::Malformed)
+    );
+    // The body's hypothesis, then what is owed: the second is one too many.
+    assert_eq!(
+        copy_of_pair(three, |w, paired| {
+            let ty = pair_is(w, paired, |w| w.p.b.nat_lit(3), |w| succ_of_k(w, 0));
+            let owed = sum_of_c_and_d_is(w, 1, |w| succ_of_k(w, 1));
+            vec![w.p.b.erased("h", ty), w.p.b.erased("g", owed)]
+        }),
+        Err(CoreError::Malformed)
+    );
+}
+
+#[test]
+fn a_copy_whose_index_rules_out_one_part_cannot_reach_the_branch() {
+    // Under the value `pair(zero, add(c, d))`, the part `zero = succ(m)`
+    // is `No`, whatever the other part is.
+    assert_eq!(
+        copy_of_pair(
+            |w| w.p.b.ctor(w.p.zero),
+            |w, paired| {
+                let ty = pair_is(w, paired, |w| w.p.b.ctor(w.p.zero), |w| succ_of_k(w, 0));
+                vec![w.p.b.erased("h", ty)]
+            }
+        ),
+        Err(CoreError::Unreachable)
+    );
 }
 
 #[test]

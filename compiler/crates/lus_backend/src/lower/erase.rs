@@ -269,18 +269,25 @@ impl Scope {
     /// [`Scope::leave_branch`] (`lang.md` 2.6). A field is held as the table
     /// of `lang.md` 2.4 says: at its own class when the scrutinee is in the
     /// program, and out of the program when the scrutinee is.
+    ///
+    /// `None` for a branch no value reaches here: the value of a key rules
+    /// its constructor out, where the checker, which saw the key as a
+    /// variable, could not (`lang.md` 2.15).
     pub fn enter_branch(
         &mut self,
         cx: &mut Cx,
         levels: &mut LevelGraph,
         data: &MatchData,
         branch: &BranchData,
-    ) -> Result<Entered, LowerError> {
+    ) -> Result<Option<Entered>, LowerError> {
         let origin = origin_of(cx, branch.body);
         let holder =
             held(cx, levels, self, data.scrutinee).map_err(|error| core_error(origin, error))?;
-        let entered = enter_branch_at(cx, levels, &mut self.locals, *data, *branch, 0)
-            .map_err(|error| core_error(origin, error))?;
+        let entered = match enter_branch_at(cx, levels, &mut self.locals, *data, *branch, 0) {
+            Ok(entered) => entered,
+            Err(CoreError::Unreachable) => return Ok(None),
+            Err(error) => return Err(core_error(origin, error)),
+        };
         // Above every field of the branch, since a field's own level may be
         // defined by what the branch teaches (see the module's header).
         let above = self.locals.depth();
@@ -321,7 +328,7 @@ impl Scope {
                 tracked: false,
             });
         }
-        Ok(entered)
+        Ok(Some(entered))
     }
 
     /// Leaves a branch: its fields and what it taught go away.
@@ -1215,6 +1222,7 @@ pub fn core_error(origin: Origin, error: CoreError) -> LowerError {
         CoreError::BodyAlreadySet => "the body of this global was already set",
         CoreError::AlreadySolved => "this metavariable was solved already",
         CoreError::Malformed => "a core term that cannot be",
+        CoreError::Unreachable => "a branch that the indices rule out",
     };
     internal(origin, what)
 }

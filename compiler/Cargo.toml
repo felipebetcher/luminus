@@ -29,3 +29,18 @@ serde_json = "1"
 # profile is built with a little optimization.
 [profile.dev]
 opt-level = 1
+
+# The profile the tests run in: `cargo nextest run --cargo-profile checked`.
+# The tests owe their speed to the optimizer, and lean on the debug
+# assertions and the overflow checks to catch a fault, so both stay on.
+# Level 3 runs the suite no faster than level 2 and builds slower.
+# Incremental builds keep a change to one crate from rebuilding the whole
+# graph of the tests at this level. Without debug info a panic still names
+# its file and line, and the targets stay small.
+[profile.checked]
+inherits = "dev"
+opt-level = 2
+debug = false
+debug-assertions = true
+overflow-checks = true
+incremental = true

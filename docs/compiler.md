@@ -395,16 +395,29 @@ passes, in this order:
 
 The other modules of `check` are asked. `typing` finds the type of a
 position for the passes; it compares only the hypotheses of a branch
-against what the branch owes (2.6) and the elements of a list against
-their type (2.10), since the elaborator compared and the kernel compares
-again. `tokens` gives the type of each form of memory. `nosize` is the
-judgment of 3.3, which `usage` and `erased` ask, and the backend asks of a
-closed type. `closed` says what the checker can compute and what has to be
-written `const` (2.15); the elaborator asks it at the end of each
-definition (LUS2028). `alias` says, for each `Ref` parameter, whether
-every use of the cells behind it goes through it, whether anything writes
-through it, and whether the function holds its cell from entry to exit;
-only the backend asks it.
+against what the branch owes (2.6) and the elements of a list against their
+type (2.10), since the elaborator compared and the kernel compares again. A
+body is checked once, generic in its keys (`lang.md` 2.10, 2.15), and the
+backend enters the branches of its copy for each key's value. Substitution
+keeps a typed term typed, so `typing` is stable under it. Under the value,
+index unification can go further than in the body: an equation the body
+kept open is split, and some of its parts, or all, now hold. So a written
+hypothesis is read as the unification reads the equations of the branch:
+each part whose two sides convert is dropped, two applications of one
+constructor, or two tuples, are split into their fields, and the first part
+that does neither stops the reading. What is left has to be exactly what
+the branch owes now; where nothing is left and every equation held, the
+written equations stand for the `Eq` of the constructor. Where unification
+now refutes the constructor, the answer is `CoreError::Unreachable`, not
+`Malformed`: the branch cannot be reached in that copy, and the lowering
+may drop it. `tokens` gives the type of each form of memory. `nosize` is
+the judgment of 3.3, which `usage` and `erased` ask, and the backend asks
+of a closed type. `closed` says what the checker can compute and what has
+to be written `const` (2.15); the elaborator asks it at the end of each
+definition (LUS2028). `alias` says, for each `Ref` parameter, whether every
+use of the cells behind it goes through it, whether anything writes through
+it, and whether the function holds its cell from entry to exit; only the
+backend asks it.
 
 Classes (`lus_core::class`), objectivity (`objective`) and `depth` are
 judgments on a type that passes and holes ask. `usage` asks `objective` of
@@ -795,7 +808,8 @@ diagnostics on standard error; `dump rir` lowers for the default target.
 
 Everything of memory is a declaration of the library, typed as any call is,
 but for the forms below. Each is a `Term::Form`, typed by
-`lus_core::check::tokens` and again by `lus_kernel::forms`, and lowered by
+`lus_core::check::tokens` (`Sized` by `check::typing`, with the terms) and
+again by `lus_kernel::forms`, and lowered by
 `lus_backend::lower::body::memory`. An address is a value, `Ref(T)`, and the
 right to use it is a token, `Access(T, at, content, part)`.
 
@@ -804,7 +818,7 @@ right to use it is a token, `Access(T, at, content, part)`.
 | `Cell(T)` | The cell of a local with an address. It stands as the value of a `Let`, whose body is the scope of the cell, and gives the address, the whole access to the cell, empty, and the frame mark |
 | `Frame(at)` | The type of the frame mark: the right to end the cell, which only the `Let` of a `Cell` gives |
 | `End(frame, access)` | The end of the cell: it takes the frame mark and the whole access |
-| `Field(at, k)` | The address of field `k` of the record at `at` |
+| `Field(at, k, name)` | The address of field `k`, named `name`, of the record at `at` |
 | `Cut(access)` | The cut of an access to a record by field: the shell of the record, then the access to the cell of each field that is not erased, or the token the field is. Of the `Device` of a record, the `Device` of each field in the program and no shell (`lang.md` 4.6) |
 | `Mend(content, parts)` | The mend: the shell and the parts give back the access to the record with that content. Of a `Device`, the address of the record and the `Device` of each field in the program give back the `Device` of the record |
 | `Bytes(s)`, `Frozen(s)` | A string literal: its bytes, the `Str` it is in an erased position, and the fact `Frozen` that nobody writes or frees them |
@@ -821,12 +835,13 @@ back. A `Part` is data of `memory.lus`, and its literal is a value of it.
 
 A token is a value held `tracked` (`lang.md` 4.6): a local, named or not,
 or a field of a local that holds a record, at any depth. The types of
-tokens are declarations of the library: `Access`, `Alloc`, `Shell`,
-`Frozen` and `Above` of `memory.lus`, `Device` of `device.lus`, `Seen` of
-`atomic.lus`, `Mask`, `RootMask`, `Opened` and `Stake` of `invariant.lus`,
-`Host` of `effects.lus`, and the rest. The frame mark of a cell is the
-core form `Frame`. The checker reads them by the ids the library table
-gives (`lus_core::library`, `Builtins`).
+tokens are declarations of the library: `Access`, `Alloc` and `Shell` of
+`memory.lus`, `Device` of `device.lus`, `Seen` of `atomic.lus`, `Mask`,
+`RootMask`, `Opened`, `Stake` and `Above` of `invariant.lus`, `Host` of
+`effects.lus`, and the rest. `Frozen` of `memory.lus` is a fact, held at
+`0` and copied as any fact is. The frame mark of a cell is the core form
+`Frame`. The checker reads them by the ids the library table gives
+(`lus_core::library`), held in `lus_core::signature::Builtins`.
 
 **The tokens in scope** (`lus_elab::tokens`). A token is found as a path,
 a local and the fields after it; a record is its fields, read 16 deep. The
@@ -835,7 +850,9 @@ context records each use of a token, where it stands and what took it
 where the one asked went (LUS4018). A read, a write, a move of the checker
 and a fact it states take a token and give it back at its address, so such
 a use is not where the token went; the calls that do are a list of library
-names (`memory::GIVES_BACK`). What one walk of the scope found is kept for the next request
+names (`memory::GIVES_BACK`): the reads and writes, `as_bytes` and
+`as_value`, and the pair facts `apart`, `agree` and `apart_ranges`. What
+one walk of the scope found is kept for the next request
 (`tokens/scope.rs`) and read again only where a solution was taken back,
 the definitions in force changed, or the type held an unknown.
 
@@ -843,11 +860,14 @@ the definitions in force changed, or the type held an unknown.
 tuple leaves out is a `Request`: its type, with the arguments the call
 fixes and the unknowns it leaves. A candidate answers where each fixed
 argument is its own: by conversion, by a proof of 3.2 for a `Nat` or an
-`Int`, and by the address for an address, which then adds a cast. Requests
+`Int`, and by the address for an address; an argument proved and not
+convertible adds a cast. A candidate neither proved at the address asked
+nor proved apart from it is LUS4008. Requests
 are asked where their call ends, the ones that one candidate answers
 first; one whose type waits on an unknown is asked again at the end of its
 statement, the last time (LUS2002 there). Exactly one candidate answers, or
-it is LUS4020; the search never guesses and never goes back, and the order
+it is LUS4020, and several hypotheses that answer a proposition are
+LUS2002; the search never guesses and never goes back, and the order
 of the tokens in scope decides nothing. Where no candidate answers and the
 type leaves one constructor visible here, or is a tuple type, the request
 is built: each `tracked` field is a request of its own, eight builds deep
@@ -859,13 +879,19 @@ taken apart in front of the statement, as a pattern would.
 one token, the search answers with a move (`lus_elab::moves`, `Move`): the
 statement is undone, the move is written in front of it, and the statement
 is elaborated again under it. By part, an `Access`, an `Alloc`, a `Stake`,
-a `Device` and a `Seen` are split where too little is held and joined where
-two parts answer (`split_part`, `join_part` and the like). By place, an
+a `Device` and a `Seen` answer by their parts together: they are split
+where too little is held and joined where two parts answer (`split_part`,
+`join_part` and the like). By place, an
 `Access` and a `Device` are cut and mended by field, as the forms `Cut` and
 `Mend` (section 4.1), and by range and by cell, as `cut`, `mend`,
 `as_cell` and `as_array` of `memory.lus` and their `device.lus` twins; an
-access also moves between a cell and its bytes (`as_bytes`, `as_value`)
-and is read through a `Frozen` (`thaw`). An address is one path
+access also moves between a cell and its bytes (`as_bytes` and `as_value`
+of `bytes.lus`) and is read through a `Frozen` (`thaw`). The other moves
+take a token apart as a pattern would (`Open`, and `OpenContent` through
+`full_parts`), forget one (`Forget`, `ForgetCells`), spread an array of
+accesses into its cells and gather them back (`Spread`, `Gather`), split on
+the case of an address (`Case`), and state a pair fact (`Pair`)
+(`moves::Kind`). An address is one path
 (`lus_elab::address`): a root and its steps, a field, a cell, a range and
 the bytes of a cell, read as written or through the equation in scope that
 `index` or `slice` left. `memory::pieces` walks that path outwards once,
@@ -877,13 +903,15 @@ cell in common. A run is brought to the cells it covers by the laws of
 addresses (`lang.md` 3.2), computed where its numbers are written out, and
 otherwise 3.1 is asked whether one ends at or before the start of the
 other (`memory::runs_apart`).
-A statement writes at most 64 moves, and a mend of an array nests at most
-64 deep (LUS9002, section 6). `lus_elab::facts` states the facts of tokens
+A statement writes at most 64 moves, and a mend, by field or of an array,
+nests at most 64 deep (LUS9002, section 6). `lus_elab::facts` states the facts of tokens
 the same way, in front of the statement: for each access in scope with no
 fact yet, `placed`, `bounded` or `below_frozen`, a call that takes the
-access and gives it back with the fact; and for two tokens a request asks
-of, `apart`, `agree` or `apart_ranges`. No pair is stated for a goal that
-names no variable and that 3.1 decides with no hypothesis.
+access and gives it back with the fact; and for two tokens, `apart`,
+`agree` or `apart_ranges`, where a request or a goal reads them, and only
+when the goal names every variable of the fact. No pair is stated for a
+goal that names no variable and that 3.1 decides with no hypothesis. A
+pair the checker cannot state in front of the statement is LUS9006.
 
 **Through a `match` and a loop** (`lus_elab::meets`). A `match`, and so an
 `else`, is walked once to find what its first branch that falls through
@@ -910,9 +938,10 @@ and the `Device` of each declared value. Each is bound at the start of
 their offsets, and the three shapes of a type of several constructors:
 `.Tagged`, `.OneWord`, which keeps the record of its empty constructor
 beside the one that holds the address, and `.Untagged`. `rep` is its value
-half: a value seen through its layout, as a scalar's bytes, the list of the
-contents of an array, the chain of a record's fields, and which constructor
-a value is. `size`, `align`, `NoSize`, `whole`, `Filled`, `to_bytes`,
+half: a value seen through its layout, as a scalar's bytes, and for an
+address its number and reach beside them, the list of the contents of an
+array, the chain of a record's fields, and which constructor a value is;
+`rep` is stuck at the address of code and at a `Thread`. `size`, `align`, `NoSize`, `whole`, `Filled`, `to_bytes`,
 `Valid` and `Kept` are definitions over the two (`lang.md` 2.10, 3.3, 3.5).
 
 Each checker computes `layout` and `rep` by its own rule, one former at a
@@ -930,23 +959,28 @@ no value of it. A field takes the bytes and the alignment of its own
 layout, so `Array(u64, 0)` aligns the next field as a `u64` does.
 
 The checker lays out a type under the locals in scope too, with their
-classes (`lus_core::layout::laid`): `Valid` and `Kept` read the shape of a
-type of several constructors there, and a `match` reads whether its
-scrutinee has a tag (`lang.md` 3.3). `lus_core::valid` reads the bytes of
-3.5 at that layout, and walks the type beside it for what a layout does
-not hold: the name of each field, the type behind each `Ref`, whether a
-part no bytes make is erased or tracked, and which part has no known
-layout.
+classes (`lus_core::layout::laid`): `Valid` and `Kept` read there the shape
+and the numbers of a type of several constructors and the size behind a
+`Ref`, and a `match` reads whether its scrutinee has no byte (`no_byte`;
+whether a type of several constructors needs a tag is `class::needs_tag`,
+`lang.md` 3.3). `lus_core::valid` reads the bytes of 3.5 by its own walk
+over the type, which places the fields of a record itself, by the rule of
+section 5, since it stops at the first field that no bytes make or whose
+layout is not known. It holds what a layout does not: the name of each
+field, the type behind each `Ref`, whether a part no bytes make is erased
+or tracked, and which part has no known layout. The walk answers no value
+wherever `whole(layout(T))` is `.No`: a part erased or tracked, the
+address of code, cells of no size, several constructors with no tag.
 
 The backend lays out each type it compiles by its own rule
-(`lus_backend::lower::leaves`, `layout`). `lus_cli::layouts` holds that
-against `layout(T)` as the kernel computes it: the size, the alignment, the
-offset and the size of each leaf, and of a type of several constructors
-where its fields start and which constructor of one word holds the address.
-A build goes on only where the two agree. A type at which `layout` is
-stuck is not compared: no proof reads a number of it. A test holds the
-checker's layout against the kernel's, over the types of `std/` and
-`examples/` that take no argument, at least 40 of them.
+(`lus_backend::lower::leaves`, `lus_backend::layout`). `lus_cli::layouts`
+holds that against `layout(T)` as the kernel computes it: the size, the
+alignment, the offset and the size of each leaf, and of a type of several
+constructors where its fields start and which constructor of one word holds
+the address. A build goes on only where the two agree. A type at which
+`layout` is stuck is not compared: no proof reads a number of it. A test
+holds the checker's layout against the kernel's, over the types of `std/`
+and `examples/` that take no argument, at least 40 of them.
 
 ### 4.4 What the kernel trusts
 
@@ -974,12 +1008,21 @@ It does not trust the search of `lus_decide`, which it calls for a goal of
 3.1 that no hole stands for (section 3.5): it runs the certificate the
 search proposes through its own checker.
 
-Of the externs, these say something of the primitives above, and are
-what is trusted of bytes: `layout_apart`, that the parts of a whole
-layout lie apart; `held` and `held_bounded`, that a value in hand is
-filled and has every address bounded, which the kernel checks only by
-whether the value is in hand; `low_byte`, `from_numbers` and `address_as`
-with their laws; and `from_to_bytes` (`lang.md` 0, 3.5).
+The kernel computes `layout` and `rep` (`size`), and many externs speak
+of what they give. Those `lang.md` 0 names as trusted of bytes are
+`layout_apart`, that the parts of a whole layout lie apart; `held` and
+`held_bounded`, that a value in hand is filled and has every address
+bounded, which the kernel checks only by whether the value is in hand;
+`low_byte`, `from_numbers` and `address_as` with their laws;
+`from_to_bytes`; and `value_piece`, the order of the bytes of an address
+(`lang.md` 0, 3.5). The others speak of `layout` or `rep` too, and the
+model proves them over its own reading of the two (`model/README.md`):
+`value_number`; `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`,
+the access to a cell as the access to its bytes; `pack_unpack` and
+`unpack_pack`, through which `rep` reads an `Unaligned`; `retype` and
+its laws; and `resolve` of `prophecy.lus`, which takes `Filled` and
+`Valid`. `copy_bytes` and `freeze_bytes` are what LLVM says of `memcpy`
+and `freeze`.
 
 ## 5. Errors
 
@@ -1049,6 +1092,7 @@ a rule of the language.
 | Work of the search over rationals | 10,000,000 facts read | `lus_decide::fourier` | LUS9003 |
 | Splits on an undecided index in one content | 8 | `lus_decide::contents` | LUS9006 at a read |
 | Builds nested in one request for a token | 8 | `lus_elab::tokens` | LUS9006 |
+| Fields of a value the search for a token reads into | every field, down to 10,000 deep, and not into a field whose type is the type of a value above it on the path | `lus_elab::tokens` | a request that then finds no token is LUS9002, with a note that says the search did not read every field |
 | Moves written for one statement | 64 | `lus_elab::moves` | LUS9002, with the message of the error the request would be with no move and a note that says the checker met the limit. An error that is LUS9006 already, as a fact of two tokens the checker could not state, stays LUS9006 |
 | Moves nested in one mend of an array | 64 | `lus_elab::moves` | the same, with a note that names this limit |
 | Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
@@ -1097,8 +1141,21 @@ and a write through an index, `List` for a list or array literal, and
 ## 7. Tests
 
 `compiler/check.sh` runs `cargo fmt --all --check`,
-`cargo clippy --workspace --all-targets -- -D warnings` and
-`cargo test --workspace`.
+`cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo nextest run --workspace --cargo-profile checked` and
+`cargo test --workspace --doc --profile checked`.
+
+The tests run in the profile `checked` of `compiler/Cargo.toml`: level 2 of
+the optimizer, with the debug assertions, the overflow checks and the
+incremental builds on, and no debug info. Measured on four cores, it runs
+the suite in two thirds of the time of the plain test profile, and rebuilds
+the tests after a change to one crate in half a minute.
+Level 3 runs no faster. `CARGO_INCREMENTAL=0` in the environment overrides
+the profile, turns the incremental builds off and brings back a rebuild of
+five minutes, so it has no place in the environment of a run. The
+incremental state takes about 4 GB beside a target of 2 GB. When the disk
+runs short, deleting `compiler/target/checked/incremental` is safe: the
+next build is a cold one and writes it again.
 
 A snapshot is a file a test compares its output with. `LUS_BLESS=1` in the
 environment writes the files instead (`lus_testkit::snapshot`). Read each
