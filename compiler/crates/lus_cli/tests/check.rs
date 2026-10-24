@@ -1369,6 +1369,31 @@ pub written = function (j: u64, inside: Lt(nat(j), 3)) -> u64 {
     assert!(out.is_empty(), "{out}");
 }
 
+// ---- the hypothesis of a branch ------------------------------------------------
+
+/// The hypothesis of a branch is read before the branch refines the
+/// scrutinee, so `Eq(d, .Some(g))` names the value `d` had (`lang.md` 2.6).
+/// That value holds a closure whose body binds a call that is no term,
+/// which no copy of it would be (rule 6 of `lang.md` 1.3), and only its name
+/// says it; inside the branch `d` is `.Some(g)`.
+#[test]
+fn a_hypothesis_names_the_value_a_binding_had() {
+    let text = "\
+Tok = 1 type { Tok };
+act = function (t: Tok) -> Tok { t };
+pick = function (n: u64) -> u64 {
+    d = Option.Some(value = function (t: Tok) -> Tok { x = act(t); x });
+    match d {
+        .Some(value = g) { 1 }
+        .None { 0 }
+    }
+};
+";
+    let (status, out, _) = check_on_the_library("hypothesis_value_had", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
 // ---- a call through a function value ---------------------------------------------
 
 /// A value of a tracked function type is of class `0`, so a parameter of

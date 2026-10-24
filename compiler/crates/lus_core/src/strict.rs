@@ -1584,6 +1584,10 @@ impl<'c, 's> Run<'c, 's> {
                         return Ok(current);
                     }
                 }
+                Value::Unfold(UnfoldHead::Local(level), spine, work) => {
+                    let found = eval::local_value(self.cx, level, &work, 0)?;
+                    current = eval::apply_spine(self.cx, found, spine, 0)?;
+                }
                 Value::Unfold(UnfoldHead::Fix(id, made_in), spine, work) => {
                     if spine.is_empty() {
                         return Ok(Value::Unfold(UnfoldHead::Fix(id, made_in), spine, work));

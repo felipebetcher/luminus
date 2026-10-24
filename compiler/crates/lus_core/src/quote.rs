@@ -91,12 +91,18 @@ pub fn quote_at(
                 quote_spine(cx, depth, base, spine, mode, next)
             }
         },
+        // A binding is quoted as what it stands for: no term names it.
+        Value::Unfold(UnfoldHead::Local(_), _, _) => {
+            let value = crate::eval::see_through_local(cx, value.clone(), rec)?;
+            quote_at(cx, depth, &value, mode, next)
+        }
         // `Unfolded` reaches this only for a local function that is waiting
         // for its arguments, which `force` leaves as it is.
         Value::Unfold(head, spine, _) => {
             let base = match head {
                 UnfoldHead::Global(id) => add(cx, Term::Global(*id)),
                 UnfoldHead::Fix(id, env) => quote_fix(cx, depth, *id, &env.clone(), mode, next)?,
+                UnfoldHead::Local(_) => return Err(CoreError::Malformed),
             };
             quote_spine(cx, depth, base, spine, mode, next)
         }
