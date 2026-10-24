@@ -159,9 +159,11 @@ fn an_array_is_its_element_once_per_element() {
         run.lay(&v[1]),
         Ok(Lay::array(Lay::array(Lay::Leaf(Ty::I64), 2), 2))
     );
-    // `Array(u64, 0)` holds no leaf and still has a layout: zero words.
+    // `Array(u64, 0)` has no size (`lang.md` 3.3): it holds no leaf, and
+    // alone it has no layout. As a field it keeps its alignment, which the
+    // build case `empty_array_field` holds against C.
     assert_eq!(run.leaves(&v[2]), Ok(Vec::new()));
-    assert_eq!(run.lay(&v[2]), Ok(Lay::array(Lay::Leaf(Ty::I64), 0)));
+    assert_eq!(run.lay(&v[2]), Err(LeafError::NoLayout(NoLayout::NoSize)));
     assert!(run.table.builder().program().layouts.is_empty());
 }
 

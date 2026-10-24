@@ -1,3 +1,7 @@
+(def ghost
+  (path
+    (name std)
+    ghost))
 (let
   (tuple
     (field_pat
@@ -62,6 +66,109 @@
   (path
     (name std)
     atomic))
+(def (pub) issued
+  (function
+    (binder total
+      (type
+        (name Nat)))
+    (result
+      (call
+        (path
+          (name ghost)
+          Law)
+        (arg
+          (name Nat))))
+    (body
+      (block
+        (tail
+          (call
+            (ctor Law)
+            (arg
+              (name add))
+            (arg
+              (number 0))
+            (arg
+              (lambda
+                (field_pat
+                  (name count))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name Le)
+                        (arg
+                          (name count))
+                        (arg
+                          (name total))))))))
+            (arg
+              (lambda
+                (field_pat
+                  (name from))
+                (field_pat
+                  (name to))
+                (body
+                  (block
+                    (tail
+                      (name Empty))))))
+            (arg
+              (hole))
+            (arg
+              (path
+                (name ghost)
+                counter_assoc))
+            (arg
+              (path
+                (name ghost)
+                counter_comm))
+            (arg
+              (hole))
+            (arg
+              (lambda
+                (field_pat
+                  (name from))
+                (field_pat
+                  (name to))
+                (field_pat
+                  (name rest))
+                (field_pat
+                  (name step))
+                (field_pat
+                  (name inv))
+                (body
+                  (block
+                    (tail
+                      (match
+                        (name step)))))))))))))
+(def (pub) Tickets
+  (function
+    (binder book
+      (type
+        (name Name)))
+    (binder total
+      (type
+        (name Nat)))
+    (binder count
+      (type
+        (name Nat)))
+    (result
+      (mark tracked
+        (type)))
+    (body
+      (block
+        (tail
+          (call
+            (path
+              (name ghost)
+              Token)
+            (arg
+              (call
+                (name issued)
+                (arg
+                  (name total))))
+            (arg
+              (name book))
+            (arg
+              (name count))))))))
 (def (pub) rule
   (function
     (binder value
@@ -97,6 +204,12 @@
           (type
             (mark tracked
               (type))))
+        (binder book
+          (type
+            (name Name)))
+        (binder tickets
+          (type
+            (name Nat)))
         (binder state
           (type
             (name u64))))
@@ -115,6 +228,16 @@
                   (number 0)))))))
       (ctor_decl Taken
         (fields
+          (binder ticket
+            (type
+              (call
+                (name Tickets)
+                (arg
+                  (name book))
+                (arg
+                  (name tickets))
+                (arg
+                  (number 1)))))
           (binder busy
             (type
               (call
@@ -141,6 +264,12 @@
     (binder id
       (type
         (name Name)))
+    (binder book
+      (type
+        (name Name)))
+    (binder tickets
+      (type
+        (name Nat)))
     (result
       (mark tracked
         (type)))
@@ -178,6 +307,10 @@
                       (name Guarded)
                       (arg
                         (name P))
+                      (arg
+                        (name book))
+                      (arg
+                        (name tickets))
                       (arg
                         (name state))))
                   (arg
@@ -269,6 +402,17 @@
               (name level))
             (arg
               (name bound)))))
+      (binder tickets
+        (type
+          (name Nat)))
+      (binder some
+        (type
+          (call
+            (name Lt)
+            (arg
+              (number 0))
+            (arg
+              (name tickets)))))
       (binder access
         (type
           (call
@@ -296,6 +440,9 @@
           (binder name
             (type
               (name Name)))
+          (binder book
+            (type
+              (name Name)))
           (binder shared
             (type
               (call
@@ -310,7 +457,11 @@
                     (arg
                       (name flag))
                     (arg
-                      (name id))))
+                      (name id))
+                    (arg
+                      (name book))
+                    (arg
+                      (name tickets))))
                 (arg
                   (ctor Atomic))
                 (arg
@@ -333,9 +484,36 @@
                   (name id))
                 (arg
                   (number 1)))))
+          (binder all
+            (type
+              (call
+                (name Tickets)
+                (arg
+                  (name book))
+                (arg
+                  (name tickets))
+                (arg
+                  (name tickets)))))
           (given mask)))
       (body
         (block
+          (let
+            (tuple
+              (field_pat name
+                (name issue))
+              (field_pat token
+                (name whole)))
+            (call
+              (path
+                (name ghost)
+                start)
+              (arg law
+                (call
+                  (name issued)
+                  (arg
+                    (name tickets))))
+              (arg state
+                (name tickets))))
           (let
             (tuple
               (field_pat id
@@ -355,6 +533,10 @@
                   (name Guarded)
                   (arg
                     (name P))
+                  (arg
+                    (name issue))
+                  (arg
+                    (name tickets))
                   (arg
                     (number 0))))
               (arg publish
@@ -378,7 +560,11 @@
                           (arg
                             (name flag))
                           (arg
-                            (name flag_id))))))))
+                            (name flag_id))
+                          (arg
+                            (name issue))
+                          (arg
+                            (name tickets))))))))
               (arg Left
                 (lambda
                   (field_pat
@@ -418,6 +604,10 @@
                             (arg
                               (name P))
                             (arg
+                              (name issue))
+                            (arg
+                              (name tickets))
+                            (arg
                               (number 0))))
                         (arg
                           (call
@@ -433,7 +623,11 @@
           (tail
             (tuple
               (arg id
-                (name flag_id)))))))))
+                (name flag_id))
+              (arg book
+                (name issue))
+              (arg all
+                (name whole)))))))))
 (def settle
   (mark tracked
     (function
@@ -450,6 +644,12 @@
       (binder id
         (type
           (name Name)))
+      (binder book
+        (type
+          (name Name)))
+      (binder tickets
+        (type
+          (name Nat)))
       (binder thread
         (type
           (name ThreadId)))
@@ -494,12 +694,26 @@
                 (arg
                   (name P))
                 (arg
+                  (name book))
+                (arg
+                  (name tickets))
+                (arg
                   (name old))))
             (arg
               (call
                 (name view)
                 (arg
                   (name last)))))))
+      (binder ticket
+        (type
+          (call
+            (name Tickets)
+            (arg
+              (name book))
+            (arg
+              (name tickets))
+            (arg
+              (number 1)))))
       (binder outcome
         (type
           (mark tracked
@@ -562,6 +776,10 @@
                     (arg
                       (name P))
                     (arg
+                      (name book))
+                    (arg
+                      (name tickets))
+                    (arg
                       (name state))))
                 (arg
                   (call
@@ -570,30 +788,39 @@
                       (name w)))))))
           (binder got
             (type
-              (mark tracked
-                (match
-                  (name ok)
-                  (branch
-                    (ctor Yes)
-                    (block
-                      (tail
-                        (tuple_type
-                          (binder inner
-                            (type
-                              (name P)))
-                          (binder guard
-                            (type
-                              (call
-                                (name Guard)
-                                (arg
-                                  (name flag))
-                                (arg
-                                  (name id)))))))))
-                  (branch
-                    (ctor No)
-                    (block
-                      (tail
-                        (name Unit))))))))))
+              (match
+                (name ok)
+                (branch
+                  (ctor Yes)
+                  (block
+                    (tail
+                      (tuple_type
+                        (binder inner
+                          (type
+                            (name P)))
+                        (binder guard
+                          (type
+                            (call
+                              (name Guard)
+                              (arg
+                                (name flag))
+                              (arg
+                                (name id)))))))))
+                (branch
+                  (ctor No)
+                  (block
+                    (tail
+                      (tuple_type
+                        (binder ticket
+                          (type
+                            (call
+                              (name Tickets)
+                              (arg
+                                (name book))
+                              (arg
+                                (name tickets))
+                              (arg
+                                (number 1))))))))))))))
       (body
         (block
           (tail
@@ -606,6 +833,8 @@
                     (tuple
                       (field_pat same
                         (name was_free))
+                      (field_pat next
+                        (name written))
                       (field_pat above
                         (name carried)))
                     (name outcome))
@@ -625,13 +854,51 @@
                   (let
                     (tuple
                       (field_pat kept
+                        (name ticket_at)))
+                    (call
+                      (path
+                        (name atomic)
+                        at_plain)
+                      (arg P
+                        (call
+                          (name Tickets)
+                          (arg
+                            (name book))
+                          (arg
+                            (name tickets))
+                          (arg
+                            (number 1))))
+                      (arg v
+                        (call
+                          (name view)
+                          (arg
+                            (name written))))
+                      (arg held
+                        (name ticket))))
+                  (let
+                    (tuple
+                      (field_pat kept
                         (name moved)))
                     (call
                       (path
                         (name atomic)
                         at_mono)
                       (arg le
-                        (name carried))))
+                        (name carried))
+                      (arg kept
+                        (name held))))
+                  (let
+                    (tuple
+                      (field_pat kept
+                        (name both)))
+                    (call
+                      (path
+                        (name atomic)
+                        at_pair)
+                      (arg left
+                        (name moved))
+                      (arg right
+                        (name ticket_at))))
                   (let
                     (tuple
                       (field_pat kept
@@ -652,13 +919,19 @@
                                 (arg
                                   (name P))
                                 (arg
+                                  (name book))
+                                (arg
+                                  (name tickets))
+                                (arg
                                   (number 1)))))))
                       (arg kept
-                        (name moved))
+                        (name both))
                       (arg step
                         (lambda
                           (field_pat held
-                            (name free))
+                            (tuple
+                              (field_pat left
+                                (name free))))
                           (body
                             (block
                               (let
@@ -717,7 +990,9 @@
                   (tail
                     (tuple
                       (arg got
-                        (ctor Unit)))))))))))))
+                        (tuple
+                          (arg
+                            (name ticket)))))))))))))))
 (def (pub) lock
   (function
     (binder P
@@ -736,6 +1011,12 @@
     (binder name
       (type
         (name Name)))
+    (binder book
+      (type
+        (name Name)))
+    (binder tickets
+      (type
+        (name Nat)))
     (binder level
       (type
         (name Nat)))
@@ -759,7 +1040,11 @@
               (arg
                 (name flag))
               (arg
-                (name id))))
+                (name id))
+              (arg
+                (name book))
+              (arg
+                (name tickets))))
           (arg
             (ctor Atomic))
           (arg
@@ -790,6 +1075,16 @@
             (name id))
           (arg
             (hole)))))
+    (binder ticket
+      (type
+        (call
+          (name Tickets)
+          (arg
+            (name book))
+          (arg
+            (name tickets))
+          (arg
+            (number 1)))))
     (binder mask
       (type
         (call
@@ -830,6 +1125,16 @@
               (name thread))))
         (tail
           (loop
+            (loop_state ticket
+              (type
+                (call
+                  (name Tickets)
+                  (arg
+                    (name book))
+                  (arg
+                    (name tickets))
+                  (arg
+                    (number 1)))))
             (unbounded)
             (body
               (block
@@ -920,7 +1225,9 @@
                       (ctor No)
                       (block
                         (let
-                          (ctor Unit)
+                          (tuple
+                            (field_pat ticket
+                              (name back)))
                           (name taken))
                         (tail
                           (call
@@ -1043,6 +1350,12 @@
         (type
           (mark tracked
             (type))))
+      (binder book
+        (type
+          (name Name)))
+      (binder tickets
+        (type
+          (name Nat)))
       (binder old
         (type
           (mark 0
@@ -1065,7 +1378,23 @@
             (arg
               (name P))
             (arg
+              (name book))
+            (arg
+              (name tickets))
+            (arg
               (name old)))))
+      (result
+        (tuple_type
+          (binder ticket
+            (type
+              (call
+                (name Tickets)
+                (arg
+                  (name book))
+                (arg
+                  (name tickets))
+                (arg
+                  (number 1)))))))
       (body
         (block
           (tail
@@ -1104,6 +1433,12 @@
     (binder name
       (type
         (name Name)))
+    (binder book
+      (type
+        (name Name)))
+    (binder tickets
+      (type
+        (name Nat)))
     (binder level
       (type
         (name Nat)))
@@ -1127,7 +1462,11 @@
               (arg
                 (name flag))
               (arg
-                (name id))))
+                (name id))
+              (arg
+                (name book))
+              (arg
+                (name tickets))))
           (arg
             (ctor Atomic))
           (arg
@@ -1181,6 +1520,16 @@
       (tuple_type
         (given stake)
         (given seen)
+        (binder ticket
+          (type
+            (call
+              (name Tickets)
+              (arg
+                (name book))
+              (arg
+                (name tickets))
+              (arg
+                (number 1)))))
         (given mask)))
     (body
       (block
@@ -1200,6 +1549,10 @@
                 (name Guarded)
                 (arg
                   (name P))
+                (arg
+                  (name book))
+                (arg
+                  (name tickets))
                 (arg
                   (number 0))))
             (arg held
@@ -1311,6 +1664,115 @@
             (name was_held)
             (arg busy
               (name held_flag))))))))
+(def only_free
+  (mark tracked
+    (function
+      (binder P
+        (type
+          (mark tracked
+            (type))))
+      (binder book
+        (type
+          (name Name)))
+      (binder tickets
+        (type
+          (name Nat)))
+      (binder state
+        (type
+          (mark 0
+            (name u64))))
+      (binder all
+        (type
+          (call
+            (name Tickets)
+            (arg
+              (name book))
+            (arg
+              (name tickets))
+            (arg
+              (name tickets)))))
+      (binder held
+        (type
+          (call
+            (name Guarded)
+            (arg
+              (name P))
+            (arg
+              (name book))
+            (arg
+              (name tickets))
+            (arg
+              (name state)))))
+      (result
+        (tuple_type
+          (binder zero
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name state))
+                (arg
+                  (number 0)))))
+          (binder inner
+            (type
+              (name P)))))
+      (body
+        (block
+          (tail
+            (match
+              (name held)
+              (branch
+                (ctor Free)
+                (block
+                  (expr
+                    (call
+                      (path
+                        (name ghost)
+                        forget)
+                      (arg own
+                        (name all))))))
+              (branch
+                (ctor Taken
+                  (fields
+                    (field_pat ticket
+                      (name one))))
+                (block
+                  (let
+                    (tuple
+                      (field_pat own
+                        (name joined)))
+                    (call
+                      (path
+                        (name ghost)
+                        join)
+                      (arg left
+                        (name one))
+                      (arg right
+                        (name all))))
+                  (let
+                    (tuple
+                      (field_pat fact
+                        (name fits)))
+                    (call
+                      (path
+                        (name ghost)
+                        valid)
+                      (arg own
+                        (name joined))))
+                  (let
+                    (ctor Admits
+                      (fields
+                        (field_pat
+                          (name rest))
+                        (field_pat
+                          (name holds))))
+                    (name fits))
+                  (tail
+                    (match
+                      (call
+                        (name absurd)
+                        (arg T
+                          (name Empty))))))))))))))
 (def (pub) cancel
   (mark tracked
     (function
@@ -1330,6 +1792,12 @@
       (binder name
         (type
           (name Name)))
+      (binder book
+        (type
+          (name Name)))
+      (binder tickets
+        (type
+          (name Nat)))
       (binder level
         (type
           (name Nat)))
@@ -1353,7 +1821,11 @@
                 (arg
                   (name flag))
                 (arg
-                  (name id))))
+                  (name id))
+                (arg
+                  (name book))
+                (arg
+                  (name tickets))))
             (arg
               (ctor Atomic))
             (arg
@@ -1384,6 +1856,16 @@
               (name id))
             (arg
               (number 1)))))
+      (binder all
+        (type
+          (call
+            (name Tickets)
+            (arg
+              (name book))
+            (arg
+              (name tickets))
+            (arg
+              (name tickets)))))
       (binder mask
         (type
           (call
@@ -1406,14 +1888,17 @@
                   (name flag))
                 (arg
                   (name state)))))
-          (binder held
+          (binder zero
             (type
               (call
-                (name Guarded)
+                (name Eq)
                 (arg
-                  (name P))
+                  (name state))
                 (arg
-                  (name state)))))
+                  (number 0)))))
+          (binder inner
+            (type
+              (name P)))
           (given mask)))
       (body
         (block
@@ -1439,7 +1924,10 @@
                 whole_seen)
               (arg at
                 (name flag))))
-          (expr
+          (let
+            (tuple
+              (field_pat held
+                (name guarded)))
             (call
               (path
                 (name atomic)
@@ -1450,106 +1938,11 @@
                 (name atomic)
                 unshare)
               (arg at
-                (name flag)))))))))
-(def (pub) was_free
-  (mark tracked
-    (function
-      (binder P
-        (type
-          (mark tracked
-            (type))))
-      (binder state
-        (type
-          (mark 0
-            (name u64))))
-      (binder zero
-        (type
-          (call
-            (name Eq)
-            (arg
-              (name state))
-            (arg
-              (number 0)))))
-      (binder held
-        (type
-          (call
-            (name Guarded)
-            (arg
-              (name P))
-            (arg
-              (name state)))))
-      (result
-        (tuple_type
-          (binder inner
-            (type
-              (name P)))))
-      (body
-        (block
-          (tail
-            (match
-              (name held)
-              (branch
-                (ctor Free)
-                (block))
-              (branch
-                (ctor Taken
-                  (fields
-                    (field_pat busy
-                      (name held_flag))))
-                (block
-                  (let
-                    (ctor Refl)
-                    (name zero))
-                  (tail
-                    (match
-                      (name held_flag))))))))))))
-(def (pub) was_taken
-  (mark tracked
-    (function
-      (binder P
-        (type
-          (mark tracked
-            (type))))
-      (binder state
-        (type
-          (mark 0
-            (name u64))))
-      (binder taken
-        (type
-          (call
-            (name Not)
-            (arg
-              (call
-                (name Eq)
-                (arg
-                  (name state))
-                (arg
-                  (number 0)))))))
-      (binder held
-        (type
-          (call
-            (name Guarded)
-            (arg
-              (name P))
-            (arg
-              (name state)))))
-      (body
-        (block
-          (tail
-            (match
-              (name held)
-              (branch
-                (ctor Free
-                  (fields
-                    (field_pat zero
-                      (name is_zero))))
-                (block
-                  (tail
-                    (match
-                      (call
-                        (name taken)
-                        (arg
-                          (name is_zero)))))))
-              (branch
-                (ctor Taken)
-                (block)))))))))
+                (name flag))))
+          (expr
+            (call
+              (name only_free)
+              (arg all
+                (name all))
+              (arg held
+                (name guarded)))))))))

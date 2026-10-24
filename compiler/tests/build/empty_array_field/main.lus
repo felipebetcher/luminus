@@ -1,0 +1,35 @@
+// A field of no size takes no byte but keeps the alignment of its layout
+// (lang.md 3.3, section 5): `Array(u64, 0)` has no cell, so it has no size,
+// and it aligns the record as a `u64` does, as C lays out an array of no
+// element. `Tail` has the size 8 and the alignment 8 in both checkers, the
+// layout the backend gives it is held against theirs, and C, which
+// `empty_array_field.c` holds, reads its fields at the same offsets.
+
+(Host, puts) = std.effects;
+(size, align) = std.memory;
+
+Tail = (a: u8, rest: Array(u64, 0));
+
+Outer = (tail: Tail, b: u8);
+
+empty_has_no_size: NoSize(Array(u64, 0)) = _;
+tail_size: Eq(size(Tail), 8) = _;
+tail_align: Eq(align(Tail), 8) = _;
+outer_size: Eq(size(Outer), 16) = _;
+
+extern outer_sum: function (outer: Outer) -> u64;
+extern outer_of: function (a: u8, b: u8) -> Outer;
+
+// The fields of a record C gave back, read where this function laid them.
+sum = function (outer: Outer) -> u64 {
+    match outer.tail.a == 5 {
+        .Yes { match outer.b == 6 { .Yes { 1 } .No { 0 } } }
+        .No { 0 }
+    }
+};
+
+main = function (host: Host) -> (host) {
+    outer: Outer = (tail = (a = 3, rest = []), b = 4);
+    match outer_sum(outer) == 1027 { .Yes { puts(text = "C reads the fields of the record"); } .No { puts(text = "C read the record at other offsets"); } };
+    match sum(outer = outer_of(a = 5, b = 6)) == 1 { .Yes { puts(text = "and gives one back"); } .No { puts(text = "the record C gave back is at other offsets"); } };
+};

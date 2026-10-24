@@ -1586,7 +1586,7 @@ impl<'a> Translation<'a> {
         let Some((id, args)) = global_call(&forced) else {
             return Ok(None);
         };
-        if self.builtins.nat_of_u64 != Some(id) {
+        if self.builtins.nat_of != Some(id) {
             return Ok(None);
         }
         match args.as_ref() {
@@ -2017,7 +2017,7 @@ fn named_in_the_table(builtins: &Builtins, id: GlobalId) -> bool {
         builtins.rem,
         builtins.bitwise,
         builtins.nat_op,
-        builtins.nat_of_u64,
+        builtins.nat_of,
         builtins.int_diff,
         builtins.int_of,
         builtins.int_op,
@@ -2091,7 +2091,7 @@ fn one_step(cx: &Cx, value: &Value) -> Result<Option<Value>, CoreError> {
         b.length,
         b.size,
         b.align,
-        b.nat_of_u64,
+        b.nat_of,
         b.nat_op,
         b.int_of,
         b.int_op,
@@ -2389,7 +2389,7 @@ fn nat_of_unsigned(
         };
         return nat_at(cx, ty, of, 0);
     }
-    let Some(nat) = builtins.nat_of_u64 else {
+    let Some(nat) = builtins.nat_of else {
         return Ok(None);
     };
     let args = Args::from(vec![width.clone(), of.clone()]);

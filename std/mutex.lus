@@ -13,10 +13,16 @@
 //   ...
 //   mutex.unlock(flag, shared = m);       // both go
 //
+// A mutex has a number of tickets, fixed by `make`. A thread that locks gives
+// one, which stays in the invariant while the mutex is taken, and `unlock`
+// gives it back. So the holder of every ticket knows that no thread holds the
+// mutex: `cancel` takes them all, and gives the `P`.
+//
 // The flag is in the content of an .Atomic invariant, with the `P` under the
 // view of the write of 0 (lang.md 4.10). Each thread that uses the mutex holds
 // the fact of the invariant, a part of its Stake and a part of the Seen of the
-// flag: `lock` and `unlock` take any part of each, and give it back.
+// flag: `lock` and `unlock` take any part of each, and give it back. A thread
+// that locks holds a ticket too.
 //
 // `lock` is a compare and exchange from 0 to 1 at .Acquire, in a loop: where
 // it succeeds it read the last write, so its thread has seen what that write
@@ -24,12 +30,38 @@
 // write carries what its thread has seen, and so the `P` that the thread gives
 // back. Nothing else runs: every other line moves tokens.
 
+ghost = std.ghost;
 (Name) = std.ghost;
 (Ref, Access) = std.memory;
 invariant = std.invariant;
 (ThreadId, Mask, Invariant, Stake) = std.invariant;
 atomic = std.atomic;
 (Phase, Write, View, Cell, Seen, Turn, At, In, Exchanged, view, none) = std.atomic;
+
+// ---- The tickets -----------------------------------------------------------
+// The tickets are ghost state: a counter, whose pieces join by `add` (lang.md
+// 4.9). The number of tickets is a parameter of the Law, and the invariant of
+// the Law keeps every state at or below it. A ticket moves and is never made,
+// so there is no step.
+
+pub issued = function (total: Nat) -> ghost.Law(Nat) {
+    .Law(
+        add,
+        0,
+        function (count) { Le(count, total) },
+        function (from, to) { Empty },
+        _,
+        ghost.counter_assoc,
+        ghost.counter_comm,
+        _,
+        function (from, to, rest, step, inv) { match step { } },
+    )
+};
+
+// `count` of the `total` tickets of the ghost state `book`.
+pub Tickets = function (book: Name, total: Nat, count: Nat) -> tracked Type {
+    ghost.Token(issued(total), book, count)
+};
 
 // ---- The flag --------------------------------------------------------------
 
@@ -44,23 +76,25 @@ pub rule = function (value: u64) -> Phase {
     }
 };
 
-// What a state of the flag guards: the `P` where the flag holds 0, and nothing
-// where a thread holds the mutex. No tag tells the two apart: a tracked
-// function takes one apart, with the fact that says which it is.
-pub Guarded = tracked type (P: tracked Type, state: u64) {
+// What a state of the flag guards: the `P` where the flag holds 0, and the
+// ticket of the thread that holds the mutex where it does not. No tag tells
+// the two apart: a tracked function takes one apart, with the fact that says
+// which it is.
+pub Guarded = tracked type (P: tracked Type, book: Name, tickets: Nat, state: u64) {
     Free(inner: P, zero: Eq(state, 0)),
-    Taken(busy: Eq(rule(state), .Held)),
+    Taken(ticket: Tickets(book, tickets, 1), busy: Eq(rule(state), .Held)),
 };
 
 // The content of the invariant: the flag, with its state and its last write,
 // and what the state guards, under the view of that write. It is objective: a
 // Cell is, and an At is whatever it holds.
-pub Inside = function (P: tracked Type, flag: Ref(u64), id: Name) -> tracked Type {
+pub Inside = function (P: tracked Type, flag: Ref(u64), id: Name, book: Name, tickets: Nat)
+    -> tracked Type {
     (
         state: 0 u64,
         w: Write,
         cell: Cell(flag, id, rule, state, w),
-        held: At(Guarded(P, state), view(w)),
+        held: At(Guarded(P, book, tickets, state), view(w)),
     )
 };
 
@@ -73,12 +107,13 @@ pub Guard = tracked type (flag: Ref(u64), id: Name) {
 
 // ---- make ------------------------------------------------------------------
 // Makes a mutex from the whole access to its flag, which holds 0, and from
-// what it protects. It gives the name of the flag, the fact of the invariant,
-// its whole Stake and the whole Seen of the flag: the threads that use the
-// mutex take parts of the two. `deep` says that the level is above what `P`
-// reaches, and `plain` that `P` mentions no Mask, as the content of an
-// invariant owes (lang.md 4.8). Nothing fixes `P` but the call, so it writes
-// it.
+// what it protects, with `tickets` tickets. It gives the name of the flag, the
+// fact of the invariant, its whole Stake, the whole Seen of the flag, and the
+// name of the tickets with all of them: the threads that use the mutex take
+// parts of the Stake and of the Seen, and a ticket each. `deep` says that the
+// level is above what `P` reaches, and `plain` that `P` mentions no Mask, as
+// the content of an invariant owes (lang.md 4.8). Nothing fixes `P` but the
+// call, so it writes it.
 
 pub make = tracked function (
     P: tracked Type,
@@ -89,53 +124,65 @@ pub make = tracked function (
     deep: Lt(depth(P), level),
     plain: NoMask(P),
     above: Lt(level, bound),
+    tickets: Nat,
+    some: Lt(0, tickets),
     access: Access(flag, 0),
     inner: P,
     mask: Mask(thread, bound),
 ) -> (
     id: Name,
     name: Name,
-    shared: Invariant(name, Inside(P, flag, id), .Atomic, level),
+    book: Name,
+    shared: Invariant(name, Inside(P, flag, id, book, tickets), .Atomic, level),
     stake: Stake(name, 1),
     seen: Seen(flag, id, 1),
+    all: Tickets(book, tickets, tickets),
     mask,
 ) {
+    // Every ticket is out, and the mutex holds none.
+    (name = issue, token = whole) = ghost.start(law = issued(tickets), state = tickets);
     // The flag becomes atomic, and the `P` goes under the view of its first
     // write. A write of 0 leaves no Turn.
     (id = flag_id, w = first) = atomic.share(
         at = flag,
         rule = rule,
-        P = Guarded(P, 0),
+        P = Guarded(P, issue, tickets, 0),
         publish = .Free,
     );
     // The kept part is the Cell and what `share` published. `fill` has an
     // empty body: where it ends, the content is built from the two, and the
     // Stake is what is left.
     invariant.create(
-        P = function (name) { Inside(P, flag, flag_id) },
+        P = function (name) { Inside(P, flag, flag_id, issue, tickets) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (cell: Cell(flag, flag_id, rule, 0, first), held: At(Guarded(P, 0), view(first))),
+        Kept = (
+            cell: Cell(flag, flag_id, rule, 0, first),
+            held: At(Guarded(P, issue, tickets, 0), view(first)),
+        ),
         kind = .Atomic,
         fill = function () { },
     );
-    (id = flag_id)
+    (id = flag_id, book = issue, all = whole)
 };
 
 // ---- lock ------------------------------------------------------------------
 
 // The two cases of the compare and exchange of `lock`, before the invariant is
 // closed. It gives the content that goes back: the Cell and what its state
-// guards. Where the exchange succeeded it gives the `P` and the guard too.
+// guards. Where the exchange succeeded it gives the `P` and the guard too, and
+// where it failed the ticket back.
 //
 // Where it succeeded the state was 0, so what it guarded is the `P`. The new
 // write carries the view of the write of 0, and its thread, which read at
 // .Acquire, has seen it: the `P` and the Turn come out of their stamps, and
-// `.Taken` stays under the view of the new write. Where it failed nothing was
-// written, and the content is as it was.
+// `.Taken` stays under the view of the new write, with the ticket. Where it
+// failed nothing was written, and the content is as it was.
 settle = tracked function (
     P: tracked Type,
     flag: Ref(u64),
     id: Name,
+    book: Name,
+    tickets: Nat,
     thread: ThreadId,
     old: 0 u64,
     last: Write,
@@ -143,7 +190,8 @@ settle = tracked function (
     found: 0 u64,
     ok: Dec(Eq(found, 0)),
     saw: In(here),
-    held: At(Guarded(P, old), view(last)),
+    held: At(Guarded(P, book, tickets, old), view(last)),
+    ticket: Tickets(book, tickets, 1),
     outcome: tracked Exchanged(
         flag,
         id,
@@ -162,25 +210,34 @@ settle = tracked function (
     state: 0 u64,
     w: Write,
     cell: Cell(flag, id, rule, state, w),
-    held: At(Guarded(P, state), view(w)),
-    got: tracked match ok {
+    held: At(Guarded(P, book, tickets, state), view(w)),
+    got: match ok {
         .Yes { (inner: P, guard: Guard(flag, id)) }
-        .No { Unit }
+        .No { (ticket: Tickets(book, tickets, 1)) }
     },
 ) {
     match ok {
         .Yes {
             (
                 same = was_free,
+                next = written,
                 above = carried,
             ) = outcome;
             .Refl = was_free;
             (saw = seen_written) = atomic.in_mono(saw = saw);
-            (kept = moved) = atomic.at_mono(le = carried);
+            // A ticket is ghost state, which is objective: it goes under any
+            // stamp (lang.md 3.8).
+            (kept = ticket_at) = atomic.at_plain(
+                P = Tickets(book, tickets, 1),
+                v = view(written),
+                held = ticket,
+            );
+            (kept = moved) = atomic.at_mono(le = carried, kept = held);
+            (kept = both) = atomic.at_pair(left = moved, right = ticket_at);
             (kept = parted) = atomic.at_step(
-                Q = (left: P, right: Guarded(P, 1)),
-                kept = moved,
-                step = function (held = free) {
+                Q = (left: P, right: Guarded(P, book, tickets, 1)),
+                kept = both,
+                step = function (held = (left = free)) {
                     // The state was 0, so the flag was not held.
                     .Free = free else {
                         .Taken(busy = held_flag) { match held_flag { } }
@@ -196,25 +253,28 @@ settle = tracked function (
             (got = (guard = .Guard(saw = seen_written)))
         }
         .No {
-            (got = .Unit)
+            (got = (ticket))
         }
     }
 };
 
-// Takes the mutex. It gives what the mutex protects, and the guard. It comes
-// back only with the mutex: the loop has no bound.
+// Takes the mutex, for a ticket. It gives what the mutex protects, and the
+// guard. It comes back only with the mutex: the loop has no bound.
 pub lock = function (
     P: tracked Type,
     flag: Ref(u64),
     id: Name,
     name: Name,
+    book: Name,
+    tickets: Nat,
     level: Nat,
     thread: ThreadId,
     bound: Nat,
-    shared: Invariant(name, Inside(P, flag, id), .Atomic, level),
+    shared: Invariant(name, Inside(P, flag, id, book, tickets), .Atomic, level),
     above: Lt(level, bound),
     stake: Stake(name, _),
     seen: Seen(flag, id, _),
+    ticket: Tickets(book, tickets, 1),
     mask: Mask(thread, bound),
 ) -> (inner: P, guard: Guard(flag, id), stake, seen, mask) {
     // The exchange reads at .Acquire and does not release: its write
@@ -222,8 +282,10 @@ pub lock = function (
     atomic.in_none();
     atomic.released_none(thread = thread);
     // The Stake, the Seen and the Mask are captured: each turn takes them and
-    // gives them back as they were.
-    loop () unbounded {
+    // gives them back as they were. The ticket is a state: the exchange that
+    // succeeds puts it in the content, so it does not leave that exit as the
+    // loop found it (lang.md 2.14).
+    loop (ticket: Tickets(book, tickets, 1)) unbounded {
         // The Cell and the Mask at the level are in scope with no name.
         (inside = (w = last)) = invariant.open(handle = shared);
         // The one atomic instruction.
@@ -254,7 +316,7 @@ pub lock = function (
                 (inner = data)
             }
             .No {
-                .Unit = taken;
+                (ticket = back) = taken;
                 self()
             }
         }
@@ -280,13 +342,16 @@ own_turn = tracked function (
     (saw = saw, busy = held_flag)
 };
 
-// A state that is held guards nothing: the `P` is with the guard.
+// A state that is held guards the ticket of the thread that holds the mutex:
+// the `P` is with the guard.
 was_held = tracked function (
     P: tracked Type,
+    book: Name,
+    tickets: Nat,
     old: 0 u64,
     busy: Eq(rule(old), .Held),
-    held: Guarded(P, old),
-) {
+    held: Guarded(P, book, tickets, old),
+) -> (ticket: Tickets(book, tickets, 1)) {
     match held {
         .Free(zero = is_zero) {
             .Refl = is_zero;
@@ -296,28 +361,30 @@ was_held = tracked function (
     }
 };
 
-// Gives the mutex back, with what it protects. It takes the guard: only the
-// thread that locked unlocks.
+// Gives the mutex back, with what it protects, and gives the ticket back. It
+// takes the guard: only the thread that locked unlocks.
 pub unlock = function (
     P: tracked Type,
     flag: Ref(u64),
     id: Name,
     name: Name,
+    book: Name,
+    tickets: Nat,
     level: Nat,
     thread: ThreadId,
     bound: Nat,
-    shared: Invariant(name, Inside(P, flag, id), .Atomic, level),
+    shared: Invariant(name, Inside(P, flag, id, book, tickets), .Atomic, level),
     above: Lt(level, bound),
     stake: Stake(name, _),
     seen: Seen(flag, id, _),
     guard: Guard(flag, id),
     inner: P,
     mask: Mask(thread, bound),
-) -> (stake, seen, mask) {
+) -> (stake, seen, ticket: Tickets(book, tickets, 1), mask) {
     .Guard = guard;
     // The `P` goes under a view that the thread has seen, which the store
     // takes as the view before it.
-    (saw = seen_shown) = atomic.at_intro(P = Guarded(P, 0), held = .Free);
+    (saw = seen_shown) = atomic.at_intro(P = Guarded(P, book, tickets, 0), held = .Free);
     (inside = (held = stale)) = invariant.open(handle = shared);
     (saw = seen_last, busy = held_flag) = own_turn(flag);
     // The one atomic instruction. A write of 0 leaves no Turn.
@@ -344,79 +411,69 @@ pub unlock = function (
     atomic.at_objective(kept = spent);
     // A store does not carry the view of the write before it: what the old
     // state guarded is still under its old stamp, which the thread has seen.
-    // The flag was held, so it is nothing.
+    // The flag was held, so it is the ticket.
     atomic.at_elim();
     was_held(busy = held_flag);
 };
 
 // ---- cancel ----------------------------------------------------------------
-// Ends the mutex, with the whole Stake and the whole Seen. The flag comes back
-// as a cell that is not atomic, with its state in it, and with what that state
-// guarded. The holder of the whole Seen has seen every write of the flag, so
-// what the last one published is its own.
-//
-// What comes out of a Guarded is told by the state. After `cancel` the flag is
-// read, and a test on its value says which of the two below takes it:
-//
-//   mutex.cancel(flag, shared = m);
-//   match flag.deref == 0 {
-//       .Yes { mutex.was_free(); }
-//       .No(refutation = taken) { mutex.was_taken(taken = taken); }
-//   }
+
+// The holder of every ticket finds the mutex free. Where it is taken the
+// content holds a ticket too, and `tickets + 1` tickets admit no state: the
+// invariant of the Law keeps the count at or below `tickets`.
+only_free = tracked function (
+    P: tracked Type,
+    book: Name,
+    tickets: Nat,
+    state: 0 u64,
+    all: Tickets(book, tickets, tickets),
+    held: Guarded(P, book, tickets, state),
+) -> (zero: Eq(state, 0), inner: P) {
+    match held {
+        .Free {
+            ghost.forget(own = all);
+        }
+        .Taken(ticket = one) {
+            (own = joined) = ghost.join(left = one, right = all);
+            (fact = fits) = ghost.valid(own = joined);
+            .Admits(rest, holds) = fits;
+            match absurd(T = Empty) { }
+        }
+    }
+};
+
+// Ends the mutex, with the whole Stake, the whole Seen and every ticket. The
+// flag comes back as a cell that is not atomic, with its state in it, which is
+// 0, and with what the mutex protected. The holder of the whole Seen has seen
+// every write of the flag, so what the last one published is its own.
 
 pub cancel = tracked function (
     P: tracked Type,
     flag: Ref(u64),
     id: Name,
     name: Name,
+    book: Name,
+    tickets: Nat,
     level: Nat,
     thread: ThreadId,
     bound: Nat,
-    shared: Invariant(name, Inside(P, flag, id), .Atomic, level),
+    shared: Invariant(name, Inside(P, flag, id, book, tickets), .Atomic, level),
     above: Lt(level, bound),
     stake: Stake(name, 1),
     seen: Seen(flag, id, 1),
+    all: Tickets(book, tickets, tickets),
     mask: Mask(thread, bound),
-) -> (state: 0 u64, access: Access(flag, state), held: Guarded(P, state), mask) {
+) -> (state: 0 u64, access: Access(flag, state), zero: Eq(state, 0), inner: P, mask) {
     (inside = (w = last)) = invariant.cancel(handle = shared);
     (saw = seen_last) = atomic.whole_seen(at = flag);
-    atomic.at_elim();
+    (held = guarded) = atomic.at_elim();
     atomic.unshare(at = flag);
-};
-
-// The flag held 0: what it guarded is what the mutex protected.
-pub was_free = tracked function (
-    P: tracked Type,
-    state: 0 u64,
-    zero: Eq(state, 0),
-    held: Guarded(P, state),
-) -> (inner: P) {
-    match held {
-        .Free { }
-        .Taken(busy = held_flag) {
-            .Refl = zero;
-            match held_flag { }
-        }
-    }
-};
-
-// The flag held another value: a thread held the mutex, and what the mutex
-// protected is with its guard.
-pub was_taken = tracked function (
-    P: tracked Type,
-    state: 0 u64,
-    taken: Not(Eq(state, 0)),
-    held: Guarded(P, state),
-) {
-    match held {
-        .Free(zero = is_zero) { match taken(is_zero) { } }
-        .Taken { }
-    }
+    only_free(all = all, held = guarded);
 };
 
 // ---- What the backend sees -------------------------------------------------
 // The flag is one u64, and a mutex is nothing more: the invariant, the Stake,
-// the Seen, the guard and the `P` have no bytes.
+// the Seen, the tickets, the guard and the `P` have no bytes.
 // lock is a loop on one compare and exchange of 0 for 1, at acquire on success
 // and relaxed on failure. unlock is one store of 0 at release.
-// make, cancel, was_free and was_taken are nothing.
+// make and cancel are nothing.

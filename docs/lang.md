@@ -1180,7 +1180,8 @@ value: T) { ... }`, `Arc(T = T)` is an `Arc` of some `value`. A parameter
 that is a type is written, so a former with a positional parameter that is a
 type has no some-type by its bare name: the bare name is the former. It
 has one with that parameter written by name and the others left out:
-`Guarded(P = Q)` of `mutex.lus` is a `Guarded` over `Q` in some `state`. A
+`Guarded(P = Q)` of `mutex.lus` is a `Guarded` over `Q`, of some tickets
+and in some `state`. A
 former with every positional parameter written by name leaves none out, and
 is written by position (LUS2020). A
 parameter with a default takes it, and an implicit parameter that those fix
@@ -1371,7 +1372,9 @@ f = function (k: u64, small: Lt(nat(k), 10)) -> Type {
 ```
 
 the proof that `add_exact` leaves out is decided from `small`, so the former
-is over `k` and `small`. A hole that fails there is the error of that hole.
+is over `k` and `small`. Inside the `type` a fact of a local that is a
+parameter is read through the parameter. A hole that fails there is the error
+of that hole.
 
 Each parameter is a *parameter* (the same variable in every constructor's
 result) or an *index* (varies). The parameters are a prefix: once one is an
@@ -1700,7 +1703,7 @@ above `v` (section 4.10). With `seen` captured it would give `At(Inner, w)`:
 a token under a view that says nothing of the writes of `v`.
 
 A lambda binds no `self`. Inside a lambda `self` is the innermost enclosing
-`function` or `loop`: in `.Acc(function (lower) { self(n1, lower) })`, in
+`function` or `loop`: in `.Acc(function (lower) { self(n1, _) })`, in
 `acc_below` of the prelude, it is the enclosing function. A lambda's body is
 never in tail position (section 2.14), so where the innermost one is a
 `loop`, `self` inside the lambda is an error (LUS5002), and the message says
@@ -2143,7 +2146,9 @@ or a `loop` (LUS5001). A `loop` ends the same way, or says `unbounded`
 **Fuel.** Recursion on a measure is built from that, in the prelude and
 not in the core. `Acc(Lt, n)` says that every chain `n > m1 > m2 > ...` is
 finite. It has one constructor, whose field gives an `Acc(Lt, m)` for every
-`m` below `n`, and `wf_nat` proves `Acc(Lt, n)` for every `Nat`. A function
+`m` below `n`, and `wf_nat` proves `Acc(Lt, n)` for every `Nat`. Its
+`acc_below` takes the number apart, never the proof, and gives an `Acc` at
+once, so a fuel from a closed number computes at every step. A function
 that takes `fuel: Acc(Lt, m)` and calls itself with `fuel.below(less)`
 recurses structurally on `fuel`. `Acc` has one constructor and only `0`
 fields, so rule 5 of 1.3 lets code that runs take it apart, and nothing of
@@ -3815,9 +3820,13 @@ expression, after the block's own statements, so its equations stay in scope
 where the names it mentions are: `.Some(value = x) { x + 1 }` binds the sum
 inside the branch.
 
-An operator in a type is an error (LUS2016): there is no statement to hoist it
-in front of. Types speak of machine numbers through `nat`, `int` and the
-functions of `Nat` and of `Int`.
+An operator in an erased position is bound in front of a statement of that
+position, a statement of a block there, which is erased too, so nothing of it
+runs: `p: 0 u64 = { t: u64 = a ^ b; t ^ 1 };`. Where no such statement stands,
+in a type, an erased argument or the erased value of a binding, it is an error
+(LUS2016): a binding in front of a statement that runs would run. Types speak
+of machine numbers through `nat`, `int` and the functions of `Nat` and of
+`Int`.
 
 ### 2.13 Tuple types
 
@@ -5634,8 +5643,8 @@ the locals in scope, has no byte (section 2.10, section 5). That comes to:
   Type`;
 - a declared type of class `*` or `1` has the size the backend's table gives
   it: `u64` has eight bytes, and a `Ref(T)` one word, whatever it points to.
-  An `Array(T, n)` of a closed `n` has no size when `T` has none, and neither
-  has an `Unaligned(T)`;
+  An `Array(T, n)` of a closed `n` has no size when `n` is 0 or `T` has none,
+  and neither has an `Unaligned(T)` of a `T` with none;
 - a tuple type has no size when every field in the program has none;
 - a `type` of class `*` or `1` has no size when every field in the program of
   every constructor has none and it needs no tag. A `1 type` with one
@@ -8120,7 +8129,8 @@ kinds, each with its join and its laws, proved:
   of any class.
 - A counter is a `Nat` whose join is `add`: `counter_assoc` and
   `counter_comm` are its laws. The count of handles of `arc.lus` is a `Law`
-  of two fields, a variable and a counter.
+  of two fields, a variable and a counter, and the tickets of `mutex.lus` a
+  `Law` of one counter.
 - `Agreed(V)` is a value set once and known for ever, with three
   constructors: `.Free`, `.Known(value)` and `.Clash`. `agreed_join(eq, a,
   b)` takes `eq: 0 function (a: V, b: V) -> Dec(Eq(a, b))`. Two `.Known` of
@@ -8235,9 +8245,10 @@ persistent kinds.
 
 **A constant.** A constant of a state machine, as the capacity of a table,
 is no field of the state. It is a parameter of the function that makes the
-`Law`: `slots(capacity)` of `examples/slots.lus`. A `Token` names its `Law`
-in its type, so every holder has the constant, and the invariant speaks of
-it: the holder of a slot knows that the slot is below the capacity.
+`Law`: `slots(capacity)` of `examples/slots.lus`, and `issued(tickets)` of
+`mutex.lus`. A `Token` names its `Law` in its type, so every holder has the
+constant, and the invariant speaks of it: the holder of a slot knows that the
+slot is below the capacity.
 
 **Prophecies.** `prophecy.lus` declares a token for a value that the program
 has not read yet:
@@ -8946,23 +8957,39 @@ constructor for each case, and in each the fact that says which case it is,
 as `Guarded` of `mutex.lus`, over the rule of its flag:
 
 ```
-pub Guarded = tracked type (P: tracked Type, state: u64) {
+pub Guarded = tracked type (P: tracked Type, book: Name, tickets: Nat, state: u64) {
     Free(inner: P, zero: Eq(state, 0)),
-    Taken(busy: Eq(rule(state), .Held)),
+    Taken(ticket: Tickets(book, tickets, 1), busy: Eq(rule(state), .Held)),
 };
 ```
 
 Held `tracked` it has no tag, and a tracked function takes it apart (rule 5
 of 1.3): the fact of the other case is refuted by what the thread knows of
-the state, and one constructor is left. `was_free` of `mutex.lus` gives the
-`P` from a `Guarded(P, state)` and `Eq(state, 0)` this way. A content chosen
+the state, and one constructor is left. `unlock` of `mutex.lus` takes the
+ticket from a `Guarded(P, book, tickets, state)` and `Eq(rule(state),
+.Held)` this way. A content chosen
 by the state is not written as a `match` on a call, `match rule(state) {
 .Open { P } .Held { Unit } }`. In a branch of `match rule(state)` the types
 in scope keep `rule(state)` (section 2.6), so the type of the token that is
 held does not reduce there, and nothing takes the `P` out of it.
 
- An
-instruction stands where the invariant is open. A write goes from `R(old)`
+What refutes a case may be ghost state, too. The tickets of a mutex of
+`mutex.lus` are a `Law` of one counter (section 4.9), `issued(tickets)`,
+whose invariant keeps a state at or below `tickets` and which has no step.
+`Tickets(book, tickets, count)` is a `Token` of `count` of them:
+
+- `make` takes `tickets`, with `Lt(0, tickets)`, and gives the name `book`
+  with all the tickets.
+- `lock` takes one ticket, found as a token is, and puts it in `.Taken`
+  where it takes the mutex. `unlock` takes it out and gives it back. So a
+  thread that locks holds a ticket.
+- `cancel` takes all the tickets. Where the state is `.Taken`, the ticket of
+  the content joins them to `tickets + 1`, which `valid` shows admits no
+  state: that case is empty. So the holder of every ticket knows that no
+  thread holds the mutex, and `cancel` gives the access to the flag with
+  `Eq(state, 0)` and the `P`, and nothing runs.
+
+An instruction stands where the invariant is open. A write goes from `R(old)`
 to `R(new)` by a tracked function, which `at_step` runs under the view of
 the new write. Each thread that uses the cell holds a part of the `Stake` of
 the invariant and a part of the `Seen` of the cell. `cancel` gives the
@@ -9190,11 +9217,14 @@ definition and every tracked function. After that:
   alignment divides, and the size is rounded up to the largest alignment, as
   the C compiler of the target does. A type with one constructor has no tag;
   `Dec` is one tag; a tuple is its fields in the program, in order. A field
-  held at `0` or `tracked` has no representation, and a field of no size
-  (section 3.3) takes no byte at alignment 1, so it moves no other field. A
-  type of class `0` or `tracked` has no byte, and neither has a type of no
-  constructor. A `Ref(T)` is one word whatever `T` is, the address of a
-  cell, so a record may hold the address of its own type. An `Array(T, n)`
+  held at `0` or `tracked` has no representation, and every other field
+  takes the bytes and the alignment of its own layout. A field of no size
+  (section 3.3) takes no byte and keeps its alignment: `Array(u64, 0)`
+  aligns the record as a `u64` does, as a C array of no element, and one
+  at alignment 1 moves no other field. A type of class `0` or `tracked`
+  has no byte, and neither has a type of no constructor. A `Ref(T)` is one
+  word whatever `T` is, the address of a cell, so a record may hold the
+  address of its own type. An `Array(T, n)`
   is `n` times the layout of `T`, with the alignment of `T`. An
   `Integer(sign, width)` has as many bits as its width, whatever its sign,
   and its alignment is its size. A `Ref(T)` is aligned to the word, and
@@ -9639,7 +9669,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `bytes.lus` | `number`, `piece`, `value`, `value_number`, `value_piece`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; an array of a `Plain` type, `same_take`, `same_skip`, `same_move`, `cells_same`, `room_split`, `place_shift`, `part_fits`, `part_split`, `part_inside`, `split_at`, `past_both`, `reads_same`, `rep_cells_len`, `room_head`, `room_tail`, `window_inside`, `as_long`, `numbers_cells`, `when_sized`, `when_sized_yes`, `whole_array`, `all_room`, `valid_cells` and `plain_array`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `to_bytes_pack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`; the moves of the checker `split_device`, `join_device`, `cut_device`, `mend_device`, `as_cell_device` and `as_array_device` (sections 4.2 and 4.6) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
-| `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |
+| `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free, and a ticket while it is taken. `issued(tickets)`, the `Law` of the tickets, a counter at or below `tickets`; `Tickets(book, tickets, count)`, a `Token` of `count` tickets; `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`, which takes the number of tickets and gives them all; `lock`, a compare and exchange at `.Acquire` in a loop, which takes a ticket and gives the `P` and the guard; `unlock`, which takes the guard and the `P`, gives the ticket back, and is a store at `.Release`; `cancel`, which takes the whole `Stake`, the whole `Seen` and every ticket, and gives the access to the flag back, with `Eq(state, 0)` and the `P` (section 4.10) |
 | `arc.lus` | `Arc`, a shared handle over a block of a count and a value. The count is an atomic cell whose value 0 is `.Final` and whose every other value is `.Open`, in an `.Atomic` invariant with the count of the handles in ghost state. A handle holds a part of the `Stake`, of the `Seen` of the count, of the access to the value and of the `Alloc`, so the value is objective and `new`, `clone` and `drop` owe `Objective(T)` (section 3.8). `new`; `clone`, a compare and exchange at `.Relaxed` in a loop with a checked add, which gives `.None` where the count is full; `get`; `drop`, a subtract at `.Release`, and on the last handle a fence at `.Acquire`, a `cancel`, an `unshare` and a `free` (section 4.10) |
 
 `hello.lus` in `examples/` is a `main` that prints two lines. `heap.lus`
@@ -9659,7 +9689,7 @@ Rosetta Code. The C file is what the compiled loop is measured against.
 | `files.lus` | C's files, through two declared functions (below) |
 | `halves.lus` | the two halves of an array, summed by `main` and by a thread it makes, and by `main` alone where `spawn` gives the state back (section 4.2) |
 | `flag.lus` | a flag that one thread sets when it ends, and that another waits for (section 4.10) |
-| `mutex_counter.lus` | two threads that add one to a counter, under a mutex (section 4.10) |
+| `mutex_counter.lus` | two threads that add one to a counter, under a mutex with a ticket for each; main, with both tickets back, ends the mutex with no test (section 4.10) |
 | `arc_shared.lus` | one value, shared by four threads through an `Arc` (section 4.10) |
 | `slots.lus` | a table of slots held through a map in ghost state, whose capacity is a parameter of its `Law`, and a setting agreed on (section 4.9) |
 
@@ -9828,7 +9858,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern`, or what it is when it is not a declared type: a function type, `Type`. |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
-| LUS2016 | an operator cannot be used here | The reason: a type or an erased argument has no statement to put the operator in front of. A type speaks of numbers through `nat`, `int` and the functions of `Nat` and of `Int`. |
+| LUS2016 | an operator cannot be used here | The reason: an erased position with no statement of its own to put the operator in front of, such as a type or an erased argument. A type speaks of numbers through `nat`, `int` and the functions of `Nat` and of `Int`. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `0 Type`, `tracked Type`, `1 Type` or `* Type`. |
 | LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `* Heap` and `1 Heap` do not fit, `tracked Heap`, `* u64` and `0 Nat` say nothing, `tracked u64` says "write `0 u64`", `Option(0 Thread(R))` stands inside a larger type. So are `1 function` and `* function`, `0 function` on a function that its result erases already, a binder of a type known to be used once in a `0 function` that does not write `0`, `0` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `const` on a value form, on a term of class `0`, a proof or a `Nat`, or inside `const`, `0` on a key, the type `const T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `const U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `const T` on a key and at the head of a result stands on a type of any class: `-> const Unit` is no error (section 2.15). |
 | LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: * Type` given a type that is not `*`, a `T: 1 Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `1` whose type at the call is not in the program: "`x` is written `1`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). |

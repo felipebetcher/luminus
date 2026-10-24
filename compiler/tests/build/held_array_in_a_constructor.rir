@@ -1,0 +1,188 @@
+variant Block_held { Small(i32); Large(i8, [i64; 5000], i32); }
+variant Block_tag { Small; Large; }
+variant Dec { Yes; No; }
+variant ptr_test { equal; differ; }
+symbol puts(const ptr) -> int
+symbol memcpy(ptr, const ptr, i64) -> ptr
+string s0 = "the first cell of the array is in the block"
+string s1 = "the first cell is wrong"
+string s2 = "the last cell of the array is in the block"
+string s3 = "the last cell is wrong"
+string s4 = "the fields around the array keep their values"
+string s5 = "a field around the array is wrong"
+string s6 = "a small block gives its field"
+string s7 = "the small block is wrong"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 42
+    v1 = slot [i64; 1]
+    v2 = const 0
+    v3 = elemaddr inbounds v1, i64, v2
+    store v3, v0
+    v4 = const 0
+    v5 = elemaddr inbounds v1, i64, v4
+    v6 = load v5 : i64
+    v7 = const i32 7
+    v8 = slot [i32; 1]
+    v9 = const 0
+    v10 = elemaddr inbounds v8, i32, v9
+    store v10, v7
+    v11 = const 0
+    v12 = elemaddr inbounds v8, i32, v11
+    v13 = load v12 : i32
+    v14 = slot Block_held
+    call main_dlarge(v6, v14)
+    v15 = const 0
+    v16 = call main_dcell(v14, v15)
+    v17 = const 42
+    v18 = compare eq i64 v16, v17 : Dec
+    switch v18 { Yes => b1, No => b2 }
+b1():
+    v19 = string s0
+    v20 = callsymbol puts(v19)
+    jump b3()
+b2():
+    v21 = string s1
+    v22 = callsymbol puts(v21)
+    jump b3()
+b3():
+    v23 = const 4999
+    v24 = call main_dcell(v14, v23)
+    v25 = const 42
+    v26 = compare eq i64 v24, v25 : Dec
+    switch v26 { Yes => b4, No => b5 }
+b4():
+    v27 = string s2
+    v28 = callsymbol puts(v27)
+    jump b6()
+b5():
+    v29 = string s3
+    v30 = callsymbol puts(v29)
+    jump b6()
+b6():
+    v31 = call main_daround(v14)
+    v32 = const 10
+    v33 = compare eq i64 v31, v32 : Dec
+    switch v33 { Yes => b7, No => b8 }
+b7():
+    v34 = string s4
+    v35 = callsymbol puts(v34)
+    jump b9()
+b8():
+    v36 = string s5
+    v37 = callsymbol puts(v36)
+    jump b9()
+b9():
+    v38 = slot Block_held
+    call main_dsmall(v13, v38)
+    v39 = const 0
+    v40 = call main_dcell(v38, v39)
+    v41 = const 7
+    v42 = compare eq i64 v40, v41 : Dec
+    switch v42 { Yes => b10, No => b11 }
+b10():
+    v43 = string s6
+    v44 = callsymbol puts(v43)
+    jump b12()
+b11():
+    v45 = string s7
+    v46 = callsymbol puts(v45)
+    jump b12()
+b12():
+    return
+}
+
+function main_dlarge(v0: i64, v1: ptr nonnull deref 40024) -> () total {
+b0(v0: i64, v1: ptr):
+    v2 = const i8 1
+    v3 = slot [i64; 5000]
+    v4 = const 0
+    jump b1(v4)
+b1(v5: i64):
+    v6 = elemaddr inbounds v3, i64, v5
+    store v6, v0
+    v7 = const 1
+    v8 = int addnuw i64 v5, v7
+    v9 = const 5000
+    v10 = compare eq i64 v8, v9 : ptr_test
+    switch v10 { equal => b3, differ => b2 }
+b2():
+    jump b1(v8)
+b3():
+    v11 = const i32 9
+    v13 = make Block_tag.Large()
+    store v1, v13
+    v14 = const 8
+    v15 = elemaddr inbounds v1, byte, v14
+    store v15, v2
+    v16 = const 16
+    v17 = elemaddr inbounds v1, byte, v16
+    v18 = sizeof [i64; 5000]
+    v19 = callsymbol memcpy(v17, v3, v18)
+    v20 = const 40016
+    v21 = elemaddr inbounds v1, byte, v20
+    store v21, v11
+    return
+}
+
+function main_dcell(v0: ptr, v1: i64) -> (i64) total {
+b0(v0: ptr, v1: i64):
+    v2 = load v0 : Block_tag
+    switch v2 { Small => b1, Large => b2 }
+b1():
+    v3 = const 8
+    v4 = elemaddr inbounds v0, byte, v3
+    v5 = load v4 : i32
+    v6 = convert i32 to i64 v5
+    return v6
+b2():
+    v7 = const 8
+    v8 = elemaddr inbounds v0, byte, v7
+    v9 = load v8 : i8
+    v10 = const 16
+    v11 = elemaddr inbounds v0, byte, v10
+    v12 = const 40016
+    v13 = elemaddr inbounds v0, byte, v12
+    v14 = load v13 : i32
+    v18 = elemaddr inbounds v11, i64, v1
+    v19 = load v18 : i64
+    return v19
+}
+
+function main_daround(v0: ptr) -> (i64) total {
+b0(v0: ptr):
+    v1 = load v0 : Block_tag
+    switch v1 { Small => b1, Large => b2 }
+b1():
+    v2 = const 8
+    v3 = elemaddr inbounds v0, byte, v2
+    v4 = load v3 : i32
+    v5 = const 0
+    return v5
+b2():
+    v6 = const 8
+    v7 = elemaddr inbounds v0, byte, v6
+    v8 = load v7 : i8
+    v9 = const 16
+    v10 = elemaddr inbounds v0, byte, v9
+    v11 = const 40016
+    v12 = elemaddr inbounds v0, byte, v11
+    v13 = load v12 : i32
+    v14 = convert i8 to i64 v8
+    v15 = convert i32 to i64 v13
+    v16 = int add i64 v14, v15
+    return v16
+}
+
+function main_dsmall(v0: i32, v1: ptr nonnull deref 40024) -> () total {
+b0(v0: i32, v1: ptr):
+    v3 = make Block_tag.Small()
+    store v1, v3
+    v4 = const 8
+    v5 = elemaddr inbounds v1, byte, v4
+    store v5, v0
+    return
+}
+
+main = main_dmain
