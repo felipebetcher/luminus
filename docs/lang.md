@@ -783,7 +783,7 @@ instruction is emitted. `leak` takes an `Alloc` this way (section 4.2). It is ho
 assumes of tokens.
 
 A declared erased function is a lemma or a specification function: `nat`,
-`nat_bound`. It is mentioned in erased positions only, as any erased
+`int_range_high`. It is mentioned in erased positions only, as any erased
 function is (section 1.2).
 
 An erased or a tracked function has no address. Used as a value in a
@@ -3540,7 +3540,11 @@ two are one number: the law `int_nat` gives `Eq(int(x), .NonNeg(nat(x)))`.
 `int_low(width)` is the lowest value of a signed type and `int_high(width)` one
 past its highest. `range_low(sign, width)` and `range_high(sign, width)` are the
 same of a type of either sign: an unsigned type goes from zero to below
-`pow2(bits(width))`.
+`pow2(bits(width))`. The laws `int_range_low` and `int_range_high` give the
+value of every integer between the two, and `int_inj` that two integers of one
+type with the same value are one. `nat_bound`, `Lt(nat(x), pow2(bits(width)))`
+on an unsigned type, and `nat_inj`, the same as `int_inj` over `nat`, are
+proved from them and `int_nat`.
 
 **The operations.** Every operation on integers is an extern of `machine.lus`,
 and each is one instruction (section 5):
@@ -3737,8 +3741,9 @@ The checker knows three facts about `nat` and `int` from `machine.lus`. On a
 literal each reduces to the same literal as a `Nat` or an `Int`, so `nat(1)`
 and `.Succ(.Zero)` are definitionally equal. Decided arithmetic (section 3.1)
 assumes the bound of its type for every `nat(x)` and `int(x)` it meets:
-`nat_bound`, `int_bound_low` and `int_bound_high` are the declarations behind
-that. And it reads `int(x)` of an unsigned `x` as `nat(x)`: `int_nat`.
+`int_range_low` and `int_range_high` are the declarations behind that, and
+`nat_bound` the lemma it reads the bound of an unsigned `x` off. And it reads
+`int(x)` of an unsigned `x` as `nat(x)`: `int_nat`.
 
 The externs of `machine.lus` that compute, the ones the operators stand for,
 their checked and wrapping forms and the conversions, reduce on literals to the
@@ -4912,7 +4917,8 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   scope between two values of an integer type, which is what the `.No` branch
   of `==` gives, `Not(Eq(nat(a), nat(b)))` on an unsigned type and
   `Not(Eq(int(a), int(b)))` on a signed one, in the order of the scope.
-  `nat_inj` and `int_inj` in `machine.lus` are the assumptions behind them.
+  `int_inj` in `machine.lus` is the assumption behind them, and `nat_inj`,
+  proved from it, the lemma a fact on an unsigned type cites.
   The same group has the values that are literals: for each `Eq(a, b)` in
   scope between two values of an integer type where exactly one side is a
   literal, which is what the `.Yes` branch of `x == 5` gives, `Eq(nat(a),
@@ -4966,8 +4972,9 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   one fact of the problem, `2^w - 1 - u >= 0`, with `u` the unknown of
   `nat(x)` or the unknown of `int(x)`: the low bound is the `u >= 0` the
   unknown carries. Where the width is not closed there is no bound.
-  `nat_bound`, `int_bound_low` and `int_bound_high` in `machine.lus` are the
-  assumptions behind them. That a part is above
+  `int_range_low` and `int_range_high` in `machine.lus` are the assumptions
+  behind them, and `nat_bound`, proved from them, the lemma of an unsigned
+  type. That a part is above
   zero is a strict fact of the problem, stated for every `Part` atom and for
   every product of two parts that is one unknown, and it has a number as any
   fact has (below).
@@ -9698,7 +9705,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | File | Contents |
 |---|---|
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
-| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`, with `integer_inj`, the same at either sign, and `nonneg_inj`, both proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
+| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
