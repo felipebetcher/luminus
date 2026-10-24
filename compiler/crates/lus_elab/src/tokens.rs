@@ -2462,10 +2462,15 @@ fn take_cast(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit)
     let mut ty = candidate.ty.clone();
     for (place, to, proof) in &fit.casts {
         let cast = crate::moves::cast_token(ctx, request.origin, term, &ty, (*place, to), *proof)?;
+        // A token whose argument is proved the one asked is cast to it by
+        // `cast` of the prelude, which the run has not got (`lang.md` 4.6
+        // and section 8, LUS1004).
         let Some((made, made_ty)) = cast else {
-            return Err(ElabError::not_built_yet(
+            return Err(crate::operator::unknown_builtin(
                 ctx.loc(request.origin),
-                "a token whose argument is proved the one asked, in a library with no `cast`",
+                "cast",
+                "prelude",
+                "a token whose argument is proved the one asked is cast to it by `cast` of the prelude",
             ));
         };
         term = made;

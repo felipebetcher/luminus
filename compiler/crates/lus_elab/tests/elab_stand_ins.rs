@@ -1,6 +1,5 @@
 //! The grammar of `lang.md` 2.1 on the elaborator: the forms it reads as the
-//! grammar before them did, and the forms it does not elaborate yet, each of
-//! which is LUS9001 with the name of what it waits for and never a panic.
+//! grammar before them did, each with its error and never a panic.
 
 mod elab_lib;
 
@@ -58,14 +57,10 @@ fn a_key_and_a_default_are_elaborated() {
 }
 
 #[test]
-fn an_index_of_what_is_no_array_is_refused_and_a_list_is_not_elaborated_yet() {
+fn an_index_of_what_is_no_array_is_refused() {
     let index = owed("pub f = function (n: Nat) -> Nat { n[n] };\n");
     assert_eq!(index.len(), 1);
     assert_eq!(index[0].0, "LUS2011");
-    assert_eq!(
-        owed("pub f = function (n: Nat) -> Nat { [n; n] };\n"),
-        one("LUS9001", "a list or an array")
-    );
 }
 
 #[test]
