@@ -3057,8 +3057,15 @@ pub fn array_move(
         pieces.push((token, cell.clone(), place));
     }
     if asked.steps == 0 {
-        // The whole array is asked, and what is here is pieces of it.
-        return mend_above(ctx, taken, former, &pieces, at);
+        // The whole array is asked, and what is here is pieces of it: the
+        // nearest step a cut took apart is the array itself.
+        return Ok(pieces
+            .iter()
+            .any(|(_, _, place)| place.steps > 0)
+            .then(|| Kind::MendArray {
+                taken,
+                at: asked.root.clone(),
+            }));
     }
     let sub = builtins.sub.ok_or(ElabError::Core(CoreError::BadId))?;
     for (token, cell, place) in &pieces {
@@ -3146,6 +3153,10 @@ fn mend_above(
     pieces: &[(&Unused, Value, Inside)],
     at: &Value,
 ) -> Elab<Option<Kind>> {
+    // A piece no step below its root is a whole array, which no cut made.
+    if pieces.iter().all(|(_, _, place)| place.steps == 0) {
+        return Ok(None);
+    }
     let mut current = written(ctx, at)?;
     for _ in 0..crate::path::MAX_PATH {
         if cut_from(ctx, former, taken.arity(), pieces, &current)? {
