@@ -94,6 +94,17 @@ macro_rules! table {
             }
         }
 
+        /// Empties the field of `Builtins` that `known` fills, if it fills one.
+        pub(crate) fn clear(builtins: &mut Builtins, known: Known) {
+            match known {
+                $($(
+                    Known::$known => builtins.$field $([$slot])? = None,
+                )?)*
+                #[allow(unreachable_patterns)]
+                _ => {}
+            }
+        }
+
         /// What the field of `Builtins` that `known` fills holds, as what the
         /// library declared. `None` for a name that fills no field.
         pub(crate) fn read(builtins: &Builtins, known: Known) -> Option<Found> {

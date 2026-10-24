@@ -3,6 +3,7 @@
 
 use lus_core::ids::{CtorId, GlobalId, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Sign, Width};
+use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::Term;
 use lus_kernel::Why;
@@ -123,13 +124,28 @@ fn a_bit_above_the_width_is_refused() {
 #[test]
 fn a_literal_is_refused_where_the_signature_names_no_integer() {
     let mut machine = Machine::new();
-    machine.fx.b.signature.builtins_mut().widths[0] = None;
+    machine
+        .fx
+        .b
+        .signature
+        .builtins_mut()
+        .clear(Known::MachineWidthCtorW8);
     machine.defined(U8, U8, 1).refused(Why::Malformed);
     let mut machine = Machine::new();
-    machine.fx.b.signature.builtins_mut().signed = None;
+    machine
+        .fx
+        .b
+        .signature
+        .builtins_mut()
+        .clear(Known::MachineSignCtorSigned);
     machine.defined(I8, I8, 1).refused(Why::Malformed);
     let mut machine = Machine::new();
-    machine.fx.b.signature.builtins_mut().integer = None;
+    machine
+        .fx
+        .b
+        .signature
+        .builtins_mut()
+        .clear(Known::MachineInteger);
     machine.defined(U8, U8, 1).refused(Why::Malformed);
 }
 

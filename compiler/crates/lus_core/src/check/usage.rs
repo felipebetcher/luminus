@@ -1525,10 +1525,10 @@ impl<'a> Walk<'a> {
     /// Whether a type is an `Access` or a `Full`: what a read or a write is
     /// given of the cell.
     fn access_or_full(&self, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-        let b = self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         Ok(match force_at(self.cx, ty.clone(), rec)? {
-            Value::Rigid(Head::Global(id), _) => b.access == Some(id),
-            Value::TypeCon(id, _) => b.full == Some(id),
+            Value::Rigid(Head::Global(id), _) => builtins.global(Known::MemoryAccess) == Some(id),
+            Value::TypeCon(id, _) => builtins.type_con(Known::PreludeFull) == Some(id),
             _ => false,
         })
     }
@@ -1539,16 +1539,16 @@ impl<'a> Walk<'a> {
         let Some(Term::Global(id)) = self.cx.store().term(fun) else {
             return false;
         };
-        let b = self.cx.signature().builtins();
+        let builtins = self.cx.signature().builtins();
         [
-            b.read,
-            b.move_out,
-            b.write,
-            b.set,
-            b.read_at,
-            b.move_out_at,
-            b.write_at,
-            b.set_at,
+            builtins.global(Known::MemoryRead),
+            builtins.global(Known::MemoryMoveOut),
+            builtins.global(Known::MemoryWrite),
+            builtins.global(Known::MemorySet),
+            builtins.global(Known::MemoryReadAt),
+            builtins.global(Known::MemoryMoveOutAt),
+            builtins.global(Known::MemoryWriteAt),
+            builtins.global(Known::MemorySetAt),
         ]
         .contains(&Some(id))
     }

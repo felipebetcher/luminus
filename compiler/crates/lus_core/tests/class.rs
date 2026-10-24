@@ -9,6 +9,7 @@ use lus_core::class::{
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, FixId, GlobalId, LevelId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::library::{Found, Known};
 use lus_core::meta::MetaMode;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{PiClass, SortClass, Unfold, Written};
@@ -55,7 +56,7 @@ impl Fixture {
         let many = b.sort_of(SortClass::Many);
         let str_type = b.declare_global("Str", many, None, Unfold::Transparent, GlobalKind::Extern);
         let builtins = b.signature.builtins_mut();
-        builtins.str_type = Some(str_type);
+        builtins.set(Known::EffectsStr, Found::Global(str_type));
         Fixture {
             b,
             u64,

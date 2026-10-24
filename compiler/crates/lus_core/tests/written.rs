@@ -9,6 +9,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, Lvl, Mark, Origin, TermId};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Written};
@@ -240,7 +241,9 @@ fn with_hypothesis(p: &mut Prelude) -> TermId {
     let eq = p.b.declare_type("Eq", &[t_param, left], &[right]);
     let left_in_result = p.b.var(0);
     p.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
-    p.b.signature.builtins_mut().eq = Some(eq);
+    p.b.signature
+        .builtins_mut()
+        .set(Known::PreludeEq, Found::Type(eq));
 
     let scrutinee = p.b.var(0);
     let zero_body = p.b.nat_lit(0);

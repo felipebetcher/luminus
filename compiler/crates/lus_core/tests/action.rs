@@ -21,6 +21,7 @@ use lus_core::eval::{Cx, call_is_term, eval, force};
 use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Origin, TermId};
 use lus_core::integer::{IntegerType, Operation};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::Tokens;
@@ -76,7 +77,9 @@ impl World {
         let eq = t.b.declare_type("Eq", &[param, left], &[right]);
         let same = t.b.var(0);
         t.b.declare_ctor(eq, "Refl", &[], &[same]);
-        t.b.signature.builtins_mut().eq = Some(eq);
+        t.b.signature
+            .builtins_mut()
+            .set(Known::PreludeEq, Found::Type(eq));
 
         // Sign = type { Unsigned }; Width = type { W64 }: the keys of `u64`.
         let sign = t.b.declare_type("Sign", &[], &[]);

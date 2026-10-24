@@ -3,6 +3,7 @@
 //! the other programs that keep them.
 
 use lus_core::ids::GlobalId;
+use lus_core::library::{Found, Known};
 use lus_core::store::Evidence;
 use lus_core::term::{PiClass, Written};
 use lus_kernel::Why;
@@ -899,9 +900,9 @@ fn framed(under: bool) -> (Fm, GlobalId) {
     fm.action(open);
     fm.action(close);
     let builtins = fm.c.b.signature.builtins_mut();
-    builtins.opened = Some(opened);
-    builtins.kind = Some(kind);
-    builtins.kind_atomic = Some(atomic);
+    builtins.set(Known::InvariantOpened, Found::Global(opened));
+    builtins.set(Known::InvariantKind, Found::Type(kind));
+    builtins.set(Known::InvariantKindCtorAtomic, Found::Ctor(atomic));
     let made = if under {
         here(cell(u.clone()))
     } else {

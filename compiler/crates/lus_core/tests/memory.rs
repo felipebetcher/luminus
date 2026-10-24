@@ -13,6 +13,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::testing::Memory;
 use lus_core::value::Value;
 
@@ -27,7 +28,9 @@ fn setup() -> Setup {
     let mut m = Memory::new();
     let unit = m.b.declare_type_of("Unit", &[], &[], Some(Class::Many));
     let _ = m.b.declare_ctor(unit, "unit", &[], &[]);
-    m.b.signature.builtins_mut().unit = Some(unit);
+    m.b.signature
+        .builtins_mut()
+        .set(Known::PreludeUnit, Found::Type(unit));
     Setup { m }
 }
 
@@ -278,7 +281,10 @@ fn nat_eq(s: &mut Setup, left: TermId, right: TermId) -> TermId {
     let eq =
         s.m.b
             .declare_type_of("Eq", &[t, x, y], &[], Some(Class::Zero));
-    s.m.b.signature.builtins_mut().eq = Some(eq);
+    s.m.b
+        .signature
+        .builtins_mut()
+        .set(Known::PreludeEq, Found::Type(eq));
     let head = s.m.b.type_con(eq);
     s.m.b.app(head, &[s.m.nat_ty, left, right])
 }

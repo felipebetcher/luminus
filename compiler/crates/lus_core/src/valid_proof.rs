@@ -97,37 +97,37 @@ struct Names {
 
 impl Names {
     fn new(cx: &Cx) -> Option<Names> {
-        let b = cx.signature().builtins();
-        let eq = b.eq?;
+        let builtins = cx.signature().builtins();
+        let eq = builtins.type_con(Known::PreludeEq)?;
         let refl = *cx.signature().type_con(eq)?.ctors.first()?;
         let mut steps = [GlobalId::new(0); 14];
-        for (slot, found) in steps.iter_mut().zip(b.valid_steps) {
+        for (slot, found) in steps.iter_mut().zip(builtins.globals(Known::VALID_STEPS)) {
             *slot = found?;
         }
         Some(Names {
-            valid_ctor: b.valid_ctor?,
-            kept_alone: b.kept_alone?,
-            kept_exact: b.kept_exact?,
+            valid_ctor: builtins.ctor(Known::BytesValidCtorValid)?,
+            kept_alone: builtins.ctor(Known::BytesKeptAlone)?,
+            kept_exact: builtins.ctor(Known::BytesKeptExact)?,
             refl,
-            unit: b.unit_value?,
-            cons: b.cons?,
-            init: b.init?,
-            nil: b.nil?,
+            unit: builtins.ctor(Known::PreludeUnitCtorUnit)?,
+            cons: builtins.ctor(Known::PreludeListCtorCons)?,
+            init: builtins.ctor(Known::PreludeContentCtorInit)?,
+            nil: builtins.ctor(Known::PreludeListCtorNil)?,
             eq,
-            unit_type: b.unit?,
-            nat: b.nat?,
-            content: b.content?,
-            contents: b.contents?,
-            number: b.byte_number?,
-            piece: b.byte_piece?,
-            take: b.take?,
-            drop: b.drop?,
-            lt: b.lt?,
-            filled: b.filled?,
-            held_bounded: b.held_bounded?,
-            integer_bytes: b.integer_bytes?,
-            address_rep: b.address_rep?,
-            pack: b.pack?,
+            unit_type: builtins.type_con(Known::PreludeUnit)?,
+            nat: builtins.type_con(Known::PreludeNat)?,
+            content: builtins.type_con(Known::PreludeContent)?,
+            contents: builtins.global(Known::PreludeContents)?,
+            number: builtins.global(Known::BytesNumber)?,
+            piece: builtins.global(Known::BytesPiece)?,
+            take: builtins.global(Known::PreludeTake)?,
+            drop: builtins.global(Known::PreludeDrop)?,
+            lt: builtins.global(Known::PreludeLt)?,
+            filled: builtins.global(Known::PreludeFilled)?,
+            held_bounded: builtins.global(Known::BytesHeldBounded)?,
+            integer_bytes: builtins.global(Known::BytesIntegerBytes)?,
+            address_rep: builtins.global(Known::BytesAddressRep)?,
+            pack: builtins.global(Known::BytesPack)?,
             steps,
         })
     }

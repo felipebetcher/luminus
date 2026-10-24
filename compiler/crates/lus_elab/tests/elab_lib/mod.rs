@@ -9,6 +9,7 @@
 #![allow(dead_code)]
 
 use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::library::{Found, Known};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
 use lus_core::term::{Binder, Range as CoreRange, SortClass, Term, Unfold, Written};
 use lus_core::zonk::{has_unsolved_meta, zonk};
@@ -345,9 +346,16 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
         },
     );
     let builtins = ctx.cx_mut().signature_mut().builtins_mut();
-    builtins.nat = Some(type_con);
-    builtins.zero = ctors[0];
-    builtins.succ = ctors[1];
+    builtins.set(Known::PreludeNat, Found::Type(type_con));
+    for (known, ctor) in [Known::PreludeNatCtorZero, Known::PreludeNatCtorSucc]
+        .into_iter()
+        .zip(ctors)
+    {
+        match ctor {
+            Some(ctor) => builtins.set(known, Found::Ctor(ctor)),
+            None => builtins.clear(known),
+        }
+    }
 }
 
 /// Puts an inductive `Unit` with one constructor behind the `axiom Unit` of

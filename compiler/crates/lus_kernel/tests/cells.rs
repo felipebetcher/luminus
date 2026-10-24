@@ -7,6 +7,7 @@ mod fixture;
 
 use fixture::Fx;
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
+use lus_core::library::Found;
 use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{SortClass, Unfold};
@@ -76,11 +77,11 @@ impl World {
         };
 
         let builtins = fx.b.signature.builtins_mut();
-        builtins.str_type = Some(str_ty);
-        builtins.list = Some(list);
-        builtins.nil = Some(nil);
-        builtins.cons = Some(cons);
-        builtins.replicate = Some(replicate);
+        builtins.set(Known::EffectsStr, Found::Global(str_ty));
+        builtins.set(Known::PreludeList, Found::Type(list));
+        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
+        builtins.set(Known::PreludeReplicate, Found::Global(replicate));
         World {
             fx,
             nil,

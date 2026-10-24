@@ -825,6 +825,24 @@ impl Builtins {
         }
     }
 
+    /// Says what the library declared for a name of the table.
+    pub fn set(&mut self, known: Known, found: Found) {
+        fill(self, known, found);
+    }
+
+    /// Says what the library declared for each name of a group, in its
+    /// order.
+    pub fn set_all<const N: usize>(&mut self, group: [Known; N], found: [Found; N]) {
+        for (known, found) in group.into_iter().zip(found) {
+            self.set(known, found);
+        }
+    }
+
+    /// Says that the library declared nothing for a name of the table.
+    pub fn clear(&mut self, known: Known) {
+        crate::library::clear(self, known);
+    }
+
     /// The globals of a group of names of the table, in its order.
     pub fn globals<const N: usize>(&self, group: [Known; N]) -> [Option<GlobalId>; N] {
         group.map(|known| self.global(known))
