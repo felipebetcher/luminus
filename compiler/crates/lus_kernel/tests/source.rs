@@ -1664,3 +1664,19 @@ pub nested = function (a: u64) -> u64 { id(v = twice(f = boxed, n = a)) };
     let names = ["boxed", "twice", "id", "bound", "nested"];
     assert_eq!(kernel_says_of_own(text, &names), Vec::new());
 }
+
+// ---- the indices of a `match` -----------------------------------------------------
+
+#[test]
+fn two_tuples_of_one_tuple_type_split_field_by_field() {
+    // `lang.md` 2.6: the index `(m, n)` against `(x, x)` gives `m = x` and
+    // `n = x`, so the branch knows `m` and `n` equal.
+    accepted(
+        "pub Twin = type (p: (a: Nat, b: Nat)) {\n\
+         \x20   pub Twin(x: Nat): Self((x, x)),\n\
+         };\n\
+         pub same = function (m: Nat, n: Nat, t: Twin((m, n))) -> Eq(m, n) {\n\
+         \x20   match t { .Twin(x) { .Refl } }\n\
+         };\n",
+    );
+}
