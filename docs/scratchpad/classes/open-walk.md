@@ -121,9 +121,13 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   Kernel's feed ead9e346 fixes 4.4 and `size.rs`, and carries the kernel
   side of "a call given values is in hand" (53971074, with lang.md
   5f192adb); merged here, T2 green on lus_kernel and lus_cli (3662).
+  Backend fixed the module path (2c98af61), data points 1-6 of 4.2
+  (cd9e1d53); point 7, the 16-field limit, is elab's.
+- **The close candidate waits on:** layout's LUS9002 fixes (through elab),
+  elab's LUS4023, data's `open_branch` under a key's copy, then backend's
+  `fix-keys` with the helpers dropped.
 - **Paths into `docs/scratchpad/classes/`** outside it: none. `CLAUDE.md`
   names `docs/scratchpad/<round>/` in general, which stays.
-- **The close candidate** waits for #389's word that the last fix is in.
 - **Rule of the train (from #389):** the trunk is pushed only after
   `check.sh` exits 0 on that exact commit, read from its exit code; a
   second worktree has its own `CARGO_TARGET_DIR`. Each of my trunk pushes
