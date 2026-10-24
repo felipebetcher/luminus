@@ -562,6 +562,7 @@ What the lowering refuses is one code each:
 | LUS6006 | One `extern` symbol at two C types |
 | LUS6008 | A generic body that reads or matches on a binder its instance erases, where an argument of the instance is of class `0`. Where none is, the checker should have refused it, and it is LUS9003 |
 | LUS6010 | An array passed to C by value |
+| LUS6011 | A code address passed to C, on its own or in a field: C would call it with its own convention |
 | LUS9002 | Types nested more than 256 deep by value, or a term deeper than 10,000 |
 | LUS9003 | The lowering found its own data wrong |
 
@@ -579,7 +580,7 @@ backend lays it out, by `lus_core::layout::declared`.
 | `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists, and a record whose fields have more, is held in a slot of the frame, its address its one leaf, a field of the record read at its offset, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion cycle, which every function of the cycle takes. A constructor held in memory is a struct of its fields, so an array held in it is in one piece |
 | `lower/body/constant` | The value of a constant in read-only static data, and a cell of static memory (`memory.static`) in writable data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/elide` | The copies of a held block that are the same memory: a slot filled once from a block that does not change while it is read is that block, and so is one field of a record cell filled so, where no other address of the slot reaches it; a slot filled by the last use of another is the other; the slot of the result is the one the function made it in; and a copy of a block onto itself goes. What a function does with each address parameter, read across the whole program, says which call may write a block |
-| `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010); the entries of threads |
+| `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011); the entries of threads |
 | `lower/facts` | The facts of a function: that it returns, and what each address it takes or gives is. A `Ref` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what `lus_core::check::alias` reads in the body. Whether it returns and the size behind an address are settled once the program is whole |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
 
@@ -982,7 +983,7 @@ with their laws; and `from_to_bytes` (`lang.md` 0, 3.5).
 
 ## 5. Errors
 
-The codes are the table of `lang.md` section 8: 119 rows, 99 codes and 20
+The codes are the table of `lang.md` section 8: 120 rows, 100 codes and 20
 retired. `lus_diag::codes` holds each code as a constant with its title,
 word for word the "Error" column, and `RETIRED` the numbers the language no
 longer has: a retired code keeps its row, marked retired, and no constant
