@@ -165,10 +165,13 @@ pub enum Laid {
     /// Each constructor as a record at offset 0.
     Untagged(Vec<Laid>, Layout),
     /// One word: the address that the record `held` of the constructor
-    /// `full` holds, and zero for the constructor `empty`.
+    /// `full` holds, and zero for the constructor `empty`, whose record
+    /// `none` takes no byte but may keep a field held at `0` or `tracked`
+    /// (`lang.md` 3.5).
     OneWord {
         empty: usize,
         full: usize,
+        none: Box<Laid>,
         held: Box<Laid>,
     },
 }
@@ -933,13 +936,14 @@ fn several(
             _ => None,
         };
         if let Some((empty, full)) = word {
-            let Some(held) = records.get(full).cloned() else {
+            let (Some(none), Some(held)) = (records.get(empty), records.get(full)) else {
                 return Ok(None);
             };
             return Ok(Some(Laid::OneWord {
                 empty,
                 full,
-                held: Box::new(held),
+                none: Box::new(none.clone()),
+                held: Box::new(held.clone()),
             }));
         }
     }
@@ -1167,11 +1171,21 @@ impl Writer {
                 let (size, align) = (self.number(&numbers.size), self.number(&numbers.align));
                 self.ctor(self.layouts[8], vec![self.choices(ctors), size, align])
             }
-            Laid::OneWord { empty, full, held } => {
+            Laid::OneWord {
+                empty,
+                full,
+                none,
+                held,
+            } => {
                 let place = |n: usize| self.number(&BigUint::from(n));
                 self.ctor(
                     self.layouts[11],
-                    vec![place(*empty), place(*full), self.write(held)],
+                    vec![
+                        place(*empty),
+                        place(*full),
+                        self.write(none),
+                        self.write(held),
+                    ],
                 )
             }
         }

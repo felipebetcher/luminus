@@ -278,6 +278,7 @@ mod tests {
         let one_word = |full: usize| Laid::OneWord {
             empty: 1 - full,
             full,
+            none: Box::new(Laid::Record(Vec::new(), numbers(0, 1))),
             held: Box::new(address.clone()),
         };
         assert!(agree(&one_word(1), &word, &program, &layouts));
@@ -360,13 +361,14 @@ mod tests {
                 numbers(size, align, of) && records(ctors, others)
             }
             (
-                C::OneWord(empty, full, _, held),
+                C::OneWord(empty, full, none, held),
                 Laid::OneWord {
                     empty: e,
                     full: f,
+                    none: n,
                     held: h,
                 },
-            ) => empty == e && full == f && same(held, h),
+            ) => empty == e && full == f && same(none, n) && same(held, h),
             _ => false,
         }
     }
