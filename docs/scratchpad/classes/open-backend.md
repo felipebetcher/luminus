@@ -174,21 +174,11 @@ generic one).
 
 **Next, not started.**
 
-- A field of a struct C gave back is read in place since layout's
-  c61bf74a (lang.md 2.10, a call that is a term is a value in hand). The
-  helpers of `held_struct_to_c` stay until two more are fixed, both given
-  with repros: LUS9002 on a read of a cell after it went to an extern by
-  value (layout #394), and LUS4023 naming a cell of the scope around at
-  the end of a branch that reads a held array field (elab #393).
-- A key that is a constant, read two arrays deep (layout's FOUND,
-  `p.rows[0][1].ref` with `p: const Grid`): LUS9003. The key was the
-  body's raw value, whose inner array is a plain list where the core
-  reads a list of `Content`. On `fix-keys` (b412a1ed, wip): the key is the
-  name's unfolding, and the arrays of a `.ref` data of a key are literals at
-  any depth. Then `enter_branch_at` re-derives a branch's hypotheses under
-  the known key, closes an equation the checker left open (the `Refl` on
-  `at.deref.same`), and answers Malformed. Asked data (#390) for an entry
-  that keeps the written hypotheses.
+- Done on `fix-keys`: a key that is a constant is its name's unfolding,
+  its arrays literals at any depth in data, and a branch its value rules
+  out is `unreachable` (build case `key_two_deep`, with data's 3413d1df for
+  the hypotheses of a branch under a known key). The helpers of
+  `held_struct_to_c` are gone, with layout's 2ff015cc and elab's bc51ab12.
 - L471b: done. Build case `via_key`: two calls of `via` through a key
   whose `take` gives a value used once both run (C's `flip` gives `.up`
   and `.down` in turn).
