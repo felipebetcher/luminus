@@ -81,7 +81,9 @@ Inductive Scalar :=
 (** A record is the chain of its fields in the order they are declared to
     [End']: each at its offset with its layout, or [Erased], with no bytes,
     where it is held at [0] or tracked. A type of several constructors is
-    the chain of their records, [Choice] to [Last]. *)
+    the chain of their records, [Choice] to [Last]. A type in one word
+    holds the record of its empty constructor, [none], which no byte holds
+    and which [whole] reads, and the record of its full one, [held]. *)
 Inductive Layout :=
   | Scalar' (kind : Scalar) (size align : nat)
   | Array (element : Layout) (count : nat)
@@ -94,7 +96,7 @@ Inductive Layout :=
   | Untagged (ctors : Layout) (size align : nat)
   | Choice (record rest : Layout)
   | Last (record : Layout)
-  | OneWord (empty full : nat) (held : Layout).
+  | OneWord (empty full : nat) (none held : Layout).
 
 (** The size in bytes, padding included, and the alignment of a layout. *)
 Fixpoint size_of (layout : Layout) : nat :=
@@ -110,7 +112,7 @@ Fixpoint size_of (layout : Layout) : nat :=
   | Untagged _ size _ => size
   | Choice _ _ => 0
   | Last _ => 0
-  | OneWord _ _ _ => 8
+  | OneWord _ _ _ _ => 8
   end.
 
 Fixpoint align_of (layout : Layout) : nat :=
@@ -126,7 +128,7 @@ Fixpoint align_of (layout : Layout) : nat :=
   | Untagged _ _ align => align
   | Choice _ _ => 1
   | Last _ => 1
-  | OneWord _ _ _ => 8
+  | OneWord _ _ _ _ => 8
   end.
 
 (** * Contents *)
@@ -157,7 +159,7 @@ Fixpoint Rep (layout : Layout) : Type :=
   | Untagged ctors _ _ => Rep ctors
   | Choice record rest => (Rep record + Rep rest)%type
   | Last record => Rep record
-  | OneWord _ _ held => option (Rep held)
+  | OneWord _ _ _ held => option (Rep held)
   end.
 
 (** Every cell is full, of a value [P] holds of. *)
@@ -200,7 +202,7 @@ Fixpoint FilledRep (layout : Layout) : Rep layout → Prop :=
   | Choice record rest => λ value,
       OnSide (λ this, FilledRep record this) (λ other, FilledRep rest other) value
   | Last record => λ value, FilledRep record value
-  | OneWord _ _ held => λ value, OnSome (λ this, FilledRep held this) value
+  | OneWord _ _ _ held => λ value, OnSome (λ this, FilledRep held this) value
   end.
 
 (** One of two is yes. *)
@@ -224,7 +226,7 @@ Fixpoint has_array (layout : Layout) : bool :=
   | Untagged ctors _ _ => has_array ctors
   | Choice record rest => either (has_array record) (has_array rest)
   | Last record => has_array record
-  | OneWord _ _ held => has_array held
+  | OneWord _ _ _ held => has_array held
   end.
 
 (** Neither of two is yes. *)
@@ -328,7 +330,7 @@ Fixpoint choice (layout : Layout) : Rep layout → nat :=
       | inr other => S (choice rest other)
       end
   | Last _ => λ _, 0
-  | OneWord _ _ _ => λ _, 0
+  | OneWord _ _ _ _ => λ _, 0
   end.
 
 (** The bytes of a value seen through [layout] ([lang.md] 3.5). A link of a
@@ -356,7 +358,7 @@ Fixpoint serialize (layout : Layout) : Rep layout → nat → list (option byte)
       | inr other => serialize rest other 0
       end
   | Last record => λ value _, serialize record value 0
-  | OneWord _ _ held => λ value _,
+  | OneWord _ _ _ held => λ value _,
       match value with
       | None => replicate 8 (Some (number_of 0))
       | Some this => fit 8 (serialize held this 0)
@@ -408,7 +410,7 @@ Fixpoint BoundedRep (layout : Layout) : Rep layout → Prop :=
   | Choice record rest => λ value,
       OnSide (λ this, BoundedRep record this) (λ other, BoundedRep rest other) value
   | Last record => λ value, BoundedRep record value
-  | OneWord _ _ held => λ value, OnSome (λ this, BoundedRep held this) value
+  | OneWord _ _ _ held => λ value, OnSome (λ this, BoundedRep held this) value
   end.
 
 (** Whether the bytes of a value of a layout give all of the value: no
@@ -442,7 +444,7 @@ Fixpoint whole (layout : Layout) : bool :=
   | Untagged _ _ _ => false
   | Choice record rest => both (whole record) (whole rest)
   | Last record => whole record
-  | OneWord _ _ held => whole held
+  | OneWord _ _ none held => both (whole none) (whole held)
   end.
 
 (** [P] of the value of a [.Some], or [none] of a [.None]. *)
@@ -487,7 +489,7 @@ Fixpoint Reads (layout : Layout) : Rep layout → list (option byte) → nat →
   | Choice record rest => λ value bytes at',
       OnSide (λ this, Reads record this bytes at') (λ other, Reads rest other bytes at') value
   | Last record => λ value bytes at', Reads record value bytes at'
-  | OneWord _ _ held => λ value bytes at',
+  | OneWord _ _ _ held => λ value bytes at',
       OnOption (take 8 (drop at' bytes) = replicate 8 (Some (number_of 0)))
         (λ this, Reads held this bytes at') value
   end.
@@ -545,7 +547,7 @@ Definition sized (layout : Layout) : bool :=
   | Untagged _ _ _ => true
   | Choice _ _ => false
   | Last _ => false
-  | OneWord _ _ _ => true
+  | OneWord _ _ _ _ => true
   end.
 
 (** Whether the parts of [value] lie apart in [room] bytes. [from] is where
@@ -588,7 +590,7 @@ Fixpoint apart_in (layout : Layout) : Rep layout → nat → nat → bool :=
          | inr other => apart_in rest other 0 room
          end)
   | Last record => λ value from room, both (equal from 0) (apart_in record value 0 room)
-  | OneWord _ _ held => λ value from room,
+  | OneWord _ _ _ held => λ value from room,
       both (equal from 0)
         (both (at_most 8 room)
           (match value with

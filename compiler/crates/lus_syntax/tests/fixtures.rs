@@ -12,29 +12,9 @@ use lus_syntax::intern::Interner;
 use lus_syntax::parser::parse;
 use lus_testkit::repo_root;
 
-/// The fixtures skipped until they are written in the grammar of `lang.md`
-/// 2.1, by the name of their file without `.lus`. None is left.
-const LATER: &[&str] = &[];
-
 /// The folder the fixtures are in.
 fn fixtures() -> PathBuf {
     repo_root().join("compiler/tests/syntax")
-}
-
-/// Every `.lus` file of one folder of the fixtures that is not [`LATER`],
-/// sorted by path.
-fn files(folder: &str) -> Vec<PathBuf> {
-    every_file(folder)
-        .into_iter()
-        .filter(|path| !LATER.contains(&stem(path)))
-        .collect()
-}
-
-/// The name of a fixture: its file name without `.lus`.
-fn stem(path: &Path) -> &str {
-    path.file_stem()
-        .and_then(|name| name.to_str())
-        .unwrap_or("")
 }
 
 /// Every `.lus` file of one folder of the fixtures, sorted by path.
@@ -109,7 +89,7 @@ fn markers(text: &str) -> Vec<Marker> {
 
 #[test]
 fn every_ok_fixture_parses_with_no_diagnostic() {
-    let files = files("ok");
+    let files = every_file("ok");
     let mut report = String::new();
     for path in &files {
         let text = read(path);
@@ -128,7 +108,7 @@ fn every_ok_fixture_parses_with_no_diagnostic() {
 
 #[test]
 fn every_fail_fixture_gives_the_errors_of_its_markers() {
-    let files = files("fail");
+    let files = every_file("fail");
     let mut report = String::new();
     for path in &files {
         let text = read(path);
@@ -181,24 +161,8 @@ fn every_fail_fixture_gives_the_errors_of_its_markers() {
 fn the_fixtures_are_there() {
     // The two tests above pass on an empty folder, so this one says that they
     // read something.
-    assert!(files("ok").len() >= 16, "{}", fixtures().display());
-    assert!(files("fail").len() >= 14, "{}", fixtures().display());
-}
-
-#[test]
-fn every_later_entry_names_a_fixture() {
-    let mut names: Vec<String> = every_file("ok")
-        .into_iter()
-        .chain(every_file("fail"))
-        .map(|path| stem(&path).to_string())
-        .collect();
-    names.sort();
-    for entry in LATER {
-        assert!(
-            names.iter().any(|name| name == entry),
-            "{entry} is in LATER and is no fixture"
-        );
-    }
+    assert!(every_file("ok").len() >= 16, "{}", fixtures().display());
+    assert!(every_file("fail").len() >= 14, "{}", fixtures().display());
 }
 
 #[test]

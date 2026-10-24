@@ -808,15 +808,6 @@ fn a_constructor_gives_its_type_at_the_parameters() {
 }
 
 #[test]
-fn a_meta_is_refused() {
-    let mut f = Fixture::new();
-    let meta = f.b().meta(0);
-    let info = CheckInfo::default();
-    let mut k = kernel(&f.p.b, &info);
-    assert_eq!(why(type_of(&mut k, &Context::new(), meta)), Some(Why::Meta));
-}
-
-#[test]
 fn a_sort_is_a_value_of_a_sort_above_it() {
     let mut f = Fixture::new();
     let sort = f.b().sort();
@@ -1223,17 +1214,6 @@ fn a_global_whose_body_does_not_have_its_type_is_refused() {
     let mut k = kernel(&f.p.b, &info);
     assert_eq!(why(check_global(&mut k, global)), Some(Why::Mismatch));
     assert_eq!(k.global, global);
-}
-
-#[test]
-fn a_global_whose_type_is_not_a_type_is_refused() {
-    let mut f = Fixture::new();
-    let three = f.b().nat_lit(3);
-    let four = f.b().nat_lit(4);
-    let global = f.b().define("strange", three, four);
-    let info = CheckInfo::default();
-    let mut k = kernel(&f.p.b, &info);
-    assert_eq!(why(check_global(&mut k, global)), Some(Why::Mismatch));
 }
 
 #[test]

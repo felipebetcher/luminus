@@ -24,7 +24,7 @@ From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
 Section views.
-  Context `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
+  Context {code : Type} `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (th : thread) (b : nat) (P Q : vProp) (V : view).
   Implicit Types (E : coPset) (Φ : val → vProp).
@@ -126,6 +126,32 @@ Section views.
 End views.
 
 Global Typeclasses Opaque Pending Released Acquires Releases.
+
+(** * The orders of the library *)
+
+(** [Order] of [atomic.lus]. *)
+Inductive order : Type :=
+  | ORelaxed | OAcquire | ORelease | OAcquireRelease | OSequential.
+
+(** The orders of the machine that an instruction on a [Cell] reads and
+    writes at. [.Sequential] gives what [.Acquire] gives of a read and what
+    [.Release] gives of a write, and nothing more ([lang.md] 4.10), so it
+    is [AcqRel]. The machine's [SeqCst] reads the last write at that order,
+    which RC11 does not give and the target pays for with barriers; only
+    the instructions of a sequential cell are at it. *)
+Definition reads_at (o : order) : memOrder :=
+  match o with ORelaxed | ORelease => Relaxed | _ => AcqRel end.
+Definition writes_at (o : order) : memOrder :=
+  match o with ORelaxed | OAcquire => Relaxed | _ => AcqRel end.
+
+Lemma reads_at_atomic o : Relaxed ⊑ reads_at o.
+Proof. by destruct o. Qed.
+Lemma writes_at_atomic o : Relaxed ⊑ writes_at o.
+Proof. by destruct o. Qed.
+
+(** No instruction on a [Cell] is at [SeqCst]. *)
+Lemma cell_orders_not_sequential o : reads_at o ≠ SeqCst ∧ writes_at o ≠ SeqCst.
+Proof. by destruct o. Qed.
 
 Section instructions.
   Context `{!memG Σ, !atomicG Σ, !cellG Σ, !levGS Σ code}.
@@ -369,5 +395,79 @@ Section instructions.
     iDestruct (close_atomic with "[Hcell] Ho [$Hm $Hl]") as "[Hm Hl]"; [done| |].
     { iApply Hc. iExists _, _, _. iFrame. }
     iModIntro. iFrame "Hl". iApply ("HΦ" with "[$Hrun $Hm] Hs Hsh Hw").
+  Qed.
+
+  (** ** The instructions on a [Cell], at an order of the library *)
+
+  (** Each is the lemma above at the orders of the machine that the order
+      of the library is read as. *)
+  Lemma load_order th b l γ rule z t V q (o : order) V0 E Φ :
+    ↑histN ⊆ E →
+    Mask th b -∗ acell l γ rule z t V -∗ aseen l γ q -∗ ⊒V0 -∗
+    (∀ (z' : Z) t' V' V'',
+      Mask th b -∗ acell l γ rule z t V -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
+      ⌜V0 ⊑ V''⌝ -∗ wrote l γ t' z' V' -∗ Acquired (reads_at o) V' V'' th -∗
+      Φ #z') -∗
+    instr th E (LoadN 8 (reads_at o) #l) Φ.
+  Proof. intros. apply load_thread; [apply reads_at_atomic|done]. Qed.
+
+  Lemma store_order th b l γ rule z t V q (o : order) (z' : Z) V0 Vrel E Φ :
+    ↑histN ⊆ E → (0 ≤ z' < 2 ^ 64)%Z →
+    Mask th b -∗ acell l γ rule z t V -∗ aseen l γ q -∗ turn l γ t -∗ ⊒V0 -∗
+    Did (writes_at o) Vrel th -∗
+    (∀ t' V' V'',
+      Mask th b -∗ acell l γ rule z' t' V' -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
+      @{V''} (if decide (rule z' = Held) then turn l γ t' else True) -∗
+      wrote l γ t' z' V' -∗ ⌜V0 ⊑ V''⌝ -∗ ⌜V' ⊑ V''⌝ -∗
+      ⌜if decide (AcqRel ⊑ writes_at o) then V'' = V' else Vrel ⊑ V'⌝ -∗
+      Φ #☠) -∗
+    instr th E (StoreN 8 (writes_at o) #l #z') Φ.
+  Proof. intros. apply store_thread; [apply writes_at_atomic|done..]. Qed.
+
+  (** [compare_exchange]: the read of the failure at [reads_at failure],
+      and the read and the write of the success at [success]. *)
+  Lemma compare_exchange_order th b l γ rule z t V q (success failure : order)
+      e d V0 Vrel E Φ :
+    ↑histN ⊆ E → rule e = Open → (0 ≤ d < 2 ^ 64)%Z →
+    Mask th b -∗ acell l γ rule z t V -∗ aseen l γ q -∗ ⊒V0 -∗
+    Did (writes_at success) Vrel th -∗
+    (∀ (z' : Z) V'',
+      Mask th b -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗ ⌜V0 ⊑ V''⌝ -∗
+      (if decide (z' = e) then
+         ∃ Vw, ⌜e = z⌝ ∗ acell l γ rule d (t + 1)%positive Vw ∗ ⌜V ⊑ Vw⌝ ∗
+           wrote l γ (t + 1)%positive d Vw ∗
+           @{V''} (if decide (rule d = Held)
+                   then turn l γ (t + 1)%positive else True) ∗
+           ⌜if decide (AcqRel ⊑ writes_at success) then V'' ⊑ Vw
+            else Vrel ⊑ Vw⌝ ∗
+           Acquired (reads_at success) Vw V'' th
+       else
+         ∃ t' V', acell l γ rule z t V ∗ wrote l γ t' z' V' ∗
+           Acquired (reads_at failure) V' V'' th) -∗ Φ #z') -∗
+    instr th E
+      (CasN 8 #l #e #d (reads_at failure) (reads_at success) (writes_at success)) Φ.
+  Proof.
+    intros. apply compare_exchange_thread;
+      [apply reads_at_atomic|apply reads_at_atomic|apply writes_at_atomic|done..].
+  Qed.
+
+  (** [fetch_add] and [fetch_sub]. *)
+  Lemma rmw_order th b l γ rule z t V q op (o : order) k V0 Vrel E Φ :
+    ↑histN ⊆ E →
+    (∀ x, is_Some (rmw_eval op x k)) →
+    (∀ x, rule x ≠ Held) → rule z = Open →
+    (∀ zn, rmw_eval op z k = Some zn → (0 ≤ zn < 2 ^ 64)%Z) →
+    Mask th b -∗ acell l γ rule z t V -∗ aseen l γ q -∗ ⊒V0 -∗
+    Did (writes_at o) Vrel th -∗
+    (∀ (zn : Z) Vw V'',
+      Mask th b -∗ ⌜rmw_eval op z k = Some zn⌝ -∗ ⊒V'' -∗
+      @{V''} aseen l γ q -∗ ⌜V0 ⊑ V''⌝ -∗
+      acell l γ rule zn (t + 1)%positive Vw -∗ ⌜V ⊑ Vw⌝ -∗
+      wrote l γ (t + 1)%positive zn Vw -∗
+      ⌜if decide (AcqRel ⊑ writes_at o) then V'' ⊑ Vw else Vrel ⊑ Vw⌝ -∗
+      Acquired (reads_at o) Vw V'' th -∗ Φ #z) -∗
+    instr th E (RmwN 8 op #l #k (reads_at o) (writes_at o)) Φ.
+  Proof.
+    intros. apply rmw_thread; [apply reads_at_atomic|apply writes_at_atomic|done..].
   Qed.
 End instructions.
