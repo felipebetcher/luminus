@@ -112,7 +112,9 @@ pub fn check_block(
             // A local the block wrote that is not in scope here any more:
             // its value is the block's, read where the block's tuple is
             // built, and nowhere else.
-            for sym in at_end {
+            // Its type is the one it had where that end was reached: a write
+            // may have changed it (`lang.md` 2.7).
+            for (sym, ty) in at_end {
                 let known = written.iter().chain(&left).any(|had| had.local == sym);
                 let Some(level) = local_level(ctx, sym) else {
                     continue;
@@ -120,13 +122,6 @@ pub fn check_block(
                 if known || level >= depth {
                     continue;
                 }
-                let Some(ty) = ctx
-                    .lookup_local(sym)
-                    .and_then(|index| ctx.local(index))
-                    .map(|local| local.ty.clone())
-                else {
-                    continue;
-                };
                 written.push(crate::changes::Rebind {
                     name: ctx.name(sym),
                     ty,
@@ -265,7 +260,7 @@ fn block_ends(ctx: &Ctx, block: ExprId, stmts: Range<StmtId>) -> Vec<ExprId> {
 pub struct BlockEnd {
     block: ExprId,
     outer: usize,
-    written: Vec<Symbol>,
+    written: Vec<(Symbol, Value)>,
 }
 
 /// The innermost block whose statements are being elaborated.
@@ -273,9 +268,9 @@ pub fn innermost_block(ctx: &mut Ctx) -> Option<ExprId> {
     ctx.block_ends().last().map(|end| end.block)
 }
 
-/// Notes, at an end of `block`, the locals from outside it that it wrote.
-/// Only the names: what a local holds is read where the block's tuple is
-/// built, and reading it here would count a use of it.
+/// Notes, at an end of `block`, the locals from outside it that it wrote,
+/// with the type each has there. Not what it holds: that is read where the
+/// block's tuple is built, and reading it here would count a use of it.
 fn note_block_end(ctx: &mut Ctx, block: ExprId) {
     let Some(outer) = ctx
         .block_ends()
@@ -285,11 +280,20 @@ fn note_block_end(ctx: &mut Ctx, block: ExprId) {
     else {
         return;
     };
-    let found = names_written(ctx, outer);
+    let mut found = Vec::new();
+    for sym in names_written(ctx, outer) {
+        let ty = ctx
+            .lookup_local(sym)
+            .and_then(|index| ctx.local(index))
+            .map(|local| local.ty.clone());
+        if let Some(ty) = ty {
+            found.push((sym, ty));
+        }
+    }
     if let Some(end) = ctx.block_ends().last_mut() {
-        for sym in found {
-            if !end.written.contains(&sym) {
-                end.written.push(sym);
+        for (sym, ty) in found {
+            if !end.written.iter().any(|(had, _)| *had == sym) {
+                end.written.push((sym, ty));
             }
         }
     }
@@ -405,7 +409,7 @@ fn in_front(
     {
         return body(ctx);
     }
-    if ctx.position() == Position::Erased || crate::loops::leaves_a_loop(ctx, block) {
+    if crate::loops::leaves_a_loop(ctx, block) {
         return body(ctx);
     }
     let checkpoint = ctx.checkpoint();
@@ -534,16 +538,10 @@ fn in_front(
         ctx.changes_back(changes);
         return body(ctx);
     };
-    let ty_term = match ctx.quote(&ty) {
-        Ok(term) => term,
-        Err(ElabError::Core(lus_core::error::CoreError::BadId)) => {
-            return Err(ElabError::not_built_yet(
-                ctx.expr_loc(block),
-                "a change that leaves a block with a type that names a local of the block",
-            ));
-        }
-        Err(error) => return Err(error),
-    };
+    // Each field names only what is in scope here: the value's type is
+    // asked here, a local leaves with a type `left_types` settled here, and
+    // a token with one the branches were held to (`lang.md` 2.6).
+    let ty_term = ctx.quote(&ty)?;
     let value = ctx.eval(term)?;
     let locals = ctx.locals_len();
     // What a loop leaves is opaque: after it, a local it changed has no
@@ -662,8 +660,7 @@ pub fn nested(
     expected: Option<&Value>,
     make: &mut dyn FnMut(&mut Ctx) -> Elab<(TermId, Value)>,
 ) -> Elab<(TermId, Value)> {
-    let bindable = ctx.position() == Position::Runtime
-        && !ctx.binds_first(expr)
+    let bindable = !ctx.binds_first(expr)
         && ctx.point_binds(expr)
         && !ctx.is_point_root(expr)
         && !matches!(ctx.in_front(expr), Some(InFront::Block(..)));
@@ -830,14 +827,15 @@ fn match_walk(
     };
     let changes = ctx.take_rebinds(marks.0);
     let carried = match made {
-        Ok(_) => crate::loops::carried_changes(ctx, depth, &[], &changes),
+        Ok(_) => crate::loops::carried_changes(ctx, depth, &[], &changes)
+            .and_then(|carried| left_types(ctx, block, depth, carried, &changes)),
         Err(_) => Ok(Vec::new()),
     };
     let brought = ctx.tokens_made() != tokens;
     // A content the branches leave may be a `match` that a `match` inside
-    // a branch left (`lang.md` 2.6): what the walk found of it outlives
-    // the walk.
-    match found.is_some() && ctx.kept_terms() != kept {
+    // a branch left (`lang.md` 2.6), and the type a local leaves with may
+    // be read off its term: what the walk found of them outlives the walk.
+    match ctx.kept_terms() != kept {
         true => ctx.rewind_keeping_terms(checkpoint),
         false => ctx.rewind(checkpoint),
     }
@@ -849,6 +847,75 @@ fn match_walk(
         false => None,
     };
     Ok((carried?, found, brought))
+}
+
+/// Each local the branches change, with the type a branch leaves it with:
+/// a write may change the type of a local (`lang.md` 2.7), and the field
+/// of the tuple that carries it out has that type. It names only what is
+/// in scope where the `match` starts; one that names what only a branch
+/// has does not leave it (`lang.md` 2.6). Every branch gives that type,
+/// which [`branch_tuple`] checks.
+fn left_types(
+    ctx: &mut Ctx,
+    block: ExprId,
+    depth: Lvl,
+    mut carried: Vec<crate::loops::Carried>,
+    changes: &[crate::changes::Rebind],
+) -> Elab<Vec<crate::loops::Carried>> {
+    for one in &mut carried {
+        let Some(rebind) = changes.iter().find(|rebind| rebind.local == one.sym) else {
+            continue;
+        };
+        // A type the write did not change stays as it was written.
+        if same_type(ctx, &rebind.ty, &one.ty)? {
+            continue;
+        }
+        // A type that names a local of a branch that has ended is no type
+        // here.
+        let left = match settled(ctx, &rebind.ty, depth, 0)? {
+            Some(ty) => Some(ty),
+            None => match settled_match(ctx, &rebind.ty, depth) {
+                Err(ElabError::Core(lus_core::error::CoreError::BadId)) => None,
+                made => made?,
+            },
+        };
+        match left {
+            Some(ty) => one.ty = ty,
+            None => return Err(type_names_the_branch(ctx, block, one)),
+        }
+    }
+    Ok(carried)
+}
+
+/// Whether two types are one, with no unknown solved.
+fn same_type(ctx: &mut Ctx, left: &Value, right: &Value) -> Elab<bool> {
+    let at = lus_core::conv::ConvAt {
+        depth: ctx.depth(),
+        mode: lus_core::conv::ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    let (cx, levels) = ctx.core_mut();
+    let equal =
+        lus_core::conv::convert(cx, levels, at, left, right, &mut lus_core::conv::NoSolving)?;
+    Ok(equal.is_equal())
+}
+
+/// LUS4023: a local whose type, as a branch or a block leaves it, names
+/// what only that branch has (`lang.md` 2.6).
+fn type_names_the_branch(ctx: &mut Ctx, block: ExprId, one: &crate::loops::Carried) -> ElabError {
+    let text = ctx.text(one.sym).to_string();
+    let message = format!(
+        "`{text}` leaves with a type that names what only the branch has: give it in the value of the branch"
+    );
+    ElabError::of(
+        Diagnostic::new(
+            codes::TOKENS_DIFFER_WHERE_PATHS_MEET,
+            ctx.expr_loc(block),
+            message,
+        )
+        .with_data("local", Data::str(text))
+        .with_data("fix", Data::str("give it in the value of the branch")),
+    )
 }
 
 /// Enters the body of a branch of a `match` whose branches leave a tuple:
@@ -1430,12 +1497,19 @@ fn statements_in_scope(
                 bound.push(rebind);
                 continue;
             };
-            // A branch changed the local, and which branch ran is known at
-            // run time only (`lang.md` 2.7).
+            // A change no statement binds after it. None is read: a block, a
+            // `match` or a loop that changes a local from outside it is bound
+            // in front of its statement, in an erased position too, and its
+            // tuple carries the change (`in_front`, `nested`); one in tail
+            // position ends a path, whose tuple carries it, or a body; a
+            // write in an erased position changes only what that position
+            // binds (`erased_write`); and a loop carries no write of a local
+            // from outside it (LUS4023). A read of such a change is the
+            // compiler's own fault (LUS9003).
             if let Some(ast) = ctx.ast()
                 && mentioned_after(ast, rebind.local, stmts, tail)
             {
-                return Err(ElabError::not_built_yet(branched.at, branched.why));
+                return Err(unbound_change(branched.at, branched.why));
             }
             passed.push(rebind);
         }
@@ -1944,6 +2018,7 @@ fn one_statement(
         // value from here on, and a field of a record opens it (`lang.md`
         // 2.7 and 2.10).
         Stmt::Write { target, value } => {
+            erased_write(ctx, target)?;
             // The operator's own binding gave the name its new value.
             if operator_binding(ctx, stmt).is_some() {
                 return statements(ctx, block, rest, tail, expected);
@@ -2189,6 +2264,56 @@ fn write_target(ctx: &Ctx, target: ExprId) -> Target {
         }
     }
     Target::Other
+}
+
+/// LUS4030: a write in an erased position to a local bound outside it.
+/// Nothing in an erased position runs, so a write there changes nothing
+/// after it; a change the program wants is a statement of its own (`lang.md`
+/// 2.7). A local bound in the erased position is the position's own.
+fn erased_write(ctx: &Ctx, target: ExprId) -> Elab<()> {
+    if ctx.position() != Position::Erased {
+        return Ok(());
+    }
+    let mut at = target;
+    for _ in 0..crate::path::MAX_PATH {
+        match ctx.expr(at) {
+            Expr::Path { base, .. } | Expr::Deref(base) | Expr::Index { base, .. } => at = base,
+            _ => break,
+        }
+    }
+    let Expr::Name(name) = ctx.expr(at) else {
+        return Ok(());
+    };
+    let Some(local) = ctx
+        .lookup_local(name.sym)
+        .and_then(|index| ctx.local(index))
+    else {
+        return Ok(());
+    };
+    if !local.kind.binds() || local.bound_erased {
+        return Ok(());
+    }
+    let text = ctx.text(name.sym).to_string();
+    Err(ElabError::of(
+        Diagnostic::new(
+            codes::WRITE_IN_AN_ERASED_POSITION,
+            ctx.expr_loc(target),
+            format!(
+                "`{text}` is bound outside this erased position, where nothing runs: write the change as a statement, `mut {text} = ...;`"
+            ),
+        )
+        .with_data("local", Data::str(text)),
+    ))
+}
+
+/// LUS9003 for a read of a change that no statement bound, which the
+/// elaborator never leaves (see `statements_in_scope`).
+pub(crate) fn unbound_change(at: Loc, why: &str) -> ElabError {
+    ElabError::at(
+        codes::INTERNAL_ERROR,
+        at,
+        format!("the compiler found its own data wrong: {why}, with no statement that binds it"),
+    )
 }
 
 /// The name a write gives a new value must be a local that is in scope

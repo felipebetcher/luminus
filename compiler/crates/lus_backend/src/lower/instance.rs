@@ -39,7 +39,7 @@ use std::collections::BTreeMap;
 use lus_core::check::CheckInfo;
 use lus_core::components::components;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
+use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, close_body, eval, force, open_telescope};
 use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
@@ -47,12 +47,38 @@ use lus_core::print::print_term;
 use lus_core::signature::GlobalKind;
 use lus_core::store::TermStore;
 use lus_core::term::{PiClass, Term, Written};
-use lus_core::value::{Env, Head, Value};
+use lus_core::value::{Env, Head, UnfoldHead, Value};
 
 use super::erase::{Scope, core_error, global_exists, internal, is_type_or_family, origin_of};
 use super::names::rewrite;
 use super::types::{TypeKeys, children};
 use super::{Instance, InstanceArg, LowerError, TypeKey};
+
+/// The value a key stands for in its instance: its argument, as it runs
+/// (`lang.md` 2.15). Where a type names a constant, the name unfolds to the
+/// list of its full cells (`lang.md` 2.10), which is no value of the key's
+/// type, so a key given a constant is given the value of its body, through
+/// any aliases. A function names nothing, and stays as it is.
+fn key_value(cx: &Cx, arg: &Value) -> Result<Value, CoreError> {
+    let mut at = arg.clone();
+    for _ in 0..MAX_DEPTH {
+        let Value::Unfold(UnfoldHead::Global(id), spine, _) = &at else {
+            return Ok(at);
+        };
+        let Some(decl) = cx.signature().global(*id) else {
+            return Ok(at);
+        };
+        let body = match decl.body {
+            Some(body) if spine.is_empty() && decl.kind == GlobalKind::Def => body,
+            _ => return Ok(at),
+        };
+        if matches!(cx.store().term(body), Some(Term::Lam(..) | Term::Fix(_))) {
+            return Ok(at);
+        }
+        at = eval(cx, &Env::empty(), body)?;
+    }
+    Err(CoreError::TooDeep)
+}
 
 /// How many instances of one cycle of forward declarations a chain may hold
 /// before monomorphization is taken not to end (`lang.md` 5, LUS6004).
@@ -189,9 +215,13 @@ impl Instances {
                 // A variable of the caller of class `0` keeps its class in
                 // the key (`types.rs`). A key's value is closed, so it names
                 // no runtime variable of the caller (`lang.md` 2.15).
+                let arg = match key {
+                    true => key_value(cx, arg).map_err(fail)?,
+                    false => arg.clone(),
+                };
                 let arg = self
                     .keys
-                    .close_erased(cx, levels, scope.locals(), depth, arg)
+                    .close_erased(cx, levels, scope.locals(), depth, &arg)
                     .map_err(fail)?;
                 let made = self.type_key(cx, levels, depth, &arg, origin)?;
                 if key {

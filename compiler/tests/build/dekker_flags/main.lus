@@ -1,0 +1,713 @@
+// Dekker's mutual exclusion: two threads each raise a flag, then look at the
+// flag of the other, and at most one of them finds it down.
+//
+// The two flags are locals of main, made sequential cells: every access to
+// them is at .Sequential, so each has one state with no rule, and a load gives
+// that state (lang.md 4.10). Their SeqCells are in the content of one
+// invariant of kind .Sequential(cells) whose cells are the two flags: where it
+// is open, the one instruction is over one of them (lang.md 4.8).
+//
+// Each thread stores 1 to its flag, with the invariant open around the store,
+// and then loads the flag of the other, with the invariant open around the
+// load. A thread that loads 0 has entered. What each thread has done is ghost
+// state (lang.md 4.9): a thread holds one of three marks, and the content
+// holds the other two. A mark is held once, and two of one name clash. So the
+// mark a thread holds says where the content is: idle, stored or read, and
+// what the load gave once it has read.
+//
+// The content holds one more mark, the crown. A thread that loads 0 takes it.
+// It is there to take: the other thread has not read 0, since then it would
+// have stored first, and this load would have given 1. Two threads that both
+// hold the crown clash, so main, which gets back what each thread holds,
+// knows that at most one of them entered.
+//
+// Each instruction is the one of the target at seq_cst (lang.md section 5).
+// Without it both loads may give 0, and the proof does not go through.
+//
+// Which threads load 0 hangs on the schedule. What the program prints does
+// not, and it exits 0.
+
+atomic = std.atomic;
+threads = std.threads;
+invariant = std.invariant;
+ghost = std.ghost;
+(Name, Variable, Admits) = std.ghost;
+(Ref, Access) = std.memory;
+(Host, puts, exit, abort) = std.effects;
+(ThreadId, RootMask, Mask, Kind, Invariant, Stake) = std.invariant;
+(SeqCell, Seen) = std.atomic;
+
+// ---- A mark that is held once ----------------------------------------------
+
+// What one holder has of a mark: nothing, the mark, or what two holders of it
+// would have together.
+Piece = Variable(Unit);
+
+piece_join = function (a: Piece, b: Piece) -> Piece {
+    ghost.variable_join(a, b)
+};
+
+// The state is sound when no two pieces hold the mark.
+Sound = function (state: Piece) -> 0 Type {
+    match state {
+        .Free { Unit }
+        .Held(_) { Unit }
+        .Clash { Empty }
+    }
+};
+
+// A mark never changes.
+Never = function (from: Piece, to: Piece) -> 0 Type {
+    Empty
+};
+
+piece_unit = function (a: Piece) -> Eq(piece_join(.Free, a), a) {
+    .Refl
+};
+
+marks: ghost.Law(Piece) = .Law(
+    piece_join,
+    .Free,
+    Sound,
+    Never,
+    _,
+    function (a, b, c) { ghost.variable_assoc(a, b, c) },
+    function (a, b) { ghost.variable_comm(a, b) },
+    piece_unit,
+    function (from, to, rest, step, inv) { match step { } },
+);
+
+// The mark `name`.
+Mark = function (name: Name) -> tracked Type {
+    ghost.Token(marks, name, .Held(.Unit))
+};
+
+mark_new = tracked function () -> (name: Name, mark: Mark(name)) {
+    (name = made, token = whole) = ghost.start(law = marks, state = .Held(.Unit), holds = .Unit);
+    (name = made, mark = whole)
+};
+
+// Two pieces that both hold the mark fit no sound state.
+never_two = function (fits: Admits(marks, .Clash)) -> Empty {
+    .Admits(rest, holds) = fits;
+    match holds { }
+};
+
+// Two marks of one name are never held.
+clash = tracked function (name: Name, left: Mark(name), right: Mark(name)) -> (never: Empty) {
+    (own = joined) = ghost.join(left = left, right = right);
+    (own = checked, fact = fits) = ghost.valid(own = joined);
+    match never_two(fits) { }
+};
+
+// ---- The content -----------------------------------------------------------
+
+// The kind of the invariant: its cells are the two flags.
+Flags = function (f1: Ref(u64), f2: Ref(u64)) -> Kind {
+    .Sequential(.Cons(f1, .Cons(f2, .Nil)))
+};
+
+// Where a thread is, by the marks of the names `idle`, `stored` and `read`.
+// The thread holds one of them and the content the other two. `flag` is what
+// the flag of the thread holds, and `got` what its load gave: 2 before it has
+// read, which no load gives.
+Slot = tracked type (idle: Name, stored: Name, read: Name, flag: Nat, got: Nat) {
+    Idle(stored_mark: Mark(stored), read_mark: Mark(read), down: Eq(flag, 0), unread: Eq(got, 2)),
+    Stored(idle_mark: Mark(idle), read_mark: Mark(read), up: Eq(flag, 1), unread: Eq(got, 2)),
+    Read(idle_mark: Mark(idle), stored_mark: Mark(stored), up: Eq(flag, 1), small: Le(got, 1)),
+};
+
+// Where the crown is, by what the two loads gave, `got_1` and `got_2`: in the
+// content while neither gave 0, and with the thread whose load gave 0 after.
+Spare = tracked type (crown: Name, got_1: Nat, got_2: Nat) {
+    Here(mark: Mark(crown), first: Lt(0, got_1), second: Lt(0, got_2)),
+    First(zero: Eq(got_1, 0)),
+    Second(zero: Eq(got_2, 0)),
+};
+
+// What a thread whose load gave `got` holds of the crown.
+Crown = tracked type (crown: Name, got: Nat) {
+    Won(mark: Mark(crown), zero: Eq(got, 0)),
+    Lost(above: Lt(0, got)),
+};
+
+// The content of the invariant: the two flags, where each thread is, and the
+// crown.
+Content = function (
+    f1: Ref(u64),
+    f2: Ref(u64),
+    id_1: Name,
+    id_2: Name,
+    idle_1: Name,
+    stored_1: Name,
+    read_1: Name,
+    idle_2: Name,
+    stored_2: Name,
+    read_2: Name,
+    crown: Name,
+) -> tracked Type {
+    (
+        value_1: 0 u64,
+        value_2: 0 u64,
+        got_1: Nat,
+        got_2: Nat,
+        cell_1: SeqCell(f1, id_1, value_1),
+        cell_2: SeqCell(f2, id_2, value_2),
+        slot_1: Slot(idle_1, stored_1, read_1, nat(value_1), got_1),
+        slot_2: Slot(idle_2, stored_2, read_2, nat(value_2), got_2),
+        spare: Spare(crown, got_1, got_2),
+    )
+};
+
+// A thread that holds its idle mark has not stored. It stores 1, leaves the
+// idle mark and takes the stored one.
+store = tracked function (
+    idle: Name,
+    stored: Name,
+    read: Name,
+    flag: Nat,
+    got: Nat,
+    slot: Slot(idle, stored, read, flag, got),
+    mine: Mark(idle),
+) -> (slot: Slot(idle, stored, read, 1, got), mark: Mark(stored)) {
+    match slot {
+        .Idle(stored_mark = next, read_mark = last, unread = fresh) {
+            (
+                slot = .Stored(idle_mark = mine, read_mark = last, up = .Refl, unread = fresh),
+                mark = next,
+            )
+        }
+        .Stored(idle_mark = other) {
+            match clash(left = other, right = mine).never { }
+        }
+        .Read(idle_mark = other) {
+            match clash(left = other, right = mine).never { }
+        }
+    }
+};
+
+// A thread that holds its stored mark has stored and not read. Its load gave
+// `got`: it leaves the stored mark and takes the read one.
+take_read = tracked function (
+    idle: Name,
+    stored: Name,
+    read: Name,
+    flag: Nat,
+    old: Nat,
+    got: Nat,
+    slot: Slot(idle, stored, read, flag, old),
+    mine: Mark(stored),
+    small: Le(got, 1),
+) -> (slot: Slot(idle, stored, read, flag, got), mark: Mark(read), unread: Eq(old, 2)) {
+    match slot {
+        .Idle(stored_mark = other) {
+            match clash(left = other, right = mine).never { }
+        }
+        .Stored(idle_mark = first, read_mark = last, up = high, unread = fresh) {
+            (
+                slot = .Read(idle_mark = first, stored_mark = mine, up = high, small = small),
+                mark = last,
+                unread = fresh,
+            )
+        }
+        .Read(stored_mark = other) {
+            match clash(left = other, right = mine).never { }
+        }
+    }
+};
+
+// A flag holds 0 or 1.
+bit = function (
+    idle: Name,
+    stored: Name,
+    read: Name,
+    flag: Nat,
+    got: Nat,
+    slot: 0 Slot(idle, stored, read, flag, got),
+) -> Le(flag, 1) {
+    match slot {
+        .Idle(down = low) { _ }
+        .Stored(up = high) { _ }
+        .Read(up = high) { _ }
+    }
+};
+
+// A thread whose load gave 0 has read, so it stored first: its flag holds 1.
+raised = function (
+    idle: Name,
+    stored: Name,
+    read: Name,
+    flag: Nat,
+    got: Nat,
+    slot: 0 Slot(idle, stored, read, flag, got),
+    zero: Eq(got, 0),
+) -> Eq(flag, 1) {
+    match slot {
+        .Idle(unread = fresh) {
+            never: Empty = _;
+            match never { }
+        }
+        .Stored(unread = fresh) {
+            never: Empty = _;
+            match never { }
+        }
+        .Read(up = high) { high }
+    }
+};
+
+// The first thread has loaded `got` from the second flag, which holds `flag`.
+// Where it gave 0 the crown is here: the second thread has not read 0, since
+// then the second flag would hold 1. So the first thread takes it.
+crown_first = tracked function (
+    crown: Name,
+    idle: Name,
+    stored: Name,
+    read: Name,
+    flag: Nat,
+    got_1: Nat,
+    got_2: Nat,
+    got: Nat,
+    spare: Spare(crown, got_1, got_2),
+    unread: Eq(got_1, 2),
+    other: 0 Slot(idle, stored, read, flag, got_2),
+    same: Eq(got, flag),
+) -> (spare: Spare(crown, got, got_2), outcome: Crown(crown, got)) {
+    match spare {
+        .Here(mark = held, second = theirs) {
+            match got {
+                .Zero {
+                    (spare = .First(zero = .Refl), outcome = .Won(mark = held, zero = .Refl))
+                }
+                .Succ(less) {
+                    (spare = .Here(mark = held, second = theirs), outcome = .Lost)
+                }
+            }
+        }
+        .First(zero = none) {
+            never: Empty = _;
+            match never { }
+        }
+        .Second(zero = none) {
+            high = raised(other, none);
+            (spare = .Second(zero = none), outcome = .Lost)
+        }
+    }
+};
+
+// The same for the second thread, which loaded the first flag.
+crown_second = tracked function (
+    crown: Name,
+    idle: Name,
+    stored: Name,
+    read: Name,
+    flag: Nat,
+    got_1: Nat,
+    got_2: Nat,
+    got: Nat,
+    spare: Spare(crown, got_1, got_2),
+    unread: Eq(got_2, 2),
+    other: 0 Slot(idle, stored, read, flag, got_1),
+    same: Eq(got, flag),
+) -> (spare: Spare(crown, got_1, got), outcome: Crown(crown, got)) {
+    match spare {
+        .Here(mark = held, first = theirs) {
+            match got {
+                .Zero {
+                    (spare = .Second(zero = .Refl), outcome = .Won(mark = held, zero = .Refl))
+                }
+                .Succ(less) {
+                    (spare = .Here(mark = held, first = theirs), outcome = .Lost)
+                }
+            }
+        }
+        .First(zero = none) {
+            high = raised(other, none);
+            (spare = .First(zero = none), outcome = .Lost)
+        }
+        .Second(zero = none) {
+            never: Empty = _;
+            match never { }
+        }
+    }
+};
+
+// Two threads never both hold the crown. So at least one load gave more
+// than 0. The crown is given up: ghost state is no resource of the machine.
+alone = tracked function (
+    crown: Name,
+    got_1: Nat,
+    got_2: Nat,
+    first: Crown(crown, got_1),
+    second: Crown(crown, got_2),
+) -> Lt(0, add(got_1, got_2)) {
+    match first {
+        .Won(mark = left) {
+            match second {
+                .Won(mark = right) {
+                    match clash(left = left, right = right).never { }
+                }
+                .Lost(above = more) {
+                    ghost.forget(own = left);
+                    _
+                }
+            }
+        }
+        .Lost(above = more) {
+            match second {
+                .Won(mark = right) {
+                    ghost.forget(own = right);
+                    _
+                }
+                .Lost(above = also) { _ }
+            }
+        }
+    }
+};
+
+// At the end a thread has read: its marks are given up.
+finish = tracked function (
+    idle: Name,
+    stored: Name,
+    read: Name,
+    flag: Nat,
+    got: Nat,
+    slot: Slot(idle, stored, read, flag, got),
+    paid: Mark(read),
+) {
+    match slot {
+        .Idle(read_mark = other) {
+            match clash(left = other, right = paid).never { }
+        }
+        .Stored(read_mark = other) {
+            match clash(left = other, right = paid).never { }
+        }
+        .Read(idle_mark = first, stored_mark = next) {
+            ghost.forget(own = first);
+            ghost.forget(own = next);
+            ghost.forget(own = paid);
+        }
+    }
+};
+
+// The crown, if no thread took it, is given up too.
+finish_spare = tracked function (
+    crown: Name,
+    got_1: Nat,
+    got_2: Nat,
+    spare: Spare(crown, got_1, got_2),
+) {
+    match spare {
+        .Here(mark = held) { ghost.forget(own = held); }
+        .First { }
+        .Second { }
+    }
+};
+
+// Makes the two flags sequential cells and puts them in a new invariant, with
+// the marks of each thread but its idle one, and the crown. Nothing here runs.
+start = tracked function (
+    f1: Ref(u64),
+    f2: Ref(u64),
+    thread: ThreadId,
+    bound: Nat,
+    above: Lt(1, bound),
+    access_1: Access(f1, 0),
+    access_2: Access(f2, 0),
+    mask: Mask(thread, bound),
+) -> (
+    id_1: Name,
+    id_2: Name,
+    name: Name,
+    idle_1: Name,
+    stored_1: Name,
+    read_1: Name,
+    idle_2: Name,
+    stored_2: Name,
+    read_2: Name,
+    crown: Name,
+    shared: Invariant(
+        name,
+        Content(f1, f2, id_1, id_2, idle_1, stored_1, read_1, idle_2, stored_2, read_2, crown),
+        Flags(f1, f2),
+        1,
+    ),
+    stake: Stake(name, 1),
+    seen_1: Seen(f1, id_1, 1),
+    seen_2: Seen(f2, id_2, 1),
+    first: Mark(idle_1),
+    second: Mark(idle_2),
+    mask,
+) {
+    (id = flag_1, cell = made_1, seen = whole_1) = atomic.seq_share(at = f1);
+    (id = flag_2, cell = made_2, seen = whole_2) = atomic.seq_share(at = f2);
+    (name = i1, mark = idle_mark_1) = mark_new();
+    (name = s1, mark = stored_mark_1) = mark_new();
+    (name = r1, mark = read_mark_1) = mark_new();
+    (name = i2, mark = idle_mark_2) = mark_new();
+    (name = s2, mark = stored_mark_2) = mark_new();
+    (name = r2, mark = read_mark_2) = mark_new();
+    (name = c, mark = the_crown) = mark_new();
+    (name = made, handle = fact) = invariant.create(
+        P = function (name) { Content(f1, f2, flag_1, flag_2, i1, s1, r1, i2, s2, r2, c) },
+        Left = function (name) { Stake(name, 1) },
+        Kept = (
+            cell_1: SeqCell(f1, flag_1, 0),
+            cell_2: SeqCell(f2, flag_2, 0),
+            stored_1: Mark(s1),
+            read_1: Mark(r1),
+            stored_2: Mark(s2),
+            read_2: Mark(r2),
+            crown: Mark(c),
+        ),
+        kind = Flags(f1, f2),
+        level = 1,
+        kept = (
+            cell_1 = made_1,
+            cell_2 = made_2,
+            stored_1 = stored_mark_1,
+            read_1 = read_mark_1,
+            stored_2 = stored_mark_2,
+            read_2 = read_mark_2,
+            crown = the_crown,
+        ),
+        fill = function (kept = (
+            cell_1 = held_1,
+            cell_2 = held_2,
+            stored_1 = next_1,
+            read_1 = last_1,
+            stored_2 = next_2,
+            read_2 = last_2,
+            crown = held,
+        )) {
+            (
+                inside = (
+                    value_1 = 0,
+                    value_2 = 0,
+                    got_1 = 2,
+                    got_2 = 2,
+                    cell_1 = held_1,
+                    cell_2 = held_2,
+                    slot_1 = .Idle(
+                        stored_mark = next_1,
+                        read_mark = last_1,
+                        down = .Refl,
+                        unread = .Refl,
+                    ),
+                    slot_2 = .Idle(
+                        stored_mark = next_2,
+                        read_mark = last_2,
+                        down = .Refl,
+                        unread = .Refl,
+                    ),
+                    spare = .Here(mark = held),
+                ),
+            )
+        },
+    );
+    (
+        id_1 = flag_1,
+        id_2 = flag_2,
+        name = made,
+        idle_1 = i1,
+        stored_1 = s1,
+        read_1 = r1,
+        idle_2 = i2,
+        stored_2 = s2,
+        read_2 = r2,
+        crown = c,
+        shared = fact,
+        seen_1 = whole_1,
+        seen_2 = whole_2,
+        first = idle_mark_1,
+        second = idle_mark_2,
+    )
+};
+
+// ---- The threads -----------------------------------------------------------
+
+// What a thread is spawned with: the two addresses, the fact of the
+// invariant, a half of what opens it, a half of the Seen of each flag, and
+// its idle mark: that of `idle_1` for the first thread, of `idle_2` for the
+// second.
+State = (
+    f1: Ref(u64),
+    f2: Ref(u64),
+    id_1: Name,
+    id_2: Name,
+    name: Name,
+    idle_1: Name,
+    stored_1: Name,
+    read_1: Name,
+    idle_2: Name,
+    stored_2: Name,
+    read_2: Name,
+    crown: Name,
+    shared: Invariant(
+        name,
+        Content(f1, f2, id_1, id_2, idle_1, stored_1, read_1, idle_2, stored_2, read_2, crown),
+        Flags(f1, f2),
+        1,
+    ),
+    stake: Stake(name, 1/2),
+    seen_1: Seen(f1, id_1, 1/2),
+    seen_2: Seen(f2, id_2, 1/2),
+);
+
+First = (state: State, mine: Mark(state.idle_1));
+
+Second = (state: State, mine: Mark(state.idle_2));
+
+// What a thread gives back: what its load gave, what it holds of the crown,
+// its read mark and its halves.
+Back = function (state: State, read: Name) -> Type {
+    (
+        got: u64,
+        outcome: Crown(state.crown, nat(got)),
+        paid: Mark(read),
+        stake: Stake(state.name, 1/2),
+        seen_1: Seen(state.f1, state.id_1, 1/2),
+        seen_2: Seen(state.f2, state.id_2, 1/2),
+    )
+};
+
+FirstBack = function (first: First) -> Type {
+    Back(first.state, first.state.read_1)
+};
+
+SecondBack = function (second: Second) -> Type {
+    Back(second.state, second.state.read_2)
+};
+
+// The first thread raises the first flag and loads the second.
+run_first = function (first: First, thread: ThreadId, host: Host, root: RootMask(thread))
+    -> (host, root, result: FirstBack(first)) {
+    (state = (f1 = mine_at, f2 = theirs_at, shared = fact), mine = idle) = first;
+    invariant.take_mask(bound = 2);
+
+    // The store, with the invariant open around it.
+    (saw = view_0) = atomic.in_none();
+    (inside = (value_2 = theirs_0, got_1 = mine_0, got_2 = got_0, slot_1 = idle_slot,
+               slot_2 = other_0, spare = spare_0)) = invariant.open(handle = fact);
+    (slot = raised_slot, mark = stored) = store(slot = idle_slot, mine = idle);
+    (seen = lent_1, saw = here_1) = atomic.seq_store(at = mine_at, value = 1, saw = view_0);
+    invariant.close(
+        handle = fact,
+        inside = (value_1 = 1, value_2 = theirs_0, got_1 = mine_0, got_2 = got_0,
+                  slot_1 = raised_slot, slot_2 = other_0, spare = spare_0),
+    );
+    atomic.at_elim(saw = here_1, kept = lent_1);
+
+    // The load, with the invariant open around it. What it gives is what the
+    // second flag holds, 0 or 1.
+    (saw = view_1) = atomic.in_none();
+    (inside = (value_1 = flag, value_2 = theirs, got_1 = got_mine, got_2 = got_theirs,
+               slot_1 = slot, slot_2 = other, spare = spare)) = invariant.open(handle = fact);
+    few = bit(other);
+    (got = loaded, same = read, seen = lent_2, saw = here_2) = atomic.seq_load(
+        at = theirs_at,
+        saw = view_1,
+    );
+    (slot = read_slot, mark = done, unread = fresh) = take_read(
+        got = nat(loaded),
+        slot = slot,
+        mine = stored,
+    );
+    (spare = left, outcome = crown) = crown_first(
+        got = nat(loaded),
+        spare = spare,
+        unread = fresh,
+        other = other,
+    );
+    invariant.close(
+        handle = fact,
+        inside = (value_1 = flag, value_2 = theirs, got_1 = nat(loaded), got_2 = got_theirs,
+                  slot_1 = read_slot, slot_2 = other, spare = left),
+    );
+    atomic.at_elim(saw = here_2, kept = lent_2);
+    invariant.give_mask();
+    (result = (got = loaded, outcome = crown, paid = done))
+};
+
+// The second thread raises the second flag and loads the first.
+run_second = function (second: Second, thread: ThreadId, host: Host, root: RootMask(thread))
+    -> (host, root, result: SecondBack(second)) {
+    (state = (f1 = theirs_at, f2 = mine_at, shared = fact), mine = idle) = second;
+    invariant.take_mask(bound = 2);
+
+    (saw = view_0) = atomic.in_none();
+    (inside = (value_1 = theirs_0, got_1 = got_0, got_2 = mine_0, slot_1 = other_0,
+               slot_2 = idle_slot, spare = spare_0)) = invariant.open(handle = fact);
+    (slot = raised_slot, mark = stored) = store(slot = idle_slot, mine = idle);
+    (seen = lent_1, saw = here_1) = atomic.seq_store(at = mine_at, value = 1, saw = view_0);
+    invariant.close(
+        handle = fact,
+        inside = (value_1 = theirs_0, value_2 = 1, got_1 = got_0, got_2 = mine_0,
+                  slot_1 = other_0, slot_2 = raised_slot, spare = spare_0),
+    );
+    atomic.at_elim(saw = here_1, kept = lent_1);
+
+    (saw = view_1) = atomic.in_none();
+    (inside = (value_1 = theirs, value_2 = flag, got_1 = got_theirs, got_2 = got_mine,
+               slot_1 = other, slot_2 = slot, spare = spare)) = invariant.open(handle = fact);
+    few = bit(other);
+    (got = loaded, same = read, seen = lent_2, saw = here_2) = atomic.seq_load(
+        at = theirs_at,
+        saw = view_1,
+    );
+    (slot = read_slot, mark = done, unread = fresh) = take_read(
+        got = nat(loaded),
+        slot = slot,
+        mine = stored,
+    );
+    (spare = left, outcome = crown) = crown_second(
+        got = nat(loaded),
+        spare = spare,
+        unread = fresh,
+        other = other,
+    );
+    invariant.close(
+        handle = fact,
+        inside = (value_1 = theirs, value_2 = flag, got_1 = got_theirs, got_2 = nat(loaded),
+                  slot_1 = other, slot_2 = read_slot, spare = left),
+    );
+    atomic.at_elim(saw = here_2, kept = lent_2);
+    invariant.give_mask();
+    (result = (got = loaded, outcome = crown, paid = done))
+};
+
+main = function (host: Host) -> (host) {
+    f1: u64 = 0;
+    f2: u64 = 0;
+    invariant.take_mask(bound = 2);
+    // The access to each flag goes into its sequential cell.
+    (shared = fact, first = idle_1, second = idle_2) = start(f1 = f1.ref, f2 = f2.ref);
+    .Ok(value = one) = threads.spawn(
+        state = (state = (f1 = f1.ref, f2 = f2.ref, shared = fact), mine = idle_1),
+        run = run_first,
+    ) else {
+        .Error { match abort(status = 1) { } }
+    };
+    .Ok(value = two) = threads.spawn(
+        state = (state = (f1 = f1.ref, f2 = f2.ref, shared = fact), mine = idle_2),
+        run = run_second,
+    ) else {
+        .Error { match abort(status = 1) { } }
+    };
+    (got = got_1, outcome = crown_1, paid = read_1) = threads.join(thread = one);
+    (got = got_2, outcome = crown_2, paid = read_2) = threads.join(thread = two);
+    // At most one thread holds the crown, so at most one load gave 0.
+    proved: Lt(0, add(nat(got_1), nat(got_2))) = alone(first = crown_1, second = crown_2);
+    puts(text = "at most one thread found the other flag down");
+    // The two halves are back: the invariant ends, the marks are given up,
+    // and each whole Seen gives the access to its flag again.
+    (inside = (slot_1 = end_1, slot_2 = end_2, spare = end_spare)) = invariant.cancel(
+        handle = fact,
+    );
+    finish(slot = end_1, paid = read_1);
+    finish(slot = end_2, paid = read_2);
+    finish_spare(spare = end_spare);
+    atomic.seq_unshare(at = f1.ref);
+    atomic.seq_unshare(at = f2.ref);
+    invariant.give_mask();
+    exit(status = 0);
+};

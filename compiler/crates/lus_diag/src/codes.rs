@@ -225,6 +225,9 @@ codes! {
     /// An instruction while the `Opened` of a `.Sequential(cells)` invariant
     /// is held that is not over a sequential cell at one of `cells`.
     NOT_AN_INSTRUCTION_OF_A_SEQUENTIAL_INVARIANT = 4029, "an instruction that a sequential invariant does not admit";
+    /// A write in an erased position to a local bound outside it: nothing
+    /// there runs, so it changes nothing after it.
+    WRITE_IN_AN_ERASED_POSITION = 4030, "a write in an erased position to a local bound outside it";
     /// A recursive call that no argument makes smaller.
     RECURSION_NOT_STRUCTURAL = 5001, "recursion is not structural";
     /// A call to a loop that something runs after.

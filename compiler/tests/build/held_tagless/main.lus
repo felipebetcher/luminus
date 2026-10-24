@@ -1,0 +1,151 @@
+// A type of several constructors whose indices leave one at each instance
+// needs no tag (lang.md 3.3): the fields of each constructor are a struct
+// at offset 0, and no byte tells which one a value holds (section 5). A
+// value of it is held whole: it is the address of a block of the frame laid
+// out so. Making one stores the fields of its constructor at offset 0, a
+// call passes the address, a cell is written and read by `memcpy`, and a
+// `match` takes apart the one constructor its indices leave, reading its
+// fields from the block. No tag is read or written.
+
+(Host, puts, exit) = std.effects;
+
+Pick = type (wide: Bool) {
+    Wide(low: u64, high: u64): Self(.Yes),
+    Narrow(small: u32): Self(.No),
+};
+
+narrow = function (small: u32) -> Pick(.No) { .Narrow(small) };
+
+// A constant is in read-only static data: its fields at offset 0 and no
+// tag, and a mention of it is its place there.
+seven: Pick(.Yes) = .Wide(low = 3, high = 4);
+
+// The index leaves `.Wide` alone: the `match` reads the two fields where
+// they lie in the block.
+total = function (picked: Pick(.Yes)) -> u64 {
+    match picked {
+        .Wide(low, high) {
+            (sum) = add_wrap(a = low, b = high);
+            sum
+        }
+    }
+};
+
+total_and = function (picked: Pick(.Yes), extra: u64) -> u64 {
+    (sum) = add_wrap(a = total(picked), b = extra);
+    sum
+};
+
+small_of = function (picked: Pick(.No)) -> u64 {
+    match picked {
+        .Narrow(small) {
+            (to) = convert(x = small, sign = .Unsigned, width = .W64);
+            to
+        }
+    }
+};
+
+// An index the program holds: `side` is a value that runs, so which
+// constructor a `Piece(side)` holds is known only where a test on `side` has
+// run (lang.md 1.3 rule 5).
+Side = * type { Left, Right };
+
+Piece = type (side: Side) {
+    Words(first: u64, second: u64, third: u64): Self(.Left),
+    Byte(only: u8): Self(.Right),
+};
+
+// Given back as the caller's slot, whichever constructor it holds.
+make = function (side: Side, seed: u64) -> Piece(side) {
+    match side {
+        .Left { .Words(first = seed, second = 1, third = 2) }
+        .Right { .Byte(only = 9) }
+    }
+};
+
+// The value is written into a cell and read back with no constructor
+// known, and taken apart after the test on `side` fixes it.
+read = function (side: Side, part: Piece(side)) -> u64 {
+    cells: Array(Piece(side), 1) = [part];
+    copy = cells[0];
+    match side {
+        .Left {
+            match copy {
+                .Words(first, third) {
+                    (sum) = add_wrap(a = first, b = third);
+                    sum
+                }
+            }
+        }
+        .Right {
+            match copy {
+                .Byte(only) {
+                    (to) = convert(x = only, sign = .Unsigned, width = .W64);
+                    to
+                }
+            }
+        }
+    }
+};
+
+// A pick as the state of a loop: one slot for the whole loop, which each
+// turn writes the next value into.
+last_total = function (count: u64) -> u64 {
+    last: Pick(.Yes) = loop (i: u64 = 0, picked: Pick(.Yes) = .Wide(low = 0, high = 0)) {
+        .Yes = i < count else {
+            .No { picked }
+        };
+        self(i = i + 1, picked = .Wide(low = i, high = 30))
+    };
+    total(picked = last)
+};
+
+// Each check is a function of its own: what one reads is no state of
+// another.
+made = function (host: Host, low: u64) -> (host) {
+    match total(picked = .Wide(low, high = 12)) == 42 { .Yes { puts(text = "a wide pick gives its two fields"); } .No { puts(text = "the wide pick is wrong"); } };
+};
+
+passed = function (host: Host, small: u32) -> (host) {
+    match small_of(picked = narrow(small)) == 7 { .Yes { puts(text = "a narrow pick made by a call gives its field"); } .No { puts(text = "the narrow pick is wrong"); } };
+};
+
+// Picks in the cells of an array: a write of one is a `memcpy` into its
+// cell, and a read a `memcpy` out of it into a new slot.
+cell = function (host: Host, low: u64) -> (host) {
+    picks: Array(Pick(.Yes), 2) = [.Wide(low = 1, high = 2), .Wide(low = 3, high = 4)];
+    mut picks[1] = .Wide(low, high = 2);
+    copy = picks[1];
+    match total(picked = copy) == 42 { .Yes { puts(text = "a pick written into a cell reads back whole"); } .No { puts(text = "the pick in a cell is wrong"); } };
+};
+
+constant = function (host: Host, extra: u64) -> (host) {
+    match total_and(picked = seven, extra) == 7 { .Yes { puts(text = "a pick that is a constant gives its fields"); } .No { puts(text = "the constant pick is wrong"); } };
+};
+
+turns = function (host: Host, count: u64) -> (host) {
+    match last_total(count) == 32 { .Yes { puts(text = "a pick that is the state of a loop keeps the last turn"); } .No { puts(text = "the pick of the loop is wrong"); } };
+};
+
+both = function (host: Host, count: u64) -> (host) {
+    sum: u64 = loop (i: u64 = 0, sum: u64 = 0) {
+        .Yes = i < count else {
+            .No { sum }
+        };
+        side: Side = match i < 2 { .Yes { .Left } .No { .Right } };
+        got = read(side, part = make(side, seed = i));
+        (sum = next) = add_wrap(a = sum, b = got);
+        self(i = i + 1, sum = next)
+    };
+    // 0 + 2, 1 + 2, 9 and 9: the program ends with 23.
+    exit(status = sum);
+};
+
+main = function (host: Host) -> (host) {
+    made(low = 30);
+    passed(small = 7);
+    cell(low = 40);
+    constant(extra = 0);
+    turns(count = 3);
+    both(count = 4);
+};
