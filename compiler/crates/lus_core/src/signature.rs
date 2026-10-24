@@ -1061,8 +1061,10 @@ impl Signature {
 
     /// Replaces the body of a global. The checker sets a body once, and
     /// never changes it; a test that asks the kernel about a program with
-    /// one body changed does, on a copy of the signature, so that every
-    /// other table stays as the checker made it.
+    /// one body changed does, on a copy of the signature. Every table of the
+    /// signature but that body stays exact: the declarations, the builtins,
+    /// the ghosts, modules, actions, statics, devices, objective answers and
+    /// known names. Only the caches that read a body are emptied.
     #[cfg(any(test, feature = "testing"))]
     pub fn replace_global_body(&mut self, id: GlobalId, body: TermId) -> Result<(), CoreError> {
         let decl = self
