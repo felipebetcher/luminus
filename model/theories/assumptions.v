@@ -219,6 +219,8 @@ Print Assumptions types.owned_proper_bytes.
 Print Assumptions instructions.store_one.
 Print Assumptions instructions.read_u64.
 Print Assumptions tokens.access_u8_own.
+Print Assumptions tokens.own_code.
+Print Assumptions tokens.own_code_objective.
 
 (** The layout of a type and the view of its values: the definitions of
     [layout.v] over them agree with the model at every former. The laws

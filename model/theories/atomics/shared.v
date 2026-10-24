@@ -204,8 +204,10 @@ Section shared.
   (** ** [store] *)
 
   (** A store of a [u64] by the holder of the [Turn]. It puts [R z'] in the
-      place of what the old value guarded, which is dropped. *)
-  Lemma shared_store n l γ rule R dq q o (z' : Z) t tid (Give Get : vProp) Φ :
+      place of what the old value guarded, and gives that to the thread
+      under the view of the old write: the value was [Held], as the [Turn]
+      says. *)
+  Lemma shared_store_held n l γ rule R dq q o (z' : Z) t tid (Give Get : vProp) Φ :
     fam n = Shared → Relaxed ⊑ o → (0 ≤ z' < 2 ^ 64)%Z →
     (Give ∗ stake n dq ∗
        (if decide (AcqRel ⊑ o) then aseen l γ q else True) ⊢ |==>
@@ -216,6 +218,7 @@ Section shared.
     (Get -∗
       (if decide (AcqRel ⊑ o) then True else aseen l γ q) -∗
       (if decide (rule z' = Held) then ∃ t', turn l γ t' else True) -∗
+      (∃ z V, ⌜rule z = Held⌝ ∗ @{V} interp mask (R z)) -∗
       Φ #☠) -∗
     vlwp tid ⊤ (StoreN 8 o #l #z') Φ.
   Proof.
@@ -230,8 +233,8 @@ Section shared.
       iApply (vlwp_atomic _ _ _ _ (S (level n))); [done|done|]. iIntros "Hm".
       iDestruct (open_shared with "Hi Hs Hm") as "(Hc & Ho & Hs & Hm)";
         [done|lia|].
-      iDestruct (shared_inside_interp with "Hc") as (z t0 V) "[Hcell _]".
-      iDestruct (cell_turn_last with "Hcell Ht") as %[-> _].
+      iDestruct (shared_inside_interp with "Hc") as (z t0 V) "[Hcell Hold]".
+      iDestruct (cell_turn_last with "Hcell Ht") as %[-> Hheld].
       iModIntro.
       iApply (cell_store _ _ _ _ _ _ _ _ _ _ V0 Vrel
                 with "[$Hcell $Hsh $Ht $HV0 $Hrel]"); [done..|].
@@ -256,15 +259,37 @@ Section shared.
       { iApply shared_inside_interp. iExists z', _, V'. iFrame. }
       iModIntro. iFrame "Hm".
       iDestruct (view_at_elim with "HV' Hget") as "Hget".
-      iApply ("HΦ" with "Hget Hout").
-      destruct (decide (rule z' = Held)); [|done]. iExists t'.
-      iApply (view_at_elim with "HV'' Hturn"). }
+      iApply ("HΦ" with "Hget Hout [Hturn] [Hold]").
+      - destruct (decide (rule z' = Held)); [|done]. iExists t'.
+        iApply (view_at_elim with "HV'' Hturn").
+      - iExists z, V. by iFrame. }
     destruct (decide (AcqRel ⊑ o)) as [Ha|Ha].
     - iDestruct (view_at_intro with "Hg") as (Vg) "[#HVg Hg]".
       iApply ("Hcore" $! Vg Vg ∅ with "[//] Hg HVg [//]").
     - iApply (vlwp_rel_revert_view_at with "Hg").
       iIntros (Vrel) "#Hrel Hg #HVrel".
       iApply ("Hcore" $! Vrel Vrel Vrel with "[//] Hg HVrel Hrel").
+  Qed.
+
+  (** A store of a [u64] by the holder of the [Turn]. It puts [R z'] in the
+      place of what the old value guarded, which is dropped. *)
+  Lemma shared_store n l γ rule R dq q o (z' : Z) t tid (Give Get : vProp) Φ :
+    fam n = Shared → Relaxed ⊑ o → (0 ≤ z' < 2 ^ 64)%Z →
+    (Give ∗ stake n dq ∗
+       (if decide (AcqRel ⊑ o) then aseen l γ q else True) ⊢ |==>
+      interp mask (R z') ∗ Get) →
+    invariant n (shared_inside l γ rule R) -∗ stake n dq -∗ aseen l γ q -∗
+    turn l γ t -∗
+    (if decide (AcqRel ⊑ o) then Give else △{tid} Give) -∗
+    (Get -∗
+      (if decide (AcqRel ⊑ o) then True else aseen l γ q) -∗
+      (if decide (rule z' = Held) then ∃ t', turn l γ t' else True) -∗
+      Φ #☠) -∗
+    vlwp tid ⊤ (StoreN 8 o #l #z') Φ.
+  Proof.
+    iIntros (Hn Ho Hz' Hstep) "#Hi Hs Hsh Ht Hg HΦ".
+    iApply (shared_store_held with "Hi Hs Hsh Ht Hg"); [done..|].
+    iIntros "Hget Hout Hturn _". iApply ("HΦ" with "Hget Hout Hturn").
   Qed.
 
   (** ** [compare_exchange] *)

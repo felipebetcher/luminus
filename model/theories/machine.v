@@ -20,6 +20,7 @@ From iris.proofmode Require Import proofmode.
 From iris.base_logic.lib Require Import ghost_var.
 From luminus.gpfsl.base_logic Require Import meta_data.
 From luminus.gpfsl.logic Require Import lifting proofmode new_delete.
+From luminus Require Import pieces.
 From iris.prelude Require Import options.
 
 (** One namespace holds everything the model keeps in an invariant or in
@@ -38,13 +39,15 @@ Definition towerUR (A : Type) : ucmra :=
 
 (** [mem_atom] is the type of the erased values that are no tree of other
     erased values. A program fixes it: the sum of the erased types it
-    names. *)
+    names. The values of an [Algebra(M)] of [std/ghost.lus] are erased
+    values, and [mem_piecesG] holds the pieces of every such algebra. *)
 Class memG Σ := MemG {
   mem_atom : Type;
   #[global] mem_noprolG :: noprolG Σ;
   #[global] mem_shareG :: inG Σ (authR shareUR);
   #[global] mem_fillG :: ghost_varG Σ nat;
   #[global] mem_towerG :: inG Σ (towerUR mem_atom);
+  #[global] mem_piecesG :: inG Σ (piecesUR (gen_tree mem_atom));
 }.
 
 (** An erased value, and the one that says nothing. *)
