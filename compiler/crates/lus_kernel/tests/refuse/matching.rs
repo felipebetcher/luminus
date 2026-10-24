@@ -597,8 +597,8 @@ fn a_branch_that_keeps_an_equation_after_one_of_two_types_is_refused() {
 ///
 /// With `named`, the scrutinee is `c` itself, in the `match`, in the
 /// hypothesis `Eq(Bool, c, yes)` and in the call `keep(c, yes, same)`. The
-/// hypothesis holds of the value `c` had, and in the body `c` is `yes`, so
-/// the call asks `Eq(Bool, yes, yes)` of it.
+/// hypothesis is checked where `c` is the value it had, and read in the
+/// body, where `c` is `yes`, as the call reads it: `Eq(Bool, yes, yes)`.
 fn hypothesis_at_runtime(runtime: bool, named: bool) -> Case {
     let mut fx = Fx::new();
     let boolean = fx.b.type_con(fx.boolean);
@@ -685,8 +685,13 @@ fn a_hypothesis_of_a_branch_passed_where_it_is_erased_passes() {
 }
 
 #[test]
-fn a_hypothesis_on_a_named_scrutinee_is_not_restated_on_its_refinement() {
-    hypothesis_at_runtime(false, true).refused(Why::Mismatch);
+fn a_hypothesis_on_a_named_scrutinee_is_read_on_its_refinement_in_the_body() {
+    hypothesis_at_runtime(false, true).accepted();
+}
+
+#[test]
+fn a_hypothesis_on_a_named_scrutinee_passed_at_runtime_is_refused() {
+    hypothesis_at_runtime(true, true).refused(Why::Marks);
 }
 
 // ---- a decided hole carries evidence ----------------------------------------
