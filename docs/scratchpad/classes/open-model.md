@@ -290,6 +290,8 @@ emitter of LUS9001 is left, and no test expects it.
 On trunk 31cd91cf the four are LUS1004 (layout 0016a75d): no emitter of
 LUS9001 is left, and no test expects it. The code itself, its rows and the
 helper with no caller go with messages' aa19b620.
+On trunk 56f8477b LUS9001 is retired: no code, test or fixture names it; its
+row in lang.md reads "retired", and rationale says why. Item 5 met.
 
 ## Step 18, corpus
 
