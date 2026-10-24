@@ -866,6 +866,35 @@ fn a_loop_that_never_ends_forced_by_the_body_is_refused_for_its_end() {
     assert_eq!(out.codes(), vec!["LUS5005"], "{:#?}", out.shown());
 }
 
+/// A function whose measure the checker found computes at closed
+/// arguments as one with a written fuel does: every call passes
+/// `fuel.below(_)`, and nothing takes the fuel apart (`lang.md` 2.14).
+const AN_INFERRED_MEASURE_COMPUTES: &str = "\
+bits = function (n: Nat) -> Nat {
+    match n {
+        .Zero { 0 }
+        .Succ(m) { .Succ(self(half(m))) }
+    }
+};
+
+two: Eq(bits(5), 2) = .Refl;
+
+count = function (from: u64) -> u64 {
+    loop (i: u64 = from, k: u64 = 0) {
+        .Yes = i < 5 else { .No { k } };
+        self(i = i + 1, k = k ^ 1)
+    }
+};
+
+one: Eq(count(from = 0), 1) = .Refl;
+";
+
+#[test]
+fn a_recursion_with_an_inferred_measure_computes_at_closed_arguments() {
+    let out = run(AN_INFERRED_MEASURE_COMPUTES);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+}
+
 /// A definition refused with LUS5005 keeps its declared type and no body, so
 /// a later proof that needs it to reduce reports its own mistake
 /// (`lang.md` 2.8 and section 8).

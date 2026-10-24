@@ -170,9 +170,9 @@ pub struct SelfLoopData {
     pub kind: FixKind,
     /// The state binders, which a call gives new values for.
     pub state: TelescopeId,
-    /// `below` of `Acc(below) = fuel;`, which a call applies to get the fuel
+    /// The fuel binder, whose field `below` a call applies to get the fuel
     /// of the next turn. A recursion with no fuel has none, and owes nothing.
-    pub below: Option<Lvl>,
+    pub fuel_at: Option<Lvl>,
     /// The search for the measure of the fuel, by its place among the
     /// searches of the definition, when the checker was asked for the
     /// measure (`lang.md` 2.14). Every call owes a decrease of it.

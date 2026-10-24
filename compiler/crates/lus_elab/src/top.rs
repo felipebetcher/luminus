@@ -928,6 +928,13 @@ fn define(
     let outside = ctx.set_static_site(site);
     let made = value_of_definition(ctx, value, expected.as_ref(), forward);
     let makes_a_cell = site.is_some() && ctx.set_static_site(outside).is_none();
+    // A comparison that unfolds a recursion of the definition with no end
+    // goes past the depth the checker counts. Where the recursion has no
+    // measure, that is its error, LUS5005 (`lang.md` 2.14): the searches run
+    // before the depth is reported.
+    if matches!(made, Err(ElabError::Core(CoreError::TooDeep))) {
+        crate::measure_search::run(ctx)?;
+    }
     let (term, ty) = made?;
     // A `const` is run before the holes are decided: its unknown is one of
     // the definition's, and what it runs never reads a proof.
