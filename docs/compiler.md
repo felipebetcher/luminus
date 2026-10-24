@@ -400,19 +400,24 @@ type (2.10), since the elaborator compared and the kernel compares again. A
 body is checked once, generic in its keys (`lang.md` 2.10, 2.15), and the
 backend enters the branches of its copy for each key's value. Substitution
 keeps a typed term typed, so `typing` is stable under it. Under the value,
-index unification can close an equation the body kept open: a written
-hypothesis of it whose two sides now convert is accepted before what the
-branch owes, and stands for the `Eq` of the constructor where every
-equation held. Where unification now refutes the constructor, the answer is
-`CoreError::Unreachable`, not `Malformed`: the branch cannot be reached in
-that copy, and the lowering may drop it. `tokens` gives the type of each
-form of memory. `nosize` is the judgment of 3.3, which `usage` and `erased`
-ask, and the backend asks of a closed type. `closed` says what the checker
-can compute and what has to be written `const` (2.15); the elaborator asks
-it at the end of each definition (LUS2028). `alias` says, for each `Ref`
-parameter, whether every use of the cells behind it goes through it,
-whether anything writes through it, and whether the function holds its cell
-from entry to exit; only the backend asks it.
+index unification can go further than in the body: an equation the body
+kept open is split, and some of its parts, or all, now hold. So a written
+hypothesis is read as the unification reads the equations of the branch:
+each part whose two sides convert is dropped, two applications of one
+constructor, or two tuples, are split into their fields, and the first part
+that does neither stops the reading. What is left has to be exactly what
+the branch owes now; where nothing is left and every equation held, the
+written equations stand for the `Eq` of the constructor. Where unification
+now refutes the constructor, the answer is `CoreError::Unreachable`, not
+`Malformed`: the branch cannot be reached in that copy, and the lowering
+may drop it. `tokens` gives the type of each form of memory. `nosize` is
+the judgment of 3.3, which `usage` and `erased` ask, and the backend asks
+of a closed type. `closed` says what the checker can compute and what has
+to be written `const` (2.15); the elaborator asks it at the end of each
+definition (LUS2028). `alias` says, for each `Ref` parameter, whether every
+use of the cells behind it goes through it, whether anything writes through
+it, and whether the function holds its cell from entry to exit; only the
+backend asks it.
 
 Classes (`lus_core::class`), objectivity (`objective`) and `depth` are
 judgments on a type that passes and holes ask. `usage` asks `objective` of
