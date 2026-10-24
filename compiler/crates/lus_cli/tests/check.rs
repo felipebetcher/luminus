@@ -1368,7 +1368,9 @@ pub on_key = function (count: u64, n: const u64) -> u64 {
 /// A local of type `const T` given the name of a top-level constant is that
 /// constant's value, a key form as it is written (`lang.md` 2.15): its
 /// value is known where it stands, so a read of a place inside it and the
-/// types after it name that value.
+/// types after it name that value. A record written out is named at any
+/// depth, its array field the list of the contents of its cells, so a read
+/// at an index that is not known is of a full cell (`lang.md` 2.10).
 #[test]
 fn a_local_constant_given_a_constant_by_its_name_is_its_value() {
     let text = "\
@@ -1377,6 +1379,11 @@ pub pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
 pub first = function () -> u64 { p: const Pair = pair; p.first };
 pub unused = function () -> u64 { p: const Pair = pair; 0 };
 pub second = function () -> u64 { p: const Pair = pair; p.rest[1] };
+pub any = function (j: u64, inside: Lt(nat(j), 3)) -> u64 { p: const Pair = pair; p.rest[j] };
+pub written = function (j: u64, inside: Lt(nat(j), 3)) -> u64 {
+    p: const Pair = .Pair(first = 1, rest = [2, 3, 4]);
+    p.rest[j]
+};
 ";
     let (status, out, _) = check_on_the_library("local_constant_by_name", text);
     assert_eq!(status, 0, "{out}");
