@@ -173,7 +173,7 @@ roles Acc(T implicit, less positional, x positional)
 Acc = function (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) { Acc(T, less, x); }
 acc_below erased : function (n: Nat, m: Nat, smaller: Lt(m, n)) -> Acc(Nat, Lt, m)
 roles acc_below(n positional, m implicit, smaller positional)
-acc_below = function (n: Nat, m: Nat, smaller: Lt(m, n)) { match n as _ return Acc(Nat, Lt, m) { Zero with (_: 0 Eq(Nat, n, Zero)) => match smaller as _'1 return Acc(Nat, Lt, m) { }, Succ(n1) with (_: 0 Eq(Nat, n, Succ(n1))) => match smaller as _'1 return Acc(Nat, Lt, m) { LeRefl with (_'1: 0 Eq(Lt(m, n), smaller, LeRefl(Succ(m)))) => Acc(Nat, Lt, m, function (y: Nat, smaller'1: Lt(y, m)) { acc_below(n1, y, smaller'1); }), LeStep(rest, smaller.k: smaller.k) with (_'1: 0 Eq(Lt(m, n), smaller, LeStep(Succ(m), smaller.k, rest))) => acc_below(n1, m, rest), }, }; }
+acc_below = function (n: Nat, m: Nat, smaller: Lt(m, n)) { match n as _ return Acc(Nat, Lt, m) { Zero with (_: 0 Eq(Nat, n, Zero)) => match smaller as _'1 return Acc(Nat, Lt, m) { }, Succ(n1) with (_: 0 Eq(Nat, n, Succ(n1))) => Acc(Nat, Lt, m, function (y: Nat, smaller'1: Lt(y, m)) { acc_below(n1, y, _); }), }; }
 wf_nat erased : function (n: Nat) -> Acc(Nat, Lt, n)
 roles wf_nat(n implicit)
 wf_nat = function (n: Nat) { Acc(Nat, Lt, n, function (y: Nat, smaller: Lt(y, n)) { acc_below(n, y, smaller); }); }
