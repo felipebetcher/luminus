@@ -257,8 +257,9 @@ pub enum StaleKind {
 /// reads the local that holds it (`lang.md` 2.7 and 2.12).
 #[derive(Clone, Debug)]
 pub enum InFront {
-    /// A hoisted operator: its value is the local.
-    Operator(Lvl),
+    /// A hoisted operator: its value is the local, and whether the statement
+    /// it was bound in front of is erased.
+    Operator(Lvl, bool),
     /// A block, a `match` or a `loop` elaborated in front of its statement:
     /// its value is the first field of the local, of this type.
     Block(Lvl, Value),
