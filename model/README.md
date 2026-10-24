@@ -2048,6 +2048,27 @@ count of handles. `TCell`, `TWrote`, `TCount` and `THandle` do not depend
 on what a thread has seen, and need no stamp, and neither does `TAlloc`.
 The stamps are `At V` and `Obj`.
 
+A code of a type, `tcode A B`, is one for each former of `types.v`: a word,
+a run of bytes (an integer, a `Byte`, a `Ref`, an `Option(Ref)` and any type
+with a tag whose value is plain bytes), `Unaligned`, an array, a record
+over the codes of its fields, an erased value, and a field of no bits that
+holds a token with a part or with none. `B` is the type of its values, and
+holds no logic: `tinterp` reads the code as the `type` it names, and `tval`
+its values as values of that type (`tinterp_word` to `tinterp_whole`). A
+field that holds a token holds a token of memory, a `Stake`, the fact of an
+invariant or a fact of logic: what a content holds as `PAtom`, `PStake`,
+`PInv` and `PPure` (`fsem_code`). So the access to a record of tokens and
+erased values is a code, and so is the access to any type that `types.v`
+reads. The tokens and the codes of types are defined
+together, since an access names a type and a type may hold a token.
+
+The order of the levels stays. No code of a type has codes as its values
+(`erases_a_code` and `accesses_a_code` fail): `B` is smaller than the type
+of codes, as the type `PExist` binds is. A field holds a code only as `PInv`
+does, as the fact of an invariant, which reaches no mask. And a token reads
+no mask: a type's meaning is the same under any mask, so the depth of a
+content is what its `PMask` say, as before.
+
 **Soundness.** `threads/soundness.v` states it in the form of `soundness`
 above, for memory and invariants together:
 
@@ -2112,9 +2133,9 @@ Against the invariants of Iris:
   the invariants of a family are opened from the higher level to the lower.
 - The logic is affine: a `Stake` that is dropped is not seen here. The
   checker of the language sees it.
-- A type whose access is a content has to be a code. `tokens.v` has the
-  words and the arrays. A record, an erased value and a token inside a
-  content are not there yet.
+- A type whose access is a content has to be a code. `tokens.v` has a
+  code for each former of `types.v`, so this asks nothing that the types
+  of the language do not have.
 
 What it does not give up: an invariant may hold the fact of an invariant of
 any level, its own and above (`create_holds_invariant`). The fact holds a

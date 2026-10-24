@@ -21,6 +21,7 @@ From luminus.gpfsl.logic Require Export atomics.
 From luminus.gpfsl.logic Require Import lifting proofmode.
 From luminus Require Export instructions heap.
 From luminus.invariants Require Import world.
+From luminus Require Import layout.
 From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
@@ -43,6 +44,15 @@ Inductive stamp : Type :=
     over them, as the model has it. *)
 Inductive tcode (A : Type) : Type → Type :=
   | CWord (B : Type) (f : B → val) (Hf : Inj (=) (=) f) : tcode A B
+  (** A run of bytes: a type with a tag whose values are plain bytes, and
+      the scalars built on it. *)
+  | CRun (B : Type) (P : B → Prop) (k a : nat) (f : B → list byte)
+      (Hf : ∀ x y, P x → P y → f x = f y → x = y)
+      (Hk : ∀ x, length (f x) = k) (Ha : is_align a) (Hak : (a | k)%nat)
+      (Hok : ∀ x, P x → Forall byte_ok (f x))
+      (g : list byte → option B) (Hg : ∀ x, P x → g (f x) = Some x)
+      (L : Layout) (view : B → Rep L) (HL : run_layout P k a f L view) :
+      tcode A B
   | CInteger (signed : bool) (k : nat) (Hk : is_align k) : tcode A Z
   | CByte : tcode A byte
   | CRef {B} (T : tcode A B) : tcode A loc
@@ -95,6 +105,7 @@ with ftoken (A : Type) : Type :=
   | FPure (φ : Prop).
 
 Global Arguments CWord {_} _ _ _.
+Global Arguments CRun {_} _ _ _ _ _ _ _ _ _ _ _ _ _ _ _.
 Global Arguments CInteger {_} _ _ _.
 Global Arguments CByte {_}.
 Global Arguments CRef {_ _} _.
@@ -233,6 +244,8 @@ Section tokens.
   Fixpoint tsem {B} (T : tcode mem_atom B) : { X : type Σ & B → ty_car X } :=
     match T in tcode _ B return { X : type Σ & B → ty_car X } with
     | CWord B f Hf => existT (word B f (Inj0:=Hf)) (λ b, b)
+    | CRun B P k a f Hf Hk Ha Hak Hok g Hg L view HL =>
+        existT (run B P k a f Hf Hk Ha Hak Hok g Hg L view HL) (λ b, b)
     | CInteger s k Hk => existT (integer s k Hk) (λ z, z)
     | CByte => existT byte_ty (λ b, b)
     | CRef T => existT (ref (projT1 (tsem T))) (λ l, l)
@@ -399,6 +412,10 @@ Section tokens.
       the codes of the fields of a record as the types of its fields. So
       the access to a type made of these formers is a code. *)
   Lemma tinterp_word B f Hf : tinterp (CWord B f Hf) = word B f (Inj0:=Hf).
+  Proof. done. Qed.
+  Lemma tinterp_run B (Pr : B → Prop) k al f Hf Hk Ha Hak Hok g Hg L view HL :
+    tinterp (CRun B Pr k al f Hf Hk Ha Hak Hok g Hg L view HL) =
+    run B Pr k al f Hf Hk Ha Hak Hok g Hg L view HL.
   Proof. done. Qed.
   Lemma tinterp_integer signed k Hk :
     tinterp (CInteger signed k Hk) = integer signed k Hk.
