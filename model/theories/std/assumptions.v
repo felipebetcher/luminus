@@ -40,14 +40,13 @@ Print Assumptions thread_wp_root_vlwp.
 Print Assumptions soundness_threads.
 
 (** The moves of views that name a thread, and the fences. *)
-Print Assumptions pending_at_thread.
-Print Assumptions pending_objective_thread.
-Print Assumptions pending_sep_thread.
+Print Assumptions pending_tuple_thread.
+Print Assumptions released_tuple_thread.
+Print Assumptions acquires_join_thread.
+Print Assumptions releases_join_thread.
 Print Assumptions released_none_thread.
-Print Assumptions released_at_thread.
 Print Assumptions released_objective_thread.
-Print Assumptions released_sep_thread.
-Print Assumptions released_view_thread.
+Print Assumptions releases_in_thread.
 Print Assumptions fence_acquire_thread.
 Print Assumptions fence_release_thread.
 Print Assumptions fence_sequential_thread.

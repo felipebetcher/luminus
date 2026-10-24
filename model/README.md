@@ -60,7 +60,7 @@ extern:
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
 | `memory.lus` | 58 | 7 | 1 | 50 | 50 | | |
-| `atomic.lus` | 49 | 11 | | 38 | 38 | | |
+| `atomic.lus` | 42 | 9 | | 33 | 33 | | |
 | `invariant.lus` | 19 | 9 | | 10 | 10 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
@@ -71,14 +71,21 @@ extern:
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
-| all | 227 | 51 | 1 | 175 | 175 | | |
+| all | 220 | 49 | 1 | 170 | 170 | | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
 `apart_ranges` of `memory.lus` are proved from `cut`, `mend`, `as_cell`,
 `as_array`, `forget`, `apart` and the laws of addresses. `released_objective`
 of `atomic.lus` is proved from `at_plain`, `released_none` and
-`released_at`. `le_refl` and `le_trans` of `atomic.lus` are proved from the
+`released_at`. `Pending` and `Released` are tuples of a view, its fact and
+an `At`, so `pending_at`, `pending_objective`, `pending_pair`,
+`pending_unpair`, `released_at`, `released_pair`, `released_unpair` and
+`released_view` are proved from `at_objective`, `at_mono`, `at_pair`,
+`at_unpair`, `acquires_join`, `releases_join` and `releases_in`; the model
+reads each tuple as gpfsl's modality, both ways (`pending_tuple_thread`,
+`released_tuple_thread`). `le_refl`, `le_trans`, `le_join_left` and
+`le_join_right` of `atomic.lus` are proved from the
 order of `Nat`, and `open_heap`, `close_heap`, `checker_heap` and
 `close_checker_heap` build a `Heap`, which is data with one constructor.
 The model has a lemma of each still, which no extern asks.
@@ -155,7 +162,9 @@ agree:
   is canonical) and `write_of_inj`. Over the readings, each from its lemma
   of `views.v` or `cell.v`: `in_none_data`, `in_mono_data`,
   `in_join_data`, `at_intro_data`, `at_elim_data`, `at_mono_data`,
-  `pending_at_data`, `released_none_data`, `released_at_data`; `in_after`
+  `pending_at_data`, `released_none_data`, `released_at_data`,
+  `acquires_join_data`, `releases_join_data`, and `pending_data` and
+  `released_data` for the tuples; `in_after`
   for `after: ViewLe(before, now)` of every instruction, `releases_after`
   for `carries` with no `.Release`, `above_data` for `above`;
   `wrote_last_data` and `turn_last_data` for `Eq(r, w)`, and
@@ -252,14 +261,17 @@ are written.
 ### `atomic.lus`
 
 Names: `In` (`⌜canonical v⌝ ∗ ⊒V`), `Acquires`, `Releases`, `At`
-(`@{V} P`), `Pending`, `Released`, `Cell` (`acell`), `Seen` (`aseen`),
+(`@{V} P`), `Cell` (`acell`), `Seen` (`aseen`),
 `Turn` (`turn`), `Wrote` (`wrote`), `SeqCell` (`seqcell`, which is
 objective: `seqcell_objective`). `Cell`, `Wrote` and `Turn` read the
 `Write` they name as `cell_data`, `wrote_data` and `turn_data` of
 `atomics/view_data.v`. `View`, `none`, `join`, `ViewLe`, `Write`
 and `view` are data and functions of the library (above). `swapped` is a
 function of the library, and `swapped` of `std/atomic.v` is the same
-function.
+function. `Pending(P, thread)` and `Released(P, thread)` are tuples of the
+library, read as `▽{tid} P` and `△{tid} P`: `pending_tuple_thread` and
+`released_tuple_thread` prove that the tuple and the modality are the
+same, both ways, by `acq_mod_eq` and `rel_mod_eq` of gpfsl.
 
 The lemmas of `std/atomic.v` name the thread and take the `Mask`. An
 instruction is stated once for the orders of the machine, and the order of
@@ -275,11 +287,9 @@ one.
 | `at_pair`, `at_unpair` | move | `at_sep`, the two directions | `atomics/views.v` | same |
 | `at_plain`, `at_objective` | move | `at_objective`, the two directions | `atomics/views.v` | same |
 | `at_step` | move | `at_step_fn`, with `step` a closure | `atomics/views.v` | same |
-| `pending_at`, `pending_objective` | move | `pending_at_thread`, `pending_objective_thread` | `std/atomic.v` | same |
-| `pending_pair`, `pending_unpair` | move | `pending_sep_thread`, the two directions | `std/atomic.v` | same |
-| `released_none`, `released_at` | move | `released_none_thread`, `released_at_thread` | `std/atomic.v` | same |
-| `released_pair`, `released_unpair` | move | `released_sep_thread`, the two directions | `std/atomic.v` | same |
-| `released_view` | move | `released_view_thread` | `std/atomic.v` | same |
+| `acquires_join`, `releases_join` | move | `acquires_join_thread`, `releases_join_thread` | `std/atomic.v` | same |
+| `released_none` | move | `released_none_thread` | `std/atomic.v` | same |
+| `releases_in` | move | `releases_in_thread` | `std/atomic.v` | same |
 | `fence` | instruction | `fence_relaxed_thread`, `fence_acquire_thread`, `fence_release_thread`, `fence_acquire_release_thread`, `fence_sequential_thread` | `std/atomic.v` | same |
 | `share` | move | `cell_make` | `atomics/cell.v` | same |
 | `unshare` | move | `cell_unmake` | `atomics/cell.v` | same |
@@ -2373,7 +2383,7 @@ is stuck, and the result is 2.
 
 The library names a thread by a `ThreadId` and ties the thread that runs
 to a token. Every instruction of `std/atomic.lus`, `fence` and
-`released_view` take `mask: Mask(thread, bound)` and give it back, and
+`releases_in` take `mask: Mask(thread, bound)` and give it back, and
 `Pending(P, thread)`, `Released(P, thread)`, `Acquires` and `Releases`
 name that thread. `invariants/thread.v` and the folder `theories/std/`
 state the model that way. The lemmas of the other sections name a thread
@@ -2411,7 +2421,7 @@ So holding the `Mask` of a thread is running as that thread:
   only for the holder of `running th`, which comes back after it
   (`instr_run`, `instr_mask`). The `running` of another thread is of no
   use: its half is of another name.
-- `released_view` is a tracked move, as the library has it, and no rule
+- `releases_in` is a tracked move, as the library has it, and no rule
   of a step: the `Mask` says that its holder has seen what its thread
   released.
 - A new thread gets a name and a `RootMask` of its own (`thread_wp_fork`).
@@ -2430,9 +2440,9 @@ So holding the `Mask` of a thread is running as that thread:
 | one token is not enough for the two families | `one_mask_twice` | `std/moves.v` |
 | an invariant that is open is not beside the `RootMask` | `opened_not_root` | `std/invariant.v` |
 | a rule of the machine, for the holder of the `Mask` | `instr_mask`, `thread_wp_mask` | `std/invariant.v` |
-| `released_view` | `released_view`, `running_released_view` | `std/invariant.v`, `invariants/thread.v` |
+| `releases_in` | `released_view`, `running_released_view` | `std/invariant.v`, `invariants/thread.v` |
 | `fork`, with a `RootMask` for the new thread | `thread_wp_fork` | `std/invariant.v` |
-| `Pending`, `Released`, `Acquires`, `Releases`, and their moves | `pending_at_thread`, `pending_objective_thread`, `pending_sep_thread`, `released_none_thread`, `released_at_thread`, `released_objective_thread`, `released_sep_thread`, `released_view_thread` | `std/atomic.v` |
+| `Pending`, `Released`, `Acquires`, `Releases`, and their moves | `pending_tuple_thread`, `released_tuple_thread`, `acquires_join_thread`, `releases_join_thread`, `released_none_thread`, `released_objective_thread`, `releases_in_thread` | `std/atomic.v` |
 | `fence`, at each order | `fence_relaxed_thread`, `fence_acquire_thread`, `fence_release_thread`, `fence_acquire_release_thread`, `fence_sequential_thread` | `std/atomic.v` |
 | `load`, `store` | `load_thread`, `store_thread` | `std/atomic.v` |
 | `compare_exchange` | `compare_exchange_thread` | `std/atomic.v` |
@@ -2580,8 +2590,8 @@ readings, and two facts of a thread:
 | `In(v)` | `⌜canonical v⌝ ∗ ⊒V`: the thread has seen `V`. A fact of the thread that holds it. |
 | `ViewLe(a, b)` | the order of the stamps. Taken, it gives `A ⊑ B`; given, `B` is the encoding of a view of the model. A fact. |
 | `At(P, v)` | `@{V} P`: `P` as a thread that has seen `V` holds it. |
-| `Pending(P, thread)` | `▽{tid} P`: `P`, once the thread acquires. |
-| `Released(P, thread)` | `△{tid} P`: `P`, at what the thread released. |
+| `Pending(P, thread)` | `▽{tid} P`: `P`, once the thread acquires. A tuple of the library, read so by `pending_eq`. |
+| `Released(P, thread)` | `△{tid} P`: `P`, at what the thread released. A tuple of the library, read so by `released_eq`. |
 | `Acquires(v, thread)` | `⌜canonical v⌝ ∗ ▽{tid} ⊒V`: the thread will have seen `V` once it acquires. A fact. |
 | `Releases(v, thread)` | `⌜canonical v⌝ ∗ △{tid} ⊒V`: the thread has released `V`. A fact. |
 | `Objective(P)` | `Objective P`, and `objective c` on a code: `P` does not depend on what a thread has seen. |
@@ -2599,11 +2609,9 @@ and a `Mask` of one thread are not. `token_objective` and `objective`, in
 | `at_pair`, `at_unpair` | `at_sep`, the two directions | `views.v` |
 | `at_plain`, `at_objective` | `at_objective`, the two directions | `views.v` |
 | `at_step` | `at_step_fn`, over `at_step_capture` and `at_step` | `views.v` |
-| `pending_at`, `pending_pair`, `pending_unpair` | `pending_at`, `pending_sep` | `views.v` |
-| `pending_objective` | `pending_objective` | `views.v` |
-| `released_at`, `released_pair`, `released_unpair` | `released_at`, `released_sep` | `views.v` |
+| `acquires_join`, `releases_join` | `acquires_join`, `releases_join`: the views of a thread form a lattice, `latT` | `views.v` |
 | `released_objective`, `released_none` | `released_objective`, `released_none` | `views.v` |
-| `released_view` | `released_view`, which takes the `Mask`; `vlwp_rel_revert_view_at`, tied to a step | `std/invariant.v`, `invariants/weak.v` |
+| `releases_in` | `released_view`, which takes the `Mask`; `vlwp_rel_revert_view_at`, tied to a step | `std/invariant.v`, `invariants/weak.v` |
 | `fence(.Acquire)` | `fence_acquire` | `views.v` |
 | `fence(.Release)` | `fence_release` | `views.v` |
 | `fence(.Sequential)` | `fence_sequential` | `views.v` |
