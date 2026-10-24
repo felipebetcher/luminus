@@ -25,6 +25,18 @@ type Change<'a> = &'a (dyn Fn(&mut TermStore, &Signature, Find) + Sync);
 /// terms. The elaborator and the passes over the core accept the program as
 /// it is written.
 fn kernel_says(name: &str, text: &str, names: &[&str], change: Change) -> Vec<(String, Why)> {
+    kernel_given(name, text, names, None, change)
+}
+
+/// [`kernel_says`], with the kernel given the definitions of `given` alone
+/// where it is set, and every one of the run where it is not.
+fn kernel_given(
+    name: &str,
+    text: &str,
+    names: &[&str],
+    given: Option<&[&str]>,
+    change: Change,
+) -> Vec<(String, Why)> {
     let repo = lus_testkit::repo_root();
     let dir = std::env::temp_dir().join(format!("lus-orders-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -72,6 +84,10 @@ fn kernel_says(name: &str, text: &str, names: &[&str], change: Change) -> Vec<(S
                 .map(|defined| defined.global)
                 .rfind(|id| name_of(*id) == wanted)
                 .unwrap_or_else(|| panic!("no `{wanted}` in the program"))
+        };
+        let globals: Vec<GlobalId> = match given {
+            Some(given) => given.iter().map(|wanted| find(wanted)).collect(),
+            None => globals,
         };
         let mut store = cx.store().clone();
         change(&mut store, cx.signature(), &find);
@@ -270,5 +286,24 @@ fn an_order_that_rests_on_a_key_is_judged_where_its_definition_is_called() {
             release,
         );
     });
+    assert_eq!(refused, vec![("main".to_string(), Why::Order)]);
+}
+
+#[test]
+fn an_order_is_judged_through_a_definition_the_kernel_was_not_given() {
+    // `lang.md` 2.15, 4.10: the instance of `waits` at `.AcquireRelease` is
+    // read wherever `waits` stands, so the order is judged at `main` when the
+    // kernel is given `main` alone.
+    let text = keyed_flag();
+    let refused = kernel_given(
+        "keyed-alone",
+        &text,
+        &["main"],
+        Some(&["main"]),
+        &|store, signature, find| {
+            let [_, acquire, _, both, _] = orders(signature);
+            give_order(store, signature, find("main"), find("waits"), acquire, both);
+        },
+    );
     assert_eq!(refused, vec![("main".to_string(), Why::Order)]);
 }
