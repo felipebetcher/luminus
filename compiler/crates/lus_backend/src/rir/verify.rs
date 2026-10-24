@@ -915,10 +915,12 @@ fn check_ctype_names(program: &Program, ctype: CType, errors: &mut Vec<RirError>
 }
 
 /// A C type of an export: what it names is there, and a struct it names is
-/// not past what crosses, since C hands an export its leaves.
-fn check_export_ctype(program: &Program, ctype: CType, errors: &mut Vec<RirError>) {
+/// not past what crosses, unless it crosses through a block: C hands an
+/// export the leaves of any other.
+fn check_export_ctype(program: &Program, ctype: CType, block: bool, errors: &mut Vec<RirError>) {
     check_ctype_names(program, ctype, errors);
     if let CType::Struct(id) = ctype
+        && !block
         && let Err(LeavesError::TooMany(_)) = program.layout_leaves(id)
     {
         report(errors, Place::program(), RirErrorKind::TooManyLeaves(id));
@@ -926,13 +928,16 @@ fn check_export_ctype(program: &Program, ctype: CType, errors: &mut Vec<RirError
 }
 
 /// The exports: a function with no cycle, C types whose leaves are what the
-/// function takes and gives back, and a name C has for it alone.
+/// function takes and gives back, and a name C has for it alone. A C type
+/// that crosses through a block is one `ptr` the function takes, and only
+/// one that crosses through memory does.
 fn check_exports(program: &Program, errors: &mut Vec<RirError>) {
     let at = Place::program();
     for (index, export) in program.exports.iter().enumerate() {
         let number = as_index(index);
+        let block = |param: usize| export.at.get(param).copied().unwrap_or(false);
         for (param, ctype) in export.params.iter().enumerate() {
-            check_export_ctype(program, *ctype, errors);
+            check_export_ctype(program, *ctype, block(param), errors);
             if holds(program, *ctype, |ty| ty == Ty::Code) {
                 let place = CPlace::Param(as_index(param));
                 let kind = RirErrorKind::CodeCrossesFromC {
@@ -943,7 +948,7 @@ fn check_exports(program: &Program, errors: &mut Vec<RirError>) {
             }
         }
         if let Some(result) = export.result {
-            check_export_ctype(program, result, errors);
+            check_export_ctype(program, result, export.into, errors);
             if holds(program, result, |ty| ty == Ty::Code) {
                 let kind = RirErrorKind::CodeCrossesFromC {
                     export: number,
@@ -969,16 +974,38 @@ fn check_exports(program: &Program, errors: &mut Vec<RirError>) {
         if function.cycle.is_some() {
             report(errors, at, RirErrorKind::ExportInACycle { export: number });
         }
-        let leaves = |ctypes: &mut dyn Iterator<Item = &CType>| -> Option<Vec<Ty>> {
-            let mut found = Vec::new();
-            for ctype in ctypes {
-                found.extend(program.ctype_leaves(*ctype)?);
+        // What the function takes and gives back, read off the C types:
+        // `None` where a block is marked on what crosses through no memory.
+        let crossing = |ctype: CType, block: bool| -> Option<Vec<Ty>> {
+            match block {
+                true => in_memory(program, ctype).then(|| vec![Ty::Ptr]),
+                false => program.ctype_leaves(ctype),
             }
-            Some(found)
         };
-        let takes: Vec<Ty> = function.params().iter().map(|(_, ty)| *ty).collect();
-        let same = leaves(&mut export.params.iter()) == Some(takes)
-            && leaves(&mut export.result.iter()) == Some(function.results.clone());
+        let mut takes: Vec<Option<Vec<Ty>>> = export
+            .params
+            .iter()
+            .enumerate()
+            .map(|(param, ctype)| crossing(*ctype, block(param)))
+            .collect();
+        let gives = match (export.result, export.into) {
+            (Some(result), true) => {
+                takes.push(crossing(result, true));
+                Some(Vec::new())
+            }
+            (Some(result), false) => crossing(result, false),
+            // `into` with no result.
+            (None, true) => None,
+            (None, false) => Some(Vec::new()),
+        };
+        let takes: Option<Vec<Ty>> = takes
+            .into_iter()
+            .collect::<Option<Vec<Vec<Ty>>>>()
+            .map(|parts| parts.concat());
+        let own: Vec<Ty> = function.params().iter().map(|(_, ty)| *ty).collect();
+        let same = export.at.len() == export.params.len()
+            && takes == Some(own)
+            && gives.as_ref() == Some(&function.results);
         if !same {
             report(errors, at, RirErrorKind::ExportTypes { export: number });
         }

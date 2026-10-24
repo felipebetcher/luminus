@@ -8,7 +8,9 @@
 //! scalars of the function, calls it, and gives its result back as C takes
 //! it. It is a call site of a C symbol read the other way round: what
 //! `callsymbol` writes into a block of memory and hands over, the entry
-//! receives and reads out of one.
+//! receives and reads out of one. A struct that holds a value held in
+//! memory is not read out: the function takes the address of the block it
+//! is in, and writes such a result into the block C passed for it.
 //!
 //! Everything C hands over is frozen, as everything C gives back is: C is
 //! outside what the checker proved, and the parameters of the function are
@@ -310,7 +312,13 @@ pub fn entry_text(
         };
         let name = format!("%a{index}");
         let path = format!("a{index}");
+        // A struct that holds a value held in memory is read where C put it
+        // (`lang.md` 5): the function takes the address of the block.
+        let block = export.at.get(index).copied().unwrap_or(false);
         match pass {
+            Pass::Direct if block => {
+                return Err(broken("takes through a block what crosses on its own"));
+            }
             Pass::Direct => {
                 let ty = ctype_text(program, *ctype)?;
                 list.push(match ctype_extension(*ctype) {
@@ -357,7 +365,11 @@ pub fn entry_text(
                         word.text()
                     );
                 }
-                args.extend(w.read_leaves(&path, &place, crossing)?);
+                if block {
+                    args.push(("ptr", place));
+                } else {
+                    args.extend(w.read_leaves(&path, &place, crossing)?);
+                }
             }
             Pass::Memory { .. } => {
                 let texts = struct_parameters(target, pass, crossing);
@@ -366,9 +378,25 @@ pub fn entry_text(
                     .ok_or_else(|| broken("takes a struct that crosses as no argument"))?;
                 list.push(format!("{head} {name}"));
                 types.push("ptr".to_string());
-                args.extend(w.read_leaves(&path, &name, crossing)?);
+                if block {
+                    args.push(("ptr", name));
+                } else {
+                    args.extend(w.read_leaves(&path, &name, crossing)?);
+                }
             }
         }
+    }
+
+    // A result written into a block: the one C passed, or one of this
+    // frame that the words C takes are read out of.
+    let into = match (export.into, crossings.abi.result, &crossings.result) {
+        (false, _, _) => None,
+        (true, Some(Pass::Memory { .. }), Some(_)) => Some(RESULT.to_string()),
+        (true, Some(Pass::Words(_)), Some(crossing)) => Some(w.block_of_memory(crossing.size)),
+        (true, _, _) => return Err(broken("gives back through a block what crosses on its own")),
+    };
+    if let Some(place) = &into {
+        args.push(("ptr", place.clone()));
     }
 
     // The call, with the convention of the function.
@@ -445,8 +473,14 @@ pub fn entry_text(
             let _ = writeln!(w.body, "  ret {ret} {value}");
         }
         (Some(_), Some(Pass::Words(_)), Some(crossing)) => {
-            let place = w.block_of_memory(crossing.size);
-            w.write_leaves(&place, crossing, &scalars)?;
+            let place = match into {
+                Some(place) => place,
+                None => {
+                    let place = w.block_of_memory(crossing.size);
+                    w.write_leaves(&place, crossing, &scalars)?;
+                    place
+                }
+            };
             let words: Vec<Word> = result_words(target, crossing);
             let mut loaded = Vec::with_capacity(words.len());
             for (at, word) in words.iter().enumerate() {
@@ -479,7 +513,9 @@ pub fn entry_text(
             let _ = writeln!(w.body, "  ret {ret} {value}");
         }
         (Some(_), Some(Pass::Memory { .. }), Some(crossing)) => {
-            w.write_leaves(RESULT, crossing, &scalars)?;
+            if into.is_none() {
+                w.write_leaves(RESULT, crossing, &scalars)?;
+            }
             w.body.push_str("  ret void\n");
         }
         _ => return Err(broken("gives back what has no C type")),
