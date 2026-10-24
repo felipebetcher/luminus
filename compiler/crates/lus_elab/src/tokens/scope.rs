@@ -343,7 +343,7 @@ fn read_under(
         former: Former::Other,
     };
     let mut found = Scan::default();
-    walk(ctx, node, held, &mut found, 0)?;
+    walk(ctx, node, held, &mut found, &mut Vec::new())?;
     Ok(found)
 }
 

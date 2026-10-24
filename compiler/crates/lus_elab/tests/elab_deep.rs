@@ -1,10 +1,10 @@
 //! Large and deep values in the search for tokens and at the end of a
-//! branch (`lang.md` 4.6, 2.6). A limit of the compiler met there is
-//! LUS9002, never an answer about the program.
+//! branch (`lang.md` 4.6, 2.6): each is read to its end, and a limit of the
+//! compiler is LUS9002, never an answer about the program.
 
 mod std_lib;
 
-use std_lib::{accepted, refused};
+use std_lib::accepted;
 
 const FILE: &str = "elab_deep";
 
@@ -28,28 +28,41 @@ fn a_cell_of_a_long_repeat_leaves_a_branch_that_reads_another_long_array() {
     );
 }
 
-/// The access the call asks lies 18 fields deep in `deep`, past the 16 the
-/// search reads: that is a limit of the compiler, LUS9002 with a note, and
-/// not the error of a token that is not in scope.
+/// The access the call takes lies 18 fields deep in `deep`. The search
+/// reads every field of a value, however deep, so it finds it.
 #[test]
-fn a_token_past_the_depth_the_search_reads_is_a_limit() {
+fn a_token_18_fields_deep_is_found() {
     let types: String = (1..=18)
         .map(|at| format!("pub L{at} = (inner: L{});\n", at - 1))
         .collect();
     let path = format!("deep{}", ".inner".repeat(18));
-    refused(
+    accepted(
         FILE,
-        "a_token_past_the_depth_the_search_reads_is_a_limit",
-        "LUS9002",
+        "a_token_18_fields_deep_is_found",
         &format!(
-            "pub extern peek: function (at: Ref(u64), c: Content(u64), access: Access(at, c, part = _))\n\
-             \x20   -> (value: u64, access);\n\
+            "pub extern drop: function (at: Ref(u64), x: 0 u64, access: Access(at, x)) -> Unit;\n\
              pub L0 = (at: Ref(u64), x: 0 u64, access: Access(at, x));\n\
              {types}\
-             pub f = function (deep: L18) -> (value: u64, deep) {{\n\
-             \x20   (value = v) = peek(at = {path}.at);\n\
-             \x20   (value = v, deep)\n\
-             }};\n"
+             pub f = function (deep: L18) -> Unit {{ drop(at = {path}.at) }};\n"
         ),
+    );
+}
+
+/// A value of a type that holds itself is in scope while a token is asked.
+/// Its fields have no end, so the search takes it as a candidate and does
+/// not go into it, and the token is found elsewhere.
+#[test]
+fn a_value_of_a_type_that_holds_itself_ends_the_walk() {
+    accepted(
+        FILE,
+        "a_value_of_a_type_that_holds_itself_ends_the_walk",
+        "pub extern peek: function (at: Ref(u64), c: Content(u64), access: Access(at, c, part = _))\n\
+         \x20   -> (value: u64, access);\n\
+         pub Chain = 0 type { Link(next: Self) };\n\
+         pub g = function (c: Chain, at: Ref(u64), x: 0 u64, access: Access(at, x))\n\
+         \x20   -> (value: u64, access) {\n\
+         \x20   (value = v) = peek(at);\n\
+         \x20   (value = v)\n\
+         };\n",
     );
 }

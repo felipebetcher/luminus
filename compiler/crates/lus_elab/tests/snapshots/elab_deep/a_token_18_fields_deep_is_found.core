@@ -1,0 +1,43 @@
+extern drop : function (at: Ref(u64), x: 0 u64, access: Access(u64, at, Init(u64, x), 1)) -> Unit
+roles drop(at named, x implicit, access found)
+L0 : Type
+L0 = (at: Ref(u64), x: 0 u64, access: Access(u64, at, Init(u64, x), 1))
+L1 : Type
+L1 = (inner: L0)
+L2 : Type
+L2 = (inner: L1)
+L3 : Type
+L3 = (inner: L2)
+L4 : Type
+L4 = (inner: L3)
+L5 : Type
+L5 = (inner: L4)
+L6 : Type
+L6 = (inner: L5)
+L7 : Type
+L7 = (inner: L6)
+L8 : Type
+L8 = (inner: L7)
+L9 : Type
+L9 = (inner: L8)
+L10 : Type
+L10 = (inner: L9)
+L11 : Type
+L11 = (inner: L10)
+L12 : Type
+L12 = (inner: L11)
+L13 : Type
+L13 = (inner: L12)
+L14 : Type
+L14 = (inner: L13)
+L15 : Type
+L15 = (inner: L14)
+L16 : Type
+L16 = (inner: L15)
+L17 : Type
+L17 = (inner: L16)
+L18 : Type
+L18 = (inner: L17)
+f : function (deep: L18) -> Unit
+roles f(deep named)
+f = function (deep: L18) { drop(deep.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.at, deep.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.x, deep.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.inner.access); }
