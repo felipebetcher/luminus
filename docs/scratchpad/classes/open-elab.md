@@ -31,7 +31,10 @@ Group B lead: holes, decide, unifier. Feeds: layout (#240), messages (#289).
 
 ## Landed
 
-Trunk `classes-atkt1t` at d1dad6e9: data's train with elab's a14797dd
+Trunk `classes-atkt1t` at 56f8477b (elab's candidate, check.sh exit 0,
+8021): layout's 50288e9d with messages' aa19b620, LUS9001 retired. Before
+it 31cd91cf (elab's, 8021): layout's 0016a75d, the four sites of a library
+that lacks a name as LUS1004, on backend's 1153feb0. Before that, d1dad6e9: data's train with elab's a14797dd
 (lang.md 2.6 hypotheses, layout's b2ca9fee with M4 steps 1-5 and m2,
 messages' 827a6747, the LUS9003 guards, the holes.rs check). Before it,
 c390dd2e (elab's candidate, T4 green, 7934). Before that, cbda8dc4 (data's
