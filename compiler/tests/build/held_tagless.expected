@@ -1,0 +1,6 @@
+a wide pick gives its two fields
+a narrow pick made by a call gives its field
+a pick written into a cell reads back whole
+a pick that is a constant gives its fields
+a pick that is the state of a loop keeps the last turn
+exit 23

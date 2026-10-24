@@ -480,7 +480,9 @@ const HELD: &[&str] = &[
     "held_constant",
     "held_thread",
     "held_thread_state",
+    "held_tagless",
     "held_variant",
+    "padded_variant",
 ];
 
 fn a_held_array_runs_in_the_interpreter_as_it_runs_built() {

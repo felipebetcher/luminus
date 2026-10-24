@@ -1,10 +1,11 @@
 variant niche Running_ptr { Started(ptr); Done; }
-variant Result_ptr_ptr_ptr { Ok(ptr); Error(ptr, ptr); }
+variant Result_ptr_ptr_ptr { Ok(ptr); Error(tuple_1); }
 variant ptr_test { equal; differ; }
 variant u64_checked { value(i64); overflow; }
 variant Result_i64 { Ok(i64); Error; }
 variant Dec { Yes; No; }
 layout tuple = struct { ptr, ptr }
+layout tuple_1 = struct { tuple }
 layout thread = struct { i64, code, tuple }
 symbol exit(int)
 symbol malloc(i64) -> ptr

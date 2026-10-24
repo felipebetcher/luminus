@@ -355,15 +355,18 @@ mod tests {
         let bare = |name: &str| CtorDef {
             name: name.to_string(),
             fields: Vec::new(),
+            memory: None,
         };
         program.variants = vec![
             VariantDef {
                 name: "Dec".to_string(),
                 ctors: vec![bare("yes"), bare("no")],
+                untagged: false,
             },
             VariantDef {
                 name: "Colour".to_string(),
                 ctors: vec![bare("red"), bare("green"), bare("blue")],
+                untagged: false,
             },
             VariantDef {
                 name: "OptionI64".to_string(),
@@ -371,9 +374,11 @@ mod tests {
                     CtorDef {
                         name: "some".to_string(),
                         fields: vec![Ty::I64],
+                        memory: None,
                     },
                     bare("none"),
                 ],
+                untagged: false,
             },
         ];
         program
@@ -418,11 +423,14 @@ mod tests {
                 ctors: vec![CtorDef {
                     name: "only".to_string(),
                     fields: Vec::new(),
+                    memory: None,
                 }],
+                untagged: false,
             },
             VariantDef {
                 name: "None".to_string(),
                 ctors: Vec::new(),
+                untagged: false,
             },
         ];
         for index in [0, 1] {
