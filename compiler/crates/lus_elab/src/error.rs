@@ -146,16 +146,6 @@ impl ElabError {
         )
     }
 
-    /// LUS9001 for a form of the grammar of `lang.md` 2.1 that the checker
-    /// does not elaborate yet. The message names the form, so that a reader
-    /// of the error knows what the compiler still lacks.
-    pub fn not_implemented(loc: Loc, what: &str) -> ElabError {
-        ElabError::of(
-            Diagnostic::new(codes::NOT_BUILT_YET, loc, what.to_string())
-                .with_data("what", Data::str(what)),
-        )
-    }
-
     /// LUS2002 with the reason a form takes its type from where it is used.
     pub fn cannot_infer(loc: Loc, reason: &str) -> ElabError {
         ElabError::of(

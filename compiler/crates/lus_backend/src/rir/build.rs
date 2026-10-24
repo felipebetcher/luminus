@@ -555,37 +555,32 @@ impl Builder {
         Ok(())
     }
 
-    /// Makes a function one that C calls under `name`, with these C types.
-    /// That the types are the function's is the verifier's to say.
-    pub fn export(
-        &mut self,
-        name: &str,
-        func: FuncId,
-        params: Vec<CType>,
-        result: Option<CType>,
-    ) -> Result<(), BuildError> {
-        if !is_name(name) {
+    /// Makes a function one that C calls, under the name and with the C
+    /// types of `export`. That the types are the function's is the
+    /// verifier's to say.
+    pub fn export(&mut self, export: Export) -> Result<(), BuildError> {
+        if !is_name(&export.name) {
             return Err(BuildError::BadName {
                 what: "export",
-                name: name.to_string(),
+                name: export.name,
             });
         }
-        if self.program.exports.iter().any(|taken| taken.name == name) {
+        if self
+            .program
+            .exports
+            .iter()
+            .any(|taken| taken.name == export.name)
+        {
             return Err(BuildError::NameTaken {
                 what: "export",
-                name: name.to_string(),
+                name: export.name,
             });
         }
-        self.check_func(func)?;
-        for ctype in params.iter().chain(result.iter()) {
+        self.check_func(export.func)?;
+        for ctype in export.params.iter().chain(export.result.iter()) {
             self.check_ctype(*ctype)?;
         }
-        self.program.exports.push(Export {
-            name: name.to_string(),
-            func,
-            params,
-            result,
-        });
+        self.program.exports.push(export);
         Ok(())
     }
 
