@@ -3502,8 +3502,15 @@ fn field_has_a_cell(ctx: &mut Ctx, expr: ExprId, place: &Place) -> Elab<()> {
 /// no place is LUS2038.
 pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Value)> {
     let loc = ctx.expr_loc(expr);
+    // `.ref` gives a `Ref` of `memory.lus`, which a run has to have
+    // (`lang.md` 2.10 and section 8, LUS1004).
     if !addresses_are_values(ctx) {
-        return Err(ElabError::not_built_yet(loc, "the step `.ref`"));
+        return Err(crate::operator::unknown_builtin(
+            loc,
+            "Ref",
+            "memory",
+            "the step `.ref` gives a `Ref` of the module `memory`",
+        ));
     }
     let is_path = matches!(
         ctx.expr(inner),

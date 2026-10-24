@@ -965,7 +965,7 @@ program. Section 6 lists every limit with what meeting it gives.
 
 | Code | When |
 |---|---|
-| LUS9001 | A form of `lang.md` the compiler does not build yet. Section 6 lists what is left. The elaborator makes it by `ElabError::not_built_yet` and `not_implemented`, the lowering by `LowerError::NotBuilt` |
+| LUS9001 | A form of `lang.md` the compiler does not build yet. Section 6 lists what is left. The elaborator makes it by `ElabError::not_built_yet` |
 | LUS9002 | A limit that decides nothing of the program: a term deeper than 10,000 (`lus_core::error::MAX_DEPTH`), or a definition whose checking evaluates more than 10,000,000 calls; a goal of 3.1 not proved where a limit of what the hole reads cut its reading, which shows no counterexample; a request for a token not answered within the 64 moves of a statement, with the error it would be with no move and a note that says the limit was met; a limit of the kernel (section 3.5), at the definition; in the lowering, types nested more than 256 deep by value |
 | LUS9003 | The compiler found its own data wrong: a malformed term or id; a site of the elaborator that no source reaches; a search whose certificate the checker refused, whose model is no solution, or whose work passed its budget (section 6); a type the checker and the backend lay out apart; an erased binder read where a generic body runs |
 | LUS9005 | A `const` that ran more than 10,000,000 steps, nested more than 2,000 deep on the machine stack (a call not in tail position, an argument, a scrutinee; a tail call does not count), or held more than 2^24 cells and elements (`lus_core::strict`) |
@@ -1030,10 +1030,10 @@ In the lowering: none. A constructor held in memory is laid out as a
 struct of its fields, so an array held in it is in one piece, and a check
 that it is is a fault of the compiler (LUS9003).
 
-Four more sites of the elaborator fire only in a library that lacks a
-declaration `std/` has: `.ref` and a write through an index with no `Ref`,
-a list or array literal with no `List`, and a token cast with no `cast`.
-The passes have the code and raise it nowhere.
+A library that lacks a name a form stands for is LUS1004, not LUS9001:
+`Ref` for `.ref` and a write through an index, `List` for a list or array
+literal, and `cast` for a token found by a proof of its argument (`lang.md`
+8). The passes have the code and raise it nowhere.
 
 ## 7. Tests
 
