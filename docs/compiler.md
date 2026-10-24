@@ -757,6 +757,7 @@ a rule of the language.
 | Steps of one `const` in the kernel, and nesting of its calls | 10,000,000 and 2,000 | `lus_kernel::strict` | LUS9002 |
 | Cells in the kernel's memory | 2^24 | `lus_kernel::memory` | LUS9002 |
 | Formers open at once in a walk of the kernel over a type | 64 | `lus_kernel::formation` | LUS9002; for a field that stores a mask, a reach that does not end is no mention |
+| Instances of definitions read from one call for the orders of atomic instructions | 65,536 | `lus_kernel::order` | LUS9002 |
 
 **What is LUS9001 today.** In the elaborator:
 
