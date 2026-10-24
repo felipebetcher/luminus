@@ -116,7 +116,11 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   comments of `size.rs`), to backend (one module path). §3.6 and §5 on
   LUS6011 hold; §5's count, 120 rows and 20 retired, holds. §3.3 has no
   claim that the value in hand or LUS2038 contradicts.
-  Data fixed its eight in 00966992 (read here).
+  Data fixed its eight in 00966992 (read here). Elab passed the seven of
+  4.2 to data, whose section it is, and checks the 16-field limit itself.
+  Kernel's feed ead9e346 fixes 4.4 and `size.rs`, and carries the kernel
+  side of "a call given values is in hand" (53971074, with lang.md
+  5f192adb); merged here, T2 green on lus_kernel and lus_cli (3662).
 - **Paths into `docs/scratchpad/classes/`** outside it: none. `CLAUDE.md`
   names `docs/scratchpad/<round>/` in general, which stays.
 - **The close candidate** waits for #389's word that the last fix is in.
