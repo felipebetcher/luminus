@@ -70,8 +70,7 @@ fn kernel_says(name: &str, text: &str, names: &[&str], change: Change) -> Vec<(S
             run.definitions()
                 .iter()
                 .map(|defined| defined.global)
-                .filter(|id| name_of(*id) == wanted)
-                .last()
+                .rfind(|id| name_of(*id) == wanted)
                 .unwrap_or_else(|| panic!("no `{wanted}` in the program"))
         };
         let mut store = cx.store().clone();
