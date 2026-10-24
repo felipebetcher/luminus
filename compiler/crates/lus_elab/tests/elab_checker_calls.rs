@@ -642,10 +642,12 @@ fn a_local_function_whose_result_is_const_is_refused() {
 
 #[test]
 fn a_parameter_whose_function_type_has_a_const_result_is_refused() {
-    let errors = own("pub run = function (f: function (n: u64) -> const u64, x: u64) -> u64 {
+    let errors = own(
+        "pub run = function (f: function (n: u64) -> const u64, x: u64) -> u64 {
     f(n = x)
 };
-")
+",
+    )
     .0;
     assert_eq!(errors, vec![CONST_RESULT.to_string()]);
 }

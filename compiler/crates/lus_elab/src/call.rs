@@ -6,6 +6,7 @@
 
 use std::cell::Cell;
 
+use lus_core::check::order::Order;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::error::CoreError;
 use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId};
@@ -258,22 +259,6 @@ fn call(
     Ok((term, result))
 }
 
-/// The orders an atomic instruction admits (`lang.md` 4.10), by the name of
-/// the binder that takes one: a load and the read of a compare and exchange
-/// that found another value release nothing, a store acquires nothing, and
-/// a fence orders something.
-fn admitted(instruction: usize, binder: &str) -> Option<&'static [&'static str]> {
-    const READ: &[&str] = &["Relaxed", "Acquire", "Sequential"];
-    const WRITE: &[&str] = &["Relaxed", "Release", "Sequential"];
-    const FENCE: &[&str] = &["Acquire", "Release", "Sequential"];
-    match (instruction, binder) {
-        (0, "order") | (2, "failure") => Some(READ),
-        (1, "order") => Some(WRITE),
-        (5, "order") => Some(FENCE),
-        _ => None,
-    }
-}
-
 /// LUS4026 for a call of an atomic instruction given an order it does not
 /// admit (`lang.md` 4.10). The order is a key, closed at the call. One that
 /// is still a key of the function the call stands in is judged where that
@@ -303,21 +288,26 @@ fn orders_admitted(
         .telescope(binders.telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    for (binder, value) in list.iter().zip(&matched.values) {
-        let name = ctx.text_of(binder.name);
-        let Some(orders) = admitted(instruction, &name) else {
+    // The table is the one the pass over the core reads, by the place of
+    // the key among the keys of the instruction.
+    let keys = list
+        .iter()
+        .zip(&matched.values)
+        .filter(|(binder, _)| binder.key);
+    for (place, (binder, value)) in keys.enumerate() {
+        let Some(orders) = lus_core::check::order::admitted(instruction, place) else {
             continue;
         };
         let Value::Ctor(ctor, _) = ctx.force(value)? else {
             continue;
         };
-        let Some(decl) = ctx.cx().signature().ctor(ctor) else {
+        let Some(order) = Order::of(ctx.cx().signature().builtins(), ctor) else {
             continue;
         };
-        let order = ctx.text_of(decl.name);
-        if orders.contains(&order.as_str()) {
+        if orders.contains(&order) {
             continue;
         }
+        let name = ctx.text_of(binder.name);
         let instruction = ctx.text_of(
             ctx.cx()
                 .signature()
@@ -325,7 +315,10 @@ fn orders_admitted(
                 .ok_or(CoreError::BadId)?
                 .name,
         );
-        let listed: Vec<String> = orders.iter().map(|one| format!("`.{one}`")).collect();
+        let listed: Vec<String> = orders
+            .iter()
+            .map(|one| format!("`{}`", one.written()))
+            .collect();
         let shown = match listed.split_last() {
             Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
             None => String::new(),
@@ -336,11 +329,12 @@ fn orders_admitted(
                 codes::ORDER_NOT_ADMITTED,
                 loc,
                 format!(
-                    "`{instruction}` takes `{name}` at {shown}, and this call gives `.{order}`"
+                    "`{instruction}` takes `{name}` at {shown}, and this call gives `{}`",
+                    order.written()
                 ),
             )
             .with_data("instruction", Data::str(instruction))
-            .with_data("order", Data::str(format!(".{order}")))
+            .with_data("order", Data::str(order.written()))
             .with_data(
                 "admitted",
                 Data::List(listed.into_iter().map(Data::Str).collect()),

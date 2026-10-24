@@ -321,7 +321,11 @@ pub fn signature_of_class(
             .ast()
             .is_some_and(|ast| under_const(ast, result).is_some())
     {
-        return Err(plain_prefix_error(ctx, result, CONST_RESULT_ON_A_DEFINITION));
+        return Err(plain_prefix_error(
+            ctx,
+            result,
+            CONST_RESULT_ON_A_DEFINITION,
+        ));
     }
     let origin = ctx.origin_of_expr(expr);
     let list = ctx.binders(data.params);
