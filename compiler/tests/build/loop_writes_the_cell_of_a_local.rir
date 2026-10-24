@@ -1,0 +1,69 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the local holds the last write"
+string s1 = "the local lost the last write"
+string s2 = "the cell holds the last write"
+string s3 = "the cell lost the last write"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 9
+    v1 = slot [i64; 1]
+    v2 = const 0
+    v3 = elemaddr inbounds v1, i64, v2
+    store v3, v0
+    v4 = const 0
+    v5 = elemaddr inbounds v1, i64, v4
+    v6 = load v5 : i64
+    v7, v8 = call main_dturns(v6)
+    v9 = const 2
+    v10 = compare eq i64 v7, v9 : Dec
+    switch v10 { Yes => b1, No => b2 }
+b1():
+    v11 = string s0
+    v12 = callsymbol puts(v11)
+    jump b3()
+b2():
+    v13 = string s1
+    v14 = callsymbol puts(v13)
+    jump b3()
+b3():
+    v15 = const 2
+    v16 = compare eq i64 v8, v15 : Dec
+    switch v16 { Yes => b4, No => b5 }
+b4():
+    v17 = string s2
+    v18 = callsymbol puts(v17)
+    jump b6()
+b5():
+    v19 = string s3
+    v20 = callsymbol puts(v19)
+    jump b6()
+b6():
+    return
+}
+
+function main_dturns(v0: i64) -> (i64, i64) total {
+b0(v0: i64):
+    v1 = slot i64
+    store v1, v0
+    v2 = const 0
+    jump b1(v2)
+b1(v3: i64):
+    v4 = const 3
+    v5 = compare ult i64 v3, v4 : Dec
+    switch v5 { Yes => b2, No => b3 }
+b2():
+    store v1, v3
+    v6 = const 1
+    v7 = int addnuw i64 v3, v6
+    jump b1(v7)
+b3():
+    jump b4()
+b4():
+    v8 = load v1 : i64
+    v9 = load v1 : i64
+    return v9, v8
+}
+
+main = main_dmain

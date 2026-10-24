@@ -1,24 +1,34 @@
-// A loop inside an expression that writes the cell of a local from outside
-// it is bound in front of its statement, and the block reads the local after
-// it as the last turn left it (lang.md 2.7, 2.14).
+// A loop whose body writes a local with an address: the write is a write of
+// its cell, so the access to the cell is a state of the loop, and its type
+// says what the cell holds at each turn (lang.md 2.14, "Writes"). After the
+// loop the local and a read through its address both give the last write.
 (Host, puts) = std.effects;
+(Access) = std.memory;
 
-turns = function (a: u64) -> (left: u64, last: u64) {
+turns = function (a: u64) -> (via_name: u64, via_address: u64) {
     x: u64 = a;
-    p = x.ref;
-    left: u64 = loop (i: u64 = 0) { .Yes = i < 3 else { .No { i } }; mut x = i; self(i = i + 1) } ^ 1;
-    last = x;
-    (left, last)
+    at = x.ref;
+    done: (held: 0 u64, access: Access(x.ref, held)) = loop (
+        i: u64 = 0,
+        held: 0 u64 = a,
+        access: Access(x.ref, held),
+    ) {
+        .Yes = i < 3 else { .No { } };
+        mut x = i;
+        self(i = i + 1)
+    };
+    via_address = at.deref;
+    (via_name = x, via_address)
 };
 
 main = function (host: Host) -> (host) {
     inputs: Array(u64, 1) = [9];
-    (left, last) = turns(a = inputs[0]);
-    match left == 2 {
-        .Yes { puts(text = "the loop gave its value"); }
-        .No { puts(text = "the loop gave another value"); }
+    (via_name, via_address) = turns(a = inputs[0]);
+    match via_name == 2 {
+        .Yes { puts(text = "the local holds the last write"); }
+        .No { puts(text = "the local lost the last write"); }
     };
-    match last == 2 {
+    match via_address == 2 {
         .Yes { puts(text = "the cell holds the last write"); }
         .No { puts(text = "the cell lost the last write"); }
     };
