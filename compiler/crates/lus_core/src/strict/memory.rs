@@ -1198,7 +1198,7 @@ impl Run<'_, '_> {
     }
 
     /// `index(at, i)`: the address of the cell, `at_cell(at, i)` itself, and
-    /// the equation, a name.
+    /// the equation, which is `.Refl`: the address is that term.
     fn index(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
         let at = Self::ready(args, 2)?;
         let element = self.count_of(id, Self::ready(args, 3)?)?;
@@ -1220,11 +1220,12 @@ impl Run<'_, '_> {
         let element = Value::Nat(BigUint::from(element));
         let cell = eval::apply(self.cx, head, Args::from(vec![elem, count, at, element]))?;
         self.step()?;
-        Ok(vec![cell, self.symbol()?.1])
+        let same = self.refl(id, args, &cell)?;
+        Ok(vec![cell, same])
     }
 
     /// `slice(at, from, count)`: the address of the range, `at_offset(at,
-    /// from, count)` itself, and the equation, a name.
+    /// from, count)` itself, and the equation, `.Refl` as for `index`.
     fn slice(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
         let at = Self::ready(args, 2)?;
         let from = self.count_of(id, Self::ready(args, 3)?)?;
@@ -1246,7 +1247,17 @@ impl Run<'_, '_> {
         ];
         let piece = eval::apply(self.cx, head, Args::from(parts))?;
         self.step()?;
-        Ok(vec![piece, self.symbol()?.1])
+        let same = self.refl(id, args, &piece)?;
+        Ok(vec![piece, same])
+    }
+
+    /// `.Refl` of the equation that the second field of the result of a call
+    /// of `id` states of the first, `address`. An address the run gives by
+    /// a term is that term, so the proof is no name of the run: a `const`
+    /// that gives it leaves the run with it (`lang.md` 2.15).
+    fn refl(&mut self, id: GlobalId, args: &[Slot], address: &Value) -> Result<Value, Stop> {
+        let ty = self.result_field_type(id, args, std::slice::from_ref(address), 1)?;
+        Ok(eval::refl_of(self.cx, &ty, 0)?.ok_or(CoreError::Malformed)?)
     }
 
     /// `alloc(T)`: a new empty cell, with its access and its `Alloc`. The
