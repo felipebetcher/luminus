@@ -9053,8 +9053,11 @@ definition and every tracked function. After that:
   alignment divides, and the size is rounded up to the largest alignment, as
   the C compiler of the target does. A type with one constructor has no tag;
   `Dec` is one tag; a tuple is its fields in the program, in order. A field
-  held at `0` or `tracked` has no representation, and a field of no size
-  (section 3.3) takes no byte at alignment 1, so it moves no other field. A
+  held at `0` or `tracked` has no representation, and every other field
+  takes the bytes and the alignment of its own layout. A field of no size
+  (section 3.3) takes no byte, at alignment 1 where its layout has it, so
+  it moves no other field; `Array(u64, 0)` has no byte at the alignment of
+  `u64`, as a C array of no element. A
   type of class `0` or `tracked` has no byte, and neither has a type of no
   constructor. A `Ref(T)` is one word whatever `T` is, the address of a
   cell, so a record may hold the address of its own type. An `Array(T, n)`
