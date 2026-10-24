@@ -760,8 +760,6 @@ a rule of the language.
 - a call that is no term, a read through an address, or the address of an
   element, inside an expression that no statement stands in front of. The
   fix is to bind it first;
-- a loop inside an expression that gives back a token, or that changes a
-  local the block reads after;
 - a change to an outer local made in a branch, when the block reads the
   local after; a change inside an expression that a later part of the
   statement reads; a value written inside a block to an outer local that is

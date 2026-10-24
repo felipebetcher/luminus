@@ -37,7 +37,7 @@ use lus_syntax::ast::{LoopData, LoopId, LoopState, Range};
 use lus_syntax::intern::Symbol;
 
 use crate::call::{self, Binders, Call, Matched};
-use crate::ctx::{Ctx, LocalKind, Position, SelfLoopData, Stale, StaleKind};
+use crate::ctx::{Ctx, LocalKind, Position, SelfLoopData};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, infer, value_of_bare_name};
 use crate::function;
@@ -731,74 +731,18 @@ fn loop_term(
     if wraps && crate::block::front_made(ctx, expr, made.ty.clone(), fields) {
         return Ok((made.term, made.ty, true));
     }
-    // A token the loop gives back is a field of the tuple it gives, which
-    // only a statement of its own binds (`lang.md` 4.6).
-    if let Some(token) = given_back.first() {
-        let what = format!(
-            "a loop inside an expression that gives back the token `{}`: bind the loop to a name first",
-            token.text
-        );
-        return Err(ElabError::not_built_yet(ctx.expr_loc(expr), &what));
+    // Nothing else is left to leave. A loop in code that uses a token from
+    // outside is bound in front of its statement (`lang.md` 2.7), and one in
+    // tail position hands its tokens to the path around it, so none gives a
+    // token back here. A loop that does not jump out carries only a local
+    // its body writes whole, which is LUS4023 (`outer_rebinds`); one that
+    // jumps out carries the `1` locals it hands on, which the loop it jumps
+    // to carries too (`lang.md` 2.14).
+    if !given_back.is_empty() || carried.iter().any(|one| !used.contains(&one.sym)) {
+        return Err(ElabError::Core(CoreError::Malformed));
     }
-    // Inside an expression, the statement cannot bind what the loop left
-    // before the rest of it runs: what it changed is not read after it.
-    // A write in a branch of the body leaves no change behind, so each
-    // hidden state stands for one. A loop that jumps out leaves them to the
-    // loop it jumps to, which carries them too.
-    let at = ctx.expr_loc(expr);
-    for one in &carried {
-        // A local the body only uses is no change to leave behind.
-        if used.contains(&one.sym) {
-            continue;
-        }
-        let level = ctx
-            .lookup_local(one.sym)
-            .and_then(|at| ctx.local(at))
-            .map(|local| local.level);
-        let Some(level) = level else {
-            continue;
-        };
-        ctx.note_stale(Stale {
-            local: level,
-            kind: StaleKind::Statement,
-            why: LOOP_INSIDE,
-        });
-        ctx.note_rebind(crate::changes::Rebind {
-            name: one.name,
-            ty: one.ty.clone(),
-            value: one.ty.clone(),
-            branch: Some(crate::changes::Branched {
-                at,
-                why: LOOP_INSIDE,
-            }),
-            local: one.sym,
-            from: None,
-        });
-    }
-    if !wraps {
-        return Ok((made.term, value_ty, false));
-    }
-    // The value is read from the tuple through a hidden local, as a field
-    // is read from any value (`lang.md` 2.4).
-    let origin = ctx.origin_of_expr(expr);
-    let ty = ctx.quote(&made.ty)?;
-    let var = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
-    let name = ctx.no_name();
-    let read = ctx.add(Term::Proj(var, 0, name), origin);
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name: crate::content::HIDDEN,
-        ty,
-        written: Written::None,
-        value: made.term,
-        body: read,
-    });
-    Ok((ctx.add(Term::Let(id), origin), value_ty, false))
+    Ok((made.term, value_ty, false))
 }
-
-/// What a read after a loop inside an expression that changed what it
-/// reads says is not built.
-pub(crate) const LOOP_INSIDE: &str =
-    "a loop inside an expression that changes a local the block reads after";
 
 /// A local from outside a loop that its body changes, which the loop
 /// carries as a hidden state (`lang.md` 2.14 "Writes").
