@@ -126,7 +126,8 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
 - **The close, one candidate, walk the only integrator.** Merged on this
   branch over the trunk a2fb8978: layout 2ff015cc (two LUS9002), data
   38764281 (compiler.md 4; `open_branch` under a key's copy). To come:
-  data 3413d1df on top, backend's `fix-keys` with 2c98af61. Elab's
+  backend's `fix-keys` with 2c98af61. Data's 3413d1df is merged on top
+  of 38764281 (written hypotheses read as index unification reads them). Elab's
   bc51ab12 is merged: LUS4023 (dbde65e4) and the 16-field point, fixed
   (the search reads every field; a type that holds itself or the depth
   limit gives LUS9002), with its row in compiler.md 6. Tests-profile's `checked` profile (42528df)
