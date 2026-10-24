@@ -8,6 +8,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::Origin;
 use lus_core::ids::TermId;
 use lus_core::ids::{Class, GlobalId};
+use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::term::{PiClass, SortClass, Term};
 use lus_core::value::{Env, Value};
@@ -260,7 +261,13 @@ fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -
     let origin = ctx.origin_of_expr(expr);
     // A library with no `List` has no type to give a literal (`lang.md`
     // 2.11 and section 8, LUS1004).
-    if ctx.cx().signature().builtins().list.is_none() {
+    if ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeList)
+        .is_none()
+    {
         return Err(crate::operator::unknown_builtin(
             ctx.expr_loc(expr),
             "List",

@@ -32,6 +32,7 @@ use super::super::{LowerError, NoLayout};
 use super::{Lowering, Tail, Walk, alias_target, alias_target_once, internal, memory};
 use crate::rir::build::Body;
 use crate::rir::{Block, DataId, Datum, End, Lay, Op, Ty};
+use lus_core::library::Known;
 
 impl Lowering<'_> {
     /// Puts the value of a top-level definition that is a value in the
@@ -210,7 +211,7 @@ impl Lowering<'_> {
         let held = match ty {
             Value::Rigid(lus_core::value::Head::Global(former), spine)
                 if decl.kind == GlobalKind::Extern
-                    && Some(*former) == self.cx.signature().builtins().ref_type =>
+                    && Some(*former) == self.cx.signature().builtins().global(Known::MemoryRef) =>
             {
                 match spine.as_slice() {
                     [lus_core::value::Elim::App(args)] if args.len() == 1 => args[0].clone(),

@@ -50,6 +50,7 @@ use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TelescopeId, TypeConId};
 use crate::index_unify::{Indices, Occurs, as_constructor, occurs, unify_indices_at};
 use crate::integer::closed_width_at;
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
@@ -231,12 +232,12 @@ impl Rules for Size<'_> {
         rec: u32,
     ) -> Result<NoSize, CoreError> {
         let builtins = *walk.cx.signature().builtins();
-        if builtins.integer == Some(id) {
+        if builtins.global(Known::MachineInteger) == Some(id) {
             return integer(walk.cx, &whole, id, rec);
         }
         // `Unaligned(T)` is the layout of `T` at alignment 1 (`lang.md`
         // section 5): it has no size when `T` has none.
-        if builtins.unaligned == Some(id)
+        if builtins.global(Known::BytesUnaligned) == Some(id)
             && let [of] = args
         {
             return walk.judge(of.clone(), rec);
@@ -358,7 +359,7 @@ pub fn covers(
     ty: &Value,
     rec: u32,
 ) -> Result<bool, CoreError> {
-    let former = cx.signature().builtins().no_size;
+    let former = cx.signature().builtins().global(Known::PreludeNoSize);
     Ok(matched(cx, levels, depth, former, (hypothesis, ty), rec)?.is_some())
 }
 
@@ -387,7 +388,7 @@ pub fn covered_by(
     (hypothesis, proof): (&Value, &Value),
     ty: &Value,
 ) -> Result<Option<Value>, CoreError> {
-    let former = cx.signature().builtins().no_size;
+    let former = cx.signature().builtins().global(Known::PreludeNoSize);
     let Some((arities, solutions)) = matched(cx, levels, depth, former, (hypothesis, ty), 0)?
     else {
         return Ok(None);
@@ -467,7 +468,12 @@ fn matched(
 /// Whether a type is a hypothesis about sizes: `NoSize(X)`, or a function
 /// type whose result is one, through any number of parameter lists.
 pub fn is_hypothesis(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-    is_fact_of(cx, cx.signature().builtins().no_size, ty, rec)
+    is_fact_of(
+        cx,
+        cx.signature().builtins().global(Known::PreludeNoSize),
+        ty,
+        rec,
+    )
 }
 
 /// Whether a type is a fact of the form of the judgment `former`: `former(X)`,
@@ -588,7 +594,7 @@ fn instance(
 /// The proof of `NoSize(ty)` where the size of `ty` computes to `0`:
 /// `.Refl` (`lang.md` 3.3).
 pub fn by_computation(cx: &Cx, ty: &Value) -> Result<Option<Value>, CoreError> {
-    let Some(no_size) = cx.signature().builtins().no_size else {
+    let Some(no_size) = cx.signature().builtins().global(Known::PreludeNoSize) else {
         return Ok(None);
     };
     let head = crate::eval::global_value(cx, no_size)?;
@@ -1047,7 +1053,7 @@ impl Rules for Parts {
 
     /// A hypothesis in scope settles the type it speaks of.
     fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-        let former = walk.cx.signature().builtins().splits;
+        let former = walk.cx.signature().builtins().global(Known::PreludeSplits);
         let known = walk.rules.known.clone();
         walk.said(former, &known, ty, rec)
     }
@@ -1061,18 +1067,18 @@ impl Rules for Parts {
     ) -> Result<Splits, CoreError> {
         let builtins = *walk.cx.signature().builtins();
         // An access holds what the content of its cell holds.
-        if builtins.access == Some(id) {
+        if builtins.global(Known::MemoryAccess) == Some(id) {
             return match args.first() {
                 Some(held) => walk.judge(held.clone(), rec),
                 None => Ok(Splits::No(NoPart::Unknown)),
             };
         }
         let parted = [
-            builtins.alloc,
-            builtins.stake,
-            builtins.device,
-            builtins.seen,
-            builtins.shell,
+            builtins.global(Known::MemoryAlloc),
+            builtins.global(Known::InvariantStake),
+            builtins.global(Known::DeviceDevice),
+            builtins.global(Known::AtomicSeen),
+            builtins.global(Known::MemoryShell),
         ];
         if parted.contains(&Some(id)) {
             return Ok(Splits::Yes);

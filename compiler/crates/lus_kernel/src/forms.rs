@@ -142,19 +142,31 @@ fn is_whole(kernel: &mut Kernel, depth: Lvl, part: &Value) -> Result<bool, Refus
 
 /// `Ref(ty)`.
 fn ref_to(kernel: &Kernel, ty: Value, at: Origin) -> Result<Value, Refusal> {
-    let id = named(kernel, kernel.signature.builtins().ref_type, at)?;
+    let id = named(
+        kernel,
+        kernel.signature.builtins().global(Known::MemoryRef),
+        at,
+    )?;
     Ok(applied_to(id, vec![ty]))
 }
 
 /// `Access(ty, at, content, part)`.
 fn access_to(kernel: &Kernel, parts: [Value; 4], at: Origin) -> Result<Value, Refusal> {
-    let id = named(kernel, kernel.signature.builtins().access, at)?;
+    let id = named(
+        kernel,
+        kernel.signature.builtins().global(Known::MemoryAccess),
+        at,
+    )?;
     Ok(applied_to(id, parts.to_vec()))
 }
 
 /// `.Uninit`, the content of an empty cell of `ty`.
 fn uninit(kernel: &Kernel, ty: &Value, at: Origin) -> Result<Value, Refusal> {
-    match kernel.signature.builtins().uninit {
+    match kernel
+        .signature
+        .builtins()
+        .ctor(Known::PreludeContentCtorUninit)
+    {
         Some(ctor) => Ok(Value::new(ValueKind::Ctor(ctor, few![ty.clone()]))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
@@ -162,7 +174,11 @@ fn uninit(kernel: &Kernel, ty: &Value, at: Origin) -> Result<Value, Refusal> {
 
 /// `.Init(value)`, the content of a full cell of `ty`.
 fn init(kernel: &Kernel, ty: &Value, value: Value, at: Origin) -> Result<Value, Refusal> {
-    match kernel.signature.builtins().init {
+    match kernel
+        .signature
+        .builtins()
+        .ctor(Known::PreludeContentCtorInit)
+    {
         Some(ctor) => Ok(Value::new(ValueKind::Ctor(ctor, few![ty.clone(), value]))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
@@ -182,11 +198,15 @@ fn held(kernel: &mut Kernel, content: &Value) -> Result<Option<Held>, Refusal> {
     let builtins = *kernel.signature.builtins();
     let normal = whnf(kernel, content)?;
     Ok(match normal.kind() {
-        ValueKind::Ctor(id, _) if Some(*id) == builtins.uninit => Some(Held::Empty),
-        ValueKind::Ctor(id, args) if Some(*id) == builtins.init => match args.as_slice() {
-            [_, value] => Some(Held::Full(value.clone())),
-            _ => None,
-        },
+        ValueKind::Ctor(id, _) if Some(*id) == builtins.ctor(Known::PreludeContentCtorUninit) => {
+            Some(Held::Empty)
+        }
+        ValueKind::Ctor(id, args) if Some(*id) == builtins.ctor(Known::PreludeContentCtorInit) => {
+            match args.as_slice() {
+                [_, value] => Some(Held::Full(value.clone())),
+                _ => None,
+            }
+        }
         _ => None,
     })
 }
@@ -265,7 +285,7 @@ pub(crate) fn part_fraction(
 
 /// The part 1, the whole: `.Whole(0)`.
 pub(crate) fn whole(kernel: &Kernel, at: Origin) -> Result<Value, Refusal> {
-    match kernel.signature.builtins().part_whole {
+    match kernel.signature.builtins().ctor(Known::MemoryPartCtorWhole) {
         Some(whole) => Ok(Value::new(ValueKind::Ctor(
             whole,
             few![Value::new(ValueKind::Nat(BigUint::ZERO))],
@@ -908,7 +928,11 @@ fn cutting(
 ) -> Result<Cutting, Refusal> {
     let taken = match content {
         Some(_) => Taken::Access,
-        None => Taken::Device(named(kernel, kernel.signature.builtins().device, origin)?),
+        None => Taken::Device(named(
+            kernel,
+            kernel.signature.builtins().global(Known::DeviceDevice),
+            origin,
+        )?),
     };
     let Some(record) = record_of(kernel, cx, ty, origin)? else {
         return Err(kernel.refuse(origin, unreadable));
@@ -1065,7 +1089,7 @@ fn fits(
         Piece::Cell(number) => *number,
     };
     let (former, arity) = match cut.taken {
-        Taken::Access => (kernel.signature.builtins().access, 4),
+        Taken::Access => (kernel.signature.builtins().global(Known::MemoryAccess), 4),
         Taken::Device(device) => (Some(device), 3),
     };
     let Some(args) = arguments(kernel, given, former, arity)? else {
@@ -1336,7 +1360,11 @@ fn cut_type(
     let cut = cutting(kernel, cx, taken, Why::Cut, at)?;
     let mut types = Vec::with_capacity(cut.pieces.len() + 1);
     if let Some(content) = content {
-        let shell_id = named(kernel, kernel.signature.builtins().shell, at)?;
+        let shell_id = named(
+            kernel,
+            kernel.signature.builtins().global(Known::MemoryShell),
+            at,
+        )?;
         types.push(applied_to(shell_id, vec![ty, record_at, content, part]));
     }
     for piece in &cut.pieces {
@@ -1599,7 +1627,7 @@ fn field_type(
     expected: Option<&Value>,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    let reference = kernel.signature.builtins().ref_type;
+    let reference = kernel.signature.builtins().global(Known::MemoryRef);
     let record_ty = type_of(kernel, cx, record)?;
     let Some(args) = arguments(kernel, &record_ty, reference, 1)? else {
         return Err(kernel.refuse_at(record, Why::Mismatch));
@@ -1669,7 +1697,11 @@ fn check_cut(
     // converts with none.
     let under = Lvl(cx.depth().0.saturating_add(count(list.len())));
     if let (Some(shell), Some(content)) = (shell, content) {
-        let shell_id = named(kernel, kernel.signature.builtins().shell, at)?;
+        let shell_id = named(
+            kernel,
+            kernel.signature.builtins().global(Known::MemoryShell),
+            at,
+        )?;
         let wanted = applied_to(shell_id, vec![ty, record_at, content, part]);
         let given = binder_type(kernel, &telescope, shell, &[])?;
         if !conv(kernel, under, &given, &wanted)? {
@@ -1752,7 +1784,7 @@ fn mend_device_type(
     first: &[Value],
     at: Origin,
 ) -> Result<Value, Refusal> {
-    let reference = kernel.signature.builtins().ref_type;
+    let reference = kernel.signature.builtins().global(Known::MemoryRef);
     let record_ty = type_of(kernel, &cx.erased(), record)?;
     let Some(pointed) = arguments(kernel, &record_ty, reference, 1)? else {
         return Err(kernel.refuse_at(record, Why::Mismatch));
@@ -1798,7 +1830,7 @@ fn mended(
 
 /// `T` when `fact` is `Splits(T)`.
 pub(crate) fn splits_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<Value>, Refusal> {
-    let splits = kernel.signature.builtins().splits;
+    let splits = kernel.signature.builtins().global(Known::PreludeSplits);
     Ok(arguments(kernel, fact, splits, 1)?.and_then(|args| args.into_iter().next()))
 }
 

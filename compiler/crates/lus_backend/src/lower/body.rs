@@ -2858,7 +2858,7 @@ impl<'a> Lowering<'a> {
             // linker gives its name, a data symbol the program does not
             // define (`lang.md` 2.2 and 5).
             (GlobalKind::Extern, Value::Rigid(Head::Global(former), spine), _)
-                if Some(*former) == self.cx.signature().builtins().ref_type =>
+                if Some(*former) == self.cx.signature().builtins().global(Known::MemoryRef) =>
             {
                 let [lus_core::value::Elim::App(args)] = spine.as_slice() else {
                     return Err(internal(origin, "a `Ref` that is not applied to one type"));
@@ -2968,7 +2968,7 @@ impl<'a> Lowering<'a> {
             // is a value form: a constant offset on a symbol
             // (`lang.md` 2.15 and 5).
             Term::Global(global)
-                if Some(global) == self.cx.signature().builtins().at_cell
+                if Some(global) == self.cx.signature().builtins().global(Known::MemoryAtCell)
                     && lus_core::check::closed::is_static_address(self.cx, term) =>
             {
                 self.static_element(w, args, origin, tail, rec)

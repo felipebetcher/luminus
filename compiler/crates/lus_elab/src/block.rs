@@ -37,6 +37,7 @@ use crate::operator;
 use crate::path::Selector;
 use crate::pattern;
 use lus_core::ids::Lvl;
+use lus_core::library::Known;
 
 /// `{ stmts tail }` against the type its place asks for. The expected type
 /// goes to the tail, or to the `Unit` of a block with no tail.
@@ -1622,7 +1623,7 @@ fn no_value(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<TermId> {
 /// The `Unit` of the prelude and its one constructor. A run whose prelude
 /// declares none has no type for what gives no value (`lang.md` 2.7).
 pub fn unit_of(ctx: &Ctx, at: Loc) -> Elab<(TypeConId, lus_core::ids::CtorId)> {
-    let unit = ctx.cx().signature().builtins().unit;
+    let unit = ctx.cx().signature().builtins().type_con(Known::PreludeUnit);
     let ctor = unit.and_then(|unit| {
         let decl = ctx.cx().signature().type_con(unit)?;
         match decl.ctors.as_slice() {
@@ -1653,7 +1654,7 @@ fn asks_for_a_value(ctx: &mut Ctx, expected: &Value, unit: TypeConId) -> Elab<bo
 
 /// Whether the place asks for no value: its type is `Unit`.
 fn asks_for_no_value(ctx: &mut Ctx, expected: &Value) -> Elab<bool> {
-    let unit = ctx.cx().signature().builtins().unit;
+    let unit = ctx.cx().signature().builtins().type_con(Known::PreludeUnit);
     Ok(match ctx.force(expected)? {
         Value::TypeCon(id, args) => Some(id) == unit && args.is_empty(),
         _ => false,

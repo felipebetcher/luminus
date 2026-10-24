@@ -294,7 +294,7 @@ impl Build<'_> {
     /// The value of `ty` the bytes are: `item` where they are `to_bytes(item)`
     /// at its type, and otherwise the value read off them by the layout.
     fn value_of(&mut self, ty: &Value, bytes: &Value) -> Result<Option<Value>, CoreError> {
-        let to_bytes = self.cx.signature().builtins().to_bytes;
+        let to_bytes = self.cx.signature().builtins().global(Known::BytesToBytes);
         let written = self.force(bytes, Unfolding::Yes)?;
         if let Some((id, [of, item])) = call_of(&written)
             && Some(id) == to_bytes
@@ -431,9 +431,10 @@ impl Build<'_> {
                 Ok(Some(list))
             }
             Laid::Unaligned(inner) => {
-                let Some(of) =
-                    self.declared_args(&forced, self.cx.signature().builtins().unaligned)
-                else {
+                let Some(of) = self.declared_args(
+                    &forced,
+                    self.cx.signature().builtins().global(Known::BytesUnaligned),
+                ) else {
                     return Ok(None);
                 };
                 let [of] = of.as_slice() else {
@@ -829,7 +830,9 @@ impl Build<'_> {
                 [of, left, right] => self.equation((of, left, right)),
                 _ => Ok(None),
             },
-            Value::TypeCon(id, _) if Some(*id) == self.cx.signature().builtins().le => {
+            Value::TypeCon(id, _)
+                if Some(*id) == self.cx.signature().builtins().type_con(Known::PreludeLe) =>
+            {
                 self.prover.arithmetic(self.cx, self.levels, &forced)
             }
             Value::TupleTy(closure, _) => {
@@ -1031,7 +1034,7 @@ impl Build<'_> {
     /// `Eq(to_bytes(item), bytes)`, where the bytes read as `item` and are
     /// `.Uninit` where its layout leaves a byte free: `exact_to_bytes`.
     fn exact(&mut self, left: &Value, right: &Value) -> Result<Option<TermId>, CoreError> {
-        let Some(to_bytes) = self.cx.signature().builtins().to_bytes else {
+        let Some(to_bytes) = self.cx.signature().builtins().global(Known::BytesToBytes) else {
             return Ok(None);
         };
         let folded = self.force(left, Unfolding::No)?;
@@ -1281,7 +1284,7 @@ impl Build<'_> {
 
     /// `Ref(to)`.
     fn ref_of(&mut self, to: &Value) -> Result<Value, CoreError> {
-        let Some(id) = self.cx.signature().builtins().ref_type else {
+        let Some(id) = self.cx.signature().builtins().global(Known::MemoryRef) else {
             return Err(CoreError::BadId);
         };
         self.global(id, vec![to.clone()])
@@ -1341,7 +1344,7 @@ fn array_of(cx: &Cx, forced: &Value) -> Option<(Value, Value)> {
     let Value::Rigid(Head::Global(found), spine) = forced else {
         return None;
     };
-    if Some(*found) != cx.signature().builtins().array {
+    if Some(*found) != cx.signature().builtins().global(Known::PreludeArray) {
         return None;
     }
     match spine.as_slice() {

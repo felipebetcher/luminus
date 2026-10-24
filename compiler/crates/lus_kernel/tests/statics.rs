@@ -8,6 +8,7 @@
 //! `memory.static` in a body.
 
 use lus_core::ids::{GlobalId, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::signature::{Signature, StaticCell};
 use lus_core::store::TermStore;
 use lus_core::term::Term;
@@ -373,7 +374,7 @@ fn element_address(store: &TermStore, signature: &Signature, term: TermId) -> Op
     let node = store.term(term)?;
     if let Term::App(head, _) = node
         && let Some(Term::Global(called)) = store.term(head)
-        && Some(called) == signature.builtins().at_cell
+        && Some(called) == signature.builtins().global(Known::MemoryAtCell)
     {
         return Some(term);
     }

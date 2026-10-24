@@ -269,14 +269,18 @@ fn arguments(
 
 /// `Ref(ty)`, the type of the address of a cell of `ty`.
 pub fn ref_of(cx: &Cx, ty: Value, rec: u32) -> Result<Value, CoreError> {
-    let former = cx.signature().builtins().ref_type.ok_or(CoreError::BadId)?;
+    let former = cx
+        .signature()
+        .builtins()
+        .global(Known::MemoryRef)
+        .ok_or(CoreError::BadId)?;
     applied(cx, former, vec![ty], rec)
 }
 
 /// What an address of this type points to: `T` for a `Ref(T)`, and `None`
 /// for any other type.
 pub fn pointee(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
-    let Some(former) = cx.signature().builtins().ref_type else {
+    let Some(former) = cx.signature().builtins().global(Known::MemoryRef) else {
         return Ok(None);
     };
     Ok(arguments(cx, ty, former, 1, rec)?.and_then(|args| args.first().cloned()))
@@ -768,7 +772,7 @@ impl At<'_> {
                 let of = match &items {
                     Value::Ctor(id, args)
                         if Some(*id) == builtins.ctor(Known::PreludeListCtorCons)
-                            || Some(*id) == builtins.nil =>
+                            || Some(*id) == builtins.ctor(Known::PreludeListCtorNil) =>
                     {
                         args.first().cloned()
                     }
@@ -1266,7 +1270,7 @@ impl At<'_> {
     /// The type of the cell, the address and the part of a `Device`, or
     /// `None` for any other type.
     fn device(&mut self, ty: &Value) -> Result<Option<(Value, Value, Value)>, CoreError> {
-        let Some(device) = self.cx.signature().builtins().device else {
+        let Some(device) = self.cx.signature().builtins().global(Known::DeviceDevice) else {
             return Ok(None);
         };
         let Some(args) = arguments(self.cx, ty, device, 3, self.rec)? else {

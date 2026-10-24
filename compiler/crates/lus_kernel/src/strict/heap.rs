@@ -43,7 +43,7 @@ impl Machine<'_, '_, '_> {
             (Known::MemoryFree, Call::Free),
             (Known::MemoryFreeArray, Call::FreeArray),
         ];
-        if signature.builtins().resize_array == Some(id) {
+        if signature.builtins().global(Known::MemoryResizeArray) == Some(id) {
             return Some(Call::Resize);
         }
         table
