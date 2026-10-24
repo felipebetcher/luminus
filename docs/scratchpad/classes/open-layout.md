@@ -38,35 +38,40 @@ why. L<n> is an entry of `findings.md` as of 12e2a18.
 - Equality goals by pairs of leaves: already model-based (8721d56f); every
   pair asked is proved, nothing to change.
 
-## Paused, in progress
+## In progress
 
-All on `classes-atkt1t-tfmz4j` at the merges d57b7dde and 8d99b913, both
-`wip`. Neither branch finished its tests (T2 over lus_elab, lus_core and
-lus_cli). Resume by running T2 on the branch, then fixing what fails.
+Resumed 2026-10-24 on `classes-atkt1t-tfmz4j` (also pushed as
+`classes-atkt1t-tfmz4j-wx2kn0`), with the trunk and `classes-y7xtmu`
+merged in. The build tests need clang 21: `apt.llvm.org`
+llvm-toolchain-noble-21, then `LUS_CLANG=/usr/bin/clang-21`.
 
-- L1143a, a cut of a range whose base is an `at_offset`: ba9ff808 (moves.rs
-  mends a range of a range before cutting it again) and f78e971c (std
-  `apart_ranges` loses `mend_whole`; the checker writes the three mends).
-  Untested. Next: T2, then the record here.
-- L148b, a count spelled another way than the cut leaves it: d6c28075. The
-  LUS4018 shows both counts and says they compare by computation (lang.md
-  3.2). It touches tokens.rs; check it against backend's work there
-  (`rivals`, `ask`, `another_part`, `everything`, `unused_of`) before it
-  lands.
-- L1123d, a read over a write at another index: 7590f164. `Not(Eq(i, j))`
-  in scope is now read, so the read no longer splits on a side the
-  hypothesis excludes, and a cell not known full is LUS4005, not LUS4008.
-- left.md:47, the LUS4005 of a split read naming an excluded side: 26045368
-  is half done. `full` in memory.rs names where the steps of the contents
-  stop; its new test and two snapshots were never run. Next: finish the
-  error part of `full`, run the test, check the snapshots read right.
+- L1143a, a cut of a range whose base is an `at_offset`: ba9ff808 and
+  f78e971c, merged at d57b7dde. T2 below.
+- L148b, a count spelled another way than the cut leaves it: d6c28075.
+  Its tokens.rs merges with backend's `fix-rivals` with no conflict
+  (`git merge-tree`, 2026-10-24).
+- L1123d, a read over a write at another index: 7590f164.
+- left.md:47, the LUS4005 of a split read: 26045368 and 1ac9c954. The
+  steps of the contents record why the first read they could not take
+  stopped (`Normal::blocked` in lus_decide contents.rs, agreed with
+  elab): the array has no head a step reads, or the step at its head asks
+  a condition 3.1 did not prove. The error names the array, or the lemma
+  and its condition (`Lt(nat(i), length(items))` for an `append`), and no
+  case the length excludes. Five snapshots read and blessed.
+- left.md:20 and :21 are no forms of the language. By the grammar of 2.1 a
+  write target is `name step*`, and a mark is written on a declared type,
+  which a binding has only on a name. Both sites are now LUS9003, a tree
+  the parser does not build, and leave the LUS9001 list of compiler.md.
+  On the way: `mut x.ref = e;` had the plain syntax error, where the table
+  of 2.1 gives "`.ref` is no step of a write: a write goes to a place". It
+  has it now, with a rule test and the fixture `write_to_an_address`.
 - The `Valid` walk (valid.rs) found two gaps against 3.5, not started: an
   array of a non-zero count of zero-size cells must not be whole
   (`Valid(Array(Unit, 2), [])` answers yes), and several constructors with
   no tag hold no value (it answers "not known"). Only the message of
   `holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes` is
   wrong today; the program is refused either way.
-- Then feed elab (#239) with the branch, the commits and the crates run.
+- Then merge the feed of messages (#395) and feed elab (#393).
 
 ## Handed on
 
