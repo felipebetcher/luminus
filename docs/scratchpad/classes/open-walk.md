@@ -78,14 +78,14 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   `a_mark_the_type_cannot_have` (LUS2018) and
   `too_few_fields_for_a_tuple_pattern` (LUS2008). Branches out of order have
   none. 2b3a5fc2 on `walk-d86`, T1 green; T2 with the next batch.
-- **left.md:80**, the step-17 refusals. Neither had a test. `drop` of `arc`
-  with no `.Acquire` fence: `check/fail/an_arc_dropped_with_no_fence_at_acquire`,
-  LUS4018 at `claim`, since the `Out` stays `Pending`. "A `Stake` moved by a
+- **left.md:80**, the step-17 refusals. Backend closed it first (3b8bb71b,
+  `a_last_handle_with_no_fence_ends_the_invariant_and_not_the_cell`), so my
+  copy of `arc.lus` for the same refusal went. "A `Stake` moved by a
   `.Relaxed` write refused" is stale against lang.md 4.10 (8678-8681), which
-  says `.Relaxed` moves what is objective, a `Stake` among it; the checker
-  accepts it. The refusal of 4.10 is of an `Access`:
+  lets `.Relaxed` move what is objective, a `Stake` among it. What 4.10
+  refuses is an `Access` moved so:
   `holes/fail/an_access_released_with_no_fence_is_not_objective`, LUS3007 at
-  `released_objective`. 0e7a29ea.
+  `released_objective` (0e7a29ea).
 - **left.md:62**, the stale comments of `zonk.rs` and `elab.rs` (2b3a5fc2);
   the one of `elab_fail.rs` goes with the empty lists below.
 
