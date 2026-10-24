@@ -862,7 +862,7 @@ impl Walk<'_> {
         let lookup = |level: Lvl| self.type_of(level);
         let seen = Locals::Lookup(self.level(), &lookup);
         let word = match crate::layout::laid(cx, seen, &whole)? {
-            Some(crate::layout::Laid::OneWord(_, full, _)) => Some(full),
+            Some(crate::layout::Laid::OneWord(_, full, _, _)) => Some(full),
             Some(crate::layout::Laid::Tagged(..)) => None,
             _ => return self.open(whole),
         };
