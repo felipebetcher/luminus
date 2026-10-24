@@ -4414,6 +4414,10 @@ definition is what is compiled once per choice. Each stands on the first
 binders a definition at the top level or a declared function opens, or on its
 result. On a lambda or a local function, or on a function a definition gives
 back, it is an error (LUS2018): such a function is written at the top level.
+The function the checker makes of a body whose measure it infers (sections
+2.8 and 2.14) is that definition again: the body is its call, given every
+binder of the definition unchanged, and each of its own calls passes them on
+unchanged (LUS6004), so it chooses what the definition chose.
 A result `const U` is written only on the type of such a definition, since a
 function value is never run by the checker: on any other function type it is
 LUS2018 where it is written. A function type with a key or a `Type` or family
