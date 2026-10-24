@@ -194,6 +194,25 @@ impl Builder {
 
     /// Declares a variant type and gives back its id.
     pub fn variant(&mut self, name: &str, ctors: Vec<CtorDef>) -> Result<VariantId, BuildError> {
+        self.declare_variant(name, ctors, false)
+    }
+
+    /// Declares a variant with no tag, a layout of memory alone
+    /// ([`VariantDef::untagged`]), and gives back its id.
+    pub fn untagged_variant(
+        &mut self,
+        name: &str,
+        ctors: Vec<CtorDef>,
+    ) -> Result<VariantId, BuildError> {
+        self.declare_variant(name, ctors, true)
+    }
+
+    fn declare_variant(
+        &mut self,
+        name: &str,
+        ctors: Vec<CtorDef>,
+        untagged: bool,
+    ) -> Result<VariantId, BuildError> {
         self.claim_type(name, "variant")?;
         if ctors.len() < 2 {
             return Err(BuildError::TooFewCtors {
@@ -224,6 +243,7 @@ impl Builder {
         self.program.variants.push(VariantDef {
             name: name.to_string(),
             ctors,
+            untagged,
         });
         Ok(id)
     }

@@ -647,8 +647,9 @@ enum Scalar {
 /// It runs for a type of two words or less alone, and that bounds the walk:
 /// a part of size 0 is left out, so a struct of sixteen bytes holds sixteen
 /// scalars at most outside a variant, and the tag is a word, so such a type
-/// holds at most one variant with a field, whose constructors hold eight
-/// bytes each.
+/// holds at most one variant with a field and a tag, whose constructors hold
+/// eight bytes each. A constructor of a variant with no tag holds no more
+/// bytes than the type.
 fn scalar_parts(
     program: &Program,
     layouts: &Layouts,
@@ -711,7 +712,7 @@ fn scalar_parts(
 
 /// The tag of a variant and then the fields of each of its constructors, each
 /// with the byte it sits at and whether it is of the constructor C keeps the
-/// union as.
+/// union as. A variant with no tag is the fields alone.
 fn variant_parts(
     program: &Program,
     layouts: &Layouts,
@@ -729,10 +730,14 @@ fn variant_parts(
     if layout.niche.is_some() {
         return Ok(vec![Scalar::Leaf(Ty::Ptr, base, kept)]);
     }
-    let mut found = vec![Scalar::Tag(
-        base.checked_add(layout.tag_offset).ok_or_else(past)?,
-        kept,
-    )];
+    // One with no tag is its union alone (`lang.md` 5).
+    let mut found = Vec::new();
+    if !layout.untagged {
+        found.push(Scalar::Tag(
+            base.checked_add(layout.tag_offset).ok_or_else(past)?,
+            kept,
+        ));
+    }
     // The member a C union is kept as: the largest alignment, then the
     // largest size, and the first of those that are alike. A constructor
     // that holds nothing is no member of the union.
@@ -924,6 +929,7 @@ mod tests {
             VariantDef {
                 name: "Dec".to_string(),
                 ctors: vec![bare("yes"), bare("no")],
+                untagged: false,
             },
             VariantDef {
                 name: "OptionI64".to_string(),
@@ -934,6 +940,7 @@ mod tests {
                     },
                     bare("none"),
                 ],
+                untagged: false,
             },
             VariantDef {
                 name: "Either".to_string(),
@@ -947,6 +954,7 @@ mod tests {
                         fields: vec![Ty::Ptr],
                     },
                 ],
+                untagged: false,
             },
             VariantDef {
                 name: "Swapped".to_string(),
@@ -960,6 +968,7 @@ mod tests {
                         fields: vec![Ty::I64],
                     },
                 ],
+                untagged: false,
             },
         ];
         program.layouts = vec![
@@ -1381,6 +1390,7 @@ mod tests {
             VariantDef {
                 name: "Narrower".to_string(),
                 ctors: vec![ctor("small", vec![Ty::I8]), ctor("half", vec![Ty::I32])],
+                untagged: false,
             },
             VariantDef {
                 name: "Packed".to_string(),
@@ -1388,6 +1398,7 @@ mod tests {
                     ctor("pair", vec![Ty::I8, Ty::I32]),
                     ctor("short", vec![Ty::I16]),
                 ],
+                untagged: false,
             },
         ];
         let ctype = match program.layouts.iter().position(|def| def.name == name) {

@@ -685,6 +685,36 @@ fn a_niche_is_written_niche_and_nothing_else_is() {
 }
 
 #[test]
+fn a_variant_with_no_tag_is_written_untagged_and_reads_back() {
+    // No shape tells a variant with no tag, so the word is what makes one,
+    // and one is no niche whatever its shape. A variant may be called
+    // `untagged`.
+    let text = "variant untagged Pick { wide(i64, i64); narrow(i32); }
+variant untagged Link { next(ptr); end; }
+variant untagged untagged { a(i64); b(i8); }
+variant niche OptionPtr { some(ptr); none; }
+";
+    let program = parse_program(text).expect("the program reads");
+    let marks: Vec<(bool, Option<u32>)> = program
+        .variants
+        .iter()
+        .map(|def| (def.untagged, def.niche()))
+        .collect();
+    assert_eq!(
+        marks,
+        vec![(true, None), (true, None), (true, None), (false, Some(0))]
+    );
+    assert_eq!(
+        program.variants.get(2).map(|def| def.name.as_str()),
+        Some("untagged")
+    );
+    assert_eq!(print_program(&program), text);
+    let found = only_error("variant niche untagged Link { next(ptr); end; }\n");
+    // The two words do not go together: `untagged` is then the name.
+    assert!(found.starts_with("1:24:"), "{found}");
+}
+
+#[test]
 fn an_array_is_a_place_and_never_a_type() {
     let found =
         parse_program("function f(v0: [i64; 2]) -> () {\nb0(v0: [i64; 2]):\n    return\n}\n")

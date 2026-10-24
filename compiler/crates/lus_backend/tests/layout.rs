@@ -947,3 +947,44 @@ data d1: [ptr; 6] = {
         );
     }
 }
+
+#[test]
+fn a_variant_with_no_tag_is_its_largest_constructor_at_offset_zero() {
+    // `lang.md` 5: each constructor's fields are a struct at offset 0, the
+    // size is the largest of theirs, rounded up to the largest alignment.
+    let program = read(
+        "variant untagged Pick { wide(i64, i64); narrow(i32); }
+variant untagged Odd { bytes(i8, i8, i8); half(i16); }
+data d0: Pick = { Pick.narrow(i32 7) }
+data d1: Pick = { Pick.wide(3, 4) }
+",
+    );
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let found = layouts(&program, target);
+        let pick = variant_layout(&program, &found, "Pick");
+        assert!(pick.untagged);
+        assert_eq!(pick.niche, None);
+        assert_eq!(pick.payload_offset, 0);
+        assert_eq!(pick.size_align(), SizeAlign::new(16, 8));
+        assert_eq!(
+            pick.ctor(0).map(|wide| wide.offsets.clone()),
+            Some(vec![0, 8])
+        );
+        assert_eq!(
+            pick.ctor(1).map(|narrow| narrow.offsets.clone()),
+            Some(vec![0])
+        );
+        // Three bytes are rounded up to the alignment of the half word.
+        let odd = variant_layout(&program, &found, "Odd");
+        assert_eq!(odd.size_align(), SizeAlign::new(4, 2));
+        // A constant writes the fields of its constructor and no tag.
+        assert_eq!(
+            found.data_scalars(&program, &program.data[0]),
+            Some(vec![(0, Scalar::Int(Ty::I32, 7))])
+        );
+        assert_eq!(
+            found.data_scalars(&program, &program.data[1]),
+            Some(vec![(0, Scalar::Word(3)), (8, Scalar::Word(4))])
+        );
+    }
+}

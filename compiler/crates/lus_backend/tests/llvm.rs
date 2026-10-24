@@ -1117,6 +1117,7 @@ fn decision() -> VariantDef {
                 fields: Vec::new(),
             },
         ],
+        untagged: false,
     }
 }
 
@@ -1138,6 +1139,7 @@ fn a_variant_of_fewer_than_two_constructors_is_broken() {
             name: "only".to_string(),
             fields: Vec::new(),
         }],
+        untagged: false,
     });
     let where_ = broken_place(&program);
     assert!(where_.contains("One"), "{where_}");
@@ -1157,6 +1159,7 @@ fn option() -> VariantDef {
                 fields: Vec::new(),
             },
         ],
+        untagged: false,
     }
 }
 

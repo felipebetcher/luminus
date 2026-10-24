@@ -27,7 +27,9 @@
 //! may share a block, and a block is copied only into a cell. A type of
 //! several constructors that holds one is held whole: its block holds the
 //! tag and the fields as its variant in memory lays them out, and a field
-//! is read from the block, a held array where it lies.
+//! is read from the block, a held array where it lies. So is one that needs
+//! no tag, whose block holds the fields of its constructor at offset 0 and
+//! nothing else: no byte tells the constructor, which only an index does.
 //!
 //! **Erased memory.** A content and a fact have class `0`, so no runtime
 //! position holds one, and they lower to nothing.
@@ -1211,8 +1213,9 @@ pub(in crate::lower) struct HeldParts {
     pub(in crate::lower) lay: Lay,
     /// That variant.
     pub(in crate::lower) memory: VariantId,
-    /// The variant of its tag, which a load at the start of the block reads.
-    pub(in crate::lower) tag: VariantId,
+    /// The variant of its tag, which a load at the start of the block
+    /// reads, or `None` for a type that needs no tag: its block holds none.
+    pub(in crate::lower) tag: Option<VariantId>,
     /// Where each leaf of the value of each constructor sits in the block,
     /// in bytes from its start, its scalar, and the layout of the held array
     /// or type it is the address of.

@@ -8994,7 +8994,8 @@ definition and every tracked function. After that:
   struct of their own at offset 0, and its size is the largest of their
   sizes, rounded up to the largest of their alignments. An index is erased,
   so the layout is the same at every index, and `size` of the type is a
-  closed number wherever its other parameters are;
+  closed number wherever its other parameters are. A value of it in the
+  program is held whole, as its bytes (below);
 - a some-type is a tuple type in the core, which has no form of its own for
   it: it is told by its last field, `self` (section 2.13). The parameters
   left out are erased, so a value of `Vec(T = u64)` has the layout of a
@@ -9121,7 +9122,14 @@ definition and every tracked function. After that:
   constructors holds one is held whole the same way: its value is the
   address of a block that holds its tag and its fields as its layout says. A
   `match` on it loads the tag from the start of the block, and a field is
-  read from the block, a held array where it lies. A record whose fields
+  read from the block, a held array where it lies. A type of several
+  constructors that needs no tag is held whole too, whatever its fields: no
+  byte of it tells its constructor, so a value of it moves as its bytes
+  alone, where it is stored, copied, passed or given back. Its block holds
+  the fields of its constructor at offset 0 and no tag. A constructor value
+  makes a new slot and stores its fields there, and a `match`, which takes
+  the value apart only where its indices leave one constructor (rule 5 of
+  1.3), reads the fields of that one from the block. A record whose fields
   together have more than 4096 leaves is held whole too: its value is the
   address of a block laid out as its struct, the record value makes it by a
   store of each field at its offset, and a field is read at its offset. A

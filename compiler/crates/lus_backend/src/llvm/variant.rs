@@ -484,6 +484,7 @@ mod tests {
                     fields: vec![Ty::Byte, Ty::I8],
                 },
             ],
+            untagged: false,
         }];
         let slots = slots_of(&program, VariantId::new(0)).expect("the slots");
         assert_eq!(slots.scalar_types(), vec![WORD, OCTET, WORD, BYTE]);
@@ -509,16 +510,19 @@ mod tests {
             VariantDef {
                 name: "Dec".to_string(),
                 ctors: vec![ctor("yes", vec![]), ctor("no", vec![])],
+                untagged: false,
             },
             // 1: an option of a word.
             VariantDef {
                 name: "OptionI64".to_string(),
                 ctors: vec![ctor("some", vec![Ty::I64]), ctor("none", vec![])],
+                untagged: false,
             },
             // 2: two constructors of two types.
             VariantDef {
                 name: "Either".to_string(),
                 ctors: vec![ctor("a", vec![Ty::I64]), ctor("b", vec![Ty::Ptr])],
+                untagged: false,
             },
             // 3: three constructors.
             VariantDef {
@@ -528,6 +532,7 @@ mod tests {
                     ctor("two", vec![Ty::Ptr, Ty::I64]),
                     ctor("none", vec![]),
                 ],
+                untagged: false,
             },
             // 4: a constructor with two fields of one type.
             VariantDef {
@@ -536,6 +541,7 @@ mod tests {
                     ctor("both", vec![Ty::I64, Ty::I64]),
                     ctor("neither", vec![]),
                 ],
+                untagged: false,
             },
             // 5: a field that is itself a variant.
             VariantDef {
@@ -544,11 +550,13 @@ mod tests {
                     ctor("outer", vec![Ty::Variant(VariantId::new(1))]),
                     ctor("nothing", vec![]),
                 ],
+                untagged: false,
             },
             // 6: a variant of code addresses.
             VariantDef {
                 name: "Fun".to_string(),
                 ctors: vec![ctor("here", vec![Ty::Code]), ctor("away", vec![Ty::Ptr])],
+                untagged: false,
             },
         ];
         program
@@ -640,6 +648,7 @@ mod tests {
                     ctor("on", vec![Ty::Variant(VariantId::new(0))]),
                     ctor("off", vec![]),
                 ],
+                untagged: false,
             },
             VariantDef {
                 name: "There".to_string(),
@@ -647,6 +656,7 @@ mod tests {
                     ctor("on", vec![Ty::Variant(VariantId::new(2))]),
                     ctor("off", vec![]),
                 ],
+                untagged: false,
             },
             VariantDef {
                 name: "Back".to_string(),
@@ -654,6 +664,7 @@ mod tests {
                     ctor("on", vec![Ty::Variant(VariantId::new(1))]),
                     ctor("off", vec![]),
                 ],
+                untagged: false,
             },
         ];
         for index in [0, 1, 2] {
@@ -674,12 +685,14 @@ mod tests {
         program.variants.push(VariantDef {
             name: "L0".to_string(),
             ctors: vec![ctor("some", vec![Ty::I64]), ctor("none", vec![])],
+            untagged: false,
         });
         for level in 1..levels {
             let below = Ty::Variant(VariantId::new(level - 1));
             program.variants.push(VariantDef {
                 name: format!("L{level}"),
                 ctors: vec![ctor("both", vec![below, below]), ctor("neither", vec![])],
+                untagged: false,
             });
         }
         program
@@ -712,12 +725,14 @@ mod tests {
         program.variants.push(VariantDef {
             name: "L0".to_string(),
             ctors: vec![ctor("some", vec![Ty::I64]), ctor("none", vec![])],
+            untagged: false,
         });
         for level in 1..200u32 {
             let below = Ty::Variant(VariantId::new(level - 1));
             program.variants.push(VariantDef {
                 name: format!("L{level}"),
                 ctors: vec![ctor("one", vec![below]), ctor("none", vec![])],
+                untagged: false,
             });
         }
         let found = slots_of(&program, VariantId::new(199));
@@ -739,6 +754,7 @@ mod tests {
                     ctor("down", vec![Ty::Variant(VariantId::new(1))]),
                     ctor("no", vec![]),
                 ],
+                untagged: false,
             },
             VariantDef {
                 name: "Loop".to_string(),
@@ -746,6 +762,7 @@ mod tests {
                     ctor("on", vec![Ty::Variant(VariantId::new(1))]),
                     ctor("off", vec![]),
                 ],
+                untagged: false,
             },
         ];
         let found = slots_of(&program, VariantId::new(0));

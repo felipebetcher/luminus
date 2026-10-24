@@ -11,7 +11,7 @@
 //! item     ::= variant | layout | symbol | declared | string | data | function
 //!            | export | main
 //!
-//! variant  ::= "variant" [ "niche" ] NAME "{" (ctor ";")* "}"
+//! variant  ::= "variant" [ "niche" | "untagged" ] NAME "{" (ctor ";")* "}"
 //!                                                     two constructors or more
 //! ctor     ::= NAME [ "(" [ ty {"," ty} ] ")" ]
 //! layout   ::= "layout" NAME "=" "struct" "{" [ lay {"," lay} ] "}"
@@ -167,7 +167,9 @@
 //! - `deref 0` says nothing, and the printer leaves it out;
 //! - `niche` is written exactly on a variant of two constructors, one of which
 //!   holds one `ptr` and the other nothing: the shape decides the layout, and
-//!   the word says it where a reader sees it.
+//!   the word says it where a reader sees it;
+//! - `untagged` is written on a variant with no tag, which is a layout of
+//!   memory alone: no shape tells it, so the word is what makes it one.
 //!
 //! A name may be used before it is defined, so a function may call one written
 //! later. A `LayoutId` names a struct and nothing else: a `lay` that is a type
@@ -728,6 +730,8 @@ struct RawVariant {
     name: Named,
     /// Where `niche` is written, when it is.
     niche: Option<Pos>,
+    /// `untagged` is written.
+    untagged: bool,
     ctors: Vec<RawCtor>,
 }
 
@@ -1134,22 +1138,29 @@ fn push_item<T>(into: &mut Vec<T>, item: Result<T, TextError>) -> Result<(), Tex
     Ok(())
 }
 
-/// `variant niche NAME { ctor; ctor; }`, where `niche` may be left out.
+/// `variant niche NAME { ctor; ctor; }`, where `niche` may be left out or be
+/// `untagged`.
 fn read_variant(line: &mut Line) -> Result<RawVariant, TextError> {
-    // `niche` is the word only when a name follows it: a variant may be
-    // called `niche` itself.
+    // `niche` and `untagged` are the word only when a name follows: a
+    // variant may be called so itself.
     let pos = line.pos();
-    let marked = matches!(line.peek(), Some(Tok::Word(word)) if word == "niche")
-        && matches!(
-            line.tokens.get(line.at + 1).map(|token| &token.tok),
-            Some(Tok::Word(_))
-        );
-    let niche = if marked {
+    let marked = |line: &Line, mark: &str| {
+        matches!(line.peek(), Some(Tok::Word(word)) if word == mark)
+            && matches!(
+                line.tokens.get(line.at + 1).map(|token| &token.tok),
+                Some(Tok::Word(_))
+            )
+    };
+    let niche = if marked(line, "niche") {
         line.at += 1;
         Some(pos)
     } else {
         None
     };
+    let untagged = niche.is_none() && marked(line, "untagged");
+    if untagged {
+        line.at += 1;
+    }
     let name = line.named()?;
     line.punct("{")?;
     let mut ctors = Vec::new();
@@ -1163,7 +1174,12 @@ fn read_variant(line: &mut Line) -> Result<RawVariant, TextError> {
         ctors.push(RawCtor { name: ctor, fields });
     }
     line.nothing_more("a variant")?;
-    Ok(RawVariant { name, niche, ctors })
+    Ok(RawVariant {
+        name,
+        niche,
+        untagged,
+        ctors,
+    })
 }
 
 /// `layout NAME = struct { lay, lay }`
@@ -2386,6 +2402,7 @@ fn resolve_variants(raw: &RawProgram, names: &Names, program: &mut Program, erro
         let def = VariantDef {
             name: item.name.name.clone(),
             ctors,
+            untagged: item.untagged,
         };
         // A constructor whose field did not resolve has been reported, and
         // the shape is not worth a second word then.

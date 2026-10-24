@@ -542,6 +542,7 @@ const HELD: &[&str] = &[
     "held_constant",
     "held_thread",
     "held_thread_state",
+    "held_tagless",
     "held_variant",
 ];
 

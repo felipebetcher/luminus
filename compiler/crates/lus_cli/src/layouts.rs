@@ -6,7 +6,7 @@
 //! and which constructor of one word holds the address.
 
 use lus_backend::layout::{Layouts, VariantLayout};
-use lus_backend::rir::{Lay, Program, Ty, VariantId};
+use lus_backend::rir::{Lay, Program, Ty, VariantDef, VariantId};
 use lus_core::check::CheckInfo;
 use lus_core::ids::TermId;
 use lus_core::nat::BigUint;
@@ -132,21 +132,40 @@ fn variant(laid: &Laid, id: VariantId, program: &Program, layouts: &Layouts) -> 
         }
         Laid::Tagged(records, start, _) => {
             found.niche.is_none()
+                && !found.untagged
                 && *start == BigUint::from(found.payload_offset)
-                && records.len() == def.ctors.len()
-                && records
-                    .iter()
-                    .zip(&def.ctors)
-                    .enumerate()
-                    .all(|(number, (record, ctor))| {
-                        let mut ours = Vec::new();
-                        leaves(record, &BigUint::ZERO, &mut ours);
-                        let theirs = payload(found, number, &ctor.fields);
-                        theirs.is_some_and(|theirs| same_leaves(&ours, &theirs, program, layouts))
-                    })
+                && same_records(records, found, def, program, layouts)
+        }
+        // With no tag every constructor starts at 0.
+        Laid::Untagged(records, _) => {
+            found.untagged
+                && found.payload_offset == 0
+                && same_records(records, found, def, program, layouts)
         }
         _ => false,
     }
+}
+
+/// Whether the kernel's constructors of a type of several constructors and
+/// the backend's lay their leaves out alike, from the start of the payload.
+fn same_records(
+    records: &[Laid],
+    found: &VariantLayout,
+    def: &VariantDef,
+    program: &Program,
+    layouts: &Layouts,
+) -> bool {
+    records.len() == def.ctors.len()
+        && records
+            .iter()
+            .zip(&def.ctors)
+            .enumerate()
+            .all(|(number, (record, ctor))| {
+                let mut ours = Vec::new();
+                leaves(record, &BigUint::ZERO, &mut ours);
+                let theirs = payload(found, number, &ctor.fields);
+                theirs.is_some_and(|theirs| same_leaves(&ours, &theirs, program, layouts))
+            })
 }
 
 /// The leaves of one constructor of a variant, each with its offset from
@@ -282,6 +301,43 @@ mod tests {
         };
         assert!(agree(&one_word(1), &word, &program, &layouts));
         assert!(!agree(&one_word(0), &word, &program, &layouts));
+    }
+
+    #[test]
+    fn a_layout_with_no_tag_agrees_and_one_read_with_a_tag_does_not() {
+        let mut b = Builder::new();
+        let ctor = |name: &str, fields: Vec<Ty>| CtorDef {
+            name: name.to_string(),
+            fields,
+        };
+        let pick = b
+            .untagged_variant(
+                "pick",
+                vec![
+                    ctor("wide", vec![Ty::I64, Ty::I64]),
+                    ctor("narrow", vec![Ty::I32]),
+                ],
+            )
+            .unwrap_or_else(|why| panic!("{why:?}"));
+        let program = b.finish().unwrap_or_else(|why| panic!("{why:?}"));
+        let layouts =
+            Layouts::new(&program, Target::X8664Linux).unwrap_or_else(|why| panic!("{why}"));
+        let word = scalar(Scalar::Number(false), 8);
+        let wide = Laid::Record(vec![at(0, word.clone()), at(8, word)], numbers(16, 8));
+        let narrow = Laid::Record(vec![at(0, scalar(Scalar::Number(false), 4))], numbers(4, 4));
+        let lay = Lay::Leaf(Ty::Variant(pick));
+        let no_tag = Laid::Untagged(vec![wide.clone(), narrow.clone()], numbers(16, 8));
+        assert!(agree(&no_tag, &lay, &program, &layouts));
+        // The same bytes read as a tag and a payload at 0 are another layout.
+        let with_tag = Laid::Tagged(vec![wide, narrow.clone()], BigUint::ZERO, numbers(16, 8));
+        assert!(!agree(&with_tag, &lay, &program, &layouts));
+        // A constructor moved in the union is another layout too.
+        let moved = Laid::Record(
+            vec![at(8, scalar(Scalar::Number(false), 4))],
+            numbers(12, 4),
+        );
+        let shifted = Laid::Untagged(vec![narrow.clone(), moved], numbers(16, 8));
+        assert!(!agree(&shifted, &lay, &program, &layouts));
     }
 
     #[test]

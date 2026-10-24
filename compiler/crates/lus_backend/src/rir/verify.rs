@@ -69,7 +69,8 @@
 //! emitter enforces where it makes the slots of one, each reported at the
 //! outermost variant, the depth before the count. A variant no value holds
 //! is a layout of memory alone, as the one of a type held whole in memory
-//! is (`lang.md` 5); and no C type of a
+//! is (`lang.md` 5), and one with no tag is never held by a value; and no C
+//! type of a
 //! symbol holds a code address, straight, in the struct it names, or in a
 //! field of a constructor of a variant it holds, however deep. A variant
 //! crosses as its tag and the leaves of its largest constructor, so a `Code` in
@@ -237,6 +238,9 @@ pub enum RirErrorKind {
     VariantTooDeep(VariantId),
     /// The variant holds more scalars than `VARIANT_SCALAR_LIMIT`.
     VariantTooBig(VariantId),
+    /// The variant has no tag, and a value of a function holds it in
+    /// registers, where nothing tells its constructor.
+    UntaggedInRegisters(VariantId),
     /// The struct layout holds itself, straight or through another.
     LayoutHoldsItself(LayoutId),
     /// The function has no block, so it has no entry.
@@ -497,6 +501,13 @@ fn check_variants(program: &Program, errors: &mut Vec<RirError>) {
         }
         if size.scalars > VARIANT_SCALAR_LIMIT && held.get(index).copied().unwrap_or(true) {
             report(errors, at, RirErrorKind::VariantTooBig(id));
+        }
+    }
+    // Apart from the sizes, so that one that holds itself is told too.
+    for (index, def) in program.variants.iter().enumerate() {
+        if def.untagged && held.get(index).copied().unwrap_or(false) {
+            let id = VariantId::new(as_index(index));
+            report(errors, at, RirErrorKind::UntaggedInRegisters(id));
         }
     }
 }
@@ -2443,6 +2454,11 @@ fn write_kind(
         RirErrorKind::VariantTooBig(id) => write!(
             out,
             "the variant {} holds more than {VARIANT_SCALAR_LIMIT} scalars, its tag counted",
+            variant_text(names, *id)
+        ),
+        RirErrorKind::UntaggedInRegisters(id) => write!(
+            out,
+            "the variant {} has no tag, and a value holds it in registers",
             variant_text(names, *id)
         ),
         RirErrorKind::LayoutHoldsItself(id) => write!(

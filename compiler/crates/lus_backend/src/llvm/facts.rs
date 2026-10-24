@@ -196,6 +196,7 @@ mod tests {
                     fields: Vec::new(),
                 },
             ],
+            untagged: false,
         }];
         program
     }

@@ -492,6 +492,7 @@ fn one_function(params: Vec<Ty>, facts: FunctionFacts) -> Program {
                 fields: Vec::new(),
             },
         ],
+        untagged: false,
     });
     let params = params
         .into_iter()

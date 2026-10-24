@@ -12,11 +12,11 @@
 //! size have no representation). So a tuple of an address and its two
 //! tokens is the address.
 //!
-//! **The tag.** A type of two constructors or more that has a size is a
-//! variant, whatever its fields: `Option` of a token is used once and needs
-//! a tag to tell `.None` from `.Some`, so it is in the program and is one
-//! leaf, a variant none of whose constructors holds a leaf (`lang.md` 3.3
-//! and rule 2 of 1.3). The same type in a binder held `tracked` is never
+//! **The tag.** A type of two constructors or more that has a size and
+//! needs a tag is a variant, whatever its fields: `Option` of a token is
+//! used once and needs a tag to tell `.None` from `.Some`, so it is in the
+//! program and is one leaf, a variant none of whose constructors holds a
+//! leaf (`lang.md` 3.3 and rule 2 of 1.3). The same type in a binder held `tracked` is never
 //! asked here: it has no tag there (`lang.md` 2.4).
 //!
 //! **The shapes with no layout** (`lang.md` 5): a type stuck on an erased
@@ -45,12 +45,15 @@
 //! says which leaves are such addresses. A record may hold one, since its
 //! fields are its leaves in a row, up to what a value lists: a record of
 //! more is held whole, one address of a block laid out as its struct. A
-//! type of two constructors or more one
-//! of which holds one is held whole: its value is one address too, of a
-//! block that holds its tag and the fields of its constructor as the layout
-//! says. Its place in memory is a variant of its own, made from every leaf
-//! of each constructor in memory, the arrays unrolled, which no value holds
-//! in registers ([`MemoryVariant`]).
+//! type of two constructors or more one of which holds one is held whole:
+//! its value is one address too, of a block that holds its tag and the
+//! fields of its constructor as the layout says. So is a type of several
+//! constructors that needs no tag (`lang.md` 3.3): its bytes tell no
+//! constructor, so a value of it moves as its bytes alone, and its block
+//! holds the fields of its constructor at offset 0 and no tag. The place in
+//! memory of either is a variant of its own, made from every leaf of each
+//! constructor in memory, the arrays unrolled, which no value holds in
+//! registers ([`MemoryVariant`]).
 //!
 //! **Declared types** (`lang.md` 2.2 and 5). A declared type of class `*` or
 //! `1` has the layout the backend's table gives it. `Ref`, `Array` and
@@ -132,21 +135,15 @@ pub enum LeafError {
     Build(BuildError),
     /// The type is in a shape a checked program cannot give it.
     Internal(&'static str),
-    /// The type has a layout that this compiler does not build yet
-    /// (LUS9001).
-    NotBuilt(&'static str),
 }
 
 impl LeafError {
     /// True for a defect of the compiler (LUS9003): every error but a type
-    /// with no layout, a limit of the compiler and what is not built yet.
+    /// with no layout and a limit of the compiler.
     pub fn is_internal(&self) -> bool {
         !matches!(
             self,
-            LeafError::NoLayout(_)
-                | LeafError::TooDeep
-                | LeafError::TooMany
-                | LeafError::NotBuilt(_)
+            LeafError::NoLayout(_) | LeafError::TooDeep | LeafError::TooMany
         )
     }
 }
@@ -211,14 +208,15 @@ pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
     lus_core::layout::declared(cx, id).is_some()
 }
 
-/// The place in memory of a type of two constructors or more that holds an
-/// array held in memory, which is held whole (`lang.md` 5): a variant whose
-/// constructors list every leaf they hold in memory.
+/// The place in memory of a type of two constructors or more that is held
+/// whole (`lang.md` 5), one that needs no tag or holds an array held in
+/// memory: a variant whose constructors list every leaf they hold in memory.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct MemoryVariant {
     /// The variant of the same constructors with no field, whose value is
     /// the tag: a load of it at the address of the block reads the tag.
-    pub tag: VariantId,
+    /// `None` for a type that needs no tag, whose block holds none.
+    pub tag: Option<VariantId>,
     /// What each field that exists of each constructor holds in memory, in
     /// order.
     pub ctors: Vec<Vec<Lay>>,
@@ -227,6 +225,13 @@ pub struct MemoryVariant {
 /// A variant as it is kept: its former, then each constructor with its
 /// leaves.
 type VariantEntry = (TypeConId, Vec<(CtorId, Vec<Ty>)>);
+
+/// The constructors of a type of two constructors or more, each with its
+/// fields, and whether the type needs a tag (`lang.md` 3.3).
+struct Ctors {
+    ctors: Vec<(CtorId, Vec<Field>)>,
+    tagged: bool,
+}
 
 /// A struct as it is kept: its former, or `None` for a tuple type, then the
 /// layout of each field that exists.
@@ -260,9 +265,9 @@ pub struct Leaves {
     indices: BTreeMap<TypeKey, Vec<Option<u32>>>,
     /// Every variant made, by what it is made of.
     variants: BTreeMap<VariantEntry, VariantId>,
-    /// Every variant made for a type held whole in memory, by what it is
-    /// made of, and what each is.
-    memory: BTreeMap<VariantEntry, VariantId>,
+    /// Every variant made for a type held whole in memory, by whether it
+    /// has a tag and what it is made of, and what each is.
+    memory: BTreeMap<(bool, VariantEntry), VariantId>,
     in_memory: BTreeMap<VariantId, MemoryVariant>,
     /// Every struct made, by what it is made of.
     structs: BTreeMap<StructEntry, LayoutId>,
@@ -308,11 +313,13 @@ enum Shape {
         args: Vec<Option<TypeKey>>,
         fields: Vec<Field>,
     },
-    /// A type of two constructors or more: the fields of each.
+    /// A type of two constructors or more: the fields of each, and whether
+    /// it needs a tag (`lang.md` 3.3).
     Variant {
         former: TypeConId,
         args: Vec<Option<TypeKey>>,
         ctors: Vec<(CtorId, Vec<Field>)>,
+        tagged: bool,
     },
 }
 
@@ -693,9 +700,10 @@ impl Leaves {
                 former,
                 args,
                 ctors,
+                tagged,
             } => {
                 self.enter(ask, Some(former), key, args)?;
-                let found = A::variant(self, ask, depth, former, ctors);
+                let found = A::variant(self, ask, depth, former, Ctors { ctors, tagged });
                 self.stack.pop();
                 found
             }
@@ -883,20 +891,17 @@ impl Leaves {
             opened.push((ctor, fields));
         }
         // A type of several constructors that needs no tag is its fields
-        // alone, and its bytes tell no constructor (`lang.md` 5): a value of
-        // it in registers would have to be held as its bytes.
+        // alone, and its bytes tell no constructor (`lang.md` 5): it is held
+        // whole.
         if opened.len() >= 2 {
             let lookup = |_: Lvl| None;
             let seen = lus_core::class::Locals::Lookup(depth, &lookup);
-            if !lus_core::class::needs_tag(ask.cx, seen, id, args)? {
-                return Err(LeafError::NotBuilt(
-                    "a value of a type of several constructors that needs no tag",
-                ));
-            }
+            let tagged = lus_core::class::needs_tag(ask.cx, seen, id, args)?;
             return Ok(Shape::Variant {
                 former: id,
                 args: type_args,
                 ctors: opened,
+                tagged,
             });
         }
         match opened.pop() {
@@ -941,14 +946,19 @@ impl Leaves {
         Ok(out)
     }
 
-    /// Whether a field of a constructor holds an array held in memory.
+    /// Whether a type of several constructors is held whole in memory
+    /// (`lang.md` 5): it has no tag, or a field of a constructor holds an
+    /// array held in memory.
     fn holds_held(
         &mut self,
         ask: &mut Ask<'_>,
         depth: Lvl,
-        ctors: &[(CtorId, Vec<Field>)],
+        ctors: &Ctors,
     ) -> Result<bool, LeafError> {
-        for (_, fields) in ctors {
+        if !ctors.tagged {
+            return Ok(true);
+        }
+        for (_, fields) in &ctors.ctors {
             let held = self.members::<AskHeld>(ask, depth, fields)?;
             if held.into_iter().flatten().flatten().any(|one| one) {
                 return Ok(true);
@@ -959,14 +969,15 @@ impl Leaves {
 
     /// The variant in memory of a type held whole, made the first time a
     /// type of this former with these leaves in memory is asked for, with
-    /// the variant of its tag beside it.
+    /// the variant of its tag beside it when it has one.
     fn make_memory_variant(
         &mut self,
         ask: &mut Ask<'_>,
         depth: Lvl,
         former: TypeConId,
-        ctors: Vec<(CtorId, Vec<Field>)>,
+        ctors: Ctors,
     ) -> Result<VariantId, LeafError> {
+        let Ctors { ctors, tagged } = ctors;
         let mut found = Vec::with_capacity(ctors.len());
         let mut lays = Vec::with_capacity(ctors.len());
         for (ctor, fields) in ctors {
@@ -979,14 +990,14 @@ impl Leaves {
             found.push((ctor, leaves));
             lays.push(own);
         }
-        let entry = (former, found);
+        let entry = (tagged, (former, found));
         if let Some(id) = self.memory.get(&entry) {
             return Ok(*id);
         }
         let base = rewrite(&former_text(ask, former)?);
-        let mut defs = Vec::with_capacity(entry.1.len());
-        let mut tags = Vec::with_capacity(entry.1.len());
-        for (ctor, leaves) in &entry.1 {
+        let mut defs = Vec::with_capacity(entry.1.1.len());
+        let mut tags = Vec::with_capacity(entry.1.1.len());
+        for (ctor, leaves) in &entry.1.1 {
             let decl = ask.cx.signature().ctor(*ctor).ok_or(CoreError::BadId)?;
             let name = rewrite(&(ask.names)(decl.name));
             tags.push(CtorDef {
@@ -999,9 +1010,13 @@ impl Leaves {
             });
         }
         let name = self.free_name(&format!("{base}_held"));
-        let id = self.builder.variant(&name, defs)?;
-        let name = self.free_name(&format!("{base}_tag"));
-        let tag = self.builder.variant(&name, tags)?;
+        let (id, tag) = if tagged {
+            let id = self.builder.variant(&name, defs)?;
+            let name = self.free_name(&format!("{base}_tag"));
+            (id, Some(self.builder.variant(&name, tags)?))
+        } else {
+            (self.builder.untagged_variant(&name, defs)?, None)
+        };
         self.memory.insert(entry, id);
         self.in_memory
             .insert(id, MemoryVariant { tag, ctors: lays });
@@ -1175,7 +1190,7 @@ trait Answer {
         ask: &mut Ask<'_>,
         depth: Lvl,
         former: TypeConId,
-        ctors: Vec<(CtorId, Vec<Field>)>,
+        ctors: Ctors,
     ) -> Result<Self::Out, LeafError>;
 
     /// Refuses the answer of a type that has no layout although each of
@@ -1245,15 +1260,16 @@ impl Answer for AskLeaves {
         ask: &mut Ask<'_>,
         depth: Lvl,
         former: TypeConId,
-        ctors: Vec<(CtorId, Vec<Field>)>,
+        ctors: Ctors,
     ) -> Result<Vec<Ty>, LeafError> {
         // The variant lays its leaves out itself, so one that holds a held
-        // array is held whole: its value is the address of its block.
+        // array is held whole, and so is one with no tag, whose bytes tell
+        // no constructor: its value is the address of its block.
         if table.holds_held(ask, depth, &ctors)? {
             return Ok(vec![Ty::Ptr]);
         }
-        let mut found = Vec::with_capacity(ctors.len());
-        for (ctor, fields) in ctors {
+        let mut found = Vec::with_capacity(ctors.ctors.len());
+        for (ctor, fields) in ctors.ctors {
             let members = table.members::<AskLeaves>(ask, depth, &fields)?;
             found.push((ctor, members.into_iter().flatten().flatten().collect()));
         }
@@ -1321,7 +1337,7 @@ impl Answer for AskLay {
         ask: &mut Ask<'_>,
         depth: Lvl,
         former: TypeConId,
-        ctors: Vec<(CtorId, Vec<Field>)>,
+        ctors: Ctors,
     ) -> Result<Lay, LeafError> {
         if table.holds_held(ask, depth, &ctors)? {
             let id = table.make_memory_variant(ask, depth, former, ctors)?;
@@ -1409,7 +1425,7 @@ impl Answer for AskFacts {
         _: &mut Ask<'_>,
         _: Lvl,
         _: TypeConId,
-        _: Vec<(CtorId, Vec<Field>)>,
+        _: Ctors,
     ) -> Result<Vec<LeafFact>, LeafError> {
         Ok(vec![LeafFact::None])
     }
@@ -1471,7 +1487,7 @@ impl Answer for AskHeld {
         ask: &mut Ask<'_>,
         depth: Lvl,
         _: TypeConId,
-        ctors: Vec<(CtorId, Vec<Field>)>,
+        ctors: Ctors,
     ) -> Result<Vec<bool>, LeafError> {
         Ok(vec![table.holds_held(ask, depth, &ctors)?])
     }
@@ -1544,7 +1560,7 @@ impl Answer for AskWhole {
         _: &mut Ask<'_>,
         _: Lvl,
         _: TypeConId,
-        _: Vec<(CtorId, Vec<Field>)>,
+        _: Ctors,
     ) -> Result<(u64, bool), LeafError> {
         Ok((1, false))
     }

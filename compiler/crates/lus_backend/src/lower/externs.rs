@@ -1650,10 +1650,6 @@ impl Ask<'_, '_> {
             LeafError::Core(_) => self.internal("the core refused a type an extern names"),
             LeafError::Build(_) => self.internal("the runtime IR refused the layout of a type"),
             LeafError::Internal(what) => self.internal(what),
-            LeafError::NotBuilt(what) => LowerError::NotBuilt {
-                origin: self.call.origin,
-                what,
-            },
             // A type deeper than the walk goes is a limit of the compiler
             // (`lang.md` section 8, LUS9002), not a defect of it.
             LeafError::TooDeep => LowerError::TooDeep {
@@ -3493,8 +3489,9 @@ impl<'a> Emit<'_, 'a> {
     /// Makes a constructor of a variant in the open block and jumps with it
     /// to `join`.
     /// The same for a type held whole in memory: a new slot with the tag at
-    /// its start and each leaf where the layout puts it, a held array copied
-    /// in, and its address given to `join` (`lang.md` 5).
+    /// its start, when the type has one, and each leaf where the layout puts
+    /// it, a held array copied in, and its address given to `join`
+    /// (`lang.md` 5).
     fn make_held(
         &mut self,
         parts: &HeldParts,
@@ -3511,17 +3508,19 @@ impl<'a> Emit<'_, 'a> {
             return Err(self.internal("a constructor given other leaves than its fields hold"));
         }
         let slot = self.value(Op::Slot(parts.lay.clone()))?;
-        let tag = self.value(Op::Make {
-            variant: parts.tag,
-            ctor,
-            fields: Vec::new(),
-        })?;
-        self.op(Op::Store {
-            to: slot,
-            value: tag,
-            volatile: false,
-            unaligned: false,
-        })?;
+        if let Some(variant) = parts.tag {
+            let tag = self.value(Op::Make {
+                variant,
+                ctor,
+                fields: Vec::new(),
+            })?;
+            self.op(Op::Store {
+                to: slot,
+                value: tag,
+                volatile: false,
+                unaligned: false,
+            })?;
+        }
         for ((offset, _, held), value) in places.iter().zip(fields) {
             let index = self.value(Op::ConstI64(*offset))?;
             let at = self.value(Op::ElemAddr {

@@ -29,8 +29,11 @@ pub fn print_program(program: &Program) -> String {
     let mut out = String::new();
     for def in &program.variants {
         out.push_str("variant ");
-        // The word says what the layout is, which the shape alone decides.
-        if def.niche().is_some() {
+        // The word says what the layout is: the shape alone decides a niche,
+        // and a variant with no tag says so itself.
+        if def.untagged {
+            out.push_str("untagged ");
+        } else if def.niche().is_some() {
             out.push_str("niche ");
         }
         out.push_str(&def.name);
@@ -925,6 +928,7 @@ mod tests {
                     fields: Vec::new(),
                 },
             ],
+            untagged: false,
         });
         assert_eq!(
             print_program(&program),

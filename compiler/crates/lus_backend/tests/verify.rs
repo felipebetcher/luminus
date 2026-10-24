@@ -434,6 +434,7 @@ fn with_ctors(ctors: Vec<CtorDef>) -> Program {
     built.variants.push(VariantDef {
         name: "One".to_string(),
         ctors,
+        untagged: false,
     });
     built
 }
@@ -545,6 +546,23 @@ fn a_variant_no_value_holds_is_a_layout_and_has_no_count() {
     // A value of the level below holds less, and the level above it is
     // still held by none.
     clean(&held_by(&nested_variants(12, 2), "L11"));
+}
+
+#[test]
+fn a_variant_with_no_tag_is_held_by_no_value() {
+    // No byte of it tells its constructor, so it is a layout of memory alone
+    // (`lang.md` 5): no value holds it, straight or inside another variant.
+    let text = "variant untagged Pick { wide(i64, i64); narrow(i32); }\n";
+    clean(text);
+    let refused = at(
+        None,
+        None,
+        None,
+        RirErrorKind::UntaggedInRegisters(VariantId::new(0)),
+    );
+    assert_eq!(one(&held_by(text, "Pick")), refused);
+    let outer = format!("{text}variant Outer {{ a(Pick); b; }}\n");
+    assert_eq!(one(&held_by(&outer, "Outer")), refused);
 }
 
 #[test]
