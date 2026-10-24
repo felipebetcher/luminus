@@ -9,6 +9,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Operation};
+use lus_core::library::Known;
 use lus_core::print::PrintOptions;
 use lus_core::strict::{self, Limit, NESTING_LIMIT, STEP_LIMIT, Scope, Stop, Stuck};
 use lus_core::term::{Binder, FixKind, SortClass, Term, Unfold};
@@ -69,10 +70,10 @@ impl Fx {
         let nat_of = b.nat_of_integers(nat);
         let builtins = *b.signature.builtins();
         let (Some(sign), Some(unsigned), Some(width), Some(w64)) = (
-            builtins.sign,
-            builtins.unsigned,
-            builtins.width,
-            builtins.widths[3],
+            builtins.type_con(Known::MachineSign),
+            builtins.ctor(Known::MachineSignCtorUnsigned),
+            builtins.type_con(Known::MachineWidth),
+            builtins.ctor(Known::MachineWidthCtorW64),
         ) else {
             unreachable!("the integers set their builtins");
         };
@@ -258,7 +259,10 @@ impl Fx {
 
     fn declare_externs(&mut self, result: TypeConId) {
         let builtins = *self.b.signature.builtins();
-        let (Some(add), Some(sub)) = (builtins.add, builtins.sub) else {
+        let (Some(add), Some(sub)) = (
+            builtins.global(Known::PreludeAdd),
+            builtins.global(Known::PreludeSub),
+        ) else {
             return;
         };
         let lt = self.lt;

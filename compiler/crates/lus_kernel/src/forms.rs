@@ -20,6 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::ids::{Class, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, CELL_FRAME, Form, Range, SortClass, Term, Written};
 use num_bigint::BigUint;
@@ -57,11 +58,14 @@ fn sized_type(
         return Err(kernel.refuse(at, Why::ErasedUse));
     }
     let builtins = *kernel.signature.builtins();
-    let (Some(list_id), Some(content), Some(eq)) = (builtins.list, builtins.content, builtins.eq)
-    else {
+    let (Some(list_id), Some(content), Some(eq)) = (
+        builtins.type_con(Known::PreludeList),
+        builtins.type_con(Known::PreludeContent),
+        builtins.type_con(Known::PreludeEq),
+    ) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let length = named(kernel, builtins.length, at)?;
+    let length = named(kernel, builtins.global(Known::PreludeLength), at)?;
     // An array in an erased position is the list of the contents of its
     // cells, so it is such a list here too.
     let listed = type_of(kernel, cx, list)?;
@@ -201,10 +205,10 @@ pub(crate) fn part_fraction(
 ) -> Result<Option<(BigUint, BigUint)>, Refusal> {
     let builtins = *kernel.signature.builtins();
     let (Some(whole), Some(frac), Some(last), Some(more)) = (
-        builtins.part_whole,
-        builtins.part_frac,
-        builtins.above_last,
-        builtins.above_more,
+        builtins.ctor(Known::MemoryPartCtorWhole),
+        builtins.ctor(Known::MemoryPartCtorFrac),
+        builtins.ctor(Known::MemoryAboveCtorLast),
+        builtins.ctor(Known::MemoryAboveCtorMore),
     ) else {
         return Ok(None);
     };
@@ -966,13 +970,13 @@ type TakenArgs = (Value, Value, Option<Value>, Value);
 /// `Device`.
 fn taken_args(kernel: &mut Kernel, ty: &Value) -> Result<Option<TakenArgs>, Refusal> {
     let builtins = *kernel.signature.builtins();
-    if let Some(args) = arguments(kernel, ty, builtins.device, 3)? {
+    if let Some(args) = arguments(kernel, ty, builtins.global(Known::DeviceDevice), 3)? {
         let [ty, at, part] = args.as_slice() else {
             return Ok(None);
         };
         return Ok(Some((ty.clone(), at.clone(), None, part.clone())));
     }
-    let Some(args) = arguments(kernel, ty, builtins.access, 4)? else {
+    let Some(args) = arguments(kernel, ty, builtins.global(Known::MemoryAccess), 4)? else {
         return Ok(None);
     };
     let [ty, at, content, part] = args.as_slice() else {
@@ -1025,13 +1029,13 @@ fn scaled(
     at: Origin,
 ) -> Result<Option<Value>, Refusal> {
     let builtins = *kernel.signature.builtins();
-    let part_of = named(kernel, builtins.part_of, at)?;
+    let part_of = named(kernel, builtins.global(Known::MemoryPartOf), at)?;
     let parted = [
-        (builtins.access, 4),
-        (builtins.alloc, 4),
-        (builtins.device, 3),
-        (builtins.stake, 2),
-        (builtins.seen, 3),
+        (builtins.global(Known::MemoryAccess), 4),
+        (builtins.global(Known::MemoryAlloc), 4),
+        (builtins.global(Known::DeviceDevice), 3),
+        (builtins.global(Known::InvariantStake), 2),
+        (builtins.global(Known::AtomicSeen), 3),
     ];
     for (former, arity) in parted {
         let (Some(id), Some(mut args)) = (former, arguments(kernel, token, former, arity)?) else {
@@ -1166,7 +1170,7 @@ pub(crate) fn type_of_form(
     match form {
         Form::Frame(cell) => {
             let ty = type_of(kernel, &cx.erased(), cell)?;
-            if arguments(kernel, &ty, builtins.ref_type, 1)?.is_none() {
+            if arguments(kernel, &ty, builtins.global(Known::MemoryRef), 1)?.is_none() {
                 return Err(kernel.refuse_at(cell, Why::Mismatch));
             }
             let level = kernel.levels.fresh();
@@ -1182,14 +1186,14 @@ pub(crate) fn type_of_form(
             if cx.position() != Position::Erased {
                 return Err(kernel.refuse(at, Why::ErasedUse));
             }
-            let text = named(kernel, builtins.str_type, at)?;
+            let text = named(kernel, builtins.global(Known::EffectsStr), at)?;
             Ok(Value::new(ValueKind::Global(text, Few::new())))
         }
         // The literal is the address of its bytes, and nobody writes or
         // frees them (`lang.md` 2.11).
         Form::Frozen(id) => {
-            let text = named(kernel, builtins.str_type, at)?;
-            let frozen = named(kernel, builtins.frozen, at)?;
+            let text = named(kernel, builtins.global(Known::EffectsStr), at)?;
+            let frozen = named(kernel, builtins.global(Known::MemoryFrozen), at)?;
             let text = Value::new(ValueKind::Global(text, Few::new()));
             let bytes = Value::new(ValueKind::Bytes(id));
             let content = init(kernel, &text, bytes, at)?;
@@ -1200,7 +1204,7 @@ pub(crate) fn type_of_form(
         // static data (`lang.md` 2.15).
         Form::ConstantRef(global) => {
             let ty = constant_type(kernel, cx, global, at)?;
-            let ref_type = named(kernel, builtins.ref_type, at)?;
+            let ref_type = named(kernel, builtins.global(Known::MemoryRef), at)?;
             Ok(applied_to(ref_type, vec![ty]))
         }
         // The address of a constant comes with its `Frozen`, wherever it is
@@ -1211,7 +1215,7 @@ pub(crate) fn type_of_form(
         // cells (2.10).
         Form::ConstantFrozen(global) => {
             let ty = constant_type(kernel, cx, global, at)?;
-            let frozen = named(kernel, builtins.frozen, at)?;
+            let frozen = named(kernel, builtins.global(Known::MemoryFrozen), at)?;
             let held = Value::new(ValueKind::Global(global, Few::new()));
             let content = init(kernel, &ty, held, at)?;
             let address = Value::new(ValueKind::ConstantAt(global));
@@ -1225,12 +1229,12 @@ pub(crate) fn type_of_form(
         // array it is the value of.
         Form::ValueRef(ty, value) => {
             let ty = closed_value_type(kernel, cx, ty, value, at)?;
-            let ref_type = named(kernel, builtins.ref_type, at)?;
+            let ref_type = named(kernel, builtins.global(Known::MemoryRef), at)?;
             Ok(applied_to(ref_type, vec![ty]))
         }
         Form::ValueFrozen(ty, value) => {
             let ty = closed_value_type(kernel, cx, ty, value, at)?;
-            let frozen = named(kernel, builtins.frozen, at)?;
+            let frozen = named(kernel, builtins.global(Known::MemoryFrozen), at)?;
             let held_value = eval(kernel, cx.env(), value)?;
             // A literal is the list of its full cells, and a key is a name
             // of an array, a list of contents already (`lang.md` 2.10).
@@ -1471,7 +1475,7 @@ fn end_type(
         return Err(kernel.refuse_at(frame, Why::Mismatch));
     };
     let access_ty = type_of(kernel, cx, access)?;
-    let Some(args) = arguments(kernel, &access_ty, builtins.access, 4)? else {
+    let Some(args) = arguments(kernel, &access_ty, builtins.global(Known::MemoryAccess), 4)? else {
         return Err(kernel.refuse_at(access, Why::Mismatch));
     };
     let [ty, access_at, content, part] = args.as_slice() else {
@@ -1488,7 +1492,7 @@ fn end_type(
     if !empty && class::class_of(kernel, cx, ty)? != Class4::Many {
         return Err(kernel.refuse_at(access, Why::Dies));
     }
-    match builtins.unit {
+    match builtins.type_con(Known::PreludeUnit) {
         Some(unit) => Ok(Value::new(ValueKind::TypeCon(unit, Few::new()))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
@@ -1707,16 +1711,16 @@ fn mend_type(
     let shell_ty = type_of(kernel, cx, shell)?;
     // The mend of a `Device` has no shell: every part is the `Device` of a
     // field, and what stands first is the address of the record.
-    if let Some(first) = arguments(kernel, &shell_ty, builtins.device, 3)? {
+    if let Some(first) = arguments(kernel, &shell_ty, builtins.global(Known::DeviceDevice), 3)? {
         return mend_device_type(kernel, cx, content, parts, &first, at);
     }
-    let Some(args) = arguments(kernel, &shell_ty, builtins.shell, 4)? else {
+    let Some(args) = arguments(kernel, &shell_ty, builtins.global(Known::MemoryShell), 4)? else {
         return Err(kernel.refuse_at(shell, Why::Mismatch));
     };
     let [ty, record_at, cut_content, part] = args.as_slice() else {
         return Err(kernel.refuse_at(shell, Why::Mismatch));
     };
-    let Some(content_former) = builtins.content else {
+    let Some(content_former) = builtins.type_con(Known::PreludeContent) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let content_ty = Value::new(ValueKind::TypeCon(content_former, few![ty.clone()]));

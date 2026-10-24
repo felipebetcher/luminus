@@ -273,15 +273,17 @@ impl Operation {
 /// `Integer` has no such type, which is `BadId`.
 pub fn integer_type_value(cx: &Cx, ty: IntegerType, rec: u32) -> Result<Value, CoreError> {
     let builtins = *cx.signature().builtins();
-    let former = builtins.integer.ok_or(CoreError::BadId)?;
+    let former = builtins
+        .global(Known::MachineInteger)
+        .ok_or(CoreError::BadId)?;
     let sign = match ty.sign {
-        Sign::Unsigned => builtins.unsigned,
-        Sign::Signed => builtins.signed,
+        Sign::Unsigned => builtins.ctor(Known::MachineSignCtorUnsigned),
+        Sign::Signed => builtins.ctor(Known::MachineSignCtorSigned),
     }
     .ok_or(CoreError::BadId)?;
     let width = Width::ALL
         .into_iter()
-        .zip(builtins.widths)
+        .zip(builtins.ctors(Known::WIDTHS))
         .find(|(width, _)| *width == ty.width)
         .and_then(|(_, ctor)| ctor)
         .ok_or(CoreError::BadId)?;
@@ -310,7 +312,7 @@ pub fn integer_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Integer, CoreError> {
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
         return Ok(Integer::Other);
     };
-    if builtins.integer != Some(id) {
+    if builtins.global(Known::MachineInteger) != Some(id) {
         return Ok(Integer::Other);
     }
     let [Elim::App(keys)] = &spine[..] else {
@@ -335,7 +337,7 @@ pub fn keys_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, 
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
         return Ok(None);
     };
-    if builtins.integer != Some(id) {
+    if builtins.global(Known::MachineInteger) != Some(id) {
         return Ok(None);
     }
     let [Elim::App(keys)] = &spine[..] else {
@@ -364,10 +366,10 @@ pub fn nat_keys(cx: &Cx, ty: IntegerType) -> Option<Vec<CtorId>> {
         return None;
     }
     let builtins = cx.signature().builtins();
-    builtins.nat_of?;
+    builtins.global(Known::MachineNat)?;
     let width = Width::ALL
         .into_iter()
-        .zip(builtins.widths)
+        .zip(builtins.ctors(Known::WIDTHS))
         .find(|(width, _)| *width == ty.width)
         .and_then(|(_, ctor)| ctor)?;
     Some(vec![width])
@@ -413,7 +415,7 @@ pub fn closed_width_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Width>, C
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
         return Ok(None);
     };
-    if builtins.integer != Some(id) {
+    if builtins.global(Known::MachineInteger) != Some(id) {
         return Ok(None);
     }
     let [Elim::App(keys)] = &spine[..] else {
@@ -447,10 +449,10 @@ fn sign_of(builtins: &Builtins, value: &Value) -> Option<Sign> {
     if !args.is_empty() {
         return None;
     }
-    if builtins.unsigned == Some(*ctor) {
+    if builtins.ctor(Known::MachineSignCtorUnsigned) == Some(*ctor) {
         return Some(Sign::Unsigned);
     }
-    if builtins.signed == Some(*ctor) {
+    if builtins.ctor(Known::MachineSignCtorSigned) == Some(*ctor) {
         return Some(Sign::Signed);
     }
     None
@@ -466,7 +468,7 @@ fn width_of(builtins: &Builtins, value: &Value) -> Option<Width> {
     }
     Width::ALL
         .into_iter()
-        .zip(builtins.widths)
+        .zip(builtins.ctors(Known::WIDTHS))
         .find(|(_, known)| *known == Some(*ctor))
         .map(|(width, _)| width)
 }

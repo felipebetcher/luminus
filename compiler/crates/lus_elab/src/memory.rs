@@ -18,6 +18,7 @@ use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::integer::{IntegerType, integer_type_value};
+use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::term::{
     Binder, BranchData, CELL_ACCESS, CELL_AT, CELL_FRAME, Form, LetData, MatchData, Term, Written,
@@ -144,7 +145,10 @@ pub fn content_of_array(ctx: &mut Ctx, expected: &Value) -> Elab<Option<(Value, 
         return Ok(None);
     };
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(list), Some(content)) = (builtins.list, builtins.content) else {
+    let (Some(list), Some(content)) = (
+        builtins.type_con(Known::PreludeList),
+        builtins.type_con(Known::PreludeContent),
+    ) else {
         return Ok(None);
     };
     let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
@@ -173,7 +177,10 @@ pub fn array_as_content(ctx: &mut Ctx, term: TermId, found: &Value) -> Elab<Opti
         return Ok(None);
     }
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(list), Some(content)) = (builtins.list, builtins.content) else {
+    let (Some(list), Some(content)) = (
+        builtins.type_con(Known::PreludeList),
+        builtins.type_con(Known::PreludeContent),
+    ) else {
         return Ok(None);
     };
     let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
@@ -228,7 +235,11 @@ pub fn has_the_length(
         ctx.unify(origin, &read, len)?;
     }
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(eq), Some(nat), Some(length)) = (builtins.eq, builtins.nat, builtins.length) else {
+    let (Some(eq), Some(nat), Some(length)) = (
+        builtins.type_con(Known::PreludeEq),
+        builtins.type_con(Known::PreludeNat),
+        builtins.global(Known::PreludeLength),
+    ) else {
         return Ok(Length::Unknown);
     };
     let long = {
@@ -272,9 +283,12 @@ pub fn sized_meta(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<(Ter
         return Ok(None);
     };
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(eq), Some(nat), Some(length), Some(content)) =
-        (builtins.eq, builtins.nat, builtins.length, builtins.content)
-    else {
+    let (Some(eq), Some(nat), Some(length), Some(content)) = (
+        builtins.type_con(Known::PreludeEq),
+        builtins.type_con(Known::PreludeNat),
+        builtins.global(Known::PreludeLength),
+        builtins.type_con(Known::PreludeContent),
+    ) else {
         return Ok(None);
     };
     // Both stand in an erased position, also in the body of a function
@@ -318,9 +332,12 @@ pub fn left_out_with_length(
         return Ok(term);
     };
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(eq), Some(nat), Some(length), Some(content)) =
-        (builtins.eq, builtins.nat, builtins.length, builtins.content)
-    else {
+    let (Some(eq), Some(nat), Some(length), Some(content)) = (
+        builtins.type_con(Known::PreludeEq),
+        builtins.type_con(Known::PreludeNat),
+        builtins.global(Known::PreludeLength),
+        builtins.type_con(Known::PreludeContent),
+    ) else {
         return Ok(term);
     };
     // A list that carries its length already, and a variable that is an
@@ -874,7 +891,9 @@ fn cells(
         return body(ctx);
     };
     let builtins = *ctx.cx().signature().builtins();
-    let write = builtins.write.ok_or(ElabError::Core(CoreError::BadId))?;
+    let write = builtins
+        .global(Known::MemoryWrite)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
     let here = ctx.locals_len();
     let known = ctx.memory_now().cells.len();
     let made: Elab<_> = (|ctx: &mut Ctx| {
@@ -996,7 +1015,10 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
     let loc = ctx.expr_loc(leaf);
     let text = ctx.text_of(cell.name);
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(access), Some(content)) = (builtins.access, builtins.content) else {
+    let (Some(access), Some(content)) = (
+        builtins.global(Known::MemoryAccess),
+        builtins.type_con(Known::PreludeContent),
+    ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let at = cell_field(ctx, cell.cell, CELL_AT, origin)?;
@@ -1654,7 +1676,10 @@ fn erased_element(ctx: &mut Ctx, place: &Place, number: TermId, origin: Origin) 
         return Err(ElabError::Core(CoreError::Malformed));
     }
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(at_cell), Some(lt)) = (builtins.at_cell, builtins.lt) else {
+    let (Some(at_cell), Some(lt)) = (
+        builtins.global(Known::MemoryAtCell),
+        builtins.global(Known::PreludeLt),
+    ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let Some(array) = pointee(ctx, &place.at_ty)? else {
@@ -1893,10 +1918,10 @@ fn with_read(
     let builtins = *ctx.cx().signature().builtins();
     let copies = crate::roles::class_here(ctx, &place.cell)? == Class4::Many;
     let (global, name) = match (copies, place.index.is_some()) {
-        (true, false) => (builtins.read, "read"),
-        (false, false) => (builtins.move_out, "move_out"),
-        (true, true) => (builtins.read_at, "read_at"),
-        (false, true) => (builtins.move_out_at, "move_out_at"),
+        (true, false) => (builtins.global(Known::MemoryRead), "read"),
+        (false, false) => (builtins.global(Known::MemoryMoveOut), "move_out"),
+        (true, true) => (builtins.global(Known::MemoryReadAt), "read_at"),
+        (false, true) => (builtins.global(Known::MemoryMoveOutAt), "move_out_at"),
     };
     let global = global.ok_or(ElabError::Core(CoreError::BadId))?;
     let mut entries = vec![("at", Entry::Term(place.at, place.at_ty.clone()))];
@@ -2023,9 +2048,12 @@ fn known_at_index(
     rest: Rest<'_>,
 ) -> Elab<TermId> {
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(eq), Some(trans), Some(init), Some(content)) =
-        (builtins.eq, builtins.trans, builtins.init, builtins.content)
-    else {
+    let (Some(eq), Some(trans), Some(init), Some(content)) = (
+        builtins.type_con(Known::PreludeEq),
+        builtins.global(Known::PreludeTrans),
+        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.type_con(Known::PreludeContent),
+    ) else {
         return rest(ctx);
     };
     // trans(Content(T), .Init(got), content, .Init(v), same, steps)
@@ -2330,7 +2358,7 @@ fn full_by_sides(
     let builtins = *ctx.cx().signature().builtins();
     let (Some(names), Some(filled)) = (
         lus_decide::contents::ContentNames::from_builtins(&builtins),
-        builtins.filled,
+        builtins.global(Known::PreludeFilled),
     ) else {
         return Ok(None);
     };
@@ -2385,13 +2413,13 @@ fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin, wait: bool) -> Elab
         Some(lt),
         Some(length),
     ) = (
-        builtins.full,
-        builtins.filled_at,
-        builtins.content_at,
-        builtins.content,
-        builtins.filled,
-        builtins.lt,
-        builtins.length,
+        builtins.type_con(Known::PreludeFull),
+        builtins.global(Known::PreludeFilledAt),
+        builtins.global(Known::PreludeContentAt),
+        builtins.type_con(Known::PreludeContent),
+        builtins.global(Known::PreludeFilled),
+        builtins.global(Known::PreludeLt),
+        builtins.global(Known::PreludeLength),
     )
     else {
         return Ok(None);
@@ -2484,7 +2512,10 @@ pub(crate) fn opening(
         return Ok(None);
     }
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(full), Some(filled)) = (builtins.full, builtins.filled) else {
+    let (Some(full), Some(filled)) = (
+        builtins.type_con(Known::PreludeFull),
+        builtins.global(Known::PreludeFilled),
+    ) else {
         return Ok(None);
     };
     let goal = Value::TypeCon(full, Rc::from(vec![cell.clone(), content.clone()]));
@@ -2652,9 +2683,12 @@ fn side_not_full(
     // A counterexample of the other relation is a point of this side.
     let builtins = *ctx.cx().signature().builtins();
     let mut counterexample = None;
-    if let (Some((left, right, holds)), Some(eq), Some(nat), Some(not)) =
-        (cases.last(), builtins.eq, builtins.nat, builtins.not)
-    {
+    if let (Some((left, right, holds)), Some(eq), Some(nat), Some(not)) = (
+        cases.last(),
+        builtins.type_con(Known::PreludeEq),
+        builtins.type_con(Known::PreludeNat),
+        builtins.global(Known::PreludeNot),
+    ) {
         let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
         let same = Value::TypeCon(eq, Rc::from(vec![nat, left.clone(), right.clone()]));
         let other = match holds {
@@ -2761,9 +2795,11 @@ fn length_of_cells(ctx: &mut Ctx, made: &Applied, origin: Origin) -> Elab<Vec<(T
     // written is as long as it was: `length_update` of the prelude says so
     // of each write, down to the content the writes started from.
     let builtins = *ctx.cx().signature().builtins();
-    if let (Some(update), Some(length_update), [elem, _, cells]) =
-        (builtins.update, builtins.length_update, args.as_slice())
-    {
+    if let (Some(update), Some(length_update), [elem, _, cells]) = (
+        builtins.global(Known::PreludeUpdate),
+        builtins.global(Known::PreludeLengthUpdate),
+        args.as_slice(),
+    ) {
         let mut current = cells.clone();
         for _ in 0..crate::path::MAX_PATH {
             // `update` is a definition: its call is read as it is written.
@@ -2927,12 +2963,14 @@ pub fn write_statement(
         return Ok(None);
     }
     let builtins = *ctx.cx().signature().builtins();
-    let access = builtins.access.ok_or(ElabError::Core(CoreError::BadId))?;
+    let access = builtins
+        .global(Known::MemoryAccess)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
     with_place(ctx, target, Some(expected), &mut |ctx, place| {
         let copies = crate::roles::class_here(ctx, &place.cell)? == Class4::Many;
         let (global, name) = match (copies, place.index.is_some()) {
-            (true, true) => (builtins.set_at, "set_at"),
-            (false, true) => (builtins.write_at, "write_at"),
+            (true, true) => (builtins.global(Known::MemorySetAt), "set_at"),
+            (false, true) => (builtins.global(Known::MemoryWriteAt), "write_at"),
             (_, false) => {
                 // What the access in scope says the cell holds chooses the
                 // call: `write` over `.Uninit`, `set` over a content of
@@ -2963,8 +3001,8 @@ pub fn write_statement(
                     return Err(cannot_die(ctx, loc, &place.text, &place.cell, "dropped"));
                 }
                 match empty {
-                    true => (builtins.write, "write"),
-                    false => (builtins.set, "set"),
+                    true => (builtins.global(Known::MemoryWrite), "write"),
+                    false => (builtins.global(Known::MemorySet), "set"),
                 }
             }
         };
@@ -3083,7 +3121,8 @@ pub fn binds(ctx: &mut Ctx, expr: ExprId) -> bool {
         // literal itself says so (LUS1004) when it is elaborated.
         Expr::Str(_) => {
             let builtins = ctx.cx().signature().builtins();
-            builtins.frozen.is_some() && builtins.str_type.is_some()
+            builtins.global(Known::MemoryFrozen).is_some()
+                && builtins.global(Known::EffectsStr).is_some()
         }
         Expr::AddressOf(inner) => {
             (!matches!(ctx.expr(inner), Expr::Name(_)) && is_memory(ctx, inner))
@@ -3884,7 +3923,11 @@ pub struct Doubt {
 fn apart_by_path(ctx: &mut Ctx, asked: &Value, held: &Value, origin: Origin) -> Elab<bool> {
     use crate::address::Step;
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(eq), Some(not), Some(nat)) = (builtins.eq, builtins.not, builtins.nat) else {
+    let (Some(eq), Some(not), Some(nat)) = (
+        builtins.type_con(Known::PreludeEq),
+        builtins.global(Known::PreludeNot),
+        builtins.type_con(Known::PreludeNat),
+    ) else {
         return Ok(false);
     };
     let (one, first) = crate::address::path(ctx, asked)?;
@@ -3939,7 +3982,7 @@ pub fn same_address(
     origin: Origin,
 ) -> Elab<Same> {
     let builtins = *ctx.cx().signature().builtins();
-    let Some(eq) = builtins.eq else {
+    let Some(eq) = builtins.type_con(Known::PreludeEq) else {
         return Ok(Same::Apart);
     };
     // Two cells of static memory are apart, and so are addresses inside
@@ -3959,12 +4002,10 @@ pub fn same_address(
     let goal = Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()]));
     let failed = match ctx.ask(&goal, origin)? {
         Asked::Proved(proof) => return Ok(Same::Proved(proof)),
-        Asked::Waits(_) => {
-            return Ok(Same::Waits);
-        }
+        Asked::Waits(_) => return Ok(Same::Waits),
         Asked::Refuted(failed) => failed,
     };
-    if let Some(not) = builtins.not {
+    if let Some(not) = builtins.global(Known::PreludeNot) {
         let apart = applied(ctx, not, vec![goal])?;
         if let Asked::Proved(_) = ctx.ask(&apart, origin)? {
             return Ok(Same::Apart);
@@ -3981,7 +4022,7 @@ pub fn same_address(
             let numbers = (
                 lus_core::integer::nat_of(ctx.cx(), &inner, &inner_held, 0)?,
                 lus_core::integer::nat_of(ctx.cx(), &inner, &inner_asked, 0)?,
-                builtins.nat,
+                builtins.type_con(Known::PreludeNat),
             );
             let (inner, inner_held, inner_asked) = match numbers {
                 (Some(held), Some(asked), Some(nat)) => {
@@ -4045,8 +4086,8 @@ fn static_root(ctx: &mut Ctx, at: &Value) -> Elab<Option<(bool, GlobalId)>> {
             // A cell, a range, or the same address at another type: each
             // names its base third.
             Value::Rigid(Head::Global(id), spine)
-                if Some(*id) == builtins.at_cell
-                    || Some(*id) == builtins.at_offset
+                if Some(*id) == builtins.global(Known::MemoryAtCell)
+                    || Some(*id) == builtins.global(Known::MemoryAtOffset)
                     || Some(*id) == builtins.retype =>
             {
                 match spine.as_slice() {
@@ -4299,7 +4340,10 @@ pub(crate) fn cells_of_contents(
     to: &Value,
 ) -> Elab<Option<(Value, Value, Value)>> {
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(content), Some(list)) = (builtins.content, builtins.list) else {
+    let (Some(content), Some(list)) = (
+        builtins.type_con(Known::PreludeContent),
+        builtins.type_con(Known::PreludeList),
+    ) else {
         return Ok(None);
     };
     let Value::TypeCon(id, args) = ctx.force(ty)? else {
@@ -4373,9 +4417,11 @@ pub fn content_trouble(ctx: &mut Ctx, cell: &Value, asked: &Value, held: &Value)
 /// `[.Uninit; n]` at the type of the cells of an array of `elem`.
 pub(crate) fn empty_cells(ctx: &mut Ctx, elem: &Value, count: &Value) -> Elab<Value> {
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(replicate), Some(content), Some(uninit)) =
-        (builtins.replicate, builtins.content, builtins.uninit)
-    else {
+    let (Some(replicate), Some(content), Some(uninit)) = (
+        builtins.global(Known::PreludeReplicate),
+        builtins.type_con(Known::PreludeContent),
+        builtins.ctor(Known::PreludeContentCtorUninit),
+    ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let cell = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
@@ -4513,7 +4559,10 @@ pub fn forget(
     body: Rest<'_>,
 ) -> Elab<TermId> {
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(forget), Some(access)) = (builtins.forget, builtins.access) else {
+    let (Some(forget), Some(access)) = (
+        builtins.global(Known::MemoryForget),
+        builtins.global(Known::MemoryAccess),
+    ) else {
         return Err(ElabError::of(made.otherwise.clone()));
     };
     let origin = made.at;
@@ -4626,7 +4675,7 @@ pub fn pieces(
     let mut shells = Vec::new();
     for token in held {
         let Some(found) = crate::moves::at_record(ctx, &token.ty)? else {
-            if let Some(shell) = builtins.shell
+            if let Some(shell) = builtins.global(Known::MemoryShell)
                 && let Some(found) = arguments_of(ctx, &token.ty, shell, 4)?
                 && let Some(address) = found.get(1)
             {
@@ -4779,7 +4828,7 @@ pub fn pieces(
     // it asks any part, and what is read through is frozen again. A request
     // that fixes the part changes what it takes, and no `Frozen` answers it.
     // The end of a cell is no read.
-    if let Some(frozen) = builtins.frozen
+    if let Some(frozen) = builtins.global(Known::MemoryFrozen)
         && !ends
         && crate::tokens::open_access(ctx, request)?.is_some()
     {

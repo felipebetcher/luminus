@@ -107,6 +107,7 @@ use lus_core::ids::TermId;
 use lus_core::ids::{Class, FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin};
 use lus_core::integer::{IntegerType, Width};
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, Stop};
@@ -2598,9 +2599,12 @@ impl<'a> Lowering<'a> {
     ) -> Result<Option<TermId>, LowerError> {
         let fail = |error| core_error(origin, error);
         let builtins = *self.cx.signature().builtins();
-        let (Some(cons), Some(nil), Some(content), Some(init)) =
-            (builtins.cons, builtins.nil, builtins.content, builtins.init)
-        else {
+        let (Some(cons), Some(nil), Some(content), Some(init)) = (
+            builtins.ctor(Known::PreludeListCtorCons),
+            builtins.ctor(Known::PreludeListCtorNil),
+            builtins.type_con(Known::PreludeContent),
+            builtins.ctor(Known::PreludeContentCtorInit),
+        ) else {
             return Ok(None);
         };
         let depth = self.scope.depth();
@@ -2610,7 +2614,7 @@ impl<'a> Lowering<'a> {
         let seen = force_at_with(self.cx, value.clone(), 0, Unfolding::No).map_err(fail)?;
         if let Value::Rigid(Head::Global(id), spine)
         | Value::Unfold(UnfoldHead::Global(id), spine, _) = &seen
-            && builtins.replicate == Some(*id)
+            && builtins.global(Known::PreludeReplicate) == Some(*id)
             && let [lus_core::value::Elim::App(args)] = spine.as_slice()
             && let [_, count, item] = args.as_ref()
         {

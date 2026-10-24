@@ -34,6 +34,7 @@ use std::rc::Rc;
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, MetaId, Name, Origin, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::term::{Binder, Role, Term, Written};
 use lus_core::value::{Elim, Head, Value};
 use lus_diag::codes;
@@ -2303,7 +2304,8 @@ fn is_number(ctx: &Ctx, ty: &Value) -> Elab<bool> {
     let builtins = *ctx.cx().signature().builtins();
     Ok(match ctx.force(ty)? {
         Value::TypeCon(id, args) if args.is_empty() => {
-            Some(id) == builtins.nat || Some(id) == builtins.int
+            Some(id) == builtins.type_con(Known::PreludeNat)
+                || Some(id) == builtins.type_con(Known::PreludeInt)
         }
         _ => false,
     })
@@ -2361,7 +2363,10 @@ fn other_former(ctx: &mut Ctx, asked: &Value, held: &Value, rec: u32) -> Elab<bo
         (Value::Ctor(id, fields), Value::Nat(number))
         | (Value::Nat(number), Value::Ctor(id, fields)) => {
             let builtins = ctx.cx().signature().builtins();
-            let (zero, succ) = (builtins.zero, builtins.succ);
+            let (zero, succ) = (
+                builtins.ctor(Known::PreludeNatCtorZero),
+                builtins.ctor(Known::PreludeNatCtorSucc),
+            );
             let before = lus_core::nat::pred(number);
             return match (before, fields.as_ref()) {
                 (None, _) => Ok(Some(*id) == succ),

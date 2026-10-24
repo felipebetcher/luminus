@@ -57,6 +57,7 @@ use crate::ids::{
     CtorId, DecidedId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId,
 };
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::nat::{self, BigUint};
 use crate::term::BranchData;
 use crate::value::UnfoldHead;
@@ -1450,7 +1451,10 @@ impl Conversion<'_> {
         swapped: bool,
     ) -> Result<Conv, CoreError> {
         let builtins = self.cx.signature().builtins();
-        let (zero, succ) = (builtins.zero, builtins.succ);
+        let (zero, succ) = (
+            builtins.ctor(Known::PreludeNatCtorZero),
+            builtins.ctor(Known::PreludeNatCtorSucc),
+        );
         if zero == Some(ctor.0) && ctor.1.is_empty() {
             return Ok(self.answer(*number == BigUint::ZERO, here.0, here.1));
         }
@@ -1652,14 +1656,18 @@ fn index(place: usize) -> u32 {
 /// that is itself a call of `contents` gives the list it is called with.
 pub fn full_cells(cx: &Cx, list: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let (Some(nil), Some(cons), Some(init)) = (builtins.nil, builtins.cons, builtins.init) else {
+    let (Some(nil), Some(cons), Some(init)) = (
+        builtins.ctor(Known::PreludeListCtorNil),
+        builtins.ctor(Known::PreludeListCtorCons),
+        builtins.ctor(Known::PreludeContentCtorInit),
+    ) else {
         return Ok(None);
     };
     let mut heads: Vec<(Value, Value)> = Vec::new();
     let mut rest = list.clone();
     let mut end = loop {
         if let Value::Unfold(UnfoldHead::Global(id), spine, _) = &rest
-            && Some(*id) == builtins.contents
+            && Some(*id) == builtins.global(Known::PreludeContents)
             && let [Elim::App(args)] = spine.as_slice()
             && let [_, items] = args.as_ref()
         {
@@ -1677,7 +1685,7 @@ pub fn full_cells(cx: &Cx, list: &Value, rec: u32) -> Result<Option<Value>, Core
                 let [elem] = of.as_ref() else {
                     return Ok(None);
                 };
-                if Some(former) != builtins.content {
+                if Some(former) != builtins.type_con(Known::PreludeContent) {
                     return Ok(None);
                 }
                 break Value::Ctor(nil, Args::from(vec![elem.clone()]));

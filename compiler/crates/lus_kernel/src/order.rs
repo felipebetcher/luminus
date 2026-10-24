@@ -21,6 +21,7 @@
 use std::collections::BTreeMap;
 
 use lus_core::ids::{CtorId, GlobalId, Lvl, Origin};
+use lus_core::library::Known;
 
 use crate::conv::conv;
 use crate::eval::{binders, declared_type, substitute, whnf};
@@ -250,11 +251,17 @@ fn orders_admitted(
 fn order_of(kernel: &Kernel, ctor: CtorId) -> Option<Order> {
     let builtins = kernel.signature.builtins();
     [
-        (builtins.relaxed, Order::Relaxed),
-        (builtins.acquire, Order::Acquire),
-        (builtins.release, Order::Release),
-        (builtins.acquire_release, Order::AcquireRelease),
-        (builtins.sequential, Order::Sequential),
+        (builtins.ctor(Known::AtomicOrderCtorRelaxed), Order::Relaxed),
+        (builtins.ctor(Known::AtomicOrderCtorAcquire), Order::Acquire),
+        (builtins.ctor(Known::AtomicOrderCtorRelease), Order::Release),
+        (
+            builtins.ctor(Known::AtomicOrderCtorAcquireRelease),
+            Order::AcquireRelease,
+        ),
+        (
+            builtins.ctor(Known::AtomicOrderCtorSequential),
+            Order::Sequential,
+        ),
     ]
     .into_iter()
     .find(|(one, _)| *one == Some(ctor))

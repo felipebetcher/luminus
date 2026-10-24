@@ -926,10 +926,9 @@ a rule of the language.
 | Depth of a record read for what `main` may leave | 32 | `lus_kernel::marks` | a deeper part is read as one that has to be used |
 | Instances of definitions read from one call for the orders of atomic instructions | 65,536 | `lus_kernel::order` | LUS9002 |
 
-**What is LUS9001 today.** In the elaborator, no site that a program over
-`std/` reaches. A file with a syntax error is not checked, so the sites of
-an expression, a statement or a pattern the parser could not read are
-never reached.
+**What is LUS9001 today.** No source reaches it in the elaborator. A file
+with a syntax error is not checked, so the sites of an expression, a
+statement or a pattern the parser could not read are never reached.
 
 In the lowering: a type of several constructors that holds an array of
 more than 4,096 leaves whose cells its constructor does not lay out in one

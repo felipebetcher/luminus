@@ -19,6 +19,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at, force_at, number_of};
 use crate::ids::{CtorId, GlobalId, Lvl, TypeConId};
 use crate::integer::{Integer, Sign, integer_at};
+use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
 use crate::term::{Binder, Written};
@@ -173,13 +174,13 @@ pub enum Declared {
 pub fn declared(cx: &Cx, id: GlobalId) -> Option<Declared> {
     let builtins = cx.signature().builtins();
     [
-        (builtins.integer, Declared::Integer),
-        (builtins.byte, Declared::Byte),
-        (builtins.ref_type, Declared::Ref),
-        (builtins.array, Declared::Array),
-        (builtins.unaligned, Declared::Unaligned),
-        (builtins.thread, Declared::Thread),
-        (builtins.str_type, Declared::Str),
+        (builtins.global(Known::MachineInteger), Declared::Integer),
+        (builtins.global(Known::PreludeByte), Declared::Byte),
+        (builtins.global(Known::MemoryRef), Declared::Ref),
+        (builtins.global(Known::PreludeArray), Declared::Array),
+        (builtins.global(Known::BytesUnaligned), Declared::Unaligned),
+        (builtins.global(Known::ThreadsThread), Declared::Thread),
+        (builtins.global(Known::EffectsStr), Declared::Str),
     ]
     .into_iter()
     .find(|(known, _)| *known == Some(id))
@@ -366,7 +367,11 @@ fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>,
         [Elim::App(args)] => args,
         _ => &[],
     };
-    let (Some(byte), Some(nil), Some(cons)) = (builtins.byte, builtins.nil, builtins.cons) else {
+    let (Some(byte), Some(nil), Some(cons)) = (
+        builtins.global(Known::PreludeByte),
+        builtins.ctor(Known::PreludeListCtorNil),
+        builtins.ctor(Known::PreludeListCtorCons),
+    ) else {
         return Ok(None);
     };
     let byte = crate::eval::global_value(cx, byte)?;
@@ -377,7 +382,8 @@ fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>,
         })
     };
     Ok(match (declared(cx, *id), args) {
-        (Some(Declared::Integer), [sign, width]) => match builtins.integer_bytes {
+        (Some(Declared::Integer), [sign, width]) => match builtins.global(Known::BytesIntegerBytes)
+        {
             Some(bytes) => {
                 let args = vec![sign.clone(), width.clone(), value.clone()];
                 Some(Reps::defined(cx, bytes, args)?)
@@ -385,7 +391,7 @@ fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>,
             None => None,
         },
         (Some(Declared::Byte), []) => Some(list(vec![value.clone()])),
-        (Some(Declared::Ref), [of]) => match builtins.address_rep {
+        (Some(Declared::Ref), [of]) => match builtins.global(Known::BytesAddressRep) {
             Some(view) => Some(Reps::defined(cx, view, vec![of.clone(), value.clone()])?),
             None => None,
         },
@@ -492,13 +498,13 @@ struct Reps {
 impl Reps {
     fn new(cx: &Cx) -> Option<Reps> {
         let builtins = cx.signature().builtins();
-        let [none, some] = builtins.options;
-        let [ok, error] = builtins.results;
+        let [none, some] = builtins.ctors(Known::OPTIONS);
+        let [ok, error] = builtins.ctors(Known::RESULTS);
         Some(Reps {
-            rep: builtins.rep?,
-            rep_type: builtins.rep_type?,
-            rep_cells: builtins.rep_cells?,
-            unit: builtins.unit_value?,
+            rep: builtins.global(Known::PreludeRep)?,
+            rep_type: builtins.global(Known::PreludeRepOf)?,
+            rep_cells: builtins.global(Known::PreludeRepCells)?,
+            unit: builtins.ctor(Known::PreludeUnitCtorUnit)?,
             options: [none?, some?],
             results: [ok?, error?],
         })
@@ -964,11 +970,11 @@ impl Writer {
         let builtins = cx.signature().builtins();
         let all = |list: &[Option<CtorId>]| list.iter().copied().collect::<Option<Vec<_>>>();
         Some(Writer {
-            layout: builtins.layout?,
-            layouts: all(&builtins.layouts)?.try_into().ok()?,
-            scalars: all(&builtins.scalars)?.try_into().ok()?,
-            yes: builtins.yes?,
-            no: builtins.no?,
+            layout: builtins.global(Known::PreludeLayoutOf)?,
+            layouts: all(&builtins.ctors(Known::LAYOUTS))?.try_into().ok()?,
+            scalars: all(&builtins.ctors(Known::SCALARS))?.try_into().ok()?,
+            yes: builtins.ctor(Known::PreludeBoolCtorYes)?,
+            no: builtins.ctor(Known::PreludeBoolCtorNo)?,
         })
     }
 

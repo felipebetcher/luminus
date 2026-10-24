@@ -60,6 +60,7 @@ use crate::eval::{
 use crate::ids::{GlobalId, Lvl, Origin, TermId};
 use crate::integer::{IntegerType, Sign, Width, nat_at, sign_at, width_at};
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::Builtins;
@@ -1751,19 +1752,19 @@ fn part_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<PartShape, 
         return Ok(PartShape::Literal(part));
     }
     if let Some((id, args)) = global_call(&folded) {
-        if builtins.part_sum == Some(id)
+        if builtins.global(Known::MemoryPartSum) == Some(id)
             && let [left, right] = args.as_ref()
         {
             return Ok(PartShape::Sum(left.clone(), right.clone()));
         }
-        if builtins.part_half == Some(id)
+        if builtins.global(Known::MemoryPartHalf) == Some(id)
             && let [only] = args.as_ref()
         {
             let half =
                 Rational::new(BigInt::from(1), BigInt::from(2)).ok_or(CoreError::Malformed)?;
             return Ok(PartShape::Scaled(half, only.clone()));
         }
-        if builtins.part_of == Some(id)
+        if builtins.global(Known::MemoryPartOf) == Some(id)
             && let [left, right] = args.as_ref()
         {
             if let Some(by) = crate::part::value(cx, left, 0)? {
@@ -1941,7 +1942,11 @@ enum IntShape {
 /// body that is one of them in turn, `int_op` at `.Sub`, is read through
 /// as well.
 fn through_body(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Value, CoreError> {
-    let read = [builtins.nat_op, builtins.int_op, builtins.int_sub];
+    let read = [
+        builtins.global(Known::MachineNatOp),
+        builtins.global(Known::MachineIntOp),
+        builtins.global(Known::PreludeIntSub),
+    ];
     let mut folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
     // Each step goes through one of them, so a longer chain is a cycle.
     for _ in 0..read.len() {
@@ -1975,7 +1980,7 @@ fn unfolded_once(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Option<V
     if let Some((id, _)) = global_call(value)
         && named_in_the_table(builtins, id)
     {
-        if builtins.bitwise == Some(id) {
+        if builtins.global(Known::PreludeBitwise) == Some(id) {
             return Ok(None);
         }
         let Value::Unfold(_, _, work) = force_at_with(cx, value.clone(), 0, Unfolding::No)? else {
@@ -2008,29 +2013,29 @@ fn is_stuck(value: &Value) -> bool {
 /// read by its rule, or through its definition where no rule fits it.
 fn named_in_the_table(builtins: &Builtins, id: GlobalId) -> bool {
     [
-        builtins.add,
-        builtins.sub,
-        builtins.half,
-        builtins.pow2,
-        builtins.mul,
-        builtins.div,
-        builtins.rem,
-        builtins.bitwise,
-        builtins.nat_op,
-        builtins.nat_of,
-        builtins.int_diff,
-        builtins.int_of,
-        builtins.int_op,
-        builtins.int_neg,
-        builtins.int_add,
-        builtins.int_sub,
-        builtins.int_mul,
-        builtins.int_div,
-        builtins.int_rem,
-        builtins.int_floor,
-        builtins.int_mod,
-        builtins.size,
-        builtins.align,
+        builtins.global(Known::PreludeAdd),
+        builtins.global(Known::PreludeSub),
+        builtins.global(Known::PreludeHalf),
+        builtins.global(Known::PreludePow2),
+        builtins.global(Known::PreludeMul),
+        builtins.global(Known::PreludeDiv),
+        builtins.global(Known::PreludeRem),
+        builtins.global(Known::PreludeBitwise),
+        builtins.global(Known::MachineNatOp),
+        builtins.global(Known::MachineNat),
+        builtins.global(Known::PreludeIntDiff),
+        builtins.global(Known::MachineInt),
+        builtins.global(Known::MachineIntOp),
+        builtins.global(Known::PreludeIntNeg),
+        builtins.global(Known::PreludeIntAdd),
+        builtins.global(Known::PreludeIntSub),
+        builtins.global(Known::PreludeIntMul),
+        builtins.global(Known::PreludeIntDiv),
+        builtins.global(Known::PreludeIntRem),
+        builtins.global(Known::PreludeIntFloor),
+        builtins.global(Known::PreludeIntMod),
+        builtins.global(Known::MemorySize),
+        builtins.global(Known::MemoryAlign),
     ]
     .contains(&Some(id))
 }
@@ -2142,7 +2147,8 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
     // The size and the alignment of a closed type are the numbers its
     // layout gives (`lang.md` 2.10 and 3.1).
     if let Some((id, _)) = global_call(folded)
-        && (builtins.size == Some(id) || builtins.align == Some(id))
+        && (builtins.global(Known::MemorySize) == Some(id)
+            || builtins.global(Known::MemoryAlign) == Some(id))
         && let Value::Nat(number) = force_at(cx, folded.clone(), 0)?
     {
         return Ok(Some(Shape::Number(number)));
@@ -2156,24 +2162,24 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
         return Ok(Some(Shape::Number(number)));
     }
     if let Some((id, args)) = global_call(folded) {
-        if builtins.add == Some(id)
+        if builtins.global(Known::PreludeAdd) == Some(id)
             && let [left, right] = args.as_ref()
         {
             return Ok(Some(Shape::Add(left.clone(), right.clone())));
         }
-        if builtins.sub == Some(id)
+        if builtins.global(Known::PreludeSub) == Some(id)
             && let [left, right] = args.as_ref()
         {
             return Ok(Some(Shape::Sub(left.clone(), right.clone())));
         }
-        if builtins.half == Some(id)
+        if builtins.global(Known::PreludeHalf) == Some(id)
             && let [only] = args.as_ref()
         {
             return Ok(Some(Shape::Half(only.clone())));
         }
         // A product by a literal is a multiple. A product of two terms that
         // are not literals is an atom (`lang.md` 3.1).
-        if builtins.mul == Some(id)
+        if builtins.global(Known::PreludeMul) == Some(id)
             && let [left, right] = args.as_ref()
         {
             if let Some(by) = closed_nat(cx, builtins, left)? {
@@ -2185,11 +2191,12 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
         }
         // A division by a literal. Both functions are total: `div(a, 0)` is
         // `0` and `rem(a, 0)` is `a` (`lang.md` 2.11).
-        if (builtins.div == Some(id) || builtins.rem == Some(id))
+        if (builtins.global(Known::PreludeDiv) == Some(id)
+            || builtins.global(Known::PreludeRem) == Some(id))
             && let [of, by] = args.as_ref()
             && let Some(by) = closed_nat(cx, builtins, by)?
         {
-            let quotient = builtins.div == Some(id);
+            let quotient = builtins.global(Known::PreludeDiv) == Some(id);
             return Ok(Some(match (quotient, by == BigUint::ZERO) {
                 (true, true) => Shape::Number(BigUint::ZERO),
                 (false, true) => Shape::Scaled(BigUint::from(1u8), of.clone()),
@@ -2200,7 +2207,7 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
         // By zero `int_mod` is not what is left of `int_floor`, so no row
         // reads it there: it is read through its definition, and is an atom
         // where that is stuck.
-        if builtins.int_mod == Some(id)
+        if builtins.global(Known::PreludeIntMod) == Some(id)
             && let [of, by] = args.as_ref()
             && let Some(by) = closed_nat(cx, builtins, by)?
             && by != BigUint::ZERO
@@ -2211,7 +2218,7 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
         // times the length (section 5). The size of any other array that is
         // not closed is an atom that two guarded facts speak of (`lang.md`
         // 3.1). The size of any other type is an atom and no more.
-        if builtins.size == Some(id)
+        if builtins.global(Known::MemorySize) == Some(id)
             && let [ty] = args.as_ref()
             && let Some((elem, length)) = array_parts(cx, builtins, ty)?
         {
@@ -2296,15 +2303,15 @@ fn int_shape_by_head(
     }
     if let Some((id, args)) = global_call(folded) {
         if let [left, right] = args.as_ref() {
-            if builtins.int_diff == Some(id) {
+            if builtins.global(Known::PreludeIntDiff) == Some(id) {
                 return Ok(Some(IntShape::Diff(left.clone(), right.clone())));
             }
-            if builtins.int_add == Some(id) {
+            if builtins.global(Known::PreludeIntAdd) == Some(id) {
                 return Ok(Some(IntShape::Add(left.clone(), right.clone())));
             }
             // A product by a literal is a multiple, and a product of two
             // terms that are not literals is an atom.
-            if builtins.int_mul == Some(id) {
+            if builtins.global(Known::PreludeIntMul) == Some(id) {
                 if let Some(by) = closed_int(cx, builtins, left)? {
                     return Ok(Some(IntShape::Scaled(by, right.clone())));
                 }
@@ -2315,10 +2322,11 @@ fn int_shape_by_head(
             // By zero the quotient is `0`, and what was divided is not read.
             // The remainder is what was divided. Both are as `div` and `rem`
             // are (`lang.md` 3.1).
-            if (builtins.int_div == Some(id) || builtins.int_rem == Some(id))
+            if (builtins.global(Known::PreludeIntDiv) == Some(id)
+                || builtins.global(Known::PreludeIntRem) == Some(id))
                 && let Some(by) = closed_int(cx, builtins, right)?
             {
-                let quotient = builtins.int_div == Some(id);
+                let quotient = builtins.global(Known::PreludeIntDiv) == Some(id);
                 return Ok(Some(match (quotient, by == BigInt::ZERO) {
                     (true, true) => IntShape::NonNeg(Value::Nat(BigUint::ZERO)),
                     (false, true) => IntShape::Scaled(BigInt::from(1), left.clone()),
@@ -2329,14 +2337,14 @@ fn int_shape_by_head(
             // By zero `int_floor` of a number below zero is `-1`, which is
             // no quotient, so no row reads it there: it is read through its
             // definition, and is an atom where that is stuck.
-            if builtins.int_floor == Some(id)
+            if builtins.global(Known::PreludeIntFloor) == Some(id)
                 && let Some(by) = closed_nat(cx, builtins, right)?
                 && by != BigUint::ZERO
             {
                 return Ok(Some(IntShape::Floor(folded.clone(), left.clone(), by)));
             }
         }
-        if builtins.int_neg == Some(id)
+        if builtins.global(Known::PreludeIntNeg) == Some(id)
             && let [only] = args.as_ref()
         {
             return Ok(Some(IntShape::Scaled(BigInt::from(-1), only.clone())));
@@ -2348,7 +2356,7 @@ fn int_shape_by_head(
         // not closed, and at a signed sign with a width that is not, it is
         // an atom. On a literal it reduces to that literal, which is read
         // below.
-        if builtins.int_of == Some(id)
+        if builtins.global(Known::MachineInt) == Some(id)
             && int_literal_shape(builtins, &force_at(cx, folded.clone(), 0)?).is_none()
             && let [sign, width, of] = args.as_ref()
             && let Some(sign) = sign_at(cx, sign, 0)?
@@ -2389,7 +2397,7 @@ fn nat_of_unsigned(
         };
         return nat_at(cx, ty, of, 0);
     }
-    let Some(nat) = builtins.nat_of else {
+    let Some(nat) = builtins.global(Known::MachineNat) else {
         return Ok(None);
     };
     let args = Args::from(vec![width.clone(), of.clone()]);
@@ -2422,10 +2430,10 @@ fn int_literal_shape(builtins: &Builtins, value: &Value) -> Option<IntShape> {
     let [only] = args.as_ref() else {
         return None;
     };
-    if builtins.non_neg == Some(*id) {
+    if builtins.ctor(Known::PreludeIntCtorNonNeg) == Some(*id) {
         return Some(IntShape::NonNeg(only.clone()));
     }
-    if builtins.neg == Some(*id) {
+    if builtins.ctor(Known::PreludeIntCtorNeg) == Some(*id) {
         return Some(IntShape::Neg(only.clone()));
     }
     None
@@ -2449,10 +2457,12 @@ fn closed_nat_at(
     let forced = force_at(cx, value.clone(), 0)?;
     match &forced {
         Value::Nat(number) => return Ok(Some(number.clone())),
-        Value::Ctor(id, args) if builtins.zero == Some(*id) && args.is_empty() => {
+        Value::Ctor(id, args)
+            if builtins.ctor(Known::PreludeNatCtorZero) == Some(*id) && args.is_empty() =>
+        {
             return Ok(Some(BigUint::ZERO));
         }
-        Value::Ctor(id, args) if builtins.succ == Some(*id) => {
+        Value::Ctor(id, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) => {
             let [pred] = args.as_ref() else {
                 return Ok(None);
             };
@@ -2497,10 +2507,10 @@ fn closed_int(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Option<BigI
     let Some(number) = closed_nat(cx, builtins, only)? else {
         return Ok(None);
     };
-    if builtins.non_neg == Some(id) {
+    if builtins.ctor(Known::PreludeIntCtorNonNeg) == Some(id) {
         return Ok(Some(BigInt::from(number)));
     }
-    if builtins.neg == Some(id) {
+    if builtins.ctor(Known::PreludeIntCtorNeg) == Some(id) {
         return Ok(Some(-(BigInt::from(number) + BigInt::from(1))));
     }
     Ok(None)
@@ -2514,13 +2524,17 @@ fn closed_int(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Option<BigI
 fn number_shape(builtins: &Builtins, value: &Value) -> Option<Shape> {
     match value {
         Value::Nat(number) => Some(Shape::Number(number.clone())),
-        Value::Ctor(id, args) if builtins.zero == Some(*id) && args.is_empty() => {
+        Value::Ctor(id, args)
+            if builtins.ctor(Known::PreludeNatCtorZero) == Some(*id) && args.is_empty() =>
+        {
             Some(Shape::Number(BigUint::ZERO))
         }
-        Value::Ctor(id, args) if builtins.succ == Some(*id) => match args.as_ref() {
-            [only] => Some(Shape::Succ(only.clone())),
-            _ => None,
-        },
+        Value::Ctor(id, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(*id) => {
+            match args.as_ref() {
+                [only] => Some(Shape::Succ(only.clone())),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -2529,7 +2543,9 @@ fn number_shape(builtins: &Builtins, value: &Value) -> Option<Shape> {
 /// `lang.md` 3.1 gives it to decided equality instead.
 fn is_nat(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
     Ok(match force_at(cx, ty.clone(), 0)? {
-        Value::TypeCon(id, args) => builtins.nat == Some(id) && args.is_empty(),
+        Value::TypeCon(id, args) => {
+            builtins.type_con(Known::PreludeNat) == Some(id) && args.is_empty()
+        }
         _ => false,
     })
 }
@@ -2545,7 +2561,9 @@ fn is_nat(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
 /// `IntLt(int(a), int(b))` after one step.
 pub fn int_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, CoreError> {
     let builtins = *cx.signature().builtins();
-    if builtins.int_le.is_none() && builtins.int_lt.is_none() {
+    if builtins.global(Known::PreludeIntLe).is_none()
+        && builtins.global(Known::PreludeIntLt).is_none()
+    {
         return Ok(None);
     }
     let mut at = force_at_with(cx, ty.clone(), 0, Unfolding::No)?;
@@ -2553,10 +2571,10 @@ pub fn int_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, Co
         if let Some((id, args)) = global_call(&at)
             && let [left, right] = args.as_ref()
         {
-            if builtins.int_le == Some(id) {
+            if builtins.global(Known::PreludeIntLe) == Some(id) {
                 return Ok(Some((false, left.clone(), right.clone())));
             }
-            if builtins.int_lt == Some(id) {
+            if builtins.global(Known::PreludeIntLt) == Some(id) {
                 return Ok(Some((true, left.clone(), right.clone())));
             }
         }
@@ -2572,7 +2590,9 @@ pub fn int_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, Co
 /// arithmetic reads (`lang.md` 3.1).
 pub fn is_int(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
     Ok(match force_at(cx, ty.clone(), 0)? {
-        Value::TypeCon(id, args) => builtins.int == Some(id) && args.is_empty(),
+        Value::TypeCon(id, args) => {
+            builtins.type_con(Known::PreludeInt) == Some(id) && args.is_empty()
+        }
         _ => false,
     })
 }
@@ -2581,7 +2601,9 @@ pub fn is_int(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreErro
 /// read as rationals above zero (`lang.md` 3.1).
 pub fn is_part(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
     Ok(match force_at(cx, ty.clone(), 0)? {
-        Value::TypeCon(id, args) => builtins.part == Some(id) && args.is_empty(),
+        Value::TypeCon(id, args) => {
+            builtins.type_con(Known::MemoryPart) == Some(id) && args.is_empty()
+        }
         _ => false,
     })
 }
@@ -2595,7 +2617,9 @@ fn array_parts(
 ) -> Result<Option<(Value, Value)>, CoreError> {
     Ok(match force_at(cx, ty.clone(), 0)? {
         Value::Array(parts) => Some((parts.0.clone(), parts.1.clone())),
-        Value::Rigid(Head::Global(former), spine) if builtins.array == Some(former) => {
+        Value::Rigid(Head::Global(former), spine)
+            if builtins.global(Known::PreludeArray) == Some(former) =>
+        {
             match spine.as_slice() {
                 [Elim::App(parts)] => match parts.as_ref() {
                     [elem, length] => Some((elem.clone(), length.clone())),
@@ -2632,7 +2656,7 @@ fn why_not(cx: &mut Cx, builtins: &Builtins, ty: &Value) -> Result<String, CoreE
     let mut negated = false;
     let mut inner = ty.clone();
     if let Some((id, args)) = global_call(&folded)
-        && builtins.not == Some(id)
+        && builtins.global(Known::PreludeNot) == Some(id)
         && let [only] = args.as_ref()
     {
         negated = true;
@@ -2641,7 +2665,7 @@ fn why_not(cx: &mut Cx, builtins: &Builtins, ty: &Value) -> Result<String, CoreE
     let forced = force_at(cx, inner, 0)?;
     let at_another_type = matches!(
         &forced,
-        Value::TypeCon(id, args) if builtins.eq == Some(*id) && args.len() == 3
+        Value::TypeCon(id, args) if builtins.type_con(Known::PreludeEq) == Some(*id) && args.len() == 3
     );
     let forms = "`Le`, `Lt`, `IntLe`, `IntLt`, `PartLe`, `PartLt`, an `Eq` over `Nat`, \
                  `Int` or `Part`, or `Not` of one of those";

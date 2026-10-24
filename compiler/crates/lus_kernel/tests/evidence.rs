@@ -522,9 +522,11 @@ fn the_bound_of_a_machine_number_comes_after_every_other_fact() {
 /// the four, and that width.
 fn widths(ar: &mut Arith, number: usize) -> (TermId, TermId) {
     let builtins = *ar.fx.b.signature.builtins();
-    let (Some(integer), Some(unsigned), Some(width)) =
-        (builtins.integer, builtins.unsigned, builtins.widths[number])
-    else {
+    let (Some(integer), Some(unsigned), Some(width)) = (
+        builtins.global(Known::MachineInteger),
+        builtins.ctor(Known::MachineSignCtorUnsigned),
+        builtins.ctors(Known::WIDTHS)[number],
+    ) else {
         panic!("the fixture has the integers");
     };
     let unsigned = ar.fx.ctor(unsigned);

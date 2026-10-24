@@ -434,9 +434,14 @@ mod tests {
 
     /// The closed types of the library and of the examples: every former of
     /// no parameter and no index, and every definition whose type is a sort
-    /// and that takes nothing.
+    /// and that takes nothing. The library is elaborated on the stack a run
+    /// has, as the command elaborates it.
     #[test]
     fn both_checkers_lay_out_every_closed_type_of_the_library_alike() {
+        lus_testkit::with_big_stack(lay_out_every_closed_type_alike);
+    }
+
+    fn lay_out_every_closed_type_alike() {
         use lus_core::class::Locals;
         use lus_core::eval::eval;
         use lus_core::ids::{GlobalId, Origin, TypeConId};
