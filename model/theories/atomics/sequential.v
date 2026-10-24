@@ -233,7 +233,7 @@ Section seqcell.
       destruct Hlast as [->|HS']; [by iLeft|]. iRight. iExists 𝓢0. by iFrame "HS".
   Qed.
 
-  (** [fetch_add] and [fetch_sub] at [.Sequential] give the value of the
+  (** [seq_rmw], the update in place at [.Sequential], gives the value of the
       cell, and the cell holds the sum or the difference, modulo
       [2 ^ 64]. *)
   Lemma seqcell_rmw l γ z q op (k : Z) tid V0 E :

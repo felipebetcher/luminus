@@ -69,6 +69,10 @@ Print Assumptions released_at.
 Print Assumptions released_objective.
 Print Assumptions released_sep.
 Print Assumptions released_none.
+Print Assumptions pending_eq.
+Print Assumptions released_eq.
+Print Assumptions acquires_join.
+Print Assumptions releases_join.
 Print Assumptions vlwp_rel_revert_view_at.
 Print Assumptions fence_acquire.
 Print Assumptions fence_release.
@@ -98,6 +102,10 @@ Print Assumptions at_mono_data.
 Print Assumptions pending_at_data.
 Print Assumptions released_none_data.
 Print Assumptions released_at_data.
+Print Assumptions pending_data.
+Print Assumptions released_data.
+Print Assumptions acquires_join_data.
+Print Assumptions releases_join_data.
 Print Assumptions in_after.
 Print Assumptions releases_after.
 Print Assumptions wrote_last_data.

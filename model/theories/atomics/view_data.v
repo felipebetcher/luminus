@@ -670,6 +670,40 @@ Section reading.
   Lemma released_at_data P tid v : releases_data tid v -∗ at_data P v -∗ △{tid} P.
   Proof. iIntros "[_ H] HP". iApply (released_at with "H HP"). Qed.
 
+  (** [Pending(P, thread)] and [Released(P, thread)] are tuples of a view,
+      its fact and [P] under its stamp. Each reads as the modality, both
+      ways. *)
+  Lemma pending_data P tid : ▽{tid} P ⊣⊢ ∃ v, acquires_data tid v ∗ at_data P v.
+  Proof.
+    rewrite pending_eq. iSplit.
+    - iDestruct 1 as (V) "[HV HP]". iExists (encode V).
+      rewrite acquires_encode at_encode. iFrame.
+    - iDestruct 1 as (v) "[[_ HV] HP]". iExists (decode v). iFrame.
+  Qed.
+
+  Lemma released_data P tid : △{tid} P ⊣⊢ ∃ v, releases_data tid v ∗ at_data P v.
+  Proof.
+    rewrite released_eq. iSplit.
+    - iDestruct 1 as (V) "[HV HP]". iExists (encode V).
+      rewrite releases_encode at_encode. iFrame.
+    - iDestruct 1 as (v) "[[_ HV] HP]". iExists (decode v). iFrame.
+  Qed.
+
+  (** [acquires_join], [releases_join]. *)
+  Lemma acquires_join_data tid a b :
+    acquires_data tid a -∗ acquires_data tid b -∗ acquires_data tid (atomic.join a b).
+  Proof.
+    iIntros "[%Ha HA] [%Hb HB]". rewrite /acquires_data decode_join.
+    iSplit; [iPureIntro; by apply canonical_join|]. iApply (acquires_join with "HA HB").
+  Qed.
+
+  Lemma releases_join_data tid a b :
+    releases_data tid a -∗ releases_data tid b -∗ releases_data tid (atomic.join a b).
+  Proof.
+    iIntros "[%Ha HA] [%Hb HB]". rewrite /releases_data decode_join.
+    iSplit; [iPureIntro; by apply canonical_join|]. iApply (releases_join with "HA HB").
+  Qed.
+
   (** An instruction gives [after: ViewLe(before, now)] where the model
       has [decode before ⊑ V''] and gives [now] as [encode V'']. *)
   Lemma in_after before V :

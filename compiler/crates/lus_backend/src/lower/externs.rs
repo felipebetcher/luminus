@@ -82,17 +82,18 @@
 //! has one prototype for a name, so two of one symbol are refused.
 //!
 //! **Atomics** (`lang.md` 4.10 and 5). `load`, `store`, `compare_exchange`,
-//! `fetch_add`, `fetch_sub` and `fence` of `atomic.lus` are one instruction
-//! each on the cell of a `u64` at `at`. The order is a key: nothing is
-//! passed, and its value at the call, closed at every instance, is the order
-//! of the instruction; `compare_exchange` has two, in the order they are
-//! written. The cell, the part of the `Seen`, the turn and the
-//! mask are tokens, and the views and the facts are erased, so `load` gives
-//! one word and `compare_exchange` the word that was there and the tag of
-//! its `Dec`. `seq_load`, `seq_store`, `seq_compare_exchange`,
-//! `seq_fetch_add` and `seq_fetch_sub` are the same instructions over a
-//! sequential cell: they take no order, and each is at `seq_cst` in the one
-//! order of the accesses of sequential cells, `seqcell` in the runtime IR.
+//! `rmw` and `fence` of `atomic.lus` are one instruction each on the cell
+//! of a `u64` at `at`. The order is a key: nothing is passed, and its value
+//! at the call, closed at every instance, is the order of the instruction;
+//! `compare_exchange` has two, in the order they are written. The
+//! operation of `rmw` is a key too, and chooses the add or the subtract.
+//! The cell, the part of the `Seen`, the turn and the mask are tokens, and
+//! the views and the facts are erased, so `load` gives one word and
+//! `compare_exchange` the word that was there and the tag of its `Dec`.
+//! `seq_load`, `seq_store`, `seq_compare_exchange` and `seq_rmw` are the
+//! same instructions over a sequential cell: they take no order, and each
+//! is at `seq_cst` in the one order of the accesses of sequential cells,
+//! `seqcell` in the runtime IR.
 //!
 //! **Devices** (`lang.md` 4.2 and 5). `read` and `write` of `device.lus` are
 //! a load and a store of each leaf of `T` at `at`, each volatile: the
@@ -226,10 +227,9 @@ pub enum Row {
     /// `compare_exchange(at, expected, desired, success, failure, ..)` of
     /// `atomic.lus`: `AtomicExchange`.
     AtomicCompareExchange,
-    /// `fetch_add(at, by, order, ..)` of `atomic.lus`: `AtomicAdd`.
-    AtomicFetchAdd,
-    /// `fetch_sub(at, by, order, ..)` of `atomic.lus`: `AtomicSub`.
-    AtomicFetchSub,
+    /// `rmw(at, by, op, order, ..)` of `atomic.lus`: `AtomicAdd` or
+    /// `AtomicSub`, as the key `op` says.
+    AtomicRmw,
     /// `fence(order, ..)` of `atomic.lus`: `Fence`.
     AtomicFence,
     /// `seq_load(at, ..)` of `atomic.lus`: `AtomicLoad` at `seqcell`.
@@ -240,12 +240,9 @@ pub enum Row {
     /// `seq_compare_exchange(at, expected, desired, ..)` of `atomic.lus`:
     /// `AtomicExchange` at `seqcell` for both outcomes.
     SeqCompareExchange,
-    /// `seq_fetch_add(at, by, ..)` of `atomic.lus`: `AtomicAdd` at
-    /// `seqcell`.
-    SeqFetchAdd,
-    /// `seq_fetch_sub(at, by, ..)` of `atomic.lus`: `AtomicSub` at
-    /// `seqcell`.
-    SeqFetchSub,
+    /// `seq_rmw(at, by, op, ..)` of `atomic.lus`: `AtomicAdd` or
+    /// `AtomicSub` at `seqcell`, as the key `op` says.
+    SeqRmw,
     /// `read(T, at, part, device, plain)` of `device.lus`: a volatile load of
     /// each leaf of `T`.
     DeviceRead,
@@ -465,7 +462,7 @@ enum IntegerShape {
 }
 
 /// Each extern of the library that is not of the integers, and its row.
-const FIXED: [(Known, Row); 48] = [
+const FIXED: [(Known, Row); 46] = [
     (Known::MemoryAllocFunction, Row::Alloc),
     (Known::MemoryAllocArray, Row::AllocArray),
     (Known::MemoryResizeArray, Row::Resize),
@@ -489,14 +486,12 @@ const FIXED: [(Known, Row); 48] = [
     (Known::AtomicLoad, Row::AtomicLoad),
     (Known::AtomicStore, Row::AtomicStore),
     (Known::AtomicCompareExchange, Row::AtomicCompareExchange),
-    (Known::AtomicFetchAdd, Row::AtomicFetchAdd),
-    (Known::AtomicFetchSub, Row::AtomicFetchSub),
+    (Known::AtomicRmw, Row::AtomicRmw),
     (Known::AtomicFence, Row::AtomicFence),
     (Known::AtomicSeqLoad, Row::SeqLoad),
     (Known::AtomicSeqStore, Row::SeqStore),
     (Known::AtomicSeqCompareExchange, Row::SeqCompareExchange),
-    (Known::AtomicSeqFetchAdd, Row::SeqFetchAdd),
-    (Known::AtomicSeqFetchSub, Row::SeqFetchSub),
+    (Known::AtomicSeqRmw, Row::SeqRmw),
     (Known::DeviceRead, Row::DeviceRead),
     (Known::DeviceWrite, Row::DeviceWrite),
     (Known::ProphecyResolve, Row::ProphecyResolve),
@@ -908,9 +903,9 @@ impl Externs {
                 },
                 _ => return Err(ask.not_admitted()),
             },
-            Row::AtomicFetchAdd | Row::AtomicFetchSub => match ask.orders()?[..] {
+            Row::AtomicRmw => match ask.orders()?[..] {
                 [order] => Kind::AtomicArith {
-                    sub: row == Row::AtomicFetchSub,
+                    sub: ask.subtracts()?,
                     order,
                 },
                 _ => return Err(ask.not_admitted()),
@@ -933,8 +928,8 @@ impl Externs {
                 failure: Order::SequentialCell,
                 dec: ask.found_and_decision()?,
             },
-            Row::SeqFetchAdd | Row::SeqFetchSub => Kind::AtomicArith {
-                sub: row == Row::SeqFetchSub,
+            Row::SeqRmw => Kind::AtomicArith {
+                sub: ask.subtracts()?,
                 order: Order::SequentialCell,
             },
             Row::Address => Kind::Address,
@@ -2039,6 +2034,39 @@ impl Ask<'_, '_> {
         Ok(orders)
     }
 
+    /// Whether the key `op` of an update in place names `.Sub`: a
+    /// constructor of `Rmw` of `atomic.lus`, closed at every instance
+    /// (`lang.md` 2.15 and 4.10), and the one key of the call that is no
+    /// order.
+    fn subtracts(&mut self) -> Result<bool, LowerError> {
+        for arg in self.call.args {
+            let (Presence::Erased, Some(value)) = (arg.presence, &arg.value) else {
+                continue;
+            };
+            let forced = force(self.cx, value.clone())
+                .map_err(|_| self.internal("a key of an atomic instruction is no value"))?;
+            let Value::Ctor(ctor, fields) = forced else {
+                continue;
+            };
+            let name = self
+                .cx
+                .signature()
+                .ctor(ctor)
+                .map(|decl| (self.names)(decl.name))
+                .ok_or_else(|| self.internal("a key names a constructor the signature lacks"))?;
+            let sub = match name.as_str() {
+                "Add" => false,
+                "Sub" => true,
+                _ => continue,
+            };
+            if !fields.is_empty() {
+                return Err(self.internal("an operation with fields"));
+            }
+            return Ok(sub);
+        }
+        Err(self.internal("an update in place with no operation"))
+    }
+
     /// The error of an atomic instruction whose orders are not those it
     /// admits. The checker refuses an order its instruction does not
     /// admit, so one that reaches here is a defect.
@@ -2405,7 +2433,7 @@ enum Kind {
         failure: Order,
         dec: VariantId,
     },
-    /// `fetch_add`, or `fetch_sub` when `sub` says so.
+    /// `rmw`: an add, or a subtract when `sub` says so.
     AtomicArith {
         sub: bool,
         order: Order,

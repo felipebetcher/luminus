@@ -88,14 +88,15 @@ const FENCE: &[Order] = &[Order::Acquire, Order::Release, Order::Sequential];
 
 /// The orders an instruction admits at one of its keys (`lang.md` 4.10), by
 /// the place of the instruction in `Builtins::instructions` (`load`,
-/// `store`, `compare_exchange`, `fetch_add`, `fetch_sub`, `fence`) and the
-/// place of the key among its keys. `None` where any order is admitted: the
-/// `success` of a compare and exchange, and an add or a subtract in place.
+/// `store`, `compare_exchange`, `rmw`, `fence`) and the place of the key
+/// among its keys. `None` where any order is admitted: the `success` of a
+/// compare and exchange, and the `order` of an update in place, whose other
+/// key, `op`, is no order.
 pub fn admitted(instruction: usize, key: usize) -> Option<&'static [Order]> {
     match (instruction, key) {
         (0, 0) | (2, 1) => Some(READ),
         (1, 0) => Some(WRITE),
-        (5, 0) => Some(FENCE),
+        (4, 0) => Some(FENCE),
         _ => None,
     }
 }
@@ -531,12 +532,12 @@ mod tests {
         assert_eq!(admitted(2, 1), Some(READ));
         // `store` acquires nothing, and a fence orders something.
         assert_eq!(admitted(1, 0), Some(WRITE));
-        assert_eq!(admitted(5, 0), Some(FENCE));
-        // The `success` of `compare_exchange`, `fetch_add` and `fetch_sub`
-        // take any order.
+        assert_eq!(admitted(4, 0), Some(FENCE));
+        // The `success` of `compare_exchange` and the `order` of `rmw` take
+        // any order, and the `op` of `rmw` is no order.
         assert_eq!(admitted(2, 0), None);
         assert_eq!(admitted(3, 0), None);
-        assert_eq!(admitted(4, 0), None);
+        assert_eq!(admitted(3, 1), None);
         assert!(!READ.contains(&Order::Release) && !READ.contains(&Order::AcquireRelease));
         assert!(!WRITE.contains(&Order::Acquire) && !WRITE.contains(&Order::AcquireRelease));
         assert!(!FENCE.contains(&Order::Relaxed));

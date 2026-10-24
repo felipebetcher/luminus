@@ -8,8 +8,11 @@
     | The library | The logic |
     | [In(v)] | [⊒V]: the thread has seen [V]. A fact, of this thread. |
     | [At(P, v)] | [@{V} P]: [P] as a thread that has seen [V] holds it. |
-    | [Pending(P, thread)] | [▽{tid} P]: [P], once the thread acquires. |
-    | [Released(P, thread)] | [△{tid} P]: [P], at what the thread released. |
+    | [Pending(P, thread)] | [▽{tid} P]: [P], once the thread acquires. The
+                             tuple of the library reads as it by
+                             [pending_eq]. |
+    | [Released(P, thread)] | [△{tid} P]: [P], at what the thread released,
+                              by [released_eq]. |
 
     [At(P, v)] does not depend on what a thread has seen, whatever [P] is.
     So it is what the content of an invariant of the kind [.Atomic] holds
@@ -171,6 +174,29 @@ Section views.
   Lemma pending_sep P Q tid : ▽{tid} (P ∗ Q) ⊣⊢ ▽{tid} P ∗ ▽{tid} Q.
   Proof. by rewrite acq_sep. Qed.
 
+  (** [Pending(P, thread)] is the tuple of a view, the fact that the thread
+      will have seen it once it acquires, and [P] under its stamp. It reads
+      as [acq_mod], both ways: the view of the tuple is the view at which
+      [acq_mod] holds [P]. *)
+  Lemma pending_eq P tid : ▽{tid} P ⊣⊢ ∃ V, ▽{tid} (⊒V) ∗ @{V} P.
+  Proof.
+    iSplit.
+    - rewrite acq_mod_eq /acq_mod_def. iDestruct 1 as (𝓥) "[#Hown HP]".
+      iExists 𝓥.(acq). iFrame "HP". iExists 𝓥. iFrame "Hown".
+      rewrite view_at_unfold. iPureIntro. done.
+    - iDestruct 1 as (V) "[HV HP]". iApply (acq_at_intro with "HV HP").
+  Qed.
+
+  (** What a thread will have seen once it acquires grows by joins: the
+      views of a thread form a lattice, [latT], and two of its views join
+      into one ([acq_sep_intro]). *)
+  Lemma acquires_join tid V1 V2 :
+    ▽{tid} (⊒V1) -∗ ▽{tid} (⊒V2) -∗ ▽{tid} (⊒(V1 ⊔ V2) : vProp).
+  Proof.
+    iIntros "H1 H2". iDestruct (acq_sep_intro with "[$H1 $H2]") as "H".
+    iApply (acq_mono with "H"). iIntros "[H1 H2]". iApply (in_join with "H1 H2").
+  Qed.
+
   (** ** [Released] *)
 
   Lemma released_at P tid V : △{tid} (⊒V) -∗ @{V} P -∗ △{tid} P.
@@ -194,6 +220,26 @@ Section views.
 
   Lemma released_sep P Q tid : △{tid} (P ∗ Q) ⊣⊢ △{tid} P ∗ △{tid} Q.
   Proof. by rewrite rel_sep. Qed.
+
+  (** [Released(P, thread)] is the same tuple over what the thread
+      released. It reads as [rel_mod], both ways. *)
+  Lemma released_eq P tid : △{tid} P ⊣⊢ ∃ V, △{tid} (⊒V) ∗ @{V} P.
+  Proof.
+    iSplit.
+    - rewrite rel_mod_eq /rel_mod_def. iDestruct 1 as (𝓥) "[#Hown HP]".
+      iExists 𝓥.(rel). iFrame "HP". iExists 𝓥. iFrame "Hown".
+      rewrite view_at_unfold. iPureIntro. done.
+    - iDestruct 1 as (V) "[HV HP]". iApply (rel_at_intro with "HV HP").
+  Qed.
+
+  (** What a thread has released grows by joins, as what it will have seen
+      does ([rel_sep_intro]). *)
+  Lemma releases_join tid V1 V2 :
+    △{tid} (⊒V1) -∗ △{tid} (⊒V2) -∗ △{tid} (⊒(V1 ⊔ V2) : vProp).
+  Proof.
+    iIntros "H1 H2". iDestruct (rel_sep_intro with "[$H1 $H2]") as "H".
+    iApply (rel_mono with "H"). iIntros "[H1 H2]". iApply (in_join with "H1 H2").
+  Qed.
 
   (** ** The fences *)
 

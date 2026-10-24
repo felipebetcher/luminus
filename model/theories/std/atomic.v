@@ -8,8 +8,8 @@
     [Mask] of that thread and for no other.
 
     | The library | The model |
-    | [Pending(P, thread)] | [Pending P th]: [▽{tid} P], with [tid] the name of the view of [th] |
-    | [Released(P, thread)] | [Released P th]: [△{tid} P] |
+    | [Pending(P, thread)] | [Pending P th]: [▽{tid} P], with [tid] the name of the view of [th]; the tuple of the library, by [pending_tuple_thread] |
+    | [Released(P, thread)] | [Released P th]: [△{tid} P]; the tuple, by [released_tuple_thread] |
     | [Acquires(v, thread)] | [Acquires V th]: [▽{tid} ⊒V] |
     | [Releases(v, thread)] | [Releases V th]: [△{tid} ⊒V] | *)
 
@@ -36,35 +36,40 @@ Section views.
 
   (** ** [Pending] and [Released] *)
 
-  Lemma pending_at_thread P th V : Acquires V th -∗ @{V} P -∗ Pending P th.
-  Proof. apply pending_at. Qed.
+  (** [Pending(P, thread)] and [Released(P, thread)] are tuples of
+      [atomic.lus]: a view, the fact of the thread about it, and [P] under
+      its stamp. Each reads as the modality of the thread, both ways, so
+      the moves that build, pair and take apart the tuple are proofs of
+      the library, and the model owes no lemma for them. *)
+  Lemma pending_tuple_thread P th : Pending P th ⊣⊢ ∃ V, Acquires V th ∗ @{V} P.
+  Proof. apply pending_eq. Qed.
 
-  Lemma pending_objective_thread P th `{!Objective P} : Pending P th ⊢ P.
-  Proof. by apply pending_objective. Qed.
+  Lemma released_tuple_thread P th : Released P th ⊣⊢ ∃ V, Releases V th ∗ @{V} P.
+  Proof. apply released_eq. Qed.
 
-  Lemma pending_sep_thread P Q th :
-    Pending (P ∗ Q) th ⊣⊢ Pending P th ∗ Pending Q th.
-  Proof. apply pending_sep. Qed.
+  Lemma acquires_join_thread th V1 V2 :
+    Acquires V1 th -∗ Acquires V2 th -∗ Acquires (V1 ⊔ V2) th.
+  Proof. apply acquires_join. Qed.
+
+  Lemma releases_join_thread th V1 V2 :
+    Releases V1 th -∗ Releases V2 th -∗ Releases (V1 ⊔ V2) th.
+  Proof. apply releases_join. Qed.
 
   Lemma released_none_thread th : ⊢ |==> Releases ∅ th.
   Proof. apply released_none. Qed.
 
-  Lemma released_at_thread P th V : Releases V th -∗ @{V} P -∗ Released P th.
-  Proof. apply released_at. Qed.
-
   Lemma released_objective_thread P th `{!Objective P} : P ==∗ Released P th.
   Proof. by apply released_objective. Qed.
 
-  Lemma released_sep_thread P Q th :
-    Released (P ∗ Q) th ⊣⊢ Released P th ∗ Released Q th.
-  Proof. apply released_sep. Qed.
-
-  (** [released_view] takes the [Mask]: the [In] it gives is of the thread
-      that runs. *)
-  Lemma released_view_thread P th b :
-    Mask th b -∗ Released P th -∗
-    ∃ V, ⊒V ∗ Releases V th ∗ @{V} P ∗ Mask th b.
-  Proof. apply released_view. Qed.
+  (** [releases_in] takes the [Mask]: the [In] it gives is of the thread
+      that runs. A view that the thread has released, it has seen. *)
+  Lemma releases_in_thread V th b :
+    Mask th b -∗ Releases V th -∗ ⊒V ∗ Mask th b.
+  Proof.
+    iIntros "Hm HV".
+    iDestruct (released_view with "Hm HV") as (V') "(HV' & _ & HP & $)".
+    iApply (at_elim with "HV' HP").
+  Qed.
 
   (** ** The fences *)
 
@@ -235,10 +240,11 @@ Section instructions.
     iApply ("HΦ" with "Hm HV'' Hsh HV0 Hcase").
   Qed.
 
-  (** [fetch_add] and [fetch_sub]: the update in place, on a cell whose
-      rule has no [Held] value and whose value is [Open]. It gives the
-      value of the cell. [fits] says that the result is a [u64], so the
-      cell holds it whole: the machine writes it modulo [2 ^ 64]. *)
+  (** [rmw]: the update in place, an add or a subtract by its key [op],
+      on a cell whose rule has no [Held] value and whose value is [Open].
+      It gives the value of the cell. [fits] says that the result is a
+      [u64], so the cell holds it whole: the machine writes it modulo
+      [2 ^ 64]. *)
   Lemma rmw_thread th b l γ rule z t V q op or ow k V0 Vrel E Φ :
     Relaxed ⊑ or → Relaxed ⊑ ow → ↑histN ⊆ E →
     (∀ x, is_Some (rmw_eval op x k)) →
@@ -324,42 +330,25 @@ Section instructions.
     iApply ("HΦ" with "Hm Hcell HV'' Hsh HV0").
   Qed.
 
-  (** [seq_fetch_add] gives the state of the cell, and the cell holds the
-      sum. [fits] says that the sum is a [u64], so it is whole in the cell:
-      the machine writes it modulo [2 ^ 64]. *)
-  Lemma seq_fetch_add_thread th b l γ z q (k : Z) V0 E Φ :
-    ↑histN ⊆ E → (0 ≤ k)%Z → (z + k < 2 ^ 64)%Z →
+  (** [seq_rmw] gives the state of the cell, and the cell holds [op] of
+      the state and [k]: the sum, or the difference. [fits] says that the
+      result is a [u64], so it is whole in the cell: the machine writes it
+      modulo [2 ^ 64]. *)
+  Lemma seq_rmw_thread th b l γ z q op (k : Z) V0 E Φ :
+    ↑histN ⊆ E →
+    (∀ x, is_Some (rmw_eval op x k)) →
+    (∀ zn, rmw_eval op z k = Some zn → (0 ≤ zn < 2 ^ 64)%Z) →
     Mask th b -∗ seqcell l γ z -∗ aseen l γ q -∗ ⊒V0 -∗
-    (∀ V'',
-      Mask th b -∗ seqcell l γ (z + k) -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
-      ⌜V0 ⊑ V''⌝ -∗ Φ #z) -∗
-    instr th E (RmwN 8 PlusOp #l #k SeqCst SeqCst) Φ.
+    (∀ (zn : Z) V'',
+      Mask th b -∗ ⌜rmw_eval op z k = Some zn⌝ -∗ seqcell l γ zn -∗ ⊒V'' -∗
+      @{V''} aseen l γ q -∗ ⌜V0 ⊑ V''⌝ -∗ Φ #z) -∗
+    instr th E (RmwN 8 op #l #k SeqCst SeqCst) Φ.
   Proof.
-    iIntros (? Hk Hfit) "Hm Hcell Hsh HV0 HΦ". iApply (instr_mask with "Hm"); [done|].
-    iDestruct (seqcell_range with "Hcell") as %Hz.
-    iApply (seqcell_rmw with "[$Hcell $Hsh $HV0]"); [done|by eexists|].
+    iIntros (? Hop Hfit) "Hm Hcell Hsh HV0 HΦ". iApply (instr_mask with "Hm"); [done|].
+    iApply (seqcell_rmw with "[$Hcell $Hsh $HV0]"); [done..|].
     iIntros "!>" (zn V'') "(%Hzn & Hcell & HV'' & Hsh & HV0) Hm".
-    simpl in Hzn. simplify_eq. rewrite Z.mod_small; [|lia].
-    iApply ("HΦ" with "Hm Hcell HV'' Hsh HV0").
-  Qed.
-
-  (** [seq_fetch_sub] gives the state of the cell, and the cell holds the
-      difference. [fits] says that it is not below zero, so it is whole in
-      the cell. *)
-  Lemma seq_fetch_sub_thread th b l γ z q (k : Z) V0 E Φ :
-    ↑histN ⊆ E → (0 ≤ k)%Z → (k ≤ z)%Z →
-    Mask th b -∗ seqcell l γ z -∗ aseen l γ q -∗ ⊒V0 -∗
-    (∀ V'',
-      Mask th b -∗ seqcell l γ (z - k) -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
-      ⌜V0 ⊑ V''⌝ -∗ Φ #z) -∗
-    instr th E (RmwN 8 MinusOp #l #k SeqCst SeqCst) Φ.
-  Proof.
-    iIntros (? Hk Hfit) "Hm Hcell Hsh HV0 HΦ". iApply (instr_mask with "Hm"); [done|].
-    iDestruct (seqcell_range with "Hcell") as %Hz.
-    iApply (seqcell_rmw with "[$Hcell $Hsh $HV0]"); [done|by eexists|].
-    iIntros "!>" (zn V'') "(%Hzn & Hcell & HV'' & Hsh & HV0) Hm".
-    simpl in Hzn. simplify_eq. rewrite Z.mod_small; [|lia].
-    iApply ("HΦ" with "Hm Hcell HV'' Hsh HV0").
+    rewrite Z.mod_small; [|by apply Hfit].
+    iApply ("HΦ" with "Hm [//] Hcell HV'' Hsh HV0").
   Qed.
 
   (** ** An instruction where an invariant is open *)
@@ -451,7 +440,7 @@ Section instructions.
       [apply reads_at_atomic|apply reads_at_atomic|apply writes_at_atomic|done..].
   Qed.
 
-  (** [fetch_add] and [fetch_sub]. *)
+  (** [rmw]. *)
   Lemma rmw_order th b l γ rule z t V q op (o : order) k V0 Vrel E Φ :
     ↑histN ⊆ E →
     (∀ x, is_Some (rmw_eval op x k)) →

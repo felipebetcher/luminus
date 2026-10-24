@@ -1786,7 +1786,7 @@ Section cell.
       + iApply (elems_lookup with "Hel"). done.
   Qed.
 
-  (** [fetch_add] and [fetch_sub], at any two orders: one instruction, which
+  (** [rmw], at any two orders: one instruction, which
       reads a write, puts the sum or the difference right after it, modulo
       [2 ^ 64], and gives the value it read. The rule has no [Held] value,
       so a write that is not the last has a write right after it: the

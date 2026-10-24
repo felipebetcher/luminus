@@ -1809,7 +1809,7 @@ impl Writer {
                         (self.fresh("old"), self.fresh("new"), self.fresh("added"));
                     let _ = writeln!(
                         self.main,
-                        "    (old = {old}, new = {new}, added = {added}, seen = {lent}, saw = {here}) = atomic.seq_fetch_add(at = {cell}.ref, by = {by}, saw = {saw});"
+                        "    (old = {old}, new = {new}, updated = {added}, seen = {lent}, saw = {here}) = atomic.seq_rmw(at = {cell}.ref, by = {by}, op = .Add, saw = {saw});"
                     );
                     self.compare(&old, U64, value);
                     value += by;
@@ -1820,7 +1820,7 @@ impl Writer {
                         (self.fresh("old"), self.fresh("new"), self.fresh("taken"));
                     let _ = writeln!(
                         self.main,
-                        "    (old = {old}, new = {new}, taken = {taken}, seen = {lent}, saw = {here}) = atomic.seq_fetch_sub(at = {cell}.ref, by = {by}, saw = {saw});"
+                        "    (old = {old}, new = {new}, updated = {taken}, seen = {lent}, saw = {here}) = atomic.seq_rmw(at = {cell}.ref, by = {by}, op = .Sub, saw = {saw});"
                     );
                     self.compare(&old, U64, value);
                     value -= by;

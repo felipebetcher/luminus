@@ -64,6 +64,8 @@ enum Is {
     Cell,
     /// `const Order`, a key.
     Order,
+    /// `const Rmw`, the key of an update in place.
+    Rmw,
     /// `0 Fact`: erased.
     Erased,
     /// `Token`: counted, and nothing in the program.
@@ -100,6 +102,9 @@ struct Hand {
     /// `Order` of `atomic.lus`, and its constructors by name.
     order: TypeConId,
     orders: BTreeMap<&'static str, CtorId>,
+    /// `Rmw` of `atomic.lus`, and its constructors by name.
+    rmw: TypeConId,
+    rmws: BTreeMap<&'static str, CtorId>,
     /// `Result = type (T: Type, E: Type) { Ok(value: T), Error(reason: E) }`.
     result: TypeConId,
 }
@@ -158,6 +163,11 @@ impl Hand {
         ] {
             orders.insert(name, b.declare_ctor(order, name, &[], &[]));
         }
+        let rmw = b.declare_type_of("Rmw", &[], &[], Some(Class::Zero));
+        let mut rmws = BTreeMap::new();
+        for name in ["Add", "Sub"] {
+            rmws.insert(name, b.declare_ctor(rmw, name, &[], &[]));
+        }
         let (sort, other) = (b.sort(), b.sort());
         let (value_ty, reason_ty) = (b.erased("T", sort), b.erased("E", other));
         let result = b.declare_type("Result", &[value_ty, reason_ty], &[]);
@@ -201,6 +211,8 @@ impl Hand {
             no,
             order,
             orders,
+            rmw,
+            rmws,
             result,
         }
     }
@@ -228,6 +240,15 @@ impl Hand {
         self.b.ctor(ctor)
     }
 
+    /// The operation of an update in place, `.Sub` or `.Add`, a value.
+    fn rmw_of(&mut self, sub: bool) -> TermId {
+        let ctor = *self
+            .rmws
+            .get(if sub { "Sub" } else { "Add" })
+            .expect("an operation");
+        self.b.ctor(ctor)
+    }
+
     /// The value of a fact, for an argument that is erased.
     fn erased(&mut self) -> TermId {
         self.b.global(self.fact)
@@ -243,6 +264,12 @@ impl Hand {
             }
             Is::Order => {
                 let ty = self.b.type_con(self.order);
+                let mut binder = self.b.written(Written::None, name, ty);
+                binder.key = true;
+                binder
+            }
+            Is::Rmw => {
+                let ty = self.b.type_con(self.rmw);
                 let mut binder = self.b.written(Written::None, name, ty);
                 binder.key = true;
                 binder
@@ -609,8 +636,7 @@ struct Atomic {
     compare_exchange: GlobalId,
     /// `(found: u64, ok: Dec, ..)`.
     exchanged: TermId,
-    fetch_add: GlobalId,
-    fetch_sub: GlobalId,
+    rmw: GlobalId,
     /// `(old: u64, ..)`.
     fetched: TermId,
     fence: GlobalId,
@@ -620,7 +646,7 @@ struct Atomic {
 
 impl Atomic {
     fn new(hand: &mut Hand) -> Atomic {
-        use Is::{Cell, Erased, Order, Token, Word};
+        use Is::{Cell, Erased, Order, Rmw, Token, Word};
         let loaded = hand.tuple_ty(&[
             ("got", Word),
             ("r", Erased),
@@ -748,6 +774,7 @@ impl Atomic {
         let fetch = [
             ("at", Cell),
             ("by", Word),
+            ("op", Rmw),
             ("order", Order),
             ("id", Erased),
             ("rule", Erased),
@@ -767,8 +794,7 @@ impl Atomic {
             ("did", Erased),
             ("mask", Token),
         ];
-        let fetch_add = hand.declare("atomic.fetch_add", &fetch, fetched);
-        let fetch_sub = hand.declare("atomic.fetch_sub", &fetch, fetched);
+        let rmw = hand.declare("atomic.rmw", &fetch, fetched);
         let fenced = hand.tuple_ty(&[("got", Token), ("released", Token), ("mask", Token)]);
         let fence = hand.declare(
             "atomic.fence",
@@ -791,8 +817,7 @@ impl Atomic {
             stored,
             compare_exchange,
             exchanged,
-            fetch_add,
-            fetch_sub,
+            rmw,
             fetched,
             fence,
             fenced,
@@ -903,21 +928,17 @@ impl Hand {
     }
 
     /// `step = function (at: Ref(u64), by: u64, held: Token) -> u64 {
-    ///     atomic.fetch_add(at, by, order).old
-    /// }`, or with `fetch_sub`.
+    ///     atomic.rmw(at, by, op, order).old
+    /// }`, with `op` `.Add` or `.Sub`.
     fn step(&mut self, atomic: &Atomic, name: &str, sub: bool, order: &str) -> GlobalId {
         let mut body = Body::default();
         self.param(&mut body, "at", Is::Cell);
         self.param(&mut body, "by", Is::Word);
         self.param(&mut body, "held", Is::Token);
         let (at, by) = (self.v(&body, "at"), self.v(&body, "by"));
-        let args = self.atomic_args(&body, &[at, by], &[order], &[15, 16, 19], 20);
-        let callee = if sub {
-            atomic.fetch_sub
-        } else {
-            atomic.fetch_add
-        };
-        let call = self.call(callee, &args);
+        let op = self.rmw_of(sub);
+        let args = self.atomic_args(&body, &[at, by, op], &[order], &[16, 17, 20], 21);
+        let call = self.call(atomic.rmw, &args);
         self.bind(&mut body, "did", atomic.fetched, call);
         let old = self.field(&body, "did", 0);
         self.define(name, body, self.word, old)
@@ -1839,7 +1860,7 @@ impl Hand {
     /// ```text
     /// work = function (state: State, thread: ThreadId, held: Host, root: RootMask(thread))
     ///     -> (host, root, result: Given) {
-    ///     did = atomic.fetch_add(state.at, by, .Relaxed);
+    ///     did = atomic.rmw(state.at, by, .Add, .Relaxed);
     ///     (host = held, root = root, result = given)
     /// }
     /// fork = function (params) -> Result(Thread(Given), State) {
@@ -1869,8 +1890,9 @@ impl Hand {
         self.param(&mut body, "held", Is::Token);
         self.param(&mut body, "root", Is::Token);
         let (at, by) = (self.field(&body, "state", 0), by(self, &body));
-        let args = self.atomic_args(&body, &[at, by], &["Relaxed"], &[15, 16, 19], 20);
-        let call = self.call(atomic.fetch_add, &args);
+        let op = self.rmw_of(false);
+        let args = self.atomic_args(&body, &[at, by, op], &["Relaxed"], &[16, 17, 20], 21);
+        let call = self.call(atomic.rmw, &args);
         self.bind(&mut body, "did", atomic.fetched, call);
         let (fields, values) = given(self, &body);
         let given_ty = self.tuple_ty(&fields);

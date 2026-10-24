@@ -5844,7 +5844,7 @@
           (call
             (path
               (name atomic)
-              fetch_sub)
+              rmw)
             (arg at
               (address_of
                 (path
@@ -5852,6 +5852,8 @@
                   count)))
             (arg by
               (number 1))
+            (arg op
+              (ctor Sub))
             (arg order
               (ctor Release))
             (arg released
@@ -5910,7 +5912,10 @@
                   (field_pat proof
                     (name is_last))))
               (block
-                (expr
+                (let
+                  (tuple
+                    (field_pat pending
+                      (name waiting)))
                   (call
                     (path
                       (name atomic)
@@ -5921,7 +5926,9 @@
                       (name atomic)
                       fence)
                     (arg order
-                      (ctor Acquire))))
+                      (ctor Acquire))
+                    (arg pending
+                      (name waiting))))
                 (expr
                   (call
                     (name claim)

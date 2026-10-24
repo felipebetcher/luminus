@@ -6117,9 +6117,9 @@ pub extern depth: function (P: Type) -> Nat;
 - a `type` and a tuple type reach what the types of their fields reach, and
   nothing of their parameters but through a field. An applied declared former
   reaches what its parameters that are types reach, and a parameter that is a
-  family of types what the family reaches under its binders. So an `At(P, v)`, a
-  `Pending(P, thread)` and a `Released(P, thread)` reach what `P` reaches
-  (section 4.10);
+  family of types what the family reaches under its binders. So an `At(P, v)`
+  reaches what `P` reaches, and so do a `Pending(P, thread)` and a
+  `Released(P, thread)`, tuples that hold one (section 4.10);
 - a `type` that holds itself reaches, at `Self` with all the same parameters,
   nothing more than it already reaches, and at other parameters what it
   reaches there, read where the field stands: with `Step(back: Trade(P, Q,
@@ -6222,8 +6222,8 @@ class `*`, and its `.Yes` holds a fact of one thread.
   its cell wrote: neither is of what one thread has seen;
 - an `Access`, a `Frozen`, an `In`, a `Seen`, a `Turn`, a `Mask` and an
   `Above` are not: each says what its thread has seen;
-- a `Pending`, a `Released`, an `Acquires` and a `Releases` are not: each is of
-  one thread;
+- an `Acquires` and a `Releases` are not: each is of one thread. So a
+  `Pending` and a `Released`, tuples that hold one, are not either;
 - any other declared type of class `tracked` is not objective: a `Host`, a
   `Device`, a `Trade`;
 - any other declared type of class `0` or `*` is objective: an `Exposed`, an
@@ -7880,8 +7880,8 @@ parameter `kind: Kind`: some call gives it `.Atomic`. `peek` of section 4.10 ope
 **A sequential invariant.** An invariant of kind `.Sequential(cells)` is an
 `.Atomic` invariant that says which instruction stands where it is open.
 While its `Opened` is held, the one instruction is an instruction over a
-sequential cell, `seq_load`, `seq_store`, `seq_compare_exchange`,
-`seq_fetch_add` or `seq_fetch_sub` (section 4.10), and its `at` is one of
+sequential cell, `seq_load`, `seq_store`, `seq_compare_exchange` or
+`seq_rmw` (section 4.10), and its `at` is one of
 `cells`. Any other instruction there is refused where it stands (LUS4029):
 an instruction of `atomic.lus` that takes an order, a `fence`, and an
 instruction over a sequential cell that `cells` does not list.
@@ -8477,7 +8477,7 @@ pub Order = 0 type { pub Relaxed, pub Acquire, pub Release, pub AcquireRelease, 
 | `atomic.load(at, order)` | a load, which gives the value of some write | `.Relaxed`, `.Acquire`, `.Sequential` |
 | `atomic.store(at, value, order)` | a store | `.Relaxed`, `.Release`, `.Sequential` |
 | `atomic.compare_exchange(at, expected, desired, success, failure)` | a compare and exchange, with an order for each outcome; it gives the value that was there, and whether it is the one expected | `success`: any order; `failure`: `.Relaxed`, `.Acquire`, `.Sequential` |
-| `atomic.fetch_add(at, by, order)`, `atomic.fetch_sub(at, by, order)` | an add or a subtract in place; each gives the value that was there | any order |
+| `atomic.rmw(at, by, op, order)` | an update in place, an add or a subtract by `op`; it gives the value that was there | any order |
 | `atomic.fence(order)` | a fence | `.Acquire`, `.Release`, `.Sequential` |
 
 `order`, `success` and `failure` are keys, `order: const Order` (section
@@ -8522,8 +8522,12 @@ pub extern In: function (v: View) -> 0 Type;
 pub extern Acquires: function (v: View, thread: ThreadId) -> 0 Type;
 pub extern Releases: function (v: View, thread: ThreadId) -> 0 Type;
 pub extern At: function (P: tracked Type, v: View) -> tracked Type;
-pub extern Pending: function (P: tracked Type, thread: ThreadId) -> tracked Type;
-pub extern Released: function (P: tracked Type, thread: ThreadId) -> tracked Type;
+pub Pending = function (P: tracked Type, thread: ThreadId) -> tracked Type {
+    (v: View, will: Acquires(v, thread), kept: At(P, v))
+};
+pub Released = function (P: tracked Type, thread: ThreadId) -> tracked Type {
+    (v: View, did: Releases(v, thread), kept: At(P, v))
+};
 ```
 
 | | |
@@ -8531,21 +8535,23 @@ pub extern Released: function (P: tracked Type, thread: ThreadId) -> tracked Typ
 | `In(v)` | a fact of the thread that holds it: it has seen `v` |
 | `ViewLe(a, b)` | a fact: every write of `a` is in `b` |
 | `At(P, v)` | a token: `P`, as a thread that has seen `v` holds it. It is objective, whatever `P` is |
-| `Pending(P, thread)` | a token: `P`, once the thread acquires |
-| `Released(P, thread)` | a token: `P`, at what the thread released |
+| `Pending(P, thread)` | a tuple: `P` under the stamp of a view that the thread will have seen once it acquires |
+| `Released(P, thread)` | a tuple: `P` under the stamp of a view that the thread has released |
 | `Acquires(v, thread)` | a fact: the thread will have seen `v` once it acquires |
 | `Releases(v, thread)` | a fact: the thread has released `v` |
 
 The constructors of `Stamp` and `View` are not exported: a view comes from
 `none`, `join`, a write, or a move of `atomic.lus`. `ViewLe` is a type of its
 own over the order at each location, so a call given one finds its two views
-by unification. Its two laws are proved, and the other moves are tracked
-functions, and facts:
+by unification. Its laws are proved, and so are the moves of `Pending` and
+`Released`; the other moves are tracked functions, and facts:
 
 ```
 pub le_refl = tracked function (a: View) -> (le: ViewLe(a, a)) { .. };
 pub le_trans = tracked function (a: View, b: View, c: View, left: ViewLe(a, b), right: ViewLe(b, c))
     -> (le: ViewLe(a, c)) { .. };
+pub le_join_left = tracked function (a: View, b: View) -> (le: ViewLe(a, join(a, b))) { .. };
+pub le_join_right = tracked function (a: View, b: View) -> (le: ViewLe(b, join(a, b))) { .. };
 pub extern in_none: tracked function () -> (saw: In(none));
 pub extern in_mono: tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b)) -> (saw: In(a));
 pub extern in_join: tracked function (a: View, b: View, left: In(a), right: In(b)) -> (saw: In(join(a, b)));
@@ -8566,26 +8572,36 @@ pub extern at_step: tracked function (P: tracked Type, Q: tracked Type, v: View,
                                       step: tracked function (held: P) -> (got: Q))
     -> (kept: At(Q, v));
 
-pub extern pending_at: tracked function (P: tracked Type, v: View, thread: ThreadId,
-                                         will: Acquires(v, thread), kept: At(P, v))
-    -> (pending: Pending(P, thread));
-pub extern pending_objective: tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
-                                                pending: Pending(P, thread))
-    -> (held: P);
-pub extern pending_pair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
-                                           left: Pending(P, thread), right: Pending(Q, thread))
-    -> (pending: Pending((left: P, right: Q), thread));
-pub extern pending_unpair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
-                                             pending: Pending((left: P, right: Q), thread))
-    -> (left: Pending(P, thread), right: Pending(Q, thread));
+pub extern acquires_join: tracked function (a: View, b: View, thread: ThreadId,
+                                            left: Acquires(a, thread), right: Acquires(b, thread))
+    -> (will: Acquires(join(a, b), thread));
+pub extern releases_join: tracked function (a: View, b: View, thread: ThreadId,
+                                            left: Releases(a, thread), right: Releases(b, thread))
+    -> (did: Releases(join(a, b), thread));
+
+pub pending_at = tracked function (P: tracked Type, v: View, thread: ThreadId,
+                                   will: Acquires(v, thread), kept: At(P, v))
+    -> (pending: Pending(P, thread)) { .. };
+pub pending_objective = tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
+                                          pending: Pending(P, thread))
+    -> (held: P) { .. };
+pub pending_pair = tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
+                                     left: Pending(P, thread), right: Pending(Q, thread))
+    -> (pending: Pending((left: P, right: Q), thread)) { .. };
+pub pending_unpair = tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
+                                       pending: Pending((left: P, right: Q), thread))
+    -> (left: Pending(P, thread), right: Pending(Q, thread)) { .. };
 
 pub extern released_none: tracked function (thread: ThreadId) -> (did: Releases(none, thread));
-pub extern released_at: tracked function (P: tracked Type, v: View, thread: ThreadId,
-                                          did: Releases(v, thread), kept: At(P, v))
-    -> (released: Released(P, thread));
-pub extern released_view: tracked function (P: tracked Type, thread: ThreadId, bound: Nat,
-                                            released: Released(P, thread), mask: Mask(thread, bound))
-    -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask);
+pub extern releases_in: tracked function (v: View, thread: ThreadId, bound: Nat,
+                                          did: Releases(v, thread), mask: Mask(thread, bound))
+    -> (saw: In(v), mask);
+pub released_at = tracked function (P: tracked Type, v: View, thread: ThreadId,
+                                    did: Releases(v, thread), kept: At(P, v))
+    -> (released: Released(P, thread)) { .. };
+pub released_view = tracked function (P: tracked Type, thread: ThreadId, bound: Nat,
+                                      released: Released(P, thread), mask: Mask(thread, bound))
+    -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask) { .. };
 pub released_objective = tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
                                           held: P)
     -> (released: Released(P, thread)) {
@@ -8593,12 +8609,12 @@ pub released_objective = tracked function (P: tracked Type, thread: ThreadId, ob
     (kept = stamped) = at_plain(P = P, v = none, objective = objective, held = held);
     released_at(P = P, v = none, thread = thread, did = nothing, kept = stamped)
 };
-pub extern released_pair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
-                                            left: Released(P, thread), right: Released(Q, thread))
-    -> (released: Released((left: P, right: Q), thread));
-pub extern released_unpair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
-                                              released: Released((left: P, right: Q), thread))
-    -> (left: Released(P, thread), right: Released(Q, thread));
+pub released_pair = tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
+                                      left: Released(P, thread), right: Released(Q, thread))
+    -> (released: Released((left: P, right: Q), thread)) { .. };
+pub released_unpair = tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
+                                        released: Released((left: P, right: Q), thread))
+    -> (left: Released(P, thread), right: Released(Q, thread)) { .. };
 ```
 
 - `at_intro` puts a token under a stamp, at a view that the thread has seen.
@@ -8612,19 +8628,35 @@ pub extern released_unpair: tracked function (P: tracked Type, Q: tracked Type, 
   `In` (section 2.5): what it needs is in `kept`. So `step` holds at every
   view, and at the view of the stamp, which its thread may not have seen.
   Nothing fixes `Q` but the call, which writes it.
-- `pending_at` makes what is under a stamp a `Pending`, where the thread
-  will have seen the view once it acquires. `released_at` makes it a
-  `Released`, where the thread has released the view, and `released_view`
-  gives the view back, with the `In` of it. That `In` is of the thread that
-  runs, so `released_view` takes the `Mask` of its thread and gives it back
-  (below).
+- `Pending(P, thread)` is `P` under the stamp of a view that the thread
+  will have seen once it acquires, and `Released(P, thread)` is `P` under
+  the stamp of a view that the thread has released. Each is a tuple, of
+  class `tracked`. A call that asks one finds it whole, or builds it field
+  by field from a view, its fact and an `At` in scope, as it builds the
+  content of an invariant (section 4.6). A `Pending` that a call gives back
+  in a field with no name is in scope as its fields, so a call that leaves
+  `P` to the search, `fence(order = .Acquire)`, finds no whole `Pending`
+  there and `P` takes its default: the program names it, `(pending =
+  waiting) = atomic.pending_at();`.
+- `pending_at` and `released_at` build the tuple. `pending_objective` takes
+  `P` out by `at_objective`. `pending_pair` and `released_pair` move both
+  stamps to the join of the two views by `at_mono`, over `le_join_left` and
+  `le_join_right`, pair them by `at_pair`, and join the facts of the thread
+  by `acquires_join` and `releases_join`. `pending_unpair` and
+  `released_unpair` are `at_unpair` under the one stamp.
+- `acquires_join` and `releases_join` say that what a thread will have seen
+  once it acquires, and what it has released, grow by joins.
+- `releases_in` says that the thread has seen what it released. That `In`
+  is of the thread that runs, so `releases_in` takes the `Mask` of its
+  thread and gives it back (below). `released_view` takes a `Released`
+  apart and gives its view with that `In`.
 - `released_objective` is proved from the others: what is objective goes
   under the stamp of `none` by `at_plain`, and `released_none` says that
   every thread has released `none`.
 - `In`, `ViewLe`, `Acquires` and `Releases` are facts that no search reads
   (section 4.6): a call gives one by name, `saw = seen`.
 
-**The thread that runs.** Every instruction, and `released_view`, takes the
+**The thread that runs.** Every instruction, and `releases_in`, takes the
 `Mask` of its thread at any bound, `mask: Mask(thread, bound)`, and gives it
 back. A thread holds one `Mask` (section 4.8), so the `thread` in the types
 of a call is the thread that runs it: a `Pending` or a `Released` of another
@@ -8872,17 +8904,25 @@ pub extern compare_exchange: function (
                                  thread, released, now, ok),
       mask);
 
-pub extern fetch_add: function (
-    at: Ref(u64), by: u64, order: const Order,
+pub Rmw = 0 type { pub Add, pub Sub };
+pub rmw_value = function (op: Rmw, value: Nat, by: Nat) -> Nat {
+    match op { .Add { add(value, by) } .Sub { sub(value, by) } }
+};
+pub RmwFits = function (op: Rmw, value: Nat, by: Nat) -> 0 Type {
+    match op { .Add { Lt(add(value, by), pow2(64)) } .Sub { Le(by, value) } }
+};
+pub extern rmw: function (
+    at: Ref(u64), by: u64, op: const Rmw, order: const Order,
     id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
     part: Part, thread: ThreadId, bound: Nat, before: View, released: View,
     open: Eq(rule(value), .Open),
     never_held: function (any: u64) -> Not(Eq(rule(any), .Held)),
-    fits: Lt(add(nat(value), nat(by)), pow2(64)),
+    fits: RmwFits(op, nat(value), nat(by)),
     cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
     did: Did(order, released, thread),
     mask: Mask(thread, bound),
-) -> (old: u64, same: Eq(old, value), new: 0 u64, added: Eq(nat(new), add(nat(value), nat(by))),
+) -> (old: u64, same: Eq(old, value), new: 0 u64,
+      updated: Eq(nat(new), rmw_value(op, nat(value), nat(by))),
       next: Write, now: View,
       cell: Cell(at, id, rule, new, next),
       seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
@@ -8909,12 +8949,17 @@ pub extern fetch_add: function (
   4.8), so a tracked function takes the two cases before, and names
   `Exchanged` in its signature. `found` and `expected` are implicit in
   `Exchanged`: the type of `ok` fixes them (section 2.3).
-- `fetch_add` is on a cell whose state is `.Open`, `open`, and whose rule
-  has no `.Held` value, `never_held`. It gives the value that was there,
-  which is the state, and what a compare and exchange that succeeds gives.
-  It owes `fits`, that the sum fits, as `+` does (section 2.12). `fetch_sub`
-  is the same with a subtract: its `fits` is `Le(nat(by), nat(value))`, and
-  it gives `taken: Eq(nat(new), sub(nat(value), nat(by)))`.
+- `rmw` is an update in place: an add at `op = .Add`, a subtract at
+  `op = .Sub`. `op` is a key, as the order is (section 2.15): it is closed
+  at every call, and it chooses the instruction. `rmw` is on a cell whose
+  state is `.Open`, `open`, and whose rule has no `.Held` value,
+  `never_held`. It gives the value that was there, which is the state, and
+  what a compare and exchange that succeeds gives. The cell then holds
+  `rmw_value(op, nat(value), nat(by))`, the sum or the difference:
+  `updated`. It owes `fits`, a `RmwFits(op, nat(value), nat(by))`: at
+  `.Add` that the sum fits, as `+` does (section 2.12), and at `.Sub` that
+  the state is at least `by`, as `-` does. `rmw_value` and `RmwFits` are
+  each a `match` on `op`, so at a call each is its branch.
 - `never_held` is a fact of the rule, and it is erased. The checker does not
   refute an equation between phases (section 3.2), so a call gives it by
   name: a lemma of the module of the rule, proved by a `match` on what the
@@ -9039,7 +9084,7 @@ says that this write is the last and that the state is 0: the handle that
 left the count at 0 knows that no other is left. `clone` adds one by a
 compare and exchange at `.Relaxed` in a loop, with a checked add, and gives
 `.None` where the count is full: nothing bounds the number of handles, so
-nothing proves `fits` of a `fetch_add`.
+nothing proves `fits` of an `rmw` at `.Add`.
 
 ```lus
 atomic = std.atomic;
@@ -9152,13 +9197,14 @@ pub extern seq_compare_exchange: function (
       seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
       mask);
 
-pub extern seq_fetch_add: function (
-    at: Ref(u64), by: u64,
+pub extern seq_rmw: function (
+    at: Ref(u64), by: u64, op: const Rmw,
     id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Nat, before: View,
-    fits: Lt(add(nat(value), nat(by)), pow2(64)),
+    fits: RmwFits(op, nat(value), nat(by)),
     cell: SeqCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
     mask: Mask(thread, bound),
-) -> (old: u64, same: Eq(old, value), new: 0 u64, added: Eq(nat(new), add(nat(value), nat(by))),
+) -> (old: u64, same: Eq(old, value), new: 0 u64,
+      updated: Eq(nat(new), rmw_value(op, nat(value), nat(by))),
       now: View,
       cell: SeqCell(at, id, new), seen: At(Seen(at, id, part), now), saw: In(now),
       after: ViewLe(before, now),
@@ -9181,13 +9227,13 @@ pub extern seq_fetch_add: function (
   `match` that runs stands after the `close` (section 4.8). `found` and
   `expected` are implicit in `swapped`: the type of `ok` fixes them (section
   2.3). It asks no `open`: there is no rule.
-- `seq_fetch_add` gives the value that was there, which is the state, and
-  the cell holds the sum. It owes `fits`, as `+` does (section 2.12).
-  `seq_fetch_sub` is the same with a subtract: its `fits` is `Le(nat(by),
-  nat(value))`, and it gives `taken: Eq(nat(new), sub(nat(value),
-  nat(by)))`. Neither asks anything of a rule. On a `Cell` an add reads the
-  last write and writes after it only where no thread holds the `Turn`; on
-  a sequential cell every access does, and there is no `Turn`.
+- `seq_rmw` is the update in place of a sequential cell, an add or a
+  subtract by its key `op`. It gives the value that was there, which is the
+  state, and the cell holds `rmw_value(op, nat(value), nat(by))`. It owes
+  `fits`, a `RmwFits(op, nat(value), nat(by))`, as `rmw` does. It asks
+  nothing of a rule. On a `Cell` an add reads the last write and writes
+  after it only where no thread holds the `Turn`; on a sequential cell
+  every access does, and there is no `Turn`.
 - An instruction over a sequential cell moves no token between threads. It
   gives no view of a write, no `Acquires` and no `Releases`: a `SeqCell`
   publishes nothing. What its state guards in the content of an invariant
@@ -9522,22 +9568,22 @@ definition and every tracked function. After that:
   the cell it was made from. `load` is an atomic load and `store` an atomic
   store. `compare_exchange` is one compare and exchange with its two orders,
   which exchanges whenever the value is the one expected, and gives the
-  value that was there and whether it exchanged. `fetch_add` and `fetch_sub`
-  are one add and one subtract in place, and give the value that was there.
+  value that was there and whether it exchanged. `rmw` is one add or one
+  subtract in place, by its key `op`, and gives the value that was there.
   `fence` is a fence. The orders are those of C11: `.Relaxed`, `.Acquire`,
   `.Release`, `.AcquireRelease` for `acq_rel` and `.Sequential` for
   `seq_cst`;
 - an instruction over a sequential cell is the same instruction at
   `seq_cst`: `seq_load` is the load, `seq_store` the store,
   `seq_compare_exchange` the compare and exchange with `seq_cst` for both
-  outcomes, `seq_fetch_add` and `seq_fetch_sub` the add and the subtract.
+  outcomes, `seq_rmw` the add or the subtract.
   `seq_share` and `seq_unshare` are tracked functions, and a `SeqCell` has
   no bytes;
 - a read whose order does not acquire never passes a later store. It is a
   read at an order with `Reads(order)` at `.No` (section 4.10): a `.Relaxed`
-  load, and the read of a `fetch_add`, of a `fetch_sub` and of a
-  `compare_exchange` at `.Relaxed` or at `.Release`, where `success` or
-  `failure` is one of the two. On Arm, POWER and RISC-V the compiler puts a
+  load, and the read of an `rmw` and of a `compare_exchange` at `.Relaxed`
+  or at `.Release`, where `order`, `success` or `failure` is one of the
+  two. On Arm, POWER and RISC-V the compiler puts a
   branch on the value read right after each such instruction. The branch is
   written in assembly, so the optimizer neither drops it nor moves a store
   over it. On x86 nothing is put;
@@ -9548,12 +9594,11 @@ definition and every tracked function. After that:
 - on arm64 a write of a sequential cell is `stlr`, and a later store may be
   done before it. So an instruction that writes a sequential cell is
   followed by a full barrier, a `seq_cst` fence, `dmb ish`: `seq_store`,
-  `seq_fetch_add`, `seq_fetch_sub`, and `seq_compare_exchange` whether it
-  exchanged or not. On x86 such a store is an exchange, and nothing is put;
+  `seq_rmw`, and `seq_compare_exchange` whether it exchanged or not. On x86 such a store is an exchange, and nothing is put;
 - on arm64 a read of a sequential cell is `ldar`, and a plain load before
   it may be done after it. So an instruction that reads a sequential cell
   is preceded by an `acquire` fence, `dmb ishld`: `seq_load`,
-  `seq_compare_exchange`, `seq_fetch_add` and `seq_fetch_sub`. On x86 no
+  `seq_compare_exchange` and `seq_rmw`. On x86 no
   load passes a load, and nothing is put;
 - `*` values are copied bit by bit, and values of class `1` are moved. No
   reference counting, no garbage collector: if a function does not give a
@@ -9711,7 +9756,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
-| `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
+| `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `Rmw`, `rmw_value`, `RmwFits`, `rmw`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_rmw` (section 4.10) |
 | `bytes.lus` | `number`, `piece`, `value`, `value_number`, `value_piece`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `OnOption`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_le`, `equal`, `equal_eq`, `both_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_fit`, `fit_fit`, `drop_fit_nil`, `drop_fit`, `fit_append_left`, `fit_length`, `fit_exact`, `drop_append_exact`, `digits_len`, `window_take`, `window_in`, `window_drop`, `window_head`, `window_skip`, `window_move`, `serialize_len`, `reads_cells`, `reads_in`, `reads_serialize`, `layout_apart` and `reads_to_bytes`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_nil`, `fit_append`, `take_add`, `exact_join`, `exact_pad`, `exact_move`, `exact_room`, `exact_cells`, `exact_in`, `exact_reads` and `exact_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_numbers`, `slice_numbers`, `read_numbers`, `read_numbers_at`, `number_at`, `read_number_at`, `read_address`, `bounded_as` and `bounded_smaller`; `freeze_bytes`, `Plain`; an array of a `Plain` type, `same_take`, `same_skip`, `same_move`, `cells_same`, `room_split`, `place_shift`, `part_fits`, `part_split`, `part_inside`, `split_at`, `past_both`, `reads_same`, `rep_cells_len`, `room_head`, `room_tail`, `window_inside`, `as_long`, `numbers_cells`, `when_sized`, `when_sized_yes`, `whole_array`, `all_room`, `valid_cells` and `plain_array`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `to_bytes_pack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`; the moves of the checker `split_device`, `join_device`, `cut_device`, `mend_device`, `as_cell_device` and `as_array_device` (sections 4.2 and 4.6) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
@@ -9964,7 +10009,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4025 | a mask or an open invariant is stored | The type of a field of a `type` that mentions a `Mask`, a `RootMask`, an `Above` or an `Opened`. A hole of `NoMask(S)` that fails, as the one `spawn` owes of its state, `invariant.create` of its content and `trade.make` of its kept part: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
 | LUS4026 | an order that its instruction does not admit | The instruction, the order the call gives, and the orders the instruction admits (section 4.10): a load or the `failure` of a compare and exchange at `.Release` or `.AcquireRelease`, a store at `.Acquire` or `.AcquireRelease`, a fence at `.Relaxed`. An order that is a key of the function the call stands in is judged where that function is called. |
 | LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A captured variable whose type `Objective` refutes or does not decide, of any class, is an `In`, an `Acquires`, a `Releases`, or a type that holds one in a field: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
-| LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add` or `seq_fetch_sub` at an address that `cells` lists (section 4.8). |
+| LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `seq_load`, `seq_store`, `seq_compare_exchange` or `seq_rmw` at an address that `cells` lists (section 4.8). |
 | LUS4030 | a write in an erased position to a local bound outside it | The write and the local: "`x` is bound outside this erased position, where nothing runs: write the change as a statement, `mut x = ...;`" (section 2.7). |
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |
 | LUS5002 | a call to a loop is not in tail position | The call, and what runs after it. Inside a lambda, `self` is the loop: a label on the enclosing `function` reaches it. |

@@ -227,12 +227,12 @@ fn instruction(kernel: &Kernel, callee: GlobalId) -> Option<&'static [Option<&'s
         .iter()
         .position(|one| *one == Some(callee))?;
     // `load`, `store`, `compare_exchange` (`success`, then `failure`),
-    // `fetch_add`, `fetch_sub`, `fence`.
+    // `rmw` (`op`, which is no order, then `order`), `fence`.
     Some(match at {
         0 => &[Some(READ)],
         1 => &[Some(WRITE)],
         2 => &[None, Some(READ)],
-        3 | 4 => &[None],
+        3 => &[None, None],
         _ => &[Some(FENCE)],
     })
 }

@@ -59,8 +59,8 @@ const NOT_LISTED: &str =
 /// The rule of a `.Sequential(cells)` invariant, as every LUS4029 notes it
 /// (`lang.md` 4.8).
 const SEQUENTIAL_RULE: &str = "while the `Opened` of a `.Sequential(cells)` invariant is held, the \
-     one instruction is `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add` or \
-     `seq_fetch_sub` at an address that `cells` lists";
+     one instruction is `seq_load`, `seq_store`, `seq_compare_exchange` or `seq_rmw` at an \
+     address that `cells` lists";
 
 /// What LUS4024 says of a call that is no instruction of `lang.md` 4.10.
 const CALL_THAT_RUNS: &str = "a call that runs";
