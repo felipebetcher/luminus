@@ -35,11 +35,8 @@ Items of `findings.md` as of 12e2a18. Each one was checked on the trunk
 
 ## Found, not mine
 
-- `.Vec(..)` written in another module where `Vec(T = u64)` of `std.vec`
-  is expected says "a tuple type has no constructors" (LUS2024, empty
-  `constructors`). The constructor `Vec` is not `pub`, and the error
-  should say so. Fixed by `lus_elab` in 899e3890: LUS1005, a constructor
-  that its type's module does not export (`lang.md` 2.9).
+None open. The one item, `.Vec(..)` of `std.vec` built in another module,
+is LUS1005 since 899e3890, which the trunk carries (checked on 2026-10-24).
 
 ## Speed of a statement outside the holes
 
@@ -71,13 +68,15 @@ shares are of widths.lus under callgrind, inclusive:
   4.0%, `Ctx::rename` 2.5%, `call::Binders::under` 2.8%). That is the
   design of unknowns over the whole scope, in `lus_core` eval.
 
-## Language work of left.md (paused)
+## Language work of left.md
 
-Branch `classes-51pr6c`. Every commit below is on it, merged, built and
-formatted. The suite over the merged tree (T2: `cargo nextest run -p
-lus_elab -p lus_kernel -p lus_cli`, with clippy) has not run yet: it is the
-first thing to do on resuming, before feeding elab. Each piece passed its
-own tests where it was written, except where said.
+Branch `classes-51pr6c`. T2 passed on 2026-10-24 over the merged tree
+(c8368708): fmt, clippy and nextest of `lus_elab`, `lus_kernel`,
+`lus_core` and `lus_cli`, the backend tests with `LUS_CLANG` at clang 21.
+Two failures came from a9013e4 and are fixed: the snapshot of
+`elab_static` (8ed9ffac) and the list-length mutant of `static_table`,
+whose `length_computes` now sees through a `let` (22cfae1d, agreed with
+kernel).
 
 Closed:
 - left.md:82, the counter's join, plus `Law` kinds (left.md:34, :56, :64)
@@ -102,18 +101,20 @@ Closed:
   and 496df89 (new `lus_kernel/tests/nested_invariants.rs`, agreed with
   kernel). The kernel agrees with lang.md 4.8 on both sides.
 
-In progress:
+- The merge of the trunk at f69e027c (2026-10-24). Two tests conflicted:
+  `elab_fail.rs` keeps the trunk's one test per case, without the two empty
+  lists that 6222502 dropped; the test of `elab.rs` that the trunk dropped
+  as a copy stays dropped.
 - left.md:16 and :19, the LUS9001 of what no statement stands in front of
-  and of the address of a local with no cell: a9013e4. It binds what a
-  list literal runs in front of its statement, makes the local an
-  operator binds a cell where `.ref` is taken, and refuses a path through
-  an address in an erased position with LUS2011. It removes both bullets
-  from compiler.md, except the address of an element in an erased
-  position, which stays LUS9001 and names `at_cell`. The work stopped
-  before its report, so which tests it ran is not known. Next: run
-  `elab_bound_in_front.rs` and the fixture
-  `a_path_in_a_type_through_an_address_held_in_memory`, and read the
-  diffs of `memory.rs`, `call.rs`, `hoist.rs` and `static_table.rir`
-  (loops adds `hoist::tail_point_of` there too), then T2.
+  and of the address of a local with no cell. a9013e4 binds what a list
+  literal runs in front of its statement, makes the local an operator binds
+  a cell where `.ref` is taken, and refuses a path through an address in an
+  erased position with LUS2011. The sites left are LUS9003; probes of a
+  tail, a branch, an argument, a loop state, a local function and an index
+  all bind in front. The last site, the address of an element in an erased
+  position, is built by c8368708: it is `at_cell(at, nat(i))` and owes
+  its bound (lang.md 2.10, rationale 2.10). Tests: `elab_bound_in_front.rs`, two in
+  `elab_address_bounds.rs`, the fixture
+  `a_path_in_a_type_through_an_address_held_in_memory`.
 
 Moved by elab to layout: L148b, L1123d, the split-read LUS4005.
