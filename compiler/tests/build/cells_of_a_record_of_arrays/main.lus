@@ -1,0 +1,24 @@
+// The address of a cell of an array of arrays that is a field of a record,
+// in a top-level constant and in a local: each read cuts the record by field
+// and the arrays by cell, and the pieces are mended back. Through the
+// `Frozen` of the constant, the inner array is mended before the record is
+// frozen again (lang.md 4.6).
+
+(Host, puts, exit) = std.effects;
+
+Grid = * type { Grid(a: u64, rows: Array(Array(u64, 2), 2)) };
+grid: Grid = .Grid(a = 1, rows = [[1, 2], [3, 4]]);
+
+constant = function () -> u64 {
+    at = grid.rows[1][0].ref;
+    at.deref
+};
+
+main = function (host: Host) -> (host) {
+    p: Grid = .Grid(a = 5, rows = [[6, 7], [8, 9]]);
+    at = p.rows[1][1].ref;
+    local = at.deref;
+    match constant() == 3 { .Yes { puts(text = "grid.rows[1][0] is 3"); } .No { puts(text = "grid.rows[1][0] is not 3"); } };
+    match local == 9 { .Yes { puts(text = "p.rows[1][1] is 9"); } .No { puts(text = "p.rows[1][1] is not 9"); } };
+    exit(status = local ^ 8);
+};

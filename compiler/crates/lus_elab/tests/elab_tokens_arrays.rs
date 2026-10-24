@@ -860,6 +860,55 @@ fn three_addresses_into_an_array_of_arrays_are_written_and_read() {
     assert!(!out.dump.contains("= apart("), "{}", out.dump);
 }
 
+/// The address of a cell of an array of arrays that is a field of a record,
+/// read through it, for a local, a top-level constant and a key: the record
+/// is cut by field and the arrays by cell, and mended back, the inner array
+/// first (`lang.md` 4.6). In the local, the branch that `w == 3` refutes
+/// decides every goal; a token a field or a cell above the address asked is
+/// still no token at it, so no proof is asked of the two numbers.
+#[test]
+fn the_address_of_a_cell_of_an_array_of_arrays_in_a_record_is_read() {
+    let grid = "pub Grid = * type { pub Grid(a: u64, rows: Array(Array(u64, 2), 2)) };\n";
+    for text in [
+        "(exit) = std.effects;\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   p: Grid = .Grid(a = 1, rows = [[1, 2], [3, 4]]);\n\
+         \x20   at = p.rows[1][0].ref;\n\
+         \x20   w = at.deref;\n\
+         \x20   match w == 3 { .Yes { exit(status = 0); } .No { exit(status = 1); } }\n\
+         };\n",
+        "pub pair: Grid = .Grid(a = 1, rows = [[1, 2], [3, 4]]);\n\
+         pub read = function () -> u64 {\n\
+         \x20   at = pair.rows[1][0].ref;\n\
+         \x20   at.deref\n\
+         };\n",
+        "pub read = function (p: const Grid) -> (value: u64) {\n\
+         \x20   at = p.rows[1][0].ref;\n\
+         \x20   (value = at.deref)\n\
+         };\n",
+    ] {
+        let out = run(&format!("{grid}{text}"));
+        assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+        assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    }
+}
+
+/// A record of two arrays of 3,000 cells, handed to an `extern` by value
+/// and then read at a cell. The repeats stay `replicate(3000, ..)` in every
+/// reading of 3.1, as 2.11 keeps them, and are never their cells.
+#[test]
+fn a_record_of_long_repeats_is_read_after_a_call_takes_it() {
+    let out = run("pub Pair = (a: Array(u64, 3000), b: Array(u64, 3000));\n\
+         pub extern pair_sum: function (pair: Pair) -> u64;\n\
+         pub f = function (n: u64) -> u64 {\n\
+         \x20   pair: Pair = (a = [3; 3000], b = [4; 3000]);\n\
+         \x20   s = pair_sum(pair);\n\
+         \x20   s ^ pair.a[2999]\n\
+         };\n");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
 /// A field of a cell of an array that is a field of a record: the record
 /// is cut by field, the array by cell, and the record in the cell by field
 /// again, each from the token above it (`lang.md` 4.6).

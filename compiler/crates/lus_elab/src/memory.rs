@@ -3950,6 +3950,10 @@ pub enum Same {
     Proved(TermId),
     /// They are proved apart.
     Apart,
+    /// The address asked is a field, a cell or the bytes of a step below
+    /// the other: what is held there is a token above the one asked
+    /// (`lang.md` 4.6), whatever the hypotheses say of the two numbers.
+    Below,
     /// Neither is proved: what the checker has to say of it.
     NotKnown(Box<Doubt>),
     /// One of them still mentions an unknown.
@@ -4141,6 +4145,9 @@ pub fn same_address(
     }
     if apart_by_path(ctx, asked, held, origin)? {
         return Ok(Same::Apart);
+    }
+    if crate::address::below_by_a_step(ctx, asked, held)? {
+        return Ok(Same::Below);
     }
     let asked_inside = crate::address::written_inside(ctx, asked)?.unwrap_or_else(|| asked.clone());
     let held_inside = crate::address::written_inside(ctx, held)?.unwrap_or_else(|| held.clone());
