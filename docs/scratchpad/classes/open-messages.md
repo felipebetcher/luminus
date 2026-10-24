@@ -192,3 +192,12 @@ of `lus_diag` that spoke of an `import`. Sent to elab: three §6 rows of
 `lus_elab` that the code no longer matches (hypotheses 128 and field depth
 3 give LUS9002 when a goal is not proved, and the 64 moves give LUS9002).
 
+71813cfa, against the trunk 978bff1e: §1 (libtest-mimic as the third
+crate from outside, the table of 364 names in `lus_core::library`, the
+checker of certificates in `lus_core::arith::certificate` and the kernel's
+own, the one clock of the command), §2 (each row checked against its
+Cargo.toml and the modules its `lib.rs` declares; the feature `testing` of
+lus_elab; `children` and `Known` among what the kernel shares), §8 (where
+each reference is used; Okasaki, Pratt and Tarjan added). The comment of
+the workspace Cargo.toml no longer names a milestone.
+
