@@ -13,6 +13,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
 use lus_core::term::Term;
@@ -183,7 +184,7 @@ impl Fx<'_> {
         let depth = self.locals.depth();
         let from_term = ok(quote(self.cx, depth, from, QuoteMode::Folded));
         let ty = ok(type_of(self.cx, self.levels, &mut self.locals, from_term));
-        let eq = set(self.b.eq, "Eq");
+        let eq = set(self.b.type_con(Known::PreludeEq), "Eq");
         let head = self.cx.store_mut().add(Term::TypeCon(eq), Origin::CHECKER);
         let args = [
             ok(quote(self.cx, depth, &ty, QuoteMode::Folded)),
@@ -234,7 +235,7 @@ impl Fx<'_> {
         G(self.names.length, vec![t, list])
     }
     fn add(&self, a: E, b: E) -> E {
-        G(set(self.b.add, "add"), vec![a, b])
+        G(set(self.b.global(Known::PreludeAdd), "add"), vec![a, b])
     }
     /// The content of a `Vec` after `set(index, x)`.
     fn vec_after_set(&self) -> E {

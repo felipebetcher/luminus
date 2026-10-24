@@ -1956,7 +1956,7 @@ impl Decide<'_> {
                 return self.arithmetic_hole(cx, levels, scope, closed);
             }
         }
-        let Some(lt) = cx.signature().builtins().lt else {
+        let Some(lt) = cx.signature().builtins().global(Known::PreludeLt) else {
             return Err(CoreError::Malformed);
         };
         let lt = cx.store_mut().add(Term::Global(lt), Origin::CHECKER);
@@ -2882,7 +2882,7 @@ impl Decide<'_> {
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
         let mut facts = Vec::new();
         let mut known = Vec::new();
-        let former = cx.signature().builtins().objective;
+        let former = cx.signature().builtins().global(Known::PreludeObjective);
         for fact in &scope.facts {
             if is_fact_of(cx, former, &fact.ty, 0)? {
                 facts.push(fact.term);
@@ -2948,7 +2948,7 @@ impl Decide<'_> {
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
         let mut facts = Vec::new();
         let mut known = Vec::new();
-        let former = cx.signature().builtins().no_mask;
+        let former = cx.signature().builtins().global(Known::PreludeNoMask);
         for fact in &scope.facts {
             if is_fact_of(cx, former, &fact.ty, 0)? {
                 facts.push(fact.term);
@@ -3033,7 +3033,7 @@ impl Decide<'_> {
         ty: &Value,
         closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
-        let splits = cx.signature().builtins().splits;
+        let splits = cx.signature().builtins().global(Known::PreludeSplits);
         let mut facts = Vec::new();
         let mut known = Vec::new();
         for fact in &scope.facts {
@@ -3633,7 +3633,7 @@ impl Decide<'_> {
         };
         let nat = Value::TypeCon(nat, Vec::new().into());
         let int = builtins
-            .int
+            .type_con(Known::PreludeInt)
             .map(|int| Value::TypeCon(int, Vec::new().into()));
         // The atoms are sorted into the classes of the closure, one look-up
         // each, and only two atoms of one class make a pair. Each class
@@ -3886,7 +3886,7 @@ impl Decide<'_> {
         (ty, left, right): (&Value, &Value, &Value),
         proof: TermId,
     ) -> Result<(), CoreError> {
-        let Some(cong) = cx.signature().builtins().cong else {
+        let Some(cong) = cx.signature().builtins().global(Known::PreludeCong) else {
             return Ok(());
         };
         let written = |value: &Value| matches!(value, Value::Tuple(..) | Value::Ctor(..));
@@ -5047,7 +5047,7 @@ fn locals_of(scope: &Scope, depth: Lvl) -> Locals {
 
 /// `Eq(T, a, b)` as a value.
 fn equation(cx: &Cx, ty: &Value, left: &Value, right: &Value) -> Value {
-    match cx.signature().builtins().eq {
+    match cx.signature().builtins().type_con(Known::PreludeEq) {
         Some(eq) => Value::TypeCon(eq, vec![ty.clone(), left.clone(), right.clone()].into()),
         None => Value::Sort(lus_core::ids::LevelId::new(0), SortClass::Any),
     }
@@ -5102,7 +5102,7 @@ fn names_of_fields(cx: &mut Cx, ty: &Value) -> Result<Option<Vec<Name>>, CoreErr
 
 /// The type and the two sides of a hypothesis that refutes an equality.
 fn not_of_an_equation(cx: &mut Cx, ty: &Value) -> Result<Option<(Value, Value, Value)>, CoreError> {
-    let not = cx.signature().builtins().not;
+    let not = cx.signature().builtins().global(Known::PreludeNot);
     let folded = force_at_with(cx, ty.clone(), 0, Unfolding::No)?;
     let Some((id, args)) = global_call(&folded) else {
         return Ok(None);
@@ -6616,7 +6616,9 @@ fn is_part_order(builtins: &Builtins, id: GlobalId) -> bool {
 /// goal form.
 pub(crate) fn is_empty_type(cx: &Cx, forced: &Value) -> bool {
     match forced {
-        Value::TypeCon(id, args) => args.is_empty() && cx.signature().builtins().empty == Some(*id),
+        Value::TypeCon(id, args) => {
+            args.is_empty() && cx.signature().builtins().type_con(Known::PreludeEmpty) == Some(*id)
+        }
         _ => false,
     }
 }
@@ -7568,7 +7570,12 @@ impl Decide<'_> {
         stated: &Value,
         parts: &Parts,
     ) -> Result<Option<TermId>, CoreError> {
-        if cx.signature().builtins().empty.is_none() {
+        if cx
+            .signature()
+            .builtins()
+            .type_con(Known::PreludeEmpty)
+            .is_none()
+        {
             return Ok(None);
         }
         let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
@@ -7599,7 +7606,7 @@ fn no_branch(
     scrutinee: TermId,
     stated: &Value,
 ) -> Result<TermId, CoreError> {
-    let empty = cx.signature().builtins().empty;
+    let empty = cx.signature().builtins().type_con(Known::PreludeEmpty);
     let motive = quote(
         cx,
         Lvl(depth.0.saturating_add(1)),

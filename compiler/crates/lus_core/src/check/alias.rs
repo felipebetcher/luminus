@@ -482,45 +482,48 @@ impl Walk<'_> {
                 writes,
             })
         };
-        if is(b.read) {
+        if is(b.global(Known::MemoryRead)) {
             access(1, 5, None, false)
-        } else if is(b.move_out) {
+        } else if is(b.global(Known::MemoryMoveOut)) {
             access(1, 4, None, true)
-        } else if is(b.write) {
+        } else if is(b.global(Known::MemoryWrite)) {
             access(1, 2, Some(3), true)
-        } else if is(b.set) {
+        } else if is(b.global(Known::MemorySet)) {
             access(1, 3, Some(4), true)
-        } else if is(b.read_at) {
+        } else if is(b.global(Known::MemoryReadAt)) {
             access(2, 8, None, false)
-        } else if is(b.move_out_at) {
+        } else if is(b.global(Known::MemoryMoveOutAt)) {
             access(2, 7, None, true)
-        } else if is(b.write_at) {
+        } else if is(b.global(Known::MemoryWriteAt)) {
             access(2, 7, Some(8), true)
-        } else if is(b.set_at) {
+        } else if is(b.global(Known::MemorySetAt)) {
             access(2, 6, Some(7), true)
-        } else if is(b.index) || is(b.slice) {
+        } else if is(b.global(Known::MemoryIndex)) || is(b.global(Known::MemorySlice)) {
             Some(Memory::Address(2))
-        } else if is(b.at_cell) || is(b.at_offset) || is(b.retype) {
+        } else if is(b.global(Known::MemoryAtCell))
+            || is(b.global(Known::MemoryAtOffset))
+            || is(b.global(Known::MemoryRetype))
+        {
             Some(Memory::Named(2))
         } else if [
-            b.spread,
-            b.gather,
-            b.split_part,
-            b.join_part,
-            b.cut_range,
-            b.mend_range,
-            b.as_cell,
-            b.as_array,
-            b.bounded,
-            b.apart,
-            b.apart_ranges,
-            b.agree,
-            b.placed,
-            b.below_frozen,
-            b.as_bytes,
-            b.as_full_bytes,
-            b.as_value,
-            b.as_uninit,
+            b.global(Known::MemorySpread),
+            b.global(Known::MemoryGather),
+            b.global(Known::MemorySplitPart),
+            b.global(Known::MemoryJoinPart),
+            b.global(Known::MemoryCut),
+            b.global(Known::MemoryMend),
+            b.global(Known::MemoryAsCell),
+            b.global(Known::MemoryAsArray),
+            b.global(Known::MemoryBounded),
+            b.global(Known::MemoryApart),
+            b.global(Known::MemoryApartRanges),
+            b.global(Known::MemoryAgree),
+            b.global(Known::MemoryPlaced),
+            b.global(Known::MemoryBelowFrozen),
+            b.global(Known::BytesAsBytes),
+            b.global(Known::BytesAsFullBytes),
+            b.global(Known::BytesAsValue),
+            b.global(Known::BytesAsUninit),
         ]
         .contains(&Some(id))
         {
