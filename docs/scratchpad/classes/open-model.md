@@ -272,6 +272,14 @@ this container from apt.llvm.org, so the backend tests run here
   on trunk 41ce3211.
 - Counts of externs after trunk 41ce3211: unchanged (`memory` 58,
   `prelude` 10).
+- **Parity measured** under clang 21 on trunk 41ce3211 (`parity.rs`): the
+  loop of `binary_search` is 10 instructions to C's 11 on arm64, 11 to 12
+  on x86-64, one load each, no call, no trap. Blessed with `LUS_BLESS=1`:
+  the four goldens come out byte for byte the same, so they stand.
+- **"Reported, not confirmed" again on trunk 41ce3211:** the 24 tests
+  that pin the list above pass (nextest, `lus_elab`, `lus_kernel`), the
+  `holes/ok` cases pass in T2, `lus check --root case=.` prints the
+  usage, and no name from before `Content` is back. Nothing reproduces.
 
 ## State at the pause (2026-10-21)
 
