@@ -815,3 +815,38 @@ fn a_read_through_the_address_of_a_constant_in_a_branch_thaws_it_there() {
         &[],
     );
 }
+
+/// An array of arrays is one path through two arrays (`lang.md` 2.10 and
+/// 4.6): the address of a cell of the inner array cuts the outer array at
+/// that cell, then the inner one at its cell, and both are mended back.
+#[test]
+fn the_address_of_a_cell_of_an_array_of_arrays_is_cut_twice() {
+    passes(
+        "the_address_of_a_cell_of_an_array_of_arrays_is_cut_twice",
+        "pub corner = function (at: Ref(Array(Array(u64, 2), 2)), v: Array(Array(u64, 2), 2),\n\
+         \x20                       access: Access(at, .Init(v)))\n\
+         \x20   -> (got: u64, access: Access(at, .Init(v))) {\n\
+         \x20   r = at[1][0].ref;\n\
+         \x20   (got = r.deref)\n\
+         };\n",
+        &[],
+    );
+}
+
+/// A field of a cell of an array that is a field of a record: the record
+/// is cut by field, the array by cell, and the record in the cell by field
+/// again, each from the token above it (`lang.md` 4.6).
+#[test]
+fn a_field_of_a_cell_of_an_array_field_is_cut_from_the_record() {
+    passes(
+        "a_field_of_a_cell_of_an_array_field_is_cut_from_the_record",
+        "pub In = type { pub In(a: u64, b: u64) };\n\
+         pub S = type { pub S(n: u64, items: Array(In, 3)) };\n\
+         pub second = function (s: Ref(S), v: S, access: Access(s, .Init(v)))\n\
+         \x20   -> (got: u64, access: Access(s, .Init(v))) {\n\
+         \x20   at = s.items[1].b.ref;\n\
+         \x20   (got = at.deref)\n\
+         };\n",
+        &[],
+    );
+}

@@ -2981,15 +2981,17 @@ pub fn array_move(
         };
         // A token at the array asked into is the whole of it, though that
         // array is itself a cell of another (`lang.md` 2.10).
-        let place = match crate::call::converts_as_is(ctx, &written(ctx, address)?, &asked.root)? {
-            true => Inside {
+        let mut place = inside(ctx, address)?;
+        if place.steps > 0
+            && crate::call::converts_as_is(ctx, &written(ctx, address)?, &asked.root)?
+        {
+            place = Inside {
                 root: asked.root.clone(),
                 start: Value::Nat(0u32.into()),
                 count: None,
                 steps: 0,
-            },
-            false => inside(ctx, address)?,
-        };
+            };
+        }
         if !crate::call::converts_as_is(ctx, &place.root, &asked.root)? {
             continue;
         }
@@ -4367,7 +4369,9 @@ fn restore(
     }
     // The cell holds an array whose access was cut: its pieces are mended
     // first, at the address they name it by (`lang.md` 2.10 and 4.6).
-    if let Some(array) = array_cut_at(ctx, taken, (&cell_at, &cell_ty), origin)? {
+    if array_of(ctx, &elem)?.is_some()
+        && let Some(array) = array_cut_at(ctx, taken, (&cell_at, &cell_ty), origin)?
+    {
         return Err(ElabError::Move(Box::new(Move {
             kind: Kind::MendArray { taken, at: array },
             ..made.clone()

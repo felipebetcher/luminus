@@ -4764,45 +4764,62 @@ pub fn pieces(
     // How the step looked at was reached: from a field of it, or not.
     let mut reached: Option<bool> = None;
     for _ in 0..crate::path::MAX_PATH {
-        if let Some(record) = reached
-            && let Some((token, cast)) = held_here(ctx, &tokens, &current, request.origin)?
-        {
-            if !record {
-                break;
+        match reached {
+            Some(true) => {
+                if let Some((token, cast)) = held_here(ctx, &tokens, &current, request.origin)? {
+                    return stop(crate::moves::Kind::Cut {
+                        token: crate::moves::Token::of(token),
+                        to: cast.then(|| current.clone()),
+                    });
+                }
             }
-            return stop(crate::moves::Kind::Cut {
-                token: crate::moves::Token::of(token),
-                to: cast.then(|| current.clone()),
-            });
+            // A token at an array, named as the array is written, covers
+            // the address, and the moves at the address cut it there.
+            Some(false) => {
+                let mut here = false;
+                for (_, address, _) in &tokens {
+                    if crate::call::converts_as_is(ctx, address, &current)? {
+                        here = true;
+                        break;
+                    }
+                }
+                if here {
+                    break;
+                }
+            }
+            None => {}
         }
-        let Some(step) = crate::address::step(ctx, &current)? else {
-            break;
-        };
+        let step = crate::address::step(ctx, &current)?;
+        let in_array = matches!(
+            step,
+            Some(crate::address::Step::Range { .. } | crate::address::Step::Cell { .. })
+        );
+        if reached.is_some() {
+            if in_array
+                && let Some(kind) =
+                    crate::moves::array_move(ctx, taken, &current, held, request.origin)?
+            {
+                return stop(kind);
+            }
+            if taken == crate::moves::Taken::Access
+                && let Some(kind) =
+                    crate::moves::bytes_move(ctx, &current, held, false, request.origin)?
+            {
+                return stop(kind);
+            }
+        }
         let next = match &step {
-            crate::address::Step::Range { .. } | crate::address::Step::Cell { .. } => {
-                if reached.is_some()
-                    && let Some(kind) =
-                        crate::moves::array_move(ctx, taken, &current, held, request.origin)?
-                {
-                    return stop(kind);
-                }
-                match crate::moves::array_root(ctx, &current)? {
-                    Some(root) => root,
-                    None => break,
-                }
-            }
-            crate::address::Step::Field { base, .. } | crate::address::Step::Bytes { base } => {
-                crate::address::written(ctx, base)?
-            }
+            None => break,
+            Some(_) if in_array => match crate::moves::array_root(ctx, &current)? {
+                Some(root) => root,
+                None => break,
+            },
+            Some(
+                crate::address::Step::Field { base, .. } | crate::address::Step::Bytes { base },
+            ) => crate::address::written(ctx, base)?,
+            Some(_) => break,
         };
-        if reached.is_some()
-            && taken == crate::moves::Taken::Access
-            && let Some(kind) =
-                crate::moves::bytes_move(ctx, &current, held, false, request.origin)?
-        {
-            return stop(kind);
-        }
-        reached = Some(matches!(step, crate::address::Step::Field { .. }));
+        reached = Some(matches!(step, Some(crate::address::Step::Field { .. })));
         current = next;
     }
     // A request at a cell or at a range of an array cuts the token that

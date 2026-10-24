@@ -117,10 +117,7 @@ pub(crate) fn of_a_local(ctx: &Ctx, at: &Value) -> Elab<bool> {
 /// in scope says it is. The equation gives the address as it is written
 /// too.
 pub(crate) fn step(ctx: &mut Ctx, at: &Value) -> Elab<Option<Step>> {
-    Ok(match equated(ctx, at)? {
-        Some((_, step)) => Some(step),
-        None => None,
-    })
+    Ok(equated(ctx, at)?.map(|(_, step)| step))
 }
 
 /// The address as it is written as a step, and that step: itself, or for a
