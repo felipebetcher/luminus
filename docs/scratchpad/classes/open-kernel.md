@@ -162,20 +162,23 @@ Checked on the trunk at b2ff3e52.
   globals one run checks. Test
   `an_order_is_judged_through_a_definition_the_kernel_was_not_given`.
 - **lang.md 2.6**, hypotheses read before the refinement (data's text,
-  3eb6eb26): 6e32356b. Each hypothesis is checked in the scope of the
-  `match` with the fields of the branch, before `define_scrutinee`, and its
-  left side is the scrutinee as it was there; `as_named` is gone from
-  `Owed`. In the body it is a binder of the branch, its type read under
-  what the branch defines, as every type there is. Reading it in the body
-  with the scope's type broke `binary_search` and `vec.grow`/`vec.push`
-  under the elaborator as it stands, so the body reads it refined. The
-  two mutants of `tests/mutants.rs` that rested on the old reading are now
-  refused. Open: the source tests once elab's side lands (elab's `f` gives
-  LUS4004; `match d` with `d = .Some(value = function () { x = act(); .. })`
-  passes both checkers).
+  3eb6eb26): 6e32356b, then 4389ef58. Each hypothesis is checked in the
+  scope of the `match` with the fields of the branch, before
+  `define_scrutinee`, and its left side is the scrutinee as it was there;
+  `as_named` is gone from `Owed`. In the body it keeps that type (#389's
+  call, with data). Test
+  `a_hypothesis_on_a_named_scrutinee_is_not_restated_on_its_refinement`.
+  Open: the kernel then refuses 8 library definitions (words.main,
+  binary_search, halves.sum_of, vec.get/set/grow/push/lend). A solved proof
+  in the body uses the hypothesis of the tuple `match placed(x)` at
+  `Eq(placed(x), tuple)`, which is `Eq(tuple, tuple)` there. The fix is in
+  elab's term; data was asked why the core accepts it (its left side is
+  the local, which its conversion unfolds in the body). Then the source
+  tests: elab's `f` gives LUS4004; `match d` with `d = .Some(value =
+  function () { x = act(); .. })` passes both checkers.
 
 ## To resume
 
-Branch `classes-k16wfw` on 6e32356b: the trunk, 45fadf31 and data's
-3eb6eb26. lus_kernel and lus_cli green. Sent to data for the 2.6
-candidate with elab's side; then the source tests above.
+Branch `classes-k16wfw` on 4389ef58: trunk b559b1ff, data's 3eb6eb26 and
+f9c2c6a9, 45fadf31. lus_kernel green but the library case of the mutants
+(the 8 definitions above), which waits on elab's fix in data's candidate.
