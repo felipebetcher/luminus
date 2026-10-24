@@ -920,9 +920,43 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
   algebra; read that what is owned is valid; change `a` to `b` given that
   whatever is valid with `a` is valid with `b`.
 - **D73. `Law`** is a record of the library that describes a state machine
-  by its fields (a variable, a map, a multiset, a counter, a constant), its
-  transitions and the invariant they keep, with a function to its algebra.
-  `Token(name, value)` is its `Own`.
+  by its fields, its transitions and the invariant they keep, with a
+  function to its algebra. `Token(name, value)` is its `Own`. A `Law` takes
+  any `S` whose join has its laws under `Eq`; the kinds of field below are
+  what `ghost.lus` gives, each with its laws proved. They are the field
+  strategies of VerusSync, which D73 follows, built from four pieces:
+  - **Three joins of one value.** Exclusive: `Variable(V)` as today, two
+    holders clash. Sum: the counter as today, `add`. Idempotent: two
+    holders of the same value join to it, two of different values clash.
+    The idempotent one needs `eq: function (a: V, b: V) -> Dec(Eq(a, b))`,
+    and gives the persistent kinds: a value set once and known for ever
+    (`Agreed(V)`), and a lower bound that only grows (`AtLeast`, join
+    `max`).
+  - **A finite map, canonical by construction**, `Map(K, F)`, joined key by
+    key with the join of `F`. A key that holds nothing is not stored, so two
+    maps with the same entries are one value and the laws hold under `Eq`.
+    It is a canonical binary trie (Appel and Leroy, "Efficient extensional
+    binary tries", JAR 2023; the `Pmap` of std++ under Iris's `gmap`): no
+    proof inside the value, so no proof irrelevance and no extensionality
+    are needed, and a lookup at a closed key is as deep as the key has
+    bits. Its key is a positive number in binary; a key type gives an
+    injection into it, and `ghost.lus` gives the one of `Nat`, of the
+    machine integers and of the number of a `Ref`.
+  - From these: a map is `Map(K, Variable(V))`, a set `Map(K,
+    Variable(Unit))`, a multiset `Map(K, count)` with the count stored as
+    one less, so that zero is not stored, a persistent map `Map(K,
+    Agreed(V))`, a persistent set `Map(K, Agreed(Unit))`.
+  - **A constant is a parameter of the `Law`**, not a field. The law is in
+    the type of every `Token`, so a law made by `queue_law(capacity = n)`
+    gives `n` to every holder, as the `Instance` of VerusSync does. No join
+    and no decision of equality is needed.
+
+  Rejected: `S` with its own equivalence, the setoids of Iris's algebras,
+  which needs an `Own` moved along an equivalence, an extern more to trust
+  and to prove; a sorted list with a proof that it is sorted, which is one
+  value only with proof irrelevance; a map as a function, whose laws need
+  extensionality; leaving the kinds to each program, which makes every
+  state machine prove a map's laws again.
 - **D74. `Prophecy(name, values)`** is a `tracked Type`. `prophecy.new`
   makes one. An atomic extern whose signature takes `Prophecy(name,
   .Cons(v, rest))` and gives `Prophecy(name, rest)` resolves `v` to the
@@ -1105,6 +1139,30 @@ operations, with `State: tracked Type` and these types. The externs of
 threads, invariants, ghost state, prophecies, atomics, bytes and devices
 have the signatures of the proposal, with `tracked` for its `1 ghost`, `0`
 for its `* ghost` and the changes of D61 to D82; step 1 writes each.
+
+### The two checkers
+
+- **D86. The two checkers are compared where both claim an answer.** A
+  rule of the compiler, for `compiler.md`, not of `lang.md`. The core's
+  `type_of` infers: it trusts the declared type of a `let` and the
+  branches of a `match`, which the elaborator checked when it built them.
+  It is the split of Lean, whose kernel infers without checking in its
+  `inferOnly` mode, and of Coq's retyping, and it is why the core can ask a
+  type at every hole. So a term that no elaborator builds, typed by the
+  core's `type_of` alone, is no disagreement. `lus_kernel/tests/agree.rs`
+  compares types only on terms that are well formed. A term that is not is
+  checked to be refused by the kernel, and, where a source form of it
+  exists, by the checker from that form, a fixture of `tests/check/fail`
+  or `tests/elab/fail`. The list `KNOWN` goes: any disagreement left fails
+  the test. Its eight entries today are five malformed terms (a `let`
+  whose value has another type, a `match` that misses a constructor, one
+  out of order, one with a branch that cannot fit, a tuple branch that
+  names too few) and three binders `1` on `Nat`, which the table of 1.2
+  refuses. Their source forms are LUS2001, LUS2014, LUS2003, LUS2008 and
+  LUS2018; branches out of order have none, since the elaborator puts
+  them in order. Rejected: a `type_of` that checks, which costs at every
+  hole for terms no one builds; a list of known disagreements, which is a
+  `LATER` list under another name.
 
 ### Errors
 
