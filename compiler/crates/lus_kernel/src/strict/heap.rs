@@ -14,6 +14,7 @@ use lus_core::library::Known;
 use super::{Control, Machine, Next, address, discard};
 use crate::eval::{self, apart};
 use crate::memory::{Content, Fault};
+use crate::value::few;
 use crate::value::{Value, ValueKind};
 use crate::{Refusal, Why};
 
@@ -95,7 +96,7 @@ impl Machine<'_, '_, '_> {
                         let mut held = Vec::new();
                         content.values_into(&mut held);
                         discard(held);
-                        let given = Value::new(ValueKind::Tuple(vec![state.clone()]));
+                        let given = Value::new(ValueKind::Tuple(few![state.clone()]));
                         Ok(Some(Next::Go(Control::Return(given))))
                     }
                     Err(Fault::Limit) => Err(self.kernel.refuse(at, Why::Limit)),
@@ -139,7 +140,7 @@ impl Machine<'_, '_, '_> {
             Err(Fault::Wrong) => return Err(self.malformed(at)),
         }
         let made = self.some(id, args, vec![place, access, alloc], at)?;
-        let given = Value::new(ValueKind::Tuple(vec![args[1].clone(), made]));
+        let given = Value::new(ValueKind::Tuple(few![args[1].clone(), made]));
         Ok(Next::Go(Control::Return(given)))
     }
 
@@ -202,7 +203,7 @@ impl Machine<'_, '_, '_> {
             Err(Fault::Wrong) => return Err(self.malformed(at)),
         }
         let made = self.first_of(id, args, 2, vec![place, access, alloc], at)?;
-        let given = Value::new(ValueKind::Tuple(vec![args[2].clone(), made]));
+        let given = Value::new(ValueKind::Tuple(few![args[2].clone(), made]));
         Ok(Next::Go(Control::Return(given)))
     }
 
@@ -265,7 +266,7 @@ impl Machine<'_, '_, '_> {
             return Err(self.malformed(at));
         };
         let mut fields = option_args.clone();
-        fields.push(Value::new(ValueKind::Tuple(parts)));
+        fields.push(Value::new(ValueKind::Tuple(parts.into())));
         Ok(Value::new(ValueKind::Ctor(some, fields)))
     }
 }

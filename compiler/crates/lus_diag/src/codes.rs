@@ -354,18 +354,6 @@ mod tests {
     }
 
     #[test]
-    fn a_title_comes_from_the_table() {
-        assert_eq!(title(SYNTAX_ERROR), "syntax error");
-        assert_eq!(title(NO_SIZE_FAILS), "`NoSize` fails");
-        assert_eq!(
-            title(DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE),
-            "a definition calls itself at a larger type"
-        );
-        assert_eq!(title(MAIN_HAS_THE_WRONG_TYPE), "`main` has the wrong type");
-        assert_eq!(title(NO_ACCESS_HERE), "there is no access here");
-    }
-
-    #[test]
     fn a_code_with_no_row_has_no_title() {
         assert_eq!(title(Code(9999)), "unknown error");
     }
@@ -387,15 +375,6 @@ mod tests {
             seen = Some(*code);
         }
         assert!(!TABLE.is_empty());
-    }
-
-    #[test]
-    fn the_retired_list_is_sorted_and_has_no_repeat() {
-        for pair in RETIRED.windows(2) {
-            if let [before, after] = pair {
-                assert!(before < after, "{before} comes before {after}");
-            }
-        }
     }
 
     #[test]

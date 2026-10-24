@@ -62,6 +62,8 @@ use crate::class::{self, Class4};
 use crate::eval::{self, apart};
 use crate::memory::Memory;
 use crate::typing::Context;
+use crate::value::Few;
+use crate::value::few;
 use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -273,6 +275,35 @@ fn env_values(env: &Env, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) {
         let rest = rest.clone();
         at = rest;
     }
+}
+
+/// The value of a call of the machine extern `id` on `args` whose equation
+/// pairs a literal with `.Refl` (`lang.md` 2.11): the literal, computed on
+/// the literals alone, and the proof as the call's own second field. The
+/// proof is erased, so the run takes it lazily as it takes any erased part,
+/// and its equation is read only where something forces it. `None` where
+/// the equation names no such pair, or its result type is no pair.
+fn paired(
+    kernel: &mut Kernel,
+    which: eval::Machine,
+    id: GlobalId,
+    args: &[Value],
+) -> Result<Option<Value>, Refusal> {
+    let Some(first) = crate::integers::paired_literal(kernel, which, args)? else {
+        return Ok(None);
+    };
+    let Some(result) = eval::result_type(kernel, id, args)? else {
+        return Ok(None);
+    };
+    let ValueKind::TupleTy(telescope, _) = result.kind() else {
+        return Ok(None);
+    };
+    if eval::binder_count(kernel, telescope, Origin::CHECKER)? != 2 {
+        return Ok(None);
+    }
+    let call = vec![Elim::App(args.to_vec().into()), Elim::Proj(1)];
+    let proof = Value::new(ValueKind::Global(id, call.into()));
+    Ok(Some(Value::new(ValueKind::Tuple(few![first, proof]))))
 }
 
 /// True when a value is runtime data: a literal, a constructor or a tuple.
@@ -762,7 +793,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                 let Some(data) = store.fix_data(id) else {
                     return Err(self.malformed(at));
                 };
-                let itself = Value::new(ValueKind::Fix(id, env.clone(), Vec::new()));
+                let itself = Value::new(ValueKind::Fix(id, env.clone(), Few::new()));
                 // A loop with no state is its result where it is written
                 // (`lang.md` 2.14): it runs now.
                 if !eval::is_stateless_loop(self.kernel, id) {
@@ -850,7 +881,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         for elim in spine.iter().rev() {
             let frame = match elim {
                 Elim::App(args) => Frame::Apply {
-                    args: args.clone(),
+                    args: args.to_vec(),
                     at,
                 },
                 Elim::Proj(field) => Frame::Proj {
@@ -870,7 +901,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         match value.kind() {
             ValueKind::Global(id, _) => self.global(*id),
             ValueKind::Fix(id, env, _) => {
-                let itself = Value::new(ValueKind::Fix(*id, env.clone(), Vec::new()));
+                let itself = Value::new(ValueKind::Fix(*id, env.clone(), Few::new()));
                 match self.kernel.store.fix_data(*id) {
                     Some(data) if eval::is_stateless_loop(self.kernel, *id) => {
                         self.tick()?;
@@ -993,14 +1024,10 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
     /// term `term`, is erased: written `0`, or of a type of class `0`
     /// (`lang.md` 1.1).
     fn erased(&mut self, written: Written, term: TermId, ty: &Value) -> Result<bool, Refusal> {
-        if written == Written::Ghost {
-            return Ok(true);
-        }
-        // A type written as a global alone reads the same everywhere.
-        let alone = matches!(self.kernel.store.term(term), Some(Term::Global(_)));
-        if alone && let Some(&erased) = self.classes.get(&term) {
+        if let Some(erased) = self.known_erased(written, term) {
             return Ok(erased);
         }
+        let alone = matches!(self.kernel.store.term(term), Some(Term::Global(_)));
         let cx = self.cx;
         let class = apart(self.kernel, |kernel| class::class_of(kernel, cx, ty))?;
         let erased = class == Class4::Zero;
@@ -1008,6 +1035,20 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             self.classes.insert(term, erased);
         }
         Ok(erased)
+    }
+
+    /// Whether a binder written `written`, of the type written as the term
+    /// `term`, is erased, when that is known before its type is evaluated:
+    /// it is written `0`, or its type is a global alone, which reads the
+    /// same everywhere, and was read before.
+    fn known_erased(&self, written: Written, term: TermId) -> Option<bool> {
+        if written == Written::Ghost {
+            return Some(true);
+        }
+        match self.kernel.store.term(term) {
+            Some(Term::Global(_)) => self.classes.get(&term).copied(),
+            _ => None,
+        }
     }
 
     /// True when the binder at `at` of `telescope`, after the values
@@ -1022,8 +1063,8 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         let Some(binder) = list.get(at) else {
             return Ok(false);
         };
-        if binder.written == Written::Ghost {
-            return Ok(true);
+        if let Some(erased) = self.known_erased(binder.written, binder.ty) {
+            return Ok(erased);
         }
         let before = earlier.get(..at).unwrap_or(earlier);
         let ty = apart(self.kernel, |kernel| {
@@ -1071,7 +1112,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             }
             ValueKind::Ctor(ctor, taken) => {
                 let telescope = ctor_telescope(self.kernel, *ctor)?;
-                let mut earlier = taken.clone();
+                let mut earlier = taken.to_vec();
                 earlier.extend(done.iter().cloned());
                 Some((telescope, taken.len().saturating_add(at), earlier))
             }
@@ -1161,7 +1202,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             let at = done.len();
             let Some(&term) = store.terms(fields).get(at) else {
                 return Ok(Next::Go(Control::Return(Value::new(ValueKind::Tuple(
-                    done,
+                    done.into(),
                 )))));
             };
             let erased = match &shape {
@@ -1386,13 +1427,16 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                 return Err(self.malformed(at));
             };
             self.tick()?;
-            let unit = Value::new(ValueKind::Ctor(unit, Vec::new()));
+            let unit = Value::new(ValueKind::Ctor(unit, Few::new()));
             return Ok(Next::Go(Control::Return(unit)));
         }
         let kernel = &*self.kernel;
         if let Some(which) = eval::machine(kernel, id) {
             let computed = apart(self.kernel, |kernel| {
-                eval::equation(kernel, which, id, &args)
+                match paired(kernel, which, id, &args)? {
+                    Some(pair) => Ok(Some(pair)),
+                    None => eval::equation(kernel, which, id, &args),
+                }
             })?;
             return match computed {
                 Some(value) => {
@@ -1473,7 +1517,10 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
     /// computes and no body runs: a variable among the arguments, and the
     /// global otherwise.
     fn waiting(&self, id: GlobalId, args: Vec<Value>) -> Stuck {
-        self.head(&Value::new(ValueKind::Global(id, vec![Elim::App(args)])))
+        self.head(&Value::new(ValueKind::Global(
+            id,
+            few![Elim::App(args.into())],
+        )))
     }
 
     /// The `match` `id`, under `env`, on `scrutinee`: the branch of its
@@ -1526,7 +1573,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             ValueKind::Tuple(fields) => branches
                 .iter()
                 .find(|branch| branch.ctor.is_none())
-                .map(|branch| (branch, fields.clone())),
+                .map(|branch| (branch, fields.to_vec())),
             // A proof of a type of one constructor with no field, `Eq`, is
             // taken apart with nothing to read: its branch is the only one
             // (`lang.md` 2.6), and the proof, erased, is never run.
@@ -1808,7 +1855,7 @@ fn address(value: &Value) -> Option<Lvl> {
 
 /// A global with nothing waiting on it.
 fn bare(id: GlobalId) -> Value {
-    Value::new(ValueKind::Global(id, Vec::new()))
+    Value::new(ValueKind::Global(id, Few::new()))
 }
 
 /// True when a value is stuck: a head that waits, with what waits on it.

@@ -1285,7 +1285,9 @@ impl At<'_> {
     /// value that is in the program: its type is no function type, and is
     /// of class `1` or `*`. The name of a cell of static memory and a
     /// declared value of type `Ref(T)` are constants with no body. The
-    /// content of an array is the list of its full cells (`lang.md` 2.10).
+    /// content is `.Init` of the name, as a type names a constant: an array
+    /// is the list of its full cells there, and it unfolds only where a step
+    /// needs a cell (`lang.md` 2.10).
     fn constant(&mut self, form: Form, global: GlobalId) -> Result<Judged, CoreError> {
         let decl = *self.cx.signature().global(global).ok_or(CoreError::BadId)?;
         let ty = eval_at(self.cx, &Env::empty(), decl.ty, self.rec)?;
@@ -1317,17 +1319,7 @@ impl At<'_> {
         }
         let builtins = *self.cx.signature().builtins();
         let frozen = builtins.frozen.ok_or(CoreError::BadId)?;
-        let value = global_value(self.cx, global)?;
-        let held = match forced {
-            // The list is written out: `contents` takes a list, and the
-            // name of the constant is an array.
-            Value::Array(parts) => {
-                let contents = builtins.contents.ok_or(CoreError::BadId)?;
-                let items = force_at(self.cx, value, self.rec)?;
-                applied(self.cx, contents, vec![parts.0.clone(), items], self.rec)?
-            }
-            _ => value,
-        };
+        let held = global_value(self.cx, global)?;
         let content = self.content(&ty, Some(&held));
         applied(self.cx, frozen, vec![ty, at, content], self.rec).map(Ok)
     }

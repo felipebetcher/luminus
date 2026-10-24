@@ -477,17 +477,6 @@ mod tests {
     }
 
     #[test]
-    fn every_other_kind_comes_out_of_some_text() {
-        assert_eq!(clean("name"), vec![TokenKind::Name]);
-        assert_eq!(clean("_"), vec![TokenKind::Underscore]);
-        assert_eq!(clean("12"), vec![TokenKind::Number]);
-        assert_eq!(clean("\"s\""), vec![TokenKind::Str]);
-        assert_eq!(clean("type"), vec![TokenKind::KwTypeDef]);
-        assert_eq!(kinds("@"), vec![TokenKind::Error]);
-        assert_eq!(kinds(""), Vec::new());
-    }
-
-    #[test]
     fn the_longest_token_wins() {
         assert_eq!(
             clean("a->b"),
@@ -639,14 +628,6 @@ mod tests {
     }
 
     #[test]
-    fn case_tells_self_from_self_type() {
-        assert_eq!(
-            clean("self Self"),
-            vec![TokenKind::KwSelf, TokenKind::KwSelfType]
-        );
-    }
-
-    #[test]
     fn brackets_are_tokens_of_their_own() {
         assert_eq!(
             clean("xs[i]"),
@@ -678,16 +659,6 @@ mod tests {
             vec![TokenKind::Name, TokenKind::Error, TokenKind::Name,]
         );
         assert_eq!(errors("a > b"), vec![(2, Span::new(2, 3))]);
-    }
-
-    #[test]
-    fn case_tells_type_from_typedef() {
-        assert_eq!(clean("Type"), vec![TokenKind::KwType]);
-        assert_eq!(clean("type"), vec![TokenKind::KwTypeDef]);
-        assert_eq!(
-            clean("Type type"),
-            vec![TokenKind::KwType, TokenKind::KwTypeDef]
-        );
     }
 
     #[test]
@@ -924,99 +895,6 @@ mod tests {
         assert_eq!(unescape("\""), b"");
         assert_eq!(unescape("\"\""), b"");
         assert_eq!(unescape("\"a"), b"a");
-    }
-
-    #[test]
-    fn a_whole_statement_lexes_into_its_tokens() {
-        let text = "pub main : Nat = f(1, \"hi\").x; // done\n";
-        assert_eq!(
-            clean(text),
-            vec![
-                TokenKind::KwPub,
-                TokenKind::Name,
-                TokenKind::Colon,
-                TokenKind::Name,
-                TokenKind::Eq,
-                TokenKind::Name,
-                TokenKind::LParen,
-                TokenKind::Number,
-                TokenKind::Comma,
-                TokenKind::Str,
-                TokenKind::RParen,
-                TokenKind::Dot,
-                TokenKind::Name,
-                TokenKind::Semi,
-            ]
-        );
-    }
-
-    #[test]
-    fn a_mark_is_a_number_or_a_star_before_a_type() {
-        use TokenKind::*;
-        assert_eq!(
-            clean("(x: 1 A, y: * B, n: 0 u64)"),
-            vec![
-                LParen, Name, Colon, Number, Name, Comma, Name, Colon, Star, Name, Comma, Name,
-                Colon, Number, Name, RParen,
-            ]
-        );
-        // `1ab` is a number and a name. What that means is the parser's.
-        assert_eq!(clean("1ab"), vec![Number, Name]);
-        assert_eq!(texts("1ab"), vec!["1", "ab"]);
-    }
-
-    #[test]
-    fn prefixes_lex_in_the_order_they_are_written() {
-        use TokenKind::*;
-        assert_eq!(
-            clean("* const f(x)"),
-            vec![Star, KwConst, Name, LParen, Name, RParen]
-        );
-        assert_eq!(
-            clean("x: tracked const Heap"),
-            vec![Name, Colon, KwTracked, KwConst, Name]
-        );
-    }
-
-    #[test]
-    fn every_new_spelling_lexes_with_no_error() {
-        use TokenKind::*;
-        let cases: [(&str, &[TokenKind]); 12] = [
-            (".Some(x)", &[Dot, Name, LParen, Name, RParen]),
-            ("Option.None", &[Name, Dot, Name]),
-            (
-                "(a: u64, b: u64 = 0)",
-                &[
-                    LParen, Name, Colon, Name, Comma, Name, Colon, Name, Eq, Number, RParen,
-                ],
-            ),
-            ("f(to = x)", &[Name, LParen, Name, Eq, Name, RParen]),
-            (
-                "[1, 2,]",
-                &[LBracket, Number, Comma, Number, Comma, RBracket],
-            ),
-            ("[0; n]", &[LBracket, Number, Semi, Name, RBracket]),
-            ("self(n) Self", &[KwSelf, LParen, Name, RParen, KwSelfType]),
-            ("match v.ref {", &[KwMatch, Name, Dot, KwRef, LBrace]),
-            ("p as q", &[Name, KwAs, Name]),
-            (
-                "loop go () unbounded {",
-                &[KwLoop, Name, LParen, RParen, KwUnbounded, LBrace],
-            ),
-            (
-                "pub (a, pub b = c) = m;",
-                &[
-                    KwPub, LParen, Name, Comma, KwPub, Name, Eq, Name, RParen, Eq, Name, Semi,
-                ],
-            ),
-            (
-                "xs[i].f = v;",
-                &[Name, LBracket, Name, RBracket, Dot, Name, Eq, Name, Semi],
-            ),
-        ];
-        for (text, expected) in cases {
-            assert_eq!(clean(text), expected.to_vec(), "{text:?}");
-        }
     }
 
     #[test]

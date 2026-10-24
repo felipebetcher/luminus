@@ -28,7 +28,6 @@ use lus_testkit::{repo_root, snapshot};
 /// left.
 const LATER: &[&str] = &[];
 
-#[test]
 fn every_later_entry_names_a_case() {
     let names: Vec<String> = all_library_files()
         .iter()
@@ -42,21 +41,17 @@ fn every_later_entry_names_a_case() {
     }
 }
 
-#[test]
-fn every_file_of_the_library_dumps_to_its_snapshot() {
-    for path in library_files() {
-        let (_, out, _) = run(&["dump", "core"], &path);
-        snapshot(&into(&path, "core"), &out);
-    }
+/// What `dump core` gives of one file is its snapshot.
+fn dumps_to_its_snapshot(path: PathBuf) {
+    let (_, out, _) = run(&["dump", "core"], &path);
+    snapshot(&into(&path, "core"), &out);
 }
 
-#[test]
-fn every_file_of_the_library_checks_to_its_snapshot() {
-    for path in library_files() {
-        let (status, out, err) = run(&["check"], &path);
-        let text = format!("exit {status}\n{out}{err}");
-        snapshot(&into(&path, "check"), &text);
-    }
+/// What `check` gives of one file is its snapshot.
+fn checks_to_its_snapshot(path: PathBuf) {
+    let (status, out, err) = run(&["check"], &path);
+    let text = format!("exit {status}\n{out}{err}");
+    snapshot(&into(&path, "check"), &text);
 }
 
 /// One error a file still gives: its code and the file and line it stands at.
@@ -70,37 +65,36 @@ type Owed = (&'static str, &'static str);
 /// gives none.
 const STILL_REPORTS: &[(&str, &[Owed])] = &[];
 
-#[test]
-fn every_file_reports_the_codes_and_the_lines_this_suite_names() {
-    for path in library_files() {
-        let name = support::stem(&path);
-        let own = format!("{}:", support::relative(&path));
-        let (status, out, err) = run(&["check"], &path);
-        let every = reported(&format!("{out}{err}"));
-        let found: Vec<(String, String)> = every
-            .iter()
-            .filter(|(_, place)| place.starts_with(&own))
-            .cloned()
-            .collect();
-        let expected: Vec<(String, String)> = STILL_REPORTS
-            .iter()
-            .find(|(named, _)| *named == name)
-            .map(|(_, errors)| *errors)
-            .unwrap_or(&[])
-            .iter()
-            .map(|(code, place)| ((*code).to_string(), (*place).to_string()))
-            .collect();
-        assert_eq!(
-            found, expected,
-            "{name}.lus does not report what this suite names"
-        );
-        assert_eq!(
-            status != 0,
-            !every.is_empty(),
-            "{name}.lus exits with {status} and reports {} errors",
-            every.len()
-        );
-    }
+/// One file reports the codes and the lines [`STILL_REPORTS`] names, and
+/// exits with an error status exactly when it reports one.
+fn reports_the_codes_and_the_lines_this_suite_names(path: PathBuf) {
+    let name = support::stem(&path);
+    let own = format!("{}:", support::relative(&path));
+    let (status, out, err) = run(&["check"], &path);
+    let every = reported(&format!("{out}{err}"));
+    let found: Vec<(String, String)> = every
+        .iter()
+        .filter(|(_, place)| place.starts_with(&own))
+        .cloned()
+        .collect();
+    let expected: Vec<(String, String)> = STILL_REPORTS
+        .iter()
+        .find(|(named, _)| *named == name)
+        .map(|(_, errors)| *errors)
+        .unwrap_or(&[])
+        .iter()
+        .map(|(code, place)| ((*code).to_string(), (*place).to_string()))
+        .collect();
+    assert_eq!(
+        found, expected,
+        "{name}.lus does not report what this suite names"
+    );
+    assert_eq!(
+        status != 0,
+        !every.is_empty(),
+        "{name}.lus exits with {status} and reports {} errors",
+        every.len()
+    );
 }
 
 /// The code and the place of every error in the text of a run, in order. An
@@ -189,4 +183,35 @@ fn run(command: &[&str], file: &Path) -> (u8, String, String) {
 fn from_the_repository(text: &str) -> String {
     let root = repo_root().to_string_lossy().into_owned();
     text.replace(&format!("{root}/"), "")
+}
+
+/// One test for each file of the library, named `<check>::<file>`, beside
+/// the tests of their own.
+fn main() {
+    let mut trials = vec![support::plain(
+        "every_later_entry_names_a_case",
+        every_later_entry_names_a_case,
+    )];
+    let files = || {
+        library_files()
+            .into_iter()
+            .map(|path| (support::stem(&path), path))
+            .collect()
+    };
+    trials.extend(support::each(
+        "every_file_of_the_library_dumps_to_its_snapshot",
+        files(),
+        dumps_to_its_snapshot,
+    ));
+    trials.extend(support::each(
+        "every_file_of_the_library_checks_to_its_snapshot",
+        files(),
+        checks_to_its_snapshot,
+    ));
+    trials.extend(support::each(
+        "every_file_reports_the_codes_and_the_lines_this_suite_names",
+        files(),
+        reports_the_codes_and_the_lines_this_suite_names,
+    ));
+    support::run(trials)
 }

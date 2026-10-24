@@ -323,6 +323,30 @@ fn under_two_sequential_invariants_the_cell_is_one_both_list() {
     stands_at(&shown, "seq_load(at = other");
 }
 
+/// Two `.Sequential` invariants open one inside the other share one count
+/// of instructions (`lang.md` 4.8), though each instruction is at a cell
+/// both list: the `seq_load` under the outer one alone is the one
+/// instruction of both, and the `seq_store` under the two is refused.
+#[test]
+fn two_sequential_invariants_one_inside_the_other_share_the_count() {
+    let shown = fails(&format!(
+        "read = function ({}, inner: Name, deep: Nat,\n\
+         \x20   narrow: Invariant(inner, .Sequential(.Cons(cell, .Nil)), deep))\n\
+         \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (value = found, inside = read) = seq_load(at = cell, inside = held);\n\
+         \x20   (inside = more, opened = second, mask = lower) = open(handle = narrow, mask = low);\n\
+         \x20   (inside = after) = seq_store(at = cell, value = found, inside = read);\n\
+         \x20   (mask = mid) = close(handle = narrow, opened = second, inside = more, mask = lower);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = mid);\n\
+         \x20   (value = found, mask = back)\n\
+         }};\n",
+        binders(".Sequential(.Cons(cell, .Nil))")
+    ));
+    assert!(shown.contains("a second atomic instruction"), "{shown}");
+    stands_at(&shown, "seq_store(at = cell");
+}
+
 /// An `.Atomic` invariant admits an instruction over a sequential cell, as
 /// it admits any one instruction.
 #[test]

@@ -22,24 +22,27 @@ const SEED: u32 = 0x4c_55_53_00;
 /// How many texts the second test makes.
 const TEXTS: usize = 2000;
 
-#[test]
+/// Some file has a cut to try: the test of each file parses its own.
 fn no_cut_of_any_file_makes_the_parser_panic() {
-    let mut interner = Interner::new();
-    let mut cuts = 0usize;
-    for path in every_file() {
-        let text = support::read_text(&path);
-        for at in boundaries(&text) {
-            let Some(prefix) = text.get(..at) else {
-                continue;
-            };
-            let _ = parse(FileId::new(0), prefix, &mut interner);
-            cuts += 1;
-        }
-    }
+    let cuts: usize = every_file()
+        .iter()
+        .map(|path| boundaries(&support::read_text(path)).len())
+        .sum();
     assert!(cuts > 0, "no cut was tried");
 }
 
-#[test]
+/// No cut of one file makes the parser panic.
+fn no_cut_makes_the_parser_panic(path: PathBuf) {
+    let mut interner = Interner::new();
+    let text = support::read_text(&path);
+    for at in boundaries(&text) {
+        let Some(prefix) = text.get(..at) else {
+            continue;
+        };
+        let _ = parse(FileId::new(0), prefix, &mut interner);
+    }
+}
+
 fn no_text_of_random_tokens_makes_the_parser_panic() {
     let table = table();
     let mut random = Random::new(SEED);
@@ -129,7 +132,6 @@ fn text_of(random: &mut Random, table: &[&str]) -> String {
 
 // ---- The logic above, which runs without a parser --------------------------
 
-#[test]
 fn a_boundary_is_the_start_or_the_end_of_a_token() {
     // `x = 1;` has boundaries at 0, 1, 2, 3, 4, 5, 6.
     assert_eq!(boundaries("x = 1;"), vec![0, 1, 2, 3, 4, 5, 6]);
@@ -137,12 +139,10 @@ fn a_boundary_is_the_start_or_the_end_of_a_token() {
     assert_eq!(boundaries("ab   cd"), vec![0, 2, 5, 7]);
 }
 
-#[test]
 fn an_empty_text_has_one_boundary() {
     assert_eq!(boundaries(""), vec![0]);
 }
 
-#[test]
 fn every_cut_of_a_text_is_inside_it() {
     let text = "add = function (a: Nat) -> Nat { a };";
     for at in boundaries(text) {
@@ -150,7 +150,6 @@ fn every_cut_of_a_text_is_inside_it() {
     }
 }
 
-#[test]
 fn the_generator_gives_the_same_texts_for_its_seed() {
     let table = table();
     let first = texts(20);
@@ -163,7 +162,6 @@ fn the_generator_gives_the_same_texts_for_its_seed() {
     assert!(kinds.len() > 10, "{first:?}");
 }
 
-#[test]
 fn the_table_holds_every_spelling_and_the_open_kinds() {
     let table = table();
     for kind in TokenKind::ALL {
@@ -177,7 +175,6 @@ fn the_table_holds_every_spelling_and_the_open_kinds() {
     assert!(table.contains(&"\"hi\""), "no string in the table");
 }
 
-#[test]
 fn a_generated_text_lexes_to_the_tokens_it_was_made_of() {
     // The words are separated by a space, so no two of them join.
     let mut random = Random::new(SEED);
@@ -193,4 +190,54 @@ fn texts(count: usize) -> Vec<String> {
     let table = table();
     let mut random = Random::new(SEED);
     (0..count).map(|_| text_of(&mut random, &table)).collect()
+}
+
+/// One test for each file, named
+/// `no_cut_of_any_file_makes_the_parser_panic::<file>`, beside the tests of
+/// their own.
+fn main() {
+    let mut trials = vec![
+        support::plain(
+            "no_cut_of_any_file_makes_the_parser_panic",
+            no_cut_of_any_file_makes_the_parser_panic,
+        ),
+        support::plain(
+            "no_text_of_random_tokens_makes_the_parser_panic",
+            no_text_of_random_tokens_makes_the_parser_panic,
+        ),
+        support::plain(
+            "a_boundary_is_the_start_or_the_end_of_a_token",
+            a_boundary_is_the_start_or_the_end_of_a_token,
+        ),
+        support::plain(
+            "an_empty_text_has_one_boundary",
+            an_empty_text_has_one_boundary,
+        ),
+        support::plain(
+            "every_cut_of_a_text_is_inside_it",
+            every_cut_of_a_text_is_inside_it,
+        ),
+        support::plain(
+            "the_generator_gives_the_same_texts_for_its_seed",
+            the_generator_gives_the_same_texts_for_its_seed,
+        ),
+        support::plain(
+            "the_table_holds_every_spelling_and_the_open_kinds",
+            the_table_holds_every_spelling_and_the_open_kinds,
+        ),
+        support::plain(
+            "a_generated_text_lexes_to_the_tokens_it_was_made_of",
+            a_generated_text_lexes_to_the_tokens_it_was_made_of,
+        ),
+    ];
+    let files = every_file()
+        .into_iter()
+        .map(|path| (support::relative(&path), path))
+        .collect();
+    trials.extend(support::each(
+        "no_cut_of_any_file_makes_the_parser_panic",
+        files,
+        no_cut_makes_the_parser_panic,
+    ));
+    support::run(trials)
 }
