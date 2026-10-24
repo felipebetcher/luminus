@@ -1694,3 +1694,17 @@ fn a_loop_that_is_no_action_stands_in_a_type_with_its_own_calls() {
                 };\n";
     assert_eq!(kernel_says_over_the_library(text), Vec::new());
 }
+
+// ---- a constant -------------------------------------------------------------------
+
+#[test]
+fn a_constant_holds_the_address_of_a_cell_of_another_constant() {
+    // `lang.md` 2.15: `index` at a closed index inside a constant gives
+    // `at_cell(table.ref, 1)`, a symbol and a constant offset, so the
+    // `const` computes to a value form and no call runs.
+    let text = "memory = std.memory;\n\
+                table: Array(u64, 4) = [1, 2, 3, 4];\n\
+                x = const { (cell = c) = memory.index(at = table.ref, i = 1); c };\n\
+                y = const { memory.index(at = table.ref, i = 2) };\n";
+    assert_eq!(kernel_says_over_the_library(text), Vec::new());
+}
