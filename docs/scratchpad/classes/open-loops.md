@@ -140,8 +140,22 @@ again). Not yet fed to backend.
   writes whole, LUS4023 first; one that jumps carries the `used` locals.
   compiler.md's line is gone.
 - Review of D73 by model #398: no defect. Taken from it: `map_insert`,
-  `map_delete`, their lookup lemmas, `map_ext`, `agreed_known_same`
-  (in progress).
+  `map_delete`, their lookup lemmas, `map_ext` (by a path from the root,
+  no lambda), `agreed_known_same`, `map_find`: 8f53c241.
+- Map keys by halving, as #389 asked: 640e9f76. `positive_of_nat` builds
+  n + 1 in binary under a written fuel; `nat_inj_positive` proved again;
+  `slots.lus` computes a lookup at 2^40 + 5 and at the next key.
+- Found and fixed (57c46575): a measure the checker infers did not compute
+  at closed arguments (`bits(5)` stopped at the second turn): the body
+  took the fuel apart by a `match`, and `acc_below` stuck on the decided
+  proof of `Lt`. lang.md 2.14 gives the translation of a written fuel,
+  `fuel.below(_)` at each call, which is built now. A loop with no measure
+  forced in a type now runs to the depth limit first; the searches run
+  before that is reported, so it stays LUS5005 (slower, about 15 s).
+- Closed by others: elab d68f76ff, a cell written in each branch of a
+  `match` on a call; kernel 30e4c7f7, a loop in a type (also backend's
+  program after a loop with `else`); messages 97faa91e, a `match` of
+  literals as an operand.
 
 - Found and fixed (250741a9): with a token in scope, a block with a
   binding with exits whose `else` branch and rest both write an outer
