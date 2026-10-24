@@ -149,15 +149,14 @@ Checked on the trunk at b2ff3e52.
   `cells::named` already names fields and elements at any depth; the
   refusal came from the core's quote of a record's array field as a `Cons`
   chain, which data fixed.
-- **Open, a gap in the text** (elab's FOUND): `decide(test = λ, v = n)` is
-  a term by rule 6 of 1.3, so `d` is named in a type, where λ's body is an
-  erased position (1.1) and a call through a function value not known may
-  not stand. Sent to data, owner of rule 6, with two readings: (a) such a
-  body makes the outer call no term, (b) the body of a lambda that runs is
-  code wherever it stands. The kernel side follows the choice.
+- **The `decide` gap** (elab's FOUND): closed, 6f494a63. data settled the
+  text (lang.md 1.1, cbda8dc4): every binder that a term in an erased
+  position brings is held at `0`. The kernel holds at `0` each local bound
+  while the walk stands in an erased position (`Context::push`), so the
+  call through a lambda's parameter, in a lambda named in a type, is a
+  term. Test `a_call_through_a_parameter_of_a_lambda_named_in_a_type_is_a_term`.
 
 ## To resume
 
-Branch `classes-k16wfw`, merged with the trunk 41ce3211 and data's
-d990c488; lus_kernel and lus_cli green there. Next: the kernel side of the
-reading data chooses for the `decide` gap.
+Branch `classes-k16wfw` on the trunk cbda8dc4 plus 6f494a63; lus_kernel
+and lus_cli green (3555). Fed to walk. Nothing of the kernel is open.
