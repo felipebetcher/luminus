@@ -235,7 +235,8 @@ pub enum Why {
     /// objective (`lang.md` 2.5, 3.8, LUS4028).
     Subjective,
     /// A record is cut, mended or reached by a path where its constructor
-    /// is not visible (`lang.md` 2.9, 2.10, 4.1, LUS4022).
+    /// is not visible, or a constructor makes a value there (`lang.md` 2.9,
+    /// 2.10, 4.1, LUS4022).
     Hidden,
 }
 
@@ -295,7 +296,9 @@ impl fmt::Display for Why {
             Why::Table => "a declared type of class `*` or `1` is not in the backend's table",
             Why::Stored => "a field of a type holds a mask or an open invariant",
             Why::Subjective => "a lambda captures a fact that is not objective",
-            Why::Hidden => "a record is opened where its constructor is not visible",
+            Why::Hidden => {
+                "a record is opened, or a value is made, where its constructor is not visible"
+            }
         };
         out.write_str(text)
     }

@@ -195,7 +195,9 @@
           (call
             (ctor Stack)
             (arg head
-              (ctor None))))))))
+              (ctor None))
+            (arg nodes
+              (ctor Nil))))))))
 (def (pub) push
   (function
     (binder items
@@ -323,7 +325,9 @@
                       (call
                         (ctor Some)
                         (arg value
-                          (name p))))))))))))))
+                          (name p))))
+                    (arg nodes
+                      (ctor Cons))))))))))))
 (def (pub) pop
   (function
     (binder item
@@ -529,7 +533,9 @@
                           (call
                             (ctor Stack)
                             (arg head
-                              (ctor None))))))))
+                              (ctor None))
+                            (arg nodes
+                              (ctor Nil))))))))
                 (let
                   (as whole
                     (ctor Cons))

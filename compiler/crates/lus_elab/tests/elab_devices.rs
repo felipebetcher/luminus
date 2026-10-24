@@ -116,6 +116,34 @@ fn a_program_does_not_take_a_device_apart() {
     );
 }
 
+/// A token whose constructor is not exported is never built by the search,
+/// in its own module either: the module writes the constructor where it
+/// makes one (`lang.md` 4.1, 4.6). One whose constructor is exported is
+/// built.
+#[test]
+fn a_private_token_is_not_built_in_its_own_module() {
+    fails(
+        "a_private_token_is_not_built_in_its_own_module",
+        "LUS4018",
+        "pub Token = tracked type { Token };\n\
+         pub make = tracked function () -> (made: Token) {\n\
+         };\n",
+    );
+    passes(
+        "a_private_token_is_written_in_its_own_module",
+        "pub Token = tracked type { Token };\n\
+         pub make = tracked function () -> (made: Token) {\n\
+         \x20   (made = .Token)\n\
+         };\n",
+    );
+    passes(
+        "an_exported_token_is_built",
+        "pub Token = tracked type { pub Token };\n\
+         pub make = tracked function () -> (made: Token) {\n\
+         };\n",
+    );
+}
+
 /// A `Device` is objective: its constructor has no field (`lang.md` 3.8).
 /// A `Host` is not.
 #[test]

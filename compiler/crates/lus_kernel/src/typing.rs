@@ -558,7 +558,11 @@ pub(crate) fn checked_type(
             for &arg in store.terms(args) {
                 values.push(eval(kernel, &env, arg)?);
             }
-            open(kernel, closure, &values, at)
+            let made = open(kernel, closure, &values, at)?;
+            if let Some(Term::Ctor(ctor)) = store.term(fun) {
+                made_where_seen(kernel, cx, ctor, &made, at)?;
+            }
+            Ok(made)
         }
         // Typing checked that the value form has the type of the term, and
         // reading it runs nothing again.
@@ -632,7 +636,15 @@ fn type_of_term(
             global_type(kernel, id, at)
         }
         Term::TypeCon(id) => type_con_type(kernel, id, at),
-        Term::Ctor(id) => ctor_type(kernel, id, at),
+        Term::Ctor(id) => {
+            let ty = ctor_type(kernel, id, at)?;
+            // A constructor of no parameter and no field is a value as it
+            // stands.
+            if !matches!(ty.kind(), ValueKind::Pi(..)) {
+                made_where_seen(kernel, cx, id, &ty, at)?;
+            }
+            Ok(ty)
+        }
         Term::Meta(_) => Err(kernel.refuse(at, Why::Meta)),
         Term::Sort(level, _) => {
             // `Type` at `l` is a value of `Type` at a level above it
@@ -668,7 +680,13 @@ fn type_of_term(
             Ok(sort_above(kernel, &levels, at))
         }
         Term::Lam(telescope, body) => lam_type(kernel, cx, telescope, body, at),
-        Term::App(fun, args) => app_type(kernel, cx, fun, args, at),
+        Term::App(fun, args) => {
+            let made = app_type(kernel, cx, fun, args, at)?;
+            if let Some(Term::Ctor(ctor)) = kernel.store.term(fun) {
+                made_where_seen(kernel, cx, ctor, &made, at)?;
+            }
+            Ok(made)
+        }
         Term::Let(id) => let_type(kernel, cx, id, at),
         Term::TupleTy(telescope, written) => {
             // The only class a mark may state on a tuple type is `0`
@@ -1452,6 +1470,33 @@ fn type_con_type(kernel: &mut Kernel, id: TypeConId, at: Origin) -> Result<Value
 /// or that type itself when there is nothing to take. The parameters are
 /// erased and implicit, since a constructor never writes them (`lang.md`
 /// 2.3).
+/// Refuses a value of type `made`, of class `1` or `tracked`, that the
+/// constructor `ctor` makes where it is not visible: such a value comes out
+/// of a function of the module of its type, and of nothing else (`lang.md`
+/// 4.1). The `Device` of a declared value is the one value the checker
+/// makes outside `device.lus` (4.2).
+fn made_where_seen(
+    kernel: &mut Kernel,
+    cx: &Context,
+    ctor: CtorId,
+    made: &Value,
+    at: Origin,
+) -> Result<(), Refusal> {
+    let Some(decl) = kernel.signature.ctor(ctor).copied() else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let here = kernel.signature.module(kernel.global);
+    if decl.visible.from(here) || kernel.signature.value_of_device(kernel.global).is_some() {
+        return Ok(());
+    }
+    match crate::class::class_of(kernel, cx, made)? {
+        crate::class::Class4::One | crate::class::Class4::Tracked => {
+            Err(kernel.refuse(at, Why::Hidden))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn ctor_type(kernel: &mut Kernel, id: CtorId, at: Origin) -> Result<Value, Refusal> {
     let store = kernel.store;
     let Some(decl) = kernel.signature.ctor(id).copied() else {

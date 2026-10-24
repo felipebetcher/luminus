@@ -1,0 +1,7 @@
+error[LUS4018]: there is no access here: no `Token` is in scope for `made`
+ --> main.lus:8:49
+  |
+8 | pub make = tracked function () -> (made: Token) {
+  |                                                 ^
+  = binder: made
+  = request: Token

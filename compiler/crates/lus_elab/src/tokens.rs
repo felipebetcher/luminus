@@ -2590,10 +2590,6 @@ fn build(ctx: &mut Ctx, request: &Request, asked: &Value, pass: Pass) -> Elab<Bu
             Plan::Tuple(closure.clone(), *class)
         }
         Value::TypeCon(type_con, args) => {
-            // A token taken by part is found, never built (`lang.md` 4.6).
-            if crate::moves::parted(ctx, lus_core::value::Former::Type(*type_con)).is_some() {
-                return Ok(Built::No);
-            }
             let fits = match fitting(ctx, *type_con, args, request.origin) {
                 Ok(fits) => fits,
                 // An index that is still an unknown says nothing yet.
@@ -2611,6 +2607,17 @@ fn build(ctx: &mut Ctx, request: &Request, asked: &Value, pass: Pass) -> Elab<Bu
                 .ok_or(CoreError::BadId)?
                 .to_vec();
             if !found_only(&binders) {
+                return Ok(Built::No);
+            }
+            // A value used once whose constructor is not exported comes out
+            // of a function of its module, and is never built, there or
+            // elsewhere (`lang.md` 4.1, 4.6).
+            if !ctx.ctor_is_exported(*type_con, *only)
+                && matches!(
+                    crate::roles::class_here(ctx, asked)?,
+                    Class4::One | Class4::Tracked
+                )
+            {
                 return Ok(Built::No);
             }
             if !ctx.ctor_is_visible(*type_con, *only) {
