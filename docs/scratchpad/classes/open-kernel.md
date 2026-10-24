@@ -138,11 +138,26 @@ Checked on the trunk at b2ff3e52.
   address that is no cell of the run gives `at_cell(at, i)` and `.Refl`;
   `slice` gives `at_offset`, no value form, as the core refuses it too.
 
+- **D86**, `tests/agree.rs`: done by walk on the trunk (99039713); reviewed
+  here. Each of the eight terms is a kernel refusal by its reason, and each
+  source form has its fixture: LUS2001 `mismatch_in_a_declared_binding`,
+  LUS2014 `a_constructor_with_no_branch`, LUS2003
+  `a_branch_that_indices_rule_out`, LUS2008
+  `too_few_fields_for_a_tuple_pattern`, LUS2018
+  `a_mark_the_type_cannot_have`; branches out of order have none.
+- **left.md:28**, `Form::ValueFrozen` at any depth: nothing for the kernel.
+  `cells::named` already names fields and elements at any depth; the
+  refusal came from the core's quote of a record's array field as a `Cons`
+  chain, which data fixed.
+- **Open, a gap in the text** (elab's FOUND): `decide(test = λ, v = n)` is
+  a term by rule 6 of 1.3, so `d` is named in a type, where λ's body is an
+  erased position (1.1) and a call through a function value not known may
+  not stand. Sent to data, owner of rule 6, with two readings: (a) such a
+  body makes the outer call no term, (b) the body of a lambda that runs is
+  code wherever it stands. The kernel side follows the choice.
+
 ## To resume
 
-Branch `classes-k16wfw` at 8c493561 plus this file: T2 green (lus_kernel,
-lus_cli, lus_elab, lus_core; 6450 tests), merged with the trunk 8a16afba and
-data's b0e52fb0. Fed to walk and data. Next: the kernel side of data's
-`Layout` change (`.OneWord` with `none`, patch f_6gvfjx8p9t), which lands
-with data's commit; `Form::ValueFrozen` at any depth once data's core side
-is pushed; walk's questions on D86.
+Branch `classes-k16wfw`, merged with the trunk 41ce3211 and data's
+d990c488; lus_kernel and lus_cli green there. Next: the kernel side of the
+reading data chooses for the `decide` gap.
