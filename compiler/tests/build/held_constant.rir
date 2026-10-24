@@ -87,9 +87,6 @@ b0(v0: ptr):
 function main_dcount__of(v0: ptr, v1: i64) -> (i64) total {
 b0(v0: ptr, v1: i64):
     v2 = slot tuple
-    v3 = fieldaddr v2, tuple, 0
-    v4 = sizeof [i64; 5000]
-    v5 = callsymbol memcpy(v3, v0, v4)
     v6 = fieldaddr v2, tuple, 1
     store v6, v1
     v7 = fieldaddr v2, tuple, 1
