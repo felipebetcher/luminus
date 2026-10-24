@@ -1933,9 +1933,18 @@ impl Writer {
         let index = self.rng.between(0, length - 1);
         let given = self.inputs(U64, &[index]);
         let got = self.fresh("item");
+        // The constant itself, or a local bound to its address, read in the
+        // branch that knows the index is in bounds.
+        let read = if self.rng.chance(1, 2) {
+            name
+        } else {
+            let entry = self.fresh("entry");
+            let _ = writeln!(self.main, "    {entry} = {name}.ref;");
+            entry
+        };
         let _ = writeln!(
             self.main,
-            "    {got}: u64 = match {} < {length} {{ .Yes {{ {name}[{}] }} .No {{ 0 }} }};",
+            "    {got}: u64 = match {} < {length} {{ .Yes {{ {read}[{}] }} .No {{ 0 }} }};",
             given[0], given[0]
         );
         let at = usize::try_from(index).unwrap_or(0);
