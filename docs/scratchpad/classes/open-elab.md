@@ -52,28 +52,30 @@ the build tests: `apt.llvm.org` noble `llvm-toolchain-noble-21`, then
   no local holding it (re-quoting loses the body's `let`; the usage pass
   wants a path as scrutinee). The way through is a name bound before.
 - From loops (#397): a cell written in each branch of a `match` on a call
-  is LUS4005 at the read after. lang.md 2.6 makes the full content `.Init`
-  of the `match` of the values only where the scrutinee is a variable;
-  elsewhere the content is an erased field, so the cell is not known full.
-  Next: 2.6 changed so that where every branch left the cell full the
-  content stays `.Init` and its value is the erased field (meets.rs
-  `contents_by_branch`, loops.rs `carried_tuple`).
-- From data (#390), left.md:40, L318d: LUS2028 names `x + 1` and not the
-  block `{ x: u64 = 3; x + 1 }`: constant.rs `closed_computations` steps
-  into a block written as an expression. Next.
-- data's rule of lang.md 2.15 (e37ea7e9, 7c1af0a5, ea0da7a8): settled with
-  data. Mine: a result `const U` anywhere but on the type of a top-level
-  definition or a declared function is LUS2018 at the `const`, syntactic
-  (function.rs `signature_of_class`, `Ctx::own_functions` set per item in
-  top.rs); `note_checker_function` and its uses removed; lang.md 2.15 and
-  rationale 2.15 edited. Keys and `Type` binders are data's core check.
-  Written on the local branch `const-result` (worktree), not built yet.
-- LUS4026, settled with data and kernel: the elaborator judges the direct
-  case at the call and skips a call that stands erased; the core pass
-  judges a key passed through chains of definitions. On `const-result`.
-  data sends the table in lus_core and the `passes.rs` row in its commit.
-- data's L471b (6a6b14e1): data sends the sha; then run `via` and a caller
-  through the pipeline.
+  was LUS4005 at the read after. lang.md 2.6 changed: where every branch
+  left the cell full and the scrutinee is no variable, the erased field is
+  the value and the content stays `.Init` of it. d68f76ff (meets.rs
+  `contents_by_branch`, `Open::init`), rationale 2.6, tests in
+  `elab_full.rs`.
+- From data (#390), left.md:40, L318d: LUS2028 named `x + 1` and not the
+  block. 3f62d314: a block written as an expression is named whole
+  (constant.rs `expression_block`); the braces of a body, a loop or a
+  branch are stepped through. From messages (#395): a block of one
+  expression keeps the span of its braces (lus_syntax `widen_expr`), and
+  the suggested `const` braces any binary operator (`one_block`).
+- From messages (#395): a literal in the first branch of a `match` with no
+  type to go by was LUS2002. f3ebc7f6: a literal whose expected type is an
+  unknown waits for the end of the definition, as one whose sign or width
+  is an unknown did (literal.rs `deferred`).
+- 2.15, settled with data: 9ab96493 (const result LUS2018 at the `const`,
+  `own_functions`; local checker functions removed; lang.md and rationale
+  2.15), merged with data's 31c08062 (core sides of 2.15, LUS4026 table,
+  L471b core b0179143). 8f1424de: the elaborator's LUS4026 reads
+  `lus_core::check::order::admitted`; a call that stands erased is not
+  judged. T2 green on lus_core, lus_elab, lus_cli but for
+  `elab_settled a_call_through_a_field_of_a_key_makes_an_action`, which
+  waits for the kernel side of L471b (kernel #392).
+- Trunk 7c8bb004 (walk's batch, L566) merged in (78d2cf31).
 
 ## Group B, given out
 
