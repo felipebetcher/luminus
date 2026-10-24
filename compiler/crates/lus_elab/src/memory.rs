@@ -3928,18 +3928,16 @@ fn apart_by_path(ctx: &mut Ctx, asked: &Value, held: &Value, origin: Origin) -> 
     if !crate::call::converts_as_is(ctx, &one, &other)? {
         return Ok(false);
     }
-    let (first, second) = (
-        crate::address::parts(first),
-        crate::address::parts(second),
-    );
+    let (first, second) = (crate::address::parts(first), crate::address::parts(second));
     for (part, other_part) in first.iter().zip(&second) {
         match (part, other_part) {
             (Part::Field(one), Part::Field(other)) if one != other => return Ok(true),
             (Part::Field(_), Part::Field(_)) | (Part::Bytes, Part::Bytes) => {}
-            (Part::Run(one), Part::Run(other)) => match runs_apart(ctx, one, other, origin)? {
-                Some(apart) => return Ok(apart),
-                None => {}
-            },
+            (Part::Run(one), Part::Run(other)) => {
+                if let Some(apart) = runs_apart(ctx, one, other, origin)? {
+                    return Ok(apart);
+                }
+            }
             _ => return Ok(false),
         }
     }

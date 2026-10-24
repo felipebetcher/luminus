@@ -234,10 +234,7 @@ pub(crate) fn parts(steps: Vec<Step>) -> Vec<Part> {
 /// whether the run ends at a cell. By the laws of addresses
 /// (`lang.md` 3.2), a range of a range starts at the sum of the two
 /// starts, and a cell of a range is a cell of the array.
-pub(crate) fn cells_of(
-    ctx: &Ctx,
-    run: &[Step],
-) -> Elab<Option<(BigUint, BigUint, bool)>> {
+pub(crate) fn cells_of(ctx: &Ctx, run: &[Step]) -> Elab<Option<(BigUint, BigUint, bool)>> {
     let mut start = BigUint::from(0u32);
     let mut count = None;
     let mut cell = false;
