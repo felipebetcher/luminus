@@ -91,7 +91,8 @@
 //! one word and `compare_exchange` the word that was there and the tag of
 //! its `Dec`. `seq_load`, `seq_store`, `seq_compare_exchange`,
 //! `seq_fetch_add` and `seq_fetch_sub` are the same instructions over a
-//! sequential cell: they take no order, and each is at `.Sequential`.
+//! sequential cell: they take no order, and each is at `seq_cst` in the one
+//! order of the accesses of sequential cells, `seqcell` in the runtime IR.
 //!
 //! **Devices** (`lang.md` 4.2 and 5). `read` and `write` of `device.lus` are
 //! a load and a store of each leaf of `T` at `at`, each volatile: the
@@ -230,19 +231,19 @@ pub enum Row {
     AtomicFetchSub,
     /// `fence(order, ..)` of `atomic.lus`: `Fence`.
     AtomicFence,
-    /// `seq_load(at, ..)` of `atomic.lus`: `AtomicLoad` at `.Sequential`.
+    /// `seq_load(at, ..)` of `atomic.lus`: `AtomicLoad` at `seqcell`.
     SeqLoad,
     /// `seq_store(at, value, ..)` of `atomic.lus`: `AtomicStore` at
-    /// `.Sequential`.
+    /// `seqcell`.
     SeqStore,
     /// `seq_compare_exchange(at, expected, desired, ..)` of `atomic.lus`:
-    /// `AtomicExchange` at `.Sequential` for both outcomes.
+    /// `AtomicExchange` at `seqcell` for both outcomes.
     SeqCompareExchange,
     /// `seq_fetch_add(at, by, ..)` of `atomic.lus`: `AtomicAdd` at
-    /// `.Sequential`.
+    /// `seqcell`.
     SeqFetchAdd,
     /// `seq_fetch_sub(at, by, ..)` of `atomic.lus`: `AtomicSub` at
-    /// `.Sequential`.
+    /// `seqcell`.
     SeqFetchSub,
     /// `read(T, at, part, device, plain)` of `device.lus`: a volatile load of
     /// each leaf of `T`.
@@ -884,21 +885,22 @@ impl Externs {
                 _ => return Err(ask.not_admitted()),
             },
             // An instruction over a sequential cell takes no order: it is
-            // the instruction at `.Sequential` (`lang.md` 4.10 and 5).
+            // the instruction at `seq_cst`, in the order of the accesses of
+            // sequential cells (`lang.md` 4.10 and 5).
             Row::SeqLoad => Kind::AtomicLoad {
-                order: Order::Sequential,
+                order: Order::SequentialCell,
             },
             Row::SeqStore => Kind::AtomicStore {
-                order: Order::Sequential,
+                order: Order::SequentialCell,
             },
             Row::SeqCompareExchange => Kind::AtomicExchange {
-                success: Order::Sequential,
-                failure: Order::Sequential,
+                success: Order::SequentialCell,
+                failure: Order::SequentialCell,
                 dec: ask.found_and_decision()?,
             },
             Row::SeqFetchAdd | Row::SeqFetchSub => Kind::AtomicArith {
                 sub: row == Row::SeqFetchSub,
-                order: Order::Sequential,
+                order: Order::SequentialCell,
             },
             Row::Address => Kind::Address,
             Row::WithAddress => Kind::WithAddress,

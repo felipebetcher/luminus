@@ -9224,12 +9224,20 @@ definition and every tracked function. After that:
   branch on the value read right after each such instruction. The branch is
   written in assembly, so the optimizer neither drops it nor moves a store
   over it. On x86 nothing is put;
-- on arm64 a store at `.Sequential` is `stlr`, and a later store may be done
-  before it. So an instruction that stores at `.Sequential` is followed by a
-  full barrier, a `seq_cst` fence, `dmb ish`: a `store`, a `fetch_add` and a
-  `fetch_sub` at that order, and a `compare_exchange` whose success order is
-  `.Sequential`, whether it exchanged or not. On x86 such a store is an
-  exchange, and nothing is put;
+- an instruction at `.Sequential` over a `Cell` is the instruction at
+  `seq_cst`, with no barrier: it gives what `.Acquire` gives of a read and
+  what `.Release` gives of a write (section 4.10), which `seq_cst` of C11
+  gives. On arm64 it is `ldar`, `stlr`, `casal` or `ldaddal`;
+- on arm64 a write of a sequential cell is `stlr`, and a later store may be
+  done before it. So an instruction that writes a sequential cell is
+  followed by a full barrier, a `seq_cst` fence, `dmb ish`: `seq_store`,
+  `seq_fetch_add`, `seq_fetch_sub`, and `seq_compare_exchange` whether it
+  exchanged or not. On x86 such a store is an exchange, and nothing is put;
+- on arm64 a read of a sequential cell is `ldar`, and a plain load before
+  it may be done after it. So an instruction that reads a sequential cell
+  is preceded by an `acquire` fence, `dmb ishld`: `seq_load`,
+  `seq_compare_exchange`, `seq_fetch_add` and `seq_fetch_sub`. On x86 no
+  load passes a load, and nothing is put;
 - `*` values are copied bit by bit, and values of class `1` are moved. No
   reference counting, no garbage collector: if a function does not give a
   value of class `1` back, it passed it to someone who ended it;

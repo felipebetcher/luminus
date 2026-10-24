@@ -1,7 +1,8 @@
 //! The atomic instructions as LLVM writes them (`lang.md` 4.10 and 5): the
 //! name of an order, the branch that keeps a load from passing a later
-//! store, and the barrier that keeps a store from passing a `.Sequential`
-//! store before it.
+//! store, and the barriers that keep a store from passing a write of a
+//! sequential cell before it and a load from passing a read of one after
+//! it.
 
 use std::fmt::Write as _;
 
@@ -15,7 +16,7 @@ pub fn order_text(order: Order) -> &'static str {
         Order::Acquire => "acquire",
         Order::Release => "release",
         Order::AcquireRelease => "acq_rel",
-        Order::Sequential => "seq_cst",
+        Order::Sequential | Order::SequentialCell => "seq_cst",
     }
 }
 
@@ -36,15 +37,32 @@ pub fn branch_on_read(out: &mut String, target: Target, value: &str) {
     );
 }
 
-/// Writes, after an instruction that stores at `.Sequential`, a full barrier,
-/// where the target needs one (`lang.md` 4.10): an access at `.Sequential`
-/// reads the last write, so such a store is done before any access that
-/// comes after it in its thread, and on Arm the store that releases may be
-/// done after a plain store that follows it. The barrier is a `seq_cst`
-/// fence, `dmb ish` on Arm, which the optimizer neither drops nor moves a
-/// store over. On x86 the store is an exchange, and nothing is written.
+/// Writes, after an instruction that writes a sequential cell, a full
+/// barrier, where the target needs one (`lang.md` 4.10 and 5): a read of a
+/// sequential cell reads the last write, so such a write is done before any
+/// access that comes after it in its thread, and on Arm the store that
+/// releases may be done after a plain store that follows it. The barrier is
+/// a `seq_cst` fence, `dmb ish` on Arm, which the optimizer neither drops nor
+/// moves a store over. An instruction at `.Sequential` over a `Cell` gives
+/// what `.Acquire` and `.Release` give, and has none. On x86 the store is an
+/// exchange, and nothing is written.
 pub fn barrier_after_store(out: &mut String, target: Target, order: Order) {
-    if order == Order::Sequential && target.stores_pass_sequential_stores() {
+    if order == Order::SequentialCell && target.stores_pass_sequential_stores() {
         let _ = writeln!(out, "  fence {}", order_text(Order::Sequential));
+    }
+}
+
+/// Writes, before an instruction that reads a sequential cell, a barrier
+/// that keeps every load before it from being done after it, where the
+/// target needs one (`lang.md` 4.10 and 5). A read of a sequential cell
+/// reads the last write of the one order of sequential accesses, so a write
+/// made before it in that order is seen by it, and by a load that comes
+/// after it, whatever a load before it read: on Arm a plain load before
+/// `ldar` may be done after it. The barrier is an `acquire` fence, `dmb
+/// ishld` on Arm, which the optimizer moves no load over. On x86 no load
+/// passes a load, and nothing is written.
+pub fn barrier_before_read(out: &mut String, target: Target, order: Order) {
+    if order == Order::SequentialCell && target.loads_pass_sequential_loads() {
+        let _ = writeln!(out, "  fence {}", order_text(Order::Acquire));
     }
 }

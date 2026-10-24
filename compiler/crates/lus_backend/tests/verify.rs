@@ -1082,7 +1082,8 @@ fn an_atomic_instruction_is_at_an_order_it_admits() {
         );
     };
     // A load releases nothing, a store acquires nothing, and so the read of
-    // an exchange that found another value; a fence orders something.
+    // an exchange that found another value; a fence orders something, and a
+    // sequential cell has no fence of its own.
     refused("    v2 = atomicload release v1\n", Order::Release);
     refused("    v2 = atomicload acqrel v1\n", Order::AcquireRelease);
     refused("    atomicstore acquire v1, v0\n", Order::Acquire);
@@ -1092,6 +1093,7 @@ fn an_atomic_instruction_is_at_an_order_it_admits() {
         Order::Release,
     );
     refused("    fence relaxed\n", Order::Relaxed);
+    refused("    fence seqcell\n", Order::SequentialCell);
     // Every order an instruction admits, each value under a number of its
     // own.
     let mut every = String::new();
@@ -1100,10 +1102,10 @@ fn an_atomic_instruction_is_at_an_order_it_admits() {
         next += 1;
         next
     };
-    for order in ["relaxed", "acquire", "seqcst"] {
+    for order in ["relaxed", "acquire", "seqcst", "seqcell"] {
         every.push_str(&format!("    v{} = atomicload {order} v1\n", value()));
     }
-    for order in ["relaxed", "release", "seqcst"] {
+    for order in ["relaxed", "release", "seqcst", "seqcell"] {
         every.push_str(&format!("    atomicstore {order} v1, v0\n"));
     }
     for order in Order::ALL {

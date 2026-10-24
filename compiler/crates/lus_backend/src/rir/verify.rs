@@ -25,11 +25,11 @@
 //! | `elemaddr` | a `ptr` base, any layout, an `i64` index |
 //! | `load` | a `ptr` |
 //! | `store` | a `ptr`, and any value |
-//! | `atomicload` | a `ptr`; an order of a read: `relaxed`, `acquire` or `seqcst` |
-//! | `atomicstore` | a `ptr` and an `i64`; an order of a write: `relaxed`, `release` or `seqcst` |
+//! | `atomicload` | a `ptr`; an order of a read: `relaxed`, `acquire`, `seqcst` or `seqcell` |
+//! | `atomicstore` | a `ptr` and an `i64`; an order of a write: `relaxed`, `release`, `seqcst` or `seqcell` |
 //! | `atomicexchange` | a `ptr` and two `i64`; any order when the value is the one expected, an order of a read when it is not; the same variant as `compare` |
 //! | `atomicadd`, `atomicsub` | a `ptr` and an `i64`; any order |
-//! | `fence` | any order but `relaxed` |
+//! | `fence` | any order of C11 but `relaxed`: not `relaxed` or `seqcell` |
 //! | `byteof` | an `i8` |
 //! | `numberof`, `freeze` | a `byte` |
 //! | `address`, `expose` | a `ptr` |

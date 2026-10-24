@@ -71,11 +71,23 @@ impl Target {
         }
     }
 
-    /// True when the machine may do a store after a `.Sequential` store that
+    /// True when the machine may do a store before a `seq_cst` store that
     /// comes before it in the program. Arm does, where the store that
     /// releases is the one written for the order; on x86 the store is an
     /// exchange, which nothing passes (`lang.md` 4.10 and 5).
     pub fn stores_pass_sequential_stores(self) -> bool {
+        match self {
+            Target::Arm64Apple => true,
+            Target::X8664Linux => false,
+        }
+    }
+
+    /// True when the machine may do a load after a `seq_cst` load that
+    /// comes later in the program. Arm does: its load that acquires orders
+    /// what follows it and nothing before it, and a branch on a value read
+    /// orders no load after it. On x86 no load passes a load (`lang.md` 4.10
+    /// and 5).
+    pub fn loads_pass_sequential_loads(self) -> bool {
         match self {
             Target::Arm64Apple => true,
             Target::X8664Linux => false,

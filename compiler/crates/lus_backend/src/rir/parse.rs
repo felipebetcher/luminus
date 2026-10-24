@@ -131,7 +131,7 @@
 //!            | "callsymbol" NAME "(" [ carg {"," carg} ] ")" [ "into" VALUE ]
 //! carg     ::= VALUE | NAME "{" [ VALUE {"," VALUE} ] "}"   a struct layout
 //!            | "at" VALUE                                 a block it is read from
-//! order    ::= "relaxed" | "acquire" | "release" | "acqrel" | "seqcst"
+//! order    ::= "relaxed" | "acquire" | "release" | "acqrel" | "seqcst" | "seqcell"
 //! intop    ::= "add" | "addnuw" | "addnsw" | "sub" | "subnuw" | "subnsw"
 //!            | "mul" | "mulnuw" | "mulnsw" | "udiv" | "sdiv" | "urem" | "srem"
 //!            | "and" | "or" | "xor" | "shl" | "lshr" | "ashr"
