@@ -239,6 +239,10 @@ of a whole program is pinned by a `tests/holes/ok` case.
 - The mutant "used binding at `0`": built, `Mutation::LetToZero`
   (e4a685c7), walk's.
 
+- **The constant shape through `.ref`** (daeaea03, after layout's c9fddbdc
+  on trunk c390dd2e): the generator reads the constant by name or through
+  `entry = table.ref`. T2 2188 of 2188, 200 of 200 seeds.
+
 ## The done-when, read on trunk 978bff1e
 
 1. No lend, `Ptr`, twin or `Const`: met for the constructs. No grammar,
