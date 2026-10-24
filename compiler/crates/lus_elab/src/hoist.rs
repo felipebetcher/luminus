@@ -49,7 +49,7 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident, NodeId, Stmt, StmtId};
 
 use crate::call::{Applied, Entry};
-use crate::ctx::{Ctx, InFront, LocalKind, Position, SelfFunction};
+use crate::ctx::{Ctx, InFront, LocalKind, SelfFunction};
 use crate::error::{Elab, ElabError};
 use crate::hypotheses::Anonymous;
 use crate::names::Resolved;
@@ -152,13 +152,11 @@ pub fn point_of(
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
-    // A type and an erased argument hold no statement, so there is nothing to
-    // hoist in front of and an operator there is an error where it is written
-    // (`lang.md` 2.12). A call of an action there is LUS4021, which the
-    // passes over the core report.
-    if ctx.position() == Position::Erased {
-        return body(ctx);
-    }
+    // A point is a statement, or the last expression of a block, wherever
+    // it stands: one inside a block that is erased binds in front of it as
+    // any does (`lang.md` 2.7). An operator in an erased position is the
+    // error of 2.12 where it is elaborated, and a call of an action there is
+    // LUS4021, which the passes over the core report.
     let Some(ast) = ctx.ast() else {
         return body(ctx);
     };

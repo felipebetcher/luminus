@@ -315,6 +315,55 @@ fn a_flat_variant_moves_with_no_branch_and_another_one_with_one() {
     assert!(body(&found, "get_mixed").contains("freeze i64"));
 }
 
+/// A variant whose constructor holds a struct in memory, and one whose
+/// constructor holds a word at alignment 1.
+const NESTED: &str = r#"
+variant Shape { wide(Pair, i8); narrow(i32); }
+variant Loose { packed(i8, unaligned i64); none; }
+layout Pair = struct { i64, i8 }
+
+function put(v0: ptr, v1: Shape) -> () {
+b0(v0: ptr, v1: Shape):
+    store v0, v1
+    return
+}
+
+function get_loose(v0: ptr) -> (Loose) {
+b0(v0: ptr):
+    v1 = load v0 : Loose
+    return v1
+}
+
+function start() -> () {
+b0():
+    return
+}
+
+main = start
+"#;
+
+#[test]
+fn a_constructor_in_memory_puts_each_leaf_where_its_struct_does() {
+    let found = match ir("nested", NESTED, Target::Arm64Apple, true) {
+        Ok(found) => found,
+        Err(error) => panic!("nested has no LLVM IR: {error}"),
+    };
+    // The tag at 0, the pair at 8 and 16, and the byte after the whole pair,
+    // at 24 and not at 17.
+    let put = body(&found, "put");
+    for offset in ["i64 8", "i64 16", "i64 24"] {
+        assert!(put.contains(offset), "no store at {offset}:\n{put}");
+    }
+    assert!(!put.contains("i64 17"), "a store at 17:\n{put}");
+    // A word at offset 9 is read at alignment 1, and so is the whole of its
+    // variant: nothing says the address of the variant is more aligned.
+    let get = body(&found, "get_loose");
+    assert!(get.contains("i64 9"), "no load at 9:\n{get}");
+    for line in get.lines().filter(|line| line.contains(" load ")) {
+        assert!(line.ends_with("align 1"), "{line}");
+    }
+}
+
 #[test]
 fn without_the_facts_no_address_is_inbounds() {
     // `inbounds` on a field address and on an element address is a fact a
@@ -1111,12 +1160,15 @@ fn decision() -> VariantDef {
             CtorDef {
                 name: "yes".to_string(),
                 fields: Vec::new(),
+                memory: None,
             },
             CtorDef {
                 name: "no".to_string(),
                 fields: Vec::new(),
+                memory: None,
             },
         ],
+        untagged: false,
     }
 }
 
@@ -1137,7 +1189,9 @@ fn a_variant_of_fewer_than_two_constructors_is_broken() {
         ctors: vec![CtorDef {
             name: "only".to_string(),
             fields: Vec::new(),
+            memory: None,
         }],
+        untagged: false,
     });
     let where_ = broken_place(&program);
     assert!(where_.contains("One"), "{where_}");
@@ -1151,12 +1205,15 @@ fn option() -> VariantDef {
             CtorDef {
                 name: "some".to_string(),
                 fields: vec![Ty::I64],
+                memory: None,
             },
             CtorDef {
                 name: "none".to_string(),
                 fields: Vec::new(),
+                memory: None,
             },
         ],
+        untagged: false,
     }
 }
 

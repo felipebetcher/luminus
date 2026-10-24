@@ -53,41 +53,52 @@ disk allowance is about 39 GB, and full debug info makes the test binaries
 24 GB: `~/.cargo/config.toml` sets `debug = "line-tables-only"` and no
 incremental build for dev and test.
 
-**On the branch, T3 green (7826 tests) at the candidate.** The trunk
-7c8bb004, and on top:
+**On the trunk since 8a16afba** (the first candidate, T4 green): the
+merges of `fix-examples` and `fix-lowering` (left.md:24's four sites, :54,
+:80; :55 found stale), `fix-rivals` (:26), the empty-`match` miscount with
+the ask of a token at its own path (lang.md 2.6), loops 996e296d (:39 and
+three cases of :18), and the arm64 barriers of a sequential cell (:70,
+`fix-seq-arm`, on model's proof aff6050a; lang.md 5).
 
-- The merges of `fix-examples` and `fix-lowering` from the pause
-  (left.md:24, :54, :80, and :55 found stale). T3 green on e4f02eca.
-- left.md:26, `fix-rivals` 908947ad merged as it was: T2 green on lus_elab
-  and lus_cli; the three new snapshots and `register_cut.rir` read (the
-  new call `peek` and the numbers after it).
-- The miscount of a `match` whose branches all end in an empty `match`:
-  `fix-meets` 8167377f with its tests (ba1b33f1) and 06e44669. Such a
-  `match` never returns, as an empty `match` does: no token leaves it,
-  and none is in hand after it, as after a bare `match abort(..) { }`
-  (lang.md 2.6). Two tests had asserted the old reading, that the tokens
-  leave as found; they are rewritten, with a refusal test beside them.
-  Found with it and fixed in 06e44669: a token of the scope around that
-  one branch used and another left was asked by type at the end of the
-  branch that left it, so a second token of its type in scope made it
-  LUS4020 with nowhere to answer. It is asked at its own path first
-  (lang.md 2.6, rationale 2.6).
-- Loops's feed 996e296d (left.md:39 and three cases of :18).
-- left.md:70 and model's FOUND (#398): `fix-seq-arm` 0506b95e. A read of a
-  sequential cell has `dmb ishld` in front on arm64 (a plain load before
-  `ldar` may pass it, the litmus model ran in herd7); a write keeps
-  `dmb ish` after it; an instruction at `.Sequential` over a `Cell` has no
-  barrier, which model proved sound at aff6050a on
-  `classes-atkt1t-cf59qc` (`cell_orders_not_sequential`). The runtime IR
-  marks the instructions over a sequential cell `seqcell`. lang.md 5 and
-  rationale 5.
+**On the branch, T3 green (7927 tests) at the second candidate**, on the
+trunk cbda8dc4:
+
+- 686bde00, layout's FOUND: a key given a top-level constant whose type
+  holds an array was LUS9003. A constant's name unfolds to the list of its
+  full cells (`named.rs`, lang.md 2.10), so the copy of the function read
+  cells where elements were. A key given a constant now takes the value of
+  its body, and a closed value is written back for the lowering with every
+  array in it a literal, a list of full cells read as its elements. Build
+  case `key_constant`.
+- 38852398, model's FOUND: `lus build` was LUS9002 where the checker passed.
+  The key table compared two record types whose erased facts compute with
+  a large number, and conversion went past its depth. Two types conversion
+  cannot compare in its limits are two keys. Build case `deep_fact_key`;
+  model ran 200 seeds of its generator clean on it.
+- `fix-tagless` (99a497d9, a03a48d9, written by an agent, read before the
+  merge): a value of a type of several constructors that needs no tag is
+  held whole, as its bytes (lang.md 5, rationale 5), the LUS9001 of the
+  lowering gone; and a constructor in memory is laid out as a struct of its
+  fields, as lang.md 5 says, so `Wide(pair: (a: u64, b: u8), flag: u8)`
+  puts `flag` at 16 (it was LUS9003 the moment such a value was in a
+  cell). Build cases `held_tagless`, `held_tagless_to_c`, `padded_variant`.
+- Loops 495195d5, a734bd92 and 317975e7: left.md:17, :18, :54 (its Dekker
+  is `dekker_flags`, beside the trunk's `dekker`), D73, the loop LUS9001
+  sites, LUS4030; the trunk merged in by loops, who resolved its own
+  conflicts.
+
+**Next candidate.** Loops 3de62c0b (left.md:55: `mutex.lus` with tickets,
+`mutex_counter` with no abort). Loops builds the last site of :24 (a held
+array a constructor does not lay out in one piece) from this branch.
 
 **Given to others.** left.md:27 (`.ref` of a key two levels deep) is
-data's (#390), with its :28; data keeps clear of `memory.rs` `ends`.
+data's (#390), with its :28. The LUS7001 after a loop that exits by `else`
+(r2) is the kernel's, fixed in 30e4c7f7 on `classes-k16wfw`; it reaches
+this branch through the trunk.
 
-**Running.** The tagless values (the first LUS9001 of the lowering below):
-a value of a type of several constructors that needs no tag is held whole,
-as a type that holds a held array is; branch `fix-tagless`, not pushed yet.
+**Found, by design.** `.ref` of a local of an indexed type is a `Ref` of
+the some-type, `Ref(Piece)` for `cell: Piece(.Left)`: the cell of a local
+has its erased value parameters left out (lang.md 2.10).
 
 **Found, not fixed.** `match clash(left = other, right = mine) { };` as a
 statement, with code after it, is LUS2002 "cannot infer ?2": an empty
@@ -96,9 +107,6 @@ statement, with code after it, is LUS2002 "cannot infer ?2": an empty
 **Next, not started.**
 
 - On `fix-lowering`, found with the four sites:
-  - the second LUS9001 site of the lowering: a type of several
-    constructors that holds a held array its constructor does not lay
-    out in one piece (compiler.md lists it);
   - a `pub` function C calls with such a struct is silently not exported
     (`prototype` gives `None` in `lower/body.rs`): build it, the mirror of
     607508b5, or refuse it with a code;
@@ -110,11 +118,9 @@ statement, with code after it, is LUS2002 "cannot infer ?2": an empty
     ("not known to be full", or too deep), so `held_struct_to_c` reads
     through helpers. Reduce it; it belongs with the read errors layout
     (#240) works on.
-- L471b, a call through a function value not held at `0` is an action:
-  rule written by data (#241), 6a6b14e1 on `classes-atkt1t-3vnbt3`; the
-  core side is data's. The backend asks lus_core
-  `check::action::binds_a_new_value`, so it needs no change once that
-  reaches it. Then add a build case: `via` called twice through a key whose
-  `take` counts, so a folded or shared call fails the run.
-- Loops's feed 495195d5 (supersedes 996e296d): left.md:17, :18, :54, D73
-  (:34, :56, :64). Next candidate.
+- L471b, a call through a function value not held at `0` is an action: on
+  the trunk since 41ce3211 (data and kernel). The backend asks lus_core
+  `check::action::binds_a_new_value`, so it needed no change. To add: a
+  build case, `via` called twice through a key whose `take` counts, so a
+  folded or shared call fails the run.
+

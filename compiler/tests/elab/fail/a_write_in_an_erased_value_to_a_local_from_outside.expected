@@ -1,0 +1,7 @@
+error[LUS4030]: a write in an erased position to a local bound outside it: `x` is bound outside this erased position, where nothing runs: write the change as a statement, `mut x = ...;`
+ --> compiler/tests/elab/fail/a_write_in_an_erased_value_to_a_local_from_outside/main.lus:6:22
+  |
+6 |     p: 0 u64 = { mut x = b; x };   //~ ERROR LUS4030
+  |                      ^
+  = local: x
+1 error

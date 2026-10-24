@@ -1,0 +1,24 @@
+// Two records whose erased facts compute with large numbers.
+//
+// The result of a shift and of a subtraction is a record of the number and a
+// fact about it (lang.md 2.11). The compiler keeps one layout for two types
+// that are the same; the facts of these two would take more steps to compare
+// than the checker takes, so they are two types, each with its layout, and
+// the program builds. The subtraction stands in a branch the facts make dead.
+//
+// The program prints "one".
+
+(Host, puts) = std.effects;
+
+f = function (x: u64) -> u64 {
+    v: u64 = { x >> 26 };
+    match v < 6268809593410401455 { .Yes { v } .No { v - 6268809593410401455 } }
+};
+
+test = function (host: Host, a: u64) -> (host) {
+    match f(x = a) == 1 { .Yes { puts(text = "one"); } .No { puts(text = "other"); } };
+};
+
+main = function (host: Host) -> (host) {
+    test(a = 67108864);
+};

@@ -440,7 +440,7 @@ the target.
 | `lower/instance` | The table of instances. An instance is keyed by its `Type` arguments, its families and its keys, and is lowered once. A definition that calls itself at a larger type is LUS6004 |
 | `lower/types` | A type as a key, with every variable of the caller folded into one placeholder |
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime: by its class and its size. A token is erased |
-| `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type of several constructors held whole in memory has a variant of every leaf in memory, for its layout alone. A type with no layout is LUS6002. `in_table` says whether a declared type has a layout, which `lus_cli` asks of every declaration (LUS6009) |
+| `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type of several constructors held whole in memory, one that holds such an array or needs no tag, has a variant of every leaf in memory, for its layout alone, with no tag where the type needs none. A type with no layout is LUS6002. `in_table` says whether a declared type has a layout, which `lus_cli` asks of every declaration (LUS6009) |
 | `lower/body` | The body of one instance, in one walk: a `match` is a switch, a `loop` a block and a jump, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields. Where a tail call between two instances of a cycle with a `Type` binder or a key finds no slot for a held array, the program is walked again with the instances each one reaches by tail calls, which the first walk collected |
 | `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists, and a record whose fields have more, is held in a slot of the frame, its address its one leaf, a field of the record read at its offset, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion cycle, which every function of the cycle takes |
 | `lower/elide` | The copies of a held block that are the same memory, dropped from the lowered program before the verifier: a slot filled once from a block that does not change while it is read is that block, a slot filled by the last use of another is the other, and the slot of the result is the one the function made it in. What a function does with each address parameter, read across the whole program, says which call may write a block |
@@ -452,7 +452,9 @@ the target.
 **The runtime IR** (`rir`) is what is left when everything erased is gone:
 first order, monomorphic, SSA with block parameters. A record is its leaves,
 so a field path, taking a record apart and putting it back are nothing.
-Struct layouts exist for memory alone. A program holds variants, layouts,
+Struct layouts exist for memory alone. A constructor of a variant lists its
+leaves, and also the struct or array each field is in memory where one is,
+since memory lays a constructor out as a struct of its fields. A program holds variants, layouts,
 C symbols, strings, constants of static data, declared values, functions,
 exports and `main`.
 
@@ -820,13 +822,6 @@ a rule of the language.
 
 **What is LUS9001 today.** In the elaborator:
 
-- a loop inside an expression that gives back a token, or that changes a
-  local the block reads after;
-- a change to an outer local made in a branch, when the block reads the
-  local after; a change inside an expression that a later part of the
-  statement reads; a value written inside a block to an outer local that is
-  not a name or a literal; a change that leaves a block with a type that
-  names a local of the block;
 - a request for a token whose address is a `match` on a scrutinee that
   names an unknown the statement has not solved where the request is asked,
   or that holds a function whose body binds a value and that no local in
@@ -836,12 +831,9 @@ a rule of the language.
 - an expression, a statement or a pattern the parser could not read, where
   one is reached after its syntax error.
 
-In the lowering:
-
-- a value of a type of several constructors that needs no tag: its bytes
-  tell no constructor, so in registers it would be held as its bytes;
-- a type of several constructors that holds an array of more than 4,096
-  leaves whose cells its constructor does not lay out in one piece.
+In the lowering: a type of several constructors that holds an array of
+more than 4,096 leaves whose cells its constructor does not lay out in one
+piece.
 
 Five more sites fire only in a library that lacks a declaration `std/` has:
 the operators other than `+`, `-`, `/ 2`, `<`, `==` in a library that

@@ -1,0 +1,114 @@
+variant Dec { Yes; No; }
+variant untagged Pick_held { Wide(i64, i64); Narrow(i32); }
+layout tuple = struct { i64, Pick_held }
+symbol wide_sum(Pick_held) -> i64
+symbol puts(const ptr) -> int
+symbol narrow_of(i32) -> Pick_held
+symbol memcpy(ptr, const ptr, i64) -> ptr
+symbol counted_sum(tuple) -> i64
+string s0 = "C reads a pick as its bytes"
+string s1 = "the pick C read is wrong"
+string s2 = "C gives back a pick as its bytes"
+string s3 = "the pick C gave back is wrong"
+string s4 = "C reads a record that holds a pick"
+string s5 = "the record C read is wrong"
+
+function main_dmain() -> () {
+b0():
+    v0 = const 40
+    call main_dgiven(v0)
+    v1 = const i32 7
+    call main_dtaken(v1)
+    v2 = const 3
+    call main_dheld(v2)
+    return
+}
+
+function main_dgiven(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 2
+    v2 = slot Pick_held
+    v3 = const 0
+    v4 = elemaddr inbounds v2, byte, v3
+    store v4, v0
+    v5 = const 8
+    v6 = elemaddr inbounds v2, byte, v5
+    store v6, v1
+    v7 = callsymbol wide_sum(at v2)
+    v8 = const 42
+    v9 = compare eq i64 v7, v8 : Dec
+    switch v9 { Yes => b1, No => b2 }
+b1():
+    v10 = string s0
+    v11 = callsymbol puts(v10)
+    jump b3()
+b2():
+    v12 = string s1
+    v13 = callsymbol puts(v12)
+    jump b3()
+b3():
+    return
+}
+
+function main_dtaken(v0: i32) -> () total {
+b0(v0: i32):
+    v1 = slot Pick_held
+    callsymbol narrow_of(v0) into v1
+    v2 = call main_dsmall__of(v1)
+    v3 = const i32 8
+    v4 = compare eq i32 v2, v3 : Dec
+    switch v4 { Yes => b1, No => b2 }
+b1():
+    v5 = string s2
+    v6 = callsymbol puts(v5)
+    jump b3()
+b2():
+    v7 = string s3
+    v8 = callsymbol puts(v7)
+    jump b3()
+b3():
+    return
+}
+
+function main_dheld(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 30
+    v2 = const 9
+    v3 = slot Pick_held
+    v4 = const 0
+    v5 = elemaddr inbounds v3, byte, v4
+    store v5, v1
+    v6 = const 8
+    v7 = elemaddr inbounds v3, byte, v6
+    store v7, v2
+    v8 = slot tuple
+    v9 = fieldaddr v8, tuple, 0
+    store v9, v0
+    v10 = fieldaddr v8, tuple, 1
+    v11 = sizeof Pick_held
+    v12 = callsymbol memcpy(v10, v3, v11)
+    v13 = callsymbol counted_sum(at v8)
+    v14 = const 42
+    v15 = compare eq i64 v13, v14 : Dec
+    switch v15 { Yes => b1, No => b2 }
+b1():
+    v16 = string s4
+    v17 = callsymbol puts(v16)
+    jump b3()
+b2():
+    v18 = string s5
+    v19 = callsymbol puts(v18)
+    jump b3()
+b3():
+    return
+}
+
+function main_dsmall__of(v0: ptr) -> (i32) total {
+b0(v0: ptr):
+    v1 = const 0
+    v2 = elemaddr inbounds v0, byte, v1
+    v3 = load v2 : i32
+    return v3
+}
+
+main = main_dmain

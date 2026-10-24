@@ -416,6 +416,11 @@ pub struct VariantDef {
     pub name: String,
     /// Its constructors, in order. The number of a constructor is its index.
     pub ctors: Vec<CtorDef>,
+    /// It has no tag: each constructor's fields start at offset 0, and
+    /// nothing in its bytes tells which constructor they hold (`lang.md` 5).
+    /// It is a layout of memory alone, which no value holds in registers,
+    /// and only a constant of static data makes one.
+    pub untagged: bool,
 }
 
 /// One constructor of a variant and the leaves it holds.
@@ -425,6 +430,12 @@ pub struct CtorDef {
     pub name: String,
     /// The leaves it holds, in order.
     pub fields: Vec<Ty>,
+    /// What each of its fields holds in memory, when one of them is a struct,
+    /// an array or at alignment 1: the leaves of these, in order, are
+    /// `fields`. The constructor is laid out in memory as a struct of these
+    /// (`lang.md` 5), so a leaf of a record sits where the record puts it.
+    /// `None` when each field is its one leaf.
+    pub memory: Option<Vec<Lay>>,
 }
 
 /// What a place in memory holds: one leaf, a struct that has a name, an
@@ -1315,6 +1326,31 @@ impl Program {
         one.checked_mul(times?)
     }
 
+    /// Whether what a constructor holds in memory holds its fields: the
+    /// leaves of its places in memory, in order, are its leaves. One with no
+    /// place in memory holds each field as its one leaf.
+    pub fn ctor_memory_fits(&self, counts: &[Option<u64>], ctor: &CtorDef) -> bool {
+        let Some(lays) = &ctor.memory else {
+            return true;
+        };
+        let mut leaves = Vec::with_capacity(ctor.fields.len());
+        for lay in lays {
+            let room = ctor
+                .fields
+                .len()
+                .saturating_sub(leaves.len())
+                .saturating_add(1);
+            match self.first_leaves(counts, lay, room) {
+                Some(found) => leaves.extend(found),
+                None => return false,
+            }
+            if leaves.len() > ctor.fields.len() {
+                return false;
+            }
+        }
+        leaves == ctor.fields
+    }
+
     /// The types of the first leaves a place in memory holds, in order, and
     /// no more than `most` of them. Unlike [`Program::lay_leaves`] it has no
     /// bound of its own: a constant table holds as many leaves as it has
@@ -1572,8 +1608,11 @@ impl VariantDef {
     /// niche: two constructors, one of which holds exactly one `ptr` and the
     /// other nothing. Such a variant is that one word, and the null address is
     /// the empty constructor, because an address the program holds is never
-    /// null.
+    /// null. A variant with no tag is no niche, whatever its shape.
     pub fn niche(&self) -> Option<u32> {
+        if self.untagged {
+            return None;
+        }
         let [first, second] = self.ctors.as_slice() else {
             return None;
         };
@@ -1906,10 +1945,12 @@ mod tests {
         let ctor = |name: &str, fields: Vec<Ty>| CtorDef {
             name: name.to_string(),
             fields,
+            memory: None,
         };
         let def = |ctors| VariantDef {
             name: "V".to_string(),
             ctors,
+            untagged: false,
         };
         let niche = |ctors: Vec<CtorDef>| def(ctors).niche();
         assert_eq!(
