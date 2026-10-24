@@ -197,7 +197,9 @@ fn quote_form(
 /// The value of a constant whose address is taken, written back as the
 /// source writes it: the value form of an array is a list literal, `[a, b]`
 /// or `[e; n]` (`lang.md` 2.10 and 2.15), where the list its constructors
-/// build is typed as a `List` and is no value form of the array.
+/// build is typed as a `List` and is no value form of the array. The rule
+/// reaches into the fields of a constructor and of a tuple written out, at
+/// the type of each field.
 pub fn quote_constant(
     cx: &mut Cx,
     depth: Lvl,
@@ -210,8 +212,9 @@ pub fn quote_constant(
         return Err(CoreError::TooDeep);
     }
     let next = rec.saturating_add(1);
-    let Value::Array(parts) = force_at(cx, ty.clone(), next)? else {
-        return quote_at(cx, depth, value, mode, rec);
+    let parts = match force_at(cx, ty.clone(), next)? {
+        Value::Array(parts) => parts,
+        other => return quote_fields(cx, depth, &other, value, mode, next),
     };
     let elem = parts.0.clone();
     let builtins = *cx.signature().builtins();
@@ -250,6 +253,69 @@ pub fn quote_constant(
     let elem_term = quote_at(cx, depth, &elem, mode, next)?;
     let range = cx.store_mut().add_terms(&terms);
     Ok(add(cx, Term::List(elem_term, range)))
+}
+
+/// [`quote_constant`] of a constructor or a tuple written out, each field at
+/// its type. Any other value is quoted as it is: the name of a constant
+/// stays its name, which is no value written out.
+fn quote_fields(
+    cx: &mut Cx,
+    depth: Lvl,
+    ty: &Value,
+    value: &Value,
+    mode: QuoteMode,
+    rec: u32,
+) -> Result<TermId, CoreError> {
+    let next = rec.saturating_add(1);
+    match (ty, force_at_with(cx, value.clone(), next, Unfolding::No)?) {
+        (Value::TypeCon(id, given), Value::Ctor(ctor, args)) => {
+            let decl = cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
+            let params = cx.store().telescope_len(decl.params) as usize;
+            let fields = cx
+                .signature()
+                .ctor(ctor)
+                .and_then(|decl| cx.store().telescope(decl.fields))
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            let (Some(at_params), Some(written)) = (given.get(..params), args.get(params..)) else {
+                return quote_at(cx, depth, value, mode, rec);
+            };
+            if written.len() != fields.len() || args.len() < params {
+                return quote_at(cx, depth, value, mode, rec);
+            }
+            let mut terms = quote_list(
+                cx,
+                depth,
+                args.get(..params).unwrap_or_default(),
+                mode,
+                next,
+            )?;
+            let mut env = Env::empty().extend(at_params.iter().cloned());
+            for (binder, field) in fields.iter().zip(written) {
+                let field_ty = eval_at(cx, &env, binder.ty, next)?;
+                terms.push(quote_constant(cx, depth, &field_ty, field, mode, next)?);
+                env = env.push(field.clone());
+            }
+            let base = add(cx, Term::Ctor(ctor));
+            if terms.is_empty() {
+                return Ok(base);
+            }
+            let range = cx.store_mut().add_terms(&terms);
+            Ok(add(cx, Term::App(base, range)))
+        }
+        (Value::TupleTy(closure, _), Value::Tuple(written_ty, fields)) => {
+            let opened = open_telescope(cx, closure, &fields, next)?;
+            let tuple_ty = written_ty.get(cx, next)?;
+            let tuple_ty = quote_at(cx, depth, &tuple_ty, mode, next)?;
+            let mut terms = Vec::with_capacity(fields.len());
+            for (binder, field) in opened.iter().zip(fields.iter()) {
+                terms.push(quote_constant(cx, depth, &binder.ty, field, mode, next)?);
+            }
+            let range = cx.store_mut().add_terms(&terms);
+            Ok(add(cx, Term::Tuple(tuple_ty, range)))
+        }
+        _ => quote_at(cx, depth, value, mode, rec),
+    }
 }
 
 fn add(cx: &mut Cx, term: Term) -> TermId {

@@ -116,7 +116,11 @@ position, and a position **runs**, **is tracked** or **is erased**:
   binder held at `0`, the value of a binding written `0`, the body of an
   erased function (section 1.2), a lambda where an erased value is expected
   (section 2.5). The body of a lambda for a tracked function type is no such
-  position: it is tracked wherever the lambda stands (section 2.5).
+  position: it is tracked wherever the lambda stands (section 2.5). Every
+  binder that a term in an erased position brings, a parameter of a lambda
+  there among them, is held at `0`: nothing there runs, so a call through
+  such a parameter is a call through a function value held at `0` (rule 6
+  of 1.3).
 
 A use in an erased position counts 0. A use in a position that runs or is
 tracked counts 1. A variable that flows into a binder held at `*` is counted
@@ -3066,7 +3070,7 @@ pub Layout = 0 type {
     pub Untagged(ctors: Self, size: Nat, align: Nat),
     pub Choice(record: Self, rest: Self),
     pub Last(record: Self),
-    pub OneWord(empty: Nat, full: Nat, held: Self),
+    pub OneWord(empty: Nat, full: Nat, none: Self, held: Self),
 };
 pub extern layout: function (T: Type) -> Layout;
 ```
@@ -3076,6 +3080,10 @@ declared: `.Field(offset, layout, rest)` for a field with bytes, `.Erased(rest)`
 for one held at `0` or `tracked`. The records of the constructors of a type
 of several are a chain too, `.Choice(record, rest)` to `.Last(record)`, in
 the order they are declared. A link of a chain has no size of its own.
+`.OneWord(empty, full, none, held)` is a type of the one-word shape (section
+5): `empty` and `full` are the places of its two constructors, `none` the
+record of the one at `empty`, which takes no byte, and `held` the record of
+the one at `full`, which holds the address.
 
 `layout` is declared with no body, and it is the one place where a type
 becomes data: no Luminus function reads the formers of a type (rule 3 of
@@ -4445,6 +4453,8 @@ definition is what is compiled once per choice. Each stands on the first
 binders a definition at the top level or a declared function opens, or on its
 result. On a lambda or a local function, or on a function a definition gives
 back, it is an error (LUS2018): such a function is written at the top level.
+One that stands where nothing runs, in an erased position or as a value held
+at `0`, is never compiled and chooses nothing: there it is no error.
 The function the checker makes of a body whose measure it infers (sections
 2.8 and 2.14) is that definition again: the body is its call, given every
 binder of the definition unchanged, and each of its own calls passes them on
@@ -5738,7 +5748,9 @@ pub from_bytes = 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T
   several constructors goes without a tag, and no array of a count that is
   not zero holds cells of no size, at any depth. A type of class `0` or
   `tracked` is laid out with a field no byte holds (section 2.10), so it is
-  not whole either. A type that keeps such a part has no `Valid`, whichever
+  not whole either. At the one-word shape both records are read: the
+  constructor whose word is zero takes no byte, but a field of it held at
+  `0` or `tracked` is a part the bytes do not give. A type that keeps such a part has no `Valid`, whichever
   constructor the bytes would choose: no bytes give a proof, a token or a
   function, the empty list is no value of a type of class `0`, and one list
   of bytes is the value of an array of cells of no size whatever its cells

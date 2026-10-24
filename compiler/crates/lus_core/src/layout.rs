@@ -61,8 +61,11 @@ pub enum Laid {
     /// alignment.
     Untagged(Vec<Laid>, BigUint, BigUint),
     /// One word: the address that the record of the constructor at the
-    /// second place holds, and zero for the one at the first.
-    OneWord(usize, usize, Box<Laid>),
+    /// second place holds, and zero for the one at the first. Then the
+    /// record of that empty constructor, which takes no byte but may keep
+    /// a field held at `0` or `tracked`, and the record that holds the
+    /// address.
+    OneWord(usize, usize, Box<Laid>, Box<Laid>),
 }
 
 /// One word, in bytes.
@@ -334,7 +337,7 @@ pub fn rep(cx: &Cx, of: &Value, value: &Value, depth: u32) -> Result<Option<Valu
             }
             Ok(Some(chosen))
         }
-        Laid::OneWord(_, full, held) => {
+        Laid::OneWord(_, full, _, held) => {
             let of = reps.of(cx, &writer.write(held))?;
             let Some((at, (types, values))) = ctor_fields_of(cx, &forced, value, depth)? else {
                 return Ok(None);
@@ -925,9 +928,9 @@ fn several(records: Vec<Laid>, tagged: bool) -> Laid {
         _ => None,
     };
     if let Some((empty, full)) = one_word
-        && let Some(held) = records.get(full)
+        && let (Some(none), Some(held)) = (records.get(empty), records.get(full))
     {
-        return Laid::OneWord(empty, full, Box::new(held.clone()));
+        return Laid::OneWord(empty, full, Box::new(none.clone()), Box::new(held.clone()));
     }
     let start = round_up(&word, &among);
     let align = among.max(word);
@@ -1055,11 +1058,16 @@ impl Writer {
                 self.layouts[8],
                 vec![self.choices(ctors), self.number(size), self.number(align)],
             ),
-            Laid::OneWord(empty, full, held) => {
+            Laid::OneWord(empty, full, none, held) => {
                 let place = |n: usize| self.number(&BigUint::from(n));
                 self.ctor(
                     self.layouts[11],
-                    vec![place(*empty), place(*full), self.write(held)],
+                    vec![
+                        place(*empty),
+                        place(*full),
+                        self.write(none),
+                        self.write(held),
+                    ],
                 )
             }
         }
