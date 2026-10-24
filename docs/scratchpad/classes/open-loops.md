@@ -256,3 +256,9 @@ value". Reproduces on the trunk.
   recursion is irreducible). What stopped at the second turn was
   `acc_below` taking the proof apart; e4761839 fixed that. The gate is now
   a rule in lang.md 2.14 with its entry in rationale 2.14.
+- compiler.md §3.6–3.9 and the lus_backend and lus_cli rows of §6 and §7
+  are rewritten against the code (the docs commit and b10df488). Found while checking
+  them, fixed by backend in 822c046b: an array nested 17 deep was LUS9003
+  (the runtime IR stopped at 16), and a variant of more than 4,096 scalars
+  failed the verifier; now one nesting limit, 256, LUS9002, and such a
+  variant is held whole. The lowering's dead `NotBuilt` is gone.
