@@ -221,12 +221,21 @@ Done, in one commit on classes-51pr6c:
   (`library::read`, beside `fill`), so a test that writes a field still
   sets what every reader sees.
 
-Left, once both candidates land:
-- the reads in the files of their lists, the seven through
-  `self.builtins` and the eight through a local named `b`;
+Then, once backend's candidate was on the trunk (e27cfd82): the reads of
+its files and of the locals named `b` and `self.builtins`, and the writes
+of the tests by `Builtins::set`, `clear` and `set_all` (371 by a script,
+the rest by hand).
+
+Left, once data's candidate of 2.6 lands (its files: lus_core
+`check/{action,erased,nosize,positivity,typing}.rs`,
+`{eval,index_unify,quote,strict,valid,value,walk,zonk}.rs`,
+`tests/{nosize,typing}.rs`; lus_elab `unify/rename.rs`, `matching.rs`;
+lus_kernel `tests/agree.rs`, `matching.rs`; lus_cli `tests/check.rs`):
+- the reads and the 12 writes in those files;
 - the storage: one array of `Option<Found>` by `Known`, which
   `Signature::known` reads too, so the map of `Signature` goes;
-- the 440 writes of the tests, to `Signature::set_known`;
 - the 260 fields and their comments, the column `=> field` of the table,
-  and `library::read` and `fill`.
-
+  and `library::read`, `fill` and `clear`.
+The scripts are `m7-reads.py` and `m7-writes.py` beside this file: each
+takes the `compiler/crates` folder and `--apply`, and skips the files in
+its list `excluded`, which is the list above.
