@@ -1680,3 +1680,17 @@ fn two_tuples_of_one_tuple_type_split_field_by_field() {
          };\n",
     );
 }
+
+// ---- a loop -------------------------------------------------------------------------
+
+#[test]
+fn a_loop_that_is_no_action_stands_in_a_type_with_its_own_calls() {
+    // `lang.md` 2.14, rule 6 of 1.3: the name of a loop is called in its
+    // body only, so it is known, and the loop calls no action: the type of
+    // `a ^ z` names the loop, and the call of its name there is a term.
+    let text = "pub f = function (a: u64) -> u64 {\n\
+                \x20   z = loop (i: u64 = a & 1) { .Yes = i < 3 else { .No { i } }; self(i = i + 1) };\n\
+                \x20   a ^ z\n\
+                };\n";
+    assert_eq!(kernel_says_over_the_library(text), Vec::new());
+}

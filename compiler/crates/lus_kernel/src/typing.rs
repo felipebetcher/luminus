@@ -101,6 +101,9 @@ struct Entry {
     /// out of the program, so it is no variable of it (2.15), and a value it
     /// names is no value in hand.
     tracked: bool,
+    /// Whether the local is the name of a loop that is no action, in the
+    /// body of that loop: a known function (`lang.md` 2.14, rule 6 of 1.3).
+    names_loop: bool,
 }
 
 /// How many entries a chunk of [`Entries`] holds.
@@ -197,6 +200,7 @@ impl Context {
             refined: false,
             zero: false,
             tracked: false,
+            names_loop: false,
         });
         Context {
             entries,
@@ -239,6 +243,23 @@ impl Context {
             last.tracked = true;
         }
         self
+    }
+
+    /// The same context, with its last local the name of a loop that is no
+    /// action, in the body of that loop: a call of it is a term (`lang.md`
+    /// 2.14, rule 6 of 1.3).
+    pub(crate) fn last_names_loop(mut self) -> Self {
+        if let Some(last) = self.entries.last_mut() {
+            last.names_loop = true;
+        }
+        self
+    }
+
+    /// Whether the local at `lvl` is the name of a loop that is no action.
+    pub(crate) fn names_loop_at(&self, lvl: Lvl) -> bool {
+        self.entries
+            .get(lvl.0 as usize)
+            .is_some_and(|entry| entry.names_loop)
     }
 
     /// Whether the local at `lvl` is held `tracked`.
@@ -294,19 +315,20 @@ impl Context {
     }
 
     /// This context, with each of its locals standing to the rule of closed
-    /// terms as the one at the same level of `other` does: what a context
-    /// read again under new definitions keeps.
+    /// terms as the one at the same level of `other` does, and naming a
+    /// loop where that one does: what a context read again under new
+    /// definitions keeps.
     pub fn closedness_of(&self, other: &Context) -> Self {
         let mut cx = self.clone();
         for at in 0..cx.entries.len.min(other.entries.len) {
             let (Some(found), Some(entry)) = (other.entries.get(at), cx.entries.get(at)) else {
                 continue;
             };
-            if (found.closedness, found.zero) != (entry.closedness, entry.zero)
+            let kept = (found.closedness, found.zero, found.names_loop);
+            if kept != (entry.closedness, entry.zero, entry.names_loop)
                 && let Some(entry) = cx.entries.get_mut(at)
             {
-                entry.closedness = found.closedness;
-                entry.zero = found.zero;
+                (entry.closedness, entry.zero, entry.names_loop) = kept;
             }
         }
         cx
@@ -2913,7 +2935,12 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
         ty: pi.clone(),
         definition: None,
     };
-    let body_cx = inner.push_as(local, closedness);
+    let mut body_cx = inner.push_as(local, closedness);
+    // A loop is called where it is written and its name only in its body,
+    // so the name is a known function (`lang.md` 2.14).
+    if data.kind == FixKind::Loop && !action::loop_acts_at(kernel, id, cx.env())? {
+        body_cx = body_cx.last_names_loop();
+    }
     check(kernel, &body_cx, data.body, &result)?;
     if data.unfold == Unfold::Opaque {
         let global = kernel.global;
