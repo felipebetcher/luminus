@@ -364,7 +364,7 @@ pub fn nat_keys(cx: &Cx, ty: IntegerType) -> Option<Vec<CtorId>> {
         return None;
     }
     let builtins = cx.signature().builtins();
-    builtins.nat_of_u64?;
+    builtins.nat_of?;
     let width = Width::ALL
         .into_iter()
         .zip(builtins.widths)
@@ -389,7 +389,7 @@ pub fn nat_at(
     value: &Value,
     rec: u32,
 ) -> Result<Option<Value>, CoreError> {
-    let (Some(keys), Some(nat)) = (nat_keys(cx, ty), cx.signature().builtins().nat_of_u64) else {
+    let (Some(keys), Some(nat)) = (nat_keys(cx, ty), cx.signature().builtins().nat_of) else {
         return Ok(None);
     };
     let mut args: Vec<Value> = keys

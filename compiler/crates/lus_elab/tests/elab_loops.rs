@@ -867,8 +867,9 @@ fn a_loop_that_never_ends_forced_by_the_body_is_refused_for_its_end() {
 }
 
 /// A function whose measure the checker found computes at closed
-/// arguments as one with a written fuel does: every call passes
-/// `fuel.below(_)`, and nothing takes the fuel apart (`lang.md` 2.14).
+/// arguments: its fuel starts from `wf_nat`, and `acc_below` of the prelude
+/// gives the `Acc` of each next turn by taking the number apart, never the
+/// proof a hole gave (`lang.md` 2.14).
 const AN_INFERRED_MEASURE_COMPUTES: &str = "\
 bits = function (n: Nat) -> Nat {
     match n {

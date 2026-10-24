@@ -39,7 +39,7 @@ struct Arith {
     add: GlobalId,
     sub: GlobalId,
     half: GlobalId,
-    nat_of_u64: GlobalId,
+    nat_of: GlobalId,
     not: GlobalId,
 }
 
@@ -54,7 +54,7 @@ fn arith() -> Arith {
     let n = fx.many("n", nat);
     let one = fx.b.pi(&[n], nat);
     let half = fx.b.declare("half", one);
-    let nat_of_u64 = fx.b.nat_of_integers(nat);
+    let nat_of = fx.b.nat_of_integers(nat);
     // Not = function (P: Type) -> Type { function (proof: P) -> Empty; };
     let sort = fx.sort();
     let p = fx.erased("P", sort);
@@ -71,7 +71,7 @@ fn arith() -> Arith {
     builtins.add = Some(add);
     builtins.sub = Some(sub);
     builtins.half = Some(half);
-    builtins.nat_of_u64 = Some(nat_of_u64);
+    builtins.nat_of = Some(nat_of);
     builtins.not = Some(not);
     builtins.empty = Some(fx_empty);
     Arith {
@@ -79,7 +79,7 @@ fn arith() -> Arith {
         add,
         sub,
         half,
-        nat_of_u64,
+        nat_of,
         not,
     }
 }
@@ -136,7 +136,7 @@ impl Arith {
 
     /// `nat(.W64, x)` of a `u64`.
     fn nat_of(&mut self, x: TermId) -> TermId {
-        self.fx.b.nat_of_u64(self.nat_of_u64, x)
+        self.fx.b.nat_of(self.nat_of, x)
     }
 }
 
@@ -543,7 +543,7 @@ fn the_bound_of_a_machine_number_is_that_of_its_width() {
         let (word, width) = widths(&mut ar, number);
         let x = ar.fx.erased("x", word);
         let x_in_goal = ar.fx.var(0);
-        let nat_x = ar.call(ar.nat_of_u64, &[width, x_in_goal]);
+        let nat_x = ar.call(ar.nat_of, &[width, x_in_goal]);
         let top = ar.fx.b.big_nat_lit(top);
         let conclusion = ar.fx.lt_of(nat_x, top);
         let goal = ar.fx.b.pi(&[x], conclusion);

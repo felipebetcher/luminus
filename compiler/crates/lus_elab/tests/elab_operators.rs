@@ -490,7 +490,7 @@ pub use_it = function (a: u64, b: u64) -> u64 {
 
 /// The reason LUS2016 carries when there is no statement to hoist in front of.
 const NO_STATEMENT: &str =
-    "in a type or an erased argument, where there is no statement to put it in front of";
+    "in an erased position, with no statement of its own to put it in front of";
 
 #[test]
 fn an_operator_in_a_type_cannot_be_used() {
