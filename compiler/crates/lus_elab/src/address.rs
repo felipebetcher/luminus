@@ -262,6 +262,56 @@ pub(crate) fn cells_of(ctx: &Ctx, run: &[Step]) -> Elab<Option<(BigUint, BigUint
     Ok(count.map(|count| (start, count, cell)))
 }
 
+/// Whether `asked` lies below `held` on one path, through a field, a cell
+/// or the bytes of a cell among the steps past `held`. What is at `held`
+/// then holds a value of another type than what is at `asked`: a token
+/// there is one above the one asked, and a cut reaches the one asked
+/// (`lang.md` 4.6). Ranges alone are left out: a range of the whole array
+/// is the array again.
+pub(crate) fn below_by_a_step(ctx: &mut Ctx, asked: &Value, held: &Value) -> Elab<bool> {
+    let (root, steps) = path(ctx, asked)?;
+    let (other, held_steps) = path(ctx, held)?;
+    if held_steps.len() >= steps.len() || !crate::call::converts_as_is(ctx, &root, &other)? {
+        return Ok(false);
+    }
+    for (step, held_step) in steps.iter().zip(&held_steps) {
+        if !same_step(ctx, step, held_step)? {
+            return Ok(false);
+        }
+    }
+    Ok(steps.get(held_steps.len()..).is_some_and(|past| {
+        past.iter().any(|step| {
+            matches!(
+                step,
+                Step::Field { .. } | Step::Cell { .. } | Step::Bytes { .. }
+            )
+        })
+    }))
+}
+
+/// Whether two steps are one step, as written, of one base.
+fn same_step(ctx: &mut Ctx, one: &Step, other: &Step) -> Elab<bool> {
+    Ok(match (one, other) {
+        (Step::Field { field, .. }, Step::Field { field: other, .. }) => field == other,
+        (Step::Cell { index, .. }, Step::Cell { index: other, .. }) => {
+            crate::call::converts_as_is(ctx, index, other)?
+        }
+        (
+            Step::Range { from, count, .. },
+            Step::Range {
+                from: other_from,
+                count: other_count,
+                ..
+            },
+        ) => {
+            crate::call::converts_as_is(ctx, from, other_from)?
+                && crate::call::converts_as_is(ctx, count, other_count)?
+        }
+        (Step::Bytes { .. }, Step::Bytes { .. }) => true,
+        _ => false,
+    })
+}
+
 /// An address as it is written inside an array, `at_cell(..)` or
 /// `at_offset(..)`: itself, or for a local what an equation in scope says
 /// it is. `None` for an address that nothing says is inside an array.

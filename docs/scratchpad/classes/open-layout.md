@@ -220,6 +220,30 @@ and `given_values`/`declared_held` (data's file, agreed). Kernel: kernel's
 elab_in_hand.rs on both sides of the line. Sent on: `give(n)[i]` (an index on
 a value that is no path) says "`Ref` is not a name in scope", to messages.
 
+## `.ref` through a field and two array levels (#389's FOUND, last of left.md)
+
+`p.rows[1][0].ref` with `rows: Array(Array(u64, 2), 2)` a field of a record
+was LUS9002 for a top-level constant, a key and a local. Two causes:
+
+1. Through a `Frozen` (constant, key): the read thaws, cuts by field and by
+   cell twice, and `frozen_again` mends the record to freeze it again. That
+   mend asks the inner array mended first; `frozen_again` wrote it with
+   `make`, so the `MendArray` escaped as a move to the outer statement and
+   was written in front of the read, which cut again: 26 moves, then the
+   budget. Now `mended_first` writes the mend's first moves in front of it,
+   under the statement (moves.rs).
+2. The local: `w == 3` is decided, so the `.No` branch refutes its
+   hypotheses and every goal holds there (3.1). The search then proved a
+   token at `p.rows` the same address as `p.rows[1]`, 266 times, each proof
+   about 20k calls. A token a field, a cell or the bytes above the asked
+   address is no token at it, whatever the numbers: `Same::Below`, decided
+   by the path (`address::below_by_a_step`), no proof asked.
+
+Tests: `the_address_of_a_cell_of_an_array_of_arrays_in_a_record_is_read`
+(three variants, kernel-checked); build case `cells_of_a_record_of_arrays`
+(constant and local; exit 1). The key variant builds no binary: the lowering
+says LUS9003 `Malformed`, sent to backend as a FOUND.
+
 ## Handed on
 
 - L235a, L248b, L570: to elab. L570 fixed there, L248b in part, L235a

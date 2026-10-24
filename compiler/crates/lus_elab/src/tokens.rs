@@ -2330,7 +2330,7 @@ fn same_argument(
                     .push((place, asked, crate::memory::Along::Argument(proof)));
                 Answer::Yes
             }
-            crate::memory::Same::Apart => Answer::No,
+            crate::memory::Same::Apart | crate::memory::Same::Below => Answer::No,
             crate::memory::Same::Waits => Answer::Unknown,
             crate::memory::Same::NotKnown(doubt) => {
                 fit.doubt = Some(*doubt);
