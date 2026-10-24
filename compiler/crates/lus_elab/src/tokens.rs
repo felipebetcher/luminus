@@ -480,18 +480,9 @@ fn pieces_below(ctx: &mut Ctx, request: &Request, at: &Value) -> Elab<Vec<Value>
 /// Whether the address `lower` is at a step below `upper`: one of the
 /// steps above it on its path is `upper`, by conversion (`lang.md` 4.6).
 fn below(ctx: &mut Ctx, lower: &Value, upper: &Value) -> Elab<bool> {
-    let mut at = lower.clone();
-    for _ in 0..crate::path::MAX_PATH {
-        let Some(step) = crate::address::step(ctx, &at)? else {
-            return Ok(false);
-        };
-        let base = step.base().clone();
-        if crate::call::converts_as_is(ctx, &base, upper)? {
-            return Ok(true);
-        }
-        at = base;
-    }
-    Ok(false)
+    let mut same = |ctx: &mut Ctx, base: &Value| crate::call::converts_as_is(ctx, base, upper);
+    let through = crate::address::Through::All;
+    Ok(crate::address::above(ctx, lower, through, &mut same)?.is_some())
 }
 
 /// Whether the address `lower` is `upper`, by conversion, or at a step

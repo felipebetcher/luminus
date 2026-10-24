@@ -192,3 +192,47 @@ pub(crate) fn cell_parts(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Value
         _ => None,
     })
 }
+
+/// The steps a walk up from an address goes through.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Through {
+    /// Cells and ranges: the array an address is in, and the arrays of
+    /// arrays around it.
+    Arrays,
+    /// Fields: the records around a field.
+    Fields,
+    /// Every step.
+    All,
+}
+
+/// The first address above `lower` on its path, nearest first, at which
+/// `here` holds, going up through the steps `through` names. `None` where
+/// none does before the walk meets another step or the root. This is how a
+/// piece is known to be cut from a record or an array (`lang.md` 4.6).
+pub(crate) fn above(
+    ctx: &mut Ctx,
+    lower: &Value,
+    through: Through,
+    here: &mut dyn FnMut(&mut Ctx, &Value) -> Elab<bool>,
+) -> Elab<Option<Value>> {
+    let mut current = written(ctx, lower)?;
+    for _ in 0..crate::path::MAX_PATH {
+        let Some(one) = step(ctx, &current)? else {
+            return Ok(None);
+        };
+        let goes = match (&one, through) {
+            (_, Through::All) => true,
+            (Step::Range { .. } | Step::Cell { .. }, Through::Arrays) => true,
+            (Step::Field { .. }, Through::Fields) => true,
+            _ => false,
+        };
+        if !goes {
+            return Ok(None);
+        }
+        current = written(ctx, one.base())?;
+        if here(ctx, &current)? {
+            return Ok(Some(current));
+        }
+    }
+    Ok(None)
+}

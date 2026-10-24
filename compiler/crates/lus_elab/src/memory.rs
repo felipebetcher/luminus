@@ -4957,8 +4957,25 @@ pub(crate) fn at_this_address(
         Some(held_ty) if crate::call::converts_as_is(ctx, &held_ty, ty)? => {}
         _ => return Ok(None),
     }
+    Ok(same_or_proved(ctx, asked, held, ty, origin)?.map(|proof| proof.is_some()))
+}
+
+/// Whether the address `held` is the address `asked`, of type `ty`: by
+/// conversion, which is `Some(None)`, or by a proof that the two are one,
+/// which is given (`lang.md` 3.2 and 4.6). Each test of a token at an
+/// address is this, after what that test asks of the token first.
+pub(crate) fn same_or_proved(
+    ctx: &mut Ctx,
+    asked: &Value,
+    held: &Value,
+    ty: &Value,
+    origin: Origin,
+) -> Elab<Option<Option<TermId>>> {
+    if crate::call::converts_as_is(ctx, asked, held)? {
+        return Ok(Some(None));
+    }
     Ok(match same_address(ctx, asked, held, ty, origin)? {
-        Same::Proved(_) => Some(true),
+        Same::Proved(proof) => Some(Some(proof)),
         _ => None,
     })
 }
@@ -4973,13 +4990,10 @@ fn cell_of(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Value)>> {
 /// `at`, at any depth.
 pub(crate) fn field_of_any(ctx: &mut Ctx, addresses: &[Value], at: &Value) -> Elab<bool> {
     for address in addresses {
-        let mut base = field_base(&ctx.force(address)?);
-        while let Some(record) = base {
-            let record = ctx.force(&record)?;
-            if crate::call::converts_as_is(ctx, &record, at)? {
-                return Ok(true);
-            }
-            base = field_base(&record);
+        let mut same = |ctx: &mut Ctx, base: &Value| crate::call::converts_as_is(ctx, base, at);
+        let through = crate::address::Through::Fields;
+        if crate::address::above(ctx, address, through, &mut same)?.is_some() {
+            return Ok(true);
         }
     }
     Ok(false)
