@@ -23,6 +23,7 @@ use lus_core::term::{
     Binder, BranchData, CELL_ACCESS, CELL_AT, CELL_FRAME, Form, LetData, MatchData, Term, Written,
 };
 use lus_core::value::{Elim, FormValue, Head, Lazy, Value};
+use lus_decide::contents::{Blocked, Normal};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
@@ -2125,7 +2126,7 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             // Where the steps of the contents stop, which the error names.
             let reached = match (&found, &content) {
                 (None, Some(content)) => {
-                    Some(lus_decide::contents::normalize(cx, &mut scope, content)?.term)
+                    Some(lus_decide::contents::normalize(cx, &mut scope, content)?)
                 }
                 _ => None,
             };
@@ -2161,7 +2162,11 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
         Some((content, _)) => is_uninit(ctx, &content)?,
         // At an index, the content is the one of the cell there, as far as
         // the steps take it.
-        None => match reached.as_ref().or(content.as_ref()) {
+        None => match reached
+            .as_ref()
+            .map(|normal| &normal.term)
+            .or(content.as_ref())
+        {
             Some(content) => is_uninit(ctx, content)?,
             None => false,
         },
@@ -2182,7 +2187,7 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
         Some(content) => side_not_full_by_case(ctx, content)?,
         None => None,
     };
-    let stuck = match (&side, reached.as_ref().or(content.as_ref())) {
+    let stuck = match (&side, &reached) {
         (None, Some(reached)) => stuck_content(ctx, reached)?,
         _ => None,
     };
@@ -2194,9 +2199,20 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             "`{text}` is not known to be full where `{}` is `{}`: the content there is `{}`",
             side.scrutinee, side.case, side.content
         ),
-        (_, None, None, Some(stuck)) => format!(
-            "`{text}` is not known to be full: its content `{}` is stuck on `{}`, which no step of the contents reaches",
-            stuck.content, stuck.on
+        (_, None, None, Some(StuckContent::On { content, on })) => format!(
+            "`{text}` is not known to be full: its content `{content}` is stuck on `{on}`, which no step of the contents reads"
+        ),
+        (
+            _,
+            None,
+            None,
+            Some(StuckContent::Condition {
+                content,
+                lemma,
+                condition,
+            }),
+        ) => format!(
+            "`{text}` is not known to be full: its content `{content}` takes the step `{lemma}` only where `{condition}`, which is not proved"
         ),
         (true, None, None, None) => format!("`{text}` is uninit: nothing was written to it"),
         (false, None, None, None) => format!("`{text}` is not known to be full"),
@@ -2209,10 +2225,23 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             .with_data("case", Data::str(side.case))
             .with_data("content", Data::str(side.content));
     }
-    if let Some(stuck) = stuck {
-        diagnostic = diagnostic
-            .with_data("stuck_on", Data::str(stuck.on))
-            .with_data("content", Data::str(stuck.content));
+    match stuck {
+        Some(StuckContent::On { content, on }) => {
+            diagnostic = diagnostic
+                .with_data("stuck_on", Data::str(on))
+                .with_data("content", Data::str(content));
+        }
+        Some(StuckContent::Condition {
+            content,
+            lemma,
+            condition,
+        }) => {
+            diagnostic = diagnostic
+                .with_data("step", Data::str(lemma))
+                .with_data("condition", Data::str(condition))
+                .with_data("content", Data::str(content));
+        }
+        None => {}
     }
     Err(ElabError::of(diagnostic))
 }
@@ -2489,39 +2518,47 @@ fn side_not_full_by_case(ctx: &mut Ctx, content: &Value) -> Elab<Option<SideNotF
     Ok(None)
 }
 
-/// A content that is a call of a definition stuck on a local.
-struct StuckContent {
-    /// The content, as it is written.
-    content: String,
-    /// The local it is stuck on.
-    on: String,
+/// Why the steps of the contents took a read no further (`lang.md` 3.1),
+/// which the row of LUS4005 asks (`lang.md` 8).
+enum StuckContent {
+    /// The array read has no head a step reads: a binder, a path, or a
+    /// value stuck on one. `content_at(cells, i)` with `cells` a binder.
+    On {
+        /// The read, as far as the steps took it.
+        content: String,
+        /// The array it is stuck on.
+        on: String,
+    },
+    /// The step at the head of the array asks a condition 3.1 did not
+    /// prove: a read of an `append` that is not known to be on either side.
+    Condition {
+        /// The read, as far as the steps took it.
+        content: String,
+        /// The lemma of the step.
+        lemma: &'static str,
+        /// What it asks.
+        condition: String,
+    },
 }
 
-/// Where a content, as far as the steps of `lang.md` 3.1 take it, is a
-/// call of a definition, as `content_at(cells, i)`, whose body is stuck on
-/// a local: the call and that local. No step reaches a constructor there,
-/// and the row of LUS4005 asks what the content is stuck on (`lang.md` 8).
-fn stuck_content(ctx: &mut Ctx, content: &Value) -> Elab<Option<StuckContent>> {
-    let written =
-        lus_core::eval::force_at_with(ctx.cx(), content.clone(), 0, lus_core::eval::Unfolding::No)?;
-    let call = matches!(
-        written,
-        Value::Rigid(Head::Global(_), _)
-            | Value::Unfold(lus_core::value::UnfoldHead::Global(_), _, _)
-    );
-    if !call {
-        return Ok(None);
-    }
-    let Value::Rigid(Head::Var(level), spine) = ctx.force(content)? else {
+/// What the error says of the first read the steps did not take, when the
+/// content still holds one.
+fn stuck_content(ctx: &mut Ctx, reached: &Normal) -> Elab<Option<StuckContent>> {
+    let Some(blocked) = &reached.blocked else {
         return Ok(None);
     };
-    if !spine.iter().any(|elim| matches!(elim, Elim::Match(..))) {
-        return Ok(None);
-    }
     let names = ctx.names();
-    Ok(Some(StuckContent {
-        content: ctx.show(&written, &names),
-        on: ctx.show(&Value::var(level), &names),
+    let content = ctx.show(&reached.term, &names);
+    Ok(Some(match blocked.as_ref() {
+        Blocked::List(list) => StuckContent::On {
+            content,
+            on: ctx.show(list, &names),
+        },
+        Blocked::Condition(lemma, condition) => StuckContent::Condition {
+            content,
+            lemma: lemma.name(),
+            condition: ctx.show(condition, &names),
+        },
     }))
 }
 

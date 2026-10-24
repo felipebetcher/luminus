@@ -1,4 +1,4 @@
-error[LUS4005]: a read of a cell that is not full: `raw[..]` is not known to be full: its content `content_at(values, 0)` is stuck on `values`, which no step of the contents reaches
+error[LUS4005]: a read of a cell that is not full: `raw[..]` is not known to be full: its content `content_at(values, 0)` is stuck on `values`, which no step of the contents reads
   --> main.lus:17:12
    |
 17 |     byte = raw[0];

@@ -1,4 +1,4 @@
-error[LUS4005]: a read of a cell that is not full: `at[..]` is not known to be full: its content `content_at(cells, nat(j))` is stuck on `cells`, which no step of the contents reaches
+error[LUS4005]: a read of a cell that is not full: `at[..]` is not known to be full: its content `content_at(cells, nat(j))` is stuck on `cells`, which no step of the contents reads
  --> main.lus:7:12
   |
 7 |     back = at[j];

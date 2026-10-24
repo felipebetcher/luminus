@@ -108,7 +108,8 @@ fn a_read_on_the_left_of_an_append_is_the_item_of_the_list() {
 
 /// A read at an index that nothing puts below the length of the items is
 /// refused (`lang.md` 2.10): no step says which side of the `append` the
-/// cell is on, so the cell is not known to be full.
+/// cell is on, so the cell is not known to be full. The error names the
+/// condition of the step, not the items the `append` is stuck on.
 #[test]
 fn a_read_at_an_index_not_known_below_the_length_is_refused() {
     let out = fails(
@@ -123,6 +124,11 @@ fn a_read_at_an_index_not_known_below_the_length_is_refused() {
          };\n",
     );
     assert!(out.text.contains("`values[..]`"), "{}", out.text);
+    assert!(
+        out.text.contains("`Lt(nat(i), length(items))`"),
+        "{}",
+        out.text
+    );
 }
 
 /// A read past the items, where the cells are `.Uninit`, is LUS4005
