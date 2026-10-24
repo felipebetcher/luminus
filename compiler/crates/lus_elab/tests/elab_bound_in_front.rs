@@ -60,3 +60,24 @@ fn the_local_an_operator_binds_is_a_cell_where_its_address_is_taken() {
          };\n",
     );
 }
+
+/// An operator over the read of a field of a cell of an array held whole,
+/// with 700 cells, in the branch that took the array out of a value: the
+/// read is bound in front of the statement and checks in the time a short
+/// array takes.
+#[test]
+fn an_operator_over_a_read_of_a_large_array_held_whole_is_bound_in_front() {
+    accepted(
+        "pub Cell = (x: u32, y: u64);\n\
+         pub Mixed = type { pub Pairs(head: u8, p: Array(Cell, 700)), pub Bytes(b: Array(u8, 1366)) };\n\
+         pub pick = function (m: Mixed) -> u64 {\n\
+         \x20   match m {\n\
+         \x20       .Pairs(head, p) {\n\
+         \x20           (to = w) = convert(x = head, sign = .Unsigned, width = .W64);\n\
+         \x20           w ^ p[0].y\n\
+         \x20       }\n\
+         \x20       .Bytes { 0 }\n\
+         \x20   }\n\
+         };\n",
+    );
+}
