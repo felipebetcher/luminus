@@ -798,3 +798,20 @@ fn the_address_of_a_cell_of_an_array_field_of_a_constant_is_read() {
         &[],
     );
 }
+
+/// A read through the address of a constant in the last expression of a
+/// branch thaws its `Frozen` inside the branch and freezes it again there
+/// (`lang.md` 2.15 and 4.6): the body of a branch is a statement of its
+/// own, so the other branch, which reads nothing, leaves the same tokens.
+#[test]
+fn a_read_through_the_address_of_a_constant_in_a_branch_thaws_it_there() {
+    passes(
+        "a_read_through_the_address_of_a_constant_in_a_branch_thaws_it_there",
+        "table: Array(u64, 4) = [5, 6, 7, 8];\n\
+         pub at_or_zero = function (i: u64) -> u64 {\n\
+         \x20   entry = table.ref;\n\
+         \x20   match i < 4 { .Yes { entry[i] } .No { 0 } }\n\
+         };\n",
+        &[],
+    );
+}

@@ -361,13 +361,13 @@ fn a_scrutinee_that_calls_a_definition_is_split_on_its_binding() {
 }
 
 /// The function the scrutinee holds binds the value of `v + 0` in its
-/// body. Written again from its value, the body would `match` on a call,
-/// and no local in scope holds the scrutinee: it is not bound (LUS9001).
+/// body. Written again from its value in front of the statement, the body
+/// would `match` on the call `add_exact(v, 0)`: the binding takes it apart
+/// on a binding of that call, as the program writes one (`lang.md` 2.6).
 #[test]
-fn a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_not_split_on() {
-    let out = fails(
-        "a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_not_split_on",
-        "LUS9001",
+fn a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_split_on() {
+    let out = passes(
+        "a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_split_on",
         "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(Eq(v, 0));\n\
          pub larger = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,\n\
          \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
@@ -376,12 +376,31 @@ fn a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_not_split_on() 
          \x20   (value = got) = peek(at);\n\
          \x20   (value = got)\n\
          };\n",
+        &[],
     );
-    assert!(out.text.contains("bind the call to a name"), "{}", out.text);
+    assert!(out.dump.contains("= add_exact("), "{}", out.dump);
 }
 
-/// The way through: the call bound to a name in a statement before. The
-/// binding in front of the request reads that name.
+/// The same with the function written in the statement that asks.
+#[test]
+fn a_scrutinee_that_holds_such_a_function_the_statement_writes_is_split_on() {
+    passes(
+        "a_scrutinee_that_holds_such_a_function_the_statement_writes_is_split_on",
+        "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(Eq(v, 0));\n\
+         pub larger = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,\n\
+         \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
+         \x20   -> (value: u64, left, right) {\n\
+         \x20   (value = got) = peek(at = match decide(test = function (v: u64) -> u64 { v / 2 }, v = n) {\n\
+         \x20       .Yes { second } .No { first }\n\
+         \x20   });\n\
+         \x20   (value = got)\n\
+         };\n",
+        &[],
+    );
+}
+
+/// The call bound to a name in a statement before: the binding in front of
+/// the request reads that name.
 #[test]
 fn a_scrutinee_bound_to_a_name_before_is_split_on_through_that_name() {
     passes(
