@@ -305,10 +305,10 @@ const PUNCTS: [&str; 13] = [
     "->", "=>", "(", ")", "{", "}", "[", "]", ",", ":", ";", "=", ".",
 ];
 
-/// How deep one array may be written inside another. An array of arrays of
-/// that depth is past anything a program lays out, and the bound keeps every
-/// walk over a layout short.
-pub const MOST_ARRAY_DEPTH: usize = 16;
+/// How deep one array may be written inside another: the one limit of
+/// nesting ([`super::MOST_NESTING`]), which keeps every walk over a layout
+/// bounded.
+pub const MOST_ARRAY_DEPTH: usize = super::MOST_NESTING;
 
 /// Cuts one line into tokens. A `//` ends the line.
 fn lex_line(line: &str, number: u32) -> Result<Vec<Token>, TextError> {

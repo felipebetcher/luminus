@@ -297,11 +297,6 @@ pub(crate) fn diagnostic(
         .with_data("definition", Data::str(global_name(*definition)))
         .with_data("argument", Data::str(argument.clone()))
         .with_data("binder", Data::str(binder.clone())),
-        // The title of the code says that this compiler cannot check it
-        // yet; the message names what, so it is not said twice.
-        LowerError::NotBuilt { origin, what } => {
-            Diagnostic::new(code, at(*origin), *what).with_data("what", Data::str(*what))
-        }
         LowerError::TooDeep { origin } => Diagnostic::new(
             code,
             at(*origin),
@@ -344,7 +339,6 @@ pub(crate) fn code_of(error: &LowerError) -> Code {
         LowerError::SymbolHasTwoTypes { .. } => codes::EXTERN_SYMBOL_HAS_TWO_C_TYPES,
         LowerError::ErasedAtInstance { .. } => codes::ERASED_AT_AN_INSTANCE,
         LowerError::ArrayToC { .. } => codes::ARRAY_TO_C_BY_VALUE,
-        LowerError::NotBuilt { .. } => codes::NOT_BUILT_YET,
         LowerError::TooDeep { .. } => codes::TERM_TOO_DEEP,
         // A generic body that reads a binder no argument of class `0` erases
         // is one the checker should have refused: a defect, not the
@@ -806,13 +800,6 @@ pub flip = function (b: Bit) -> Bit {
                     declared: GlobalId::new(0),
                 },
                 codes::ARRAY_TO_C_BY_VALUE,
-            ),
-            (
-                LowerError::NotBuilt {
-                    origin: at,
-                    what: "test",
-                },
-                codes::NOT_BUILT_YET,
             ),
             (LowerError::TooDeep { origin: at }, codes::TERM_TOO_DEEP),
             (

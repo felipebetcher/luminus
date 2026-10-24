@@ -4179,7 +4179,10 @@ function (x1: T1, ..., xn: Tn, fuel: Acc(Lt, m)) -> R {
 
 with `R` the result of the loop, applied to the start values and
 `wf_nat()`, where every `self(a1, ..., an)` in `body` is
-`self(a1, ..., an, fuel = fuel.below(_))`. A `function` whose measure the
+`self(a1, ..., an, fuel = fuel.below(_))`. The body takes the fuel apart
+before it runs, `.Acc(below) = fuel;`, and `fuel.below` reads that `below`:
+a call of the function computes only when its fuel is a constructor, as a
+`match` does (section 2.8). A `function` whose measure the
 checker found is the same translation, on an inner function that the
 declared one calls with `wf_nat()`, so its callers see the declared
 parameters. An `unbounded` loop is the same without `fuel`, and it is the
@@ -9407,6 +9410,10 @@ definition and every tracked function. After that:
   together have more than 4096 leaves is held whole too: its value is the
   address of a block laid out as its struct, the record value makes it by a
   store of each field at its offset, and a field is read at its offset. A
+  type of several constructors whose constructors together hold more than
+  4096 scalars is held whole the same way: a variant in registers holds its
+  tag and every scalar of every constructor, a variant inside counted so
+  too, so such a variant has no place in registers. A
   struct that C takes or gives back may hold any of these, and it crosses
   as its bytes, laid out as above: the caller hands over the block of a
   value held whole, or writes the value into a new slot of the frame, and C
