@@ -40,6 +40,7 @@
 
 use lus_core::check::Kind;
 use lus_core::ids::{Class, CtorId, FixId, GlobalId, MatchId, Origin, TelescopeId, TermId};
+use lus_core::library::Known;
 use lus_core::term::{FixKind, Form, MatchData, Range, Term};
 
 use crate::class::{self, open_binders};
@@ -222,7 +223,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         let ValueKind::Global(id, spine) = ty.kind() else {
             return Ok(false);
         };
-        if Some(*id) != builtins.opened {
+        if Some(*id) != builtins.global(Known::InvariantOpened) {
             return Ok(false);
         }
         let kind = match spine.as_slice() {
@@ -235,7 +236,8 @@ impl<'k, 'a> Walk<'k, 'a> {
         let kind = whnf(self.kernel, &kind)?;
         Ok(match kind.kind() {
             ValueKind::Ctor(ctor, _) => {
-                Some(*ctor) == builtins.kind_atomic || Some(*ctor) == builtins.kind_sequential
+                Some(*ctor) == builtins.ctor(Known::InvariantKindCtorAtomic)
+                    || Some(*ctor) == builtins.ctor(Known::InvariantKindCtorSequential)
             }
             _ => true,
         })
@@ -249,7 +251,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         let ValueKind::Global(id, spine) = ty.kind() else {
             return Ok(None);
         };
-        if Some(*id) != builtins.opened {
+        if Some(*id) != builtins.global(Known::InvariantOpened) {
             return Ok(None);
         }
         let kind = match spine.as_slice() {
@@ -711,10 +713,13 @@ impl<'k, 'a> Walk<'k, 'a> {
                 Some(Term::Global(id)) => Some(id),
                 _ => None,
             };
-            let sequential = callee.is_some() && builtins.sequential_instructions.contains(&callee);
-            let instruction =
-                sequential || (callee.is_some() && builtins.instructions.contains(&callee));
-            let resolve = callee.is_some() && builtins.resolve == callee;
+            let sequential = callee.is_some()
+                && builtins
+                    .globals(Known::SEQUENTIAL_INSTRUCTIONS)
+                    .contains(&callee);
+            let instruction = sequential
+                || (callee.is_some() && builtins.globals(Known::INSTRUCTIONS).contains(&callee));
+            let resolve = callee.is_some() && builtins.global(Known::ProphecyResolve) == callee;
             if instruction {
                 state.ran = state.ran.saturating_add(1);
                 if state.ran > 1 {

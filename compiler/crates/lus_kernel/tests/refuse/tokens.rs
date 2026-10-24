@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use lus_core::check::{CheckInfo, Kind};
 use lus_core::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
+use lus_core::library::{Found, Known};
 use lus_core::term::{Binder, PiClass, SOME_VALUE, Written};
 use lus_core::testing::Tokens;
 use lus_kernel::{Refusal, Why, check_program};
@@ -60,7 +61,9 @@ impl Tk {
         let eq = b.declare_type("Eq", &[ty, left], &[right]);
         let left_in_refl = b.var(0);
         let refl = b.declare_ctor(eq, "Refl", &[], &[left_in_refl]);
-        b.signature.builtins_mut().eq = Some(eq);
+        b.signature
+            .builtins_mut()
+            .set(Known::PreludeEq, Found::Type(eq));
         // Bool = * type { Yes, No };
         let boolean = b.declare_type_of("Bool", &[], &[], Some(Class::Many));
         let yes = b.declare_ctor(boolean, "Yes", &[], &[]);

@@ -33,6 +33,7 @@ use lus_core::ids::{
     TelescopeId, TermId, TypeConId,
 };
 use lus_core::integer::IntegerType;
+use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::signature::{GlobalKind, Signature};
 use lus_core::store::TermStore;
@@ -1216,12 +1217,12 @@ impl Finder<'_> {
         let store = &self.program.store;
         let builtins = self.program.signature.builtins();
         let facts = [
-            builtins.bounded,
-            builtins.apart,
-            builtins.apart_ranges,
-            builtins.agree,
-            builtins.below_frozen,
-            builtins.placed,
+            builtins.global(Known::MemoryBounded),
+            builtins.global(Known::MemoryApart),
+            builtins.global(Known::MemoryApartRanges),
+            builtins.global(Known::MemoryAgree),
+            builtins.global(Known::MemoryBelowFrozen),
+            builtins.global(Known::MemoryPlaced),
         ];
         // The argument of a fact, the variable itself or a field of it.
         let mut holders = path.iter().rev();
@@ -1262,7 +1263,7 @@ impl Finder<'_> {
         let builtins = *self.program.signature.builtins();
         match store.term(head) {
             Some(Term::Global(callee)) => {
-                if Some(callee) == builtins.retype && args.len() == 4 {
+                if Some(callee) == builtins.global(Known::MemoryRetype) && args.len() == 4 {
                     self.node(Mutation::RetypeLarger, path, term, Make::RetypeLarger);
                 }
                 let Some(binders) = callee_binders(self.program, callee) else {
@@ -1270,7 +1271,7 @@ impl Finder<'_> {
                 };
                 for (at, binder) in binders.iter().enumerate().take(args.len()) {
                     let is_part = matches!(store.term(binder.ty), Some(Term::TypeCon(id))
-                        if Some(id) == builtins.part);
+                        if Some(id) == builtins.type_con(Known::MemoryPart));
                     // Only a part written out is swapped: another part is
                     // then another value. A part that computes, a sum of
                     // two halves, may be the whole it would be swapped for.
@@ -1282,7 +1283,8 @@ impl Finder<'_> {
                 self.keys_of_call(term, callee, &binders, args, path, scope);
             }
             Some(Term::Ctor(ctor))
-                if (Some(ctor) == builtins.lex_first || Some(ctor) == builtins.lex_second)
+                if (Some(ctor) == builtins.ctor(Known::PreludeLexCtorFirst)
+                    || Some(ctor) == builtins.ctor(Known::PreludeLexCtorSecond))
                     && args.len() > 5
                     && !same_term(store, args[4], args[5]) =>
             {
@@ -1421,11 +1423,11 @@ fn refused_orders(
     // `load`, `store`, `compare_exchange` (`success`, then `failure`),
     // `fetch_add`, `fetch_sub`, `fence`.
     Some(match at {
-        0 => [builtins.release, None],
-        1 => [builtins.acquire, None],
-        2 => [None, builtins.release],
+        0 => [builtins.ctor(Known::AtomicOrderCtorRelease), None],
+        1 => [builtins.ctor(Known::AtomicOrderCtorAcquire), None],
+        2 => [None, builtins.ctor(Known::AtomicOrderCtorRelease)],
         3 | 4 => [None, None],
-        _ => [builtins.relaxed, None],
+        _ => [builtins.ctor(Known::AtomicOrderCtorRelaxed), None],
     })
 }
 
@@ -1645,18 +1647,22 @@ fn length_computes(program: &Program, list: TermId) -> bool {
             // The bytes of a value are cut to the size of its type by `fit`,
             // so their length is that size (`lang.md` 3.5).
             Some(Term::Global(id))
-                if [builtins.to_bytes, builtins.content_bytes].contains(&Some(id)) =>
+                if [
+                    builtins.global(Known::BytesToBytes),
+                    builtins.global(Known::BytesContentBytes),
+                ]
+                .contains(&Some(id)) =>
             {
                 true
             }
             Some(Term::Global(id))
                 if [
-                    builtins.append,
-                    builtins.take,
-                    builtins.drop,
-                    builtins.update,
-                    builtins.contents,
-                    builtins.set_nth,
+                    builtins.global(Known::PreludeAppend),
+                    builtins.global(Known::PreludeTake),
+                    builtins.global(Known::PreludeDrop),
+                    builtins.global(Known::PreludeUpdate),
+                    builtins.global(Known::PreludeContents),
+                    builtins.global(Known::PreludeSetNth),
                 ]
                 .contains(&Some(id)) =>
             {

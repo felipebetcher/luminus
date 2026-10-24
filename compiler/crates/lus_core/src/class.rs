@@ -62,6 +62,7 @@ use crate::check::typing::field_type_at;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with};
 use crate::ids::{Class, CtorId, GlobalId, Lvl, MatchId, Name, TermId, TypeConId};
+use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
 use crate::term::{Binder, BranchData, PiClass, SortClass, Written};
@@ -1436,7 +1437,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// unfold as `1`.
     fn global(&mut self, id: GlobalId, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
         let builtins = self.cx.signature().builtins();
-        if builtins.str_type == Some(id) {
+        if builtins.global(Known::EffectsStr) == Some(id) {
             return Ok(Sym::constant(Class4::Many));
         }
         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;

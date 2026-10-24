@@ -7,6 +7,7 @@
 
 mod elab_lib;
 
+use lus_core::library::Known;
 use lus_diag::diagnostic::Diagnostic;
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, top};
@@ -123,28 +124,40 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
         let run = top::elaborate(&session);
         let builtins = *run.ctx().cx().signature().builtins();
         let set = [
-            ("Acc", builtins.acc_type.is_some()),
-            ("acc", builtins.acc.is_some()),
-            ("wf_nat", builtins.wf_nat.is_some()),
-            ("Lex", builtins.lex.is_some()),
-            ("Lt", builtins.lt.is_some()),
-            ("Str", builtins.str_type.is_some()),
-            ("Host", builtins.host.is_some()),
-            ("sym", builtins.sym.is_some()),
-            ("trans", builtins.trans.is_some()),
-            ("cong", builtins.cong.is_some()),
-            ("cast", builtins.cast.is_some()),
-            ("nat_inj", builtins.nat_inj.is_some()),
-            ("Content", builtins.content.is_some()),
-            ("contents", builtins.contents.is_some()),
-            ("Uninit", builtins.uninit.is_some()),
-            ("Init", builtins.init.is_some()),
-            ("Full", builtins.full.is_some()),
-            ("Ref", builtins.ref_type.is_some()),
-            ("Part", builtins.part.is_some()),
-            ("Access", builtins.access.is_some()),
-            ("read", builtins.read.is_some()),
-            ("write", builtins.write.is_some()),
+            ("Acc", builtins.type_con(Known::PreludeAcc).is_some()),
+            ("acc", builtins.ctor(Known::PreludeAccCtorAcc).is_some()),
+            ("wf_nat", builtins.global(Known::PreludeWfNat).is_some()),
+            ("Lex", builtins.type_con(Known::PreludeLex).is_some()),
+            ("Lt", builtins.global(Known::PreludeLt).is_some()),
+            ("Str", builtins.global(Known::EffectsStr).is_some()),
+            ("Host", builtins.global(Known::EffectsHost).is_some()),
+            ("sym", builtins.global(Known::PreludeSym).is_some()),
+            ("trans", builtins.global(Known::PreludeTrans).is_some()),
+            ("cong", builtins.global(Known::PreludeCong).is_some()),
+            ("cast", builtins.global(Known::PreludeCast).is_some()),
+            ("nat_inj", builtins.global(Known::MachineNatInj).is_some()),
+            (
+                "Content",
+                builtins.type_con(Known::PreludeContent).is_some(),
+            ),
+            (
+                "contents",
+                builtins.global(Known::PreludeContents).is_some(),
+            ),
+            (
+                "Uninit",
+                builtins.ctor(Known::PreludeContentCtorUninit).is_some(),
+            ),
+            (
+                "Init",
+                builtins.ctor(Known::PreludeContentCtorInit).is_some(),
+            ),
+            ("Full", builtins.type_con(Known::PreludeFull).is_some()),
+            ("Ref", builtins.global(Known::MemoryRef).is_some()),
+            ("Part", builtins.type_con(Known::MemoryPart).is_some()),
+            ("Access", builtins.global(Known::MemoryAccess).is_some()),
+            ("read", builtins.global(Known::MemoryRead).is_some()),
+            ("write", builtins.global(Known::MemoryWrite).is_some()),
         ];
         let missing: Vec<&str> = set
             .iter()

@@ -8,6 +8,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Name, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::signature::{GlobalDecl, GlobalKind, StaticCell};
 use lus_core::term::{LetData, Term, Unfold, Written};
 use lus_core::value::{Env, Value};
@@ -23,9 +24,11 @@ use crate::items::ItemRef;
 pub fn define(ctx: &mut Ctx, item: ItemRef, name: Name, term: TermId, ty: &Value) -> Elab<()> {
     let malformed = || ElabError::Core(CoreError::Malformed);
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(maker), Some(access), Some(init)) =
-        (builtins.static_cell, builtins.access, builtins.init)
-    else {
+    let (Some(maker), Some(access), Some(init)) = (
+        builtins.global(Known::MemoryStatic),
+        builtins.global(Known::MemoryAccess),
+        builtins.ctor(Known::PreludeContentCtorInit),
+    ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let store = ctx.cx().store();

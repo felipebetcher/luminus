@@ -19,6 +19,7 @@ use lus_core::check::Kind;
 use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, Lvl, MatchId};
 use lus_core::ids::{Origin, TelescopeId, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Sign, Width};
+use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::Written;
 use lus_core::term::{Binder, FixKind, Form, PiClass, Range, SortClass, Term, Unfold};
@@ -694,11 +695,11 @@ fn type_of_term(
         // (`lang.md` 2.11).
         Term::Str(_) => {
             let builtins = kernel.signature.builtins();
-            let Some(text) = builtins.str_type else {
+            let Some(text) = builtins.global(Known::EffectsStr) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             let text = Value::new(ValueKind::Global(text, Few::new()));
-            let Some(reference) = builtins.ref_type else {
+            let Some(reference) = builtins.global(Known::MemoryRef) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             Ok(Value::new(ValueKind::Global(
@@ -2899,14 +2900,16 @@ fn integer_type(kernel: &Kernel, ty: IntegerType, bits: u64, at: Origin) -> Resu
     }
     let builtins = kernel.signature.builtins();
     let sign = match ty.sign {
-        Sign::Unsigned => builtins.unsigned,
-        Sign::Signed => builtins.signed,
+        Sign::Unsigned => builtins.ctor(Known::MachineSignCtorUnsigned),
+        Sign::Signed => builtins.ctor(Known::MachineSignCtorSigned),
     };
     let width = Width::ALL
         .iter()
         .position(|width| *width == ty.width)
-        .and_then(|at| builtins.widths.get(at).copied().flatten());
-    let (Some(integer), Some(sign), Some(width)) = (builtins.integer, sign, width) else {
+        .and_then(|at| builtins.ctors(Known::WIDTHS).get(at).copied().flatten());
+    let (Some(integer), Some(sign), Some(width)) =
+        (builtins.global(Known::MachineInteger), sign, width)
+    else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let key = |ctor| Value::new(ValueKind::Ctor(ctor, Few::new()));

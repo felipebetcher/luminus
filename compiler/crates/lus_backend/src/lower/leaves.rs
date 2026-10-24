@@ -101,6 +101,7 @@ use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::term::Binder;
@@ -119,7 +120,7 @@ use crate::rir::{CtorDef, Lay, LayoutId, MOST_LEAVES, Ty, VariantId};
 /// leaves of one are computed. A type whose former comes back at a larger
 /// type is refused before this; the bound catches a growth no place shows
 /// alone, and keeps the walk off the end of the stack (LUS9002).
-pub const MAX_NESTING: usize = 256;
+pub const MAX_NESTING: usize = crate::rir::MOST_NESTING;
 
 /// Why a type has no leaves or no layout, or why the question could not be
 /// answered.
@@ -165,6 +166,11 @@ impl From<CoreError> for LeafError {
 
 impl From<BuildError> for LeafError {
     fn from(error: BuildError) -> Self {
+        // An array nested past the one limit of nesting is a limit of the
+        // compiler, as a type nested past it is (LUS9002).
+        if error == BuildError::ArrayTooDeep {
+            return LeafError::TooDeep;
+        }
         LeafError::Build(error)
     }
 }
@@ -200,10 +206,10 @@ impl Declared {
     pub fn all(cx: &Cx) -> [(Declared, Option<GlobalId>); 4] {
         let builtins = cx.signature().builtins();
         [
-            (Declared::Thread, builtins.thread),
-            (Declared::Integer, builtins.integer),
-            (Declared::Byte, builtins.byte),
-            (Declared::Unaligned, builtins.unaligned),
+            (Declared::Thread, builtins.global(Known::ThreadsThread)),
+            (Declared::Integer, builtins.global(Known::MachineInteger)),
+            (Declared::Byte, builtins.global(Known::PreludeByte)),
+            (Declared::Unaligned, builtins.global(Known::BytesUnaligned)),
         ]
     }
 }
@@ -593,7 +599,9 @@ impl Leaves {
         let forced = force(cx, ty.clone()).ok()?;
         let builtins = *cx.signature().builtins();
         let of = match &forced {
-            Value::Rigid(Head::Global(id), spine) if builtins.ref_type == Some(*id) => {
+            Value::Rigid(Head::Global(id), spine)
+                if builtins.global(Known::MemoryRef) == Some(*id) =>
+            {
                 match spine.as_slice() {
                     [Elim::App(args)] => args.first().cloned()?,
                     _ => return None,
@@ -845,7 +853,7 @@ impl Leaves {
                 // the address of its own type, and `Ref(Str)` has a layout. It
                 // is never null, and says nothing of its cell: the right to use
                 // it is a token, which no signature shows.
-                if builtins.ref_type == Some(*id)
+                if builtins.global(Known::MemoryRef) == Some(*id)
                     && spine.iter().all(|elim| matches!(elim, Elim::App(_)))
                 {
                     return Ok(Shape::Scalar(Ty::Ptr, LeafFact::Address));
@@ -972,8 +980,11 @@ impl Leaves {
     }
 
     /// Whether a type of several constructors is held whole in memory
-    /// (`lang.md` 5): it has no tag, or a field of a constructor holds an
-    /// array held in memory.
+    /// (`lang.md` 5): it has no tag, a field of a constructor holds an array
+    /// held in memory, or its constructors together hold more scalars than a
+    /// variant in registers lists. A variant in registers lists its tag and
+    /// every scalar of every constructor, those of a variant inside counted
+    /// the same way, as the verifier counts them.
     fn holds_held(
         &mut self,
         ask: &mut Ask<'_>,
@@ -989,7 +1000,39 @@ impl Leaves {
                 return Ok(true);
             }
         }
-        Ok(false)
+        let mut scalars = 1u64;
+        for (_, fields) in &ctors.ctors {
+            let members = self.members::<AskLeaves>(ask, depth, fields)?;
+            for leaf in members.into_iter().flatten().flatten() {
+                scalars = scalars.saturating_add(self.scalars_of(leaf, 0)?);
+            }
+        }
+        Ok(scalars > MOST_LEAVES)
+    }
+
+    /// How many scalars a leaf takes in a variant in registers: one, or the
+    /// tag and every scalar of every constructor of a variant.
+    fn scalars_of(&self, leaf: Ty, rec: usize) -> Result<u64, LeafError> {
+        let Ty::Variant(id) = leaf else {
+            return Ok(1);
+        };
+        if rec >= MAX_NESTING {
+            return Err(LeafError::TooDeep);
+        }
+        let def = self
+            .builder
+            .program()
+            .variants
+            .get(id.index() as usize)
+            .ok_or(LeafError::Internal("a variant the program does not hold"))?;
+        let mut scalars = 1u64;
+        for ctor in &def.ctors {
+            for field in &ctor.fields {
+                let one = self.scalars_of(*field, rec.saturating_add(1))?;
+                scalars = scalars.saturating_add(one);
+            }
+        }
+        Ok(scalars)
     }
 
     /// The variant in memory of a type held whole, made the first time a
@@ -1827,7 +1870,7 @@ fn numbered(members: &[Option<Lay>]) -> Vec<Option<u32>> {
 fn is_bare_str(ask: &Ask<'_>, forced: &Value) -> bool {
     let builtins = ask.cx.signature().builtins();
     matches!(forced, Value::Rigid(Head::Global(id), spine)
-        if spine.is_empty() && builtins.str_type == Some(*id))
+        if spine.is_empty() && builtins.global(Known::EffectsStr) == Some(*id))
 }
 
 /// The length of an array as a count, when it is closed: a `Nat` literal, or
@@ -1847,10 +1890,14 @@ fn count_of(ask: &mut Ask<'_>, depth: Lvl, length: &Value) -> Result<u64, LeafEr
                     .and_then(|base| base.checked_add(layers))
                     .ok_or(LeafError::TooDeep);
             }
-            Value::Ctor(id, args) if builtins.zero == Some(id) && args.is_empty() => {
+            Value::Ctor(id, args)
+                if builtins.ctor(Known::PreludeNatCtorZero) == Some(id) && args.is_empty() =>
+            {
                 return Ok(layers);
             }
-            Value::Ctor(id, args) if builtins.succ == Some(id) && args.len() == 1 => {
+            Value::Ctor(id, args)
+                if builtins.ctor(Known::PreludeNatCtorSucc) == Some(id) && args.len() == 1 =>
+            {
                 let pred = args.first().cloned().ok_or(CoreError::Malformed)?;
                 layers = layers.checked_add(1).ok_or(LeafError::TooDeep)?;
                 current = force(ask.cx, pred)?;

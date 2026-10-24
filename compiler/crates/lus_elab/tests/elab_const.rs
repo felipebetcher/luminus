@@ -378,18 +378,18 @@ pub checked = function (x: u64) -> u64 {
         .Error { x }
     }
 };
+pub sides = const { checked(x = 7) };
 ";
-    let (errors, dump) = own(text);
-    assert_eq!(errors, Vec::<String>::new());
-    // The side each took is in the hypothesis of the branches of its `match`.
-    assert!(dump.contains("(255, Refl(Nat, 255))"), "{dump}");
-    assert!(
-        dump.contains("Error((sum: Integer(Unsigned, W8), same: Is(Unsigned, W8, Add, sum, 250, 6)), Misses(Unsigned, W8, Add, 250, 6), _)"),
-        "{dump}"
+    // `checked` gives 1 only where `fits` is `.Ok`, `misses` is `.Error`
+    // and `by_zero` is `.Error`: the proof that `sides` is 1 holds by
+    // computation exactly when each took that side.
+    assert_eq!(
+        own_errors(&format!("{text}pub took: Eq(sides, 1) = .Refl;\n")),
+        Vec::<String>::new()
     );
-    assert!(
-        dump.contains("DivisionMisses(Unsigned, W8, 250, 0), _)"),
-        "{dump}"
+    assert_eq!(
+        own_errors(&format!("{text}pub took: Eq(sides, 7) = .Refl;\n")),
+        vec!["LUS2001: expected `Eq(sides, 7)`, found `Eq(sides, sides)`".to_string()]
     );
 }
 

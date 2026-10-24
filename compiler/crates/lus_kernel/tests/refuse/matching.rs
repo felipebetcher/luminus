@@ -5,6 +5,7 @@
 
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::ids::{CtorId, GlobalId, TermId};
+use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::testing::Arm;
 use lus_kernel::Why;
@@ -971,12 +972,12 @@ fn held_of_a_field(written: lus_core::term::Written) -> (crate::tokens::Tk, Glob
     let pred = b.written(Written::None, "pred", nat_ty);
     let succ = b.declare_ctor(nat, "Succ", &[pred], &[]);
     let builtins = b.signature.builtins_mut();
-    builtins.nat = Some(nat);
-    builtins.zero = Some(zero);
-    builtins.succ = Some(succ);
-    builtins.byte = Some(byte);
-    builtins.filled = Some(filled);
-    builtins.held = Some(held);
+    builtins.set(Known::PreludeNat, Found::Type(nat));
+    builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
+    builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
+    builtins.set(Known::PreludeByte, Found::Global(byte));
+    builtins.set(Known::PreludeFilled, Found::Global(filled));
+    builtins.set(Known::PreludeHeld, Found::Global(held));
     tk.kind(held, Kind::Erased);
     // Pair = type { Pair(data: Array(Byte, 8)) };
     // `Word = Array(Byte, 8)`, a definition the branch names.

@@ -17,6 +17,7 @@ use lus_core::check::typing::type_of;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Ix, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, Term, Written};
 use lus_core::value::{Args, Elim, Env, Head, Value};
@@ -557,7 +558,10 @@ fn taken_apart(ctx: &Ctx, former: Former) -> bool {
     let builtins = ctx.cx().signature().builtins();
     match former {
         Former::Inductive(_) => true,
-        Former::Declared(id) => builtins.ref_type == Some(id) || builtins.array == Some(id),
+        Former::Declared(id) => {
+            builtins.global(Known::MemoryRef) == Some(id)
+                || builtins.global(Known::PreludeArray) == Some(id)
+        }
     }
 }
 

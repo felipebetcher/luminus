@@ -16,6 +16,7 @@ use lus_core::class::Class4;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::ids::{GlobalId, Lvl, Mark, Origin, TermId};
 use lus_core::integer::IntegerType;
+use lus_core::library::Known;
 use lus_core::signature::Computed;
 use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, Limit, STEP_LIMIT, Scope, Stop, Stuck};
@@ -212,7 +213,10 @@ fn array_form(ctx: &mut Ctx, form: TermId, ty: &Value) -> Elab<TermId> {
     let form = cast_value(ctx, form);
     let elem = parts.0.clone();
     let builtins = ctx.cx().signature().builtins();
-    let (Some(nil), Some(cons)) = (builtins.nil, builtins.cons) else {
+    let (Some(nil), Some(cons)) = (
+        builtins.ctor(Known::PreludeListCtorNil),
+        builtins.ctor(Known::PreludeListCtorCons),
+    ) else {
         return Ok(form);
     };
     let mut items = Vec::new();

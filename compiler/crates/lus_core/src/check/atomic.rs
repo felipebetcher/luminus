@@ -40,6 +40,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, force_at};
 use crate::ids::{FixId, Lvl, MatchId, Origin, TermId};
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::term::{FixKind, Term};
 use crate::value::{Elim, Head, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -183,7 +184,7 @@ pub struct Seen {
 /// another constructor, `.Local`, has no rule.
 pub fn is_opened(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
     let builtins = *cx.signature().builtins();
-    let Some(opened) = builtins.opened else {
+    let Some(opened) = builtins.global(Known::InvariantOpened) else {
         return Ok(false);
     };
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
@@ -197,7 +198,8 @@ pub fn is_opened(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
     };
     Ok(match force_at(cx, kind.clone(), rec)? {
         Value::Ctor(ctor, _) => {
-            Some(ctor) == builtins.kind_atomic || Some(ctor) == builtins.kind_sequential
+            Some(ctor) == builtins.ctor(Known::InvariantKindCtorAtomic)
+                || Some(ctor) == builtins.ctor(Known::InvariantKindCtorSequential)
         }
         _ => true,
     })
@@ -411,7 +413,10 @@ impl Follow<'_> {
         let [Elim::App(args)] = spine.as_slice() else {
             return Ok(None);
         };
-        let Some(kind) = args.get(1).filter(|_| Some(id) == builtins.opened) else {
+        let Some(kind) = args
+            .get(1)
+            .filter(|_| Some(id) == builtins.global(Known::InvariantOpened))
+        else {
             return Ok(None);
         };
         Ok(match force_at(self.cx, kind.clone(), rec)? {

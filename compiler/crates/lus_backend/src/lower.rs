@@ -158,9 +158,9 @@ fn settled(
     sized: &[facts::Sized],
     target: Target,
 ) -> Result<Program, Vec<LowerError>> {
-    // Whether a function returns, and whether it may free, depend on every
-    // function it calls, so they are read once the program is whole; the
-    // size of a cell depends on the target.
+    // Whether a function returns depends on every function it calls, so it
+    // is read once the program is whole; the size of a cell depends on the
+    // target.
     facts::settle(&mut program, sized, target);
     // A checked program always lowers to a program the verifier accepts, so
     // one it refuses is a defect of the lowering.
@@ -285,14 +285,6 @@ pub enum LowerError {
         origin: Origin,
         /// Which of the two it is.
         used: ErasedUse,
-    },
-    /// LUS9001: the program needs something this compiler does not build
-    /// yet.
-    NotBuilt {
-        /// Where it is needed.
-        origin: Origin,
-        /// What is not built.
-        what: &'static str,
     },
     /// LUS9002: a term or a type is nested deeper than the lowering walks.
     /// It is a limit of the compiler, not a fault of the program.

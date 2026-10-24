@@ -35,6 +35,7 @@ use lus_core::eval::{Cx, eval, force, project};
 use lus_core::ids::{GlobalId, Ix, Lvl, Name, Origin, TelescopeId, TermId};
 use lus_core::level::LevelGraph;
 
+use lus_core::library::Known;
 use lus_core::objective::{Objective, objective};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::strict::decided_reads;
@@ -216,10 +217,10 @@ fn chain(run: &mut Run<'_>, proof: TermId) -> Core<TermId> {
     let builtins = *run.cx.signature().builtins();
     let head = run.cx.store().term(fun);
     if let (Some(Term::Global(id)), Ok(six)) = (head, <[TermId; 6]>::try_from(made.as_slice())) {
-        if Some(id) == builtins.cong {
+        if Some(id) == builtins.global(Known::PreludeCong) {
             return cong_in(run, id, six, origin);
         }
-        if Some(id) == builtins.cast {
+        if Some(id) == builtins.global(Known::PreludeCast) {
             return cast_in(run, id, six, origin);
         }
     }

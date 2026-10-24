@@ -160,9 +160,10 @@ impl Slots {
     }
 }
 
-/// How deep one variant may hold another. A program that goes deeper is
-/// refused here and by the verifier, so what `verify` accepts, `emit` builds.
-pub const MOST_NESTING: usize = 64;
+/// How deep one variant may hold another: the one limit of nesting of the
+/// runtime IR. A program that goes deeper is refused here and by the
+/// verifier, so what `verify` accepts, `emit` builds.
+pub const MOST_NESTING: usize = crate::rir::MOST_NESTING;
 
 /// How many LLVM scalars one variant may take, the tag counted. The same two
 /// limits hold in the verifier.
@@ -730,7 +731,7 @@ mod tests {
             ctors: vec![ctor("some", vec![Ty::I64]), ctor("none", vec![])],
             untagged: false,
         });
-        for level in 1..200u32 {
+        for level in 1..300u32 {
             let below = Ty::Variant(VariantId::new(level - 1));
             program.variants.push(VariantDef {
                 name: format!("L{level}"),
@@ -738,13 +739,13 @@ mod tests {
                 untagged: false,
             });
         }
-        let found = slots_of(&program, VariantId::new(199));
+        let found = slots_of(&program, VariantId::new(299));
         assert!(
             matches!(&found, Err(EmitError::Broken(where_)) if where_.contains("levels deep")),
             "{found:?}"
         );
         // A chain that stops before the limit comes out.
-        assert!(slots_of(&program, VariantId::new(60)).is_ok());
+        assert!(slots_of(&program, VariantId::new(200)).is_ok());
     }
 
     #[test]

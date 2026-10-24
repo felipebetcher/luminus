@@ -10,6 +10,7 @@
 //! and once with it after the `close`.
 
 use lus_core::ids::{Class, CtorId, GlobalId, TermId, TypeConId};
+use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, SortClass, Unfold, Written};
 use lus_kernel::Why;
@@ -263,13 +264,13 @@ impl At {
         at.pick = at.m.fx.define("pick", ty, value, true);
 
         let builtins = at.m.fx.b.signature.builtins_mut();
-        builtins.opened = Some(opened);
-        builtins.kind = Some(kind);
-        builtins.kind_atomic = Some(atomic);
-        builtins.kind_sequential = Some(sequential);
-        builtins.instructions[0] = Some(at.load);
-        builtins.instructions[1] = Some(at.store);
-        builtins.resolve = Some(at.resolve);
+        builtins.set(Known::InvariantOpened, Found::Global(opened));
+        builtins.set(Known::InvariantKind, Found::Type(kind));
+        builtins.set(Known::InvariantKindCtorAtomic, Found::Ctor(atomic));
+        builtins.set(Known::InvariantKindCtorSequential, Found::Ctor(sequential));
+        builtins.set(Known::AtomicLoad, Found::Global(at.load));
+        builtins.set(Known::AtomicStore, Found::Global(at.store));
+        builtins.set(Known::ProphecyResolve, Found::Global(at.resolve));
         at
     }
 
