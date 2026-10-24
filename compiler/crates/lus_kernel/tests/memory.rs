@@ -507,7 +507,7 @@ fn the_name_of_a_constant_array_unfolds_to_its_cells_and_not_to_its_values() {
     };
     let info = fm.info();
     let mut kernel = Kernel::new(&fm.c.b.store, &fm.c.b.signature, &info);
-    let name = Value::new(ValueKind::Global(table, Vec::new()));
+    let name = Value::new(ValueKind::Global(table, Vec::new().into()));
     let unfolded = whnf(&mut kernel, &name).unwrap_or_else(|refusal| panic!("{refusal:?}"));
     let items = match unfolded.kind() {
         ValueKind::Global(id, spine) if *id == contents => match spine.as_slice() {

@@ -1,0 +1,41 @@
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: a call through a function value that is not known
+ --> compiler/tests/check/fail/a_call_through_a_parameter_in_the_result_type_of_a_function_that_runs/main.lus:8:75
+  |
+8 | through = function (k: function (x: u64) -> u64) -> (value: u64, same: Eq(k(x = 1), k(x = 1))) {
+  |                                                                           ^^^^^^^^
+note: a call that is no term stands in code only: bind it where the program runs, and name what it gives
+ --> compiler/tests/check/fail/a_call_through_a_parameter_in_the_result_type_of_a_function_that_runs/main.lus:8:75
+
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: a call of `h`, which is no term
+  --> compiler/tests/check/fail/a_call_through_a_parameter_in_the_result_type_of_a_function_that_runs/main.lus:13:73
+   |
+13 | given = function (k: function (x: u64) -> u64) -> (value: u64, same: Eq(h(k), h(k))) {
+   |                                                                         ^^^^
+   = definition: h
+note: a call that is no term stands in code only: bind it where the program runs, and name what it gives
+  --> compiler/tests/check/fail/a_call_through_a_parameter_in_the_result_type_of_a_function_that_runs/main.lus:13:73
+
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: a call through a function value that is not known
+  --> compiler/tests/check/fail/a_call_through_a_parameter_in_the_result_type_of_a_function_that_runs/main.lus:18:82
+   |
+18 | pub extern make: function (k: function (x: u64) -> u64) -> (value: u64, same: Eq(k(x = 1), k(x = 1)));
+   |                                                                                  ^^^^^^^^
+note: a call that is no term stands in code only: bind it where the program runs, and name what it gives
+  --> compiler/tests/check/fail/a_call_through_a_parameter_in_the_result_type_of_a_function_that_runs/main.lus:18:82
+
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: a call through a function value that is not known
+  --> compiler/tests/check/fail/a_call_through_a_parameter_in_the_result_type_of_a_function_that_runs/main.lus:21:69
+   |
+21 | pub extern checked: function (k: function (x: u64) -> u64, same: Eq(k(x = 1), k(x = 1))) -> u64;
+   |                                                                     ^^^^^^^^
+note: a call that is no term stands in code only: bind it where the program runs, and name what it gives
+  --> compiler/tests/check/fail/a_call_through_a_parameter_in_the_result_type_of_a_function_that_runs/main.lus:21:69
+
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: a call through a function value that is not known
+  --> compiler/tests/check/fail/a_call_through_a_parameter_in_the_result_type_of_a_function_that_runs/main.lus:24:74
+   |
+24 | passed = function (k: function (x: u64) -> u64) -> (value: u64, same: Eq(k(x = 1), k(x = 1))) {
+   |                                                                          ^^^^^^^^
+note: a call that is no term stands in code only: bind it where the program runs, and name what it gives
+  --> compiler/tests/check/fail/a_call_through_a_parameter_in_the_result_type_of_a_function_that_runs/main.lus:24:74
+5 errors

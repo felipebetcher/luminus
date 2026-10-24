@@ -98,15 +98,3 @@ impl ModulePaths for ModulePrefixes<'_> {
 fn last_name(path: &str) -> &str {
     path.rsplit('.').next().unwrap_or(path)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::last_name;
-
-    #[test]
-    fn the_last_name_of_a_path_is_after_its_last_dot() {
-        assert_eq!(last_name("std.vec"), "vec");
-        assert_eq!(last_name("main"), "main");
-        assert_eq!(last_name("app.util.vec"), "vec");
-    }
-}

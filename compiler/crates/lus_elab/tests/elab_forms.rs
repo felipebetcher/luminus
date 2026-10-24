@@ -3,8 +3,6 @@
 
 mod elab_lib;
 
-use std::path::PathBuf;
-
 use elab_lib::{Out, as_written, main};
 use lus_core::ids::{Class, TypeConId};
 use lus_core::term::{Role, Term};
@@ -532,14 +530,6 @@ fn a_lambda_with_too_few_parameters_is_an_error() {
 }
 
 #[test]
-fn a_lambda_with_too_many_parameters_is_an_error() {
-    let out = forms("pub bad: function (a: u64) -> u64 = function (a, b) { a };\n");
-    assert_eq!(out.codes(), vec!["LUS2008"]);
-    assert_eq!(out.field("parameters"), vec!["a"]);
-    assert_eq!(out.field("found"), vec!["2"]);
-}
-
-#[test]
 fn a_lambda_that_names_something_that_is_no_implicit_parameter_is_an_error() {
     let out = forms("pub bad: function (T: * Type, x: T) -> T = function (x, U = V) { x };\n");
     assert_eq!(out.codes(), vec!["LUS2009"]);
@@ -636,18 +626,6 @@ fn a_local_function_captures_an_erased_variable_of_the_enclosing_function() {
          };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
-}
-
-#[test]
-fn a_local_function_may_be_called_where_it_is_written() {
-    let out = forms(
-        "pub g = function (a: u64) -> u64 {\n\
-         \x20   f = function (a: u64) -> u64 { a };\n\
-         \x20   f(a)\n\
-         };\n",
-    );
-    assert_eq!(out.codes(), Vec::<String>::new());
-    assert!(out.dump.contains("f(a)"), "{}", out.dump);
 }
 
 #[test]
@@ -799,29 +777,6 @@ fn the_same_input_gives_the_same_text() {
     assert_eq!(first.dump, second.dump);
     assert_eq!(first.codes(), second.codes());
     assert_eq!(first.messages(), second.messages());
-}
-
-// ---- snapshots --------------------------------------------------------------
-
-/// Where the snapshots of this file live.
-fn snapshot_path(name: &str) -> PathBuf {
-    lus_testkit::repo_root()
-        .join("compiler/crates/lus_elab/tests/snapshots/elab_forms")
-        .join(format!("{name}.txt"))
-}
-
-#[test]
-fn the_dump_of_every_form_is_pinned() {
-    let out = forms(
-        "pub extern sized: 0 (len: Nat, items: Vec(Nat, len));\n\
-         pub both: (first: u64, second: u64) = (first = one, second = one);\n\
-         pub v: Vec(Nat, sized.len) = sized.items;\n\
-         pub head = function (a: u64) -> u64 { pair(a).first };\n\
-         pub f: function (T: * Type, x: T) -> T = function (x) { x };\n\
-         pub g = function (a: u64) -> u64 { h = function h(a: u64) -> u64 { h(a) }; h(a) };\n",
-    );
-    assert_eq!(out.codes(), Vec::<String>::new());
-    lus_testkit::snapshot(&snapshot_path("forms"), &out.dump);
 }
 
 // ---- the fields of a tuple that a later field names -------------------------

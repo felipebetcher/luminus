@@ -16,6 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use libtest_mimic::{Arguments, Trial};
 use lus_backend::driver::{BuildJob, Clang, DriverError, OptLevel, RunResult, Supported, run};
 use lus_backend::layout::Target;
 use lus_backend::llvm::{EmitOptions, emit};
@@ -232,7 +233,6 @@ fn checked_program(path: &Path) -> Program {
     program
 }
 
-#[test]
 fn the_list_is_the_programs_of_the_folder() {
     let mut listed: Vec<&str> = RUNS.to_vec();
     let before = listed.len();
@@ -251,43 +251,39 @@ fn the_list_is_the_programs_of_the_folder() {
     );
 }
 
-#[test]
-fn a_transcript_is_the_shape_of_every_expected_file() {
-    // The comparison of the loop is byte for byte, so what the harness builds
-    // out of a run has to be exactly what these files hold. This says so
-    // without needing an emitter: each file is taken apart into the run it
-    // stands for, and put back together again.
-    for path in every_program() {
-        let expected = path.with_extension("expected");
-        let bytes = read_bytes(&expected);
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        let Some(last) = text.lines().next_back() else {
-            panic!("{} is empty", expected.display());
-        };
-        let Some(status) = last.strip_prefix("exit ") else {
-            panic!("{} does not end in `exit N`", expected.display());
-        };
-        let Ok(status) = status.parse::<i32>() else {
-            panic!("the status of {} is not a number", expected.display());
-        };
-        // Everything before the last line, and the line end that ends it.
-        let cut = bytes.len().saturating_sub(last.len() + 1);
-        let stdout = bytes.get(..cut).unwrap_or_default().to_vec();
-        let result = RunResult {
-            stdout,
-            stderr: Vec::new(),
-            status: Some(status),
-        };
-        assert_eq!(
-            transcript(&result),
-            bytes,
-            "{} is not a transcript of a run",
-            expected.display()
-        );
-    }
+/// The comparison of a program's run is byte for byte, so what the harness
+/// builds out of a run has to be exactly what its expected file holds. This
+/// says so without needing an emitter: the file is taken apart into the run
+/// it stands for, and put back together again.
+fn a_transcript_is_the_shape_of_the_expected_file(path: &Path) {
+    let expected = path.with_extension("expected");
+    let bytes = read_bytes(&expected);
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let Some(last) = text.lines().next_back() else {
+        panic!("{} is empty", expected.display());
+    };
+    let Some(status) = last.strip_prefix("exit ") else {
+        panic!("{} does not end in `exit N`", expected.display());
+    };
+    let Ok(status) = status.parse::<i32>() else {
+        panic!("the status of {} is not a number", expected.display());
+    };
+    // Everything before the last line, and the line end that ends it.
+    let cut = bytes.len().saturating_sub(last.len() + 1);
+    let stdout = bytes.get(..cut).unwrap_or_default().to_vec();
+    let result = RunResult {
+        stdout,
+        stderr: Vec::new(),
+        status: Some(status),
+    };
+    assert_eq!(
+        transcript(&result),
+        bytes,
+        "{} is not a transcript of a run",
+        expected.display()
+    );
 }
 
-#[test]
 fn this_machine_has_a_clang_the_driver_can_use() {
     let clang = clang();
     // Nothing here can fail on a supported `clang`; the point is that the
@@ -304,54 +300,54 @@ fn this_machine_has_a_clang_the_driver_can_use() {
     );
 }
 
-#[test]
-fn every_program_is_on_the_list_that_fits_it() {
+/// A program is built at each level, with and without facts, and prints
+/// what its expected file holds; the IR of one on the list compiles for
+/// the other first target.
+fn is_on_the_list_that_fits_it(path: &Path) {
     let clang = clang();
-    for path in every_program() {
-        let name = name_of(&path);
-        let program = checked_program(&path);
-        let expected = read_bytes(&path.with_extension("expected"));
-        let c_file = path.with_extension("c");
-        let extra_c: Vec<PathBuf> = if c_file.is_file() {
-            vec![c_file]
-        } else {
-            Vec::new()
+    let name = name_of(path);
+    let program = checked_program(path);
+    let expected = read_bytes(&path.with_extension("expected"));
+    let c_file = path.with_extension("c");
+    let extra_c: Vec<PathBuf> = if c_file.is_file() {
+        vec![c_file]
+    } else {
+        Vec::new()
+    };
+
+    // `facts` off is `--no-attributes`: the same program, with nothing a
+    // proof gave. It has to print the same thing.
+    for facts in [true, false] {
+        let options = EmitOptions { facts };
+        let ir = match emit(&program, host(), options) {
+            Ok(ir) => ir,
+            Err(error) => panic!("`{name}` has no LLVM IR: {error:?}"),
         };
-
-        // `facts` off is `--no-attributes`: the same program, with nothing a
-        // proof gave. It has to print the same thing.
-        for facts in [true, false] {
-            let options = EmitOptions { facts };
-            let ir = match emit(&program, host(), options) {
-                Ok(ir) => ir,
-                Err(error) => panic!("`{name}` has no LLVM IR: {error:?}"),
-            };
-            let marks = if facts { "facts" } else { "no_facts" };
-            for opt in [OptLevel::O0, OptLevel::O2] {
-                let dir = work(&[&name, marks, opt.name()]);
-                let result = must_run(&clang, &dir, &name, &ir, &extra_c, opt, LIMIT);
-                let found = transcript(&result);
-                assert_eq!(
-                    found,
-                    expected,
-                    "`{name}` at {} with {marks} printed:\n{}\nand not:\n{}\nits standard error was:\n{}",
-                    opt.name(),
-                    shown(&found),
-                    shown(&expected),
-                    shown(&result.stderr)
-                );
-            }
+        let marks = if facts { "facts" } else { "no_facts" };
+        for opt in [OptLevel::O0, OptLevel::O2] {
+            let dir = work(&[&name, marks, opt.name()]);
+            let result = must_run(&clang, &dir, &name, &ir, &extra_c, opt, LIMIT);
+            let found = transcript(&result);
+            assert_eq!(
+                found,
+                expected,
+                "`{name}` at {} with {marks} printed:\n{}\nand not:\n{}\nits standard error was:\n{}",
+                opt.name(),
+                shown(&found),
+                shown(&expected),
+                shown(&result.stderr)
+            );
         }
+    }
 
-        // The other first target cannot be linked here, but its IR can be
-        // compiled, which is what tells us the emitter wrote IR that fits it.
-        if RUNS.contains(&name.as_str()) {
-            let ir = match emit(&program, Target::X8664Linux, EmitOptions { facts: true }) {
-                Ok(ir) => ir,
-                Err(error) => panic!("`{name}` has no LLVM IR for the other target: {error:?}"),
-            };
-            build_object(&clang, &name, &ir, Target::X8664Linux);
-        }
+    // The other first target cannot be linked here, but its IR can be
+    // compiled, which is what tells us the emitter wrote IR that fits it.
+    if RUNS.contains(&name.as_str()) {
+        let ir = match emit(&program, Target::X8664Linux, EmitOptions { facts: true }) {
+            Ok(ir) => ir,
+            Err(error) => panic!("`{name}` has no LLVM IR for the other target: {error:?}"),
+        };
+        build_object(&clang, &name, &ir, Target::X8664Linux);
     }
 }
 
@@ -382,7 +378,6 @@ fn hand_written(name: &str) -> String {
     read_text(&by_hand().join(format!("{name}.ll")))
 }
 
-#[test]
 fn ir_written_by_hand_prints_and_ends_at_zero() {
     let clang = clang();
     let ir = hand_written("hello");
@@ -393,7 +388,6 @@ fn ir_written_by_hand_prints_and_ends_at_zero() {
     }
 }
 
-#[test]
 fn a_status_above_zero_comes_back_as_it_is() {
     let clang = clang();
     let ir = hand_written("exit3");
@@ -403,7 +397,6 @@ fn a_status_above_zero_comes_back_as_it_is() {
     assert_eq!(shown(&transcript(&result)), "exit 3\n");
 }
 
-#[test]
 fn a_program_a_signal_killed_has_no_status() {
     let clang = clang();
     let ir = hand_written("abort");
@@ -413,7 +406,6 @@ fn a_program_a_signal_killed_has_no_status() {
     assert_eq!(shown(&transcript(&result)), "killed by a signal\n");
 }
 
-#[test]
 fn a_program_that_never_ends_is_killed_at_the_limit() {
     let clang = clang();
     let ir = hand_written("spin");
@@ -432,7 +424,6 @@ fn a_program_that_never_ends_is_killed_at_the_limit() {
     assert!(text.contains("did not end"), "{text}");
 }
 
-#[test]
 fn ir_that_does_not_compile_carries_what_clang_said() {
     let clang = clang();
     let ir = hand_written("broken");
@@ -454,7 +445,6 @@ fn ir_that_does_not_compile_carries_what_clang_said() {
     assert!(dir.join("broken.ll").is_file(), "the IR was not written");
 }
 
-#[test]
 fn a_c_file_on_the_command_line_is_compiled_and_linked() {
     let clang = clang();
     let ir = hand_written("with_c");
@@ -466,7 +456,6 @@ fn a_c_file_on_the_command_line_is_compiled_and_linked() {
     }
 }
 
-#[test]
 fn the_other_first_target_takes_the_same_ir_as_an_object() {
     let clang = clang();
     let other = match Target::host() {
@@ -476,4 +465,79 @@ fn the_other_first_target_takes_the_same_ir_as_an_object() {
     };
     // Nothing links here for the other target, so the object is the check.
     build_object(&clang, "hello", &hand_written("hello"), other);
+}
+
+/// A check of one program.
+type OnProgram = fn(&Path);
+
+/// A test of its own, under its name.
+fn plain(name: &str, check: fn()) -> Trial {
+    Trial::test(name, move || {
+        check();
+        Ok(())
+    })
+}
+
+/// One test for each program of the folder, named `<check>::<program>`,
+/// beside the tests of their own.
+fn main() {
+    let arguments = Arguments::from_args();
+    let mut trials = vec![
+        plain(
+            "the_list_is_the_programs_of_the_folder",
+            the_list_is_the_programs_of_the_folder,
+        ),
+        plain(
+            "this_machine_has_a_clang_the_driver_can_use",
+            this_machine_has_a_clang_the_driver_can_use,
+        ),
+        plain(
+            "ir_written_by_hand_prints_and_ends_at_zero",
+            ir_written_by_hand_prints_and_ends_at_zero,
+        ),
+        plain(
+            "a_status_above_zero_comes_back_as_it_is",
+            a_status_above_zero_comes_back_as_it_is,
+        ),
+        plain(
+            "a_program_a_signal_killed_has_no_status",
+            a_program_a_signal_killed_has_no_status,
+        ),
+        plain(
+            "a_program_that_never_ends_is_killed_at_the_limit",
+            a_program_that_never_ends_is_killed_at_the_limit,
+        ),
+        plain(
+            "ir_that_does_not_compile_carries_what_clang_said",
+            ir_that_does_not_compile_carries_what_clang_said,
+        ),
+        plain(
+            "a_c_file_on_the_command_line_is_compiled_and_linked",
+            a_c_file_on_the_command_line_is_compiled_and_linked,
+        ),
+        plain(
+            "the_other_first_target_takes_the_same_ir_as_an_object",
+            the_other_first_target_takes_the_same_ir_as_an_object,
+        ),
+    ];
+    let cases: [(&str, OnProgram); 2] = [
+        (
+            "a_transcript_is_the_shape_of_every_expected_file",
+            a_transcript_is_the_shape_of_the_expected_file,
+        ),
+        (
+            "every_program_is_on_the_list_that_fits_it",
+            is_on_the_list_that_fits_it,
+        ),
+    ];
+    for (test, check) in cases {
+        for path in every_program() {
+            let name = format!("{test}::{}", name_of(&path));
+            trials.push(Trial::test(name, move || {
+                check(&path);
+                Ok(())
+            }));
+        }
+    }
+    libtest_mimic::run(&arguments, trials).exit();
 }

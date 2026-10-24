@@ -1,0 +1,4 @@
+# A test that runs past a minute is named SLOW, and runs to its end: no test
+# is cut short or skipped.
+[profile.default]
+slow-timeout = { period = "60s" }

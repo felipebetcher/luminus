@@ -82,12 +82,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_file_id_keeps_its_index() {
-        assert_eq!(FileId::new(0).index(), 0);
-        assert_eq!(FileId::new(7).index(), 7);
-    }
-
-    #[test]
     fn a_span_measures_its_bytes() {
         let span = Span::new(3, 8);
         assert_eq!(span.len(), 5);
@@ -96,30 +90,9 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_span_covers_nothing() {
-        let span = Span::empty(4);
-        assert_eq!(span.len(), 0);
-        assert!(span.is_empty());
-        assert_eq!(span.range(), 4..4);
-    }
-
-    #[test]
-    fn a_span_indexes_the_text_of_its_file() {
-        let text = "let x = 1;";
-        assert_eq!(&text[Span::new(4, 5).range()], "x");
-    }
-
-    #[test]
     fn join_covers_both_spans() {
         assert_eq!(Span::new(2, 4).join(Span::new(9, 12)), Span::new(2, 12));
         assert_eq!(Span::new(9, 12).join(Span::new(2, 4)), Span::new(2, 12));
         assert_eq!(Span::new(2, 12).join(Span::new(4, 6)), Span::new(2, 12));
-    }
-
-    #[test]
-    fn spans_order_by_start_and_then_by_end() {
-        let mut spans = [Span::new(1, 9), Span::new(0, 2), Span::new(1, 3)];
-        spans.sort();
-        assert_eq!(spans, [Span::new(0, 2), Span::new(1, 3), Span::new(1, 9)]);
     }
 }

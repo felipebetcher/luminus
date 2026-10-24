@@ -1,8 +1,0 @@
-error[LUS4003]: a runtime match on an erased value
-  --> compiler/tests/check/fail/a_runtime_match_on_a_record_with_a_runtime_field/main.lus:11:5
-   |
-11 |     match w {   //~ ERROR LUS4003
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = value: w
-   = type: Wrap
-1 error
