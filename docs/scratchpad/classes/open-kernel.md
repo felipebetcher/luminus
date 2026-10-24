@@ -180,7 +180,16 @@ Checked on the trunk at b2ff3e52.
   their entry's kind (a wrong kind would read `None`). `Known` is the
   table of the signature, no pass of the core. Nothing to fix.
 
+- **lang.md 2.10**, a call that is a term and is given values is in hand
+  (layout's text, 5f192adb, from backend's FOUND on `counted_of`):
+  53971074, `cells::given_values`. The walk to a name stops at a call of a
+  global that runs, whose result is declared at `1` or `*` (read over the
+  callee's own binders, so `absurd` at an array type is out), and whose
+  arguments for binders held in the program are in hand or of an integer
+  type. Tests in `tests/in_hand.rs`. The source case lands with data's
+  `filled.rs` side, carried by layout.
+
 ## To resume
 
-Branch `classes-k16wfw` on the trunk 56f8477b, which carries the 2.6
-change. Nothing of the kernel is open.
+Branch `classes-k16wfw` on 53971074: the trunk 2777be5f and layout's
+5f192adb. Sent to layout to land with the core side of 2.10.
