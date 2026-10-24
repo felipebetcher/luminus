@@ -247,6 +247,11 @@ of a whole program is pinned by a `tests/holes/ok` case.
   merged after; externs of `std/` unchanged at both. Item 5 waits on elab's
   4eac535f; fa156de6 and db3d4923 are on the trunk.
 
+- **Trunk 9d1ae3db** (LUS6011, a code address crosses to C): nothing in
+  the model moves. `threads.spawn` and `join` are instructions of the
+  table, lowered per state over `pthread_create` (lang.md 5), which
+  LUS6011 exempts, and `spawn_spec` reads that lowering; no other extern
+  the model proves takes or gives a function that runs. Externs unchanged.
 - **Trunk 2777be5f** (a held array copied into a record field): 200 of 200
   seeds; externs unchanged.
 - **Trunk c57b5711** (backend's fill of held values): 200 of 200 seeds;
