@@ -1,0 +1,419 @@
+// slots.lus
+// A table of slots, who holds each, and a setting that every holder knows.
+//
+// The state of a Law (lang.md 4.9) has two fields. `owners` is a map from a
+// slot to what its holder keeps there, a VariableMap: the holder of a slot is
+// the only one that reads it and changes it. `setting` is a value agreed on:
+// it is set once, and every holder of a copy holds the same value.
+//
+// The capacity of the table is no field: it is a parameter of `slots`, the
+// function that makes the Law. The invariant says that every slot held is
+// below it, and a Token names its Law, so whoever holds a slot knows that its
+// index is in bounds. `read` takes the token and reads the array at that index
+// with no check.
+//
+// A copy of the setting joins itself to itself, so `duplicate` cuts it in two,
+// and two holders of copies hold one value (`agreed`). The holder of the slot
+// changes what it keeps there by a step of the Law.
+//
+// Nothing of the ghost state runs. The program exits with what `read` loads,
+// 7.
+
+ghost = std.ghost;
+(Name, Variable, Agreed, Admits, Key, Joins, Token, VariableMap) = std.ghost;
+(Ref, Access) = std.memory;
+(Host, exit) = std.effects;
+
+// ---- The state -------------------------------------------------------------
+
+// A slot is a u64, a key of the map by its value.
+keys: Key(u64) = ghost.integer_key();
+
+// Two holders of one slot clash.
+owned: Joins(Variable(u64)) = ghost.variable_joins();
+
+// Whether two settings are one: the comparison of two u64.
+same = 0 function (a: u64, b: u64) -> Dec(Eq(a, b)) {
+    eq(a, b)
+};
+
+Table = 0 type {
+    Table(owners: VariableMap(u64, u64), setting: Agreed(u64)),
+};
+
+table_join = function (a: Table, b: Table) -> Table {
+    .Table(ghost.map_join(owned, a.owners, b.owners), ghost.agreed_join(same, a.setting, b.setting))
+};
+
+table_assoc = function (a: Table, b: Table, c: Table)
+    -> Eq(table_join(table_join(a, b), c), table_join(a, table_join(b, c))) {
+    owners_same = ghost.map_assoc(owned, a.owners, b.owners, c.owners);
+    setting_same = ghost.agreed_assoc(same, a.setting, b.setting, c.setting);
+    _
+};
+
+table_comm = function (a: Table, b: Table) -> Eq(table_join(a, b), table_join(b, a)) {
+    owners_same = ghost.map_comm(owned, a.owners, b.owners);
+    setting_same = ghost.agreed_comm(same, a.setting, b.setting);
+    _
+};
+
+table_unit = function (a: Table) -> Eq(table_join(.Table(.Nothing, .Free), a), a) {
+    match a {
+        .Table(_, _) { .Refl }
+    }
+};
+
+// The piece of the holder of `slot`, which keeps `value` there.
+owns = function (slot: u64, value: u64) -> Table {
+    .Table(ghost.map_singleton(keys, slot, .Held(value)), .Free)
+};
+
+// A copy of the setting.
+setting = function (value: u64) -> Table {
+    .Table(.Nothing, .Known(value))
+};
+
+// ---- The invariant ---------------------------------------------------------
+
+// What the whole state has at a slot: nothing, or one holder and the slot is
+// below the capacity. Two holders clash.
+Fine = function (capacity: Nat, slot: u64, entry: Option(Variable(u64))) -> 0 Type {
+    match entry {
+        .None { Unit }
+        .Some(value = held) {
+            match held {
+                .Free { Unit }
+                .Held(_) { Lt(nat(slot), capacity) }
+                .Clash { Empty }
+            }
+        }
+    }
+};
+
+// Two copies of the setting do not clash.
+Settled = function (value: Agreed(u64)) -> 0 Type {
+    match value {
+        .Free { Unit }
+        .Known(_) { Unit }
+        .Clash { Empty }
+    }
+};
+
+Sound = 0 type (capacity: Nat, state: Table) {
+    Sound(
+        slots: function (slot: u64)
+            -> Fine(capacity, slot, ghost.map_lookup(keys, state.owners, slot)),
+        settled: Settled(state.setting),
+    ),
+};
+
+// The one transition: the holder of a slot changes what it keeps there.
+Moves = 0 type (from: Table, to: Table) {
+    Write(slot: u64, old: u64, new: u64): Self(owns(slot, old), owns(slot, new)),
+};
+
+// The slots of a piece of one slot, beside those of the rest.
+with_slot = function (slot: u64, value: Variable(u64), rest: VariableMap(u64, u64))
+    -> VariableMap(u64, u64) {
+    ghost.map_join(owned, ghost.map_singleton(keys, slot, value), rest)
+};
+
+// What they have at that slot, and at another.
+here = function (slot: u64, value: Variable(u64), rest: VariableMap(u64, u64)) -> Eq(
+    ghost.map_lookup(keys, with_slot(slot, value, rest), slot),
+    ghost.option_join(owned, .Some(value), ghost.map_lookup(keys, rest, slot)),
+) {
+    joined = ghost.map_lookup_join(owned, keys, ghost.map_singleton(keys, slot, value), rest, slot);
+    alone = ghost.map_lookup_singleton(keys, slot, value = value);
+    entry = ghost.map_lookup(keys, rest, slot);
+    trans(joined, cong(function (e) { ghost.option_join(owned, e, entry) }, alone))
+};
+
+there = function (
+    slot: u64,
+    other: u64,
+    value: Variable(u64),
+    rest: VariableMap(u64, u64),
+    differ: Not(Eq(slot, other)),
+) -> Eq(
+    ghost.map_lookup(keys, with_slot(slot, value, rest), other),
+    ghost.map_lookup(keys, rest, other),
+) {
+    alone = ghost.map_singleton(keys, slot, value);
+    joined = ghost.map_lookup_join(owned, keys, alone, rest, other);
+    none = ghost.map_lookup_other(keys, slot, other, value, differ);
+    entry = ghost.map_lookup(keys, rest, other);
+    trans(joined, cong(function (e) { ghost.option_join(owned, e, entry) }, none))
+};
+
+// A slot held beside what the rest has there is below the capacity.
+held_below = function (
+    capacity: Nat,
+    slot: u64,
+    value: u64,
+    entry: Option(Variable(u64)),
+    fine: Fine(capacity, slot, ghost.option_join(owned, .Some(value = .Held(value)), entry)),
+) -> Lt(nat(slot), capacity) {
+    match entry {
+        .None { fine }
+        .Some(value = held) {
+            match held {
+                .Free { fine }
+                .Held(_) { match fine { } }
+                .Clash { match fine { } }
+            }
+        }
+    }
+};
+
+// A new value fits there as the old one did.
+rewrite = function (
+    capacity: Nat,
+    slot: u64,
+    old: u64,
+    new: u64,
+    entry: Option(Variable(u64)),
+    fine: Fine(capacity, slot, ghost.option_join(owned, .Some(value = .Held(old)), entry)),
+) -> Fine(capacity, slot, ghost.option_join(owned, .Some(value = .Held(new)), entry)) {
+    match entry {
+        .None { fine }
+        .Some(value = held) {
+            match held {
+                .Free { fine }
+                .Held(_) { match fine { } }
+                .Clash { match fine { } }
+            }
+        }
+    }
+};
+
+// A write keeps every slot fine: the slot written is held as before, and
+// every other slot is as it was.
+moved = function (
+    capacity: Nat,
+    slot: u64,
+    old: u64,
+    new: u64,
+    rest: VariableMap(u64, u64),
+    at: u64,
+    before: Fine(capacity, at, ghost.map_lookup(keys, with_slot(slot, .Held(old), rest), at)),
+) -> Fine(capacity, at, ghost.map_lookup(keys, with_slot(slot, .Held(new), rest), at)) {
+    match same(a = at, b = slot) {
+        .Yes(proof = one) {
+            match one {
+                .Refl {
+                    entry = ghost.map_lookup(keys, rest, slot);
+                    then = cast(
+                        value = before,
+                        Family = function (e) { Fine(capacity, slot, e) },
+                        eq = here(slot, .Held(old), rest),
+                    );
+                    now = rewrite(capacity, slot, old, new, entry, then);
+                    cast(
+                        value = now,
+                        Family = function (e) { Fine(capacity, slot, e) },
+                        eq = sym(here(slot, .Held(new), rest)),
+                    )
+                }
+            }
+        }
+        .No(refutation = differ) {
+            then = cast(
+                value = before,
+                Family = function (e) { Fine(capacity, at, e) },
+                eq = there(slot, at, .Held(old), rest, _),
+            );
+            cast(
+                value = then,
+                Family = function (e) { Fine(capacity, at, e) },
+                eq = sym(there(slot, at, .Held(new), rest, _)),
+            )
+        }
+    }
+};
+
+keeps = function (
+    capacity: Nat,
+    from: Table,
+    to: Table,
+    rest: Table,
+    step: Moves(from, to),
+    inv: Sound(capacity, table_join(from, rest)),
+) -> Sound(capacity, table_join(to, rest)) {
+    match step {
+        .Write(slot, old, new) {
+            match rest {
+                .Table(others, value) {
+                    .Sound(slots, settled) = inv;
+                    .Sound(
+                        function (at) { moved(capacity, slot, old, new, others, at, slots(at)) },
+                        settled,
+                    )
+                }
+            }
+        }
+    }
+};
+
+// The Law of a table of `capacity` slots. Every Token of it names `capacity`.
+slots = function (capacity: Nat) -> ghost.Law(Table) {
+    .Law(
+        table_join,
+        .Table(.Nothing, .Free),
+        function (state) { Sound(capacity, state) },
+        Moves,
+        _,
+        table_assoc,
+        table_comm,
+        table_unit,
+        function (from, to, rest, step, inv) { keeps(rest, step, inv) },
+    )
+};
+
+// ---- What a holder knows ---------------------------------------------------
+
+// The holder of a slot knows that it is below the capacity: some rest
+// completes its piece to a sound state, and two holders of the slot would
+// clash there.
+below = function (
+    capacity: Nat,
+    slot: u64,
+    value: u64,
+    admitted: Admits(slots(capacity), owns(slot, value)),
+) -> Lt(nat(slot), capacity) {
+    .Admits(rest, holds) = admitted;
+    match rest {
+        .Table(others, _) {
+            .Sound(fine, _) = holds;
+            entry = ghost.map_lookup(keys, others, slot);
+            at = cast(
+                value = fine(slot),
+                Family = function (e) { Fine(capacity, slot, e) },
+                eq = here(slot, .Held(value), others),
+            );
+            held_below(capacity, slot, value, entry, at)
+        }
+    }
+};
+
+// Two holders of the setting hold the same value: two values that differ
+// clash, and no sound state has a clash.
+agreed = function (
+    capacity: Nat,
+    x: u64,
+    y: u64,
+    admitted: Admits(slots(capacity), table_join(setting(x), setting(y))),
+) -> Eq(x, y) {
+    .Admits(rest, holds) = admitted;
+    match rest {
+        .Table(_, value) {
+            .Sound(_, settled) = holds;
+            match same(a = x, b = y) {
+                .Yes(proof = one) { one }
+                .No(refutation = differ) {
+                    clash = ghost.agreed_clash(same, x, y, differ);
+                    none: Settled(.Clash) = cast(
+                        value = settled,
+                        Family = function (v) { Settled(ghost.agreed_join(same, v, value)) },
+                        eq = clash,
+                    );
+                    match none { }
+                }
+            }
+        }
+    }
+};
+
+// A copy of the setting joins itself to itself, so its holder cuts it in two.
+setting_twice = function (value: u64)
+    -> Eq(table_join(setting(value), setting(value)), setting(value)) {
+    known = ghost.agreed_twice(same, a = .Known(value));
+    _
+};
+
+// A key is read in binary, so a lookup at a closed key computes in as many
+// steps as the key has bits. The number of an address is near 2^47; here the
+// key is 2^40 + 5, and the checker computes both lookups.
+far: VariableMap(u64, u64) = ghost.map_singleton(keys, 1099511627781, .Held(30));
+
+far_here: Eq(ghost.map_lookup(keys, far, 1099511627781), .Some(value = .Held(30))) = .Refl;
+
+far_next: Eq(ghost.map_lookup(keys, far, 1099511627782), .None) = .Refl;
+
+// ---- The program -----------------------------------------------------------
+
+// The table starts with slot 2 held, keeping 30, and the setting 7.
+start_owners: VariableMap(u64, u64) = ghost.map_singleton(keys, 2, .Held(30));
+
+fresh = function (slot: u64) -> Fine(4, slot, ghost.map_lookup(keys, start_owners, slot)) {
+    held: Variable(u64) = .Held(30);
+    match same(a = slot, b = 2) {
+        .Yes(proof = one) {
+            two: u64 = 2;
+            inside: Lt(nat(two), 4) = _;
+            alone = ghost.map_lookup_singleton(keys, two, value = held);
+            at_two = cast(
+                value = inside,
+                Family = function (e) { Fine(4, two, e) },
+                eq = sym(alone),
+            );
+            cast(
+                value = at_two,
+                Family = function (k) { Fine(4, k, ghost.map_lookup(keys, start_owners, k)) },
+                eq = sym(one),
+            )
+        }
+        .No(refutation = differ) {
+            none = ghost.map_lookup_other(keys, 2, slot, held, _);
+            cast(value = .Unit, Family = function (e) { Fine(4, slot, e) }, eq = sym(none))
+        }
+    }
+};
+
+// Reads the slot that `token` holds. The token says that the slot is below 4,
+// so the read is one load, with no check.
+read = function (
+    name: Name,
+    slot: u64,
+    value: 0 u64,
+    token: Token(slots(4), name, owns(slot, value)),
+    at: Ref(Array(u64, 4)),
+    items: List(u64),
+    long: Eq(length(items), 4),
+    access: Access(at, items),
+) -> (got: u64, token: Token(slots(4), name, owns(slot, value)), access) {
+    (own = held, fact = admitted) = ghost.valid(own = token);
+    inside = below(4, slot, value, admitted);
+    got = at[slot];
+    (got, token = held)
+};
+
+main = function (host: Host) -> (host) {
+    cells: Array(u64, 4) = [5, 6, 7, 8];
+    (name = table, token = whole) = ghost.start(
+        law = slots(4),
+        state = .Table(start_owners, .Known(7)),
+        holds = .Sound(fresh, .Unit),
+    );
+    // The slot goes to one holder, the setting to another, which copies it.
+    (left = mine, right = shared) = ghost.cut(
+        algebra = ghost.algebra(slots(4)),
+        a = owns(2, 30),
+        b = setting(7),
+        own = whole,
+    );
+    (token = kept, copy = given) = ghost.duplicate(
+        law = slots(4),
+        piece = setting(7),
+        twice = setting_twice(7),
+        token = shared,
+    );
+    (got, token = slot) = read(slot = 2, at = cells.ref, token = mine);
+    // The holder of the slot changes what it keeps there.
+    (token = written) = ghost.step(law = slots(4), by = .Write(2, 30, 31), token = slot);
+    ghost.forget(own = written);
+    ghost.forget(own = kept);
+    ghost.forget(own = given);
+    exit(status = got);
+};

@@ -1,7 +1,8 @@
-variant Option_i64_i64_ptr { None; Some(i64, i64, ptr); }
+variant Option_i64_i64_ptr { None; Some(Vec); }
 variant niche Option_ptr { None; Some(ptr); }
 variant ptr_test { equal; differ; }
 variant u64_checked { value(i64); overflow; }
+layout Vec = struct { i64, i64, ptr }
 symbol puts(const ptr) -> int
 symbol malloc(i64) -> ptr
 symbol free(ptr)

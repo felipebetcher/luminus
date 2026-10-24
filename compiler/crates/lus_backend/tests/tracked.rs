@@ -3,7 +3,8 @@
 //! an argument and a result held `tracked` are erased as one held at `0` is,
 //! a tracked function has no symbol and no body, a type that needs a tag
 //! keeps it in the program and has none held `tracked`, and a binding of a
-//! call that is no term is one call.
+//! call that is no term is one call. A type that needs no tag has none in
+//! the program either: a value of it is held whole, as its bytes.
 //!
 //! The programs are written in the core with no library under them: `u64`,
 //! as `machine.lus` defines it, a token and `Option` are declared here, so
@@ -716,6 +717,100 @@ fn a_match_on_a_value_held_tracked_reads_no_tag() {
         assert!(ops_of(take).is_empty(), "{:?}", ops_of(take));
         assert!(program.variants.is_empty(), "{:?}", program.variants);
         assert_eq!(ran(&program, "hand_dtake", &[5]), words(&[5]));
+    });
+}
+
+#[test]
+fn a_value_of_a_type_that_needs_no_tag_is_held_whole_and_reads_no_tag() {
+    with_big_stack(|| {
+        let mut hand = Hand::new();
+        // Nat = type { zero, succ(pred: Nat) }
+        let nat = hand.b.declare_type("Nat", &[], &[]);
+        let nat_ty = hand.b.type_con(nat);
+        let zero = hand.b.declare_ctor(nat, "zero", &[], &[]);
+        let pred = hand.binder("pred", nat_ty);
+        let succ = hand.b.declare_ctor(nat, "succ", &[pred], &[]);
+        // Pick = type (n: Nat) {
+        //     Wide(low: u64, high: u64): Pick(zero),
+        //     Narrow(small: u64): Pick(succ(zero)),
+        // }
+        // The two result types never unify, so a `Pick` needs no tag
+        // (`lang.md` 3.3) and is held whole (`lang.md` 5).
+        let n = hand.b.erased("n", nat_ty);
+        let pick = hand.b.declare_type("Pick", &[], &[n]);
+        let low = hand.of_word("low");
+        let high = hand.of_word("high");
+        let at_zero = hand.b.ctor(zero);
+        hand.b.declare_ctor(pick, "Wide", &[low, high], &[at_zero]);
+        let small = hand.of_word("small");
+        let head = hand.b.ctor(succ);
+        let none = hand.b.ctor(zero);
+        let at_one = hand.b.app(head, &[none]);
+        let narrow = hand.b.declare_ctor(pick, "Narrow", &[small], &[at_one]);
+        let pick_at_one = |hand: &mut Hand| {
+            let head = hand.b.ctor(succ);
+            let none = hand.b.ctor(zero);
+            let one = hand.b.app(head, &[none]);
+            let former = hand.b.type_con(pick);
+            hand.b.app(former, &[one])
+        };
+        // made = function (x: u64) -> Pick(succ(zero)) { .Narrow(small = x) }
+        let x = hand.of_word("x");
+        let result = pick_at_one(&mut hand);
+        let head = hand.b.ctor(narrow);
+        let given = hand.b.var(0);
+        let body = hand.b.app(head, &[given]);
+        let made = hand.function("made", &[x], result, body);
+        // taken = function (picked: Pick(succ(zero))) -> u64 {
+        //     match picked { .Narrow(small) { small } }
+        // }
+        let ty = pick_at_one(&mut hand);
+        let picked = hand.binder("picked", ty);
+        let result = hand.word();
+        let scrutinee = hand.b.var(0);
+        let small = hand.b.var(0);
+        let body = hand.b.match_on(scrutinee, pick, result, &[(narrow, small)]);
+        let taken = hand.function("taken", &[picked], result, body);
+        // round = function (x: u64) -> u64 { taken(picked = made(x)) }
+        let x = hand.of_word("x");
+        let result = hand.word();
+        let given = hand.b.var(0);
+        let value = hand.call(made, &[given]);
+        let body = hand.call(taken, &[value]);
+        let round = hand.function("round", &[x], result, body);
+
+        let program = hand.lower(&[round]);
+        // Its place in memory is a variant with no tag, and none is made
+        // for a tag.
+        let names: Vec<(&str, bool)> = program
+            .variants
+            .iter()
+            .map(|def| (def.name.as_str(), def.untagged))
+            .collect();
+        assert_eq!(names, vec![("Pick_held", true)]);
+        // Its value is the address of its block, given back in the caller's
+        // slot, and the constructor is its field at offset 0.
+        let made = function(&program, "hand_dmade");
+        assert_eq!(param_types(made), vec![Ty::I64, Ty::Ptr]);
+        assert!(made.results.is_empty(), "{:?}", made.results);
+        assert!(
+            ops_of(made).iter().all(|op| !matches!(op, Op::Make { .. })),
+            "{:?}",
+            ops_of(made)
+        );
+        // The `match` loads the field where it lies and tests nothing.
+        let taken = function(&program, "hand_dtaken");
+        assert_eq!(param_types(taken), vec![Ty::Ptr]);
+        assert_eq!(taken.blocks.len(), 1);
+        let loads: Vec<Ty> = ops_of(taken)
+            .iter()
+            .filter_map(|op| match op {
+                Op::Load { ty, .. } => Some(*ty),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(loads, vec![Ty::I64]);
+        assert_eq!(ran(&program, "hand_dround", &[5]), words(&[5]));
     });
 }
 

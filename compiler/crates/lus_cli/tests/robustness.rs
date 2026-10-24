@@ -1,4 +1,4 @@
-//! The two robustness tests of 7.3.
+//! The two robustness tests of the parser.
 //!
 //! The first cuts every file of the repository at every token boundary and
 //! parses each prefix. The second parses 2,000 texts of tokens drawn from a

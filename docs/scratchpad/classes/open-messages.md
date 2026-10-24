@@ -169,3 +169,37 @@ Merged the trunk 8a16afba and layout's classes-atkt1t-tfmz4j-wx2kn0 at
     `moves.rs`, `tokens.rs` and `memory.rs` until layout feeds it.
   - M7, `Builtins` as a lookup by `Known`: mine, when data sends "quiet"
     (after its candidate of the three rules and the one-word layout).
+
+From loops: an operator in a statement of a block in an erased value was
+LUS2016, though the block has statements of its own, erased with it.
+8716d9f7: `InFront::Operator` records whether the statement it was bound
+in front of is erased, and LUS2016 stands only where that statement runs
+or where none stands (a type, an erased argument, `p: 0 u64 = a ^ b;`);
+lang.md 2.12 and its LUS2016 row, rationale 2.12. It takes effect with
+loops' 24715ad9, where a hoist point inside an erased position binds:
+checked on a scratch tree with both, `p: 0 u64 = { z: u64 = a ^ b; z ^ 1 }`
+and a block in a type pass, `p: 0 u64 = a ^ b;` and `g(m = a, n = a ^ b)`
+stay LUS2016. Both are on the trunk since 978bff1e; the merge needed the
+import of `Position` in `hoist.rs` back, and the tests of the accepted case
+are in `elab_operators.rs` (e3ea6b3c).
+
+## compiler.md, the sections of this session (2026-10-24)
+
+eb782043, against the trunk cbda8dc4: §3.1 parsing, §3.2 modules and
+names, §5 errors (the diagnostic, where each kind is made, the order of a
+run, each LUS9xxx as raised today), the §6 rows of the parser and of the
+size of a file, and the §7 rows of `lus_syntax` and `lus_diag`. With it,
+two test headers of `lus_cli` that cited old section numbers, and a note
+of `lus_diag` that spoke of an `import`. Sent to elab: three §6 rows of
+`lus_elab` that the code no longer matches (hypotheses 128 and field depth
+3 give LUS9002 when a goal is not proved, and the 64 moves give LUS9002).
+
+71813cfa, against the trunk 978bff1e: §1 (libtest-mimic as the third
+crate from outside, the table of 364 names in `lus_core::library`, the
+checker of certificates in `lus_core::arith::certificate` and the kernel's
+own, the one clock of the command), §2 (each row checked against its
+Cargo.toml and the modules its `lib.rs` declares; the feature `testing` of
+lus_elab; `children` and `Known` among what the kernel shares), §8 (where
+each reference is used; Okasaki, Pratt and Tarjan added). The comment of
+the workspace Cargo.toml no longer names a milestone.
+

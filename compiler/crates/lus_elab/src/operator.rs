@@ -28,18 +28,22 @@ use crate::error::{Elab, ElabError};
 /// Why an operator cannot be used: there is no statement to hoist it in front
 /// of (`lang.md` 2.12).
 const NO_STATEMENT: &str =
-    "in a type or an erased argument, where there is no statement to put it in front of";
+    "in an erased position, with no statement of its own to put it in front of";
 
 /// `a + b` and the other operators of `lang.md` 2.12. Its value is the
 /// local that `hoist::point` bound in front of the statement.
 pub fn binary(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(TermId, Value)> {
-    // A type and an erased argument have no statement in them, so the hoist
-    // point around them binds nothing and the operator is an error where it
-    // is written.
-    if ctx.position() == Position::Erased {
-        return Err(no_statement(ctx.expr_loc(expr)));
-    }
-    let Some(InFront::Operator(level)) = ctx.in_front(expr) else {
+    // An operator in an erased position is bound in front of a statement of
+    // that position, a statement of a block there, which is erased too. One
+    // bound in front of a statement that runs would run, and a type or an
+    // erased argument holds no statement of its own.
+    let erased = ctx.position() == Position::Erased;
+    let level = match ctx.in_front(expr) {
+        Some(InFront::Operator(level, bound_erased)) if bound_erased || !erased => Some(level),
+        _ if erased => return Err(no_statement(ctx.expr_loc(expr))),
+        _ => None,
+    };
+    let Some(level) = level else {
         // `m/n` of two literals is bound by no hoist point: it may be a
         // literal of `Part` (`lang.md` 2.11). Here it is an integer of the
         // type the place asks for.

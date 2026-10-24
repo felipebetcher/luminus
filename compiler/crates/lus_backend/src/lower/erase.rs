@@ -84,8 +84,8 @@ impl Presence {
 /// section 5).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum MatchKind {
-    /// A jump on the tag: the scrutinee's type has two constructors or more
-    /// and a size.
+    /// A jump on the tag: the scrutinee's type has two constructors or more,
+    /// a size and a tag.
     Switch,
     /// No instruction: the type has one constructor, or is a tuple type, or
     /// the match has one branch on a value of no size. The branch is lowered
@@ -93,9 +93,11 @@ pub enum MatchKind {
     OneBranch,
     /// No constructor fits: the block ends in `Unreachable`.
     Refuted,
-    /// A value of no size whose type has several constructors, of which
+    /// A value with no tag to read, of no size, held `tracked` or of a type
+    /// that needs no tag, whose type has several constructors, of which
     /// exactly this one unifies with the scrutinee's type at this instance.
-    /// Its branch, or the catch-all, is lowered and nothing is read.
+    /// Its branch, or the catch-all, is lowered and no tag is read: the
+    /// fields of a value in the program are read from its block.
     OneOf(CtorId),
 }
 
@@ -918,14 +920,14 @@ fn held_by_type(
 /// in the scope (`lang.md` 1.3 rule 5 and section 5).
 ///
 /// A match with no branch is `Refuted`. A tuple, or a type of one
-/// constructor, is `OneBranch`. A type of several constructors with a size is
-/// `Switch`, when the scrutinee is in the program: a value held `tracked`
-/// has no tag, whatever its type (`lang.md` 2.4). With no size, or no tag,
-/// index unification says which constructor fits
-/// the scrutinee's type: exactly one must, and that is `OneOf`. Any other
-/// answer is an error of the compiler, since the checker let the match stand
-/// only on that condition, except for a match of one arm, which is lowered as
-/// `OneBranch` whatever the answer.
+/// constructor, is `OneBranch`. A type of several constructors with a size
+/// that needs a tag is `Switch`, when the scrutinee is in the program: a
+/// value held `tracked` has no tag, whatever its type (`lang.md` 2.4). With
+/// no size, or no tag, index unification says which constructor fits the
+/// scrutinee's type: exactly one must, and that is `OneOf`. Any other answer
+/// is an error of the compiler, since the checker let the match stand only on
+/// that condition, except for a match of one arm on a value with nothing to
+/// read, which is lowered as `OneBranch` whatever the answer.
 pub fn match_kind(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -971,8 +973,17 @@ pub fn match_kind(
     let sized = !no_size(cx, levels, depth, &forced, &[], &[])
         .map_err(fail)?
         .is_yes();
-    if !tracked && !erased && sized {
-        return Ok(MatchKind::Switch);
+    // A value in the program of a type that needs no tag has bytes that
+    // tell no constructor, so it is taken apart where its indices leave one
+    // (`lang.md` 1.3 rule 5): its fields are read from its block. The tag is
+    // judged as the layout judges it (`leaves.rs`).
+    let in_program = !tracked && !erased && sized;
+    if in_program {
+        let lookup = |_: Lvl| None;
+        let seen = class::Locals::Lookup(depth, &lookup);
+        if class::needs_tag(cx, seen, id, &args).map_err(fail)? {
+            return Ok(MatchKind::Switch);
+        }
     }
     let arity = cx.store().telescope_len(params_id) as usize;
     let params = args
@@ -989,8 +1000,10 @@ pub fn match_kind(
     let ctor = match fitting.as_slice() {
         [ctor] => *ctor,
         // One arm is lowered as it stands whatever unification says: it is
-        // the branch of rule 5 and binds nothing that exists.
-        _ if arms == 1 => return Ok(MatchKind::OneBranch),
+        // the branch of rule 5 and binds nothing that exists. A value in the
+        // program binds fields read from its block, which only the one
+        // constructor that fits says where they lie.
+        _ if arms == 1 && !in_program => return Ok(MatchKind::OneBranch),
         [] => {
             return Err(internal(
                 origin,

@@ -1,0 +1,8 @@
+// The value of a binding written `0` is erased, and nothing there runs: a
+// write there to a local bound outside it would change the program by code
+// that does not run (lang.md 2.7).
+pub f = function (a: u64, b: u64) -> u64 {
+    x: u64 = a;
+    p: 0 u64 = { mut x = b; x };   //~ ERROR LUS4030
+    x
+};

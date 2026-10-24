@@ -1895,6 +1895,11 @@ impl<'a> Machine<'a> {
                     .program
                     .variant(id)
                     .ok_or_else(|| broken("a `load` of a variant the program lacks"))?;
+                // No byte of a variant with no tag tells its constructor, so
+                // no value of the program is one (`lang.md` 5).
+                if def.untagged {
+                    return Err(broken("a `load` of a variant with no tag"));
+                }
                 // The whole variant is checked, as the emitter may read every
                 // byte of it whatever the tag says.
                 self.memory.read(address, layout.size)?;
@@ -1980,8 +1985,10 @@ impl<'a> Machine<'a> {
                     .offsets
                     .clone();
                 self.memory.range(address, size, true)?;
-                self.memory
-                    .write_word(address.wrapping_add(tag_offset), u64::from(*ctor))?;
+                if !layout.untagged {
+                    self.memory
+                        .write_word(address.wrapping_add(tag_offset), u64::from(*ctor))?;
+                }
                 if offsets.len() != fields.len() {
                     return Err(broken("a variant value with the wrong number of fields"));
                 }

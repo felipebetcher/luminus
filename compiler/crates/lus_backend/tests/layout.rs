@@ -947,3 +947,105 @@ data d1: [ptr; 6] = {
         );
     }
 }
+
+#[test]
+fn a_variant_with_no_tag_is_its_largest_constructor_at_offset_zero() {
+    // `lang.md` 5: each constructor's fields are a struct at offset 0, the
+    // size is the largest of theirs, rounded up to the largest alignment.
+    let program = read(
+        "variant untagged Pick { wide(i64, i64); narrow(i32); }
+variant untagged Odd { bytes(i8, i8, i8); half(i16); }
+data d0: Pick = { Pick.narrow(i32 7) }
+data d1: Pick = { Pick.wide(3, 4) }
+",
+    );
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let found = layouts(&program, target);
+        let pick = variant_layout(&program, &found, "Pick");
+        assert!(pick.untagged);
+        assert_eq!(pick.niche, None);
+        assert_eq!(pick.payload_offset, 0);
+        assert_eq!(pick.size_align(), SizeAlign::new(16, 8));
+        assert_eq!(
+            pick.ctor(0).map(|wide| wide.offsets.clone()),
+            Some(vec![0, 8])
+        );
+        assert_eq!(
+            pick.ctor(1).map(|narrow| narrow.offsets.clone()),
+            Some(vec![0])
+        );
+        // Three bytes are rounded up to the alignment of the half word.
+        let odd = variant_layout(&program, &found, "Odd");
+        assert_eq!(odd.size_align(), SizeAlign::new(4, 2));
+        // A constant writes the fields of its constructor and no tag.
+        assert_eq!(
+            found.data_scalars(&program, &program.data[0]),
+            Some(vec![(0, Scalar::Int(Ty::I32, 7))])
+        );
+        assert_eq!(
+            found.data_scalars(&program, &program.data[1]),
+            Some(vec![(0, Scalar::Word(3)), (8, Scalar::Word(4))])
+        );
+    }
+}
+
+#[test]
+fn a_constructor_lays_its_fields_out_as_a_struct_of_their_own() {
+    // `lang.md` 5: `wide(Pair, i8)` puts the byte after the whole `Pair`,
+    // padding and all, at 16 and not at 9; an array of pairs keeps the
+    // padding of each; a field at alignment 1 sits right after the one
+    // before it.
+    let program = read(
+        "layout Pair = struct { i64, i8 }
+variant Shape { wide(Pair, i8); narrow(i32); }
+variant untagged Pick { wide(Pair, i8); narrow(i32); }
+variant Rows { rows([Pair; 2], i8); none; }
+variant Loose { packed(i8, unaligned i64); none; }
+data d0: Shape = { Shape.wide(1, i8 2, i8 3) }
+",
+    );
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let found = layouts(&program, target);
+        let shape = variant_layout(&program, &found, "Shape");
+        assert_eq!(shape.payload_offset, 8);
+        assert_eq!(
+            shape.ctor(0).map(|wide| wide.offsets.clone()),
+            Some(vec![0, 8, 16])
+        );
+        assert_eq!(
+            shape.ctor(0).map(StructLayout::size_align),
+            Some(SizeAlign::new(24, 8))
+        );
+        assert_eq!(shape.size_align(), SizeAlign::new(32, 8));
+        let pick = variant_layout(&program, &found, "Pick");
+        assert_eq!(
+            pick.ctor(0).map(|wide| wide.offsets.clone()),
+            Some(vec![0, 8, 16])
+        );
+        assert_eq!(pick.size_align(), SizeAlign::new(24, 8));
+        let rows = variant_layout(&program, &found, "Rows");
+        assert_eq!(
+            rows.ctor(0).map(|row| row.offsets.clone()),
+            Some(vec![0, 8, 16, 24, 32])
+        );
+        let loose = variant_layout(&program, &found, "Loose");
+        assert_eq!(
+            loose.ctor(0).map(|packed| packed.offsets.clone()),
+            Some(vec![0, 1])
+        );
+        assert_eq!(
+            loose.ctor(0).map(StructLayout::size_align),
+            Some(SizeAlign::new(9, 1))
+        );
+        // A constant writes each leaf where its constructor's struct puts it.
+        assert_eq!(
+            found.data_scalars(&program, &program.data[0]),
+            Some(vec![
+                (0, Scalar::Word(0)),
+                (8, Scalar::Word(1)),
+                (16, Scalar::Int(Ty::I8, 2)),
+                (24, Scalar::Int(Ty::I8, 3)),
+            ])
+        );
+    }
+}

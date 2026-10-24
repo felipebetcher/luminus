@@ -152,13 +152,12 @@ pub fn point_of(
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
-    // A type and an erased argument hold no statement, so there is nothing to
-    // hoist in front of and an operator there is an error where it is written
-    // (`lang.md` 2.12). A call of an action there is LUS4021, which the
-    // passes over the core report.
-    if ctx.position() == Position::Erased {
-        return body(ctx);
-    }
+    // A point is a statement, or the last expression of a block, wherever
+    // it stands: one inside a block that is erased binds in front of it as
+    // any does (`lang.md` 2.7). An operator is bound there too, and is the
+    // error of 2.12 only where it stands in an erased position and the
+    // point runs (`operator::binary`). A call of an action in an erased
+    // position is LUS4021, which the passes over the core report.
     let Some(ast) = ctx.ast() else {
         return body(ctx);
     };
@@ -209,7 +208,7 @@ fn once(
     found.retain(|expr| {
         !matches!(
             ctx.in_front(*expr),
-            Some(InFront::Operator(_) | InFront::Part(..) | InFront::Block(..))
+            Some(InFront::Operator(..) | InFront::Part(..) | InFront::Block(..))
         )
     });
     // A name or a call that runs before a block, a `match` or a loop bound
@@ -1011,7 +1010,8 @@ fn one_value(ctx: &mut Ctx, expr: ExprId, result: &Value, value: TermId) -> Elab
     let made = ctx.eval(value)?;
     let name = ctx.no_name();
     let level = ctx.push_defined(None, name, result.clone(), made);
-    ctx.set_in_front(expr, Some(InFront::Operator(level)));
+    let erased = ctx.position() == Position::Erased;
+    ctx.set_in_front(expr, Some(InFront::Operator(level, erased)));
     Ok(How::One)
 }
 
@@ -1103,7 +1103,8 @@ fn tuple_of_value_and_equation(
     let Some(level) = value else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
-    ctx.set_in_front(expr, Some(InFront::Operator(level)));
+    let erased = ctx.position() == Position::Erased;
+    ctx.set_in_front(expr, Some(InFront::Operator(level, erased)));
     // The branch that takes the tuple apart has the hypothesis
     // `Eq(v, (value, equation))` after its fields, as every branch has
     // (`lang.md` 2.6). What it says is in scope by the fields already, so it

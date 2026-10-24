@@ -2479,52 +2479,192 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// The value form of a closed term of an array type, as the lowering
-    /// takes an array: `[a, b]`. The value of an array is the list of its
-    /// elements (`lang.md` 2.10), and it reads back as that list, a `Cons`
-    /// for each element and `Nil`, which is written here as the literal it
-    /// is. A form of any other type is left as it stands.
+    /// The value form of a closed term, as the lowering takes it: every
+    /// array in it a literal, `[a, b]` or `[e; n]`, at any depth of a record,
+    /// a tuple or another array. The value of an array is the list of its
+    /// elements, and a constant unfolds to the list of its full cells, each
+    /// `.Init` of its element (`lang.md` 2.10): either reads back as a
+    /// `Cons` for each element and `Nil`, which is written as the literal it
+    /// is. A list is a type of class `0`, so in a value that runs a list is
+    /// an array. Anything else is written back as it stands.
     fn as_array_literal(
         &mut self,
         term: TermId,
         form: TermId,
         origin: Origin,
     ) -> Result<TermId, LowerError> {
-        let Value::Array(pair) = self.type_here(term, origin)? else {
-            return Ok(form);
-        };
+        let ty = self.type_here(term, origin)?;
+        let value = self.value_here(form, origin)?;
+        Ok(self.literal(&ty, &value, origin, 0)?.unwrap_or(form))
+    }
+
+    /// The value form of the closed value `value` of the type `ty`, or
+    /// `None` where it holds no array to write as a literal.
+    fn literal(
+        &mut self,
+        ty: &Value,
+        value: &Value,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<Option<TermId>, LowerError> {
+        if rec >= MAX_DEPTH {
+            return Err(LowerError::TooDeep { origin });
+        }
+        let next = rec.saturating_add(1);
+        let fail = |error| core_error(origin, error);
+        let depth = self.scope.depth();
+        match force(self.cx, ty.clone()).map_err(fail)? {
+            Value::Array(pair) => self.array_literal(&pair.0, value, origin, next),
+            Value::TypeCon(id, args) => {
+                let Value::Ctor(ctor, values) = force(self.cx, value.clone()).map_err(fail)? else {
+                    return Ok(None);
+                };
+                let decl =
+                    *self.cx.signature().ctor(ctor).ok_or_else(|| {
+                        internal(origin, "a constructor the signature does not hold")
+                    })?;
+                if decl.type_con != id {
+                    return Ok(None);
+                }
+                let arity = values
+                    .len()
+                    .saturating_sub(self.cx.store().telescope_len(decl.fields) as usize);
+                let params = values.get(..arity).unwrap_or(&[]).to_vec();
+                let fields = open_fields_in(
+                    self.cx,
+                    self.levels,
+                    self.scope.locals(),
+                    decl.fields,
+                    Env::empty().extend(args.iter().take(arity).cloned()),
+                )
+                .map_err(fail)?;
+                let mut terms = Vec::with_capacity(values.len());
+                for param in &params {
+                    terms.push(quote(self.cx, depth, param, QuoteMode::Folded).map_err(fail)?);
+                }
+                for (field, held) in fields.iter().zip(values.iter().skip(arity)) {
+                    let term = match self.literal(&field.ty, held, origin, next)? {
+                        Some(term) => term,
+                        None => quote(self.cx, depth, held, QuoteMode::Folded).map_err(fail)?,
+                    };
+                    terms.push(term);
+                }
+                let store = self.cx.store_mut();
+                let head = store.add(Term::Ctor(ctor), origin);
+                if terms.is_empty() {
+                    return Ok(Some(head));
+                }
+                let range = store.add_terms(&terms);
+                Ok(Some(store.add(Term::App(head, range), origin)))
+            }
+            Value::TupleTy(closure, _) => {
+                let Value::Tuple(own, values) = force(self.cx, value.clone()).map_err(fail)? else {
+                    return Ok(None);
+                };
+                let fields = open_fields_in(
+                    self.cx,
+                    self.levels,
+                    self.scope.locals(),
+                    closure.telescope,
+                    closure.env.clone(),
+                )
+                .map_err(fail)?;
+                let mut terms = Vec::with_capacity(values.len());
+                for (field, held) in fields.iter().zip(values.iter()) {
+                    let term = match self.literal(&field.ty, held, origin, next)? {
+                        Some(term) => term,
+                        None => quote(self.cx, depth, held, QuoteMode::Folded).map_err(fail)?,
+                    };
+                    terms.push(term);
+                }
+                let own = own.get(self.cx, 0).map_err(fail)?;
+                let ty = quote(self.cx, depth, &own, QuoteMode::Folded).map_err(fail)?;
+                let store = self.cx.store_mut();
+                let range = store.add_terms(&terms);
+                Ok(Some(store.add(Term::Tuple(ty, range), origin)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The literal of a closed array of elements of the type `elem`: a list
+    /// of its elements or of their full cells, or `[e; n]` as written.
+    fn array_literal(
+        &mut self,
+        elem: &Value,
+        value: &Value,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<Option<TermId>, LowerError> {
+        let fail = |error| core_error(origin, error);
         let builtins = *self.cx.signature().builtins();
-        let (Some(cons), Some(nil)) = (builtins.cons, builtins.nil) else {
-            return Ok(form);
+        let (Some(cons), Some(nil), Some(content), Some(init)) =
+            (builtins.cons, builtins.nil, builtins.content, builtins.init)
+        else {
+            return Ok(None);
         };
-        let is = |store: &lus_core::store::TermStore, head: TermId, ctor| matches!(store.term(head), Some(Term::Ctor(found)) if found == ctor);
-        let mut items = Vec::new();
-        let mut at = form;
-        loop {
-            let store = self.cx.store();
-            let (head, args) = match store.term(at) {
-                Some(Term::App(head, args)) => (head, store.terms(args).to_vec()),
-                Some(Term::Ctor(_)) => (at, Vec::new()),
-                _ => return Ok(form),
+        let depth = self.scope.depth();
+        let elem_term = quote(self.cx, depth, elem, QuoteMode::Folded).map_err(fail)?;
+        // A repeat is read as it is written, before it unfolds, so that
+        // `[e; n]` stays one element and a count (`lang.md` 2.10).
+        let seen = force_at_with(self.cx, value.clone(), 0, Unfolding::No).map_err(fail)?;
+        if let Value::Rigid(Head::Global(id), spine)
+        | Value::Unfold(UnfoldHead::Global(id), spine, _) = &seen
+            && builtins.replicate == Some(*id)
+            && let [lus_core::value::Elim::App(args)] = spine.as_slice()
+            && let [_, count, item] = args.as_ref()
+        {
+            let item = match self.literal(elem, item, origin, rec)? {
+                Some(term) => term,
+                None => quote(self.cx, depth, item, QuoteMode::Folded).map_err(fail)?,
             };
-            if is(store, head, nil) {
-                break;
+            let count = quote(self.cx, depth, count, QuoteMode::Folded).map_err(fail)?;
+            return Ok(Some(
+                self.cx
+                    .store_mut()
+                    .add(Term::Repeat(elem_term, item, count), origin),
+            ));
+        }
+        let mut items = Vec::new();
+        let mut at = value.clone();
+        for _ in 0..MAX_DEPTH {
+            let (ctor, args) = match force(self.cx, at).map_err(fail)? {
+                Value::Ctor(ctor, args) => (ctor, args),
+                _ => return Ok(None),
+            };
+            if ctor == nil {
+                let store = self.cx.store_mut();
+                let items = store.add_terms(&items);
+                return Ok(Some(store.add(Term::List(elem_term, items), origin)));
             }
             // `Cons` takes the type of its elements, the element and the rest.
-            match (is(store, head, cons), args.as_slice()) {
-                (true, [_, item, rest]) => {
-                    items.push(*item);
-                    at = *rest;
-                }
-                _ => return Ok(form),
+            let [of, item, rest] = args.as_ref() else {
+                return Ok(None);
+            };
+            if ctor != cons {
+                return Ok(None);
             }
+            // A full cell is `.Init` of what it holds (`lang.md` 2.10).
+            let cells = matches!(
+                force(self.cx, of.clone()).map_err(fail)?,
+                Value::TypeCon(id, _) if id == content
+            );
+            let item = match (cells, force(self.cx, item.clone()).map_err(fail)?) {
+                (false, _) => item.clone(),
+                (true, Value::Ctor(found, held)) if found == init => match held.as_ref() {
+                    [_, element] => element.clone(),
+                    _ => return Ok(None),
+                },
+                (true, _) => return Ok(None),
+            };
+            let item = match self.literal(elem, &item, origin, rec)? {
+                Some(term) => term,
+                None => quote(self.cx, depth, &item, QuoteMode::Folded).map_err(fail)?,
+            };
+            items.push(item);
+            at = rest.clone();
         }
-        let depth = self.scope.depth();
-        let elem = quote(self.cx, depth, &pair.0, QuoteMode::Folded)
-            .map_err(|error| core_error(origin, error))?;
-        let store = self.cx.store_mut();
-        let items = store.add_terms(&items);
-        Ok(store.add(Term::List(elem, items), origin))
+        Err(LowerError::TooDeep { origin })
     }
 
     /// Whether a term is closed over the keys of the instance: it names a
@@ -3756,11 +3896,11 @@ impl<'a> Lowering<'a> {
     }
 
     /// A type held whole in memory, made of the constructor `number` and the
-    /// leaves of its fields: a new slot with the tag at its start and each
-    /// leaf where the layout puts it, a held array copied in, and its
-    /// address the value (`lang.md` 5). While a constant is written into
-    /// static data, it is the constructor of its variant in memory over
-    /// every leaf.
+    /// leaves of its fields: a new slot with the tag at its start, when the
+    /// type has one, and each leaf where the layout puts it, a held array
+    /// copied in, and its address the value (`lang.md` 5). While a constant
+    /// is written into static data, it is the constructor of its variant in
+    /// memory over every leaf.
     fn held_make(
         &mut self,
         w: &mut Walk<'_>,
@@ -3791,26 +3931,28 @@ impl<'a> Lowering<'a> {
         }
         let slot = w.one(Op::Slot(parts.lay.clone()), origin)?;
         let block = memory::one_of(slot.clone(), origin)?;
-        let tag = memory::one_of(
-            w.one(
-                Op::Make {
-                    variant: parts.tag,
-                    ctor: number,
-                    fields: Vec::new(),
+        if let Some(variant) = parts.tag {
+            let tag = memory::one_of(
+                w.one(
+                    Op::Make {
+                        variant,
+                        ctor: number,
+                        fields: Vec::new(),
+                    },
+                    origin,
+                )?,
+                origin,
+            )?;
+            w.op(
+                Op::Store {
+                    to: block,
+                    value: tag,
+                    volatile: false,
+                    unaligned: parts.loose,
                 },
                 origin,
-            )?,
-            origin,
-        )?;
-        w.op(
-            Op::Store {
-                to: block,
-                value: tag,
-                volatile: false,
-                unaligned: false,
-            },
-            origin,
-        )?;
+            )?;
+        }
         for ((offset, _, held), value) in places.iter().zip(flat) {
             let at = memory::at_byte(w, block, *offset, origin)?;
             match held {
@@ -3824,7 +3966,7 @@ impl<'a> Lowering<'a> {
                             to: at,
                             value: *value,
                             volatile: false,
-                            unaligned: false,
+                            unaligned: parts.loose,
                         },
                         origin,
                     )?;
@@ -3863,7 +4005,7 @@ impl<'a> Lowering<'a> {
                         from: at,
                         ty: *ty,
                         volatile: false,
-                        unaligned: false,
+                        unaligned: parts.loose,
                     },
                     origin,
                 )?,
@@ -4240,7 +4382,7 @@ impl<'a> Lowering<'a> {
                 }
             }
             MatchKind::OneOf(ctor) => {
-                self.scrutinee(w, data.scrutinee, rec)?;
+                let leaves = self.scrutinee(w, data.scrutinee, rec)?;
                 if !w.live {
                     return Ok(Vec::new());
                 }
@@ -4250,7 +4392,8 @@ impl<'a> Lowering<'a> {
                     data.default,
                 ) {
                     (Some(branch), _) => {
-                        self.branch(w, &data, branch, Some(Vec::new()), origin, tail, rec)
+                        let fields = self.one_of_fields(w, &data, ctor, leaves, origin)?;
+                        self.branch(w, &data, branch, Some(fields), origin, tail, rec)
                     }
                     (None, Some(default)) => self.lower(w, default, tail, rec),
                     (None, None) => {
@@ -4259,6 +4402,43 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
+    }
+
+    /// The leaves of the fields of `ctor`, the one constructor a `match` with
+    /// no tag to read takes apart: none for a value with nothing to read,
+    /// and for a value of a type that needs no tag what its block holds at
+    /// the offsets of that constructor, since no byte tells which one it
+    /// holds and the indices do (`lang.md` 1.3 rule 5 and section 5).
+    fn one_of_fields(
+        &mut self,
+        w: &mut Walk<'_>,
+        data: &lus_core::term::MatchData,
+        ctor: lus_core::ids::CtorId,
+        leaves: Vec<ValueId>,
+        origin: Origin,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        if leaves.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ty = self.type_here(data.scrutinee, origin)?;
+        let depth = self.scope.depth();
+        let Some(parts) = self.held_parts(w.leaves, depth, &ty, origin)? else {
+            return Err(internal(
+                origin,
+                "a value with leaves taken apart with no tag that is not held whole",
+            ));
+        };
+        let Value::TypeCon(type_con, _) = ty else {
+            return Err(internal(origin, "a match on a type that is no inductive"));
+        };
+        let number = self
+            .cx
+            .signature()
+            .type_con(type_con)
+            .and_then(|decl| decl.ctors.iter().position(|one| *one == ctor))
+            .ok_or_else(|| internal(origin, "a constructor of another type"))?;
+        let block = memory::one_of(leaves, origin)?;
+        self.held_fields(w, &parts, count(number), block, origin)
     }
 
     /// A `match` on a value closed over the keys of the instance: the key is
@@ -4674,13 +4854,18 @@ impl<'a> Lowering<'a> {
             }
         }
         table.sort_by_key(|(number, _)| *number);
+        // A type with no tag is never switched on: its `match` is one of
+        // the constructor its indices leave (`lang.md` 1.3 rule 5).
+        let tag = parts
+            .tag
+            .ok_or_else(|| internal(origin, "a switch on a type that needs no tag"))?;
         let on = memory::one_of(
             w.one(
                 Op::Load {
                     from: block,
-                    ty: Ty::Variant(parts.tag),
+                    ty: Ty::Variant(tag),
                     volatile: false,
-                    unaligned: false,
+                    unaligned: parts.loose,
                 },
                 origin,
             )?,
@@ -5299,7 +5484,6 @@ impl<'a> Lowering<'a> {
             LeafError::Core(_) => internal(origin, "the core refused a type the lowering asked"),
             LeafError::Build(_) => internal(origin, "the runtime IR refused the layout of a type"),
             LeafError::Internal(what) => internal(origin, what),
-            LeafError::NotBuilt(what) => LowerError::NotBuilt { origin, what },
         }
     }
 
