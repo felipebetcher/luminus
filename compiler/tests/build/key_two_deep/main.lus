@@ -1,0 +1,19 @@
+// A key given a constant is the constant as its name unfolds: each array in
+// it, at any depth, the list of its full cells (lang.md 2.10 and 2.15). A
+// cell two arrays deep under a field of the key is read through its address,
+// which is a constant offset into the data of the key's value.
+
+(Host, exit) = std.effects;
+
+Grid = * type { Grid(a: u64, rows: Array(Array(u64, 2), 2)) };
+
+grid: Grid = .Grid(a = 1, rows = [[1, 2], [3, 4]]);
+
+deep = function (p: const Grid) -> u64 {
+    at = p.rows[1][0].ref;
+    at.deref
+};
+
+main = function (host: Host) -> (host) {
+    exit(status = deep(p = grid) ^ grid.a);
+};

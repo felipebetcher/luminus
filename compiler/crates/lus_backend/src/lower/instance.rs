@@ -56,10 +56,11 @@ use super::types::{TypeKeys, children};
 use super::{Instance, InstanceArg, LowerError, TypeKey};
 
 /// The value a key stands for in its instance: its argument, as it runs
-/// (`lang.md` 2.15). Where a type names a constant, the name unfolds to the
-/// list of its full cells (`lang.md` 2.10), which is no value of the key's
-/// type, so a key given a constant is given the value of its body, through
-/// any aliases. A function names nothing, and stays as it is.
+/// (`lang.md` 2.15). A key given a constant is the constant as its name
+/// unfolds, through any aliases: each array in it, at any depth, is the list
+/// of its full cells (`lang.md` 2.10), which is how the core reads an array,
+/// and the lowering writes it back as the literal it is. A function names
+/// nothing, and stays as it is.
 fn key_value(cx: &Cx, arg: &Value) -> Result<Value, CoreError> {
     let mut at = arg.clone();
     for _ in 0..MAX_DEPTH {
@@ -76,7 +77,6 @@ fn key_value(cx: &Cx, arg: &Value) -> Result<Value, CoreError> {
         if matches!(cx.store().term(body), Some(Term::Lam(..) | Term::Fix(_))) {
             return Ok(at);
         }
-        let _ = body;
         at = work.get(cx, 0)?;
     }
     Err(CoreError::TooDeep)

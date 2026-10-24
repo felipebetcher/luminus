@@ -1,0 +1,30 @@
+layout Grid = struct { i64, [[i64; 2]; 2] }
+symbol exit(int)
+data d0: Grid = { 1, 1, 2, 3, 4 }
+
+function main_dmain() -> () {
+b0():
+    v0 = call main_ddeep_d1()
+    v1 = const 1
+    v2 = const 1
+    v3 = const 2
+    v4 = const 3
+    v5 = const 4
+    v6 = int xor i64 v0, v1
+    callsymbol exit(v6)
+    unreachable
+}
+
+function main_ddeep_d1() -> (i64) total {
+b0():
+    v0 = data d0
+    v1 = fieldaddr v0, Grid, 1
+    v2 = const 1
+    v3 = elemaddr v1, [i64; 2], v2
+    v4 = const 0
+    v5 = elemaddr v3, i64, v4
+    v6 = load v5 : i64
+    return v6
+}
+
+main = main_dmain

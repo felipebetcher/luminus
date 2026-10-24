@@ -4653,9 +4653,17 @@ impl<'a> Lowering<'a> {
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let entered = self
+        // The value of a key may rule the branch out where the checker could
+        // not: it is never taken.
+        let Some(entered) = self
             .scope
-            .enter_branch(self.cx, self.levels, data, branch)?;
+            .enter_branch(self.cx, self.levels, data, branch)?
+        else {
+            if w.live {
+                w.end(End::Unreachable, origin)?;
+            }
+            return Ok(Vec::new());
+        };
         let fields = entered.fields.clone();
         let names = self.branch_names(branch, fields.len());
         for ((level, _), name) in fields.iter().zip(names) {
