@@ -3,8 +3,12 @@
     A [Device] is the right to use a register. A register is not memory of
     the machine: the hardware changes it, and no step of the program is
     needed for that. So the model keeps nothing of it. [Device(at, part)]
-    is [device T l q], which holds of every address and every part, and
-    has a part only so that the moves of the library have a reading.
+    is [device T l q], which holds of every address and every part. It has
+    a part so that a [Device] held in a content scales with the part of
+    the cell, as an [Access] does. In [device.lus] it is a [tracked type]
+    with one constructor and no field, and its six moves are definitions
+    that take a [Device] apart and make the ones they give: the model reads
+    each as [True] to [True], and owes no lemma for them.
 
     [read] is a volatile load. The bits it gives are any bits: the model
     reads it as one [FreezeOp] of poison for each byte, which gives any
@@ -117,34 +121,4 @@ Section device.
   Proof.
     iIntros (Φ) "[Hd _] Post". wp_seq. by iApply "Post".
   Qed.
-
-  (** [split_device]. *)
-  Lemma split_device T l p q : device T l (p + q) ⊢ device T l p ∗ device T l q.
-  Proof. by rewrite fractional. Qed.
-
-  (** [join_device]. *)
-  Lemma join_device T l p q : device T l p ∗ device T l q ⊢ device T l (p + q).
-  Proof. by rewrite fractional. Qed.
-
-  (** [cut_device]: [cut] of an access with no content. *)
-  Lemma cut_device T n l q k :
-    (k ≤ n)%nat →
-    device (array T n) l q ⊢
-    device (array T k) (at_offset T l 0) q ∗ device (array T (n - k)) (at_offset T l k) q.
-  Proof. iIntros (_) "_". rewrite /device. iSplit; auto. Qed.
-
-  (** [mend_device]: [mend] of an access with no content. *)
-  Lemma mend_device T n l q k :
-    (k ≤ n)%nat →
-    device (array T k) (at_offset T l 0) q ∗ device (array T (n - k)) (at_offset T l k) q ⊢
-    device (array T n) l q.
-  Proof. iIntros (_) "_". rewrite /device. auto. Qed.
-
-  (** [as_cell_device]: [as_cell] of an access with no content. *)
-  Lemma as_cell_device T l q : device (array T 1) l q ⊢ device T (at_cell T l 0) q.
-  Proof. iIntros "_". rewrite /device. auto. Qed.
-
-  (** [as_array_device]: [as_array] of an access with no content. *)
-  Lemma as_array_device T l q : device T (at_cell T l 0) q ⊢ device (array T 1) l q.
-  Proof. iIntros "_". rewrite /device. auto. Qed.
 End device.

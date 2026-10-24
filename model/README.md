@@ -66,12 +66,12 @@ extern:
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
 | `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
-| `device.lus` | 9 | 1 | | 8 | 8 | | |
+| `device.lus` | 2 | | | 2 | 2 | | |
 | `effects.lus` | 4 | 2 | | 2 | 2 | | |
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
-| all | 229 | 51 | 1 | 177 | 177 | | |
+| all | 222 | 50 | 1 | 171 | 171 | | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -81,7 +81,11 @@ of `atomic.lus` is proved from `at_plain`, `released_none` and
 `released_at`. `le_refl` and `le_trans` of `atomic.lus` are proved from the
 order of `Nat`, and `open_heap`, `close_heap`, `checker_heap` and
 `close_checker_heap` build a `Heap`, which is data with one constructor.
-The model has a lemma of each still, which no extern asks.
+The model has a lemma of each still, which no extern asks. The six moves
+of a `Device`, `split_device`, `join_device`, `cut_device`,
+`mend_device`, `as_cell_device` and `as_array_device`, take a `Device`
+apart and build the ones they give, as `open_heap` does a `Heap`. The
+model has no lemma of these: `device` is `True`.
 
 `cell_of_offset` of `memory.lus` is proved from `offset_of_offset`. The
 model keeps its lemma, `at_cell_at_offset` of `access.v`, which `piece`
@@ -93,11 +97,11 @@ has no lemma of these.
 
 ### Data of the library that the model reads
 
-`Part`, `View`, `Write`, `Region` and `Heap` are data of the library, with
-the functions over them, and no longer names. The model reads a value of
-each, and a reading of data is sound only where it agrees with the
-functions the library defines. Each bullet says how it is proved to
-agree:
+`Part`, `View`, `Write`, `Region`, `Heap` and `Device` are data of the
+library, with the functions over them, and no longer names. The model
+reads a value of each, and a reading of data is sound only where it agrees
+with the functions the library defines. Each bullet says how it is
+proved to agree:
 
 - **`Part`** is read as the rational `part_top(p) / part_bottom(p)`, a
   `Qp`: `part_q` of `std/parts.v`, which transcribes `Above`, `Part` and
@@ -166,6 +170,8 @@ agree:
   reading.
 - **`Region`** and **`Heap`** need nothing: the machine has one allocator,
   so an `Alloc` of either region is `alloc`, and `Heap` is `True`.
+- **`Device`** needs nothing: a register is not memory of the machine, and
+  `Device(at, part)` is `device T l q`, which is `True` (`std/device.v`).
 
 ### Where a statement of the library is not proved as written
 
@@ -426,19 +432,17 @@ touches it. Two accesses at `Str` at one address hold one string
 
 A register is not memory of the machine: the hardware changes it with no
 step of the program. So `Device(at, part)` is `device T l q`, which holds
-of every address and part and keeps nothing. `read` is one `FreezeOp` of
-poison for each byte, which gives any number below 256, and `plain`, the
-reading of `Plain(T)`, makes those numbers a value of `T`, which `Valid`
+of every address and part and keeps nothing. `Device` is data of the
+library (above), and its six moves are definitions. `read` is one
+`FreezeOp` of poison for each byte, which gives any number below 256, and
+`plain`, the reading of `Plain(T)`, makes those numbers a value of `T`, which `Valid`
 makes filled (`freezes`, `read`). `write` takes the value whole and is a step that touches no cell:
-the hardware takes the bits. `split_device` and `join_device` are the
-fractional laws of `device`.
+the hardware takes the bits.
 
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
 | `device.read` | instruction | `read`, over `freezes` | `std/device.v` | same |
 | `device.write` | instruction | `write` | `std/device.v` | same |
-| `split_device`, `join_device` | move | the same names | `std/device.v` | same |
-| `cut_device`, `mend_device`, `as_cell_device`, `as_array_device` | move | the same names, over `at_offset` and `at_cell` | `std/device.v` | same |
 | `puts` | call to C | `puts_spec` | `std/effects.v` | same |
 | `exit` | call to C | `exit_spec` | `std/effects.v` | same |
 
@@ -1446,6 +1450,7 @@ A type has these laws, and every lemma below holds of every `type`:
 | `Alloc(at, by = heap, part)` | `alloc T l q`: `block l (ty_size T) q` |
 | `Frozen(at, content)` | `frozen T l c`: `∃ V, ⊒V ∗ inv memN (∃ q, @{V} access T l c q)`, an invariant that keeps some part of the access for ever |
 | `Heap` | `True`. The allocator of the machine keeps nothing. |
+| `Device(at, part)` | `device T l q`: `True`. A register is not memory of the machine. |
 | a value of `T` held by the program | its words `ws`, with `ty_rep v 1 ws`, and filled: `ty_filled v` |
 | `T: * Type` | `Copy T`: `ty_rep` is persistent and no part changes it |
 | `Splits(T)` | `Splits T`: `ty_rep` is fractional in the part |
