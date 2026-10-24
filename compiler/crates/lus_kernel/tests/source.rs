@@ -1708,3 +1708,18 @@ fn a_constant_holds_the_address_of_a_cell_of_another_constant() {
                 y = const { memory.index(at = table.ref, i = 2) };\n";
     assert_eq!(kernel_says_over_the_library(text), Vec::new());
 }
+
+#[test]
+fn a_loop_bound_to_a_local_stands_in_the_type_of_a_comparison() {
+    // `lang.md` 2.14, rule 6 of 1.3: the type of `sum == 3` names the loop
+    // `sum` stands for, with the fuel the checker infers; the loop calls no
+    // action, so it is a term there, its own calls too.
+    let text = "pub count_to = function (count: u64) -> u64 {\n\
+                \x20   sum: u64 = loop (i: u64 = 0) { .Yes = i < count else { .No { i } }; self(i = i + 1) };\n\
+                \x20   match sum == 3 {\n\
+                \x20       .Yes { 1 }\n\
+                \x20       .No { 0 }\n\
+                \x20   }\n\
+                };\n";
+    assert_eq!(kernel_says_over_the_library(text), Vec::new());
+}
