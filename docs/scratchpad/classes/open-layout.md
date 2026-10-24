@@ -244,6 +244,18 @@ Tests: `the_address_of_a_cell_of_an_array_of_arrays_in_a_record_is_read`
 (constant and local; exit 1). The key variant builds no binary: the lowering
 says LUS9003 `Malformed`, sent to backend as a FOUND.
 
+## A read after a call by value (backend's FOUND, taken from elab)
+
+`pair: Pair = (a = [3; 3000], b = [4; 3000]); s = pair_sum(pair); s ^
+pair.a[2999]` was LUS9002 from 1,000 cells on: the 10M calls of a
+definition. 3.1's reading of the closure (lus_decide proof.rs `evaluate`)
+merged `(rep, rep).a` with what it computes to, and `closed_value` quoted
+that unfolded: 3,000 `Cons`, each quoted and typed by `Currying::node`.
+lang.md 2.11 keeps `replicate(n, e)` with a closed `n` as that call and never
+makes its cells: `closed_value` now keeps such a repeat glued, and
+`Currying::node` reads it folded. Test:
+`a_record_of_long_repeats_is_read_after_a_call_takes_it`.
+
 ## Handed on
 
 - L235a, L248b, L570: to elab. L570 fixed there, L248b in part, L235a

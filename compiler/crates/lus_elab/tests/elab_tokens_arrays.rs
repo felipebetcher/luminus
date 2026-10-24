@@ -893,6 +893,22 @@ fn the_address_of_a_cell_of_an_array_of_arrays_in_a_record_is_read() {
     }
 }
 
+/// A record of two arrays of 3,000 cells, handed to an `extern` by value
+/// and then read at a cell. The repeats stay `replicate(3000, ..)` in every
+/// reading of 3.1, as 2.11 keeps them, and are never their cells.
+#[test]
+fn a_record_of_long_repeats_is_read_after_a_call_takes_it() {
+    let out = run("pub Pair = (a: Array(u64, 3000), b: Array(u64, 3000));\n\
+         pub extern pair_sum: function (pair: Pair) -> u64;\n\
+         pub f = function (n: u64) -> u64 {\n\
+         \x20   pair: Pair = (a = [3; 3000], b = [4; 3000]);\n\
+         \x20   s = pair_sum(pair);\n\
+         \x20   s ^ pair.a[2999]\n\
+         };\n");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
 /// A field of a cell of an array that is a field of a record: the record
 /// is cut by field, the array by cell, and the record in the cell by field
 /// again, each from the token above it (`lang.md` 4.6).
