@@ -306,6 +306,65 @@ fn an_array_a_call_gave_is_read_by_index() {
     );
 }
 
+// ---- a call that is a term ------------------------------------------------------
+
+/// A call that is a term, of a function that runs, given values, gives
+/// values (`lang.md` 2.10): a binding of a call of an `extern` names a
+/// value in hand, and an array in a field of it is read by index.
+#[test]
+fn a_field_of_a_call_given_values_is_read_by_index() {
+    accepted(
+        "pub Counted = (count: u64, items: Array(u64, 5000));\n\
+         pub extern counted_of: function (count: u64) -> Counted;\n\
+         pub direct = function (n: u64) -> u64 {\n\
+         \x20   counted = counted_of(count = n);\n\
+         \x20   counted.count ^ counted.items[4999]\n\
+         };\n\
+         pub any = function (n: u64, i: u64, inside: Lt(nat(i), 5000)) -> u64 {\n\
+         \x20   counted = counted_of(count = n);\n\
+         \x20   counted.items[i]\n\
+         };\n",
+    );
+}
+
+/// The arguments say whether a call was given values: in a type, a
+/// function that runs may be given an erased array, a list of contents with
+/// an empty cell, and gives back what it was given (`lang.md` 2.10).
+#[test]
+fn a_call_given_an_erased_array_is_not_in_hand() {
+    let same = "pub extern same: function (a: Array(u64, 2)) -> Array(u64, 2);\n";
+    refused(
+        &format!(
+            "{same}pub erased = function (cells: 0 Array(u64, 2)) -> u64 {{\n\
+             \x20   fact: Filled(same(a = cells)) = _;\n\
+             \x20   0\n\
+             }};\n"
+        ),
+        "LUS4005",
+        &["is not known to hold no empty cell"],
+    );
+    accepted(&format!(
+        "{same}pub held = function (cells: Array(u64, 2)) -> u64 {{\n\
+         \x20   fact: Filled(same(a = cells)) = _;\n\
+         \x20   0\n\
+         }};\n"
+    ));
+}
+
+/// `absurd` gives a `T` of no known class, so a call of it is no value in
+/// hand, at an array type too (`lang.md` 2.10).
+#[test]
+fn absurd_at_an_array_type_is_not_in_hand() {
+    refused(
+        "pub probe = function (no: Empty) -> u64 {\n\
+         \x20   fact: Filled(absurd(T = Array(u64, 2), e = no)) = _;\n\
+         \x20   0\n\
+         };\n",
+        "LUS4005",
+        &["is not known to hold no empty cell"],
+    );
+}
+
 /// A key is in hand: in each copy it is a value form. Read through the
 /// address of its value in static data, a cell of it is full.
 #[test]
@@ -348,5 +407,46 @@ fn an_element_of_an_element_is_read_by_two_index_steps() {
          \x20   rows: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];\n\
          \x20   rows[1][i]\n\
          };\n",
+    );
+}
+
+// ---- an index step stands on a place --------------------------------------------
+
+/// The element of an array is reached through the address of the array, so
+/// a value that is no place has none: LUS2038, with `Ref` in scope.
+#[test]
+fn an_index_of_a_call_is_refused() {
+    refused(
+        "pub give = function (n: u64) -> Array(u64, 3) { [n; 3] };\n\
+         pub any = function (n: u64, i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         \x20   give(n)[i]\n\
+         };\n",
+        "LUS2038",
+        &["keep the value in a variable first"],
+    );
+}
+
+/// The same value bound first is a place, and the step reads it.
+#[test]
+fn an_index_of_a_call_bound_first_is_read() {
+    accepted(
+        "pub give = function (n: u64) -> Array(u64, 3) { [n; 3] };\n\
+         pub any = function (n: u64, i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         \x20   cells = give(n);\n\
+         \x20   cells[i]\n\
+         };\n",
+    );
+}
+
+/// In a type the step goes through an address, which says nothing of what
+/// the cell holds: the content names the element there.
+#[test]
+fn an_index_in_a_type_is_refused() {
+    refused(
+        "pub any = function (a: Array(u64, 3), i: u64, inside: Lt(nat(i), 3), zero: Eq(a[i], 0)) -> u64 {\n\
+         \x20   a[i]\n\
+         };\n",
+        "LUS2011",
+        &["goes through an address"],
     );
 }

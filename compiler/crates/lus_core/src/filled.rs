@@ -36,7 +36,7 @@ use crate::level::LevelGraph;
 use crate::library;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::GlobalKind;
-use crate::term::{Binder, Unfold, Written};
+use crate::term::{Binder, PiClass, Unfold, Written};
 use crate::value::{Closure, Elim, Env, Head, Lazy, UnfoldHead, Value};
 use std::rc::Rc;
 
@@ -436,8 +436,8 @@ fn constant_type(cx: &Cx, id: GlobalId, rec: u32) -> Result<Option<Value>, CoreE
 
 /// Whether a value is one the program has in hand (`lang.md` 2.10): a
 /// variable held in the program, as `held` says by level, a top-level
-/// constant, or a field in the program of one. An array in hand is `n`
-/// values, so every cell of it is full.
+/// constant, a call that is given values, or a field in the program of
+/// one. An array in hand is `n` values, so every cell of it is full.
 pub fn in_hand(
     cx: &Cx,
     locals: Locals<'_>,
@@ -454,6 +454,21 @@ pub fn in_hand(
                 return Ok(false);
             };
             (Value::Rigid(Head::Var(level), Vec::new()), spine, ty)
+        }
+        // A call of a function that runs, given values, gives values
+        // (`lang.md` 2.10).
+        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)
+            if matches!(spine.first(), Some(Elim::App(_))) =>
+        {
+            let Some(Elim::App(args)) = spine.first() else {
+                return Ok(false);
+            };
+            let Some(ty) = given_values(cx, locals, held, id, args, rec)? else {
+                return Ok(false);
+            };
+            let call = vec![Elim::App(args.clone())];
+            let base = crate::eval::apply_spine(cx, crate::eval::global_value(cx, id)?, call, rec)?;
+            (base, spine.get(1..).unwrap_or_default().to_vec(), ty)
         }
         // A type keeps the name of a constant, and the name is a value in
         // hand that is closed (`lang.md` 2.10).
@@ -523,6 +538,98 @@ pub fn in_hand(
         ty = field_ty;
     }
     Ok(true)
+}
+
+/// The type of what a call of the global `id` gives, where the call is a
+/// value in hand (`lang.md` 2.10): the global is a function that runs, no
+/// `0` or `tracked` function, what it gives is held in the program, and
+/// each argument for a binder held in the program is in hand or a number.
+/// `None` for any other call.
+fn given_values(
+    cx: &Cx,
+    locals: Locals<'_>,
+    held: &dyn Fn(Lvl) -> bool,
+    id: GlobalId,
+    args: &[Value],
+    rec: u32,
+) -> Result<Option<Value>, CoreError> {
+    let Some(decl) = cx.signature().global(id) else {
+        return Ok(None);
+    };
+    let ty = eval_at(cx, &Env::empty(), decl.ty, rec)?;
+    let Value::Pi(closure, PiClass::Computed) = force_at(cx, ty, rec)? else {
+        return Ok(None);
+    };
+    let binders = cx
+        .store()
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    if binders.len() != args.len() {
+        return Ok(None);
+    }
+    let mut env = closure.env.clone();
+    for (binder, arg) in binders.iter().zip(args) {
+        let binder_ty = eval_at(cx, &env, binder.ty, rec)?;
+        env = env.push(arg.clone());
+        let class = match binder.written {
+            Written::Ghost => Class4::Zero,
+            Written::Tracked => Class4::Tracked,
+            Written::Once | Written::None => class_of(cx, locals, &binder_ty)?,
+        };
+        if matches!(class, Class4::Zero | Class4::Tracked) {
+            continue;
+        }
+        let integer = !matches!(
+            crate::integer::integer_at(cx, &binder_ty, rec)?,
+            crate::integer::Integer::Other
+        );
+        if !integer && !in_hand(cx, locals, held, arg, rec.saturating_add(1))? {
+            return Ok(None);
+        }
+    }
+    if !declared_held(cx, &closure, &binders, rec)? {
+        return Ok(None);
+    }
+    Ok(Some(crate::eval::close_body(cx, &closure, args, rec)?))
+}
+
+/// Whether the result of a function type is declared held in the program,
+/// at `1` or `*`, read under its binders and not at the arguments of one
+/// call: a result `T` is of a class not known, whatever `T` a call gives
+/// (`lang.md` 2.10).
+fn declared_held(
+    cx: &Cx,
+    closure: &Closure,
+    binders: &[Binder],
+    rec: u32,
+) -> Result<bool, CoreError> {
+    // The type is closed, so its binders are opened past every local a
+    // branch defined (`lang.md` 2.6).
+    let base = cx.past_defs().0;
+    let mut env = closure.env.clone();
+    let mut types = Vec::with_capacity(binders.len());
+    let mut opened = Vec::with_capacity(binders.len());
+    for (at, binder) in binders.iter().enumerate() {
+        types.push(eval_at(cx, &env, binder.ty, rec)?);
+        let at = u32::try_from(at).map_err(|_| CoreError::Malformed)?;
+        let variable = Value::var(Lvl(base.saturating_add(at)));
+        env = env.push(variable.clone());
+        opened.push(variable);
+    }
+    let result = crate::eval::close_body(cx, closure, &opened, rec)?;
+    let type_of = |level: Lvl| {
+        level
+            .0
+            .checked_sub(base)
+            .and_then(|at| types.get(at as usize).cloned())
+    };
+    let count = u32::try_from(types.len()).map_err(|_| CoreError::Malformed)?;
+    let locals = Locals::Lookup(Lvl(base.saturating_add(count)), &type_of);
+    Ok(matches!(
+        class_of(cx, locals, &result)?,
+        Class4::One | Class4::Many
+    ))
 }
 
 /// A global applied to its arguments, folded or not.

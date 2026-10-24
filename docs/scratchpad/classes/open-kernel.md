@@ -169,12 +169,27 @@ Checked on the trunk at b2ff3e52.
   there is, under the refinement. 4389ef58 kept the checked type in the
   body for a while; the kernel then refused 8 library definitions whose
   closed goals restate the hypothesis through refined names, and #389 took
-  elab's reading. Tests `a_hypothesis_on_a_named_scrutinee_*`. Open: the
-  source tests once elab's side is in the candidate (elab's `f` gives
-  LUS4004; `match d` with `d = .Some(value = function () { x = act(); ..
-  })` passes both checkers).
+  elab's reading. Tests `a_hypothesis_on_a_named_scrutinee_*`. Data
+  merged it (65c50ca0). The source cases run with this kernel on elab's
+  side: `f` in check/fail, the closure case and the `lt(i, n)` fact in
+  `elab_branch_hypotheses.rs`, the closure case in `lus_cli/tests/check.rs`.
+
+- **Reviewed**, messages' cca3f178 (builtins read by `Known`) in
+  lus_kernel and lus_decide: each named field became the lookup of the
+  same entry, arms in the same order; all 353 lookups ask the accessor of
+  their entry's kind (a wrong kind would read `None`). `Known` is the
+  table of the signature, no pass of the core. Nothing to fix.
+
+- **lang.md 2.10**, a call that is a term and is given values is in hand
+  (layout's text, 5f192adb, from backend's FOUND on `counted_of`):
+  53971074, `cells::given_values`. The walk to a name stops at a call of a
+  global that runs, whose result is declared at `1` or `*` (read over the
+  callee's own binders, so `absurd` at an array type is out), and whose
+  arguments for binders held in the program are in hand or of an integer
+  type. Tests in `tests/in_hand.rs`. The source case lands with data's
+  `filled.rs` side, carried by layout.
 
 ## To resume
 
-Branch `classes-k16wfw` on 08209ee6: trunk eeb7a0ea, data's 3eb6eb26 and
-f9c2c6a9. Sent to data for the 2.6 candidate; then the source tests above.
+Branch `classes-k16wfw` on 53971074: the trunk 2777be5f and layout's
+5f192adb. Sent to layout to land with the core side of 2.10.
