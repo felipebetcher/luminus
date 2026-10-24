@@ -149,8 +149,10 @@ pub copy = tracked function (
 // Law and its pieces (lang.md 2.5).
 //
 // A field of the state is a field of `S`, and its kind is how `join` puts two
-// pieces of it together. One piece holds a variable: Variable below. A counter
-// is a number, and `join` adds.
+// pieces of it together: a variable, a counter, a value agreed on, a lower
+// bound, or a map of one of them, below. A constant of the machine, as the
+// capacity of a queue, is no field: it is a parameter of the function that
+// makes the Law, so every Token names it in its type.
 
 pub Law = 0 type (S: 0 Type) {
     pub Law(
@@ -252,18 +254,33 @@ pub step = tracked function (
     (token = moved)
 };
 
+// A piece that joins itself to itself is cut in two: a copy for another
+// holder. The persistent kinds below have such pieces: a value agreed on, a
+// lower bound, and a map of them.
+pub duplicate = tracked function (
+    S: 0 Type,
+    law: Law(S),
+    name: Name,
+    piece: S,
+    twice: Eq(law.join(piece, piece), piece),
+    token: Token(law, name, piece),
+) -> (token: Token(law, name, piece), copy: Token(law, name, piece)) {
+    (left = first, right = second) = cut(algebra = algebra(law), a = piece, b = piece, own = token);
+    (token = first, copy = second)
+};
+
 // ---- A variable ------------------------------------------------------------
 // A field of a state machine that one piece holds: the piece that has it is the
 // only one that reads it and changes it. Two pieces that both hold it clash,
 // and the invariant of the machine refuses a state that clashes.
 
-pub Variable = 0 type (V: 0 Type) {
+pub Variable = 0 type (V: Type) {
     pub Free,
     pub Held(value: V),
     pub Clash,
 };
 
-pub variable_join = function (V: 0 Type, a: Variable(V), b: Variable(V)) -> Variable(V) {
+pub variable_join = function (V: Type, a: Variable(V), b: Variable(V)) -> Variable(V) {
     match a {
         .Free { b }
         .Held(_) {
@@ -277,7 +294,7 @@ pub variable_join = function (V: 0 Type, a: Variable(V), b: Variable(V)) -> Vari
     }
 };
 
-pub variable_assoc = function (V: 0 Type, a: Variable(V), b: Variable(V), c: Variable(V))
+pub variable_assoc = function (V: Type, a: Variable(V), b: Variable(V), c: Variable(V))
     -> Eq(variable_join(variable_join(a, b), c), variable_join(a, variable_join(b, c))) {
     match a {
         .Free { .Refl }
@@ -298,7 +315,7 @@ pub variable_assoc = function (V: 0 Type, a: Variable(V), b: Variable(V), c: Var
     }
 };
 
-pub variable_comm = function (V: 0 Type, a: Variable(V), b: Variable(V))
+pub variable_comm = function (V: Type, a: Variable(V), b: Variable(V))
     -> Eq(variable_join(a, b), variable_join(b, a)) {
     match a {
         .Free {
@@ -327,9 +344,8 @@ pub variable_comm = function (V: 0 Type, a: Variable(V), b: Variable(V))
 
 // ---- A counter -------------------------------------------------------------
 // A field of the state that is a number whose join adds: what two pieces have
-// counted between them. Its join is `add` of the prelude, and zero is the piece
-// that holds nothing. A function of the program whose body is `add` would be
-// an atom of decided arithmetic (lang.md 3.1), so the join is `add` itself.
+// counted between them. Its join is `add` of the prelude, whose laws decided
+// arithmetic proves (lang.md 3.1), and zero is the piece that holds nothing.
 
 pub counter_assoc = function (a: Nat, b: Nat, c: Nat) -> Eq(add(add(a, b), c), add(a, add(b, c))) {
     _
@@ -337,4 +353,1397 @@ pub counter_assoc = function (a: Nat, b: Nat, c: Nat) -> Eq(add(add(a, b), c), a
 
 pub counter_comm = function (a: Nat, b: Nat) -> Eq(add(a, b), add(b, a)) {
     _
+};
+
+// ---- A value agreed on -----------------------------------------------------
+// A field that, once set, is known for ever: every holder of it holds the
+// same value. Two holders of one value join to it, two of different values
+// clash, and the invariant of the machine refuses a state that clashes. So a
+// piece that holds a value joins itself to itself (`agreed_twice`), and its
+// holder cuts it in two: a copy for each holder, and none can change it.
+// `.Free` holds nothing.
+//
+// The join compares two values, so it takes `eq`, a decision of equality on
+// `V`. `pick` is the join of two values with the decision given: a lemma
+// whose decision is a variable takes it apart, which a lemma on `eq(a, b)`
+// cannot.
+
+pub Agreed = 0 type (V: Type) {
+    pub Free,
+    pub Known(value: V),
+    pub Clash,
+};
+
+// Two values with the decision of their equality.
+pick = function (V: Type, x: V, y: V, same: Dec(Eq(x, y))) -> Agreed(V) {
+    match same {
+        .Yes { .Known(x) }
+        .No { .Clash }
+    }
+};
+
+pub agreed_join = function (
+    V: Type,
+    eq: 0 function (a: V, b: V) -> Dec(Eq(a, b)),
+    a: Agreed(V),
+    b: Agreed(V),
+) -> Agreed(V) {
+    match a {
+        .Free { b }
+        .Known(x) {
+            match b {
+                .Free { a }
+                .Known(y) { pick(eq(a = x, b = y)) }
+                .Clash { .Clash }
+            }
+        }
+        .Clash { .Clash }
+    }
+};
+
+pick_same = function (
+    V: Type,
+    x: V,
+    y: V,
+    d: Dec(Eq(x, y)),
+    same: Eq(x, y),
+) -> Eq(pick(d), .Known(x)) {
+    match d {
+        .Yes { .Refl }
+        .No(refutation = differ) { match differ(same) { } }
+    }
+};
+
+pick_differ = function (
+    V: Type,
+    x: V,
+    y: V,
+    d: Dec(Eq(x, y)),
+    differ: Not(Eq(x, y)),
+) -> Eq(pick(d), .Clash) {
+    match d {
+        .Yes(proof = same) { match differ(same) { } }
+        .No { .Refl }
+    }
+};
+
+pick_swap = function (
+    V: Type,
+    x: V,
+    y: V,
+    d: Dec(Eq(x, y)),
+    e: Dec(Eq(y, x)),
+) -> Eq(pick(d), pick(e)) {
+    match d {
+        .Yes(proof = same) {
+            match e {
+                .Yes { _ }
+                .No(refutation = differ) { match differ(sym(same)) { } }
+            }
+        }
+        .No(refutation = differ) {
+            match e {
+                .Yes(proof = same) { match differ(sym(same)) { } }
+                .No { .Refl }
+            }
+        }
+    }
+};
+
+pick_free = function (
+    V: Type,
+    eq: 0 function (a: V, b: V) -> Dec(Eq(a, b)),
+    x: V,
+    y: V,
+    d: Dec(Eq(x, y)),
+)
+    -> Eq(agreed_join(eq, pick(d), .Free), pick(d)) {
+    match d {
+        .Yes { .Refl }
+        .No { .Refl }
+    }
+};
+
+pick_clash = function (
+    V: Type,
+    eq: 0 function (a: V, b: V) -> Dec(Eq(a, b)),
+    x: V,
+    y: V,
+    d: Dec(Eq(x, y)),
+)
+    -> Eq(agreed_join(eq, pick(d), .Clash), .Clash) {
+    match d {
+        .Yes { .Refl }
+        .No { .Refl }
+    }
+};
+
+// The three values of a join of three, with the two decisions it takes.
+pick_assoc = function (
+    V: Type,
+    eq: 0 function (a: V, b: V) -> Dec(Eq(a, b)),
+    x: V,
+    y: V,
+    z: V,
+    d: Dec(Eq(x, y)),
+    e: Dec(Eq(y, z)),
+) -> Eq(agreed_join(eq, pick(d), .Known(z)), agreed_join(eq, .Known(x), pick(e))) {
+    match d {
+        .Yes(proof = first) {
+            match first {
+                .Refl {
+                    match e {
+                        .Yes(proof = second) {
+                            match second {
+                                .Refl { .Refl }
+                            }
+                        }
+                        .No(refutation = differ) {
+                            pick_differ(eq(a = x, b = z), differ)
+                        }
+                    }
+                }
+            }
+        }
+        .No(refutation = differ) {
+            match e {
+                .Yes(proof = second) {
+                    match second {
+                        .Refl { sym(pick_differ(eq(a = x, b = y), differ)) }
+                    }
+                }
+                .No { .Refl }
+            }
+        }
+    }
+};
+
+pub agreed_assoc = function (
+    V: Type,
+    eq: 0 function (a: V, b: V) -> Dec(Eq(a, b)),
+    a: Agreed(V),
+    b: Agreed(V),
+    c: Agreed(V),
+) -> Eq(agreed_join(eq, agreed_join(eq, a, b), c), agreed_join(eq, a, agreed_join(eq, b, c))) {
+    match a {
+        .Free { .Refl }
+        .Known(x) {
+            match b {
+                .Free { .Refl }
+                .Known(y) {
+                    match c {
+                        .Free { pick_free(eq, eq(a = x, b = y)) }
+                        .Known(z) { pick_assoc(eq, eq(a = x, b = y), eq(a = y, b = z)) }
+                        .Clash { pick_clash(eq, eq(a = x, b = y)) }
+                    }
+                }
+                .Clash { .Refl }
+            }
+        }
+        .Clash { .Refl }
+    }
+};
+
+pub agreed_comm = function (
+    V: Type,
+    eq: 0 function (a: V, b: V) -> Dec(Eq(a, b)),
+    a: Agreed(V),
+    b: Agreed(V),
+) -> Eq(agreed_join(eq, a, b), agreed_join(eq, b, a)) {
+    match a {
+        .Free { match b { .Free { .Refl } .Known(_) { .Refl } .Clash { .Refl } } }
+        .Known(x) {
+            match b {
+                .Free { .Refl }
+                .Known(y) { pick_swap(eq(a = x, b = y), eq(a = y, b = x)) }
+                .Clash { .Refl }
+            }
+        }
+        .Clash { match b { .Free { .Refl } .Known(_) { .Refl } .Clash { .Refl } } }
+    }
+};
+
+// Two values agreed on: the same value joins to itself, and two values that
+// differ clash.
+pub agreed_same = function (
+    V: Type,
+    eq: 0 function (a: V, b: V) -> Dec(Eq(a, b)),
+    x: V,
+    y: V,
+    same: Eq(x, y),
+) -> Eq(agreed_join(eq, .Known(x), .Known(y)), .Known(x)) {
+    pick_same(eq(a = x, b = y), same)
+};
+
+pub agreed_clash = function (
+    V: Type,
+    eq: 0 function (a: V, b: V) -> Dec(Eq(a, b)),
+    x: V,
+    y: V,
+    differ: Not(Eq(x, y)),
+) -> Eq(agreed_join(eq, .Known(x), .Known(y)), .Clash) {
+    pick_differ(eq(a = x, b = y), differ)
+};
+
+// A piece joins itself to itself: its holder cuts it in two.
+pub agreed_twice = function (V: Type, eq: 0 function (a: V, b: V) -> Dec(Eq(a, b)), a: Agreed(V))
+    -> Eq(agreed_join(eq, a, a), a) {
+    match a {
+        .Free { .Refl }
+        .Known(x) { pick_same(eq(a = x, b = x), .Refl) }
+        .Clash { .Refl }
+    }
+};
+
+// ---- A lower bound ---------------------------------------------------------
+// A field that only grows: what a holder knows is that the value is at least
+// its bound. Two bounds join to the larger, `n + (m - n)` with the truncated
+// `sub`, so its laws are decided arithmetic (lang.md 3.1). `.AtLeast(0)` holds
+// nothing, and a bound joins itself to itself, so it is copied as an Agreed
+// value is.
+
+pub AtLeast = 0 type {
+    pub AtLeast(bound: Nat),
+};
+
+pub at_least_join = function (a: AtLeast, b: AtLeast) -> AtLeast {
+    match a {
+        .AtLeast(m) {
+            match b {
+                .AtLeast(n) { .AtLeast(add(n, sub(m, n))) }
+            }
+        }
+    }
+};
+
+pub at_least_assoc = function (a: AtLeast, b: AtLeast, c: AtLeast)
+    -> Eq(at_least_join(at_least_join(a, b), c), at_least_join(a, at_least_join(b, c))) {
+    match a { .AtLeast(m) { match b { .AtLeast(n) { match c { .AtLeast(k) { _ } } } } } }
+};
+
+pub at_least_comm = function (
+    a: AtLeast,
+    b: AtLeast,
+) -> Eq(at_least_join(a, b), at_least_join(b, a)) {
+    match a { .AtLeast(m) { match b { .AtLeast(n) { _ } } } }
+};
+
+pub at_least_unit = function (a: AtLeast) -> Eq(at_least_join(.AtLeast(0), a), a) {
+    match a { .AtLeast(n) { _ } }
+};
+
+// A bound joins itself to itself: its holder cuts it in two.
+pub at_least_twice = function (a: AtLeast) -> Eq(at_least_join(a, a), a) {
+    match a { .AtLeast(n) { _ } }
+};
+
+// ---- How two entries join --------------------------------------------------
+// Joins(F) is how two entries of a map join when both hold one: a join and its
+// laws. It has no unit: an entry that holds nothing is not stored (Map below).
+//   variable_joins   two holders of a variable clash
+//   count_joins      a count is stored as one less, so that zero is never
+//                    stored: two counts a + 1 and b + 1 join to a + b + 2
+//   agreed_joins     two holders of one value agree, of two values clash
+//   at_least_joins   two bounds join to the larger
+
+pub Joins = 0 type (F: 0 Type) {
+    pub Joins(
+        join: function (a: F, b: F) -> F,
+        assoc: function (a: F, b: F, c: F) -> Eq(join(join(a, b), c), join(a, join(b, c))),
+        comm: function (a: F, b: F) -> Eq(join(a, b), join(b, a)),
+    ),
+};
+
+pub variable_joins = function (V: Type) -> Joins(Variable(V)) {
+    .Joins(
+        function (a, b) { variable_join(a, b) },
+        function (a, b, c) { variable_assoc(a, b, c) },
+        function (a, b) { variable_comm(a, b) },
+    )
+};
+
+// The count is one less than it says, so a + 1 and b + 1 join to a + b + 2.
+pub count_joins: Joins(Nat) = .Joins(
+    function (a, b) { .Succ(add(a, b)) },
+    function (a, b, c) { _ },
+    function (a, b) { _ },
+);
+
+pub agreed_joins = function (
+    V: Type,
+    eq: 0 function (a: V, b: V) -> Dec(Eq(a, b)),
+) -> Joins(Agreed(V)) {
+    .Joins(
+        function (a, b) { agreed_join(eq, a, b) },
+        function (a, b, c) { agreed_assoc(eq, a, b, c) },
+        function (a, b) { agreed_comm(eq, a, b) },
+    )
+};
+
+pub at_least_joins: Joins(AtLeast) = .Joins(
+    function (a, b) { at_least_join(a, b) },
+    function (a, b, c) { at_least_assoc(a, b, c) },
+    function (a, b) { at_least_comm(a, b) },
+);
+
+// The decision of equality of Unit, for a set of values agreed on.
+pub eq_unit = 0 function (a: Unit, b: Unit) -> Dec(Eq(a, b)) {
+    match a { .Unit { match b { .Unit { .Yes(proof = .Refl) } } } }
+};
+
+// ---- Keys ------------------------------------------------------------------
+// The key of a map is a positive number in binary, read from its low bit: `.One`
+// is 1, `.Even(p)` is 2p and `.Odd(p)` is 2p + 1. A map is a tree over it: the
+// low bit says which side the rest of the key goes down.
+//
+// A type of keys gives a Key: a function into Positive and the proof that it
+// is injective, so that two keys that differ are two places of the map. Nat
+// goes in as n + 1, an Int by its sign in the low bit, and a machine integer
+// through its value, `int` of machine.lus. The number of an address, `address`
+// of memory.lus, is a u64, so it goes in as one.
+
+pub Positive = 0 type {
+    pub One,
+    pub Even(half: Self),
+    pub Odd(half: Self),
+};
+
+// Whether two keys are one.
+pub eq_positive = 0 function (a: Positive, b: Positive) -> Dec(Eq(a, b)) {
+    match a {
+        .One {
+            match b {
+                .One { .Yes(proof = .Refl) }
+                .Even(_) { .No(refutation = function (same) { absurd() }) }
+                .Odd(_) { .No(refutation = function (same) { absurd() }) }
+            }
+        }
+        .Even(h) {
+            match b {
+                .One { .No(refutation = function (same) { absurd() }) }
+                .Even(k) {
+                    match self(a = h, b = k) {
+                        .Yes(proof = same) { .Yes }
+                        .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
+                    }
+                }
+                .Odd(_) { .No(refutation = function (same) { absurd() }) }
+            }
+        }
+        .Odd(h) {
+            match b {
+                .One { .No(refutation = function (same) { absurd() }) }
+                .Even(_) { .No(refutation = function (same) { absurd() }) }
+                .Odd(k) {
+                    match self(a = h, b = k) {
+                        .Yes(proof = same) { .Yes }
+                        .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// A type of keys: where each key goes, and that two keys that go to one place
+// are one key.
+pub Key = 0 type (K: Type) {
+    pub Key(
+        at: function (key: K) -> Positive,
+        inj: function (a: K, b: K, same: Eq(at(a), at(b))) -> Eq(a, b),
+    ),
+};
+
+// n + 1, and the number of n + 1 for each Nat n.
+pub positive_succ = function (p: Positive) -> Positive {
+    match p {
+        .One { .Even(.One) }
+        .Even(h) { .Odd(h) }
+        .Odd(h) { .Even(self(h)) }
+    }
+};
+
+pub positive_of_nat = function (n: Nat) -> Positive {
+    match n {
+        .Zero { .One }
+        .Succ(m) { positive_succ(self(m)) }
+    }
+};
+
+// An Int at least zero in the even numbers, one below zero in the odd ones.
+pub positive_of_int = function (x: Int) -> Positive {
+    match x {
+        .NonNeg(n) { .Even(positive_of_nat(n)) }
+        .Neg(n) { .Odd(positive_of_nat(n)) }
+    }
+};
+
+// What follows the low bit of a key. `cong` at it takes a bit off an equation.
+positive_half = function (p: Positive) -> Positive {
+    match p {
+        .One { .One }
+        .Even(h) { h }
+        .Odd(h) { h }
+    }
+};
+
+// n + 1 is never 1, and two numbers with one successor are one.
+succ_not_one = function (p: Positive, same: Eq(Positive.One, positive_succ(p))) -> Empty {
+    match p {
+        .One { match same { } }
+        .Even(_) { match same { } }
+        .Odd(_) { match same { } }
+    }
+};
+
+succ_inj = function (
+    a: Positive,
+    b: Positive,
+    same: Eq(positive_succ(a), positive_succ(b)),
+) -> Eq(a, b) {
+    match a {
+        .One {
+            match b {
+                .One { .Refl }
+                .Even(_) { match same { } }
+                .Odd(k) {
+                    inner: Eq(Positive.One, positive_succ(k)) = cong(
+                        function (p) { positive_half(p) },
+                        same,
+                    );
+                    match succ_not_one(k, inner) { }
+                }
+            }
+        }
+        .Even(h) {
+            match b {
+                .One { match same { } }
+                .Even(k) {
+                    inner: Eq(h, k) = cong(
+                        function (p) { positive_half(p) },
+                        same,
+                    );
+                    _
+                }
+                .Odd(_) { match same { } }
+            }
+        }
+        .Odd(h) {
+            match b {
+                .One {
+                    inner: Eq(Positive.One, positive_succ(h)) = cong(
+                        function (p) { positive_half(p) },
+                        sym(same),
+                    );
+                    match succ_not_one(h, inner) { }
+                }
+                .Even(_) { match same { } }
+                .Odd(k) {
+                    inner: Eq(positive_succ(h), positive_succ(k)) = cong(
+                        function (p) { positive_half(p) },
+                        same,
+                    );
+                    below = self(inner);
+                    _
+                }
+            }
+        }
+    }
+};
+
+pub nat_inj_positive = function (
+    a: Nat,
+    b: Nat,
+    same: Eq(positive_of_nat(a), positive_of_nat(b)),
+) -> Eq(a, b) {
+    match a {
+        .Zero {
+            match b {
+                .Zero { .Refl }
+                .Succ(m) { match succ_not_one(positive_of_nat(m), same) { } }
+            }
+        }
+        .Succ(m) {
+            match b {
+                .Zero { match succ_not_one(positive_of_nat(m), sym(same)) { } }
+                .Succ(k) {
+                    inner: Eq(positive_of_nat(m), positive_of_nat(k)) = succ_inj(same);
+                    below = self(inner, a = m, b = k);
+                    _
+                }
+            }
+        }
+    }
+};
+
+int_inj_positive = function (
+    x: Int,
+    y: Int,
+    same: Eq(positive_of_int(x), positive_of_int(y)),
+) -> Eq(x, y) {
+    match x {
+        .NonNeg(m) {
+            match y {
+                .NonNeg(k) {
+                    inner: Eq(positive_of_nat(m), positive_of_nat(k)) = cong(
+                        function (p) { positive_half(p) },
+                        same,
+                    );
+                    below = nat_inj_positive(inner);
+                    _
+                }
+                .Neg(_) { match same { } }
+            }
+        }
+        .Neg(m) {
+            match y {
+                .NonNeg(_) { match same { } }
+                .Neg(k) {
+                    inner: Eq(positive_of_nat(m), positive_of_nat(k)) = cong(
+                        function (p) { positive_half(p) },
+                        same,
+                    );
+                    below = nat_inj_positive(inner);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// The keys of each type: Positive itself, Nat, and the eight machine integers.
+pub positive_key: Key(Positive) = .Key(function (key) { key }, function (same) { same });
+
+pub nat_key: Key(Nat) = .Key(
+    function (key) { positive_of_nat(key) },
+    function (same) { nat_inj_positive(same) },
+);
+
+pub integer_key = function (sign: Sign, width: Width) -> Key(Integer(sign, width)) {
+    .Key(
+        function (key) { positive_of_int(int(key)) },
+        function (same) { integer_inj(int_inj_positive(same)) },
+    )
+};
+
+// ---- A finite map ----------------------------------------------------------
+// Map(K, F) is a finite map from keys of type K to entries of type F, joined
+// key by key: two maps join to the map whose entry at each key is the join of
+// their two entries there, by the Joins of F, or the one entry that one of the
+// two has. A key that holds nothing is not stored.
+//
+// It is a binary trie that is canonical by construction (Appel and Leroy,
+// "Efficient extensional binary tries", 2023): a map is `.Nothing` or the
+// nodes of a tree that is not empty, and a node has one constructor for each
+// of the seven ways to hold a left subtree, an entry and a right subtree, some
+// of them at least. No node is empty and no proof is in the value, so two maps
+// with the same entries are one value, and the laws of the join hold under Eq.
+// K is in the type only: the map is a tree over Positive, and a Key takes K
+// there.
+//
+// The trie is read through three views, `left_of`, `value_of` and `right_of`,
+// and built by `node`, which gives `.Nothing` for a node that holds nothing.
+// The join recurses on the nodes of its left side, and every law is proved by
+// the same recursion, with the views of a join (`join_view`).
+
+// The nodes of a tree that holds one entry at least.
+pub Node = 0 type (F: 0 Type) {
+    pub Right(right: Self(F)),
+    pub Here(value: F),
+    pub HereRight(value: F, right: Self(F)),
+    pub Left(left: Self(F)),
+    pub LeftRight(left: Self(F), right: Self(F)),
+    pub LeftHere(left: Self(F), value: F),
+    pub LeftHereRight(left: Self(F), value: F, right: Self(F)),
+};
+
+pub Map = 0 type (K: Type, F: 0 Type) {
+    pub Nothing,
+    pub Nodes(node: Node(F)),
+};
+
+// The views of a map: its left subtree, its entry at `.One`, its right subtree.
+left_of = function (K: Type, F: 0 Type, map: Map(K, F)) -> Map(K, F) {
+    match map {
+        .Nothing { .Nothing }
+        .Nodes(node) {
+            match node {
+                .Right(_) { .Nothing }
+                .Here(_) { .Nothing }
+                .HereRight(_, _) { .Nothing }
+                .Left(l) { .Nodes(l) }
+                .LeftRight(l, _) { .Nodes(l) }
+                .LeftHere(l, _) { .Nodes(l) }
+                .LeftHereRight(l, _, _) { .Nodes(l) }
+            }
+        }
+    }
+};
+
+value_of = function (K: Type, F: 0 Type, map: Map(K, F)) -> Option(F) {
+    match map {
+        .Nothing { .None }
+        .Nodes(node) {
+            match node {
+                .Right(_) { .None }
+                .Here(x) { .Some(value = x) }
+                .HereRight(x, _) { .Some(value = x) }
+                .Left(_) { .None }
+                .LeftRight(_, _) { .None }
+                .LeftHere(_, x) { .Some(value = x) }
+                .LeftHereRight(_, x, _) { .Some(value = x) }
+            }
+        }
+    }
+};
+
+right_of = function (K: Type, F: 0 Type, map: Map(K, F)) -> Map(K, F) {
+    match map {
+        .Nothing { .Nothing }
+        .Nodes(node) {
+            match node {
+                .Right(r) { .Nodes(r) }
+                .Here(_) { .Nothing }
+                .HereRight(_, r) { .Nodes(r) }
+                .Left(_) { .Nothing }
+                .LeftRight(_, r) { .Nodes(r) }
+                .LeftHere(_, _) { .Nothing }
+                .LeftHereRight(_, _, r) { .Nodes(r) }
+            }
+        }
+    }
+};
+
+// A map of a left subtree, an entry and a right subtree: `.Nothing` where all
+// three hold nothing.
+node = function (
+    K: Type,
+    F: 0 Type,
+    left: Map(K, F),
+    value: Option(F),
+    right: Map(K, F),
+) -> Map(K, F) {
+    match left {
+        .Nothing {
+            match value {
+                .None {
+                    match right {
+                        .Nothing { .Nothing }
+                        .Nodes(r) { .Nodes(.Right(r)) }
+                    }
+                }
+                .Some(value = x) {
+                    match right {
+                        .Nothing { .Nodes(.Here(x)) }
+                        .Nodes(r) { .Nodes(.HereRight(x, r)) }
+                    }
+                }
+            }
+        }
+        .Nodes(l) {
+            match value {
+                .None {
+                    match right {
+                        .Nothing { .Nodes(.Left(l)) }
+                        .Nodes(r) { .Nodes(.LeftRight(l, r)) }
+                    }
+                }
+                .Some(value = x) {
+                    match right {
+                        .Nothing { .Nodes(.LeftHere(l, x)) }
+                        .Nodes(r) { .Nodes(.LeftHereRight(l, x, r)) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// What two maps hold at one key, joined: nothing, the one entry, or the join of
+// the two.
+pub option_join = function (F: 0 Type, joins: Joins(F), a: Option(F), b: Option(F)) -> Option(F) {
+    match a {
+        .None { b }
+        .Some(value = x) {
+            match b {
+                .None { a }
+                .Some(value = y) { .Some(value = joins.join(x, y)) }
+            }
+        }
+    }
+};
+
+// The join of a tree with a map: at each node, the views of the map.
+join_node = function (K: Type, F: 0 Type, joins: Joins(F), n: Node(F), b: Map(K, F)) -> Map(K, F) {
+    lb = left_of(b);
+    vb = value_of(b);
+    rb = right_of(b);
+    match n {
+        .Right(r) { node(lb, vb, self(joins, r, rb)) }
+        .Here(x) { node(lb, option_join(joins, .Some(value = x), vb), rb) }
+        .HereRight(x, r) { node(lb, option_join(joins, .Some(value = x), vb), self(joins, r, rb)) }
+        .Left(l) { node(self(joins, l, lb), vb, rb) }
+        .LeftRight(l, r) { node(self(joins, l, lb), vb, self(joins, r, rb)) }
+        .LeftHere(l, x) { node(self(joins, l, lb), option_join(joins, .Some(value = x), vb), rb) }
+        .LeftHereRight(l, x, r) {
+            node(self(joins, l, lb), option_join(joins, .Some(value = x), vb), self(joins, r, rb))
+        }
+    }
+};
+
+// The join of two maps, key by key. `.Nothing` is the map that holds nothing.
+pub map_join = function (
+    K: Type,
+    F: 0 Type,
+    joins: Joins(F),
+    a: Map(K, F),
+    b: Map(K, F),
+) -> Map(K, F) {
+    match a {
+        .Nothing { b }
+        .Nodes(n) { join_node(joins, n, b) }
+    }
+};
+
+// The entry at a key, read off its bits.
+find = function (K: Type, F: 0 Type, map: Map(K, F), at: Positive) -> Option(F) {
+    match at {
+        .One { value_of(map) }
+        .Even(rest) { self(left_of(map), rest) }
+        .Odd(rest) { self(right_of(map), rest) }
+    }
+};
+
+// The tree of one entry.
+single = function (F: 0 Type, at: Positive, value: F) -> Node(F) {
+    match at {
+        .One { .Here(value) }
+        .Even(rest) { .Left(self(rest, value)) }
+        .Odd(rest) { .Right(self(rest, value)) }
+    }
+};
+
+// The views of `node`.
+node_left = function (K: Type, F: 0 Type, l: Map(K, F), o: Option(F), r: Map(K, F))
+    -> Eq(left_of(node(l, o, r)), l) {
+    match l {
+        .Nothing {
+            match o {
+                .None { match r { .Nothing { .Refl } .Nodes(_) { .Refl } } }
+                .Some { match r { .Nothing { .Refl } .Nodes(_) { .Refl } } }
+            }
+        }
+        .Nodes(_) {
+            match o {
+                .None { match r { .Nothing { .Refl } .Nodes(_) { .Refl } } }
+                .Some { match r { .Nothing { .Refl } .Nodes(_) { .Refl } } }
+            }
+        }
+    }
+};
+
+node_value = function (K: Type, F: 0 Type, l: Map(K, F), o: Option(F), r: Map(K, F))
+    -> Eq(value_of(node(l, o, r)), o) {
+    match l {
+        .Nothing {
+            match o {
+                .None { match r { .Nothing { .Refl } .Nodes(_) { .Refl } } }
+                .Some { match r { .Nothing { .Refl } .Nodes(_) { .Refl } } }
+            }
+        }
+        .Nodes(_) {
+            match o {
+                .None { match r { .Nothing { .Refl } .Nodes(_) { .Refl } } }
+                .Some { match r { .Nothing { .Refl } .Nodes(_) { .Refl } } }
+            }
+        }
+    }
+};
+
+node_right = function (K: Type, F: 0 Type, l: Map(K, F), o: Option(F), r: Map(K, F))
+    -> Eq(right_of(node(l, o, r)), r) {
+    match l {
+        .Nothing {
+            match o {
+                .None { match r { .Nothing { .Refl } .Nodes(_) { .Refl } } }
+                .Some { match r { .Nothing { .Refl } .Nodes(_) { .Refl } } }
+            }
+        }
+        .Nodes(_) {
+            match o {
+                .None { match r { .Nothing { .Refl } .Nodes(_) { .Refl } } }
+                .Some { match r { .Nothing { .Refl } .Nodes(_) { .Refl } } }
+            }
+        }
+    }
+};
+
+node_cong = function (
+    K: Type,
+    F: 0 Type,
+    l1: Map(K, F),
+    o1: Option(F),
+    r1: Map(K, F),
+    l2: Map(K, F),
+    o2: Option(F),
+    r2: Map(K, F),
+    left: Eq(l1, l2),
+    value: Eq(o1, o2),
+    right: Eq(r1, r2),
+) -> Eq(node(l1, o1, r1), node(l2, o2, r2)) {
+    _
+};
+
+// A map is the node of its three views.
+rebuild = function (K: Type, F: 0 Type, map: Map(K, F))
+    -> Eq(node(left_of(map), value_of(map), right_of(map)), map) {
+    match map {
+        .Nothing { .Refl }
+        .Nodes(n) {
+            match n {
+                .Right(_) { .Refl }
+                .Here(_) { .Refl }
+                .HereRight(_, _) { .Refl }
+                .Left(_) { .Refl }
+                .LeftRight(_, _) { .Refl }
+                .LeftHere(_, _) { .Refl }
+                .LeftHereRight(_, _, _) { .Refl }
+            }
+        }
+    }
+};
+
+// A join is the node of the joins of the three views.
+join_view = function (K: Type, F: 0 Type, joins: Joins(F), a: Map(K, F), b: Map(K, F)) -> Eq(
+    map_join(joins, a, b),
+    node(
+        map_join(joins, left_of(a), left_of(b)),
+        option_join(joins, value_of(a), value_of(b)),
+        map_join(joins, right_of(a), right_of(b)),
+    ),
+) {
+    match a {
+        .Nothing { sym(rebuild(map = b)) }
+        .Nodes(n) {
+            match n {
+                .Right(_) { .Refl }
+                .Here(_) { .Refl }
+                .HereRight(_, _) { .Refl }
+                .Left(_) { .Refl }
+                .LeftRight(_, _) { .Refl }
+                .LeftHere(_, _) { .Refl }
+                .LeftHereRight(_, _, _) { .Refl }
+            }
+        }
+    }
+};
+
+// The views of a join.
+join_left = function (K: Type, F: 0 Type, joins: Joins(F), a: Map(K, F), b: Map(K, F))
+    -> Eq(left_of(map_join(joins, a, b)), map_join(joins, left_of(a), left_of(b))) {
+    whole = join_view(joins, a, b);
+    part = node_left(
+        option_join(joins, value_of(a), value_of(b)),
+        map_join(joins, right_of(a), right_of(b)),
+        l = map_join(joins, left_of(a), left_of(b)),
+    );
+    _
+};
+
+join_value = function (K: Type, F: 0 Type, joins: Joins(F), a: Map(K, F), b: Map(K, F))
+    -> Eq(value_of(map_join(joins, a, b)), option_join(joins, value_of(a), value_of(b))) {
+    whole = join_view(joins, a, b);
+    part = node_value(
+        map_join(joins, left_of(a), left_of(b)),
+        map_join(joins, right_of(a), right_of(b)),
+        o = option_join(joins, value_of(a), value_of(b)),
+    );
+    _
+};
+
+join_right = function (K: Type, F: 0 Type, joins: Joins(F), a: Map(K, F), b: Map(K, F))
+    -> Eq(right_of(map_join(joins, a, b)), map_join(joins, right_of(a), right_of(b))) {
+    whole = join_view(joins, a, b);
+    part = node_right(
+        map_join(joins, left_of(a), left_of(b)),
+        option_join(joins, value_of(a), value_of(b)),
+        r = map_join(joins, right_of(a), right_of(b)),
+    );
+    _
+};
+
+// The laws of the join of two entries that may hold nothing.
+option_none = function (
+    F: 0 Type,
+    joins: Joins(F),
+    a: Option(F),
+) -> Eq(option_join(joins, a, .None), a) {
+    match a {
+        .None { .Refl }
+        .Some { .Refl }
+    }
+};
+
+pub option_assoc = function (F: 0 Type, joins: Joins(F), a: Option(F), b: Option(F), c: Option(F))
+    -> Eq(
+        option_join(joins, option_join(joins, a, b), c),
+        option_join(joins, a, option_join(joins, b, c)),
+    ) {
+    match a {
+        .None { .Refl }
+        .Some(value = x) {
+            match b {
+                .None { .Refl }
+                .Some(value = y) {
+                    match c {
+                        .None { .Refl }
+                        .Some(value = z) {
+                            same = joins.assoc(x, y, z);
+                            _
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+pub option_comm = function (F: 0 Type, joins: Joins(F), a: Option(F), b: Option(F))
+    -> Eq(option_join(joins, a, b), option_join(joins, b, a)) {
+    match a {
+        .None { match b { .None { .Refl } .Some { .Refl } } }
+        .Some(value = x) {
+            match b {
+                .None { .Refl }
+                .Some(value = y) {
+                    same = joins.comm(x, y);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// `.Nothing` is a unit on the right too.
+join_nothing_node = function (K: Type, F: 0 Type, joins: Joins(F), n: Node(F))
+    -> Eq(join_node(joins, n, .Nothing, K = K), .Nodes(n)) {
+    match n {
+        .Right(r) { node_cong(.Refl, .Refl, self(joins, n = r), l1 = .Nothing, o1 = .None) }
+        .Here(_) { .Refl }
+        .HereRight(x, r) {
+            node_cong(.Refl, .Refl, self(joins, n = r), l1 = .Nothing, o1 = .Some(value = x))
+        }
+        .Left(l) { node_cong(self(joins, n = l), .Refl, .Refl, o1 = .None, r1 = .Nothing) }
+        .LeftRight(l, r) { node_cong(self(joins, n = l), .Refl, self(joins, n = r), o1 = .None) }
+        .LeftHere(l, x) {
+            node_cong(self(joins, n = l), .Refl, .Refl, o1 = .Some(value = x), r1 = .Nothing)
+        }
+        .LeftHereRight(l, x, r) {
+            node_cong(self(joins, n = l), .Refl, self(joins, n = r), o1 = .Some(value = x))
+        }
+    }
+};
+
+join_nothing = function (K: Type, F: 0 Type, joins: Joins(F), a: Map(K, F))
+    -> Eq(map_join(joins, a, .Nothing), a) {
+    match a {
+        .Nothing { .Refl }
+        .Nodes(n) { join_nothing_node(joins, n = n) }
+    }
+};
+
+// The two laws on a tree, by recursion on its nodes: the views of each side
+// are the joins of the views, which the recursion and the laws of the entries
+// make equal.
+comm_node = function (K: Type, F: 0 Type, joins: Joins(F), n: Node(F), b: Map(K, F))
+    -> Eq(map_join(joins, .Nodes(n), b), map_join(joins, b, .Nodes(n))) {
+    other = join_view(joins, b, .Nodes(n));
+    match n {
+        .Right(r) {
+            l = join_nothing(joins, a = left_of(b));
+            v = option_none(joins, a = value_of(b));
+            r1 = self(joins, r, right_of(b));
+            _
+        }
+        .Here(x) {
+            l = join_nothing(joins, a = left_of(b));
+            v = option_comm(joins, .Some(value = x), value_of(b));
+            r1 = join_nothing(joins, a = right_of(b));
+            _
+        }
+        .HereRight(x, r) {
+            l = join_nothing(joins, a = left_of(b));
+            v = option_comm(joins, .Some(value = x), value_of(b));
+            r1 = self(joins, r, right_of(b));
+            _
+        }
+        .Left(l) {
+            l1 = self(joins, l, left_of(b));
+            v = option_none(joins, a = value_of(b));
+            r1 = join_nothing(joins, a = right_of(b));
+            _
+        }
+        .LeftRight(l, r) {
+            l1 = self(joins, l, left_of(b));
+            v = option_none(joins, a = value_of(b));
+            r1 = self(joins, r, right_of(b));
+            _
+        }
+        .LeftHere(l, x) {
+            l1 = self(joins, l, left_of(b));
+            v = option_comm(joins, .Some(value = x), value_of(b));
+            r1 = join_nothing(joins, a = right_of(b));
+            _
+        }
+        .LeftHereRight(l, x, r) {
+            l1 = self(joins, l, left_of(b));
+            v = option_comm(joins, .Some(value = x), value_of(b));
+            r1 = self(joins, r, right_of(b));
+            _
+        }
+    }
+};
+
+assoc_node = function (
+    K: Type,
+    F: 0 Type,
+    joins: Joins(F),
+    n: Node(F),
+    b: Map(K, F),
+    c: Map(K, F),
+) -> Eq(
+    map_join(joins, map_join(joins, .Nodes(n), b), c),
+    map_join(joins, .Nodes(n), map_join(joins, b, c)),
+) {
+    first = map_join(joins, .Nodes(n), b);
+    whole = join_view(joins, first, c);
+    left = join_left(joins, b, c);
+    value = join_value(joins, b, c);
+    right = join_right(joins, b, c);
+    match n {
+        .Right(r) {
+            lb = left_of(b);
+            vb = value_of(b);
+            rb = map_join(joins, .Nodes(r), right_of(b));
+            l1 = node_left(vb, rb, l = lb);
+            v1 = node_value(lb, rb, o = vb);
+            r1 = node_right(lb, vb, r = rb);
+            r2 = self(joins, r, right_of(b), right_of(c));
+            _
+        }
+        .Here(x) {
+            lb = left_of(b);
+            vb = option_join(joins, .Some(value = x), value_of(b));
+            rb = right_of(b);
+            l1 = node_left(vb, rb, l = lb);
+            v1 = node_value(lb, rb, o = vb);
+            r1 = node_right(lb, vb, r = rb);
+            v2 = option_assoc(joins, .Some(value = x), value_of(b), value_of(c));
+            _
+        }
+        .HereRight(x, r) {
+            lb = left_of(b);
+            vb = option_join(joins, .Some(value = x), value_of(b));
+            rb = map_join(joins, .Nodes(r), right_of(b));
+            l1 = node_left(vb, rb, l = lb);
+            v1 = node_value(lb, rb, o = vb);
+            r1 = node_right(lb, vb, r = rb);
+            v2 = option_assoc(joins, .Some(value = x), value_of(b), value_of(c));
+            r2 = self(joins, r, right_of(b), right_of(c));
+            _
+        }
+        .Left(l) {
+            lb = map_join(joins, .Nodes(l), left_of(b));
+            vb = value_of(b);
+            rb = right_of(b);
+            l1 = node_left(vb, rb, l = lb);
+            v1 = node_value(lb, rb, o = vb);
+            r1 = node_right(lb, vb, r = rb);
+            l2 = self(joins, l, left_of(b), left_of(c));
+            _
+        }
+        .LeftRight(l, r) {
+            lb = map_join(joins, .Nodes(l), left_of(b));
+            vb = value_of(b);
+            rb = map_join(joins, .Nodes(r), right_of(b));
+            l1 = node_left(vb, rb, l = lb);
+            v1 = node_value(lb, rb, o = vb);
+            r1 = node_right(lb, vb, r = rb);
+            l2 = self(joins, l, left_of(b), left_of(c));
+            r2 = self(joins, r, right_of(b), right_of(c));
+            _
+        }
+        .LeftHere(l, x) {
+            lb = map_join(joins, .Nodes(l), left_of(b));
+            vb = option_join(joins, .Some(value = x), value_of(b));
+            rb = right_of(b);
+            l1 = node_left(vb, rb, l = lb);
+            v1 = node_value(lb, rb, o = vb);
+            r1 = node_right(lb, vb, r = rb);
+            l2 = self(joins, l, left_of(b), left_of(c));
+            v2 = option_assoc(joins, .Some(value = x), value_of(b), value_of(c));
+            _
+        }
+        .LeftHereRight(l, x, r) {
+            lb = map_join(joins, .Nodes(l), left_of(b));
+            vb = option_join(joins, .Some(value = x), value_of(b));
+            rb = map_join(joins, .Nodes(r), right_of(b));
+            l1 = node_left(vb, rb, l = lb);
+            v1 = node_value(lb, rb, o = vb);
+            r1 = node_right(lb, vb, r = rb);
+            l2 = self(joins, l, left_of(b), left_of(c));
+            v2 = option_assoc(joins, .Some(value = x), value_of(b), value_of(c));
+            r2 = self(joins, r, right_of(b), right_of(c));
+            _
+        }
+    }
+};
+
+// The laws of the join of two maps.
+pub map_assoc = function (
+    K: Type,
+    F: 0 Type,
+    joins: Joins(F),
+    a: Map(K, F),
+    b: Map(K, F),
+    c: Map(K, F),
+)
+    -> Eq(map_join(joins, map_join(joins, a, b), c), map_join(joins, a, map_join(joins, b, c))) {
+    match a {
+        .Nothing { .Refl }
+        .Nodes(n) { assoc_node(joins, n, b, c) }
+    }
+};
+
+pub map_comm = function (K: Type, F: 0 Type, joins: Joins(F), a: Map(K, F), b: Map(K, F))
+    -> Eq(map_join(joins, a, b), map_join(joins, b, a)) {
+    match a {
+        .Nothing { sym(join_nothing(joins, a = b)) }
+        .Nodes(n) { comm_node(joins, n, b) }
+    }
+};
+
+pub map_unit = function (K: Type, F: 0 Type, joins: Joins(F), a: Map(K, F))
+    -> Eq(map_join(joins, .Nothing, a), a) {
+    .Refl
+};
+
+// Where every entry joins itself to itself, so does the map.
+twice_node = function (
+    K: Type,
+    F: 0 Type,
+    joins: Joins(F),
+    twice: function (x: F) -> Eq(joins.join(x, x), x),
+    n: Node(F),
+) -> Eq(join_node(joins, n, .Nodes(n), K = K), .Nodes(n)) {
+    match n {
+        .Right(r) {
+            node_cong(.Refl, .Refl, self(joins, twice, n = r), l1 = .Nothing, o1 = .None)
+        }
+        .Here(x) {
+            same = twice(x = x);
+            both = option_join(joins, .Some(value = x), .Some(value = x));
+            middle: Eq(both, .Some(value = x)) = _;
+            node_cong(.Refl, middle, .Refl, l1 = .Nothing, r1 = .Nothing)
+        }
+        .HereRight(x, r) {
+            same = twice(x = x);
+            both = option_join(joins, .Some(value = x), .Some(value = x));
+            middle: Eq(both, .Some(value = x)) = _;
+            node_cong(.Refl, middle, self(joins, twice, n = r), l1 = .Nothing)
+        }
+        .Left(l) {
+            node_cong(self(joins, twice, n = l), .Refl, .Refl, o1 = .None, r1 = .Nothing)
+        }
+        .LeftRight(l, r) {
+            node_cong(self(joins, twice, n = l), .Refl, self(joins, twice, n = r), o1 = .None)
+        }
+        .LeftHere(l, x) {
+            same = twice(x = x);
+            both = option_join(joins, .Some(value = x), .Some(value = x));
+            middle: Eq(both, .Some(value = x)) = _;
+            node_cong(self(joins, twice, n = l), middle, .Refl, r1 = .Nothing)
+        }
+        .LeftHereRight(l, x, r) {
+            same = twice(x = x);
+            both = option_join(joins, .Some(value = x), .Some(value = x));
+            middle: Eq(both, .Some(value = x)) = _;
+            node_cong(self(joins, twice, n = l), middle, self(joins, twice, n = r))
+        }
+    }
+};
+
+pub map_twice = function (
+    K: Type,
+    F: 0 Type,
+    joins: Joins(F),
+    twice: function (x: F) -> Eq(joins.join(x, x), x),
+    a: Map(K, F),
+) -> Eq(map_join(joins, a, a), a) {
+    match a {
+        .Nothing { .Refl }
+        .Nodes(n) { twice_node(joins, twice, n = n) }
+    }
+};
+
+// The entry of a join, and of a map of one entry, at the bits of a key.
+find_join = function (K: Type, F: 0 Type, joins: Joins(F), a: Map(K, F), b: Map(K, F), at: Positive)
+    -> Eq(find(map_join(joins, a, b), at), option_join(joins, find(a, at), find(b, at))) {
+    match at {
+        .One { join_value(joins, a, b) }
+        .Even(rest) {
+            view = join_left(joins, a, b);
+            inner = self(joins, left_of(a), left_of(b), rest);
+            _
+        }
+        .Odd(rest) {
+            view = join_right(joins, a, b);
+            inner = self(joins, right_of(a), right_of(b), rest);
+            _
+        }
+    }
+};
+
+find_nothing = function (
+    K: Type,
+    F: 0 Type,
+    at: Positive,
+) -> Eq(find(.Nothing, at, K = K, F = F), .None) {
+    match at {
+        .One { .Refl }
+        .Even(rest) { self(K, rest) }
+        .Odd(rest) { self(K, rest) }
+    }
+};
+
+find_single = function (K: Type, F: 0 Type, at: Positive, value: F)
+    -> Eq(find(.Nodes(single(at, value)), at, K = K), .Some(value)) {
+    match at {
+        .One { .Refl }
+        .Even(rest) { self(K, rest, value = value) }
+        .Odd(rest) { self(K, rest, value = value) }
+    }
+};
+
+find_single_other = function (
+    K: Type,
+    F: 0 Type,
+    at: Positive,
+    other: Positive,
+    value: F,
+    differ: Not(Eq(at, other)),
+)
+    -> Eq(find(.Nodes(single(at, value)), other, K = K), .None) {
+    match at {
+        .One {
+            match other {
+                .One { match differ(.Refl) { } }
+                .Even(rest) { find_nothing(K, rest, F = F) }
+                .Odd(rest) { find_nothing(K, rest, F = F) }
+            }
+        }
+        .Even(a1) {
+            match other {
+                .One { .Refl }
+                .Even(rest) { self(K, a1, rest, value, _) }
+                .Odd(rest) { find_nothing(K, rest, F = F) }
+            }
+        }
+        .Odd(a1) {
+            match other {
+                .One { .Refl }
+                .Even(rest) { find_nothing(K, rest, F = F) }
+                .Odd(rest) { self(K, a1, rest, value, _) }
+            }
+        }
+    }
+};
+
+// The entry of a map at a key, and the map of one entry. A reader of an entry
+// has the lemmas below: the entry of a join is the join of the entries, the
+// map of one entry holds it at its key and nothing at every other key, and
+// `.Nothing` holds nothing.
+pub map_lookup = function (K: Type, F: 0 Type, keys: Key(K), map: Map(K, F), key: K) -> Option(F) {
+    find(map, keys.at(key))
+};
+
+pub map_singleton = function (K: Type, F: 0 Type, keys: Key(K), key: K, value: F) -> Map(K, F) {
+    .Nodes(single(keys.at(key), value))
+};
+
+pub map_lookup_empty = function (K: Type, F: 0 Type, keys: Key(K), key: K)
+    -> Eq(map_lookup(keys, .Nothing, key, F = F), .None) {
+    find_nothing(K, keys.at(key), F = F)
+};
+
+pub map_lookup_join = function (
+    K: Type,
+    F: 0 Type,
+    joins: Joins(F),
+    keys: Key(K),
+    a: Map(K, F),
+    b: Map(K, F),
+    key: K,
+)
+    -> Eq(
+        map_lookup(keys, map_join(joins, a, b), key),
+        option_join(joins, map_lookup(keys, a, key), map_lookup(keys, b, key)),
+    ) {
+    find_join(joins, a, b, keys.at(key))
+};
+
+pub map_lookup_singleton = function (K: Type, F: 0 Type, keys: Key(K), key: K, value: F)
+    -> Eq(map_lookup(keys, map_singleton(keys, key, value), key), .Some(value)) {
+    find_single(K, keys.at(key), value = value)
+};
+
+pub map_lookup_other = function (
+    K: Type,
+    F: 0 Type,
+    keys: Key(K),
+    key: K,
+    other: K,
+    value: F,
+    differ: Not(Eq(key, other)),
+)
+    -> Eq(map_lookup(keys, map_singleton(keys, key, value), other), .None) {
+    match eq_positive(a = keys.at(key), b = keys.at(other)) {
+        .Yes(proof = same) { match differ(keys.inj(same)) { } }
+        .No(refutation = apart) { find_single_other(K, keys.at(key), keys.at(other), value, apart) }
+    }
+};
+
+// ---- Maps of each kind -----------------------------------------------------
+// A kind of map is Map(K, F) at an F with its Joins. It joins by `map_join` at
+// that Joins, and its laws are `map_assoc`, `map_comm` and `map_unit` there. A
+// persistent one joins itself to itself, by `map_twice`, and its holder cuts it
+// in two.
+//   VariableMap   who holds each key, with the value: a map
+//   VariableSet   who holds each key: a set
+//   Multiset      how many times each key is held, stored as one less
+//   AgreedMap     a value set once at each key, known for ever
+//   AgreedSet     keys added once, known for ever
+
+pub VariableMap = function (K: Type, V: Type) -> 0 Type { Map(K, Variable(V)) };
+
+pub VariableSet = function (K: Type) -> 0 Type { Map(K, Variable(Unit)) };
+
+pub Multiset = function (K: Type) -> 0 Type { Map(K, Nat) };
+
+pub AgreedMap = function (K: Type, V: Type) -> 0 Type { Map(K, Agreed(V)) };
+
+pub AgreedSet = function (K: Type) -> 0 Type { Map(K, Agreed(Unit)) };
+
+pub agreed_map_twice = function (
+    K: Type,
+    V: Type,
+    eq: 0 function (a: V, b: V) -> Dec(Eq(a, b)),
+    a: AgreedMap(K, V),
+) -> Eq(map_join(agreed_joins(eq), a, a), a) {
+    map_twice(agreed_joins(eq), function () { agreed_twice(eq) }, a = a)
+};
+
+pub agreed_set_twice = function (K: Type, a: AgreedSet(K))
+    -> Eq(map_join(agreed_joins(eq_unit), a, a), a) {
+    map_twice(agreed_joins(eq_unit), function () { agreed_twice(eq_unit) }, a = a)
 };
