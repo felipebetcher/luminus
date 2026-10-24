@@ -837,7 +837,9 @@ context records each use of a token, where it stands and what took it
 where the one asked went (LUS4018). A read, a write, a move of the checker
 and a fact it states take a token and give it back at its address, so such
 a use is not where the token went; the calls that do are a list of library
-names (`memory::GIVES_BACK`). What one walk of the scope found is kept for the next request
+names (`memory::GIVES_BACK`): the reads and writes, `as_bytes` and
+`as_value`, and the pair facts `apart`, `agree` and `apart_ranges`. What
+one walk of the scope found is kept for the next request
 (`tokens/scope.rs`) and read again only where a solution was taken back,
 the definitions in force changed, or the type held an unknown.
 
@@ -845,11 +847,14 @@ the definitions in force changed, or the type held an unknown.
 tuple leaves out is a `Request`: its type, with the arguments the call
 fixes and the unknowns it leaves. A candidate answers where each fixed
 argument is its own: by conversion, by a proof of 3.2 for a `Nat` or an
-`Int`, and by the address for an address, which then adds a cast. Requests
+`Int`, and by the address for an address; an argument proved and not
+convertible adds a cast. A candidate neither proved at the address asked
+nor proved apart from it is LUS4008. Requests
 are asked where their call ends, the ones that one candidate answers
 first; one whose type waits on an unknown is asked again at the end of its
 statement, the last time (LUS2002 there). Exactly one candidate answers, or
-it is LUS4020; the search never guesses and never goes back, and the order
+it is LUS4020, and several hypotheses that answer a proposition are
+LUS2002; the search never guesses and never goes back, and the order
 of the tokens in scope decides nothing. Where no candidate answers and the
 type leaves one constructor visible here, or is a tuple type, the request
 is built: each `tracked` field is a request of its own, eight builds deep
@@ -861,13 +866,19 @@ taken apart in front of the statement, as a pattern would.
 one token, the search answers with a move (`lus_elab::moves`, `Move`): the
 statement is undone, the move is written in front of it, and the statement
 is elaborated again under it. By part, an `Access`, an `Alloc`, a `Stake`,
-a `Device` and a `Seen` are split where too little is held and joined where
-two parts answer (`split_part`, `join_part` and the like). By place, an
+a `Device` and a `Seen` answer by their parts together: they are split
+where too little is held and joined where two parts answer (`split_part`,
+`join_part` and the like). By place, an
 `Access` and a `Device` are cut and mended by field, as the forms `Cut` and
 `Mend` (section 4.1), and by range and by cell, as `cut`, `mend`,
 `as_cell` and `as_array` of `memory.lus` and their `device.lus` twins; an
-access also moves between a cell and its bytes (`as_bytes`, `as_value`)
-and is read through a `Frozen` (`thaw`). An address is one path
+access also moves between a cell and its bytes (`as_bytes` and `as_value`
+of `bytes.lus`) and is read through a `Frozen` (`thaw`). The other moves
+take a token apart as a pattern would (`Open`, and `OpenContent` through
+`full_parts`), forget one (`Forget`, `ForgetCells`), spread an array of
+accesses into its cells and gather them back (`Spread`, `Gather`), split on
+the case of an address (`Case`), and state a pair fact (`Pair`)
+(`moves::Kind`). An address is one path
 (`lus_elab::address`): a root and its steps, a field, a cell, a range and
 the bytes of a cell, read as written or through the equation in scope that
 `index` or `slice` left. `memory::pieces` walks that path outwards once,
@@ -879,13 +890,15 @@ cell in common. A run is brought to the cells it covers by the laws of
 addresses (`lang.md` 3.2), computed where its numbers are written out, and
 otherwise 3.1 is asked whether one ends at or before the start of the
 other (`memory::runs_apart`).
-A statement writes at most 64 moves, and a mend of an array nests at most
-64 deep (LUS9002, section 6). `lus_elab::facts` states the facts of tokens
+A statement writes at most 64 moves, and a mend, by field or of an array,
+nests at most 64 deep (LUS9002, section 6). `lus_elab::facts` states the facts of tokens
 the same way, in front of the statement: for each access in scope with no
 fact yet, `placed`, `bounded` or `below_frozen`, a call that takes the
-access and gives it back with the fact; and for two tokens a request asks
-of, `apart`, `agree` or `apart_ranges`. No pair is stated for a goal that
-names no variable and that 3.1 decides with no hypothesis.
+access and gives it back with the fact; and for two tokens, `apart`,
+`agree` or `apart_ranges`, where a request or a goal reads them, and only
+when the goal names every variable of the fact. No pair is stated for a
+goal that names no variable and that 3.1 decides with no hypothesis. A
+pair the checker cannot state in front of the statement is LUS9006.
 
 **Through a `match` and a loop** (`lus_elab::meets`). A `match`, and so an
 `else`, is walked once to find what its first branch that falls through
