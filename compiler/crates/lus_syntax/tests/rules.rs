@@ -1010,10 +1010,6 @@ fn a_write_goes_to_a_path_and_to_a_block() {
         "a write goes to a path: a name and its steps",
     );
     syntax(&in_block("mut (x) = 1;"), "found `(`, expected a name");
-    syntax(
-        &in_block("mut x.ref = 1;"),
-        "`.ref` is no step of a write: a write goes to a place",
-    );
     syntax(&in_block("mut x.f = 1"), "found `}`, expected `;`");
     syntax(
         &in_block("mut x.f = ;"),
@@ -1205,15 +1201,10 @@ fn ref_is_a_postfix_after_an_operand() {
 
 #[test]
 fn ref_is_no_step_of_a_write() {
-    syntax(&in_block("mut x.ref = 1;"), "found `ref`, expected a name");
-    syntax(
-        &in_block("mut x.f.ref = 1;"),
-        "found `ref`, expected a name",
-    );
-    syntax(
-        &in_block("mut x[i].ref.f = 1;"),
-        "found `ref`, expected a name",
-    );
+    let told = "`.ref` is no step of a write: a write goes to a place";
+    syntax(&in_block("mut x.ref = 1;"), told);
+    syntax(&in_block("mut x.f.ref = 1;"), told);
+    syntax(&in_block("mut x[i].ref.f = 1;"), told);
     // `.deref` is one, and `.ref` stands in the value.
     same(
         &in_block("mut p.deref = q.ref;"),

@@ -64,7 +64,8 @@ llvm-toolchain-noble-21, then `LUS_CLANG=/usr/bin/clang-21`.
   the parser does not build, and leave the LUS9001 list of compiler.md.
   On the way: `mut x.ref = e;` had the plain syntax error, where the table
   of 2.1 gives "`.ref` is no step of a write: a write goes to a place". It
-  has it now, with a rule test and the fixture `write_to_an_address`.
+  has it now (rule test `ref_is_no_step_of_a_write`, fixture
+  `ref_step_in_a_write`).
 - The `Valid` walk (valid.rs) found two gaps against 3.5, not started: an
   array of a non-zero count of zero-size cells must not be whole
   (`Valid(Array(Unit, 2), [])` answers yes), and several constructors with
