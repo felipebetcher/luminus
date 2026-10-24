@@ -555,6 +555,11 @@ Section types.
   Global Instance fractional_joins P : Fractional P → Joins P.
   Proof. intros HP p q. rewrite HP. iIntros "$ $". Qed.
 
+  (** A family that is the same at every part joins: of the two parts, one
+      is dropped. A token with no part, and a fact, are read so. *)
+  Global Instance const_joins P : Joins (λ _, P).
+  Proof. intros p q. iIntros "H _". iExact "H". Qed.
+
   (** * A content and an access *)
 
   (** [Content(T)]: empty, or a value. *)
