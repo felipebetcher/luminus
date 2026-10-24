@@ -259,10 +259,13 @@ this container from apt.llvm.org, so the backend tests run here
   165, 188) are one defect, LUS9002 in a dead branch after a shift
   (`v = x >> 26; match v < 6268809593410401455 { ... v - 6268... }`),
   FOUND to backend. No seed gives a wrong value.
-- **Found by the generator:** the LUS9002 above (backend, pending), and
-  `entry = table.ref; match i < 4 { .Yes { entry[i] } ... }` is LUS4023
-  (layout #394, taken). `constant_case` reads `table[i]` until it lands;
-  then it goes back to `.ref`.
+- **Found by the generator:** the LUS9002 above, fixed by backend's
+  38852398 (the key table compared two record types by conversion past
+  its depth; build case `deep_fact_key`): 200 of 200 seeds pass on
+  18259597 with this generator. And `entry = table.ref; match i < 4 {
+  .Yes { entry[i] } ... }` was LUS4023, fixed by layout's c9fddbdc.
+  `constant_case` reads `table[i]` until that reaches the trunk; then it
+  goes back to `.ref`.
 - `memory.size(T = u64)` is LUS2020: `size` takes its argument by
   position, as 2.3 says. Not a defect.
 - Parity of the two checkers and the backend tests: green under clang 21
