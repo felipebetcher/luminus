@@ -20,6 +20,7 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::Mark;
 use lus_core::ids::{GlobalId, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{SortClass, Unfold, Written};
 use lus_core::testing::Prelude;
@@ -358,9 +359,11 @@ fn a_recursion_at_a_larger_type_names_its_types_as_the_source_writes_them() {
     r.calls(f, f, argument);
     r.p.b.integers();
     let builtins = *r.p.b.signature.builtins();
-    let (Some(integer), Some(unsigned), Some(w8)) =
-        (builtins.integer, builtins.unsigned, builtins.widths[0])
-    else {
+    let (Some(integer), Some(unsigned), Some(w8)) = (
+        builtins.global(Known::MachineInteger),
+        builtins.ctor(Known::MachineSignCtorUnsigned),
+        builtins.ctor(Known::MachineWidthCtorW8),
+    ) else {
         panic!("the integers declare no `Integer`, `.Unsigned` or `.W8`");
     };
     let head = r.p.b.global(integer);

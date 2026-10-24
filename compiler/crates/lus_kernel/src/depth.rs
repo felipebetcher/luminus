@@ -13,6 +13,7 @@ use crate::typing::Context;
 use crate::value::few;
 use crate::value::{Elim, Value, ValueKind};
 use crate::{Kernel, Refusal};
+use lus_core::library::Known;
 
 /// `(P, level)` when `goal` is `Lt(depth(P), level)`, which computes to
 /// `Le(.Succ(depth(P)), level)`.
@@ -21,7 +22,11 @@ pub(crate) fn goal_on_depth(
     goal: &Value,
 ) -> Result<Option<(Value, Value)>, Refusal> {
     let builtins = *kernel.signature.builtins();
-    let (Some(le), Some(succ), Some(depth)) = (builtins.le, builtins.succ, builtins.depth) else {
+    let (Some(le), Some(succ), Some(depth)) = (
+        builtins.type_con(Known::PreludeLe),
+        builtins.ctor(Known::PreludeNatCtorSucc),
+        builtins.global(Known::PreludeDepth),
+    ) else {
         return Ok(None);
     };
     let normal = whnf(kernel, goal)?;
@@ -56,7 +61,10 @@ pub(crate) fn goal_on_depth(
 /// when the prelude does not define `Le` or `Nat`.
 pub(crate) fn below(kernel: &Kernel, bound: Value, level: Value) -> Option<Value> {
     let builtins = kernel.signature.builtins();
-    let (le, succ) = (builtins.le?, builtins.succ?);
+    let (le, succ) = (
+        builtins.type_con(Known::PreludeLe)?,
+        builtins.ctor(Known::PreludeNatCtorSucc)?,
+    );
     let above = Value::new(ValueKind::Ctor(succ, few![bound]));
     Some(Value::new(ValueKind::TypeCon(le, few![above, level])))
 }

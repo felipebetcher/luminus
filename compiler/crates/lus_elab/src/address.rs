@@ -11,6 +11,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::GlobalId;
+use lus_core::library::Known;
 use lus_core::value::{FormValue, Head, Value};
 
 use crate::ctx::Ctx;
@@ -77,33 +78,43 @@ pub(crate) fn written_step(ctx: &mut Ctx, at: &Value) -> Elab<Option<Step>> {
         return Ok(None);
     };
     Ok(match args.as_slice() {
-        [_, _, base, from, count] if Some(id) == builtins.at_offset => Some(Step::Range {
-            base: base.clone(),
-            from: from.clone(),
-            count: count.clone(),
-        }),
-        [_, _, base, index] if Some(id) == builtins.at_cell => Some(Step::Cell {
-            base: base.clone(),
-            index: index.clone(),
-        }),
-        [_, base] if Some(id) == builtins.bytes_of => Some(Step::Bytes { base: base.clone() }),
+        [_, _, base, from, count] if Some(id) == builtins.global(Known::MemoryAtOffset) => {
+            Some(Step::Range {
+                base: base.clone(),
+                from: from.clone(),
+                count: count.clone(),
+            })
+        }
+        [_, _, base, index] if Some(id) == builtins.global(Known::MemoryAtCell) => {
+            Some(Step::Cell {
+                base: base.clone(),
+                index: index.clone(),
+            })
+        }
+        [_, base] if Some(id) == builtins.global(Known::BytesBytesOf) => {
+            Some(Step::Bytes { base: base.clone() })
+        }
         // `at_cell` unfolded: a range of one cell at the type of its element
         // (`lang.md` 2.10).
-        [_, to, range, _] if Some(id) == builtins.retype => match call_of(ctx, range)? {
-            Some((inner, parts)) if Some(inner) == builtins.at_offset => match parts.as_slice() {
-                [elem, _, base, from, count]
-                    if matches!(ctx.force(count)?, Value::Nat(one) if one == 1u32.into())
-                        && crate::call::converts_as_is(ctx, to, elem)? =>
-                {
-                    Some(Step::Cell {
-                        base: base.clone(),
-                        index: from.clone(),
-                    })
+        [_, to, range, _] if Some(id) == builtins.global(Known::MemoryRetype) => {
+            match call_of(ctx, range)? {
+                Some((inner, parts)) if Some(inner) == builtins.global(Known::MemoryAtOffset) => {
+                    match parts.as_slice() {
+                        [elem, _, base, from, count]
+                            if matches!(ctx.force(count)?, Value::Nat(one) if one == 1u32.into())
+                                && crate::call::converts_as_is(ctx, to, elem)? =>
+                        {
+                            Some(Step::Cell {
+                                base: base.clone(),
+                                index: from.clone(),
+                            })
+                        }
+                        _ => None,
+                    }
                 }
                 _ => None,
-            },
-            _ => None,
-        },
+            }
+        }
         _ => None,
     })
 }
@@ -129,7 +140,7 @@ pub(crate) fn equated(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Step)>> 
     if !of_a_local(ctx, at)? {
         return Ok(None);
     }
-    let Some(eq) = ctx.cx().signature().builtins().eq else {
+    let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
         return Ok(None);
     };
     let types: Vec<Value> = ctx
@@ -191,4 +202,48 @@ pub(crate) fn cell_parts(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Value
         Some(Step::Cell { base, index }) => Some((base, index)),
         _ => None,
     })
+}
+
+/// The steps a walk up from an address goes through.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Through {
+    /// Cells and ranges: the array an address is in, and the arrays of
+    /// arrays around it.
+    Arrays,
+    /// Fields: the records around a field.
+    Fields,
+    /// Every step.
+    All,
+}
+
+/// The first address above `lower` on its path, nearest first, at which
+/// `here` holds, going up through the steps `through` names. `None` where
+/// none does before the walk meets another step or the root. This is how a
+/// piece is known to be cut from a record or an array (`lang.md` 4.6).
+pub(crate) fn above(
+    ctx: &mut Ctx,
+    lower: &Value,
+    through: Through,
+    here: &mut dyn FnMut(&mut Ctx, &Value) -> Elab<bool>,
+) -> Elab<Option<Value>> {
+    let mut current = written(ctx, lower)?;
+    for _ in 0..crate::path::MAX_PATH {
+        let Some(one) = step(ctx, &current)? else {
+            return Ok(None);
+        };
+        let goes = matches!(
+            (&one, through),
+            (_, Through::All)
+                | (Step::Range { .. } | Step::Cell { .. }, Through::Arrays)
+                | (Step::Field { .. }, Through::Fields)
+        );
+        if !goes {
+            return Ok(None);
+        }
+        current = written(ctx, one.base())?;
+        if here(ctx, &current)? {
+            return Ok(Some(current));
+        }
+    }
+    Ok(None)
 }

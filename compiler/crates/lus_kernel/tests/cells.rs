@@ -7,6 +7,7 @@ mod fixture;
 
 use fixture::Fx;
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{SortClass, Unfold};
 use lus_kernel::conv::conv;
@@ -112,7 +113,11 @@ impl World {
 /// ```
 fn replicate_body(fx: &mut Fx, list: TypeConId, nil: CtorId, cons: CtorId) -> TermId {
     let builtins = *fx.b.signature.builtins();
-    let (Some(nat), Some(zero), Some(succ)) = (builtins.nat, builtins.zero, builtins.succ) else {
+    let (Some(nat), Some(zero), Some(succ)) = (
+        builtins.type_con(Known::PreludeNat),
+        builtins.ctor(Known::PreludeNatCtorZero),
+        builtins.ctor(Known::PreludeNatCtorSucc),
+    ) else {
         panic!("the fixture has Nat");
     };
     let sort = fx.sort();

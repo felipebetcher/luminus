@@ -34,6 +34,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, Unfolding, eval_at, force_at, force_at_with};
 use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote_at};
 use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, Refutation};
@@ -567,7 +568,9 @@ impl Run<'_, '_> {
             }
             Callee::Global(id) if id == n.replicate => vec![(1, Place::Free), (2, Place::Free)],
             Callee::Global(id) if id == n.contents => vec![(1, Place::Free)],
-            Callee::Global(id) if Some(id) == builtins.add || Some(id) == builtins.sub => {
+            Callee::Global(id)
+                if Some(id) == builtins.global(Known::PreludeAdd) || Some(id) == builtins.sub =>
+            {
                 vec![(0, Place::Free), (1, Place::Free)]
             }
             Callee::Ctor(id) if id == n.init => vec![(1, Place::Free)],

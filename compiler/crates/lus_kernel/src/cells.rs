@@ -4,6 +4,7 @@
 //! stands for an array once its length is decided.
 
 use lus_core::ids::{GlobalId, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::term::{SortClass, Term};
 
 use crate::class::{self, Class4};
@@ -229,7 +230,10 @@ fn named_at(
 /// value is given at `Family(from)`, and named at that type.
 fn named_cast(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<Option<Value>, Refusal> {
     let builtins = *kernel.signature.builtins();
-    let (cast, cast_with) = (builtins.cast, builtins.cast_with);
+    let (cast, cast_with) = (
+        builtins.global(Known::PreludeCast),
+        builtins.global(Known::PreludeCastWith),
+    );
     if cast.is_none() && cast_with.is_none() {
         return Ok(None);
     }
@@ -316,10 +320,10 @@ fn named_cells(
 ) -> Result<Option<Value>, Refusal> {
     let builtins = *kernel.signature.builtins();
     let (Some(contents), Some(replicate), Some(content), Some(init)) = (
-        builtins.contents,
-        builtins.replicate,
-        builtins.content,
-        builtins.init,
+        builtins.global(Known::PreludeContents),
+        builtins.global(Known::PreludeReplicate),
+        builtins.type_con(Known::PreludeContent),
+        builtins.ctor(Known::PreludeContentCtorInit),
     ) else {
         return Ok(None);
     };
@@ -344,7 +348,10 @@ fn named_cells(
             },
             _ => return Ok(None),
         },
-        ValueKind::Ctor(id, args) if Some(*id) == builtins.cons || Some(*id) == builtins.nil => {
+        ValueKind::Ctor(id, args)
+            if Some(*id) == builtins.ctor(Known::PreludeListCtorCons)
+                || Some(*id) == builtins.nil =>
+        {
             match args.first() {
                 Some(of) => of.clone(),
                 None => return Ok(None),
@@ -377,7 +384,7 @@ fn named_items(
     elem: &Value,
 ) -> Result<Value, Refusal> {
     let builtins = *kernel.signature.builtins();
-    let Some(cons) = builtins.cons else {
+    let Some(cons) = builtins.ctor(Known::PreludeListCtorCons) else {
         return Ok(list.clone());
     };
     let mut heads = Vec::new();
@@ -441,7 +448,10 @@ pub(crate) fn array_content(
         return Ok(Stands::No);
     };
     let builtins = *kernel.signature.builtins();
-    let (Some(content), Some(list)) = (builtins.content, builtins.list) else {
+    let (Some(content), Some(list)) = (
+        builtins.type_con(Known::PreludeContent),
+        builtins.type_con(Known::PreludeList),
+    ) else {
         return Ok(Stands::No);
     };
     // What cannot be typed is refused where the term is typed against the
@@ -474,7 +484,7 @@ pub(crate) fn array_content(
     // scope. Any other list given for an array carries the proof of its
     // length, a `Sized` form, which is typed as an array.
     let at = kernel.store.origin(term).unwrap_or(Origin::CHECKER);
-    let decided = match builtins.length {
+    let decided = match builtins.global(Known::PreludeLength) {
         Some(length) => {
             let items = crate::action::value_of(kernel, cx, term)?;
             let long = Value::new(ValueKind::Global(
@@ -482,9 +492,12 @@ pub(crate) fn array_content(
                 few![Elim::App(few![cell, items])],
             ));
             length_decided(kernel, cx, &long, len)? || {
-                let same = nat_type(kernel, at).ok().zip(builtins.eq).map(|(nat, eq)| {
-                    Value::new(ValueKind::TypeCon(eq, few![nat, long, len.clone()]))
-                });
+                let same = nat_type(kernel, at)
+                    .ok()
+                    .zip(builtins.type_con(Known::PreludeEq))
+                    .map(|(nat, eq)| {
+                        Value::new(ValueKind::TypeCon(eq, few![nat, long, len.clone()]))
+                    });
                 match same {
                     Some(same) => arith::decides(kernel, cx, &same)?,
                     None => false,
@@ -516,7 +529,10 @@ pub(crate) fn content_list(
         return Ok(Stands::No);
     }
     let builtins = *kernel.signature.builtins();
-    let (Some(content), Some(list)) = (builtins.content, builtins.list) else {
+    let (Some(content), Some(list)) = (
+        builtins.type_con(Known::PreludeContent),
+        builtins.type_con(Known::PreludeList),
+    ) else {
         return Ok(Stands::No);
     };
     let expected = whnf(kernel, expected)?;

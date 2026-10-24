@@ -135,30 +135,46 @@ Plan, each step green alone (T1, then T2 before a feed):
    not-found branch for `piece` and `as_they_are`, the `Device` mend by
    the same walk.
 4. One test of "a token at this address" (today seven), with one gate.
-   Step 1 is 1faa69ab (`address.rs`; T1 green over lus_elab and work).
-   Step 2 is 6e6ae398, d7e7be14 and e4635b4f (wip commits, T2 green at
-   e4635b4f, 3,859 tests): the one outward walk in `pieces`;
-   `inside` stops where a cell's base is a cell, and names that cell as
-   its equation writes it; a token at the array asked into is the whole of
-   it (`array_move`); a cut by cell or range opens a content that is no
-   list of contents yet first (`opened_first`); `restore` mends the cut
-   array a cell holds first (`array_cut_at`); `same_address` says two
-   addresses apart where their paths part (`apart_by_path`).
-   - `at[1][0].ref` on a parameter array of arrays now passes; so do
-     :27, :28 and model's branch read.
-   - Found on the way, each fixed in step 2: a held `bytes_of(p)` is the
-     record first at the root of the walk (elab_bytes); at an array's root
-     a token is looked for by conversion, not by a proof, which kept the
-     work bound; the bytes of an array are no step of it, so the walk does
-     not mend them (`packed_offset`).
-   - messages' key case `pair.rest[1][0].ref` reaches a `debug_assert!` in
-     holes.rs (`mentioned`: "the locals a term mentions are not the ones
-     each read finds"): to its owner, with a repro once step 2 lands.
-   - messages' local case `r[2][1].b.ref` and the rest passes every
-     statement, then states 24 facts of two tokens and stops at LUS9002
-     (too deep or too many calls): a limit, to look at after step 2.
 5. `gives_back` keyed by the kind of use, not its text (messages):
    FREEZE, as_bytes, as_value, CASE and the pair facts give nothing back.
+
+Where it stands:
+
+- Steps 1 and 2: 1faa69ab, 6e6ae398, d7e7be14, e4635b4f. Fed to elab at
+  6d766a86 (T3 green, 7,939 tests); in elab's 5a030b34.
+  - The one outward walk in `pieces`; `inside` stops where a cell's base
+    is a cell, and names that cell as its equation writes it; a token at
+    the array asked into is the whole of it (`array_move`); a cut by cell
+    or range opens a content that is no list of contents yet first
+    (`opened_first`); `restore` mends the cut array a cell holds first
+    (`array_cut_at`); `same_address` says two addresses apart where their
+    paths part (`apart_by_path`).
+  - `at[1][0].ref` on a parameter array of arrays now passes; so do :27,
+    :28 and model's branch read.
+  - Found on the way, each fixed: a held `bytes_of(p)` is the record first
+    at the root of the walk (elab_bytes); at an array's root a token is
+    looked for by conversion, not by a proof, which kept the work bound;
+    the bytes of an array are no step of it, so the walk does not mend them
+    (`packed_offset`).
+  - messages' key case `pair.rest[1][0].ref` reached a `debug_assert!` in
+    holes.rs (`mentioned_by_each` gave TooDeep): elab fixed it in e0bb1e46.
+- Steps 3 and 4: 2a4889d0. `cut_below` is the one climb (through fields,
+  arrays or every step, by `address::above`) that `cut_from`,
+  `cut_from_array`, `array_cut_at`, `device_inside` and the `Device` arm
+  of `record_cut_at` use; `not_held` is the one not-found branch
+  (`Part::Before`); `same_or_proved` is the one test of a token at an
+  address, used by `at_or_proved`, `found_at` and `cell_here`.
+- messages' 181fb068 (`Known` reads) merged at f4f1ce14; the new reads of
+  `address.rs` go by `Known` too.
+- Step 5: 7c320340. A use carries `By { text, back }`; a call reads `back`
+  off its callee's `Known` row (`GIVES_BACK`, `gives_back_global`), so a
+  function of the program named `read` keeps the half it takes (test
+  `a_function_named_read_keeps_the_half_it_takes`). FREEZE, the three
+  `as_bytes` and two `as_value` sites, CASE and the pair facts use
+  `used_by_kept`.
+- Open: messages' local case `r[2][1].b.ref` passes every statement, then
+  states 24 facts of two tokens and stops at LUS9002 (too deep or too many
+  calls).
 
 ## Handed on
 

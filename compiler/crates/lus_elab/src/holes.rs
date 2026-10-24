@@ -65,6 +65,7 @@ use lus_core::ids::{
 };
 use lus_core::integer::{Integer, Sign, Width, integer_at, nat_keys};
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::objective::{Objective, Part, objective, objective_of};
 use lus_core::print::{Hooks, PrintOptions, print_open_term_hooked};
@@ -1700,9 +1701,11 @@ impl Decide<'_> {
         parts: &Parts,
     ) -> Result<Option<TermId>, CoreError> {
         let builtins = *cx.signature().builtins();
-        let (Some(contents), Some(cong), Some(list)) =
-            (builtins.contents, builtins.cong, builtins.list)
-        else {
+        let (Some(contents), Some(cong), Some(list)) = (
+            builtins.global(Known::PreludeContents),
+            builtins.global(Known::PreludeCong),
+            builtins.type_con(Known::PreludeList),
+        ) else {
             return Ok(None);
         };
         let (ty, left, right) = goal;
@@ -2285,7 +2288,10 @@ impl Decide<'_> {
         (ty, bytes): (&Value, &Value),
     ) -> Result<Option<Result<TermId, Box<HoleError>>>, CoreError> {
         let builtins = *cx.signature().builtins();
-        let (Some(plain_array), Some(unit)) = (builtins.plain_array, builtins.unit_value) else {
+        let (Some(plain_array), Some(unit)) = (
+            builtins.global(Known::BytesPlainArray),
+            builtins.ctor(Known::PreludeUnitCtorUnit),
+        ) else {
             return Ok(None);
         };
         // The binders of `each` are written after those of the scope, so the
@@ -3094,7 +3100,10 @@ impl Decide<'_> {
             return Ok(Err(self.lex_is_no_pair()));
         };
         let builtins = *cx.signature().builtins();
-        let (Some(lex_first), Some(lex_second)) = (builtins.lex_first, builtins.lex_second) else {
+        let (Some(lex_first), Some(lex_second)) = (
+            builtins.ctor(Known::PreludeLexCtorFirst),
+            builtins.ctor(Known::PreludeLexCtorSecond),
+        ) else {
             return Err(CoreError::BadId);
         };
         let next = rec.saturating_add(1);
@@ -3387,11 +3396,11 @@ impl Decide<'_> {
     ) -> Result<Vec<(TermId, Value)>, CoreError> {
         let builtins = *cx.signature().builtins();
         let (Some(nat_inj), Some(nat_of), Some(not), Some(nat), Some(eq)) = (
-            builtins.nat_inj,
-            builtins.nat_of,
-            builtins.not,
-            builtins.nat,
-            builtins.eq,
+            builtins.global(Known::MachineNatInj),
+            builtins.global(Known::MachineNat),
+            builtins.global(Known::PreludeNot),
+            builtins.type_con(Known::PreludeNat),
+            builtins.type_con(Known::PreludeEq),
         ) else {
             return Ok(Vec::new());
         };
@@ -3472,9 +3481,12 @@ impl Decide<'_> {
         scope: &Scope,
     ) -> Result<Vec<(TermId, Value)>, CoreError> {
         let builtins = *cx.signature().builtins();
-        let (Some(cong), Some(nat_of), Some(nat), Some(eq)) =
-            (builtins.cong, builtins.nat_of, builtins.nat, builtins.eq)
-        else {
+        let (Some(cong), Some(nat_of), Some(nat), Some(eq)) = (
+            builtins.global(Known::PreludeCong),
+            builtins.global(Known::MachineNat),
+            builtins.type_con(Known::PreludeNat),
+            builtins.type_con(Known::PreludeEq),
+        ) else {
             return Ok(Vec::new());
         };
         // As the facts of the numbers that differ, each stands under the
@@ -3602,7 +3614,7 @@ impl Decide<'_> {
             nodes.push(node);
         }
         let builtins = *cx.signature().builtins();
-        let Some(nat) = builtins.nat else {
+        let Some(nat) = builtins.type_con(Known::PreludeNat) else {
             return Ok((Vec::new(), false));
         };
         let nat = Value::TypeCon(nat, Vec::new().into());
@@ -4778,7 +4790,11 @@ fn terms_of(facts: &Facts) -> Vec<TermId> {
 /// the size of the type (`lang.md` 3.5, "The length").
 fn length_goal(cx: &mut Cx, length: &Length) -> Result<Option<Value>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let (Some(eq), Some(nat), Some(add)) = (builtins.eq, builtins.nat, builtins.add) else {
+    let (Some(eq), Some(nat), Some(add)) = (
+        builtins.type_con(Known::PreludeEq),
+        builtins.type_con(Known::PreludeNat),
+        builtins.global(Known::PreludeAdd),
+    ) else {
         return Ok(None);
     };
     let add = cx.store_mut().add(Term::Global(add), Origin::CHECKER);
@@ -4797,7 +4813,11 @@ fn length_goal(cx: &mut Cx, length: &Length) -> Result<Option<Value>, CoreError>
 /// size(T)), pow2(64))`.
 fn bound_goal(cx: &mut Cx, bound: &Bound) -> Result<Option<Value>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let (Some(lt), Some(add), Some(address)) = (builtins.lt, builtins.add, builtins.address) else {
+    let (Some(lt), Some(add), Some(address)) = (
+        builtins.global(Known::PreludeLt),
+        builtins.global(Known::PreludeAdd),
+        builtins.global(Known::MemoryAddress),
+    ) else {
         return Ok(None);
     };
     let global = |cx: &mut Cx, id| {
@@ -5032,7 +5052,7 @@ fn sides_of_equation(cx: &mut Cx, ty: &Value) -> Result<Option<(Value, Value, Va
     let Value::TypeCon(id, args) = force_at_with(cx, ty.clone(), 0, Unfolding::Yes)? else {
         return Ok(None);
     };
-    if builtins.eq != Some(id) {
+    if builtins.type_con(Known::PreludeEq) != Some(id) {
         return Ok(None);
     }
     let [at, left, right] = &args[..] else {
@@ -5169,14 +5189,14 @@ fn signed(cx: &Cx, ty: &Value) -> Result<Option<Signed>, CoreError> {
     let builtins = cx.signature().builtins();
     let width = Width::ALL
         .into_iter()
-        .zip(builtins.widths)
+        .zip(builtins.ctors(Known::WIDTHS))
         .find(|(width, _)| *width == found.width)
         .and_then(|(_, ctor)| ctor);
     let names = (
-        builtins.int_of,
-        builtins.int,
-        builtins.int_inj,
-        builtins.signed,
+        builtins.global(Known::MachineInt),
+        builtins.type_con(Known::PreludeInt),
+        builtins.global(Known::MachineIntInj),
+        builtins.ctor(Known::MachineSignCtorSigned),
         width,
     );
     Ok(match names {
@@ -5350,7 +5370,9 @@ fn applied(cx: &Cx, fun: &Value, args: &[Value]) -> Result<Value, CoreError> {
 /// Whether a type is `Nat`.
 pub(crate) fn is_nat(cx: &mut Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
     Ok(match force_at_with(cx, ty.clone(), 0, Unfolding::Yes)? {
-        Value::TypeCon(id, args) => builtins.nat == Some(id) && args.is_empty(),
+        Value::TypeCon(id, args) => {
+            builtins.type_con(Known::PreludeNat) == Some(id) && args.is_empty()
+        }
         _ => false,
     })
 }
@@ -6518,21 +6540,21 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
     let builtins = *cx.signature().builtins();
     let folded = force_at_with(cx, ty.clone(), 0, Unfolding::No).ok()?;
     if let Some((id, args)) = global_call(&folded) {
-        if builtins.not == Some(id) {
+        if builtins.global(Known::PreludeNot) == Some(id) {
             // `Not` of a goal form is a goal form of the same kind: the `no`
             // branch of a decision is decided by the same procedure.
             return goal_kind(cx, args.first()?, rec.saturating_add(1));
         }
-        if builtins.lt == Some(id) {
+        if builtins.global(Known::PreludeLt) == Some(id) {
             return Some(GoalKind::Arithmetic);
         }
         // `Filled` is a definition, read where it is written (`lang.md`
         // 3.1).
-        if builtins.filled == Some(id) {
+        if builtins.global(Known::PreludeFilled) == Some(id) {
             return Some(GoalKind::Cells);
         }
         // So is `NoSize` (`lang.md` 3.3).
-        if builtins.no_size == Some(id) {
+        if builtins.global(Known::PreludeNoSize) == Some(id) {
             return Some(GoalKind::Layout);
         }
     }
@@ -6546,13 +6568,19 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         ref forced @ Value::TypeCon(..) if is_empty_type(cx, forced) => Some(GoalKind::Arithmetic),
         Value::TypeCon(id, _) => type_con_kind(&builtins, id),
         // `Objective` is declared, and stays stuck as well (`lang.md` 3.8).
-        Value::Rigid(Head::Global(id), _) if builtins.objective == Some(id) => {
+        Value::Rigid(Head::Global(id), _)
+            if builtins.global(Known::PreludeObjective) == Some(id) =>
+        {
             Some(GoalKind::Objective)
         }
         // `Splits` is declared the same way (`lang.md` 3.7).
-        Value::Rigid(Head::Global(id), _) if builtins.splits == Some(id) => Some(GoalKind::Parts),
+        Value::Rigid(Head::Global(id), _) if builtins.global(Known::PreludeSplits) == Some(id) => {
+            Some(GoalKind::Parts)
+        }
         // And so is `NoMask` (`lang.md` 4.8).
-        Value::Rigid(Head::Global(id), _) if builtins.no_mask == Some(id) => Some(GoalKind::Masks),
+        Value::Rigid(Head::Global(id), _) if builtins.global(Known::PreludeNoMask) == Some(id) => {
+            Some(GoalKind::Masks)
+        }
         // The orders of parts are declared, and stay stuck as well.
         Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
             Some(GoalKind::Arithmetic)
@@ -6564,7 +6592,8 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
 /// True for `PartLe` and `PartLt` of `memory.lus`, the orders of parts that
 /// arithmetic decides (`lang.md` 3.1).
 fn is_part_order(builtins: &Builtins, id: GlobalId) -> bool {
-    builtins.part_le == Some(id) || builtins.part_lt == Some(id)
+    builtins.global(Known::MemoryPartLe) == Some(id)
+        || builtins.global(Known::MemoryPartLt) == Some(id)
 }
 
 /// True when a forced type is the prelude's `Empty`, the one goal form of
@@ -6604,14 +6633,18 @@ fn translate_goal(
 
 /// The kind of a goal whose head is an inductive type.
 fn type_con_kind(builtins: &Builtins, id: TypeConId) -> Option<GoalKind> {
-    if builtins.le == Some(id) || builtins.lex == Some(id) {
+    if builtins.type_con(Known::PreludeLe) == Some(id)
+        || builtins.type_con(Known::PreludeLex) == Some(id)
+    {
         return Some(GoalKind::Arithmetic);
     }
-    if builtins.eq == Some(id) {
+    if builtins.type_con(Known::PreludeEq) == Some(id) {
         return Some(GoalKind::Equality);
     }
     // `Valid` and `Kept` (`lang.md` 3.5).
-    if builtins.valid == Some(id) || builtins.kept == Some(id) {
+    if builtins.type_con(Known::BytesValid) == Some(id)
+        || builtins.type_con(Known::BytesKept) == Some(id)
+    {
         return Some(GoalKind::Bytes);
     }
     None
@@ -6657,17 +6690,17 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
     let builtins = *cx.signature().builtins();
     let folded = force_at_with(cx, ty.clone(), 0, Unfolding::No)?;
     if let Some((id, _)) = global_call(&folded)
-        && builtins.filled == Some(id)
+        && builtins.global(Known::PreludeFilled) == Some(id)
     {
         return Ok(filled_of(cx, &folded, 0)?.map(|(ty, value)| Shape::Filled(ty, value)));
     }
     if let Some((id, args)) = global_call(&folded)
-        && builtins.no_size == Some(id)
+        && builtins.global(Known::PreludeNoSize) == Some(id)
     {
         return Ok(args.first().map(|ty| Shape::NoSize(ty.clone())));
     }
     if let Some((id, args)) = global_call(&folded) {
-        if builtins.not == Some(id) {
+        if builtins.global(Known::PreludeNot) == Some(id) {
             let Some(inner) = args.first() else {
                 return Ok(None);
             };
@@ -6678,7 +6711,7 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
             let inner_folded = force_at_with(cx, inner.clone(), 0, Unfolding::No)?;
             let negation = matches!(
                 global_call(&inner_folded),
-                Some((id, _)) if builtins.not == Some(id)
+                Some((id, _)) if builtins.global(Known::PreludeNot) == Some(id)
             );
             let inner_forced = force_at_with(cx, inner.clone(), 0, Unfolding::Yes)?;
             if negation || is_empty_type(cx, &inner_forced) {
@@ -6692,7 +6725,7 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
                 _ => None,
             });
         }
-        if builtins.lt == Some(id) {
+        if builtins.global(Known::PreludeLt) == Some(id) {
             // The level of an invariant owes it of the depth of its content
             // (`lang.md` 3.6).
             if let [left, level] = &args[..]
@@ -6713,20 +6746,20 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
     }
     match forced {
         Value::TypeCon(id, args) => {
-            if builtins.le == Some(id) {
+            if builtins.type_con(Known::PreludeLe) == Some(id) {
                 return Ok(Some(Shape::Arithmetic));
             }
-            if builtins.valid == Some(id)
+            if builtins.type_con(Known::BytesValid) == Some(id)
                 && let [ty, bytes] = &args[..]
             {
                 return Ok(Some(Shape::Valid(ty.clone(), bytes.clone())));
             }
-            if builtins.kept == Some(id)
+            if builtins.type_con(Known::BytesKept) == Some(id)
                 && let [ty, bytes, part] = &args[..]
             {
                 return Ok(Some(Shape::Kept(ty.clone(), bytes.clone(), part.clone())));
             }
-            if builtins.eq == Some(id) {
+            if builtins.type_con(Known::PreludeEq) == Some(id) {
                 let [ty, left, right] = &args[..] else {
                     return Ok(None);
                 };
@@ -6739,7 +6772,7 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
                 }
                 return Ok(Some(Shape::Equality { ty, left, right }));
             }
-            if builtins.lex == Some(id)
+            if builtins.type_con(Known::PreludeLex) == Some(id)
                 && let [a, b, less_a, less_b, small, big] = &args[..]
             {
                 return Ok(Some(Shape::Lex(Box::new([
@@ -6753,7 +6786,9 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
             }
             Ok(None)
         }
-        Value::Rigid(Head::Global(id), spine) if builtins.splits == Some(id) => {
+        Value::Rigid(Head::Global(id), spine)
+            if builtins.global(Known::PreludeSplits) == Some(id) =>
+        {
             let [Elim::App(args)] = &spine[..] else {
                 return Ok(None);
             };
@@ -6762,10 +6797,14 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
         Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
             Ok(Some(Shape::Arithmetic))
         }
-        ref forced @ Value::Rigid(Head::Global(id), _) if builtins.objective == Some(id) => {
+        ref forced @ Value::Rigid(Head::Global(id), _)
+            if builtins.global(Known::PreludeObjective) == Some(id) =>
+        {
             Ok(objective_of(cx, forced, 0)?.map(Shape::Objective))
         }
-        ref forced @ Value::Rigid(Head::Global(id), _) if builtins.no_mask == Some(id) => {
+        ref forced @ Value::Rigid(Head::Global(id), _)
+            if builtins.global(Known::PreludeNoMask) == Some(id) =>
+        {
             Ok(no_mask_of(cx, forced, 0)?.map(Shape::NoMask))
         }
         _ => Ok(None),
@@ -6994,7 +7033,9 @@ impl Decide<'_> {
         closed: bool,
     ) -> Result<bool, CoreError> {
         let builtins = *cx.signature().builtins();
-        if builtins.cong.is_none() || builtins.empty.is_none() {
+        if builtins.global(Known::PreludeCong).is_none()
+            || builtins.type_con(Known::PreludeEmpty).is_none()
+        {
             return Ok(false);
         }
         let mut added = false;
@@ -7178,7 +7219,9 @@ impl Decide<'_> {
         run: &mut Run,
     ) -> Result<Option<TermId>, CoreError> {
         let builtins = *cx.signature().builtins();
-        if builtins.cong.is_none() || builtins.empty.is_none() {
+        if builtins.global(Known::PreludeCong).is_none()
+            || builtins.type_con(Known::PreludeEmpty).is_none()
+        {
             return Ok(None);
         }
         let mut lone: Vec<(TypeConId, Value, Value)> = Vec::new();
@@ -7330,8 +7373,11 @@ impl Decide<'_> {
         found: &mut Vec<(Value, TermId, String)>,
     ) -> Result<(), CoreError> {
         let builtins = *cx.signature().builtins();
-        let (Some(cong), Some(empty), Some(eq)) = (builtins.cong, builtins.empty, builtins.eq)
-        else {
+        let (Some(cong), Some(empty), Some(eq)) = (
+            builtins.global(Known::PreludeCong),
+            builtins.type_con(Known::PreludeEmpty),
+            builtins.type_con(Known::PreludeEq),
+        ) else {
             return Ok(());
         };
         let (Value::Ctor(one, left), Value::Ctor(two, right)) = (&built.left, &built.right) else {
@@ -7584,7 +7630,10 @@ fn constructed_type(
     let Value::TypeCon(id, _) = force_at_with(cx, ty.clone(), 0, Unfolding::Yes)? else {
         return Ok(None);
     };
-    if builtins.nat == Some(id) || builtins.int == Some(id) || builtins.eq == Some(id) {
+    if builtins.type_con(Known::PreludeNat) == Some(id)
+        || builtins.type_con(Known::PreludeInt) == Some(id)
+        || builtins.type_con(Known::PreludeEq) == Some(id)
+    {
         return Ok(None);
     }
     let Some(decl) = cx.signature().type_con(id) else {
@@ -7758,7 +7807,7 @@ fn differing(cx: &mut Cx, ty: &Value) -> Result<Option<(Value, Value, Value)>, C
     let builtins = *cx.signature().builtins();
     let folded = force_at_with(cx, ty.clone(), 0, Unfolding::No)?;
     let inner = match global_call(&folded) {
-        Some((id, args)) if builtins.not == Some(id) => args.first().cloned(),
+        Some((id, args)) if builtins.global(Known::PreludeNot) == Some(id) => args.first().cloned(),
         _ => None,
     };
     let inner = match inner {
@@ -7788,7 +7837,7 @@ fn differing(cx: &mut Cx, ty: &Value) -> Result<Option<(Value, Value, Value)>, C
     let Value::TypeCon(eq, sides) = force_at_with(cx, inner, 0, Unfolding::Yes)? else {
         return Ok(None);
     };
-    if builtins.eq != Some(eq) {
+    if builtins.type_con(Known::PreludeEq) != Some(eq) {
         return Ok(None);
     }
     Ok(match &sides[..] {

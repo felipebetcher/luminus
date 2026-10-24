@@ -19,6 +19,7 @@ use lus_core::arith::problem;
 use lus_core::arith::rational::Rational;
 use lus_core::ids::{DecidedId, GlobalId, Lvl, Origin, TermId};
 use lus_core::integer::Sign;
+use lus_core::library::Known;
 use lus_core::store::Evidence;
 
 use crate::reading::{Differs, From, Statement};
@@ -386,10 +387,10 @@ fn open_goal(
     let mut given = Some(args).filter(|args| !args.is_empty());
     let builtins = kernel.signature.builtins();
     let orders = [
-        builtins.int_le,
-        builtins.int_lt,
-        builtins.part_le,
-        builtins.part_lt,
+        builtins.global(Known::PreludeIntLe),
+        builtins.global(Known::PreludeIntLt),
+        builtins.global(Known::MemoryPartLe),
+        builtins.global(Known::MemoryPartLt),
     ];
     loop {
         if given.is_none() && is_not(kernel, &conclusion) {
@@ -496,10 +497,10 @@ fn premise(kernel: &mut Kernel, goal: &Value) -> Result<Option<Value>, Refusal> 
     }
     let builtins = *kernel.signature.builtins();
     let orders = [
-        builtins.int_le,
-        builtins.int_lt,
-        builtins.part_le,
-        builtins.part_lt,
+        builtins.global(Known::PreludeIntLe),
+        builtins.global(Known::PreludeIntLt),
+        builtins.global(Known::MemoryPartLe),
+        builtins.global(Known::MemoryPartLt),
     ];
     let normal = whnf_to(kernel, goal, &orders)?;
     negation(kernel, &normal)
@@ -1410,15 +1411,16 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
         kernel,
         ty,
         &[
-            builtins.int_le,
-            builtins.int_lt,
-            builtins.part_le,
-            builtins.part_lt,
+            builtins.global(Known::PreludeIntLe),
+            builtins.global(Known::PreludeIntLt),
+            builtins.global(Known::MemoryPartLe),
+            builtins.global(Known::MemoryPartLt),
         ],
     )?;
     let prop = match normal.kind() {
         ValueKind::Global(id, spine)
-            if Some(*id) == builtins.int_le || Some(*id) == builtins.int_lt =>
+            if Some(*id) == builtins.global(Known::PreludeIntLe)
+                || Some(*id) == builtins.int_lt =>
         {
             match spine.as_slice() {
                 [Elim::App(args)] => match args.as_slice() {
@@ -1447,7 +1449,8 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
                         Some(Prop::IntEq(a.clone(), b.clone()))
                     }
                     ValueKind::TypeCon(part, args)
-                        if Some(*part) == builtins.part && args.is_empty() =>
+                        if Some(*part) == builtins.type_con(Known::MemoryPart)
+                            && args.is_empty() =>
                     {
                         Some(Prop::PartEq(a.clone(), b.clone()))
                     }
@@ -1459,7 +1462,8 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
         // The orders of parts are read where their call stands, before it
         // unfolds to its cross products (`lang.md` 3.1).
         ValueKind::Global(id, spine)
-            if Some(*id) == builtins.part_le || Some(*id) == builtins.part_lt =>
+            if Some(*id) == builtins.global(Known::MemoryPartLe)
+                || Some(*id) == builtins.part_lt =>
         {
             match spine.as_slice() {
                 [Elim::App(args)] => match args.as_slice() {
@@ -1694,7 +1698,11 @@ impl Translation {
         let normal = whnf_to(
             kernel,
             value,
-            &[builtins.part_sum, builtins.part_half, builtins.part_of],
+            &[
+                builtins.global(Known::MemoryPartSum),
+                builtins.global(Known::MemoryPartHalf),
+                builtins.global(Known::MemoryPartOf),
+            ],
         )?;
         if let ValueKind::Global(id, spine) = normal.kind()
             && let [Elim::App(args)] = spine.as_slice()
@@ -1834,7 +1842,9 @@ impl Translation {
                     return Ok(self.term(kernel, &pred)?.shifted(count));
                 }
             }
-            ValueKind::Ctor(id, args) if Some(*id) == builtins.zero && args.is_empty() => {
+            ValueKind::Ctor(id, args)
+                if Some(*id) == builtins.ctor(Known::PreludeNatCtorZero) && args.is_empty() =>
+            {
                 return Ok(Lin::default());
             }
             ValueKind::Global(id, spine) => {
@@ -1895,7 +1905,7 @@ impl Translation {
     /// wherever it is not closed (`lang.md` 3.1).
     fn through_definition(&mut self, kernel: &mut Kernel, value: &Value) -> Read {
         let builtins = *kernel.signature.builtins();
-        if is_call_of(value, &[builtins.bitwise]) {
+        if is_call_of(value, &[builtins.global(Known::PreludeBitwise)]) {
             return self.atom(kernel, value);
         }
         match unfold_once_to(kernel, value, &rule_heads(&builtins))? {
@@ -1915,8 +1925,9 @@ impl Translation {
         match normal.kind() {
             ValueKind::Nat(_) => self.term(kernel, normal),
             ValueKind::Ctor(id, args)
-                if (Some(*id) == builtins.succ && args.len() == 1)
-                    || (Some(*id) == builtins.zero && args.is_empty()) =>
+                if (Some(*id) == builtins.ctor(Known::PreludeNatCtorSucc) && args.len() == 1)
+                    || (Some(*id) == builtins.ctor(Known::PreludeNatCtorZero)
+                        && args.is_empty()) =>
             {
                 self.term(kernel, normal)
             }
@@ -2267,10 +2278,10 @@ impl Translation {
         let [field] = args.as_slice() else {
             return Ok(None);
         };
-        if Some(*id) == builtins.non_neg {
+        if Some(*id) == builtins.ctor(Known::PreludeIntCtorNonNeg) {
             return self.term(kernel, field).map(Some);
         }
-        if Some(*id) == builtins.neg {
+        if Some(*id) == builtins.ctor(Known::PreludeIntCtorNeg) {
             let pred = self.term(kernel, field)?;
             return Ok(Some(Lin::default().minus(&pred).shifted(-1)));
         }
@@ -2368,7 +2379,7 @@ impl Translation {
     /// numbered before `s`, even when `s` is an earlier atom.
     fn size(&mut self, kernel: &mut Kernel, value: &Value, of: &Value) -> Result<Lin, Refusal> {
         let builtins = *kernel.signature.builtins();
-        let Some(size) = builtins.size else {
+        let Some(size) = builtins.global(Known::MemorySize) else {
             return self.atom(kernel, value);
         };
         if let Some(number) = crate::eval::closed_number(kernel, value)? {
@@ -2447,7 +2458,7 @@ impl Translation {
     /// that call, and no `nat(x)` its body might reach (`lang.md` 3.1).
     fn machine_bound(&self, kernel: &mut Kernel, value: &Value) -> Result<Option<BigInt>, Refusal> {
         let builtins = *kernel.signature.builtins();
-        let Some(nat_of) = builtins.nat_of else {
+        let Some(nat_of) = builtins.global(Known::MachineNat) else {
             return Ok(None);
         };
         let normal = whnf_to(kernel, value, &rule_heads(&builtins))?;
@@ -2640,19 +2651,22 @@ fn read_number(
         return Ok(Some(number));
     }
     let builtins = *kernel.signature.builtins();
-    let layouts = [builtins.size, builtins.align];
+    let layouts = [
+        builtins.global(Known::MemorySize),
+        builtins.global(Known::MemoryAlign),
+    ];
     // The functions of `Nat` that compute on closed numbers. Each is kept
     // as a call, so that an argument of it that is a size is read as one.
     let heads = [
-        builtins.size,
-        builtins.align,
-        builtins.add,
-        builtins.sub,
-        builtins.mul,
-        builtins.div,
-        builtins.rem,
-        builtins.half,
-        builtins.pow2,
+        builtins.global(Known::MemorySize),
+        builtins.global(Known::MemoryAlign),
+        builtins.global(Known::PreludeAdd),
+        builtins.global(Known::PreludeSub),
+        builtins.global(Known::PreludeMul),
+        builtins.global(Known::PreludeDiv),
+        builtins.global(Known::PreludeRem),
+        builtins.global(Known::PreludeHalf),
+        builtins.global(Known::PreludePow2),
     ];
     let normal = if is_call_of(value, &heads) {
         value.clone()
@@ -2979,24 +2993,24 @@ fn floor_div(value: &BigInt, by: &BigInt) -> BigInt {
 /// stuck.
 fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 12] {
     [
-        builtins.add,
-        builtins.sub,
-        builtins.half,
-        builtins.mul,
-        builtins.div,
-        builtins.rem,
-        builtins.int_mod,
-        builtins.size,
-        builtins.align,
-        builtins.nat_of,
+        builtins.global(Known::PreludeAdd),
+        builtins.global(Known::PreludeSub),
+        builtins.global(Known::PreludeHalf),
+        builtins.global(Known::PreludeMul),
+        builtins.global(Known::PreludeDiv),
+        builtins.global(Known::PreludeRem),
+        builtins.global(Known::PreludeIntMod),
+        builtins.global(Known::MemorySize),
+        builtins.global(Known::MemoryAlign),
+        builtins.global(Known::MachineNat),
         // `pow2(w)` is a closed number at a closed `w`. At any other it is
         // read through its body: `pow2(.Succ(k))` is the sum the body gives,
         // and `pow2(w)` of a variable is one atom.
-        builtins.pow2,
+        builtins.global(Known::PreludePow2),
         // A `bitwise` that is not closed is an atom at any width (`lang.md`
         // 3.1): its body counts down a closed width and would be read as a
         // sum of bits, so the call is kept where it stands.
-        builtins.bitwise,
+        builtins.global(Known::PreludeBitwise),
     ]
 }
 
@@ -3004,15 +3018,15 @@ fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 12
 /// `Nat`.
 fn int_rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 9] {
     [
-        builtins.int_diff,
-        builtins.int_neg,
-        builtins.int_add,
-        builtins.int_sub,
-        builtins.int_mul,
-        builtins.int_div,
-        builtins.int_rem,
-        builtins.int_floor,
-        builtins.int_of,
+        builtins.global(Known::PreludeIntDiff),
+        builtins.global(Known::PreludeIntNeg),
+        builtins.global(Known::PreludeIntAdd),
+        builtins.global(Known::PreludeIntSub),
+        builtins.global(Known::PreludeIntMul),
+        builtins.global(Known::PreludeIntDiv),
+        builtins.global(Known::PreludeIntRem),
+        builtins.global(Known::PreludeIntFloor),
+        builtins.global(Known::MachineInt),
     ]
 }
 

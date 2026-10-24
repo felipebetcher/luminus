@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::{DecidedId, GlobalId, Name, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::signature::Signature;
 use lus_core::store::{Evidence, TermStore};
 use lus_core::term::{SOME_VALUE, Term};
@@ -126,15 +127,18 @@ fn the_proofs_the_checker_wrote_are_accepted_and_others_are_refused() {
     assert!(proofs.len() >= 3, "{} proofs of `Filled`", proofs.len());
     let builtins = *program.signature.builtins();
     let (Some(no_array), Some(held), Some(has_array), Some(layout), Some(unit)) = (
-        builtins.filled_steps[0],
-        builtins.held,
-        builtins.filled_steps[9],
-        builtins.layout,
-        builtins.unit_value,
+        builtins.global(Known::PreludeFilledNoArray),
+        builtins.global(Known::PreludeHeld),
+        builtins.global(Known::PreludeHasArray),
+        builtins.global(Known::PreludeLayoutOf),
+        builtins.ctor(Known::PreludeUnitCtorUnit),
     ) else {
         panic!("the prelude declares the steps of `Filled`");
     };
-    let (Some(eq), Some(no)) = (builtins.eq, builtins.no) else {
+    let (Some(eq), Some(no)) = (
+        builtins.type_con(Known::PreludeEq),
+        builtins.ctor(Known::PreludeBoolCtorNo),
+    ) else {
         panic!("the prelude declares `Eq` and `Bool`");
     };
     let refl = program

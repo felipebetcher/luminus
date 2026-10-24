@@ -203,3 +203,30 @@ lus_elab; `children` and `Known` among what the kernel shares), §8 (where
 each reference is used; Okasaki, Pratt and Tarjan added). The comment of
 the workspace Cargo.toml no longer names a milestone.
 
+## M7, `Builtins` as a lookup by `Known` (in progress)
+
+Data sent "quiet" on 2026-10-24, outside the files its candidate
+(classes-atkt1t-3vnbt3-2i4nbg) and backend's (classes-atkt1t-hqa7ft)
+touch. The design is rustc's table of lang items: the one table of names
+is `Known`, and a read asks it by name, typed by what it gives.
+
+Done, in one commit on classes-51pr6c:
+- `Builtins::found`, `global`, `type_con`, `ctor`, and `globals`, `ctors`
+  for a group in its order. The groups of the array fields are constants
+  of `Known` (`WIDTHS`, `OPERATIONS`, ... `VALID_STEPS`); two tests hold
+  that each name reads what it fills and each group is in the order of its
+  field.
+- 907 reads moved to the lookup by a script, in every file outside the
+  two candidates' lists. The fields stay: the lookup reads them for now
+  (`library::read`, beside `fill`), so a test that writes a field still
+  sets what every reader sees.
+
+Left, once both candidates land:
+- the reads in the files of their lists, the seven through
+  `self.builtins` and the eight through a local named `b`;
+- the storage: one array of `Option<Found>` by `Known`, which
+  `Signature::known` reads too, so the map of `Signature` goes;
+- the 440 writes of the tests, to `Signature::set_known`;
+- the 260 fields and their comments, the column `=> field` of the table,
+  and `library::read` and `fill`.
+

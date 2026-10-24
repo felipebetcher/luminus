@@ -14,6 +14,7 @@ use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, LevelId, Mark};
 use crate::ids::{MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId};
 use crate::integer::IntegerType;
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::meta::MetaStore;
 use crate::print::{PrintOptions, print_term_with};
 use crate::signature::{CtorDecl, GlobalDecl, GlobalKind, Signature, TypeConDecl};
@@ -640,9 +641,11 @@ impl Builder {
     /// it is left to the caller.
     pub fn nat_of_integers(&mut self, nat: TermId) -> GlobalId {
         let builtins = *self.signature.builtins();
-        let (Some(integer), Some(unsigned), Some(width)) =
-            (builtins.integer, builtins.unsigned, builtins.width)
-        else {
+        let (Some(integer), Some(unsigned), Some(width)) = (
+            builtins.global(Known::MachineInteger),
+            builtins.ctor(Known::MachineSignCtorUnsigned),
+            builtins.type_con(Known::MachineWidth),
+        ) else {
             panic!("`nat` is declared after the integers");
         };
         let width_ty = self.type_con(width);
