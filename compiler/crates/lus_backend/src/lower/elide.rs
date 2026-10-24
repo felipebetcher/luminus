@@ -18,6 +18,11 @@
 //! - of a block onto itself, which the first rule leaves where a cell is
 //!   read and written back.
 //!
+//! A copy into one field of a slot, a held array of a record cell, is
+//! dropped by the first rule too, when no other address of the slot
+//! reaches that field: the field is the block it was filled from, and the
+//! rest of the slot stays.
+//!
 //! Which instruction may write a block is read from the function, and, for
 //! a block passed to another function, from what that function does with
 //! the parameter. That is read once, before any copy is dropped: dropping
@@ -26,7 +31,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::rir::{CArg, End, FuncId, Function, Lay, Op, Program, SymbolId, ValueId};
+use crate::rir::{
+    CArg, End, FuncId, Function, Lay, LayoutId, Op, Program, StructDef, SymbolId, ValueId,
+};
 
 /// What a parameter of a function is, as the lowering made it.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -53,6 +60,7 @@ pub type Roles = BTreeMap<FuncId, Vec<Role>>;
 pub fn elide(program: &mut Program, roles: &Roles) {
     let symbols = Symbols::of(program);
     let classes = classes(program, &symbols);
+    let layouts = &program.layouts;
     for (index, function) in program.functions.iter_mut().enumerate() {
         let func = FuncId::new(u32::try_from(index).unwrap_or(u32::MAX));
         let roles = roles.get(&func).map_or(&[][..], Vec::as_slice);
@@ -60,6 +68,7 @@ pub fn elide(program: &mut Program, roles: &Roles) {
             symbols: &symbols,
             classes: &classes,
             roles,
+            layouts,
         };
         // Each turn drops at least one copy, so this ends.
         let mut dropped = false;
@@ -148,6 +157,7 @@ fn classes(program: &Program, symbols: &Symbols) -> Vec<Vec<Class>> {
                 symbols,
                 classes: &classes,
                 roles: &[],
+                layouts: &program.layouts,
             };
             let found: Vec<Class> = entry_params(function)
                 .iter()
@@ -395,6 +405,7 @@ struct Ask<'a> {
     symbols: &'a Symbols,
     classes: &'a [Vec<Class>],
     roles: &'a [Role],
+    layouts: &'a [StructDef],
 }
 
 /// A copy of a whole slot: where it is, the two blocks, and what the
@@ -407,15 +418,28 @@ struct Whole {
 }
 
 /// One change the rules allow: drop the instructions at these places, then
-/// put `to` wherever `from` is used.
+/// put the second value of each pair wherever the first is used.
 struct Change {
     drop: Vec<At>,
-    from: ValueId,
-    to: ValueId,
+    renames: Vec<(ValueId, ValueId)>,
 }
 
 impl Change {
+    /// One change that puts `to` wherever `from` is used.
+    fn one(drop: Vec<At>, from: ValueId, to: ValueId) -> Self {
+        Change {
+            drop,
+            renames: vec![(from, to)],
+        }
+    }
+
     fn apply(self, function: &mut Function) {
+        let renames = self.renames;
+        let rename = |value: &mut ValueId| {
+            if let Some((_, to)) = renames.iter().find(|(from, _)| *from == *value) {
+                *value = *to;
+            }
+        };
         let mut drop = self.drop;
         drop.sort_unstable();
         drop.dedup();
@@ -429,24 +453,14 @@ impl Change {
         for block in &mut function.blocks {
             for inst in &mut block.insts {
                 for value in operands_mut(&mut inst.op) {
-                    if *value == self.from {
-                        *value = self.to;
-                    }
+                    rename(value);
                 }
             }
             match &mut block.end {
                 End::Jump { args, .. } | End::TailCall { args, .. } | End::Return(args) => {
-                    for value in args {
-                        if *value == self.from {
-                            *value = self.to;
-                        }
-                    }
+                    args.iter_mut().for_each(rename);
                 }
-                End::Switch { on, .. } => {
-                    if *on == self.from {
-                        *on = self.to;
-                    }
-                }
+                End::Switch { on, .. } => rename(on),
                 End::Unreachable => {}
             }
         }
@@ -467,6 +481,7 @@ impl Ask<'_> {
                 };
                 let found = self
                     .unwritten_slot(function, &index, &copy)
+                    .or_else(|| self.unwritten_part(function, &index, &copy))
                     .or_else(|| self.last_use(function, &index, &copy))
                     .or_else(|| self.result_slot(function, &index, &copy));
                 if found.is_some() {
@@ -492,11 +507,7 @@ impl Ask<'_> {
             .iter()
             .all(|value| index.uses(*value).is_empty());
         let copies = self.symbols.copy.contains(symbol) || self.symbols.moves.contains(symbol);
-        (copies && to == from && unused).then(|| Change {
-            drop: vec![at],
-            from: *to,
-            to: *to,
-        })
+        (copies && to == from && unused).then(|| Change::one(vec![at], *to, *to))
     }
 
     /// The `memcpy` or `memmove` at a place, when it copies one whole layout and nothing
@@ -562,10 +573,175 @@ impl Ask<'_> {
         if !unwritten || !self.fixed_while(function, index, copy, &live) {
             return None;
         }
+        Some(Change::one(vec![copy.at, slot], copy.to, copy.from))
+    }
+
+    /// A copy into a field of a slot of the frame, reached from the slot
+    /// by field addresses alone, that nothing writes after the copy, from
+    /// a block that nothing writes while the field is read: the field is
+    /// that block. The rest of the slot stays, and every other address
+    /// made from the slot stays in a field apart from this one. So the cell
+    /// of a record that holds a held array, filled from a held parameter
+    /// and only read, reads the array where the parameter holds it.
+    fn unwritten_part(&self, function: &Function, index: &Index, copy: &Whole) -> Option<Change> {
+        let mut path = Vec::new();
+        let mut root = copy.to;
+        while let Some((_, Op::FieldAddr { base, of, field })) = index.def(function, root) {
+            path.push((*of, *field));
+            root = *base;
+        }
+        path.reverse();
+        let (of, field) = *path.last()?;
+        let lay = self.field_lay(of, field)?;
+        let (slot, Op::Slot(_)) = index.def(function, root)? else {
+            return None;
+        };
+        if *lay != copy.lay || slot.0 != copy.at.0 || slot.1 > copy.at.1 {
+            return None;
+        }
+        let mut aliases = Vec::new();
+        if !self.apart(function, index, root, &path, &mut aliases) {
+            return None;
+        }
+        let mut uses = Vec::new();
+        for alias in &aliases {
+            self.accesses(function, index, *alias, &mut uses);
+        }
+        let others = || uses.iter().filter(|(at, _)| *at != copy.at);
+        // Read only, and after the copy: the slot is in its block, so a
+        // use in another block runs after the copy.
+        let read = others().all(|(at, access)| {
+            matches!(access, Access::Read | Access::None) && (at.0 != copy.at.0 || at.1 > copy.at.1)
+        });
+        let live: Vec<At> = others().map(|(at, _)| *at).collect();
+        if !read || !self.fixed_while(function, index, copy, &live) {
+            return None;
+        }
+        let mut drop = vec![copy.at];
+        drop.extend(
+            aliases
+                .iter()
+                .filter_map(|alias| index.def(function, *alias).map(|(at, _)| at)),
+        );
         Some(Change {
-            drop: vec![copy.at, slot],
-            from: copy.to,
-            to: copy.from,
+            drop,
+            renames: aliases.iter().map(|alias| (*alias, copy.from)).collect(),
+        })
+    }
+
+    /// Whether each use of the address `value` is the address of a field,
+    /// one along `path`, whose end is pushed on `aliases`, or one apart
+    /// from it that stays in its field.
+    fn apart(
+        &self,
+        function: &Function,
+        index: &Index,
+        value: ValueId,
+        path: &[(LayoutId, u32)],
+        aliases: &mut Vec<ValueId>,
+    ) -> bool {
+        let Some(((of, field), rest)) = path.split_first() else {
+            aliases.push(value);
+            return true;
+        };
+        for at in index.uses(value) {
+            let Some(inst) = function
+                .blocks
+                .get(at.0)
+                .and_then(|block| block.insts.get(at.1))
+            else {
+                return false;
+            };
+            let Op::FieldAddr {
+                base,
+                of: other,
+                field: number,
+            } = &inst.op
+            else {
+                return false;
+            };
+            if base != &value || other != of {
+                return false;
+            }
+            let Some(lay) = self.field_lay(*other, *number) else {
+                return false;
+            };
+            let kept = inst.results.iter().all(|result| match number == field {
+                true => self.apart(function, index, *result, rest, aliases),
+                false => self.stays_in(function, index, *result, lay),
+            });
+            if !kept {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The layout of a field of a struct.
+    fn field_lay(&self, of: LayoutId, field: u32) -> Option<&Lay> {
+        self.layouts
+            .get(of.index() as usize)?
+            .fields
+            .get(field as usize)
+    }
+
+    /// Whether nothing reaches past the cell of layout `lay` at the address
+    /// `value`: each use loads from it or stores to it, copies or fills the
+    /// whole cell, or makes the address of a field or of an element in
+    /// bounds, which the same holds of.
+    fn stays_in(&self, function: &Function, index: &Index, value: ValueId, lay: &Lay) -> bool {
+        index.uses(value).iter().all(|at| {
+            let Some(inst) = function
+                .blocks
+                .get(at.0)
+                .and_then(|block| block.insts.get(at.1))
+            else {
+                return false;
+            };
+            let derived = |lay: &Lay| {
+                inst.results
+                    .iter()
+                    .all(|result| self.stays_in(function, index, *result, lay))
+            };
+            match &inst.op {
+                Op::FieldAddr { base, of, field } => {
+                    *base == value && self.field_lay(*of, *field).is_some_and(derived)
+                }
+                Op::ElemAddr {
+                    base,
+                    of,
+                    index: at_index,
+                    in_bounds: true,
+                } => *base == value && *at_index != value && derived(of),
+                Op::Load { .. } => true,
+                Op::Store {
+                    to, value: written, ..
+                } => *to == value && *written != value,
+                Op::CallSymbol { symbol, args } => {
+                    let copies =
+                        self.symbols.copy.contains(symbol) || self.symbols.moves.contains(symbol);
+                    let fills = self.symbols.fill.contains(symbol);
+                    let [CArg::Leaf(to), CArg::Leaf(from), CArg::Leaf(size)] = args.as_slice()
+                    else {
+                        return false;
+                    };
+                    let whole = matches!(
+                        index.def(function, *size),
+                        Some((_, Op::SizeOf(copied))) if copied == lay
+                    );
+                    let unused = inst
+                        .results
+                        .iter()
+                        .all(|result| index.uses(*result).is_empty());
+                    let placed = match (copies, fills) {
+                        (true, _) => *size != value && (*to == value) != (*from == value),
+                        (false, true) => *to == value && *from != value && *size != value,
+                        (false, false) => false,
+                    };
+                    whole && unused && placed
+                }
+                _ => false,
+            }
         })
     }
 
@@ -642,11 +818,7 @@ impl Ask<'_> {
         let dead = uses
             .iter()
             .all(|(at, access)| *access != Access::Escape && (*at == copy.at || !after(*at)));
-        dead.then(|| Change {
-            drop: vec![copy.at, slot],
-            from: copy.to,
-            to: copy.from,
-        })
+        dead.then(|| Change::one(vec![copy.at, slot], copy.to, copy.from))
     }
 
     /// The copies of one slot of the frame into the slot the caller passed
@@ -686,11 +858,7 @@ impl Ask<'_> {
         }
         let mut drop: Vec<At> = copies.into_iter().copied().collect();
         drop.push(slot);
-        Some(Change {
-            drop,
-            from: copy.from,
-            to: copy.to,
-        })
+        Some(Change::one(drop, copy.from, copy.to))
     }
 
     /// What each use of an address does with it, an address made from it

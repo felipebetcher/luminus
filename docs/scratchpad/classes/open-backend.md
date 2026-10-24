@@ -162,20 +162,13 @@ value is a symbol (bd76ca41, `fix-export`): an export marks a parameter
 `into` (written in the block C passes); the lowering makes an entry
 `NAME_dexport`. Build case `held_struct_from_c`, lang.md 5 and rationale 5.
 `[e; n]` fields of a value held whole are filled by their loop (fix-fill,
-on the trunk).
+on the trunk). A held array copied into one field of a record cell, from a
+block that does not change, is that block (9f5e9f41, `lower/elide.rs`
+`unwritten_part`): `counted_last` reads the parameter, no slot copy; lang.md
+5 and rationale 5.
 
 **Next, not started.**
 
-- A value parameter of a record that holds a held array, read by a field,
-  is a cell (lang.md 2.10), filled by a store of each scalar and a
-  `memcpy` of the held array from the parameter's block, then only read.
-  lang.md 5 drops such a copy ("a copy into a slot that nothing writes
-  after it, from a block that nothing writes while the slot is read"), and
-  elab (#393) agrees it is the lowering's. `lower/elide.rs` drops it for a
-  value held whole (`pair_ends` reads in place) but not for a held part
-  copied into one field of a record cell (`counted_last` in
-  `held_struct_from_c.rir`: a slot of 40,008 bytes and a `memcpy`). Extend
-  the elision to a held part.
 - A field of a struct C gave back cannot be read in place in the checker
   ("not known to be full", or too deep), so `held_struct_to_c` reads
   through helpers. Reduce it; it belongs with the read errors layout

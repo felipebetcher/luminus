@@ -202,3 +202,106 @@ b1(v5: i64):
     );
     assert!(elided(&late, &[Role::Held]).contains("memcpy(v6"));
 }
+
+/// A function that reads the count and the last item of a record cell of a
+/// count and a held array, filled from its parameters, with `rest` after the
+/// fill.
+fn counted(rest: &str) -> String {
+    format!(
+        "{HEAD}\
+layout Counted = struct {{ i64, [i64; 5000] }}
+
+function last(v0: i64, v1: ptr) -> (i64) {{
+b0(v0: i64, v1: ptr):
+    v2 = slot Counted
+    v3 = fieldaddr v2, Counted, 0
+    store v3, v0
+    v4 = fieldaddr v2, Counted, 1
+    v5 = sizeof [i64; 5000]
+    v6 = callsymbol memcpy(v4, v1, v5)
+{rest}    v7 = fieldaddr v2, Counted, 0
+    v8 = load v7 : i64
+    v9 = fieldaddr v2, Counted, 1
+    v10 = const 4999
+    v11 = elemaddr inbounds v9, i64, v10
+    v12 = load v11 : i64
+    v13 = int xor i64 v8, v12
+    return v13
+}}
+"
+    )
+}
+
+#[test]
+fn a_held_array_of_a_record_cell_filled_from_a_held_parameter_is_the_parameter() {
+    let found = elided(&counted(""), &[Role::Other, Role::Held]);
+    assert_eq!(copies(&found), 0, "{found}");
+    assert!(found.contains("elemaddr inbounds v1, i64, v10"), "{found}");
+    // The count stays in the cell.
+    assert!(found.contains("store v3, v0"), "{found}");
+    // A parameter nothing says is held may change while the cell is read.
+    assert_eq!(
+        copies(&elided(&counted(""), &[Role::Other, Role::Other])),
+        1
+    );
+}
+
+#[test]
+fn a_held_array_of_a_record_cell_written_after_it_is_filled_is_a_copy() {
+    let rest = "    v20 = fieldaddr v2, Counted, 1\n    v21 = const 0\n    \
+                v22 = elemaddr inbounds v20, i64, v21\n    store v22, v0\n";
+    assert_eq!(
+        copies(&elided(&counted(rest), &[Role::Other, Role::Held])),
+        1
+    );
+}
+
+#[test]
+fn a_record_cell_whose_other_field_reaches_past_itself_keeps_the_copy() {
+    // Eight bytes past the count is the held array.
+    let rest = "    v20 = fieldaddr v2, Counted, 0\n    v21 = const 8\n    \
+                v22 = offset v20, v21\n    v23 = load v22 : i64\n";
+    assert_eq!(
+        copies(&elided(&counted(rest), &[Role::Other, Role::Held])),
+        1
+    );
+    // The address of the whole cell kept elsewhere may be read through.
+    let kept = "    v20 = slot ptr\n    store v20, v2\n";
+    assert_eq!(
+        copies(&elided(&counted(kept), &[Role::Other, Role::Held])),
+        1
+    );
+}
+
+#[test]
+fn two_held_arrays_of_a_record_cell_are_each_their_parameter() {
+    let text = format!(
+        "{HEAD}\
+layout Pair = struct {{ [i64; 3000], [i64; 3000] }}
+
+function ends(v0: ptr, v1: ptr) -> (i64) {{
+b0(v0: ptr, v1: ptr):
+    v2 = slot Pair
+    v3 = fieldaddr v2, Pair, 0
+    v4 = sizeof [i64; 3000]
+    v5 = callsymbol memcpy(v3, v0, v4)
+    v6 = fieldaddr v2, Pair, 1
+    v7 = sizeof [i64; 3000]
+    v8 = callsymbol memcpy(v6, v1, v7)
+    v9 = const 2999
+    v10 = fieldaddr v2, Pair, 0
+    v11 = elemaddr inbounds v10, i64, v9
+    v12 = load v11 : i64
+    v13 = fieldaddr v2, Pair, 1
+    v14 = elemaddr inbounds v13, i64, v9
+    v15 = load v14 : i64
+    v16 = int xor i64 v12, v15
+    return v16
+}}
+"
+    );
+    let found = elided(&text, &[Role::Held, Role::Held]);
+    assert_eq!(copies(&found), 0, "{found}");
+    assert!(found.contains("elemaddr inbounds v0, i64, v9"), "{found}");
+    assert!(found.contains("elemaddr inbounds v1, i64, v9"), "{found}");
+}
