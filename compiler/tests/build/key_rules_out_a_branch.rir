@@ -1,0 +1,43 @@
+variant Pick_i64_i64 { Wide(i64); Narrow(i64); Empty; }
+symbol six() -> i64
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = callsymbol six()
+    v1 = make Pick_i64_i64.Wide(v0)
+    v2 = call main_dread_d1(v1)
+    v3 = callsymbol six()
+    v4 = make Pick_i64_i64.Narrow(v3)
+    v5 = call main_dread_d2(v4)
+    v6 = int xor i64 v2, v5
+    callsymbol exit(v6)
+    unreachable
+}
+
+function main_dread_d1(v0: Pick_i64_i64) -> (i64) total {
+b0(v0: Pick_i64_i64):
+    switch v0 { Wide => b1, Narrow => b2, Empty => b3 }
+b1(v1: i64):
+    return v1
+b2(v2: i64):
+    unreachable
+b3():
+    unreachable
+}
+
+function main_dread_d2(v0: Pick_i64_i64) -> (i64) total {
+b0(v0: Pick_i64_i64):
+    switch v0 { Wide => b1, Narrow => b2, Empty => b3 }
+b1(v1: i64):
+    unreachable
+b2(v2: i64):
+    v3 = const 1
+    v4 = int xor i64 v2, v3
+    return v4
+b3():
+    v5 = const 0
+    return v5
+}
+
+main = main_dmain
