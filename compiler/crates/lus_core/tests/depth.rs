@@ -7,6 +7,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Lvl, Mark, TermId};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::term::SortClass;
 use lus_core::testing::Builder;
 use lus_core::value::{Env, Value};
@@ -72,9 +73,9 @@ fn library(b: &mut Builder) -> Library {
     let tracked = b.sort_of(SortClass::Tracked);
     let token = b.declare("Heap", tracked);
     let builtins = b.signature.builtins_mut();
-    builtins.depth = Some(depth);
-    builtins.mask = Some(mask);
-    builtins.invariant = Some(invariant);
+    builtins.set(Known::PreludeDepth, Found::Global(depth));
+    builtins.set(Known::InvariantMask, Found::Global(mask));
+    builtins.set(Known::InvariantInvariant, Found::Global(invariant));
     Library {
         mask: b.global(mask),
         invariant: b.global(invariant),

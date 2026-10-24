@@ -14,15 +14,15 @@ command is `lus`. `unsafe` is forbidden in every crate.
 | Decision | Reason |
 |---|---|
 | The backend prints LLVM IR as text and calls `clang` to optimize, assemble and link | No build dependency on LLVM. The `.ll` file can be read, which serves "what you read is what runs". Parity with C is a diff against what `clang` makes of the C file. Inlining, SROA and vectorization are bought, not rebuilt. Rejected: C, which has no guaranteed tail call, and `lang.md` 5 needs one for every recursion cycle; Cranelift, which has no place for `nuw` or `inbounds` and no vectorizer, so the proofs would buy nothing. |
-| The elaborator emits a fully explicit core, and a second checker, the kernel, reads it again | Every implicit argument, cast, written class, hypothesis of a branch, move of a token and decided hole is in the core term. So a checker that infers nothing can check the same terms (section 6). |
+| The elaborator emits a fully explicit core, and a second checker, the kernel, reads it again | Every implicit argument, cast, written class, hypothesis of a branch, move of a token and decided hole is in the core term. So a checker that infers nothing can check the same terms (section 3.5). |
 | Explicit phases, no query engine | No macros and no instance search, and an import is a path: a file is parsed alone, and a definition is elaborated once, in order. A query engine pays off for an editor, not for a batch compiler. |
 | No SMT solver | `lang.md` 3.1 promises a proof or a counterexample. A writer cannot tell a wrong proof from a solver that gave up. |
-| A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The searches are a crate of their own, `lus_decide`, and the checker of certificates is a page of `lus_core`. |
+| A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The searches are a crate of their own, `lus_decide`; the checker of certificates is `lus_core::arith::certificate`, and the kernel has one of its own. |
 | The arithmetic search is the Omega test with both shadows, and Fourier-Motzkin for rational unknowns | `lang.md` 3.1 promises two outcomes, with atoms that have no upper bound, such as `length(items)`. Omega is complete there. The certificate does not name the search, so the search can be replaced. |
-| The checker knows the library by name | `Nat`, `Eq`, `Ref`, `Access` and the rest are definitions of `std/`. The signature notes each one when the library defines it, and a rule whose name is not set does not fire. |
-| Same input, same output | Every limit is a count of steps, never a time. Diagnostics are ordered by module and position. |
+| The checker knows the library by name | `Nat`, `Eq`, `Ref`, `Access` and the rest are definitions of `std/`. `lus_core::library` is the one table of the 364 names of `std/` the compiler knows; the elaborator fills `Builtins` from it as the library defines each, and a rule whose name is not set does not fire. |
+| Same input, same output | Every limit is a count, never a time. The one clock is the time `lus run` gives the program it starts, a year. Diagnostics are ordered by module and position (section 5). |
 | Targets: macOS arm64 and Linux x86-64 | One of each instruction set and of each C ABI. `musttail` works on both. A build for the other target stops at the object file. |
-| Crates from outside: `num-bigint`, and `serde_json` in tests | The snapshot helper, the two outputs of a diagnostic and the argument parser are each a page, which is less than the cost of a dependency whose interface moves. No parser generator, no SMT binding, no e-graph library. |
+| Crates from outside: `num-bigint`, and in tests `serde_json` and `libtest-mimic` | The snapshot helper, the two outputs of a diagnostic and the argument parser are each a page, which is less than the cost of a dependency whose interface moves. No parser generator, no SMT binding, no e-graph library. |
 
 ## 2. Crates
 
@@ -31,14 +31,14 @@ Each crate is in `compiler/crates/`. The dependencies say who may know what.
 | Crate | What it is for | Depends on |
 |---|---|---|
 | `lus_diag` | Spans, the source map, the diagnostic, its text and JSON forms, the table of error codes | nothing |
-| `lus_syntax` | The interner, the lexer, the AST and its printer, the parser | `lus_diag` |
-| `lus_core` | The core: terms, the store, the signature, values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, and the passes over the core (`check/`) | `num-bigint` |
-| `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`cells`, `full`) | `lus_core`, `num-bigint` |
-| `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker | `lus_core`, `lus_decide`, `lus_diag`, `lus_syntax` |
+| `lus_syntax` | The interner, the lexer and its tokens, the AST and its printer, the scopes of the names a node binds, the parser | `lus_diag` |
+| `lus_core` | The core: terms, the store, the signature, values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, the table of the names of the library (`library`), the children of a term (`children`), the components of a graph (`components`), and the passes over the core (`check/`) | `num-bigint` |
+| `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`contents`), `Full` (`full`), and the casts and functions of `cong` it builds, closed over what they would capture (`closed`) | `lus_core`, `num-bigint` |
+| `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker | `lus_core`, `lus_decide`, `lus_diag`, `lus_syntax`; `lus_testkit` under the feature `testing`, which opens files in memory to the tests of other crates |
 | `lus_kernel` | The second checker over the core | `lus_core`, `lus_decide`, `num-bigint` |
 | `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core` |
 | `lus_cli` | The command `lus` | every crate above but `lus_decide` |
-| `lus_testkit` | Snapshot files, the `//~` markers of a failing file, the path of the repository, files in memory, and the programs of the differential test | nothing |
+| `lus_testkit` | Snapshot files, the `//~` markers of a failing file, the path of the repository, files in memory, a thread with a large stack, and the programs of the differential test | nothing |
 
 `lus_core` knows no span and no file. Every term has an origin number, and
 `lus_elab` maps an origin to a place. So the core, the kernel and the backend
@@ -57,6 +57,8 @@ The kernel shares data definitions with `lus_core` and nothing that judges:
   with `Evidence`, `signature::Signature` with `Builtins`, and `GlobalKind`;
 - `check::CheckInfo` and `check::Kind`, the tables of the passes, which it
   checks entry by entry;
+- `children::children`, the children of a term with the binders they stand
+  under, and `library::Known`, the names of the library;
 - the format of a problem and of a certificate: `arith::problem`,
   `arith::linear`, `arith::rational`, `arith::certificate`;
 - the names of the integer types and operations: `integer::IntegerType`,
@@ -104,29 +106,73 @@ printed when it is done.
 
 ### 3.1 Parsing
 
-`lus_syntax::lexer` makes the tokens of one file. `lus_syntax::parser` is
-hand-written recursive descent with a Pratt loop for the operators. It never
-panics and never loops: every loop consumes a token or stops, nesting is
-counted (256 levels, then LUS0007), and an error unwinds to its statement,
-which is skipped to its `;`. One statement gives at most one syntax error.
+`lus_syntax::parser::parse` reads one file into a tree and its errors. It
+never fails: every input gives a tree.
 
-The AST (`ast`) is flat: nodes live in vectors and name each other by 32-bit
-ids. `print` writes it as S-expressions with no spans, for `lus dump ast`
-and the snapshots.
+`lus_syntax::lexer::lex` makes the tokens of the text, ending in one `Eof`.
+A character that starts no token (LUS0002) and a string not closed on its
+line (LUS0003) become an error token with a diagnostic beside it. When the
+lexer reports one of the two, the file keeps the lexer's errors only, since
+the parser's beside them would be the same cause; an unknown escape
+(LUS0004) leaves the string whole, and a syntax error beside it is kept.
+
+The parser is hand-written recursive descent with a Pratt loop for the
+operators of `lang.md` 2.1. Three rules keep any input from making it
+panic, loop or run out of stack:
+
+- every loop consumes a token or stops;
+- nesting is counted: an expression, a block, a pattern, a prefix, a
+  bracket, an `as`, and each step of a chain of postfixes or operators is a
+  level. Past 256 levels (`MAX_DEPTH`) it reports LUS0007 and gives the
+  statement up;
+- an error unwinds to the statement it is in, which is skipped to its `;`,
+  so a statement reports at most one syntax error. A constructor of a
+  `type` is the one exception: an error there costs that constructor only.
+
+An error found at the end of the file is reported at the end of its last
+token, never on a line past the file's last.
+
+The tree (`ast`) is flat: nodes live in vectors and refer to each other by
+ids, each a `NonZeroU32`, and a list of children is a range into a side
+vector. `Ast::children` gives the children of a node, and `scope` gives the
+names a node binds and which of its children stand under them, so the scopes
+of 2.1 are written once and every walk with a scope reads them. The
+interner (`intern`) makes each name of the run a `Symbol`; one interner
+serves the whole run. `print` writes a tree as S-expressions with no spans,
+for `lus dump ast` and the snapshots.
 
 ### 3.2 Modules and names
 
 `lus_elab::graph::load` is `lang.md` 2.9 read as an algorithm. A root is a
-name and a directory, given by `--root NAME=DIR`. A path whose head is the
-name of a root reaches a file: `std.vec` is `vec.lus` of the root `std`.
-`root_paths` finds those paths in a tree. The walk is depth first, each file
-is read once, and a cycle is an error. A module reaches `std.prelude` and
-`std.machine` without writing so. Files come through the trait `Files`
-(`files`), which is the disk for the command and a map in memory for tests.
+name and a directory, given by `--root NAME=DIR`; two roots of one name or
+of one directory are LUS1013 (`root_clash`). A path whose head is the name
+of a root, where nothing of the file hides that name, reaches a file:
+`std.vec` is `vec.lus` of the root `std`, and `std.collections.vec` is
+`collections/vec.lus`. `root_paths` finds those paths in a tree, with the
+scope of each, and holds its work in a `Vec`, so a file nested as deep as
+the parser allows is read. Each path is an edge. The walk is depth first: a
+file is read when it is first reached, and the modules it reaches are taken
+in source order. A module reaches `std.prelude` and `std.machine` without
+writing so, first; the prelude reaches nothing, and the machine module the
+prelude only. With the root `std` given, a file that writes a step of 2.10
+reaches `std.memory` too. A path that reaches no file is LUS1002, and a
+module reached again while it is on the stack closes a cycle, LUS1003. A
+name a top-level pattern on a module binds hides a root, and whether the
+pattern binds it is known only once that module is read: the graph is read
+again without each name the pattern turns out not to bind, and each turn
+adds a name, so it ends. Files come through the trait `Files` (`files`):
+`DiskFiles` for the command, a map in memory for the tests. A file larger
+than 2^32 - 1 bytes is not read, since a span is a `u32`.
 
-`lus_elab::items::collect` names the top level of each module: its items,
-the names it binds from other modules, and what is `pub`. `lookup` says what
-a top-level name reaches. The result is the `Session`.
+`lus_elab::items::collect` names the top level of each module, in the
+order of the session (`lang.md` 2.2 and 2.9): its items, the names it binds
+from other modules, and what is `pub`. A definition whose value is a
+module, `vec = std.vec;`, and a name a pattern on a module takes, `(Ref,
+read = rd) = std.memory;`, bind that module or that name and are no item.
+`Session::lookup` says what a top-level name reaches: a name of the file,
+then a `pub` name of `std.prelude` and `std.machine`, so a name of the file
+hides one of the prelude. The result is the `Session`: every module in the
+order of `lang.md` 8, with its tree, the modules it reaches and its state.
 
 A module is a value the resolver knows. A name bound to a module binds
 nothing in the core, so the core and the backend see no module.
@@ -889,35 +935,51 @@ with their laws; and `from_to_bytes` (`lang.md` 0, 3.5).
 
 ## 5. Errors
 
-The codes are the table of `lang.md` section 8. `lus_diag::codes` holds each
-code as a constant with its title, word for word the "Error" column. Tests
-in that file read the table of `lang.md` and fail when the two differ. A
-code never changes and is never used again: a retired code keeps its row and
-has no constant.
+The codes are the table of `lang.md` section 8: 118 rows, 99 codes and 19
+retired. `lus_diag::codes` holds each code as a constant with its title,
+word for word the "Error" column, and `RETIRED` the numbers the language no
+longer has: a retired code keeps its row, marked retired, and no constant
+takes its number. The tests of that file read the table of `lang.md` and
+fail where the two differ: a title, a constant with no row, a retired code
+with no row, a constant on a retired number. A code never changes and is
+never used again.
 
 The first digit is the phase: 0 syntax, 1 names and modules, 2 types,
 3 holes, 4 usage, 5 recursion, 6 layout, 7 the kernel, 9 the compiler's own
 limits and faults.
 
-The message of an error is made where the names and the places are known:
-in `lus_syntax` for syntax, in `lus_elab` (`error`, and `passes` for a
-`CheckError` of the core) for the checker, and in `lus_cli::lowering` for
-the kernel and the lowering. `lus_diag::text` and `lus_diag::json` print it.
+**A diagnostic** (`lus_diag::diagnostic::Diagnostic`) is a code, a place (a
+file and a span of bytes), a message of one line, the named data the row of
+`lang.md` 8 says the error shows, in that order, and notes, each a place
+and a line. It is made where the names and the places are known: in
+`lus_syntax` for syntax; in `lus_elab` for modules, names and types
+(`error`, `graph`, `items`), and for the passes over the core, whose
+refusals `passes` turns into codes; in `lus_cli::lowering` for the kernel
+and the lowering. `lus_core`, `lus_kernel` and `lus_backend` answer with
+data and an origin, which `lus_elab` maps to a place (section 2).
+`diagnostic::sort` orders the errors of a run by the order of their files
+in the session (`lang.md` 8), then by span and by code. `lus_diag::text`
+prints one with its source line and carets under the span, and
+`lus_diag::json` as one object on one line, with the fields `code`,
+`error`, `file`, `start`, `end`, `message`, `data` and `notes`; the writer
+is by hand.
 
 **LUS7001 is a refusal of the kernel.** The checker accepted a definition
-and the kernel did not. The program is not wrong: it is a bug in the
-compiler, and the message says so and asks for the file.
+and the kernel did not. The program is not wrong: it is a fault of the
+compiler. The error names the definition and the rule the kernel found
+broken, and a note says it is a bug in the compiler and that the file that
+shows it is worth reporting.
 
 **LUS9xxx are limits and faults of the compiler**, never a verdict on the
-program.
+program. Section 6 lists every limit with what meeting it gives.
 
 | Code | When |
 |---|---|
-| LUS9001 | Something the compiler does not build yet (section 6) |
-| LUS9002 | A term deeper than 10,000, or a definition whose checking evaluates more than 10,000,000 calls. A definition the kernel cannot finish within its limits (section 3.5). In the lowering, types nested more than 256 deep by value |
-| LUS9003 | The compiler found its own data wrong. Also a hole of 3.1 whose search passed its budget of work |
-| LUS9005 | A `const` that ran more than 10,000,000 steps, nested more than 2,000 calls, or made more than 2^24 cells |
-| LUS9006 | A read that needs a ninth split on two indices, a request for a token nested in more than eight builds, or a fact of two tokens the checker could not state in front of a statement |
+| LUS9001 | A form of `lang.md` the compiler does not build yet. Section 6 lists what is left. The elaborator makes it by `ElabError::not_built_yet` and `not_implemented`, the lowering by `LowerError::NotBuilt` |
+| LUS9002 | A limit that decides nothing of the program: a term deeper than 10,000 (`lus_core::error::MAX_DEPTH`), or a definition whose checking evaluates more than 10,000,000 calls; a goal of 3.1 not proved where a limit of what the hole reads cut its reading, which shows no counterexample; a request for a token not answered within the 64 moves of a statement, with the error it would be with no move and a note that says the limit was met; a limit of the kernel (section 3.5), at the definition; in the lowering, types nested more than 256 deep by value |
+| LUS9003 | The compiler found its own data wrong: a malformed term or id; a site of the elaborator that no source reaches; a search whose certificate the checker refused, whose model is no solution, or whose work passed its budget (section 6); a type the checker and the backend lay out apart; an erased binder read where a generic body runs |
+| LUS9005 | A `const` that ran more than 10,000,000 steps, nested more than 2,000 deep on the machine stack (a call not in tail position, an argument, a scrutinee; a tail call does not count), or held more than 2^24 cells and elements (`lus_core::strict`) |
+| LUS9006 | A read that needs more than eight splits on two indices; a request whose address is stuck on more than eight scrutinees; a request nested in a ninth build; a fact of two tokens the checker could not state in front of a statement |
 
 ## 6. Limits of the compiler
 
@@ -926,8 +988,8 @@ a rule of the language.
 
 | Limit | Value | Where | What happens |
 |---|---|---|---|
-| Nesting in the parser | 256 | `lus_syntax::parser` | LUS0007 |
-| Size of a source file | 4 GiB | `lus_elab::files` | the file is not read: "too large: a source file is at most 4294967295 bytes" |
+| Nesting in the parser | 256 levels | `lus_syntax::parser::MAX_DEPTH` | LUS0007, and the statement is given up |
+| Size of a source file | 2^32 - 1 bytes, since a span is a `u32` (`lus_diag::span`) | `lus_elab::files::MAX_BYTES` | the file is not read: "too large: a source file is at most 4294967295 bytes" |
 | Depth of evaluation, conversion, typing, a pass and a certificate | 10,000 | `lus_core::error::MAX_DEPTH` | LUS9002 |
 | Calls evaluated while one definition is checked | 10,000,000 | `lus_elab::ctx` | LUS9002 |
 | Steps of one `const` | 10,000,000 | `lus_core::strict` | LUS9005 |
@@ -968,14 +1030,10 @@ a rule of the language.
 | Depth of a record read for what `main` may leave | 32 | `lus_kernel::marks` | a deeper part is read as one that has to be used |
 | Instances of definitions read from one call for the orders of atomic instructions | 65,536 | `lus_kernel::order` | LUS9002 |
 
-**What is LUS9001 today.** In the elaborator:
-
-- a `type` in a block whose terms still name a local of the scope once each
-  local its holes read is a parameter of the former (`inductive`).
-
-Places of the elaborator that no program reaches are LUS9003, a fault of
-the compiler, and not LUS9001: an expression, a statement or a pattern the
-parser could not read, since a file with a syntax error is not checked
+**What is LUS9001 today.** In the elaborator, no site that a program over
+`std/` reaches. Places of the elaborator that no program reaches are
+LUS9003, a fault of the compiler: an expression, a statement or a pattern
+the parser could not read, since a file with a syntax error is not checked
 (`ElabError::never_reached`), and a block, a `match` or a loop inside an
 expression that no statement binds in front of itself.
 
@@ -1006,8 +1064,8 @@ A missing `clang` fails a test and never skips it.
 
 | Folder | What it holds | Run by | What it proves |
 |---|---|---|---|
-| `corpus/` | The AST of every file of `std/` and `examples/`, and `modules.txt`, what `lus dump modules` says of the library | `lus_cli/tests/snapshots.rs`, `modules.rs` | The parser and the module graph on the real library |
-| `syntax/ok`, `syntax/fail` | One small file for each form of the grammar, with its AST or its errors | `snapshots.rs`, `syntax_fail.rs`, `lus_syntax/tests/fixtures.rs` | Each rule of 2.1, and each syntax error |
+| `corpus/` | The AST of each of the 36 files of `std/` and `examples/`, and `modules.txt`, what `lus dump modules` says of the library | `lus_cli/tests/snapshots.rs`, `modules.rs` | The parser and the module graph on the real library |
+| `syntax/ok`, `syntax/fail` | 48 small files, one for each form of the grammar, each with its AST; 54 files that fail, each with its `//~` markers and the text of its errors (`.expected`) | `snapshots.rs`, `syntax_fail.rs`, `lus_syntax/tests/fixtures.rs` | Each rule of 2.1, and each syntax error |
 | `modules/ok`, `modules/fail`, `modules/lib` | Cases of roots, paths and names, over a small library | `modules.rs` | 2.9 and the errors of the top level |
 | `elab/dump` | For every file of `std/` and `examples/`: its core (`.core`) and what `lus check` says of it (`.check`) | `library.rs` | The library is the corpus: every file checks with no error, and any change to what it elaborates to is a diff |
 | `elab/ladder` | `std/prelude.lus` cut into eight steps, each a prefix of the one after, each with its core. The last is the whole prelude | `lus_elab/tests/ladder.rs` | The prelude elaborates from its first line up |
@@ -1022,8 +1080,8 @@ A missing `clang` fails a test and never skips it.
 
 | Crate | Suites | What they hold |
 |---|---|---|
-| `lus_diag` | `render` | The text and JSON of a diagnostic, as snapshots |
-| `lus_syntax` | `rules`, `forms`, `errors`, `fixtures`, `corpus` | Each rule of the parser, recovery after an error, and every cut of every library file: no input makes the parser panic or loop |
+| `lus_diag` | `render`, and the tests of `codes` | The text and JSON of a diagnostic, as snapshots; the table of codes against the table of `lang.md` 8 |
+| `lus_syntax` | `rules`, `forms`, `errors`, `fixtures`, `corpus` | Each rule of the parser with what it accepts and refuses (`rules`); the tree of each form, as snapshots (`forms`); recovery after an error and after nesting too deep (`errors`); the syntax fixtures (`fixtures`); the library, every cut of each of its files and made-up texts, which no input makes the parser panic or loop on (`corpus`) |
 | `lus_core` | by module: `eval`, `conv`, `typing`, `usage`, `recursion`, `positivity`, `ends`, `action`, `erased`, `class`, `objective`, `depth`, `nosize`, `filled`, `strict`, `memory`, `tokens`, `closed`, `translate`, `translate_int`, `index_unify`, `print`, `weaken`, `zonk`; across modules: `decided` and `written`, a form followed through every module that reads it | Core terms built with `lus_core::testing`, and snapshots of what `eval`, `conv`, `print` and `zonk` give. `layout`, `valid`, `order` and `chosen` are tested from source, in `lus_elab` and `lus_cli` |
 | `lus_core` | `arith`, `arith_rational`, `count` | The certificates of 3.1, written by hand step by step as the checker reads them, over integers and over rationals; and the tree of uses at the depth limit, on a stack of its own |
 | `lus_decide` | `omega`, `rationals`, `parts`, `closure`, `proof`, `computed`, `cells` | Every answer of a search is read back: a certificate through the checker, a counterexample against the problem, a proof term by its type |
@@ -1070,9 +1128,19 @@ test.
 
 Those of `lang.md` 7, and:
 
-- Kovács, smalltt: glued evaluation, and the bound on speculative
-  conversion. https://github.com/AndrasKovacs/smalltt
-- Zhou et al., *Mariposa: Measuring SMT Instability*, FMCAD 2023.
+- Kovács, smalltt: glued evaluation, and at most one speculative attempt on
+  any path into a term, which the values and the conversion of `lus_core`
+  follow (`value`, `conv`). https://github.com/AndrasKovacs/smalltt
+- Okasaki, *Purely Functional Data Structures*, 1998, 9.3: the
+  skew-binary random-access list that an environment of `lus_core::value`
+  is.
+- Pratt, *Top Down Operator Precedence*, POPL 1973: the loop of the
+  operators in the parser (section 3.1).
+- Tarjan, *Depth-First Search and Linear Graph Algorithms*, SIAM Journal on
+  Computing, 1972: `lus_core::components`.
+- Zhou et al., *Mariposa: Measuring SMT Instability*, FMCAD 2023: why there
+  is no SMT solver (section 1).
 - nanoda_lib, a second kernel for Lean, in Rust; Carneiro, *Lean4Lean*,
-  2024, which proves one.
-- Kladov, *Against Query Based Compilers*, 2026.
+  2024, which proves one: a second checker written apart (section 2).
+- Kladov, *Against Query Based Compilers*, 2026: explicit phases (section
+  1).

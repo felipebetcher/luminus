@@ -12,6 +12,7 @@ mod forms;
 use forms::{E, Fm, Local, block, call, cell, field, ghost, lit, of, plain, tuple, v, whole};
 use lus_core::ids::{CtorId, GlobalId, TermId};
 use lus_core::integer::IntegerType;
+use lus_core::library::{Found, Known};
 use lus_core::store::Evidence;
 use lus_core::term::{PiClass, SortClass, Written};
 use lus_core::testing::Scope;
@@ -209,12 +210,12 @@ impl Arrays {
             PiClass::Computed,
         );
         let builtins = fm.c.b.signature.builtins_mut();
-        builtins.list = Some(list);
-        builtins.nil = Some(nil);
-        builtins.cons = Some(cons);
-        builtins.array = Some(array);
-        builtins.at_cell = Some(at_cell);
-        builtins.index = Some(index);
+        builtins.set(Known::PreludeList, Found::Type(list));
+        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
+        builtins.set(Known::PreludeArray, Found::Global(array));
+        builtins.set(Known::MemoryAtCell, Found::Global(at_cell));
+        builtins.set(Known::MemoryIndex, Found::Global(index));
         Arrays {
             fm,
             nil,
@@ -370,8 +371,8 @@ fn a_constant_table(arrays: &mut Arrays) -> GlobalId {
         PiClass::Computed,
     );
     let builtins = arrays.fm.c.b.signature.builtins_mut();
-    builtins.contents = Some(contents);
-    builtins.replicate = Some(replicate);
+    builtins.set(Known::PreludeContents, Found::Global(contents));
+    builtins.set(Known::PreludeReplicate, Found::Global(replicate));
     let ty = arrays.words(2);
     let items = arrays.literal(&[1, 2]);
     arrays.fm.value("table", ty, items)

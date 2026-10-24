@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::check::{CheckInfo, Kind};
 use lus_core::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
+use lus_core::library::{Found, Known};
 use lus_core::store::Evidence;
 use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Written};
 use lus_core::testing::{Arm, Cells, Scope};
@@ -365,7 +366,10 @@ impl Fm {
             PiClass::Computed,
         );
         fm.kinds.insert(fm.stake, Kind::Erased);
-        fm.c.b.signature.builtins_mut().stake = Some(fm.stake);
+        fm.c.b
+            .signature
+            .builtins_mut()
+            .set(Known::InvariantStake, Found::Global(fm.stake));
         let u64_ty = fm.u64();
 
         (fm.point, fm.point_of) = fm.record(
@@ -917,7 +921,11 @@ impl Fm {
         let zero = E::Closed(self.c.b.sort_of(SortClass::Zero));
         let binders = [plain("p", part.clone()), plain("q", part)];
         let id = self.declare("PartLe", &binders, zero, PiClass::Computed);
-        self.c.b.signature.builtins_mut().part_le = Some(id);
+        self.c
+            .b
+            .signature
+            .builtins_mut()
+            .set(Known::MemoryPartLe, Found::Global(id));
         id
     }
 
@@ -961,7 +969,11 @@ impl Fm {
         let sort = E::Closed(self.c.b.sort());
         let zero = E::Closed(self.c.b.sort_of(SortClass::Zero));
         let id = self.declare("NoSize", &[plain("T", sort)], zero, PiClass::Computed);
-        self.c.b.signature.builtins_mut().no_size = Some(id);
+        self.c
+            .b
+            .signature
+            .builtins_mut()
+            .set(Known::PreludeNoSize, Found::Global(id));
         id
     }
 

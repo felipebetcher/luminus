@@ -4,6 +4,7 @@
 use lus_core::check::CheckInfo;
 use lus_core::ids::{Class, GlobalId, Lvl, Mark, Origin, TermId};
 use lus_core::integer::IntegerType;
+use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Builder, Prelude};
@@ -41,8 +42,8 @@ impl Fixture {
         // u64 = Integer(.Unsigned, .W64), as `machine.lus` has it.
         let machine = p.b.integers();
         let builtins = p.b.signature.builtins_mut();
-        builtins.sub = Some(sub);
-        builtins.half = Some(half);
+        builtins.set(Known::PreludeSub, Found::Global(sub));
+        builtins.set(Known::PreludeHalf, Found::Global(half));
         Fixture {
             p,
             sub,
@@ -1714,7 +1715,10 @@ fn nat_of_a_call_whose_value_is_a_machine_literal_is_that_literal() {
     let nat = f.nat();
     let machine = f.machine;
     let nat_of = f.b().nat_of_integers(nat);
-    f.b().signature.builtins_mut().nat_of = Some(nat_of);
+    f.b()
+        .signature
+        .builtins_mut()
+        .set(Known::MachineNat, Found::Global(nat_of));
     // same(x) = x, a function with a parameter: not a constant.
     let machine_ty = f.b().global(machine);
     let x = f.b().binder(Mark::Many, "x", machine_ty);

@@ -21,6 +21,7 @@
 
 use lus_core::ids::{CtorId, GlobalId};
 use lus_core::integer::{IntegerType, Operation, Sign, Width};
+use lus_core::library::Known;
 use num_bigint::{BigInt, BigUint};
 
 use crate::eval::{self, whnf};
@@ -96,8 +97,11 @@ pub fn number(ty: IntegerType, bits: u64) -> BigInt {
 pub fn int_value(kernel: &Kernel, number: &BigInt) -> Option<Value> {
     let builtins = kernel.signature.builtins();
     let (ctor, field) = match number.to_biguint() {
-        Some(value) => (builtins.non_neg?, value),
-        None => (builtins.neg?, number.magnitude() - 1u32),
+        Some(value) => (builtins.ctor(Known::PreludeIntCtorNonNeg)?, value),
+        None => (
+            builtins.ctor(Known::PreludeIntCtorNeg)?,
+            number.magnitude() - 1u32,
+        ),
     };
     let field = Value::new(ValueKind::Nat(field));
     Some(Value::new(ValueKind::Ctor(ctor, few![field])))
@@ -171,8 +175,8 @@ fn keys_of(
 ) -> Result<bool, Refusal> {
     let builtins = *kernel.signature.builtins();
     let wanted_sign = match ty.sign {
-        Sign::Unsigned => builtins.unsigned,
-        Sign::Signed => builtins.signed,
+        Sign::Unsigned => builtins.ctor(Known::MachineSignCtorUnsigned),
+        Sign::Signed => builtins.ctor(Known::MachineSignCtorSigned),
     };
     let sign = whnf(kernel, sign)?;
     let signed = matches!(

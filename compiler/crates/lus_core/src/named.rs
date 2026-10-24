@@ -11,6 +11,7 @@ use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply_at, eval_at, force_at, force_at_with, global_value};
 use crate::ids::{CtorId, GlobalId, TypeConId};
+use crate::library::Known;
 use crate::term::{Binder, Term};
 use crate::value::{Args, Closure, Elim, Env, Head, UnfoldHead, Value};
 
@@ -72,10 +73,10 @@ fn named_cells(
 ) -> Result<Option<Value>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(contents), Some(content), Some(init), Some(replicate)) = (
-        builtins.contents,
-        builtins.content,
-        builtins.init,
-        builtins.replicate,
+        builtins.global(Known::PreludeContents),
+        builtins.type_con(Known::PreludeContent),
+        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.global(Known::PreludeReplicate),
     ) else {
         return Ok(None);
     };
@@ -99,7 +100,10 @@ fn named_cells(
     }
     let list = force_at(cx, value.clone(), depth)?;
     let of = match &list {
-        Value::Ctor(id, args) if Some(*id) == builtins.cons || Some(*id) == builtins.nil => {
+        Value::Ctor(id, args)
+            if Some(*id) == builtins.ctor(Known::PreludeListCtorCons)
+                || Some(*id) == builtins.nil =>
+        {
             args.first().cloned()
         }
         _ => None,

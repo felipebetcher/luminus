@@ -1960,6 +1960,7 @@ fn state_arguments(
             FixKind::Function => None,
         },
         name: None,
+        global: None,
         inside: true,
         one_entry: crate::call::OneEntry::No,
         constructor: false,

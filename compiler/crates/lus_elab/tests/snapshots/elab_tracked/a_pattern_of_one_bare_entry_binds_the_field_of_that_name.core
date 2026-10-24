@@ -12,7 +12,7 @@ roles facts(x implicit)
 facts = function (x: u64) { (Is(x), Is(x)); }
 second : function (x: u64) -> Is(x)
 roles second(x implicit)
-second = function (x: u64) { { facts(): 0 (a: Is(x), b: Is(x)) = facts(x); match facts() as _ return Is(x) { (a, b) with (_: 0 Eq(0 (a'1: Is(x), b'1: Is(x)), facts(), (a, b))) => b, }; }; }
+second = function (x: u64) { { facts(): 0 (a: Is(x), b: Is(x)) = facts(x); match facts() as _ return Is(x) { (a, b) with (_: 0 Eq(0 (a'1: Is(x), b'1: Is(x)), facts(x), (a, b))) => b, }; }; }
 named : function (x: u64) -> u64
 roles named(x named)
 named = function (x: u64) { { pair(x): (got: u64, same: Eq(u64, got, x)) = pair(x); match pair(x) as _ return u64 { (got, held) with (_: 0 Eq((got'1: u64, same: Eq(u64, got'1, x)), pair(x), (got, held))) => got, }; }; }

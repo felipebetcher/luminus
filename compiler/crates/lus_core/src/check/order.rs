@@ -20,6 +20,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, callee_global, eval_at, force_at, gives_a_new_value};
 use crate::ids::{CtorId, GlobalId, Name, Origin, StrId, TermId, TypeConId};
 use crate::integer::IntegerType;
+use crate::library::Known;
 use crate::signature::Builtins;
 use crate::term::{FixKind, Term};
 use crate::value::{Env, Head, UnfoldHead, Value};
@@ -60,11 +61,17 @@ impl Order {
     /// The order a constructor is, when it is one of `Order`.
     pub fn of(builtins: &Builtins, ctor: CtorId) -> Option<Order> {
         [
-            (builtins.relaxed, Order::Relaxed),
-            (builtins.acquire, Order::Acquire),
-            (builtins.release, Order::Release),
-            (builtins.acquire_release, Order::AcquireRelease),
-            (builtins.sequential, Order::Sequential),
+            (builtins.ctor(Known::AtomicOrderCtorRelaxed), Order::Relaxed),
+            (builtins.ctor(Known::AtomicOrderCtorAcquire), Order::Acquire),
+            (builtins.ctor(Known::AtomicOrderCtorRelease), Order::Release),
+            (
+                builtins.ctor(Known::AtomicOrderCtorAcquireRelease),
+                Order::AcquireRelease,
+            ),
+            (
+                builtins.ctor(Known::AtomicOrderCtorSequential),
+                Order::Sequential,
+            ),
         ]
         .into_iter()
         .find_map(|(known, order)| (known == Some(ctor)).then_some(order))

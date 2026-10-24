@@ -7,6 +7,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{LetData, Term, Unfold, Written};
 use lus_core::value::{Elim, Env, Head, Value};
@@ -21,7 +22,10 @@ use crate::error::{Elab, ElabError};
 /// before `device.lus` declares `Device`.
 pub fn declare(ctx: &mut Ctx, value: GlobalId) -> Elab<()> {
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(device), Some(reference)) = (builtins.device, builtins.ref_type) else {
+    let (Some(device), Some(reference)) = (
+        builtins.global(Known::DeviceDevice),
+        builtins.global(Known::MemoryRef),
+    ) else {
         return Ok(());
     };
     let signature = ctx.cx().signature();

@@ -32,6 +32,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, force_at};
 use crate::ids::{GlobalId, Name};
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::objective::Part;
 use crate::value::{Args, Elim, Head, Value};
 use crate::walk::{Rules, SelfAt, Walk, argument_of};
@@ -237,17 +238,17 @@ impl Rules for Depth {
         }
         // An `Invariant` is a fact, and what its content reaches is behind
         // its level.
-        if builtins.invariant == Some(id) {
+        if builtins.global(Known::InvariantInvariant) == Some(id) {
             return Ok(());
         }
-        if builtins.mask == Some(id) {
+        if builtins.global(Known::InvariantMask) == Some(id) {
             if let [_, bound] = args {
                 reach(walk, bound.clone(), whole, true);
             }
             return Ok(());
         }
         walk.parameters(id, args, rec)?;
-        if builtins.trade == Some(id)
+        if builtins.global(Known::TradeTrade) == Some(id)
             && let [_, _, bound] = args
         {
             reach(walk, bound.clone(), whole, true);
@@ -343,10 +344,10 @@ impl Rules for Mentions<'_> {
             return Ok(unread(walk, whole));
         }
         let never = [
-            builtins.mask,
-            builtins.root_mask,
-            builtins.above,
-            builtins.opened,
+            builtins.global(Known::InvariantMask),
+            builtins.global(Known::InvariantRootMask),
+            builtins.global(Known::InvariantAbove),
+            builtins.global(Known::InvariantOpened),
         ];
         if never.contains(&Some(id)) {
             return Ok(NoMask::No(part(walk, whole)));
@@ -354,7 +355,9 @@ impl Rules for Mentions<'_> {
         // A `Trade` is used as a function is called: `Give` is what its use
         // takes and `Get` what it gives. An `Invariant` is a fact, and its
         // content is behind its level.
-        if builtins.trade == Some(id) || builtins.invariant == Some(id) {
+        if builtins.global(Known::TradeTrade) == Some(id)
+            || builtins.global(Known::InvariantInvariant) == Some(id)
+        {
             return Ok(NoMask::Yes);
         }
         Ok(walk.parameters(id, args, rec)?.unwrap_or(NoMask::Yes))

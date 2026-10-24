@@ -93,6 +93,29 @@ macro_rules! table {
                 _ => {}
             }
         }
+
+        /// Empties the field of `Builtins` that `known` fills, if it fills one.
+        pub(crate) fn clear(builtins: &mut Builtins, known: Known) {
+            match known {
+                $($(
+                    Known::$known => builtins.$field $([$slot])? = None,
+                )?)*
+                #[allow(unreachable_patterns)]
+                _ => {}
+            }
+        }
+
+        /// What the field of `Builtins` that `known` fills holds, as what the
+        /// library declared. `None` for a name that fills no field.
+        pub(crate) fn read(builtins: &Builtins, known: Known) -> Option<Found> {
+            match known {
+                $($(
+                    Known::$known => builtins.$field $([$slot])?.map(Found::$kind),
+                )?)*
+                #[allow(unreachable_patterns)]
+                _ => None,
+            }
+        }
     };
 }
 
@@ -476,6 +499,149 @@ table! {
 }
 
 impl Known {
+    /// How many names the table has.
+    pub const COUNT: usize = Known::ALL.len();
+
+    /// The constructors of `Width` of `machine.lus`, in the order of
+    /// [`Width::ALL`](crate::integer::Width::ALL).
+    pub const WIDTHS: [Known; 4] = [
+        Known::MachineWidthCtorW8,
+        Known::MachineWidthCtorW16,
+        Known::MachineWidthCtorW32,
+        Known::MachineWidthCtorW64,
+    ];
+
+    /// The externs of the operators of `lang.md` 2.12, in the order of the
+    /// slots of [`Operation`](crate::integer::Operation).
+    pub const OPERATIONS: [Known; 12] = [
+        Known::MachineAddExact,
+        Known::MachineSubExact,
+        Known::MachineMulExact,
+        Known::MachineDivExact,
+        Known::MachineRemExact,
+        Known::MachineAnd,
+        Known::MachineOr,
+        Known::MachineXor,
+        Known::MachineShl,
+        Known::MachineShr,
+        Known::MachineLt,
+        Known::MachineEq,
+    ];
+
+    /// The wrapping externs of `lang.md` 2.11: `add_wrap`, `sub_wrap` and
+    /// `mul_wrap`.
+    pub const WRAPPING: [Known; 3] = [
+        Known::MachineAddWrap,
+        Known::MachineSubWrap,
+        Known::MachineMulWrap,
+    ];
+
+    /// The checked externs of `lang.md` 2.11, `add_checked` to
+    /// `shr_checked`.
+    pub const CHECKED: [Known; 7] = [
+        Known::MachineAddChecked,
+        Known::MachineSubChecked,
+        Known::MachineMulChecked,
+        Known::MachineDivChecked,
+        Known::MachineRemChecked,
+        Known::MachineShlChecked,
+        Known::MachineShrChecked,
+    ];
+
+    /// The conversions of `lang.md` 2.11: `convert`, `convert_checked` and
+    /// `convert_wrap`.
+    pub const CONVERSIONS: [Known; 3] = [
+        Known::MachineConvert,
+        Known::MachineConvertChecked,
+        Known::MachineConvertWrap,
+    ];
+
+    /// The atomic instructions of `lang.md` 4.10 that take an order.
+    pub const INSTRUCTIONS: [Known; 6] = [
+        Known::AtomicLoad,
+        Known::AtomicStore,
+        Known::AtomicCompareExchange,
+        Known::AtomicFetchAdd,
+        Known::AtomicFetchSub,
+        Known::AtomicFence,
+    ];
+
+    /// The sequential atomic instructions of `lang.md` 4.10, in the order of
+    /// [`Known::INSTRUCTIONS`].
+    pub const SEQUENTIAL_INSTRUCTIONS: [Known; 5] = [
+        Known::AtomicSeqLoad,
+        Known::AtomicSeqStore,
+        Known::AtomicSeqCompareExchange,
+        Known::AtomicSeqFetchAdd,
+        Known::AtomicSeqFetchSub,
+    ];
+
+    /// The constructors of `Layout` of the prelude (`lang.md` 3.5).
+    pub const LAYOUTS: [Known; 12] = [
+        Known::PreludeLayoutCtorScalar,
+        Known::PreludeLayoutCtorArray,
+        Known::PreludeLayoutCtorUnaligned,
+        Known::PreludeLayoutCtorRecord,
+        Known::PreludeLayoutCtorField,
+        Known::PreludeLayoutCtorErased,
+        Known::PreludeLayoutCtorEnd,
+        Known::PreludeLayoutCtorTagged,
+        Known::PreludeLayoutCtorUntagged,
+        Known::PreludeLayoutCtorChoice,
+        Known::PreludeLayoutCtorLast,
+        Known::PreludeLayoutCtorOneWord,
+    ];
+
+    /// The constructors of `Scalar` of the prelude (`lang.md` 3.5).
+    pub const SCALARS: [Known; 4] = [
+        Known::PreludeScalarCtorNumber,
+        Known::PreludeScalarCtorByte,
+        Known::PreludeScalarCtorAddress,
+        Known::PreludeScalarCtorCode,
+    ];
+
+    /// The lemmas of the prelude that the proofs of `Filled` are made of
+    /// (`lang.md` 3.1).
+    pub const FILLED_STEPS: [Known; 10] = [
+        Known::PreludeFilledNoArray,
+        Known::PreludeSolidNoArray,
+        Known::PreludeFilledCons,
+        Known::PreludeFilledAppend,
+        Known::PreludeFilledContents,
+        Known::PreludeFilledReplicate,
+        Known::PreludeFilledTake,
+        Known::PreludeFilledDrop,
+        Known::PreludeFilledUpdate,
+        Known::PreludeHasArray,
+    ];
+
+    /// The constructors of `Option` of the prelude, `None` and `Some`.
+    pub const OPTIONS: [Known; 2] = [Known::PreludeOptionCtorNone, Known::PreludeOptionCtorSome];
+
+    /// The constructors of `Result` of the prelude, `Ok` and `Error`.
+    pub const RESULTS: [Known; 2] = [Known::PreludeResultCtorOk, Known::PreludeResultCtorError];
+
+    /// The names of `bytes.lus` that the proofs of `Valid` are made of
+    /// (`lang.md` 3.5).
+    pub const VALID_STEPS: [Known; 14] = [
+        Known::BytesFromNumbers,
+        Known::BytesAddressAs,
+        Known::BytesReadNumbers,
+        Known::BytesReadNumbersAt,
+        Known::BytesReadAddress,
+        Known::BytesBoundedAs,
+        Known::BytesBoundedSmaller,
+        Known::BytesBounded,
+        Known::BytesBoundedScalar,
+        Known::BytesBytesLen,
+        Known::BytesReadsToBytes,
+        Known::BytesNumberAt,
+        Known::BytesReadNumberAt,
+        Known::BytesExactToBytes,
+    ];
+}
+
+impl Known {
     /// The name of the table that `module.name` is, for a global or a type
     /// of the library: `module` is the path of the file under the root
     /// `std`. A constructor is found through its type, by
@@ -547,6 +713,57 @@ impl Known {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `Builtins` with every field set, each to an id of its own: the
+    /// place of its name in the table.
+    fn every_field_set() -> Builtins {
+        let mut builtins = Builtins::default();
+        for (at, known) in Known::ALL.iter().enumerate() {
+            fill(&mut builtins, *known, found_at(at, *known));
+        }
+        builtins
+    }
+
+    /// What the library declares for the name at `at`, of its kind.
+    fn found_at(at: usize, known: Known) -> Found {
+        let id = u32::try_from(at).unwrap_or(u32::MAX);
+        match known.kind() {
+            Kind::Global => Found::Global(GlobalId::new(id)),
+            Kind::Type => Found::Type(TypeConId::new(id)),
+            Kind::Ctor(_) => Found::Ctor(CtorId::new(id)),
+        }
+    }
+
+    #[test]
+    fn a_name_reads_what_it_fills() {
+        let builtins = every_field_set();
+        for (at, known) in Known::ALL.iter().enumerate() {
+            if let Some(found) = builtins.found(*known) {
+                assert_eq!(found, found_at(at, *known), "{known:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_group_reads_its_names_in_the_order_of_its_field() {
+        let builtins = every_field_set();
+        assert_eq!(builtins.ctors(Known::WIDTHS), builtins.widths);
+        assert_eq!(builtins.globals(Known::OPERATIONS), builtins.operations);
+        assert_eq!(builtins.globals(Known::WRAPPING), builtins.wrapping);
+        assert_eq!(builtins.globals(Known::CHECKED), builtins.checked);
+        assert_eq!(builtins.globals(Known::CONVERSIONS), builtins.conversions);
+        assert_eq!(builtins.globals(Known::INSTRUCTIONS), builtins.instructions);
+        assert_eq!(
+            builtins.globals(Known::SEQUENTIAL_INSTRUCTIONS),
+            builtins.sequential_instructions
+        );
+        assert_eq!(builtins.ctors(Known::LAYOUTS), builtins.layouts);
+        assert_eq!(builtins.ctors(Known::SCALARS), builtins.scalars);
+        assert_eq!(builtins.globals(Known::FILLED_STEPS), builtins.filled_steps);
+        assert_eq!(builtins.ctors(Known::OPTIONS), builtins.options);
+        assert_eq!(builtins.ctors(Known::RESULTS), builtins.results);
+        assert_eq!(builtins.globals(Known::VALID_STEPS), builtins.valid_steps);
+    }
 
     #[test]
     fn a_name_is_in_the_table_once() {
