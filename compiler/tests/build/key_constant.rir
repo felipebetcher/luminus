@@ -1,0 +1,73 @@
+layout Pair = struct { i64, [i64; 3] }
+symbol exit(int)
+data d0: [i64; 3] = { 1, 2, 3 }
+data d1: Pair = { 10, 20, 30, 40 }
+data d2: [[i64; 2]; 2] = { 100, 200, 300, 400 }
+data d3: [i64; 4] = { 7, 7, 7, 7 }
+
+function main_dmain() -> () {
+b0():
+    v0 = const 2
+    v1 = call main_dat_d1(v0)
+    v2 = const 1
+    v3 = call main_drest__at_d2(v2)
+    v4 = const 1
+    v5 = call main_drow__first_d3(v4)
+    v6 = const 3
+    v7 = call main_dany_d4(v6)
+    v8 = int xor i64 v1, v3
+    v9 = int xor i64 v8, v5
+    v10 = int xor i64 v9, v7
+    callsymbol exit(v10)
+    unreachable
+}
+
+function main_dat_d1(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = data d0
+    v2 = elemaddr inbounds v1, i64, v0
+    v3 = load v2 : i64
+    return v3
+}
+
+function main_drest__at_d2(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = data d1
+    v2 = fieldaddr v1, Pair, 1
+    v3 = elemaddr inbounds v2, i64, v0
+    v4 = load v3 : i64
+    return v4
+}
+
+function main_drow__first_d3(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = data d2
+    v2 = elemaddr inbounds v1, [i64; 2], v0
+    v3 = const 0
+    v4 = elemaddr inbounds v2, i64, v3
+    v5 = load v4 : i64
+    v6 = const 1
+    v7 = elemaddr inbounds v2, i64, v6
+    v8 = load v7 : i64
+    v9 = slot [i64; 2]
+    v10 = const 0
+    v11 = elemaddr inbounds v9, i64, v10
+    store v11, v5
+    v12 = const 1
+    v13 = elemaddr inbounds v9, i64, v12
+    store v13, v8
+    v14 = const 0
+    v15 = elemaddr inbounds v9, i64, v14
+    v16 = load v15 : i64
+    return v16
+}
+
+function main_dany_d4(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = data d3
+    v2 = elemaddr inbounds v1, i64, v0
+    v3 = load v2 : i64
+    return v3
+}
+
+main = main_dmain
