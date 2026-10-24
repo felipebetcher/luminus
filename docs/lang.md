@@ -4179,7 +4179,10 @@ function (x1: T1, ..., xn: Tn, fuel: Acc(Lt, m)) -> R {
 
 with `R` the result of the loop, applied to the start values and
 `wf_nat()`, where every `self(a1, ..., an)` in `body` is
-`self(a1, ..., an, fuel = fuel.below(_))`. A `function` whose measure the
+`self(a1, ..., an, fuel = fuel.below(_))`. The body takes the fuel apart
+before it runs, `.Acc(below) = fuel;`, and `fuel.below` reads that `below`:
+a call of the function computes only when its fuel is a constructor, as a
+`match` does (section 2.8). A `function` whose measure the
 checker found is the same translation, on an inner function that the
 declared one calls with `wf_nat()`, so its callers see the declared
 parameters. An `unbounded` loop is the same without `fuel`, and it is the

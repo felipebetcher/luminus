@@ -687,6 +687,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The start value of a state sees the states before it.** A fuel over a state needs it. A state's own name there is still the outer one, so `vector` is `vector = vector`. Rejected: every start value read outside the loop, the earlier rule, under which no fuel could be stated over a state.
 
+**The fuel is taken apart before the body, so a call computes only when its fuel is a constructor.** Rocq unfolds a fixpoint only when its decreasing argument is a constructor, and Lean makes a function by well-founded recursion irreducible; both keep a comparison from unfolding a call without end. The core unfolds a function once it has all its arguments, so the `match` on the fuel is the gate. At closed arguments `wf_nat` and `acc_below` give a constructor at every step and the call computes; at open ones the match waits. Rejected: `fuel.below(_)` read at each call with no match before the body. A comparison then unfolded a loop with no end until the depth limit, and held more than 8 GB on the way.
+
 **A loop state writes its type only where the type is the invariant.** Nothing is inferred (1.2): the type of the first value is right whenever it mentions no other state. A wrong guess is a type error at the first call, never unsound.
 
 **No `for` and no iterator protocol in the language.** `for x in v` calls a `next` that nobody wrote, found by instance search. An iterator over a `Vec` is a resource, so it is loop state anyway, and the bounds check that iterators remove in Rust is already gone. A protocol can be a library convention inside a `loop`. Rejected: `for` over an iterator protocol found by instance search.
