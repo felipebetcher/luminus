@@ -1087,6 +1087,7 @@ a rule of the language.
 | Work of the search over rationals | 10,000,000 facts read | `lus_decide::fourier` | LUS9003 |
 | Splits on an undecided index in one content | 8 | `lus_decide::contents` | LUS9006 at a read |
 | Builds nested in one request for a token | 8 | `lus_elab::tokens` | LUS9006 |
+| Fields of a value the search for a token reads into | every field, down to 10,000 deep, and not into a field whose type is the type of a value above it on the path | `lus_elab::tokens` | a request that then finds no token is LUS9002, with a note that says the search did not read every field |
 | Moves written for one statement | 64 | `lus_elab::moves` | LUS9002, with the message of the error the request would be with no move and a note that says the checker met the limit. An error that is LUS9006 already, as a fact of two tokens the checker could not state, stays LUS9006 |
 | Moves nested in one mend of an array | 64 | `lus_elab::moves` | the same, with a note that names this limit |
 | Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |

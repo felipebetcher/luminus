@@ -56,10 +56,6 @@ pub(crate) use scope::{
 /// How many builds one request nests (`lang.md` 4.6). More is LUS9006.
 pub const MAX_BUILDS: u32 = 8;
 
-/// How deep the fields of a local are looked into. A path a program writes
-/// is far shorter, and a type that holds itself would have no end.
-const MAX_FIELDS: u32 = 16;
-
 /// A binder declared `tracked` that a call, a constructor or a tuple value
 /// leaves out (`lang.md` 4.6), or an implicit binder of a fact that the
 /// search reads.
@@ -168,6 +164,11 @@ struct Scan {
     candidates: Vec<Candidate>,
     /// The tokens that no path goes into.
     wholes: Vec<Whole>,
+    /// Whether the walk stopped somewhere before the end of a value: at a
+    /// field of a type that holds itself, or at the depth limit of the
+    /// checker. A token past it was not read, so finding none says nothing
+    /// of the program.
+    cut: bool,
 }
 
 /// Whether a candidate answers a request.
@@ -1548,8 +1549,19 @@ fn everything(ctx: &mut Ctx, request: &Request) -> Elab<Scan> {
 /// One value of the scope and the fields under it. `held` is how the value
 /// is held, and `None` where a fact is looked for, which every value may
 /// be.
-fn walk(ctx: &mut Ctx, node: Candidate, held: Option<Held>, out: &mut Scan, rec: u32) -> Elab<()> {
-    if rec >= MAX_FIELDS {
+///
+/// Every field is read, however deep. A field whose type is the type of a
+/// value above it on the path holds itself, and its fields would have no
+/// end: it is a candidate, and the walk does not go into it.
+fn walk(
+    ctx: &mut Ctx,
+    node: Candidate,
+    held: Option<Held>,
+    out: &mut Scan,
+    above: &mut Vec<Value>,
+) -> Elab<()> {
+    if above.len() >= lus_core::error::MAX_DEPTH as usize {
+        out.cut = true;
         return Ok(());
     }
     let forced = ctx.force(&node.ty)?;
@@ -1567,9 +1579,30 @@ fn walk(ctx: &mut Ctx, node: Candidate, held: Option<Held>, out: &mut Scan, rec:
         }
         return Ok(());
     };
+    for one in above.iter() {
+        if crate::call::converts_as_is(ctx, one, &forced)? {
+            out.cut = true;
+            return Ok(());
+        }
+    }
     let Some(fields) = crate::path::fields_of(ctx, &forced, &node.value)? else {
         return Ok(());
     };
+    above.push(forced.clone());
+    let walked = fields_of_node(ctx, &node, held, (&binders, fields), out, above);
+    above.pop();
+    walked
+}
+
+/// The walk of each field of a record `node`, under `above`.
+fn fields_of_node(
+    ctx: &mut Ctx,
+    node: &Candidate,
+    held: Option<Held>,
+    (binders, fields): (&[Binder], Vec<crate::path::Field>),
+    out: &mut Scan,
+    above: &mut Vec<Value>,
+) -> Elab<()> {
     for (binder, field) in binders.iter().zip(fields) {
         let inner = match held {
             Some(held) => match held_in(ctx, held, binder.written, &field.ty)? {
@@ -1590,7 +1623,7 @@ fn walk(ctx: &mut Ctx, node: Candidate, held: Option<Held>, out: &mut Scan, rec:
             used: None,
             former: Former::Other,
         };
-        walk(ctx, next, inner, out, rec.saturating_add(1))?;
+        walk(ctx, next, inner, out, above)?;
     }
     Ok(())
 }
@@ -2825,6 +2858,17 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
         diagnostic = diagnostic.with_data(
             "went",
             Data::List(went.into_iter().map(Data::Str).collect()),
+        );
+    }
+    // A token the search did not read may be the one asked: that is a
+    // limit of the compiler, not an answer about the program.
+    if scan.cut {
+        diagnostic.code = codes::TERM_TOO_DEEP;
+        diagnostic = diagnostic.with_note(
+            loc,
+            "the search did not read every field of a value in scope: one holds a value of \
+             its own type, whose fields have no end, or its fields are deeper than the \
+             checker goes: a limit of the compiler",
         );
     }
     ElabError::of(diagnostic)
