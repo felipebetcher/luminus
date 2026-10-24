@@ -1825,7 +1825,10 @@ later `match` on the same scrutinee reads it back. Where every branch left
 the cell full, the content is `.Init` of the `match` of the values they left,
 so the cell is known to be full after it. Where the scrutinee is
 not a variable, nothing after the `match` names it: the content is an erased
-field of the value of the branch, which the type of the access names. A
+field of the value of the branch, which the type of the access names. Where
+every branch left the cell full, that field is the value they left, and the
+content is `.Init` of it, so the cell is known to be full after the `match`
+here too. A
 content that names what only a branch has does not leave it: "give it in the
 value of the branch" (LUS4023). A local that the branches rebind has, after
 the `match`, the value they agree on, or the `match` of the scrutinee over
