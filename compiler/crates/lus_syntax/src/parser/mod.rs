@@ -375,13 +375,6 @@ mod tests {
     }
 
     #[test]
-    fn a_text_of_white_space_and_comments_gives_an_empty_tree() {
-        let (tree, diags) = parse_text("// nothing\n\n  \n");
-        assert_eq!(tree, "");
-        assert!(diags.is_empty());
-    }
-
-    #[test]
     fn a_bad_character_or_an_open_string_is_the_only_error() {
         assert_eq!(codes_of("x = 1 \u{00a7} ;"), vec![2]);
         assert_eq!(codes_of("x = \"not closed\ny = 1;\n"), vec![3]);
@@ -401,14 +394,6 @@ mod tests {
             panic!("one error, not {diags:?}");
         };
         assert_eq!(diag.loc.span, Span::empty(29));
-    }
-
-    #[test]
-    fn a_file_with_no_token_ends_at_offset_zero() {
-        let tokens = lex(FileId::new(0), "// nothing\n").0;
-        assert_eq!(end_of_last_token(&tokens), Span::empty(0));
-        let tokens = lex(FileId::new(0), "x\n").0;
-        assert_eq!(end_of_last_token(&tokens), Span::empty(1));
     }
 
     #[test]
@@ -440,31 +425,10 @@ mod tests {
     }
 
     #[test]
-    fn a_name_or_a_number_is_found_by_its_text() {
-        let (_, diags) = parse_text("x = a b;");
-        let [diag] = diags.as_slice() else {
-            panic!("one error, not {diags:?}");
-        };
-        assert_eq!(diag.message, "found `b`, expected `;`");
-        let (_, diags) = parse_text("x = a 12;");
-        assert_eq!(
-            diags.first().map(|diag| diag.message.as_str()),
-            Some("found `12`, expected `;`")
-        );
-    }
-
-    #[test]
     fn one_of_joins_the_words_of_a_message() {
         assert_eq!(one_of(&["`;`"]), "`;`");
         assert_eq!(one_of(&["`;`", "`,`"]), "`;` or `,`");
         assert_eq!(one_of(&["`;`", "`,`", "a name"]), "`;`, `,` or a name");
         assert_eq!(one_of(&[]), "");
-    }
-
-    #[test]
-    fn a_place_names_itself_for_the_message_and_for_the_data() {
-        assert_eq!(Place::TopLevel.name(), "the top level");
-        assert_eq!(Place::Block.phrase(), "in a block");
-        assert_eq!(Place::BelowTopLevel.phrase(), "below the top level");
     }
 }

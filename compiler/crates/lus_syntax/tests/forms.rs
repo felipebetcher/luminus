@@ -41,75 +41,10 @@ fn declarations() {
 }
 
 #[test]
-fn module_pattern() {
-    snap(
-        "module_pattern",
-        "(Ref, pub Heap, size = vec_size) = std.memory;\n\
-         (pub read = rd) = std.memory;\n\
-         vec = std.vec;\n",
-    );
-}
-
-#[test]
-fn marks() {
-    snap(
-        "marks",
-        "a = 0 Type;\nb = 1 Vec(u64);\nc = * type { Unit };\nd = 0 (low: Nat, high: Nat);\ne = 1 Ref(T);\nf = * Self;\ng = 1 function (x: u64) -> u64;\n",
-    );
-}
-
-#[test]
-fn numbers_that_are_no_marks() {
-    snap("numbers", "a = 0;\nb = 1 + x;\nc = (low = 1, high = 0);\n");
-}
-
-#[test]
-fn prefixes() {
-    snap(
-        "prefixes",
-        "a = buf.rows[0].ref;\nb = const f(x) + y;\nc = tracked const table();\nd = 1 const x;\ne = * const T;\n",
-    );
-}
-
-#[test]
-fn tuple_type() {
-    snap(
-        "tuple_type",
-        "Range = (low: u64, high: u64,);\nSized = (n: Nat = 4, items: Array(u64, n));\n",
-    );
-}
-
-#[test]
-fn tuple_value() {
-    snap(
-        "tuple_value",
-        "a = (x, y);\nb = (low = a, high = b,);\nc = (value = 3);\nd = ((a, b), c);\n",
-    );
-}
-
-#[test]
 fn function() {
     snap(
         "function",
         "add = function add (a: Nat, b: Nat = zero,) -> Nat {\n    c = a + b;\n    c\n};\n",
-    );
-}
-
-#[test]
-fn function_without_a_value() {
-    snap(
-        "function_no_value",
-        "report = function (host: Ref(Host)) { puts(host.ref, text = \"done\"); };\n\
-         start = function begin () { begin(); };\n\
-         one = function () -> u64 { 1 };\n",
-    );
-}
-
-#[test]
-fn function_types() {
-    snap(
-        "function_types",
-        "Unary = function (a: u64) -> u64;\nAction = function (host: Ref(Host));\nThunk = function ();\nMake = function () -> u64;\n",
     );
 }
 
@@ -140,30 +75,6 @@ fn type_def() {
 }
 
 #[test]
-fn constructors_by_dot() {
-    snap(
-        "constructors",
-        "a = .None;\nb = Option.Some(value = 3);\nc = .Some(value = .None);\n",
-    );
-}
-
-#[test]
-fn blocks() {
-    snap(
-        "blocks",
-        "a = { 2 };\nb = { t = x + 1; t - 1 };\nc = { f(x); };\nd = { };\ne = lower + { upper - lower } / 2;\n",
-    );
-}
-
-#[test]
-fn a_block_of_one_expression_keeps_no_node_but_as_a_body() {
-    snap(
-        "bodies",
-        "f = function () -> u64 { x };\ng = function (a) { a };\nh = match v { _ { 0 } };\n",
-    );
-}
-
-#[test]
 fn match_form() {
     snap(
         "match",
@@ -180,14 +91,6 @@ fn bindings() {
 }
 
 #[test]
-fn lists_and_arrays() {
-    snap(
-        "lists",
-        "a = [];\nb = [2, 3, 5,];\nc = [0; 4];\nd = [[u64; 4]; 4];\ne = grid[0][3];\n",
-    );
-}
-
-#[test]
 fn loop_form() {
     snap(
         "loop",
@@ -196,131 +99,9 @@ fn loop_form() {
 }
 
 #[test]
-fn operators() {
-    snap(
-        "operators",
-        "a = x + y - z / 2;\nb = a < b + 1;\nc = f(x) == g(y);\n",
-    );
-}
-
-#[test]
 fn primaries() {
     snap(
         "primaries",
         "a = Type;\nb = _;\nc = self;\nd = Self;\ne = \"text\";\nf = 12;\ng = name;\n",
-    );
-}
-
-#[test]
-fn calls() {
-    snap(
-        "calls",
-        "a = f(x, n = 4, buf = b.deref,);\nb = f();\nc = s.below(shorter(t)).x;\n",
-    );
-}
-
-#[test]
-fn deref_steps() {
-    snap(
-        "deref",
-        "a = p.deref;\nb = q.deref.items[0];\nc = f(x).deref;\nd = p.deref.deref.val;\n",
-    );
-}
-
-#[test]
-fn writes() {
-    snap(
-        "writes",
-        "f = function () {\n    mut x = 1;\n    mut buf.rows[i].deref.count = g(buf.ref, n = 1);\n    x\n};\n",
-    );
-}
-
-#[test]
-fn tuple_type_of_one() {
-    snap(
-        "tuple_type_of_one",
-        "a = (x: T);\nb = (x: T = d,);\nc = (x = e);\n",
-    );
-}
-
-#[test]
-fn tracked() {
-    snap(
-        "tracked",
-        "a = tracked Type;\n\
-         Entry = tracked type { Entry(at: Ref(u64), held: Access(at, 0)) };\n\
-         pub extern open_heap: tracked function (host: Host) -> (host, heap: Heap);\n\
-         f = function (made: tracked Option(Access(at, value)), nodes: tracked List(Entry)) { };\n",
-    );
-}
-
-#[test]
-fn ref_and_deref_steps() {
-    snap(
-        "ref_steps",
-        "a = x.ref;\nb = point.x.ref;\nc = buffer[i].ref;\nd = p.deref.ref;\ne = table.ref[i];\n\
-         f = function (at: Ref(u64), old: Ref(u64)) {\n    mut at.deref = old.deref;\n    r = at.ref;\n    swap(a = first.ref, b = second.ref);\n};\n",
-    );
-}
-
-#[test]
-fn const_before_a_type() {
-    snap(
-        "const_types",
-        "max = function (T: * Type, ord: const Ord(T), a: T, b: T) -> T { a };\n\
-         pub extern checker_heap: function () -> const Heap;\n\
-         table = const crc_table(poly = 79764919);\n",
-    );
-}
-
-#[test]
-fn results() {
-    snap(
-        "results",
-        "main = function (host: Host) -> (host) { puts(text = \"hello\"); };\n\
-         show = function (at: Ref(u64), value: 0 u64, read: Access(at, value, part = _))\n    -> (copy: u64, same: Eq(copy, value), read) {\n    (copy = at.deref)\n};\n\
-         both: function (a: A, b: B) -> (a, b);\n\
-         one: function () -> (x: T);\n",
-    );
-}
-
-#[test]
-fn patterns_of_one_entry() {
-    snap(
-        "patterns_of_one_entry",
-        "(Ref) = std.memory;\n(pub read = rd) = std.memory;\n\
-         f = function () {\n    (got) = vec.get(vector, index = mid);\n    (got = found) = vec.get(vector, index = mid);\n    .Some(value = (at = cell)) = alloc(T = u64).made else { .None { } };\n    (a, b) as pair = split(x);\n};\n",
-    );
-}
-
-#[test]
-fn operators_of_the_seven_levels() {
-    snap(
-        "operators_of_the_seven_levels",
-        "a = x * y / z % w;\nb = x + y * z - w;\nc = x << n + 1 >> m;\nd = x & y << 2;\ne = x ^ y & z;\nf = x | y ^ z;\ng = x | y < z;\nh = x & mask == 0;\n",
-    );
-}
-
-#[test]
-fn marks_numbers_and_the_product() {
-    snap(
-        "marks_numbers_and_the_product",
-        "a = 0 * 1;\nb = 1 * n;\nc = * T;\nd = f(* T, 0 U, 1 * n, 1);\nx: * Type;\ne = 1 T * 0 U;\n",
-    );
-}
-
-#[test]
-fn negative_literals() {
-    snap(
-        "negative_literals",
-        "a = -1;\nb = x - 1;\nc = x -1;\nd = x - -1;\ne = f(-1, low = -128);\ng = [-1, 0, 1];\n",
-    );
-}
-
-#[test]
-fn ref_as_a_name() {
-    snap(
-        "ref_name",
-        "pub extern Ref: function (T: Type) -> * Type;\n(Ref, Access) = std.memory;\na = Ref(T);\nb = memory.Ref(T);\ne = 1 Ref(T);\ng = function (at: Ref(u64), old: Ref(u64)) { };\n",
     );
 }

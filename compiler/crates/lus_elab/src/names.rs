@@ -6,7 +6,7 @@
 //! constructor is written `.name` and is looked up in the expected or matched
 //! type only, with no look-through.
 
-use lus_core::ids::{CtorId, GlobalId, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_core::term::{Binder, Term};
 use lus_core::value::{Env, Value};
 use lus_diag::codes::{self};
@@ -427,6 +427,19 @@ pub fn module_has_no_type(ctx: &Ctx, span: Span, target: ModuleId) -> ElabError 
 /// that name: LUS2024 with the constructors of that type, and LUS2025 when
 /// nothing gives the type (`lang.md` 2.3).
 pub fn no_constructor(ctx: &mut Ctx, name: Ident, expected: &Value) -> ElabError {
+    // The type may have a constructor of that name that its module does not
+    // export: that is what the error says (`lang.md` 2.9). A type with
+    // parameters left out is read through its former.
+    let former = match ctx.force(expected) {
+        Ok(Value::TypeCon(type_con, _)) => Some(type_con),
+        Ok(Value::TupleTy(closure, _)) => some_type_former(ctx, &closure),
+        _ => None,
+    };
+    if let Some(type_con) = former
+        && let Some(hidden) = hidden_ctor(ctx, type_con, name)
+    {
+        return hidden;
+    }
     let forced = match ctx.force(expected) {
         Ok(forced) => forced,
         Err(error) => return error,
@@ -481,6 +494,51 @@ pub fn no_constructor(ctx: &mut Ctx, name: Ident, expected: &Value) -> ElabError
         );
     }
     ElabError::of(diagnostic)
+}
+
+/// The former of a some-type, the type of its last field, `Vec` of
+/// `Vec(T = u64)` (`lang.md` 2.3 and 2.13). `None` for any other tuple type.
+fn some_type_former(ctx: &mut Ctx, closure: &lus_core::value::Closure) -> Option<TypeConId> {
+    let binders = ctx.cx().store().telescope(closure.telescope)?.to_vec();
+    if !lus_core::check::tokens::is_some_type(ctx.cx(), &binders) {
+        return None;
+    }
+    let (last, left) = binders.split_last()?;
+    let mut env = closure.env.clone();
+    for _ in left {
+        let level = Lvl(env.len());
+        env = env.push(Value::var(level));
+    }
+    let ty = ctx.eval_in(&env, last.ty).ok()?;
+    match ctx.force(&ty).ok()? {
+        Value::TypeCon(type_con, _) => Some(type_con),
+        _ => None,
+    }
+}
+
+/// LUS1005: `.name` is a constructor of the type its place gives, and the
+/// module of the type does not export it (`lang.md` 2.9). `None` when the
+/// type has no constructor of that name.
+fn hidden_ctor(ctx: &Ctx, type_con: TypeConId, name: Ident) -> Option<ElabError> {
+    let info = ctx.type_info(type_con)?;
+    let found = info.ctors.iter().find(|found| found.sym == name.sym)?;
+    if ctx.ctor_is_visible(type_con, found.ctor) {
+        return None;
+    }
+    let text = ctx.text(name.sym).to_string();
+    let owner = ctx.session().name_of(info.module).to_string();
+    let shown = type_name(ctx, type_con).shown;
+    Some(ElabError::of(
+        Diagnostic::new(
+            codes::NAME_NOT_PUB,
+            ctx.loc_of_span(name.span),
+            format!(
+                "`.{text}` is a constructor of `{shown}` that `{owner}` does not export: build it with a function of `{owner}`"
+            ),
+        )
+        .with_data("name", Data::str(text))
+        .with_data("module", Data::str(owner)),
+    ))
 }
 
 /// A type as the printer wrote it, with its former named as a message names it

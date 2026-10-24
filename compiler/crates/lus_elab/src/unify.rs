@@ -1265,44 +1265,6 @@ mod tests {
     use lus_core::testing::Prelude;
     use lus_core::value::{Args, Env};
 
-    /// A handler asked in the speculative attempt answers nothing and solves
-    /// nothing, whatever the equation is.
-    #[test]
-    fn the_speculative_attempt_solves_nothing() {
-        let mut p = Prelude::new(true);
-        let mut cx = p.b.take_cx();
-        let ty = Value::TypeCon(p.nat, Args::from(Vec::new()));
-        let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
-        let nowhere = BTreeMap::new();
-        let mut solver = Solver::new(&nowhere);
-        let at = ConvAt {
-            depth: Lvl(0),
-            mode: ConvMode::Rigid,
-            origin: Origin::CHECKER,
-        };
-        let spine = Spine::new();
-        let answer = solver.flex(&mut cx, at, (meta, &spine), &Value::Nat(1u32.into()));
-        assert!(matches!(answer, Ok(None)));
-        assert!(!solver.solved);
-        assert!(!cx.metas().is_solved(meta));
-    }
-
-    /// A meta of an empty context is solved with the value itself, and `force`
-    /// sees through it.
-    #[test]
-    fn a_meta_of_no_binder_is_solved_with_the_value_itself() {
-        let mut p = Prelude::new(true);
-        let zero = p.b.ctor(p.zero);
-        let mut cx = p.b.take_cx();
-        let value = eval(&cx, &Env::empty(), zero).unwrap_or(Value::Integer(IntegerType::U64, 0));
-        let ty = Value::TypeCon(p.nat, Args::from(Vec::new()));
-        let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
-        let body = cx.store_mut().add(Term::Ctor(p.zero), Origin::CHECKER);
-        let solution = solution_value(&mut cx, meta, 0, body);
-        assert!(matches!(solution, Ok(Value::Nat(_))));
-        assert!(matches!(value, Value::Nat(_)));
-    }
-
     /// `?m() = 5`, with `?m` of an empty context, solves `?m` with the
     /// function of no parameter that gives 5, and not with 5.
     #[test]

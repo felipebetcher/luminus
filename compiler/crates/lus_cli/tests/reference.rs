@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 
 use lus_testkit::repo_root;
 
+mod support;
+
 /// One fenced code block of the reference.
 struct Block {
     /// What follows the three backquotes of the opening fence.
@@ -35,7 +37,6 @@ struct Block {
 /// and the code.
 type Found = (usize, String);
 
-#[test]
 fn the_reference_has_whole_examples_and_pieces() {
     let blocks = blocks();
     assert!(
@@ -56,48 +57,39 @@ fn the_reference_has_whole_examples_and_pieces() {
     }
 }
 
-#[test]
-fn every_whole_example_reports_the_errors_its_comments_mark() {
+/// One whole example reports exactly the errors its comments mark, and
+/// exits with an error status exactly when it marks one.
+fn reports_the_errors_its_comments_mark(block: Block) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("reference");
     fs::create_dir_all(&dir)
         .unwrap_or_else(|error| panic!("cannot make {}: {error}", dir.display()));
-    let mut failures = Vec::new();
-    for block in blocks().iter().filter(|block| block.info == "lus") {
-        let at = block.first_line;
-        let expected = match marked(block) {
-            Ok(expected) => expected,
-            Err(message) => {
-                failures.push(message);
-                continue;
-            }
-        };
-        let path = dir.join(format!("line_{at}.lus"));
-        fs::write(&path, &block.text)
-            .unwrap_or_else(|error| panic!("cannot write {}: {error}", path.display()));
-        let (status, out, err) = check(&path);
-        let found = match errors_of_json(&out, &path) {
-            Ok(found) => found,
-            Err(message) => {
-                failures.push(format!("lang.md:{at}: {message}\n{err}"));
-                continue;
-            }
-        };
-        let mut differs = compare(block, &expected, &found);
-        if (status == 0) != expected.is_empty() {
-            let _ = writeln!(
-                differs,
-                "  the run exits with {status}, and the block marks {} errors",
-                expected.len()
-            );
-        }
-        if !differs.is_empty() {
-            failures.push(format!("the example at lang.md:{at}:\n{differs}{out}{err}"));
-        }
+    let at = block.first_line;
+    let expected = match marked(&block) {
+        Ok(expected) => expected,
+        Err(message) => panic!("\n{message}"),
+    };
+    let path = dir.join(format!("line_{at}.lus"));
+    fs::write(&path, &block.text)
+        .unwrap_or_else(|error| panic!("cannot write {}: {error}", path.display()));
+    let (status, out, err) = check(&path);
+    let found = match errors_of_json(&out, &path) {
+        Ok(found) => found,
+        Err(message) => panic!("\nlang.md:{at}: {message}\n{err}"),
+    };
+    let mut differs = compare(&block, &expected, &found);
+    if (status == 0) != expected.is_empty() {
+        let _ = writeln!(
+            differs,
+            "  the run exits with {status}, and the block marks {} errors",
+            expected.len()
+        );
     }
-    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    assert!(
+        differs.is_empty(),
+        "\nthe example at lang.md:{at}:\n{differs}{out}{err}"
+    );
 }
 
-#[test]
 fn every_definition_shown_from_the_library_is_its_text() {
     let library = library();
     let mut failures = Vec::new();
@@ -429,4 +421,31 @@ fn matches(shown: &str, text: &str) -> bool {
 /// A statement on one line, for a message.
 fn flat(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// One test for each whole example, named
+/// `every_whole_example_reports_the_errors_its_comments_mark::line_<line>`,
+/// beside the tests of their own.
+fn main() {
+    let mut trials = vec![
+        support::plain(
+            "the_reference_has_whole_examples_and_pieces",
+            the_reference_has_whole_examples_and_pieces,
+        ),
+        support::plain(
+            "every_definition_shown_from_the_library_is_its_text",
+            every_definition_shown_from_the_library_is_its_text,
+        ),
+    ];
+    let examples = blocks()
+        .into_iter()
+        .filter(|block| block.info == "lus")
+        .map(|block| (format!("line_{}", block.first_line), block))
+        .collect();
+    trials.extend(support::each(
+        "every_whole_example_reports_the_errors_its_comments_mark",
+        examples,
+        reports_the_errors_its_comments_mark,
+    ));
+    support::run(trials)
 }

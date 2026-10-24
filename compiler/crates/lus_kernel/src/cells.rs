@@ -622,25 +622,16 @@ fn decided_equal(
 // ---- a value in hand -----------------------------------------------------------------
 
 /// True when `value` is one the program has in hand (`lang.md` 2.10): a
-/// variable held in the program, the value a call that is no term gave, or
-/// a field in the program of one.
+/// variable held in the program, the value a call that is no term gave, a
+/// top-level constant, or a field in the program of one.
 pub(crate) fn in_hand(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<bool, Refusal> {
-    let normal = whnf(kernel, value)?;
-    let ValueKind::Var(lvl, spine) = normal.kind() else {
+    let Some(Named {
+        mut base,
+        spine,
+        ty,
+    }) = held_by_name(kernel, cx, value)?
+    else {
         return Ok(false);
-    };
-    let ty = match cx.at_level(*lvl) {
-        Some(local) => {
-            let ty = local.ty.clone();
-            if !cx.held_in_program(kernel, *lvl)? {
-                return Ok(false);
-            }
-            Some(ty)
-        }
-        None => match kernel.given.get(lvl) {
-            Some(ty) => ty.clone(),
-            None => return Ok(false),
-        },
     };
     if spine.is_empty() {
         return Ok(true);
@@ -649,8 +640,7 @@ pub(crate) fn in_hand(kernel: &mut Kernel, cx: &Context, value: &Value) -> Resul
     let Some(mut ty) = ty else {
         return Ok(false);
     };
-    let mut base = Value::var(*lvl);
-    for elim in spine {
+    for elim in &spine {
         let Elim::Proj(field) = elim else {
             return Ok(false);
         };
@@ -694,4 +684,85 @@ pub(crate) fn in_hand(kernel: &mut Kernel, cx: &Context, value: &Value) -> Resul
         ty = field_ty.clone();
     }
     Ok(true)
+}
+
+/// A name a value is read off, and the fields read from it.
+struct Named {
+    /// The variable or the constant.
+    base: Value,
+    /// The projections on it.
+    spine: Few<Elim>,
+    /// Its type, where it is known.
+    ty: Option<Value>,
+}
+
+/// What `value` is read off when it is a name in hand. The head is computed
+/// up to a top-level constant and no further: a type names a constant by its
+/// name, and the name is a value in hand, closed, when the constant is a
+/// value in the program, of class `1` or `*` (`lang.md` 2.10, 2.15). A
+/// variable is in hand when it is held in the program. `None` for any other
+/// value.
+fn held_by_name(
+    kernel: &mut Kernel,
+    cx: &Context,
+    value: &Value,
+) -> Result<Option<Named>, Refusal> {
+    crate::eval::enter(kernel, Origin::CHECKER)?;
+    crate::eval::begin(kernel);
+    let found = held_by_name_at(kernel, cx, value);
+    crate::eval::end(kernel);
+    crate::eval::leave(kernel);
+    found
+}
+
+/// [`held_by_name`], inside the count of its steps.
+fn held_by_name_at(
+    kernel: &mut Kernel,
+    cx: &Context,
+    value: &Value,
+) -> Result<Option<Named>, Refusal> {
+    let mut value = value.clone();
+    loop {
+        if crate::eval::names_constant(kernel, &value)?
+            && let ValueKind::Global(id, spine) = value.kind()
+        {
+            let ty = crate::eval::declared_type(kernel, *id, Origin::CHECKER)?;
+            if !matches!(
+                class::class_of(kernel, cx, &ty)?,
+                Class4::One | Class4::Many
+            ) {
+                return Ok(None);
+            }
+            return Ok(Some(Named {
+                base: Value::new(ValueKind::Global(*id, Few::new())),
+                spine: spine.clone(),
+                ty: Some(ty),
+            }));
+        }
+        match crate::eval::unfold_once(kernel, &value)? {
+            Some(next) => value = next,
+            None => break,
+        }
+    }
+    let ValueKind::Var(lvl, spine) = value.kind() else {
+        return Ok(None);
+    };
+    let ty = match cx.at_level(*lvl) {
+        Some(local) => {
+            let ty = local.ty.clone();
+            if !cx.held_in_program(kernel, *lvl)? {
+                return Ok(None);
+            }
+            Some(ty)
+        }
+        None => match kernel.given.get(lvl) {
+            Some(ty) => ty.clone(),
+            None => return Ok(None),
+        },
+    };
+    Ok(Some(Named {
+        base: Value::var(*lvl),
+        spine: spine.clone(),
+        ty,
+    }))
 }

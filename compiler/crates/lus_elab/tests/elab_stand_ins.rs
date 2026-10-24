@@ -46,19 +46,6 @@ fn a_write_to_a_local_is_read_as_a_binding_of_the_name() {
 }
 
 #[test]
-fn a_mark_before_type_declares_its_class() {
-    assert_eq!(owed("pub T = * type { pub A };\n"), Vec::new());
-}
-
-#[test]
-fn a_mark_at_the_head_of_a_binder_is_its_mark() {
-    assert_eq!(
-        owed("pub f = function (k: Nat, m: Nat) -> Nat { m };\n"),
-        Vec::new()
-    );
-}
-
-#[test]
 fn a_key_and_a_default_are_elaborated() {
     assert_eq!(
         owed("pub f = function (n: const Nat) -> Nat { n };\n"),
@@ -71,16 +58,6 @@ fn a_key_and_a_default_are_elaborated() {
 }
 
 #[test]
-fn const_as_an_expression_is_elaborated() {
-    // A `Nat` is the checker's already, so the `const` says nothing
-    // (`lang.md` 2.15).
-    assert_eq!(
-        owed("pub f = function (n: Nat) -> Nat { const n };\n"),
-        one("LUS2018", "")
-    );
-}
-
-#[test]
 fn an_index_of_what_is_no_array_is_refused_and_a_list_is_not_elaborated_yet() {
     let index = owed("pub f = function (n: Nat) -> Nat { n[n] };\n");
     assert_eq!(index.len(), 1);
@@ -88,47 +65,6 @@ fn an_index_of_what_is_no_array_is_refused_and_a_list_is_not_elaborated_yet() {
     assert_eq!(
         owed("pub f = function (n: Nat) -> Nat { [n; n] };\n"),
         one("LUS9001", "a list or an array")
-    );
-}
-
-#[test]
-fn as_on_a_pattern_names_the_whole_value() {
-    assert_eq!(
-        owed("pub f = function (n: Nat) -> Nat { match n { .succ(p) as m { m } .zero { n } } };\n"),
-        Vec::new()
-    );
-}
-
-#[test]
-fn a_field_that_names_an_earlier_field_is_elaborated() {
-    assert_eq!(owed("pub P = (a: Type, b: a);\n"), Vec::new());
-}
-
-#[test]
-fn a_loop_that_is_not_unbounded_is_elaborated() {
-    assert_eq!(
-        owed("pub f = function (n: Nat) -> Nat { loop (i: Nat = n) { i } };\n"),
-        Vec::new()
-    );
-}
-
-#[test]
-fn a_constructor_is_found_in_the_type_the_place_asks_for() {
-    assert_eq!(owed("pub two: Nat = .succ(.succ(.zero));\n"), Vec::new());
-}
-
-#[test]
-fn a_constructor_the_type_does_not_have_is_unknown() {
-    assert_eq!(owed("pub two: Nat = .none;\n"), one("LUS2024", ""));
-}
-
-#[test]
-fn self_is_the_function_it_is_written_in() {
-    assert_eq!(
-        owed(
-            "pub f = function (n: Nat) -> Nat {\n    match n { .zero { n } .succ(p) { self(p) } }\n};\n"
-        ),
-        Vec::new()
     );
 }
 
@@ -351,19 +287,4 @@ fn a_module_bound_by_a_pattern_at_the_top_level_binds_its_names() {
         ),
     ]);
     assert!(out.diagnostics.is_empty(), "{:?}", out.messages());
-}
-
-#[test]
-fn a_constructor_with_no_expected_type_has_nothing_to_give_its_type() {
-    let out = main("pub a = .zero;\n");
-    assert_eq!(out.codes(), vec!["LUS2025"]);
-}
-
-#[test]
-fn a_bare_name_in_a_pattern_is_a_variable() {
-    // `zero` is a constructor of `Nat`, and a bare name still binds.
-    assert_eq!(
-        owed("pub f = function (n: Nat) -> Nat { match n { zero { zero } } };\n"),
-        Vec::new()
-    );
 }

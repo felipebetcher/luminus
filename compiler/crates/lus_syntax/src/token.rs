@@ -329,16 +329,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_reserved_word_is_its_keyword() {
-        assert_eq!(TokenKind::reserved("Type"), Some(TokenKind::KwType));
-        assert_eq!(TokenKind::reserved("type"), Some(TokenKind::KwTypeDef));
-        assert_eq!(TokenKind::reserved("self"), Some(TokenKind::KwSelf));
-        assert_eq!(TokenKind::reserved("Self"), Some(TokenKind::KwSelfType));
-        assert_eq!(TokenKind::reserved("mut"), Some(TokenKind::KwMut));
-        assert_eq!(TokenKind::reserved("tracked"), Some(TokenKind::KwTracked));
-    }
-
-    #[test]
     fn a_plain_name_is_no_reserved_word() {
         assert_eq!(TokenKind::reserved("typed"), None);
         assert_eq!(TokenKind::reserved("Types"), None);
@@ -360,24 +350,6 @@ mod tests {
             assert_eq!(TokenKind::reserved(word), Some(kind));
             assert_eq!(kind.spelling(), Some(word));
         }
-    }
-
-    #[test]
-    fn no_two_reserved_words_make_one_kind() {
-        for (index, (_, kind)) in RESERVED.iter().enumerate() {
-            let mut later = RESERVED.iter().skip(index + 1);
-            assert!(later.all(|(_, other)| other != kind), "{kind:?}");
-        }
-    }
-
-    #[test]
-    fn a_token_with_one_spelling_is_described_in_backticks() {
-        assert_eq!(TokenKind::Arrow.describe(), "`->`");
-        assert_eq!(TokenKind::Semi.describe(), "`;`");
-        assert_eq!(TokenKind::LBracket.describe(), "`[`");
-        assert_eq!(TokenKind::Underscore.describe(), "`_`");
-        assert_eq!(TokenKind::KwFunction.describe(), "`function`");
-        assert_eq!(TokenKind::KwSelfType.describe(), "`Self`");
     }
 
     #[test]

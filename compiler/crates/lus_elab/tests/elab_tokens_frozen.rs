@@ -105,7 +105,7 @@ fn a_write_through_a_frozen_is_refused() {
 }
 
 /// `.ref` of a constant is the address of its value in static data, and
-/// `Frozen(limit.ref, limit)` holds where the address is made (`lang.md`
+/// `Frozen(limit.ref, .Init(limit))` holds where the address is made (`lang.md`
 /// 2.15, 4.6): the read finds it, and no access is passed. The fact says
 /// what the constant holds, so the value read is known.
 #[test]
@@ -148,6 +148,76 @@ fn a_table_is_read_at_an_index_from_two_functions() {
     );
     assert_eq!(count(&out.dump, "= Frozen(table.ref)"), 2, "{}", out.dump);
     assert_eq!(count(&out.dump, "read_at("), 2, "{}", out.dump);
+}
+
+/// A table of 64 words read at four places: the fact and each read name
+/// the table, and none of them writes out its list (`lang.md` 2.10). A
+/// step that needs a cell unfolds the name, so each read is still known.
+#[test]
+fn the_reads_of_a_top_level_constant_name_it_and_not_its_list() {
+    let out = passes(
+        "the_reads_of_a_top_level_constant_name_it_and_not_its_list",
+        "table: Array(u64, 64) = [0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 105, 112, 119, 126, 133, 140, 147, 154, 161, 168, 175, 182, 189, 196, 203, 210, 217, 224, 231, 238, 245, 1, 8, 15, 22, 29, 36, 43, 50, 57, 64, 71, 78, 85, 92, 99, 106, 113, 120, 127, 134, 141, 148, 155, 162, 169, 176, 183, 190];\n\
+         \n\
+         pub four = function (seed: u64) -> (got: u64, same: Eq(got, 7)) {\n\
+         \x20   entry = table.ref;\n\
+         \x20   one = entry[1];\n\
+         \x20   two = entry[2];\n\
+         \x20   three = entry[3];\n\
+         \x20   four = entry[4];\n\
+         \x20   (got = one, same = .Refl)\n\
+         };\n",
+        &[],
+    );
+    assert_eq!(count(&out.dump, "= Frozen(table.ref)"), 1, "{}", out.dump);
+    assert_eq!(count(&out.dump, "read_at("), 4, "{}", out.dump);
+    assert_eq!(count(&out.dump, "contents("), 0, "{}", out.dump);
+    assert!(
+        out.dump.contains("Init(Array(u64, 64), table)"),
+        "{}",
+        out.dump
+    );
+}
+
+/// A key is a variable of the body: the fact of its address names it, and
+/// nothing unfolds it there (`lang.md` 2.10, 2.15).
+#[test]
+fn the_fact_of_the_address_of_a_key_names_the_key() {
+    let out = passes(
+        "the_fact_of_the_address_of_a_key_names_the_key",
+        "pub second = function (table: const Array(u64, 4), seed: u64) -> u64 {\n\
+         \x20   entry = table.ref;\n\
+         \x20   entry[1]\n\
+         };\n",
+        &[],
+    );
+    assert!(
+        out.dump.contains("Init(Array(u64, 4), table)"),
+        "{}",
+        out.dump
+    );
+    assert_eq!(count(&out.dump, "contents("), 0, "{}", out.dump);
+}
+
+/// A local of type `const T` is a binding, and a type reads it as its value
+/// (`lang.md` 2.7, 2.10): the fact of its address holds its list.
+#[test]
+fn the_fact_of_the_address_of_a_local_constant_holds_its_value() {
+    let out = passes(
+        "the_fact_of_the_address_of_a_local_constant_holds_its_value",
+        "pub second = function (seed: u64) -> (got: u64, same: Eq(got, 2)) {\n\
+         \x20   table: const Array(u64, 4) = [1, 2, 4, 8];\n\
+         \x20   entry = table.ref;\n\
+         \x20   value = entry[1];\n\
+         \x20   (got = value, same = .Refl)\n\
+         };\n",
+        &[],
+    );
+    assert!(
+        out.dump.contains("Init(Array(u64, 4), contents(u64, "),
+        "{}",
+        out.dump
+    );
 }
 
 /// Two mentions of `.ref` of one constant are one address (`lang.md` 2.15).

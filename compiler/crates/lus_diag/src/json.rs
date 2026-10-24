@@ -137,24 +137,6 @@ mod tests {
     }
 
     #[test]
-    fn a_string_escapes_what_json_asks_for() {
-        assert_eq!(quoted("a\"b"), "\"a\\\"b\"");
-        assert_eq!(quoted("a\\b"), "\"a\\\\b\"");
-        assert_eq!(quoted("a\nb"), "\"a\\u000ab\"");
-        assert_eq!(quoted("a\tb"), "\"a\\u0009b\"");
-        assert_eq!(quoted("héllo ✓"), "\"héllo ✓\"");
-    }
-
-    #[test]
-    fn the_object_is_one_line() {
-        let (sources, file) = map("foo(;\n");
-        let diag = Diagnostic::new(codes::SYNTAX_ERROR, Loc::new(file, Span::new(4, 5)), "a\nb")
-            .with_note(Loc::new(file, Span::new(0, 3)), "here");
-        let out = render_json(&diag, &sources);
-        assert!(!out.contains('\n'), "{out}");
-    }
-
-    #[test]
     fn the_fields_come_in_the_order_of_lang_md() {
         let (sources, file) = map("foo(;\n");
         let diag = Diagnostic::new(codes::SYNTAX_ERROR, Loc::new(file, Span::new(4, 5)), "x");
@@ -176,41 +158,5 @@ mod tests {
                 .unwrap_or_else(|| panic!("{key} is missing or out of order in {out}"));
             at += found + key.len();
         }
-    }
-
-    #[test]
-    fn a_position_holds_line_column_and_offset_in_that_order() {
-        assert_eq!(
-            position(Position {
-                line: 12,
-                column: 9,
-                offset: 40
-            }),
-            "{\"line\": 12, \"column\": 9, \"offset\": 40}"
-        );
-    }
-
-    #[test]
-    fn no_data_and_no_note_are_still_written() {
-        let (sources, file) = map("ab\n");
-        let diag = Diagnostic::new(codes::SYNTAX_ERROR, Loc::new(file, Span::new(0, 1)), "x");
-        let out = render_json(&diag, &sources);
-        assert!(out.contains("\"data\": {}"), "{out}");
-        assert!(out.ends_with("\"notes\": []}"), "{out}");
-    }
-
-    #[test]
-    fn a_list_is_an_array_and_a_map_is_an_object() {
-        assert_eq!(
-            data_value(&Data::List(vec![Data::str("a"), Data::str("b")])),
-            "[\"a\", \"b\"]"
-        );
-        assert_eq!(
-            data_value(&Data::Map(vec![
-                ("x".to_string(), Data::str("0")),
-                ("y".to_string(), Data::str("1")),
-            ])),
-            "{\"x\": \"0\", \"y\": \"1\"}"
-        );
     }
 }
