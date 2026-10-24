@@ -520,9 +520,15 @@ impl<'f> Walk<'f> {
             // One that runs is a code address of one copy of a definition,
             // so it holds a binder chosen at compile time only where its
             // type has one; an erased or a tracked one is never compiled.
-            Judgment::NoChoice => Ok(class::kind_of_function(kernel, cx, normal)?
-                != Some(Kind::Runs)
-                || !chooses(kernel, cx, telescope, true)?),
+            // In a function the checker runs a binder written `const T` is
+            // no key.
+            Judgment::NoChoice => {
+                let keys = !kernel.signature.runs_in_checker(kernel.global);
+                Ok(
+                    class::kind_of_function(kernel, cx, normal)? != Some(Kind::Runs)
+                        || !chooses(kernel, cx, telescope, keys)?,
+                )
+            }
             // One that is erased or tracked reaches what the types of its
             // binders and its result reach.
             Judgment::Depth => {
