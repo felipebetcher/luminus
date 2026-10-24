@@ -64,6 +64,8 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   7775 passed): D86, the empty lists of waiting cases (bd9574d7, 24e8c867),
   left.md:62, the step-17 `Access` refusal, model's b089b10f (lus_kernel
   audit; the model built here with no axiom).
+- **Group D, fifth batch.** On the trunk at eeb7a0ea, T4 green (check.sh,
+  7978 passed): origin/classes-y7xtmu and kernel's 45fadf31.
 - **Group D, fourth batch.** On the trunk at b559b1ff, T4 green (check.sh,
   7966 passed): the mutants of the new rules and their judge, kernel's
   d642cf96/8ef1db0f/6d45bfc3, model's 2c7d7e87 (built here, no axiom).
@@ -100,8 +102,10 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
 
 ## Open, in progress
 
-- **Group D, fifth batch**: origin/classes-y7xtmu (a ruling on done-when
-  item 1) and kernel's 45fadf31, which closes the FOUND below.
+- **Group D, sixth batch**, on this branch over the trunk eeb7a0ea: model's
+  0c1f5fe5 (the generator's constant shape reads through `entry =
+  table.ref`), T2 green on lus_testkit and lus_cli (2197 passed). It rides
+  the next candidate.
 
 - **The mutants of the new rules** (`lus_kernel/tests/mutants.rs`,
   2a15c952). Four mutations that must be refused, each refused for its own
