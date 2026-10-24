@@ -1262,6 +1262,9 @@ enum Part {
     /// The cell of that field is itself a record that was cut: it is mended
     /// first.
     Inner(Mended),
+    /// The cell of that field is an array that was cut: its pieces are
+    /// mended first, at that address.
+    Cells(Value),
     /// The cell of that field holds a content of class `*` where it is
     /// asked empty: it is forgotten first.
     Forget(Unused),
@@ -1349,6 +1352,9 @@ fn piece(
         if let Some(inner) = inner {
             return Ok(Part::Inner(inner));
         }
+        if cut_from_array(ctx, taken, at)? {
+            return Ok(Part::Cells(at.clone()));
+        }
         let went = crate::tokens::went_at(ctx, former, at)?;
         return Ok(Part::Gone(match (went.is_empty(), taken) {
             (true, Taken::Access) => format!("no access to `{text}` is in scope"),
@@ -1383,6 +1389,28 @@ fn piece(
             }
         },
     )
+}
+
+/// Whether a token in scope was cut from the array at `at`: a cell or a
+/// range of it, at any depth. A record is mended from the cells of its
+/// fields, and the cell of a field that is an array whose access was cut is
+/// mended from its pieces first (`lang.md` 2.10 and 4.6).
+fn cut_from_array(ctx: &mut Ctx, taken: Taken, at: &Value) -> Elab<bool> {
+    let former = taken.former(ctx).ok_or(ElabError::Core(CoreError::BadId))?;
+    let at = written(ctx, at)?;
+    for token in crate::tokens::unused(ctx)? {
+        let Some(args) = arguments_of(ctx, &token.ty, former, taken.arity())? else {
+            continue;
+        };
+        let Some(address) = args.get(1) else {
+            continue;
+        };
+        let place = inside(ctx, address)?;
+        if place.steps > 0 && crate::call::converts_as_is(ctx, &place.root, &at)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether every piece of a mend of an access to this content is in scope
@@ -1508,6 +1536,10 @@ fn mend(
             }
             Part::Inner(inner) => {
                 let first = First::Mend(inner);
+                return before(ctx, made, first, mended, nested, expected, body);
+            }
+            Part::Cells(at) => {
+                let first = First::Cells(taken, at);
                 return before(ctx, made, first, mended, nested, expected, body);
             }
             Part::Forget(token) => {
@@ -1766,12 +1798,15 @@ fn asks_other_params(
 enum First {
     /// The record in the cell of a field is mended.
     Mend(Mended),
+    /// The array in the cell of a field is mended from its pieces.
+    Cells(Taken, Value),
     /// The content of the cell of a field is forgotten.
     Forget(Unused),
 }
 
-/// A mend after another move: the record a field holds is mended, or the
-/// content of a field is forgotten, and the mend is tried again under it.
+/// A mend after another move: the record or the array a field holds is
+/// mended, or the content of a field is forgotten, and the mend is tried
+/// again under it.
 fn before(
     ctx: &mut Ctx,
     made: &Move,
@@ -1785,6 +1820,7 @@ fn before(
     let mut again = |ctx: &mut Ctx| mend(ctx, made, mended, next, expected, &mut *body);
     match first {
         First::Mend(inner) => mend(ctx, made, &inner, next, expected, &mut again),
+        First::Cells(taken, at) => restore(ctx, made, taken, &at, 0, expected, &mut again),
         First::Forget(token) => crate::memory::forget(ctx, made, &Token::of(&token), &mut again),
     }
 }
@@ -1835,6 +1871,9 @@ fn as_they_are(
                     asked: None,
                     params: Vec::new(),
                 })));
+            }
+            if cut_from_array(ctx, Taken::Access, at)? {
+                return Ok(Built::Before(First::Cells(Taken::Access, at.clone())));
             }
             let field = ctx.text_of(one.name);
             let went = crate::tokens::went_at(ctx, access, at)?;
@@ -2964,6 +3003,25 @@ fn inside(ctx: &mut Ctx, at: &Value) -> Elab<Inside> {
         count,
         steps,
     })
+}
+
+/// The outermost array an address is inside, as it is written or as the
+/// equations in scope say: `None` for an address that is no cell and no
+/// range of an array.
+pub(crate) fn array_root(ctx: &mut Ctx, at: &Value) -> Elab<Option<Value>> {
+    if written_step(ctx, at)?.is_none() && !of_a_local(ctx, at)? {
+        return Ok(None);
+    }
+    let place = inside(ctx, at)?;
+    Ok((place.steps > 0).then_some(place.root))
+}
+
+/// Whether an address is a local or a path of one. An equation in scope
+/// says what the address `index` and `slice` give is, and that address is
+/// bound to a local (`lang.md` 2.10): any other address that is not written
+/// as a step is no cell and no range.
+pub(crate) fn of_a_local(ctx: &Ctx, at: &Value) -> Elab<bool> {
+    Ok(matches!(ctx.force(at)?, Value::Rigid(Head::Var(_), _)))
 }
 
 /// The count written at `asked` and the count of the range at `held`,
