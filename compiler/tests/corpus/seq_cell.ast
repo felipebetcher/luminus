@@ -160,7 +160,7 @@
           (tuple
             (field_pat new
               (name twelve))
-            (field_pat added
+            (field_pat updated
               (name grew))
             (field_pat seen
               (name lent_1))
@@ -169,11 +169,13 @@
           (call
             (path
               (name atomic)
-              seq_fetch_add)
+              seq_rmw)
             (arg
               (name at))
             (arg by
               (number 3))
+            (arg op
+              (ctor Add))
             (arg saw
               (name seen_0))))
         (expr
@@ -197,7 +199,7 @@
           (tuple
             (field_pat new
               (name left))
-            (field_pat taken
+            (field_pat updated
               (name shrank))
             (field_pat seen
               (name lent_2))
@@ -206,11 +208,13 @@
           (call
             (path
               (name atomic)
-              seq_fetch_sub)
+              seq_rmw)
             (arg
               (name at))
             (arg by
               (number 2))
+            (arg op
+              (ctor Sub))
             (arg saw
               (name seen_1))))
         (expr

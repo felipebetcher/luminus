@@ -302,9 +302,10 @@ add_first = function (state: First, thread: ThreadId, host: Host, root: RootMask
     (slot = left, paid = receipt, zero = none) = pay(slot = slot, mine = ticket);
     few = at_most(other);
     // The one instruction: the counter holds at most one, so the sum fits.
-    (new = more, added = grew, seen = lent, saw = here) = atomic.seq_fetch_add(
+    (new = more, updated = grew, seen = lent, saw = here) = atomic.seq_rmw(
         at = counter,
         by = 1,
+        op = .Add,
         saw = start_view,
     );
     invariant.close(
@@ -328,9 +329,10 @@ add_second = function (state: Second, thread: ThreadId, host: Host, root: RootMa
     );
     (slot = right, paid = receipt, zero = none) = pay(slot = slot, mine = ticket);
     few = at_most(other);
-    (new = more, added = grew, seen = lent, saw = here) = atomic.seq_fetch_add(
+    (new = more, updated = grew, seen = lent, saw = here) = atomic.seq_rmw(
         at = counter,
         by = 1,
+        op = .Add,
         saw = start_view,
     );
     invariant.close(

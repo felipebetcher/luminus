@@ -176,9 +176,10 @@ bump = function ({BINDERS}
     small: Lt(nat(value), 10),
 ) -> (old: u64, same: Eq(old, value), new: 0 u64, cell: SeqCell(at, id, new),
       added: Eq(nat(new), add(nat(value), 1)), seen, mask) {{
-    (old, same = was, new = sum, added = grew, seen = lent, saw = here) = atomic.seq_fetch_add(
+    (old, same = was, new = sum, updated = grew, seen = lent, saw = here) = atomic.seq_rmw(
         at,
         by = 1,
+        op = .Add,
         saw = saw,
     );
     atomic.at_elim(saw = here, kept = lent);

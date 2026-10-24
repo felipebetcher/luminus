@@ -1037,17 +1037,18 @@ module std.atomic
   item pub store extern after 62
   item pub Exchanged def after 63
   item pub compare_exchange extern after 64
-  item pub fetch_add extern after 65
-  item pub fetch_sub extern after 66
-  item pub SeqCell extern after 67
-  item pub seq_share extern after 68
-  item pub seq_unshare extern after 69
-  item pub seq_load extern after 70
-  item pub seq_store extern after 71
-  item pub swapped def after 72
-  item pub seq_compare_exchange extern after 73
-  item pub seq_fetch_add extern after 74
-  item pub seq_fetch_sub extern after 75
+  item pub Rmw def after 65
+  item pub rmw_value def after 66
+  item pub RmwFits def after 67
+  item pub rmw extern after 68
+  item pub SeqCell extern after 69
+  item pub seq_share extern after 70
+  item pub seq_unshare extern after 71
+  item pub seq_load extern after 72
+  item pub seq_store extern after 73
+  item pub swapped def after 74
+  item pub seq_compare_exchange extern after 75
+  item pub seq_rmw extern after 76
 module examples.seq_cell
   path examples/seq_cell.lus
   state ok

@@ -1234,9 +1234,10 @@ pub drop = function (
         wrote = final_write,
         carries = carried,
         read = acquires,
-    ) = atomic.fetch_sub(
+    ) = atomic.rmw(
         at = block.count.ref,
         by = 1,
+        op = .Sub,
         order = .Release,
         released = none,
         open = open_above(eq(a = count, b = 0), _),

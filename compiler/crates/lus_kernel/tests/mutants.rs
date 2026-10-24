@@ -1421,12 +1421,12 @@ fn refused_orders(
         .iter()
         .position(|one| *one == Some(callee))?;
     // `load`, `store`, `compare_exchange` (`success`, then `failure`),
-    // `fetch_add`, `fetch_sub`, `fence`.
+    // `rmw` (`op`, then `order`), `fence`.
     Some(match at {
         0 => [builtins.ctor(Known::AtomicOrderCtorRelease), None],
         1 => [builtins.ctor(Known::AtomicOrderCtorAcquire), None],
         2 => [None, builtins.ctor(Known::AtomicOrderCtorRelease)],
-        3 | 4 => [None, None],
+        3 => [None, None],
         _ => [builtins.ctor(Known::AtomicOrderCtorRelaxed), None],
     })
 }

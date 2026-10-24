@@ -1023,14 +1023,12 @@ table! {
     AtomicLoad: "atomic" "load" Global;
     AtomicStore: "atomic" "store" Global;
     AtomicCompareExchange: "atomic" "compare_exchange" Global;
-    AtomicFetchAdd: "atomic" "fetch_add" Global;
-    AtomicFetchSub: "atomic" "fetch_sub" Global;
+    AtomicRmw: "atomic" "rmw" Global;
     AtomicFence: "atomic" "fence" Global;
     AtomicSeqLoad: "atomic" "seq_load" Global;
     AtomicSeqStore: "atomic" "seq_store" Global;
     AtomicSeqCompareExchange: "atomic" "seq_compare_exchange" Global;
-    AtomicSeqFetchAdd: "atomic" "seq_fetch_add" Global;
-    AtomicSeqFetchSub: "atomic" "seq_fetch_sub" Global;
+    AtomicSeqRmw: "atomic" "seq_rmw" Global;
     ///
     /// `Seen` of `atomic.lus`, what a thread has seen of an atomic cell, a
     /// token with a part (`lang.md` 4.10).
@@ -1124,23 +1122,21 @@ impl Known {
     ];
 
     /// The atomic instructions of `lang.md` 4.10 that take an order.
-    pub const INSTRUCTIONS: [Known; 6] = [
+    pub const INSTRUCTIONS: [Known; 5] = [
         Known::AtomicLoad,
         Known::AtomicStore,
         Known::AtomicCompareExchange,
-        Known::AtomicFetchAdd,
-        Known::AtomicFetchSub,
+        Known::AtomicRmw,
         Known::AtomicFence,
     ];
 
     /// The sequential atomic instructions of `lang.md` 4.10, in the order of
     /// [`Known::INSTRUCTIONS`].
-    pub const SEQUENTIAL_INSTRUCTIONS: [Known; 5] = [
+    pub const SEQUENTIAL_INSTRUCTIONS: [Known; 4] = [
         Known::AtomicSeqLoad,
         Known::AtomicSeqStore,
         Known::AtomicSeqCompareExchange,
-        Known::AtomicSeqFetchAdd,
-        Known::AtomicSeqFetchSub,
+        Known::AtomicSeqRmw,
     ];
 
     /// The constructors of `Layout` of the prelude (`lang.md` 3.5).

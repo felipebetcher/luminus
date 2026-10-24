@@ -1,6 +1,6 @@
 //! What an add in place owes of the rule of its cell (`lang.md` 4.10), from
-//! source: `fetch_add` asks that the state is `.Open` and that no value of
-//! the rule is `.Held`. A counter, whose rule is `.Open` at every value,
+//! source: `rmw` asks that the state is `.Open` and that no value of the
+//! rule is `.Held`. A counter, whose rule is `.Open` at every value,
 //! proves the second by a lemma. The flag of a mutex, `.Open` at 0 and
 //! `.Held` elsewhere, has no such lemma, so an add on it is refused.
 
@@ -11,7 +11,7 @@ use std_lib::{Out, run_beside, snapshot_path};
 
 const FILE: &str = "elab_atomic_add";
 
-/// A cell under a rule and `fetch_add`, with the premises that `atomic.lus`
+/// A cell under a rule and `rmw`, with the premises that `atomic.lus`
 /// declares on the rule and on the state.
 const ATOMIC: &str = "\
 (Ref) = std.memory;
@@ -23,21 +23,35 @@ pub extern Cell: function (
     rule: function (value: u64) -> Phase,
     value: u64,
 ) -> tracked Type;
-pub extern fetch_add: function (
+pub Rmw = 0 type { pub Add, pub Sub };
+pub rmw_value = function (op: Rmw, value: Nat, by: Nat) -> Nat {
+    match op {
+        .Add { add(value, by) }
+        .Sub { sub(value, by) }
+    }
+};
+pub RmwFits = function (op: Rmw, value: Nat, by: Nat) -> 0 Type {
+    match op {
+        .Add { Lt(add(value, by), pow2(64)) }
+        .Sub { Le(by, value) }
+    }
+};
+pub extern rmw: function (
     at: Ref(u64),
     by: u64,
+    op: const Rmw,
     id: Name,
     rule: function (value: u64) -> Phase,
     value: 0 u64,
     open: Eq(rule(value), .Open),
     never_held: function (any: u64) -> Not(Eq(rule(any), .Held)),
-    fits: Lt(add(nat(value), nat(by)), pow2(64)),
+    fits: RmwFits(op, nat(value), nat(by)),
     cell: Cell(at, id, rule, value),
 ) -> (
     old: u64,
     same: Eq(old, value),
     new: 0 u64,
-    added: Eq(nat(new), add(nat(value), nat(by))),
+    updated: Eq(nat(new), rmw_value(op, nat(value), nat(by))),
     cell: Cell(at, id, rule, new),
 );
 ";
@@ -110,9 +124,10 @@ fn an_add_on_a_counter_is_accepted() {
          \x20   room: Lt(add(nat(value), 1), pow2(64)),\n\
          \x20   cell: Cell(at, id, counter, value),\n\
          ) -> (old: u64, new: 0 u64, cell: Cell(at, id, counter, new)) {\n\
-         \x20   (old, new = after) = atomic.fetch_add(\n\
+         \x20   (old, new = after) = atomic.rmw(\n\
          \x20       at,\n\
          \x20       by = 1,\n\
+         \x20       op = .Add,\n\
          \x20       open = .Refl,\n\
          \x20       never_held = never_held,\n\
          \x20       fits = room,\n\
@@ -137,9 +152,10 @@ fn an_add_on_the_flag_of_a_mutex_is_refused() {
          \x20   id: Name,\n\
          \x20   cell: Cell(at, id, flag, 0),\n\
          ) -> (old: u64, new: 0 u64, cell: Cell(at, id, flag, new)) {\n\
-         \x20   (old, new = after) = atomic.fetch_add(\n\
+         \x20   (old, new = after) = atomic.rmw(\n\
          \x20       at,\n\
          \x20       by = 1,\n\
+         \x20       op = .Add,\n\
          \x20       open = flag_open(eq(a = 0, b = 0, sign = .Unsigned, width = .W64), .Refl),\n\
          \x20   );\n\
          \x20   (old, new = after)\n\

@@ -41,17 +41,19 @@ settle = function (
     mask: Mask(thread, bound),
 ) -> (got: u64, ten: Eq(nat(got), 10), last: 0 u64, cell: SeqCell(at, id, last), seen, mask) {
     (saw = seen_0) = atomic.in_none();
-    (new = twelve, added = grew, seen = lent_1, saw = here_1) = atomic.seq_fetch_add(
+    (new = twelve, updated = grew, seen = lent_1, saw = here_1) = atomic.seq_rmw(
         at,
         by = 3,
+        op = .Add,
         saw = seen_0,
     );
     atomic.at_elim(saw = here_1, kept = lent_1);
 
     (saw = seen_1) = atomic.in_none();
-    (new = left, taken = shrank, seen = lent_2, saw = here_2) = atomic.seq_fetch_sub(
+    (new = left, updated = shrank, seen = lent_2, saw = here_2) = atomic.seq_rmw(
         at,
         by = 2,
+        op = .Sub,
         saw = seen_1,
     );
     atomic.at_elim(saw = here_2, kept = lent_2);

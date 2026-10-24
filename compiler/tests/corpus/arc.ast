@@ -5844,7 +5844,7 @@
           (call
             (path
               (name atomic)
-              fetch_sub)
+              rmw)
             (arg at
               (address_of
                 (path
@@ -5852,6 +5852,8 @@
                   count)))
             (arg by
               (number 1))
+            (arg op
+              (ctor Sub))
             (arg order
               (ctor Release))
             (arg released
