@@ -149,7 +149,7 @@ fn plain_ctor(kernel: &mut Kernel, value: &Value, count: usize) -> Result<Option
 
 /// The width `value` computes to, when it is a constructor of `Width`.
 pub fn width_of(kernel: &mut Kernel, value: &Value) -> Result<Option<Width>, Refusal> {
-    let widths = kernel.signature.builtins().widths;
+    let widths = kernel.signature.builtins().ctors(Known::WIDTHS);
     let value = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args) = value.kind() else {
         return Ok(None);
@@ -489,8 +489,8 @@ pub fn sign_of(kernel: &mut Kernel, value: &Value) -> Result<Option<Sign>, Refus
     };
     Ok(match Some(*id) {
         _ if !args.is_empty() => None,
-        id if id == builtins.unsigned => Some(Sign::Unsigned),
-        id if id == builtins.signed => Some(Sign::Signed),
+        id if id == builtins.ctor(Known::MachineSignCtorUnsigned) => Some(Sign::Unsigned),
+        id if id == builtins.ctor(Known::MachineSignCtorSigned) => Some(Sign::Signed),
         _ => None,
     })
 }

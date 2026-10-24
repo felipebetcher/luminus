@@ -160,7 +160,13 @@ impl<'k, 'a> Walk<'k, 'a> {
     /// tracked function run nothing, and a declaration has no body.
     fn global(&mut self, id: GlobalId) -> Result<(), Refusal> {
         // With no `Opened` in the program no invariant is ever open.
-        if self.kernel.signature.builtins().opened.is_none() {
+        if self
+            .kernel
+            .signature
+            .builtins()
+            .global(Known::InvariantOpened)
+            .is_none()
+        {
             return Ok(());
         }
         let Some(decl) = self.kernel.signature.global(id).copied() else {
@@ -263,7 +269,9 @@ impl<'k, 'a> Walk<'k, 'a> {
         };
         let kind = whnf(self.kernel, &kind)?;
         Ok(match kind.kind() {
-            ValueKind::Ctor(ctor, fields) if Some(*ctor) == builtins.kind_sequential => {
+            ValueKind::Ctor(ctor, fields)
+                if Some(*ctor) == builtins.ctor(Known::InvariantKindCtorSequential) =>
+            {
                 fields.last().cloned()
             }
             _ => None,

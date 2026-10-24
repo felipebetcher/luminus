@@ -21,14 +21,11 @@ for m in row.finditer(table):
         arrays[field] = method[kind]
 groups = {f: f.upper() for f in arrays}
 excluded = {
-    'lus_core/src/check/action.rs', 'lus_core/src/check/erased.rs', 'lus_core/src/check/nosize.rs',
-    'lus_core/src/check/positivity.rs', 'lus_core/src/check/typing.rs',
-    'lus_core/src/eval.rs', 'lus_core/src/index_unify.rs', 'lus_core/src/quote.rs', 'lus_core/src/strict.rs',
-    'lus_core/src/valid.rs', 'lus_core/src/value.rs', 'lus_core/src/walk.rs', 'lus_core/src/zonk.rs',
-    'lus_core/tests/nosize.rs', 'lus_core/tests/typing.rs', 'lus_core/src/signature.rs', 'lus_core/src/library.rs',
-    'lus_elab/src/unify/rename.rs', 'lus_elab/src/matching.rs',
-    'lus_kernel/tests/agree.rs',     'lus_kernel/src/matching.rs', 'lus_cli/tests/check.rs', }
-recv = r'(?<![\w.])((?:self\.)?builtins(?:\(\))?)'
+    'lus_core/src/signature.rs', 'lus_core/src/library.rs',
+    # A change of its own to come there; its reads move last.
+    'lus_core/src/valid.rs',
+}
+recv = r'((?<![\w.])(?:self\.)?builtins(?:\(\))?|(?<=\.)builtins(?:_mut)?\(\))'
 pat = re.compile(recv + r'\.(\w+)(?:\[(\d+)\])?(?!\w)(?!\s*\()')
 total = 0
 for path in sorted(glob.glob(os.path.join(root, '*/**/*.rs'), recursive=True)):
@@ -42,7 +39,7 @@ for path in sorted(glob.glob(os.path.join(root, '*/**/*.rs'), recursive=True)):
         r, field, slot = m.group(1), m.group(2), m.group(3)
         after = text[m.end():m.end() + 4]
         # A write stays: the fields are what the table is held in until the end.
-        if re.match(r'\s*=[^=]', after):
+        if re.match(r'\s*=(?![=>])', after):
             return m.group(0)
         # So does a write through an index the source computes.
         if re.match(r'\[[^\]\n]*\]\s*=[^=]', text[m.end():m.end() + 120]):

@@ -324,7 +324,7 @@ fn writes_fit(kernel: &mut Kernel, depth: Lvl, kept: &eval::Kept) -> Result<bool
     if kept.writes.is_empty() {
         return Ok(true);
     }
-    let Some(content) = kernel.signature.builtins().content else {
+    let Some(content) = kernel.signature.builtins().type_con(Known::PreludeContent) else {
         return Ok(false);
     };
     for (of, _, _) in &kept.writes {

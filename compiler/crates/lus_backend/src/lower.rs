@@ -10,6 +10,7 @@ use lus_core::check::CheckInfo;
 use lus_core::eval::Cx;
 use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
@@ -374,7 +375,7 @@ pub(crate) fn no_layout(
 /// the length itself when it is written another way (`lang.md` 2.10).
 fn what_runs(cx: &Cx, length: TermId) -> TermId {
     let store = cx.store();
-    let nat = cx.signature().builtins().nat_of;
+    let nat = cx.signature().builtins().global(Known::MachineNat);
     let Some(Term::App(head, args)) = store.term(length) else {
         return length;
     };

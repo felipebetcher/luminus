@@ -38,6 +38,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, apply_at, close_body, eval_at, force_at, open_telescope};
 use crate::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::term::{Binder, Term};
 use crate::value::{Args, Closure, Elim, Env, Head, Value};
 
@@ -309,7 +310,7 @@ impl<'a, R: Rules> Walk<'a, R> {
                     [Elim::App(args)] => args.to_vec(),
                     _ => return R::leaf(self, forced, next),
                 };
-                if self.cx.signature().builtins().array == Some(id)
+                if self.cx.signature().builtins().global(Known::PreludeArray) == Some(id)
                     && let [elem, length] = args.as_slice()
                 {
                     return self.array(elem, length, next);

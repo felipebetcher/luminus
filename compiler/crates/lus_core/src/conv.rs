@@ -372,7 +372,12 @@ impl Conversion<'_> {
             Value::Unfold(UnfoldHead::Global(right_id), right_spine, _),
         ) = (&left, &right)
             && left_id == right_id
-            && Some(*left_id) == self.cx.signature().builtins().contents
+            && Some(*left_id)
+                == self
+                    .cx
+                    .signature()
+                    .builtins()
+                    .global(Known::PreludeContents)
         {
             return self.spines(at, (&left, &right), left_spine, right_spine);
         }
@@ -385,7 +390,7 @@ impl Conversion<'_> {
             Value::Unfold(UnfoldHead::Global(right_id), right_spine, _),
         ) = (&left, &right)
             && left_id == right_id
-            && Some(*left_id) == self.cx.signature().builtins().filled
+            && Some(*left_id) == self.cx.signature().builtins().global(Known::PreludeFilled)
             && (holds_unknown(self.cx, &left, 0)? || holds_unknown(self.cx, &right, 0)?)
         {
             return self.spines(at, (&left, &right), left_spine, right_spine);
@@ -479,7 +484,13 @@ impl Conversion<'_> {
         let Value::Unfold(UnfoldHead::Global(id), spine, _) = value else {
             return Ok(None);
         };
-        if Some(*id) != self.cx.signature().builtins().contents {
+        if Some(*id)
+            != self
+                .cx
+                .signature()
+                .builtins()
+                .global(Known::PreludeContents)
+        {
             return Ok(None);
         }
         let [Elim::App(args)] = spine.as_slice() else {

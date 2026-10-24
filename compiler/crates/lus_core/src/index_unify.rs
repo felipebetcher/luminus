@@ -27,6 +27,7 @@ use crate::eval::{
 };
 use crate::ids::{CtorId, Ix, Lvl, Origin};
 use crate::level::LevelGraph;
+use crate::library::Known;
 use crate::nat::{self, BigUint};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
@@ -355,11 +356,11 @@ fn nat_constructor(cx: &Cx, number: &BigUint) -> Option<Applied> {
     let builtins = cx.signature().builtins();
     match nat::pred(number) {
         None => Some(Applied {
-            ctor: builtins.zero?,
+            ctor: builtins.ctor(Known::PreludeNatCtorZero)?,
             fields: Vec::new(),
         }),
         Some(before) => Some(Applied {
-            ctor: builtins.succ?,
+            ctor: builtins.ctor(Known::PreludeNatCtorSucc)?,
             fields: vec![Value::Nat(before)],
         }),
     }
