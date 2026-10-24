@@ -3,12 +3,13 @@
 //
 // The counter and the flag of the mutex are two locals of main. What the mutex
 // protects is the access to the counter, whatever the counter holds: a thread
-// has it between `lock` and `unlock`, and nowhere else (mutex.lus). Each thread
-// takes, in the state it is spawned with, a half of the Stake of the mutex and
-// a half of the Seen of its flag, and gives them back in its result. After the
-// two joins main holds both whole, ends the mutex, and has the access to the
-// counter again. Where no thread can be made, `spawn` gives the state back,
-// and main adds one itself (lang.md 4.2).
+// has it between `lock` and `unlock`, and nowhere else (mutex.lus). The mutex
+// has two tickets. Each thread takes, in the state it is spawned with, a half
+// of the Stake of the mutex, a half of the Seen of its flag and one ticket, and
+// gives them back in its result. After the two joins main holds the three
+// whole: no thread holds the mutex, so `cancel` gives the access to the
+// counter back, with no test. Where no thread can be made, `spawn` gives the
+// state back, and main adds one itself (lang.md 4.2).
 //
 // The program exits with the counter, 2.
 
@@ -17,7 +18,8 @@ threads = std.threads;
 invariant = std.invariant;
 (Name) = std.ghost;
 (Ref, Access) = std.memory;
-(Host, exit, abort) = std.effects;
+ghost = std.ghost;
+(Host, exit) = std.effects;
 (ThreadId, RootMask, Invariant, Stake) = std.invariant;
 (Seen) = std.atomic;
 
@@ -26,20 +28,26 @@ Counter = function (at: Ref(u64)) -> tracked Type {
     (value: 0 u64, access: Access(at, value))
 };
 
-// What a thread is spawned with: the two addresses, the fact of the mutex, and
-// a half of what opens it.
+// What a thread is spawned with: the two addresses, the fact of the mutex, a
+// half of what opens it, and a ticket.
 Worker = (
     flag: Ref(u64),
     counter: Ref(u64),
     id: Name,
     name: Name,
-    shared: Invariant(name, mutex.Inside(Counter(counter), flag, id), .Atomic, 1),
+    book: Name,
+    shared: Invariant(name, mutex.Inside(Counter(counter), flag, id, book, 2), .Atomic, 1),
     stake: Stake(name, 1/2),
     seen: Seen(flag, id, 1/2),
+    ticket: mutex.Tickets(book, 2, 1),
 );
 
 Back = function (state: Worker) -> Type {
-    (stake: Stake(state.name, 1/2), seen: Seen(state.flag, state.id, 1/2))
+    (
+        stake: Stake(state.name, 1/2),
+        seen: Seen(state.flag, state.id, 1/2),
+        ticket: mutex.Tickets(state.book, 2, 1),
+    )
 };
 
 // A lock, a load, a checked add, a store and an unlock. A counter that is full
@@ -48,7 +56,8 @@ add_one = function (state: Worker, thread: ThreadId, host: Host, root: RootMask(
     -> (host, root, result: Back(state)) {
     (flag, counter, shared = fact) = state;
     invariant.take_mask(bound = 2);
-    // The access to the counter and the guard are in scope, with no name.
+    // The ticket goes into the mutex, and the access to the counter and the
+    // guard are in scope, with no name.
     mutex.lock(flag);
     old = counter.deref;
     next: u64 = match add_checked(a = old, b = 1) {
@@ -56,7 +65,8 @@ add_one = function (state: Worker, thread: ThreadId, host: Host, root: RootMask(
         .Error { old }
     };
     mut counter.deref = next;
-    // What the mutex protects is built from the access as the write left it.
+    // What the mutex protects is built from the access as the write left it,
+    // and the ticket comes back.
     mutex.unlock(flag, shared = fact);
     invariant.give_mask();
 };
@@ -65,31 +75,38 @@ main = function (host: Host) -> (host) {
     flag: u64 = 0;
     counter: u64 = 0;
     invariant.take_mask(bound = 2);
-    // The accesses to the two locals go into the mutex.
-    (shared = fact) = mutex.make(flag = flag.ref, P = Counter(counter.ref), level = 1);
+    // The accesses to the two locals go into the mutex, which has a ticket for
+    // each thread.
+    (shared = fact, all = both) = mutex.make(
+        flag = flag.ref,
+        P = Counter(counter.ref),
+        level = 1,
+        tickets = 2,
+    );
+    (left = one, right = other) = ghost.cut(
+        algebra = ghost.algebra(mutex.issued(2)),
+        a = 1,
+        b = 1,
+        own = both,
+    );
     // A thread that adds takes the mask itself.
     invariant.give_mask();
     (running = first) = threads.start(
-        state = (flag = flag.ref, counter = counter.ref),
+        state = (flag = flag.ref, counter = counter.ref, ticket = one),
         run = add_one,
     );
     (running = second) = threads.start(
-        state = (flag = flag.ref, counter = counter.ref),
+        state = (flag = flag.ref, counter = counter.ref, ticket = other),
         run = add_one,
     );
-    threads.finish(running = first);
-    threads.finish(running = second);
+    (ticket = one_back) = threads.finish(running = first);
+    (ticket = other_back) = threads.finish(running = second);
     invariant.take_mask(bound = 2);
-    // The two halves are back. The flag is a plain cell again, and its value
-    // says whether the mutex was free: no thread is left to hold it, which the
-    // checker does not know.
-    mutex.cancel(flag = flag.ref, shared = fact);
-    // What the mutex protected holds the value of the counter, which only
-    // the branch has: it leaves the branch in its value (lang.md 2.6).
-    (inner = (value = total)) = match flag == 0 {
-        .Yes { mutex.was_free() }
-        .No { match abort(status = 1) { } }
-    };
+    // The two halves and the two tickets are back. With every ticket no thread
+    // holds the mutex: the flag is a plain cell again, and what the mutex
+    // protected is main's.
+    (own = all) = ghost.join(left = one_back, right = other_back);
+    mutex.cancel(flag = flag.ref, shared = fact, all = all);
     invariant.give_mask();
     exit(status = counter);
 };

@@ -10,7 +10,8 @@
 //! - a `match` that does not reduce is read branch by branch. Met again on
 //!   all the same terms it adds nothing, and on other terms it is read
 //!   again, as a `type` is;
-//! - an array, `[T; n]` or `Array(T, n)`, is read at `T`;
+//! - an array, `[T; n]` or `Array(T, n)`, is read at `T`, unless the
+//!   judgment answers for it by its length;
 //! - a tuple type is read field by field, each under the ones before it;
 //! - a `type` is read constructor by constructor, the fields under the
 //!   parameters it is given and under the fields before them;
@@ -105,6 +106,16 @@ pub(crate) trait Rules: Sized {
         whole: Value,
         rec: u32,
     ) -> Result<Self::Answer, CoreError>;
+
+    /// An array of that length, before its element is read: `Some` answers
+    /// for it.
+    fn array(
+        _walk: &mut Walk<'_, Self>,
+        _length: &Value,
+        _rec: u32,
+    ) -> Result<Option<Self::Answer>, CoreError> {
+        Ok(None)
+    }
 
     /// A function type: `None` reads the types of its binders and its
     /// result.
@@ -284,7 +295,7 @@ impl<'a, R: Rules> Walk<'a, R> {
         }
         match &forced {
             Value::Sort(..) => Ok(R::neutral()),
-            Value::Array(parts) => self.judge(parts.0.clone(), next),
+            Value::Array(parts) => self.array(&parts.0, &parts.1, next),
             Value::TupleTy(closure, _) => self.tuple(closure, next),
             Value::TypeCon(id, args) => self.former(*id, args, forced.clone(), next),
             Value::Pi(closure, _) => match R::function(self, &forced, next)? {
@@ -298,15 +309,22 @@ impl<'a, R: Rules> Walk<'a, R> {
                     [Elim::App(args)] => args.to_vec(),
                     _ => return R::leaf(self, forced, next),
                 };
-                // `Array(T, n)` holds values of `T` and nothing else.
                 if self.cx.signature().builtins().array == Some(id)
-                    && let Some(elem) = args.first()
+                    && let [elem, length] = args.as_slice()
                 {
-                    return self.judge(elem.clone(), next);
+                    return self.array(elem, length, next);
                 }
                 R::declared(self, id, &args, forced, next)
             }
             _ => R::leaf(self, forced, next),
+        }
+    }
+
+    /// `Array(T, n)` holds values of `T` and nothing else.
+    fn array(&mut self, elem: &Value, length: &Value, rec: u32) -> Result<R::Answer, CoreError> {
+        match R::array(self, length, rec)? {
+            Some(answer) => Ok(answer),
+            None => self.judge(elem.clone(), rec),
         }
     }
 

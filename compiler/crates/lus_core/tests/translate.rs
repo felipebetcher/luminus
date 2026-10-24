@@ -95,7 +95,7 @@ impl Fixture {
         let ty = p.b.pi(&[x], nat_ty);
         let x = p.b.binder(Mark::Many, "x", u64_ty);
         let inner = p.b.var(0);
-        let body = p.b.nat_of_u64(nat_of, inner);
+        let body = p.b.nat_of(nat_of, inner);
         let body = p.b.lam(&[x], body);
         let alias = p.b.define("as_nat", ty, body);
 
@@ -193,7 +193,7 @@ impl Fixture {
         builtins.size = Some(size);
         builtins.sub = Some(sub);
         builtins.half = Some(half);
-        builtins.nat_of_u64 = Some(nat_of);
+        builtins.nat_of = Some(nat_of);
         builtins.le = Some(le_con);
         builtins.lt = Some(lt);
         builtins.eq = Some(eq_con);
@@ -233,7 +233,7 @@ impl Fixture {
 
     /// `nat(x)`.
     fn nat_of(&mut self, x: TermId) -> TermId {
-        self.p.b.nat_of_u64(self.nat_of, x)
+        self.p.b.nat_of(self.nat_of, x)
     }
 
     /// `as_nat(x)`, which unfolds to `nat(x)`.

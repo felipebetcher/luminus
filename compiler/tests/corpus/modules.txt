@@ -1177,6 +1177,7 @@ module std.mutex
   reaches std.memory
   reaches std.invariant
   reaches std.atomic
+  bound ghost = std.ghost
   bound Name = ghost.Name
   bound Ref = memory.Ref
   bound Access = memory.Access
@@ -1197,19 +1198,20 @@ module std.mutex
   bound Exchanged = atomic.Exchanged
   bound view = atomic.view
   bound none = atomic.none
-  item pub rule def after 6
-  item pub Guarded def after 7
-  item pub Inside def after 8
-  item pub Guard def after 9
-  item pub make def after 10
-  item settle def after 11
-  item pub lock def after 12
-  item own_turn def after 13
-  item was_held def after 14
-  item pub unlock def after 15
-  item pub cancel def after 16
-  item pub was_free def after 17
-  item pub was_taken def after 18
+  item pub issued def after 7
+  item pub Tickets def after 8
+  item pub rule def after 9
+  item pub Guarded def after 10
+  item pub Inside def after 11
+  item pub Guard def after 12
+  item pub make def after 13
+  item settle def after 14
+  item pub lock def after 15
+  item own_turn def after 16
+  item was_held def after 17
+  item pub unlock def after 18
+  item only_free def after 19
+  item pub cancel def after 20
 module std.ord
   path std/ord.lus
   state ok
@@ -1380,19 +1382,19 @@ module examples.mutex_counter
   bound Name = ghost.Name
   bound Ref = memory.Ref
   bound Access = memory.Access
+  bound ghost = std.ghost
   bound Host = effects.Host
   bound exit = effects.exit
-  bound abort = effects.abort
   bound ThreadId = invariant.ThreadId
   bound RootMask = invariant.RootMask
   bound Invariant = invariant.Invariant
   bound Stake = invariant.Stake
   bound Seen = atomic.Seen
-  item Counter def after 8
-  item Worker def after 9
-  item Back def after 10
-  item add_one def after 11
-  item main def after 12
+  item Counter def after 9
+  item Worker def after 10
+  item Back def after 11
+  item add_one def after 12
+  item main def after 13
 module std.trade
   path std/trade.lus
   state ok

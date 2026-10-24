@@ -50,6 +50,7 @@ use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TelescopeId, TypeConId};
 use crate::index_unify::{Indices, Occurs, as_constructor, occurs, unify_indices_at};
 use crate::integer::closed_width_at;
 use crate::level::LevelGraph;
+use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
 use crate::term::{Binder, Written};
@@ -241,6 +242,19 @@ impl Rules for Size<'_> {
             return walk.judge(of.clone(), rec);
         }
         declared(walk.cx, id)
+    }
+
+    /// An array of no cell has no byte, whatever its cells would hold
+    /// (`lang.md` 3.3).
+    fn array(
+        walk: &mut Walk<'_, Self>,
+        length: &Value,
+        rec: u32,
+    ) -> Result<Option<NoSize>, CoreError> {
+        let count = crate::eval::number_of(walk.cx, length.clone(), rec)?;
+        Ok(count
+            .is_some_and(|count| count == BigUint::ZERO)
+            .then_some(NoSize::Yes))
     }
 
     /// A function type is a code address.

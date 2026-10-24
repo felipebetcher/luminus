@@ -26,14 +26,16 @@
   (path
     (name std)
     memory))
+(def ghost
+  (path
+    (name std)
+    ghost))
 (let
   (tuple
     (field_pat
       (name Host))
     (field_pat
-      (name exit))
-    (field_pat
-      (name abort)))
+      (name exit)))
   (path
     (name std)
     effects))
@@ -104,6 +106,9 @@
     (binder name
       (type
         (name Name)))
+    (binder book
+      (type
+        (name Name)))
     (binder shared
       (type
         (call
@@ -123,7 +128,11 @@
               (arg
                 (name flag))
               (arg
-                (name id))))
+                (name id))
+              (arg
+                (name book))
+              (arg
+                (number 2))))
           (arg
             (ctor Atomic))
           (arg
@@ -149,7 +158,19 @@
           (arg
             (binary /
               (number 1)
-              (number 2))))))))
+              (number 2))))))
+    (binder ticket
+      (type
+        (call
+          (path
+            (name mutex)
+            Tickets)
+          (arg
+            (name book))
+          (arg
+            (number 2))
+          (arg
+            (number 1)))))))
 (def Back
   (function
     (binder state
@@ -188,7 +209,21 @@
                   (arg
                     (binary /
                       (number 1)
-                      (number 2))))))))))))
+                      (number 2))))))
+            (binder ticket
+              (type
+                (call
+                  (path
+                    (name mutex)
+                    Tickets)
+                  (arg
+                    (path
+                      (name state)
+                      book))
+                  (arg
+                    (number 2))
+                  (arg
+                    (number 1)))))))))))
 (def add_one
   (function
     (binder state
@@ -319,7 +354,9 @@
         (let
           (tuple
             (field_pat shared
-              (name fact)))
+              (name fact))
+            (field_pat all
+              (name both)))
           (call
             (path
               (name mutex)
@@ -334,7 +371,37 @@
                   (address_of
                     (name counter)))))
             (arg level
-              (number 1))))
+              (number 1))
+            (arg tickets
+              (number 2))))
+        (let
+          (tuple
+            (field_pat left
+              (name one))
+            (field_pat right
+              (name other)))
+          (call
+            (path
+              (name ghost)
+              cut)
+            (arg algebra
+              (call
+                (path
+                  (name ghost)
+                  algebra)
+                (arg
+                  (call
+                    (path
+                      (name mutex)
+                      issued)
+                    (arg
+                      (number 2))))))
+            (arg a
+              (number 1))
+            (arg b
+              (number 1))
+            (arg own
+              (name both))))
         (expr
           (call
             (path
@@ -355,7 +422,9 @@
                     (name flag)))
                 (arg counter
                   (address_of
-                    (name counter)))))
+                    (name counter)))
+                (arg ticket
+                  (name one))))
             (arg run
               (name add_one))))
         (let
@@ -373,17 +442,25 @@
                     (name flag)))
                 (arg counter
                   (address_of
-                    (name counter)))))
+                    (name counter)))
+                (arg ticket
+                  (name other))))
             (arg run
               (name add_one))))
-        (expr
+        (let
+          (tuple
+            (field_pat ticket
+              (name one_back)))
           (call
             (path
               (name threads)
               finish)
             (arg running
               (name first))))
-        (expr
+        (let
+          (tuple
+            (field_pat ticket
+              (name other_back)))
           (call
             (path
               (name threads)
@@ -397,6 +474,18 @@
               take_mask)
             (arg bound
               (number 2))))
+        (let
+          (tuple
+            (field_pat own
+              (name all)))
+          (call
+            (path
+              (name ghost)
+              join)
+            (arg left
+              (name one_back))
+            (arg right
+              (name other_back))))
         (expr
           (call
             (path
@@ -406,34 +495,9 @@
               (address_of
                 (name flag)))
             (arg shared
-              (name fact))))
-        (let
-          (tuple
-            (field_pat inner
-              (tuple
-                (field_pat value
-                  (name total)))))
-          (match
-            (binary ==
-              (name flag)
-              (number 0))
-            (branch
-              (ctor Yes)
-              (block
-                (tail
-                  (call
-                    (path
-                      (name mutex)
-                      was_free)))))
-            (branch
-              (ctor No)
-              (block
-                (tail
-                  (match
-                    (call
-                      (name abort)
-                      (arg status
-                        (number 1)))))))))
+              (name fact))
+            (arg all
+              (name all))))
         (expr
           (call
             (path

@@ -1864,7 +1864,7 @@ fn builtin(kernel: &Kernel, id: GlobalId) -> Option<Builtin> {
         (builtins.rem, Builtin::Rem),
         (builtins.bitwise, Builtin::Bitwise),
         (builtins.int_diff, Builtin::IntDiff),
-        (builtins.nat_of_u64, Builtin::Nat),
+        (builtins.nat_of, Builtin::Nat),
         (builtins.int_of, Builtin::Int),
         (builtins.low_byte, Builtin::LowByte),
     ];
