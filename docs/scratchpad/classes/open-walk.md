@@ -60,6 +60,8 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   the case was stale. The same program is accepted in `elab_erased.rs`; the
   case and `LATER` go (a5d080d, in group D).
 
+- **The first train.** The trunk went to 7c8bb004 by fast-forward, T4
+  green (check.sh, 7783 passed).
 - **Group D, second batch.** 4483c6c..5b923a4 (L566 in elab and kernel, the
   reasons of `KNOWN`, the lus_decide and lus_core audits, two step-counting
   tests), merged with the trunk 4c3c3ba and the notes of D73 and D86:
@@ -91,15 +93,20 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
 
 ## Open, in progress
 
-- **T4 of candidate 7c8bb004**, the first of the train. On green, the trunk
-  goes to it by fast-forward.
-- **The empty lists of waiting cases.** Twenty lists in the suites of
-  lus_cli, lus_elab and lus_kernel (`LATER`, `WAITS`, `STILL_REPORTS` and the
-  like) are empty; they go with the machinery that served them, so a case
-  that fails is a failing test, as D86 says of `KNOWN`. In progress.
-- **Kernel's feed** (L471b kernel side, 44a8558d): not yet come.
-- **Group D, what is left.** Model's lus_kernel audit (#244, on 4483c6c, not
-  yet fed); it goes in a third batch.
+- **Group D, third batch**, the candidate on the trunk 8a16afba: D86, the
+  step-17 `Access` refusal, the empty lists of waiting cases (bd9574d7 and
+  24e8c867: twenty-one lists in lus_cli, lus_elab, lus_kernel and
+  lus_syntax, so a case that fails is a failing test), the stale comments
+  of left.md:62, and model's feed b089b10f (the lus_kernel test audit,
+  9d498932; the model of types of several constructors; the model of
+  553e5ba5, which I built here: 625 of 625 closed). T3 green on b1818ad3
+  (7782 passed, 1215 s); T4 on the candidate.
+- **Kernel's side of 2.15, LUS4026 and L471b** went from kernel to data
+  and into elab's candidate e4bbf57e (data 31c08062, kernel 40ddf8e0),
+  not through this branch.
+- **Step 18 with model.** Model takes the differential generator and
+  parity; walk keeps D86 (done) and the mutants of `lus_kernel/tests/mutants.rs`,
+  with the "used binding at 0" mutant of README "Reported, not confirmed".
 
 ## Moved to the next round
 
