@@ -438,10 +438,11 @@ struct Owed {
 /// branch owes, in order (`lang.md` 2.6). Each is read in `scope`, the scope
 /// of the `match` with the fields of the branch, before the branch refines
 /// the scrutinee, so a binding it names is the value the binding had there;
-/// the levels of the two contexts are the same. In the body it is a binder
-/// of the branch, read under what the branch defines, as every type there
-/// is. A hypothesis of another type is `Why::Mismatch` at its type; one too
-/// many or too few is `Why::Malformed` at `at`.
+/// the levels of the two contexts are the same. In the body it keeps that
+/// type: what the branch defines does not rewrite it, so a binding the
+/// branch refines to the constructor is still, in the hypothesis, the value
+/// it had. A hypothesis of another type is `Why::Mismatch` at its type; one
+/// too many or too few is `Why::Malformed` at `at`.
 fn hypotheses(
     kernel: &mut Kernel,
     scope: &Context,
@@ -490,13 +491,12 @@ fn hypotheses(
         if !holds {
             return Err(kernel.refuse_at(binder.ty, Why::Mismatch));
         }
-        let in_body = eval(kernel, inner.env(), binder.ty)?;
         read = read.push(Local {
-            ty,
+            ty: ty.clone(),
             definition: None,
         });
         inner = inner.push(Local {
-            ty: in_body,
+            ty,
             definition: None,
         });
     }
