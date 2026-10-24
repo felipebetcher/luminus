@@ -3694,8 +3694,7 @@ pub struct Doubt {
     /// search does not answer under each case of, the innermost first: it
     /// is a `match` on each, and reduces under none. The search splits on
     /// a local that nothing defined, and binds with no name any other
-    /// scrutinee that names only locals, globals, constructors and literals
-    /// (`lang.md` 4.6).
+    /// scrutinee with no unknown left to solve (`lang.md` 4.6).
     pub scrutinees: Vec<String>,
 }
 
@@ -4004,12 +4003,11 @@ pub fn not_known(ctx: &Ctx, request: &Request, doubt: &Doubt) -> ElabError {
     ElabError::of(diagnostic)
 }
 
-/// LUS9001: a request whose address is a `match` on a value that names
-/// more than locals, globals, constructors and literals, such as a
-/// function or an unknown not solved yet, which the checker does not bind
-/// in front of the statement (`lang.md` 4.6). The rule answers it under
-/// each constructor of the scrutinee: the program is not wrong, and the
-/// compiler does not build it.
+/// LUS9001: a request whose address is a `match` on a value that names an
+/// unknown not solved yet, which the checker does not bind in front of the
+/// statement (`lang.md` 4.6): the undo of the statement takes the unknown
+/// back. The rule answers it under each constructor of the scrutinee: the
+/// program is not wrong, and the compiler does not build it.
 fn stuck_on_scrutinees(
     ctx: &Ctx,
     request: &Request,
@@ -4026,9 +4024,9 @@ fn stuck_on_scrutinees(
             codes::NOT_BUILT_YET,
             ctx.loc(request.origin),
             format!(
-                "the address `{asked}` is a `match` on {listed}, which names more than locals, \
-                 globals, constructors and literals: the checker does not bind it in front of \
-                 the statement to answer the request under each case"
+                "the address `{asked}` is a `match` on {listed}, which names an unknown not \
+                 solved yet: the checker does not bind it in front of the statement to answer \
+                 the request under each case"
             ),
         )
         .with_data("binder", Data::str(&request.name))

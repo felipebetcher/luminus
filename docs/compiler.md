@@ -771,10 +771,10 @@ a rule of the language.
 - a write to a place that is not a local, a path, an address or an index;
 - a mark on a pattern binding;
 - a `type` that mentions a name bound outside it;
-- a request for a token whose address is a `match` on a value that is no
-  constructor (`lang.md` 4.6, "An address that is a `match`"): the search
-  under each case is not built, so no request meets the limit of eight
-  scrutinees of LUS9006. The fix is a `match` around the statement;
+- a request for a token whose address is a `match` on a scrutinee that
+  names an unknown the statement has not solved where the request is asked
+  (`lang.md` 4.6, "An address that is a `match`"): the binding in front of
+  the statement cannot name it. The fix is a `match` around the statement;
 - an expression, a statement or a pattern the parser could not read, where
   one is reached after its syntax error.
 

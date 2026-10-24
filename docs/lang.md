@@ -7007,9 +7007,8 @@ the `match` of the values, so the cell is known to be full. A later `match`
 on the same local reduces each of them. The request asked again finds the
 token there.
 
-The compiler binds a scrutinee that names only locals, globals,
-constructors and literals. One that names more, a function or an unknown
-not solved yet, is not taken apart (LUS9001). A request stuck on more than
+A scrutinee that names an unknown the statement has not solved where the
+request is asked is not taken apart (LUS9001). A request stuck on more than
 eight scrutinees is refused as a limit of the compiler, not of the language
 (LUS9006).
 

@@ -24,8 +24,10 @@
 //! asked again under the binding finds it there, by conversion or by 3.2.
 //!
 //! The search under the cases runs where the request is asked, and the move
-//! names what it found by paths and levels only: the statement is undone
-//! before the binding is written, and what it made is gone.
+//! names what it found by paths and levels: the statement is undone before
+//! the binding is written, and what it made is gone. A scrutinee that is no
+//! local is the one value the move keeps. It is made again from its quoted
+//! term, with every unknown solved, and its terms stay past the undo.
 //!
 //! A scrutinee that is a local nothing defined is split on as it is: a
 //! branch defines it as its constructor, so what is written over it reduces
@@ -183,8 +185,8 @@ pub fn splits_on(ctx: &mut Ctx, scrutinee: &Value) -> Elab<bool> {
 }
 
 /// What the search splits on where a stuck `match` waits on `scrutinee`: a
-/// local that nothing defined, or any other value of a `type` that names
-/// nothing the statement made, which is bound with no name first.
+/// local that nothing defined, or any other value of a `type` with no
+/// unknown left to solve, which is bound with no name first.
 fn split_on(ctx: &mut Ctx, scrutinee: &Value) -> Elab<Option<On>> {
     let scrutinee = ctx.force(scrutinee)?;
     if let Value::Rigid(Head::Var(level), spine) = &scrutinee
@@ -194,21 +196,22 @@ fn split_on(ctx: &mut Ctx, scrutinee: &Value) -> Elab<Option<On>> {
         return Ok(Some(On::Local(*level)));
     }
     // The scrutinee as it stands where the checker does: each unknown
-    // solved, and none left to solve.
+    // solved, and none left to solve. It is made again from its quoted
+    // term, which holds the solutions, so that nothing in it reads an
+    // unknown the undo takes back, and the terms it stands on are kept past
+    // the undo of the statement, where the binding is written.
     let written = ctx.quote(&scrutinee)?;
     if lus_core::zonk::has_unsolved_meta(ctx.cx(), written).is_some() {
         return Ok(None);
     }
     let scrutinee = ctx.eval(written)?;
-    if !stable(&scrutinee, 0) {
-        return Ok(None);
-    }
     let Some(ty) = crate::memory::type_of_value(ctx, &scrutinee) else {
         return Ok(None);
     };
     if !matches!(ctx.force(&ty)?, Value::TypeCon(..)) {
         return Ok(None);
     }
+    ctx.note_kept_terms();
     Ok(Some(On::Bound(scrutinee, ty)))
 }
 
@@ -255,11 +258,16 @@ pub fn by_case(
     if held.is_empty() || scrutinee(ctx, &wanted, &held)?.is_none() {
         return Ok(None);
     }
-    // The search asks goals and makes terms that nothing keeps.
+    // The search asks goals and makes terms that nothing keeps but the
+    // scrutinees it binds.
     let checkpoint = ctx.checkpoint();
+    let kept = ctx.kept_terms();
     let mut count = 0;
     let planned = plan(ctx, &wanted, &held, &mut count, true);
-    ctx.rewind(checkpoint);
+    match ctx.kept_terms() != kept {
+        true => ctx.rewind_keeping_terms(checkpoint),
+        false => ctx.rewind(checkpoint),
+    }
     let node = match planned? {
         Ok(node) => node,
         Err(Stop::TooMany) => return Err(too_many(ctx, made)),
@@ -306,6 +314,17 @@ pub fn by_case(
             ty,
         }),
     }))
+}
+
+impl Plan {
+    /// Whether the plan binds a scrutinee that is no local: its value
+    /// stands on terms made where the request was asked, which the undo of
+    /// the statement keeps.
+    pub fn stands_on_terms(&self) -> bool {
+        let mut on = Vec::new();
+        scrutinees(&self.node, &mut on);
+        on.iter().any(|one| matches!(one, On::Bound(..)))
+    }
 }
 
 /// Whether a case found its token by a proof.

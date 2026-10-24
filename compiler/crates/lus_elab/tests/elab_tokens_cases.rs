@@ -280,13 +280,13 @@ fn an_address_stuck_on_a_local_then_on_a_call_is_split_on_each() {
     assert!(out.dump.contains("match outer"), "{}", out.dump);
 }
 
-/// A scrutinee that holds a function is not bound in front of the
-/// statement (LUS9001).
+/// The scrutinee is a call that holds a function. It is bound with no name
+/// as any other call is: its terms stay past the undo of the statement, in
+/// front of which the binding is written.
 #[test]
-fn a_scrutinee_that_holds_a_function_is_not_split_on() {
-    let out = fails(
-        "a_scrutinee_that_holds_a_function_is_not_split_on",
-        "LUS9001",
+fn a_scrutinee_that_holds_a_function_is_split_on_its_binding() {
+    let out = passes(
+        "a_scrutinee_that_holds_a_function_is_split_on_its_binding",
         "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(Eq(v, 0));\n\
          pub larger = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,\n\
          \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
@@ -295,8 +295,29 @@ fn a_scrutinee_that_holds_a_function_is_not_split_on() {
          \x20   (value = got) = peek(at);\n\
          \x20   (value = got)\n\
          };\n",
+        &[],
     );
-    assert!(out.text.contains("names more than locals"), "{}", out.text);
+    assert!(out.dump.contains("match decide("), "{}", out.dump);
+}
+
+/// The same, with the `match` and the function written in the statement
+/// that asks: the binding in front of it holds the function as the
+/// statement wrote it.
+#[test]
+fn a_scrutinee_that_holds_a_function_the_statement_writes_is_split_on() {
+    passes(
+        "a_scrutinee_that_holds_a_function_the_statement_writes_is_split_on",
+        "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(Eq(v, 0));\n\
+         pub larger = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,\n\
+         \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
+         \x20   -> (value: u64, left, right) {\n\
+         \x20   (value = got) = peek(at = match decide(test = function (v: u64) -> u64 { v + 1 }, v = n) {\n\
+         \x20       .Yes { second } .No { first }\n\
+         \x20   });\n\
+         \x20   (value = got)\n\
+         };\n",
+        &[],
+    );
 }
 
 /// Nine locals in a row: past the eighth the checker stops, as a limit of
