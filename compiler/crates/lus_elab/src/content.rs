@@ -11,6 +11,7 @@ use std::rc::Rc;
 use lus_core::error::CoreError;
 use lus_core::eval::Unfolding;
 use lus_core::ids::{GlobalId, Name, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::term::{Binder, Term};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 
@@ -144,11 +145,11 @@ fn named_cast(ctx: &mut Ctx, value: &Value, depth: u32) -> Elab<Option<Value>> {
     };
     // Where the value wrapped is among the arguments, and the family with
     // what it is applied to there.
-    let (at, family, family_args) = if builtins.cast == Some(*id)
+    let (at, family, family_args) = if builtins.global(Known::PreludeCast) == Some(*id)
         && let [_, from, _, family, _, _] = args.as_ref()
     {
         (4, family, vec![from.clone()])
-    } else if builtins.cast_with == Some(*id)
+    } else if builtins.global(Known::PreludeCastWith) == Some(*id)
         && let [_, _, family, held, from, _, _, _] = args.as_ref()
     {
         (6, family, vec![held.clone(), from.clone()])
@@ -182,16 +183,16 @@ fn named_cells(ctx: &mut Ctx, elem: &Value, value: &Value, depth: u32) -> Elab<O
     let seen = lus_core::eval::force_at_with(ctx.cx(), value.clone(), 0, Unfolding::No)?;
     if let Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) =
         &seen
-        && builtins.replicate == Some(*id)
+        && builtins.global(Known::PreludeReplicate) == Some(*id)
         && let [Elim::App(args)] = spine.as_slice()
         && let [of, count, item] = args.as_ref()
     {
         if !of_values(ctx, of, elem)? {
             return Ok(None);
         }
-        let content = builtin(builtins.content)?;
-        let init = builtin(builtins.init)?;
-        let replicate = builtin(builtins.replicate)?;
+        let content = builtin(builtins.type_con(Known::PreludeContent))?;
+        let init = builtin(builtins.ctor(Known::PreludeContentCtorInit))?;
+        let replicate = builtin(builtins.global(Known::PreludeReplicate))?;
         let item = named(ctx, elem, item, depth)?.unwrap_or_else(|| item.clone());
         let cell = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
         let full = Value::Ctor(init, Rc::from(vec![elem.clone(), item]));
@@ -202,7 +203,7 @@ fn named_cells(ctx: &mut Ctx, elem: &Value, value: &Value, depth: u32) -> Elab<O
         if matches!(ctx.force(count)?, Value::Nat(_)) {
             return Ok(Some(list));
         }
-        let length = builtin(builtins.length_replicate)?;
+        let length = builtin(builtins.global(Known::PreludeLengthReplicate))?;
         let proof = apply(ctx, length, &args)?;
         return Ok(Some(lus_core::eval::form_value(
             lus_core::value::FormValue::Sized(list, proof),
@@ -212,7 +213,10 @@ fn named_cells(ctx: &mut Ctx, elem: &Value, value: &Value, depth: u32) -> Elab<O
     // literal, and its name is no list of values (`lang.md` 2.10).
     let list = ctx.force(value)?;
     let of = match &list {
-        Value::Ctor(id, args) if builtins.cons == Some(*id) || builtins.nil == Some(*id) => {
+        Value::Ctor(id, args)
+            if builtins.ctor(Known::PreludeListCtorCons) == Some(*id)
+                || builtins.ctor(Known::PreludeListCtorNil) == Some(*id) =>
+        {
             args.first().cloned()
         }
         _ => None,
@@ -252,7 +256,7 @@ fn named_items(ctx: &mut Ctx, elem: &Value, list: &Value, depth: u32) -> Elab<Va
     let mut rest = list.clone();
     let end = loop {
         match ctx.force(&rest)? {
-            Value::Ctor(id, args) if builtins.cons == Some(id) => {
+            Value::Ctor(id, args) if builtins.ctor(Known::PreludeListCtorCons) == Some(id) => {
                 let [of, head, tail] = args.as_ref() else {
                     return Ok(list.clone());
                 };
@@ -266,7 +270,7 @@ fn named_items(ctx: &mut Ctx, elem: &Value, list: &Value, depth: u32) -> Elab<Va
             return Err(ElabError::Core(CoreError::TooDeep));
         }
     };
-    let cons = builtin(builtins.cons)?;
+    let cons = builtin(builtins.ctor(Known::PreludeListCtorCons))?;
     Ok(heads.into_iter().rev().fold(end, |tail, (of, head)| {
         Value::Ctor(cons, Rc::from(vec![of, head, tail]))
     }))

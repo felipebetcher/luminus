@@ -25,7 +25,7 @@ libtest-mimic = "0.8.2"
 num-bigint = "0.5.1"
 serde_json = "1"
 
-# The robustness test of M0.7 parses every cut of every file, so the dev
+# The robustness test parses every cut of every file, so the dev
 # profile is built with a little optimization.
 [profile.dev]
 opt-level = 1

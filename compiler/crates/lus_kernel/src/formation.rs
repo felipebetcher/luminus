@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 
 use lus_core::check::Kind;
 use lus_core::ids::{Class, GlobalId, Lvl, MatchId, Origin, TypeConId};
+use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::Written;
 
@@ -351,18 +352,18 @@ impl<'f> Walk<'f> {
             // declared type of class `tracked` has none, and one of class
             // `*`, `1` or `0` holds no token.
             Judgment::Splits(_) => {
-                if Some(id) == builtins.access {
+                if Some(id) == builtins.global(Known::MemoryAccess) {
                     return match args.first() {
                         Some(of) => self.read(kernel, cx, of).map(Some),
                         None => Ok(None),
                     };
                 }
                 let parted = [
-                    builtins.alloc,
-                    builtins.stake,
-                    builtins.device,
-                    builtins.seen,
-                    builtins.shell,
+                    builtins.global(Known::MemoryAlloc),
+                    builtins.global(Known::InvariantStake),
+                    builtins.global(Known::DeviceDevice),
+                    builtins.global(Known::AtomicSeen),
+                    builtins.global(Known::MemoryShell),
                 ];
                 if parted.contains(&Some(id)) {
                     return Ok(Some(true));
@@ -383,15 +384,20 @@ impl<'f> Walk<'f> {
             // parameters that are types reach (4.8, 3.6).
             Judgment::NoMask(_) | Judgment::Stored => {
                 let masks = [
-                    builtins.mask,
-                    builtins.root_mask,
-                    builtins.above,
-                    builtins.opened,
+                    builtins.global(Known::InvariantMask),
+                    builtins.global(Known::InvariantRootMask),
+                    builtins.global(Known::InvariantAbove),
+                    builtins.global(Known::InvariantOpened),
                 ];
                 if masks.contains(&Some(id)) {
                     return Ok(Some(false));
                 }
-                if [builtins.invariant, builtins.trade].contains(&Some(id)) {
+                if [
+                    builtins.global(Known::InvariantInvariant),
+                    builtins.global(Known::TradeTrade),
+                ]
+                .contains(&Some(id))
+                {
                     return Ok(Some(true));
                 }
                 return self.parameters(kernel, cx, id, spine).map(Some);

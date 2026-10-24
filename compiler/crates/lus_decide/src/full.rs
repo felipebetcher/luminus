@@ -11,6 +11,7 @@
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, force_at};
 use lus_core::ids::{Ix, Lvl, Name, Origin, TermId};
+use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote_at};
 use lus_core::term::{Binder, Term, Written};
 use lus_core::value::Value;
@@ -86,12 +87,12 @@ pub fn proof(
     let (ty, content, value, same) = (&found.ty, &found.content, &found.value, found.same);
     let builtins = *cx.signature().builtins();
     let (Some(full), Some(full_of), Some(init), Some(held), Some(sym), Some(cast)) = (
-        builtins.full,
-        builtins.full_of,
-        builtins.init,
-        builtins.content,
-        builtins.sym,
-        builtins.cast,
+        builtins.type_con(Known::PreludeFull),
+        builtins.ctor(Known::PreludeFullCtorFull),
+        builtins.ctor(Known::PreludeContentCtorInit),
+        builtins.type_con(Known::PreludeContent),
+        builtins.global(Known::PreludeSym),
+        builtins.global(Known::PreludeCast),
     ) else {
         return Ok(None);
     };

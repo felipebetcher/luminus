@@ -1,0 +1,8 @@
+error[LUS4019]: an access is not whole: `p.deref` needs part 1: 1/2 is here, 1/2 went to `read` at line 13
+  --> main.lus:14:5
+   |
+14 |     mut p.deref = 2;
+   |     ^^^^^^^^^^^^^^^^
+   = binder: access
+   = part: 1/2
+   = went: 1/2 went to `read` at line 13

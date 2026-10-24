@@ -36,6 +36,7 @@ use lus_core::eval::Cx;
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Sign, Width};
 use lus_core::level::LevelGraph;
+use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Builder as Core};
@@ -202,15 +203,15 @@ impl Lib {
         let first_root = b.declare("RootMask(invariant.first)", root_ty);
 
         let builtins = b.signature.builtins_mut();
-        builtins.sign = Some(sign);
-        builtins.unsigned = Some(unsigned);
-        builtins.signed = Some(signed);
-        builtins.width = Some(width);
-        builtins.widths = widths.map(Some);
-        builtins.integer = Some(integer);
-        builtins.host = Some(host);
-        builtins.first = Some(first);
-        builtins.root_mask = Some(root_mask);
+        builtins.set(Known::MachineSign, Found::Type(sign));
+        builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(unsigned));
+        builtins.set(Known::MachineSignCtorSigned, Found::Ctor(signed));
+        builtins.set(Known::MachineWidth, Found::Type(width));
+        builtins.set_all(Known::WIDTHS, widths.map(Found::Ctor));
+        builtins.set(Known::MachineInteger, Found::Global(integer));
+        builtins.set(Known::EffectsHost, Found::Global(host));
+        builtins.set(Known::InvariantFirst, Found::Global(first));
+        builtins.set(Known::InvariantRootMask, Found::Global(root_mask));
         builtins.first_root = Some(first_root);
 
         Lib {

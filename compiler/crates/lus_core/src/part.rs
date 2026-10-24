@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use num_bigint::BigInt;
 
+use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::Builtins;
 use crate::store::TermStore;
@@ -49,10 +50,10 @@ pub fn literal(
     origin: Origin,
 ) -> Option<TermId> {
     let (whole, frac, last, more) = (
-        builtins.part_whole?,
-        builtins.part_frac?,
-        builtins.above_last?,
-        builtins.above_more?,
+        builtins.ctor(Known::MemoryPartCtorWhole)?,
+        builtins.ctor(Known::MemoryPartCtorFrac)?,
+        builtins.ctor(Known::MemoryAboveCtorLast)?,
+        builtins.ctor(Known::MemoryAboveCtorMore)?,
     );
     let terms = spelling(top, bottom)?;
     let one = BigUint::from(1u32);
@@ -85,10 +86,10 @@ pub fn literal(
 /// number is zero or the library declares no `Part`.
 pub fn value_of(builtins: &Builtins, top: &BigUint, bottom: &BigUint) -> Option<Value> {
     let (whole, frac, last, more) = (
-        builtins.part_whole?,
-        builtins.part_frac?,
-        builtins.above_last?,
-        builtins.above_more?,
+        builtins.ctor(Known::MemoryPartCtorWhole)?,
+        builtins.ctor(Known::MemoryPartCtorFrac)?,
+        builtins.ctor(Known::MemoryAboveCtorLast)?,
+        builtins.ctor(Known::MemoryAboveCtorMore)?,
     );
     let terms = spelling(top, bottom)?;
     let one = BigUint::from(1u32);
@@ -145,13 +146,13 @@ pub fn of_term(store: &TermStore, builtins: &Builtins, term: TermId) -> Option<(
     };
     let one = BigUint::from(1u32);
     let (head, fields) = ctor_call(term)?;
-    if Some(head) == builtins.part_whole {
+    if Some(head) == builtins.ctor(Known::MemoryPartCtorWhole) {
         let [n] = fields.as_slice() else {
             return None;
         };
         return Some((number(*n)? + &one, one));
     }
-    if Some(head) != builtins.part_frac {
+    if Some(head) != builtins.ctor(Known::MemoryPartCtorFrac) {
         return None;
     }
     let [w, rest] = fields.as_slice() else {
@@ -185,10 +186,10 @@ pub fn of_term(store: &TermStore, builtins: &Builtins, term: TermId) -> Option<(
 pub fn value(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Rational>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(whole), Some(frac), Some(last), Some(more)) = (
-        builtins.part_whole,
-        builtins.part_frac,
-        builtins.above_last,
-        builtins.above_more,
+        builtins.ctor(Known::MemoryPartCtorWhole),
+        builtins.ctor(Known::MemoryPartCtorFrac),
+        builtins.ctor(Known::MemoryAboveCtorLast),
+        builtins.ctor(Known::MemoryAboveCtorMore),
     ) else {
         return Ok(None);
     };

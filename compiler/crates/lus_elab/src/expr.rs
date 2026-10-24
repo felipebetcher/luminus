@@ -769,7 +769,7 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         }
         // A file the parser could not read is not checked, so nothing reaches
         // this; it is here so that no input can make the checker panic.
-        Expr::Error => Err(ElabError::not_built_yet(
+        Expr::Error => Err(ElabError::never_reached(
             ctx.expr_loc(expr),
             "an expression the parser could not read",
         )),

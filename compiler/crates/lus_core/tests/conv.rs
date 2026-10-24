@@ -2016,6 +2016,7 @@ fn an_equation_past_its_edge_is_no_value() {
 mod machine {
     use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Mark, TermId, TypeConId};
     use lus_core::integer::Operation;
+    use lus_core::library::{Found, Known};
     use lus_core::term::{Binder, SortClass, Term};
     use lus_core::testing::Prelude;
 
@@ -2064,10 +2065,10 @@ mod machine {
             let nat_of = b.nat_of_integers(nat);
             let builtins = *b.signature.builtins();
             let (Some(sign), Some(unsigned), Some(width), Some(w64)) = (
-                builtins.sign,
-                builtins.unsigned,
-                builtins.width,
-                builtins.widths[3],
+                builtins.type_con(Known::MachineSign),
+                builtins.ctor(Known::MachineSignCtorUnsigned),
+                builtins.type_con(Known::MachineWidth),
+                builtins.ctor(Known::MachineWidthCtorW64),
             ) else {
                 unreachable!("the integers set their builtins");
             };
@@ -2146,16 +2147,16 @@ mod machine {
                 add_checked: GlobalId::new(0),
             };
             let builtins = fx.p.b.signature.builtins_mut();
-            builtins.sub = Some(sub);
+            builtins.set(Known::PreludeSub, Found::Global(sub));
             fx.declare_externs(result);
             let builtins = fx.p.b.signature.builtins_mut();
-            builtins.nat_of = Some(nat_of);
-            builtins.eq = Some(eq);
+            builtins.set(Known::MachineNat, Found::Global(nat_of));
+            builtins.set(Known::PreludeEq, Found::Type(eq));
             builtins.operations[Operation::Add.slot()] = Some(fx.add_exact);
             builtins.operations[Operation::Sub.slot()] = Some(fx.sub_exact);
             builtins.operations[Operation::Lt.slot()] = Some(fx.lt_op);
             builtins.operations[Operation::Eq.slot()] = Some(fx.eq_op);
-            builtins.checked[0] = Some(fx.add_checked);
+            builtins.set(Known::MachineAddChecked, Found::Global(fx.add_checked));
             fx.declare_holes();
             fx
         }
@@ -2243,7 +2244,10 @@ mod machine {
 
         fn declare_externs(&mut self, result: TypeConId) {
             let builtins = *self.p.b.signature.builtins();
-            let (Some(add), Some(sub)) = (builtins.add, builtins.sub) else {
+            let (Some(add), Some(sub)) = (
+                builtins.global(Known::PreludeAdd),
+                builtins.global(Known::PreludeSub),
+            ) else {
                 return;
             };
             let lt = self.lt;

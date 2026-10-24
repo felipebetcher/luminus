@@ -170,6 +170,29 @@ fn a_write_with_a_half_is_refused() {
     );
 }
 
+/// A function of the program named `read` is no read of `memory.lus`: a
+/// token it takes does not come back at its address by its name, and the
+/// error says it went there (`lang.md` 4.6). What gives a token back is
+/// what is called, not what it is called.
+#[test]
+fn a_function_named_read_keeps_the_half_it_takes() {
+    let out = fails(
+        "a_function_named_read_keeps_the_half_it_takes",
+        "LUS4019",
+        "pub extern read: function (at: Ref(u64), x: 0 u64, half: Access(at, x, 1/2));\n\
+         pub write = function (p: Ref(u64), x: 0 u64, access: Access(p, x)) -> (rest: Access(p, 2, 1/2)) {\n\
+         \x20   read(at = p);\n\
+         \x20   mut p.deref = 2;\n\
+         };\n",
+    );
+    assert!(
+        out.text
+            .contains("`p.deref` needs part 1: 1/2 is here, 1/2 went to `read` at line 13"),
+        "{}",
+        out.text
+    );
+}
+
 /// Two requests of part 1 at one address in one call: the first takes the
 /// whole access, and nothing is left for the second (LUS4019).
 #[test]

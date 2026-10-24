@@ -621,6 +621,33 @@ fn a_goal_that_names_no_address_states_no_pair() {
     assert!(!out.dump.contains("= apart("), "{}", out.dump);
 }
 
+/// Two accesses to cells of `u64` beside `more` binders, and a hole of
+/// `goal` (`lang.md` 4.6).
+fn two_cells_beside(more: &str, goal: &str) -> String {
+    format!(
+        "pub probe = function (p: Ref(u64), q: Ref(u64), x: 0 u64, y: 0 u64, {more},\n\
+         \x20                    left: Access(p, x), right: Access(q, y))\n\
+         \x20   -> (fact: {goal}, left, right) {{\n\
+         \x20   fact: {goal} = _;\n\
+         \x20   (fact)\n\
+         }};\n"
+    )
+}
+
+/// A goal that mentions no variable and holds by its own terms states no
+/// pair, though a hypothesis in scope names both addresses (`lang.md` 4.6).
+/// `Empty`, which mentions none and does not hold by itself, still reads
+/// the pairs: see `the_contradiction_of_two_whole_accesses_proves_empty`.
+#[test]
+fn a_goal_that_holds_by_its_own_terms_reads_no_pair() {
+    let out = run(&two_cells_beside(
+        "order: Le(nat(memory.address(at = p)), nat(memory.address(at = q)))",
+        "Le(0, 1)",
+    ));
+    assert_eq!(out.errors, Vec::new(), "{}", out.dump);
+    assert!(!out.dump.contains("= apart("), "{}", out.dump);
+}
+
 /// Two accesses at one address hold one content (`agree`), and with the
 /// second only mentioned nothing says so.
 #[test]

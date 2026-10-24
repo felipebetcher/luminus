@@ -7,6 +7,7 @@
 
 use lus_core::ids::Origin;
 use lus_core::ids::{GlobalId, Lvl, TermId};
+use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::Term;
 
@@ -157,9 +158,11 @@ pub(crate) fn check_cell(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<TermId
     if let Some(cell) = signature.static_cell(id).copied() {
         let refuse = |kernel: &Kernel| kernel.refuse_at(decl.ty, Why::Static);
         let builtins = signature.builtins();
-        let (Some(reference), Some(access), Some(init)) =
-            (builtins.ref_type, builtins.access, builtins.init)
-        else {
+        let (Some(reference), Some(access), Some(init)) = (
+            builtins.global(Known::MemoryRef),
+            builtins.global(Known::MemoryAccess),
+            builtins.ctor(Known::PreludeContentCtorInit),
+        ) else {
             return Err(refuse(kernel));
         };
         if decl.kind != GlobalKind::Extern || decl.body.is_some() {
