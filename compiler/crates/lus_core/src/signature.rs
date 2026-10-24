@@ -1217,6 +1217,11 @@ impl Signature {
         Ok(())
     }
 
+    /// Takes the global `id` out of the table of actions.
+    pub fn unset_action(&mut self, id: GlobalId) {
+        self.actions.remove(&id);
+    }
+
     /// Says that the library declared a name of its table as `found`, and
     /// fills the field of the builtins the table gives it. A rewind to
     /// before the declaration takes it back with it.
