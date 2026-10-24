@@ -156,7 +156,26 @@ Checked on the trunk at b2ff3e52.
   call through a lambda's parameter, in a lambda named in a type, is a
   term. Test `a_call_through_a_parameter_of_a_lambda_named_in_a_type_is_a_term`.
 
+- **Found by walk**, an order walk through a global the run was not given
+  found no calls there: 45fadf31. `order::calls_of` types such a global the
+  first time a walk reaches it, so the verdict does not hang on which
+  globals one run checks. Test
+  `an_order_is_judged_through_a_definition_the_kernel_was_not_given`.
+- **lang.md 2.6**, hypotheses read before the refinement (data's text,
+  3eb6eb26): 6e32356b. Each hypothesis is checked in the scope of the
+  `match` with the fields of the branch, before `define_scrutinee`, and its
+  left side is the scrutinee as it was there; `as_named` is gone from
+  `Owed`. In the body it is a binder of the branch, its type read under
+  what the branch defines, as every type there is. Reading it in the body
+  with the scope's type broke `binary_search` and `vec.grow`/`vec.push`
+  under the elaborator as it stands, so the body reads it refined. The
+  two mutants of `tests/mutants.rs` that rested on the old reading are now
+  refused. Open: the source tests once elab's side lands (elab's `f` gives
+  LUS4004; `match d` with `d = .Some(value = function () { x = act(); .. })`
+  passes both checkers).
+
 ## To resume
 
-Branch `classes-k16wfw` on the trunk cbda8dc4 plus 6f494a63; lus_kernel
-and lus_cli green (3555). Fed to walk. Nothing of the kernel is open.
+Branch `classes-k16wfw` on 6e32356b: the trunk, 45fadf31 and data's
+3eb6eb26. lus_kernel and lus_cli green. Sent to data for the 2.6
+candidate with elab's side; then the source tests above.
