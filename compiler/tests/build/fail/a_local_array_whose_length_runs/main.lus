@@ -1,0 +1,21 @@
+// `[e; n]` is a value of `Array(T, n)`, and the layout of that type is `n`
+// times the layout of `T`. Here `n` is a number the program reads, so the
+// local has no layout: `alloca` or an allocator gives a cell of that length
+// (lang.md 2.10 and 5).
+
+(Host, exit) = std.effects;
+
+extern count: function () -> u64;
+
+first = function (n: u64, some: Lt(0, nat(n))) -> u64 {
+    xs: Array(u64, nat(n)) = [4; nat(n)];   //~ ERROR LUS6002
+    xs[0]
+};
+
+pub main = function (host: Host) -> (host) {
+    n = count();
+    match 0 < n {
+        .Yes { exit(status = first(n)); }
+        .No { exit(status = 0); }
+    };
+};

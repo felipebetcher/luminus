@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::{
-    Block, CArg, CType, Datum, End, Function, Inst, Lay, LayoutId, Op, Program, Ty, ValueId,
-    VariantId,
+    Block, CArg, CType, Datum, End, Function, Inst, Lay, LayoutId, Op, Program, SymbolId, Ty,
+    ValueId, VariantId,
 };
 
 /// The longest line a constant is written on whole. One that is longer is
@@ -684,22 +684,36 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
             );
         }
         Op::CallSymbol { symbol, args } => {
-            let name = program
-                .symbol(*symbol)
-                .map(|symbol| symbol.name.clone())
-                .unwrap_or_else(|| format!("?{}", symbol.index()));
-            let args: Vec<String> = args
-                .iter()
-                .map(|arg| match arg {
-                    CArg::Leaf(value) => value_text(*value),
-                    CArg::Struct(layout, leaves) => {
-                        format!("{}{{{}}}", layout_text(program, *layout), values(leaves))
-                    }
-                })
-                .collect();
-            let _ = write!(out, "callsymbol {name}({})", args.join(", "));
+            let _ = write!(out, "callsymbol {}", symbol_call(program, *symbol, args));
+        }
+        Op::CallSymbolInto { symbol, args, into } => {
+            let _ = write!(
+                out,
+                "callsymbol {} into {}",
+                symbol_call(program, *symbol, args),
+                value_text(*into)
+            );
         }
     }
+}
+
+/// The symbol a `callsymbol` names and its arguments: `name(v1, at v2)`.
+fn symbol_call(program: &Program, symbol: SymbolId, args: &[CArg]) -> String {
+    let name = program
+        .symbol(symbol)
+        .map(|symbol| symbol.name.clone())
+        .unwrap_or_else(|| format!("?{}", symbol.index()));
+    let args: Vec<String> = args
+        .iter()
+        .map(|arg| match arg {
+            CArg::Leaf(value) => value_text(*value),
+            CArg::Struct(layout, leaves) => {
+                format!("{}{{{}}}", layout_text(program, *layout), values(leaves))
+            }
+            CArg::Block(at) => format!("at {}", value_text(*at)),
+        })
+        .collect();
+    format!("{name}({})", args.join(", "))
 }
 
 /// The ops that give back a variant and name it after a colon.

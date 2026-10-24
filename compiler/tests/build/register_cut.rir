@@ -15,6 +15,8 @@ string s8 = "the status is 6"
 string s9 = "the status is something else"
 string s10 = "the data is 40"
 string s11 = "the data is something else"
+string s12 = "the register and the block in one call: the status is 6"
+string s13 = "the register and the block in one call: the status is something else"
 
 function main_dmain() -> () total {
 b0():
@@ -152,86 +154,112 @@ b0():
     v108 = fieldaddr v107, Block, 0
     v109 = const i32 6
     store volatile v108, v109
-    v110, v111, v112 = call main_dboth()
-    v113 = const i32 13
-    v114 = compare eq i32 v3, v113 : Dec
-    switch v114 { Yes => b1, No => b2 }
+    v110, v111 = call main_dpeek()
+    v112, v113, v114 = call main_dboth()
+    v115 = const i32 13
+    v116 = compare eq i32 v3, v115 : Dec
+    switch v116 { Yes => b1, No => b2 }
 b1():
-    v115 = string s0
-    v116 = callsymbol puts(v115)
-    jump b3()
-b2():
-    v117 = string s1
+    v117 = string s0
     v118 = callsymbol puts(v117)
     jump b3()
+b2():
+    v119 = string s1
+    v120 = callsymbol puts(v119)
+    jump b3()
 b3():
-    v119 = const 1
-    v120 = elemaddr inbounds v20, i32, v119
-    v121 = load v120 : i32
-    v122 = const i32 13
-    v123 = compare eq i32 v121, v122 : Dec
-    switch v123 { Yes => b4, No => b5 }
+    v121 = const 1
+    v122 = elemaddr inbounds v20, i32, v121
+    v123 = load v122 : i32
+    v124 = const i32 13
+    v125 = compare eq i32 v123, v124 : Dec
+    switch v125 { Yes => b4, No => b5 }
 b4():
-    v124 = string s2
-    v125 = callsymbol puts(v124)
-    jump b6()
-b5():
-    v126 = string s3
+    v126 = string s2
     v127 = callsymbol puts(v126)
     jump b6()
+b5():
+    v128 = string s3
+    v129 = callsymbol puts(v128)
+    jump b6()
 b6():
-    v128 = const 5
-    v129 = elemaddr inbounds v58, i32, v128
-    v130 = load v129 : i32
-    v131 = const i32 50
-    v132 = compare eq i32 v130, v131 : Dec
-    switch v132 { Yes => b7, No => b8 }
+    v130 = const 5
+    v131 = elemaddr inbounds v58, i32, v130
+    v132 = load v131 : i32
+    v133 = const i32 50
+    v134 = compare eq i32 v132, v133 : Dec
+    switch v134 { Yes => b7, No => b8 }
 b7():
-    v133 = string s4
-    v134 = callsymbol puts(v133)
-    jump b9()
-b8():
-    v135 = string s5
+    v135 = string s4
     v136 = callsymbol puts(v135)
     jump b9()
+b8():
+    v137 = string s5
+    v138 = callsymbol puts(v137)
+    jump b9()
 b9():
-    v137 = const i32 5
-    v138 = compare eq i32 v102, v137 : Dec
-    switch v138 { Yes => b10, No => b11 }
+    v139 = const i32 5
+    v140 = compare eq i32 v102, v139 : Dec
+    switch v140 { Yes => b10, No => b11 }
 b10():
-    v139 = string s6
-    v140 = callsymbol puts(v139)
-    jump b12()
-b11():
-    v141 = string s7
+    v141 = string s6
     v142 = callsymbol puts(v141)
     jump b12()
+b11():
+    v143 = string s7
+    v144 = callsymbol puts(v143)
+    jump b12()
 b12():
-    v143 = const i32 6
-    v144 = compare eq i32 v110, v143 : Dec
-    switch v144 { Yes => b13, No => b14 }
+    v145 = const i32 6
+    v146 = compare eq i32 v112, v145 : Dec
+    switch v146 { Yes => b13, No => b14 }
 b13():
-    v145 = string s8
-    v146 = callsymbol puts(v145)
-    jump b15()
-b14():
-    v147 = string s9
+    v147 = string s8
     v148 = callsymbol puts(v147)
     jump b15()
+b14():
+    v149 = string s9
+    v150 = callsymbol puts(v149)
+    jump b15()
 b15():
-    v149 = const i32 40
-    v150 = compare eq i32 v112, v149 : Dec
-    switch v150 { Yes => b16, No => b17 }
+    v151 = const i32 40
+    v152 = compare eq i32 v114, v151 : Dec
+    switch v152 { Yes => b16, No => b17 }
 b16():
-    v151 = string s10
-    v152 = callsymbol puts(v151)
-    jump b18()
-b17():
-    v153 = string s11
+    v153 = string s10
     v154 = callsymbol puts(v153)
     jump b18()
+b17():
+    v155 = string s11
+    v156 = callsymbol puts(v155)
+    jump b18()
 b18():
+    v157 = const i32 6
+    v158 = compare eq i32 v110, v157 : Dec
+    switch v158 { Yes => b19, No => b20 }
+b19():
+    v159 = string s12
+    v160 = callsymbol puts(v159)
+    jump b21()
+b20():
+    v161 = string s13
+    v162 = callsymbol puts(v161)
+    jump b21()
+b21():
     return
+}
+
+function main_dpeek() -> (i32, i32) total {
+b0():
+    v0 = declared BLOCK
+    v1 = fieldaddr v0, Block, 0
+    v2 = load volatile v1 : i32
+    v3 = declared BLOCK
+    v4 = fieldaddr v3, Block, 0
+    v5 = load volatile v4 : i32
+    v6 = fieldaddr v3, Block, 1
+    v7 = load volatile v6 : i32
+    return v2, v7
 }
 
 function main_dboth() -> (i32, i32, i32) total {

@@ -1709,6 +1709,17 @@ impl<'a> Machine<'a> {
                 };
                 return self.results(base, inst, values);
             }
+            // No C function the interpreter knows gives back a struct.
+            Op::CallSymbolInto { symbol, .. } => {
+                let symbol = self
+                    .program
+                    .symbol(*symbol)
+                    .ok_or_else(|| broken("a call names no symbol"))?;
+                return Err(match Known::of(&symbol.name) {
+                    Some(_) => InterpError::SymbolSignature(symbol.name.clone()),
+                    None => InterpError::UnknownSymbol(symbol.name.clone()),
+                });
+            }
         };
         self.results(base, inst, vec![value])
     }

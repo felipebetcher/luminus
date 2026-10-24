@@ -132,8 +132,8 @@ fn a_cell_that_each_branch_fills_inside_a_block_is_full_after_it() {
 fn a_match_whose_branches_never_return_owes_no_token() {
     accepted(&format!(
         "{EXIT}main = function (host: Host, c: Dec(Unit)) -> (host) {{\n    \
-         match c {{ .Yes {{ match abort(status = 1) {{ }} }} .No {{ match abort(status = 2) {{ }} }} }};\n    \
-         puts(text = \"b\");\n}};\n"
+         puts(text = \"b\");\n    \
+         match c {{ .Yes {{ match abort(status = 1) {{ }} }} .No {{ match abort(status = 2) {{ }} }} }}\n}};\n"
     ));
     accepted(&format!(
         "{EXIT}main = function (host: Host, c: Dec(Unit)) -> (host) {{\n    \

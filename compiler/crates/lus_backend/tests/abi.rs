@@ -1560,6 +1560,11 @@ fn a_struct_after_six_words_has_its_ir() {
 }
 
 #[test]
+fn a_struct_from_a_block_has_its_ir() {
+    both_triples("struct_from_block");
+}
+
+#[test]
 fn a_variant_with_fields_across_c_has_its_ir() {
     both_triples("variant_across_c");
 }
@@ -1776,8 +1781,9 @@ fn a_code_address_inside_a_struct_still_cannot_cross() {
 
 #[test]
 fn a_c_type_of_more_leaves_than_the_verifier_takes_is_answered() {
-    // Level 13 of `struct { A, A }` is 8192 leaves. The answer comes as an
-    // error and not as a walk that never ends.
+    // Level 13 of `struct { A, A }` is 8192 leaves. The answer comes in
+    // time, and not as a walk that never ends: it crosses through memory,
+    // from a block and into one, with no leaf listed.
     let mut program = Program::new();
     program.layouts.push(StructDef {
         name: "L0".to_string(),
@@ -1792,11 +1798,8 @@ fn a_c_type_of_more_leaves_than_the_verifier_takes_is_answered() {
     }
     let found = layouts(&program, Target::Arm64Apple);
     let answer = crossing(&program, &found, CType::Struct(LayoutId::new(13)));
-    let said = match &answer {
-        Err(error) => error.to_string(),
-        Ok(found) => format!("it crossed as {:?}", found.pass),
-    };
-    assert!(said.contains("more than 4096 leaves"), "{said}");
+    let crossed = answer.map(|found| (found.pass, found.leaves.len()));
+    assert_eq!(crossed, Ok((Pass::Memory { size: 65536 }, 0)));
     // Level 12 is 4096 leaves under 4095 structs, as many leaves as the
     // verifier takes: it crosses, through memory, however many structs the
     // walk goes through on the way.
@@ -1850,10 +1853,20 @@ fn an_array_of_as_many_leaves_as_the_verifier_takes_crosses() {
             size: 8 * MOST_LEAVES
         })
     );
-    // One leaf more is refused by both, with the same bound.
+    // One leaf more is past the bound of both: the struct still crosses
+    // through memory, and lists no leaf.
     assert!(program.layout_leaves(LayoutId::new(2)).is_err());
     let over = crossing(&program, &found, CType::Struct(LayoutId::new(2)));
-    assert!(over.is_err(), "{:?}", over.map(|found| found.pass));
+    let crossed = over.map(|found| (found.pass, found.leaves.len()));
+    assert_eq!(
+        crossed,
+        Ok((
+            Pass::Memory {
+                size: 8 * MOST_LEAVES + 8
+            },
+            0
+        ))
+    );
 }
 
 /// A tower of `depth` levels of `struct { A, A }` over a struct with no field,
