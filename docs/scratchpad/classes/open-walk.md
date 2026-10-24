@@ -97,17 +97,40 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
 
 ## Open, in progress
 
-- **Kernel's feed 4db2c254** (left.md:25 LUS4026, :33 L471b, :38, :44, :49,
-  :84 kernel sides; the 2.15 fuel function and the two `Chosen` refusals).
-  T3 green here on the trunk 99039713 (7820 passed); merged with the trunk
-  41ce3211, clippy green. Data took it directly into its candidate
-  cbda8dc4, so it reaches the trunk there.
-- **D86 is kernel's from here** (#389). Mine landed on 99039713.
+- **Group D, fourth batch**, candidate on the trunk 978bff1e: the mutants
+  below, kernel's feeds d642cf96, 8ef1db0f and 6d45bfc3 (a binder an
+  erased term brings held at 0; compiler.md's kernel sections; the tests of
+  LUS4030), and model's 5237b522 (the generator's new shapes; an `Own` of
+  any algebra with a code, the mutex with tickets).
+- **The mutants of the new rules** (`lus_kernel/tests/mutants.rs`,
+  2a15c952). Four mutations that must be refused, each refused for its own
+  rule: an order its instruction does not admit (`Order`), at the call or
+  through keys that pass it on (the build case `an_order_a_key_passes_on`
+  gives the corpus one); a key given a variable (`Key`); a `const` with
+  another value form (`Const`); the table of actions turned over
+  (`Actions`, L471b). At a direct call, a wrong order is refused by the
+  types first (a load's result names its order); only a key passed on
+  reaches the check of instances.
+- **The judge of the mutants was wrong.** It rebuilt the signature by hand
+  and lost modules, devices, known names and objectivity; with it the
+  kernel refused unrelated globals in 7 programs (std+examples among
+  them), so every must-refuse mutant there passed for refused at the last
+  check. Now a clone with one body replaced (`replace_global_body`, behind
+  lus_core's `testing`, c1594306; asked data). Two mutants it had hidden
+  were flaws of the mutations, not of the kernel: a part swapped for one
+  of the same value, and a list given the proof of a list that is the same
+  through a `let` or an array view. No accepted mutant is left: no FOUND
+  for the kernel from the mutants.
+- **FOUND to kernel, low:** `check_program` given a subset of the globals
+  admits an order passed on by a global outside the subset (its key calls
+  come from typing it). lus_cli gives every global, so no program meets it.
+- **Not built as mutants yet:** the rules of memory forms and tokens with
+  no mutation (`Dies`, `Whole`, `Cut`, `NoPart`, `Cell`, `Atomic`,
+  `Sequential`, `Stored`, `Subjective`, `Hidden`, `Capture`, `Chosen`).
+  The fixtures of `lus_kernel/tests/refuse` cover them one by one. D73's
+  kinds of field are in std, so the generic mutations reach them.
 - **Step 18 with model.** Model takes the differential generator and
-  parity; walk keeps the mutants of `lus_kernel/tests/mutants.rs`. The
-  "used binding at `0`" mutant of README "Reported, not confirmed" is
-  built: `Mutation::LetToZero` writes the `let` `Written::Ghost` and must
-  be refused (e4a685c7).
+  parity; walk keeps the mutants.
 
 ## Moved to the next round
 
