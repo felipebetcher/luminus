@@ -1,0 +1,1420 @@
+// Dekker's mutual exclusion: two flags and a turn, under a .Sequential
+// invariant.
+//
+// Each thread stores 1 to its own flag and loads the flag of the other. It
+// enters the room where the other flag holds 0. With release and acquire
+// alone this is not enough: each load may read the write before the other
+// store, both read 0, and both threads enter. Each instruction here is over a
+// sequential cell, the one of the target at seq_cst (lang.md section 5). Such
+// a cell reads its last write (lang.md 4.10), so the two stores and the two
+// loads stand in one order, and the load that comes last reads 1.
+//
+// Where the other flag holds 1, the turn says who waits: the thread whose
+// turn it is not lowers its flag until the turn is its own. The turn decides
+// nothing of safety, and the content holds it with no constraint.
+//
+// The flags and the turn are in the content of an invariant of kind
+// .Sequential(cells), whose cells are those three: where it is open, the one
+// instruction is over one of them (lang.md 4.8). The room is what the content
+// guards: the SeqCell of a count, which only the thread inside holds, and
+// which it loads and stores with two instructions and no invariant. A
+// sequential cell publishes nothing, so what the room guards is objective, as
+// a SeqCell is (lang.md 4.10).
+//
+// Each thread has three marks of ghost state: `down` while its flag is down,
+// `up` while it is up and the thread is outside, and `inside` while it is in
+// the room. The thread holds one of them, and the content the others. So the
+// content knows where each thread is, and `holds_room` proves that no two
+// threads are inside at once. A mark is held once: two of one name clash.
+//
+// The program exits with the count, 2: each thread enters once. Where no
+// thread can be made, `threads.start` runs the work in main, and the count is
+// 2 all the same.
+
+atomic = std.atomic;
+threads = std.threads;
+invariant = std.invariant;
+ghost = std.ghost;
+(Name, Variable, Admits) = std.ghost;
+(Ref, Access, Part) = std.memory;
+(Host, exit) = std.effects;
+(ThreadId, RootMask, Mask, Kind, Invariant, Stake) = std.invariant;
+(SeqCell, Seen) = std.atomic;
+
+// ---- A mark that is held once ----------------------------------------------
+
+// What one holder has of a mark: nothing, the mark, or what two holders of it
+// would have together.
+Piece = Variable(Unit);
+
+piece_join = function (a: Piece, b: Piece) -> Piece {
+    ghost.variable_join(a, b)
+};
+
+// The state is sound when no two pieces hold the mark.
+Sound = function (state: Piece) -> 0 Type {
+    match state {
+        .Free { Unit }
+        .Held(_) { Unit }
+        .Clash { Empty }
+    }
+};
+
+// A mark never changes.
+Never = function (from: Piece, to: Piece) -> 0 Type {
+    Empty
+};
+
+piece_unit = function (a: Piece) -> Eq(piece_join(.Free, a), a) {
+    .Refl
+};
+
+marks: ghost.Law(Piece) = .Law(
+    piece_join,
+    .Free,
+    Sound,
+    Never,
+    _,
+    function (a, b, c) { ghost.variable_assoc(a, b, c) },
+    function (a, b) { ghost.variable_comm(a, b) },
+    piece_unit,
+    function (from, to, rest, step, inv) { match step { } },
+);
+
+// The mark `name`.
+Mark = function (name: Name) -> tracked Type {
+    ghost.Token(marks, name, .Held(.Unit))
+};
+
+mark_new = tracked function () -> (name: Name, mark: Mark(name)) {
+    (name = made, token = whole) = ghost.start(law = marks, state = .Held(.Unit), holds = .Unit);
+    (name = made, mark = whole)
+};
+
+// Two pieces that both hold the mark fit no sound state.
+never_two = function (fits: Admits(marks, .Clash)) -> Empty {
+    .Admits(rest, holds) = fits;
+    match holds { }
+};
+
+// Two marks of one name are never held.
+clash = tracked function (name: Name, left: Mark(name), right: Mark(name)) -> (never: Empty) {
+    (own = joined) = ghost.join(left = left, right = right);
+    (own = checked, fact = fits) = ghost.valid(own = joined);
+    match never_two(fits) { }
+};
+
+// ---- The content -----------------------------------------------------------
+
+// The three marks of a thread.
+Side = (down: Name, up: Name, inside: Name);
+
+// The flag of a thread, which holds `value`. Down, it holds 0, and the content
+// holds the mark `up`. Up, it holds 1, and the content holds the mark `down`.
+// The thread holds the other mark of the two, so it knows which case is in.
+Flag = tracked type (side: Side, value: u64) {
+    Down(zero: Eq(value, 0), up: Mark(side.up)),
+    Up(one: Eq(value, 1), down: Mark(side.down)),
+};
+
+// What the room guards: a count, as a sequential cell.
+Count = function (c: Ref(u64), idc: Name) -> tracked Type {
+    (n: 0 u64, cell: SeqCell(c, idc, n))
+};
+
+// The room, where the flags hold `a` and `b`. It is free, with the count in
+// it, or one thread is inside, with the count, and its flag holds 1. The
+// content holds the mark `inside` of each thread that is not inside, and the
+// mark `up` of the one that is.
+Room = tracked type (c: Ref(u64), idc: Name, one: Side, two: Side, a: u64, b: u64) {
+    Free(inner: Count(c, idc), first: Mark(one.inside), second: Mark(two.inside)),
+    First(up: Eq(a, 1), raised: Mark(one.up), second: Mark(two.inside)),
+    Second(up: Eq(b, 1), raised: Mark(two.up), first: Mark(one.inside)),
+};
+
+// The kind of the invariant: its cells are the two flags and the turn.
+Only = function (f1: Ref(u64), f2: Ref(u64), t: Ref(u64)) -> Kind {
+    .Sequential(.Cons(f1, .Cons(f2, .Cons(t, .Nil))))
+};
+
+// The content of the invariant: the two flags, the turn, and the room.
+Content = function (
+    f1: Ref(u64),
+    id1: Name,
+    f2: Ref(u64),
+    id2: Name,
+    t: Ref(u64),
+    idt: Name,
+    c: Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+) -> tracked Type {
+    (
+        a: 0 u64,
+        b: 0 u64,
+        turn: 0 u64,
+        first_cell: SeqCell(f1, id1, a),
+        second_cell: SeqCell(f2, id2, b),
+        turn_cell: SeqCell(t, idt, turn),
+        first: Flag(one, a),
+        second: Flag(two, b),
+        room: Room(c, idc, one, two, a, b),
+    )
+};
+
+// What a thread knows after it loads the flag of the other, `got`: where it
+// is 0 it is inside, with the count, and otherwise it is outside, as before.
+Entry = tracked type (c: Ref(u64), idc: Name, side: Side, got: u64) {
+    Enter(inner: Count(c, idc), inside: Mark(side.inside), zero: Eq(nat(got), 0)),
+    Stay(up: Mark(side.up), busy: Not(Eq(nat(got), 0))),
+};
+
+// ---- What the marks prove --------------------------------------------------
+
+// At most one thread is inside. The thread that holds its mark `inside`
+// holds the room: the room is its own, its flag is up, and the content holds
+// the mark `inside` of the other thread, which is held once. So the other is
+// outside.
+holds_room = tracked function (
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    a: 0 u64,
+    b: 0 u64,
+    room: Room(c, idc, one, two, a, b),
+    inside: Mark(one.inside),
+) -> (inside: Mark(one.inside), up: Eq(a, 1), raised: Mark(one.up), second: Mark(two.inside)) {
+    match room {
+        .Free(first = other) { match clash(left = other, right = inside).never { } }
+        .Second(first = other) { match clash(left = other, right = inside).never { } }
+        .First(up = set, raised = mine, second = theirs) {
+            (inside = inside, up = set, raised = mine, second = theirs)
+        }
+    }
+};
+
+// A flag whose thread holds the mark `up` is up.
+is_up = tracked function (side: Side, value: 0 u64, flag: Flag(side, value), up: Mark(side.up))
+    -> (flag: Flag(side, value), up: Mark(side.up), one: Eq(value, 1)) {
+    match flag {
+        .Down(up = other) { match clash(left = other, right = up).never { } }
+        .Up(one = set, down = kept) { (flag = .Up(one = set, down = kept), up = up, one = set) }
+    }
+};
+
+// The room seen from the other thread: the first and the second change places.
+swap = tracked function (
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    a: 0 u64,
+    b: 0 u64,
+    room: Room(c, idc, one, two, a, b),
+) -> (room: Room(c, idc, two, one, b, a)) {
+    match room {
+        .Free(inner = count, first = mine, second = theirs) {
+            (room = .Free(inner = count, first = theirs, second = mine))
+        }
+        .First(up = set, raised = mine, second = theirs) {
+            (room = .Second(up = set, raised = mine, first = theirs))
+        }
+        .Second(up = set, raised = theirs, first = mine) {
+            (room = .First(up = set, raised = theirs, second = mine))
+        }
+    }
+};
+
+// The steps below are of the thread whose flag is `a`, the first. The second
+// thread takes each through `swap`.
+
+// The flag goes up, from down: the thread gives the mark `down` and takes
+// `up`. The room cannot be the first thread's while its flag is down.
+rise = tracked function (
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    a: 0 u64,
+    b: 0 u64,
+    flag: Flag(one, a),
+    room: Room(c, idc, one, two, a, b),
+    down: Mark(one.down),
+) -> (flag: Flag(one, 1), room: Room(c, idc, one, two, 1, b), up: Mark(one.up)) {
+    match flag {
+        .Up(down = other) { match clash(left = other, right = down).never { } }
+        .Down(up = raised) {
+            match room {
+                .Free(inner = count, first = mine, second = theirs) {
+                    (
+                        flag = .Up(one = .Refl, down = down),
+                        room = .Free(inner = count, first = mine, second = theirs),
+                        up = raised,
+                    )
+                }
+                .First(raised = other) { match clash(left = other, right = raised).never { } }
+                .Second(up = set, raised = theirs, first = mine) {
+                    (
+                        flag = .Up(one = .Refl, down = down),
+                        room = .Second(up = set, raised = theirs, first = mine),
+                        up = raised,
+                    )
+                }
+            }
+        }
+    }
+};
+
+// The flag goes down, from up, with the thread outside: it gives the mark
+// `up` and takes `down`.
+fall = tracked function (
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    a: 0 u64,
+    b: 0 u64,
+    flag: Flag(one, a),
+    room: Room(c, idc, one, two, a, b),
+    up: Mark(one.up),
+) -> (flag: Flag(one, 0), room: Room(c, idc, one, two, 0, b), down: Mark(one.down)) {
+    match flag {
+        .Down(up = other) { match clash(left = other, right = up).never { } }
+        .Up(down = rest) {
+            match room {
+                .Free(inner = count, first = mine, second = theirs) {
+                    (
+                        flag = .Down(zero = .Refl, up = up),
+                        room = .Free(inner = count, first = mine, second = theirs),
+                        down = rest,
+                    )
+                }
+                .First(raised = other) { match clash(left = other, right = up).never { } }
+                .Second(up = set, raised = theirs, first = mine) {
+                    (
+                        flag = .Down(zero = .Refl, up = up),
+                        room = .Second(up = set, raised = theirs, first = mine),
+                        down = rest,
+                    )
+                }
+            }
+        }
+    }
+};
+
+// The thread, with its flag up, read `got` from the flag of the other, which
+// holds `b`. Where it is 0 the other is not inside, since its flag would hold
+// 1, and the thread is not either, since it holds its mark `up`: the room is
+// free, and the thread takes the count and gives its mark `up` for `inside`.
+// Where it is not 0 nothing changes.
+enter = tracked function (
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    a: 0 u64,
+    b: 0 u64,
+    got: 0 u64,
+    same: Eq(got, b),
+    flag: Flag(one, a),
+    room: Room(c, idc, one, two, a, b),
+    up: Mark(one.up),
+) -> (flag: Flag(one, a), room: Room(c, idc, one, two, a, b), entry: Entry(c, idc, one, got)) {
+    match eq_nat(a = nat(got), b = 0) {
+        .No(refutation = busy) {
+            (flag = flag, room = room, entry = .Stay(up = up, busy = busy))
+        }
+        .Yes(proof = zero) {
+            (flag = held, up = raised, one = set) = is_up(flag = flag, up = up);
+            match room {
+                .Free(inner = count, first = mine, second = theirs) {
+                    (
+                        flag = held,
+                        room = .First(up = set, raised = raised, second = theirs),
+                        entry = .Enter(inner = count, inside = mine, zero = zero),
+                    )
+                }
+                .First(raised = other) { match clash(left = other, right = raised).never { } }
+                .Second(up = their_flag) {
+                    never: Empty = _;
+                    match never { }
+                }
+            }
+        }
+    }
+};
+
+// The thread leaves the room, and its flag goes down: it gives the count and
+// the mark `inside`, and takes `down`. It holds `inside`, so the room is its
+// own (`holds_room`), and the room holds its mark `up`: the flag is up.
+leave = tracked function (
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    a: 0 u64,
+    b: 0 u64,
+    flag: Flag(one, a),
+    room: Room(c, idc, one, two, a, b),
+    inside: Mark(one.inside),
+    inner: Count(c, idc),
+) -> (flag: Flag(one, 0), room: Room(c, idc, one, two, 0, b), down: Mark(one.down)) {
+    (inside = mine, raised = up, second = theirs) = holds_room(room = room, inside = inside);
+    match flag {
+        .Down(up = other) { match clash(left = other, right = up).never { } }
+        .Up(down = rest) {
+            (
+                flag = .Down(zero = .Refl, up = up),
+                room = .Free(inner = inner, first = mine, second = theirs),
+                down = rest,
+            )
+        }
+    }
+};
+
+// The same four steps, of the thread whose flag is `b`.
+
+second_rise = tracked function (
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    a: 0 u64,
+    b: 0 u64,
+    flag: Flag(two, b),
+    room: Room(c, idc, one, two, a, b),
+    down: Mark(two.down),
+) -> (flag: Flag(two, 1), room: Room(c, idc, one, two, a, 1), up: Mark(two.up)) {
+    (room = turned) = swap(room = room);
+    (flag = set, room = moved, up = raised) = rise(flag = flag, room = turned, down = down);
+    (room = back) = swap(room = moved);
+    (flag = set, room = back, up = raised)
+};
+
+second_fall = tracked function (
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    a: 0 u64,
+    b: 0 u64,
+    flag: Flag(two, b),
+    room: Room(c, idc, one, two, a, b),
+    up: Mark(two.up),
+) -> (flag: Flag(two, 0), room: Room(c, idc, one, two, a, 0), down: Mark(two.down)) {
+    (room = turned) = swap(room = room);
+    (flag = set, room = moved, down = rest) = fall(flag = flag, room = turned, up = up);
+    (room = back) = swap(room = moved);
+    (flag = set, room = back, down = rest)
+};
+
+second_enter = tracked function (
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    a: 0 u64,
+    b: 0 u64,
+    got: 0 u64,
+    same: Eq(got, a),
+    flag: Flag(two, b),
+    room: Room(c, idc, one, two, a, b),
+    up: Mark(two.up),
+) -> (flag: Flag(two, b), room: Room(c, idc, one, two, a, b), entry: Entry(c, idc, two, got)) {
+    (room = turned) = swap(room = room);
+    (flag = kept, room = moved, entry = result) = enter(
+        same = same,
+        flag = flag,
+        room = turned,
+        up = up,
+    );
+    (room = back) = swap(room = moved);
+    (flag = kept, room = back, entry = result)
+};
+
+second_leave = tracked function (
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    a: 0 u64,
+    b: 0 u64,
+    flag: Flag(two, b),
+    room: Room(c, idc, one, two, a, b),
+    inside: Mark(two.inside),
+    inner: Count(c, idc),
+) -> (flag: Flag(two, 0), room: Room(c, idc, one, two, a, 0), down: Mark(two.down)) {
+    (room = turned) = swap(room = room);
+    (flag = set, room = moved, down = rest) = leave(
+        flag = flag,
+        room = turned,
+        inside = inside,
+        inner = inner,
+    );
+    (room = back) = swap(room = moved);
+    (flag = set, room = back, down = rest)
+};
+
+// What an entry gives, by what the program tested of `got`.
+entered = tracked function (
+    c: 0 Ref(u64),
+    idc: Name,
+    side: Side,
+    got: 0 u64,
+    free: Eq(got, 0),
+    entry: Entry(c, idc, side, got),
+) -> (inner: Count(c, idc), inside: Mark(side.inside)) {
+    match entry {
+        .Enter(inner = count, inside = mine) { (inner = count, inside = mine) }
+        .Stay(busy = taken) { match taken(_) { } }
+    }
+};
+
+stayed = tracked function (
+    c: 0 Ref(u64),
+    idc: Name,
+    side: Side,
+    got: 0 u64,
+    busy: Not(Eq(got, 0)),
+    entry: Entry(c, idc, side, got),
+) -> (up: Mark(side.up)) {
+    match entry {
+        .Enter(zero = free) { match busy(nat_inj(free)) { } }
+        .Stay(up = raised) { (up = raised) }
+    }
+};
+
+// ---- Making and ending the invariant ---------------------------------------
+
+// Makes the flags, the turn and the count sequential cells, makes the marks,
+// and puts all but the two marks `down` in a new invariant. Nothing here runs.
+start = tracked function (
+    f1: Ref(u64),
+    f2: Ref(u64),
+    t: Ref(u64),
+    c: Ref(u64),
+    thread: ThreadId,
+    bound: Nat,
+    above: Lt(1, bound),
+    first_access: Access(f1, 0),
+    second_access: Access(f2, 0),
+    turn_access: Access(t, 0),
+    count_access: Access(c, 0),
+    mask: Mask(thread, bound),
+) -> (
+    id1: Name,
+    id2: Name,
+    idt: Name,
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    stake: Stake(name, 1),
+    s1: Seen(f1, id1, 1),
+    s2: Seen(f2, id2, 1),
+    st: Seen(t, idt, 1),
+    sc: Seen(c, idc, 1),
+    first: Mark(one.down),
+    second: Mark(two.down),
+    mask,
+) {
+    (id = first_id, cell = first_cell) = atomic.seq_share(at = f1);
+    (id = second_id, cell = second_cell) = atomic.seq_share(at = f2);
+    (id = turn_id, cell = turn_cell) = atomic.seq_share(at = t);
+    (id = count_id, cell = count_cell) = atomic.seq_share(at = c);
+    (name = down_1, mark = rest_1) = mark_new();
+    (name = up_1, mark = raised_1) = mark_new();
+    (name = inside_1, mark = in_1) = mark_new();
+    (name = down_2, mark = rest_2) = mark_new();
+    (name = up_2, mark = raised_2) = mark_new();
+    (name = inside_2, mark = in_2) = mark_new();
+    (name = made, handle = fact) = invariant.create(
+        P = function (name) {
+            Content(
+                f1,
+                first_id,
+                f2,
+                second_id,
+                t,
+                turn_id,
+                c,
+                count_id,
+                (down_1, up_1, inside_1),
+                (down_2, up_2, inside_2),
+            )
+        },
+        Left = function (name) { Stake(name, 1) },
+        Kept = (
+            x1: SeqCell(f1, first_id, 0),
+            x2: SeqCell(f2, second_id, 0),
+            xt: SeqCell(t, turn_id, 0),
+            xc: SeqCell(c, count_id, 0),
+            u1: Mark(up_1),
+            n1: Mark(inside_1),
+            u2: Mark(up_2),
+            n2: Mark(inside_2),
+        ),
+        kind = Only(f1, f2, t),
+        level = 1,
+        kept = (
+            x1 = first_cell,
+            x2 = second_cell,
+            xt = turn_cell,
+            xc = count_cell,
+            u1 = raised_1,
+            n1 = in_1,
+            u2 = raised_2,
+            n2 = in_2,
+        ),
+        fill = function (
+            kept = (x1 = y1, x2 = y2, xt = yt, xc = yc, u1 = v1, n1 = m1, u2 = v2, n2 = m2),
+        ) {
+            (
+                inside = (
+                    a = 0,
+                    b = 0,
+                    turn = 0,
+                    first_cell = y1,
+                    second_cell = y2,
+                    turn_cell = yt,
+                    first = .Down(zero = .Refl, up = v1),
+                    second = .Down(zero = .Refl, up = v2),
+                    room = .Free(inner = (n = 0, cell = yc), first = m1, second = m2),
+                ),
+            )
+        },
+    );
+    (
+        id1 = first_id,
+        id2 = second_id,
+        idt = turn_id,
+        idc = count_id,
+        one = (down_1, up_1, inside_1),
+        two = (down_2, up_2, inside_2),
+        name = made,
+        shared = fact,
+        first = rest_1,
+        second = rest_2,
+    )
+};
+
+// After the joins both threads hold their mark `down`: both flags are down,
+// so the room is free, and the count comes out of it. The marks are given up:
+// ghost state is no resource of the machine.
+finish = tracked function (
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    a: 0 u64,
+    b: 0 u64,
+    first: Flag(one, a),
+    second: Flag(two, b),
+    room: Room(c, idc, one, two, a, b),
+    rest_1: Mark(one.down),
+    rest_2: Mark(two.down),
+) -> (inner: Count(c, idc)) {
+    match first {
+        .Up(down = other) { match clash(left = other, right = rest_1).never { } }
+        .Down(up = up_1) {
+            match second {
+                .Up(down = other) { match clash(left = other, right = rest_2).never { } }
+                .Down(up = up_2) {
+                    match room {
+                        .Free(inner = count, first = in_1, second = in_2) {
+                            ghost.forget(own = in_1);
+                            ghost.forget(own = in_2);
+                            ghost.forget(own = up_1);
+                            ghost.forget(own = up_2);
+                            ghost.forget(own = rest_1);
+                            ghost.forget(own = rest_2);
+                            (inner = count)
+                        }
+                        .First(raised = other) {
+                            match clash(left = other, right = up_1).never { }
+                        }
+                        .Second(raised = other) {
+                            match clash(left = other, right = up_2).never { }
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// ---- One instruction each, under the invariant -----------------------------
+
+// The first flag goes up: a store of 1.
+raise_first = function (
+    f1: Ref(u64),
+    id1: Name,
+    f2: 0 Ref(u64),
+    id2: Name,
+    t: 0 Ref(u64),
+    idt: Name,
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    above: Lt(1, bound),
+    stake: Stake(name, _),
+    seen: Seen(f1, id1, _),
+    down: Mark(one.down),
+    mask: Mask(thread, bound),
+) -> (up: Mark(one.up), stake, seen, mask) {
+    (saw = before) = atomic.in_none();
+    (inside = (b = theirs, turn = whose, first = flag, second = other, room = place)) =
+        invariant.open(handle = shared);
+    (flag = set, room = moved, up = raised) = rise(flag = flag, room = place, down = down);
+    (seen = lent, saw = after) = atomic.seq_store(at = f1, value = 1, saw = before);
+    invariant.close(
+        handle = shared,
+        inside = (a = 1, b = theirs, turn = whose, first = set, second = other, room = moved),
+    );
+    atomic.at_elim(saw = after, kept = lent);
+    (up = raised)
+};
+
+// The first flag goes down, with the thread outside: a store of 0.
+lower_first = function (
+    f1: Ref(u64),
+    id1: Name,
+    f2: 0 Ref(u64),
+    id2: Name,
+    t: 0 Ref(u64),
+    idt: Name,
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    above: Lt(1, bound),
+    stake: Stake(name, _),
+    seen: Seen(f1, id1, _),
+    up: Mark(one.up),
+    mask: Mask(thread, bound),
+) -> (down: Mark(one.down), stake, seen, mask) {
+    (saw = before) = atomic.in_none();
+    (inside = (b = theirs, turn = whose, first = flag, second = other, room = place)) =
+        invariant.open(handle = shared);
+    (flag = set, room = moved, down = rest) = fall(flag = flag, room = place, up = up);
+    (seen = lent, saw = after) = atomic.seq_store(at = f1, value = 0, saw = before);
+    invariant.close(
+        handle = shared,
+        inside = (a = 0, b = theirs, turn = whose, first = set, second = other, room = moved),
+    );
+    atomic.at_elim(saw = after, kept = lent);
+    (down = rest)
+};
+
+// The first thread leaves the room, and its flag goes down: a store of 0.
+leave_first = function (
+    f1: Ref(u64),
+    id1: Name,
+    f2: 0 Ref(u64),
+    id2: Name,
+    t: 0 Ref(u64),
+    idt: Name,
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    above: Lt(1, bound),
+    stake: Stake(name, _),
+    seen: Seen(f1, id1, _),
+    inside: Mark(one.inside),
+    inner: Count(c, idc),
+    mask: Mask(thread, bound),
+) -> (down: Mark(one.down), stake, seen, mask) {
+    (saw = before) = atomic.in_none();
+    (inside = (b = theirs, turn = whose, first = flag, second = other, room = place)) =
+        invariant.open(handle = shared);
+    (flag = set, room = moved, down = rest) = leave(
+        flag = flag,
+        room = place,
+        inside = inside,
+        inner = inner,
+    );
+    (seen = lent, saw = after) = atomic.seq_store(at = f1, value = 0, saw = before);
+    invariant.close(
+        handle = shared,
+        inside = (a = 0, b = theirs, turn = whose, first = set, second = other, room = moved),
+    );
+    atomic.at_elim(saw = after, kept = lent);
+    (down = rest)
+};
+
+// The first thread loads the second flag, with its own up.
+look_first = function (
+    f1: 0 Ref(u64),
+    id1: Name,
+    f2: Ref(u64),
+    id2: Name,
+    t: 0 Ref(u64),
+    idt: Name,
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    above: Lt(1, bound),
+    stake: Stake(name, _),
+    seen: Seen(f2, id2, _),
+    up: Mark(one.up),
+    mask: Mask(thread, bound),
+) -> (got: u64, entry: Entry(c, idc, one, got), stake, seen, mask) {
+    (saw = before) = atomic.in_none();
+    (inside = (a = mine, b = theirs, turn = whose, first = flag, second = other, room = place)) =
+        invariant.open(handle = shared);
+    (got = read, same = known, seen = lent, saw = after) = atomic.seq_load(at = f2, saw = before);
+    (flag = kept, room = moved, entry = result) = enter(
+        same = known,
+        flag = flag,
+        room = place,
+        up = up,
+    );
+    invariant.close(
+        handle = shared,
+        inside = (a = mine, b = theirs, turn = whose, first = kept, second = other, room = moved),
+    );
+    atomic.at_elim(saw = after, kept = lent);
+    (got = read, entry = result)
+};
+
+// The second flag goes up: a store of 1.
+raise_second = function (
+    f1: 0 Ref(u64),
+    id1: Name,
+    f2: Ref(u64),
+    id2: Name,
+    t: 0 Ref(u64),
+    idt: Name,
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    above: Lt(1, bound),
+    stake: Stake(name, _),
+    seen: Seen(f2, id2, _),
+    down: Mark(two.down),
+    mask: Mask(thread, bound),
+) -> (up: Mark(two.up), stake, seen, mask) {
+    (saw = before) = atomic.in_none();
+    (inside = (a = mine, turn = whose, first = other, second = flag, room = place)) =
+        invariant.open(handle = shared);
+    (flag = set, room = moved, up = raised) = second_rise(flag = flag, room = place, down = down);
+    (seen = lent, saw = after) = atomic.seq_store(at = f2, value = 1, saw = before);
+    invariant.close(
+        handle = shared,
+        inside = (a = mine, b = 1, turn = whose, first = other, second = set, room = moved),
+    );
+    atomic.at_elim(saw = after, kept = lent);
+    (up = raised)
+};
+
+// The second flag goes down, with the thread outside: a store of 0.
+lower_second = function (
+    f1: 0 Ref(u64),
+    id1: Name,
+    f2: Ref(u64),
+    id2: Name,
+    t: 0 Ref(u64),
+    idt: Name,
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    above: Lt(1, bound),
+    stake: Stake(name, _),
+    seen: Seen(f2, id2, _),
+    up: Mark(two.up),
+    mask: Mask(thread, bound),
+) -> (down: Mark(two.down), stake, seen, mask) {
+    (saw = before) = atomic.in_none();
+    (inside = (a = mine, turn = whose, first = other, second = flag, room = place)) =
+        invariant.open(handle = shared);
+    (flag = set, room = moved, down = rest) = second_fall(flag = flag, room = place, up = up);
+    (seen = lent, saw = after) = atomic.seq_store(at = f2, value = 0, saw = before);
+    invariant.close(
+        handle = shared,
+        inside = (a = mine, b = 0, turn = whose, first = other, second = set, room = moved),
+    );
+    atomic.at_elim(saw = after, kept = lent);
+    (down = rest)
+};
+
+// The second thread leaves the room, and its flag goes down: a store of 0.
+leave_second = function (
+    f1: 0 Ref(u64),
+    id1: Name,
+    f2: Ref(u64),
+    id2: Name,
+    t: 0 Ref(u64),
+    idt: Name,
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    above: Lt(1, bound),
+    stake: Stake(name, _),
+    seen: Seen(f2, id2, _),
+    inside: Mark(two.inside),
+    inner: Count(c, idc),
+    mask: Mask(thread, bound),
+) -> (down: Mark(two.down), stake, seen, mask) {
+    (saw = before) = atomic.in_none();
+    (inside = (a = mine, turn = whose, first = other, second = flag, room = place)) =
+        invariant.open(handle = shared);
+    (flag = set, room = moved, down = rest) = second_leave(
+        flag = flag,
+        room = place,
+        inside = inside,
+        inner = inner,
+    );
+    (seen = lent, saw = after) = atomic.seq_store(at = f2, value = 0, saw = before);
+    invariant.close(
+        handle = shared,
+        inside = (a = mine, b = 0, turn = whose, first = other, second = set, room = moved),
+    );
+    atomic.at_elim(saw = after, kept = lent);
+    (down = rest)
+};
+
+// The second thread loads the first flag, with its own up.
+look_second = function (
+    f1: Ref(u64),
+    id1: Name,
+    f2: 0 Ref(u64),
+    id2: Name,
+    t: 0 Ref(u64),
+    idt: Name,
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    above: Lt(1, bound),
+    stake: Stake(name, _),
+    seen: Seen(f1, id1, _),
+    up: Mark(two.up),
+    mask: Mask(thread, bound),
+) -> (got: u64, entry: Entry(c, idc, two, got), stake, seen, mask) {
+    (saw = before) = atomic.in_none();
+    (inside = (a = mine, b = theirs, turn = whose, first = other, second = flag, room = place)) =
+        invariant.open(handle = shared);
+    (got = read, same = known, seen = lent, saw = after) = atomic.seq_load(at = f1, saw = before);
+    (flag = kept, room = moved, entry = result) = second_enter(
+        same = known,
+        flag = flag,
+        room = place,
+        up = up,
+    );
+    invariant.close(
+        handle = shared,
+        inside = (a = mine, b = theirs, turn = whose, first = other, second = kept, room = moved),
+    );
+    atomic.at_elim(saw = after, kept = lent);
+    (got = read, entry = result)
+};
+
+// A load of the turn. Nothing of the content changes.
+load_turn = function (
+    f1: 0 Ref(u64),
+    id1: Name,
+    f2: 0 Ref(u64),
+    id2: Name,
+    t: Ref(u64),
+    idt: Name,
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    above: Lt(1, bound),
+    stake: Stake(name, _),
+    seen: Seen(t, idt, _),
+    mask: Mask(thread, bound),
+) -> (got: u64, stake, seen, mask) {
+    (saw = before) = atomic.in_none();
+    (inside = (a = mine, b = theirs, turn = whose, first = flag_1, second = flag_2, room = place)) =
+        invariant.open(handle = shared);
+    (got = read, seen = lent, saw = after) = atomic.seq_load(at = t, saw = before);
+    invariant.close(
+        handle = shared,
+        inside = (
+            a = mine,
+            b = theirs,
+            turn = whose,
+            first = flag_1,
+            second = flag_2,
+            room = place,
+        ),
+    );
+    atomic.at_elim(saw = after, kept = lent);
+    (got = read)
+};
+
+// A store to the turn. The content holds any turn.
+store_turn = function (
+    f1: 0 Ref(u64),
+    id1: Name,
+    f2: 0 Ref(u64),
+    id2: Name,
+    t: Ref(u64),
+    idt: Name,
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    above: Lt(1, bound),
+    stake: Stake(name, _),
+    seen: Seen(t, idt, _),
+    value: u64,
+    mask: Mask(thread, bound),
+) -> (stake, seen, mask) {
+    (saw = before) = atomic.in_none();
+    (inside = (a = mine, b = theirs, first = flag_1, second = flag_2, room = place)) =
+        invariant.open(handle = shared);
+    (seen = lent, saw = after) = atomic.seq_store(at = t, value, saw = before);
+    invariant.close(
+        handle = shared,
+        inside = (
+            a = mine,
+            b = theirs,
+            turn = value,
+            first = flag_1,
+            second = flag_2,
+            room = place,
+        ),
+    );
+    atomic.at_elim(saw = after, kept = lent);
+};
+
+// Loads the turn until it is `me`.
+wait_turn = function (
+    f1: 0 Ref(u64),
+    id1: Name,
+    f2: 0 Ref(u64),
+    id2: Name,
+    t: Ref(u64),
+    idt: Name,
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    above: Lt(1, bound),
+    stake: Stake(name, _),
+    seen: Seen(t, idt, _),
+    me: u64,
+    mask: Mask(thread, bound),
+) -> (stake, seen, mask) {
+    loop () unbounded {
+        (got = whose) = load_turn(t, shared = shared);
+        match whose == me {
+            .Yes { }
+            .No { self() }
+        }
+    }
+};
+
+// ---- The two threads -------------------------------------------------------
+
+// The count: a load and a store, two instructions. Only the thread inside
+// holds the SeqCell, so no other write stands between them. A count that is
+// full stays as it is.
+bump = function (
+    c: Ref(u64),
+    idc: Name,
+    part: Part,
+    thread: ThreadId,
+    bound: Nat,
+    inner: Count(c, idc),
+    seen: Seen(c, idc, part),
+    mask: Mask(thread, bound),
+) -> (inner: Count(c, idc), seen, mask) {
+    (n = held) = inner;
+    (saw = first_view) = atomic.in_none();
+    (got = old, seen = lent_1, saw = here_1) = atomic.seq_load(at = c, saw = first_view);
+    atomic.at_elim(saw = here_1, kept = lent_1);
+    next: u64 = match add_checked(a = old, b = 1) {
+        .Ok(value = (sum = more)) { more }
+        .Error { old }
+    };
+    (saw = second_view) = atomic.in_none();
+    (seen = lent_2, saw = here_2) = atomic.seq_store(at = c, value = next, saw = second_view);
+    atomic.at_elim(saw = here_2, kept = lent_2);
+    (inner = (n = next))
+};
+
+// The lock of the first thread, whose turn is 0. It comes back only inside
+// the room: the loop has no bound.
+lock_first = function (
+    f1: Ref(u64),
+    id1: Name,
+    f2: Ref(u64),
+    id2: Name,
+    t: Ref(u64),
+    idt: Name,
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    above: Lt(1, bound),
+    stake: Stake(name, _),
+    s1: Seen(f1, id1, _),
+    s2: Seen(f2, id2, _),
+    st: Seen(t, idt, _),
+    down: Mark(one.down),
+    mask: Mask(thread, bound),
+) -> (inner: Count(c, idc), inside: Mark(one.inside), stake, s1, s2, st, mask) {
+    (up = raised) = raise_first(f1, shared = shared, down = down);
+    loop (up: Mark(one.up) = raised) unbounded {
+        (got = other, entry = seen_other) = look_first(f2, shared = shared, up = up);
+        match other == 0 {
+            .Yes(proof = free) {
+                (inner = count, inside = mine) = entered(free = free, entry = seen_other);
+                (inner = count, inside = mine)
+            }
+            .No(refutation = busy) {
+                (up = still) = stayed(busy = busy, entry = seen_other);
+                (got = whose) = load_turn(t, shared = shared);
+                match whose == 0 {
+                    .Yes { self(up = still) }
+                    .No {
+                        (down = resting) = lower_first(f1, shared = shared, up = still);
+                        wait_turn(t, me = 0, shared = shared);
+                        (up = again) = raise_first(f1, shared = shared, down = resting);
+                        self(up = again)
+                    }
+                }
+            }
+        }
+    }
+};
+
+// The lock of the second thread, whose turn is 1.
+lock_second = function (
+    f1: Ref(u64),
+    id1: Name,
+    f2: Ref(u64),
+    id2: Name,
+    t: Ref(u64),
+    idt: Name,
+    c: 0 Ref(u64),
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    above: Lt(1, bound),
+    stake: Stake(name, _),
+    s1: Seen(f1, id1, _),
+    s2: Seen(f2, id2, _),
+    st: Seen(t, idt, _),
+    down: Mark(two.down),
+    mask: Mask(thread, bound),
+) -> (inner: Count(c, idc), inside: Mark(two.inside), stake, s1, s2, st, mask) {
+    (up = raised) = raise_second(f2, shared = shared, down = down);
+    loop (up: Mark(two.up) = raised) unbounded {
+        (got = other, entry = seen_other) = look_second(f1, shared = shared, up = up);
+        match other == 0 {
+            .Yes(proof = free) {
+                (inner = count, inside = mine) = entered(free = free, entry = seen_other);
+                (inner = count, inside = mine)
+            }
+            .No(refutation = busy) {
+                (up = still) = stayed(busy = busy, entry = seen_other);
+                (got = whose) = load_turn(t, shared = shared);
+                match whose == 1 {
+                    .Yes { self(up = still) }
+                    .No {
+                        (down = resting) = lower_second(f2, shared = shared, up = still);
+                        wait_turn(t, me = 1, shared = shared);
+                        (up = again) = raise_second(f2, shared = shared, down = resting);
+                        self(up = again)
+                    }
+                }
+            }
+        }
+    }
+};
+
+// What a thread is spawned with: the four addresses, the fact of the
+// invariant, a half of what opens it and of each Seen, and its mark `down`.
+First = (
+    f1: Ref(u64),
+    f2: Ref(u64),
+    t: Ref(u64),
+    c: Ref(u64),
+    id1: Name,
+    id2: Name,
+    idt: Name,
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    stake: Stake(name, 1/2),
+    s1: Seen(f1, id1, 1/2),
+    s2: Seen(f2, id2, 1/2),
+    st: Seen(t, idt, 1/2),
+    sc: Seen(c, idc, 1/2),
+    down: Mark(one.down),
+);
+
+FirstBack = function (state: First) -> Type {
+    (
+        stake: Stake(state.name, 1/2),
+        s1: Seen(state.f1, state.id1, 1/2),
+        s2: Seen(state.f2, state.id2, 1/2),
+        st: Seen(state.t, state.idt, 1/2),
+        sc: Seen(state.c, state.idc, 1/2),
+        down: Mark(state.one.down),
+    )
+};
+
+Second = (
+    f1: Ref(u64),
+    f2: Ref(u64),
+    t: Ref(u64),
+    c: Ref(u64),
+    id1: Name,
+    id2: Name,
+    idt: Name,
+    idc: Name,
+    one: Side,
+    two: Side,
+    name: Name,
+    shared: Invariant(
+        name,
+        Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
+        Only(f1, f2, t),
+        1,
+    ),
+    stake: Stake(name, 1/2),
+    s1: Seen(f1, id1, 1/2),
+    s2: Seen(f2, id2, 1/2),
+    st: Seen(t, idt, 1/2),
+    sc: Seen(c, idc, 1/2),
+    down: Mark(two.down),
+);
+
+SecondBack = function (state: Second) -> Type {
+    (
+        stake: Stake(state.name, 1/2),
+        s1: Seen(state.f1, state.id1, 1/2),
+        s2: Seen(state.f2, state.id2, 1/2),
+        st: Seen(state.t, state.idt, 1/2),
+        sc: Seen(state.c, state.idc, 1/2),
+        down: Mark(state.two.down),
+    )
+};
+
+// The first thread locks, adds one to the count, gives the turn to the
+// second, and leaves.
+run_first = function (state: First, thread: ThreadId, host: Host, root: RootMask(thread))
+    -> (host, root, result: FirstBack(state)) {
+    (f1, f2, t, c, shared = fact, down = idle) = state;
+    invariant.take_mask(bound = 2);
+    (inner = count, inside = mine) = lock_first(f1, f2, t, shared = fact, down = idle);
+    (inner = bumped) = bump(c, inner = count);
+    store_turn(t, value = 1, shared = fact);
+    (down = rested) = leave_first(f1, shared = fact, inside = mine, inner = bumped);
+    invariant.give_mask();
+    (result = (down = rested))
+};
+
+// The second thread does the same, and gives the turn to the first.
+run_second = function (state: Second, thread: ThreadId, host: Host, root: RootMask(thread))
+    -> (host, root, result: SecondBack(state)) {
+    (f1, f2, t, c, shared = fact, down = idle) = state;
+    invariant.take_mask(bound = 2);
+    (inner = count, inside = mine) = lock_second(f1, f2, t, shared = fact, down = idle);
+    (inner = bumped) = bump(c, inner = count);
+    store_turn(t, value = 0, shared = fact);
+    (down = rested) = leave_second(f2, shared = fact, inside = mine, inner = bumped);
+    invariant.give_mask();
+    (result = (down = rested))
+};
+
+main = function (host: Host) -> (host) {
+    first_flag: u64 = 0;
+    second_flag: u64 = 0;
+    turn: u64 = 0;
+    count: u64 = 0;
+    invariant.take_mask(bound = 2);
+    (shared = fact, first = idle_1, second = idle_2) = start(
+        f1 = first_flag.ref,
+        f2 = second_flag.ref,
+        t = turn.ref,
+        c = count.ref,
+    );
+    // A thread takes the mask itself.
+    invariant.give_mask();
+    (running = one) = threads.start(
+        state = (
+            f1 = first_flag.ref,
+            f2 = second_flag.ref,
+            t = turn.ref,
+            c = count.ref,
+            shared = fact,
+            down = idle_1,
+        ),
+        run = run_first,
+    );
+    (running = two) = threads.start(
+        state = (
+            f1 = first_flag.ref,
+            f2 = second_flag.ref,
+            t = turn.ref,
+            c = count.ref,
+            shared = fact,
+            down = idle_2,
+        ),
+        run = run_second,
+    );
+    (down = back_1) = threads.finish(running = one);
+    (down = back_2) = threads.finish(running = two);
+    // The halves are back: the invariant ends, and the count comes out of the
+    // room. The whole Seen of each cell gives its access again.
+    invariant.take_mask(bound = 2);
+    (inside = (first = flag_1, second = flag_2, room = place)) = invariant.cancel(handle = fact);
+    (inner = (n = total)) = finish(
+        first = flag_1,
+        second = flag_2,
+        room = place,
+        rest_1 = back_1,
+        rest_2 = back_2,
+    );
+    atomic.seq_unshare(at = first_flag.ref);
+    atomic.seq_unshare(at = second_flag.ref);
+    atomic.seq_unshare(at = turn.ref);
+    atomic.seq_unshare(at = count.ref);
+    invariant.give_mask();
+    exit(status = count);
+};

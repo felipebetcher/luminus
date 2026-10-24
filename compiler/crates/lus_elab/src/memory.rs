@@ -996,38 +996,34 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
     let loc = ctx.expr_loc(leaf);
     let text = ctx.text_of(cell.name);
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(access), Some(content), Some(part)) =
-        (builtins.access, builtins.content, builtins.part)
-    else {
+    let (Some(access), Some(content)) = (builtins.access, builtins.content) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let at = cell_field(ctx, cell.cell, CELL_AT, origin)?;
     let at = ctx.eval(at)?;
-    // The request: the access at the address of the cell, whatever it holds
-    // and whatever its part, which the token found fixes.
+    // The request: the whole access at the address of the cell, whatever it
+    // holds, which the token found fixes. Part 1 is asked as any request
+    // asks it: pieces are mended and parts joined to answer it
+    // (`lang.md` 4.6).
     let was = ctx.set_erased(ErasedAs::Argument);
     let made: Elab<_> = (|ctx: &mut Ctx| {
         let held = Value::TypeCon(content, Rc::from(vec![cell.ty.clone()]));
         let (_, held) = ctx.fresh_meta(&held, origin)?;
-        let part = Value::TypeCon(part, Rc::from(Vec::new()));
-        let (_, part) = ctx.fresh_meta(&part, origin)?;
+        let whole = lus_core::check::tokens::whole(ctx.cx())?;
         let asked = applied(
             ctx,
             access,
-            vec![cell.ty.clone(), at.clone(), held.clone(), part.clone()],
+            vec![cell.ty.clone(), at.clone(), held.clone(), whole],
         )?;
         let (node, stands_for) = ctx.fresh_meta(&asked, origin)?;
-        Ok((held, part, asked, node, stands_for))
+        Ok((held, asked, node, stands_for))
     })(ctx);
     ctx.set_position(was);
-    let (held, part, asked, node, stands_for) = made?;
-    let own: Vec<_> = [&held, &part]
-        .into_iter()
-        .filter_map(|value| match value {
-            Value::Flex(meta, _) => Some(*meta),
-            _ => None,
-        })
-        .collect();
+    let (held, asked, node, stands_for) = made?;
+    let own: Vec<_> = match &held {
+        Value::Flex(meta, _) => vec![*meta],
+        _ => Vec::new(),
+    };
     let request = Request {
         name: "access".to_string(),
         callee: Some(format!("{END_OF}{text}")),
@@ -1061,20 +1057,10 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
                 .with_data("local", Data::str(text)),
             ));
         }
+        Err(ElabError::Plain(found)) if found.code == codes::ACCESS_NOT_WHOLE => {
+            return Err(not_whole_at_end(found, &request.name, loc, &text));
+        }
         Err(other) => return Err(other),
-    }
-    if !is_whole(ctx, &part)? {
-        let names = ctx.names();
-        let shown = ctx.show(&part, &names);
-        return Err(ElabError::of(
-            Diagnostic::new(
-                codes::ACCESS_NOT_WHOLE,
-                loc,
-                format!("`{text}` needs part 1 at the `}}` of its scope: {shown} is here"),
-            )
-            .with_data("local", Data::str(text))
-            .with_data("part", Data::str(shown)),
-        ));
     }
     if !is_uninit(ctx, &held)? && crate::roles::class_here(ctx, &cell.ty)? != Class4::Many {
         return Err(cannot_die(ctx, loc, &text, &cell.ty, "dropped"));
@@ -1101,6 +1087,44 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
         inner,
         origin,
     ))
+}
+
+/// LUS4019 of the end of the cell of a local, from the error of its request
+/// for part 1: the part that is here and where each other part went, said
+/// of the local (`lang.md` 4.6). An error of another request, as one that a
+/// mend asks of a field, is left as it is.
+fn not_whole_at_end(found: Box<Diagnostic>, binder: &str, loc: Loc, text: &str) -> ElabError {
+    let data = |key: &str| {
+        found
+            .data
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| value.clone())
+    };
+    let (Some(Data::Str(asked_of)), Some(Data::Str(here))) = (data("binder"), data("part")) else {
+        return ElabError::Plain(found);
+    };
+    if asked_of != binder {
+        return ElabError::Plain(found);
+    }
+    let went = match data("went") {
+        Some(Data::List(went)) => went,
+        _ => Vec::new(),
+    };
+    let mut message = format!("`{text}` needs part 1 at the `}}` of its scope: {here} is here");
+    for one in &went {
+        if let Data::Str(one) = one {
+            message.push_str(", ");
+            message.push_str(one);
+        }
+    }
+    let mut diagnostic = Diagnostic::new(codes::ACCESS_NOT_WHOLE, loc, message)
+        .with_data("local", Data::str(text))
+        .with_data("part", Data::str(here));
+    if !went.is_empty() {
+        diagnostic = diagnostic.with_data("went", Data::List(went));
+    }
+    ElabError::of(diagnostic)
 }
 
 /// The local whose cell ended before this point and whose address `asked`

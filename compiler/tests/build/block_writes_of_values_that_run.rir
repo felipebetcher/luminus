@@ -1,0 +1,161 @@
+variant Dec { Yes; No; }
+variant Option_i64 { None; Some(i64); }
+symbol puts(const ptr) -> int
+string s0 = "xor in a block"
+string s1 = "xor in a block lost the write"
+string s2 = "sum in a block"
+string s3 = "sum in a block lost the write"
+string s4 = "a branch in a block"
+string s5 = "a branch in a block lost the write"
+string s6 = "the other branch in a block"
+string s7 = "the other branch in a block wrote"
+string s8 = "past a binding with exits"
+string s9 = "past a binding with exits lost the write"
+string s10 = "out of a binding with exits"
+string s11 = "out of a binding with exits wrote"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 12
+    v1 = const 10
+    v2 = slot [i64; 2]
+    v3 = const 0
+    v4 = elemaddr inbounds v2, i64, v3
+    store v4, v0
+    v5 = const 1
+    v6 = elemaddr inbounds v2, i64, v5
+    store v6, v1
+    v7 = const 0
+    v8 = elemaddr inbounds v2, i64, v7
+    v9 = load v8 : i64
+    v10 = const 1
+    v11 = elemaddr inbounds v2, i64, v10
+    v12 = load v11 : i64
+    v13 = call main_dxored(v9, v12)
+    v14 = const 6
+    v15 = compare eq i64 v13, v14 : Dec
+    switch v15 { Yes => b1, No => b2 }
+b1():
+    v16 = string s0
+    v17 = callsymbol puts(v16)
+    jump b3()
+b2():
+    v18 = string s1
+    v19 = callsymbol puts(v18)
+    jump b3()
+b3():
+    v20 = call main_dsummed(v9, v12)
+    v21 = const 22
+    v22 = compare eq i64 v20, v21 : Dec
+    switch v22 { Yes => b4, No => b5 }
+b4():
+    v23 = string s2
+    v24 = callsymbol puts(v23)
+    jump b6()
+b5():
+    v25 = string s3
+    v26 = callsymbol puts(v25)
+    jump b6()
+b6():
+    v27 = make Option_i64.Some(v9)
+    v28 = call main_dpicked(v27, v12)
+    v29 = const 10
+    v30 = compare eq i64 v28, v29 : Dec
+    switch v30 { Yes => b7, No => b8 }
+b7():
+    v31 = string s4
+    v32 = callsymbol puts(v31)
+    jump b9()
+b8():
+    v33 = string s5
+    v34 = callsymbol puts(v33)
+    jump b9()
+b9():
+    v35 = make Option_i64.None()
+    v36 = call main_dpicked(v35, v12)
+    v37 = const 1
+    v38 = compare eq i64 v36, v37 : Dec
+    switch v38 { Yes => b10, No => b11 }
+b10():
+    v39 = string s6
+    v40 = callsymbol puts(v39)
+    jump b12()
+b11():
+    v41 = string s7
+    v42 = callsymbol puts(v41)
+    jump b12()
+b12():
+    v43 = make Option_i64.Some(v9)
+    v44 = call main_dexited(v43, v12)
+    v45 = const 2
+    v46 = compare eq i64 v44, v45 : Dec
+    switch v46 { Yes => b13, No => b14 }
+b13():
+    v47 = string s8
+    v48 = callsymbol puts(v47)
+    jump b15()
+b14():
+    v49 = string s9
+    v50 = callsymbol puts(v49)
+    jump b15()
+b15():
+    v51 = make Option_i64.None()
+    v52 = call main_dexited(v51, v12)
+    v53 = const 1
+    v54 = compare eq i64 v52, v53 : Dec
+    switch v54 { Yes => b16, No => b17 }
+b16():
+    v55 = string s10
+    v56 = callsymbol puts(v55)
+    jump b18()
+b17():
+    v57 = string s11
+    v58 = callsymbol puts(v57)
+    jump b18()
+b18():
+    return
+}
+
+function main_dxored(v0: i64, v1: i64) -> (i64) total {
+b0(v0: i64, v1: i64):
+    v2 = const 0
+    v3 = int xor i64 v0, v1
+    return v3
+}
+
+function main_dsummed(v0: i64, v1: i64) -> (i64) total {
+b0(v0: i64, v1: i64):
+    v2 = const 0
+    v3 = int addnuw i64 v0, v1
+    return v3
+}
+
+function main_dpicked(v0: Option_i64, v1: i64) -> (i64) total {
+b0(v0: Option_i64, v1: i64):
+    v2 = const 1
+    switch v0 { None => b1, Some => b2 }
+b1():
+    jump b3(v2)
+b2(v3: i64):
+    jump b3(v1)
+b3(v4: i64):
+    return v4
+}
+
+function main_dexited(v0: Option_i64, v1: i64) -> (i64) total {
+b0(v0: Option_i64, v1: i64):
+    switch v0 { None => b1, Some => b2 }
+b1():
+    v3 = const 1
+    v4 = int xor i64 v1, v3
+    jump b3(v4, v1)
+b2(v2: i64):
+    v7 = const 2
+    v8 = int xor i64 v2, v7
+    jump b3(v8, v2)
+b3(v5: i64, v6: i64):
+    v9 = int xor i64 v6, v5
+    return v9
+}
+
+main = main_dmain

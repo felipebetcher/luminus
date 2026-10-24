@@ -1,0 +1,63 @@
+// A struct that C takes or gives back may hold a value held in memory: an
+// array of more leaves than a value lists, or a record or a type of several
+// constructors that holds one (lang.md 5). C reads and writes the bytes of
+// the struct, so such a value crosses through memory. One held whole is
+// handed over as its block, and any other is written into a new slot of
+// the frame first, its held array copied in. C gets a copy either way, and
+// what it writes there is not seen here. A result comes back into a new
+// slot of the frame, and its held array is its place in that slot.
+//
+// `held_struct_to_c.c` defines the functions C runs.
+
+(Host, puts) = std.effects;
+
+Pair = (a: Array(u64, 3000), b: Array(u64, 3000));
+
+Counted = (count: u64, items: Array(u64, 5000));
+
+extern pair_sum: function (pair: Pair) -> u64;
+extern pair_of: function (seed: u64) -> Pair;
+extern counted_last: function (counted: Counted) -> u64;
+extern counted_of: function (count: u64) -> Counted;
+extern option_last: function (rows: Option(Array(u64, 5000))) -> u64;
+extern option_of: function (value: u64) -> Option(Array(u64, 5000));
+
+ends = function (pair: Pair) -> u64 { pair.a[2999] ^ pair.b[2999] };
+
+last = function (counted: Counted) -> u64 { counted.count ^ counted.items[4999] };
+
+pick = function (rows: Option(Array(u64, 5000))) -> u64 {
+    match rows {
+        .Some(value = values) { values[4999] }
+        .None { 0 }
+    }
+};
+
+// Each check is a function of its own: what one reads is no state of
+// another.
+whole = function (host: Host) -> (host) {
+    pair: Pair = (a = [3; 3000], b = [4; 3000]);
+    match pair_sum(pair) == 7 { .Yes { puts(text = "C reads a record held whole"); } .No { puts(text = "the record C read is wrong"); } };
+    match ends(pair) == 7 { .Yes { puts(text = "and what C wrote in its copy is not seen here"); } .No { puts(text = "C wrote the record of the caller"); } };
+    match ends(pair = pair_of(seed = 5)) == 3 { .Yes { puts(text = "C gives back a record held whole"); } .No { puts(text = "the record C gave back is wrong"); } };
+};
+
+written = function (host: Host) -> (host) {
+    counted: Counted = (count = 4999, items = [8; 5000]);
+    match counted_last(counted) == 8 { .Yes { puts(text = "C reads a record that holds a held array"); } .No { puts(text = "the counted record C read is wrong"); } };
+    match last(counted) == 5007 { .Yes { puts(text = "and what C wrote in its copy is not seen here"); } .No { puts(text = "C wrote the counted record of the caller"); } };
+    match last(counted = counted_of(count = 5000)) == 15 { .Yes { puts(text = "C gives back a record that holds a held array"); } .No { puts(text = "the counted record C gave back is wrong"); } };
+};
+
+option = function (host: Host) -> (host) {
+    data: Array(u64, 5000) = [6; 5000];
+    match option_last(rows = .Some(value = data)) == 6 { .Yes { puts(text = "C reads a held option"); } .No { puts(text = "the option C read is wrong"); } };
+    match option_last(rows = .None) == 0 { .Yes { puts(text = "and an empty one"); } .No { puts(text = "the empty option C read is wrong"); } };
+    match pick(rows = option_of(value = 2)) == 2 { .Yes { puts(text = "C gives back a held option"); } .No { puts(text = "the option C gave back is wrong"); } };
+};
+
+main = function (host: Host) -> (host) {
+    whole();
+    written();
+    option();
+};

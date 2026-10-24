@@ -267,6 +267,84 @@ fn a_half_of_a_field_and_a_half_of_the_record_in_one_call() {
     assert!(out.dump.contains("join_part(Pair, p,"), "{}", out.dump);
 }
 
+/// Two functions that ask any part of a field of a record and of the whole
+/// record, in both orders of the binders.
+const ANY_PAIR: &str = "\
+pub Pair = * type { pub Pair(a: u64, b: u64) };
+pub field_first = function (at: Ref(Pair), x: Content(u64), y: Content(Pair),
+                            one: Access(at.a.ref, x, part = _), all: Access(at, y, part = _))
+    -> (one, all) {
+};
+pub whole_first = function (at: Ref(Pair), x: Content(u64), y: Content(Pair),
+                            all: Access(at, y, part = _), one: Access(at.a.ref, x, part = _))
+    -> (all, one) {
+};
+";
+
+/// Two requests of an open part in one call, one at a field of a record
+/// and one at the whole: one access answers both, so they take a half each
+/// (`lang.md` 4.6). The access is split, one half goes whole to the request
+/// at the record, and the field is cut from the other. Each function gives
+/// back what it took, so the caller holds the whole access after the call:
+/// the half cut by field is mended and joined with the other.
+#[test]
+fn any_part_of_a_field_and_of_the_record_in_one_call() {
+    let out = passes(
+        "any_part_of_a_field_and_of_the_record_in_one_call",
+        &format!(
+            "{ANY_PAIR}\
+             pub field = function (p: Ref(Pair), access: Access(p, .Init(_))) -> (access) {{\n\
+             \x20   field_first(at = p);\n\
+             }};\n\
+             pub whole = function (p: Ref(Pair), access: Access(p, .Init(_))) -> (access) {{\n\
+             \x20   whole_first(at = p);\n\
+             }};\n\
+             pub written = function (p: Ref(Pair), access: Access(p, .Init(_)))\n\
+             \x20   -> (access: Access(p, .Init(.Pair(a = 1, b = 2)))) {{\n\
+             \x20   field_first(at = p);\n\
+             \x20   whole_first(at = p);\n\
+             \x20   mut p.deref = .Pair(a = 1, b = 2);\n\
+             }};\n"
+        ),
+    );
+    assert!(
+        out.dump
+            .contains("split_part(Pair, p, Init(Pair, _), 1/2, 1/2,"),
+        "{}",
+        out.dump
+    );
+    assert!(out.dump.contains("join_part(Pair, p,"), "{}", out.dump);
+}
+
+/// The same call on a local whose address is taken: the cell ends at the
+/// `}` of its scope, which asks the access whole (`lang.md` 2.10). The half
+/// cut by field is mended and joined there, as for any request of part 1,
+/// with no write of the local before it.
+#[test]
+fn a_local_split_by_a_call_at_a_field_and_at_the_whole_ends_whole() {
+    passes(
+        "a_local_split_by_a_call_at_a_field_and_at_the_whole_ends_whole",
+        &format!(
+            "{ANY_PAIR}\
+             pub field = function () -> (got: u64) {{\n\
+             \x20   b = Pair.Pair(a = 1, b = 2);\n\
+             \x20   field_first(at = b.ref);\n\
+             \x20   (got = b.a)\n\
+             }};\n\
+             pub whole = function () -> (got: u64) {{\n\
+             \x20   b = Pair.Pair(a = 1, b = 2);\n\
+             \x20   whole_first(at = b.ref);\n\
+             \x20   (got = b.b)\n\
+             }};\n\
+             pub nothing_after = function () -> (got: u64) {{\n\
+             \x20   b = Pair.Pair(a = 1, b = 2);\n\
+             \x20   field_first(at = b.ref);\n\
+             \x20   (got = 3)\n\
+             }};\n"
+        ),
+    );
+}
+
 /// A record whose content holds the access to its block, as `Vec` of
 /// `vec.lus` does.
 const BLOCK: &str = "\

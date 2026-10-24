@@ -10,10 +10,10 @@ b0():
     v1 = slot i64
     store v1, v0
     v2 = const 5
-    atomicstore seqcst v1, v2
+    atomicstore seqcell v1, v2
     v3 = const 5
     v4 = const 9
-    v5, v6 = atomicexchange seqcst seqcst v1, v3, v4 : Dec
+    v5, v6 = atomicexchange seqcell seqcell v1, v3, v4 : Dec
     switch v6 { Yes => b1, No => b2 }
 b1():
     v7 = string s0
@@ -24,7 +24,7 @@ b2():
 b3():
     v9 = const 5
     v10 = const 1
-    v11, v12 = atomicexchange seqcst seqcst v1, v9, v10 : Dec
+    v11, v12 = atomicexchange seqcell seqcell v1, v9, v10 : Dec
     switch v12 { Yes => b4, No => b5 }
 b4():
     unreachable
@@ -41,10 +41,10 @@ b6():
 function examples_dseq__cell_dsettle(v0: ptr nonnull) -> (i64) total {
 b0(v0: ptr):
     v1 = const 3
-    v2 = atomicadd seqcst v0, v1
+    v2 = atomicadd seqcell v0, v1
     v3 = const 2
-    v4 = atomicsub seqcst v0, v3
-    v5 = atomicload seqcst v0
+    v4 = atomicsub seqcell v0, v3
+    v5 = atomicload seqcell v0
     return v5
 }
 
