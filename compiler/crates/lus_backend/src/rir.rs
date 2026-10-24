@@ -1135,6 +1135,13 @@ pub enum End {
 /// large for the emitter. A larger one crosses from a block and into one.
 pub const MOST_LEAVES: u64 = 4096;
 
+/// How deep one type may hold another by value: an array inside an array, a
+/// variant inside a variant, a struct inside a struct. It is the one limit of
+/// nesting of the lowering (`lang.md` section 8, LUS9002), which refuses a
+/// type past it before anything is built, so the builder, the verifier and
+/// the emitter, which hold the same bound, never refuse what it made.
+pub const MOST_NESTING: usize = 256;
+
 /// Why the leaves of a struct cannot be listed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LeavesError {

@@ -127,7 +127,7 @@ use super::names::rewrite;
 use super::types::{children, free_levels};
 use super::{Entries, ErasedUse, Exported, Instance, InstanceArg, LowerError, no_layout};
 use crate::layout::{Layouts, Target};
-use crate::rir::build::Body;
+use crate::rir::build::{Body, BuildError};
 use crate::rir::{
     BlockId, CType, DataId, Datum, End, FuncId, FunctionFacts, Lay, LayoutId, Op, Program,
     SymbolId, Ty, ValueId,
@@ -746,11 +746,15 @@ impl<'b> Walk<'b> {
         }
     }
 
-    /// Adds an instruction to the open block.
+    /// Adds an instruction to the open block. A slot of an array nested past
+    /// the one limit of nesting is a limit of the compiler (LUS9002).
     fn op(&mut self, op: Op, origin: Origin) -> Result<Vec<ValueId>, LowerError> {
         self.body
             .op(self.leaves.builder().program(), op)
-            .map_err(|_| internal(origin, "the runtime IR refused an instruction"))
+            .map_err(|error| match error {
+                BuildError::ArrayTooDeep => LowerError::TooDeep { origin },
+                _ => internal(origin, "the runtime IR refused an instruction"),
+            })
     }
 
     /// The one value an instruction defines.
