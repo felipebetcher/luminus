@@ -283,7 +283,9 @@ fn walk(lib: &mut Lib, scope: &mut Scope, term: TermId, found: &mut Found) {
             let branches = lib.cx.store().branches(data.branches).to_vec();
             for branch in branches {
                 let entered = match scope.enter_branch(lib.cx, lib.levels, &data, &branch) {
-                    Ok(entered) => entered,
+                    Ok(Some(entered)) => entered,
+                    // A branch no value reaches has nothing to walk.
+                    Ok(None) => continue,
                     Err(error) => {
                         found.errors.push(error);
                         continue;

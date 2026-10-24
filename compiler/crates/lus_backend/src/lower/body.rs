@@ -2611,10 +2611,9 @@ impl<'a> Lowering<'a> {
     ) -> Result<Option<TermId>, LowerError> {
         let fail = |error| core_error(origin, error);
         let builtins = *self.cx.signature().builtins();
-        let (Some(cons), Some(nil), Some(content), Some(init)) = (
+        let (Some(cons), Some(nil), Some(init)) = (
             builtins.ctor(Known::PreludeListCtorCons),
             builtins.ctor(Known::PreludeListCtorNil),
-            builtins.type_con(Known::PreludeContent),
             builtins.ctor(Known::PreludeContentCtorInit),
         ) else {
             return Ok(None);
@@ -2653,25 +2652,24 @@ impl<'a> Lowering<'a> {
                 let items = store.add_terms(&items);
                 return Ok(Some(store.add(Term::List(elem_term, items), origin)));
             }
-            // `Cons` takes the type of its elements, the element and the rest.
-            let [of, item, rest] = args.as_ref() else {
-                return Ok(None);
-            };
             if ctor != cons {
                 return Ok(None);
             }
-            // A full cell is `.Init` of what it holds (`lang.md` 2.10).
-            let cells = matches!(
-                force(self.cx, of.clone()).map_err(fail)?,
-                Value::TypeCon(id, _) if id == content
-            );
-            let item = match (cells, force(self.cx, item.clone()).map_err(fail)?) {
-                (false, _) => item.clone(),
-                (true, Value::Ctor(found, held)) if found == init => match held.as_ref() {
+            // `Cons` takes the type of its elements, the element and the
+            // rest; a value the evaluator of a closed term wrote back takes
+            // the element and the rest alone. A full cell is `.Init` of what
+            // it holds (`lang.md` 2.10), at any depth of a constant, which no
+            // element that runs is, whatever type the list names.
+            let (item, rest) = match args.as_ref() {
+                [_, item, rest] | [item, rest] => (item, rest),
+                _ => return Ok(None),
+            };
+            let item = match force(self.cx, item.clone()).map_err(fail)? {
+                Value::Ctor(found, held) if found == init => match held.as_ref() {
                     [_, element] => element.clone(),
                     _ => return Ok(None),
                 },
-                (true, _) => return Ok(None),
+                _ => item.clone(),
             };
             let item = match self.literal(elem, &item, origin, rec)? {
                 Some(term) => term,
@@ -4655,9 +4653,17 @@ impl<'a> Lowering<'a> {
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let entered = self
+        // The value of a key may rule the branch out where the checker could
+        // not: it is never taken.
+        let Some(entered) = self
             .scope
-            .enter_branch(self.cx, self.levels, data, branch)?;
+            .enter_branch(self.cx, self.levels, data, branch)?
+        else {
+            if w.live {
+                w.end(End::Unreachable, origin)?;
+            }
+            return Ok(Vec::new());
+        };
         let fields = entered.fields.clone();
         let names = self.branch_names(branch, fields.len());
         for ((level, _), name) in fields.iter().zip(names) {

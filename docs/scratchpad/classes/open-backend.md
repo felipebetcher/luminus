@@ -167,13 +167,18 @@ block that does not change, is that block (9f5e9f41, `lower/elide.rs`
 `unwritten_part`): `counted_last` reads the parameter, no slot copy; lang.md
 5 and rationale 5.
 
+On the trunk at 9d1ae3db: LUS6011 (0cb8f936), an `extern` that takes or
+gives a code address, which was LUS9003 at the verifier; a `pub` function
+with no C prototype stays no symbol (lang.md 5, rationale 5 beside the
+generic one).
+
 **Next, not started.**
 
-- A field of a struct C gave back cannot be read in place in the checker:
-  LUS4005, its content stuck on `counted_of(count = n).items`, a stuck
-  call no step of the contents reads, where a parameter is read. Given to
-  layout (#394) with the repro; `held_struct_to_c` reads through helpers
-  until then, and drops them after.
+- Done on `fix-keys`: a key that is a constant is its name's unfolding,
+  its arrays literals at any depth in data, and a branch its value rules
+  out is `unreachable` (build case `key_two_deep`, with data's 3413d1df for
+  the hypotheses of a branch under a known key). The helpers of
+  `held_struct_to_c` are gone, with layout's 2ff015cc and elab's bc51ab12.
 - L471b: done. Build case `via_key`: two calls of `via` through a key
   whose `take` gives a value used once both run (C's `flip` gives `.up`
   and `.down` in turn).

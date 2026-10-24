@@ -1,0 +1,27 @@
+// A key fixes the index of the type a match takes apart: in the instance
+// where `w` is `.Yes` only `.Wide` fits, and the other branches, which the
+// checker kept for a `w` it did not know, are never taken (lang.md 2.6 and
+// 2.15). `key_rules_out_a_branch.c` defines `six`, an input the checker
+// cannot compute.
+
+(Host, exit) = std.effects;
+
+Pick = type (wide: Bool) {
+    Wide(low: u64): Self(.Yes),
+    Narrow(small: u64): Self(.No),
+    Empty: Self(.No),
+};
+
+extern six: function () -> u64;
+
+read = function (w: const Bool, p: Pick(w)) -> u64 {
+    match p {
+        .Wide(low) { low }
+        .Narrow(small) { small ^ 1 }
+        .Empty { 0 }
+    }
+};
+
+main = function (host: Host) -> (host) {
+    exit(status = read(p = .Wide(low = six()), w = .Yes) ^ read(p = .Narrow(small = six()), w = .No));
+};
