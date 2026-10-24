@@ -1890,6 +1890,69 @@
                   (name value))))))
         (tail
           (hole))))))
+(def far
+  (type
+    (call
+      (name VariableMap)
+      (arg
+        (name u64))
+      (arg
+        (name u64))))
+  (call
+    (path
+      (name ghost)
+      map_singleton)
+    (arg
+      (name keys))
+    (arg
+      (number 1099511627781))
+    (arg
+      (call
+        (ctor Held)
+        (arg
+          (number 30))))))
+(def far_here
+  (type
+    (call
+      (name Eq)
+      (arg
+        (call
+          (path
+            (name ghost)
+            map_lookup)
+          (arg
+            (name keys))
+          (arg
+            (name far))
+          (arg
+            (number 1099511627781))))
+      (arg
+        (call
+          (ctor Some)
+          (arg value
+            (call
+              (ctor Held)
+              (arg
+                (number 30))))))))
+  (ctor Refl))
+(def far_next
+  (type
+    (call
+      (name Eq)
+      (arg
+        (call
+          (path
+            (name ghost)
+            map_lookup)
+          (arg
+            (name keys))
+          (arg
+            (name far))
+          (arg
+            (number 1099511627782))))
+      (arg
+        (ctor None))))
+  (ctor Refl))
 (def start_owners
   (type
     (call

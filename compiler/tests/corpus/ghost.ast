@@ -4239,11 +4239,56 @@
                         (self_fn)
                         (arg
                           (name h))))))))))))))
-(def (pub) positive_of_nat
+(def low_bit
+  (function
+    (binder r
+      (type
+        (name Nat)))
+    (binder rest
+      (type
+        (name Positive)))
+    (result
+      (name Positive))
+    (body
+      (block
+        (tail
+          (match
+            (name r)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (call
+                    (ctor Even)
+                    (arg
+                      (name rest))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (ctor Odd)
+                    (arg
+                      (name rest))))))))))))
+(def bits_of_nat
   (function
     (binder n
       (type
         (name Nat)))
+    (binder fuel
+      (type
+        (call
+          (name Acc)
+          (arg
+            (name Lt))
+          (arg
+            (name n))))
+      (default
+        (call
+          (name wf_nat))))
     (result
       (name Positive))
     (body
@@ -4264,12 +4309,43 @@
               (block
                 (tail
                   (call
-                    (name positive_succ)
+                    (name low_bit)
+                    (arg
+                      (call
+                        (name rem)
+                        (arg
+                          (name m))
+                        (arg
+                          (number 2))))
                     (arg
                       (call
                         (self_fn)
-                        (arg
-                          (name m))))))))))))))
+                        (arg n
+                          (call
+                            (name half)
+                            (arg
+                              (name m))))
+                        (arg fuel
+                          (call
+                            (path
+                              (name fuel)
+                              below)
+                            (arg
+                              (hole))))))))))))))))
+(def (pub) positive_of_nat
+  (function
+    (binder n
+      (type
+        (name Nat)))
+    (result
+      (name Positive))
+    (body
+      (block
+        (tail
+          (call
+            (name bits_of_nat)
+            (arg n
+              (name n))))))))
 (def (pub) positive_of_int
   (function
     (binder x
@@ -4343,9 +4419,12 @@
               (block
                 (tail
                   (name h))))))))))
-(def succ_not_one
+(def low_bit_not_one
   (function
-    (binder p
+    (binder r
+      (type
+        (name Nat)))
+    (binder rest
       (type
         (name Positive)))
     (binder same
@@ -4358,33 +4437,26 @@
               One))
           (arg
             (call
-              (name positive_succ)
+              (name low_bit)
               (arg
-                (name p)))))))
+                (name r))
+              (arg
+                (name rest)))))))
     (result
       (name Empty))
     (body
       (block
         (tail
           (match
-            (name p)
+            (name r)
             (branch
-              (ctor One)
+              (ctor Zero)
               (block
                 (tail
                   (match
                     (name same)))))
             (branch
-              (ctor Even
-                (fields
-                  (field_pat
-                    (wildcard))))
-              (block
-                (tail
-                  (match
-                    (name same)))))
-            (branch
-              (ctor Odd
+              (ctor Succ
                 (fields
                   (field_pat
                     (wildcard))))
@@ -4392,12 +4464,18 @@
                 (tail
                   (match
                     (name same)))))))))))
-(def succ_inj
+(def low_bit_rest
   (function
-    (binder a
+    (binder r
+      (type
+        (name Nat)))
+    (binder s
+      (type
+        (name Nat)))
+    (binder p
       (type
         (name Positive)))
-    (binder b
+    (binder q
       (type
         (name Positive)))
     (binder same
@@ -4406,14 +4484,246 @@
           (name Eq)
           (arg
             (call
-              (name positive_succ)
+              (name low_bit)
               (arg
-                (name a))))
+                (name r))
+              (arg
+                (name p))))
           (arg
             (call
-              (name positive_succ)
+              (name low_bit)
               (arg
-                (name b)))))))
+                (name s))
+              (arg
+                (name q)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name p))
+        (arg
+          (name q))))
+    (body
+      (block
+        (tail
+          (match
+            (name r)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (match
+                    (name s)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (call
+                            (name cong)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name k))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (name positive_half)
+                                        (arg
+                                          (name k))))))))
+                            (arg
+                              (name same))))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (match
+                            (name same)))))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (match
+                    (name s)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (match
+                            (name same)))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (call
+                            (name cong)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name k))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (name positive_half)
+                                        (arg
+                                          (name k))))))))
+                            (arg
+                              (name same))))))))))))))))
+(def low_bit_same
+  (function
+    (binder r
+      (type
+        (name Nat)))
+    (binder s
+      (type
+        (name Nat)))
+    (binder p
+      (type
+        (name Positive)))
+    (binder q
+      (type
+        (name Positive)))
+    (binder r_bit
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name r))
+          (arg
+            (number 2)))))
+    (binder s_bit
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name s))
+          (arg
+            (number 2)))))
+    (binder same
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name low_bit)
+              (arg
+                (name r))
+              (arg
+                (name p))))
+          (arg
+            (call
+              (name low_bit)
+              (arg
+                (name s))
+              (arg
+                (name q)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name r))
+        (arg
+          (name s))))
+    (body
+      (block
+        (tail
+          (match
+            (name r)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (match
+                    (name s)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (ctor Refl))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (match
+                            (name same)))))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (match
+                    (name s)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (match
+                            (name same)))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (hole))))))))))))))
+(def bits_inj
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder fa
+      (type
+        (call
+          (name Acc)
+          (arg
+            (name Lt))
+          (arg
+            (name a)))))
+    (binder fb
+      (type
+        (call
+          (name Acc)
+          (arg
+            (name Lt))
+          (arg
+            (name b)))))
+    (binder same
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name bits_of_nat)
+              (arg n
+                (name a))
+              (arg fuel
+                (name fa))))
+          (arg
+            (call
+              (name bits_of_nat)
+              (arg n
+                (name b))
+              (arg fuel
+                (name fb)))))))
     (result
       (call
         (name Eq)
@@ -4427,227 +4737,151 @@
           (match
             (name a)
             (branch
-              (ctor One)
+              (ctor Zero)
               (block
                 (tail
                   (match
                     (name b)
                     (branch
-                      (ctor One)
+                      (ctor Zero)
                       (block
                         (tail
                           (ctor Refl))))
                     (branch
-                      (ctor Even
-                        (fields
-                          (field_pat
-                            (wildcard))))
-                      (block
-                        (tail
-                          (match
-                            (name same)))))
-                    (branch
-                      (ctor Odd
+                      (ctor Succ
                         (fields
                           (field_pat
                             (name k))))
                       (block
-                        (let
-                          (name inner)
-                          (type
-                            (call
-                              (name Eq)
-                              (arg
-                                (path
-                                  (name Positive)
-                                  One))
-                              (arg
-                                (call
-                                  (name positive_succ)
-                                  (arg
-                                    (name k))))))
-                          (call
-                            (name cong)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name p))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (name positive_half)
-                                        (arg
-                                          (name p))))))))
-                            (arg
-                              (name same))))
                         (tail
                           (match
                             (call
-                              (name succ_not_one)
+                              (name low_bit_not_one)
                               (arg
-                                (name k))
+                                (call
+                                  (name rem)
+                                  (arg
+                                    (name k))
+                                  (arg
+                                    (number 2))))
                               (arg
-                                (name inner)))))))))))
+                                (hole))
+                              (arg
+                                (name same)))))))))))
             (branch
-              (ctor Even
+              (ctor Succ
                 (fields
                   (field_pat
-                    (name h))))
+                    (name m))))
               (block
                 (tail
                   (match
                     (name b)
                     (branch
-                      (ctor One)
+                      (ctor Zero)
                       (block
                         (tail
                           (match
-                            (name same)))))
+                            (call
+                              (name low_bit_not_one)
+                              (arg
+                                (call
+                                  (name rem)
+                                  (arg
+                                    (name m))
+                                  (arg
+                                    (number 2))))
+                              (arg
+                                (hole))
+                              (arg
+                                (call
+                                  (name sym)
+                                  (arg
+                                    (name same)))))))))
                     (branch
-                      (ctor Even
+                      (ctor Succ
                         (fields
                           (field_pat
                             (name k))))
                       (block
                         (let
-                          (name inner)
-                          (type
-                            (call
-                              (name Eq)
-                              (arg
-                                (name h))
-                              (arg
-                                (name k))))
+                          (name rest)
                           (call
-                            (name cong)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name p))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (name positive_half)
-                                        (arg
-                                          (name p))))))))
-                            (arg
-                              (name same))))
-                        (tail
-                          (hole))))
-                    (branch
-                      (ctor Odd
-                        (fields
-                          (field_pat
-                            (wildcard))))
-                      (block
-                        (tail
-                          (match
-                            (name same)))))))))
-            (branch
-              (ctor Odd
-                (fields
-                  (field_pat
-                    (name h))))
-              (block
-                (tail
-                  (match
-                    (name b)
-                    (branch
-                      (ctor One)
-                      (block
-                        (let
-                          (name inner)
-                          (type
-                            (call
-                              (name Eq)
-                              (arg
-                                (path
-                                  (name Positive)
-                                  One))
-                              (arg
-                                (call
-                                  (name positive_succ)
-                                  (arg
-                                    (name h))))))
-                          (call
-                            (name cong)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name p))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (name positive_half)
-                                        (arg
-                                          (name p))))))))
+                            (name low_bit_rest)
                             (arg
                               (call
-                                (name sym)
+                                (name rem)
                                 (arg
-                                  (name same))))))
-                        (tail
-                          (match
-                            (call
-                              (name succ_not_one)
-                              (arg
-                                (name h))
-                              (arg
-                                (name inner)))))))
-                    (branch
-                      (ctor Even
-                        (fields
-                          (field_pat
-                            (wildcard))))
-                      (block
-                        (tail
-                          (match
-                            (name same)))))
-                    (branch
-                      (ctor Odd
-                        (fields
-                          (field_pat
-                            (name k))))
-                      (block
-                        (let
-                          (name inner)
-                          (type
-                            (call
-                              (name Eq)
-                              (arg
-                                (call
-                                  (name positive_succ)
-                                  (arg
-                                    (name h))))
-                              (arg
-                                (call
-                                  (name positive_succ)
-                                  (arg
-                                    (name k))))))
-                          (call
-                            (name cong)
+                                  (name m))
+                                (arg
+                                  (number 2))))
                             (arg
-                              (lambda
-                                (field_pat
-                                  (name p))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (name positive_half)
-                                        (arg
-                                          (name p))))))))
+                              (call
+                                (name rem)
+                                (arg
+                                  (name k))
+                                (arg
+                                  (number 2))))
                             (arg
                               (name same))))
                         (let
-                          (name below)
+                          (name bit)
+                          (call
+                            (name low_bit_same)
+                            (arg
+                              (hole))
+                            (arg
+                              (hole))
+                            (arg
+                              (hole))
+                            (arg
+                              (hole))
+                            (arg
+                              (name same))
+                            (arg r
+                              (call
+                                (name rem)
+                                (arg
+                                  (name m))
+                                (arg
+                                  (number 2))))
+                            (arg s
+                              (call
+                                (name rem)
+                                (arg
+                                  (name k))
+                                (arg
+                                  (number 2))))))
+                        (let
+                          (name halves)
                           (call
                             (self_fn)
                             (arg
-                              (name inner))))
+                              (call
+                                (path
+                                  (name fa)
+                                  below)
+                                (arg
+                                  (hole))))
+                            (arg
+                              (call
+                                (path
+                                  (name fb)
+                                  below)
+                                (arg
+                                  (hole))))
+                            (arg
+                              (name rest))
+                            (arg a
+                              (call
+                                (name half)
+                                (arg
+                                  (name m))))
+                            (arg b
+                              (call
+                                (name half)
+                                (arg
+                                  (name k))))))
                         (tail
                           (hole))))))))))))))
 (def (pub) nat_inj_positive
@@ -4682,99 +4916,20 @@
     (body
       (block
         (tail
-          (match
-            (name a)
-            (branch
-              (ctor Zero)
-              (block
-                (tail
-                  (match
-                    (name b)
-                    (branch
-                      (ctor Zero)
-                      (block
-                        (tail
-                          (ctor Refl))))
-                    (branch
-                      (ctor Succ
-                        (fields
-                          (field_pat
-                            (name m))))
-                      (block
-                        (tail
-                          (match
-                            (call
-                              (name succ_not_one)
-                              (arg
-                                (call
-                                  (name positive_of_nat)
-                                  (arg
-                                    (name m))))
-                              (arg
-                                (name same)))))))))))
-            (branch
-              (ctor Succ
-                (fields
-                  (field_pat
-                    (name m))))
-              (block
-                (tail
-                  (match
-                    (name b)
-                    (branch
-                      (ctor Zero)
-                      (block
-                        (tail
-                          (match
-                            (call
-                              (name succ_not_one)
-                              (arg
-                                (call
-                                  (name positive_of_nat)
-                                  (arg
-                                    (name m))))
-                              (arg
-                                (call
-                                  (name sym)
-                                  (arg
-                                    (name same)))))))))
-                    (branch
-                      (ctor Succ
-                        (fields
-                          (field_pat
-                            (name k))))
-                      (block
-                        (let
-                          (name inner)
-                          (type
-                            (call
-                              (name Eq)
-                              (arg
-                                (call
-                                  (name positive_of_nat)
-                                  (arg
-                                    (name m))))
-                              (arg
-                                (call
-                                  (name positive_of_nat)
-                                  (arg
-                                    (name k))))))
-                          (call
-                            (name succ_inj)
-                            (arg
-                              (name same))))
-                        (let
-                          (name below)
-                          (call
-                            (self_fn)
-                            (arg
-                              (name inner))
-                            (arg a
-                              (name m))
-                            (arg b
-                              (name k))))
-                        (tail
-                          (hole))))))))))))))
+          (call
+            (name bits_inj)
+            (arg
+              (call
+                (name wf_nat)
+                (arg n
+                  (name a))))
+            (arg
+              (call
+                (name wf_nat)
+                (arg n
+                  (name b))))
+            (arg
+              (name same))))))))
 (def int_inj_positive
   (function
     (binder x

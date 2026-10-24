@@ -70,6 +70,12 @@ agreed = function (capacity: Nat, x: u64, y: u64, admitted: Admits(Table, slots(
 setting_twice erased : function (value: u64) -> Eq(Table, table_join(setting(value), setting(value)), setting(value))
 roles setting_twice(value positional)
 setting_twice = function (value: u64) { { known: 0 Eq(Agreed(u64), agreed_join(u64, same, Known(u64, value), Known(u64, value)), Known(u64, value)) = agreed_twice(u64, same, Known(u64, value)); cong(Agreed(u64), Table, function (x: Agreed(u64)) { Table(Nothing(u64, Variable(u64)), x); }, pick(u64, value, value, same(value, value)), Known(u64, value), agreed_twice(u64, same, Known(u64, value))); }; }
+far erased : VariableMap(u64, u64)
+far = map_singleton(u64, Variable(u64), keys, 1099511627781, Held(u64, 30))
+far_here erased : Eq(Option(Variable(u64)), map_lookup(u64, Variable(u64), keys, far, 1099511627781), Some(Variable(u64), Held(u64, 30)))
+far_here = Refl(Option(Variable(u64)), map_lookup(u64, Variable(u64), keys, far, 1099511627781))
+far_next erased : Eq(Option(Variable(u64)), map_lookup(u64, Variable(u64), keys, far, 1099511627782), None(Variable(u64)))
+far_next = Refl(Option(Variable(u64)), map_lookup(u64, Variable(u64), keys, far, 1099511627782))
 start_owners erased : VariableMap(u64, u64)
 start_owners = map_singleton(u64, Variable(u64), keys, 2, Held(u64, 30))
 fresh erased : function (slot: u64) -> Fine(4, slot, map_lookup(u64, Variable(u64), keys, start_owners, slot))

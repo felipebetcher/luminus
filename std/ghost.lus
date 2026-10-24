@@ -768,7 +768,7 @@ pub Key = 0 type (K: Type) {
     ),
 };
 
-// n + 1, and the number of n + 1 for each Nat n.
+// n + 1.
 pub positive_succ = function (p: Positive) -> Positive {
     match p {
         .One { .Even(.One) }
@@ -777,11 +777,27 @@ pub positive_succ = function (p: Positive) -> Positive {
     }
 };
 
-pub positive_of_nat = function (n: Nat) -> Positive {
+// A low bit before `rest`: 0 where `r` is 0, and 1 otherwise.
+low_bit = function (r: Nat, rest: Positive) -> Positive {
+    match r {
+        .Zero { .Even(rest) }
+        .Succ(_) { .Odd(rest) }
+    }
+};
+
+// n + 1 in binary, one bit at each step: m + 2 is 2 * (half(m) + 1) + rem(m,
+// 2). So the key of n has as many steps as n has bits, and a lookup at a
+// closed key computes in the checker. The fuel is written, and only passed on.
+bits_of_nat = function (n: Nat, fuel: Acc(Lt, n) = wf_nat()) -> Positive {
     match n {
         .Zero { .One }
-        .Succ(m) { positive_succ(self(m)) }
+        .Succ(m) { low_bit(rem(m, 2), self(n = half(m), fuel = fuel.below(_))) }
     }
+};
+
+// The number of n + 1 for each Nat n.
+pub positive_of_nat = function (n: Nat) -> Positive {
+    bits_of_nat(n = n)
 };
 
 // An Int at least zero in the even numbers, one below zero in the odd ones.
@@ -801,63 +817,86 @@ positive_half = function (p: Positive) -> Positive {
     }
 };
 
-// n + 1 is never 1, and two numbers with one successor are one.
-succ_not_one = function (p: Positive, same: Eq(Positive.One, positive_succ(p))) -> Empty {
-    match p {
-        .One { match same { } }
-        .Even(_) { match same { } }
-        .Odd(_) { match same { } }
+// Two keys of numbers are one only where the numbers are: the low bits are
+// one, and so are the bits after them.
+low_bit_not_one = function (r: Nat, rest: Positive, same: Eq(Positive.One, low_bit(r, rest))) -> Empty {
+    match r {
+        .Zero { match same { } }
+        .Succ(_) { match same { } }
     }
 };
 
-succ_inj = function (
-    a: Positive,
-    b: Positive,
-    same: Eq(positive_succ(a), positive_succ(b)),
+low_bit_rest = function (
+    r: Nat,
+    s: Nat,
+    p: Positive,
+    q: Positive,
+    same: Eq(low_bit(r, p), low_bit(s, q)),
+) -> Eq(p, q) {
+    match r {
+        .Zero {
+            match s {
+                .Zero { cong(function (k) { positive_half(k) }, same) }
+                .Succ(_) { match same { } }
+            }
+        }
+        .Succ(_) {
+            match s {
+                .Zero { match same { } }
+                .Succ(_) { cong(function (k) { positive_half(k) }, same) }
+            }
+        }
+    }
+};
+
+low_bit_same = function (
+    r: Nat,
+    s: Nat,
+    p: Positive,
+    q: Positive,
+    r_bit: Lt(r, 2),
+    s_bit: Lt(s, 2),
+    same: Eq(low_bit(r, p), low_bit(s, q)),
+) -> Eq(r, s) {
+    match r {
+        .Zero {
+            match s {
+                .Zero { .Refl }
+                .Succ(_) { match same { } }
+            }
+        }
+        .Succ(_) {
+            match s {
+                .Zero { match same { } }
+                .Succ(_) { _ }
+            }
+        }
+    }
+};
+
+// By recursion on the first fuel: m and k with the same half and the same
+// remainder by 2 are one.
+bits_inj = function (
+    a: Nat,
+    b: Nat,
+    fa: Acc(Lt, a),
+    fb: Acc(Lt, b),
+    same: Eq(bits_of_nat(n = a, fuel = fa), bits_of_nat(n = b, fuel = fb)),
 ) -> Eq(a, b) {
     match a {
-        .One {
+        .Zero {
             match b {
-                .One { .Refl }
-                .Even(_) { match same { } }
-                .Odd(k) {
-                    inner: Eq(Positive.One, positive_succ(k)) = cong(
-                        function (p) { positive_half(p) },
-                        same,
-                    );
-                    match succ_not_one(k, inner) { }
-                }
+                .Zero { .Refl }
+                .Succ(k) { match low_bit_not_one(rem(k, 2), _, same) { } }
             }
         }
-        .Even(h) {
+        .Succ(m) {
             match b {
-                .One { match same { } }
-                .Even(k) {
-                    inner: Eq(h, k) = cong(
-                        function (p) { positive_half(p) },
-                        same,
-                    );
-                    _
-                }
-                .Odd(_) { match same { } }
-            }
-        }
-        .Odd(h) {
-            match b {
-                .One {
-                    inner: Eq(Positive.One, positive_succ(h)) = cong(
-                        function (p) { positive_half(p) },
-                        sym(same),
-                    );
-                    match succ_not_one(h, inner) { }
-                }
-                .Even(_) { match same { } }
-                .Odd(k) {
-                    inner: Eq(positive_succ(h), positive_succ(k)) = cong(
-                        function (p) { positive_half(p) },
-                        same,
-                    );
-                    below = self(inner);
+                .Zero { match low_bit_not_one(rem(m, 2), _, sym(same)) { } }
+                .Succ(k) {
+                    rest = low_bit_rest(rem(m, 2), rem(k, 2), same);
+                    bit = low_bit_same(_, _, _, _, same, r = rem(m, 2), s = rem(k, 2));
+                    halves = self(fa.below(_), fb.below(_), rest, a = half(m), b = half(k));
                     _
                 }
             }
@@ -870,24 +909,7 @@ pub nat_inj_positive = function (
     b: Nat,
     same: Eq(positive_of_nat(a), positive_of_nat(b)),
 ) -> Eq(a, b) {
-    match a {
-        .Zero {
-            match b {
-                .Zero { .Refl }
-                .Succ(m) { match succ_not_one(positive_of_nat(m), same) { } }
-            }
-        }
-        .Succ(m) {
-            match b {
-                .Zero { match succ_not_one(positive_of_nat(m), sym(same)) { } }
-                .Succ(k) {
-                    inner: Eq(positive_of_nat(m), positive_of_nat(k)) = succ_inj(same);
-                    below = self(inner, a = m, b = k);
-                    _
-                }
-            }
-        }
-    }
+    bits_inj(wf_nat(n = a), wf_nat(n = b), same)
 };
 
 int_inj_positive = function (

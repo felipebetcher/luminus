@@ -8080,6 +8080,8 @@ pub Key = 0 type (K: Type) {
   to one place are one key. `K` is in the type of a map and nowhere in its
   value. `positive_key`, `nat_key` and `integer_key(sign, width)` are the
   keys of `Positive`, of `Nat` and of the machine integers, by their value.
+  `positive_of_nat(n)` is n + 1 in binary, a bit at each step, so a lookup
+  at a closed key computes in as many steps as the key has bits.
   A `Ref` is no key: two addresses of two allocations may have one number
   (section 2.10). Its number, `address(at)`, is a `u64`, and a key of
   `integer_key`.
