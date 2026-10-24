@@ -9547,7 +9547,9 @@ definition and every tracked function. After that:
   named on the command line of `lus build` or `lus run`, the one that holds
   `main`. A `pub` definition of it that runs is a symbol, unless it has a
   `Type` binder or a key: then it has no one C type and is not a symbol. Its
-  C prototype is read as that of a declared symbol is (below). A `pub`
+  C prototype is read as that of a declared symbol is (below). One that
+  takes or gives an array by value or a code address has no C prototype,
+  and is not a symbol either. A `pub`
   definition that is not a function, a constant, is no data symbol: a
   mention of it is its value form;
 - a declared function that runs and is mentioned in the program is one of
@@ -9604,7 +9606,11 @@ definition and every tracked function. After that:
     way: C has none, and a parameter written `T a[n]` is a `T *`. A binder
     in the program or a result of type `Array(T, n)` is an error
     (LUS6010): the program passes the address, or the array in a record,
-    which crosses as a C struct. Tokens and erased
+    which crosses as a C struct. A code address crosses in no way either:
+    the function it names has the convention of the program, not C's, so
+    C could not call it. A binder in the program or a result whose type
+    holds a function that runs, on its own or in a field, is an error
+    (LUS6011). Tokens and erased
     binders are absent. So `extern fill: function (n: u64, buffer:
     Ref(Array(u64, nat(n))), old: 0 Array(u64, nat(n)), access:
     Access(buffer, old), value: u64) -> (access: Access(buffer, [value;
@@ -9959,6 +9965,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6008 | an instance erases a binder the generic body reads or matches on | The definition, the argument and the binder: "give `T` the class `*` or `1`, or match on a type with a tag". |
 | LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `* Type` or `1 Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `0 Type`, held behind a `Ref` (section 2.2). Every run reports it, whether or not the program holds a value of the type. |
 | LUS6010 | an array crosses to C by value | The call and the `extern`: "pass its address, a `Ref(Array(..))`, or put the array in a record". |
+| LUS6011 | a code address crosses to C | The call and the `extern`: "C calls with its own convention, and a function of the program has another". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | retired | Was "this compiler cannot check this yet". The compiler checks every form of the language. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |

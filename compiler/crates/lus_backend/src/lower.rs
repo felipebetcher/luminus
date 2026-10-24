@@ -250,6 +250,15 @@ pub enum LowerError {
         /// The extern.
         declared: GlobalId,
     },
+    /// LUS6011: an argument or the result of an `extern` symbol holds a code
+    /// address, on its own or in a field. The function it names has the
+    /// convention of the program, which C does not call (`lang.md` 5).
+    CodeToC {
+        /// The call.
+        origin: Origin,
+        /// The extern.
+        declared: GlobalId,
+    },
     /// LUS6005: `main` has another type than its own (`lang.md` 4.2).
     WrongMain {
         /// Where `main` is defined.
