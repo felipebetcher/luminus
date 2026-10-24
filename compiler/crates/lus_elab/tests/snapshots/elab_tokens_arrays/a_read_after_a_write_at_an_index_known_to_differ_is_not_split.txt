@@ -1,0 +1,8 @@
+error[LUS4005]: a read of a cell that is not full: `a[..]` is not known to be full: its content `content_at(cells, nat(j))` is stuck on `cells`, which no step of the contents reads
+ --> main.lus:8:12
+  |
+8 |     back = a[j];
+  |            ^^^^
+  = path: a[..]
+  = stuck_on: cells
+  = content: content_at(cells, nat(j))

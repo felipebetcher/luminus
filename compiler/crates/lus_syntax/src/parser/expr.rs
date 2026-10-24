@@ -118,6 +118,10 @@ impl Parser<'_> {
     /// as `least`, and builds the tree left to right.
     fn operators(&mut self, least: u8) -> Parsed<ExprId> {
         self.nested(|parser| {
+            // An operator stands from the first token of its left operand to
+            // the last of its right one, the braces of a grouped operand
+            // included.
+            let start = parser.here();
             let mut lhs = parser.prefixed(None)?;
             // `<` and `==` have no associativity, so a second one in the same
             // loop is an error and not a nested tree.
@@ -134,10 +138,7 @@ impl Parser<'_> {
                 parser.chain_step(&mut steps)?;
                 parser.bump();
                 let rhs = parser.operators(right)?;
-                let span = parser
-                    .builder
-                    .expr_span(lhs)
-                    .join(parser.builder.expr_span(rhs));
+                let span = start.join(parser.last_span());
                 lhs = parser.builder.add_expr(Expr::Binary { op, lhs, rhs }, span);
                 compared = compares(op);
             }

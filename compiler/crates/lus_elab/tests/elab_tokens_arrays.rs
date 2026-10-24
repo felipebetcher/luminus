@@ -108,7 +108,8 @@ fn a_read_on_the_left_of_an_append_is_the_item_of_the_list() {
 
 /// A read at an index that nothing puts below the length of the items is
 /// refused (`lang.md` 2.10): no step says which side of the `append` the
-/// cell is on, so the cell is not known to be full.
+/// cell is on, so the cell is not known to be full. The error names the
+/// condition of the step, not the items the `append` is stuck on.
 #[test]
 fn a_read_at_an_index_not_known_below_the_length_is_refused() {
     let out = fails(
@@ -123,6 +124,11 @@ fn a_read_at_an_index_not_known_below_the_length_is_refused() {
          };\n",
     );
     assert!(out.text.contains("`values[..]`"), "{}", out.text);
+    assert!(
+        out.text.contains("`Lt(nat(i), length(items))`"),
+        "{}",
+        out.text
+    );
 }
 
 /// A read past the items, where the cells are `.Uninit`, is LUS4005
@@ -508,6 +514,27 @@ fn a_read_of_an_empty_cell_at_an_index_is_refused() {
     assert!(out.text.contains("`buf[..]`"), "{}", out.text);
 }
 
+/// A read at an index of an array nothing is known of is LUS4005
+/// (`lang.md` 3.1): `content_at(cells, nat(j))` is stuck on `cells`, and
+/// a hypothesis `Full` of it is not a step. The error names what the
+/// content is stuck on, and no case of `cells`: its `.Nil` is one that
+/// `Lt(nat(j), n)` excludes.
+#[test]
+fn a_read_of_a_cell_stuck_on_its_array_names_the_array_and_no_case() {
+    let out = fails(
+        "a_read_of_a_cell_stuck_on_its_array_names_the_array_and_no_case",
+        "LUS4005",
+        "pub look = function (n: Nat, at: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(at, cells),\n\
+         \x20                    j: u64, inside: Lt(nat(j), n), full: Full(content_at(cells, nat(j))))\n\
+         \x20   -> (got: u64, access: Access(at, _)) {\n\
+         \x20   back = at[j];\n\
+         \x20   (got = back)\n\
+         };\n",
+    );
+    assert!(out.text.contains("is stuck on `cells`"), "{}", out.text);
+    assert!(!out.text.contains(".Nil"), "{}", out.text);
+}
+
 /// Two ranges of one array that start at numbers the arithmetic of 3.1
 /// decides the same are one address (`lang.md` 3.2): nothing depends on
 /// where a range starts, so congruence is taken there. The count of a range
@@ -617,6 +644,26 @@ fn a_read_whose_side_of_a_split_is_not_full_shows_that_side() {
     );
 }
 
+/// A hypothesis `Not(Eq(i, j))` decides that the index written is not the
+/// one read (`lang.md` 3.1), so the read is not split: the cell read is the
+/// one of `cells`, which nothing says is full (LUS4005), and no side of a
+/// split is named.
+#[test]
+fn a_read_after_a_write_at_an_index_known_to_differ_is_not_split() {
+    let out = fails(
+        "a_read_after_a_write_at_an_index_known_to_differ_is_not_split",
+        "LUS4005",
+        "pub store = function (n: Nat, a: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(a, cells),\n\
+         \x20                     i: u64, in_i: Lt(nat(i), n), j: u64, in_j: Lt(nat(j), n), apart: Not(Eq(i, j)))\n\
+         \x20   -> (got: u64, access: Access(a, _)) {\n\
+         \x20   mut a[i] = 0;\n\
+         \x20   back = a[j];\n\
+         \x20   (got = back)\n\
+         };\n",
+    );
+    assert!(!out.text.contains("LUS4008"), "{}", out.text);
+}
+
 /// The address of an element of a local array, then a read through it
 /// (`lang.md` 2.10): the access to the array is cut around the cell, the
 /// read is answered by the access to the cell, and the array is mended at
@@ -701,4 +748,53 @@ fn a_read_at_a_field_equal_to_the_index_written_reads_what_was_written() {
         &[],
     );
     assert!(out.dump.contains("content_at_update_same("), "{}", out.dump);
+}
+
+/// The address of a cell of an array that is a field of a record is one
+/// path (`lang.md` 2.10): a read through it cuts the access to the record by
+/// that field, then the access to the field by cell (4.6). The record asked
+/// whole after it mends the cells of the field first, then the record.
+#[test]
+fn the_address_of_a_cell_of_an_array_field_is_cut_from_its_record() {
+    passes(
+        "the_address_of_a_cell_of_an_array_field_is_cut_from_its_record",
+        "pub Pair = * type { pub Pair(first: u64, rest: Array(u64, 3)) };\n\
+         pub third = function (p: Ref(Pair), v: Pair, access: Access(p, .Init(v)))\n\
+         \x20   -> (got: u64, access: Access(p, .Init(v))) {\n\
+         \x20   at = p.rest[2].ref;\n\
+         \x20   (got = at.deref)\n\
+         };\n",
+        &[],
+    );
+}
+
+/// A cell of a top-level constant is read in place through its `Frozen`
+/// at any index (`lang.md` 2.15): in an array of arrays at an index that
+/// runs, the address of the inner array is the one `index` gives, which an
+/// equation says is a cell of the outer one, so the access the `Frozen`
+/// gives is cut there.
+#[test]
+fn a_cell_of_a_constant_array_of_arrays_is_read_at_an_index_that_runs() {
+    passes(
+        "a_cell_of_a_constant_array_of_arrays_is_read_at_an_index_that_runs",
+        "grid: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];\n\
+         pub second = function (i: u64, inside: Lt(nat(i), 2)) -> u64 { grid[i][1] };\n",
+        &[],
+    );
+}
+
+/// The address of a cell of an array that is a field of a top-level
+/// constant is read through the `Frozen` of the constant (`lang.md` 2.15):
+/// the access it gives is cut by field and by cell, and mended back before
+/// it is frozen again.
+#[test]
+fn the_address_of_a_cell_of_an_array_field_of_a_constant_is_read() {
+    passes(
+        "the_address_of_a_cell_of_an_array_field_of_a_constant_is_read",
+        "pub Pair = * type { pub Pair(first: u64, rest: Array(u64, 3)) };\n\
+         pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);\n\
+         pub last = function () -> u64 { at = pair.rest[2].ref; at.deref };\n\
+         pub nth = function (j: u64, inside: Lt(nat(j), 3)) -> u64 { at = pair.rest[j].ref; at.deref };\n",
+        &[],
+    );
 }

@@ -1354,6 +1354,21 @@ call never writes those parameters: `.Hold(value = x)` takes them from the
 type its place asks for, as it takes any parameter (section 2.3). Nothing of
 this runs: a former is erased.
 
+A hole in such a `type` is decided at the end of the `type`, with the
+hypotheses in scope there (section 3.1, "When"). Each local that its solution
+reads is a parameter too, after the names the text mentions, in the order of
+the scope, with each name its type mentions. In
+
+```lus
+f = function (k: u64, small: Lt(nat(k), 10)) -> Type {
+    Holder = type { Hold(cells: Array(u64, nat(add_exact(a = k, b = 1).sum))) };
+    Holder
+};
+```
+
+the proof that `add_exact` leaves out is decided from `small`, so the former
+is over `k` and `small`. A hole that fails there is the error of that hole.
+
 Each parameter is a *parameter* (the same variable in every constructor's
 result) or an *index* (varies). The parameters are a prefix: once one is an
 index, the ones after it are too. The classification is read off the text
@@ -1709,7 +1724,9 @@ constructor fits (`match e { }` with `e: Empty`).
 Unifying the indices goes equation by equation, left to right, with five
 rules. A variable against a term that does not mention it is solved, on
 either side. Two applications of one constructor give an equation for each
-pair of fields. Two different constructors do not unify. A variable against
+pair of fields, and so do two tuples of one tuple type. The field equations
+are solved left to right, so a field whose type depends on the fields before
+it is unified once they are. Two different constructors do not unify. A variable against
 a term that has it under a constructor does not unify. An equation between
 two terms that are already equal is dropped, which is the K rule. A closed
 `Nat` counts as `.Zero` or `.Succ`. A proof that 3.1 decided mentions what
@@ -1827,7 +1844,10 @@ later `match` on the same scrutinee reads it back. Where every branch left
 the cell full, the content is `.Init` of the `match` of the values they left,
 so the cell is known to be full after it. Where the scrutinee is
 not a variable, nothing after the `match` names it: the content is an erased
-field of the value of the branch, which the type of the access names. A
+field of the value of the branch, which the type of the access names. Where
+every branch left the cell full, that field is the value they left, and the
+content is `.Init` of it, so the cell is known to be full after the `match`
+here too. A
 content that names what only a branch has does not leave it: "give it in the
 value of the branch" (LUS4023). A local that the branches rebind has, after
 the `match`, the value they agree on, or the `match` of the scrutinee over
@@ -2518,7 +2538,11 @@ A path that ends in a cell is read where a value is expected, and written by
 `mut path = e;` (section 2.7). In an erased position a path goes through no
 `Ref`: the address says nothing of what its cell holds, and the content is
 named through the access, `held.len`. A path that only computes an address,
-`held.buf[index].ref`, stands there as any term does.
+`held.buf[index].ref`, stands there as any term does. Nothing runs there, so
+no `index` is called: the address of an element is `at_cell(at, nat(i))`, the
+name a cut gives the cell (section 4.6), and the bound that `x[i].ref` owes is
+decided there. `held.buf[index].ref` there is `at_cell(held.buf,
+nat(index))`.
 
 A field path on a module is section 2.9.
 
@@ -2982,7 +3006,8 @@ cell of `T` there may end above `2^64`, and the address of a field of it would
 be zero. The checker states the laws where it cuts an
 access (section 4.6), and 3.2 reads them where it compares two addresses.
 
-`x[i].ref` is `index(at = x.ref, i).cell`. An access to an array is cut at an
+`x[i].ref` is `index(at = x.ref, i).cell` where it runs, and `at_cell(x.ref,
+nat(i))` in an erased position (above). An access to an array is cut at an
 index into the accesses to two ranges, and the access to one cell of it is
 taken as an access to a cell, at `at_cell(at, i)`. The pieces are mended into
 the access they were cut from. The checker cuts and mends where a range or a
@@ -4523,11 +4548,9 @@ entry = table.ref;                      // the address of the table in static da
 ```
 
 `const e` still calls any function in the checker, once, where the program
-asks. A function with a `const` result is one that only the checker runs.
-A local function written with a `const` result is one too: each call of it
-runs in the checker, by the rules above, and its binding is no action,
-whatever its body does, since the body runs only there. A variable of the
-program that it captures stops the call there (LUS2029). A
+asks. A function with a `const` result is one that only the checker runs,
+and it is a definition at the top level or a declared function: a lambda or
+a local function with a `const` result is an error (LUS2018). A
 function whose result is a type is the checker's already (section 2.5), and its
 body may use the checker's memory the same way.
 
@@ -4909,7 +4932,11 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   `_` of a lemma bound one line before. That hole is decided then, where the
   goal needs it, when its expected type holds no unknown: it is decided under
   the hypotheses in scope where it stands, so the answer is the one it has
-  last. When it fails, the error is its own, at the `_`.
+  last. So is a hole of the program in an address the search compares, such
+  as the proof given to a call that a `match` in the address is on (section
+  4.6). When it fails, the error is its own, at the `_`. A hole in a `type`
+  written in a block is decided at the end of that `type`: what it reads is
+  a parameter of the former, which is closed (section 2.4).
 
 `Empty` has no atoms, so every hypothesis is set aside from it, and what is
 decided is that the hypotheses contradict each other. `absurd()` asks it
@@ -7030,13 +7057,25 @@ argument of the found binder, `nodes = .Cons` (section 2.3).
 **An address that is a `match`.** A request whose address is stuck on the
 scrutinee of a `match` is answered under each constructor of the scrutinee.
 So is a request whose address an equation in scope ties to such an address,
-and one that a token in scope at such an address would answer. The
-scrutinee is a local that nothing defined: a parameter, a field that a
-pattern bound, a field of a result taken apart. In each case the scrutinee
-is its constructor, as in a branch (section 2.6), and the search runs there
-as above: by conversion, then by 3.2 and 3.1. A token that a case proves at
-the address asked is cast to it. A case whose address is still stuck is
-answered under each constructor of the next scrutinee.
+and one that a token in scope at such an address would answer. In each case
+the scrutinee is its constructor, as in a branch (section 2.6), and the
+search runs there as above: by conversion, then by 3.2 and 3.1. A token that
+a case proves at the address asked is cast to it. A case whose address is
+still stuck is answered under each constructor of the next scrutinee.
+
+A scrutinee that is a local nothing defined, a parameter, a field that a
+pattern bound or a field of a result taken apart, is split on as it is. Any
+other scrutinee, a call or a name with a value, is first a binding with no
+name, as the scrutinee of a `match` the program writes is (section 2.6),
+and each case defines that binding. A case reads the address asked and the
+types of the tokens in scope with the binding where they name the
+scrutinee. A token whose type names the scrutinee is cast to its type read
+so, along the hypothesis of the branch, `Eq(e, .C(fields))`. An equation in
+scope that ties an address to a `match` on such a scrutinee names the
+scrutinee, and no case defines it, so the cases read the address it is tied
+to in its place: for the address asked, and the request asked again then
+finds the token by 3.2 along the equation; and for the address of a token
+in scope, which the token is cast to by 3.2 first.
 
 What the cases find is taken apart in front of the statement by a `match` on
 the scrutinee, written by the checker as a cut is. Each branch gives every
@@ -7047,13 +7086,15 @@ share with the `match` of the scrutinee at each argument that differs. So an
 address, a content or a part that differs by case is such a `match`, and 3.1
 reads it as an atom. A content that is `.Init` in every case is `.Init` of
 the `match` of the values, so the cell is known to be full. A later `match`
-on the same scrutinee reduces each of them. The request asked again finds
-the token there.
+on the same local reduces each of them. The request asked again finds the
+token there.
 
-The compiler does not take apart a `match` on anything else, a call or a
-name with a value, which a branch learns nothing of (LUS9001): the program
-writes the `match` around the statement. A request stuck on more than eight
-scrutinees is refused as a limit of the compiler, not of the language
+A scrutinee that names an unknown the statement has not solved where the
+request is asked is not taken apart (LUS9001). Nor is one that holds a
+function whose body binds a value and that no local in scope holds
+(LUS9001): a statement before that binds the call to a name is the way
+through. A request stuck on more than
+eight scrutinees is refused as a limit of the compiler, not of the language
 (LUS9006).
 
 ```
@@ -8053,7 +8094,9 @@ pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked T
   `variable_join` is its join, and `variable_assoc` and `variable_comm` are
   proved. A counter is a `Nat` whose join is `add`: `counter_assoc` and
   `counter_comm` are its laws, proved. The count of handles of `arc.lus` is
-  a `Law` of two fields, a variable and a counter.
+  a `Law` of two fields, a variable and a counter. These are the two kinds
+  of field the library has. Any other ghost state is an `Algebra` written
+  over the six externs.
 
 **Prophecies.** `prophecy.lus` declares a token for a value that the program
 has not read yet:

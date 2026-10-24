@@ -6,7 +6,9 @@ use lus_diag::span::Span;
 use crate::ast::{Expr, ExprId, Pat, Range, Stmt, StmtId};
 use crate::parser::cursor::Shape;
 use crate::parser::pat::PatPlace;
-use crate::parser::{A_STATEMENT, A_WRITE_TARGET, Bail, NO_LIST_PATTERN, Parsed, Parser, Place};
+use crate::parser::{
+    A_STATEMENT, A_WRITE_TARGET, Bail, NO_LIST_PATTERN, Parsed, Parser, Place, REF_IN_A_WRITE,
+};
 use crate::token::TokenKind;
 
 impl Parser<'_> {
@@ -269,6 +271,10 @@ impl Parser<'_> {
                     let end = self.bump().span;
                     let span = self.builder.expr_span(target).join(end);
                     target = self.builder.add_expr(Expr::Deref(target), span);
+                }
+                TokenKind::Dot if self.peek_ahead(1) == TokenKind::KwRef => {
+                    self.bump();
+                    return Err(self.syntax_message_here(REF_IN_A_WRITE));
                 }
                 TokenKind::Dot => {
                     self.chain_step(&mut steps)?;

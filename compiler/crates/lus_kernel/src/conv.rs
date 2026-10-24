@@ -945,17 +945,6 @@ mod tests {
     use lus_core::term::SortClass;
 
     #[test]
-    fn literals_convert_by_value() {
-        let program = Program::new();
-        let mut kernel = program.kernel();
-        let one = Value::new(ValueKind::Integer(IntegerType::U64, 1));
-        let also = Value::new(ValueKind::Integer(IntegerType::U64, 1));
-        let two = Value::new(ValueKind::Integer(IntegerType::U64, 2));
-        assert_eq!(conv(&mut kernel, Lvl(0), &one, &also), Ok(true));
-        assert_eq!(conv(&mut kernel, Lvl(0), &one, &two), Ok(false));
-    }
-
-    #[test]
     fn literals_of_an_integer_type_convert_by_type_and_bits() {
         use lus_core::integer::{IntegerType, Sign, Width};
         let program = Program::new();

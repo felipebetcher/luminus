@@ -1,0 +1,339 @@
+diff --git a/compiler/crates/lus_elab/src/holes.rs b/compiler/crates/lus_elab/src/holes.rs
+index 9a4439c6..6755bb12 100644
+--- a/compiler/crates/lus_elab/src/holes.rs
++++ b/compiler/crates/lus_elab/src/holes.rs
+@@ -301,10 +301,9 @@ pub struct Decide<'a> {
+     /// How many definitions of branches were in force before the hole being
+     /// decided put those of its site in force, while it is decided.
+     held_defs: Cell<Option<u32>>,
+-    /// For each hypothesis of the hole being decided that is kept with its
+-    /// local, how many binders stand at or below that local: its values name
+-    /// none past them.
+-    places: RefCell<BTreeMap<u64, usize>>,
++    /// For each hypothesis of the hole being decided that is kept, the
++    /// binders its values may name.
++    places: RefCell<BTreeMap<u64, Names>>,
+     /// The definitions the site of the hole being decided put in force, in
+     /// order: the binder each defines, its number, and the binders its value
+     /// names, or `None` where those could not be read.
+@@ -322,6 +321,14 @@ pub struct Decide<'a> {
+ /// the binders its value names, or `None` where those could not be read.
+ type DefNamed = (Lvl, u64, Option<BTreeSet<Lvl>>);
+ 
++/// The binders the values of a kept hypothesis may name: those below a
++/// place, for one kept with its local, or those its terms name, for one
++/// kept by its shape.
++enum Names {
++    Below(usize),
++    Named(BTreeSet<Lvl>),
++}
++
+ /// What the steps of the contents read of one hypothesis, added to `read`:
+ /// its type, or the sides of the equation it is.
+ fn read_of_a_fact(
+@@ -605,7 +612,7 @@ impl Decide<'_> {
+                 site.hypotheses
+                     .iter()
+                     .filter_map(|hypothesis| hypothesis.kept.as_ref())
+-                    .map(|kept| (kept.local, kept.places()))
++                    .map(|kept| (kept.local, Names::Below(kept.places())))
+                     .collect()
+             })
+             .unwrap_or_default(),
+@@ -624,7 +631,7 @@ impl Decide<'_> {
+             _ => Vec::new(),
+         };
+         let outer_named = self.defs_named.replace(named);
+-        let read = site.and_then(|site| self.read_under_defs(cx, site));
++        let read = site.and_then(|site| self.kept_site(cx, site));
+         let first = read.as_ref().or(site);
+         #[cfg(debug_assertions)]
+         let work = cx.work_left();
+@@ -651,14 +658,16 @@ impl Decide<'_> {
+     /// the source, every one of them counts.
+     fn defs_of(&self, cx: &Cx, local: u64) -> Option<Defs> {
+         let held = self.held_defs.get()?;
+-        let places = *self.places.borrow().get(&local)?;
++        let (places, mut read) = match self.places.borrow().get(&local)? {
++            Names::Below(places) => (*places, BTreeSet::new()),
++            Names::Named(named) => (0, named.clone()),
++        };
+         if held > 0 {
+             return Some(cx.defs_in_force().collect());
+         }
+         // A binder below the places is read, and so is every binder the
+         // definition of a read binder names, until no new one is read.
+         let named = self.defs_named.borrow();
+-        let mut read: BTreeSet<Lvl> = BTreeSet::new();
+         let mut every = false;
+         let mut taken = vec![false; named.len()];
+         loop {
+@@ -691,22 +700,35 @@ impl Decide<'_> {
+         )
+     }
+ 
+-    /// The site with the hypotheses kept with their locals read again under
+-    /// the definitions of branches in force, when some are: what was kept
+-    /// with a local was read under none, and a value read under a
+-    /// definition computes what it lets it compute (`lang.md` 2.6). Each is
+-    /// read once for the definitions it may read, and that reading is kept
+-    /// too. `None` where nothing is kept or no definition is in force.
+-    fn read_under_defs(&self, cx: &mut Cx, site: &HoleSite) -> Option<HoleSite> {
++    /// The site with every hypothesis it can give one kept, as the holes
++    /// before this one read it. A hypothesis kept with its local is read
++    /// again under the definitions of branches in force, when some are:
++    /// what was kept with a local was read under none, and a value read
++    /// under a definition computes what it lets it compute (`lang.md` 2.6).
++    /// One with no local, such as a field of a record, `held.self.len_ok`,
++    /// is told by its shape ([`Decide::by_shape`]). Each is read once for
++    /// the definitions it may read, and that reading is kept too. `None`
++    /// where nothing is kept, or where nothing would change.
++    fn kept_site(&self, cx: &mut Cx, site: &HoleSite) -> Option<HoleSite> {
+         let reads = self.kept(cx)?;
+-        if cx.def_count() == 0 {
++        let under = cx.def_count() > 0;
++        if !under
++            && site
++                .hypotheses
++                .iter()
++                .all(|hypothesis| hypothesis.kept.is_some())
++        {
+             return None;
+         }
+         let mut read = site.clone();
+         for hypothesis in &mut read.hypotheses {
+             let Some(kept) = hypothesis.kept.clone() else {
++                hypothesis.kept = self.by_shape(cx, reads, site.arity, hypothesis);
+                 continue;
+             };
++            if !under {
++                continue;
++            }
+             let Some(defs) = self.defs_of(cx, kept.local) else {
+                 hypothesis.kept = None;
+                 continue;
+@@ -731,6 +753,40 @@ impl Decide<'_> {
+         Some(read)
+     }
+ 
++    /// A hypothesis with no local, kept by the shape of its two terms under
++    /// the binders of the hole: two terms of one shape under as many binders
++    /// are one term, so two holes that read hypotheses of one shape read one
++    /// hypothesis ([`crate::reads::shape_of`]). Its values name the binders
++    /// its terms name, and it is read once for the definitions those may
++    /// read. `None` for a term whose shape is not read, or whose values do
++    /// not read.
++    fn by_shape(
++        &self,
++        cx: &mut Cx,
++        reads: &crate::reads::Reads,
++        arity: Lvl,
++        hypothesis: &crate::hypotheses::Hypothesis,
++    ) -> Option<Rc<crate::tokens::FactKept>> {
++        let shape = (
++            crate::reads::shape_of(cx, hypothesis.term)?,
++            crate::reads::shape_of(cx, hypothesis.ty)?,
++        );
++        let local = reads.shape_number(arity, shape);
++        let mut named = levels_named(cx, arity, hypothesis.term).ok()?;
++        named.extend(levels_named(cx, arity, hypothesis.ty).ok()?);
++        let places = named
++            .last()
++            .map_or(0, |level| (level.0 as usize).saturating_add(1));
++        self.places.borrow_mut().insert(local, Names::Named(named));
++        let defs = self.defs_of(cx, local)?;
++        if let Some(found) = reads.made_fact(local, &defs) {
++            return Some(found);
++        }
++        let value = value_of(cx, arity, hypothesis.term)?;
++        let ty = value_of(cx, arity, hypothesis.ty)?;
++        Some(reads.keep_made_fact(local, defs, (value, ty), places))
++    }
++
+     /// The key a fact whose reading may be kept is told by: its local, the
+     /// term of its proof and the definitions its reading may read. A fact
+     /// that is no hypothesis kept with its local has none.
+diff --git a/compiler/crates/lus_elab/src/reads.rs b/compiler/crates/lus_elab/src/reads.rs
+index ab0fe625..7e6038fa 100644
+--- a/compiler/crates/lus_elab/src/reads.rs
++++ b/compiler/crates/lus_elab/src/reads.rs
+@@ -110,8 +110,14 @@ pub struct Reads {
+     /// The closure of the first hypotheses of the last hole, for each of
+     /// its four readings ([`Slot`]).
+     closures: RefCell<[Option<ClosureRead>; 4]>,
++    /// The number each shape of a hypothesis with no local is told by: the
++    /// binders it stands under and the shapes of its proof and its type.
++    shapes: RefCell<BTreeMap<(Lvl, String, String), u64>>,
+ }
+ 
++/// The first number of a hypothesis told by its shape.
++const SHAPES: u64 = 1 << 62;
++
+ /// Which reading of the closure of 3.2 a hole makes of its hypotheses:
+ /// every equation at the binders of the goal, for a goal of 3.2, or the
+ /// equations at types that are no number at the binders of the hole, for
+@@ -318,6 +324,7 @@ impl Reads {
+         self.reading.replace(None);
+         self.solved.borrow_mut().clear();
+         self.closures.replace(Default::default());
++        self.shapes.borrow_mut().clear();
+     }
+ 
+     /// The kept closure of one reading, cut back to the hypotheses that
+@@ -410,6 +417,45 @@ impl Reads {
+         });
+     }
+ 
++    /// The number a hypothesis with no local is told by, from the shapes of
++    /// its two terms under `arity` binders: one shape, one number. The
++    /// numbers stand apart from those of the locals, which count up from
++    /// zero.
++    pub(crate) fn shape_number(&self, arity: Lvl, (term, ty): (String, String)) -> u64 {
++        let mut shapes = self.shapes.borrow_mut();
++        let next = SHAPES.saturating_add(u64::try_from(shapes.len()).unwrap_or(u64::MAX));
++        *shapes.entry((arity, term, ty)).or_insert(next)
++    }
++
++    /// The hypothesis of a shape read under these definitions of branches,
++    /// when it was.
++    pub(crate) fn made_fact(&self, local: u64, defs: &Defs) -> Option<Rc<FactKept>> {
++        let facts = self.facts.borrow();
++        let (_, at, read) = facts.get(&local)?.under.as_ref()?;
++        (at == defs).then(|| Rc::clone(read))
++    }
++
++    /// Keeps the hypothesis of a shape read under these definitions, as a
++    /// reading of the first one read of that shape, which its proof is kept
++    /// with.
++    pub(crate) fn keep_made_fact(
++        &self,
++        local: u64,
++        defs: Defs,
++        (value, ty): (Value, Value),
++        places: usize,
++    ) -> Rc<FactKept> {
++        let mut facts = self.facts.borrow_mut();
++        let slot = facts.entry(local).or_default();
++        let first = match &slot.under {
++            Some((first, _, _)) => Rc::clone(first),
++            None => Rc::new(FactKept::made(local, value.clone(), ty.clone(), places)),
++        };
++        let read = Rc::new(first.read_under(value, ty));
++        slot.under = Some((first, defs, Rc::clone(&read)));
++        read
++    }
++
+     /// The hypothesis kept with a local read again under these definitions
+     /// of branches, when it was.
+     pub(crate) fn fact_under(&self, kept: &Rc<FactKept>, defs: &Defs) -> Option<Rc<FactKept>> {
+@@ -458,6 +504,82 @@ impl Reads {
+     }
+ }
+ 
++/// The shape of a term, node by node, where it is made of calls, fields,
++/// tuples and leaves only: two terms of one shape under as many binders are
++/// one term, whatever ids they are stored under. `None` for a term with a
++/// binder or a part kept elsewhere in the store, which is not read here.
++pub(crate) fn shape_of(cx: &Cx, term: TermId) -> Option<String> {
++    use lus_core::term::Term;
++    use std::fmt::Write;
++    let store = cx.store();
++    let mut out = String::new();
++    let mut walk = vec![term];
++    while let Some(at) = walk.pop() {
++        let node = store.term(at)?;
++        let parts: Vec<TermId> = match node {
++            Term::Var(_)
++            | Term::Global(_)
++            | Term::TypeCon(_)
++            | Term::Ctor(_)
++            | Term::Meta(_)
++            | Term::Sort(..)
++            | Term::Integer(..) => {
++                let _ = write!(out, "{node:?};");
++                Vec::new()
++            }
++            Term::Nat(id) => {
++                let _ = write!(out, "Nat({:?});", store.nat(id)?);
++                Vec::new()
++            }
++            Term::Str(id) => {
++                let _ = write!(out, "Str({:?});", store.str_bytes(id)?);
++                Vec::new()
++            }
++            Term::App(head, args) => {
++                let args = store.terms(args);
++                let _ = write!(out, "App{};", args.len());
++                std::iter::once(head).chain(args.iter().copied()).collect()
++            }
++            Term::Tuple(ty, fields) => {
++                let fields = store.terms(fields);
++                let _ = write!(out, "Tuple{};", fields.len());
++                std::iter::once(ty).chain(fields.iter().copied()).collect()
++            }
++            Term::List(ty, items) => {
++                let items = store.terms(items);
++                let _ = write!(out, "List{};", items.len());
++                std::iter::once(ty).chain(items.iter().copied()).collect()
++            }
++            Term::Proj(base, number, _) => {
++                let _ = write!(out, "Proj{number};");
++                vec![base]
++            }
++            Term::Array(of, count) => {
++                out.push_str("Array;");
++                vec![of, count]
++            }
++            Term::Repeat(of, item, count) => {
++                out.push_str("Repeat;");
++                vec![of, item, count]
++            }
++            Term::Const(written, value) => {
++                out.push_str("Const;");
++                vec![written, value]
++            }
++            Term::Pi(..)
++            | Term::Lam(..)
++            | Term::Let(_)
++            | Term::TupleTy(..)
++            | Term::Match(_)
++            | Term::Fix(_)
++            | Term::Decided(_)
++            | Term::Form(_) => return None,
++        };
++        walk.extend(parts.into_iter().rev());
++    }
++    Some(out)
++}
++
+ /// A term written out whole, as the kernel reads it: its text, then, for
+ /// each decided hole in it in the order they are met, a digest of its goal,
+ /// the hypotheses it holds and its evidence, each read the same way. Two
+diff --git a/compiler/crates/lus_elab/src/tokens/scope.rs b/compiler/crates/lus_elab/src/tokens/scope.rs
+index 227a17ca..5afdafe4 100644
+--- a/compiler/crates/lus_elab/src/tokens/scope.rs
++++ b/compiler/crates/lus_elab/src/tokens/scope.rs
+@@ -133,6 +133,23 @@ impl FactKept {
+         }
+     }
+ 
++    /// A hypothesis kept by the shape of its terms and not with a local of
++    /// the scope: `local` is the number its shape is told by, and nothing
++    /// of the scope it was read in is checked when it is read again.
++    pub(crate) fn made(local: u64, value: Value, ty: Value, places: usize) -> FactKept {
++        FactKept {
++            local,
++            value,
++            ty,
++            places,
++            under: Under {
++                rests_on: None,
++                taken_back: 0,
++            },
++            read_from: None,
++        }
++    }
++
+     /// The hypothesis kept with the local: this one, or the one it reads
+     /// again. Its proof is the same term under any definitions.
+     pub(crate) fn kept_with_the_local(self: &Rc<Self>) -> &Rc<FactKept> {

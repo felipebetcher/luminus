@@ -46,7 +46,7 @@ use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
 use lus_core::value::{Closure, Lazy, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident};
+use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident, NodeId, Stmt, StmtId};
 
 use crate::call::{Applied, Entry};
 use crate::ctx::{Ctx, InFront, LocalKind, Position, SelfFunction};
@@ -533,6 +533,15 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut 
                 operators(ctx, ast, elem.value, actions, found);
             }
         }
+        // The elements of a list literal run left to right where the
+        // statement runs (`lang.md` 2.7, 2.11). The count of `[value;
+        // count]` is erased, and nothing in it runs.
+        Expr::List(elems) => {
+            for elem in ast.expr_list(elems) {
+                operators(ctx, ast, *elem, actions, found);
+            }
+        }
+        Expr::Repeat { value, .. } => operators(ctx, ast, value, actions, found),
         Expr::Path { base, .. } => operators(ctx, ast, base, actions, found),
         Expr::Block {
             stmts,
@@ -699,10 +708,47 @@ fn bindings(
         Some(whole) => crate::facts::stated(ctx, binding.origin, &whole, &mut |ctx| {
             after_one(ctx, from, (at, rest), (names, root), expected, body)
         })?,
-        // An operator gives a number and its equation, and no token.
+        // An operator gives a number and its equation, and no token. The one
+        // that is the whole value of a binding binds the name of the source.
+        None if bound.is_some() => cells_of_binding(ctx, from, first, &mut |ctx| {
+            after_one(ctx, from, (at, rest), (names, root), expected, &mut *body)
+        })?,
         None => after_one(ctx, from, (at, rest), (names, root), expected, body)?,
     };
     wrap(ctx, &binding, inner)
+}
+
+/// The cell of the local an operator binds as the whole value of `name =
+/// a + b;`, when the rest of its block takes its `.ref`: it is a local with
+/// an address, a cell from its binding to the end of its scope, as the local
+/// of any other binding is (`lang.md` 2.10 and 2.12). `from` is where the
+/// locals of the binding start.
+fn cells_of_binding(
+    ctx: &mut Ctx,
+    from: usize,
+    value: ExprId,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let Some(block) = crate::block::innermost_block(ctx) else {
+        return body(ctx);
+    };
+    let Expr::Block { stmts, tail } = ctx.expr(block) else {
+        return body(ctx);
+    };
+    let list = ctx.stmt_list(stmts);
+    let binds =
+        |stmt: &StmtId| matches!(ctx.stmt(*stmt), Stmt::Let { value: bound, .. } if bound == value);
+    let Some((at, &stmt)) = list.iter().enumerate().find(|(_, stmt)| binds(stmt)) else {
+        return body(ctx);
+    };
+    let mut nodes: Vec<NodeId> = list
+        .iter()
+        .skip(at.saturating_add(1))
+        .map(|stmt| NodeId::Stmt(*stmt))
+        .collect();
+    nodes.extend(tail.map(NodeId::Expr));
+    let origin = ctx.origin_of_stmt(stmt);
+    crate::memory::with_cells(ctx, from, &nodes, block, origin, body)
 }
 
 /// The bindings after one in front of the statement, which brought the

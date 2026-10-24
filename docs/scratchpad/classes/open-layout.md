@@ -1,0 +1,155 @@
+# layout
+
+Items of the layout session, each closed with its commit or moved on with
+why. L<n> is an entry of `findings.md` as of 12e2a18.
+
+## Closed
+
+- R1857a, a deep kernel value dropped without recursion: da869555.
+- L564b, a binding that runs a call that is no term at any depth is a new
+  value (lang.md 2.7): afda1fef.
+- L812a, the kernel refuses a computed tuple type where no term reaches
+  one: 9b6056f3.
+- L224f, `cong` taken at the type an argument position declares: 1b99906a.
+- L284c, the hypotheses 3.1 makes are read in a condition of a step:
+  e0396c9a.
+- The 3.1 reading of a call no rule reads, in the kernel: fa2d4f3f.
+- `plain_array`, Plain at an array by the proof at its element:
+  ee994258, 30b95171, 78e058be, 8a43e87a.
+- lang.md against std and its examples: 522b206c, 8d437d75, 1cdb0a7f.
+- rationale.md against lang.md: 4ae13e76, ffc92f87, b9760af9.
+- Section 8 against the codes raised: 2aa0a53b, 4b0cff80.
+- LUS4016 in the words of the language: bbeda3b0.
+- Speed: a waiting equation tried again only when what it read changed,
+  82eb518f; a binding with no definition written once in a solution,
+  c68ea0a6; a condition of a step holds only the hypotheses it names,
+  266b0924.
+- R1853a, two tuples in index unification: the kernel ties a let-bound
+  tuple's names to its fields (test
+  `a_bound_tuple_matched_ties_its_names_to_its_fields`); all three checkers
+  already split two tuples; lang.md 2.6 says so, 79eb02fe.
+- `valid.rs` keeps its walk over the type, beside `layout.rs`. The sizes-only
+  walk went in cd6366b4, and tags and the size behind a `Ref` already come
+  from `layout`. What is left gives what 3.5 asks of each byte, and `Laid`
+  cannot carry it: field names for the error path, the type behind a `Ref`
+  for its bound, erased against tracked, a function type or `Thread` that 3.5
+  reads unlike section 5, and which inner type has no known layout. One
+  walker for the proof and the reason is a larger job, not this item.
+- Equality goals by pairs of leaves: already model-based (8721d56f); every
+  pair asked is proved, nothing to change.
+
+## In progress
+
+Resumed 2026-10-24 on `classes-atkt1t-tfmz4j` (also pushed as
+`classes-atkt1t-tfmz4j-wx2kn0`), with the trunk and `classes-y7xtmu`
+merged in. The build tests need clang 21: `apt.llvm.org`
+llvm-toolchain-noble-21, then `LUS_CLANG=/usr/bin/clang-21`.
+
+- L1143a, a cut of a range whose base is an `at_offset`: ba9ff808 and
+  f78e971c, merged at d57b7dde. T2 below.
+- L148b, a count spelled another way than the cut leaves it: d6c28075.
+  Its tokens.rs merges with backend's `fix-rivals` with no conflict
+  (`git merge-tree`, 2026-10-24).
+- L1123d, a read over a write at another index: 7590f164.
+- left.md:47, the LUS4005 of a split read: 26045368 and 1ac9c954. The
+  steps of the contents record why the first read they could not take
+  stopped (`Normal::blocked` in lus_decide contents.rs, agreed with
+  elab): the array has no head a step reads, or the step at its head asks
+  a condition 3.1 did not prove. The error names the array, or the lemma
+  and its condition (`Lt(nat(i), length(items))` for an `append`), and no
+  case the length excludes. Five snapshots read and blessed.
+- left.md:20 and :21 are no forms of the language (grammar of 2.1): both
+  sites are LUS9003. messages had made the same change in 426bbf93, so its
+  side was kept in the merge 7266ebce. Mine adds the message of the table
+  of 2.1 for `mut x.ref = e;` (c0b66ec3, 2a001bd7: rule test
+  `ref_is_no_step_of_a_write`, fixture `ref_step_in_a_write`).
+- The work bound of `a_statement_is_checked_once_whatever_the_branches_before_it::320`
+  (1,750 a statement) was 1,823 since ba9ff808: the mend walked every step
+  above each request. 303e5a85 answers a whole array and a set of uncut
+  pieces before the walk, as before ba9ff808; the bound holds again.
+- Three `.rir` snapshots number their cycles one lower since std lost
+  `mend_whole` (f78e971c): blessed in 2a001bd7.
+- The feed of messages, classes-51pr6c at 5dbfbce0, merged at 7266ebce.
+- The `Valid` walk (valid.rs) found two gaps against 3.5, not started: an
+  array of a non-zero count of zero-size cells must not be whole
+  (`Valid(Array(Unit, 2), [])` answers yes), and several constructors with
+  no tag hold no value (it answers "not known"). Only the message of
+  `holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes` is
+  wrong today; the program is refused either way.
+- Fed to elab (#393) at 65de82bd, T3 green. On the way, messages'
+  fixture `mark_on_a_pattern_binding` had markers shorter than their
+  messages; fixed in 65de82bd and told messages.
+- left.md:28 and :27, from data (#390), one rule: an address is one path
+  through cells and fields alike (lang.md 2.10 and 4.6).
+  - :28, `grid[i][1]` on a top-level constant array of arrays was LUS4018.
+    The inner array's address is the one `index` gives, which only an
+    equation in scope says is a cell of `grid`; the walk to the `Frozen`
+    read cells as written only. It reads them through the equations now
+    (`memory.rs`, `pieces`).
+  - :27, `pair.rest[2].ref` on a top-level constant thawed 64 times
+    (LUS9002), and `p.rest[2].ref` on a held record was LUS4018. A request
+    at a cell of an array that is a field now cuts the record by that
+    field first (`moves::array_root`), and the mend of a record mends a
+    field whose array was cut from its pieces first (`First::Cells`,
+    `cut_from_array`).
+  - Tests: three in `elab_tokens_arrays.rs`, kernel-checked, and the build
+    test `constant_cells` (runs, exit 3).
+  - Not in the moves, the same before this change, sent on: a key
+    `p: const Pair` passed `p = pair` is LUS9003 in the lowering (backend
+    #396); `p: const Pair = pair` inside a function is LUS9003 "an id that
+    this store does not hold" at check (data #390, like left.md:38).
+
+## Handed on
+
+- L235a, L248b, L570: to elab. L570 fixed there, L248b in part, L235a
+  reachable and right as it is.
+- The kernel's time on std/vec.lus (about 1.4 s, `is_type` in matching):
+  to walk as a finding.
+- `fn decided` in lus_decide contents.rs, closing over every binder: elab
+  owns it.
+- L640 and L657c: to messages (#289), by elab. Nothing of mine landed.
+
+## Moved to a later round: the hole state kept along a body
+
+Stopped when the language came first. Nothing of it landed.
+
+What it is for. A hole's cost grows with its scope: widths.main about
+0.27 ms per fact, vec.grow about 0.64 (correlation 0.94 and 0.37), so a
+long body is quadratic. In vec.grow, 70 of 151 hole decisions fail, mostly
+`memory::same_address` asking whether two addresses are equal, and each
+rebuilds the closure of the whole scope and the 3.1 merges among its
+leaves.
+
+What was built, on the trunk at 6684baea:
+- `hole-state-draft.patch`, applies on 6684baea, the commits 86c5dacb,
+  a6b186e5, 12746bed and 2ad98ae6 of a local branch that is gone:
+  - an undo trail on `Closure` and `Terms` (lus_decide closure.rs,
+    proof.rs), a union-find with a trail as SMT solvers keep;
+  - `Reads` (lus_elab reads.rs) keeps the closure of a hole's first facts
+    for the next hole, cut to the common prefix;
+  - the kept state is read under branch definitions too, keyed by the
+    definitions in force as (level, push number); a site's definitions
+    are put back with the numbers they had (lus_core `push_numbered_def`).
+- `hole-state-option-a-unfinished.patch`, on top of the first, unfinished
+  and not tested: record-field hypotheses keyed by their root local and
+  path.
+
+What it showed. The differential check (every hole decided from nothing
+and with the kept state) found no difference over the whole suite, and
+3,495 tests passed. But it bought nothing: types and holes of std examples
+went from about 23.1 to 21.7 s on a shared machine, vec, arc and widths
+unchanged, and the slopes did not move (vec.grow 0.68 to 0.71 ms a fact).
+
+Why, and what is left to try:
+- The first hypotheses of these holes are record-field paths
+  (`held.self.len_ok`), which have no local, so no prefix starts. The
+  unfinished patch keys them.
+- The largest piece, `arithmetic_leaves` (about 1.6 s of vec.grow), tries
+  the goal's leaf pairs before the pairs among the facts' leaves, which
+  depend on what the first merged. Merging the facts' pairs first, as a
+  prefix, changes the decided terms but not the answers; that was allowed
+  (option a), with a bar of a 20% drop of types and holes over
+  `std examples`, median of three on a quiet machine, before it lands.
+- The kernel's time on vec (about 1.4 s, `is_type` in matching) went to
+  walk. Statement cost outside holes grows with the scope too (messages
+  measured it).

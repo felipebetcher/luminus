@@ -35,7 +35,86 @@ Items of `findings.md` as of 12e2a18. Each one was checked on the trunk
 
 ## Found, not mine
 
-- `.Vec(..)` written in another module where `Vec(T = u64)` of `std.vec`
-  is expected says "a tuple type has no constructors" (LUS2024, empty
-  `constructors`). The constructor `Vec` is not `pub`, and the error
-  should say so. Owner: `lus_elab`, constructors on a some-type.
+None open. The one item, `.Vec(..)` of `std.vec` built in another module,
+is LUS1005 since 899e3890, which the trunk carries (checked on 2026-10-24).
+
+## Speed of a statement outside the holes
+
+Measured in release on c0c7e20. The own time of a statement (from its
+start to the next one's, minus `Decide::run`) grows with its scope:
+widths.main about 1 ms at 10 locals, 9 ms at 75, 24 ms at 175, 44 ms at
+275; vec.grow 4 ms at 25, 15 ms at 75, 40 to 45 ms at 125. Zonking the
+types of the locals once per statement changes less than 10%.
+
+Closed:
+- 12b3de6: `Ctx::closed_over` found each binder of a new unknown by a
+  search of every local, the square of the scope per unknown.
+- eb895ab: `hypotheses::fresh_env` made an environment of the whole depth
+  for each hypothesis read; it is shared by depth.
+Together, "types and holes": widths 2955 to 2620 ms, vec 7313 to 6912 ms.
+
+Moved to the round of fast compilation (the language comes first). The
+shares are of widths.lus under callgrind, inclusive:
+- `Ctx::site_here` and `hypotheses::in_scope`, 9.5%: each hole site
+  gathers every hypothesis of the scope again (`gather` 6.0%,
+  `refinements` 2.1%). The plan, agreed with elab and layout: a per-local
+  cache in `Reads` (`reads.rs`), under its rules, built on layout's
+  change of it.
+- `moves::step_of`, 4.9%: each call scans every local for an `Eq` of
+  addresses. The plan: an index of address equations by forced side in
+  the same per-local state. Backend, which owns `moves.rs`, agreed.
+- Unknowns applied to the spine of the whole scope: `apply_spine` is 25%
+  of the program, through forcing and quoting (`unify::mentioned_metas`
+  4.0%, `Ctx::rename` 2.5%, `call::Binders::under` 2.8%). That is the
+  design of unknowns over the whole scope, in `lus_core` eval.
+
+## Language work of left.md
+
+Branch `classes-51pr6c`. T2 passed on 2026-10-24 over the merged tree
+(c8368708): fmt, clippy and nextest of `lus_elab`, `lus_kernel`,
+`lus_core` and `lus_cli`, the backend tests with `LUS_CLANG` at clang 21.
+Two failures came from a9013e4 and are fixed: the snapshot of
+`elab_static` (8ed9ffac) and the list-length mutant of `static_table`,
+whose `length_computes` now sees through a `let` (22cfae1d, agreed with
+kernel).
+
+Closed:
+- left.md:82, the counter's join, plus `Law` kinds (left.md:34, :56, :64)
+  and hints in 3.2 (left.md:63): 7ecb69c, text only.
+- left.md:62, stale comments and the two empty lists of waiting cases in
+  `lus_cli/tests/elab_fail.rs`: 6222502.
+- left.md:22 and :79, a hole in a `type` in a block: 1d20269. Decided at
+  the end of the `type`, and what its solution reads is a parameter
+  (lang.md 2.4, 3.1 "When", rationale 2.4). Agreed with elab. Tests:
+  `elab_holes_of_a_type_in_a_block.rs`. compiler.md keeps one narrow
+  LUS9001: a decided term that names a captured local directly.
+- left.md:61, array terms in the rewrite of an `as` branch: 59ba786
+  (`elab_as_arrays.rs`).
+- left.md:20 and :21: 426bbf9. Neither site is reachable from a program
+  the parser accepts (the parser takes only a path after `mut`, and a
+  pattern binding has no type). Both are LUS9003 now. Test:
+  `tests/syntax/fail/mark_on_a_pattern_binding.lus`. Its `lus_cli` suite
+  was not run again after the snapshot was recorded.
+- L640, the stale unknown behind `clone`'s LUS9003: 22462cb, a test in
+  `elab_tokens_stakes.rs` that fails with LUS9003 without 9362d27.
+- L657c, two nested sequential invariants: 3a1bd54 (`elab_sequential.rs`)
+  and 496df89 (new `lus_kernel/tests/nested_invariants.rs`, agreed with
+  kernel). The kernel agrees with lang.md 4.8 on both sides.
+
+- The merge of the trunk at f69e027c (2026-10-24). Two tests conflicted:
+  `elab_fail.rs` keeps the trunk's one test per case, without the two empty
+  lists that 6222502 dropped; the test of `elab.rs` that the trunk dropped
+  as a copy stays dropped.
+- left.md:16 and :19, the LUS9001 of what no statement stands in front of
+  and of the address of a local with no cell. a9013e4 binds what a list
+  literal runs in front of its statement, makes the local an operator binds
+  a cell where `.ref` is taken, and refuses a path through an address in an
+  erased position with LUS2011. The sites left are LUS9003; probes of a
+  tail, a branch, an argument, a loop state, a local function and an index
+  all bind in front. The last site, the address of an element in an erased
+  position, is built by c8368708: it is `at_cell(at, nat(i))` and owes
+  its bound (lang.md 2.10, rationale 2.10). Tests: `elab_bound_in_front.rs`, two in
+  `elab_address_bounds.rs`, the fixture
+  `a_path_in_a_type_through_an_address_held_in_memory`.
+
+Moved by elab to layout: L148b, L1123d, the split-read LUS4005.

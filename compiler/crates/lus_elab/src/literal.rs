@@ -29,7 +29,8 @@ pub(crate) fn check(
     typed(ctx, (expr, digits, negative), expected, Waits::May)
 }
 
-/// Whether a literal whose integer type is an unknown may wait for it.
+/// Whether a literal whose type, or the sign or the width of its integer
+/// type, is an unknown may wait for it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Waits {
     /// Where it stands: the rest of the definition may fix the type.
@@ -76,6 +77,12 @@ fn typed(
         true => "a negative number",
         false => "a number",
     };
+    // A type that is an unknown may be fixed later in the definition, by
+    // another branch of a `match` or another argument of a call: an
+    // unknown stands for the literal until its end (`lang.md` 2.3, 2.6).
+    if waits == Waits::May && matches!(forced, Value::Flex(..)) {
+        return deferred(ctx, (expr, digits, negative), expected, origin);
+    }
     match forced {
         // A negative literal is an `Int` or a value of a signed type, so
         // one where a `Nat` is expected is a value of another type.
@@ -108,16 +115,7 @@ fn typed(
                 // definition: an unknown stands for the literal until its
                 // end (`lang.md` 2.3).
                 None if waits == Waits::May && waits_on_unknown(ctx, &forced)? => {
-                    let (node, value) = ctx.fresh_term_meta(expected, origin)?;
-                    ctx.defer_literal(DeferredLiteral {
-                        scope: ctx.scope(),
-                        expr,
-                        digits,
-                        negative,
-                        expected: expected.clone(),
-                        stands_for: value,
-                    });
-                    Ok(node)
+                    deferred(ctx, (expr, digits, negative), expected, origin)
                 }
                 // The type of the literal is one of the eight, and nothing
                 // here says which: the keys are found from another operand,
@@ -138,6 +136,26 @@ fn typed(
             }
         },
     }
+}
+
+/// An unknown that stands for the literal until the end of its definition,
+/// where it is typed by what the rest of the definition fixed.
+fn deferred(
+    ctx: &mut Ctx,
+    (expr, digits, negative): (ExprId, Symbol, bool),
+    expected: &Value,
+    origin: Origin,
+) -> Elab<TermId> {
+    let (node, value) = ctx.fresh_term_meta(expected, origin)?;
+    ctx.defer_literal(DeferredLiteral {
+        scope: ctx.scope(),
+        expr,
+        digits,
+        negative,
+        expected: expected.clone(),
+        stands_for: value,
+    });
+    Ok(node)
 }
 
 /// Whether the sign or the width of an integer type is an unknown.

@@ -73,7 +73,7 @@ Definition Owed (kd : kind) (Q : Prop) : Prop :=
 
 Section moves.
   Local Set Default Proof Using "All".
-  Context `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
+  Context {code : Type} `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (th : thread) (b bs l : nat) (c : code) (n : name).
   Implicit Types (kd : kind) (dq : dfrac) (q : Qp).

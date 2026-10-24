@@ -1,14 +1,16 @@
-// A block whose every value depends on nothing is a closed computation
-// (lang.md 2.15), and the error stands at the value of a binding, where
-// `const` goes. `a: u64 = 3` binds a value form, which is never this error,
-// so the error stands at `a + 4`, the first binding that computes.
+// A block written as an expression whose every value depends on nothing is
+// a closed computation (lang.md 2.15), and the largest closed term: the
+// error names the block, where `const` goes. `a: u64 = 3` binds a value
+// form, which is never this error, but the block holds `a + 4` too. The
+// braces of a function body are no expression: there the error stands at
+// the first binding that computes.
 
 (Host, puts) = std.effects;
 
 main = function (host: Host) -> (host) {
-    total: u64 = {
+    total: u64 = {   //~ ERROR LUS2028
         a: u64 = 3;
-        b = a + 4;   //~ ERROR LUS2028
+        b = a + 4;
         b
     };
     match total == 7 {
