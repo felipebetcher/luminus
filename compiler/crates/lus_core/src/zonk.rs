@@ -668,10 +668,13 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
             }
             None => Some(*meta),
         },
-        Value::Unfold(head, spine, _) => {
+        Value::Unfold(head, spine, work) => {
             let inside = match head {
                 UnfoldHead::Global(_) => None,
                 UnfoldHead::Fix(id, env) => unsolved_in_closed_fix(cx, *id, env, next),
+                UnfoldHead::Local(level) => crate::eval::local_value(cx, *level, work, next)
+                    .ok()
+                    .and_then(|value| unsolved_in_value(cx, &value, next)),
             };
             inside.or_else(|| unsolved_in_spine(cx, spine, next))
         }

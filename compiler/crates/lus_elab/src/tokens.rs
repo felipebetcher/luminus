@@ -42,7 +42,7 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 
 use crate::call::{Binders, match_tuple};
-use crate::ctx::{Ctx, LocalKind, Position, TokenUse};
+use crate::ctx::{By, Ctx, LocalKind, Position, TokenUse};
 use crate::error::{Elab, ElabError};
 use crate::hypotheses::line_of;
 
@@ -69,6 +69,9 @@ pub struct Request {
     pub name: String,
     /// What asks: the name of the callee, when it has one.
     pub callee: Option<String>,
+    /// Whether the callee gives the token it takes back at its address, as
+    /// a read, a write and a move of the checker do (`lang.md` 4.6).
+    pub back: bool,
     /// The type that is asked, with what the call fixes and what it leaves
     /// open.
     pub ty: Value,
@@ -481,17 +484,9 @@ fn pieces_below(ctx: &mut Ctx, request: &Request, at: &Value) -> Elab<Vec<Value>
 /// Whether the address `lower` is at a step below `upper`: one of the
 /// steps above it on its path is `upper`, by conversion (`lang.md` 4.6).
 fn below(ctx: &mut Ctx, lower: &Value, upper: &Value) -> Elab<bool> {
-    let mut at = lower.clone();
-    for _ in 0..crate::path::MAX_PATH {
-        let Some(base) = crate::moves::step_above(ctx, &at)? else {
-            return Ok(false);
-        };
-        if crate::call::converts_as_is(ctx, &base, upper)? {
-            return Ok(true);
-        }
-        at = base;
-    }
-    Ok(false)
+    let mut same = |ctx: &mut Ctx, base: &Value| crate::call::converts_as_is(ctx, base, upper);
+    let through = crate::address::Through::All;
+    Ok(crate::address::above(ctx, lower, through, &mut same)?.is_some())
 }
 
 /// Whether the address `lower` is `upper`, by conversion, or at a step
@@ -1026,7 +1021,25 @@ pub fn used_by(ctx: &mut Ctx, term: TermId, at: Loc, by: &str) {
     let Some((root, fields)) = path_of(ctx, term) else {
         return;
     };
-    note_use(ctx, root, fields, at, Some(by.to_string()));
+    let by = By {
+        text: by.to_string(),
+        back: true,
+    };
+    note_use(ctx, root, fields, at, Some(by));
+}
+
+/// The same for a use that keeps the token: a split by case, a fact of two
+/// tokens, a freeze, and the bytes of a cell taken as it or the other way
+/// (`lang.md` 4.6). Where the token went is this use.
+pub fn used_by_kept(ctx: &mut Ctx, term: TermId, at: Loc, by: &str) {
+    let Some((root, fields)) = path_of(ctx, term) else {
+        return;
+    };
+    let by = By {
+        text: by.to_string(),
+        back: false,
+    };
+    note_use(ctx, root, fields, at, Some(by));
 }
 
 /// Asks a request that the checker makes itself, where nothing more will be
@@ -1117,7 +1130,7 @@ fn taken_by_its_call(ctx: &mut Ctx, request: &Request, asked: &Value) -> Elab<Op
         let Some(used) = &candidate.used else {
             continue;
         };
-        if used.at != at || used.by != request.callee || request.callee.is_none() {
+        if used.at != at || used.by != request_by(request) || request.callee.is_none() {
             continue;
         }
         let mut fit = Fit::default();
@@ -1170,7 +1183,7 @@ fn not_whole(
         let Some(used) = &candidate.used else {
             continue;
         };
-        if crate::memory::gives_back(used.by.as_deref()) {
+        if crate::memory::gives_back(used.by.as_ref()) {
             continue;
         }
         let mut fit = Fit::default();
@@ -1232,6 +1245,7 @@ pub fn token_at(
     let request = Request {
         name: String::new(),
         callee: None,
+        back: false,
         ty: at.clone(),
         stands_for: at.clone(),
         node,
@@ -1310,7 +1324,7 @@ pub fn went_at(ctx: &mut Ctx, former: lus_core::ids::GlobalId, at: &Value) -> El
         let Some(used) = &candidate.used else {
             continue;
         };
-        if crate::memory::gives_back(used.by.as_deref()) {
+        if crate::memory::gives_back(used.by.as_ref()) {
             continue;
         }
         let Value::Rigid(Head::Global(id), spine) = ctx.force(&candidate.ty)? else {
@@ -1347,7 +1361,7 @@ pub fn not_used_whole(ctx: &mut Ctx, from: usize, term: TermId) {
 
 /// Notes one use, once. A function captures no token, so what its body
 /// mentions of the scope around it is no use of it (`lang.md` 2.5).
-fn note_use(ctx: &mut Ctx, root: Lvl, fields: Vec<u32>, at: Loc, by: Option<String>) {
+fn note_use(ctx: &mut Ctx, root: Lvl, fields: Vec<u32>, at: Loc, by: Option<By>) {
     let first = ctx.body_first();
     let outside = ctx
         .locals()
@@ -1755,6 +1769,7 @@ fn request_here(
     Ok(Request {
         name: name.to_string(),
         callee: None,
+        back: false,
         ty: ty.clone(),
         stands_for,
         node,
@@ -1837,6 +1852,7 @@ fn holds_as(ctx: &mut Ctx, ty: &Value, parts: bool) -> Elab<bool> {
     let request = Request {
         name: String::new(),
         callee: None,
+        back: false,
         ty: asked.clone(),
         stands_for: asked.clone(),
         node,
@@ -1876,9 +1892,21 @@ fn holds_as(ctx: &mut Ctx, ty: &Value, parts: bool) -> Elab<bool> {
     Ok(false)
 }
 
+/// What took a token that a request answered: its callee, when it has one.
+fn request_by(request: &Request) -> Option<By> {
+    request.callee.as_ref().map(|text| By {
+        text: text.clone(),
+        back: request.back,
+    })
+}
+
 /// Says that the token at a path went to what `by` names.
 pub fn went(ctx: &mut Ctx, root: Lvl, fields: Vec<u32>, at: Loc, by: &str) {
-    note_use(ctx, root, fields, at, Some(by.to_string()));
+    let by = By {
+        text: by.to_string(),
+        back: false,
+    };
+    note_use(ctx, root, fields, at, Some(by));
 }
 
 /// The uses a path of control made, as LUS4023 says where a token went.
@@ -2443,7 +2471,7 @@ fn take(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit) -> E
     if !request.fact {
         let fields = candidate.steps.iter().map(|(number, _)| *number).collect();
         let at = ctx.loc(request.origin);
-        note_use(ctx, candidate.root, fields, at, request.callee.clone());
+        note_use(ctx, candidate.root, fields, at, request_by(request));
     }
     Ok(())
 }
@@ -2489,7 +2517,7 @@ fn take_cast(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit)
     if !request.fact {
         let fields = candidate.steps.iter().map(|(number, _)| *number).collect();
         let at = ctx.loc(request.origin);
-        note_use(ctx, candidate.root, fields, at, request.callee.clone());
+        note_use(ctx, candidate.root, fields, at, request_by(request));
     }
     Ok(())
 }
@@ -2727,7 +2755,7 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
     // An access that a read or a write took came back at its address: where
     // it went is the last use that kept it.
     let by_address = fit_by_address(ctx, asked);
-    let kept = |by: &Option<String>| !by_address || !crate::memory::gives_back(by.as_deref());
+    let kept = |by: &Option<By>| !by_address || !crate::memory::gives_back(by.as_ref());
     let went: Vec<String> = match went.iter().any(|(by, _)| kept(by)) {
         true => went
             .into_iter()

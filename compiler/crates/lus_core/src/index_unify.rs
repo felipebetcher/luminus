@@ -457,7 +457,8 @@ pub(crate) fn occurs(
                 UnfoldHead::Fix(_, env) => {
                     in_values(cx, level, depth, &values_of(&env), false, next)?
                 }
-                UnfoldHead::Global(_) => Occurs::Absent,
+                // `force` reads a binding through, so none is met here.
+                UnfoldHead::Global(_) | UnfoldHead::Local(_) => Occurs::Absent,
             };
             Ok(captured.and(in_spine(cx, level, depth, &spine, next)?))
         }

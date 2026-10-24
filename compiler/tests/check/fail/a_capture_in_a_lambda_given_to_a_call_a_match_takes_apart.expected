@@ -1,0 +1,11 @@
+error[LUS4004]: a lambda or a local function captures a runtime variable
+  --> compiler/tests/check/fail/a_capture_in_a_lambda_given_to_a_call_a_match_takes_apart/main.lus:10:56
+   |
+10 |     d = decide(test = function (v: u64) -> u64 { match h(y = v) { .Yes { 0 } .No { 1 } } }, v = n);   //~ ERROR LUS4004
+   |                                                        ^
+   = variable: h
+note: the function that captures it
+  --> compiler/tests/check/fail/a_capture_in_a_lambda_given_to_a_call_a_match_takes_apart/main.lus:10:23
+note: a function value is a code address and holds nothing: pass it as state, an argument the function takes and gives back
+  --> compiler/tests/check/fail/a_capture_in_a_lambda_given_to_a_call_a_match_takes_apart/main.lus:10:56
+1 error

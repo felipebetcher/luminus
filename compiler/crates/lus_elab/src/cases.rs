@@ -1280,7 +1280,7 @@ pub fn split_by_case(
     let loc = ctx.loc(origin);
     for token in &plan.tokens {
         let (path, _, _) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
-        crate::tokens::used_by(ctx, path, loc, CASE);
+        crate::tokens::used_by_kept(ctx, path, loc, CASE);
     }
     let name = ctx.made_name("case");
     with_tuple(

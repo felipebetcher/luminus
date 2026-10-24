@@ -181,6 +181,11 @@ impl Rename {
                 let base = add(cx, Term::Meta(*meta));
                 self.spine(cx, depth, base, spine, next)
             }
+            // A binding is renamed as what it stands for: no term names it.
+            Value::Unfold(UnfoldHead::Local(_), _, _) => {
+                let value = lus_core::eval::see_through_local(cx, value.clone(), next)?;
+                self.value(cx, depth, &value, next)
+            }
             Value::Unfold(head, spine, _) => {
                 let folded = self.folded(cx, depth, head, spine, next);
                 match folded {
@@ -324,6 +329,7 @@ impl Rename {
                 let (id, env) = (*id, env.clone());
                 self.fix(cx, depth, id, &env, rec)?
             }
+            UnfoldHead::Local(_) => return Err(CoreError::Malformed.into()),
         };
         self.spine(cx, depth, base, spine, rec)
     }
