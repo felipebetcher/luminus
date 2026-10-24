@@ -259,12 +259,130 @@ module std.ghost
   item pub Token def after 15
   item pub start def after 16
   item pub step def after 17
-  item pub Variable def after 18
-  item pub variable_join def after 19
-  item pub variable_assoc def after 20
-  item pub variable_comm def after 21
-  item pub counter_assoc def after 22
-  item pub counter_comm def after 23
+  item pub duplicate def after 18
+  item pub Variable def after 19
+  item pub variable_join def after 20
+  item pub variable_assoc def after 21
+  item pub variable_comm def after 22
+  item pub counter_assoc def after 23
+  item pub counter_comm def after 24
+  item pub Agreed def after 25
+  item pick def after 26
+  item pub agreed_join def after 27
+  item pick_same def after 28
+  item pick_differ def after 29
+  item pick_swap def after 30
+  item pick_free def after 31
+  item pick_clash def after 32
+  item pick_assoc def after 33
+  item pub agreed_assoc def after 34
+  item pub agreed_comm def after 35
+  item pub agreed_same def after 36
+  item pub agreed_clash def after 37
+  item pub agreed_known_same def after 38
+  item pub agreed_twice def after 39
+  item pub AtLeast def after 40
+  item pub at_least_join def after 41
+  item pub at_least_assoc def after 42
+  item pub at_least_comm def after 43
+  item pub at_least_unit def after 44
+  item pub at_least_twice def after 45
+  item pub Joins def after 46
+  item pub variable_joins def after 47
+  item pub count_joins def after 48
+  item pub agreed_joins def after 49
+  item pub at_least_joins def after 50
+  item pub eq_unit def after 51
+  item pub Positive def after 52
+  item pub eq_positive def after 53
+  item pub Key def after 54
+  item pub positive_succ def after 55
+  item low_bit def after 56
+  item bits_of_nat def after 57
+  item pub positive_of_nat def after 58
+  item pub positive_of_int def after 59
+  item positive_half def after 60
+  item low_bit_not_one def after 61
+  item low_bit_rest def after 62
+  item low_bit_same def after 63
+  item bits_inj def after 64
+  item pub nat_inj_positive def after 65
+  item int_inj_positive def after 66
+  item pub positive_key def after 67
+  item pub nat_key def after 68
+  item pub integer_key def after 69
+  item pub Node def after 70
+  item pub Map def after 71
+  item left_of def after 72
+  item value_of def after 73
+  item right_of def after 74
+  item node def after 75
+  item pub option_join def after 76
+  item join_node def after 77
+  item pub map_join def after 78
+  item find def after 79
+  item single def after 80
+  item node_left def after 81
+  item node_value def after 82
+  item node_right def after 83
+  item node_cong def after 84
+  item rebuild def after 85
+  item join_view def after 86
+  item join_left def after 87
+  item join_value def after 88
+  item join_right def after 89
+  item option_none def after 90
+  item pub option_assoc def after 91
+  item pub option_comm def after 92
+  item join_nothing_node def after 93
+  item join_nothing def after 94
+  item comm_node def after 95
+  item assoc_node def after 96
+  item pub map_assoc def after 97
+  item pub map_comm def after 98
+  item pub map_unit def after 99
+  item twice_node def after 100
+  item pub map_twice def after 101
+  item find_join def after 102
+  item find_nothing def after 103
+  item find_single def after 104
+  item find_single_other def after 105
+  item set def after 106
+  item find_set def after 107
+  item find_set_other def after 108
+  item extend def after 109
+  item below def after 110
+  item find_extend def after 111
+  item below_extend def after 112
+  item step_left def after 113
+  item step_right def after 114
+  item some_key def after 115
+  item some_entry def after 116
+  item find_some def after 117
+  item ext_nothing def after 118
+  item ext_join def after 119
+  item ext_node def after 120
+  item pub map_lookup def after 121
+  item pub map_find def after 122
+  item pub map_singleton def after 123
+  item pub map_lookup_empty def after 124
+  item pub map_lookup_join def after 125
+  item pub map_lookup_singleton def after 126
+  item pub map_lookup_other def after 127
+  item pub map_insert def after 128
+  item pub map_delete def after 129
+  item pub map_lookup_insert def after 130
+  item pub map_lookup_insert_other def after 131
+  item pub map_lookup_delete def after 132
+  item pub map_lookup_delete_other def after 133
+  item pub map_ext def after 134
+  item pub VariableMap def after 135
+  item pub VariableSet def after 136
+  item pub Multiset def after 137
+  item pub AgreedMap def after 138
+  item pub AgreedSet def after 139
+  item pub agreed_map_twice def after 140
+  item pub agreed_set_twice def after 141
 module std.memory
   path std/memory.lus
   state ok
@@ -699,6 +817,59 @@ module examples.same_cell
   bound Ref = memory.Ref
   item report def after 3
   item main def after 4
+module examples.slots
+  path examples/slots.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.ghost
+  reaches std.memory
+  reaches std.effects
+  bound ghost = std.ghost
+  bound Name = ghost.Name
+  bound Variable = ghost.Variable
+  bound Agreed = ghost.Agreed
+  bound Admits = ghost.Admits
+  bound Key = ghost.Key
+  bound Joins = ghost.Joins
+  bound Token = ghost.Token
+  bound VariableMap = ghost.VariableMap
+  bound Ref = memory.Ref
+  bound Access = memory.Access
+  bound Host = effects.Host
+  bound exit = effects.exit
+  item keys def after 4
+  item owned def after 5
+  item same def after 6
+  item Table def after 7
+  item table_join def after 8
+  item table_assoc def after 9
+  item table_comm def after 10
+  item table_unit def after 11
+  item owns def after 12
+  item setting def after 13
+  item Fine def after 14
+  item Settled def after 15
+  item Sound def after 16
+  item Moves def after 17
+  item with_slot def after 18
+  item here def after 19
+  item there def after 20
+  item held_below def after 21
+  item rewrite def after 22
+  item moved def after 23
+  item keeps def after 24
+  item slots def after 25
+  item below def after 26
+  item agreed def after 27
+  item setting_twice def after 28
+  item far def after 29
+  item far_here def after 30
+  item far_next def after 31
+  item start_owners def after 32
+  item fresh def after 33
+  item read def after 34
+  item main def after 35
 module examples.table
   path examples/table.lus
   state ok

@@ -29,8 +29,11 @@ pub fn print_program(program: &Program) -> String {
     let mut out = String::new();
     for def in &program.variants {
         out.push_str("variant ");
-        // The word says what the layout is, which the shape alone decides.
-        if def.niche().is_some() {
+        // The word says what the layout is: the shape alone decides a niche,
+        // and a variant with no tag says so itself.
+        if def.untagged {
+            out.push_str("untagged ");
+        } else if def.niche().is_some() {
             out.push_str("niche ");
         }
         out.push_str(&def.name);
@@ -38,9 +41,13 @@ pub fn print_program(program: &Program) -> String {
         for ctor in &def.ctors {
             out.push(' ');
             out.push_str(&ctor.name);
-            if !ctor.fields.is_empty() {
-                let fields: Vec<String> =
-                    ctor.fields.iter().map(|ty| ty_text(program, *ty)).collect();
+            // A constructor that holds a struct or an array in memory is
+            // written as it holds them.
+            let fields: Vec<String> = match &ctor.memory {
+                Some(lays) => lays.iter().map(|lay| lay_text(program, lay)).collect(),
+                None => ctor.fields.iter().map(|ty| ty_text(program, *ty)).collect(),
+            };
+            if !fields.is_empty() {
                 let _ = write!(out, "({})", fields.join(", "));
             }
             out.push(';');
@@ -919,12 +926,15 @@ mod tests {
                 CtorDef {
                     name: "some".to_string(),
                     fields: vec![Ty::I64],
+                    memory: None,
                 },
                 CtorDef {
                     name: "none".to_string(),
                     fields: Vec::new(),
+                    memory: None,
                 },
             ],
+            untagged: false,
         });
         assert_eq!(
             print_program(&program),
