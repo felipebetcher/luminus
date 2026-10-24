@@ -61,6 +61,13 @@ Print Assumptions compare_exchange_thread.
 Print Assumptions rmw_thread.
 Print Assumptions load_open_thread.
 
+(** The same at an order of the library: none is the machine's [SeqCst]. *)
+Print Assumptions cell_orders_not_sequential.
+Print Assumptions load_order.
+Print Assumptions store_order.
+Print Assumptions compare_exchange_order.
+Print Assumptions rmw_order.
+
 (** The instructions on a sequential cell. *)
 Print Assumptions seq_load_thread.
 Print Assumptions seq_store_thread.

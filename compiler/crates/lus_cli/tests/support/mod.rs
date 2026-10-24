@@ -15,27 +15,6 @@ use lus_syntax::intern::Interner;
 use lus_syntax::parser::parse;
 use lus_syntax::print::print_ast;
 
-/// What the library still reports, as the file, the 1-based line and the code
-/// of each error. Every failing case reads the real `std/`, so every
-/// case reports these; they belong to the library and not to the case, and a
-/// suite holds them against this list apart.
-///
-/// `prelude.lus` and `machine.lus` report nothing, so the list is empty. It
-/// stays because every suite holds the library apart from the case it is
-/// about, and an error that came back would show up here and nowhere else.
-pub const LIBRARY_STILL_REPORTS: &[(&str, u32, &str)] = &[];
-
-/// The same, in the form a suite compares: the file, the line and the code,
-/// sorted.
-pub fn library_still_reports() -> Vec<(String, u32, String)> {
-    let mut found: Vec<(String, u32, String)> = LIBRARY_STILL_REPORTS
-        .iter()
-        .map(|(file, line, code)| ((*file).to_string(), *line, (*code).to_string()))
-        .collect();
-    found.sort();
-    found
-}
-
 /// Every `.lus` file under `dir`, at any depth, in the order of their paths.
 pub fn lus_files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();

@@ -23,24 +23,6 @@ use std::path::{Path, PathBuf};
 
 use lus_testkit::{repo_root, snapshot};
 
-/// The files of the library skipped until the compiler checks what they
-/// need, by their name without `.lus`, under what they wait for. None is
-/// left.
-const LATER: &[&str] = &[];
-
-fn every_later_entry_names_a_case() {
-    let names: Vec<String> = all_library_files()
-        .iter()
-        .map(|path| support::stem(path))
-        .collect();
-    for entry in LATER {
-        assert!(
-            names.iter().any(|name| name == entry),
-            "{entry} is in LATER and is no file of the library"
-        );
-    }
-}
-
 /// What `dump core` gives of one file is its snapshot.
 fn dumps_to_its_snapshot(path: PathBuf) {
     let (_, out, _) = run(&["dump", "core"], &path);
@@ -54,89 +36,19 @@ fn checks_to_its_snapshot(path: PathBuf) {
     snapshot(&into(&path, "check"), &text);
 }
 
-/// One error a file still gives: its code and the file and line it stands at.
-type Owed = (&'static str, &'static str);
-
-/// Every error each file still gives in its own text, with the code and the
-/// line, so that an error that moves from one line to another, or one that
-/// goes away, is seen at this list and not only in a snapshot. A file that
-/// reads another reports what that one owes too, at the lines of that one:
-/// those are held against the entry of that file. A file with no entry
-/// gives none.
-const STILL_REPORTS: &[(&str, &[Owed])] = &[];
-
-/// One file reports the codes and the lines [`STILL_REPORTS`] names, and
-/// exits with an error status exactly when it reports one.
-fn reports_the_codes_and_the_lines_this_suite_names(path: PathBuf) {
+/// One file reports no error and exits with 0.
+fn reports_no_error(path: PathBuf) {
     let name = support::stem(&path);
-    let own = format!("{}:", support::relative(&path));
     let (status, out, err) = run(&["check"], &path);
-    let every = reported(&format!("{out}{err}"));
-    let found: Vec<(String, String)> = every
-        .iter()
-        .filter(|(_, place)| place.starts_with(&own))
-        .cloned()
-        .collect();
-    let expected: Vec<(String, String)> = STILL_REPORTS
-        .iter()
-        .find(|(named, _)| *named == name)
-        .map(|(_, errors)| *errors)
-        .unwrap_or(&[])
-        .iter()
-        .map(|(code, place)| ((*code).to_string(), (*place).to_string()))
-        .collect();
-    assert_eq!(
-        found, expected,
-        "{name}.lus does not report what this suite names"
+    assert!(
+        status == 0 && !out.lines().any(|line| line.starts_with("error[")),
+        "{name}.lus exits with {status}:\n{out}{err}"
     );
-    assert_eq!(
-        status != 0,
-        !every.is_empty(),
-        "{name}.lus exits with {status} and reports {} errors",
-        every.len()
-    );
-}
-
-/// The code and the place of every error in the text of a run, in order. An
-/// error writes its code on one line and the place it points at on the next.
-fn reported(text: &str) -> Vec<(String, String)> {
-    let mut found = Vec::new();
-    let mut lines = text.lines();
-    while let Some(line) = lines.next() {
-        let Some(rest) = line.strip_prefix("error[") else {
-            continue;
-        };
-        let Some((code, _)) = rest.split_once(']') else {
-            continue;
-        };
-        let place = lines
-            .next()
-            .and_then(|next| next.split_once("--> "))
-            .map(|(_, place)| place.to_string())
-            .unwrap_or_default();
-        // The column is where the error points inside the line, which a
-        // change of the source moves without moving the error.
-        let place = match place.rsplit_once(':') {
-            Some((head, _)) => head.to_string(),
-            None => place,
-        };
-        found.push((code.to_string(), place));
-    }
-    found
-}
-
-/// Every `.lus` file of the library that is not [`LATER`], in the order of
-/// their paths.
-fn library_files() -> Vec<PathBuf> {
-    all_library_files()
-        .into_iter()
-        .filter(|path| !LATER.contains(&support::stem(path).as_str()))
-        .collect()
 }
 
 /// Every `.lus` file of the library, in the order of their paths. Two files of
 /// one name anywhere in it would share a snapshot and hide each other.
-fn all_library_files() -> Vec<PathBuf> {
+fn library_files() -> Vec<PathBuf> {
     let root = repo_root();
     let mut files = support::lus_files(&root.join("std"));
     files.extend(support::lus_files(&root.join("examples")));
@@ -185,13 +97,9 @@ fn from_the_repository(text: &str) -> String {
     text.replace(&format!("{root}/"), "")
 }
 
-/// One test for each file of the library, named `<check>::<file>`, beside
-/// the tests of their own.
+/// One test for each file of the library, named `<check>::<file>`.
 fn main() {
-    let mut trials = vec![support::plain(
-        "every_later_entry_names_a_case",
-        every_later_entry_names_a_case,
-    )];
+    let mut trials = Vec::new();
     let files = || {
         library_files()
             .into_iter()
@@ -209,9 +117,9 @@ fn main() {
         checks_to_its_snapshot,
     ));
     trials.extend(support::each(
-        "every_file_reports_the_codes_and_the_lines_this_suite_names",
+        "every_file_of_the_library_reports_no_error",
         files(),
-        reports_the_codes_and_the_lines_this_suite_names,
+        reports_no_error,
     ));
     support::run(trials)
 }

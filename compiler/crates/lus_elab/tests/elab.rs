@@ -949,7 +949,7 @@ fn a_self_name_with_a_declared_type_is_the_definition() {
     );
 }
 
-// ---- forms that take their type from where they stand -----------------------
+// ---- constructors by the expected type --------------------------------------
 
 #[test]
 fn a_constructor_of_the_expected_type_is_the_constructor() {

@@ -408,6 +408,13 @@ pub fn at_record(ctx: &mut Ctx, ty: &Value) -> Elab<Option<AtRecord>> {
 }
 
 impl Move {
+    /// Whether the move holds a value made where the request was asked,
+    /// whose terms the undo of the statement keeps: a scrutinee that is no
+    /// local, which a split by case binds (`lang.md` 4.6).
+    fn stands_on_terms(&self) -> bool {
+        matches!(&self.kind, Kind::Case { plan } if plan.stands_on_terms())
+    }
+
     /// The tokens the move names.
     fn tokens(&self) -> Vec<&Token> {
         match &self.kind {
@@ -534,7 +541,7 @@ fn retried_at(
         // The request stands in what is undone, and its place with it: the
         // move is written at the same place of the source.
         let at = ctx.loc(made.at);
-        ctx.rewind(checkpoint);
+        undo(ctx, checkpoint, &made);
         ctx.changes_back(changes);
         made.at = ctx.origin_of_span(at.span);
         put_back(ctx, waiting);
@@ -549,6 +556,15 @@ fn retried_at(
             body,
             (moves.saturating_add(1), retries),
         );
+    }
+}
+
+/// Undoes what was elaborated since `checkpoint` to write `made` in front of
+/// it. The terms stay where the move stands on them.
+fn undo(ctx: &mut Ctx, checkpoint: crate::ctx::Checkpoint, made: &Move) {
+    match made.stands_on_terms() {
+        true => ctx.rewind_keeping_terms(checkpoint),
+        false => ctx.rewind(checkpoint),
     }
 }
 
@@ -656,7 +672,7 @@ fn moved(
         other => return other,
     };
     let at = ctx.loc(first.at);
-    ctx.rewind(checkpoint);
+    undo(ctx, checkpoint, &first);
     ctx.changes_back(changes);
     first.at = ctx.origin_of_span(at.span);
     moved(

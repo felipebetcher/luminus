@@ -45,35 +45,6 @@ const C_FUNCTION: &str = "bsearch";
 /// The folder of the program under `compiler/tests/parity/`.
 const PROGRAM: &str = "binary_search";
 
-/// The programs of `compiler/tests/parity/` skipped until the compiler builds
-/// what they need, by the name of their folder, under what they wait for.
-const LATER: &[&str] = &[];
-
-/// The targets whose verdict waits, each with what its loop does that the C
-/// loop does not. Its goldens are still recorded and compared.
-const LATER_TARGETS: &[(&str, &str)] = &[];
-
-#[test]
-fn every_later_entry_names_a_case() {
-    for entry in LATER {
-        assert!(
-            parity_dir().join(entry).join("main.lus").is_file(),
-            "{entry} is in LATER and is no program"
-        );
-    }
-}
-
-#[test]
-fn every_later_target_is_a_target() {
-    let targets = [Target::Arm64Apple, Target::X8664Linux].map(target_name);
-    for (entry, _) in LATER_TARGETS {
-        assert!(
-            targets.contains(entry),
-            "{entry} is in LATER_TARGETS and is no target"
-        );
-    }
-}
-
 /// The one line of the header the C file includes. `printf` is all it uses,
 /// and a header of our own keeps the C side the same on every machine, also
 /// on one that has no C library for the other target.
@@ -778,25 +749,11 @@ fn verdict(luminus: &str, c: &str) -> Result<(Counted, Counted), String> {
 /// Builds both functions for `target`, holds the cut text to the goldens and
 /// the Luminus loop to the verdict.
 fn parity_on(target: Target) {
-    if LATER.contains(&PROGRAM) {
-        return;
-    }
     let (luminus, c) = both_cut(target);
     let dir = parity_dir();
     let name = golden_name(target);
     snapshot(&dir.join(format!("binary_search.{name}.s")), &luminus);
     snapshot(&dir.join(format!("bsearch.{name}.s")), &c);
-    if LATER_TARGETS
-        .iter()
-        .any(|(later, _)| *later == target_name(target))
-    {
-        assert!(
-            verdict(&luminus, &c).is_err(),
-            "the loop on {} holds the verdict now: take it out of LATER_TARGETS",
-            target_name(target)
-        );
-        return;
-    }
     match verdict(&luminus, &c) {
         // Shown with `--nocapture`, for a reader who wants the numbers.
         Ok((ours, theirs)) => println!(

@@ -1843,6 +1843,27 @@ pub filled_update = function (
     }
 };
 
+// An element of filled values, at an index inside them, is filled: what a
+// read of an element of an array of arrays at an index that is not known
+// owes of the value it reaches (lang.md 3.1).
+pub filled_nth = function (
+    T: Type,
+    items: List(T),
+    index: Nat,
+    in_bounds: Lt(index, length(items)),
+    all: FilledCells(contents(items)),
+) -> Filled(nth(items, index, in_bounds)) {
+    match items {
+        .Nil { match in_bounds { } }
+        .Cons(head, tail) {
+            match index {
+                .Zero { all.head }
+                .Succ(index1) { self(tail, index1, lt_pred(_, _, in_bounds), all.tail) }
+            }
+        }
+    }
+};
+
 // A cell of full cells, at an index inside them, is full: what a read at an
 // index that is not known owes of an array in hand (lang.md 3.1).
 pub filled_at = function (

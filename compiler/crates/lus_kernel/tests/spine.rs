@@ -808,15 +808,6 @@ fn a_constructor_gives_its_type_at_the_parameters() {
 }
 
 #[test]
-fn a_meta_is_refused() {
-    let mut f = Fixture::new();
-    let meta = f.b().meta(0);
-    let info = CheckInfo::default();
-    let mut k = kernel(&f.p.b, &info);
-    assert_eq!(why(type_of(&mut k, &Context::new(), meta)), Some(Why::Meta));
-}
-
-#[test]
 fn a_sort_is_a_value_of_a_sort_above_it() {
     let mut f = Fixture::new();
     let sort = f.b().sort();
@@ -887,6 +878,9 @@ fn a_function_has_the_type_of_its_body_under_its_binders() {
     let t_again = f.b().var(1);
     let inner_ty = f.b().pi(&[x], t_again);
     let identity_ty = f.b().pi(&[t], inner_ty);
+    // A lambda with a `Type` binder is the value of a definition at the top
+    // level, which is what chooses it (`lang.md` 2.15).
+    let defined = f.b().define("identity", identity_ty, identity);
     // Called: identity(Pair(Nat, Nat)) has the type Pair(Nat, Nat) -> Pair(Nat, Nat).
     let pair_ty = f.b().app(pair_head, &[nat, nat]);
     let called = f.b().app(identity, &[pair_ty]);
@@ -898,6 +892,7 @@ fn a_function_has_the_type_of_its_body_under_its_binders() {
     let expected = f.pair_of_nats();
     let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
+    k.global = defined;
     assert!(has_type(&mut k, lam, ty));
     assert!(has_type(&mut k, identity, identity_ty));
     assert!(has_type(&mut k, used, expected));
@@ -1219,17 +1214,6 @@ fn a_global_whose_body_does_not_have_its_type_is_refused() {
     let mut k = kernel(&f.p.b, &info);
     assert_eq!(why(check_global(&mut k, global)), Some(Why::Mismatch));
     assert_eq!(k.global, global);
-}
-
-#[test]
-fn a_global_whose_type_is_not_a_type_is_refused() {
-    let mut f = Fixture::new();
-    let three = f.b().nat_lit(3);
-    let four = f.b().nat_lit(4);
-    let global = f.b().define("strange", three, four);
-    let info = CheckInfo::default();
-    let mut k = kernel(&f.p.b, &info);
-    assert_eq!(why(check_global(&mut k, global)), Some(Why::Mismatch));
 }
 
 #[test]

@@ -1688,6 +1688,7 @@ impl<'c, 's> Run<'c, 's> {
             match look {
                 Look::Form(value) => self.form(value, &mut todo)?,
                 Look::Captured(value) => self.captured(value, &mut todo)?,
+                Look::Erased(value) => self.no_symbol(value, &mut todo)?,
             }
         }
         Ok(())
@@ -1715,12 +1716,14 @@ impl<'c, 's> Run<'c, 's> {
                 for field in self.running_fields(id, &args)? {
                     todo.push(Look::Form(field));
                 }
+                todo.extend(args.iter().cloned().map(Look::Erased));
                 Ok(())
             }
             Value::Tuple(ty, fields) => {
                 for field in self.running_tuple_fields(&ty, &fields)? {
                     todo.push(Look::Form(field));
                 }
+                todo.extend(fields.iter().cloned().map(Look::Erased));
                 Ok(())
             }
             other => {
@@ -1775,6 +1778,23 @@ impl<'c, 's> Run<'c, 's> {
                 for field in self.running_tuple_fields(&ty, &fields)? {
                     todo.push(Look::Captured(field));
                 }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// A part of a value form that may be erased: anything but a name of the
+    /// run, which no term writes, so a value that holds one cannot leave the
+    /// run, erased or not (`lang.md` 2.15).
+    fn no_symbol(&mut self, value: Value, todo: &mut Vec<Look>) -> Result<(), Stop> {
+        match value {
+            ref other if self.inside_memory(other) => Err(Stop::Stuck(Stuck::Memory)),
+            Value::Rigid(Head::Var(level), _) if memory::is_symbol(level) => {
+                Err(Stop::Stuck(Stuck::Memory))
+            }
+            Value::Ctor(_, parts) | Value::Tuple(_, parts) => {
+                todo.extend(parts.iter().cloned().map(Look::Erased));
                 Ok(())
             }
             _ => Ok(()),
@@ -1877,6 +1897,8 @@ enum Look {
     Form(Value),
     /// A value a function captures, which has to hold no runtime variable.
     Captured(Value),
+    /// A part that may be erased, which has to hold no name of the run.
+    Erased(Value),
 }
 
 // ---- the variables a term names ---------------------------------------------

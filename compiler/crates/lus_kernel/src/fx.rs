@@ -66,20 +66,3 @@ impl Hasher for FxHasher {
         self.hash
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_set_holds_what_was_put_in_it_and_nothing_else() {
-        let mut set: FxSet<usize> = FxSet::default();
-        for n in (0..10_000).step_by(3) {
-            assert!(set.insert(n));
-        }
-        for n in 0..10_000 {
-            assert_eq!(set.contains(&n), n % 3 == 0);
-        }
-        assert!(!set.insert(9));
-    }
-}

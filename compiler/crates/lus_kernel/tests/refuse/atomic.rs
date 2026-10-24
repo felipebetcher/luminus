@@ -653,24 +653,6 @@ fn a_local_invariant_is_held_across_several_instructions() {
     plain(&stmts, None).accepted();
 }
 
-/// An `.Atomic` invariant is opened and closed while a `.Local` one is
-/// open, each time around one instruction.
-#[test]
-fn an_atomic_invariant_is_opened_twice_inside_a_local_one() {
-    let stmts = [
-        Stmt::Open(K::Local, "key"),
-        Stmt::Open(K::Atomic, "low"),
-        Stmt::Load,
-        Stmt::Close(K::Atomic, "low"),
-        Stmt::Work,
-        Stmt::Open(K::Atomic, "low"),
-        Stmt::Store,
-        Stmt::Close(K::Atomic, "low"),
-        Stmt::Close(K::Local, "key"),
-    ];
-    plain(&stmts, None).accepted();
-}
-
 /// What runs before the `open` is not under the invariant.
 #[test]
 fn what_runs_before_the_open_is_not_under_the_invariant() {

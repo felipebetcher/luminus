@@ -769,10 +769,12 @@ a rule of the language.
   names a local of the block;
 - a `type` in a block whose terms, once its holes are decided, still name
   a local of the scope directly where the former has a parameter for it;
-- a request for a token whose address is a `match` on a value that is no
-  constructor (`lang.md` 4.6, "An address that is a `match`"): the search
-  under each case is not built, so no request meets the limit of eight
-  scrutinees of LUS9006. The fix is a `match` around the statement;
+- a request for a token whose address is a `match` on a scrutinee that
+  names an unknown the statement has not solved where the request is asked,
+  or that holds a function whose body binds a value and that no local in
+  scope holds (`lang.md` 4.6, "An address that is a `match`"): the binding
+  in front of the statement cannot be written. The fix is a statement
+  before that binds the call to a name, or a `match` around the statement;
 - an expression, a statement or a pattern the parser could not read, where
   one is reached after its syntax error.
 

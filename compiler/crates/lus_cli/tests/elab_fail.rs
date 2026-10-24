@@ -13,10 +13,8 @@
 //! the whole output in order with duplicates kept, so that a change of wording
 //! shows up as a diff to this file.
 //!
-//! The library is read by every case and the passes over the core report
-//! errors in it, which `support::LIBRARY_STILL_REPORTS` names one by one with
-//! the reason. They are left out of the comparison of a case and checked
-//! against that list instead: they belong to the library and not to the case.
+//! The library is read by every case and reports nothing of its own, so an
+//! error in it is one no marker expects and fails the case.
 
 mod support;
 
@@ -30,8 +28,7 @@ use lus_testkit::{expectations, repo_root, snapshot};
 /// the 1-based line of its `span.start`, and its code.
 type Found = (String, u32, String);
 
-/// One case exits with 1 and reports what its markers say, and what the
-/// library reports is as it was.
+/// One case exits with 1 and reports what its markers say.
 fn reports_what_its_markers_say(case: PathBuf) {
     let name = leaf(&case);
     let expected = match markers_of(&case) {
@@ -47,20 +44,9 @@ fn reports_what_its_markers_say(case: PathBuf) {
         Ok(found) => found,
         Err(message) => panic!("{name}: {message}"),
     };
-    let (library, own): (Vec<Found>, Vec<Found>) = found
-        .into_iter()
-        .partition(|(file, _, _)| file.starts_with("std/"));
-    let mut differs = String::new();
-    if let Err(message) = compare(&support::library_still_reports(), &library) {
-        let _ = write!(
-            differs,
-            "  the library reports more or less than it did:\n{message}"
-        );
+    if let Err(message) = compare(&expected, &found) {
+        panic!("{name}:\n{message}");
     }
-    if let Err(message) = compare(&expected, &own) {
-        differs.push_str(&message);
-    }
-    assert!(differs.is_empty(), "{name}:\n{differs}");
 }
 
 /// The text one case writes is its snapshot.
