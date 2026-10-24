@@ -695,7 +695,7 @@ fn a_list_literal_bound_as_an_array_is_the_contents_of_its_items_in_a_type() {
                 .b
                 .signature
                 .builtins()
-                .eq
+                .type_con(Known::PreludeEq)
                 .and_then(|eq| l.m.fx.b.signature.type_con(eq))
                 .and_then(|decl| decl.ctors.first().copied())
         else {

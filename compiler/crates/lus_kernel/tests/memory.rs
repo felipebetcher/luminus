@@ -340,7 +340,7 @@ fn a_constant_table(arrays: &mut Arrays) -> GlobalId {
             .b
             .signature
             .builtins()
-            .list
+            .type_con(Known::PreludeList)
             .unwrap_or_else(|| panic!("the fixture has no `List`")),
     );
     let content = E::Con(arrays.fm.c.content);
@@ -351,7 +351,7 @@ fn a_constant_table(arrays: &mut Arrays) -> GlobalId {
             .b
             .signature
             .builtins()
-            .nat
+            .type_con(Known::PreludeNat)
             .unwrap_or_else(|| panic!("the fixture has no `Nat`")),
     );
     let list_of = |elem: E| call(list.clone(), &[elem]);

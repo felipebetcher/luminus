@@ -897,7 +897,7 @@ fn lex_case(broken: bool) -> Case {
         let eq =
             fx.b.signature
                 .builtins()
-                .eq
+                .type_con(Known::PreludeEq)
                 .unwrap_or_else(|| panic!("`Eq` is declared"));
         let same = fx.type_app(eq, &[nat, two, three]);
         let smaller = lt(&mut fx, one, five);

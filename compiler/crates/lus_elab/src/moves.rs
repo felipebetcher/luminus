@@ -1680,7 +1680,7 @@ fn mended_content(
         .cx()
         .signature()
         .builtins()
-        .uninit
+        .ctor(Known::PreludeContentCtorUninit)
         .map(|uninit| Value::Ctor(uninit, std::rc::Rc::from(vec![cell.clone()])))
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let cells = match pieces_of(ctx, made, record, Some(&empty))? {
@@ -2866,7 +2866,7 @@ fn sum(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<Value> {
         .cx()
         .signature()
         .builtins()
-        .add
+        .global(Known::PreludeAdd)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     applied(ctx, add, vec![one.clone(), other.clone()])
 }
@@ -3676,7 +3676,7 @@ fn cast_cells(
         .cx()
         .signature()
         .builtins()
-        .array_eq
+        .global(Known::PreludeArrayEq)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let to = &sized_cells(ctx, block, to)?;
     let from = block.cells()?;
@@ -4047,7 +4047,7 @@ fn nat_type(ctx: &mut Ctx) -> Elab<Value> {
         .cx()
         .signature()
         .builtins()
-        .nat
+        .type_con(Known::PreludeNat)
         .ok_or(ElabError::Core(CoreError::BadId))?;
     Ok(Value::TypeCon(nat, std::rc::Rc::from(Vec::new())))
 }
