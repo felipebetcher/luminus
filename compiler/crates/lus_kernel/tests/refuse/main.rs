@@ -14,6 +14,7 @@ mod atomic;
 mod cells;
 mod constant;
 mod ending;
+mod erased_writes;
 #[allow(dead_code)]
 mod fixture;
 #[allow(dead_code)]
