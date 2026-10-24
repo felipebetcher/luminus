@@ -1,0 +1,145 @@
+variant Shape_i64_i8_i8_i32 { Wide(tuple, i8); Narrow(i32); }
+variant Dec { Yes; No; }
+variant untagged Pick_held { Wide(tuple, i8); Narrow(i32); }
+layout tuple = struct { i64, i8 }
+symbol puts(const ptr) -> int
+symbol memcpy(ptr, const ptr, i64) -> ptr
+string s0 = "a shape in a cell keeps the field after its record"
+string s1 = "the shape in the cell is wrong"
+string s2 = "a pick in a cell keeps the field after its record"
+string s3 = "the pick in the cell is wrong"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const i8 3
+    call main_dtagged(v0)
+    v1 = const i8 4
+    call main_duntagged(v1)
+    return
+}
+
+function main_dtagged(v0: i8) -> () total {
+b0(v0: i8):
+    v1 = const i32 1
+    v2 = make Shape_i64_i8_i8_i32.Narrow(v1)
+    v3 = const i32 2
+    v4 = make Shape_i64_i8_i8_i32.Narrow(v3)
+    v5 = slot [Shape_i64_i8_i8_i32; 2]
+    v6 = const 0
+    v7 = elemaddr inbounds v5, Shape_i64_i8_i8_i32, v6
+    store v7, v2
+    v8 = const 1
+    v9 = elemaddr inbounds v5, Shape_i64_i8_i8_i32, v8
+    store v9, v4
+    v10 = const 1
+    v11 = const 100
+    v12 = const i8 20
+    v13 = make Shape_i64_i8_i8_i32.Wide(v11, v12, v0)
+    v14 = elemaddr inbounds v5, Shape_i64_i8_i8_i32, v10
+    store v14, v13
+    v15 = const 1
+    v16 = elemaddr inbounds v5, Shape_i64_i8_i8_i32, v15
+    v17 = load v16 : Shape_i64_i8_i8_i32
+    v18 = call main_dshape__sum(v17)
+    v19 = const 123
+    v20 = compare eq i64 v18, v19 : Dec
+    switch v20 { Yes => b1, No => b2 }
+b1():
+    v21 = string s0
+    v22 = callsymbol puts(v21)
+    jump b3()
+b2():
+    v23 = string s1
+    v24 = callsymbol puts(v23)
+    jump b3()
+b3():
+    return
+}
+
+function main_duntagged(v0: i8) -> () total {
+b0(v0: i8):
+    v1 = const 1
+    v2 = const i8 2
+    v3 = const i8 3
+    v4 = slot Pick_held
+    v5 = const 0
+    v6 = elemaddr inbounds v4, byte, v5
+    store v6, v1
+    v7 = const 8
+    v8 = elemaddr inbounds v4, byte, v7
+    store v8, v2
+    v9 = const 16
+    v10 = elemaddr inbounds v4, byte, v9
+    store v10, v3
+    v11 = slot [Pick_held; 1]
+    v12 = const 0
+    v13 = elemaddr inbounds v11, Pick_held, v12
+    v14 = sizeof Pick_held
+    v15 = callsymbol memcpy(v13, v4, v14)
+    v16 = const 0
+    v17 = const 200
+    v18 = const i8 30
+    v19 = slot Pick_held
+    v20 = const 0
+    v21 = elemaddr inbounds v19, byte, v20
+    store v21, v17
+    v22 = const 8
+    v23 = elemaddr inbounds v19, byte, v22
+    store v23, v18
+    v24 = const 16
+    v25 = elemaddr inbounds v19, byte, v24
+    store v25, v0
+    v26 = elemaddr inbounds v11, Pick_held, v16
+    v27 = sizeof Pick_held
+    v28 = callsymbol memcpy(v26, v19, v27)
+    v29 = const 0
+    v30 = elemaddr inbounds v11, Pick_held, v29
+    v34 = call main_dpick__sum(v30)
+    v35 = const 234
+    v36 = compare eq i64 v34, v35 : Dec
+    switch v36 { Yes => b1, No => b2 }
+b1():
+    v37 = string s2
+    v38 = callsymbol puts(v37)
+    jump b3()
+b2():
+    v39 = string s3
+    v40 = callsymbol puts(v39)
+    jump b3()
+b3():
+    return
+}
+
+function main_dshape__sum(v0: Shape_i64_i8_i8_i32) -> (i64) total {
+b0(v0: Shape_i64_i8_i8_i32):
+    switch v0 { Wide => b1, Narrow => b2 }
+b1(v1: i64, v2: i8, v3: i8):
+    v5 = convert i8 to i64 v2
+    v6 = convert i8 to i64 v3
+    v7 = int add i64 v1, v5
+    v8 = int add i64 v7, v6
+    return v8
+b2(v4: i32):
+    v9 = convert i32 to i64 v4
+    return v9
+}
+
+function main_dpick__sum(v0: ptr) -> (i64) total {
+b0(v0: ptr):
+    v1 = const 0
+    v2 = elemaddr inbounds v0, byte, v1
+    v3 = load v2 : i64
+    v4 = const 8
+    v5 = elemaddr inbounds v0, byte, v4
+    v6 = load v5 : i8
+    v7 = const 16
+    v8 = elemaddr inbounds v0, byte, v7
+    v9 = load v8 : i8
+    v10 = convert i8 to i64 v6
+    v11 = convert i8 to i64 v9
+    v12 = int add i64 v3, v10
+    v13 = int add i64 v12, v11
+    return v13
+}
+
+main = main_dmain

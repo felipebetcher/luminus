@@ -170,9 +170,9 @@ pub struct SelfLoopData {
     pub kind: FixKind,
     /// The state binders, which a call gives new values for.
     pub state: TelescopeId,
-    /// `below` of `Acc(below) = fuel;`, which a call applies to get the fuel
+    /// The fuel binder, whose field `below` a call applies to get the fuel
     /// of the next turn. A recursion with no fuel has none, and owes nothing.
-    pub below: Option<Lvl>,
+    pub fuel_at: Option<Lvl>,
     /// The search for the measure of the fuel, by its place among the
     /// searches of the definition, when the checker was asked for the
     /// measure (`lang.md` 2.14). Every call owes a decrease of it.
@@ -327,6 +327,9 @@ pub struct Local {
     /// body this is. A token the checker takes and gives back under the
     /// same name stands there still.
     pub written_at: Option<Origin>,
+    /// True for a local bound in an erased position: one a write there may
+    /// change (`lang.md` 2.7). It is read where the local is pushed.
+    pub bound_erased: bool,
 }
 
 impl Local {
@@ -1431,6 +1434,7 @@ impl<'s> Ctx<'s> {
             once,
         } = self.holding(&ty, mark);
         self.push(Local {
+            bound_erased: false,
             sym,
             name,
             level,
@@ -1544,6 +1548,7 @@ impl<'s> Ctx<'s> {
         let level = self.depth;
         let Holding { tracked, once, .. } = self.holding(&ty, None);
         self.push(Local {
+            bound_erased: false,
             sym,
             name,
             level,
@@ -1575,6 +1580,7 @@ impl<'s> Ctx<'s> {
     ) -> Lvl {
         let level = self.depth;
         self.push(Local {
+            bound_erased: false,
             sym,
             name,
             level,
@@ -1608,6 +1614,7 @@ impl<'s> Ctx<'s> {
     ) -> Lvl {
         let level = self.depth;
         self.push(Local {
+            bound_erased: false,
             sym,
             name,
             level,
@@ -1634,6 +1641,7 @@ impl<'s> Ctx<'s> {
     pub fn push_from_module(&mut self, sym: Symbol, name: Name, target: FromModule) {
         let level = self.depth;
         self.push(Local {
+            bound_erased: false,
             sym: Some(sym),
             name,
             level,
@@ -1738,8 +1746,9 @@ impl<'s> Ctx<'s> {
             .iter()
             .filter(|stale| stale.kind != StaleKind::Branch);
         let found = live.find(|stale| stale.local == level);
+        // No source reaches it: see `block::statements_in_scope`.
         match found {
-            Some(stale) => Err(ElabError::not_built_yet(self.loc(origin), stale.why)),
+            Some(stale) => Err(crate::block::unbound_change(self.loc(origin), stale.why)),
             None => Ok(()),
         }
     }
@@ -2446,6 +2455,7 @@ impl<'s> Ctx<'s> {
     }
 
     fn push(&mut self, mut local: Local) {
+        local.bound_erased = self.position == Position::Erased;
         self.pushes = self.pushes.saturating_add(1);
         local.pushed = self.pushes;
         if local.kind.binds() {

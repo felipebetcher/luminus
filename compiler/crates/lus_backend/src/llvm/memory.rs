@@ -5,7 +5,8 @@
 //! `ptrtoint`.
 //!
 //! A variant in memory is the layout of lang.md 5: one word for the tag, then
-//! the leaves of one constructor.
+//! the fields of one constructor as a struct of their own, each leaf where
+//! that struct puts it.
 //!
 //! A variant is *flat* when no constructor holds a variant with fields and no
 //! payload offset holds two LLVM types across the constructors. A flat variant
@@ -33,7 +34,9 @@
 //! tag and the payload alike. Every access says its alignment: the alignment
 //! of its scalar on the target, which the layout keeps every scalar of an
 //! aligned type at (`lang.md` 5), or `align 1` for one that is not said to
-//! be aligned, whose address may be any (`lang.md` 2.10).
+//! be aligned, whose address may be any (`lang.md` 2.10). A variant one of
+//! whose constructors holds a field at alignment 1 is moved at `align 1`
+//! whole.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -284,19 +287,35 @@ impl<'a> Mem<'a> {
         id: VariantId,
         into: &[String],
     ) -> Result<String, EmitError> {
-        let path = step.path;
         let plan = self.plan(id, at)?;
+        let held = self.unaligned;
+        self.unaligned |= plan.loose;
+        let found = self.load_planned(out, step, at, &plan, into);
+        self.unaligned = held;
+        found
+    }
+
+    /// Reads a variant whose parts are where `plan` says.
+    fn load_planned(
+        &mut self,
+        out: &mut String,
+        step: Step<'_>,
+        at: At<'_>,
+        plan: &Plan,
+        into: &[String],
+    ) -> Result<String, EmitError> {
+        let path = step.path;
         let Some(tag) = into.first().cloned() else {
             return Err(EmitError::Broken(
                 "a variant is read into no name at all".to_string(),
             ));
         };
-        self.load_tag(out, at, &plan, &tag);
+        self.load_tag(out, at, plan, &tag);
         if plan.ctors.iter().all(|ctor| ctor.fields.is_empty()) {
             return Ok(step.here.to_string());
         }
         if let Some(flat) = &plan.flat {
-            self.load_flat(out, at, &plan, flat, &tag, into)?;
+            self.load_flat(out, at, plan, flat, &tag, into)?;
             return Ok(step.here.to_string());
         }
         self.switch(out, path, &tag, plan.kind, plan.ctors.len());
@@ -362,19 +381,35 @@ impl<'a> Mem<'a> {
         id: VariantId,
         values: &[String],
     ) -> Result<String, EmitError> {
-        let path = step.path;
         let plan = self.plan(id, at)?;
+        let held = self.unaligned;
+        self.unaligned |= plan.loose;
+        let found = self.store_planned(out, step, at, &plan, values);
+        self.unaligned = held;
+        found
+    }
+
+    /// Writes a variant whose parts are where `plan` says.
+    fn store_planned(
+        &mut self,
+        out: &mut String,
+        step: Step<'_>,
+        at: At<'_>,
+        plan: &Plan,
+        values: &[String],
+    ) -> Result<String, EmitError> {
+        let path = step.path;
         let Some(tag) = values.first().cloned() else {
             return Err(EmitError::Broken(
                 "a variant is written from no value at all".to_string(),
             ));
         };
-        self.store_tag(out, at, &plan, &tag);
+        self.store_tag(out, at, plan, &tag);
         if plan.ctors.iter().all(|ctor| ctor.fields.is_empty()) {
             return Ok(step.here.to_string());
         }
         if let Some(flat) = &plan.flat {
-            self.store_flat(out, at, &plan, flat, &tag, values)?;
+            self.store_flat(out, at, plan, flat, &tag, values)?;
             return Ok(step.here.to_string());
         }
         self.switch(out, path, &tag, plan.kind, plan.ctors.len());
@@ -710,6 +745,9 @@ struct Plan {
     ctors: Vec<Ctor>,
     /// What the flat form needs, when the variant is flat.
     flat: Option<Flat>,
+    /// A leaf of a constructor may sit below its own alignment: a field at
+    /// alignment 1 holds it, so every access of the variant says `align 1`.
+    loose: bool,
 }
 
 /// One constructor of a variant in memory.
@@ -791,12 +829,29 @@ fn plan_of(
     }
     let tag = base.checked_add(layout.tag_offset).ok_or_else(past)?;
     let flat = flatten(&slots, &ctors);
+    // Counted from the start of the variant, which its own alignment
+    // divides: a leaf below its alignment there is one a field at alignment
+    // 1 holds (`lang.md` 2.10).
+    let mut loose = false;
+    for (number, ctor) in def.ctors.iter().enumerate() {
+        let Some(payload) = layout.ctor(u32::try_from(number).unwrap_or(u32::MAX)) else {
+            continue;
+        };
+        for (ty, inside) in ctor.fields.iter().zip(&payload.offsets) {
+            let align = layouts.of_ty(*ty).map_or(1, |found| found.align).max(1);
+            let at = layout.payload_offset.saturating_add(*inside);
+            if at % align != 0 || layout.align < align {
+                loose = true;
+            }
+        }
+    }
     Ok(Plan {
         kind: tag_text(def),
         tag,
         slots,
         ctors,
         flat,
+        loose,
     })
 }
 

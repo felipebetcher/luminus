@@ -1,0 +1,47 @@
+// A type of several constructors that needs no tag crosses to C as its
+// bytes (lang.md 5): the fields of its constructor at offset 0, which C
+// reads as a union. It is held whole, so the caller hands over its block,
+// and C gets a copy. One that C gives back comes into a new slot of the
+// frame. A record that holds one crosses the same way.
+//
+// `held_tagless_to_c.c` defines the functions C runs.
+
+(Host, puts) = std.effects;
+
+Pick = type (wide: Bool) {
+    Wide(low: u64, high: u64): Self(.Yes),
+    Narrow(small: u32): Self(.No),
+};
+
+Counted = (count: u64, pick: Pick(.Yes));
+
+extern wide_sum: function (pick: Pick(.Yes)) -> u64;
+extern narrow_of: function (small: u32) -> Pick(.No);
+extern counted_sum: function (counted: Counted) -> u64;
+
+small_of = function (picked: Pick(.No)) -> u32 {
+    match picked {
+        .Narrow(small) { small }
+    }
+};
+
+// Each check is a function of its own: what one reads is no state of
+// another.
+given = function (host: Host, low: u64) -> (host) {
+    match wide_sum(pick = .Wide(low, high = 2)) == 42 { .Yes { puts(text = "C reads a pick as its bytes"); } .No { puts(text = "the pick C read is wrong"); } };
+};
+
+taken = function (host: Host, small: u32) -> (host) {
+    match small_of(picked = narrow_of(small)) == 8 { .Yes { puts(text = "C gives back a pick as its bytes"); } .No { puts(text = "the pick C gave back is wrong"); } };
+};
+
+held = function (host: Host, count: u64) -> (host) {
+    counted: Counted = (count, pick = .Wide(low = 30, high = 9));
+    match counted_sum(counted) == 42 { .Yes { puts(text = "C reads a record that holds a pick"); } .No { puts(text = "the record C read is wrong"); } };
+};
+
+main = function (host: Host) -> (host) {
+    given(low = 40);
+    taken(small = 7);
+    held(count = 3);
+};

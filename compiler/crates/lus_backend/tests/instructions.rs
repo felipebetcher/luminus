@@ -3590,6 +3590,7 @@ fn bytes_program() -> Program {
     let ctor = |name: &str| CtorDef {
         name: name.to_string(),
         fields: Vec::new(),
+        memory: None,
     };
     let same = builder
         .variant("Same", vec![ctor("yes"), ctor("no")])

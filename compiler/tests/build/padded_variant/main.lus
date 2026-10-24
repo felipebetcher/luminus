@@ -1,0 +1,71 @@
+// The fields of each constructor of a type of several constructors are a
+// struct of their own in memory (lang.md 5). A field that is a record keeps
+// the record's own layout there, padding and all: in `.Wide`, `pair` takes
+// sixteen bytes, eight of them a `u64` and one a `u8`, so `flag` is sixteen
+// bytes after the start of the fields, and not nine. This holds of a type
+// with a tag, written into a cell and read back, and of one with no tag,
+// which is held whole.
+
+(Host, puts, exit) = std.effects;
+
+Pair = (a: u64, b: u8);
+
+Shape = type {
+    Wide(pair: Pair, flag: u8),
+    Narrow(small: u32),
+};
+
+Pick = type (wide: Bool) {
+    Wide(pair: Pair, flag: u8): Self(.Yes),
+    Narrow(small: u32): Self(.No),
+};
+
+// The sum of every field, so that a field read at another offset shows.
+shape_sum = function (shape: Shape) -> u64 {
+    match shape {
+        .Wide(pair, flag) {
+            (to = b) = convert(x = pair.b, sign = .Unsigned, width = .W64);
+            (to = f) = convert(x = flag, sign = .Unsigned, width = .W64);
+            (sum = first) = add_wrap(a = pair.a, b);
+            (sum) = add_wrap(a = first, b = f);
+            sum
+        }
+        .Narrow(small) {
+            (to) = convert(x = small, sign = .Unsigned, width = .W64);
+            to
+        }
+    }
+};
+
+pick_sum = function (picked: Pick(.Yes)) -> u64 {
+    match picked {
+        .Wide(pair, flag) {
+            (to = b) = convert(x = pair.b, sign = .Unsigned, width = .W64);
+            (to = f) = convert(x = flag, sign = .Unsigned, width = .W64);
+            (sum = first) = add_wrap(a = pair.a, b);
+            (sum) = add_wrap(a = first, b = f);
+            sum
+        }
+    }
+};
+
+// Each check is a function of its own: what one reads is no state of
+// another.
+tagged = function (host: Host, flag: u8) -> (host) {
+    shapes: Array(Shape, 2) = [.Narrow(small = 1), .Narrow(small = 2)];
+    mut shapes[1] = .Wide(pair = (a = 100, b = 20), flag);
+    copy = shapes[1];
+    match shape_sum(shape = copy) == 123 { .Yes { puts(text = "a shape in a cell keeps the field after its record"); } .No { puts(text = "the shape in the cell is wrong"); } };
+};
+
+untagged = function (host: Host, flag: u8) -> (host) {
+    picks: Array(Pick(.Yes), 1) = [.Wide(pair = (a = 1, b = 2), flag = 3)];
+    mut picks[0] = .Wide(pair = (a = 200, b = 30), flag);
+    copy = picks[0];
+    match pick_sum(picked = copy) == 234 { .Yes { puts(text = "a pick in a cell keeps the field after its record"); } .No { puts(text = "the pick in the cell is wrong"); } };
+};
+
+main = function (host: Host) -> (host) {
+    tagged(flag = 3);
+    untagged(flag = 4);
+};

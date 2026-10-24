@@ -97,6 +97,10 @@ struct p5 { uint8_t a; u32u b; };
 struct p8 { uint8_t a; u32u b; uint16_t c; };
 struct p9 { uint8_t a; u64u b; };
 struct pa { u32u a; u32u b; };
+struct UPick { union { struct { uint64_t a; uint64_t b; } wide; uint32_t narrow; } u; };
+struct UBS { union { struct { uint8_t a; uint32_t b; } x; uint16_t y; } u; };
+struct UHP { union { uint32_t a; void *b; } u; };
+struct UBig { union { struct { uint64_t a; uint64_t b; uint64_t c; } x; uint8_t y; } u; };
 struct p12 { u32u a; uint8_t b; u32u c; uint8_t d; u16u e; };
 struct p17 { uint8_t a; u64u b; u64u c; };
 struct al { uint8_t a; uint8_t pad[3]; u32u b; };
@@ -139,6 +143,10 @@ variant PS { a(ptr); b(i16); }
 variant HH { x(i32, i32); y(i64); }
 variant BB { x(i8, i8); y(i8); }
 variant TH { x(i16, i16, i16); y(i32); }
+variant untagged UPick { wide(i64, i64); narrow(i32); }
+variant untagged UBS { x(i8, i32); y(i16); }
+variant untagged UHP { a(i32); b(ptr); }
+variant untagged UBig { x(i64, i64, i64); y(i8); }
 layout b1 = struct { i8 }
 layout b2 = struct { i8, i8 }
 layout b3 = struct { [i8; 3] }
@@ -469,6 +477,56 @@ const CASES: &[Case] = &[
         result: "struct Wide",
         params: &[],
         symbol: "symbol g_wide() -> Wide",
+    },
+    // A variant with no tag is its union alone (lang.md 5), which C reads
+    // as a struct of one union.
+    Case {
+        name: "f_upick",
+        result: "void",
+        params: &["struct UPick"],
+        symbol: "symbol f_upick(UPick)",
+    },
+    Case {
+        name: "g_upick",
+        result: "struct UPick",
+        params: &[],
+        symbol: "symbol g_upick() -> UPick",
+    },
+    Case {
+        name: "f_ubs",
+        result: "void",
+        params: &["struct UBS"],
+        symbol: "symbol f_ubs(UBS)",
+    },
+    Case {
+        name: "g_ubs",
+        result: "struct UBS",
+        params: &[],
+        symbol: "symbol g_ubs() -> UBS",
+    },
+    Case {
+        name: "f_uhp",
+        result: "void",
+        params: &["struct UHP"],
+        symbol: "symbol f_uhp(UHP)",
+    },
+    Case {
+        name: "g_uhp",
+        result: "struct UHP",
+        params: &[],
+        symbol: "symbol g_uhp() -> UHP",
+    },
+    Case {
+        name: "f_ubig",
+        result: "void",
+        params: &["struct UBig"],
+        symbol: "symbol f_ubig(UBig)",
+    },
+    Case {
+        name: "g_ubig",
+        result: "struct UBig",
+        params: &[],
+        symbol: "symbol g_ubig() -> UBig",
     },
     // A one word struct that finds no register. `clang` lets the one eightbyte
     // land on the stack as a plain `i64` and does not go through `byval`, and
