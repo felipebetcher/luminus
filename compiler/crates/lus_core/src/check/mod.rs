@@ -16,6 +16,7 @@ pub mod ends;
 pub mod erased;
 mod function_type;
 pub mod nosize;
+pub mod order;
 pub mod positivity;
 pub mod recursion;
 pub mod tokens;
@@ -44,6 +45,10 @@ pub struct CheckInfo {
     /// For each type former, by `TypeConId`, whether each of its parameters is
     /// only used strictly positively.
     pub positive_params: Vec<Vec<bool>>,
+    /// What each function refuses of the orders it gives an atomic
+    /// instruction, at each value of its keys it was called with
+    /// (`lang.md` 4.10).
+    pub orders: order::Orders,
 }
 
 /// The least table over one group of globals, a cycle of forward
@@ -133,6 +138,8 @@ pub enum CheckCode {
     /// LUS4024: something that runs, past one atomic instruction, while an
     /// `.Atomic` or a `.Sequential` invariant is open.
     MoreThanOneInstruction,
+    /// LUS4026: an order that its atomic instruction does not admit.
+    OrderNotAdmitted,
     /// LUS4028: a lambda captures a fact that is not objective.
     CapturesAFact,
     /// LUS4029: an instruction that the `.Sequential(cells)` invariant open
@@ -167,6 +174,7 @@ impl CheckCode {
             CheckCode::ActionNotInCode => 4021,
             CheckCode::OpenedOutsideItsModule => 4022,
             CheckCode::MoreThanOneInstruction => 4024,
+            CheckCode::OrderNotAdmitted => 4026,
             CheckCode::CapturesAFact => 4028,
             CheckCode::NotOfSequentialInvariant => 4029,
             CheckCode::NotStructural => 5001,
@@ -276,6 +284,7 @@ mod tests {
         assert_eq!(CheckCode::ContentDiffers.number(), 3002);
         assert_eq!(CheckCode::AccessNotWhole.number(), 4019);
         assert_eq!(CheckCode::ActionNotInCode.number(), 4021);
+        assert_eq!(CheckCode::OrderNotAdmitted.number(), 4026);
         assert_eq!(CheckCode::NotStrictlyPositive.number(), 5004);
         assert_eq!(CheckCode::HandlesAValueWithASize.number(), 6001);
     }

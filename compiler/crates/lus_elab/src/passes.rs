@@ -596,6 +596,7 @@ fn code_of(code: CheckCode) -> Code {
         }
         CheckCode::CapturesAFact => codes::CAPTURES_A_FACT_NOT_OBJECTIVE,
         CheckCode::NotOfSequentialInvariant => codes::NOT_AN_INSTRUCTION_OF_A_SEQUENTIAL_INVARIANT,
+        CheckCode::OrderNotAdmitted => codes::ORDER_NOT_ADMITTED,
         // The elaborator refuses these itself, before the passes run, and
         // the core reads the same forms: a pass that refuses one found the
         // elaborator and the core apart, a defect of the compiler.
@@ -669,6 +670,22 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
         CheckCode::MoreThanOneInstruction | CheckCode::NotOfSequentialInvariant
     ) {
         return value("statement").unwrap_or_default();
+    }
+    // An order is named with what its instruction admits, as the
+    // elaborator's own LUS4026 names it (`lang.md` 4.10).
+    if error.code == CheckCode::OrderNotAdmitted {
+        let (instruction, key) = (value("instruction"), value("key"));
+        let (admitted, order) = (value("admitted").unwrap_or_default(), value("order"));
+        let admitted = match admitted.rsplit_once(", ") {
+            Some((rest, last)) => format!("{rest} or {last}"),
+            None => admitted,
+        };
+        return format!(
+            "`{}` takes `{}` at {admitted}, and this call gives `{}`",
+            instruction.unwrap_or_default(),
+            key.unwrap_or_default(),
+            order.unwrap_or_default()
+        );
     }
     // A prefix that does not fit says why, as the elaborator's own do.
     if error.code == CheckCode::ChosenOnNoDefinition {
