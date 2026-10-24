@@ -4766,12 +4766,15 @@ pub fn pieces(
         let mut inner = at.clone();
         loop {
             // A cell is read as it is written, or as an equation in scope
-            // says it is: the address `index` gives is known so (`lang.md`
-            // 2.10).
+            // says it is: the address `index` gives is a local known so
+            // (`lang.md` 2.10).
             let base = match field_base(&inner) {
                 Some(record) => record,
                 None => {
-                    let cell = crate::moves::written_inside(ctx, &inner)?.unwrap_or(inner);
+                    let cell = match crate::moves::of_a_local(ctx, &inner)? {
+                        true => crate::moves::written_inside(ctx, &inner)?.unwrap_or(inner),
+                        false => inner,
+                    };
                     match cell_of(ctx, &cell)? {
                         Some((array, _)) => array,
                         None => break,

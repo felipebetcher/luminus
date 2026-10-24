@@ -2978,8 +2978,19 @@ fn inside(ctx: &mut Ctx, at: &Value) -> Elab<Inside> {
 /// equations in scope say: `None` for an address that is no cell and no
 /// range of an array.
 pub(crate) fn array_root(ctx: &mut Ctx, at: &Value) -> Elab<Option<Value>> {
+    if written_step(ctx, at)?.is_none() && !of_a_local(ctx, at)? {
+        return Ok(None);
+    }
     let place = inside(ctx, at)?;
     Ok((place.steps > 0).then_some(place.root))
+}
+
+/// Whether an address is a local or a path of one. An equation in scope
+/// says what the address `index` and `slice` give is, and that address is
+/// bound to a local (`lang.md` 2.10): any other address that is not written
+/// as a step is no cell and no range.
+pub(crate) fn of_a_local(ctx: &Ctx, at: &Value) -> Elab<bool> {
+    Ok(matches!(ctx.force(at)?, Value::Rigid(Head::Var(_), _)))
 }
 
 /// The count written at `asked` and the count of the range at `held`,
