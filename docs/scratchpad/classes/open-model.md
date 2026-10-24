@@ -247,6 +247,8 @@ of a whole program is pinned by a `tests/holes/ok` case.
   merged after; externs of `std/` unchanged at both. Item 5 waits on elab's
   4eac535f; fa156de6 and db3d4923 are on the trunk.
 
+- **Trunk 2777be5f** (a held array copied into a record field): 200 of 200
+  seeds; externs unchanged.
 - **Trunk c57b5711** (backend's fill of held values): 200 of 200 seeds;
   externs of `std/` unchanged.
 
