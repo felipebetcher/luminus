@@ -213,14 +213,11 @@ fn is_access(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
 /// True when `ty` is the type of a `Device`, whatever its address and its
 /// part.
 fn is_device(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
-    let Some(device) = kernel.signature.builtins().global(Known::DeviceDevice) else {
+    let Some(device) = kernel.signature.builtins().type_con(Known::DeviceDevice) else {
         return Ok(false);
     };
     let ty = whnf(kernel, ty)?;
-    let ValueKind::Global(former, spine) = ty.kind() else {
-        return Ok(false);
-    };
-    let [Elim::App(args)] = spine.as_slice() else {
+    let ValueKind::TypeCon(former, args) = ty.kind() else {
         return Ok(false);
     };
     Ok(*former == device && args.len() == 3)
@@ -411,9 +408,10 @@ fn check_kind(
 }
 
 /// Checks the global `id` when it is the `Device` of a declared value
-/// (`lang.md` 2.2, 4.2): a declared value of type `Device(value)`, whole,
-/// where that value is a name with no body, of type `Ref(T)`, that is no
-/// cell of static memory.
+/// (`lang.md` 2.2, 4.2): a definition of type `Device(value)`, whole, whose
+/// value is the constructor of `Device` at that type, that address and the
+/// part 1, where `value` is a name with no body, of type `Ref(T)`, that is
+/// no cell of static memory.
 fn check_device(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     let signature = kernel.signature;
     let (Some(decl), Some(value)) = (signature.global(id).copied(), signature.value_of_device(id))
@@ -421,18 +419,22 @@ fn check_device(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
         return Ok(());
     };
     let refuse = |kernel: &Kernel| kernel.refuse_at(decl.ty, Why::Device);
-    let (Some(device), Some(at)) = (
-        signature.builtins().global(Known::DeviceDevice),
+    let (Some(device), Some(ctor), Some(at)) = (
+        signature.builtins().type_con(Known::DeviceDevice),
+        signature.builtins().ctor(Known::DeviceDeviceCtorDevice),
         signature.global(value),
     ) else {
         return Err(refuse(kernel));
     };
-    // One value has one `Device`, and neither is defined.
+    // One value has one `Device`; the value is declared, and the `Device`
+    // is defined.
     let declared =
         |kind: GlobalKind, body: Option<TermId>| kind == GlobalKind::Extern && body.is_none();
+    let (Some(body), GlobalKind::Def) = (decl.body, decl.kind) else {
+        return Err(refuse(kernel));
+    };
     if signature.device_of(value) != Some(id)
         || value == id
-        || !declared(decl.kind, decl.body)
         || !declared(at.kind, at.body)
         || signature.static_cell(value).is_some()
         || signature.static_of_access(value).is_some()
@@ -446,12 +448,17 @@ fn check_device(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     };
     let whole = crate::forms::whole(kernel, Origin::CHECKER)?;
     let at = Value::new(ValueKind::Global(value, Few::new()));
-    let expected = Value::new(ValueKind::Global(
-        device,
-        few![Elim::App(few![held, at, whole])],
-    ));
+    let params = few![held, at, whole];
+    let expected = Value::new(ValueKind::TypeCon(device, params.clone()));
     let found = eval(kernel, &Env::new(), decl.ty)?;
     if !conv(kernel, Lvl(0), &found, &expected)? {
+        return Err(refuse(kernel));
+    }
+    // Its value is the constructor at the parameters of that type, and no
+    // field: the one `Device` made outside `device.lus`.
+    let made = Value::new(ValueKind::Ctor(ctor, params));
+    let found = eval(kernel, &Env::new(), body)?;
+    if !conv(kernel, Lvl(0), &found, &made)? {
         return Err(refuse(kernel));
     }
     Ok(())

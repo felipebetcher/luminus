@@ -1,18 +1,26 @@
-extern Device erased : function (T: Type, at: Ref(T), part: Part = 1) -> tracked Type
+Device erased : function (T: Type, at: Ref(T), part: Part = 1) -> Type
 roles Device(T implicit, at positional, part defaulted)
+Device = function (T: Type, at: Ref(T), part: Part = 1) { Device(T, at, part); }
 extern read : function (T: * Type, at: Ref(T), part: Part, device: Device(T, at, part), plain: Plain(T)) -> (got: T, device'1: Device(T, at, part))
 roles read(T implicit, at named, part implicit, device found, plain implicit)
 extern write : function (T: * Type, at: Ref(T), part: Part, device: Device(T, at, part), value: T) -> (device'1: Device(T, at, part))
 roles write(T implicit, at named, part implicit, device found, value named)
-extern split_device : tracked function (T: Type, at: Ref(T), p: Part, q: Part, device: Device(T, at, part_sum(p, q))) -> (left: Device(T, at, p), right: Device(T, at, q))
+split_device : tracked function (T: Type, at: Ref(T), p: Part, q: Part, device: Device(T, at, part_sum(p, q))) -> (left: Device(T, at, p), right: Device(T, at, q))
 roles split_device(T implicit, at named, p implicit, q implicit, device found)
-extern join_device : tracked function (T: Type, at: Ref(T), p: Part, q: Part, left: Device(T, at, p), right: Device(T, at, q)) -> (device: Device(T, at, part_sum(p, q)))
+split_device = function (T: Type, at: Ref(T), p: Part, q: Part, device: Device(T, at, part_sum(p, q))) { match device as _ return (left: Device(T, at, p), right: Device(T, at, q)) { Device with (_: 0 Eq(Device(T, at, part_sum(p, q)), device, Device(T, at, part_sum(p, q)))) => (Device(T, at, p), Device(T, at, q)), }; }
+join_device : tracked function (T: Type, at: Ref(T), p: Part, q: Part, left: Device(T, at, p), right: Device(T, at, q)) -> (device: Device(T, at, part_sum(p, q)))
 roles join_device(T implicit, at named, p implicit, q implicit, left found, right found)
-extern cut_device : tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), part: Part, k: Nat, within: Le(k, n), device: Device(Array(T, n), at, part)) -> (left: Device(Array(T, k), at_offset(T, n, at, 0, k), part), right: Device(Array(T, sub(n, k)), at_offset(T, n, at, k, sub(n, k)), part))
+join_device = function (T: Type, at: Ref(T), p: Part, q: Part, left: Device(T, at, p), right: Device(T, at, q)) { match left as _ return (device: Device(T, at, part_sum(p, q))) { Device with (_: 0 Eq(Device(T, at, p), left, Device(T, at, p))) => match right as _'1 return (device: Device(T, at, part_sum(p, q))) { Device with (_'1: 0 Eq(Device(T, at, q), right, Device(T, at, q))) => (Device(T, at, part_sum(p, q))), }, }; }
+cut_device : tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), part: Part, k: Nat, within: Le(k, n), device: Device(Array(T, n), at, part)) -> (left: Device(Array(T, k), at_offset(T, n, at, 0, k), part), right: Device(Array(T, sub(n, k)), at_offset(T, n, at, k, sub(n, k)), part))
 roles cut_device(T implicit, n implicit, at named, part implicit, k implicit, within implicit, device found)
-extern mend_device : tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), k: Nat, within: Le(k, n), part: Part, left: Device(Array(T, k), at_offset(T, n, at, 0, k), part), right: Device(Array(T, sub(n, k)), at_offset(T, n, at, k, sub(n, k)), part)) -> (device: Device(Array(T, n), at, part))
+cut_device = function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), part: Part, k: Nat, within: Le(k, n), device: Device(Array(T, n), at, part)) { match device as _ return (left: Device(Array(T, k), at_offset(T, n, at, 0, k), part), right: Device(Array(T, sub(n, k)), at_offset(T, n, at, k, sub(n, k)), part)) { Device with (_: 0 Eq(Device(Array(T, n), at, part), device, Device(Array(T, n), at, part))) => (Device(Array(T, k), at_offset(T, n, at, 0, k), part), Device(Array(T, sub(n, k)), at_offset(T, n, at, k, sub(n, k)), part)), }; }
+mend_device : tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), k: Nat, within: Le(k, n), part: Part, left: Device(Array(T, k), at_offset(T, n, at, 0, k), part), right: Device(Array(T, sub(n, k)), at_offset(T, n, at, k, sub(n, k)), part)) -> (device: Device(Array(T, n), at, part))
 roles mend_device(T implicit, n implicit, at named, k implicit, within implicit, part implicit, left found, right found)
-extern as_cell_device : tracked function (T: 1 Type, at: Ref(Array(T, 1)), part: Part, device: Device(Array(T, 1), at, part)) -> (device'1: Device(T, at_cell(T, 1, at, 0), part))
+mend_device = function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), k: Nat, within: Le(k, n), part: Part, left: Device(Array(T, k), at_offset(T, n, at, 0, k), part), right: Device(Array(T, sub(n, k)), at_offset(T, n, at, k, sub(n, k)), part)) { match left as _ return (device: Device(Array(T, n), at, part)) { Device with (_: 0 Eq(Device(Array(T, k), at_offset(T, n, at, 0, k), part), left, Device(Array(T, k), at_offset(T, n, at, 0, k), part))) => match right as _'1 return (device: Device(Array(T, n), at, part)) { Device with (_'1: 0 Eq(Device(Array(T, sub(n, k)), at_offset(T, n, at, k, sub(n, k)), part), right, Device(Array(T, sub(n, k)), at_offset(T, n, at, k, sub(n, k)), part))) => (Device(Array(T, n), at, part)), }, }; }
+as_cell_device : tracked function (T: 1 Type, at: Ref(Array(T, 1)), part: Part, device: Device(Array(T, 1), at, part)) -> (device'1: Device(T, at_cell(T, 1, at, 0), part))
 roles as_cell_device(T implicit, at named, part implicit, device found)
-extern as_array_device : tracked function (T: 1 Type, at: Ref(Array(T, 1)), part: Part, device: Device(T, at_cell(T, 1, at, 0), part)) -> (device'1: Device(Array(T, 1), at, part))
+as_cell_device = function (T: 1 Type, at: Ref(Array(T, 1)), part: Part, device: Device(Array(T, 1), at, part)) { match device as _ return (device'1: Device(T, at_cell(T, 1, at, 0), part)) { Device with (_: 0 Eq(Device(Array(T, 1), at, part), device, Device(Array(T, 1), at, part))) => (Device(T, at_cell(T, 1, at, 0), part)), }; }
+as_array_device : tracked function (T: 1 Type, at: Ref(Array(T, 1)), part: Part, device: Device(T, at_cell(T, 1, at, 0), part)) -> (device'1: Device(Array(T, 1), at, part))
 roles as_array_device(T implicit, at named, part implicit, device found)
+as_array_device = function (T: 1 Type, at: Ref(Array(T, 1)), part: Part, device: Device(T, at_cell(T, 1, at, 0), part)) { match device as _ return (device'1: Device(Array(T, 1), at, part)) { Device with (_: 0 Eq(Device(T, at_cell(T, 1, at, 0), part), device, Device(T, at_cell(T, 1, at, 0), part))) => (Device(Array(T, 1), at, part)), }; }
+roles Device.Device()

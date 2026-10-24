@@ -88,7 +88,7 @@ use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
 use crate::strict;
 use crate::term::{Binder, CELL_FRAME, Form, SortClass, Term, Written};
-use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Lazy, Value};
+use crate::value::{Args, Closure, Env, FormValue, Former, Head, Lazy, Value};
 
 /// The name of a field the checker made, which the source never writes.
 const NO_NAME: Name = Name(0);
@@ -244,27 +244,33 @@ impl Names {
     }
 }
 
-/// A declared former applied to these arguments.
-fn applied(cx: &Cx, former: GlobalId, args: Vec<Value>, rec: u32) -> Result<Value, CoreError> {
-    apply_at(cx, global_value(cx, former)?, Args::from(args), rec)
+/// A former applied to these arguments: a declared one through its global,
+/// and a `type` as it stands.
+fn applied(
+    cx: &Cx,
+    former: impl Into<Former>,
+    args: Vec<Value>,
+    rec: u32,
+) -> Result<Value, CoreError> {
+    match former.into() {
+        Former::Global(id) => apply_at(cx, global_value(cx, id)?, Args::from(args), rec),
+        former @ Former::Type(_) => Ok(former.applied(Args::from(args))),
+    }
 }
 
-/// The arguments of a declared former when a type is that former applied to
-/// as many.
+/// The arguments of a former when a type is that former applied to as many.
 fn arguments(
     cx: &Cx,
     ty: &Value,
-    former: GlobalId,
+    former: impl Into<Former>,
     arity: usize,
     rec: u32,
 ) -> Result<Option<Args>, CoreError> {
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
-        return Ok(None);
-    };
-    Ok(match spine.as_slice() {
-        [Elim::App(args)] if id == former && args.len() == arity => Some(args.clone()),
-        _ => None,
-    })
+    let forced = force_at(cx, ty.clone(), rec)?;
+    Ok(former
+        .into()
+        .arguments(&forced)
+        .filter(|args| args.len() == arity))
 }
 
 /// `Ref(ty)`, the type of the address of a cell of `ty`.
@@ -973,11 +979,14 @@ impl At<'_> {
             .ok_or(CoreError::BadId)?;
         // Each former with the number of its arguments.
         let parted = [
-            (Some(self.names.access), 4),
-            (builtins.global(Known::MemoryAlloc), 4),
-            (builtins.global(Known::DeviceDevice), 3),
-            (builtins.global(Known::InvariantStake), 2),
-            (builtins.global(Known::AtomicSeen), 3),
+            (Some(Former::Global(self.names.access)), 4),
+            (builtins.global(Known::MemoryAlloc).map(Former::Global), 4),
+            (builtins.type_con(Known::DeviceDevice).map(Former::Type), 3),
+            (
+                builtins.global(Known::InvariantStake).map(Former::Global),
+                2,
+            ),
+            (builtins.global(Known::AtomicSeen).map(Former::Global), 3),
         ];
         for (former, arity) in parted {
             let Some(former) = former else {
@@ -1270,7 +1279,7 @@ impl At<'_> {
     /// The type of the cell, the address and the part of a `Device`, or
     /// `None` for any other type.
     fn device(&mut self, ty: &Value) -> Result<Option<(Value, Value, Value)>, CoreError> {
-        let Some(device) = self.cx.signature().builtins().global(Known::DeviceDevice) else {
+        let Some(device) = self.cx.signature().builtins().type_con(Known::DeviceDevice) else {
             return Ok(None);
         };
         let Some(args) = arguments(self.cx, ty, device, 3, self.rec)? else {
@@ -1298,7 +1307,7 @@ impl At<'_> {
             .cx
             .signature()
             .builtins()
-            .global(Known::DeviceDevice)
+            .type_con(Known::DeviceDevice)
             .ok_or(CoreError::BadId)?;
         let depth = self.depth();
         let fresh =
@@ -1332,7 +1341,7 @@ impl At<'_> {
             .cx
             .signature()
             .builtins()
-            .global(Known::DeviceDevice)
+            .type_con(Known::DeviceDevice)
             .ok_or(CoreError::BadId)?;
         let at = self.value(at)?;
         let first = *fields.first().ok_or(CoreError::Malformed)?;

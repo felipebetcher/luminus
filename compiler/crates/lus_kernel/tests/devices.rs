@@ -305,6 +305,34 @@ fn a_device_of_what_is_no_declared_address_is_refused() {
     );
 }
 
+/// The `Device` of a register is the constructor of `Device` at its type,
+/// its address and the part 1 (`lang.md` 4.2): one whose value is the
+/// `Device` of another register is not the token `main` holds of it. Its
+/// value is then of another type than the global, which is refused first.
+#[test]
+fn a_device_whose_value_is_another_register_s_is_refused() {
+    let refused = kernel_says(&|store, signature, find| {
+        let first = device_of(signature, find("UART0"));
+        let second = device_of(signature, find("UART1"));
+        let body = signature
+            .global(second)
+            .and_then(|decl| decl.body)
+            .expect("the device has a value");
+        let copied = store.term(body).expect("the value");
+        let body = store.add(copied, Origin::CHECKER);
+        signature
+            .replace_global_body(first, body)
+            .expect("the device");
+    });
+    assert!(
+        refused
+            .iter()
+            .any(|(name, why)| name == "the device of `UART0`"
+                && matches!(why, Why::Device | Why::Mismatch)),
+        "{refused:?}"
+    );
+}
+
 /// Two blocks of two registers, and a function that writes one register of
 /// the first: the `Device` of the block is cut by field, and mended for
 /// the result.

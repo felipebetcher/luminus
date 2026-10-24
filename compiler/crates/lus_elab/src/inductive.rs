@@ -24,7 +24,7 @@ use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{Class, CtorId, GlobalId, LevelId, Lvl, Mark, MetaId, Name, Origin};
 use lus_core::ids::{TelescopeId, TermId, TypeConId};
-use lus_core::library::Found;
+use lus_core::library::{Found, Known};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl, Visible};
 use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Unfold, Written};
@@ -401,7 +401,7 @@ fn type_body(
         return Err(error);
     }
     let module = ctx.module();
-    builtins(ctx, type_con, &ctors);
+    builtins(ctx, type_con, &ctors)?;
     ctx.declare_type(
         type_con,
         item,
@@ -932,9 +932,9 @@ fn item_is_pub(ctx: &Ctx, item: ItemRef) -> bool {
 /// `top::note_builtin` reads the name of the definition, which is the name of
 /// the type; a constructor has no definition of its own, so the constructors
 /// of the type are found here by their names.
-fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) {
+fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) -> Elab<()> {
     let Some(known) = top::note_builtin(ctx, Builtin::Type(type_con)) else {
-        return;
+        return Ok(());
     };
     for ctor in ctors {
         let text = ctx.text(ctor.sym);
@@ -942,6 +942,12 @@ fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) {
             top::note_known(ctx, of, Found::Ctor(ctor.ctor));
         }
     }
+    // The declared values before `device.lus` get their `Device` where it
+    // is defined (`lang.md` 4.2).
+    if known == Known::DeviceDevice {
+        crate::devices::declare_all(ctx)?;
+    }
+    Ok(())
 }
 
 // ---- a `type` that is not at the top level ---------------------------------

@@ -259,6 +259,23 @@ probe = function (name: Name, at: Ref(u64)) -> tracked Type {
     assert_eq!(splits("parted-host", &host), Ok(false));
 }
 
+#[test]
+fn a_device_is_objective_and_a_host_is_not() {
+    // `lang.md` 3.8: a `Device` is a `type` with no field, and a `Host` is a
+    // declared type of class `tracked`.
+    let device = "\
+(Host) = std.effects;
+(Ref) = std.memory;
+(Device) = std.device;
+probe = function (at: Ref(u64)) -> tracked Type {
+    Device(at)
+};
+";
+    assert_eq!(objective("device", device), Ok(true));
+    let host = device.replace("Device(at)\n}", "Host\n}");
+    assert_eq!(objective("device-host", &host), Ok(false));
+}
+
 /// `Far(n)` holds a `Trade` of bound `n` and a `Far` at `rest`.
 fn far(rest: &str) -> String {
     format!(

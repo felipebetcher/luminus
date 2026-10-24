@@ -1,29 +1,33 @@
 //! The registers of the hardware (`lang.md` 2.2 and 4.2).
 //!
 //! A declared value whose type is a `Ref(T)` is an address the linker
-//! gives. The right to use it is its `Device`, whole: a second declared
-//! value that no name of a program reaches, bound around the body of `main`
-//! and nowhere else.
+//! gives. The right to use it is its `Device`, whole: a value of the
+//! constructor of `Device`, which `device.lus` does not export, at the type
+//! and the address of the declared value and the part 1. It is a global that
+//! no name of a program reaches, defined by the checker and bound around the
+//! body of `main` and nowhere else.
 
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{LetData, Term, Unfold, Written};
-use lus_core::value::{Elim, Env, Head, Value};
+use lus_core::value::{Elim, Env, Former, Head, Value};
 use lus_core::zonk::zonk;
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 
-/// Declares the `Device` of the global `value` when it is a declared value
-/// of type `Ref(T)` that has none yet. A cell of static memory is no
-/// register: its access is what `main` holds of it. Nothing is declared
-/// before `device.lus` declares `Device`.
+/// Defines the `Device` of the global `value` when it is a declared value
+/// of type `Ref(T)` that has none yet: `.Device` at its type, its address
+/// and the part 1 (`lang.md` 4.2). A cell of static memory is no register:
+/// its access is what `main` holds of it. Nothing is defined before
+/// `device.lus` defines `Device`.
 pub fn declare(ctx: &mut Ctx, value: GlobalId) -> Elab<()> {
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(device), Some(reference)) = (
-        builtins.global(Known::DeviceDevice),
+    let (Some(device), Some(ctor), Some(reference)) = (
+        builtins.type_con(Known::DeviceDevice),
+        builtins.ctor(Known::DeviceDeviceCtorDevice),
         builtins.global(Known::MemoryRef),
     ) else {
         return Ok(());
@@ -52,13 +56,23 @@ pub fn declare(ctx: &mut Ctx, value: GlobalId) -> Elab<()> {
     if former != reference {
         return Ok(());
     }
-    let part = crate::statics::whole_part(ctx, device)?;
+    let part = crate::statics::whole_part(ctx, Former::Type(device))?;
     let at = ctx.add(Term::Global(value), Origin::CHECKER);
     let at = ctx.eval_in(&Env::empty(), at)?;
-    let token = crate::memory::applied(ctx, device, vec![held.clone(), at, part])?;
+    let args = vec![held.clone(), at, part];
+    let token = crate::memory::applied(ctx, Former::Type(device), args.clone())?;
     let token = ctx.quote(&token)?;
     let depth = ctx.depth();
     let token = zonk(ctx.cx_mut(), depth, token)?;
+    // The constructor takes the parameters of its type and no field.
+    let mut params = Vec::with_capacity(args.len());
+    for arg in &args {
+        let param = ctx.quote(arg)?;
+        params.push(zonk(ctx.cx_mut(), depth, param)?);
+    }
+    let head = ctx.add(Term::Ctor(ctor), Origin::CHECKER);
+    let params = ctx.cx_mut().store_mut().add_terms(&params);
+    let made = ctx.add(Term::App(head, params), Origin::CHECKER);
     let text = format!("the device of `{}`", ctx.text_of(decl.name));
     let name = ctx.made_name(&text);
     let made = ctx.declare_global(
@@ -66,16 +80,16 @@ pub fn declare(ctx: &mut Ctx, value: GlobalId) -> Elab<()> {
         GlobalDecl {
             name,
             ty: token,
-            body: None,
+            body: Some(made),
             unfold: Unfold::Transparent,
-            kind: GlobalKind::Extern,
+            kind: GlobalKind::Def,
         },
     );
     ctx.cx_mut().signature_mut().set_device(value, made)?;
     Ok(())
 }
 
-/// Declares the `Device` of every declared value that has none: the ones
+/// Defines the `Device` of every declared value that has none: the ones
 /// declared before `device.lus` was read.
 pub fn declare_all(ctx: &mut Ctx) -> Elab<()> {
     let count = ctx.cx().signature().global_count();

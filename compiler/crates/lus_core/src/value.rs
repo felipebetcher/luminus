@@ -188,6 +188,62 @@ pub enum UnfoldHead {
 /// keeping them for a glued call costs a pointer copy.
 pub type Args = Rc<[Value]>;
 
+/// A former of tokens the checker knows by name: a declared one, a global
+/// with no body such as `Access`, or a `type` such as `Device` (`lang.md`
+/// 2.4, 4.2). A token of either is found and taken apart the same way, by
+/// the former and its arguments.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Former {
+    /// A declared former, rigid once applied.
+    Global(GlobalId),
+    /// A `type`, applied to its parameters and then its indices.
+    Type(TypeConId),
+}
+
+impl Former {
+    /// The former and the arguments of `forced`, a forced value, when it is
+    /// a former applied to arguments.
+    pub fn of(forced: &Value) -> Option<(Former, Args)> {
+        match forced {
+            Value::Rigid(Head::Global(id), spine) => match spine.as_slice() {
+                [Elim::App(args)] => Some((Former::Global(*id), args.clone())),
+                _ => None,
+            },
+            Value::TypeCon(id, args) => Some((Former::Type(*id), args.clone())),
+            _ => None,
+        }
+    }
+
+    /// The arguments of `forced`, a forced value, when it is this former
+    /// applied to them.
+    pub fn arguments(self, forced: &Value) -> Option<Args> {
+        match Former::of(forced) {
+            Some((former, args)) if former == self => Some(args),
+            _ => None,
+        }
+    }
+
+    /// This former applied to `args`, as it stands once forced.
+    pub fn applied(self, args: Args) -> Value {
+        match self {
+            Former::Global(id) => Value::Rigid(Head::Global(id), vec![Elim::App(args)]),
+            Former::Type(id) => Value::TypeCon(id, args),
+        }
+    }
+}
+
+impl From<GlobalId> for Former {
+    fn from(id: GlobalId) -> Former {
+        Former::Global(id)
+    }
+}
+
+impl From<TypeConId> for Former {
+    fn from(id: TypeConId) -> Former {
+        Former::Type(id)
+    }
+}
+
 /// One thing that waits on a stuck value.
 #[derive(Clone, Debug)]
 pub enum Elim {

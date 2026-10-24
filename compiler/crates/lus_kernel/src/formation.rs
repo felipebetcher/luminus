@@ -351,8 +351,8 @@ impl<'f> Walk<'f> {
                 }
             }
             // An `Access` to a cell of `U` has a part, and its content is
-            // split with it. An `Alloc`, a `Stake`, a `Device`, a `Seen` and
-            // a `Shell` have a part; a `Shell` holds no token. Any other
+            // split with it. An `Alloc`, a `Stake`, a `Seen` and a `Shell`
+            // have a part; a `Shell` holds no token. Any other
             // declared type of class `tracked` has none, and one of class
             // `*`, `1` or `0` holds no token.
             Judgment::Splits(_) => {
@@ -365,7 +365,6 @@ impl<'f> Walk<'f> {
                 let parted = [
                     builtins.global(Known::MemoryAlloc),
                     builtins.global(Known::InvariantStake),
-                    builtins.global(Known::DeviceDevice),
                     builtins.global(Known::AtomicSeen),
                     builtins.global(Known::MemoryShell),
                 ];

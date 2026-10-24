@@ -20,7 +20,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::term::{Form, Term, Written};
-use lus_core::value::{Closure, Head, Lazy, UnfoldHead, Value};
+use lus_core::value::{Closure, Former, Head, Lazy, UnfoldHead, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 
@@ -310,12 +310,13 @@ pub enum Taken {
 }
 
 impl Taken {
-    /// The declared former, when it is declared.
-    fn former(self, ctx: &Ctx) -> Option<lus_core::ids::GlobalId> {
+    /// The former, when the library has it: `Access` is declared, and
+    /// `Device` is a `type` (`lang.md` 4.2).
+    fn former(self, ctx: &Ctx) -> Option<Former> {
         let builtins = ctx.cx().signature().builtins();
         match self {
-            Taken::Access => builtins.global(Known::MemoryAccess),
-            Taken::Device => builtins.global(Known::DeviceDevice),
+            Taken::Access => builtins.global(Known::MemoryAccess).map(Former::Global),
+            Taken::Device => builtins.type_con(Known::DeviceDevice).map(Former::Type),
         }
     }
 
@@ -1295,7 +1296,7 @@ enum Part {
 /// address is `at`, by conversion.
 fn token_at(
     ctx: &mut Ctx,
-    (former, arity): (lus_core::ids::GlobalId, usize),
+    (former, arity): (Former, usize),
     at: &Value,
 ) -> Elab<Option<(Unused, Vec<Value>)>> {
     for token in crate::tokens::unused(ctx)? {
@@ -1399,7 +1400,7 @@ fn cut_from_array(ctx: &mut Ctx, taken: Taken, at: &Value) -> Elab<bool> {
 /// the record or the array a piece in scope was cut from (`lang.md` 4.6).
 fn cut_below(
     ctx: &mut Ctx,
-    (former, arity): (lus_core::ids::GlobalId, usize),
+    (former, arity): (Former, usize),
     through: Through,
     here: &mut dyn FnMut(&mut Ctx, &Value) -> Elab<bool>,
 ) -> Elab<Option<Value>> {
@@ -1434,7 +1435,7 @@ fn not_held(
             let Some(shell) = ctx.cx().signature().builtins().global(Known::MemoryShell) else {
                 return Err(made.error());
             };
-            token_at(ctx, (shell, 4), at)?.map(|(inner, _)| Mended::Access {
+            token_at(ctx, (Former::Global(shell), 4), at)?.map(|(inner, _)| Mended::Access {
                 shell: Token::of(&inner),
                 asked: None,
                 params: Vec::new(),
@@ -1914,7 +1915,7 @@ fn as_they_are(
         let Some(at) = wanted.get(1) else {
             return Err(ElabError::Core(CoreError::Malformed));
         };
-        let Some((_, args)) = token_at(ctx, (access, 4), at)? else {
+        let Some((_, args)) = token_at(ctx, (Former::Global(access), 4), at)? else {
             let field = ctx.text_of(one.name);
             let why = match not_held(ctx, made, Taken::Access, at, &format!("{place}.{field}"))? {
                 Ok(first) => return Ok(Built::Before(first)),
@@ -2223,9 +2224,8 @@ pub struct Parted {
 
 /// Whether this declared former is split and joined by part: an `Access`,
 /// an `Alloc`, a `Stake`, a `Device` or a `Seen`.
-fn by_part(ctx: &Ctx, former: lus_core::ids::GlobalId) -> Option<Parted> {
+fn by_part(ctx: &Ctx, former: Former) -> Option<Parted> {
     let builtins = ctx.cx().signature().builtins();
-    let former = Some(former);
     let found = |split, join, names: (&'static str, &'static str), binder, label| Parted {
         split,
         join,
@@ -2233,6 +2233,23 @@ fn by_part(ctx: &Ctx, former: lus_core::ids::GlobalId) -> Option<Parted> {
         binder,
         label,
         shared: None,
+    };
+    // A `Device` is a `type`; the others are declared (`lang.md` 4.2).
+    let former = match former {
+        Former::Type(id) => {
+            if Some(id) != builtins.type_con(Known::DeviceDevice) {
+                return None;
+            }
+            let names = ("split_device", "join_device");
+            return Some(found(
+                builtins.global(Known::DeviceSplitDevice),
+                builtins.global(Known::DeviceJoinDevice),
+                names,
+                "device",
+                1,
+            ));
+        }
+        Former::Global(id) => Some(id),
     };
     if former == builtins.global(Known::MemoryAccess) {
         return Some(Parted {
@@ -2266,16 +2283,6 @@ fn by_part(ctx: &Ctx, former: lus_core::ids::GlobalId) -> Option<Parted> {
             0,
         ));
     }
-    if former == builtins.global(Known::DeviceDevice) {
-        let names = ("split_device", "join_device");
-        return Some(found(
-            builtins.global(Known::DeviceSplitDevice),
-            builtins.global(Known::DeviceJoinDevice),
-            names,
-            "device",
-            1,
-        ));
-    }
     if former == builtins.global(Known::AtomicSeen) {
         let names = ("split_seen", "join_seen");
         return Some(found(
@@ -2289,21 +2296,18 @@ fn by_part(ctx: &Ctx, former: lus_core::ids::GlobalId) -> Option<Parted> {
     None
 }
 
-/// Whether this declared former is a token with a part and no content: an
-/// `Alloc`, a `Stake`, a `Device` or a `Seen`.
-pub fn parted(ctx: &Ctx, former: lus_core::ids::GlobalId) -> Option<Parted> {
+/// Whether this former is a token with a part and no content: an `Alloc`,
+/// a `Stake`, a `Device` or a `Seen`.
+pub fn parted(ctx: &Ctx, former: Former) -> Option<Parted> {
     by_part(ctx, former).filter(|found| found.shared.is_none())
 }
 
 /// The arguments of a type whose former is split and joined by part.
 fn parted_of(ctx: &Ctx, ty: &Value) -> Elab<Option<(Parted, Vec<Value>)>> {
-    let Value::Rigid(Head::Global(id), spine) = ctx.force(ty)? else {
+    let Some((former, args)) = Former::of(&ctx.force(ty)?) else {
         return Ok(None);
     };
-    let [lus_core::value::Elim::App(args)] = spine.as_slice() else {
-        return Ok(None);
-    };
-    Ok(by_part(ctx, id).map(|found| (found, args.to_vec())))
+    Ok(by_part(ctx, former).map(|found| (found, args.to_vec())))
 }
 
 /// The split of a token by part, around what `body` makes: two tokens of
@@ -3226,7 +3230,7 @@ fn opened_first(ctx: &mut Ctx, token: &Unused, origin: Origin) -> Elab<Option<Ki
 fn mend_above(
     ctx: &mut Ctx,
     taken: Taken,
-    former: lus_core::ids::GlobalId,
+    former: Former,
     pieces: &[(&Unused, Value, Inside)],
     at: &Value,
 ) -> Elab<Option<Kind>> {
@@ -3254,7 +3258,7 @@ fn mend_above(
 /// is.
 fn cut_from(
     ctx: &mut Ctx,
-    former: lus_core::ids::GlobalId,
+    former: Former,
     arity: usize,
     pieces: &[(&Unused, Value, Inside)],
     at: &Value,
@@ -4595,7 +4599,7 @@ fn record_cut_at(
 fn cell_here(
     ctx: &mut Ctx,
     (elem, cell_at, cell_ty): (&Value, &Value, &Value),
-    (former, arity): (GlobalId, usize),
+    (former, arity): (Former, usize),
     origin: Origin,
 ) -> Elab<Option<(Unused, Option<TermId>)>> {
     for token in crate::tokens::unused(ctx)? {
@@ -4626,7 +4630,7 @@ fn cell_as_array(
     made: &Move,
     (at, at_ty): (&Value, &Value),
     (elem, cell_at, cell_ty): (&Value, &Value, &Value),
-    (moves, access): (ByRange, (GlobalId, usize)),
+    (moves, access): (ByRange, (Former, usize)),
     expected: &Value,
     then: Rest<'_>,
 ) -> Elab<TermId> {

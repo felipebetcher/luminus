@@ -1,0 +1,7 @@
+extern UART0 : Ref(u64)
+need : function (P: tracked Type, objective: Objective(P)) -> Unit
+roles need(P implicit, objective positional)
+need = function (P: tracked Type, objective: Objective(P)) { Unit; }
+probe : function () -> Unit
+roles probe()
+probe = function () { need(Device(u64, UART0, 1), _); }

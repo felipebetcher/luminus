@@ -11,7 +11,7 @@ use lus_core::ids::{GlobalId, Name, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::signature::{GlobalDecl, GlobalKind, StaticCell};
 use lus_core::term::{LetData, Term, Unfold, Written};
-use lus_core::value::{Env, Value};
+use lus_core::value::{Env, Former, Value};
 use lus_core::zonk::zonk;
 
 use crate::ctx::Ctx;
@@ -64,7 +64,7 @@ pub fn define(ctx: &mut Ctx, item: ItemRef, name: Name, term: TermId, ty: &Value
     // The access is whole and says what the cell starts with: with
     // `memory.static(value = 0, T = u64)` it is `Access(counter, 0)`
     // (`lang.md` 4.2).
-    let part = whole_part(ctx, access)?;
+    let part = whole_part(ctx, Former::Global(access))?;
     let held_value = ctx.eval_in(&Env::empty(), held)?;
     let content = ctx.eval_in(&Env::empty(), value)?;
     // A literal is named in a type as the list of its full cells
@@ -100,13 +100,21 @@ pub fn define(ctx: &mut Ctx, item: ItemRef, name: Name, term: TermId, ty: &Value
 }
 
 /// Part 1, as the declaration of `Access` writes the part a call leaves out.
-/// The same of any former whose last binder is its part.
-pub(crate) fn whole_part(ctx: &mut Ctx, access: GlobalId) -> Elab<Value> {
+/// The same of any former whose last binder is its part: of a `type`, the
+/// last of its parameters.
+pub(crate) fn whole_part(ctx: &mut Ctx, former: Former) -> Elab<Value> {
     let bad = || ElabError::Core(CoreError::BadId);
-    let ty = ctx.cx().signature().global(access).ok_or_else(bad)?.ty;
+    let signature = ctx.cx().signature();
     let store = ctx.cx().store();
-    let Some(Term::Pi(telescope, _, _)) = store.term(ty) else {
-        return Err(bad());
+    let telescope = match former {
+        Former::Global(access) => {
+            let ty = signature.global(access).ok_or_else(bad)?.ty;
+            let Some(Term::Pi(telescope, _, _)) = store.term(ty) else {
+                return Err(bad());
+            };
+            telescope
+        }
+        Former::Type(former) => signature.type_con(former).ok_or_else(bad)?.params,
     };
     let default = store
         .telescope(telescope)

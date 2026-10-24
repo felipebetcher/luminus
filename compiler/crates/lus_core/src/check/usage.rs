@@ -2060,11 +2060,7 @@ impl<'a> Walk<'a> {
             }
             // A `Device`, whatever its address and its part: a register
             // does not end (`lang.md` 4.2).
-            Value::Rigid(Head::Global(id), _)
-                if Some(id) == builtins.global(Known::DeviceDevice) =>
-            {
-                Ok(true)
-            }
+            Value::TypeCon(id, _) if Some(id) == builtins.type_con(Known::DeviceDevice) => Ok(true),
             Value::Rigid(Head::Global(id), spine)
                 if builtins.first_root.is_some()
                     && Some(id) == builtins.global(Known::InvariantRootMask) =>

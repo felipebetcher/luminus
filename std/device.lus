@@ -6,8 +6,13 @@
 // its Device, which is in scope in `main` from its first statement, whole and
 // with no name, and which `main` passes on (lang.md 4.2).
 //
-// A Device has a part and no content: the hardware changes the cell, so
-// nothing is known of what it holds. No Access is at a declared value, so
+// A Device has a part and no field: the hardware changes the cell, so
+// nothing is known of what it holds. It is a tracked type whose constructor
+// stays in this file, so only this file makes one or takes one apart, and the
+// six moves below are definitions: each takes the Device it is given apart
+// and makes the ones it gives, as open_heap and close_heap of effects.lus do
+// with a Heap. The Device of a declared value is the one made outside this
+// file, by the checker (lang.md 4.2). No Access is at a declared value, so
 // `UART0.deref` finds nothing: a register is read and written by the two
 // functions below. A Device is found by its address, and it is cut by field,
 // by range and by part as an access is (lang.md 4.6): a block of registers is
@@ -24,7 +29,7 @@
 (Ref, Part, part_sum, at_offset, at_cell) = std.memory;
 (Plain) = std.bytes;
 
-pub extern Device: function (T: Type, at: Ref(T), part: Part = 1) -> tracked Type;
+pub Device = tracked type (T: Type, at: Ref(T), part: Part = 1) { Device };
 
 // Any part reads. The result says nothing of `got`. Two reads of one register
 // may differ, so it is no function of its arguments, and it takes a token
@@ -50,23 +55,31 @@ pub extern write: function (T: * Type, at: Ref(T), part: Part, device: Device(at
 // the checker, as `split_alloc` and `join_alloc` of memory.lus are: it writes
 // them where a request takes a part of a Device, or asks more than one of the
 // parts in scope has (lang.md 4.6). A Device holds nothing, so there is
-// nothing to ask of T.
-pub extern split_device: tracked function (
+// nothing to ask of T, and nothing to carry from the one taken apart to the
+// ones made.
+pub split_device = tracked function (
     T: Type,
     at: Ref(T),
     p: Part,
     q: Part,
     device: Device(at, part_sum(p, q)),
-) -> (left: Device(at, p), right: Device(at, q));
+) -> (left: Device(at, p), right: Device(at, q)) {
+    .Device = device;
+    (left = .Device, right = .Device)
+};
 
-pub extern join_device: tracked function (
+pub join_device = tracked function (
     T: Type,
     at: Ref(T),
     p: Part,
     q: Part,
     left: Device(at, p),
     right: Device(at, q),
-) -> (device: Device(at, part_sum(p, q)));
+) -> (device: Device(at, part_sum(p, q))) {
+    .Device = left;
+    .Device = right;
+    (device = .Device)
+};
 
 // By range and by cell, as an access is: `cut`, `mend`, `as_cell` and
 // `as_array` of memory.lus with no content. The Device of an array of
@@ -77,7 +90,7 @@ pub extern join_device: tracked function (
 // request asks the array whose pieces it holds (lang.md 4.6). The addresses
 // of the pieces are those of the cut of an access, so the laws of addresses
 // place a piece of a piece inside the array as they do there.
-pub extern cut_device: tracked function (
+pub cut_device = tracked function (
     T: 1 Type,
     n: Nat,
     at: Ref(Array(T, n)),
@@ -88,9 +101,12 @@ pub extern cut_device: tracked function (
 ) -> (
     left: Device(at_offset(at, 0, count = k), part),
     right: Device(at_offset(at, k, count = sub(n, k)), part),
-);
+) {
+    .Device = device;
+    (left = .Device, right = .Device)
+};
 
-pub extern mend_device: tracked function (
+pub mend_device = tracked function (
     T: 1 Type,
     n: Nat,
     at: Ref(Array(T, n)),
@@ -99,18 +115,28 @@ pub extern mend_device: tracked function (
     part: Part,
     left: Device(at_offset(at, 0, count = k), part),
     right: Device(at_offset(at, k, count = sub(n, k)), part),
-) -> (device: Device(at, part));
+) -> (device: Device(at, part)) {
+    .Device = left;
+    .Device = right;
+    (device = .Device)
+};
 
-pub extern as_cell_device: tracked function (
+pub as_cell_device = tracked function (
     T: 1 Type,
     at: Ref(Array(T, 1)),
     part: Part,
     device: Device(at, part),
-) -> (device: Device(at_cell(at, 0), part));
+) -> (device: Device(at_cell(at, 0), part)) {
+    .Device = device;
+    (device = .Device)
+};
 
-pub extern as_array_device: tracked function (
+pub as_array_device = tracked function (
     T: 1 Type,
     at: Ref(Array(T, 1)),
     part: Part,
     device: Device(at_cell(at, 0), part),
-) -> (device: Device(at, part));
+) -> (device: Device(at, part)) {
+    .Device = device;
+    (device = .Device)
+};

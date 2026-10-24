@@ -890,12 +890,9 @@ fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKin
     note_builtin(ctx, Builtin::Global(global));
     // A declared value whose type is a `Ref(T)` has a `Device`
     // (`lang.md` 4.2). The ones declared before `Device` get theirs where
-    // `device.lus` declares it.
+    // `device.lus` defines it.
     if is_extern {
-        match ctx.cx().signature().builtins().global(Known::DeviceDevice) == Some(global) {
-            true => crate::devices::declare_all(ctx)?,
-            false => crate::devices::declare(ctx, global)?,
-        }
+        crate::devices::declare(ctx, global)?;
     }
     Ok(())
 }

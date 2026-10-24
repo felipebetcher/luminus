@@ -90,6 +90,50 @@ fn each_register_has_its_own_device() {
     );
 }
 
+/// Only `device.lus` makes a `Device`: its constructor is not exported
+/// (`lang.md` 4.1, 4.2).
+#[test]
+fn a_program_does_not_make_a_device() {
+    fails(
+        "a_program_does_not_make_a_device",
+        "LUS1005",
+        "pub forge = tracked function () -> (held: Device(UART0)) {\n\
+         \x20   (held = .Device)\n\
+         };\n",
+    );
+}
+
+/// Only `device.lus` takes a `Device` apart (`lang.md` 4.1, 4.2).
+#[test]
+fn a_program_does_not_take_a_device_apart() {
+    fails(
+        "a_program_does_not_take_a_device_apart",
+        "LUS2024",
+        "pub drop = tracked function (held: Device(UART0)) -> Unit {\n\
+         \x20   .Device = held;\n\
+         \x20   .Unit\n\
+         };\n",
+    );
+}
+
+/// A `Device` is objective: its constructor has no field (`lang.md` 3.8).
+/// A `Host` is not.
+#[test]
+fn a_device_is_objective() {
+    const NEED: &str = "pub need = function (P: tracked Type, objective: Objective(P)) -> Unit {\n\
+         \x20   .Unit\n\
+         };\n";
+    passes(
+        "a_device_is_objective",
+        &format!("{NEED}pub probe = function () -> Unit {{ need(_, P = Device(UART0)) }};\n"),
+    );
+    fails(
+        "a_host_is_not_objective",
+        "LUS3007",
+        &format!("{NEED}pub probe = function () -> Unit {{ need(_, P = Host) }};\n"),
+    );
+}
+
 /// A value read has no fact: the hardware changes the cell, so a goal about
 /// what was read is refused with numbers that break it (`lang.md` 4.2).
 #[test]
