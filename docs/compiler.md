@@ -14,15 +14,15 @@ command is `lus`. `unsafe` is forbidden in every crate.
 | Decision | Reason |
 |---|---|
 | The backend prints LLVM IR as text and calls `clang` to optimize, assemble and link | No build dependency on LLVM. The `.ll` file can be read, which serves "what you read is what runs". Parity with C is a diff against what `clang` makes of the C file. Inlining, SROA and vectorization are bought, not rebuilt. Rejected: C, which has no guaranteed tail call, and `lang.md` 5 needs one for every recursion cycle; Cranelift, which has no place for `nuw` or `inbounds` and no vectorizer, so the proofs would buy nothing. |
-| The elaborator emits a fully explicit core, and a second checker, the kernel, reads it again | Every implicit argument, cast, written class, hypothesis of a branch, move of a token and decided hole is in the core term. So a checker that infers nothing can check the same terms (section 6). |
+| The elaborator emits a fully explicit core, and a second checker, the kernel, reads it again | Every implicit argument, cast, written class, hypothesis of a branch, move of a token and decided hole is in the core term. So a checker that infers nothing can check the same terms (section 3.5). |
 | Explicit phases, no query engine | No macros and no instance search, and an import is a path: a file is parsed alone, and a definition is elaborated once, in order. A query engine pays off for an editor, not for a batch compiler. |
 | No SMT solver | `lang.md` 3.1 promises a proof or a counterexample. A writer cannot tell a wrong proof from a solver that gave up. |
-| A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The searches are a crate of their own, `lus_decide`, and the checker of certificates is a page of `lus_core`. |
+| A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The searches are a crate of their own, `lus_decide`; the checker of certificates is `lus_core::arith::certificate`, and the kernel has one of its own. |
 | The arithmetic search is the Omega test with both shadows, and Fourier-Motzkin for rational unknowns | `lang.md` 3.1 promises two outcomes, with atoms that have no upper bound, such as `length(items)`. Omega is complete there. The certificate does not name the search, so the search can be replaced. |
-| The checker knows the library by name | `Nat`, `Eq`, `Ref`, `Access` and the rest are definitions of `std/`. The signature notes each one when the library defines it, and a rule whose name is not set does not fire. |
-| Same input, same output | Every limit is a count of steps, never a time. Diagnostics are ordered by module and position. |
+| The checker knows the library by name | `Nat`, `Eq`, `Ref`, `Access` and the rest are definitions of `std/`. `lus_core::library` is the one table of the 364 names of `std/` the compiler knows; the elaborator fills `Builtins` from it as the library defines each, and a rule whose name is not set does not fire. |
+| Same input, same output | Every limit is a count, never a time. The one clock is the time `lus run` gives the program it starts, a year. Diagnostics are ordered by module and position (section 5). |
 | Targets: macOS arm64 and Linux x86-64 | One of each instruction set and of each C ABI. `musttail` works on both. A build for the other target stops at the object file. |
-| Crates from outside: `num-bigint`, and `serde_json` in tests | The snapshot helper, the two outputs of a diagnostic and the argument parser are each a page, which is less than the cost of a dependency whose interface moves. No parser generator, no SMT binding, no e-graph library. |
+| Crates from outside: `num-bigint`, and in tests `serde_json` and `libtest-mimic` | The snapshot helper, the two outputs of a diagnostic and the argument parser are each a page, which is less than the cost of a dependency whose interface moves. No parser generator, no SMT binding, no e-graph library. |
 
 ## 2. Crates
 
@@ -31,14 +31,14 @@ Each crate is in `compiler/crates/`. The dependencies say who may know what.
 | Crate | What it is for | Depends on |
 |---|---|---|
 | `lus_diag` | Spans, the source map, the diagnostic, its text and JSON forms, the table of error codes | nothing |
-| `lus_syntax` | The interner, the lexer, the AST and its printer, the parser | `lus_diag` |
-| `lus_core` | The core: terms, the store, the signature, values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, and the passes over the core (`check/`) | `num-bigint` |
-| `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`cells`, `full`) | `lus_core`, `num-bigint` |
-| `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker | `lus_core`, `lus_decide`, `lus_diag`, `lus_syntax` |
+| `lus_syntax` | The interner, the lexer and its tokens, the AST and its printer, the scopes of the names a node binds, the parser | `lus_diag` |
+| `lus_core` | The core: terms, the store, the signature, values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, the table of the names of the library (`library`), the children of a term (`children`), the components of a graph (`components`), and the passes over the core (`check/`) | `num-bigint` |
+| `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`contents`), `Full` (`full`), and the casts and functions of `cong` it builds, closed over what they would capture (`closed`) | `lus_core`, `num-bigint` |
+| `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker | `lus_core`, `lus_decide`, `lus_diag`, `lus_syntax`; `lus_testkit` under the feature `testing`, which opens files in memory to the tests of other crates |
 | `lus_kernel` | The second checker over the core | `lus_core`, `lus_decide`, `num-bigint` |
 | `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core` |
 | `lus_cli` | The command `lus` | every crate above but `lus_decide` |
-| `lus_testkit` | Snapshot files, the `//~` markers of a failing file, the path of the repository, files in memory, and the programs of the differential test | nothing |
+| `lus_testkit` | Snapshot files, the `//~` markers of a failing file, the path of the repository, files in memory, a thread with a large stack, and the programs of the differential test | nothing |
 
 `lus_core` knows no span and no file. Every term has an origin number, and
 `lus_elab` maps an origin to a place. So the core, the kernel and the backend
@@ -57,6 +57,8 @@ The kernel shares data definitions with `lus_core` and nothing that judges:
   with `Evidence`, `signature::Signature` with `Builtins`, and `GlobalKind`;
 - `check::CheckInfo` and `check::Kind`, the tables of the passes, which it
   checks entry by entry;
+- `children::children`, the children of a term with the binders they stand
+  under, and `library::Known`, the names of the library;
 - the format of a problem and of a certificate: `arith::problem`,
   `arith::linear`, `arith::rational`, `arith::certificate`;
 - the names of the integer types and operations: `integer::IntegerType`,
@@ -920,9 +922,19 @@ test.
 
 Those of `lang.md` 7, and:
 
-- Kovács, smalltt: glued evaluation, and the bound on speculative
-  conversion. https://github.com/AndrasKovacs/smalltt
-- Zhou et al., *Mariposa: Measuring SMT Instability*, FMCAD 2023.
+- Kovács, smalltt: glued evaluation, and at most one speculative attempt on
+  any path into a term, which the values and the conversion of `lus_core`
+  follow (`value`, `conv`). https://github.com/AndrasKovacs/smalltt
+- Okasaki, *Purely Functional Data Structures*, 1998, 9.3: the
+  skew-binary random-access list that an environment of `lus_core::value`
+  is.
+- Pratt, *Top Down Operator Precedence*, POPL 1973: the loop of the
+  operators in the parser (section 3.1).
+- Tarjan, *Depth-First Search and Linear Graph Algorithms*, SIAM Journal on
+  Computing, 1972: `lus_core::components`.
+- Zhou et al., *Mariposa: Measuring SMT Instability*, FMCAD 2023: why there
+  is no SMT solver (section 1).
 - nanoda_lib, a second kernel for Lean, in Rust; Carneiro, *Lean4Lean*,
-  2024, which proves one.
-- Kladov, *Against Query Based Compilers*, 2026.
+  2024, which proves one: a second checker written apart (section 2).
+- Kladov, *Against Query Based Compilers*, 2026: explicit phases (section
+  1).
