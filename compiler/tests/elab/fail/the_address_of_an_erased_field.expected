@@ -1,11 +1,11 @@
-error[LUS2038]: `.ref` of what is no place: `at.h`: an erased field and a token occupy no cell: a path to one is a projection of the content, and it has no address
+error[LUS2038]: `.ref` or an index on what is no place: `at.h`: an erased field and a token occupy no cell: a path to one is a projection of the content, and it has no address
   --> compiler/tests/elab/fail/the_address_of_an_erased_field/main.lus:11:9
    |
 11 |     q = at.h.ref;   //~ ERROR LUS2038
    |         ^^^^^^^^
    = what: at.h
 
-error[LUS2038]: `.ref` of what is no place: `cell.h`: an erased field and a token occupy no cell: a path to one is a projection of the content, and it has no address
+error[LUS2038]: `.ref` or an index on what is no place: `cell.h`: an erased field and a token occupy no cell: a path to one is a projection of the content, and it has no address
   --> compiler/tests/elab/fail/the_address_of_an_erased_field/main.lus:22:9
    |
 22 |     q = cell.h.ref;   //~ ERROR LUS2038
