@@ -29,17 +29,26 @@ use lus_kernel::typing::{Context, Local, type_of};
 use lus_kernel::value::{Env, Value};
 use lus_kernel::{Kernel, Refusal};
 
-/// The disagreements the two have today, each with the rule that says which
-/// one is right. Each entry is the name of the case and what differs.
+/// The terms where the two answer differently, each with the rule that says
+/// the kernel is right. Each entry is the name of the case and what differs.
+///
+/// Each is by design, and no program reaches the kernel with one. The
+/// checker's `type_of` infers a type; it checks no rule a term must keep.
+/// The elaborator checks those as it writes the core, so a program whose
+/// core would hold one of these terms is refused there, with the code named
+/// at each group below. The kernel checks every term it is given, so it
+/// refuses them all.
 const KNOWN: &[(&str, &str)] = &[
-    // The checker's `type_of` infers: it reads the declared type of a `let`
-    // and the motive of a `match`, and leaves the value and the branches to
-    // the elaboration that made them. The kernel checks them, since a
-    // binding's value has its declared type (`lang.md` 2.2) and the branches
-    // of a `match` are exactly the constructors that fit, in order, each
-    // binding every field of a tuple (2.6, 2.13). The term is wrong and the
-    // kernel is right; the checker refuses these branches when it goes into
-    // them.
+    // The checker's `type_of` reads the declared type of a `let` and the
+    // motive of a `match`, and leaves the value and the branches to the
+    // elaboration that made them. The kernel checks them, since a binding's
+    // value has its declared type (`lang.md` 2.2) and the branches of a
+    // `match` are exactly the constructors that fit, in order, each binding
+    // every field of a tuple (2.6, 2.13). From source, a value of another
+    // type is LUS2001, a constructor with no branch LUS2014 and a branch that
+    // cannot fit LUS2003; the elaborator writes the branches in the order of
+    // the type, and a tuple branch with every field, the ones a pattern
+    // leaves out unnamed (2.6).
     (
         "a_let_in_its_body",
         "the checker types it, the kernel refuses with Mismatch",
@@ -62,8 +71,8 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     // The checker's typing does not read what is written at the head of a
     // binder's type, and the kernel does: `1` before `Nat`, which is of class
-    // `0`, says what the type cannot be (`lang.md` 1.2). The elaborator
-    // refuses it before the core is made. The kernel is right.
+    // `0`, says what the type cannot be (`lang.md` 1.2). From source it is
+    // LUS2018, before the core is made.
     (
         "a_lambda",
         "the checker types it, the kernel refuses with Class",

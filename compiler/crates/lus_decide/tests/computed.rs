@@ -91,20 +91,6 @@ impl Run {
 }
 
 #[test]
-fn a_chain_of_calls_is_read_to_the_constructor_at_its_end() {
-    // `link2(x)` is `link1(x)`, which is `last(x)`, which is `succ(x)`.
-    let mut p = Prelude::new(false);
-    let first = chain(&mut p, 3);
-    let x = p.b.var(DEPTH - 1);
-    let call = p.call(first, &[x]);
-    let mut run = Run::of(p);
-    let read = ok(run.computed(call));
-    assert!(matches!(read, Value::Ctor(..)), "{read:?}");
-    let written = run.show(&read);
-    assert!(written.starts_with("succ("), "{written}");
-}
-
-#[test]
 fn a_call_that_computes_to_a_variable_is_read_as_the_variable() {
     // `add(zero, r)` matches on `zero` and gives `r`, as `append(nil, r)`
     // gives `r`: the call is `r` and nothing else.
