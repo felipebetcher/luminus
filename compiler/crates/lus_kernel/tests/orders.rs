@@ -204,7 +204,10 @@ fn a_load_at_an_order_that_releases_is_refused() {
     // types of the program stay as they were.
     let refused = kernel_says("load", &flag(), &["wait"], &|store, signature, find| {
         let [_, acquire, _, both, _] = orders(signature);
-        let load = signature.builtins().instructions[0].expect("`load`");
+        let load = signature
+            .builtins()
+            .global(Known::AtomicLoad)
+            .expect("`load`");
         give_order(store, signature, find("wait"), load, acquire, both);
     });
     assert_eq!(refused, vec![("wait".to_string(), Why::Order)]);
@@ -217,7 +220,10 @@ fn a_store_at_an_order_that_acquires_is_refused() {
     // types of the program stay as they were.
     let refused = kernel_says("store", &flag(), &["set"], &|store, signature, find| {
         let [_, _, release, both, _] = orders(signature);
-        let store_at = signature.builtins().instructions[1].expect("`store`");
+        let store_at = signature
+            .builtins()
+            .global(Known::AtomicStore)
+            .expect("`store`");
         give_order(store, signature, find("set"), store_at, release, both);
     });
     assert_eq!(refused, vec![("set".to_string(), Why::Order)]);

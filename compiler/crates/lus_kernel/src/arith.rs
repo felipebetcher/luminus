@@ -480,7 +480,7 @@ fn is_empty(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
         return Ok(false);
     }
     let id = *id;
-    Ok(kernel.signature.builtins().empty == Some(id))
+    Ok(kernel.signature.builtins().type_con(Known::PreludeEmpty) == Some(id))
 }
 
 /// The `P` of a goal `Not(P)`: of a call of `Not` as it is written, and of
@@ -508,7 +508,7 @@ fn premise(kernel: &mut Kernel, goal: &Value) -> Result<Option<Value>, Refusal> 
 
 /// True when `value` is a call of `Not` of the prelude.
 fn is_not(kernel: &Kernel, value: &Value) -> bool {
-    let not = kernel.signature.builtins().not;
+    let not = kernel.signature.builtins().global(Known::PreludeNot);
     matches!(value.kind(), ValueKind::Global(id, spine) if Some(*id) == not && spine.len() == 1)
 }
 
@@ -1420,11 +1420,11 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
     let prop = match normal.kind() {
         ValueKind::Global(id, spine)
             if Some(*id) == builtins.global(Known::PreludeIntLe)
-                || Some(*id) == builtins.int_lt =>
+                || Some(*id) == builtins.global(Known::PreludeIntLt) =>
         {
             match spine.as_slice() {
                 [Elim::App(args)] => match args.as_slice() {
-                    [x, y] if Some(*id) == builtins.int_le => {
+                    [x, y] if Some(*id) == builtins.global(Known::PreludeIntLe) => {
                         Some(Prop::IntLe(x.clone(), y.clone()))
                     }
                     [x, y] => Some(Prop::IntLt(x.clone(), y.clone())),
@@ -1434,40 +1434,48 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
             }
         }
         // `Lt(a, b)` computes to `Le(succ(a), b)`.
-        ValueKind::TypeCon(id, args) if Some(*id) == builtins.le => match args.as_slice() {
-            [a, b] => Some(Prop::Le(a.clone(), b.clone())),
-            _ => None,
-        },
-        ValueKind::TypeCon(id, args) if Some(*id) == builtins.eq => match args.as_slice() {
-            [of, a, b] => {
-                let of = whnf(kernel, of)?;
-                match of.kind() {
-                    ValueKind::TypeCon(nat, _) if Some(*nat) == builtins.nat => {
-                        Some(Prop::Eq(a.clone(), b.clone()))
-                    }
-                    ValueKind::TypeCon(int, _) if Some(*int) == builtins.int => {
-                        Some(Prop::IntEq(a.clone(), b.clone()))
-                    }
-                    ValueKind::TypeCon(part, args)
-                        if Some(*part) == builtins.type_con(Known::MemoryPart)
-                            && args.is_empty() =>
-                    {
-                        Some(Prop::PartEq(a.clone(), b.clone()))
-                    }
-                    _ => None,
-                }
+        ValueKind::TypeCon(id, args) if Some(*id) == builtins.type_con(Known::PreludeLe) => {
+            match args.as_slice() {
+                [a, b] => Some(Prop::Le(a.clone(), b.clone())),
+                _ => None,
             }
-            _ => None,
-        },
+        }
+        ValueKind::TypeCon(id, args) if Some(*id) == builtins.type_con(Known::PreludeEq) => {
+            match args.as_slice() {
+                [of, a, b] => {
+                    let of = whnf(kernel, of)?;
+                    match of.kind() {
+                        ValueKind::TypeCon(nat, _)
+                            if Some(*nat) == builtins.type_con(Known::PreludeNat) =>
+                        {
+                            Some(Prop::Eq(a.clone(), b.clone()))
+                        }
+                        ValueKind::TypeCon(int, _)
+                            if Some(*int) == builtins.type_con(Known::PreludeInt) =>
+                        {
+                            Some(Prop::IntEq(a.clone(), b.clone()))
+                        }
+                        ValueKind::TypeCon(part, args)
+                            if Some(*part) == builtins.type_con(Known::MemoryPart)
+                                && args.is_empty() =>
+                        {
+                            Some(Prop::PartEq(a.clone(), b.clone()))
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
         // The orders of parts are read where their call stands, before it
         // unfolds to its cross products (`lang.md` 3.1).
         ValueKind::Global(id, spine)
             if Some(*id) == builtins.global(Known::MemoryPartLe)
-                || Some(*id) == builtins.part_lt =>
+                || Some(*id) == builtins.global(Known::MemoryPartLt) =>
         {
             match spine.as_slice() {
                 [Elim::App(args)] => match args.as_slice() {
-                    [p, q] if Some(*id) == builtins.part_le => {
+                    [p, q] if Some(*id) == builtins.global(Known::MemoryPartLe) => {
                         Some(Prop::PartLe(p.clone(), q.clone()))
                     }
                     [p, q] => Some(Prop::PartLt(p.clone(), q.clone())),
@@ -1709,17 +1717,17 @@ impl Translation {
         {
             let id = Some(*id);
             match args.as_slice() {
-                [p, q] if id == builtins.part_sum => {
+                [p, q] if id == builtins.global(Known::MemoryPartSum) => {
                     let p = self.part(kernel, p)?;
                     let q = self.part(kernel, q)?;
                     return Ok(p.plus(&q));
                 }
-                [of] if id == builtins.part_half => {
+                [of] if id == builtins.global(Known::MemoryPartHalf) => {
                     let of = self.part(kernel, of)?;
                     let half = Ratio::lowest(BigInt::from(1u32), BigInt::from(2u32));
                     return Ok(of.times(&half));
                 }
-                [outer, inner] if id == builtins.part_of => {
+                [outer, inner] if id == builtins.global(Known::MemoryPartOf) => {
                     return self.product(kernel, outer, inner);
                 }
                 _ => {}
@@ -1808,7 +1816,7 @@ impl Translation {
             ValueKind::Nat(number) => return Ok(Lin::constant(BigInt::from(number.clone()))),
             // A chain of `.Succ` is one number added, read in a loop: the
             // closed length of a long list is a chain as long as the list.
-            ValueKind::Ctor(id, args) if Some(*id) == builtins.succ => {
+            ValueKind::Ctor(id, args) if Some(*id) == builtins.ctor(Known::PreludeNatCtorSucc) => {
                 if let [pred] = args.as_slice() {
                     let mut count = 1i64;
                     let mut pred = pred.clone();
@@ -1827,7 +1835,9 @@ impl Translation {
                         crate::eval::step(kernel, Origin::CHECKER)?;
                         let next = whnf_to(kernel, &pred, &heads)?;
                         match next.kind() {
-                            ValueKind::Ctor(id, args) if Some(*id) == builtins.succ => {
+                            ValueKind::Ctor(id, args)
+                                if Some(*id) == builtins.ctor(Known::PreludeNatCtorSucc) =>
+                            {
                                 match args.as_slice() {
                                     [inner] => {
                                         count = count.saturating_add(1);
@@ -1851,29 +1861,41 @@ impl Translation {
                 if let [Elim::App(args)] = spine.as_slice() {
                     let id = Some(*id);
                     match args.as_slice() {
-                        [a, b] if id == builtins.add => {
+                        [a, b] if id == builtins.global(Known::PreludeAdd) => {
                             let a = self.term(kernel, a)?;
                             let b = self.term(kernel, b)?;
                             return Ok(a.plus(&b));
                         }
-                        [a, b] if id == builtins.sub => return self.sub(kernel, a, b),
-                        [of] if id == builtins.half => return self.half(kernel, of),
-                        [a, b] if id == builtins.mul => return self.times(kernel, value, a, b),
-                        [a, k] if id == builtins.div => {
+                        [a, b] if id == builtins.global(Known::PreludeSub) => {
+                            return self.sub(kernel, a, b);
+                        }
+                        [of] if id == builtins.global(Known::PreludeHalf) => {
+                            return self.half(kernel, of);
+                        }
+                        [a, b] if id == builtins.global(Known::PreludeMul) => {
+                            return self.times(kernel, value, a, b);
+                        }
+                        [a, k] if id == builtins.global(Known::PreludeDiv) => {
                             return self.divided(kernel, value, a, k, Share::Quotient);
                         }
-                        [a, k] if id == builtins.rem => {
+                        [a, k] if id == builtins.global(Known::PreludeRem) => {
                             return self.divided(kernel, value, a, k, Share::Remainder);
                         }
-                        [x, m] if id == builtins.int_mod => {
+                        [x, m] if id == builtins.global(Known::PreludeIntMod) => {
                             return self.floored(kernel, value, x, m, Share::Remainder);
                         }
-                        [of] if id == builtins.size => return self.size(kernel, value, of),
-                        [of] if id == builtins.depth => return self.depth(kernel, value, of),
-                        [_] if id == builtins.align => return self.align(kernel, value),
+                        [of] if id == builtins.global(Known::MemorySize) => {
+                            return self.size(kernel, value, of);
+                        }
+                        [of] if id == builtins.global(Known::PreludeDepth) => {
+                            return self.depth(kernel, value, of);
+                        }
+                        [_] if id == builtins.global(Known::MemoryAlign) => {
+                            return self.align(kernel, value);
+                        }
                         // `nat` of a literal is that literal, and of anything
                         // else an atom with the bound of its type.
-                        [.., machine] if id == builtins.nat_of => {
+                        [.., machine] if id == builtins.global(Known::MachineNat) => {
                             if let Some((ty, bits)) = integers::literal(kernel, machine)?
                                 && ty.sign == Sign::Unsigned
                             {
@@ -2192,37 +2214,39 @@ impl Translation {
         {
             let id = Some(*id);
             match args.as_slice() {
-                [a, b] if id == builtins.int_diff => {
+                [a, b] if id == builtins.global(Known::PreludeIntDiff) => {
                     let a = self.term(kernel, a)?;
                     let b = self.term(kernel, b)?;
                     return Ok(a.minus(&b));
                 }
-                [x] if id == builtins.int_neg => {
+                [x] if id == builtins.global(Known::PreludeIntNeg) => {
                     return Ok(Lin::default().minus(&self.int(kernel, x)?));
                 }
-                [x, y] if id == builtins.int_add => {
+                [x, y] if id == builtins.global(Known::PreludeIntAdd) => {
                     let x = self.int(kernel, x)?;
                     let y = self.int(kernel, y)?;
                     return Ok(x.plus(&y));
                 }
                 // `int_sub(x, y)` is read by its rule, `x - y`, and not
                 // through its body (`lang.md` 3.1).
-                [x, y] if id == builtins.int_sub => {
+                [x, y] if id == builtins.global(Known::PreludeIntSub) => {
                     let x = self.int(kernel, x)?;
                     let y = self.int(kernel, y)?;
                     return Ok(x.minus(&y));
                 }
-                [x, y] if id == builtins.int_mul => return self.int_times(kernel, value, x, y),
-                [x, k] if id == builtins.int_div => {
+                [x, y] if id == builtins.global(Known::PreludeIntMul) => {
+                    return self.int_times(kernel, value, x, y);
+                }
+                [x, k] if id == builtins.global(Known::PreludeIntDiv) => {
                     return self.towards_zero(kernel, value, x, k, Share::Quotient);
                 }
-                [x, k] if id == builtins.int_rem => {
+                [x, k] if id == builtins.global(Known::PreludeIntRem) => {
                     return self.towards_zero(kernel, value, x, k, Share::Remainder);
                 }
-                [x, m] if id == builtins.int_floor => {
+                [x, m] if id == builtins.global(Known::PreludeIntFloor) => {
                     return self.floored(kernel, value, x, m, Share::Quotient);
                 }
-                [sign, width, x] if id == builtins.int_of => {
+                [sign, width, x] if id == builtins.global(Known::MachineInt) => {
                     return self.machine_int(kernel, value, sign, width, x);
                 }
                 _ => {}
@@ -2310,7 +2334,7 @@ impl Translation {
             return self.int_atom(kernel, value);
         };
         if sign == Sign::Unsigned {
-            let Some(nat) = kernel.signature.builtins().nat_of else {
+            let Some(nat) = kernel.signature.builtins().global(Known::MachineNat) else {
                 return self.int_atom(kernel, value);
             };
             return self.term(kernel, &call(nat, width, x));
@@ -2388,13 +2412,15 @@ impl Translation {
         let measured = whnf(kernel, of)?;
         let (elem, len) = match measured.kind() {
             ValueKind::Array(elem, len) => (elem.clone(), len.clone()),
-            ValueKind::Global(id, spine) if Some(*id) == builtins.array => match spine.as_slice() {
-                [Elim::App(args)] => match args.as_slice() {
-                    [elem, len] => (elem.clone(), len.clone()),
+            ValueKind::Global(id, spine) if Some(*id) == builtins.global(Known::PreludeArray) => {
+                match spine.as_slice() {
+                    [Elim::App(args)] => match args.as_slice() {
+                        [elem, len] => (elem.clone(), len.clone()),
+                        _ => return self.atom(kernel, value),
+                    },
                     _ => return self.atom(kernel, value),
-                },
-                _ => return self.atom(kernel, value),
-            },
+                }
+            }
             _ => return self.atom(kernel, value),
         };
         // An element of a closed size `k` makes the size of the array `k`
@@ -2520,7 +2546,7 @@ impl Translation {
     /// `depth` of a type convertible with an earlier one is that one's
     /// unknown, and its bounds are still read.
     fn depth(&mut self, kernel: &mut Kernel, value: &Value, of: &Value) -> Result<Lin, Refusal> {
-        let Some(depth) = kernel.signature.builtins().depth else {
+        let Some(depth) = kernel.signature.builtins().global(Known::PreludeDepth) else {
             return self.atom(kernel, value);
         };
         let reached = depth::reaches(kernel, &self.cx, of)?;
@@ -2674,10 +2700,12 @@ fn read_number(
         whnf_to(kernel, value, &heads)?
     };
     match normal.kind() {
-        ValueKind::Ctor(id, args) if Some(*id) == builtins.succ => match args.as_slice() {
-            [pred] => Ok(number(kernel, cx, pred)?.map(|pred| pred + 1u32)),
-            _ => Ok(None),
-        },
+        ValueKind::Ctor(id, args) if Some(*id) == builtins.ctor(Known::PreludeNatCtorSucc) => {
+            match args.as_slice() {
+                [pred] => Ok(number(kernel, cx, pred)?.map(|pred| pred + 1u32)),
+                _ => Ok(None),
+            }
+        }
         ValueKind::Global(id, spine) if is_call_of(&normal, &heads) => {
             let [Elim::App(args)] = spine.as_slice() else {
                 return Ok(None);
@@ -2734,8 +2762,8 @@ fn closed_int(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<Option
     };
     let number = BigInt::from(number);
     Ok(match Some(*id) {
-        id if id == builtins.non_neg => Some(number),
-        id if id == builtins.neg => Some(-number - 1u32),
+        id if id == builtins.ctor(Known::PreludeIntCtorNonNeg) => Some(number),
+        id if id == builtins.ctor(Known::PreludeIntCtorNeg) => Some(-number - 1u32),
         _ => None,
     })
 }

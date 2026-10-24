@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::ids::{Class, CtorId, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::library::Known;
 use lus_core::term::{Binder, BranchData, MatchData, SortClass, Term, Written};
 use num_bigint::BigUint;
 
@@ -457,7 +458,7 @@ fn hypotheses(
     let list = list.to_vec();
     // With no `Eq` in the program no hypothesis can be stated, and a branch
     // owes none.
-    let Some(eq) = kernel.signature.builtins().eq else {
+    let Some(eq) = kernel.signature.builtins().type_con(Known::PreludeEq) else {
         if list.is_empty() {
             return Ok(cx.clone());
         }
@@ -522,7 +523,7 @@ pub(crate) fn proofs(
     if list.is_empty() {
         return Ok(Vec::new());
     }
-    let eq = kernel.signature.builtins().eq;
+    let eq = kernel.signature.builtins().type_con(Known::PreludeEq);
     let refl = eq
         .and_then(|eq| kernel.signature.type_con(eq))
         .and_then(|decl| decl.ctors.first().copied());
@@ -1369,7 +1370,7 @@ fn split(
     types: Option<&(Value, Value)>,
 ) -> Result<Split, Refusal> {
     use ValueKind as V;
-    let succ = kernel.signature.builtins().succ;
+    let succ = kernel.signature.builtins().ctor(Known::PreludeNatCtorSucc);
     let found = match (left.kind(), right.kind()) {
         (V::Ctor(one, a), V::Ctor(other, b)) => {
             if one != other {

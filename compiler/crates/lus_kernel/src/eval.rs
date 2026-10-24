@@ -266,8 +266,8 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         Term::List(elem, items) => {
             let elem = eval(kernel, env, elem)?;
             let (Some(nil), Some(cons)) = (
-                kernel.signature.builtins().nil,
-                kernel.signature.builtins().cons,
+                kernel.signature.builtins().ctor(Known::PreludeListCtorNil),
+                kernel.signature.builtins().ctor(Known::PreludeListCtorCons),
             ) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
@@ -283,7 +283,8 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         }
         // `[e; n]` is the prelude's `replicate`.
         Term::Repeat(elem, item, count) => {
-            let Some(replicate) = kernel.signature.builtins().replicate else {
+            let Some(replicate) = kernel.signature.builtins().global(Known::PreludeReplicate)
+            else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             let elem = eval(kernel, env, elem)?;
@@ -546,7 +547,7 @@ pub fn apply(
         // type, which has no other spelling (`lang.md` 2.10).
         ValueKind::Global(id, spine)
             if spine.is_empty()
-                && Some(*id) == kernel.signature.builtins().array
+                && Some(*id) == kernel.signature.builtins().global(Known::PreludeArray)
                 && args.len() == 2 =>
         {
             let mut args = args.into_iter();
@@ -1631,7 +1632,7 @@ fn layout_rule(
         return Ok(None);
     };
     let computed = match args.as_slice() {
-        [of] if kernel.signature.builtins().layout == Some(id) => {
+        [of] if kernel.signature.builtins().global(Known::PreludeLayoutOf) == Some(id) => {
             crate::size::layout_value(kernel, of)?
         }
         [of, value] => crate::size::rep_value(kernel, of, value)?,
@@ -2373,7 +2374,7 @@ pub(crate) fn refl_of(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, 
     let ValueKind::TypeCon(eq, args) = ty.kind() else {
         return Ok(None);
     };
-    if kernel.signature.builtins().eq != Some(*eq) {
+    if kernel.signature.builtins().type_con(Known::PreludeEq) != Some(*eq) {
         return Ok(None);
     }
     let Some(decl) = kernel.signature.type_con(*eq) else {

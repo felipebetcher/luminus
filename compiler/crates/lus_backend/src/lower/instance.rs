@@ -43,6 +43,7 @@ use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, close_body, eval, force, open_telescope};
 use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::print::print_term;
 use lus_core::signature::GlobalKind;
 use lus_core::store::TermStore;
@@ -535,7 +536,7 @@ pub fn main_of(
     if decl.kind != GlobalKind::Def || !global_exists(cx, levels, info, main)? {
         return Err(wrong);
     }
-    let Some(host) = cx.signature().builtins().host else {
+    let Some(host) = cx.signature().builtins().global(Known::EffectsHost) else {
         return Err(wrong);
     };
     let fits = takes_and_gives_host(cx, levels, decl.ty, host);

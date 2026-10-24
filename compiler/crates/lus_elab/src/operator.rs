@@ -15,6 +15,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::TermId;
+use lus_core::library::Known;
 use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_diag::codes;
@@ -75,7 +76,7 @@ pub fn string(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(Te
     let Expr::Str(span) = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let Some(global) = ctx.cx().signature().builtins().str_type else {
+    let Some(global) = ctx.cx().signature().builtins().global(Known::EffectsStr) else {
         return Err(unknown_builtin(
             ctx.expr_loc(expr),
             "Str",

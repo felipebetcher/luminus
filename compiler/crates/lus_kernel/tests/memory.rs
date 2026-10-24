@@ -165,7 +165,7 @@ impl Arrays {
         let tail_ty = b.app(list_head, &[elem]);
         let tail = b.written(Written::None, "tail", tail_ty);
         let cons = b.declare_ctor(list, "Cons", &[head, tail], &[]);
-        let Some(nat) = b.signature.builtins().nat else {
+        let Some(nat) = b.signature.builtins().type_con(Known::PreludeNat) else {
             panic!("the fixture has no `Nat`");
         };
         let nat = E::Con(nat);
@@ -403,7 +403,7 @@ fn the_name_of_a_constant_array_unfolds_to_its_cells_and_not_to_its_values() {
     let mut arrays = Arrays::new();
     let table = a_constant_table(&mut arrays);
     let fm = &arrays.fm;
-    let Some(contents) = fm.c.b.signature.builtins().contents else {
+    let Some(contents) = fm.c.b.signature.builtins().global(Known::PreludeContents) else {
         panic!("the fixture has no `contents`");
     };
     let info = fm.info();

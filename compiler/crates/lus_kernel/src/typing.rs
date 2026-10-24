@@ -686,7 +686,7 @@ fn type_of_term(
         Term::Proj(base, field, _) => proj_type(kernel, cx, base, field, at),
         Term::Match(id) => match_type(kernel, cx, id, at),
         Term::Fix(id) => fix_type(kernel, cx, id, at),
-        Term::Nat(_) => match kernel.signature.builtins().nat {
+        Term::Nat(_) => match kernel.signature.builtins().type_con(Known::PreludeNat) {
             Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Few::new()))),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
@@ -2063,8 +2063,8 @@ fn app_type(
     // bounded, of no other value (`lang.md` 2.10).
     if let Some(Term::Global(id)) = store.term(fun)
         && [
-            kernel.signature.builtins().held,
-            kernel.signature.builtins().held_bounded,
+            kernel.signature.builtins().global(Known::PreludeHeld),
+            kernel.signature.builtins().global(Known::BytesHeldBounded),
         ]
         .contains(&Some(id))
     {
