@@ -1,0 +1,6 @@
+hole compiler/tests/holes/ok/a_field_of_a_local_rebound_to_a_literal/main.lus:8:5
+  goal Eq(5, 5)
+  decided
+hole compiler/tests/holes/ok/a_field_of_a_local_rebound_to_a_literal/main.lus:8:5
+  goal Eq(b, b)
+  decided

@@ -21,7 +21,8 @@ From luminus.gpfsl.logic Require Export atomics.
 From luminus.gpfsl.logic Require Import lifting proofmode.
 From luminus Require Export instructions heap variants.
 From luminus.invariants Require Import world.
-From luminus Require Import layout.
+From luminus Require Import layout pieces.
+From luminus.std Require ghost.
 From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
@@ -106,6 +107,9 @@ with token (A : Type) : Type :=
   (** A count of handles, and one handle. *)
   | TCount (γ : gname) (o : option (Qp * positive))
   | THandle (γ : gname) (q : Qp)
+  (** [Own(algebra, name, value)] of [std/ghost.lus]: an algebra over the
+      erased values, and a value of it. *)
+  | TOwn (L : algebra (gen_tree A)) (γ : gname) (a : gen_tree A)
 (** What a field of no bits holds: a token of memory, a [Stake] or a
     [Permanent], the fact of an invariant, or a fact of logic. Each is
     the code of [props.v] that a content holds ([ftoken_code]). *)
@@ -146,6 +150,7 @@ Global Arguments TTurn {_} _ _ _.
 Global Arguments TWrote {_} _ _ _ _ _.
 Global Arguments TCount {_} _ _.
 Global Arguments THandle {_} _ _.
+Global Arguments TOwn {_} _ _ _.
 Global Arguments FToken {_} _.
 Global Arguments FStake {_} _ _.
 Global Arguments FInv {_} _ _.
@@ -155,7 +160,8 @@ Definition CU8 {A} : tcode A Z := CInteger false 1 is_align_1.
 Definition CU64 {A} : tcode A Z := CInteger false 8 is_align_8.
 
 (** The part of a token, and the token at another part. A token with no
-    part is the same at every part: [Count], a handle, and a fact. *)
+    part is the same at every part: [Count], a handle, an [Own], and a
+    fact. *)
 Definition token_part {A} (a : token A) : Qp :=
   match a with
   | TAccess _ _ _ q | TAlloc _ _ q | TShare _ _ q => q
@@ -189,7 +195,7 @@ Definition token_objective {A} (a : token A) : Prop :=
   match a with
   | TAlloc _ _ _ | TCell _ _ _ _ _ _ | TSeqCell _ _ _ | TWrote _ _ _ _ _
   | TCount _ _
-  | THandle _ _ => True
+  | THandle _ _ | TOwn _ _ _ => True
   | _ => False
   end.
 
@@ -319,6 +325,7 @@ Section tokens.
     | TWrote l γ t z V => fixed (wrote l γ t z V)
     | TCount γ o => fixed (count_auth γ o)
     | THandle γ q => fixed (count_frag γ q)
+    | TOwn L γ a => fixed (ghost.Own L γ a)
     end
   with fsem (t : ftoken mem_atom) : partwise :=
     match t with
@@ -436,6 +443,17 @@ Section tokens.
 
   Lemma access_code {B} (T : tcode mem_atom B) l c q :
     interp mask (PAtom (TAccess T l c q)) ⊣⊢ access (tinterp T) l (tcontent T c) q.
+  Proof. done. Qed.
+
+  (** ** An [Own] of [std/ghost.lus] *)
+
+  (** An [Own] of any algebra over the erased values is a code, and an
+      objective one: it is a content of an invariant of every kind. *)
+  Lemma own_code (L : algebra erasure) γ a :
+    interp mask (PAtom (TOwn L γ a)) ⊣⊢ ghost.Own L γ a.
+  Proof. done. Qed.
+
+  Lemma own_code_objective (L : algebra erasure) γ a : objective (PAtom (TOwn L γ a)).
   Proof. done. Qed.
 
   Lemma access_u64_code l (z : Z) q :
