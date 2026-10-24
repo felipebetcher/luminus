@@ -475,6 +475,7 @@ const HELD: &[&str] = &[
     "held_generic_cycle",
     "held_record",
     "held_repeat",
+    "held_repeat_field",
     "held_result",
     "held_state",
     "held_constant",
@@ -482,6 +483,7 @@ const HELD: &[&str] = &[
     "held_thread_state",
     "held_tagless",
     "held_variant",
+    "held_variant_of_scalars",
     "padded_variant",
 ];
 
