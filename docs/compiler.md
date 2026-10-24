@@ -795,7 +795,8 @@ diagnostics on standard error; `dump rir` lowers for the default target.
 
 Everything of memory is a declaration of the library, typed as any call is,
 but for the forms below. Each is a `Term::Form`, typed by
-`lus_core::check::tokens` and again by `lus_kernel::forms`, and lowered by
+`lus_core::check::tokens` (`Sized` by `check::typing`, with the terms) and
+again by `lus_kernel::forms`, and lowered by
 `lus_backend::lower::body::memory`. An address is a value, `Ref(T)`, and the
 right to use it is a token, `Access(T, at, content, part)`.
 
@@ -804,7 +805,7 @@ right to use it is a token, `Access(T, at, content, part)`.
 | `Cell(T)` | The cell of a local with an address. It stands as the value of a `Let`, whose body is the scope of the cell, and gives the address, the whole access to the cell, empty, and the frame mark |
 | `Frame(at)` | The type of the frame mark: the right to end the cell, which only the `Let` of a `Cell` gives |
 | `End(frame, access)` | The end of the cell: it takes the frame mark and the whole access |
-| `Field(at, k)` | The address of field `k` of the record at `at` |
+| `Field(at, k, name)` | The address of field `k`, named `name`, of the record at `at` |
 | `Cut(access)` | The cut of an access to a record by field: the shell of the record, then the access to the cell of each field that is not erased, or the token the field is. Of the `Device` of a record, the `Device` of each field in the program and no shell (`lang.md` 4.6) |
 | `Mend(content, parts)` | The mend: the shell and the parts give back the access to the record with that content. Of a `Device`, the address of the record and the `Device` of each field in the program give back the `Device` of the record |
 | `Bytes(s)`, `Frozen(s)` | A string literal: its bytes, the `Str` it is in an erased position, and the fact `Frozen` that nobody writes or frees them |
@@ -821,12 +822,13 @@ back. A `Part` is data of `memory.lus`, and its literal is a value of it.
 
 A token is a value held `tracked` (`lang.md` 4.6): a local, named or not,
 or a field of a local that holds a record, at any depth. The types of
-tokens are declarations of the library: `Access`, `Alloc`, `Shell`,
-`Frozen` and `Above` of `memory.lus`, `Device` of `device.lus`, `Seen` of
-`atomic.lus`, `Mask`, `RootMask`, `Opened` and `Stake` of `invariant.lus`,
-`Host` of `effects.lus`, and the rest. The frame mark of a cell is the
-core form `Frame`. The checker reads them by the ids the library table
-gives (`lus_core::library`, `Builtins`).
+tokens are declarations of the library: `Access`, `Alloc` and `Shell` of
+`memory.lus`, `Device` of `device.lus`, `Seen` of `atomic.lus`, `Mask`,
+`RootMask`, `Opened`, `Stake` and `Above` of `invariant.lus`, `Host` of
+`effects.lus`, and the rest. `Frozen` of `memory.lus` is a fact, held at
+`0` and copied as any fact is. The frame mark of a cell is the core form
+`Frame`. The checker reads them by the ids the library table gives
+(`lus_core::library`), held in `lus_core::signature::Builtins`.
 
 **The tokens in scope** (`lus_elab::tokens`). A token is found as a path,
 a local and the fields after it; a record is its fields, read 16 deep. The
@@ -910,9 +912,10 @@ and the `Device` of each declared value. Each is bound at the start of
 their offsets, and the three shapes of a type of several constructors:
 `.Tagged`, `.OneWord`, which keeps the record of its empty constructor
 beside the one that holds the address, and `.Untagged`. `rep` is its value
-half: a value seen through its layout, as a scalar's bytes, the list of the
-contents of an array, the chain of a record's fields, and which constructor
-a value is. `size`, `align`, `NoSize`, `whole`, `Filled`, `to_bytes`,
+half: a value seen through its layout, as a scalar's bytes, and for an
+address its number and reach beside them, the list of the contents of an
+array, the chain of a record's fields, and which constructor a value is;
+`rep` is stuck at the address of code and at a `Thread`. `size`, `align`, `NoSize`, `whole`, `Filled`, `to_bytes`,
 `Valid` and `Kept` are definitions over the two (`lang.md` 2.10, 3.3, 3.5).
 
 Each checker computes `layout` and `rep` by its own rule, one former at a
@@ -930,13 +933,18 @@ no value of it. A field takes the bytes and the alignment of its own
 layout, so `Array(u64, 0)` aligns the next field as a `u64` does.
 
 The checker lays out a type under the locals in scope too, with their
-classes (`lus_core::layout::laid`): `Valid` and `Kept` read the shape of a
-type of several constructors there, and a `match` reads whether its
-scrutinee has a tag (`lang.md` 3.3). `lus_core::valid` reads the bytes of
-3.5 at that layout, and walks the type beside it for what a layout does
-not hold: the name of each field, the type behind each `Ref`, whether a
-part no bytes make is erased or tracked, and which part has no known
-layout.
+classes (`lus_core::layout::laid`): `Valid` and `Kept` read there the shape
+and the numbers of a type of several constructors and the size behind a
+`Ref`, and a `match` reads whether its scrutinee has no byte (`no_byte`;
+whether a type of several constructors needs a tag is `class::needs_tag`,
+`lang.md` 3.3). `lus_core::valid` reads the bytes of 3.5 by its own walk
+over the type, which places the fields of a record itself, by the rule of
+section 5, since it stops at the first field that no bytes make or whose
+layout is not known. It holds what a layout does not: the name of each
+field, the type behind each `Ref`, whether a part no bytes make is erased
+or tracked, and which part has no known layout. The walk answers no value
+wherever `whole(layout(T))` is `.No`: a part erased or tracked, the
+address of code, cells of no size, several constructors with no tag.
 
 The backend lays out each type it compiles by its own rule
 (`lus_backend::lower::leaves`, `layout`). `lus_cli::layouts` holds that
