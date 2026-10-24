@@ -58,21 +58,30 @@ llvm-toolchain-noble-21, then `LUS_CLANG=/usr/bin/clang-21`.
   a condition 3.1 did not prove. The error names the array, or the lemma
   and its condition (`Lt(nat(i), length(items))` for an `append`), and no
   case the length excludes. Five snapshots read and blessed.
-- left.md:20 and :21 are no forms of the language. By the grammar of 2.1 a
-  write target is `name step*`, and a mark is written on a declared type,
-  which a binding has only on a name. Both sites are now LUS9003, a tree
-  the parser does not build, and leave the LUS9001 list of compiler.md.
-  On the way: `mut x.ref = e;` had the plain syntax error, where the table
-  of 2.1 gives "`.ref` is no step of a write: a write goes to a place". It
-  has it now (rule test `ref_is_no_step_of_a_write`, fixture
-  `ref_step_in_a_write`).
+- left.md:20 and :21 are no forms of the language (grammar of 2.1): both
+  sites are LUS9003. messages had made the same change in 426bbf93, so its
+  side was kept in the merge 7266ebce. Mine adds the message of the table
+  of 2.1 for `mut x.ref = e;` (c0b66ec3, 2a001bd7: rule test
+  `ref_is_no_step_of_a_write`, fixture `ref_step_in_a_write`).
+- The work bound of `a_statement_is_checked_once_whatever_the_branches_before_it::320`
+  (1,750 a statement) was 1,823 since ba9ff808: the mend walked every step
+  above each request. 303e5a85 answers a whole array and a set of uncut
+  pieces before the walk, as before ba9ff808; the bound holds again.
+- Three `.rir` snapshots number their cycles one lower since std lost
+  `mend_whole` (f78e971c): blessed in 2a001bd7.
+- The feed of messages, classes-51pr6c at 5dbfbce0, merged at 7266ebce.
 - The `Valid` walk (valid.rs) found two gaps against 3.5, not started: an
   array of a non-zero count of zero-size cells must not be whole
   (`Valid(Array(Unit, 2), [])` answers yes), and several constructors with
   no tag hold no value (it answers "not known"). Only the message of
   `holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes` is
   wrong today; the program is refused either way.
-- Then merge the feed of messages (#395) and feed elab (#393).
+- Then feed elab (#393).
+- Next, from data (#390): left.md:28, `m[i][1]` on a top-level constant
+  array of arrays finds no access (LUS4018) where `r = m[i]; r[1]` and
+  `m[1][i]` pass. The request at `index(at = m.ref, i).cell` is not
+  answered from the access the `Frozen` of `m` thaws: no cut at an index
+  not known after a thaw. A local `c[i][1]` passes on data's bcb44b9b.
 
 ## Handed on
 
