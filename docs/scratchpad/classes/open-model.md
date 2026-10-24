@@ -287,6 +287,9 @@ met but for the four sites of a library that lacks a name (`.ref`
 memory.rs:3506, index write block.rs:2047, list expr.rs:263, cast
 tokens.rs:2494), which messages #395 turns into an error of the rule. No other
 emitter of LUS9001 is left, and no test expects it.
+On trunk 31cd91cf the four are LUS1004 (layout 0016a75d): no emitter of
+LUS9001 is left, and no test expects it. The code itself, its rows and the
+helper with no caller go with messages' aa19b620.
 
 ## Step 18, corpus
 
