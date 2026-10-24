@@ -180,6 +180,15 @@ generic one).
   with repros: LUS9002 on a read of a cell after it went to an extern by
   value (layout #394), and LUS4023 naming a cell of the scope around at
   the end of a branch that reads a held array field (elab #393).
+- A key that is a constant, read two arrays deep (layout's FOUND,
+  `p.rows[0][1].ref` with `p: const Grid`): LUS9003. The key was the
+  body's raw value, whose inner array is a plain list where the core
+  reads a list of `Content`. On `fix-keys` (b412a1ed, wip): the key is the
+  name's unfolding, and the arrays of a `.ref` data of a key are literals at
+  any depth. Then `enter_branch_at` re-derives a branch's hypotheses under
+  the known key, closes an equation the checker left open (the `Refl` on
+  `at.deref.same`), and answers Malformed. Asked data (#390) for an entry
+  that keeps the written hypotheses.
 - L471b: done. Build case `via_key`: two calls of `via` through a key
   whose `take` gives a value used once both run (C's `flip` gives `.up`
   and `.down` in turn).
