@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use lus_backend::rir::build::Builder;
-use lus_backend::rir::parse::parse_program;
+use lus_backend::rir::parse::{MOST_ARRAY_DEPTH, parse_program};
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{
@@ -795,8 +795,8 @@ fn an_array_is_a_place_and_never_a_type() {
     // Deeper than the reader goes is refused, with no recursion.
     let deep = format!(
         "layout A = struct {{ {}i64{} }}\n",
-        "[".repeat(20),
-        "; 1]".repeat(20)
+        "[".repeat(MOST_ARRAY_DEPTH + 1),
+        "; 1]".repeat(MOST_ARRAY_DEPTH + 1)
     );
     let found = only_error(&deep);
     assert!(found.contains("nests at most"), "{found}");

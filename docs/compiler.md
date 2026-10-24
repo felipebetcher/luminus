@@ -91,8 +91,8 @@ source files
   -> passes over the core  lus_elab::passes drives lus_core::check
   -> kernel                lus_kernel, on a run with no error
   ------------------------------------------------ `lus check` stops here
-  -> lower                 lus_backend::lower. From `main` outwards, two
-                           passes over each function
+  -> lower                 lus_backend::lower. From `main` and the
+                           exports outwards, one walk of each function
   -> runtime IR            lus_backend::rir, verified
   -> LLVM IR text          lus_backend::llvm
   -> clang                 lus_backend::driver. Optimize, assemble, link
@@ -520,17 +520,17 @@ parsing, names, and what the elaborator makes of a form. The backend. And an
 
 ### 3.6 Lowering and the runtime IR
 
-`lus_backend` reads the core through the checker's own evaluation and
-conversion.
+`lus_backend::lower` reads the core through the evaluation and conversion
+of `lus_core` and writes the runtime IR directly: there is no form between
+the two. It starts from `main` and from the exports: each `pub` definition
+of the file of `main` that is a C symbol, a function that runs, with no
+`Type` binder and no key, and a C prototype (`lang.md` 5). Any other `pub`
+definition is not lowered for being named. Erasure, instances and layout
+are judgments the walk asks, not passes that rewrite the core.
 
-**Lowering** (`lower`) goes from `main` outwards and writes the runtime IR
-directly: there is no form between the core and it. The `pub` definitions of
-the file that holds `main` are exports, entered too. Erasure, instances and
-layout are judgments the walk asks, not passes that rewrite the core.
-
-Each function is walked once (`lower/body`). Its blocks are built apart
-from the program, in a `Body`, and each instruction is checked against the
-program as it is written. The walk holds that body beside the table of
+The walk lowers each function once (`lower/body`). Its blocks are built
+apart from the program, in a `Body`, and each instruction is checked against
+the program as it is written. The walk holds that body beside the table of
 leaves, which owns the program and adds a variant, a struct, a symbol or a
 function whenever a type or a call asks for one. So each construct asks the
 program what it needs where it writes its instructions: it asks a type its
@@ -539,46 +539,70 @@ meets as a function of its own while the one around it is open. An extern
 is planned before its arguments are lowered and written after them: the
 plan declares the variants, symbols and entries of threads the call needs,
 so they come before what its arguments declare, and holds only their ids.
-A generic body that reads or matches on a binder its instance erases is an
-error of its own kind, LUS6008 where an argument of the instance is of
-class `0` and a defect where none is.
 
-Once every function is built, the facts that depend on the whole program are
-settled (`lower/facts`): whether a function returns and whether it may free,
-which rest on every function it calls, and the size of a cell, which is the
-target's. The program is then held against the verifier and the layouts of
-the target.
+One case walks the program twice. Where a tail call between two instances
+of a cycle with a `Type` binder or a key finds no slot for a held array,
+the whole program is walked again from the start, with the instances each
+one reaches by tail calls, which the first walk collected.
+
+Three passes over the runtime IR follow the walk. `lower/elide` drops the
+copies of a held block that are the same memory. `lower/facts` settles the
+facts that rest on the whole program, whether a function returns, and the
+size behind each `dereferenceable` address, which is the target's. Then the
+program is held against the verifier and the layouts of the target; a
+program either refuses is a fault of the lowering, LUS9003.
+
+What the lowering refuses is one code each:
+
+| Code | When |
+|---|---|
+| LUS6002 | A binder in the program whose type has no layout (`lang.md` 5) |
+| LUS6004 | A definition that calls itself at a larger type, or a chain of instances of one cycle longer than 256 |
+| LUS6005 | `main` is not `function (host: Host) -> (host)` (`lower/instance`), or the file has none (`lus_cli`) |
+| LUS6006 | One `extern` symbol at two C types |
+| LUS6008 | A generic body that reads or matches on a binder its instance erases, where an argument of the instance is of class `0`. Where none is, the checker should have refused it, and it is LUS9003 |
+| LUS6010 | An array passed to C by value |
+| LUS9002 | Types nested more than 256 deep by value, or a term deeper than 10,000 |
+| LUS9003 | The lowering found its own data wrong |
+
+`lus_cli` asks LUS6009 of each declared type or former of class `*` or `1`
+that did not already fail: `lower::leaves::in_table` says whether the
+backend lays it out, by `lus_core::layout::declared`.
 
 | Module | What it does |
 |---|---|
-| `lower/instance` | The table of instances. An instance is keyed by its `Type` arguments, its families and its keys, and is lowered once. A definition that calls itself at a larger type is LUS6004 |
+| `lower/instance` | The table of instances. An instance is keyed by its `Type` arguments, its families and its keys, and is lowered once. It also checks the type of `main` |
 | `lower/types` | A type as a key, with every variable of the caller folded into one placeholder |
-| `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime: by its class and its size. A token is erased |
-| `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type of several constructors held whole in memory, one that holds such an array or needs no tag, has a variant of every leaf in memory, for its layout alone, with no tag where the type needs none. A type with no layout is LUS6002. `in_table` says whether a declared type has a layout, which `lus_cli` asks of every declaration (LUS6009) |
-| `lower/body` | The body of one instance, in one walk: a `match` is a switch, a `loop` a block and a jump, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields. Where a tail call between two instances of a cycle with a `Type` binder or a key finds no slot for a held array, the program is walked again with the instances each one reaches by tail calls, which the first walk collected |
-| `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists, and a record whose fields have more, is held in a slot of the frame, its address its one leaf, a field of the record read at its offset, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion cycle, which every function of the cycle takes |
-| `lower/elide` | The copies of a held block that are the same memory, dropped from the lowered program before the verifier: a slot filled once from a block that does not change while it is read is that block, a slot filled by the last use of another is the other, and the slot of the result is the one the function made it in. What a function does with each address parameter, read across the whole program, says which call may write a block |
-| `lower/body/constant` | The value of a constant in read-only static data, lowered by the same walk into blocks of no function and read back from them |
-| `lower/externs` | The table of externs that are instructions |
-| `lower/facts` | The facts of a function, and the ones settled once the program is whole: whether it returns, and what each address it takes is |
+| `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime, by its class and its size, and what a `match` is at runtime. A token is erased |
+| `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type of several constructors held whole in memory, one that holds such an array, whose constructors hold more than 4,096 scalars together, or that needs no tag, has a variant of every leaf in memory, for its layout alone, with no tag where the type needs none |
+| `lower/body` | The body of one instance: a `match` is a switch, a `loop` a block and a jump, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields |
+| `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists, and a record whose fields have more, is held in a slot of the frame, its address its one leaf, a field of the record read at its offset, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion cycle, which every function of the cycle takes. A constructor held in memory is a struct of its fields, so an array held in it is in one piece |
+| `lower/body/constant` | The value of a constant in read-only static data, and a cell of static memory (`memory.static`) in writable data, lowered by the same walk into blocks of no function and read back from them |
+| `lower/elide` | The copies of a held block that are the same memory: a slot filled once from a block that does not change while it is read is that block, a slot filled by the last use of another is the other, and the slot of the result is the one the function made it in. What a function does with each address parameter, read across the whole program, says which call may write a block |
+| `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010); the entries of threads |
+| `lower/facts` | The facts of a function: that it returns, and what each address it takes or gives is. A `Ref` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what `lus_core::check::alias` reads in the body. Whether it returns and the size behind an address are settled once the program is whole |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
 
 **The runtime IR** (`rir`) is what is left when everything erased is gone:
 first order, monomorphic, SSA with block parameters. A record is its leaves,
 so a field path, taking a record apart and putting it back are nothing.
-Struct layouts exist for memory alone. A constructor of a variant lists its
-leaves, and also the struct or array each field is in memory where one is,
-since memory lays a constructor out as a struct of its fields. A program holds variants, layouts,
-C symbols, strings, constants of static data, declared values, functions,
-exports and `main`.
+Struct layouts are for memory and for a struct passed to C. A constructor of
+a variant lists its leaves, and also the struct or array each field is in
+memory where one is. A program holds variants, layouts, C symbols, strings,
+static data (constants, and the cells of static memory), declared values,
+functions, exports and `main`.
 
 - `rir/print` and `rir/parse` are a text form that reads back as itself, so
   a test writes a program with no checker. `lus dump rir` prints it.
-- `rir/build` builds a program from Rust.
-- `rir/verify` runs on every program before it is emitted and reports every
-  error it finds.
+- `rir/build` builds a program from Rust, and refuses an instruction that
+  does not fit the program.
+- `rir/verify` lists every error of a program. The lowering runs it on what
+  it made, and `llvm` takes only a program that passed.
 - `rir/interp` runs a program in tests, on one flat memory laid out as the
-  emitter would. In its strict mode it checks every fact where it is used.
+  emitter would. In its strict mode it traps where a fact used is false:
+  `nuw` and `nsw`, `inbounds`, the alignment of a load or a store, and
+  `unreachable`. `rir/int` is what an instruction on integers computes,
+  on the bits of its operands, as the interpreter reads it.
 
 **The layout** (`layout`) gives size, alignment and field offsets for each
 target, from one table of scalars and one struct rule: a struct is laid out
@@ -602,20 +626,29 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 | `machine` | `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`; `add_wrap`, `sub_wrap`, `mul_wrap`; the `_checked` forms of `add`, `sub`, `mul`, `div`, `rem`, `shl`, `shr`; `and`, `or`, `xor`, `shl`, `shr`, `lt`, `eq`; `convert`, `convert_wrap`, `convert_checked` | One instruction on integers. The sign and the width are keys, closed at every instance |
 | `memory` | `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, `free_libc` | `malloc`, `realloc`, `free` |
 | `memory` | `read`, `move_out`, `write`, `set`, and their `_at` forms | A load or a store of each leaf |
-| `memory` | `index`, `slice`, `move_array`, `alloca` | An address, `memmove`, an array on the stack |
+| `memory` | `index`, `slice`, `move_array`, `alloca`, `retype` | An address, `memmove`, an array on the stack, the same address |
 | `memory` | `address`, `with_address`, `expose`, `from_exposed`, `eq_ref` | The number of an address |
-| `bytes` | `number`, `value`, `bytes_of`, `value_at`, `pack`, `unpack`, `copy_bytes`, `freeze_bytes` | Nothing, the same address, `memcpy`, a loop of `freeze` |
+| `bytes` | `number`, `value`, `pack`, `unpack`, `copy_bytes`, `freeze_bytes` | Nothing, the same address, `memcpy`, a loop of `freeze` |
 | `atomic` | `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`, `fence`, and the `seq_` forms | One atomic instruction each |
 | `device` | `read`, `write` | A volatile load or store |
 | `threads` | `spawn`, `join` | `pthread_create`, `pthread_join` over one block from `malloc` |
 | `prophecy` | `resolve` | Nothing |
 | `effects` | `puts`, `exit` | The C functions |
 
+The table has 73 rows, 25 of them of `machine`. An extern of `std/` that is
+no row is a proof, a token, of class `0` or a type former, and nothing of it
+runs; `memory.static` is lowered by the walk as a cell of static memory.
+
 ### 3.7 What LLVM is told
 
 `llvm` writes one module of text for one target. A function of the program
 is `internal`, `fastcc`, or `tailcc` when it is in a recursion cycle. A tail
-call inside a cycle is `musttail`. `main` is the C `main`.
+call inside a cycle is `musttail`. `main` is the C `main`: it calls the
+program's `main` and returns 0. An export is an entry with the C types of
+its prototype, which takes what C hands over and calls the function; a
+second export of one function with the same C types is an alias of the
+first. The entry of a thread, `@t.NAME`, takes the block it is handed,
+calls the function and gives null.
 
 Proven facts are flags of the runtime IR and then LLVM flags and attributes.
 Each is only as true as the checker, so `--no-attributes` turns every one
@@ -629,7 +662,7 @@ behaviour is a bug of the checker.
 | An index is in bounds | the proof an access at an index owes | `getelementptr inbounds` | dropped |
 | A field path through an address | 2.10 | `getelementptr inbounds` | dropped |
 | A constructor a proof ruled out | 2.6 | `unreachable` | `llvm.trap`, then `unreachable` |
-| A `Ref` in a parameter | its type | `nonnull` | not written |
+| A `Ref` in a parameter, or a result that is one `Ref` | its type | `nonnull` | not written |
 | A `Ref` parameter whose cells the body reaches through it alone | `lus_core::check::alias` | `noalias` | not written |
 | The same, and nothing writes through it | `alias` | `readonly` | not written |
 | The function holds the cell of the parameter from entry to exit, or gives a binder back in place | `alias`, and the layout | `dereferenceable(n)` | not written |
@@ -637,7 +670,9 @@ behaviour is a bug of the checker.
 
 What is not a fact of a proof stays in both modes: `noundef` on every
 parameter and result but a `byte` and what comes back from C, `nounwind`,
-and the calling conventions.
+the calling conventions, and the address a function of a cycle writes its
+results through, `noundef nonnull noalias`, with `inbounds` on the places
+in it.
 
 - **`noalias`, `readonly` and `dereferenceable` come from the body.**
   Nothing is read off the signature: LLVM's `noalias` follows where a
@@ -645,63 +680,70 @@ and the calling conventions.
   writes nothing where the walk is silent.
 - **Facts are written on the definition of a function**, never at a call:
   every function of the program is `internal`, so LLVM reads the callee.
-  Only `main` and the entry of each export are symbols the linker sees.
+  Only `main` and the exports are symbols the linker sees.
 - **Volatile.** `read` and `write` of `device.lus` make every access they
   write `volatile`. An access through `Unaligned(T)` is `align 1`.
 - **Atomics.** The order of an instruction is a key, closed at every
   instance. `.Relaxed` is LLVM's `monotonic`, then `acquire`, `release`,
-  `acq_rel`, `seq_cst`. On arm64, a read that does not acquire is followed
-  by a branch on the value read, written in assembly so the optimizer keeps
-  it, and an instruction that stores at `.Sequential`, a store, a
-  `fetch_add`, a `fetch_sub` or a `compare_exchange` whose success order is
-  `.Sequential`, is followed by a `seq_cst` fence. On
-  x86-64 neither is written.
-- **An address is a byte `getelementptr`** over offsets the compiler
-  computes. The layout is checked against `clang` in the tests.
+  `acq_rel`, `seq_cst`. On arm64 two things more are written. A read that
+  does not acquire, and a `compare_exchange` either of whose orders does not
+  acquire, is followed by a branch on the value read, written in assembly so
+  the optimizer keeps it. An instruction of the `seq_` forms over a
+  sequential cell (`lang.md` 4.10) has an `acquire` fence before it where it
+  reads, and a `seq_cst` fence after it where it writes; at `.Sequential`
+  over a `Cell` neither is written. On x86-64 none of these is written.
+- **An address is a `getelementptr` over bytes**: a field is an offset the
+  compiler computes, and a cell of an array is its index over an array of
+  bytes as long as the cell. The layout is checked against `clang` in the
+  tests.
 - **A variant with fields is a list of SSA scalars**, its tag and then its
   slots, and never an `alloca`: the address of one's own `alloca` must not
-  reach a `musttail` callee.
+  reach a `musttail` callee. A variant of two constructors, one that holds
+  only an address and one that holds nothing, is one `ptr`, null for the
+  second.
 - **The tag beside fields is an `i64`**, as in memory, also for two
   constructors. LLVM reads an `i1` tag as a condition: where each
   constructor is made on one side of a compare, it takes the compare for the
   tag, and a loop that gives such a value sets it on every turn. A word is
   set once, where the value is made, as rustc does by widening its tags. A
-  variant of two constructors and no field stays an `i1`.
+  variant of two constructors and no field is an `i1`; of more, an `i64`.
 - **A variant moves to and from memory with no branch** when no constructor
   holds a variant with fields and no payload offset holds two LLVM types.
-  Every payload load is frozen, and so is a tag that is read.
+  Every payload load is frozen, and so is a tag that is read. A variant
+  with a field at alignment 1 moves at `align 1`.
 - **A function of a cycle with more than three result scalars** writes its
   results through an address it is given.
 - **What C hands over or gives back is frozen** and is never `noundef`.
 
 **Static data and declared values** (`llvm/data`). A constant is one
 read-only global, `@d.N`: a packed struct of its scalars at the offsets of
-the layout, with zero between them. A cell of static memory is the same,
-written by the program. A string literal is its bytes and a final 0. A
-declared value whose type is a `Ref` is a data symbol the linker resolves.
+the layout, with zero between them. A cell of static memory is the same, a
+`global` the program writes. One of no byte is `[0 x i8]`. A string literal
+is `@s.N`, its bytes and a final 0. A declared value whose type is a `Ref`
+is an `external global` the linker resolves.
 
 ### 3.8 The call of `clang`
 
-`driver` finds `clang`: the program `$LUS_CLANG` names, else `clang` on the
-path. It reads the first line of `clang --version`. LLVM 21 is the one
-supported version, since textual IR is not stable across versions; another
-LLVM version is an error. Apple's `clang` numbers itself, so its LLVM is not
+`driver` finds `clang`: the program `$LUS_CLANG` names when it is set and
+not empty, else `clang` on the path. It reads the version from the first
+line of `clang --version` that has one. LLVM 21 is the one supported
+version, since textual IR is not stable across versions; another LLVM
+version is an error. Apple's `clang` numbers itself, so its LLVM is not
 known: the build goes on with a warning.
 
 The command line has no shell:
 `clang -O2 -Wno-override-module [-target TRIPLE] [-c | -pthread] -o OUT OUT.ll`.
 `-target` is given when the target is not this machine, and the build then
-stops at the object file (`-c`). `-pthread` is given when the program makes
-threads. The IR is written beside the output as `OUT.ll`; without
-`--emit-ir` the build runs in a directory of its own and only the result is
-copied.
+stops at the object file (`-c`), with a note on standard error. `-pthread`
+is given when the program makes threads. The IR is written beside the
+output as `OUT.ll`; without `--emit-ir` the build runs in a directory of its
+own and only the result is copied.
 
 ### 3.9 The command
 
 ```
 lus check [--root NAME=DIR]... [--format text|json] [--timings] PATH...
-lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux]
-          [--no-attributes] [--emit-ir] [--timings] -o OUT FILE
+lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] -o OUT FILE
 lus run [--root NAME=DIR]... FILE
 lus dump tokens FILE
 lus dump ast FILE
@@ -713,33 +755,38 @@ lus --version
 ```
 
 The arguments are read by hand in `lus_cli::args`. An option may come before
-or after the paths. Any wrong use prints these lines and ends with status 2;
-there is no `--help`.
+or after the paths; `--target` and `-o` are given once. Any wrong use prints
+these ten lines on standard error and ends with status 2; there is no
+`--help`. `lus --version` stands alone and prints `lus VERSION`.
 
 | Flag | Of | What it does |
 |---|---|---|
 | `--root NAME=DIR` | all but `dump tokens`, `dump ast` | A root: `NAME` is the head of every path into `DIR`. `NAME` is an identifier. A root that is no directory, or that has the name or the directory of an earlier one, is LUS1013 and status 2 |
 | `--format text\|json` | `check` | Text is the head line, the source line and the carets. JSON is one object on each line |
 | `--timings` | `check`, `build` | The time of each phase, on standard error |
-| `--target` | `build` | The machine to build for. The default is this one |
+| `--target` | `build` | The machine to build for. The default is this one when it is one of the two, else `arm64-apple` |
 | `--no-attributes` | `build` | No fact a proof gave reaches LLVM |
 | `--emit-ir` | `build` | Keeps the LLVM IR as `OUT.ll` |
 | `-o OUT` | `build` | The file to write. Required |
 
 `lus check` takes files and directories. It prints the diagnostics and what
-was not checked on standard output, and the count of errors on standard
-error. `lus build` and `lus run` take the one file that defines `main`, run
-everything `check` runs, and stop at any error. `lus run` builds for this
-machine into a temporary directory and runs the program; the status is the
-program's. A dump prints what one phase made on standard output and the
-diagnostics on standard error.
+was not checked on standard output; in text the count of errors follows on
+standard error, and in JSON what was not checked is one object a line too
+and no count is printed. `lus build` and `lus run` take the one file that
+defines `main`, run everything `check` runs, stop at any error, and print
+the diagnostics on standard error. `lus run` builds for this machine into a
+temporary directory and runs the program with no standard input; what it
+printed is passed on when it ends, and the status is the program's, or 1
+when a signal killed it. On a machine that is neither target `lus run` is
+status 2. A dump prints what one phase made on standard output and the
+diagnostics on standard error; `dump rir` lowers for the default target.
 
 | Status | Meaning |
 |---|---|
 | 0 | no error |
-| 1 | the files gave errors |
+| 1 | the run reported errors. A refusal of the kernel (LUS7001) and a fault the compiler found in its own data (LUS9003) are errors of the run too |
 | 2 | a wrong use, a file that cannot be read or written, or `clang` could not do its part |
-| 3 | the compiler itself went wrong: a panic, reported as `lus: internal error` |
+| 3 | the compiler went wrong where no diagnostic could say so: a panic, or no LLVM IR for a lowered program. It prints `lus: internal error: REASON` |
 
 ## 4. Memory, tokens and what is trusted
 
@@ -1005,8 +1052,10 @@ a rule of the language.
 | Moves written for one statement | 64 | `lus_elab::moves` | LUS9002, with the message of the error the request would be with no move and a note that says the checker met the limit. An error that is LUS9006 already, as a fact of two tokens the checker could not state, stays LUS9006 |
 | Moves nested in one mend of an array | 64 | `lus_elab::moves` | the same, with a note that names this limit |
 | Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
-| Types nested by value | 256 | `lus_backend::lower::leaves` | LUS9002 |
-| Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it, or a type of several constructors that holds one, or a record whose fields have more, is held in a slot of the frame, or in static data for a constant |
+| Types nested by value: an array in an array, a variant in a variant, a record in a record | 256 | `lus_backend::rir::MOST_NESTING`, which the lowering, the builder and verifier of the runtime IR and the emitter share | LUS9002, where the lowering meets it |
+| Leaves of one struct, and of a value outside a cell | 4,096 | `lus_backend::rir` | an array past it, or a type of several constructors that holds one, or a record whose fields have more, or a type of several constructors whose constructors hold more scalars together, the tag counted, is held in a slot of the frame, or in static data for a constant |
+| Depth of the lowering's walk over a term | 10,000 | `lus_backend::lower`, by `lus_core::error::MAX_DEPTH` | LUS9002 |
+| Leaves of one type held against the kernel's layout | 4,096 | `lus_cli::layouts` | a longer array is held by its size, its alignment and its first leaves |
 | Formers open in one walk over the formation of a type, and formers it reads in all | 256 and 10,000 | `lus_core::walk` | LUS9002; where a field is asked whether it stores a mask, a reach that does not end is no mention |
 | Depth of one reading of a layout | 10,000 | `lus_core::layout` | the type has no layout there, and `layout` is stuck |
 | Choices of the parameter a cycle of definitions recurses on | 100,000 | `lus_core::check::recursion` | LUS5001, at the first call that fails under the last choice |
@@ -1058,7 +1107,8 @@ one before it is committed. A failing source file marks the errors it owes
 on their lines, `//~ ERROR LUS3001`, and the set found has to be exactly the
 set marked.
 
-A missing `clang` fails a test and never skips it.
+A missing `clang` fails a test and never skips it. On a machine that is
+neither target, `backend.rs` returns without building.
 
 **Fixtures in `compiler/tests/`**
 
@@ -1072,9 +1122,9 @@ A missing `clang` fails a test and never skips it.
 | `elab/fail` | Programs the elaborator refuses, each a folder with a `main.lus` and its output (`.expected`), over the real `std/` | `elab_fail.rs` | Each error of the elaborator outside the holes: the errors found are exactly the ones marked, and each code of a fixed list, of names, types, recursion and LUS9002, has a case |
 | `holes/ok`, `holes/fail` | Programs whose holes are decided, with what `lus dump holes` writes, and programs whose holes fail, with their errors | `holes.rs` | Section 3 |
 | `check/fail`, `check/erased.txt` | One folder for each program the passes refuse, over the real `std/`, its errors marked on their lines; and, for every definition of `prelude.lus` and `machine.lus`, whether it is erased and what it is still refused with | `check_fail.rs`, `lus_elab/tests/passes.rs` | The errors of the passes and of the checks at the end of a definition: usage, recursion, positivity, kinds, actions, what is chosen at compile time, closed computations, the orders; and that every lemma of the library is erased and every function that runs is not |
-| `build/` | Programs with what they print and their status (`.expected`) and their runtime IR (`.rir`). `NAME.example` names a file of `examples/` | `build.rs` | Each is built with and without `--no-attributes` and run: the two agree with the expected output |
-| `rir/` | Programs written by hand in the text form of the runtime IR, with their output, and C files some link with | `lus_backend/tests/run.rs`, `interp.rs`, `rir_programs.rs` | The emitter through `clang`, and the interpreter, give the same transcript |
-| `parity/` | A program around `binary_search`, and the hot loops cut from the assembly | `parity.rs` | Parity with C, below |
+| `build/` | Programs, each a folder with a `main.lus`, with what they print and their status (`.expected`) and their runtime IR (`.rir`). `NAME.example` names a file of `examples/`; a `NAME.c` beside a case is linked with it. `build/fail/` holds programs `check` accepts and `build` refuses, marked with `//~` | `build.rs`, and `kernel.rs` | Each is built with and without `--no-attributes` and run: the two agree with the expected output |
+| `rir/` | Programs written by hand in the text form of the runtime IR, with their output, and C files some link with | `lus_backend/tests/run.rs`, `interp.rs`, `rir_programs.rs`, `facts.rs`, `llvm.rs`, `abi.rs` | The emitter through `clang`, and the interpreter, give the same transcript, with the facts and without them |
+| `parity/` | A program around `binary_search` of `examples/`, and the functions cut from the assembly of it and of the C file | `parity.rs` | Parity with C, below |
 
 **Suites in `compiler/crates/*/tests`**
 
@@ -1093,16 +1143,19 @@ A missing `clang` fails a test and never skips it.
 | `lus_kernel` | `agree`, `agree_forms`, `decided` | The kernel beside the checker on the same terms: a type one infers the other infers, what one refuses the other refuses, and a certificate the search finds refutes the problem in the kernel too. A term no elaborator writes is asked of the kernel alone, by the reason its rule gives, with a fixture of `check/fail` or `elab/fail` where it has a source form |
 | `lus_kernel` | `mutants` | One small change to the core or to a table of each program of the corpus, which the kernel has to refuse when it breaks a rule |
 | `lus_backend` | `text`, `verify`, `interp`, `run`, `rir_programs` | The runtime IR: its text both ways, its verifier, its interpreter, and each program through `clang` |
-| `lus_backend` | `layout`, `abi` | The layout and the C ABI against what `clang` does, on both targets |
-| `lus_backend` | `llvm`, `facts`, `exports` | Snapshots of the LLVM IR, with the facts on and off, each handed to the real `clang` |
-| `lus_backend` | `erase`, `leaves`, `instance`, `tracked`, `body_tokens`, `instructions`, `integers`, `widths`, `alias` | The lowering on core terms built by hand |
-| `lus_cli` | `cli`, `check`, `erased_states`, `backend` | The command: arguments, output, status |
+| `lus_backend` | `layout`, `abi` | The layout against what `clang` does on this machine, and the C ABI on both targets |
+| `lus_backend` | `llvm`, `facts` | Snapshots of the LLVM IR, with the facts on and off, each handed to the real `clang` |
+| `lus_backend` | `exports` | A program of the runtime IR with exports, linked with a C caller |
+| `lus_backend` | `erase`, `leaves`, `instance`, `tracked`, `body_tokens`, `instructions`, `integers`, `widths`, `alias`, `elide` | The lowering, on core terms built by hand, on programs of the runtime IR, or on source over a small library |
+| `lus_cli` | `cli`, `check` | The command: arguments, output, status |
+| `lus_cli` | `backend` | A program from its source through the checker, the lowering and `clang`, with no second check, so it says what the backend makes of what the checker accepts |
+| `lus_cli` | `erased_states` | A `loop` state declared `0` and `.ref` of a top-level name, through `lus check` over `std/` |
 | `lus_cli` | `reference` | The code blocks of `lang.md`. A block marked `lus` is checked as a whole file, and reports exactly the errors its comments mark, by line and code. A `pub` definition in any other block is the text of the definition of that name in `std/` or `examples/` |
 | `lus_cli` | `differential` | Programs written from a seed by `lus_testkit::generate`, each built with the facts and without them, run, and interpreted from its runtime IR with the facts checked: a wrong fact or a wrong lowering shows as a run that differs |
-| `lus_cli` | `robustness` | Every file of the repository cut at every token boundary, and 2,000 texts of tokens from a fixed seed. Nothing may panic |
+| `lus_cli` | `robustness` | Every `.lus` file of `std/`, `examples/` and `compiler/tests/syntax` cut at every token boundary, and 2,000 texts of tokens from a fixed seed. Nothing may panic |
 | `lus_cli` | `kernel` | `lus check` over the library, the examples, the build cases, the decided holes and the ladder: the kernel refuses nothing the checker accepts |
 | `lus_cli` | `kernel_library` | The kernel over `std/` and `examples/`, file by file, on every declaration the checker accepted, whatever the rest of the file did. Any refusal fails, and so does a file the kernel does not finish in 120 s |
-| `lus_cli` | `work` | How many calls the checking of one definition evaluates, which is what LUS9002 limits. It pins three bounds: a statement is checked once whatever the branches before it; a hole costs what it reads and not what the scope holds; a definition with many facts in scope stays within 2,500,000 calls |
+| `lus_cli` | `work` | How many calls the checking of one definition evaluates, which is what LUS9002 limits. It pins five bounds: a statement is checked once whatever the branches before it; a hole costs what it reads and not what the scope holds; nor the facts that share no atom with its goal; `grow`, with some thirty facts in scope, stays within 3,300,000 calls; and reads of a constant do not hold the reads before them |
 
 **The table of mutants.** The `mutants` test makes each mutation that
 breaks a rule once in each definition where it applies. Every mutant of
@@ -1113,16 +1166,23 @@ table, refused, accepted and convertible, accepted and different, for each
 mutation, and exits with status 1 after naming each mutant that breaks a
 rule and passes.
 
-**Parity with C.** `parity.rs` compares the hot loop of
-`examples/binary_search.lus` with the one of `examples/binary_search.c`, in
-the assembly `clang -O2` makes of each, on both targets. The hot loop is the
-label a backward branch goes to, up to that branch; where `clang` rotates a
-loop so that two branches go back, it is the one to the loop's header, for
-both functions alike. The Luminus loop passes when its function has no more
-backward branches than the C function, and the loop has no call and no
-trap, no instruction of a class the C loop has none of, the same number of
-loads, and at most as many instructions. The cut loops are kept beside the
-test.
+**Parity with C.** `parity.rs` compares the hot loop of `binary_search` of
+`examples/binary_search.lus` with the one of `bsearch` of
+`examples/binary_search.c`, in the assembly `clang -O2` makes of each, on
+both targets. The Luminus function is built through the program of
+`compiler/tests/parity/binary_search/`, and read as its one instance. A
+loop is the block from the label a backward conditional branch goes to, up
+to that branch; the hot loop is the innermost one, whose label comes last,
+and of those the one whose branch comes first, for both functions alike.
+The Luminus loop passes when its function has no more backward conditional
+branches than the C function, and the loop has no call and no trap, no
+instruction of a class the C loop has none of, the same number of loads,
+and at most as many instructions; an instruction of no known class fails
+it. Nothing is linked, so both targets run on any machine with `clang`. The
+functions cut from the assembly are snapshots under `compiler/tests/parity/`
+for a reader. The verdict is computed from the cut text: a new `clang`
+makes the snapshots differ until they are written again, and leaves the
+verdict as it was.
 
 ## 8. References
 
