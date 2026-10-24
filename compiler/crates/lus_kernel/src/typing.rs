@@ -31,7 +31,9 @@ use crate::strict;
 use crate::value::Few;
 use crate::value::few;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, action, arith, cells, class, ending, forms, integers};
+use crate::{
+    Kernel, Refusal, Why, action, arith, cells, class, ending, formation, forms, integers,
+};
 
 /// One local in scope: its type, and its value when it is defined, as a
 /// `let` is or as a `match` defines the variables its unification bound
@@ -627,9 +629,14 @@ fn type_of_term(
                 .and_then(|ty| class::kind_of_function(kernel, cx, &ty))
                 .unwrap_or(None)
                 .unwrap_or(Kind::Runs);
-            let (inner, mut levels) = open_telescope(kernel, cx, telescope, kind, at)?;
+            let (inner, mut levels) =
+                open_telescope(kernel, cx, telescope, kind, Binds::Function, at)?;
             let inner = held_by_kind(kernel, cx, &inner, term)?;
             levels.push((is_type(kernel, &inner.erased(), body)?, place(kernel, body)));
+            if !gives_const(kernel, telescope) {
+                let result = eval(kernel, inner.env(), body)?;
+                gives_no_choice(kernel, &inner, &result, kind, place(kernel, body))?;
+            }
             if class == PiClass::Zero {
                 zero_function(kernel, cx, &inner, term, telescope, at)?;
             }
@@ -647,7 +654,7 @@ fn type_of_term(
             // The self name binds nothing in the core: a field that names an
             // earlier one through it is that field's variable (`lang.md`
             // 2.13), so the telescope is an ordinary one.
-            let (_, levels) = open_telescope(kernel, cx, telescope, Kind::Runs, at)?;
+            let (_, levels) = open_telescope(kernel, cx, telescope, Kind::Runs, Binds::Fields, at)?;
             Ok(sort_above(kernel, &levels, at))
         }
         Term::Tuple(ty, fields) => tuple_type(kernel, cx, ty, fields, at),
@@ -1122,12 +1129,14 @@ fn sort_above(kernel: &mut Kernel, levels: &[(Level, Origin)], at: Origin) -> Va
 /// the position of `cx`, and the level of each type. `kind` is the kind of
 /// the function whose binders they are: an erased function holds every
 /// binder at `0`, and a tracked one those declared `*`, and a binder held at
-/// `0` is no runtime variable.
+/// `0` is no runtime variable. `of` says whether they are the binders of a
+/// function or the fields of a type.
 fn open_telescope(
     kernel: &mut Kernel,
     cx: &Context,
     telescope: TelescopeId,
     kind: Kind,
+    of: Binds,
     at: Origin,
 ) -> Result<(Context, Vec<(Level, Origin)>), Refusal> {
     let Some(list) = kernel.store.telescope(telescope) else {
@@ -1157,6 +1166,17 @@ fn open_telescope(
             Kind::Erased => (true, false),
             Kind::Tracked => (counted == Class::Many, counted != Class::Many),
         };
+        // No value of a function type with a binder chosen at compile time
+        // is in the program: a binder of a function that runs holds one only
+        // as a key, or at `0` (`lang.md` 2.15).
+        if of == Binds::Function
+            && kind == Kind::Runs
+            && !binder.key
+            && matches!(counted, Class::One | Class::Many)
+            && formation::holds_choice(kernel, &inner, &ty)?
+        {
+            return Err(kernel.refuse(place(kernel, binder.ty), Why::Chosen));
+        }
         let closedness = if binder.key {
             Closedness::Key
         } else if binder.written == Written::Ghost || held_at_zero {
@@ -1174,6 +1194,89 @@ fn open_telescope(
         }
     }
     Ok((inner, levels))
+}
+
+/// What the binders [`open_telescope`] goes under belong to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Binds {
+    /// The binders of a function or of a function type.
+    Function,
+    /// The fields of a `type` or of a tuple type, or the parameters and
+    /// indices of a type former.
+    Fields,
+}
+
+/// Refuses a lambda or a local function that runs, of the binders
+/// `telescope` under `cx`, with a binder chosen at compile time: a key, a
+/// `Type` binder or a binder of a family of types (`lang.md` 2.15). It is
+/// compiled with the definition it stands in, so nothing could choose: such
+/// a function is written at the top level. The lambda that is the value of a
+/// definition at the top level is that definition. In a function the checker
+/// runs a binder written `const T` is no key.
+fn written_in_place(
+    kernel: &mut Kernel,
+    cx: &Context,
+    telescope: TelescopeId,
+    kind: Kind,
+    at: Origin,
+) -> Result<(), Refusal> {
+    if kind != Kind::Runs || is_definition_value(kernel, telescope) {
+        return Ok(());
+    }
+    let keys = !kernel.signature.runs_in_checker(kernel.global);
+    let binders = Telescope::of_term(cx.env().clone(), telescope);
+    if formation::chooses(kernel, cx, &binders, keys)? {
+        return Err(kernel.refuse(at, Why::Chosen));
+    }
+    Ok(())
+}
+
+/// Refuses a result in the program, of a function of kind `kind`, whose type
+/// `result` holds a function type with a binder chosen at compile time
+/// (`lang.md` 2.15): no value of one is in the program.
+fn gives_no_choice(
+    kernel: &mut Kernel,
+    cx: &Context,
+    result: &Value,
+    kind: Kind,
+    at: Origin,
+) -> Result<(), Refusal> {
+    if kind != Kind::Runs {
+        return Ok(());
+    }
+    let in_program = !matches!(
+        class::class_of(kernel, cx, result)?,
+        class::Class4::Zero | class::Class4::Tracked | class::Class4::Absent
+    );
+    if in_program && formation::holds_choice(kernel, cx, result)? {
+        return Err(kernel.refuse(at, Why::Chosen));
+    }
+    Ok(())
+}
+
+/// True when `telescope` is the one the lambda that is the value of the
+/// global being checked opens: the binders of a definition at the top level.
+fn is_definition_value(kernel: &Kernel, telescope: TelescopeId) -> bool {
+    let store = kernel.store;
+    kernel
+        .signature
+        .global(kernel.global)
+        .and_then(|decl| decl.body)
+        .is_some_and(
+            |body| matches!(store.term(body), Some(Term::Lam(first, _)) if first == telescope),
+        )
+}
+
+/// True when `telescope` is the one the declared type of the global being
+/// checked opens, and its result is written `const U`: a function the
+/// checker runs, whose result is no value of the program (`lang.md` 2.15).
+fn gives_const(kernel: &Kernel, telescope: TelescopeId) -> bool {
+    let id = kernel.global;
+    let store = kernel.store;
+    kernel.signature.runs_in_checker(id)
+        && kernel.signature.global(id).is_some_and(
+            |decl| matches!(store.term(decl.ty), Some(Term::Pi(first, _, _)) if first == telescope),
+        )
 }
 
 // ---- the rules ------------------------------------------------------------------
@@ -1611,7 +1714,8 @@ fn lam_type(
     let kind = cx.opens.unwrap_or(Kind::Runs);
     let asked = cx.asked.clone();
     let cx = &cx.opening(None);
-    let (inner, _) = open_telescope(kernel, cx, telescope, kind, at)?;
+    written_in_place(kernel, cx, telescope, kind, at)?;
+    let (inner, _) = open_telescope(kernel, cx, telescope, kind, Binds::Function, at)?;
     let inner = match kind {
         Kind::Tracked => inner.tracked_function(),
         Kind::Runs | Kind::Erased => inner,
@@ -1625,6 +1729,7 @@ fn lam_type(
         }
         None => type_of(kernel, &inner, body)?,
     };
+    gives_no_choice(kernel, &inner, &body_ty, kind, at)?;
     let first = kernel.cache.placeholders(count);
     let map: BTreeMap<Lvl, Value> = (0..count)
         .map(|at| {
@@ -1860,6 +1965,9 @@ fn app_type(
         if !in_code && !action::is_term(kernel, cx, fun, args)? {
             return Err(kernel.refuse(at, Why::Action));
         }
+        if action::acts_through(kernel, cx, fun, &fun_ty, kind)? {
+            kernel.calls_through_once.insert(kernel.global);
+        }
     }
     eval::open(kernel, closure, &values, at)
 }
@@ -1970,6 +2078,14 @@ fn let_body(
         kernel.code_bindings.insert(id);
     }
     let class = binding_scale(kernel, cx, data.written, &ty, data.value)?;
+    // A binding in the program holds no function type with a binder chosen
+    // at compile time (`lang.md` 2.15).
+    if cx.position() == Position::Runtime
+        && matches!(class, Class::One | Class::Many)
+        && formation::holds_choice(kernel, cx, &ty)?
+    {
+        return Err(kernel.refuse(place(kernel, data.ty), Why::Chosen));
+    }
     let value_cx = cx.under(class);
     check_in(kernel, &value_cx, data.value, &ty, true)?;
     // The frame mark of a cell is taken by the end of that cell alone, in
@@ -2679,7 +2795,10 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
     };
     let function = data.kind == FixKind::Function;
     let cx = &cx.opening(None);
-    let (inner, _) = open_telescope(kernel, cx, data.telescope, kind, at)?;
+    if function {
+        written_in_place(kernel, cx, data.telescope, kind, at)?;
+    }
+    let (inner, _) = open_telescope(kernel, cx, data.telescope, kind, Binds::Function, at)?;
     let inner = match kind {
         Kind::Tracked if function => inner.tracked_function(),
         _ => inner,
@@ -2774,7 +2893,7 @@ fn goal_is_type(kernel: &mut Kernel, goal: TermId) -> Result<(), Refusal> {
         return is_type(kernel, &cx, goal).map(|_| ());
     };
     let at = place(kernel, goal);
-    let (inner, _) = open_telescope(kernel, &cx, telescope, Kind::Erased, at)?;
+    let (inner, _) = open_telescope(kernel, &cx, telescope, Kind::Erased, Binds::Function, at)?;
     is_type(kernel, &inner.erased(), body).map(|_| ())
 }
 
@@ -2834,15 +2953,35 @@ fn check_type_con_parts(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusa
     let (params, indices, level) = (decl.params, decl.indices, decl.level);
     let ctors = decl.ctors.clone();
     let cx = Context::new().erased();
-    let (after_params, _) = open_telescope(kernel, &cx, params, Kind::Runs, Origin::CHECKER)?;
-    open_telescope(kernel, &after_params, indices, Kind::Runs, Origin::CHECKER)?;
+    let (after_params, _) = open_telescope(
+        kernel,
+        &cx,
+        params,
+        Kind::Runs,
+        Binds::Fields,
+        Origin::CHECKER,
+    )?;
+    open_telescope(
+        kernel,
+        &after_params,
+        indices,
+        Kind::Runs,
+        Binds::Fields,
+        Origin::CHECKER,
+    )?;
     let top = kernel.levels.of_core(level);
     for ctor in ctors {
         let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
-        let (_, levels) =
-            open_telescope(kernel, &after_params, fields, Kind::Runs, Origin::CHECKER)?;
+        let (_, levels) = open_telescope(
+            kernel,
+            &after_params,
+            fields,
+            Kind::Runs,
+            Binds::Fields,
+            Origin::CHECKER,
+        )?;
         for (field, from) in levels {
             kernel.levels.at_most(field, top, kernel.global, from);
         }
@@ -2870,12 +3009,20 @@ fn check_ctor_parts(kernel: &mut Kernel, id: CtorId) -> Result<(), Refusal> {
     };
     let (params, indices) = (owner.params, owner.indices);
     let cx = Context::new().erased();
-    let (after_params, _) = open_telescope(kernel, &cx, params, Kind::Runs, Origin::CHECKER)?;
+    let (after_params, _) = open_telescope(
+        kernel,
+        &cx,
+        params,
+        Kind::Runs,
+        Binds::Fields,
+        Origin::CHECKER,
+    )?;
     let (after_fields, _) = open_telescope(
         kernel,
         &after_params,
         decl.fields,
         Kind::Runs,
+        Binds::Fields,
         Origin::CHECKER,
     )?;
     let Some(index_binders) = store.telescope(indices) else {

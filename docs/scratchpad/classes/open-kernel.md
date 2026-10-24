@@ -115,6 +115,32 @@ Checked on the trunk at b2ff3e52.
   `class::field_held`; a local held at `0` or `tracked` is no variable of
   the program (2.15). Tested from source in `tests/tracked_fields.rs`,
   with elab's 4f14333e.
-- **left.md:25**, LUS4026: in progress. The text is lang.md 4.10 and the
-  LUS4026 row; data adds `Order` and its constructors to `Known`.
-- **L471b**, the kernel side: waits for data's clause of rule 6 of 1.3.
+- **The compile-time rule** of lang.md 2.15 (data's 7c1af0a5, narrowed by
+  ea0da7a8, on `classes-atkt1t-3vnbt3`): done, 44a8558d. A lambda or local
+  function that runs with a key, a `Type` or a family binder is refused,
+  but the lambda that is a global's value; a binder of a function that
+  runs, a binding and a result in the program are refused where their type
+  holds a function type that runs with such a binder (`Judgment::NoChoice`
+  in `formation.rs`); a type of class `0` or `tracked` is not read through.
+  Tests in `tests/key_places.rs` (7 pass); std and examples check clean
+  with it. Not yet run: T2 (`cargo nextest run -p lus_kernel -p lus_cli`).
+  The `const U` result part is the elaborator's alone (ea0da7a8).
+- **L471b**, the kernel side (lang.md 1.3 rule 6, data's 6a6b14e1): wip,
+  c6991903. An agent wrote `action.rs`, `running.rs` and
+  `tests/action_calls.rs`; it was stopped before its test run ended, and
+  the change is not reviewed. Next: read the diff against 6a6b14e1's text,
+  run `cargo nextest run -p lus_kernel --test action_calls`, then T2.
+- **left.md:25**, LUS4026: designed, not written. Judge a closed order at
+  each call of `atomic.load`, `store`, `compare_exchange` (failure),
+  `fence` against the table of 4.10 (`Why::Order` to add); keep an order
+  that rests on the enclosing global's keys, and after typing walk the
+  instances from each call with closed keys, memoized by (global, key
+  values), keys being on globals only (2.15). Waits for data's commit that
+  adds `Order` and its five constructors to `Known` (after group A lands).
+
+## To resume
+
+Branch `classes-k16wfw`, head after this file. L566 (39d654a5) and
+04263670, 17d0b634 go to the trunk in walk's group D batch 2, with elab's
+4f14333e. 44a8558d and c6991903 have been fed to no one yet: run T2 on
+both, review c6991903, then send walk the branch and commits.
