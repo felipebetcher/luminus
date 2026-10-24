@@ -59,7 +59,7 @@ extern:
 
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
-| `memory.lus` | 58 | 7 | 1 | 50 | 50 | | |
+| `memory.lus` | 56 | 7 | 1 | 48 | 48 | | |
 | `atomic.lus` | 51 | 11 | | 40 | 40 | | |
 | `invariant.lus` | 19 | 9 | | 10 | 10 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
@@ -71,7 +71,7 @@ extern:
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
-| all | 229 | 51 | 1 | 177 | 177 | | |
+| all | 227 | 51 | 1 | 175 | 175 | | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -194,11 +194,9 @@ no larger than a range of one, holds (`cell_fits`).
 | `read` | instruction | `read` | `instructions.v` | same | `filled` |
 | `move_out` | instruction | `move_out` | `instructions.v` | same | `filled` |
 | `write` | instruction | `write` | `instructions.v` | same | |
-| `set` | instruction | `set` | `instructions.v` | same | `T: * Type` |
 | `read_at` | instruction | `read_at` | `instructions.v` | same | `inside`, `filled` |
 | `move_out_at` | instruction | `move_out_at` | `instructions.v` | same | `inside`, `filled` |
 | `write_at` | instruction | `write_at` | `instructions.v` | same | `empty` |
-| `set_at` | instruction | `set_at` | `instructions.v` | same | `T: * Type` |
 | `index` | instruction | `index`, with `at_cell` | `instructions.v`, `types.v` | same | `inside`, a strict bound |
 | `slice` | instruction | `slice`, with `at_offset` | `instructions.v`, `types.v` | same | `fits` |
 | `offset_of_offset` | fact | `at_offset_at_offset` | `access.v` | same | |
@@ -1226,7 +1224,7 @@ byte (`store_spec`). So what a load gives is a byte, and `copy` asks
 nothing more. The words of a value are bytes too (`ty_rep_byte`, a law of
 a type): a record says it of its padding and an array of its empty
 elements, and `word` holds a byte. The store of a value is so a store of
-bytes, and `write` and `set` keep their statements. `int`, one cell of a
+bytes, and `write` keeps its statement. `int`, one cell of a
 whole word, is gone: the programs of the model that kept a number in a
 cell keep a `u8`, which is one cell, or a `u64`, and the state of a
 thread that is an address is the eight pieces of the address

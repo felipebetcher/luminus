@@ -8,11 +8,9 @@ From luminus Require Import instructions heap frozen builtin adequacy example.
 Print Assumptions read.
 Print Assumptions move_out.
 Print Assumptions write.
-Print Assumptions set.
 Print Assumptions read_at.
 Print Assumptions move_out_at.
 Print Assumptions write_at.
-Print Assumptions set_at.
 
 (** A value of several bytes. *)
 Print Assumptions read_integer.

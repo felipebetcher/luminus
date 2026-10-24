@@ -121,15 +121,6 @@ Section instructions.
     stores tid E l ws Φ.
   Proof. apply store. Qed.
 
-  (** [set]: the whole access, over a content of class [*]. The class is
-      not used: the machine stores over any content. *)
-  Lemma set T tid E l (c : content T) v ws (Φ : vProp) :
-    ↑histN ⊆ E → Copy T →
-    access T l c 1 -∗ ty_rep T v 1 ws -∗
-    (access T l (Init v) 1 -∗ Φ) -∗
-    stores tid E l ws Φ.
-  Proof. intros ? _. by apply store. Qed.
-
   (** With one cell the loads are one load and the stores one store. *)
   Lemma read_one T tid E l v q :
     ↑histN ⊆ E → Copy T → ty_size T = 1%nat →
@@ -217,14 +208,6 @@ Section instructions.
     (access (array T n) l (Init (<[i := Init v]> cs)) 1 -∗ Φ) -∗
     stores tid E (at_cell T l i) ws Φ.
   Proof. intros ?? _. by apply store_at. Qed.
-
-  (** [set_at]. *)
-  Lemma set_at T tid E n l (cs : list (content T)) i v ws (Φ : vProp) :
-    ↑histN ⊆ E → Copy T → (i < n)%nat →
-    access (array T n) l (Init cs) 1 -∗ ty_rep T v 1 ws -∗
-    (access (array T n) l (Init (<[i := Init v]> cs)) 1 -∗ Φ) -∗
-    stores tid E (at_cell T l i) ws Φ.
-  Proof. intros ? _. by apply store_at. Qed.
 
   (** * A value of several bytes *)
 
