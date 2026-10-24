@@ -111,7 +111,13 @@ fn settle_one(ctx: &mut Ctx, table: &mut Table, site: &ConstSite) -> Elab<Option
         if let Some(level) = runtime_variable(ctx, term)? {
             return Err(binding_not_closed(ctx, site.loc, name, level));
         }
+        // A form a key takes as it is written, the name of a constant
+        // among them, is its own value: the unknown that stood for it is
+        // that value for the types that name it.
         if is_key_form(ctx, term)? {
+            let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
+            let value = ctx.eval(term)?;
+            ctx.unify(origin, &site.stands_for, &value)?;
             put_as(ctx, site.node, term)?;
             return Ok(None);
         }
