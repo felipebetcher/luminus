@@ -1,7 +1,8 @@
-variant Result_ptr_ptr_ptr { Ok(ptr); Error(ptr, ptr); }
+variant Result_ptr_ptr_ptr { Ok(ptr); Error(tuple_2); }
 variant ptr_test { equal; differ; }
 layout tuple = struct { ptr, ptr }
 layout tuple_1 = struct { tuple }
+layout tuple_2 = struct { tuple_1 }
 layout thread = struct { i64, i64, code, tuple_1 }
 layout thread_head = struct { i64, i64 }
 symbol malloc(i64) -> ptr
