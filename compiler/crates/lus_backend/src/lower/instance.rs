@@ -63,7 +63,7 @@ use super::{Instance, InstanceArg, LowerError, TypeKey};
 fn key_value(cx: &Cx, arg: &Value) -> Result<Value, CoreError> {
     let mut at = arg.clone();
     for _ in 0..MAX_DEPTH {
-        let Value::Unfold(UnfoldHead::Global(id), spine, _) = &at else {
+        let Value::Unfold(UnfoldHead::Global(id), spine, work) = &at else {
             return Ok(at);
         };
         let Some(decl) = cx.signature().global(*id) else {
@@ -76,7 +76,8 @@ fn key_value(cx: &Cx, arg: &Value) -> Result<Value, CoreError> {
         if matches!(cx.store().term(body), Some(Term::Lam(..) | Term::Fix(_))) {
             return Ok(at);
         }
-        at = eval(cx, &Env::empty(), body)?;
+        let _ = body;
+        at = work.get(cx, 0)?;
     }
     Err(CoreError::TooDeep)
 }

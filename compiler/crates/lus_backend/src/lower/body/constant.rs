@@ -172,6 +172,10 @@ impl Lowering<'_> {
         // array is a list, whose own type is no array (`lang.md` 2.15).
         let ty = self.value_here(ty, origin)?;
         let ty = force(self.cx, ty).map_err(|error| core_error(origin, error))?;
+        // A key that is a constant is the list of its full cells, at any
+        // depth (`lang.md` 2.10): its arrays are written as literals.
+        let held = self.value_here(value, origin)?;
+        let value = self.literal(&ty, &held, origin, 0)?.unwrap_or(value);
         let (lay, data) = self.static_data(leaves, value, &ty, rec)?;
         if let Some((_, _, found)) = self
             .values
