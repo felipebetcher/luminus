@@ -94,12 +94,26 @@ runs.
 
 ## Open
 
-- `nosize` (3.3) says `Array(T, 0)` of a `T` with a size has a size, while
-  `NoSize` holds of it by `.Refl`: the judgment says less than 3.3's first
-  sentence, which is sound (code for zero bytes). Making it say no size
-  would make the backend leave the field out (`leaves.rs` `no_size`) and
-  change the alignment of the record against `layout`, so both move
-  together or neither does. Not started.
+- `nosize` against `NoSize` at `Array(T, 0)`, decided by #389: an array
+  of no cell has no size, and a field of no size keeps its alignment. Core,
+  lang.md 3.3 and 5, rationale, and the build case `empty_array_field`
+  (size 8, alignment 8, against clang): 9c02f7f8. Backend's side, the field
+  kept as `[iN; 0]` at its alignment: f9c2c6a9 on classes-atkt1t-hqa7ft,
+  which carries mine; backend offers both.
+- Kernel's FOUND on elab's 36dc7b65, and #389's decision: a name is refined
+  in the whole context (lang.md 2.6), a binding and every binding that read
+  it included. Core: `UnfoldHead::Local`, a binding glued to its level in
+  `Locals`; force and every elimination read it through (`eval::local_value`,
+  `see_through_local`), and a branch on a binding defines its level as on a
+  parameter. Tests `a_binding_taken_apart_is_its_constructor_in_the_whole_branch`
+  and `a_hypothesis_on_the_binding_and_not_its_value_is_malformed`. Elab's
+  ctx keeps inlining (it writes values, not names, into terms); gluing it
+  made the cast proofs of 3.4 read a binding two ways, so it stays. One arm
+  in elab's `unify/rename.rs`, told elab.
+- The `Filled` of a value whose type holds `Array(T, 0)`: 3.1 counts any
+  `Array` as one, so reading a field of such a value from an extern is
+  LUS4005. As written in lang.md; `has_array` would need the count. Not a
+  defect; noted.
 
 - left.md:28, constant part, and left.md:27: layout (#394) took both, in
   the moves, and has them fixed on its branch: a cut at an index not known

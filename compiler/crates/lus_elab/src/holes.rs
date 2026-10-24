@@ -5678,9 +5678,14 @@ fn mentioned(
 ) -> Result<Vec<Lvl>, CoreError> {
     let found = mentioned_at_once(cx, depth, term, read)?;
     // The check writes terms, so it runs on every call: a run makes the
-    // same terms whatever ran before it in the same thread.
+    // same terms whatever ran before it in the same thread. It reads the
+    // term once for each local, so a scope the reading at once takes may be
+    // deeper than it goes, and a check that meets that limit says nothing.
     debug_assert!(
-        mentioned_by_each(cx, depth, term, &read.open).is_ok_and(|each| each == found),
+        match mentioned_by_each(cx, depth, term, &read.open) {
+            Ok(each) => each == found,
+            Err(error) => error == CoreError::TooDeep,
+        },
         "the locals a term mentions are not the ones each read finds"
     );
     Ok(found)

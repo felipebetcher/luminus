@@ -1809,7 +1809,10 @@ name the program cannot write, so that the hypothesis can mention it. A
 binding with a pattern (section 2.7) gets the same hypothesis. The
 hypothesis speaks of the value the scrutinee had: a write inside the
 branch, to the scrutinee or to a field of it, does not change what it
-says. A branch whose unification stopped has the index equations as its
+says. It is checked in the scope of the `match` with the fields of the
+branch, before the branch refines the scrutinee, so a binding it names
+there is the value the binding had. In the body it is read as every type
+there is, so a binding the branch refines is its constructor in it too. A branch whose unification stopped has the index equations as its
 hypotheses, and no `Eq(e, .C(fields))`: that one would equate values of two
 different types.
 
@@ -9398,26 +9401,27 @@ definition and every tracked function. After that:
   nothing writes. A type of two constructors or more one of whose
   constructors holds one is held whole the same way: its value is the
   address of a block that holds its tag and its fields as its layout says. A
-  `match` on it loads the tag from the start of the block, and a field is
-  read from the block, a held array where it lies. A type of several
+  `match` on it loads the tag from the start of the block, and a field its
+  branch names is read from the block, a held array where it lies; a field
+  the branch does not name is not read. A type of several
   constructors that needs no tag is held whole too, whatever its fields: no
   byte of it tells its constructor, so a value of it moves as its bytes
   alone, where it is stored, copied, passed or given back. Its block holds
   the fields of its constructor at offset 0 and no tag. A constructor value
   makes a new slot and stores its fields there, and a `match`, which takes
   the value apart only where its indices leave one constructor (rule 5 of
-  1.3), reads the fields of that one from the block. A record whose fields
-  together have more than 4096 leaves is held whole too: its value is the
-  address of a block laid out as its struct, the record value makes it by a
-  store of each field at its offset, and a field is read at its offset. A
-  type of several constructors whose constructors together hold more than
-  4096 scalars is held whole the same way: a variant in registers holds its
-  tag and every scalar of every constructor, a variant inside counted so
-  too, so such a variant has no place in registers. A
-  struct that C takes or gives back may hold any of these, and it crosses
-  as its bytes, laid out as above: the caller hands over the block of a
-  value held whole, or writes the value into a new slot of the frame, and C
-  gets a copy of those bytes. One that C gives back comes into a new slot
+  1.3), reads the fields of that one its branch names from the block. A
+  record whose fields together have more than 4096 leaves is held whole
+  too: its value is the address of a block laid out as its struct, the
+  record value makes it by a store of each field at its offset, and a field
+  is read at its offset, alone. A type of several constructors whose
+  constructors together hold more than 4096 scalars is held whole the same
+  way: a variant in registers holds its tag and every scalar of every
+  constructor, a variant inside counted so too, so such a variant has no
+  place in registers. A struct that C takes or gives back may hold any of
+  these, and it crosses as its bytes, laid out as above: the caller hands
+  over the block of a value held whole, or writes the value into a new
+  slot of the frame, and C gets a copy of those bytes. One that C gives back comes into a new slot
   of the frame, and a value held in memory inside it is its place there.
   A copy of such a block is dropped where the two blocks can be one. A
   copy into a slot that nothing writes after it, from a block that nothing

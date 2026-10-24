@@ -587,12 +587,20 @@ fn a_branch_that_keeps_an_equation_after_one_of_two_types_is_refused() {
 // ---- a hypothesis is erased ---------------------------------------------------
 
 /// `keep: function (a: 0 Bool, b: 0 Bool, 1 p: Eq(Bool, a, b)) -> u64 { 0
-/// }`, and `function (* c: Bool) -> u64 { match c { yes => keep(c, yes,
-/// same), no => 0 } }`, `same` the hypothesis of the branch, against `0 p`.
-/// A hypothesis is an erased binder, counted at `0` (`lang.md` 2.6), so it
-/// may be passed at a `0` parameter and not at a `1` one, which uses its
-/// argument once at runtime. The use is at `HERE`.
-fn hypothesis_at_runtime(runtime: bool) -> Case {
+/// }`, `neg: function (x: Bool) -> Bool { match x { yes => no, no => yes }
+/// }`, and `function (* c: Bool) -> u64 { match neg(c) { yes =>
+/// keep(neg(c), yes, same), no => 0 } }`, `same` the hypothesis of the
+/// branch, against `0 p`. A hypothesis is an erased binder, counted at `0`
+/// (`lang.md` 2.6), so it may be passed at a `0` parameter and not at a `1`
+/// one, which uses its argument once at runtime. The use is at `HERE`. The
+/// scrutinee is a call, which no branch refines, so `neg(c)` in the body is
+/// the value the hypothesis speaks of.
+///
+/// With `named`, the scrutinee is `c` itself, in the `match`, in the
+/// hypothesis `Eq(Bool, c, yes)` and in the call `keep(c, yes, same)`. The
+/// hypothesis is checked where `c` is the value it had, and read in the
+/// body, where `c` is `yes`, as the call reads it: `Eq(Bool, yes, yes)`.
+fn hypothesis_at_runtime(runtime: bool, named: bool) -> Case {
     let mut fx = Fx::new();
     let boolean = fx.b.type_con(fx.boolean);
     let u64 = fx.u64_ty();
@@ -611,16 +619,38 @@ fn hypothesis_at_runtime(runtime: bool) -> Case {
     let keep_value = fx.b.lam(&[a, b, p], nothing);
     let keep = fx.define("keep", keep_ty, keep_value, false);
 
+    let x = fx.many("x", boolean);
+    let neg_ty = fx.b.pi(&[x], boolean);
+    let x_var = fx.var(0);
+    let (to_no, to_yes) = (fx.ctor(fx.no), fx.ctor(fx.yes));
+    let flipped = fx.b.match_on(
+        x_var,
+        fx.boolean,
+        boolean,
+        &[(fx.yes, to_no), (fx.no, to_yes)],
+    );
+    let flipped = fx.with_eq(flipped, boolean);
+    let neg_value = fx.b.lam(&[x], flipped);
+    let neg = fx.define("neg", neg_ty, neg_value, false);
+
     let c = fx.many("c", boolean);
     let ty = fx.b.pi(&[c], u64);
     // Each body stands under [c, same].
     let c_in_yes = fx.var(1);
+    let negated = match named {
+        true => c_in_yes,
+        false => fx.call(neg, &[c_in_yes]),
+    };
     let yes = fx.ctor(fx.yes);
     let same = fx.var(0);
     let same = fx.here(same);
-    let yes_body = fx.call(keep, &[c_in_yes, yes, same]);
+    let yes_body = fx.call(keep, &[negated, yes, same]);
     let no_body = fx.u64_lit(0);
-    let scrutinee = fx.var(0);
+    let c_var = fx.var(0);
+    let scrutinee = match named {
+        true => c_var,
+        false => fx.call(neg, &[c_var]),
+    };
     let mut body = fx.b.match_on(
         scrutinee,
         fx.boolean,
@@ -630,8 +660,12 @@ fn hypothesis_at_runtime(runtime: bool) -> Case {
     // Each hypothesis stands under [c].
     for (at, ctor) in [(0, fx.yes), (1, fx.no)] {
         let c_in_h = fx.var(0);
+        let negated = match named {
+            true => c_in_h,
+            false => fx.call(neg, &[c_in_h]),
+        };
         let taken = fx.ctor(ctor);
-        let own = fx.eq_of(boolean, c_in_h, taken);
+        let own = fx.eq_of(boolean, negated, taken);
         let own = fx.erased("same", own);
         body = fx.b.with_hypotheses(body, at, &[own]);
     }
@@ -643,12 +677,22 @@ fn hypothesis_at_runtime(runtime: bool) -> Case {
 
 #[test]
 fn a_hypothesis_of_a_branch_passed_at_runtime_is_refused() {
-    hypothesis_at_runtime(true).refused(Why::Marks);
+    hypothesis_at_runtime(true, false).refused(Why::Marks);
 }
 
 #[test]
 fn a_hypothesis_of_a_branch_passed_where_it_is_erased_passes() {
-    hypothesis_at_runtime(false).accepted();
+    hypothesis_at_runtime(false, false).accepted();
+}
+
+#[test]
+fn a_hypothesis_on_a_named_scrutinee_is_read_on_its_refinement_in_the_body() {
+    hypothesis_at_runtime(false, true).accepted();
+}
+
+#[test]
+fn a_hypothesis_on_a_named_scrutinee_passed_at_runtime_is_refused() {
+    hypothesis_at_runtime(true, true).refused(Why::Marks);
 }
 
 // ---- a decided hole carries evidence ----------------------------------------
