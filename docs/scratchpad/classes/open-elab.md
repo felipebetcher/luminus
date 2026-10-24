@@ -31,7 +31,8 @@ Group B lead: holes, decide, unifier. Feeds: layout (#240), messages (#289).
 
 ## Landed
 
-Trunk `classes-atkt1t` at 41ce3211 (T4 green, check.sh 7869 passed), on
+Trunk `classes-atkt1t` at cbda8dc4 (data's train, T4 green, 7871), merged
+in with layout's bb15da9e. Before it, 41ce3211 (T4 green, 7869), on
 walk's 99039713. It carries B (layout 65de82bd and 52b84082 with messages
 5dbfbce0, and the elab work below) and A's 2.15, LUS4026 and L471b (data
 31c08062, kernel 05e3be99). clang 21 for the build tests: `apt.llvm.org`
@@ -49,11 +50,28 @@ CARGO_INCREMENTAL=0` for the disk.
   address the search compares is decided there (lang.md 3.1 "When"), so a
   call that takes a proof found by a hole splits; the binding reads a
   local in scope whose value the scrutinee is; a call of a definition is
-  read as written in the token types (`matching.rs` `keyed`). Left as
-  LUS9001, written in lang.md 4.6: a scrutinee that names an unknown not
-  solved yet, and one that holds a function whose body binds a value with
-  no local holding it (re-quoting loses the body's `let`; the usage pass
-  wants a path as scrutinee). The way through is a name bound before.
+  read as written in the token types (`matching.rs` `keyed`). 15c5d0a4
+  (#389's decision): a scrutinee holding a function whose body binds a
+  value is written again with each `match` in that body on a binding of
+  its scrutinee, with its type (`cases.rs` `rebound`); the direct form is
+  tested, and so is the written binding. 677ba398: the last 4.6 LUS9001
+  (an unknown in the scrutinee) is gone, unreachable (LUS2002 first);
+  LUS9001 is off elab_fail's CODES, since no checker site is reachable
+  (messages fa156de6, loops 8ed58c40/4d2ebb9a/24715ad9).
+- From data (#390): `f`, a lambda given to a call a `match` takes apart,
+  is LUS9003, not LUS4004: the core term of a branch hypothesis quotes the
+  scrutinee's value again, which writes a new-value binding in a function
+  it holds a second time. 36dc7b65 wrote the hypothesis on the path the
+  `Match` takes apart; the core takes it, but the kernel then refuses
+  build/alloca_each_turn and examples/binary_search (LUS7001), at
+  `.Yes = i < 100000 else` with `_'3 = lt(..)` bound in front. Reverted in
+  9710a4b5; sent to kernel (#392) with the repro. Open until the two
+  checkers agree.
+- From loops (#397): `function (a) { .Refl }` against `function (a: Nat)
+  -> Eq(a, a)` is LUS2008. Not a defect: `a` occurs bare in the result of
+  an erased function type, so it is implicit (lang.md 2.3) and a lambda
+  binds it `a = a` or leaves it out. The message now says so (lambda.rs
+  `wrong_count`), test elab/fail/a_plain_parameter_for_a_binder_the_type_leaves_out.
 - From loops (#397): a cell written in each branch of a `match` on a call
   was LUS4005 at the read after. lang.md 2.6 changed: where every branch
   left the cell full and the scrutinee is no variable, the erased field is
@@ -85,13 +103,6 @@ CARGO_INCREMENTAL=0` for the disk.
 - From model (#398): a forward name inside a labelled function given a
   fuel is its self name too, 4cb0ad3c (`SelfLoopData::forward`,
   `Head::self_names`); test holes/ok/a_forward_name_in_a_labelled_function_with_a_fuel.
-- Open, the last LUS9001 of lang.md 4.6: a scrutinee holding a function
-  whose body binds a value. `lus_core::weaken` (data's dec7e489) does not
-  reach it: the value of a `match` a statement leaves is made again from
-  its quoted term (block.rs `settled_match`), so the function's own body
-  has lost its `let` before the split sees it. Closing it needs a pass that
-  binds a scrutinee that is no path again, with its type. The way through
-  (bind the call to a name first) works and is tested.
 - 8f1424de must not be merged by sha: its history holds 6b6dd31b, the old
   revert of 4f14333e (L566), which undoes the fix on a branch that has it
   from the trunk. The trunk is right.
