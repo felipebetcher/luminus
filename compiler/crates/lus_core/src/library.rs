@@ -243,7 +243,7 @@ table! {
     MachineInteger: "machine" "Integer" Global => integer;
     MachineSign: "machine" "Sign" Type => sign;
     MachineWidth: "machine" "Width" Type => width;
-    MachineNat: "machine" "nat" Global => nat_of_u64;
+    MachineNat: "machine" "nat" Global => nat_of;
     MachineNatInj: "machine" "nat_inj" Global => nat_inj;
     MachineIntInj: "machine" "int_inj" Global => int_inj;
     MachineInt: "machine" "int" Global => int_of;

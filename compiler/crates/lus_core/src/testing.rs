@@ -657,7 +657,7 @@ impl Builder {
     }
 
     /// `nat(.W64, x)`: the call of `nat` of `machine.lus` on a `u64`.
-    pub fn nat_of_u64(&mut self, nat: GlobalId, x: TermId) -> TermId {
+    pub fn nat_of(&mut self, nat: GlobalId, x: TermId) -> TermId {
         let Some(w64) = self.signature.builtins().widths[3] else {
             panic!("`.W64` is declared with the integers");
         };

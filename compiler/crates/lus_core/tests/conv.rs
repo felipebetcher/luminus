@@ -2149,7 +2149,7 @@ mod machine {
             builtins.sub = Some(sub);
             fx.declare_externs(result);
             let builtins = fx.p.b.signature.builtins_mut();
-            builtins.nat_of_u64 = Some(nat_of);
+            builtins.nat_of = Some(nat_of);
             builtins.eq = Some(eq);
             builtins.operations[Operation::Add.slot()] = Some(fx.add_exact);
             builtins.operations[Operation::Sub.slot()] = Some(fx.sub_exact);
@@ -2210,7 +2210,7 @@ mod machine {
 
         pub fn nat_of(&mut self, term: TermId) -> TermId {
             let nat_of = self.nat_of;
-            self.p.b.nat_of_u64(nat_of, term)
+            self.p.b.nat_of(nat_of, term)
         }
 
         fn eq_nat(&mut self, left: TermId, right: TermId) -> TermId {

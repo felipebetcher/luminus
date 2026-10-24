@@ -234,7 +234,7 @@ fn ints() -> Ints {
     builtins.signed = Some(signs[1]);
     builtins.width = Some(width);
     builtins.widths = widths.map(Some);
-    builtins.nat_of_u64 = Some(nat_of);
+    builtins.nat_of = Some(nat_of);
     builtins.int_of = Some(int_of);
     builtins.nat_op = Some(nat_op);
     builtins.int_op = Some(int_op);

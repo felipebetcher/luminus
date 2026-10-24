@@ -183,7 +183,7 @@ pub struct Builtins {
     /// `nat` of `machine.lus`, the value of an integer of an unsigned type
     /// as a `Nat`. Where the library declares the integer types by their
     /// keys it takes the width first (`lang.md` 2.11).
-    pub nat_of_u64: Option<GlobalId>,
+    pub nat_of: Option<GlobalId>,
     /// `nat_op` of `machine.lus`, what an operation of arithmetic computes
     /// of two `Nat`: the function its `op` names (`lang.md` 2.11).
     pub nat_op: Option<GlobalId>,
@@ -784,7 +784,7 @@ impl Builtins {
     pub fn computed(&self, id: GlobalId) -> Option<Computed> {
         let is = |slot: &Option<GlobalId>| *slot == Some(id);
         let at = |slots: &[Option<GlobalId>]| slots.iter().position(is);
-        if is(&self.nat_of_u64) {
+        if is(&self.nat_of) {
             return Some(Computed::Nat);
         }
         if is(&self.int_of) {

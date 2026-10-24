@@ -352,7 +352,7 @@ fn states(ctx: &mut Ctx, head: &Head) -> Elab<Vec<(Kind, TermId)>> {
         let origin = Origin::CHECKER;
         let var = ctx.add(Term::Var(ix), origin);
         if let Some(keys) = unsigned(ctx.cx(), &local.ty)? {
-            if let Some(nat) = builtins.nat_of_u64 {
+            if let Some(nat) = builtins.nat_of {
                 found.push((Kind::U64, number(ctx, nat, &keys, var)));
             }
             continue;
@@ -383,7 +383,7 @@ fn states(ctx: &mut Ctx, head: &Head) -> Elab<Vec<(Kind, TermId)>> {
 /// sides of any other type give no candidate.
 fn width(ctx: &mut Ctx, lower: ExprId, upper: ExprId) -> Option<TermId> {
     let builtins = *ctx.cx().signature().builtins();
-    let nat = builtins.nat_of_u64?;
+    let nat = builtins.nat_of?;
     let sub = builtins.sub?;
     let literal =
         |ctx: &Ctx, expr: ExprId| matches!(ctx.expr(expr), Expr::Number(_) | Expr::Negative(_));
