@@ -231,6 +231,7 @@ pub(crate) fn closed_laid(cx: &Cx, forced: &Value) -> Result<Option<Laid>, CoreE
     };
     if let Some(id) = former {
         if cx.sizing.borrow().contains(&id) {
+            cx.cut_layout();
             return Ok(None);
         }
         cx.sizing.borrow_mut().push(id);

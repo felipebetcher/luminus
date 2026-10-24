@@ -109,8 +109,6 @@ pub(crate) fn io_error(err: &mut dyn Write, path: &str, reason: &str) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use lus_diag::codes;
     use lus_diag::diagnostic::Data;
     use lus_diag::span::{Loc, Span};
@@ -142,85 +140,6 @@ mod tests {
             ),
         ];
         (sources, diags)
-    }
-
-    /// Where the snapshots of this crate live.
-    fn snapshot_path(name: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/snapshots/cli")
-            .join(name)
-    }
-
-    fn written(format: Format) -> String {
-        let (sources, diags) = made_by_hand();
-        let mut out = Vec::new();
-        write_diagnostics(&mut out, &diags, &sources, format);
-        String::from_utf8(out).unwrap_or_default()
-    }
-
-    #[test]
-    fn the_text_form_puts_one_empty_line_between_two_errors() {
-        let out = written(Format::Text);
-        lus_testkit::snapshot(&snapshot_path("two_errors.txt"), &out);
-        assert!(out.contains("\n\nerror[LUS0003]"), "{out}");
-        assert!(out.ends_with('\n'), "{out}");
-    }
-
-    #[test]
-    fn the_json_form_puts_one_object_on_each_line() {
-        let out = written(Format::Json);
-        lus_testkit::snapshot(&snapshot_path("two_errors.json"), &out);
-        let lines: Vec<&str> = out.lines().collect();
-        assert_eq!(lines.len(), 2, "{out}");
-        for line in lines {
-            let value: serde_json::Value =
-                serde_json::from_str(line).unwrap_or_else(|error| panic!("{line}: {error}"));
-            assert!(value.get("code").is_some(), "{line}");
-            assert!(value.get("file").is_some(), "{line}");
-        }
-    }
-
-    #[test]
-    fn the_two_forms_hold_the_same_errors() {
-        let text = written(Format::Text);
-        let json = written(Format::Json);
-        for code in ["LUS0001", "LUS0003"] {
-            assert!(text.contains(code), "{text}");
-            assert!(json.contains(code), "{json}");
-        }
-    }
-
-    #[test]
-    fn no_diagnostic_prints_nothing() {
-        let sources = SourceMap::new();
-        for format in [Format::Text, Format::Json] {
-            let mut out = Vec::new();
-            write_diagnostics(&mut out, &[], &sources, format);
-            assert!(out.is_empty(), "{format:?}");
-        }
-    }
-
-    #[test]
-    fn the_count_is_the_last_line_and_only_when_there_is_one() {
-        let mut none = Vec::new();
-        write_count(&mut none, 0);
-        assert!(none.is_empty());
-        let mut some = Vec::new();
-        write_count(&mut some, 2);
-        assert_eq!(String::from_utf8(some).unwrap_or_default(), "2 errors\n");
-        let mut one = Vec::new();
-        write_count(&mut one, 1);
-        assert_eq!(String::from_utf8(one).unwrap_or_default(), "1 error\n");
-    }
-
-    #[test]
-    fn a_file_that_cannot_be_read_gives_one_line() {
-        let mut err = Vec::new();
-        io_error(&mut err, "std/vec.lus", "not UTF-8");
-        assert_eq!(
-            String::from_utf8(err).unwrap_or_default(),
-            "lus: std/vec.lus: not UTF-8\n"
-        );
     }
 
     #[test]

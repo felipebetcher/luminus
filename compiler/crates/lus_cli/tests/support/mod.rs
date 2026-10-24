@@ -8,6 +8,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use libtest_mimic::Trial;
 use lus_diag::source::SourceMap;
 use lus_diag::text::render_text;
 use lus_syntax::intern::Interner;
@@ -102,4 +103,31 @@ fn collect(dir: &Path, found: &mut Vec<PathBuf>) {
             found.push(path);
         }
     }
+}
+
+/// A test of its own, under its name.
+pub fn plain(name: &str, check: fn()) -> Trial {
+    Trial::test(name, move || {
+        check();
+        Ok(())
+    })
+}
+
+/// One test for each case, named `<test>::<case>`, each the same check of
+/// its own case.
+pub fn each<C: Send + 'static>(test: &str, cases: Vec<(String, C)>, check: fn(C)) -> Vec<Trial> {
+    cases
+        .into_iter()
+        .map(|(name, case)| {
+            Trial::test(format!("{test}::{name}"), move || {
+                check(case);
+                Ok(())
+            })
+        })
+        .collect()
+}
+
+/// Runs the tests of a suite and exits with their status.
+pub fn run(trials: Vec<Trial>) -> ! {
+    libtest_mimic::run(&libtest_mimic::Arguments::from_args(), trials).exit()
 }

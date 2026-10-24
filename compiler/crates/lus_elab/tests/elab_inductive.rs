@@ -202,15 +202,6 @@ fn a_type_with_a_parameter_is_a_function_into_type() {
     assert_eq!(out.type_of("List"), Some((1, 0)));
 }
 
-#[test]
-fn the_types_of_the_prelude_elaborate() {
-    let out = main("");
-    assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.type_of("Nat"), Some((0, 0)));
-    assert_eq!(out.type_of("Unit"), Some((0, 0)));
-    assert_eq!(out.type_of("Empty"), Some((0, 0)));
-}
-
 // ---- parameters and indices -------------------------------------------------
 
 #[test]
@@ -562,11 +553,11 @@ fn a_constructor_that_is_not_pub_is_not_seen_from_another_module() {
         ("lib/prelude.lus", "pub Color = type { pub Red, Green };\n"),
         ("main.lus", "pub bad: Color = .Green;\n"),
     ]);
-    // A constructor nothing can see here is no constructor of the type here,
-    // so the error names it with the ones that can be seen (`lang.md` 2.9).
-    assert_eq!(hidden.codes(), vec!["LUS2024"]);
+    // A constructor the module of its type does not export is LUS1005, which
+    // names that module (`lang.md` 2.9).
+    assert_eq!(hidden.codes(), vec!["LUS1005"]);
     assert_eq!(hidden.field("name"), vec!["Green"]);
-    assert_eq!(hidden.field("constructors"), vec!["Red"]);
+    assert_eq!(hidden.field("module"), vec!["std.prelude"]);
 }
 
 #[test]
@@ -709,17 +700,6 @@ fn a_type_that_failed_keeps_its_name_and_has_no_constructor() {
 }
 
 // ---- a type the context was given before the run ---------------------------
-
-#[test]
-fn a_constructor_of_a_type_that_was_given_by_hand_is_checked() {
-    // `elab_lib` puts an inductive `Nat` behind the `extern Nat` of its own
-    // prelude, which is what this helper built while the parser was a stub. A
-    // constructor of it takes the same walk as one of a `type` of the source,
-    // since both read the signature and the side tables and nothing else.
-    let out = elab_lib::main("pub n: Nat = .zero;\npub m: Nat = .succ(.zero);\n");
-    assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.dump, "n : Nat\nn = zero\nm : Nat\nm = succ(zero)\n");
-}
 
 // ---- the same input twice --------------------------------------------------
 

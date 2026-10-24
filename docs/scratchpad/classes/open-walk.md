@@ -33,17 +33,34 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   1.86 → 0.84 s (410b7d3), on the trunk at fbb0cbca. cfdea49 (the scan for a
   call that is no term) goes through data's next feed.
 
+- **Speed, second batch, as far as it went.** Kernel 9.49G → 7.84G Ir on
+  vec.lus (df98a4a); a spine and a call's arguments of one or two kept in place,
+  `Few<T>`, 6.58G → 6.38G Ir of `check_program` on vec.lus, malloc and free
+  29.9% → 22.6% of the kernel, wall 7.63 → 7.37 s (6960d4a, through data's
+  group A).
+
 ## Open, in progress
 
-- **Speed, second batch.** Kernel by instruction count (9.49G → 7.84G on
-  vec.lus so far); native integer operations in the kernel's strict evaluator
-  (2.11, steps of 2.15 unchanged); a cache of "is a type" or of inferred types
-  by term and context; the core's `may_not_end` walk; delayed parts of the
-  core's strict evaluator, after data's core-items.
-- **L644e, kernel side.** `ConstantFrozen` and `cells::array_content` from the
-  text of 2.10, 2.15 and 4.6; lands with the core's side.
+- **L644e, kernel side.** `in_hand` stops at a constant's name (data 464f67d,
+  `cells.rs`, `tests/in_hand.rs`, `tests/mutants.rs`); lands with group A.
+- **Group D, the tests.** Audits of every crate (loops, model, this session's
+  agent) and one test per case of each corpus (libtest-mimic) with a nextest
+  slow-timeout of 60 s. Before: 5905 tests in 2992 s on 4 loaded cores.
 
 ## Moved to the next round
 
+The owner put the speed of the checker and the kernel after a complete
+language. What was in flight:
+
+- **One environment frame per call in the kernel.** About 1M of 10.6M blocks
+  are cells of one bound value; estimate 2–3% of the kernel. Touches the users
+  of `Env::split`.
+- **Native integer operations in the kernel's strict evaluator** (2.11, steps
+  of 2.15 unchanged), and a cache of "is a type" or of inferred types by term
+  and context. Not started.
+- **The core's `may_not_end` walk.** A seen set made it slower by Ir and was
+  reverted (98c06cd); no other change tried.
+- **Delayed parts of the core's strict evaluator** keep only the variables
+  their term mentions. Waited on data's core-items; not started.
 - **The fact in a field of data** was the open case of LUS4028 and is closed by
   the strict rule; nothing moved.

@@ -308,8 +308,7 @@ fn in_code(kernel: &Kernel, value: TermId) -> bool {
     };
     match store.term(head) {
         Some(Term::Global(id)) => {
-            kernel.signature.is_action(id)
-                || kernel.info.may_not_end.get(id.index() as usize) == Some(&true)
+            kernel.is_action(id) || kernel.info.may_not_end.get(id.index() as usize) == Some(&true)
         }
         Some(Term::Var(_) | Term::Proj(..) | Term::App(..)) => true,
         _ => false,

@@ -33,6 +33,8 @@ use lus_backend::rir::interp::{Steps, Strict, run_with, run_with_threads};
 use lus_backend::rir::parse::parse_program;
 use lus_testkit::{expectations, repo_root, snapshot};
 
+mod support;
+
 /// The programs the command cannot build yet, each with the code of the
 /// first error it gives. The test asserts this list is exact.
 const WAITS: &[(&str, &str)] = &[];
@@ -232,31 +234,47 @@ struct BuildFailed {
     said: String,
 }
 
-#[test]
+/// Every program that waits is a case of the folder, in the order of the
+/// cases, so the list of programs that wait is exact; each case checks that
+/// it waits with its code.
 fn every_program_builds_and_runs_as_expected_with_and_without_facts() {
+    let names = cases();
+    let waiting: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| WAITS.iter().any(|(wait, _)| wait == name))
+        .collect();
+    let wanted: Vec<&str> = WAITS.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        waiting, wanted,
+        "the list of programs that wait is not exact"
+    );
+}
+
+/// One program is built with and without facts and prints what its
+/// expected file holds, or it waits with the code [`WAITS`] gives it.
+fn builds_and_runs_as_expected_with_and_without_facts(name: String) {
     require_clang();
-    let dir = scratch("programs");
+    let dir = scratch(&format!("programs/{name}"));
     let mut waiting: Vec<(String, String)> = Vec::new();
     let mut failures: Vec<String> = Vec::new();
-    for name in cases() {
-        let expected = fs::read_to_string(cases_dir().join(format!("{name}.expected")))
-            .unwrap_or_else(|error| panic!("{name}.expected: {error}"));
-        for attributes in [true, false] {
-            match build_and_run(&dir, &name, attributes) {
-                Ok(got) if got == expected => {}
-                Ok(got) => failures.push(format!(
-                    "{name} (attributes: {attributes}) printed\n{got}and not\n{expected}"
-                )),
-                Err(failed) => {
-                    let waits = WAITS
-                        .iter()
-                        .any(|(wait, code)| *wait == name && *code == failed.code);
-                    if !waits {
-                        failures.push(failed.said);
-                    }
-                    if attributes {
-                        waiting.push((name.clone(), failed.code));
-                    }
+    let expected = fs::read_to_string(cases_dir().join(format!("{name}.expected")))
+        .unwrap_or_else(|error| panic!("{name}.expected: {error}"));
+    for attributes in [true, false] {
+        match build_and_run(&dir, &name, attributes) {
+            Ok(got) if got == expected => {}
+            Ok(got) => failures.push(format!(
+                "{name} (attributes: {attributes}) printed\n{got}and not\n{expected}"
+            )),
+            Err(failed) => {
+                let waits = WAITS
+                    .iter()
+                    .any(|(wait, code)| *wait == name && *code == failed.code);
+                if !waits {
+                    failures.push(failed.said);
+                }
+                if attributes {
+                    waiting.push((name.clone(), failed.code));
                 }
             }
         }
@@ -264,6 +282,7 @@ fn every_program_builds_and_runs_as_expected_with_and_without_facts() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     let wanted: Vec<(String, String)> = WAITS
         .iter()
+        .filter(|(wait, _)| *wait == name)
         .map(|(name, code)| (name.to_string(), code.to_string()))
         .collect();
     assert_eq!(
@@ -299,7 +318,6 @@ fn define_of<'a>(ir: &'a str, function: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no function {function} in\n{ir}"))
 }
 
-#[test]
 fn an_address_is_noalias_only_where_the_body_reaches_its_cell_through_it() {
     require_clang();
     let dir = scratch("alias-ir");
@@ -344,7 +362,6 @@ fn an_address_is_noalias_only_where_the_body_reaches_its_cell_through_it() {
     }
 }
 
-#[test]
 fn a_returned_ref_is_never_null_and_a_re_export_is_an_alias_or_no_symbol() {
     require_clang();
     let dir = scratch("exports-ir");
@@ -373,7 +390,6 @@ fn lines_with<'a>(ir: &'a str, instruction: &str) -> Vec<&'a str> {
         .collect()
 }
 
-#[test]
 fn a_load_and_a_store_of_a_packed_field_are_at_alignment_one() {
     require_clang();
     let dir = scratch("packed-ir");
@@ -399,7 +415,6 @@ fn a_load_and_a_store_of_a_packed_field_are_at_alignment_one() {
     assert!(ir.contains("alloca [13 x i8], align 1"), "{ir}");
 }
 
-#[test]
 fn copy_bytes_is_memcpy_and_freeze_bytes_a_load_a_freeze_and_a_store() {
     require_clang();
     let dir = scratch("bytes-ir");
@@ -418,7 +433,6 @@ fn copy_bytes_is_memcpy_and_freeze_bytes_a_load_a_freeze_and_a_store() {
     assert!(load < freeze && freeze < store, "{ir}");
 }
 
-#[test]
 fn a_cell_written_through_a_copy_of_its_address_is_read_again_at_every_level() {
     require_clang();
     let clang = Clang::find().unwrap_or_else(|error| panic!("{error}"));
@@ -452,29 +466,27 @@ fn a_cell_written_through_a_copy_of_its_address_is_read_again_at_every_level() {
     }
 }
 
-#[test]
-fn dump_rir_of_every_program_is_its_snapshot() {
+/// What `lus dump rir` prints of one program is its snapshot. A program
+/// that waits may not be dumped.
+fn dump_rir_is_its_snapshot(name: String) {
     let std = std_arg();
     let examples = examples_arg();
-    let mut failures: Vec<String> = Vec::new();
-    for name in cases() {
-        let file = main_of(&name);
-        let (status, out, err) = call(&["dump", "rir", "--root", &std, "--root", &examples, &file]);
-        if status != 0 {
-            if !WAITS.iter().any(|(wait, _)| *wait == name) {
-                failures.push(format!("{name}: status {status}\n{err}"));
-            }
-            continue;
-        }
-        assert!(err.is_empty(), "{name}: {err}");
-        let path = cases_dir().join(format!("{name}.rir"));
-        // A program that has no snapshot yet gets one only when it is
-        // blessed; the others are compared.
-        if path.is_file() || std::env::var_os("LUS_BLESS").is_some() {
-            snapshot(&path, &out);
-        }
+    let file = main_of(&name);
+    let (status, out, err) = call(&["dump", "rir", "--root", &std, "--root", &examples, &file]);
+    if status != 0 {
+        assert!(
+            WAITS.iter().any(|(wait, _)| *wait == name),
+            "{name}: status {status}\n{err}"
+        );
+        return;
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    assert!(err.is_empty(), "{name}: {err}");
+    let path = cases_dir().join(format!("{name}.rir"));
+    // A program that has no snapshot yet gets one only when it is blessed;
+    // the others are compared.
+    if path.is_file() || std::env::var_os("LUS_BLESS").is_some() {
+        snapshot(&path, &out);
+    }
 }
 
 /// The programs that spawn a thread and have a path of their own where no
@@ -489,7 +501,6 @@ const WITHOUT_THREADS: &[&str] = &[
     "held_thread_state",
 ];
 
-#[test]
 fn a_program_where_no_thread_can_be_made_ends_as_it_does_with_threads() {
     // The interpreter makes no thread when its bound is 0, and gives what
     // `pthread_create` gives when the system has no room: the `.Error` of
@@ -533,7 +544,6 @@ const HELD: &[&str] = &[
     "held_variant",
 ];
 
-#[test]
 fn a_held_array_runs_in_the_interpreter_as_it_runs_built() {
     // The interpreter refuses a `memcpy` between two ranges that overlap, a
     // load from a slot whose frame is gone, and a fact that does not hold,
@@ -636,47 +646,36 @@ fn markers_of(name: &str) -> BTreeSet<Found> {
         .collect()
 }
 
-#[test]
-fn every_program_of_fail_is_refused_with_what_its_markers_say() {
-    let dir = scratch("refused");
+/// One program of `fail/` is refused with what its markers say, and what
+/// the build writes is its snapshot.
+fn is_refused_with_what_its_markers_say(name: String) {
+    let dir = scratch(&format!("refused/{name}"));
     let std = std_arg();
     let examples = examples_arg();
-    let names = fail_cases();
-    let mut failures: Vec<String> = Vec::new();
-    for name in names {
-        let expected = markers_of(&name);
-        if expected.is_empty() {
-            failures.push(format!("{name} has no marker"));
-            continue;
-        }
-        let file = fail_dir()
-            .join(&name)
-            .join("main.lus")
-            .to_string_lossy()
-            .into_owned();
-        let out = dir.join(&name);
-        let out_arg = out.to_string_lossy().into_owned();
-        let (status, stdout, err) = call(&[
-            "build", "--root", &std, "--root", &examples, "-o", &out_arg, &file,
-        ]);
-        let err = from_the_repository(&err);
-        if status != 1 || !stdout.is_empty() || out.exists() {
-            failures.push(format!(
-                "{name}: a refused build exits with 1 and writes nothing, and this one \
-                 exited with {status}\n{err}"
-            ));
-            continue;
-        }
-        let found = errors_of_text(&err);
-        if found != expected {
-            failures.push(format!(
-                "{name}: the markers expect {expected:?} and the build reported {found:?}\n{err}"
-            ));
-            continue;
-        }
-        snapshot(&fail_dir().join(format!("{name}.expected")), &err);
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    let expected = markers_of(&name);
+    assert!(!expected.is_empty(), "{name} has no marker");
+    let file = fail_dir()
+        .join(&name)
+        .join("main.lus")
+        .to_string_lossy()
+        .into_owned();
+    let out = dir.join(&name);
+    let out_arg = out.to_string_lossy().into_owned();
+    let (status, stdout, err) = call(&[
+        "build", "--root", &std, "--root", &examples, "-o", &out_arg, &file,
+    ]);
+    let err = from_the_repository(&err);
+    assert!(
+        status == 1 && stdout.is_empty() && !out.exists(),
+        "{name}: a refused build exits with 1 and writes nothing, and this one \
+         exited with {status}\n{err}"
+    );
+    let found = errors_of_text(&err);
+    assert!(
+        found == expected,
+        "{name}: the markers expect {expected:?} and the build reported {found:?}\n{err}"
+    );
+    snapshot(&fail_dir().join(format!("{name}.expected")), &err);
 }
 
 /// The modules a root holds: the stem of every `.lus` file at its top.
@@ -693,7 +692,6 @@ fn modules_of(root: &str) -> BTreeSet<String> {
         .collect()
 }
 
-#[test]
 fn the_two_roots_name_no_module_twice_and_no_module_main() {
     // A module is found in the first root that has it, so a name in both
     // would make the examples root answer for nothing, and a `main` there
@@ -706,7 +704,6 @@ fn the_two_roots_name_no_module_twice_and_no_module_main() {
     assert!(!std.contains("main") && !examples.contains("main"));
 }
 
-#[test]
 fn an_extern_of_a_file_of_the_program_named_like_one_of_the_library_is_its_own() {
     // The names the compiler knows are those of the files under the root
     // `std` (`lang.md` 2.9): `free` of the program's own `memory.lus` is a
@@ -750,7 +747,6 @@ fn body_of<'a>(ir: &'a str, function: &str) -> Vec<&'a str> {
         .collect()
 }
 
-#[test]
 fn a_call_in_tail_position_after_the_cells_of_its_frame_is_a_jump() {
     require_clang();
     let dir = scratch("held-cycle-ir");
@@ -769,4 +765,72 @@ fn a_call_in_tail_position_after_the_cells_of_its_frame_is_a_jump() {
             assert!(call.contains("musttail call"), "{function}: {call}");
         }
     }
+}
+
+/// One test for each program of the folder and each of `fail/`, named
+/// `<check>::<program>`, beside the tests of their own.
+fn main() {
+    let mut trials = vec![
+        support::plain(
+            "every_program_builds_and_runs_as_expected_with_and_without_facts",
+            every_program_builds_and_runs_as_expected_with_and_without_facts,
+        ),
+        support::plain(
+            "an_address_is_noalias_only_where_the_body_reaches_its_cell_through_it",
+            an_address_is_noalias_only_where_the_body_reaches_its_cell_through_it,
+        ),
+        support::plain(
+            "a_returned_ref_is_never_null_and_a_re_export_is_an_alias_or_no_symbol",
+            a_returned_ref_is_never_null_and_a_re_export_is_an_alias_or_no_symbol,
+        ),
+        support::plain(
+            "a_load_and_a_store_of_a_packed_field_are_at_alignment_one",
+            a_load_and_a_store_of_a_packed_field_are_at_alignment_one,
+        ),
+        support::plain(
+            "copy_bytes_is_memcpy_and_freeze_bytes_a_load_a_freeze_and_a_store",
+            copy_bytes_is_memcpy_and_freeze_bytes_a_load_a_freeze_and_a_store,
+        ),
+        support::plain(
+            "a_cell_written_through_a_copy_of_its_address_is_read_again_at_every_level",
+            a_cell_written_through_a_copy_of_its_address_is_read_again_at_every_level,
+        ),
+        support::plain(
+            "a_program_where_no_thread_can_be_made_ends_as_it_does_with_threads",
+            a_program_where_no_thread_can_be_made_ends_as_it_does_with_threads,
+        ),
+        support::plain(
+            "a_held_array_runs_in_the_interpreter_as_it_runs_built",
+            a_held_array_runs_in_the_interpreter_as_it_runs_built,
+        ),
+        support::plain(
+            "the_two_roots_name_no_module_twice_and_no_module_main",
+            the_two_roots_name_no_module_twice_and_no_module_main,
+        ),
+        support::plain(
+            "an_extern_of_a_file_of_the_program_named_like_one_of_the_library_is_its_own",
+            an_extern_of_a_file_of_the_program_named_like_one_of_the_library_is_its_own,
+        ),
+        support::plain(
+            "a_call_in_tail_position_after_the_cells_of_its_frame_is_a_jump",
+            a_call_in_tail_position_after_the_cells_of_its_frame_is_a_jump,
+        ),
+    ];
+    let named = |names: Vec<String>| names.into_iter().map(|name| (name.clone(), name)).collect();
+    trials.extend(support::each(
+        "every_program_builds_and_runs_as_expected_with_and_without_facts",
+        named(cases()),
+        builds_and_runs_as_expected_with_and_without_facts,
+    ));
+    trials.extend(support::each(
+        "dump_rir_of_every_program_is_its_snapshot",
+        named(cases()),
+        dump_rir_is_its_snapshot,
+    ));
+    trials.extend(support::each(
+        "every_program_of_fail_is_refused_with_what_its_markers_say",
+        named(fail_cases()),
+        is_refused_with_what_its_markers_say,
+    ));
+    support::run(trials)
 }

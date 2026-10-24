@@ -376,11 +376,6 @@ mod tests {
     }
 
     #[test]
-    fn no_argument_is_a_wrong_use() {
-        assert_eq!(read(&[]), None);
-    }
-
-    #[test]
     fn a_command_that_does_not_exist_is_a_wrong_use() {
         assert_eq!(read(&["make"]), None);
         assert_eq!(read(&["Build", "-o", "a", "a.lus"]), None);

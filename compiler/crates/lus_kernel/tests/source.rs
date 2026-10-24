@@ -797,6 +797,36 @@ fn an_erased_function_is_given_an_instance_that_holds_actions() {
 }
 
 #[test]
+fn an_erased_function_states_a_fact_of_a_call_through_its_parameter() {
+    // An erased function holds every binder at `0` (`lang.md` 1.2), and a
+    // call through a function value held at `0` is a term (rule 6 of 1.3),
+    // so its result type speaks of the call, and of a call given the value.
+    accepted(
+        "pub h = function (k: function (x: Nat) -> Nat) -> Nat { a = k(.Zero); a };\n\
+         pub through = function (k: function (x: Nat) -> Nat) -> Eq(k(.Zero), k(.Zero)) {\n\
+         \x20   .Refl\n\
+         };\n\
+         pub given = function (k: function (x: Nat) -> Nat) -> Eq(h(k), h(k)) { .Refl };\n",
+    );
+}
+
+#[test]
+fn one_binding_of_a_call_through_a_parameter_is_one_value() {
+    // The call is no term, so its binding names a new value (rule 6 of
+    // `lang.md` 1.3, 2.7): the name is equal to itself, and a block that
+    // binds the call gives a new value of its own.
+    accepted(
+        "pub once = function (k: function (x: Nat) -> Nat) -> Nat {\n\
+         \x20   a = k(.Zero);\n\
+         \x20   same: Eq(a, a) = .Refl;\n\
+         \x20   b = { c = k(.Zero); c };\n\
+         \x20   again: Eq(b, b) = .Refl;\n\
+         \x20   b\n\
+         };\n",
+    );
+}
+
+#[test]
 fn the_state_of_an_instance_is_the_type_it_was_given() {
     // A field of an instance computes to what the constructor was given
     // (`lang.md` 2.4).

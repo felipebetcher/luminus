@@ -61,7 +61,7 @@ fn is_action(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Resu
         let called = called_by(kernel, member)?;
         let outside = called
             .iter()
-            .any(|callee| !cycle.contains(callee) && kernel.signature.is_action(*callee));
+            .any(|callee| !cycle.contains(callee) && kernel.is_action(*callee));
         if outside
             || acts_by_type(kernel, member)?
             || binds_cell(kernel, member)?
@@ -298,7 +298,7 @@ fn computes_to_action(kernel: &mut Kernel, value: &Value) -> Result<bool, Refusa
     while let Some(at) = todo.pop() {
         let normal = whnf(kernel, &at)?;
         match normal.kind() {
-            ValueKind::Global(id, _) if kernel.signature.is_action(*id) => return Ok(true),
+            ValueKind::Global(id, _) if kernel.is_action(*id) => return Ok(true),
             ValueKind::Ctor(_, fields) | ValueKind::Tuple(fields) => {
                 todo.extend(fields.iter().cloned());
             }
@@ -444,7 +444,7 @@ pub(crate) fn is_term(
     match store.term(fun) {
         Some(Term::Ctor(_) | Term::TypeCon(_) | Term::Decided(_)) => return Ok(true),
         Some(Term::Global(id)) => {
-            if kernel.signature.is_action(id) {
+            if kernel.is_action(id) {
                 return Ok(false);
             }
         }

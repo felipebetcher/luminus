@@ -49,7 +49,6 @@ const WAITS: &[(&str, &str)] = &[];
 /// left.
 const LATER: &[&str] = &[];
 
-#[test]
 fn every_later_entry_names_a_case() {
     let names: Vec<String> = [ok_dir(), fail_dir()]
         .iter()
@@ -64,115 +63,121 @@ fn every_later_entry_names_a_case() {
     }
 }
 
-#[test]
+/// The cases of `ok/` that do not check are the ones [`WAITS_OK`] lists,
+/// in the order of the cases: the test of each case holds it to its entry.
 fn every_case_of_ok_checks() {
-    let mut did_not = Vec::new();
-    let mut failures = Vec::new();
-    for case in cases(&ok_dir()) {
-        let name = leaf(&case);
-        let (status, out, err) = check(&case, &[]);
-        // The library is read by every case, and what it still reports
-        // belongs to it and not to the case: `support::LIBRARY_STILL_REPORTS`
-        // names it, and a case checks when nothing of its own is reported.
-        let (library, own) = split(codes_of_text(&format!("{out}{err}")));
-        // A case that waits may wait for the library too.
-        if !waits(WAITS_OK, &name)
-            && let Err(message) = compare(&support::library_still_reports(), &library)
-        {
-            failures.push(format!(
-                "{name}: the library reports more or less than it did:\n{message}"
-            ));
-        }
-        if !own.is_empty() {
-            did_not.push(name.clone());
-            if !waits(WAITS_OK, &name) {
-                failures.push(format!(
-                    "{name}: a case of ok/ checks, and this run exited with \
-                     {status}\n{out}{err}"
-                ));
-            }
-            continue;
-        }
-        if !waits(WAITS_OK, &name) && !dump_holes(&case).contains("hole ") {
-            failures.push(format!("{name}: it has no hole, so it exercises nothing"));
-        }
-    }
-    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
-    let waiting: Vec<String> = WAITS_OK
-        .iter()
-        .map(|(name, _)| (*name).to_string())
-        .collect();
-    assert_eq!(
-        did_not, waiting,
+    assert!(
+        listed_in_order(WAITS_OK, &cases(&ok_dir())),
         "the cases of ok/ that do not check are not the ones this test lists"
     );
 }
 
-#[test]
-fn the_holes_of_every_case_of_ok_are_the_snapshot_beside_it() {
-    for case in cases(&ok_dir()) {
-        // A case that does not check reports an error and not the holes it was
-        // written for, so there is no list worth keeping beside it.
-        if waits(WAITS_OK, &leaf(&case)) {
-            continue;
-        }
-        snapshot(&case.with_extension("holes"), &dump_holes(&case));
-    }
-}
-
-#[test]
-fn every_hole_of_a_case_of_ok_is_decided() {
-    for case in cases(&ok_dir()) {
-        let name = leaf(&case);
-        if waits(WAITS_OK, &name) {
-            continue;
-        }
-        let text = dump_holes(&case);
-        for line in text.lines() {
-            let Some(rest) = line.strip_prefix("  ") else {
-                continue;
-            };
-            assert!(
-                !rest.starts_with("LUS"),
-                "{name} leaves a hole undecided:\n{text}"
-            );
-        }
-    }
-}
-
-#[test]
-fn every_failing_case_reports_what_its_markers_say() {
-    let mut disagreed = Vec::new();
+/// One case of `ok/` checks, has a hole, and leaves what the library
+/// reports as it was; or it waits, and does not check.
+fn checks(case: PathBuf) {
+    let name = leaf(&case);
     let mut failures = Vec::new();
-    for case in cases(&fail_dir()) {
-        let name = leaf(&case);
-        let expected = match markers_of(&case) {
-            Ok(expected) => expected,
-            Err(message) => {
-                failures.push(format!("{name}:\n{message}"));
-                continue;
-            }
-        };
-        let (status, out, err) = check(&case, &["--format", "json"]);
-        let found = match errors_of_json(&out) {
-            Ok(found) => found,
-            Err(message) => {
-                failures.push(format!("{name}: {message}"));
-                continue;
-            }
-        };
-        let (library, own) = split(found);
-        if let Err(message) = compare(&support::library_still_reports(), &library) {
+    let (status, out, err) = check(&case, &[]);
+    // The library is read by every case, and what it still reports belongs
+    // to it and not to the case: `support::LIBRARY_STILL_REPORTS` names it,
+    // and a case checks when nothing of its own is reported.
+    let (library, own) = split(codes_of_text(&format!("{out}{err}")));
+    // A case that waits may wait for the library too.
+    if !waits(WAITS_OK, &name)
+        && let Err(message) = compare(&support::library_still_reports(), &library)
+    {
+        failures.push(format!(
+            "{name}: the library reports more or less than it did:\n{message}"
+        ));
+    }
+    if !own.is_empty() {
+        if !waits(WAITS_OK, &name) {
             failures.push(format!(
-                "{name}: the library reports more or less than it did:\n{message}"
+                "{name}: a case of ok/ checks, and this run exited with \
+                 {status}\n{out}{err}"
             ));
         }
-        let agrees = compare(&expected, &own);
-        if status != 1 || agrees.is_err() {
-            disagreed.push(name.clone());
-            if waits(WAITS, &name) {
-                continue;
-            }
+    } else if waits(WAITS_OK, &name) {
+        failures.push(format!(
+            "{name}: the cases of ok/ that do not check are not the ones this test lists"
+        ));
+    } else if !dump_holes(&case).contains("hole ") {
+        failures.push(format!("{name}: it has no hole, so it exercises nothing"));
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// True when every case `table` names is one of `cases`, in their order.
+fn listed_in_order(table: &[(&str, &str)], cases: &[PathBuf]) -> bool {
+    let names: Vec<String> = cases.iter().map(|case| leaf(case)).collect();
+    let places: Vec<Option<usize>> = table
+        .iter()
+        .map(|(case, _)| names.iter().position(|name| name == case))
+        .collect();
+    places.iter().all(Option::is_some) && places.is_sorted()
+}
+
+/// What `dump holes` writes of one case of `ok/` is its snapshot. A case
+/// that does not check reports an error and not the holes it was written
+/// for, so there is no list worth keeping beside it.
+fn the_holes_are_the_snapshot_beside_it(case: PathBuf) {
+    if waits(WAITS_OK, &leaf(&case)) {
+        return;
+    }
+    snapshot(&case.with_extension("holes"), &dump_holes(&case));
+}
+
+/// Every hole of one case of `ok/` is decided.
+fn every_hole_is_decided(case: PathBuf) {
+    let name = leaf(&case);
+    if waits(WAITS_OK, &name) {
+        return;
+    }
+    let text = dump_holes(&case);
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("  ") else {
+            continue;
+        };
+        assert!(
+            !rest.starts_with("LUS"),
+            "{name} leaves a hole undecided:\n{text}"
+        );
+    }
+}
+
+/// The cases of `fail/` that disagree with their markers are the ones
+/// [`WAITS`] lists, in the order of the cases: the test of each case holds
+/// it to its entry.
+fn every_failing_case_reports_what_its_markers_say() {
+    assert!(
+        listed_in_order(WAITS, &cases(&fail_dir())),
+        "the cases of fail/ that disagree with their markers are not the ones this test lists"
+    );
+}
+
+/// One case of `fail/` exits with 1 and reports what its markers say, and
+/// what the library reports is as it was; or it waits, and disagrees.
+fn reports_what_its_markers_say(case: PathBuf) {
+    let name = leaf(&case);
+    let mut failures = Vec::new();
+    let expected = match markers_of(&case) {
+        Ok(expected) => expected,
+        Err(message) => panic!("{name}:\n{message}"),
+    };
+    let (status, out, err) = check(&case, &["--format", "json"]);
+    let found = match errors_of_json(&out) {
+        Ok(found) => found,
+        Err(message) => panic!("{name}: {message}"),
+    };
+    let (library, own) = split(found);
+    if let Err(message) = compare(&support::library_still_reports(), &library) {
+        failures.push(format!(
+            "{name}: the library reports more or less than it did:\n{message}"
+        ));
+    }
+    let agrees = compare(&expected, &own);
+    if status != 1 || agrees.is_err() {
+        if !waits(WAITS, &name) {
             if status != 1 {
                 failures.push(format!(
                     "{name}: a case with errors exits with 1, and this run exited with \
@@ -183,98 +188,91 @@ fn every_failing_case_reports_what_its_markers_say() {
                 failures.push(format!("{name}:\n{message}"));
             }
         }
+    } else if waits(WAITS, &name) {
+        failures.push(format!(
+            "{name}: the cases of fail/ that disagree with their markers are not the ones \
+             this test lists"
+        ));
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
-    let waiting: Vec<String> = WAITS.iter().map(|(name, _)| (*name).to_string()).collect();
-    assert_eq!(
-        disagreed, waiting,
-        "the cases of fail/ that disagree with their markers are not the ones this test lists"
+}
+
+/// The text one case of `fail/` writes is its snapshot. What comes out of
+/// a case that waits is not the text the case was written for, so no
+/// snapshot stands beside it.
+fn the_text_output_is_the_snapshot_beside_it(case: PathBuf) {
+    if waits(WAITS, &leaf(&case)) {
+        return;
+    }
+    let (_, out, err) = check(&case, &[]);
+    snapshot(&case.with_extension("expected"), &format!("{out}{err}"));
+}
+
+/// One case of `fail/` reports only codes about a hole.
+fn reaches_its_hole(case: PathBuf) {
+    let name = leaf(&case);
+    // A case that waits may report the very thing it waits on.
+    if waits(WAITS, &name) {
+        return;
+    }
+    // The program around the hole is right, so a code that is not about a
+    // hole is a typo in the case: the error the case is written for would
+    // never be reached. LUS2001 is about a hole too: the equation a cast
+    // of `lang.md` 3.4 owes is reported as the type mismatch the value
+    // stands at, with the equation under it. LUS6001 is the judgment of
+    // 3.3 asked of an axiom, as a `NoSize` hole asks it of a type. LUS5005
+    // is the measure of a loop or a function the checker did not find
+    // (lang.md 2.14), which a hole of `decreases _` used to ask. LUS9002
+    // is a hole that a limit of its reading kept from being decided
+    // (lang.md 3.1).
+    let (_, out, err) = check(&case, &[]);
+    let (_, own) = split(codes_of_text(&format!("{out}{err}")));
+    for (_, _, code) in own {
+        assert!(
+            code.starts_with("LUS3")
+                || code == "LUS2001"
+                || code == "LUS5005"
+                || code == "LUS6001"
+                || code == "LUS9002",
+            "{name} reports {code}, which is not about a hole:\n{out}{err}"
+        );
+    }
+}
+
+/// One case has a `main.lus`, which starts with a comment that says what
+/// its holes need.
+fn has_a_main_file_and_says_what_it_is_for(case: PathBuf) {
+    let name = leaf(&case);
+    let main = case.join("main.lus");
+    assert!(
+        main.is_file(),
+        "{name} has no main.lus, and the run reads one"
+    );
+    let text = support::read_text(&main);
+    assert!(
+        text.starts_with("//"),
+        "{name} starts with no header comment, so nothing says what its holes need"
     );
 }
 
-#[test]
-fn the_text_output_of_every_failing_case_is_the_snapshot_beside_it() {
-    for case in cases(&fail_dir()) {
-        // What comes out of a case that waits is not the text the case was
-        // written for, so no snapshot stands beside it.
-        if waits(WAITS, &leaf(&case)) {
-            continue;
-        }
-        let (_, out, err) = check(&case, &[]);
-        snapshot(&case.with_extension("expected"), &format!("{out}{err}"));
+/// A case of `ok/` has no marker.
+fn has_no_marker(case: PathBuf) {
+    let name = leaf(&case);
+    match markers_of(&case) {
+        Ok(markers) => assert!(
+            markers.is_empty(),
+            "{name} is a case of ok/ and expects an error"
+        ),
+        Err(message) => panic!("{name}:\n{message}"),
     }
 }
 
-#[test]
-fn every_failing_case_reaches_its_hole() {
-    for case in cases(&fail_dir()) {
-        let name = leaf(&case);
-        // A case that waits may report the very thing it waits on.
-        if waits(WAITS, &name) {
-            continue;
-        }
-        // The program around the hole is right, so a code that is not about a
-        // hole is a typo in the case: the error the case is written for would
-        // never be reached. LUS2001 is about a hole too: the equation a cast
-        // of `lang.md` 3.4 owes is reported as the type mismatch the value
-        // stands at, with the equation under it. LUS6001 is the judgment of
-        // 3.3 asked of an axiom, as a `NoSize` hole asks it of a type. LUS5005
-        // is the measure of a loop or a function the checker did not find
-        // (lang.md 2.14), which a hole of `decreases _` used to ask. LUS9002
-        // is a hole that a limit of its reading kept from being decided
-        // (lang.md 3.1).
-        let (_, out, err) = check(&case, &[]);
-        let (_, own) = split(codes_of_text(&format!("{out}{err}")));
-        for (_, _, code) in own {
-            assert!(
-                code.starts_with("LUS3")
-                    || code == "LUS2001"
-                    || code == "LUS5005"
-                    || code == "LUS6001"
-                    || code == "LUS9002",
-                "{name} reports {code}, which is not about a hole:\n{out}{err}"
-            );
-        }
-    }
-}
-
-#[test]
-fn every_case_has_a_main_file_and_says_what_it_is_for() {
-    for dir in [ok_dir(), fail_dir()] {
-        for case in cases(&dir) {
-            let name = leaf(&case);
-            let main = case.join("main.lus");
-            assert!(
-                main.is_file(),
-                "{name} has no main.lus, and the run reads one"
-            );
-            let text = support::read_text(&main);
-            assert!(
-                text.starts_with("//"),
-                "{name} starts with no header comment, so nothing says what its holes need"
-            );
-        }
-    }
-}
-
-#[test]
-fn a_case_of_ok_has_no_marker_and_a_case_of_fail_has_one() {
-    for case in cases(&ok_dir()) {
-        let name = leaf(&case);
-        match markers_of(&case) {
-            Ok(markers) => assert!(
-                markers.is_empty(),
-                "{name} is a case of ok/ and expects an error"
-            ),
-            Err(message) => panic!("{name}:\n{message}"),
-        }
-    }
-    for case in cases(&fail_dir()) {
-        let name = leaf(&case);
-        match markers_of(&case) {
-            Ok(markers) => assert!(!markers.is_empty(), "{name} has no marker"),
-            Err(message) => panic!("{name}:\n{message}"),
-        }
+/// A case of `fail/` has a marker.
+fn has_a_marker(case: PathBuf) {
+    let name = leaf(&case);
+    match markers_of(&case) {
+        Ok(markers) => assert!(!markers.is_empty(), "{name} has no marker"),
+        Err(message) => panic!("{name}:\n{message}"),
     }
 }
 
@@ -282,7 +280,6 @@ fn a_case_of_ok_has_no_marker_and_a_case_of_fail_has_one() {
 /// section 8 lists and which this suite owes a failing case each.
 const CODES: &[&str] = &["LUS3001", "LUS3002", "LUS3003", "LUS5005", "LUS6001"];
 
-#[test]
 fn every_code_of_a_hole_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases(&fail_dir()) {
@@ -298,7 +295,6 @@ fn every_code_of_a_hole_has_a_failing_case() {
     }
 }
 
-#[test]
 fn a_case_is_run_the_same_way_twice() {
     let case = ok_dir().join("two_measures_under_wf_lex");
     assert_eq!(check(&case, &[]), check(&case, &[]));
@@ -508,4 +504,83 @@ fn compare(expected: &[Found], found: &[Found]) -> Result<(), String> {
         );
     }
     Err(message)
+}
+
+/// The cases of a directory, each under the name of its folder, after the
+/// directory it is in.
+fn named(dir: &Path) -> Vec<(String, PathBuf)> {
+    let side = leaf(dir);
+    cases(dir)
+        .into_iter()
+        .map(|case| (format!("{side}/{}", leaf(&case)), case))
+        .collect()
+}
+
+/// One test for each case, named `<check>::<ok or fail>/<case>`, beside the
+/// tests of their own.
+fn main() {
+    let mut trials = vec![
+        support::plain("every_case_of_ok_checks", every_case_of_ok_checks),
+        support::plain(
+            "every_failing_case_reports_what_its_markers_say",
+            every_failing_case_reports_what_its_markers_say,
+        ),
+        support::plain(
+            "every_later_entry_names_a_case",
+            every_later_entry_names_a_case,
+        ),
+        support::plain(
+            "every_code_of_a_hole_has_a_failing_case",
+            every_code_of_a_hole_has_a_failing_case,
+        ),
+        support::plain(
+            "a_case_is_run_the_same_way_twice",
+            a_case_is_run_the_same_way_twice,
+        ),
+    ];
+    let (ok, fail) = (|| named(&ok_dir()), || named(&fail_dir()));
+    trials.extend(support::each("every_case_of_ok_checks", ok(), checks));
+    trials.extend(support::each(
+        "the_holes_of_every_case_of_ok_are_the_snapshot_beside_it",
+        ok(),
+        the_holes_are_the_snapshot_beside_it,
+    ));
+    trials.extend(support::each(
+        "every_hole_of_a_case_of_ok_is_decided",
+        ok(),
+        every_hole_is_decided,
+    ));
+    trials.extend(support::each(
+        "every_failing_case_reports_what_its_markers_say",
+        fail(),
+        reports_what_its_markers_say,
+    ));
+    trials.extend(support::each(
+        "the_text_output_of_every_failing_case_is_the_snapshot_beside_it",
+        fail(),
+        the_text_output_is_the_snapshot_beside_it,
+    ));
+    trials.extend(support::each(
+        "every_failing_case_reaches_its_hole",
+        fail(),
+        reaches_its_hole,
+    ));
+    let mut both = ok();
+    both.extend(fail());
+    trials.extend(support::each(
+        "every_case_has_a_main_file_and_says_what_it_is_for",
+        both,
+        has_a_main_file_and_says_what_it_is_for,
+    ));
+    trials.extend(support::each(
+        "a_case_of_ok_has_no_marker_and_a_case_of_fail_has_one",
+        ok(),
+        has_no_marker,
+    ));
+    trials.extend(support::each(
+        "a_case_of_ok_has_no_marker_and_a_case_of_fail_has_one",
+        fail(),
+        has_a_marker,
+    ));
+    support::run(trials)
 }

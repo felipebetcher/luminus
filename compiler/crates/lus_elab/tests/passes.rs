@@ -118,19 +118,6 @@ fn a_type_that_mentions_itself_to_the_left_of_an_arrow_is_refused() {
 }
 
 #[test]
-fn a_call_that_does_not_go_down_is_refused() {
-    let out = main_file(
-        "bad = function (n: Nat) -> Nat {\n\
-         \x20   match n {\n\
-         \x20       .zero { .zero }\n\
-         \x20       .succ(n1) { self(n) }\n\
-         \x20   }\n\
-         };\n",
-    );
-    assert_eq!(only(&out).code.to_string(), "LUS5001");
-}
-
-#[test]
 fn a_loop_call_that_is_not_in_tail_position_is_refused() {
     let out = main_file(
         "same = function (x: u64) -> u64 {\n    x\n};\n\

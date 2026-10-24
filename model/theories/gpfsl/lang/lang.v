@@ -28,9 +28,9 @@ Open Scope loc_scope.
 Open Scope Z_scope.
 
 (** The number of an address. The blocks are placed at numbers by a function
-    fixed once. A number counts cells: a cell of this machine is one word, so
-    every address is aligned. [place b] is the number of the cell of block [b]
-    at offset 0. *)
+    fixed once. A number counts bytes: a cell of this machine is a byte, and
+    an allocation is made at the alignment it names. [place b] is the number
+    of the cell of block [b] at offset 0. *)
 Definition place (b : location.block) : Z := Z.pos b.
 Definition addr (l : loc) : Z := place l.1 + l.2.
 (* The address of the block of [l] whose number is [a]. *)
