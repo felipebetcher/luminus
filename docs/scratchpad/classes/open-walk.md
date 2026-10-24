@@ -116,6 +116,7 @@ Commits are on `classes-atkt1t-6ga50z` and, unless marked, on the trunk.
   comments of `size.rs`), to backend (one module path). §3.6 and §5 on
   LUS6011 hold; §5's count, 120 rows and 20 retired, holds. §3.3 has no
   claim that the value in hand or LUS2038 contradicts.
+  Data fixed its eight in 00966992 (read here).
 - **Paths into `docs/scratchpad/classes/`** outside it: none. `CLAUDE.md`
   names `docs/scratchpad/<round>/` in general, which stays.
 - **The close candidate** waits for #389's word that the last fix is in.
