@@ -330,3 +330,17 @@ fn branches_that_leave_a_local_with_two_types_are_refused() {
     ));
     assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
 }
+
+/// The same with a token in scope: the branch after `else` is an end of the
+/// block and a branch of the binding's `match`, which is one `match`, so it
+/// leaves the block's tuple once (`lang.md` 2.6, 2.7).
+#[test]
+fn a_block_with_a_binding_with_exits_writes_an_outer_local_beside_a_token() {
+    accepted(
+        "pub Mark = tracked type { Mark };\n\
+         pub f = function (a: u64, b: u64, c: Option(u64), mark: Mark) -> (got: u64, mark: Mark) {\n    \
+         x: u64 = a;\n    \
+         { .Some(value = v) = c else { .None { mut x = b ^ 2; } }; mut x = v ^ 3; };\n    \
+         (got = x)\n};\n",
+    );
+}

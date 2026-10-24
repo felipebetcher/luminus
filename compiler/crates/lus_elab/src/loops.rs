@@ -1300,12 +1300,26 @@ fn never_returns(ctx: &Ctx, value: TermId) -> bool {
 /// The loops with hidden states the expression leaves, innermost first: each
 /// loop in tail position of the one outside it. A call of a loop's name
 /// leaves only the loops inside that one.
+///
+/// The branches of one `match` meet once: where an end of a block is also
+/// the body of a branch after `else` in it, the frame of that branch and the
+/// frame of the block are paths of one `match` (`lang.md` 2.7), and the end
+/// leaves it once, by the innermost.
 fn leaf_frames(ctx: &mut Ctx, expr: ExprId, callee: Option<Lvl>) -> Vec<ExitFrame> {
+    let mut met: Vec<usize> = Vec::new();
     ctx.exit_frames()
         .iter()
         .rev()
         .take_while(|frame| frame.leaves.contains(&expr))
         .take_while(|frame| callee.is_none_or(|level| frame.self_level > level))
+        .filter(|frame| match frame.meet {
+            Some(at) if met.contains(&at) => false,
+            Some(at) => {
+                met.push(at);
+                true
+            }
+            None => true,
+        })
         .cloned()
         .collect()
 }
