@@ -351,6 +351,9 @@ pub struct Kernel<'a> {
     /// orders of the atomic instructions are judged at each instance they
     /// reach (`lang.md` 2.15, 4.10).
     pub(crate) key_calls: BTreeMap<GlobalId, Vec<order::KeyCall>>,
+    /// The globals typing ran over in this run, whose calls with keys are
+    /// in `key_calls`.
+    pub(crate) typed: BTreeSet<GlobalId>,
     /// The values that calls that are no term gave, in the global being
     /// checked, each with the type a binding gave it: each is a value the
     /// program has in hand (`lang.md` 2.10).
@@ -449,6 +452,7 @@ impl<'a> Kernel<'a> {
             code_bindings: BTreeSet::new(),
             calls_through_once: BTreeSet::new(),
             key_calls: BTreeMap::new(),
+            typed: BTreeSet::new(),
             given: BTreeMap::new(),
             loop_bodies: BTreeMap::new(),
             declared_types: Vec::new(),

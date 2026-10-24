@@ -13,7 +13,8 @@
 //! instance, read with the keys at those values. Keys stand on definitions
 //! at the top level only, so the instances are those of globals. Typing
 //! records each call of a global with keys, where it runs, with the values
-//! of its keys ([`KeyCall`]); a call whose keys rest on no key of its
+//! of its keys ([`KeyCall`]), and a global the run was not given is typed
+//! when a walk first reaches it. A call whose keys rest on no key of its
 //! global is the root of a walk through the instances it reaches, each
 //! instance read once. What is refused is the root, at its call. An erased
 //! position runs nothing and chooses nothing, so a call there is not read.
@@ -135,7 +136,7 @@ impl Instances {
             .push((keys.to_vec(), true));
         let levels = key_levels(kernel, callee)?;
         let map: BTreeMap<Lvl, Value> = levels.into_iter().zip(keys.iter().cloned()).collect();
-        let calls = kernel.key_calls.get(&callee).cloned().unwrap_or_default();
+        let calls = calls_of(kernel, callee)?;
         for call in calls {
             let mut given = Vec::with_capacity(call.keys.len());
             for key in &call.keys {
@@ -182,6 +183,21 @@ impl Instances {
         }
         Ok(())
     }
+}
+
+/// The calls with keys that typing met in the body of the global `id`. A
+/// global the run was not given is typed here, the first time a walk reaches
+/// it: the orders of an instance are judged wherever its definition stands,
+/// so they do not hang on which definitions one run checks. Its refusal, if
+/// it has one, names it.
+fn calls_of(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<KeyCall>, Refusal> {
+    if !kernel.typed.contains(&id) {
+        let global = kernel.global;
+        let typed = crate::typing::check_global(kernel, id);
+        kernel.global = global;
+        typed?;
+    }
+    Ok(kernel.key_calls.get(&id).cloned().unwrap_or_default())
 }
 
 /// True when two lists of closed keys are the same values.
