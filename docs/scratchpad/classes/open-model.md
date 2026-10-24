@@ -276,6 +276,25 @@ this container from apt.llvm.org, so the backend tests run here
   loop of `binary_search` is 10 instructions to C's 11 on arm64, 11 to 12
   on x86-64, one load each, no call, no trap. Blessed with `LUS_BLESS=1`:
   the four goldens come out byte for byte the same, so they stand.
+- **The mutex with tickets** (loops 1d4439b0, 6d4947b9; read for #389 and
+  #397): no defect in `std/mutex.lus`. A ghost token inside the `At` of an
+  `.Atomic` content is sound: ghost ownership is objective. `issued(total)`
+  is a valid algebra (validity admits a frame, so it closes downward), and
+  every `.Held` state needs a ticket whoever does the exchange. Remark,
+  not a defect: `Lt(0, tickets)` is not needed for soundness.
+- **Found here, mine: an `Own` of ghost state had no code.** A content of
+  an invariant that holds an `Own` of any algebra (the mutex's tickets,
+  `arc.lus`, `slots.lus`) was not covered by the model of `invariant.lus`:
+  `tokens.v` had only `TCount`/`THandle`, the model's own count of `arc`.
+  Closed: `pieces.v`, one camera for the pieces of every algebra over `M`
+  (equal where the pieces join to the same value at each algebra, valid
+  where they are of one algebra and join to a valid value), in `memG` at the
+  erased values; `std/ghost.v` restated on it (same statements, no
+  `algebraΣ` per program); `TOwn L γ a` in `tokens.v` (`own_code`, objective).
+  `atomics/mutex.v` restated with tickets: `shared_store_held` gives the old
+  content to the holder of the `Turn`; `mutex_cancel` takes every ticket and
+  gives the flag at 0 with the data (`tickets_too_many`); the client ends the
+  mutex with no lock. Full build; 612 of 612 `Print Assumptions` closed.
 - **"Reported, not confirmed" again on trunk 41ce3211:** the 24 tests
   that pin the list above pass (nextest, `lus_elab`, `lus_kernel`), the
   `holes/ok` cases pass in T2, `lus check --root case=.` prints the
