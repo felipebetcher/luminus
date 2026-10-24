@@ -725,27 +725,78 @@ back. A `Part` is data of `memory.lus`, and its literal is a value of it.
 
 ### 4.2 Tokens
 
-A token is a value held `tracked`: a local, named or not, or a field of a
-local that holds a record, at any depth. The types of tokens are
-declarations of the library, `Access`, `Shell`, `Alloc`, `Device`,
-`Stake`, `Seen`, `Mask`, `RootMask`, `Above`, `Opened` and the rest, and
-the `Frame` of a cell. The checker knows them by name in the signature
-(`Builtins`).
+A token is a value held `tracked` (`lang.md` 4.6): a local, named or not,
+or a field of a local that holds a record, at any depth. The types of
+tokens are declarations of the library: `Access`, `Alloc`, `Shell`,
+`Frozen` and `Above` of `memory.lus`, `Device` of `device.lus`, `Seen` of
+`atomic.lus`, `Mask`, `RootMask`, `Opened` and `Stake` of `invariant.lus`,
+`Host` of `effects.lus`, and the rest. The frame mark of a cell is the
+core form `Frame`. The checker reads them by the ids the library table
+gives (`lus_core::library`, `Builtins`).
 
-The tokens in scope are a set (`lus_elab::tokens::scope`). It keeps where
-each one that was used went, so a token is never offered twice, and an
-error says where the one that is asked went (LUS4018). A binder declared
-`tracked` that a call leaves out is a request: exactly one token in the
-set answers it, or the error says why (LUS4020). The search never guesses
-and never goes back. Where a request needs a token cut, mended, split by
-part or joined, `moves` writes that move in front of the statement, as a
-call of `memory.lus` or `device.lus` or as a form above, and the statement
-is elaborated again under it. An `Access` and a `Device` take the same
-moves: by field, by range and by cell, and a field of a cell of an array
-is reached by a cut to the cell, then by field. `facts` states a fact of tokens the same way. So the core
-holds every move, and the passes and the kernel count the uses of a token
-as they count any variable (`lus_core::check::usage`, `lus_kernel::marks`).
-Nothing of the search is trusted.
+**The tokens in scope** (`lus_elab::tokens`). A token is found as a path,
+a local and the fields after it; a record is its fields, read 16 deep. The
+context records each use of a token, where it stands and what took it
+(`TokenUse`, `By`), so the search offers no token twice and an error says
+where the one asked went (LUS4018). A read, a write, a move of the checker
+and a fact it states take a token and give it back at its address, so such
+a use is not where the token went; the calls that do are a list of library
+names (`memory::GIVES_BACK`). What one walk of the scope found is kept for the next request
+(`tokens/scope.rs`) and read again only where a solution was taken back,
+the definitions in force changed, or the type held an unknown.
+
+**A request.** A binder declared `tracked` that a call, a constructor or a
+tuple leaves out is a `Request`: its type, with the arguments the call
+fixes and the unknowns it leaves. A candidate answers where each fixed
+argument is its own: by conversion, by a proof of 3.2 for a `Nat` or an
+`Int`, and by the address for an address, which then adds a cast. Requests
+are asked where their call ends, the ones that one candidate answers
+first; one whose type waits on an unknown is asked again at the end of its
+statement, the last time (LUS2002 there). Exactly one candidate answers, or
+it is LUS4020; the search never guesses and never goes back, and the order
+of the tokens in scope decides nothing. Where no candidate answers and the
+type leaves one constructor visible here, or is a tuple type, the request
+is built: each `tracked` field is a request of its own, eight builds deep
+at most (LUS9006). A constructor that is not visible is LUS4022. Where a
+token in scope holds what is asked inside a type of one constructor, it is
+taken apart in front of the statement, as a pattern would.
+
+**Moves.** Where the tokens in scope hold what a request asks but not as
+one token, the search answers with a move (`lus_elab::moves`, `Move`): the
+statement is undone, the move is written in front of it, and the statement
+is elaborated again under it. By part, an `Access`, an `Alloc`, a `Stake`,
+a `Device` and a `Seen` are split where too little is held and joined where
+two parts answer (`split_part`, `join_part` and the like). By place, an
+`Access` and a `Device` are cut and mended by field, as the forms `Cut` and
+`Mend` (section 4.1), and by range and by cell, as `cut`, `mend`,
+`as_cell` and `as_array` of `memory.lus` and their `device.lus` twins; an
+access also moves between a cell and its bytes (`as_bytes`, `as_value`)
+and is read through a `Frozen` (`thaw`). An address is one path
+(`lus_elab::address`): a root and its steps, a field, a cell, a range and
+the bytes of a cell, read as written or through the equation in scope that
+`index` or `slice` left. `memory::pieces` walks that path outwards once,
+and at each level takes the token held there, or cuts by the next step,
+so a field of a cell of an array, or a cell of an array of arrays, is
+reached step by step. Two addresses are apart where their paths part.
+A statement writes at most 64 moves, and a mend of an array nests at most
+64 deep (LUS9002, section 6). `lus_elab::facts` states the facts of tokens
+the same way, in front of the statement: for each access in scope with no
+fact yet, `placed`, `bounded` or `below_frozen`, a call that takes the
+access and gives it back with the fact; and for two tokens a request asks
+of, `apart`, `agree` or `apart_ranges`.
+
+**Through a `match` and a loop** (`lus_elab::meets`). A `match`, and so an
+`else`, is walked once to find what its first branch that falls through
+leaves; each other branch has to leave the same tokens, and the `match`
+gives a tuple of its value and those tokens. A branch that leaves fewer or
+more, or a loop whose turns differ from the state it was given, is LUS4023;
+contents that differ by branch become one token whose content is open. A
+loop takes the unused tokens its body uses as states of its own, asked at
+each `self`; at an exit the tokens leave as at a branch.
+
+So the core holds every move as a term, and the passes and the kernel count
+the uses of a token as they count any variable (`lus_core::check::usage`,
+`lus_kernel::marks`). Nothing of the search is trusted.
 
 `main` holds three kinds of token that no name of the program reaches: the
 `RootMask` of the first thread, the access to each cell of static memory,
