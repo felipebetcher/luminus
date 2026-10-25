@@ -18,7 +18,7 @@ use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::TypeConId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
-use crate::ids::{TelescopeId, TermId};
+use crate::ids::{Ix, TelescopeId, TermId};
 use crate::integer::{IntegerType, Operation, Width, literal_of};
 use crate::library::Known;
 use crate::meta::MetaStore;
@@ -641,6 +641,22 @@ fn list_value(
 
 /// Every term of a list, in order, as one shared run of values.
 fn eval_list(cx: &Cx, env: &Env, terms: &[TermId], depth: u32) -> Result<Args, CoreError> {
+    // Arguments that are the whole run of a block of the environment, in
+    // order, are that run: a call that passes on what it was given shares it.
+    let var = |term: &TermId| match cx.store.term(*term) {
+        Some(Term::Var(ix)) => Some(ix.0),
+        _ => None,
+    };
+    if let [first, rest @ ..] = terms
+        && !rest.is_empty()
+        && let Some(outer) = var(first)
+        && (1u32..)
+            .zip(rest)
+            .all(|(at, term)| var(term).is_some_and(|ix| ix.checked_add(at) == Some(outer)))
+        && let Some(run) = env.run_at(Ix(outer), terms.len())
+    {
+        return Ok(run);
+    }
     // A short list goes into its run straight from the stack: a `Vec` would
     // be allocated and copied into the run, which most calls do not need.
     let one = |term: TermId| eval_at(cx, env, term, depth);
@@ -2203,9 +2219,17 @@ fn at(values: &[Value], place: usize) -> Result<Value, CoreError> {
     values.get(place).cloned().ok_or(CoreError::Malformed)
 }
 
-/// Two runs of values, one after the other.
-fn joined(first: &[Value], second: &[Value]) -> Args {
-    first.iter().chain(second).cloned().collect()
+/// Two runs of values, one after the other. When one is empty the other is
+/// the answer and is shared, not copied: a constructor or a type former is
+/// evaluated with no argument and then applied to all of them.
+fn joined(first: &Args, second: &Args) -> Args {
+    if first.is_empty() {
+        return Rc::clone(second);
+    }
+    if second.is_empty() {
+        return Rc::clone(first);
+    }
+    first.iter().chain(second.iter()).cloned().collect()
 }
 
 /// What a `match` does when its scrutinee arrives. A scrutinee that is stuck

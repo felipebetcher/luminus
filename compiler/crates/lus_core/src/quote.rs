@@ -25,7 +25,7 @@ use crate::eval::open_telescope;
 use crate::eval::{Cx, Unfolding, apply_spine, close_body, eval_at, force_at, force_at_with};
 use crate::ids::{FixId, Ix, LetId, Lvl, MatchId, Origin, TelescopeId, TermId};
 use crate::library::Known;
-use crate::term::{Binder, BranchData, FixData, Form, LetData, MatchData, Term};
+use crate::term::{Binder, BranchData, FixData, Form, LetData, MatchData, Range, Term};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine};
 use crate::value::{UnfoldHead, Value};
 
@@ -130,8 +130,7 @@ pub fn quote_at(
             // so a tuple keeps the type it was written with.
             let ty = ty.get(cx, rec)?;
             let ty = quote_at(cx, depth, &ty, mode, next)?;
-            let fields = quote_list(cx, depth, fields, mode, next)?;
-            let range = cx.store_mut().add_terms(&fields);
+            let range = quote_terms(cx, depth, fields, mode, next)?;
             Ok(add(cx, Term::Tuple(ty, range)))
         }
         Value::TypeCon(id, args) => {
@@ -177,8 +176,7 @@ fn quote_form(
         FormValue::Cut(access) => Form::Cut(quote_at(cx, depth, access, mode, rec)?),
         FormValue::Mend(content, parts) => {
             let content = quote_at(cx, depth, content, mode, rec)?;
-            let parts = quote_list(cx, depth, parts, mode, rec)?;
-            Form::Mend(content, cx.store_mut().add_terms(&parts))
+            Form::Mend(content, quote_terms(cx, depth, parts, mode, rec)?)
         }
         FormValue::Bytes(id) => Form::Bytes(*id),
         FormValue::Frozen(id) => Form::Frozen(*id),
@@ -345,6 +343,26 @@ fn quote_list(
     Ok(terms)
 }
 
+/// Every value of a list, in order, added to the store as one list. A short
+/// list is quoted on the stack, with no vector of its own.
+fn quote_terms(
+    cx: &mut Cx,
+    depth: Lvl,
+    values: &[Value],
+    mode: QuoteMode,
+    rec: u32,
+) -> Result<Range<TermId>, CoreError> {
+    let mut few = [TermId::new(0); 8];
+    let Some(terms) = few.get_mut(..values.len()) else {
+        let terms = quote_list(cx, depth, values, mode, rec)?;
+        return Ok(cx.store_mut().add_terms(&terms));
+    };
+    for (term, value) in terms.iter_mut().zip(values) {
+        *term = quote_at(cx, depth, value, mode, rec)?;
+    }
+    Ok(cx.store_mut().add_terms(terms))
+}
+
 /// A head applied to what it holds, or the head alone when it holds nothing.
 fn quote_call(
     cx: &mut Cx,
@@ -357,8 +375,7 @@ fn quote_call(
     if args.is_empty() {
         return Ok(base);
     }
-    let args = quote_list(cx, depth, args, mode, rec)?;
-    let range = cx.store_mut().add_terms(&args);
+    let range = quote_terms(cx, depth, args, mode, rec)?;
     Ok(add(cx, Term::App(base, range)))
 }
 
@@ -375,8 +392,7 @@ fn quote_spine(
     for elim in spine {
         current = match elim {
             Elim::App(args) => {
-                let args = quote_list(cx, depth, args, mode, rec)?;
-                let range = cx.store_mut().add_terms(&args);
+                let range = quote_terms(cx, depth, args, mode, rec)?;
                 add(cx, Term::App(current, range))
             }
             Elim::Proj(field, name) => add(cx, Term::Proj(current, *field, *name)),

@@ -622,6 +622,16 @@ impl Env {
         self.cons(Held::Many(Rc::clone(values)))
     }
 
+    /// The shared run of `len` values whose outermost is at index `first`,
+    /// when one block of the environment is exactly those values.
+    pub(crate) fn run_at(&self, first: Ix, len: usize) -> Option<Args> {
+        let (node, back) = self.slot(first)?;
+        match &node.held {
+            Held::Many(run) if run.len() == len && back as usize + 1 == len => Some(Rc::clone(run)),
+            _ => None,
+        }
+    }
+
     /// What the variable at this index stands for, or `None` when the index
     /// reaches past the environment.
     pub fn lookup(&self, ix: Ix) -> Option<&Value> {

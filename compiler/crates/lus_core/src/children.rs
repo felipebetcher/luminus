@@ -54,10 +54,107 @@ pub fn children(
     store: &TermStore,
     signature: &Signature,
     node: Term,
-) -> Result<Vec<Child>, CoreError> {
-    let mut out = Vec::new();
-    push_children(store, signature, node, &mut out)?;
+) -> Result<Children, CoreError> {
+    let mut out = Children::default();
+    each_child(store, signature, node, &mut |child| out.push(child))?;
     Ok(out)
+}
+
+/// How many children a node keeps in place before it needs an allocation.
+/// Most nodes hold fewer, and a walk asks for them at every node.
+const IN_PLACE: usize = 8;
+
+/// The children of one node, in the order [`children`] gives them. They are
+/// read as a slice.
+#[derive(Clone, Debug)]
+pub struct Children {
+    /// The first ones, while there are no more than [`IN_PLACE`].
+    few: [Child; IN_PLACE],
+    /// How many of `few` are children.
+    len: usize,
+    /// All of them, once there are more than [`IN_PLACE`].
+    more: Vec<Child>,
+}
+
+impl Children {
+    fn push(&mut self, child: Child) {
+        if !self.more.is_empty() {
+            self.more.push(child);
+        } else if let Some(slot) = self.few.get_mut(self.len) {
+            *slot = child;
+            self.len = self.len.saturating_add(1);
+        } else {
+            self.more = self.few.to_vec();
+            self.more.push(child);
+        }
+    }
+}
+
+impl Default for Children {
+    fn default() -> Children {
+        Children {
+            few: [Child::here(TermId::new(0)); IN_PLACE],
+            len: 0,
+            more: Vec::new(),
+        }
+    }
+}
+
+impl std::ops::Deref for Children {
+    type Target = [Child];
+
+    fn deref(&self) -> &[Child] {
+        match self.more.is_empty() {
+            true => self.few.get(..self.len).unwrap_or_default(),
+            false => &self.more,
+        }
+    }
+}
+
+impl std::ops::DerefMut for Children {
+    fn deref_mut(&mut self) -> &mut [Child] {
+        match self.more.is_empty() {
+            true => self.few.get_mut(..self.len).unwrap_or_default(),
+            false => &mut self.more,
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a Children {
+    type Item = &'a Child;
+    type IntoIter = std::slice::Iter<'a, Child>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl IntoIterator for Children {
+    type Item = Child;
+    type IntoIter = ChildrenIter;
+
+    fn into_iter(self) -> ChildrenIter {
+        ChildrenIter {
+            children: self,
+            at: 0,
+        }
+    }
+}
+
+/// The children of one node, taken by value.
+pub struct ChildrenIter {
+    children: Children,
+    at: usize,
+}
+
+impl Iterator for ChildrenIter {
+    type Item = Child;
+
+    fn next(&mut self) -> Option<Child> {
+        let child = self.children.get(self.at).copied();
+        self.at = self.at.saturating_add(1);
+        child
+    }
 }
 
 /// The same, added to the end of `out`, for a walk that keeps one list.
@@ -154,18 +251,23 @@ pub fn map_children(
     node: Term,
     map: &mut dyn FnMut(&mut Cx, Child) -> Result<TermId, CoreError>,
 ) -> Result<Option<Term>, CoreError> {
-    let held = children(cx.store(), cx.signature(), node)?;
+    let mut held = children(cx.store(), cx.signature(), node)?;
     let mut changed = false;
-    let mut made = Vec::with_capacity(held.len());
-    for child in held {
+    // Each child is replaced in place by what `map` made of it.
+    for at in 0..held.len() {
+        let Some(child) = held.get(at).copied() else {
+            break;
+        };
         let term = map(cx, child)?;
         changed |= term != child.term;
-        made.push(term);
+        if let Some(slot) = held.get_mut(at) {
+            slot.term = term;
+        }
     }
     if !changed {
         return Ok(None);
     }
-    let mut parts = made.into_iter();
+    let mut parts = held.iter().map(|child| child.term);
     let rebuilt = with_children(cx.store_mut(), node, &mut parts)?;
     // A node holds as many terms after as before.
     if parts.next().is_some() {
