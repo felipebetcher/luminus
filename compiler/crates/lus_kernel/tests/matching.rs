@@ -1299,3 +1299,51 @@ fn the_work_of_a_run_of_statements_grows_with_their_number() {
         "twice the statements took {long} after {short}"
     );
 }
+
+/// `function (n: Nat, k: Nat) -> Nat { match n { zero => k, succ(p) => p } }`
+/// with the type of each hypothesis `Eq(T, n, .C(fields))` written as
+/// `written`, a closed term.
+fn hypothesis_written_as(written: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let n = fx.many("n", nat);
+    let k = fx.many("k", nat);
+    let ty = fx.b.pi(&[n, k], nat);
+    // `zero` under [n, k], `succ` under [n, k, p].
+    let k_in_zero = fx.var(0);
+    let p = fx.var(0);
+    let scrutinee = fx.var(1);
+    let matched = fx.b.match_on(
+        scrutinee,
+        fx.nat,
+        nat,
+        &[(fx.zero, k_in_zero), (fx.succ, p)],
+    );
+    let stated = written(&mut fx);
+    let matched = fx.with_eq(matched, stated);
+    let value = fx.b.lam(&[n, k], matched);
+    let global = fx.define("f", ty, value, true);
+    (fx, global)
+}
+
+#[test]
+fn the_type_of_a_hypothesis_is_read_by_its_value() {
+    // `(function (x: Nat) -> Type { Nat })(Type)` is no well typed term,
+    // and its value is `Nat`: the `Eq` the branch owes (`lang.md` 2.6).
+    let (fx, global) = hypothesis_written_as(|fx| {
+        let nat = fx.nat_ty();
+        let x = fx.many("x", nat);
+        let constant = fx.nat_ty();
+        let function = fx.b.lam(&[x], constant);
+        let sort = fx.sort();
+        fx.b.app(function, &[sort])
+    });
+    accepted(&fx, global);
+}
+
+#[test]
+fn a_hypothesis_of_another_type_is_refused() {
+    let (fx, global) = hypothesis_written_as(|fx| fx.sort());
+    let found = verdict(&fx, global).map_err(|refusal| refusal.why);
+    assert_eq!(found, Err(Why::Mismatch));
+}

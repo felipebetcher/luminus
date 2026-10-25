@@ -427,7 +427,8 @@ fn ctor_branch(
 }
 
 /// One hypothesis a branch owes: `Eq(ty, left, right)`. An index equation
-/// leaves the type out; its sides decide it, since the hypothesis is typed.
+/// leaves the type out; its sides decide it, since such a hypothesis is
+/// typed.
 struct Owed {
     ty: Option<Value>,
     left: Value,
@@ -441,9 +442,12 @@ struct Owed {
 /// the scrutinee, so a binding it names is the value the binding had there;
 /// the levels of the two contexts are the same. In the body it is read as
 /// every type there is, under what the branch defines, so a binding the
-/// branch refines is its constructor in it too. A hypothesis of another
-/// type is `Why::Mismatch` at its type; one too many or too few is
-/// `Why::Malformed` at `at`.
+/// branch refines is its constructor in it too. A hypothesis that owes
+/// `Eq(e, .C(fields))` has `e` typed as written and the rest read by its
+/// value: the type of `e` and `.C` at the fields were found with the
+/// `match`. An index equation states a type no part of the `match` gives,
+/// so it is typed whole. A hypothesis of another type is `Why::Mismatch` at
+/// its type; one too many or too few is `Why::Malformed` at `at`.
 fn hypotheses(
     kernel: &mut Kernel,
     scope: &Context,
@@ -470,7 +474,16 @@ fn hypotheses(
     let mut inner = cx.clone();
     let mut read = scope.clone();
     for (binder, owed) in list.iter().zip(owed) {
-        typing::is_type(kernel, &read.erased(), binder.ty)?;
+        // The side the scrutinee stands on is typed as written: a call that
+        // is no term evaluates to a call as a term does, and only its typing
+        // refuses it in a type (rule 6 of `lang.md` 1.3). The rest is read
+        // by its value, which converts with what the `match` typed.
+        match (&owed.ty, scrutinee_side(kernel, binder.ty, eq)) {
+            (Some(expected), Some(side)) => typing::check(kernel, &read.erased(), side, expected)?,
+            _ => {
+                typing::is_type(kernel, &read.erased(), binder.ty)?;
+            }
+        }
         let ty = eval(kernel, read.env(), binder.ty)?;
         let normal = whnf(kernel, &ty)?;
         let depth = read.depth();
@@ -503,6 +516,19 @@ fn hypotheses(
         });
     }
     Ok(inner)
+}
+
+/// The term `e` of a hypothesis written `Eq(T, e, c)`, or `None` when the
+/// hypothesis is written as anything else.
+fn scrutinee_side(kernel: &Kernel, hypothesis: TermId, eq: TypeConId) -> Option<TermId> {
+    let store = kernel.store;
+    let Some(Term::App(head, args)) = store.term(hypothesis) else {
+        return None;
+    };
+    match (store.term(head), store.terms(args)) {
+        (Some(Term::TypeCon(id)), &[_, side, _]) if id == eq => Some(side),
+        _ => None,
+    }
 }
 
 /// The proofs a branch taken on a constructor gives its hypotheses, under
