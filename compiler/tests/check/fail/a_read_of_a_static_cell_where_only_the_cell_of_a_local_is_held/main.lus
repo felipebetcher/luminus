@@ -1,0 +1,15 @@
+// The cell of a local lives in the frame, and a cell of static memory is no
+// frame, so the two are apart with nothing to prove (lang.md 3.2). `peek`
+// holds the access to the cell of `x` and none to `counter`: the read of
+// `counter` finds no access, and is not stopped at not knowing whether
+// `x.ref` is `counter`.
+
+memory = std.memory;
+
+pub counter = memory.static(value = 0, T = u64);
+
+pub peek = function () -> u64 {
+    x: u64 = 1;
+    at = x.ref;
+    counter.deref + x   //~ ERROR LUS4018
+};

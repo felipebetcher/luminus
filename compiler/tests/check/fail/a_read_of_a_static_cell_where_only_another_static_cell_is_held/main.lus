@@ -1,0 +1,14 @@
+// Two cells of static memory are apart with no token asked (lang.md 3.2,
+// 4.2). `peek` holds the access to `other` and none to `counter`: the read
+// of `counter` finds no access, and is not stopped at not knowing whether
+// `other` is `counter`.
+
+(Access) = std.memory;
+memory = std.memory;
+
+pub counter = memory.static(value = 0, T = u64);
+pub other = memory.static(value = 1, T = u64);
+
+pub peek = function (value: 0 u64, read: Access(other, value)) -> (got: u64, read) {
+    (got = counter.deref, read)   //~ ERROR LUS4018
+};

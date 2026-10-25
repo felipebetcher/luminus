@@ -3622,8 +3622,8 @@ fn names_constant_address(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
     };
     ctx.cx().signature().global(global)?.body?;
     let value = ctx.eval(term).ok()?;
-    match static_root(ctx, &value) {
-        Ok(Some((false, constant))) => Some(constant),
+    match placed(ctx, &value) {
+        Ok(Some(Placed::Constant(constant))) => Some(constant),
         _ => None,
     }
 }
@@ -4460,12 +4460,8 @@ pub fn same_address(
     let Some(eq) = builtins.type_con(Known::PreludeEq) else {
         return Ok(Same::Apart);
     };
-    // Two cells of static memory are apart, and so are addresses inside
-    // two of them (`lang.md` 3.2). A constant is in read-only data, which
-    // is no cell of static memory.
-    if let (Some(one), Some(other)) = (static_root(ctx, asked)?, static_root(ctx, held)?)
-        && one != other
-        && (one.0 || other.0)
+    if let (Some(one), Some(other)) = (placed(ctx, asked)?, placed(ctx, held)?)
+        && one.apart(other)
     {
         return Ok(Same::Apart);
     }
@@ -4565,19 +4561,54 @@ fn counterexample(
     })
 }
 
-/// What an address is inside of, when it is inside static memory: a cell
-/// of static memory, which is `true`, or a constant, with its definition.
-fn static_root(ctx: &mut Ctx, at: &Value) -> Elab<Option<(bool, GlobalId)>> {
+/// What an address is inside of, read off its form, where that tells it
+/// apart from others (`lang.md` 3.2).
+#[derive(Clone, Copy)]
+enum Placed {
+    /// A cell of static memory, by its definition.
+    Static(GlobalId),
+    /// A constant, in read-only static data, by its definition.
+    Constant(GlobalId),
+    /// The cell of a local with an address, in the frame.
+    Frame,
+}
+
+impl Placed {
+    /// Whether no address is inside both. Two cells of static memory are
+    /// two symbols. A constant is in read-only data, which is no cell of
+    /// static memory, and two constants with equal values may share an
+    /// address (`lang.md` 2.15). The cell of a local lives in the frame,
+    /// and static data is no frame; two cells of locals are not told apart
+    /// here.
+    fn apart(self, other: Placed) -> bool {
+        match (self, other) {
+            (Placed::Static(one), Placed::Static(other)) => one != other,
+            (Placed::Constant(_), Placed::Constant(_)) | (Placed::Frame, Placed::Frame) => false,
+            _ => true,
+        }
+    }
+}
+
+/// What an address is inside of: a cell of static memory, a constant, or
+/// the cell of a local with an address. `None` for any other root, a
+/// declared value among them, which only the linker places.
+fn placed(ctx: &mut Ctx, at: &Value) -> Elab<Option<Placed>> {
     let builtins = *ctx.cx().signature().builtins();
     let mut at = ctx.force(at)?;
     for _ in 0..crate::path::MAX_PATH {
         let outer = match &at {
             Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
                 let cell = ctx.cx().signature().static_cell(*id).is_some();
-                return Ok(cell.then_some((true, *id)));
+                return Ok(cell.then_some(Placed::Static(*id)));
+            }
+            // `x.ref`, the address of what the cell of a local gave.
+            Value::Rigid(Head::Var(level), spine)
+                if matches!(spine.as_slice(), [Elim::Proj(CELL_AT, _)]) =>
+            {
+                return Ok(gave_a_cell(ctx, *level)?.then_some(Placed::Frame));
             }
             Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
-                FormValue::ConstantRef(id) => return Ok(Some((false, *id))),
+                FormValue::ConstantRef(id) => return Ok(Some(Placed::Constant(*id))),
                 FormValue::Field(base, ..) => base.clone(),
                 _ => return Ok(None),
             },
@@ -4601,6 +4632,26 @@ fn static_root(ctx: &mut Ctx, at: &Value) -> Elab<Option<(bool, GlobalId)>> {
         at = ctx.force(&outer)?;
     }
     Ok(None)
+}
+
+/// Whether the local at that level is what the cell of a local gave: its
+/// type holds a frame mark, which only a cell gives (`lang.md` 2.10).
+fn gave_a_cell(ctx: &Ctx, level: Lvl) -> Elab<bool> {
+    let Some(local) = ctx.local_at(level) else {
+        return Ok(false);
+    };
+    let Value::TupleTy(fields, _) = ctx.force(&local.ty)? else {
+        return Ok(false);
+    };
+    let store = ctx.cx().store();
+    let frame = store
+        .telescope(fields.telescope)
+        .and_then(|binders| binders.get(CELL_FRAME as usize))
+        .and_then(|binder| match store.term(binder.ty) {
+            Some(Term::Form(form)) => store.form(form),
+            _ => None,
+        });
+    Ok(matches!(frame, Some(Form::Frame(_))))
 }
 
 /// The innermost arguments at which two values differ: both are one name of
