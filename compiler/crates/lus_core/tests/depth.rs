@@ -37,14 +37,23 @@ fn reached(cx: &mut Cx, types: &[TermId], ty: TermId) -> Vec<Reach> {
     ))
 }
 
-/// The library a test needs: `Nat`, `depth`, a thread, `Mask`, `Invariant`
-/// and a token. It gives the terms of `Mask(thread, bound)` at a bound, of
-/// `Invariant(P)` at a content, and of the token.
+/// The library a test needs: `Nat`, `depth`, a thread, `Bound` with `.At`,
+/// `Mask`, `Invariant` and a token. It gives the terms of `Mask(thread,
+/// bound)` at a bound, of `Invariant(P)` at a content, and of the token.
 struct Library {
     mask: TermId,
     invariant: TermId,
     thread: TermId,
     token: TermId,
+    at: TermId,
+}
+
+impl Library {
+    /// `Mask(thread, .At(level))`.
+    fn mask_at(&self, b: &mut Builder, level: TermId) -> TermId {
+        let bound = b.app(self.at, &[level]);
+        b.app(self.mask, &[self.thread, bound])
+    }
 }
 
 fn library(b: &mut Builder) -> Library {
@@ -60,8 +69,12 @@ fn library(b: &mut Builder) -> Library {
     let thread_ty = b.global(thread_ty);
     let thread = b.declare("first", thread_ty);
     let thread = b.global(thread);
+    let bound_ty = b.declare_type("Bound", &[], &[]);
+    let level = b.erased("level", nat);
+    let at = b.declare_ctor(bound_ty, "At", &[level], &[]);
+    let bound_ty = b.type_con(bound_ty);
     let who = b.erased("thread", thread_ty);
-    let bound = b.erased("bound", nat);
+    let bound = b.erased("bound", bound_ty);
     let tracked = b.sort_of(SortClass::Tracked);
     let mask_ty = b.pi(&[who, bound], tracked);
     let mask = b.declare("Mask", mask_ty);
@@ -75,12 +88,14 @@ fn library(b: &mut Builder) -> Library {
     let builtins = b.signature.builtins_mut();
     builtins.set(Known::PreludeDepth, Found::Global(depth));
     builtins.set(Known::InvariantMask, Found::Global(mask));
+    builtins.set(Known::InvariantBoundCtorAt, Found::Ctor(at));
     builtins.set(Known::InvariantInvariant, Found::Global(invariant));
     Library {
         mask: b.global(mask),
         invariant: b.global(invariant),
         thread,
         token: b.global(token),
+        at: b.ctor(at),
     }
 }
 
@@ -89,7 +104,7 @@ fn a_mask_reaches_its_bound_and_a_token_nothing() {
     let mut b = Builder::new();
     let lib = library(&mut b);
     let two = b.nat_lit(2);
-    let mask = b.app(lib.mask, &[lib.thread, two]);
+    let mask = lib.mask_at(&mut b, two);
     let mut cx = b.take_cx();
     let found = reached(&mut cx, &[], mask);
     assert_eq!(found.len(), 1);
@@ -102,7 +117,7 @@ fn a_tuple_type_reaches_what_its_fields_reach() {
     let mut b = Builder::new();
     let lib = library(&mut b);
     let two = b.nat_lit(2);
-    let mask = b.app(lib.mask, &[lib.thread, two]);
+    let mask = lib.mask_at(&mut b, two);
     let first = b.binder(Mark::Many, "token", lib.token);
     let second = b.binder(Mark::Many, "mask", mask);
     let both = b.tuple_ty(&[first, second]);
@@ -119,7 +134,7 @@ fn the_fact_of_an_invariant_reaches_nothing() {
     let mut b = Builder::new();
     let lib = library(&mut b);
     let two = b.nat_lit(2);
-    let mask = b.app(lib.mask, &[lib.thread, two]);
+    let mask = lib.mask_at(&mut b, two);
     let fact = b.app(lib.invariant, &[mask]);
     let mut cx = b.take_cx();
     assert!(reached(&mut cx, &[], fact).is_empty());
@@ -142,7 +157,7 @@ fn a_tracked_function_type_reaches_what_its_binders_reach() {
     let mut b = Builder::new();
     let lib = library(&mut b);
     let two = b.nat_lit(2);
-    let mask = b.app(lib.mask, &[lib.thread, two]);
+    let mask = lib.mask_at(&mut b, two);
     let taken = b.binder(Mark::Many, "mask", mask);
     let kept = b.tracked_pi(&[taken], lib.token);
     let mut cx = b.take_cx();
