@@ -28,7 +28,7 @@ use std::rc::Rc;
 
 use lus_core::check::nosize::is_fact_of;
 use lus_core::check::typing::{Locals, field_type, type_of};
-use lus_core::children::children;
+use lus_core::children::{Child, children, map_children};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval, force, project};
@@ -39,7 +39,7 @@ use lus_core::library::Known;
 use lus_core::objective::{Objective, objective};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::strict::decided_reads;
-use lus_core::term::{Binder, Form, Range, Term, Written};
+use lus_core::term::{Binder, Form, Term, Written};
 use lus_core::value::{Env, Value};
 use lus_core::zonk::zonk;
 
@@ -961,7 +961,7 @@ impl Rewrite<'_> {
             return Ok(None);
         };
         let origin = run.cx.store().origin(term).unwrap_or(Origin::CHECKER);
-        let made = match node {
+        match node {
             Term::Var(ix) => {
                 if ix.0 < under {
                     return Ok(Some(term));
@@ -979,9 +979,10 @@ impl Rewrite<'_> {
                 if moved < i64::from(under) {
                     return Ok(None);
                 }
-                Term::Var(Ix(u32::try_from(moved).unwrap_or(u32::MAX)))
+                let moved = Term::Var(Ix(u32::try_from(moved).unwrap_or(u32::MAX)));
+                Ok(Some(run.add(moved, origin)))
             }
-            Term::Proj(base, field, name) => {
+            Term::Proj(..) => {
                 if swap && let Some((level, fields)) = path_of(run.cx, term, under, self.depth) {
                     for len in (0..=fields.len()).rev() {
                         let prefix = Path {
@@ -999,228 +1000,71 @@ impl Rewrite<'_> {
                         }
                     }
                 }
-                let Some(base) = self.term(run, base, under, swap)? else {
-                    return Ok(None);
-                };
-                Term::Proj(base, field, name)
+                self.children(run, term, node, under, swap)
             }
-            Term::App(fun, args) => {
-                match run.cx.store().term(fun) {
-                    Some(Term::Decided(_)) => {
-                        // A hole taken stands for the whole application; any
-                        // other reads nothing taken, and only moves.
-                        if swap && let Some(k) = self.index.get(&Atom::Hole(term, under)) {
-                            return Ok(self.atom(run, *k, under));
-                        }
-                        let Some(args) = self.terms(run, args, under, false)? else {
-                            return Ok(None);
-                        };
-                        Term::App(fun, args)
-                    }
-                    Some(Term::Meta(_)) => {
-                        // So for an unknown: what its solution names is not
-                        // known yet, so it is taken whole or not at all.
-                        if swap && let Some(k) = self.index.get(&Atom::Meta(term, under)) {
-                            return Ok(self.atom(run, *k, under));
-                        }
-                        let Some(args) = self.terms(run, args, under, false)? else {
-                            return Ok(None);
-                        };
-                        Term::App(fun, args)
-                    }
-                    _ => {
-                        let Some(fun) = self.term(run, fun, under, swap)? else {
-                            return Ok(None);
-                        };
-                        let Some(args) = self.terms(run, args, under, swap)? else {
-                            return Ok(None);
-                        };
-                        Term::App(fun, args)
-                    }
+            // A hole taken stands for the whole application, and so does an
+            // unknown: what its solution names is not known yet, so it is
+            // taken whole or not at all. Its arguments read nothing taken, and
+            // only move.
+            Term::App(fun, _) => {
+                let atom = match run.cx.store().term(fun) {
+                    Some(Term::Decided(_)) => Atom::Hole(term, under),
+                    Some(Term::Meta(_)) => Atom::Meta(term, under),
+                    _ => return self.children(run, term, node, under, swap),
+                };
+                if swap && let Some(k) = self.index.get(&atom) {
+                    return Ok(self.atom(run, *k, under));
                 }
+                self.children(run, term, node, under, false)
             }
-            Term::Global(_)
-            | Term::TypeCon(_)
-            | Term::Ctor(_)
-            | Term::Sort(..)
-            | Term::Nat(_)
-            | Term::Integer(..)
-            | Term::Str(_)
-            | Term::Meta(_)
-            | Term::Decided(_) => return Ok(Some(term)),
-            Term::Pi(telescope, result, class) => {
-                let Some((telescope, inside)) = self.telescope(run, telescope, under, swap)? else {
-                    return Ok(None);
-                };
-                let Some(result) = self.term(run, result, inside, swap)? else {
-                    return Ok(None);
-                };
-                Term::Pi(telescope, result, class)
+            // A node that binds what follows it is not taken apart, nor the
+            // cell of a local, which stands only as the value of a binding.
+            Term::Let(_) | Term::Match(_) | Term::Fix(_) => Ok(None),
+            Term::Form(id) if matches!(run.cx.store().form(id), None | Some(Form::Cell(_))) => {
+                Ok(None)
             }
-            Term::Lam(telescope, body) => {
-                let Some((telescope, inside)) = self.telescope(run, telescope, under, swap)? else {
-                    return Ok(None);
-                };
-                let Some(body) = self.term(run, body, inside, swap)? else {
-                    return Ok(None);
-                };
-                Term::Lam(telescope, body)
-            }
-            Term::TupleTy(telescope, class) => {
-                let Some((telescope, _)) = self.telescope(run, telescope, under, swap)? else {
-                    return Ok(None);
-                };
-                Term::TupleTy(telescope, class)
-            }
-            Term::Tuple(ty, fields) => {
-                let Some(ty) = self.term(run, ty, under, swap)? else {
-                    return Ok(None);
-                };
-                let Some(fields) = self.terms(run, fields, under, swap)? else {
-                    return Ok(None);
-                };
-                Term::Tuple(ty, fields)
-            }
-            Term::Array(item, length) => {
-                let Some(item) = self.term(run, item, under, swap)? else {
-                    return Ok(None);
-                };
-                let Some(length) = self.term(run, length, under, swap)? else {
-                    return Ok(None);
-                };
-                Term::Array(item, length)
-            }
-            Term::List(ty, items) => {
-                let Some(ty) = self.term(run, ty, under, swap)? else {
-                    return Ok(None);
-                };
-                let Some(items) = self.terms(run, items, under, swap)? else {
-                    return Ok(None);
-                };
-                Term::List(ty, items)
-            }
-            Term::Repeat(ty, item, length) => {
-                let mut made = [ty, item, length];
-                for part in &mut made {
-                    let Some(moved) = self.term(run, *part, under, swap)? else {
-                        return Ok(None);
-                    };
-                    *part = moved;
-                }
-                let [ty, item, length] = made;
-                Term::Repeat(ty, item, length)
-            }
-            Term::Const(ty, value) => {
-                let Some(ty) = self.term(run, ty, under, swap)? else {
-                    return Ok(None);
-                };
-                let Some(value) = self.term(run, value, under, swap)? else {
-                    return Ok(None);
-                };
-                Term::Const(ty, value)
-            }
-            Term::Form(id) => {
-                let Some(form) = run.cx.store().form(id) else {
-                    return Ok(None);
-                };
-                let Some(form) = self.form(run, form, under, swap)? else {
-                    return Ok(None);
-                };
-                let id = run.cx.store_mut().add_form(form);
-                Term::Form(id)
-            }
-            Term::Let(_) | Term::Match(_) | Term::Fix(_) => return Ok(None),
-        };
-        Ok(Some(run.add(made, origin)))
-    }
-
-    /// A form of the core moved. The cell of a local stands only as the
-    /// value of a binding, which this does not take apart.
-    fn form(&self, run: &mut Run<'_>, form: Form, under: u32, swap: bool) -> Core<Option<Form>> {
-        let one = |run: &mut Run<'_>, term: TermId| self.term(run, term, under, swap);
-        Ok(match form {
-            Form::Cell(_) => None,
-            Form::Frame(at) => one(run, at)?.map(Form::Frame),
-            Form::Field(at, field, name) => one(run, at)?.map(|at| Form::Field(at, field, name)),
-            Form::Cut(access) => one(run, access)?.map(Form::Cut),
-            Form::ValueRef(ty, value) => match (one(run, ty)?, one(run, value)?) {
-                (Some(ty), Some(value)) => Some(Form::ValueRef(ty, value)),
-                _ => None,
-            },
-            Form::ValueFrozen(ty, value) => match (one(run, ty)?, one(run, value)?) {
-                (Some(ty), Some(value)) => Some(Form::ValueFrozen(ty, value)),
-                _ => None,
-            },
-            Form::End(frame, access) => match (one(run, frame)?, one(run, access)?) {
-                (Some(frame), Some(access)) => Some(Form::End(frame, access)),
-                _ => None,
-            },
-            Form::Sized(list, proof) => match (one(run, list)?, one(run, proof)?) {
-                (Some(list), Some(proof)) => Some(Form::Sized(list, proof)),
-                _ => None,
-            },
-            Form::Mend(content, parts) => {
-                let Some(content) = one(run, content)? else {
-                    return Ok(None);
-                };
-                self.terms(run, parts, under, swap)?
-                    .map(|parts| Form::Mend(content, parts))
-            }
-            Form::Bytes(_) | Form::Frozen(_) | Form::ConstantRef(_) | Form::ConstantFrozen(_) => {
-                Some(form)
-            }
-        })
-    }
-
-    /// Each term of a list moved.
-    fn terms(
-        &self,
-        run: &mut Run<'_>,
-        terms: Range<TermId>,
-        under: u32,
-        swap: bool,
-    ) -> Core<Option<Range<TermId>>> {
-        let list = run.cx.store().terms(terms).to_vec();
-        let mut made = Vec::with_capacity(list.len());
-        for term in list {
-            let Some(moved) = self.term(run, term, under, swap)? else {
-                return Ok(None);
-            };
-            made.push(moved);
+            _ => self.children(run, term, node, under, swap),
         }
-        Ok(Some(run.cx.store_mut().add_terms(&made)))
     }
 
-    /// A telescope moved, each binder under the ones before it, with the
-    /// count of binders past the scope after it.
-    fn telescope(
+    /// `term`, whose node is `node`, with each term it holds moved, each
+    /// under the binders it stands under past the node.
+    fn children(
         &self,
         run: &mut Run<'_>,
-        telescope: TelescopeId,
+        term: TermId,
+        node: Term,
         under: u32,
         swap: bool,
-    ) -> Core<Option<(TelescopeId, u32)>> {
-        let Some(list) = run.cx.store().telescope(telescope).map(<[Binder]>::to_vec) else {
+    ) -> Core<Option<TermId>> {
+        let mut stuck = false;
+        let mut one = |cx: &mut Cx, child: Child| {
+            if stuck {
+                return Ok(child.term);
+            }
+            let mut run = Run {
+                cx,
+                levels: &mut *run.levels,
+                scope: run.scope,
+            };
+            let inside = under.saturating_add(child.binders);
+            match self.term(&mut run, child.term, inside, swap)? {
+                Some(moved) => Ok(moved),
+                None => {
+                    stuck = true;
+                    Ok(child.term)
+                }
+            }
+        };
+        let made = map_children(run.cx, node, &mut one)?;
+        if stuck {
             return Ok(None);
-        };
-        let mut made = Vec::with_capacity(list.len());
-        let mut inside = under;
-        for binder in list {
-            let Some(ty) = self.term(run, binder.ty, inside, swap)? else {
-                return Ok(None);
-            };
-            let default = match binder.default {
-                Some(default) => match self.term(run, default, inside, swap)? {
-                    Some(moved) => Some(moved),
-                    None => return Ok(None),
-                },
-                None => None,
-            };
-            made.push(binder.with_ty(ty).with_default(default));
-            inside = inside.saturating_add(1);
         }
-        let telescope = run.cx.store_mut().add_telescope(&made);
-        Ok(Some((telescope, inside)))
+        let origin = run.cx.store().origin(term).unwrap_or(Origin::CHECKER);
+        Ok(Some(match made {
+            Some(made) => run.add(made, origin),
+            None => term,
+        }))
     }
 }
 

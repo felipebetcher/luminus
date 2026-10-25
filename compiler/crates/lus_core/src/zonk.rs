@@ -24,15 +24,13 @@
 //! later in the same definition, and the checks that follow read the stored
 //! terms.
 
-use crate::children::{self, children};
+use crate::children::{Child, children, map_children};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
-use crate::ids::{CtorId, DecidedId, FixId, Lvl, MatchId, MetaId, TelescopeId, TermId, TypeConId};
+use crate::ids::{CtorId, DecidedId, FixId, Lvl, MetaId, TelescopeId, TermId, TypeConId};
 use crate::quote::{QuoteMode, quote_at};
-use crate::term::{
-    Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Range, Term,
-};
+use crate::term::{Binder, DecidedData, Form, Range, Term};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 /// A copy of `term`, which stands under `depth` variables, with every solved
@@ -58,166 +56,12 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
         | Term::Nat(_)
         | Term::Integer(..)
         | Term::Str(_) => Ok(term),
-        Term::Meta(meta) => {
-            if cx.metas().is_solved(meta) {
-                solution_of(cx, depth, term, rec)
-            } else {
-                Ok(term)
-            }
+        Term::Meta(meta) if cx.metas().is_solved(meta) => solution_of(cx, depth, term, rec),
+        // The solution is applied to the arguments by evaluating the call
+        // itself, so a solved meta at the head takes the whole node.
+        Term::App(fun, _) if matches!(cx.store().term(fun), Some(Term::Meta(meta)) if cx.metas().is_solved(meta)) => {
+            solution_of(cx, depth, term, rec)
         }
-        Term::App(fun, args) => {
-            let head = cx.store().term(fun).ok_or(CoreError::BadId)?;
-            // The solution is applied to the arguments by evaluating the call
-            // itself, so a solved meta at the head takes the whole node.
-            if let Term::Meta(meta) = head
-                && cx.metas().is_solved(meta)
-            {
-                return solution_of(cx, depth, term, rec);
-            }
-            let zonked_fun = zonk_at(cx, depth, fun, next)?;
-            let zonked_args = zonk_terms_at(cx, depth, args, next)?;
-            if zonked_fun == fun && zonked_args == args {
-                return Ok(term);
-            }
-            add_like(cx, term, Term::App(zonked_fun, zonked_args))
-        }
-        Term::Pi(telescope, result, class) => {
-            let zonked = zonk_telescope_at(cx, depth, telescope, next)?;
-            let under = under_telescope(cx, depth, telescope);
-            let zonked_result = zonk_at(cx, under, result, next)?;
-            if zonked == telescope && zonked_result == result {
-                return Ok(term);
-            }
-            add_like(cx, term, Term::Pi(zonked, zonked_result, class))
-        }
-        Term::Lam(telescope, body) => {
-            let zonked = zonk_telescope_at(cx, depth, telescope, next)?;
-            let under = under_telescope(cx, depth, telescope);
-            let zonked_body = zonk_at(cx, under, body, next)?;
-            if zonked == telescope && zonked_body == body {
-                return Ok(term);
-            }
-            add_like(cx, term, Term::Lam(zonked, zonked_body))
-        }
-        Term::Let(id) => {
-            let data = cx.store().let_data(id).ok_or(CoreError::BadId)?;
-            let ty = zonk_at(cx, depth, data.ty, next)?;
-            let value = zonk_at(cx, depth, data.value, next)?;
-            // The rest of the block stands under the binding.
-            let body = zonk_at(cx, one_more(depth), data.body, next)?;
-            if ty == data.ty && value == data.value && body == data.body {
-                return Ok(term);
-            }
-            let made = cx.store_mut().add_let(LetData {
-                ty,
-                value,
-                body,
-                ..data
-            });
-            add_like(cx, term, Term::Let(made))
-        }
-        // A tuple type is its telescope: nothing stands under all of it.
-        Term::TupleTy(telescope, class) => {
-            let zonked = zonk_telescope_at(cx, depth, telescope, next)?;
-            if zonked == telescope {
-                return Ok(term);
-            }
-            add_like(cx, term, Term::TupleTy(zonked, class))
-        }
-        Term::Tuple(ty, fields) => {
-            let zonked_ty = zonk_at(cx, depth, ty, next)?;
-            let zonked_fields = zonk_terms_at(cx, depth, fields, next)?;
-            if zonked_ty == ty && zonked_fields == fields {
-                return Ok(term);
-            }
-            add_like(cx, term, Term::Tuple(zonked_ty, zonked_fields))
-        }
-        Term::Proj(base, field, name) => {
-            let zonked = zonk_at(cx, depth, base, next)?;
-            if zonked == base {
-                return Ok(term);
-            }
-            add_like(cx, term, Term::Proj(zonked, field, name))
-        }
-        Term::Array(elem, len) => {
-            let zonked_elem = zonk_at(cx, depth, elem, next)?;
-            let zonked_len = zonk_at(cx, depth, len, next)?;
-            if zonked_elem == elem && zonked_len == len {
-                return Ok(term);
-            }
-            add_like(cx, term, Term::Array(zonked_elem, zonked_len))
-        }
-        Term::List(elem, items) => {
-            let zonked_elem = zonk_at(cx, depth, elem, next)?;
-            let zonked_items = zonk_terms_at(cx, depth, items, next)?;
-            if zonked_elem == elem && zonked_items == items {
-                return Ok(term);
-            }
-            add_like(cx, term, Term::List(zonked_elem, zonked_items))
-        }
-        Term::Repeat(elem, item, count) => {
-            let zonked_elem = zonk_at(cx, depth, elem, next)?;
-            let zonked_item = zonk_at(cx, depth, item, next)?;
-            let zonked_count = zonk_at(cx, depth, count, next)?;
-            if zonked_elem == elem && zonked_item == item && zonked_count == count {
-                return Ok(term);
-            }
-            add_like(
-                cx,
-                term,
-                Term::Repeat(zonked_elem, zonked_item, zonked_count),
-            )
-        }
-        Term::Const(written, value) => {
-            let zonked_written = zonk_at(cx, depth, written, next)?;
-            let zonked_value = zonk_at(cx, depth, value, next)?;
-            if zonked_written == written && zonked_value == value {
-                return Ok(term);
-            }
-            add_like(cx, term, Term::Const(zonked_written, zonked_value))
-        }
-        Term::Form(id) => {
-            let form = cx.store().form(id).ok_or(CoreError::BadId)?;
-            let zonked = match form {
-                Form::Bytes(_)
-                | Form::Frozen(_)
-                | Form::ConstantRef(_)
-                | Form::ConstantFrozen(_) => form,
-                Form::Cell(ty) => Form::Cell(zonk_at(cx, depth, ty, next)?),
-                Form::Frame(at) => Form::Frame(zonk_at(cx, depth, at, next)?),
-                Form::End(frame, access) => Form::End(
-                    zonk_at(cx, depth, frame, next)?,
-                    zonk_at(cx, depth, access, next)?,
-                ),
-                Form::Field(at, field, name) => {
-                    Form::Field(zonk_at(cx, depth, at, next)?, field, name)
-                }
-                Form::Cut(access) => Form::Cut(zonk_at(cx, depth, access, next)?),
-                Form::ValueRef(ty, value) => Form::ValueRef(
-                    zonk_at(cx, depth, ty, next)?,
-                    zonk_at(cx, depth, value, next)?,
-                ),
-                Form::ValueFrozen(ty, value) => Form::ValueFrozen(
-                    zonk_at(cx, depth, ty, next)?,
-                    zonk_at(cx, depth, value, next)?,
-                ),
-                Form::Sized(list, proof) => Form::Sized(
-                    zonk_at(cx, depth, list, next)?,
-                    zonk_at(cx, depth, proof, next)?,
-                ),
-                Form::Mend(content, parts) => Form::Mend(
-                    zonk_at(cx, depth, content, next)?,
-                    zonk_terms_at(cx, depth, parts, next)?,
-                ),
-            };
-            if zonked == form {
-                return Ok(term);
-            }
-            let made = cx.store_mut().add_form(zonked);
-            add_like(cx, term, Term::Form(made))
-        }
-        Term::Match(id) => zonk_match(cx, depth, term, id, next),
-        Term::Fix(id) => zonk_fix(cx, depth, term, id, next),
         // The goal of a decided hole is closed, so it is zonked under no
         // binder whatever depth the hole itself stands at.
         Term::Decided(id) => {
@@ -234,6 +78,16 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
                 return Ok(term);
             }
             add_like(cx, term, Term::Decided(made))
+        }
+        _ => {
+            let mut one = |cx: &mut Cx, child: Child| {
+                let under = Lvl(depth.0.saturating_add(child.binders));
+                zonk_at(cx, under, child.term, next)
+            };
+            match map_children(cx, node, &mut one)? {
+                Some(made) => add_like(cx, term, made),
+                None => Ok(term),
+            }
         }
     }
 }
@@ -426,89 +280,6 @@ fn zonk_ctor(cx: &mut Cx, id: CtorId, under_params: Lvl) -> Result<(), CoreError
 /// what says whether a definition still has a hole (LUS2002).
 pub fn has_unsolved_meta(cx: &Cx, term: TermId) -> Option<MetaId> {
     unsolved_in_term(cx, term, 0)
-}
-
-// ---- the nodes that carry their parts aside --------------------------------
-
-/// A `match`: the scrutinee where the match stands, the motive under one
-/// binder, each branch under the fields it binds, the catch-all under none.
-fn zonk_match(
-    cx: &mut Cx,
-    depth: Lvl,
-    term: TermId,
-    id: MatchId,
-    rec: u32,
-) -> Result<TermId, CoreError> {
-    let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
-    let scrutinee = zonk_at(cx, depth, data.scrutinee, rec)?;
-    let motive = zonk_at(cx, one_more(depth), data.motive, rec)?;
-    let written: Vec<BranchData> = cx.store().branches(data.branches).to_vec();
-    let mut branches = Vec::with_capacity(written.len());
-    let mut branches_changed = false;
-    for branch in &written {
-        let fields = children::branch_fields(cx.store(), cx.signature(), branch)?;
-        // The hypotheses stand under the fields, and the body under both.
-        let under_fields = Lvl(depth.0.saturating_add(fields));
-        let hypotheses = zonk_telescope_at(cx, under_fields, branch.hypotheses, rec)?;
-        let under = under_telescope(cx, under_fields, branch.hypotheses);
-        let body = zonk_at(cx, under, branch.body, rec)?;
-        branches_changed |= body != branch.body || hypotheses != branch.hypotheses;
-        branches.push(BranchData {
-            hypotheses,
-            body,
-            ..*branch
-        });
-    }
-    let default = match data.default {
-        Some(body) => Some(zonk_at(cx, depth, body, rec)?),
-        None => None,
-    };
-    if !branches_changed
-        && scrutinee == data.scrutinee
-        && motive == data.motive
-        && default == data.default
-    {
-        return Ok(term);
-    }
-    let range = if branches_changed {
-        cx.store_mut().add_branches(&branches)
-    } else {
-        data.branches
-    };
-    let made = cx.store_mut().add_match(MatchData {
-        scrutinee,
-        motive,
-        branches: range,
-        default,
-        ..data
-    });
-    add_like(cx, term, Term::Match(made))
-}
-
-/// A local function: its telescope and its result are not under the function,
-/// its body is, after the binders.
-fn zonk_fix(
-    cx: &mut Cx,
-    depth: Lvl,
-    term: TermId,
-    id: FixId,
-    rec: u32,
-) -> Result<TermId, CoreError> {
-    let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
-    let telescope = zonk_telescope_at(cx, depth, data.telescope, rec)?;
-    let under = under_telescope(cx, depth, data.telescope);
-    let result = zonk_at(cx, under, data.result, rec)?;
-    let body = zonk_at(cx, one_more(under), data.body, rec)?;
-    if telescope == data.telescope && result == data.result && body == data.body {
-        return Ok(term);
-    }
-    let made = cx.store_mut().add_fix(FixData {
-        telescope,
-        result,
-        body,
-        ..data
-    });
-    add_like(cx, term, Term::Fix(made))
 }
 
 /// The depth under every binder of a telescope. A telescope the store does not
