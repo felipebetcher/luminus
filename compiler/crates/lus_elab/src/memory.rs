@@ -5371,7 +5371,7 @@ pub fn pieces(
         if let Some(token) = frozen_among(ctx, frozen, locals, &asked, request.origin)? {
             return stop(crate::moves::Kind::Thaw { frozen: token });
         }
-        let fields: Vec<crate::tokens::Unspent> = crate::tokens::every_value(ctx)?
+        let fields: Vec<crate::tokens::Unspent> = crate::tokens::every_value(ctx, frozen)?
             .into_iter()
             .filter(|value| {
                 !value.steps.is_empty()

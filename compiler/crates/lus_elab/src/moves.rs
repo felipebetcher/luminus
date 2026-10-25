@@ -5302,7 +5302,7 @@ pub fn bytes_held(ctx: &mut Ctx, cell: &Value, at: &Value) -> Elab<bool> {
     if let Some(raw) = bytes_under(ctx, at)? {
         roots.push(inside(ctx, &raw)?.root);
     }
-    for token in crate::tokens::unspent(ctx)? {
+    for token in crate::tokens::unspent_of(ctx, access)? {
         let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
             continue;
         };

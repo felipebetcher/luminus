@@ -150,6 +150,9 @@ pub(super) enum Wanted {
     /// The tokens that no use covers and whose type former may be this
     /// one, or any former for `None`.
     Unused(Option<Former>),
+    /// Every value whose type former may be this one, used or not, with no
+    /// use noted: where a fact of that former may stand.
+    Of(Former),
 }
 
 /// The local definitions in force, by the level each defines.
@@ -199,6 +202,13 @@ impl Uses {
         Uses { by_root }
     }
 
+    /// No use: a read that does not ask which uses cover a token.
+    fn none() -> Uses {
+        Uses {
+            by_root: BTreeMap::new(),
+        }
+    }
+
     /// The oldest use that covers a candidate.
     fn of<'c>(&self, ctx: &'c Ctx, candidate: &Candidate) -> Option<&'c TokenUse> {
         let noted = ctx.token_uses();
@@ -232,7 +242,10 @@ pub(super) fn read(
         false => ctx.body_first(),
     };
     let defs = Defs::in_force(ctx);
-    let uses = Uses::noted(ctx);
+    let uses = match wanted {
+        Wanted::Of(_) => Uses::none(),
+        Wanted::All | Wanted::Unused(_) => Uses::noted(ctx),
+    };
     for at in first..ctx.locals_len() {
         if at >= limit && after.is_none_or(|after| at < after) {
             continue;
@@ -248,6 +261,7 @@ pub(super) fn read(
                 Wanted::Unused(former) => {
                     used.is_none() && former.is_none_or(|one| may_answer(one, candidate.former))
                 }
+                Wanted::Of(former) => may_answer(former, candidate.former),
             };
             if asked {
                 let mut found = candidate.clone();

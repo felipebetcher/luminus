@@ -29,7 +29,7 @@ use crate::error::{Elab, ElabError};
 use crate::holes::Asked;
 use crate::hypotheses::{Anonymous, Spoken};
 use crate::memory::{Rest, applied, arguments_of, with_tuple};
-use crate::tokens::{at_path, path_text, settle_statement, unspent, used_by, used_by_kept};
+use crate::tokens::{at_path, path_text, settle_statement, unspent_of, used_by, used_by_kept};
 
 /// Which declared function states a fact.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -339,7 +339,9 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
     }
     // The `Frozen` facts in scope, read once where an access asks.
     let mut frozen: Option<Vec<FrozenFact>> = None;
-    for token in unspent(ctx)? {
+    // A token of another former is no access ([`arguments_of`] reads none
+    // off it).
+    for token in unspent_of(ctx, access)? {
         if own.is_some_and(|own| token.root < own) || held.contains(&token.root) {
             continue;
         }
@@ -504,7 +506,7 @@ fn frozen_in_scope(ctx: &mut Ctx) -> Elab<Vec<FrozenFact>> {
         return Ok(Vec::new());
     };
     let mut found = Vec::new();
-    for value in crate::tokens::every_value(ctx)? {
+    for value in crate::tokens::every_value(ctx, frozen)? {
         let Some(args) = arguments_of(ctx, &value.ty, frozen, 3)? else {
             continue;
         };
@@ -671,7 +673,7 @@ fn accesses(ctx: &mut Ctx) -> Elab<Vec<Held>> {
         }
     }
     let mut found = Vec::new();
-    for token in unspent(ctx)? {
+    for token in unspent_of(ctx, access)? {
         if under_a_name.contains(&token.root) {
             continue;
         }

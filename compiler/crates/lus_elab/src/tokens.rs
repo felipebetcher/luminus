@@ -3141,7 +3141,20 @@ pub(crate) struct Unspent {
 /// Every token the body holds where the checker stands that no use covers,
 /// in scope order: what the facts of `lang.md` 4.6 are stated of.
 pub(crate) fn unspent(ctx: &mut Ctx) -> Elab<Vec<Unspent>> {
-    let scan = scan_unused(ctx, ctx.locals_len(), None, false, None)?;
+    unspent_under(ctx, None)
+}
+
+/// The same, of the tokens whose type former may be this one: the others
+/// are not of it, whatever an unknown is solved to ([`may_answer`]).
+pub(crate) fn unspent_of(
+    ctx: &mut Ctx,
+    former: impl Into<lus_core::value::Former>,
+) -> Elab<Vec<Unspent>> {
+    unspent_under(ctx, Some(former.into().into()))
+}
+
+fn unspent_under(ctx: &mut Ctx, former: Option<Former>) -> Elab<Vec<Unspent>> {
+    let scan = scan_unused(ctx, ctx.locals_len(), None, false, former)?;
     Ok(scan
         .candidates
         .into_iter()
@@ -3155,10 +3168,14 @@ pub(crate) fn unspent(ctx: &mut Ctx) -> Elab<Vec<Unspent>> {
 }
 
 /// Every value in scope and every field of one that the search reaches,
-/// used or not: where a fact that the search reads may stand
-/// (`lang.md` 4.6).
-pub(crate) fn every_value(ctx: &mut Ctx) -> Elab<Vec<Unspent>> {
-    let scan = scan(ctx, ctx.locals_len(), None, true)?;
+/// used or not, whose type former may be this one, in scope order: where a
+/// fact of that former that the search reads may stand (`lang.md` 4.6).
+pub(crate) fn every_value(
+    ctx: &mut Ctx,
+    former: impl Into<lus_core::value::Former>,
+) -> Elab<Vec<Unspent>> {
+    let wanted = Wanted::Of(former.into().into());
+    let scan = scope::read(ctx, ctx.locals_len(), None, true, wanted)?;
     Ok(scan
         .candidates
         .into_iter()
