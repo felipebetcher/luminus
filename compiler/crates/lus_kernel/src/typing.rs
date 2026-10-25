@@ -2015,8 +2015,11 @@ fn app_type(
     };
     // A binder of the goal that is a type over the ones before it is one at
     // any arguments, as a goal that is a type over its binders is one at
-    // every site (`lang.md` 3): only the result is read at the site then.
-    let opened = site.is_some() && at_site.is_some_and(|(goal, _)| scope_opened(kernel, goal));
+    // every site (`lang.md` 3): the binders after those are read at the site.
+    let opened = match (&site, at_site) {
+        (Some(_), Some((goal, _))) => scope_opened(kernel, goal),
+        _ => 0,
+    };
     let fun_ty = whnf(kernel, &fun_ty)?;
     let ValueKind::Pi(telescope, closure, _) = fun_ty.kind() else {
         return Err(kernel.refuse(at, Why::Arity));
@@ -2048,11 +2051,11 @@ fn app_type(
         _ => cx.clone(),
     };
     let mut values = Vec::with_capacity(args.len());
-    for (binder, &arg) in list.iter().zip(args) {
+    for (number, (binder, &arg)) in list.iter().zip(args).enumerate() {
         let expected = binder_type(kernel, telescope, binder, &values)?;
         if let Some((site, _, levels)) = &mut site {
             let stands = place(kernel, binder.ty);
-            if !opened {
+            if number >= opened {
                 levels.push((is_type(kernel, site, binder.ty)?, stands));
             }
             class::check_written(kernel, site, binder.written, &expected, stands)?;
@@ -3185,16 +3188,19 @@ fn open_scope(kernel: &mut Kernel, telescope: TelescopeId, at: Origin) -> Result
     }
 }
 
-/// True when every binder of the goal `goal` was found a type over the ones
-/// before it, in the check of this global.
-fn scope_opened(kernel: &Kernel, goal: TermId) -> bool {
+/// How many binders of the goal `goal`, from the first, were found types
+/// over the ones before them in the check of this global.
+fn scope_opened(kernel: &Kernel, goal: TermId) -> usize {
     let Some(Term::Pi(telescope, _, _)) = kernel.store.term(goal) else {
-        return false;
+        return 0;
     };
     let Some(list) = kernel.store.telescope(telescope) else {
-        return false;
+        return 0;
     };
-    kernel.scopes.holds(kernel) && kernel.scopes.path(list).1 == list.len()
+    match kernel.scopes.holds(kernel) {
+        true => kernel.scopes.path(list).1,
+        false => 0,
+    }
 }
 
 // ---- the signature ----------------------------------------------------------
