@@ -633,19 +633,6 @@ fn declared_held(
     ))
 }
 
-/// A global applied to its arguments, folded or not.
-fn call_of(value: &Value) -> Option<(GlobalId, &[Value])> {
-    let (id, spine) = match value {
-        Value::Rigid(Head::Global(id), spine) => (*id, spine),
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => (*id, spine),
-        _ => return None,
-    };
-    match spine.as_slice() {
-        [Elim::App(args)] => Some((id, args)),
-        _ => None,
-    }
-}
-
 /// Where a reading proved `Filled`, the proof; where it stopped, why.
 type Proved = Result<Value, Box<Stops>>;
 
@@ -886,7 +873,7 @@ impl Read<'_> {
         if let (Some(nth), Some(filled_nth)) = (
             builtins.global(library::Known::PreludeNth),
             builtins.global(library::Known::PreludeFilledNth),
-        ) && let Some((head, [_, items, index, in_bounds])) = call_of(&made)
+        ) && let Some((head, [_, items, index, in_bounds])) = made.call()
             && head == nth
         {
             let (items, index, in_bounds) = (items.clone(), index.clone(), in_bounds.clone());
@@ -922,7 +909,7 @@ impl Read<'_> {
                     // `Filled` of `pack(item)` is `Filled` of `item`.
                     [of] if builtins.global(library::Known::BytesUnaligned) == Some(*id) => {
                         let made = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
-                        match call_of(&made) {
+                        match made.call() {
                             Some((pack, [_, item]))
                                 if builtins.global(library::Known::BytesPack) == Some(pack) =>
                             {
@@ -1080,7 +1067,7 @@ impl Read<'_> {
                 return Ok(self.stops(Why::Cells(list)));
             }
             let folded = force_at_with(self.cx, list.clone(), 0, Unfolding::No)?;
-            if let Some((id, args)) = call_of(&folded) {
+            if let Some((id, args)) = folded.call() {
                 let id = Some(id);
                 match args {
                     // Every cell is full, of a value of the list.

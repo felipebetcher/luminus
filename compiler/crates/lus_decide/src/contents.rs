@@ -515,13 +515,10 @@ impl Callee {
 /// global with one list of arguments or a constructor.
 fn parts(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Callee, Vec<Value>)>, CoreError> {
     let forced = force_at_with(cx, value.clone(), rec, Unfolding::No)?;
+    if let Some((id, args)) = forced.call() {
+        return Ok(Some((Callee::Global(id), args.to_vec())));
+    }
     Ok(match &forced {
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
-            match spine.as_slice() {
-                [Elim::App(args)] => Some((Callee::Global(*id), args.to_vec())),
-                _ => None,
-            }
-        }
         Value::Ctor(id, args) => Some((Callee::Ctor(*id), args.to_vec())),
         _ => None,
     })

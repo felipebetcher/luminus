@@ -296,7 +296,7 @@ impl Build<'_> {
     fn value_of(&mut self, ty: &Value, bytes: &Value) -> Result<Option<Value>, CoreError> {
         let to_bytes = self.cx.signature().builtins().global(Known::BytesToBytes);
         let written = self.force(bytes, Unfolding::Yes)?;
-        if let Some((id, [of, item])) = call_of(&written)
+        if let Some((id, [of, item])) = written.call()
             && Some(id) == to_bytes
             && self.same(of, ty)?
         {
@@ -371,7 +371,7 @@ impl Build<'_> {
     /// The number `n` where the byte at `at` is `number(n)`.
     fn number_at(&mut self, read: &Bytes, at: u64) -> Result<Option<Value>, CoreError> {
         Ok(match self.byte_at(read, at)? {
-            Some(byte) => match call_of(&byte) {
+            Some(byte) => match byte.call() {
                 // A number that computes to a literal is written as one, so
                 // the value made from it holds no computation.
                 Some((id, [n])) if id == self.names.number => {
@@ -555,7 +555,7 @@ impl Build<'_> {
                     let Some(byte) = self.byte_at(read, at.saturating_add(k))? else {
                         return Ok(None);
                     };
-                    let Some((id, [points, address, index])) = call_of(&byte) else {
+                    let Some((id, [points, address, index])) = byte.call() else {
                         return Ok(None);
                     };
                     if id != self.names.piece
@@ -785,7 +785,7 @@ impl Build<'_> {
         let mut current = goal.clone();
         for _ in 0..MAX_DEPTH {
             let folded = self.force(&current, Unfolding::No)?;
-            if let Some((id, args)) = call_of(&folded) {
+            if let Some((id, args)) = folded.call() {
                 if id == self.names.filled
                     && let [ty, value] = args
                 {
@@ -912,14 +912,13 @@ impl Build<'_> {
             read_address,
             ..,
         ] = self.names.steps;
-        match call_of(&made) {
+        match made.call() {
             Some((id, [sign, width, values])) if id == from_numbers => {
                 let (sign, width, values) = (sign.clone(), width.clone(), values.clone());
                 let folded = self.force(&values, Unfolding::No)?;
-                if let Some((take, [_, _, dropped])) = call_of(&folded)
+                if let Some((take, [_, _, dropped])) = folded.call()
                     && take == self.names.take
-                    && let Some((drop, [_, at, all])) =
-                        call_of(&self.force(dropped, Unfolding::No)?)
+                    && let Some((drop, [_, at, all])) = self.force(dropped, Unfolding::No)?.call()
                     && drop == self.names.drop
                 {
                     let (at, all) = (at.clone(), all.clone());
@@ -977,7 +976,7 @@ impl Build<'_> {
             return Ok(lemmas);
         };
         let folded = self.force(left, Unfolding::No)?;
-        let Some((id, [_, list])) = call_of(&folded) else {
+        let Some((id, [_, list])) = folded.call() else {
             return Ok(lemmas);
         };
         if id != length {
@@ -998,7 +997,7 @@ impl Build<'_> {
                 parts.push(tail.clone());
                 continue;
             }
-            let Some((id, args)) = call_of(&folded) else {
+            let Some((id, args)) = folded.call() else {
                 continue;
             };
             let args = args.to_vec();
@@ -1025,7 +1024,7 @@ impl Build<'_> {
     /// `word` where `value` is `contents(word)` as it is written.
     fn contents_of(&mut self, value: &Value) -> Result<Option<Value>, CoreError> {
         let folded = self.force(value, Unfolding::No)?;
-        Ok(match call_of(&folded) {
+        Ok(match folded.call() {
             Some((id, [_, word])) if id == self.names.contents => Some(word.clone()),
             _ => None,
         })
@@ -1038,7 +1037,7 @@ impl Build<'_> {
             return Ok(None);
         };
         let folded = self.force(left, Unfolding::No)?;
-        let Some((id, [of, item])) = call_of(&folded) else {
+        let Some((id, [of, item])) = folded.call() else {
             return Ok(None);
         };
         if id != to_bytes {
@@ -1071,7 +1070,7 @@ impl Build<'_> {
             return Ok(None);
         };
         let head = self.force(head, Unfolding::No)?;
-        let Some((id, [values, at])) = call_of(&head) else {
+        let Some((id, [values, at])) = head.call() else {
             return Ok(None);
         };
         let (number_at, read_number_at) = (self.names.steps[11], self.names.steps[12]);
@@ -1194,7 +1193,7 @@ impl Build<'_> {
         let other = self.force(other, Unfolding::No)?;
         Ok(match (&one, &other) {
             (Value::TypeCon(a, _), Value::TypeCon(b, _)) => a == b,
-            _ => matches!((call_of(&one), call_of(&other)), (Some((a, _)), Some((b, _))) if a == b),
+            _ => matches!((one.call(), other.call()), (Some((a, _)), Some((b, _))) if a == b),
         })
     }
 
@@ -1203,7 +1202,7 @@ impl Build<'_> {
     /// is read at is no larger, and by 3.1 otherwise.
     fn address_bound(&mut self, view: &Value) -> Result<Option<TermId>, CoreError> {
         let folded = self.force(view, Unfolding::No)?;
-        let Some((id, [to, made])) = call_of(&folded) else {
+        let Some((id, [to, made])) = folded.call() else {
             return Ok(None);
         };
         if id != self.names.address_rep {
@@ -1212,7 +1211,7 @@ impl Build<'_> {
         let (to, made) = (to.clone(), made.clone());
         let [_, address_as, _, _, _, bounded_as, bounded_smaller, ..] = self.names.steps;
         let made_forced = self.force(&made, Unfolding::No)?;
-        let Some((as_id, [from, _, of])) = call_of(&made_forced) else {
+        let Some((as_id, [from, _, of])) = made_forced.call() else {
             if self.prover.in_hand(self.cx, &made)? {
                 let ref_ty = self.ref_of(&to)?;
                 return Ok(Some(self.call(
@@ -1320,10 +1319,9 @@ fn numbers_of(cx: &Cx, list: &Value) -> Result<Option<Value>, CoreError> {
     let mut current = list.clone();
     for _ in 0..MAX_DEPTH {
         let folded = force_at_with(cx, current, 0, Unfolding::No)?;
-        if let Some((id, [_, of])) = call_of(&folded)
+        if let Some((id, [_, of])) = folded.call()
             && id == contents
-            && let Some((made, [values])) =
-                call_of(&force_at_with(cx, of.clone(), 0, Unfolding::No)?)
+            && let Some((made, [values])) = force_at_with(cx, of.clone(), 0, Unfolding::No)?.call()
             && made == numbers
         {
             return Ok(Some(values.clone()));
@@ -1352,19 +1350,6 @@ fn array_of(cx: &Cx, forced: &Value) -> Option<(Value, Value)> {
             [elem, length] => Some((elem.clone(), length.clone())),
             _ => None,
         },
-        _ => None,
-    }
-}
-
-/// The global and the arguments of a call, glued or not.
-fn call_of(value: &Value) -> Option<(GlobalId, &[Value])> {
-    let (id, spine) = match value {
-        Value::Rigid(Head::Global(id), spine) => (*id, spine),
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => (*id, spine),
-        _ => return None,
-    };
-    match spine.as_slice() {
-        [Elim::App(args)] => Some((id, args)),
         _ => None,
     }
 }

@@ -227,11 +227,8 @@ pub fn quote_constant(
     let builtins = *cx.signature().builtins();
     // A repeat is read as it is written, before it unfolds.
     let seen = force_at_with(cx, value.clone(), next, Unfolding::No)?;
-    if let Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) =
-        &seen
-        && builtins.global(Known::PreludeReplicate) == Some(*id)
-        && let [Elim::App(args)] = spine.as_slice()
-        && let [_, count, item] = args.as_ref()
+    if let Some((id, [_, count, item])) = seen.call()
+        && builtins.global(Known::PreludeReplicate) == Some(id)
     {
         let elem_term = quote_at(cx, depth, &elem, mode, next)?;
         let item = quote_constant(cx, depth, &elem, item, mode, next)?;

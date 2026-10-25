@@ -79,6 +79,24 @@ impl Value {
     pub fn var(level: Lvl) -> Value {
         Value::Rigid(Head::Var(level), Spine::new())
     }
+
+    /// The global a stuck value is stuck on and what waits on it, glued or
+    /// not.
+    pub fn global_spine(&self) -> Option<(GlobalId, &[Elim])> {
+        match self {
+            Value::Rigid(Head::Global(id), spine) => Some((*id, spine)),
+            Value::Unfold(UnfoldHead::Global(id), spine, _) => Some((*id, spine)),
+            _ => None,
+        }
+    }
+
+    /// A global applied once to its arguments, glued or not.
+    pub fn call(&self) -> Option<(GlobalId, &[Value])> {
+        match self.global_spine()? {
+            (id, [Elim::App(args)]) => Some((id, args)),
+            _ => None,
+        }
+    }
 }
 
 /// What a stuck value is stuck on.

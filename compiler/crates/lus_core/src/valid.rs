@@ -45,13 +45,13 @@ use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply, eval_at, force_at, force_at_with, global_value};
-use crate::ids::{GlobalId, Lvl, Name, Origin, TypeConId};
+use crate::ids::{Lvl, Name, Origin, TypeConId};
 use crate::integer::{Integer, integer_at};
 use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::nat::BigUint;
 use crate::term::{Binder, Term, Written};
-use crate::value::{Elim, Env, Head, UnfoldHead, Value};
+use crate::value::{Elim, Env, Head, Value};
 
 /// The most runs a layout or a list of bytes is read as. A type or a list
 /// past it is not decided.
@@ -606,19 +606,6 @@ impl<'a> Walk<'a> {
     }
 }
 
-/// A global applied to its arguments, folded or not.
-fn call_of(value: &Value) -> Option<(GlobalId, &[Value])> {
-    let (id, spine) = match value {
-        Value::Rigid(Head::Global(id), spine) => (*id, spine),
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => (*id, spine),
-        _ => return None,
-    };
-    match spine.as_slice() {
-        [Elim::App(args)] => Some((id, args)),
-        _ => None,
-    }
-}
-
 /// The next offset that `align` divides, at or past `offset`.
 fn round_up(offset: u64, align: u64) -> Option<u64> {
     let rest = offset.checked_rem(align)?;
@@ -1129,7 +1116,7 @@ impl Judge<'_> {
         };
         // Forcing stops at a call of `to_bytes`: it is read as it is written.
         let forced = force_at(self.cx, bytes.clone(), 0)?;
-        Ok(match call_of(&forced) {
+        Ok(match forced.call() {
             Some((id, [of, value])) if id == to_bytes => Some((of.clone(), value.clone())),
             _ => None,
         })
@@ -1234,7 +1221,7 @@ impl Judge<'_> {
             // A function of the prelude over a list is read as it is
             // written: unfolded, it is a `match` on what it was given.
             let folded = force_at_with(self.cx, list.clone(), 0, Unfolding::No)?;
-            if let Some((id, args)) = call_of(&folded) {
+            if let Some((id, args)) = folded.call() {
                 match args {
                     [of, values]
                         if contents && builtins.global(Known::PreludeContents) == Some(id) =>
@@ -1362,7 +1349,7 @@ impl Judge<'_> {
     fn byte(&mut self, byte: &Value) -> Result<Kind, CoreError> {
         let builtins = *self.cx.signature().builtins();
         let forced = force_at(self.cx, byte.clone(), 0)?;
-        Ok(match call_of(&forced) {
+        Ok(match forced.call() {
             Some((id, [number])) if builtins.global(Known::BytesNumber) == Some(id) => {
                 Kind::Number(match force_at(self.cx, number.clone(), 0)? {
                     Value::Integer(_, bits) => u8::try_from(bits).ok(),
@@ -1654,7 +1641,7 @@ impl Judge<'_> {
                 break;
             }
             let folded = force_at_with(self.cx, list.clone(), 0, Unfolding::No)?;
-            if let Some((id, args)) = call_of(&folded) {
+            if let Some((id, args)) = folded.call() {
                 match args {
                     // Every cell is full, of a value that is not named.
                     // Where more of the array follows, nothing says how

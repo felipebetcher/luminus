@@ -39,7 +39,7 @@ use crate::ids::{CtorId, GlobalId, Lvl, TermId};
 use crate::integer::IntegerType;
 use crate::library::Known;
 use crate::term::Written;
-use crate::value::{Args, Elim, Env, FormValue, Head, Lazy, UnfoldHead, Value};
+use crate::value::{Args, Elim, Env, FormValue, Head, Lazy, Value};
 
 /// The level of the first symbol. No scope is that deep.
 pub(super) const SYMBOL_BASE: u32 = 1 << 30;
@@ -184,11 +184,7 @@ fn number_of_symbol(value: &Value) -> Option<u32> {
 /// The global a value calls and every argument it gives it, when it is a
 /// call: glued, or stuck at a global with no body.
 fn call_of(value: &Value) -> Option<(GlobalId, Vec<Value>)> {
-    let (id, spine) = match value {
-        Value::Rigid(Head::Global(id), spine) => (*id, spine),
-        Value::Unfold(UnfoldHead::Global(id), spine, _) => (*id, spine),
-        _ => return None,
-    };
+    let (id, spine) = value.global_spine()?;
     let mut args = Vec::new();
     for elim in spine {
         match elim {
