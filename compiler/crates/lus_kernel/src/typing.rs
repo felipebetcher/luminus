@@ -25,7 +25,7 @@ use lus_core::term::Written;
 use lus_core::term::{Binder, FixKind, Form, PiClass, Range, SortClass, Term, Unfold};
 
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
-use crate::fx::FxSet;
+use crate::fx::{FxMap, FxSet};
 use crate::level::Level;
 use crate::matching;
 use crate::strict;
@@ -1189,54 +1189,62 @@ fn open_telescope(
     let mut inner = cx.clone();
     let mut levels = Vec::with_capacity(list.len());
     for binder in list {
-        let level = is_type(kernel, &inner.erased(), binder.ty)?;
+        let (level, next) = open_binder(kernel, &inner, &binder, kind, of)?;
         levels.push((level, place(kernel, binder.ty)));
-        let ty = eval(kernel, inner.env(), binder.ty)?;
-        class::check_written(
-            kernel,
-            &inner,
-            binder.written,
-            &ty,
-            place(kernel, binder.ty),
-        )?;
-        // A key and a ghost are no runtime variables (`lang.md` 2.15).
-        // A binder is held as its function holds it (`lang.md` 1.2): every
-        // one at `0` in an erased function; in a tracked one, one declared
-        // `*` at `0` and the others `tracked`; in one that runs, as declared.
-        let counted = class::counting(kernel, &inner, binder.written, &ty)?;
-        let (held_at_zero, held_tracked) = match kind {
-            Kind::Runs => (false, counted == Class::Tracked),
-            Kind::Erased => (true, false),
-            Kind::Tracked => (counted == Class::Many, counted != Class::Many),
-        };
-        // No value of a function type with a binder chosen at compile time
-        // is in the program: a binder of a function that runs holds one only
-        // as a key, or at `0` (`lang.md` 2.15).
-        if of == Binds::Function
-            && kind == Kind::Runs
-            && !binder.key
-            && matches!(counted, Class::One | Class::Many)
-            && formation::holds_choice(kernel, &inner, &ty)?
-        {
-            return Err(kernel.refuse(place(kernel, binder.ty), Why::Chosen));
-        }
-        let closedness = if binder.key {
-            Closedness::Key
-        } else if binder.written == Written::Ghost || held_at_zero {
-            Closedness::Closed
-        } else {
-            Closedness::ByType
-        };
-        let local = Local {
-            ty,
-            definition: None,
-        };
-        inner = inner.push_as(local, closedness);
-        if held_tracked {
-            inner = inner.last_held_tracked();
-        }
+        inner = next;
     }
     Ok((inner, levels))
+}
+
+/// One binder of [`open_telescope`]: checks that its type is a type in `cx`,
+/// and gives its level and `cx` under it.
+fn open_binder(
+    kernel: &mut Kernel,
+    cx: &Context,
+    binder: &Binder,
+    kind: Kind,
+    of: Binds,
+) -> Result<(Level, Context), Refusal> {
+    let level = is_type(kernel, &cx.erased(), binder.ty)?;
+    let ty = eval(kernel, cx.env(), binder.ty)?;
+    class::check_written(kernel, cx, binder.written, &ty, place(kernel, binder.ty))?;
+    // A key and a ghost are no runtime variables (`lang.md` 2.15).
+    // A binder is held as its function holds it (`lang.md` 1.2): every
+    // one at `0` in an erased function; in a tracked one, one declared
+    // `*` at `0` and the others `tracked`; in one that runs, as declared.
+    let counted = class::counting(kernel, cx, binder.written, &ty)?;
+    let (held_at_zero, held_tracked) = match kind {
+        Kind::Runs => (false, counted == Class::Tracked),
+        Kind::Erased => (true, false),
+        Kind::Tracked => (counted == Class::Many, counted != Class::Many),
+    };
+    // No value of a function type with a binder chosen at compile time
+    // is in the program: a binder of a function that runs holds one only
+    // as a key, or at `0` (`lang.md` 2.15).
+    if of == Binds::Function
+        && kind == Kind::Runs
+        && !binder.key
+        && matches!(counted, Class::One | Class::Many)
+        && formation::holds_choice(kernel, cx, &ty)?
+    {
+        return Err(kernel.refuse(place(kernel, binder.ty), Why::Chosen));
+    }
+    let closedness = if binder.key {
+        Closedness::Key
+    } else if binder.written == Written::Ghost || held_at_zero {
+        Closedness::Closed
+    } else {
+        Closedness::ByType
+    };
+    let local = Local {
+        ty,
+        definition: None,
+    };
+    let mut inner = cx.push_as(local, closedness);
+    if held_tracked {
+        inner = inner.last_held_tracked();
+    }
+    Ok((level, inner))
 }
 
 /// What the binders [`open_telescope`] goes under belong to.
@@ -2005,6 +2013,10 @@ fn app_type(
         true => None,
         false => at_site.map(|(_, body)| (cx.erased(), body, Vec::new())),
     };
+    // A binder of the goal that is a type over the ones before it is one at
+    // any arguments, as a goal that is a type over its binders is one at
+    // every site (`lang.md` 3): only the result is read at the site then.
+    let opened = site.is_some() && at_site.is_some_and(|(goal, _)| scope_opened(kernel, goal));
     let fun_ty = whnf(kernel, &fun_ty)?;
     let ValueKind::Pi(telescope, closure, _) = fun_ty.kind() else {
         return Err(kernel.refuse(at, Why::Arity));
@@ -2040,7 +2052,9 @@ fn app_type(
         let expected = binder_type(kernel, telescope, binder, &values)?;
         if let Some((site, _, levels)) = &mut site {
             let stands = place(kernel, binder.ty);
-            levels.push((is_type(kernel, site, binder.ty)?, stands));
+            if !opened {
+                levels.push((is_type(kernel, site, binder.ty)?, stands));
+            }
             class::check_written(kernel, site, binder.written, &expected, stands)?;
         }
         // A key is erased at the call, but its value is used where the
@@ -3085,8 +3099,102 @@ fn goal_is_type(kernel: &mut Kernel, goal: TermId) -> Result<(), Refusal> {
         return is_type(kernel, &cx, goal).map(|_| ());
     };
     let at = place(kernel, goal);
-    let (inner, _) = open_telescope(kernel, &cx, telescope, Kind::Erased, Binds::Function, at)?;
+    let inner = open_scope(kernel, telescope, at)?;
     is_type(kernel, &inner.erased(), body).map(|_| ())
+}
+
+/// The scopes of goals opened in the check of one global, as a tree whose
+/// root is the empty context: a node is a list of binders, each a type over
+/// the ones before it, and holds the context under them. The goal of a hole
+/// is a `Pi` over the locals in scope at the hole (`lang.md` 3.1), so the
+/// holes of one scope share its binders, and each binder is typed once.
+#[derive(Default)]
+pub(crate) struct Scopes {
+    /// What typing a binder reads besides the binder: the global being
+    /// checked, whether evidence is being typed, whether certificates are
+    /// read instead of run, and the `match`es checked against a sort. The
+    /// tree holds what was found under these, and is emptied when one of
+    /// them changes.
+    under: Option<(GlobalId, bool, bool, BTreeMap<MatchId, SortClass>)>,
+    /// The node under each node and one more binder.
+    children: FxMap<(usize, Binder), usize>,
+    /// The context of each node, the root first.
+    contexts: Vec<Context>,
+}
+
+impl Scopes {
+    /// True when the tree holds what was found under the state of `kernel`.
+    fn holds(&self, kernel: &Kernel) -> bool {
+        matches!(&self.under, Some((global, in_evidence, reading, sorts))
+            if *global == kernel.global
+                && *in_evidence == (kernel.in_evidence > 0)
+                && *reading == kernel.readings.is_some()
+                && *sorts == kernel.sorts_asked)
+    }
+
+    /// The node at the end of the path of `binders` from the root, as far as
+    /// the tree holds it, and how many of the binders the path takes.
+    fn path(&self, binders: &[Binder]) -> (usize, usize) {
+        let mut node = 0;
+        for (taken, binder) in binders.iter().enumerate() {
+            match self.children.get(&(node, *binder)) {
+                Some(&child) => node = child,
+                None => return (node, taken),
+            }
+        }
+        (node, binders.len())
+    }
+}
+
+/// The context of a goal under the binders of `telescope`, each checked to
+/// be a type over the ones before it, as the binders of an erased function
+/// are. Binders opened before under the same state are not typed again: the
+/// goal is closed and the store never changes, so they give what they gave.
+fn open_scope(kernel: &mut Kernel, telescope: TelescopeId, at: Origin) -> Result<Context, Refusal> {
+    let store = kernel.store;
+    let Some(list) = store.telescope(telescope) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    if !kernel.scopes.holds(kernel) {
+        let under = (
+            kernel.global,
+            kernel.in_evidence > 0,
+            kernel.readings.is_some(),
+            kernel.sorts_asked.clone(),
+        );
+        kernel.scopes = Scopes {
+            under: Some(under),
+            children: FxMap::default(),
+            contexts: vec![Context::new().erased()],
+        };
+    }
+    let (mut node, taken) = kernel.scopes.path(list);
+    for binder in &list[taken..] {
+        let Some(cx) = kernel.scopes.contexts.get(node).cloned() else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        let (_, inner) = open_binder(kernel, &cx, binder, Kind::Erased, Binds::Function)?;
+        let child = kernel.scopes.contexts.len();
+        kernel.scopes.contexts.push(inner);
+        kernel.scopes.children.insert((node, *binder), child);
+        node = child;
+    }
+    match kernel.scopes.contexts.get(node) {
+        Some(cx) => Ok(cx.clone()),
+        None => Err(kernel.refuse(at, Why::Malformed)),
+    }
+}
+
+/// True when every binder of the goal `goal` was found a type over the ones
+/// before it, in the check of this global.
+fn scope_opened(kernel: &Kernel, goal: TermId) -> bool {
+    let Some(Term::Pi(telescope, _, _)) = kernel.store.term(goal) else {
+        return false;
+    };
+    let Some(list) = kernel.store.telescope(telescope) else {
+        return false;
+    };
+    kernel.scopes.holds(kernel) && kernel.scopes.path(list).1 == list.len()
 }
 
 // ---- the signature ----------------------------------------------------------

@@ -423,6 +423,8 @@ pub struct Kernel<'a> {
     /// The decided holes whose goal was found a type once, over its own
     /// binders (`lang.md` 3): a goal that is one there is one at every site.
     pub(crate) goals: BTreeSet<lus_core::ids::DecidedId>,
+    /// The scopes of goals opened in the check of the global at hand.
+    pub(crate) scopes: typing::Scopes,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -472,6 +474,7 @@ impl<'a> Kernel<'a> {
             readings: None,
             decided: BTreeSet::new(),
             goals: BTreeSet::new(),
+            scopes: typing::Scopes::default(),
         }
     }
 
