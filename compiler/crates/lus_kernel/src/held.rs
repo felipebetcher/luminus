@@ -378,8 +378,9 @@ pub fn check_held(
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     let own: Vec<TermId> = [Some(decl.ty), decl.body].into_iter().flatten().collect();
+    let mentioned = globals_in(kernel, own.clone());
     for held in Held::ALL {
-        let checked = check_kind(kernel, id, own.clone(), held);
+        let checked = check_kind(kernel, id, own.clone(), &mentioned, held);
         kernel.cache.clear();
         checked?;
     }
@@ -390,24 +391,63 @@ pub fn check_held(
     }
 }
 
-/// The check of `check_held` for the kind `held`.
+/// The check of `check_held` for the kind `held`. `mentioned` are the
+/// globals `terms` mention.
 fn check_kind(
     kernel: &mut Kernel,
     id: GlobalId,
     mut terms: Vec<TermId>,
+    mentioned: &FxSet<GlobalId>,
     held: Held,
 ) -> Result<(), Refusal> {
+    let mut more = Vec::new();
     match held {
         Held::Root if kernel.signature.builtins().first_root.is_none() => return Ok(()),
         Held::Root => {}
-        Held::Access => terms.extend(check_cell(kernel, id)?),
+        Held::Access => more = check_cell(kernel, id)?,
         Held::Device => check_device(kernel, id)?,
     }
     let allowed: Vec<(TermId, TermId)> = bound_at_start(kernel, id, held)?
         .into_iter()
         .map(|(_, term, value)| (term, value))
         .collect();
+    // Only a mention of a token of the kind or of its maker is refused, so
+    // terms that mention none have nothing to walk for.
+    let signature = kernel.signature;
+    let maker = held.maker(signature);
+    if more.is_empty()
+        && !mentioned
+            .iter()
+            .any(|&global| held.holds(signature, global) || Some(global) == maker)
+    {
+        return Ok(());
+    }
+    terms.extend(more);
     only_bound(kernel, terms, &allowed, held)
+}
+
+/// The globals `terms` mention, in every part [`only_bound`] reads.
+fn globals_in(kernel: &Kernel, terms: Vec<TermId>) -> FxSet<GlobalId> {
+    let store = kernel.store;
+    let mut found = FxSet::default();
+    let mut seen: FxSet<TermId> = FxSet::default();
+    let mut todo = terms;
+    let mut parts = Vec::new();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(term) = store.term(at) else {
+            continue;
+        };
+        if let Term::Global(id) = term {
+            found.insert(id);
+        }
+        if parts_and_defaults_into(store, kernel.signature, term, &mut parts).is_some() {
+            todo.extend(parts.iter().map(|part| part.term));
+        }
+    }
+    found
 }
 
 /// Checks the global `id` when it is the `Device` of a declared value
