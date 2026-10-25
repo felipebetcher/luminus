@@ -57,6 +57,14 @@ extern:
   note says what differs.
 - **none**: no lemma.
 
+`compiler/crates/lus_cli/tests/model.rs` holds these tables against `std/`
+and `theories/` by name: every extern has a row, or a place in the names of
+its file, and every name in the column "Lemma" is a declaration of the
+model. `statements.txt` keeps a hash of the text of each of those
+declarations, so a statement that changes fails the check until its row is
+read again against its extern and the file is written again with
+`LUS_BLESS=1`. The check does not read what a statement says.
+
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
 | `memory.lus` | 56 | 7 | 1 | 48 | 48 | | |
@@ -274,7 +282,7 @@ one.
 | `at_intro`, `at_elim`, `at_mono` | move | the same names | `atomics/views.v` | same |
 | `at_pair`, `at_unpair` | move | `at_sep`, the two directions | `atomics/views.v` | same |
 | `at_plain`, `at_objective` | move | `at_objective`, the two directions | `atomics/views.v` | same |
-| `at_step` | move | `at_step_fn`, with `step` a closure | `atomics/views.v` | same |
+| `at_step` | move | `at_step_fn`, with the step a closure | `atomics/views.v` | same |
 | `pending_at`, `pending_objective` | move | `pending_at_thread`, `pending_objective_thread` | `std/atomic.v` | same |
 | `pending_pair`, `pending_unpair` | move | `pending_sep_thread`, the two directions | `std/atomic.v` | same |
 | `released_none`, `released_at` | move | `released_none_thread`, `released_at_thread` | `std/atomic.v` | same |
@@ -398,6 +406,9 @@ tokens and any masks.
 
 ### `bytes.lus`, `device.lus`, `effects.lus`
 
+Names of `device.lus`: `Device` (`device`). Of `effects.lus`: `Host`, which
+has no reading, and `Str`, read at an access as `str_access`.
+
 `puts` and `exit` are `puts_spec` and `exit_spec` of `std/effects.v`,
 which hold whatever `Host` is: `Host` has no reading. The machine has no output, so `puts` is what it does to memory:
 the loads of the bytes of its string up to the zero byte. `Access` at
@@ -466,7 +477,7 @@ gives, and `pack` and `unpack` are the identity.
 | `number` | instruction | `number` | `std/bytes.v` | same | |
 | `value` | instruction | `value`, `NumOp` | `std/bytes.v` | same | |
 | `value_number` | fact | `value_number` | `std/bytes.v` | same | |
-| `value_piece` | fact | `value_piece`: `value_of` of a piece is byte `k` of the number of its address | `std/bytes.v` | same | |
+| `value_piece` | fact | `value_piece`: `value_of` of a piece is the byte at its index of the number of its address | `std/bytes.v` | same | |
 | `nat_low_byte` | fact | `nat_low_byte` | `widths.v` | same | |
 | `bytes_from_numbers` | fact | `bytes_from_numbers` | `widths.v` | same | |
 | `address_as_number`, `address_as_pieces` | fact | the same names | `std/bytes.v` | same | |
@@ -588,10 +599,16 @@ integers of every width" lists them, and says how the functions of the
 prelude that a statement names are read.
 
 The externs of `prelude.lus` are names, but two facts, each "same":
-`held`, whose lemma is in `std/bytes.v` (above, "A value in hand"), and
-`array_len`, the length of an array, whose lemma `array_len` is in
-`access.v`: the content of an `Array(T, n)` is `n` cells long, wherever
-the former is written. The names: `Splits` (`Splits T`), `Objective` (`Objective P`, and
+`held` (above, "A value in hand"), and `array_len`, the length of an
+array: the content of an `Array(T, n)` is `n` cells long, wherever the
+former is written.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `held` | fact | `held` | `std/bytes.v` | same |
+| `array_len` | fact | `array_len` | `access.v` | same |
+
+The names: `Splits` (`Splits T`), `Objective` (`Objective P`, and
 `objective c` on a code), `NoMask` (`True`: a content of the model may
 hold a mask, and the rule that none is stored is the checker's), `depth`
 (`below c l`), `Array` (`array T n`), `Byte` (`byte_ty`), `layout`
