@@ -23,7 +23,7 @@ use crate::integer::{IntegerType, Operation, Width, literal_of};
 use crate::library::Known;
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
-use crate::signature::{Computed, Signature};
+use crate::signature::{Builtins, Computed, Signature};
 use crate::store::TermStore;
 use crate::term::{BranchData, FixKind, Form, MatchData, Range, Role, Term};
 use crate::term::{Unfold, Written};
@@ -99,6 +99,13 @@ struct Globals {
     values: Vec<Option<(TermId, Lazy<Value>)>>,
 }
 
+/// The name of the table each global is, by the global.
+#[derive(Default)]
+struct Knowns {
+    version: Option<u32>,
+    by_global: Vec<Option<Known>>,
+}
+
 /// What evaluation reads: the terms, the top level, the metavariables, and the
 /// local definitions a `match` is in the middle of.
 #[derive(Default)]
@@ -135,6 +142,9 @@ pub struct Cx {
     layout_cuts: Cell<u64>,
     /// The value of each transparent global, shared by every mention of it.
     globals: RefCell<Globals>,
+    /// The name of the table each global is, by the global, for the version
+    /// of the builtins it was read from.
+    knowns: RefCell<Knowns>,
     /// The module of the definition being checked, by its number in the run:
     /// the constructors it sees are those of that module and the exported
     /// ones (`lang.md` 2.9). `None` sees every constructor.
@@ -157,8 +167,30 @@ impl Cx {
             sizing: RefCell::new(Vec::new()),
             layout_cuts: Cell::new(0),
             globals: RefCell::new(Globals::default()),
+            knowns: RefCell::new(Knowns::default()),
             here: None,
         }
+    }
+
+    /// The name of the table a global is, when it is one: what
+    /// `Builtins::known_of` says, read off a table kept by the global.
+    pub fn known_of(&self, id: GlobalId) -> Option<Known> {
+        let builtins = self.signature.builtins();
+        let mut knowns = self.knowns.borrow_mut();
+        if knowns.version != Some(builtins.version()) {
+            knowns.by_global.clear();
+            for known in Known::ALL.iter().copied().rev() {
+                if let Some(global) = builtins.global(known) {
+                    let at = global.index() as usize;
+                    if knowns.by_global.len() <= at {
+                        knowns.by_global.resize(at.saturating_add(1), None);
+                    }
+                    knowns.by_global[at] = Some(known);
+                }
+            }
+            knowns.version = Some(builtins.version());
+        }
+        knowns.by_global.get(id.index() as usize).copied().flatten()
     }
 
     /// Says which module the definition being checked is in, and gives the
@@ -1439,13 +1471,14 @@ fn builtin_call(
     depth: u32,
 ) -> Result<Option<Value>, CoreError> {
     let builtins = cx.signature.builtins();
-    if builtins.global(Known::PreludeLayoutOf) == Some(id) {
+    let known = cx.known_of(id);
+    if known == Some(Known::PreludeLayoutOf) {
         let [of] = args else {
             return Ok(None);
         };
         return crate::layout::value(cx, of, depth);
     }
-    if builtins.global(Known::PreludeRep) == Some(id) {
+    if known == Some(Known::PreludeRep) {
         let [of, value] = args else {
             return Ok(None);
         };
@@ -1460,32 +1493,32 @@ fn builtin_call(
         };
         Ok(number_of(cx, right.clone(), depth)?.map(|right| (left, right)))
     };
-    if builtins.global(Known::PreludeAdd) == Some(id) {
+    if known == Some(Known::PreludeAdd) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::add(&left, &right))));
     }
-    if builtins.global(Known::PreludeSub) == Some(id) {
+    if known == Some(Known::PreludeSub) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::sub(&left, &right))));
     }
     // `mul`, `div` and `rem` compute in binary on closed numbers as well
     // (`lang.md` 2.11). Their bodies count in unary: `rem(13389, 65536)`
     // would run one call for each unit of `13389`. Both divisions are
     // total, `div(a, 0)` is `0` and `rem(a, 0)` is `a`.
-    if builtins.global(Known::PreludeMul) == Some(id) {
+    if known == Some(Known::PreludeMul) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(left * right)));
     }
-    if builtins.global(Known::PreludeDiv) == Some(id) {
+    if known == Some(Known::PreludeDiv) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::div(&left, &right))));
     }
-    if builtins.global(Known::PreludeRem) == Some(id) {
+    if known == Some(Known::PreludeRem) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::rem(&left, &right))));
     }
-    if builtins.global(Known::PreludeHalf) == Some(id) {
+    if known == Some(Known::PreludeHalf) {
         let [only] = args else {
             return Ok(None);
         };
         return Ok(number_of(cx, only.clone(), depth)?.map(|value| Value::Nat(nat::half(&value))));
     }
-    if builtins.global(Known::PreludePow2) == Some(id) {
+    if known == Some(Known::PreludePow2) {
         let [only] = args else {
             return Ok(None);
         };
@@ -1496,13 +1529,13 @@ fn builtin_call(
     // A repeat of a closed count, and writes at closed indices over one,
     // are kept as the calls, and `length`, `content_at` and `contents` read
     // them as their bodies would, without one cell (`lang.md` 2.11).
-    if builtins.global(Known::PreludeLength) == Some(id) {
+    if known == Some(Known::PreludeLength) {
         let [_, items] = args else {
             return Ok(None);
         };
         return Ok(cells_of(cx, items, depth)?.map(|cells| Value::Nat(cells.count)));
     }
-    if builtins.global(Known::PreludeContentAt) == Some(id) {
+    if known == Some(Known::PreludeContentAt) {
         let ([elem, cells, index], Some(uninit)) =
             (args, builtins.ctor(Known::PreludeContentCtorUninit))
         else {
@@ -1519,7 +1552,7 @@ fn builtin_call(
             None => Value::Ctor(uninit, Args::from([elem.clone()])),
         }));
     }
-    if builtins.global(Known::PreludeContents) == Some(id) {
+    if known == Some(Known::PreludeContents) {
         let ([elem, items], Some(content), Some(init), Some(replicate)) = (
             args,
             builtins.type_con(Known::PreludeContent),
@@ -1541,7 +1574,7 @@ fn builtin_call(
     // of its type come before it, and it carries them itself.
     // The lowest byte of a closed number is the `u8` of it modulo 256
     // (`lang.md` 3.5).
-    if builtins.global(Known::BytesLowByte) == Some(id) {
+    if known == Some(Known::BytesLowByte) {
         let [of] = args else {
             return Ok(None);
         };
@@ -1576,9 +1609,7 @@ fn builtin_call(
         };
         return Ok(Some(Value::Integer(ty, low)));
     }
-    if builtins.global(Known::MachineNat) == Some(id)
-        || builtins.global(Known::MachineInt) == Some(id)
-    {
+    if known == Some(Known::MachineNat) || known == Some(Known::MachineInt) {
         let Some(last) = args.last() else {
             return Ok(None);
         };
@@ -1587,7 +1618,7 @@ fn builtin_call(
             return Ok(None);
         };
         let (negative, magnitude) = ty.number_of(bits);
-        if builtins.global(Known::MachineNat) == Some(id) {
+        if known == Some(Known::MachineNat) {
             return Ok(match ty.sign {
                 crate::integer::Sign::Unsigned => Some(Value::Nat(BigUint::from(magnitude))),
                 crate::integer::Sign::Signed => None,
@@ -1629,7 +1660,7 @@ fn machine_call(
     args: &[Value],
     depth: u32,
 ) -> Result<Option<Value>, CoreError> {
-    match cx.signature.builtins().computed(id) {
+    match cx.known_of(id).and_then(Builtins::computed_of) {
         Some(Computed::Operation(operation)) => operation_call(cx, id, operation, args, depth),
         Some(Computed::Wrapping(form)) => wrapping_call(cx, id, form, args, depth),
         Some(Computed::Checked(form)) => checked_call(cx, id, form, args, depth),
@@ -1776,7 +1807,7 @@ pub fn owes_what_fails(
     args: &[Value],
     depth: u32,
 ) -> Result<bool, CoreError> {
-    match cx.signature.builtins().computed(id) {
+    match cx.known_of(id).and_then(Builtins::computed_of) {
         Some(Computed::Operation(Operation::Lt | Operation::Eq)) => Ok(false),
         Some(Computed::Operation(operation)) => {
             let Some((ty, a_bits, b_bits)) = two_literals(cx, args, depth)? else {

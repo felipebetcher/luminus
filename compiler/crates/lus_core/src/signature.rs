@@ -129,6 +129,9 @@ impl Visible {
 pub struct Builtins {
     /// What the library declared for each name of the table, by the name.
     found: [Option<Found>; Known::COUNT],
+    /// How many times the table changed: a reader that keeps a table of its
+    /// own over this one reads it again when this moves.
+    version: u32,
     /// The name of the value among the fields of a some-type, `self`
     /// (`lang.md` 2.3 and 2.13): a tuple type is one when its last field has
     /// this name.
@@ -146,6 +149,7 @@ impl Default for Builtins {
     fn default() -> Self {
         Builtins {
             found: [None; Known::COUNT],
+            version: 0,
             some_value: None,
             equations: Equations::default(),
             first_root: None,
@@ -187,6 +191,12 @@ impl Builtins {
     /// Says what the library declared for a name of the table.
     pub fn set(&mut self, known: Known, found: Found) {
         self.found[known as usize] = Some(found);
+        self.version = self.version.wrapping_add(1);
+    }
+
+    /// How many times the table changed.
+    pub fn version(&self) -> u32 {
+        self.version
     }
 
     /// Says what the library declared for each name of a group, in its
@@ -200,6 +210,7 @@ impl Builtins {
     /// Says that the library declared nothing for a name of the table.
     pub fn clear(&mut self, known: Known) {
         self.found[known as usize] = None;
+        self.version = self.version.wrapping_add(1);
     }
 
     /// The name of the table a global is, when it is one.
@@ -225,13 +236,16 @@ impl Builtins {
     /// them that evaluation, strict evaluation and the table of what never
     /// reduces read.
     pub fn computed(&self, id: GlobalId) -> Option<Computed> {
-        let is = |known: &Known| self.global(*known) == Some(id);
-        let at = |group: &[Known]| group.iter().position(is);
-        if is(&Known::MachineNat) {
-            return Some(Computed::Nat);
-        }
-        if is(&Known::MachineInt) {
-            return Some(Computed::Int);
+        Builtins::computed_of(self.known_of(id)?)
+    }
+
+    /// The same, of the name of the table a global is.
+    pub fn computed_of(known: Known) -> Option<Computed> {
+        let at = |group: &[Known]| group.iter().position(|one| *one == known);
+        match known {
+            Known::MachineNat => return Some(Computed::Nat),
+            Known::MachineInt => return Some(Computed::Int),
+            _ => {}
         }
         if let Some(found) = at(&Known::OPERATIONS) {
             return Operation::ALL.get(found).copied().map(Computed::Operation);
