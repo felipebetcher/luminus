@@ -313,8 +313,15 @@ pub(crate) fn erased_part(cx: &Cx, node: Term, at: usize) -> Result<bool, CoreEr
                 // The binders of a former are erased (`lang.md` 2.3), and a
                 // decided hole stands for a proof.
                 Term::TypeCon(_) | Term::Decided(_) => Ok(true),
+                // The answer reads the declared type alone, so it is kept
+                // for the next call of the same global.
                 Term::Global(id) => {
-                    Ok(erased_arguments(cx, id)?.get(arg).copied().unwrap_or(false))
+                    if cx.signature().erased_binders(id).is_none() {
+                        let found = erased_arguments(cx, id)?;
+                        cx.signature().keep_erased_binders(id, found);
+                    }
+                    let flags = cx.signature().erased_binders(id).unwrap_or_default();
+                    Ok(flags.get(arg).copied().unwrap_or(false))
                 }
                 _ => Ok(false),
             }

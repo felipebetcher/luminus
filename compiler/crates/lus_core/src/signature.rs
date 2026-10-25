@@ -388,6 +388,11 @@ pub struct Signature {
     /// whether it is a term. Computed the first time a call asks, and
     /// emptied with the class formulas, which it reads.
     code_binders: Vec<OnceLock<Vec<bool>>>,
+    /// For each global whose type is a function type, which of the binders
+    /// of its first `Pi` hold their argument at `0`: the arguments of a call
+    /// that stand in an erased position. Computed the first time a call
+    /// asks, and emptied with the class formulas, which it reads.
+    erased_binders: Vec<OnceLock<Vec<bool>>>,
     /// The definitional height of each global, computed the first time a
     /// conversion asks for it, and forgotten with the class formulas.
     heights: Vec<OnceLock<u32>>,
@@ -406,6 +411,7 @@ impl Signature {
         let id = GlobalId::new(count(self.globals.len()));
         self.globals.push(decl);
         self.code_binders.push(OnceLock::new());
+        self.erased_binders.push(OnceLock::new());
         self.heights.push(OnceLock::new());
         id
     }
@@ -724,6 +730,25 @@ impl Signature {
         }
     }
 
+    /// Which binders of a global hold their argument at `0`, when a call
+    /// asked since the last change to the declarations.
+    pub fn erased_binders(&self, id: GlobalId) -> Option<&[bool]> {
+        Some(
+            self.erased_binders
+                .get(id.index() as usize)?
+                .get()?
+                .as_slice(),
+        )
+    }
+
+    /// Keeps which binders of a global hold their argument at `0`, as
+    /// [`Signature::keep_code_binders`] keeps the others.
+    pub fn keep_erased_binders(&self, id: GlobalId, binders: Vec<bool>) {
+        if let Some(cell) = self.erased_binders.get(id.index() as usize) {
+            let _ = cell.set(binders);
+        }
+    }
+
     /// How many globals the signature holds.
     pub fn global_count(&self) -> u32 {
         count(self.globals.len())
@@ -888,6 +913,10 @@ impl Signature {
         // its type.
         self.code_binders.clear();
         self.code_binders
+            .resize_with(self.globals.len(), OnceLock::new);
+        // So is whether a binder holds its argument at `0`.
+        self.erased_binders.clear();
+        self.erased_binders
             .resize_with(self.globals.len(), OnceLock::new);
         // A height reads the bodies of the globals.
         self.heights.clear();
