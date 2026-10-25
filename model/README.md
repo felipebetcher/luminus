@@ -299,7 +299,7 @@ one.
 | `at_intro`, `at_elim`, `at_mono` | move | the same names | `atomics/views.v` | same |
 | `at_pair`, `at_unpair` | move | `at_sep`, the two directions | `atomics/views.v` | same |
 | `at_plain`, `at_objective` | move | `at_objective`, the two directions | `atomics/views.v` | same |
-| `at_step` | move | `at_step_fn`, with `step` a closure | `atomics/views.v` | same |
+| `at_step` | move | `at_step_fn`, with the step a closure | `atomics/views.v` | same |
 | `acquires_join`, `releases_join` | move | `acquires_join_thread`, `releases_join_thread` | `std/atomic.v` | same |
 | `released_none` | move | `released_none_thread` | `std/atomic.v` | same |
 | `releases_in` | move | `releases_in_thread` | `std/atomic.v` | same |
@@ -2630,7 +2630,7 @@ and a `Mask` of one thread are not. `token_objective` and `objective`, in
 | `at_pair`, `at_unpair` | `at_sep`, the two directions | `views.v` |
 | `at_plain`, `at_objective` | `at_objective`, the two directions | `views.v` |
 | `at_step` | `at_step_fn`, over `at_step_capture` and `at_step` | `views.v` |
-| `acquires_join`, `releases_join` | `acquires_join`, `releases_join`: the views of a thread form a lattice, `latT` | `views.v` |
+| `acquires_join`, `releases_join` | `acquires_join`, `releases_join`: the views of a thread form a lattice | `views.v` |
 | `released_objective`, `released_none` | `released_objective`, `released_none` | `views.v` |
 | `releases_in` | `released_view`, which takes the `Mask`; `vlwp_rel_revert_view_at`, tied to a step | `std/invariant.v`, `invariants/weak.v` |
 | `fence(.Acquire)` | `fence_acquire` | `views.v` |
