@@ -1815,7 +1815,12 @@ branch, before the branch refines the scrutinee, so a binding it names
 there is the value the binding had. In the body it is read as every type
 there is, so a binding the branch refines is its constructor in it too. A branch whose unification stopped has the index equations as its
 hypotheses, and no `Eq(e, .C(fields))`: that one would equate values of two
-different types.
+different types. The kernel types the `e` the checker wrote in
+`Eq(e, .C(fields))` and reads the rest by its value: the type of `e` and
+`.C` at the fields are typed with the `match`, so the hypothesis is that
+`Eq` when the two convert. `e` is typed again because a call that is no
+term computes as a term does, and only its typing refuses it there (rule 6
+of 1.3). An index equation is typed whole.
 
 **Usage.** Taking a value apart is one use of it: a scrutinee held at `1`
 or `tracked` is used. A `match` on a value in the program is a use of it
