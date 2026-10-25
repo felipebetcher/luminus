@@ -943,22 +943,20 @@ module std.invariant
   item pub Invariant extern after 5
   item pub Stake extern after 6
   item pub Permanent extern after 7
-  item pub RootMask extern after 8
-  item pub Mask extern after 9
-  item pub Above extern after 10
+  item pub Bound def after 8
+  item pub Below def after 9
+  item pub Mask extern after 10
   item pub Opened extern after 11
-  item pub take_mask extern after 12
-  item pub give_mask extern after 13
-  item pub split_stake extern after 14
-  item pub join_stake extern after 15
-  item pub Owed def after 16
-  item pub Runs def after 17
-  item pub create extern after 18
-  item pub open extern after 19
-  item pub open_permanent extern after 20
-  item pub close extern after 21
-  item pub cancel extern after 22
-  item pub make_permanent extern after 23
+  item pub split_stake extern after 12
+  item pub join_stake extern after 13
+  item pub Owed def after 14
+  item pub Runs def after 15
+  item pub create extern after 16
+  item pub open extern after 17
+  item pub open_permanent extern after 18
+  item pub close extern after 19
+  item pub cancel extern after 20
+  item pub make_permanent extern after 21
 module std.atomic
   path std/atomic.lus
   state ok
@@ -973,6 +971,7 @@ module std.atomic
   bound part_sum = memory.part_sum
   bound Access = memory.Access
   bound ThreadId = invariant.ThreadId
+  bound Bound = invariant.Bound
   bound Mask = invariant.Mask
   item pub Order def after 3
   item pub Reads def after 4
@@ -1074,13 +1073,13 @@ module examples.seq_cell
   bound Part = memory.Part
   bound Name = ghost.Name
   bound ThreadId = invariant.ThreadId
+  bound Bound = invariant.Bound
   bound Mask = invariant.Mask
   bound SeqCell = atomic.SeqCell
   bound Seen = atomic.Seen
   bound atomic = std.atomic
-  bound invariant = std.invariant
-  item settle def after 7
-  item main def after 8
+  item settle def after 6
+  item main def after 7
 module std.arc
   path std/arc.lus
   state ok
@@ -1105,6 +1104,8 @@ module std.arc
   bound Heap = memory.Heap
   bound invariant = std.invariant
   bound ThreadId = invariant.ThreadId
+  bound Bound = invariant.Bound
+  bound Below = invariant.Below
   bound Mask = invariant.Mask
   bound Invariant = invariant.Invariant
   bound Stake = invariant.Stake
@@ -1192,6 +1193,8 @@ module std.mutex
   bound Access = memory.Access
   bound invariant = std.invariant
   bound ThreadId = invariant.ThreadId
+  bound Bound = invariant.Bound
+  bound Below = invariant.Below
   bound Mask = invariant.Mask
   bound Invariant = invariant.Invariant
   bound Stake = invariant.Stake
@@ -1279,7 +1282,7 @@ module std.threads
   reaches std.invariant
   bound Host = effects.Host
   bound ThreadId = invariant.ThreadId
-  bound RootMask = invariant.RootMask
+  bound Mask = invariant.Mask
   item pub Thread extern after 2
   item pub spawn extern after 3
   item pub join extern after 4
@@ -1293,12 +1296,11 @@ module examples.arc_shared
   reaches std.machine silent
   reaches std.arc
   reaches std.threads
-  reaches std.invariant
   reaches std.effects
+  reaches std.invariant
   reaches std.memory silent
   bound arc = std.arc
   bound threads = std.threads
-  bound invariant = std.invariant
   bound Arc = arc.Arc
   bound Host = effects.Host
   bound exit = effects.exit
@@ -1306,12 +1308,12 @@ module examples.arc_shared
   bound open_heap = effects.open_heap
   bound close_heap = effects.close_heap
   bound ThreadId = invariant.ThreadId
-  bound RootMask = invariant.RootMask
-  item Holder def after 6
-  item Read def after 7
-  item read_and_drop def after 8
-  item handle_or_end def after 9
-  item main def after 10
+  bound Mask = invariant.Mask
+  item Holder def after 5
+  item Read def after 6
+  item read_and_drop def after 7
+  item handle_or_end def after 8
+  item main def after 9
 module examples.flag
   path examples/flag.lus
   state ok
@@ -1332,7 +1334,8 @@ module examples.flag
   bound Host = effects.Host
   bound exit = effects.exit
   bound ThreadId = invariant.ThreadId
-  bound RootMask = invariant.RootMask
+  bound Bound = invariant.Bound
+  bound Below = invariant.Below
   bound Mask = invariant.Mask
   bound Invariant = invariant.Invariant
   bound Stake = invariant.Stake
@@ -1367,7 +1370,7 @@ module examples.halves
   bound exit = effects.exit
   bound abort = effects.abort
   bound ThreadId = invariant.ThreadId
-  bound RootMask = invariant.RootMask
+  bound Mask = invariant.Mask
   item sum_of def after 5
   item Half def after 6
   item Summed def after 7
@@ -1380,14 +1383,13 @@ module examples.mutex_counter
   reaches std.machine silent
   reaches std.mutex
   reaches std.threads
-  reaches std.invariant
   reaches std.ghost
   reaches std.memory
   reaches std.effects
+  reaches std.invariant
   reaches std.atomic
   bound mutex = std.mutex
   bound threads = std.threads
-  bound invariant = std.invariant
   bound Name = ghost.Name
   bound Ref = memory.Ref
   bound Access = memory.Access
@@ -1395,15 +1397,15 @@ module examples.mutex_counter
   bound Host = effects.Host
   bound exit = effects.exit
   bound ThreadId = invariant.ThreadId
-  bound RootMask = invariant.RootMask
+  bound Mask = invariant.Mask
   bound Invariant = invariant.Invariant
   bound Stake = invariant.Stake
   bound Seen = atomic.Seen
-  item Counter def after 9
-  item Worker def after 10
-  item Back def after 11
-  item add_one def after 12
-  item main def after 13
+  item Counter def after 8
+  item Worker def after 9
+  item Back def after 10
+  item add_one def after 11
+  item main def after 12
 module std.trade
   path std/trade.lus
   state ok

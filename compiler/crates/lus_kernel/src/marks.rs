@@ -727,25 +727,25 @@ struct Walk<'k, 'a> {
     /// checked has some (`lang.md` 4.2).
     held: Vec<(LetId, Held)>,
     /// True inside the body of such a binding and outside any function
-    /// written there: what `main` holds at its `}`, where the `RootMask` of
-    /// the first thread may be left (`lang.md` 4.2).
+    /// written there: what `main` holds at its `}`, where the `Mask` of the
+    /// first thread may be left (`lang.md` 4.2).
     leaves_root: bool,
 }
 
-/// What a value that has no use holds, where `main` may leave the
-/// `RootMask` of the first thread (`lang.md` 4.2).
+/// What a value that has no use holds, where `main` may leave the `Mask`
+/// of the first thread (`lang.md` 4.2).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Left {
     /// Nothing that has to be used.
     Nothing,
-    /// A `RootMask` of the first thread or an access to a cell of static
+    /// A `Mask` of the first thread or an access to a cell of static
     /// memory, and nothing else that has to be used.
     Root,
     /// Something that has to be used.
     Owed,
 }
 
-/// How deep a record is read for the `RootMask`s it holds.
+/// How deep a record is read for the `Mask`s of the first thread it holds.
 const LEFT_DEPTH: u32 = 32;
 
 impl<'k, 'a> Walk<'k, 'a> {
@@ -1475,7 +1475,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             }
             None => None,
         };
-        // Only `main` itself leaves the `RootMask` of the first thread: a
+        // Only `main` itself leaves the `Mask` of the first thread: a
         // function written in it gives back what it took or made
         // (`lang.md` 4.2).
         let leaves = std::mem::replace(&mut self.leaves_root, false);
@@ -1545,7 +1545,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         let itself = inner.depth();
         inner = inner.push(ty, None, Bound::Loop);
         // What the body binds, its state included, ends where the loop
-        // exits or turns, and that is no `}` of `main`: a `RootMask` left
+        // exits or turns, and that is no `}` of `main`: a `Mask` left
         // there is not left by `main` (`lang.md` 4.2).
         let leaves = std::mem::replace(&mut self.leaves_root, false);
         // A loop is a function, and the value it exits with is its result
@@ -1905,7 +1905,7 @@ impl<'k, 'a> Walk<'k, 'a> {
 
     /// Checks one binder against its uses (`lang.md` 1.1) and takes it out
     /// of the counts. `scope` has the binder in scope. Where `main` may
-    /// leave the `RootMask` of the first thread, what is left unused is
+    /// leave the `Mask` of the first thread, what is left unused is
     /// read again by its type (`lang.md` 4.2).
     fn check_binder(
         &mut self,
@@ -1931,7 +1931,7 @@ impl<'k, 'a> Walk<'k, 'a> {
     }
 
     /// [`misfit`] on the paths that return of the binder at `lvl`, where a
-    /// value of type `RootMask(first)` may have no use (`lang.md` 4.2, 4.8):
+    /// value of type `Mask(first, .Top)` may have no use (`lang.md` 4.2, 4.8):
     /// the binder itself, or a field of the record it holds.
     fn misfit_but_roots(
         &mut self,
@@ -1991,7 +1991,7 @@ impl<'k, 'a> Walk<'k, 'a> {
     }
 
     /// Whether a value at `node`, held at `whole` with the limit `limit`
-    /// and used nowhere, may be left by `main`: it is a `RootMask` of the
+    /// and used nowhere, may be left by `main`: it is the `Mask` of the
     /// first thread or the access to a cell of static memory, or a record
     /// that holds one and each of whose other fields has nothing to use
     /// (`lang.md` 2.10, 4.2).

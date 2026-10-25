@@ -376,7 +376,7 @@ struct Leaf {
     held: Class,
     /// What was counted there.
     uses: Uses,
-    /// Whether what stands there is the `RootMask` of the first thread or
+    /// Whether what stands there is the `Mask` of the first thread or
     /// the access to a cell of static memory, which `main` may leave
     /// (`lang.md` 4.2).
     first_root: bool,
@@ -418,7 +418,7 @@ struct Walk<'a> {
     /// 4.8).
     seen: Seen,
     /// Whether the walk stands in the body of `main`, past the binding of
-    /// the `RootMask` of the first thread: that token may be left at the
+    /// the `Mask` of the first thread: that token may be left at the
     /// `}` (`lang.md` 4.2). A lambda written there is no part of it.
     in_main: bool,
     /// The paths each decided hole read so far names, so that a hole that
@@ -1773,7 +1773,7 @@ impl<'a> Walk<'a> {
         if let Some(slot) = self.slots.last_mut() {
             slot.cell = cell.is_some();
         }
-        // The `RootMask` of the first thread is bound around the body of
+        // The `Mask` of the first thread is bound around the body of
         // `main` and nowhere else (`lang.md` 4.8).
         let first_root = self.cx.signature().builtins().first_root;
         // The access to each cell of static memory and the `Device` of each
@@ -2031,8 +2031,8 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// Whether a value of type `ty` is the `RootMask` of the first thread,
-    /// `RootMask(invariant.first)`, the access to a cell of static memory,
+    /// Whether a value of type `ty` is the `Mask` of the first thread,
+    /// `Mask(invariant.first, .Top)`, the access to a cell of static memory,
     /// or a tuple of nothing else: what a call that gives one back gives
     /// (`lang.md` 4.2 and 4.8).
     fn is_first_root(&mut self, base: &Value, ty: &Value, rec: u32) -> Result<bool, CoreError> {
@@ -2061,21 +2061,28 @@ impl<'a> Walk<'a> {
             // A `Device`, whatever its address and its part: a register
             // does not end (`lang.md` 4.2).
             Value::TypeCon(id, _) if Some(id) == builtins.type_con(Known::DeviceDevice) => Ok(true),
+            // The `Mask` of the first thread at `.Top`: every invariant of
+            // the thread is closed, and the mask ends with the thread
+            // (`lang.md` 4.2).
             Value::Rigid(Head::Global(id), spine)
                 if builtins.first_root.is_some()
-                    && Some(id) == builtins.global(Known::InvariantRootMask) =>
+                    && Some(id) == builtins.global(Known::InvariantMask) =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);
                 };
-                let [thread] = &args[..] else {
+                let [thread, bound] = &args[..] else {
                     return Ok(false);
                 };
                 let thread = force_at(self.cx, thread.clone(), rec)?;
+                let bound = force_at(self.cx, bound.clone(), rec)?;
                 Ok(matches!(
                     thread,
                     Value::Rigid(Head::Global(id), ref spine)
                         if Some(id) == builtins.global(Known::InvariantFirst) && spine.is_empty()
+                ) && matches!(
+                    bound,
+                    Value::Ctor(ctor, _) if Some(ctor) == builtins.ctor(Known::InvariantBoundCtorTop)
                 ))
             }
             forced @ Value::TupleTy(..) => {
@@ -2100,7 +2107,7 @@ impl<'a> Walk<'a> {
     fn report_leaves(&mut self, slot: &Slot, leaves: &[Leaf], scope: TermId) {
         for leaf in leaves {
             let want = leaf.held;
-            // The `RootMask` of the first thread and the access to a cell of
+            // The `Mask` of the first thread and the access to a cell of
             // static memory may die unused at the `}` of `main`
             // (`lang.md` 4.2).
             let left = self.in_main && leaf.first_root && want.used_once();

@@ -38,7 +38,7 @@ ghost = std.ghost;
 (Name, Variable, Admits) = std.ghost;
 (Ref, Access, Part) = std.memory;
 (Host, exit) = std.effects;
-(ThreadId, RootMask, Mask, Kind, Invariant, Stake) = std.invariant;
+(ThreadId, Bound, Below, Mask, Kind, Invariant, Stake) = std.invariant;
 (SeqCell, Seen) = std.atomic;
 
 // ---- A mark that is held once ----------------------------------------------
@@ -496,8 +496,8 @@ start = tracked function (
     t: Ref(u64),
     c: Ref(u64),
     thread: ThreadId,
-    bound: Nat,
-    above: Lt(1, bound),
+    bound: Bound,
+    above: Below(1, bound),
     first_access: Access(f1, 0),
     second_access: Access(f2, 0),
     turn_access: Access(t, 0),
@@ -564,6 +564,7 @@ start = tracked function (
         ),
         kind = Only(f1, f2, t),
         level = 1,
+        above = above,
         kept = (
             x1 = first_cell,
             x2 = second_cell,
@@ -667,14 +668,14 @@ raise_first = function (
     two: Side,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(
         name,
         Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
         Only(f1, f2, t),
         1,
     ),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, _),
     seen: Seen(f1, id1, _),
     down: Mark(one.down),
@@ -682,7 +683,7 @@ raise_first = function (
 ) -> (up: Mark(one.up), stake, seen, mask) {
     (saw = before) = atomic.in_none();
     (inside = (b = theirs, turn = whose, first = flag, second = other, room = place)) =
-        invariant.open(handle = shared);
+        invariant.open(handle = shared, above = above);
     (flag = set, room = moved, up = raised) = rise(flag = flag, room = place, down = down);
     (seen = lent, saw = after) = atomic.seq_store(at = f1, value = 1, saw = before);
     invariant.close(
@@ -707,14 +708,14 @@ lower_first = function (
     two: Side,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(
         name,
         Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
         Only(f1, f2, t),
         1,
     ),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, _),
     seen: Seen(f1, id1, _),
     up: Mark(one.up),
@@ -722,7 +723,7 @@ lower_first = function (
 ) -> (down: Mark(one.down), stake, seen, mask) {
     (saw = before) = atomic.in_none();
     (inside = (b = theirs, turn = whose, first = flag, second = other, room = place)) =
-        invariant.open(handle = shared);
+        invariant.open(handle = shared, above = above);
     (flag = set, room = moved, down = rest) = fall(flag = flag, room = place, up = up);
     (seen = lent, saw = after) = atomic.seq_store(at = f1, value = 0, saw = before);
     invariant.close(
@@ -747,14 +748,14 @@ leave_first = function (
     two: Side,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(
         name,
         Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
         Only(f1, f2, t),
         1,
     ),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, _),
     seen: Seen(f1, id1, _),
     inside: Mark(one.inside),
@@ -763,7 +764,7 @@ leave_first = function (
 ) -> (down: Mark(one.down), stake, seen, mask) {
     (saw = before) = atomic.in_none();
     (inside = (b = theirs, turn = whose, first = flag, second = other, room = place)) =
-        invariant.open(handle = shared);
+        invariant.open(handle = shared, above = above);
     (flag = set, room = moved, down = rest) = leave(
         flag = flag,
         room = place,
@@ -793,14 +794,14 @@ look_first = function (
     two: Side,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(
         name,
         Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
         Only(f1, f2, t),
         1,
     ),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, _),
     seen: Seen(f2, id2, _),
     up: Mark(one.up),
@@ -808,7 +809,7 @@ look_first = function (
 ) -> (got: u64, entry: Entry(c, idc, one, got), stake, seen, mask) {
     (saw = before) = atomic.in_none();
     (inside = (a = mine, b = theirs, turn = whose, first = flag, second = other, room = place)) =
-        invariant.open(handle = shared);
+        invariant.open(handle = shared, above = above);
     (got = read, same = known, seen = lent, saw = after) = atomic.seq_load(at = f2, saw = before);
     (flag = kept, room = moved, entry = result) = enter(
         same = known,
@@ -838,14 +839,14 @@ raise_second = function (
     two: Side,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(
         name,
         Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
         Only(f1, f2, t),
         1,
     ),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, _),
     seen: Seen(f2, id2, _),
     down: Mark(two.down),
@@ -853,7 +854,7 @@ raise_second = function (
 ) -> (up: Mark(two.up), stake, seen, mask) {
     (saw = before) = atomic.in_none();
     (inside = (a = mine, turn = whose, first = other, second = flag, room = place)) =
-        invariant.open(handle = shared);
+        invariant.open(handle = shared, above = above);
     (flag = set, room = moved, up = raised) = second_rise(flag = flag, room = place, down = down);
     (seen = lent, saw = after) = atomic.seq_store(at = f2, value = 1, saw = before);
     invariant.close(
@@ -878,14 +879,14 @@ lower_second = function (
     two: Side,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(
         name,
         Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
         Only(f1, f2, t),
         1,
     ),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, _),
     seen: Seen(f2, id2, _),
     up: Mark(two.up),
@@ -893,7 +894,7 @@ lower_second = function (
 ) -> (down: Mark(two.down), stake, seen, mask) {
     (saw = before) = atomic.in_none();
     (inside = (a = mine, turn = whose, first = other, second = flag, room = place)) =
-        invariant.open(handle = shared);
+        invariant.open(handle = shared, above = above);
     (flag = set, room = moved, down = rest) = second_fall(flag = flag, room = place, up = up);
     (seen = lent, saw = after) = atomic.seq_store(at = f2, value = 0, saw = before);
     invariant.close(
@@ -918,14 +919,14 @@ leave_second = function (
     two: Side,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(
         name,
         Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
         Only(f1, f2, t),
         1,
     ),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, _),
     seen: Seen(f2, id2, _),
     inside: Mark(two.inside),
@@ -934,7 +935,7 @@ leave_second = function (
 ) -> (down: Mark(two.down), stake, seen, mask) {
     (saw = before) = atomic.in_none();
     (inside = (a = mine, turn = whose, first = other, second = flag, room = place)) =
-        invariant.open(handle = shared);
+        invariant.open(handle = shared, above = above);
     (flag = set, room = moved, down = rest) = second_leave(
         flag = flag,
         room = place,
@@ -964,14 +965,14 @@ look_second = function (
     two: Side,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(
         name,
         Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
         Only(f1, f2, t),
         1,
     ),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, _),
     seen: Seen(f1, id1, _),
     up: Mark(two.up),
@@ -979,7 +980,7 @@ look_second = function (
 ) -> (got: u64, entry: Entry(c, idc, two, got), stake, seen, mask) {
     (saw = before) = atomic.in_none();
     (inside = (a = mine, b = theirs, turn = whose, first = other, second = flag, room = place)) =
-        invariant.open(handle = shared);
+        invariant.open(handle = shared, above = above);
     (got = read, same = known, seen = lent, saw = after) = atomic.seq_load(at = f1, saw = before);
     (flag = kept, room = moved, entry = result) = second_enter(
         same = known,
@@ -1009,21 +1010,21 @@ load_turn = function (
     two: Side,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(
         name,
         Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
         Only(f1, f2, t),
         1,
     ),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, _),
     seen: Seen(t, idt, _),
     mask: Mask(thread, bound),
 ) -> (got: u64, stake, seen, mask) {
     (saw = before) = atomic.in_none();
     (inside = (a = mine, b = theirs, turn = whose, first = flag_1, second = flag_2, room = place)) =
-        invariant.open(handle = shared);
+        invariant.open(handle = shared, above = above);
     (got = read, seen = lent, saw = after) = atomic.seq_load(at = t, saw = before);
     invariant.close(
         handle = shared,
@@ -1054,14 +1055,14 @@ store_turn = function (
     two: Side,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(
         name,
         Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
         Only(f1, f2, t),
         1,
     ),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, _),
     seen: Seen(t, idt, _),
     value: u64,
@@ -1069,7 +1070,7 @@ store_turn = function (
 ) -> (stake, seen, mask) {
     (saw = before) = atomic.in_none();
     (inside = (a = mine, b = theirs, first = flag_1, second = flag_2, room = place)) =
-        invariant.open(handle = shared);
+        invariant.open(handle = shared, above = above);
     (seen = lent, saw = after) = atomic.seq_store(at = t, value, saw = before);
     invariant.close(
         handle = shared,
@@ -1099,21 +1100,21 @@ wait_turn = function (
     two: Side,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(
         name,
         Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
         Only(f1, f2, t),
         1,
     ),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, _),
     seen: Seen(t, idt, _),
     me: u64,
     mask: Mask(thread, bound),
 ) -> (stake, seen, mask) {
     loop () unbounded {
-        (got = whose) = load_turn(t, shared = shared);
+        (got = whose) = load_turn(t, shared = shared, above = above);
         match whose == me {
             .Yes { }
             .No { self() }
@@ -1131,7 +1132,7 @@ bump = function (
     idc: Name,
     part: Part,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     inner: Count(c, idc),
     seen: Seen(c, idc, part),
     mask: Mask(thread, bound),
@@ -1165,14 +1166,14 @@ lock_first = function (
     two: Side,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(
         name,
         Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
         Only(f1, f2, t),
         1,
     ),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, _),
     s1: Seen(f1, id1, _),
     s2: Seen(f2, id2, _),
@@ -1180,9 +1181,9 @@ lock_first = function (
     down: Mark(one.down),
     mask: Mask(thread, bound),
 ) -> (inner: Count(c, idc), inside: Mark(one.inside), stake, s1, s2, st, mask) {
-    (up = raised) = raise_first(f1, shared = shared, down = down);
+    (up = raised) = raise_first(f1, shared = shared, above = above, down = down);
     loop (up: Mark(one.up) = raised) unbounded {
-        (got = other, entry = seen_other) = look_first(f2, shared = shared, up = up);
+        (got = other, entry = seen_other) = look_first(f2, shared = shared, above = above, up = up);
         match other == 0 {
             .Yes(proof = free) {
                 (inner = count, inside = mine) = entered(free = free, entry = seen_other);
@@ -1190,13 +1191,13 @@ lock_first = function (
             }
             .No(refutation = busy) {
                 (up = still) = stayed(busy = busy, entry = seen_other);
-                (got = whose) = load_turn(t, shared = shared);
+                (got = whose) = load_turn(t, shared = shared, above = above);
                 match whose == 0 {
                     .Yes { self(up = still) }
                     .No {
-                        (down = resting) = lower_first(f1, shared = shared, up = still);
-                        wait_turn(t, me = 0, shared = shared);
-                        (up = again) = raise_first(f1, shared = shared, down = resting);
+                        (down = resting) = lower_first(f1, shared = shared, above = above, up = still);
+                        wait_turn(t, me = 0, shared = shared, above = above);
+                        (up = again) = raise_first(f1, shared = shared, above = above, down = resting);
                         self(up = again)
                     }
                 }
@@ -1219,14 +1220,14 @@ lock_second = function (
     two: Side,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(
         name,
         Content(f1, id1, f2, id2, t, idt, c, idc, one, two),
         Only(f1, f2, t),
         1,
     ),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, _),
     s1: Seen(f1, id1, _),
     s2: Seen(f2, id2, _),
@@ -1234,9 +1235,9 @@ lock_second = function (
     down: Mark(two.down),
     mask: Mask(thread, bound),
 ) -> (inner: Count(c, idc), inside: Mark(two.inside), stake, s1, s2, st, mask) {
-    (up = raised) = raise_second(f2, shared = shared, down = down);
+    (up = raised) = raise_second(f2, shared = shared, above = above, down = down);
     loop (up: Mark(two.up) = raised) unbounded {
-        (got = other, entry = seen_other) = look_second(f1, shared = shared, up = up);
+        (got = other, entry = seen_other) = look_second(f1, shared = shared, above = above, up = up);
         match other == 0 {
             .Yes(proof = free) {
                 (inner = count, inside = mine) = entered(free = free, entry = seen_other);
@@ -1244,13 +1245,13 @@ lock_second = function (
             }
             .No(refutation = busy) {
                 (up = still) = stayed(busy = busy, entry = seen_other);
-                (got = whose) = load_turn(t, shared = shared);
+                (got = whose) = load_turn(t, shared = shared, above = above);
                 match whose == 1 {
                     .Yes { self(up = still) }
                     .No {
-                        (down = resting) = lower_second(f2, shared = shared, up = still);
-                        wait_turn(t, me = 1, shared = shared);
-                        (up = again) = raise_second(f2, shared = shared, down = resting);
+                        (down = resting) = lower_second(f2, shared = shared, above = above, up = still);
+                        wait_turn(t, me = 1, shared = shared, above = above);
+                        (up = again) = raise_second(f2, shared = shared, above = above, down = resting);
                         self(up = again)
                     }
                 }
@@ -1337,28 +1338,24 @@ SecondBack = function (state: Second) -> Type {
 
 // The first thread locks, adds one to the count, gives the turn to the
 // second, and leaves.
-run_first = function (state: First, thread: ThreadId, host: Host, root: RootMask(thread))
+run_first = function (state: First, thread: ThreadId, host: Host, root: Mask(thread, .Top))
     -> (host, root, result: FirstBack(state)) {
     (f1, f2, t, c, shared = fact, down = idle) = state;
-    invariant.take_mask(bound = 2);
     (inner = count, inside = mine) = lock_first(f1, f2, t, shared = fact, down = idle);
     (inner = bumped) = bump(c, inner = count);
     store_turn(t, value = 1, shared = fact);
     (down = rested) = leave_first(f1, shared = fact, inside = mine, inner = bumped);
-    invariant.give_mask();
     (result = (down = rested))
 };
 
 // The second thread does the same, and gives the turn to the first.
-run_second = function (state: Second, thread: ThreadId, host: Host, root: RootMask(thread))
+run_second = function (state: Second, thread: ThreadId, host: Host, root: Mask(thread, .Top))
     -> (host, root, result: SecondBack(state)) {
     (f1, f2, t, c, shared = fact, down = idle) = state;
-    invariant.take_mask(bound = 2);
     (inner = count, inside = mine) = lock_second(f1, f2, t, shared = fact, down = idle);
     (inner = bumped) = bump(c, inner = count);
     store_turn(t, value = 0, shared = fact);
     (down = rested) = leave_second(f2, shared = fact, inside = mine, inner = bumped);
-    invariant.give_mask();
     (result = (down = rested))
 };
 
@@ -1367,15 +1364,12 @@ main = function (host: Host) -> (host) {
     second_flag: u64 = 0;
     turn: u64 = 0;
     count: u64 = 0;
-    invariant.take_mask(bound = 2);
     (shared = fact, first = idle_1, second = idle_2) = start(
         f1 = first_flag.ref,
         f2 = second_flag.ref,
         t = turn.ref,
         c = count.ref,
     );
-    // A thread takes the mask itself.
-    invariant.give_mask();
     (running = one) = threads.start(
         state = (
             f1 = first_flag.ref,
@@ -1402,7 +1396,6 @@ main = function (host: Host) -> (host) {
     (down = back_2) = threads.finish(running = two);
     // The halves are back: the invariant ends, and the count comes out of the
     // room. The whole Seen of each cell gives its access again.
-    invariant.take_mask(bound = 2);
     (inside = (first = flag_1, second = flag_2, room = place)) = invariant.cancel(handle = fact);
     (inner = (n = total)) = finish(
         first = flag_1,
@@ -1415,6 +1408,5 @@ main = function (host: Host) -> (host) {
     atomic.seq_unshare(at = second_flag.ref);
     atomic.seq_unshare(at = turn.ref);
     atomic.seq_unshare(at = count.ref);
-    invariant.give_mask();
     exit(status = count);
 };

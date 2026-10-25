@@ -1,5 +1,5 @@
 //! A literal of an integer type, an operation of `machine.lus` at the keys
-//! of a call, and the `RootMask` of the first thread around the body of
+//! of a call, and the `Mask` of the first thread around the body of
 //! `main` (`lang.md` 2.11, 2.12, 4.2, 4.8 and 5), on core terms made by hand
 //! with `lus_core::testing`.
 //!
@@ -67,7 +67,7 @@ const I64: IntegerType = IntegerType {
 // ---- the fixture ------------------------------------------------------------------
 
 /// The library: the integers of `machine.lus`, `exit` of `effects.lus`, and
-/// the `RootMask` of `invariant.lus` with the token of the first thread.
+/// the `Mask` of `invariant.lus` with the token of the first thread.
 struct Lib {
     b: Core,
     unsigned: CtorId,
@@ -91,7 +91,7 @@ struct Lib {
     add: GlobalId,
     div: GlobalId,
     lt: GlobalId,
-    /// `RootMask(invariant.first)`, the type of the token of the first
+    /// `Mask(invariant.first, .Top)`, the type of the token of the first
     /// thread, and the declared value that is that token.
     root_ty: TermId,
     first_root: GlobalId,
@@ -186,21 +186,26 @@ impl Lib {
         let exit = b.declare("exit", ty);
         named.insert(exit, "effects.exit".to_string());
 
-        // extern first: ThreadId; extern RootMask: function (thread:
-        // ThreadId) -> tracked Type; and the token of the first thread, a
-        // declared value of the type `RootMask(first)` (`lang.md` 4.8).
+        // extern first: ThreadId; Bound = 0 type { Top }; extern Mask:
+        // function (thread: ThreadId, bound: Bound) -> tracked Type; and the
+        // token of the first thread, a declared value of the type
+        // `Mask(first, .Top)` (`lang.md` 4.8).
         let thread = b.declare_type_of("ThreadId", &[], &[], Some(Class::Zero));
         let thread_ty = b.type_con(thread);
         let first = b.declare("first", thread_ty);
         named.insert(first, "invariant.first".to_string());
+        let bound = b.declare_type_of("Bound", &[], &[], Some(Class::Zero));
+        let top = b.declare_ctor(bound, "Top", &[], &[]);
         let param = b.written(Written::None, "thread", thread_ty);
+        let bound_ty = b.type_con(bound);
+        let bound_param = b.written(Written::None, "bound", bound_ty);
         let tracked = b.sort_of(SortClass::Tracked);
-        let ty = b.pi(&[param], tracked);
-        let root_mask = b.declare("RootMask", ty);
-        named.insert(root_mask, "invariant.RootMask".to_string());
-        let (head, thread) = (b.global(root_mask), b.global(first));
-        let root_ty = b.app(head, &[thread]);
-        let first_root = b.declare("RootMask(invariant.first)", root_ty);
+        let ty = b.pi(&[param, bound_param], tracked);
+        let mask = b.declare("Mask", ty);
+        named.insert(mask, "invariant.Mask".to_string());
+        let (head, thread, at_top) = (b.global(mask), b.global(first), b.ctor(top));
+        let root_ty = b.app(head, &[thread, at_top]);
+        let first_root = b.declare("Mask(invariant.first, .Top)", root_ty);
 
         let builtins = b.signature.builtins_mut();
         builtins.set(Known::MachineSign, Found::Type(sign));
@@ -211,7 +216,9 @@ impl Lib {
         builtins.set(Known::MachineInteger, Found::Global(integer));
         builtins.set(Known::EffectsHost, Found::Global(host));
         builtins.set(Known::InvariantFirst, Found::Global(first));
-        builtins.set(Known::InvariantRootMask, Found::Global(root_mask));
+        builtins.set(Known::InvariantMask, Found::Global(mask));
+        builtins.set(Known::InvariantBound, Found::Type(bound));
+        builtins.set(Known::InvariantBoundCtorTop, Found::Ctor(top));
         builtins.first_root = Some(first_root);
 
         Lib {
@@ -345,7 +352,7 @@ impl Lib {
     /// `main = function (host: Host) -> (host) { body }`, the body under
     /// `host`, which stands for `exit(host, status)` of the status it gives.
     /// With `rooted`, the token of the first thread is bound around the
-    /// body, as it is where the library declares `RootMask` (`lang.md` 4.8).
+    /// body, as it is where the library declares `Mask` (`lang.md` 4.8).
     fn main(&mut self, rooted: bool, body: impl FnOnce(&mut Lib, TermId) -> TermId) -> GlobalId {
         let host_ty = self.host_ty;
         let back = self.b.written(Written::None, "host", host_ty);
@@ -830,7 +837,7 @@ fn the_root_mask_of_the_first_thread_around_the_body_of_main_is_nothing() {
 #[test]
 fn a_mention_of_the_token_of_the_first_thread_where_a_value_goes_is_nothing() {
     with_big_stack(|| {
-        // given = function (a: u8, b: u8) -> RootMask(first) { the token }: a
+        // given = function (a: u8, b: u8) -> Mask(first, .Top) { the token }: a
         // declared value of class `tracked` is no data symbol (`lang.md` 2.2
         // and 1.1), so the function gives no leaf and reads no symbol.
         let mut l = Lib::new();

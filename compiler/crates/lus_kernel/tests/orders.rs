@@ -255,15 +255,15 @@ fn keyed_flag() -> String {
          \x20   id: Name,\n\
          \x20   name: Name,\n\
          \x20   thread: ThreadId,\n\
-         \x20   bound: Nat,\n\
+         \x20   bound: Bound,\n\
          \x20   shared: Invariant(name, Flag(at, id), .Atomic, 1),\n\
-         \x20   above: Lt(1, bound),\n\
+         \x20   above: Below(1, bound),\n\
          \x20   stake: Stake(name, _),\n\
          \x20   seen: Seen(at, id, _),\n\
          \x20   mask: Mask(thread, bound),\n\
          \x20   o: const atomic.Order,\n\
          ) -> (stake, seen, mask) {{\n\
-         \x20   wait(at, o = o)\n\
+         \x20   wait(at, above = above, o = o)\n\
          }};\n\
          \n\
          {after}"

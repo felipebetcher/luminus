@@ -2,7 +2,7 @@
 //! memory and the registers).
 //!
 //! Three kinds of token are declared values no name of a program reaches:
-//! the `RootMask` of the first thread, the access to each cell of static
+//! the `Mask` of the first thread, the access to each cell of static
 //! memory and the `Device` of each declared value. Each is in scope in
 //! `main` from its first statement, as the value of one binding at the
 //! start of the body, and `main` may leave it. A mention of one anywhere
@@ -35,7 +35,7 @@ use crate::{Kernel, Refusal, Why};
 /// A kind of token `main` holds from its first statement (`lang.md` 4.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
-    /// The `RootMask` of the first thread (4.8).
+    /// The `Mask` of the first thread (4.8).
     Root,
     /// The access to a cell of static memory (2.2).
     Access,
@@ -76,7 +76,7 @@ impl Held {
     }
 
     /// True when `ty`, under `depth` locals, is the type of the token of
-    /// this kind a binding at the start of `main` binds: `RootMask(first)`,
+    /// this kind a binding at the start of `main` binds: `Mask(first, .Top)`,
     /// an access at a cell of static memory, whatever it holds and whatever
     /// the part, or a `Device`, whatever its address and its part.
     pub fn is_bound_type(
@@ -168,18 +168,20 @@ pub fn bindings_of_main(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<(LetId,
     Ok(out)
 }
 
-/// True when `ty`, under `depth` locals, is `RootMask(first)`, the type of
-/// the `RootMask` of the first thread.
+/// True when `ty`, under `depth` locals, is `Mask(first, .Top)`, the type
+/// of the `Mask` of the first thread with every invariant closed.
 fn is_first_root(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Refusal> {
     let builtins = kernel.signature.builtins();
-    let (Some(root_mask), Some(first)) = (
-        builtins.global(Known::InvariantRootMask),
+    let (Some(mask), Some(first), Some(top)) = (
+        builtins.global(Known::InvariantMask),
         builtins.global(Known::InvariantFirst),
+        builtins.ctor(Known::InvariantBoundCtorTop),
     ) else {
         return Ok(false);
     };
     let thread = Value::new(ValueKind::Global(first, Few::new()));
-    let expected = Value::new(ValueKind::Global(root_mask, few![Elim::App(few![thread])]));
+    let top = Value::new(ValueKind::Ctor(top, Few::new()));
+    let expected = Value::new(ValueKind::Global(mask, few![Elim::App(few![thread, top])]));
     conv(kernel, depth, ty, &expected)
 }
 
@@ -224,7 +226,7 @@ fn is_device(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
 }
 
 /// True when `ty`, under `depth` locals, is the type of a token `main` may
-/// leave at its `}` (`lang.md` 4.2): the `RootMask` of the first thread,
+/// leave at its `}` (`lang.md` 4.2): the `Mask` of the first thread,
 /// which ends with the thread; a token at an address inside a cell of
 /// static memory; or a `Device`. A cell and a register do not end.
 pub fn may_leave(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Refusal> {
@@ -465,7 +467,7 @@ fn check_device(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
 }
 
 /// Checks that the type former `id` mentions no token `main` holds: no
-/// `RootMask` of the first thread, no access to a cell of static memory and
+/// `Mask` of the first thread, no access to a cell of static memory and
 /// no `Device`, and calls no `memory.static`. They stand at the start of
 /// `main` and nowhere else (`lang.md` 4.2), and a former is not `main`: its
 /// parameters and indices, and the fields and indices of its constructors,

@@ -135,7 +135,7 @@ pub struct Builtins {
     /// The proofs the equations of the machine externs give on literals,
     /// which no term of the program holds (`lang.md` 2.15).
     pub equations: Equations,
-    /// The `RootMask` of the first thread, which no name of a program
+    /// The `Mask` of the first thread, which no name of a program
     /// reaches: it is in scope in `main` from its first statement, and
     /// `main` may leave it (`lang.md` 4.2 and 4.8).
     pub first_root: Option<GlobalId>,

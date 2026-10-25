@@ -227,7 +227,7 @@ pub fn infer_function_of_class(
         true => ctx.cx().signature().builtins().first_root,
         false => None,
     };
-    // What `main` holds from its first statement: the `RootMask` of the
+    // What `main` holds from its first statement: the `Mask` of the
     // first thread, then the access to each cell of static memory, then
     // the `Device` of each declared value (`lang.md` 4.2).
     let mut held = |ctx: &mut Ctx| match is_main {
@@ -267,7 +267,7 @@ fn defines_main(ctx: &Ctx) -> bool {
         .is_some_and(|definition| ctx.text(definition.sym) == "main")
 }
 
-/// The body of `main`, with the `RootMask` of the first thread in scope from
+/// The body of `main`, with the `Mask` of the first thread in scope from
 /// its first statement, with no name (`lang.md` 4.8): a binding around the
 /// body, which the search finds by its type.
 fn under_first_root(

@@ -2,7 +2,9 @@
 //! depth of a type is the largest of them, and `0` when it reaches none.
 //! It is computed by looking at the type:
 //!
-//! - `Mask(thread, bound)` reaches `bound`;
+//! - `Mask(thread, .At(b))` reaches `b`. A `Mask` at `.Top`, above every
+//!   level, or at a bound that does not reduce to `.At(b)` reaches `depth`
+//!   of itself, which nothing computes;
 //! - a `type` and a tuple type reach what the types of their fields reach,
 //!   and an applied declared former what its parameters that are types
 //!   reach. A field that is the `type` again at the same parameters reaches
@@ -18,10 +20,9 @@
 //!   reduce reach `depth` of themselves, which nothing computes;
 //! - any other type reaches nothing.
 //!
-//! The same walk says whether a type mentions a `Mask`, a `RootMask`, an
-//! `Above` or an `Opened`, which are never stored (`lang.md` 4.8), and so
-//! decides `NoMask`. There it reads no function type, whose binders and
-//! result are where those four stand, and neither the `Give` nor the `Get`
+//! The same walk says whether a type mentions a `Mask` or an `Opened`, which
+//! are never stored (`lang.md` 4.8), and so decides `NoMask`. There it reads
+//! no function type, whose binders and result are where those two stand, and neither the `Give` nor the `Get`
 //! of a `Trade`, which are the binder and the result of its step. A part that
 //! nothing computes is not decided: a fact `NoMask` of it in scope answers.
 
@@ -74,7 +75,7 @@ pub fn reaches(
     Ok(walk.rules.found)
 }
 
-/// The first `Mask`, `RootMask`, `Above` or `Opened` that the type `ty`
+/// The first `Mask` or `Opened` that the type `ty`
 /// mentions (`lang.md` 4.8), with the fields it stands under: `ty` of the
 /// answer is the mention. A family of types is read under its binders. A
 /// part that nothing computes is not a mention: it is asked of where the
@@ -129,7 +130,7 @@ pub fn stored(
 /// What `NoMask` says of a type (`lang.md` 4.8).
 #[derive(Clone, Debug)]
 pub enum NoMask {
-    /// The type mentions no `Mask`, `RootMask`, `Above` or `Opened`.
+    /// The type mentions no `Mask` or `Opened`.
     Yes,
     /// It mentions this one.
     No(Part),
@@ -146,8 +147,8 @@ impl NoMask {
     }
 }
 
-/// Whether the type `ty`, which stands under `locals`, mentions no `Mask`,
-/// `RootMask`, `Above` or `Opened` (`lang.md` 4.8).
+/// Whether the type `ty`, which stands under `locals`, mentions no `Mask`
+/// or `Opened` (`lang.md` 4.8).
 ///
 /// `known` holds the type of each fact of the form `NoMask(S)` in scope, or
 /// of a function type that ends in one: a part that the rules do not decide
@@ -251,9 +252,21 @@ impl Rules for Depth {
         if builtins.global(Known::InvariantInvariant) == Some(id) {
             return Ok(());
         }
+        // `.At(b)` reaches `b`. `.Top` is above every level and no `Nat`
+        // is, so it is an atom, and so is a bound that is not computed:
+        // it may be `.Top` (`lang.md` 3.6).
         if builtins.global(Known::InvariantMask) == Some(id) {
             if let [_, bound] = args {
-                reach(walk, bound.clone(), whole, true);
+                match force_at(walk.cx, bound.clone(), rec)? {
+                    Value::Ctor(ctor, fields)
+                        if Some(ctor) == builtins.ctor(Known::InvariantBoundCtorAt) =>
+                    {
+                        if let [level] = &fields[..] {
+                            reach(walk, level.clone(), whole, true);
+                        }
+                    }
+                    _ => atom(walk, whole)?,
+                }
             }
             return Ok(());
         }
@@ -355,8 +368,6 @@ impl Rules for Mentions<'_> {
         }
         let never = [
             builtins.global(Known::InvariantMask),
-            builtins.global(Known::InvariantRootMask),
-            builtins.global(Known::InvariantAbove),
             builtins.global(Known::InvariantOpened),
         ];
         if never.contains(&Some(id)) {
@@ -373,7 +384,7 @@ impl Rules for Mentions<'_> {
         Ok(walk.parameters(id, args, rec)?.unwrap_or(NoMask::Yes))
     }
 
-    /// The binders and the result of a function type are where the four
+    /// The binders and the result of a function type are where the two
     /// stand.
     fn function(_: &mut Walk<'_, Self>, _: &Value, _: u32) -> Result<Option<NoMask>, CoreError> {
         Ok(Some(NoMask::Yes))

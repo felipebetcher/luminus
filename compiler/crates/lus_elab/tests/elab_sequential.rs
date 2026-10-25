@@ -19,7 +19,7 @@ atomic = std.atomic;
 invariant = std.invariant;
 (Name) = std.ghost;
 (Ref, Part, Access) = std.memory;
-(ThreadId, Mask, Invariant, Stake) = std.invariant;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (SeqCell, Seen, View, In) = std.atomic;
 ";
 
@@ -149,7 +149,7 @@ fn refused(text: &str, code: &str) -> String {
 /// The binders of a function that runs one instruction on the sequential
 /// cell at `at`: the cell, a part of its `Seen`, a view and the `Mask`.
 const BINDERS: &str = "\
-    at: Ref(u64), id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Nat, before: View,
+    at: Ref(u64), id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Bound, before: View,
     cell: SeqCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
     mask: Mask(thread, bound),";
 
@@ -288,7 +288,7 @@ Inside = function (at: Ref(u64), id: Name) -> tracked Type {{
 
 read = function (
     a: Ref(u64), b: Ref(u64), ida: Name, idb: Name, outer: Name, inner: Name,
-    sa: Part, sb: Part, part: Part, thread: ThreadId, bound: Nat, above: Lt(2, bound),
+    sa: Part, sb: Part, part: Part, thread: ThreadId, bound: Bound, above: Below(2, bound),
     before: View,
     wide: Invariant(outer, Inside(b, idb), .Sequential({wide}), 2),
     narrow: Invariant(inner, Inside(a, ida), .Sequential(.Cons(a, .Nil)), 1),
@@ -296,7 +296,7 @@ read = function (
     seen: Seen({at}, {id}, part), saw: In(before),
     mask: Mask(thread, bound),
 ) -> (got: u64, first, second, seen, mask) {{
-    (inside = (value = far)) = invariant.open(handle = wide);
+    (inside = (value = far)) = invariant.open(handle = wide, above = above);
     (inside = (value = near)) = invariant.open(handle = narrow);
     (got, seen = lent, saw = here) = atomic.seq_load(at = {at}, saw = saw);
     invariant.close(handle = narrow, inside = (value = near));
@@ -348,8 +348,8 @@ keep = tracked function (
     at: Ref(u64),
     id: Name,
     thread: ThreadId,
-    bound: Nat,
-    above: Lt(1, bound),
+    bound: Bound,
+    above: Below(1, bound),
     cell: SeqCell(at, id, 0),
     mask: Mask(thread, bound),
 ) -> (name: Name, shared: Invariant(name, Inside(at, id), {kind}, 1), stake: Stake(name, 1), mask) {{
@@ -359,6 +359,7 @@ keep = tracked function (
         Kept = (cell: SeqCell(at, id, 0)),
         kind = {kind},
         level = 1,
+        above = above,
         fill = function () {{ }},
     );
     (name = made, shared = fact)

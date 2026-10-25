@@ -2833,7 +2833,7 @@ impl<'a> Lowering<'a> {
         let ty = self.eval_closed(decl.ty, origin)?;
         // A declaration of class `0` produces nothing (`lang.md` 2.2), and
         // neither does one of class `tracked`, which is a token (`lang.md`
-        // 1.1): the `RootMask` of the first thread and the access to a
+        // 1.1): the `Mask` of the first thread and the access to a
         // cell of static memory, bound around the body of `main`, are
         // (`lang.md` 4.2 and 4.8).
         let nothing = decl.kind == GlobalKind::Extern

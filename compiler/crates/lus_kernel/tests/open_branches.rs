@@ -155,7 +155,7 @@ atomic = std.atomic;
 invariant = std.invariant;
 (Name) = std.ghost;
 (Ref) = std.memory;
-(ThreadId, Mask, Kind, Invariant, Stake, Runs, Owed) = std.invariant;
+(ThreadId, Bound, Below, Mask, Kind, Invariant, Stake, Runs, Owed) = std.invariant;
 (Phase, Write, Cell, Seen) = std.atomic;
 
 Flag = * type { Yes, No };
@@ -183,9 +183,9 @@ fn binders(kind: &str) -> String {
          \x20   rule: function (value: u64) -> Phase,\n\
          \x20   name: Name,\n\
          \x20   thread: ThreadId,\n\
-         \x20   bound: Nat,\n\
+         \x20   bound: Bound,\n\
          \x20   shared: Invariant(name, Held(at, id, rule), {kind}, 1),\n\
-         \x20   above: Lt(1, bound),\n\
+         \x20   above: Below(1, bound),\n\
          \x20   runs: Runs({kind}, thread),\n\
          \x20   objective: Owed({kind}, Objective(Held(at, id, rule))),\n\
          \x20   stake: Stake(name, _),\n\
@@ -197,7 +197,7 @@ fn binders(kind: &str) -> String {
 /// Two loads of the cell while the invariant is open.
 const TWO_LOADS: &str = "\
             (saw = start) = atomic.in_none();
-            invariant.open(handle = shared, runs = runs);
+            invariant.open(handle = shared, above = above, runs = runs);
             (got = first, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
             atomic.at_elim(saw = here);
             (got = second, saw = there) = atomic.load(at, order = .Relaxed, saw = here);
@@ -208,7 +208,7 @@ const TWO_LOADS: &str = "\
 /// One load of the cell while the invariant is open.
 const ONE_LOAD: &str = "\
             (saw = start) = atomic.in_none();
-            invariant.open(handle = shared, runs = runs);
+            invariant.open(handle = shared, above = above, runs = runs);
             (got = first, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
             invariant.close(handle = shared, objective = objective);
             atomic.at_elim(saw = here);
@@ -283,7 +283,7 @@ fn the_kind_of_an_opened_is_read_where_a_branch_refines_it() {
 fn framed() -> String {
     let opened = "\
 \x20   (saw = start) = atomic.in_none();
-\x20   invariant.open(handle = shared, runs = runs);
+\x20   invariant.open(handle = shared, above = above, runs = runs);
 \x20   (got = first, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
 ";
     let closed = "\

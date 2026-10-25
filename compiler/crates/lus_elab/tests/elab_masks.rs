@@ -1,10 +1,9 @@
-//! The two rules of masks (`lang.md` 4.8), from source. A `Mask`, a
-//! `RootMask`, an `Above` and an `Opened` are never stored: LUS4025 stands
-//! at a field of a `type`, and at a hole of `NoMask` that fails, which is
-//! how the state given to `spawn`, the content of an invariant and the kept
-//! part of a `Trade` are held. The `RootMask` of the
-//! first thread is in scope in `main` from its first statement, with no
-//! name, and `main` may leave it (`lang.md` 4.2).
+//! The two rules of masks (`lang.md` 4.8), from source. A `Mask` and an
+//! `Opened` are never stored: LUS4025 stands at a field of a `type`, and at
+//! a hole of `NoMask` that fails, which is how the state given to `spawn`,
+//! the content of an invariant and the kept part of a `Trade` are held. The
+//! `Mask` of the first thread at `.Top` is in scope in `main` from its first
+//! statement, with no name, and `main` may leave it (`lang.md` 4.2).
 
 mod elab_lib;
 
@@ -22,27 +21,21 @@ const MACHINE: &str = crate::machine!();
 /// The `Host`, which `main` takes and gives back.
 const EFFECTS: &str = "pub extern Host: tracked Type;\n";
 
-/// The threads, the masks and `create`, as the library declares them. The
-/// content of `create` is a family over the name of the invariant, and so is
-/// the fact that it mentions no mask.
+/// The threads, the masks and `create`, as the library declares them, and
+/// `lower`, which does to a `Mask` what `open` does. The content of `create`
+/// is a family over the name of the invariant, and so is the fact that it
+/// mentions no mask.
 const INVARIANT: &str = "pub extern ThreadId: 0 Type;\n\
      pub extern first: ThreadId;\n\
      pub extern Name: 0 Type;\n\
      pub Kind = 0 type { pub Atomic, pub Local(thread: ThreadId) };\n\
      pub extern Token: tracked Type;\n\
-     pub extern RootMask: function (thread: ThreadId) -> tracked Type;\n\
-     pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
-     pub extern Above: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
-     pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Nat)\n\
+     pub Bound = 0 type { pub Top, pub At(level: Nat) };\n\
+     pub extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
+     pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Bound)\n\
      \x20   -> tracked Type;\n\
-     pub extern take_mask: tracked function (thread: ThreadId, bound: Nat, root: RootMask(thread))\n\
-     \x20   -> (mask: Mask(thread, bound), above: Above(thread, bound));\n\
-     pub extern give_mask: tracked function (\n\
-     \x20   thread: ThreadId,\n\
-     \x20   bound: Nat,\n\
-     \x20   mask: Mask(thread, bound),\n\
-     \x20   above: Above(thread, bound),\n\
-     ) -> (root: RootMask(thread));\n\
+     pub extern lower: tracked function (thread: ThreadId, mask: Mask(thread, .Top))\n\
+     \x20   -> (mask: Mask(thread, .At(.Zero)));\n\
      pub extern create: tracked function (\n\
      \x20   P: function (name: Name) -> tracked Type,\n\
      \x20   plain: function (name: Name) -> NoMask(P(name)),\n\
@@ -65,8 +58,7 @@ const TRADE: &str = "(Nat) = std.prelude;\n\
 const NAMES: &str = "(Nat, Unit, NoMask) = std.prelude;\n\
      (u64) = std.machine;\n\
      (Host) = std.effects;\n\
-     (ThreadId, first, Name, Kind, Token, RootMask, Mask, Above, Opened, take_mask, give_mask,\n\
-     \x20   create) = std.invariant;\n\
+     (ThreadId, first, Name, Kind, Token, Bound, Mask, Opened, lower, create) = std.invariant;\n\
      (spawn) = std.threads;\n\
      trade = std.trade;\n";
 
@@ -126,7 +118,7 @@ fn stored(text: &str) -> String {
 #[test]
 fn a_mask_in_a_field_is_refused() {
     let shown = stored(
-        "Keeper = tracked type (thread: ThreadId, bound: Nat) {\n\
+        "Keeper = tracked type (thread: ThreadId, bound: Bound) {\n\
          \x20   pub Keeper(mask: Mask(thread, bound)),\n\
          };\n",
     );
@@ -135,39 +127,32 @@ fn a_mask_in_a_field_is_refused() {
 }
 
 #[test]
-fn a_root_mask_in_a_field_is_refused() {
-    let shown = stored("Keeper = tracked type { pub Keeper(root: RootMask(first)) };\n");
-    assert!(shown.contains("RootMask(invariant.first)"), "{shown}");
-}
-
-#[test]
-fn an_above_in_a_field_is_refused() {
-    let shown = stored(
-        "Keeper = tracked type (thread: ThreadId) {\n\
-         \x20   pub Keeper(above: Above(thread, .Zero)),\n\
-         };\n",
-    );
-    assert!(shown.contains("Above(thread, 0)"), "{shown}");
+fn a_mask_at_the_top_in_a_field_is_refused() {
+    let shown = stored("Keeper = tracked type { pub Keeper(root: Mask(first, .Top)) };\n");
+    assert!(shown.contains("Mask(invariant.first, Top)"), "{shown}");
 }
 
 #[test]
 fn an_opened_in_a_field_is_refused() {
     let shown = stored(
         "Keeper = tracked type (name: Name, thread: ThreadId) {\n\
-         \x20   pub Keeper(open: Opened(name, .Atomic, thread, .Zero)),\n\
+         \x20   pub Keeper(open: Opened(name, .Atomic, thread, .At(.Zero))),\n\
          };\n",
     );
-    assert!(shown.contains("Opened(name, Atomic, thread, 0)"), "{shown}");
+    assert!(
+        shown.contains("Opened(name, Atomic, thread, At(0))"),
+        "{shown}"
+    );
 }
 
 #[test]
 fn a_mask_under_a_tuple_in_a_field_is_refused_with_its_path() {
     let shown = stored(
         "Keeper = tracked type (thread: ThreadId) {\n\
-         \x20   pub Keeper(both: (token: Token, mask: Mask(thread, .Zero))),\n\
+         \x20   pub Keeper(both: (token: Token, mask: Mask(thread, .At(.Zero)))),\n\
          };\n",
     );
-    assert!(shown.contains("Mask(thread, 0)"), "{shown}");
+    assert!(shown.contains("Mask(thread, At(0))"), "{shown}");
     assert!(shown.contains("path: mask"), "{shown}");
 }
 
@@ -176,10 +161,13 @@ fn a_mask_as_a_parameter_of_a_former_in_a_field_is_refused() {
     let shown = stored(
         "Box = tracked type (T: tracked Type) { pub Box(value: T) };\n\
          Keeper = tracked type (thread: ThreadId) {\n\
-         \x20   pub Keeper(inner: Box(Mask(thread, .Zero))),\n\
+         \x20   pub Keeper(inner: Box(Mask(thread, .At(.Zero)))),\n\
          };\n",
     );
-    assert!(shown.contains("Box(invariant.Mask(thread, 0))"), "{shown}");
+    assert!(
+        shown.contains("Box(invariant.Mask(thread, At(0)))"),
+        "{shown}"
+    );
     assert!(shown.contains("path: value"), "{shown}");
 }
 
@@ -188,7 +176,7 @@ fn a_function_over_a_mask_in_a_field_is_accepted() {
     // The binders and the result of a function are where a mask stands.
     accepted(
         "Step = 0 type (thread: ThreadId) {\n\
-         \x20   pub Step(step: tracked function (mask: Mask(thread, .Zero)) -> (mask)),\n\
+         \x20   pub Step(step: tracked function (mask: Mask(thread, .At(.Zero))) -> (mask)),\n\
          };\n",
     );
 }
@@ -198,19 +186,17 @@ fn a_function_over_a_mask_in_a_field_is_accepted() {
 #[test]
 fn a_mask_is_a_binder_and_a_result() {
     accepted(
-        "pass = tracked function (thread: ThreadId, bound: Nat, mask: Mask(thread, bound))\n\
+        "pass = tracked function (thread: ThreadId, bound: Bound, mask: Mask(thread, bound))\n\
          \x20   -> (mask) {\n\
          };\n",
     );
 }
 
 #[test]
-fn a_root_mask_goes_through_take_and_give() {
+fn a_mask_at_the_top_is_a_binder_and_a_result() {
     accepted(
-        "turn = tracked function (thread: ThreadId, root: RootMask(thread))\n\
-         \x20   -> (root: RootMask(thread)) {\n\
-         \x20   take_mask(bound = .Zero);\n\
-         \x20   give_mask();\n\
+        "turn = tracked function (thread: ThreadId, root: Mask(thread, .Top))\n\
+         \x20   -> (root: Mask(thread, .Top)) {\n\
          };\n",
     );
 }
@@ -218,14 +204,14 @@ fn a_root_mask_goes_through_take_and_give() {
 // ---- the state given to `spawn` ---------------------------------------------
 
 #[test]
-fn a_state_with_a_root_mask_is_refused_at_spawn() {
+fn a_state_with_a_mask_at_the_top_is_refused_at_spawn() {
     let shown = stored(
-        "start = function (state: (root: RootMask(first))) -> u64 {\n\
+        "start = function (state: (root: Mask(first, .Top))) -> u64 {\n\
          \x20   spawn(state)\n\
          };\n",
     );
     assert!(
-        shown.contains("invariant.RootMask(invariant.first)"),
+        shown.contains("invariant.Mask(invariant.first, Top)"),
         "{shown}"
     );
 }
@@ -245,20 +231,23 @@ fn a_state_with_no_mask_is_accepted_at_spawn() {
 fn a_content_with_an_opened_is_refused_at_create() {
     let shown = stored(
         "share = tracked function (thread: ThreadId, token: Token) -> (token: Token) {\n\
-         \x20   create(P = function (name) { (open: Opened(name, .Atomic, thread, .Zero)) });\n\
+         \x20   create(P = function (name) { (open: Opened(name, .Atomic, thread, .At(.Zero))) });\n\
          };\n",
     );
-    assert!(shown.contains("Opened(name, Atomic, thread, 0)"), "{shown}");
+    assert!(
+        shown.contains("Opened(name, Atomic, thread, At(0))"),
+        "{shown}"
+    );
 }
 
 #[test]
 fn a_content_with_a_mask_is_refused_at_create() {
     let shown = stored(
         "share = tracked function (thread: ThreadId, token: Token) -> (token: Token) {\n\
-         \x20   create(P = function (name) { Mask(thread, .Zero) });\n\
+         \x20   create(P = function (name) { Mask(thread, .At(.Zero)) });\n\
          };\n",
     );
-    assert!(shown.contains("Mask(thread, 0)"), "{shown}");
+    assert!(shown.contains("Mask(thread, At(0))"), "{shown}");
 }
 
 #[test]
@@ -272,75 +261,75 @@ fn a_content_with_no_mask_is_accepted_at_create() {
 
 // ---- the kept part of a `Trade` ---------------------------------------------
 
-// ---- the `RootMask` of `main` -----------------------------------------------
+// ---- the `Mask` of `main` -------------------------------------------------
 
 /// A tracked function that takes the `Mask` of the first thread and gives it
 /// back.
-const WORK: &str = "work = tracked function (bound: Nat, mask: Mask(first, bound)) -> (mask) {\n\
+const WORK: &str = "work = tracked function (bound: Bound, mask: Mask(first, bound)) -> (mask) {\n\
      };\n";
 
 #[test]
-fn main_takes_a_mask_from_its_root_and_gives_it_back() {
+fn main_passes_its_mask_on_and_leaves_it() {
     accepted(&format!(
         "{WORK}\
          main = function (host: Host) -> (host) {{\n\
-         \x20   take_mask(bound = .Succ(.Zero));\n\
          \x20   work();\n\
-         \x20   give_mask();\n\
          }};\n"
     ));
 }
 
 #[test]
-fn main_leaves_its_root() {
+fn main_leaves_its_mask() {
     accepted("main = function (host: Host) -> (host) {\n};\n");
 }
 
 #[test]
-fn main_does_not_leave_a_mask() {
-    // The `Mask` and the `Above` are no `RootMask`: they are given back.
+fn main_does_not_leave_a_mask_below_the_top() {
+    // An invariant is open where the `Mask` is below `.Top`: it is closed
+    // before `main` ends.
     let (codes, shown) = run("main = function (host: Host) -> (host) {\n\
-         \x20   take_mask(bound = .Zero);\n\
+         \x20   lower();\n\
+         };\n");
+    assert_eq!(codes, vec!["LUS4001".to_string()], "{shown}");
+}
+
+#[test]
+fn main_lowers_its_mask_once() {
+    // A thread holds one `Mask`: once lowered, no `Mask` at `.Top` is left.
+    let (codes, shown) = run("main = function (host: Host) -> (host) {\n\
+         \x20   lower();\n\
+         \x20   lower();\n\
          };\n");
     assert!(!codes.is_empty(), "{shown}");
-    assert!(codes.iter().all(|code| code == "LUS4001"), "{shown}");
+    assert!(shown.contains("Mask"), "{shown}");
 }
 
 #[test]
-fn main_takes_its_mask_once() {
-    // The `RootMask` is not in scope while its `Mask` is out.
-    let (codes, shown) = run("main = function (host: Host) -> (host) {\n\
-         \x20   take_mask(bound = .Zero);\n\
-         \x20   take_mask(bound = .Zero);\n\
-         };\n");
-    assert_eq!(codes, vec!["LUS4018".to_string()], "{shown}");
-    assert!(shown.contains("went to `take_mask` at line 9"), "{shown}");
-}
-
-#[test]
-fn a_function_that_is_not_main_has_no_root() {
-    let (codes, shown) = run("other = function (host: Host) -> (host) {\n\
-         \x20   take_mask(bound = .Zero);\n\
-         \x20   give_mask();\n\
-         };\n");
+fn a_function_that_is_not_main_has_no_mask() {
+    let (codes, shown) = run(&format!(
+        "{WORK}\
+         other = function (host: Host) -> (host) {{\n\
+         \x20   work();\n\
+         }};\n"
+    ));
     assert!(!codes.is_empty(), "{shown}");
-    assert!(shown.contains("RootMask"), "{shown}");
+    assert!(shown.contains("Mask"), "{shown}");
 }
 
 #[test]
-fn a_function_that_is_not_main_does_not_leave_a_root() {
+fn a_function_that_is_not_main_does_not_leave_a_mask() {
     refused(
         "LUS4001",
-        "other = function (host: Host, root: RootMask(first)) -> (host) {\n};\n",
+        "other = function (host: Host, root: Mask(first, .Top)) -> (host) {\n};\n",
     );
 }
 
 #[test]
-fn a_lambda_of_main_does_not_leave_a_root() {
+fn a_lambda_of_main_does_not_leave_a_mask() {
     refused(
         "LUS4001",
         "main = function (host: Host) -> (host) {\n\
-         \x20   drop = tracked function (root: RootMask(first)) {\n\
+         \x20   drop = tracked function (root: Mask(first, .Top)) {\n\
          \x20   };\n\
          };\n",
     );
@@ -351,24 +340,24 @@ fn a_lambda_of_main_does_not_leave_a_root() {
 #[test]
 fn a_hole_of_no_mask_over_a_mask_is_refused() {
     let shown = stored(
-        "wrong = function (t: ThreadId) -> NoMask(Mask(t, .Succ(.Zero))) {\n\
+        "wrong = function (t: ThreadId) -> NoMask(Mask(t, .At(.Succ(.Zero)))) {\n\
          \x20   _\n\
          };\n",
     );
     assert!(
-        shown.contains("`invariant.Mask(t, 1)` is a mask"),
+        shown.contains("`invariant.Mask(t, At(1))` is a mask"),
         "{shown}"
     );
 }
 
 #[test]
-fn a_hole_of_no_mask_over_a_tuple_that_holds_an_above_is_refused_with_its_path() {
+fn a_hole_of_no_mask_over_a_tuple_that_holds_an_opened_is_refused_with_its_path() {
     let shown = stored(
-        "wrong = function (t: ThreadId) -> NoMask((a: u64, m: Above(t, .Succ(.Zero)))) {\n\
+        "wrong = function (t: ThreadId, n: Name) -> NoMask((a: u64, m: Opened(n, .Atomic, t, .Top))) {\n\
          \x20   _\n\
          };\n",
     );
-    assert!(shown.contains("Above(t, 1)"), "{shown}");
+    assert!(shown.contains("Opened(n, Atomic, t, Top)"), "{shown}");
     assert!(shown.contains("path: m"), "{shown}");
 }
 
@@ -377,7 +366,7 @@ fn a_hole_of_no_mask_over_a_function_type_is_decided() {
     // The binders and the result of a function are where a mask stands.
     accepted(
         "fine = function (t: ThreadId)\n\
-         \x20   -> NoMask(tracked function (m: Mask(t, .Succ(.Zero))) -> (m)) {\n\
+         \x20   -> NoMask(tracked function (m: Mask(t, .At(.Succ(.Zero)))) -> (m)) {\n\
          \x20   _\n\
          };\n",
     );
@@ -387,7 +376,7 @@ fn a_hole_of_no_mask_over_a_function_type_is_decided() {
 fn a_hole_of_no_mask_over_a_trade_is_decided() {
     // `Give` and `Get` are the binder and the result of the step.
     accepted(
-        "fine = function (t: ThreadId) -> NoMask(trade.Trade(Mask(t, .Succ(.Zero)), Unit)) {\n\
+        "fine = function (t: ThreadId) -> NoMask(trade.Trade(Mask(t, .At(.Succ(.Zero))), Unit)) {\n\
          \x20   _\n\
          };\n",
     );

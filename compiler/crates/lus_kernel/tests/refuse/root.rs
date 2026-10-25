@@ -1,25 +1,26 @@
-//! The `RootMask` of the first thread (`lang.md` 4.2, 4.8): it is bound
-//! around the body of `main`, `main` may leave it, and nothing else
+//! The `Mask` of the first thread at `.Top` (`lang.md` 4.2, 4.8): it is
+//! bound around the body of `main`, `main` may leave it, and nothing else
 //! mentions it.
 
 use lus_core::check::Kind;
-use lus_core::ids::{GlobalId, TermId};
+use lus_core::ids::{Class, CtorId, GlobalId, TermId};
 use lus_core::library::{Found, Known};
 use lus_core::term::{SortClass, Written};
 use lus_kernel::Why;
 
 use crate::tokens::Tk;
 
-/// The masks of `invariant.lus`, without their bounds, and the `Host`.
+/// The masks of `invariant.lus` and the `Host`. A bound is `.Top` or `.At`,
+/// with no level: the rule reads `.Top` alone.
 struct Masks {
     tk: Tk,
     host: TermId,
     first: GlobalId,
-    root_mask: GlobalId,
     mask: GlobalId,
-    above: GlobalId,
-    take_mask: GlobalId,
-    give_mask: GlobalId,
+    top: CtorId,
+    at: CtorId,
+    lower: GlobalId,
+    raise: GlobalId,
     first_root: GlobalId,
 }
 
@@ -36,66 +37,55 @@ impl Masks {
         let thread_id = b.declare("ThreadId", zero);
         let thread_ty = b.global(thread_id);
         let first = b.declare("first", thread_ty);
-        // extern RootMask, Mask, Above: function (thread: ThreadId) -> tracked Type;
-        let mut former = |name: &str| {
+        // Bound = 0 type { Top, At };
+        let bound = b.declare_type_of("Bound", &[], &[], Some(Class::Zero));
+        let top = b.declare_ctor(bound, "Top", &[], &[]);
+        let at = b.declare_ctor(bound, "At", &[], &[]);
+        // extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;
+        let thread = b.written(Written::None, "thread", thread_ty);
+        let bound_ty = b.type_con(bound);
+        let bound_binder = b.written(Written::None, "bound", bound_ty);
+        let tracked = b.sort_of(SortClass::Tracked);
+        let ty = b.pi(&[thread, bound_binder], tracked);
+        let mask = b.declare("Mask", ty);
+        // What `open` does to the mask, and what `close` does:
+        // extern lower: tracked function (thread: ThreadId, mask: Mask(thread, .Top))
+        //     -> (mask: Mask(thread, .At));
+        // extern raise: tracked function (thread: ThreadId, mask: Mask(thread, .At))
+        //     -> (mask: Mask(thread, .Top));
+        let mut moved = |name: &str, from: CtorId, to: CtorId| {
             let thread = b.written(Written::None, "thread", thread_ty);
-            let tracked = b.sort_of(SortClass::Tracked);
-            let ty = b.pi(&[thread], tracked);
+            let of_thread = b.var(0);
+            let from = b.ctor(from);
+            let mask_ty = b.global(mask);
+            let mask_ty = b.app(mask_ty, &[of_thread, from]);
+            let taken = b.written(Written::None, "mask", mask_ty);
+            let of_thread = b.var(1);
+            let to = b.ctor(to);
+            let mask_ty = b.global(mask);
+            let mask_ty = b.app(mask_ty, &[of_thread, to]);
+            let given = b.written(Written::None, "mask", mask_ty);
+            let given = b.tuple_ty(&[given]);
+            let ty = b.tracked_pi(&[thread, taken], given);
             b.declare(name, ty)
         };
-        let root_mask = former("RootMask");
-        let mask = former("Mask");
-        let above = former("Above");
-        // extern take_mask: tracked function (thread: ThreadId, root: RootMask(thread))
-        //     -> (mask: Mask(thread), above: Above(thread));
-        let thread = b.written(Written::None, "thread", thread_ty);
-        let of_thread = b.var(0);
-        let root_ty = b.global(root_mask);
-        let root_ty = b.app(root_ty, &[of_thread]);
-        let root = b.written(Written::None, "root", root_ty);
-        let of_thread = b.var(1);
-        let mask_ty = b.global(mask);
-        let mask_ty = b.app(mask_ty, &[of_thread]);
-        let mask_field = b.written(Written::None, "mask", mask_ty);
-        let of_thread = b.var(2);
-        let above_ty = b.global(above);
-        let above_ty = b.app(above_ty, &[of_thread]);
-        let above_field = b.written(Written::None, "above", above_ty);
-        let taken = b.tuple_ty(&[mask_field, above_field]);
-        let ty = b.tracked_pi(&[thread, root], taken);
-        let take_mask = b.declare("take_mask", ty);
-        // extern give_mask: tracked function (thread: ThreadId, mask: Mask(thread),
-        //     above: Above(thread)) -> (root: RootMask(thread));
-        let thread = b.written(Written::None, "thread", thread_ty);
-        let of_thread = b.var(0);
-        let mask_ty = b.global(mask);
-        let mask_ty = b.app(mask_ty, &[of_thread]);
-        let mask_binder = b.written(Written::None, "mask", mask_ty);
-        let of_thread = b.var(1);
-        let above_ty = b.global(above);
-        let above_ty = b.app(above_ty, &[of_thread]);
-        let above_binder = b.written(Written::None, "above", above_ty);
-        let of_thread = b.var(2);
-        let root_ty = b.global(root_mask);
-        let root_ty = b.app(root_ty, &[of_thread]);
-        let root_field = b.written(Written::None, "root", root_ty);
-        let given = b.tuple_ty(&[root_field]);
-        let ty = b.tracked_pi(&[thread, mask_binder, above_binder], given);
-        let give_mask = b.declare("give_mask", ty);
-        // The `RootMask` of the first thread, a declared value with no name
-        // a program reaches.
+        let lower = moved("lower", top, at);
+        let raise = moved("raise", at, top);
+        // The `Mask` of the first thread at `.Top`, a declared value with no
+        // name a program reaches.
         let of_first = b.global(first);
-        let root_ty = b.global(root_mask);
-        let root_ty = b.app(root_ty, &[of_first]);
-        let first_root = b.declare("RootMask(invariant.first)", root_ty);
+        let at_top = b.ctor(top);
+        let root_ty = b.global(mask);
+        let root_ty = b.app(root_ty, &[of_first, at_top]);
+        let first_root = b.declare("Mask(invariant.first, .Top)", root_ty);
         let builtins = b.signature.builtins_mut();
         builtins.set(Known::EffectsHost, Found::Global(host_id));
         builtins.set(Known::InvariantFirst, Found::Global(first));
-        builtins.set(Known::InvariantRootMask, Found::Global(root_mask));
         builtins.set(Known::InvariantMask, Found::Global(mask));
-        builtins.set(Known::InvariantAbove, Found::Global(above));
+        builtins.set(Known::InvariantBound, Found::Type(bound));
+        builtins.set(Known::InvariantBoundCtorTop, Found::Ctor(top));
         builtins.first_root = Some(first_root);
-        for id in [take_mask, give_mask] {
+        for id in [lower, raise] {
             tk.kind(id, Kind::Tracked);
             tk.action(id);
         }
@@ -103,24 +93,25 @@ impl Masks {
             tk,
             host,
             first,
-            root_mask,
             mask,
-            above,
-            take_mask,
-            give_mask,
+            top,
+            at,
+            lower,
+            raise,
             first_root,
         }
     }
 
-    /// `former(first)`.
-    fn of_first(&mut self, former: GlobalId) -> TermId {
+    /// `Mask(first, bound)`.
+    fn mask_ty(&mut self, bound: CtorId) -> TermId {
         let first = self.tk.t.b.global(self.first);
-        self.tk.call(former, &[first])
+        let bound = self.tk.t.b.ctor(bound);
+        self.tk.call(self.mask, &[first, bound])
     }
 
-    /// `RootMask(first)`.
+    /// `Mask(first, .Top)`.
     fn root_ty(&mut self) -> TermId {
-        self.of_first(self.root_mask)
+        self.mask_ty(self.top)
     }
 
     /// `(host)`, the result of `main`, with the `Host` at the index `host`.
@@ -136,33 +127,30 @@ impl Masks {
         self.tk.t.b.tuple_ty(&[field])
     }
 
-    /// `take_mask(first, root); rest`, with the `RootMask` given as `root`.
-    /// `rest` stands under the binding of what `take_mask` gives.
-    fn take(&mut self, root: TermId, rest: TermId) -> TermId {
-        let mask_ty = self.of_first(self.mask);
-        let mask = self.tk.plain("mask", mask_ty);
-        let above_ty = self.of_first(self.above);
-        let above = self.tk.plain("above", above_ty);
-        let taken = self.tk.t.b.tuple_ty(&[mask, above]);
+    /// `lower(first, mask); rest`, with the `Mask` at `.Top` given as
+    /// `mask`. `rest` stands under the binding of what `lower` gives.
+    fn lower(&mut self, mask: TermId, rest: TermId) -> TermId {
+        let ty = self.mask_ty(self.at);
+        let field = self.tk.plain("mask", ty);
+        let lowered = self.tk.t.b.tuple_ty(&[field]);
         let first = self.tk.t.b.global(self.first);
-        let call = self.tk.call(self.take_mask, &[first, root]);
-        self.tk.binding(Written::None, "taken", taken, call, rest)
+        let call = self.tk.call(self.lower, &[first, mask]);
+        self.tk
+            .binding(Written::None, "lowered", lowered, call, rest)
     }
 
-    /// `give_mask(first, taken.mask, taken.above); rest`, with what
-    /// `take_mask` gave at the index `taken`. `rest` stands under the
-    /// binding of what `give_mask` gives.
-    fn give(&mut self, taken: u32, rest: TermId) -> TermId {
-        let root_ty = self.root_ty();
-        let root = self.tk.plain("root", root_ty);
-        let given = self.tk.t.b.tuple_ty(&[root]);
+    /// `raise(first, lowered.mask); rest`, with what `lower` gave at the
+    /// index `lowered`. `rest` stands under the binding of what `raise`
+    /// gives.
+    fn raise(&mut self, lowered: u32, rest: TermId) -> TermId {
+        let ty = self.root_ty();
+        let field = self.tk.plain("mask", ty);
+        let raised = self.tk.t.b.tuple_ty(&[field]);
         let first = self.tk.t.b.global(self.first);
-        let whole = self.tk.var(taken);
+        let whole = self.tk.var(lowered);
         let mask = self.tk.t.b.proj(whole, 0, "mask");
-        let whole = self.tk.var(taken);
-        let above = self.tk.t.b.proj(whole, 1, "above");
-        let call = self.tk.call(self.give_mask, &[first, mask, above]);
-        self.tk.binding(Written::None, "given", given, call, rest)
+        let call = self.tk.call(self.raise, &[first, mask]);
+        self.tk.binding(Written::None, "raised", raised, call, rest)
     }
 
     /// `name = function (host: Host) -> (host) { body };`, where `body`
@@ -175,14 +163,14 @@ impl Masks {
         id
     }
 
-    /// `main`, with the `RootMask` of the first thread bound around `body`,
+    /// `main`, with the `Mask` of the first thread bound around `body`,
     /// which stands under `host` and then `root`.
     fn main(&mut self, body: TermId) -> GlobalId {
         self.starts_as_main("main", body)
     }
 
-    /// A function of the type of `main` with that name, with the `RootMask`
-    /// of the first thread bound around `body` as `main` has it. The value
+    /// A function of the type of `main` with that name, with the `Mask` of
+    /// the first thread bound around `body` as `main` has it. The value
     /// bound stands at the place a test names.
     fn starts_as_main(&mut self, name: &str, body: TermId) -> GlobalId {
         let ty = self.root_ty();
@@ -202,24 +190,26 @@ fn main_leaves_the_first_root_untouched() {
 }
 
 #[test]
-fn main_takes_a_mask_and_gives_it_back_and_leaves_the_root() {
+fn main_lowers_the_mask_raises_it_again_and_leaves_it() {
     let mut m = Masks::new();
-    // host, root, taken, given
+    // host, root, lowered, raised
     let end = m.result(3);
-    let give = m.give(0, end);
+    let raise = m.raise(0, end);
     let root = m.tk.var(0);
-    let body = m.take(root, give);
+    let body = m.lower(root, raise);
     m.main(body);
     m.tk.accepted();
 }
 
 #[test]
-fn a_mask_left_in_main_is_refused() {
+fn a_mask_below_the_top_left_in_main_is_refused() {
+    // An invariant is open where the `Mask` is below `.Top`: `main` does
+    // not leave it so (`lang.md` 4.2, 4.8).
     let mut m = Masks::new();
-    // host, root, taken
+    // host, root, lowered
     let end = m.result(2);
     let root = m.tk.var(0);
-    let body = m.take(root, end);
+    let body = m.lower(root, end);
     let body = m.tk.here(body);
     let main = m.main(body);
     m.tk.refused(main, Why::Marks);
@@ -227,7 +217,7 @@ fn a_mask_left_in_main_is_refused() {
 
 #[test]
 fn a_root_left_by_a_function_that_is_not_main_is_refused() {
-    // `other = function (host: Host, root: RootMask(first)) -> (host) { (host) };`
+    // `other = function (host: Host, root: Mask(first, .Top)) -> (host) { (host) };`
     let mut m = Masks::new();
     let host = m.tk.plain("host", m.host);
     let root_ty = m.root_ty();
@@ -245,14 +235,14 @@ fn a_root_left_by_a_function_that_is_not_main_is_refused() {
 #[test]
 fn the_first_root_mentioned_in_another_function_is_refused() {
     // `other` takes the mask of the first thread from the hidden value
-    // itself, and gives it back: a second `RootMask` of one thread.
+    // itself, and gives it back: a second `Mask` of one thread.
     let mut m = Masks::new();
-    // host, taken, given
+    // host, lowered, raised
     let end = m.result(2);
-    let give = m.give(0, end);
+    let raise = m.raise(0, end);
     let root = m.tk.t.b.global(m.first_root);
     let root = m.tk.here(root);
-    let body = m.take(root, give);
+    let body = m.lower(root, raise);
     let other = m.function("other", body);
     m.tk.refused(other, Why::Root);
 }
@@ -260,7 +250,7 @@ fn the_first_root_mentioned_in_another_function_is_refused() {
 #[test]
 fn the_first_root_bound_by_a_second_function_of_the_type_of_main_is_refused() {
     // `other` has the type of `main` and starts with the binding `main`
-    // starts with: a second `RootMask` of the first thread.
+    // starts with: a second `Mask` of the first thread.
     let mut m = Masks::new();
     let body = m.result(1);
     m.main(body);
@@ -289,12 +279,12 @@ fn a_program_with_no_main_that_binds_no_root_is_accepted() {
 #[test]
 fn the_first_root_mentioned_twice_in_main_is_refused() {
     let mut m = Masks::new();
-    // host, root, taken, given
+    // host, root, lowered, raised
     let end = m.result(3);
-    let give = m.give(0, end);
+    let raise = m.raise(0, end);
     let root = m.tk.t.b.global(m.first_root);
     let root = m.tk.here(root);
-    let body = m.take(root, give);
+    let body = m.lower(root, raise);
     let main = m.main(body);
     m.tk.refused(main, Why::Root);
 }
@@ -319,7 +309,7 @@ fn the_first_root_bound_by_a_function_of_another_type_is_refused() {
 
 #[test]
 fn the_first_root_in_an_erased_binding_is_refused() {
-    // `main = function (host: Host) -> (host) { 0 kept: RootMask(first) = ...; (host) };`
+    // `main = function (host: Host) -> (host) { 0 kept: Mask(first, .Top) = ...; (host) };`
     // under the binding of `main`: a mention that nothing runs is one too.
     let mut m = Masks::new();
     // host, root, kept
@@ -334,7 +324,7 @@ fn the_first_root_in_an_erased_binding_is_refused() {
 
 #[test]
 fn a_function_written_in_main_does_not_leave_a_root() {
-    // `drop = function (host: Host, root: RootMask(first)) -> (host) { (host) };`
+    // `drop = function (host: Host, root: Mask(first, .Top)) -> (host) { (host) };`
     // in the body of `main`: only `main` itself leaves one.
     let mut m = Masks::new();
     let host = m.tk.plain("host", m.host);
@@ -355,10 +345,10 @@ fn a_function_written_in_main_does_not_leave_a_root() {
 #[test]
 fn a_root_left_at_the_exit_of_a_loop_in_main_is_refused() {
     // `main = function (host: Host) -> (host) {
-    //     n: u64 = loop (r: RootMask(first) = root) { 3 };
+    //     n: u64 = loop (r: Mask(first, .Top) = root) { 3 };
     //     (host)
     // };`
-    // The loop takes the `RootMask` as its state and drops it where it
+    // The loop takes the `Mask` as its state and drops it where it
     // exits: that is no `}` of `main`, where alone it may be left
     // (`lang.md` 4.2).
     let mut m = Masks::new();

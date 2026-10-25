@@ -14,7 +14,7 @@
 atomic = std.atomic;
 (Name) = std.ghost;
 (Ref, Part, Access) = std.memory;
-(ThreadId, Mask) = std.invariant;
+(ThreadId, Bound, Mask) = std.invariant;
 (Phase, Write, Cell, Seen, Turn, At, view) = std.atomic;
 
 phase = function (value: u64) -> Phase {
@@ -31,7 +31,7 @@ publish = function (
     part: Part,
     data: Ref(u64),
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     cell: Cell(at, id, phase, 0, w),
     seen: Seen(at, id, part),
     turn: Turn(at, id, w),

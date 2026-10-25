@@ -87,8 +87,8 @@ table! {
     /// on what a thread has seen (`lang.md` 3.8).
     PreludeObjective: "prelude" "Objective" Global;
     ///
-    /// `NoMask` of the prelude, which says that a type mentions no `Mask`,
-    /// `RootMask`, `Above` or `Opened` (`lang.md` 4.8).
+    /// `NoMask` of the prelude, which says that a type mentions no `Mask`
+    /// or `Opened` (`lang.md` 4.8).
     PreludeNoMask: "prelude" "NoMask" Global;
     ///
     /// `depth` of the prelude, the largest bound of a `Mask` a type reaches
@@ -962,13 +962,15 @@ table! {
     /// invariants below a bound (`lang.md` 4.8).
     InvariantMask: "invariant" "Mask" Global;
     ///
-    /// `RootMask` of `invariant.lus`, where the `Mask` of a thread comes
-    /// from (`lang.md` 4.8).
-    InvariantRootMask: "invariant" "RootMask" Global;
+    /// `Bound` of `invariant.lus`, the bound of a `Mask`.
+    InvariantBound: "invariant" "Bound" Type;
     ///
-    /// `Above` of `invariant.lus`, what is left of a `RootMask` while its
-    /// `Mask` is out.
-    InvariantAbove: "invariant" "Above" Global;
+    /// Its `Top` constructor, above every level: the `Mask` of a thread
+    /// whose invariants are all closed.
+    InvariantBoundCtorTop: "invariant" "Top" Ctor(InvariantBound);
+    ///
+    /// Its `At` constructor, the bound of a level.
+    InvariantBoundCtorAt: "invariant" "At" Ctor(InvariantBound);
     ///
     /// `first` of `invariant.lus`, the thread that runs `main`.
     InvariantFirst: "invariant" "first" Global;
@@ -1251,7 +1253,6 @@ impl Known {
             Known::MemoryAccess
             | Known::MemoryFrozen
             | Known::InvariantMask
-            | Known::InvariantAbove
             | Known::AtomicIn
             | Known::AtomicSeen
             | Known::AtomicTurn

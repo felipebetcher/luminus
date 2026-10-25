@@ -19,7 +19,7 @@ command is `lus`. `unsafe` is forbidden in every crate.
 | No SMT solver | `lang.md` 3.1 promises a proof or a counterexample. A writer cannot tell a wrong proof from a solver that gave up. |
 | A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The searches are a crate of their own, `lus_decide`; the checker of certificates is `lus_core::arith::certificate`, and the kernel has one of its own. |
 | The arithmetic search is the Omega test with both shadows, and Fourier-Motzkin for rational unknowns | `lang.md` 3.1 promises two outcomes, with atoms that have no upper bound, such as `length(items)`. Omega is complete there. The certificate does not name the search, so the search can be replaced. |
-| The checker knows the library by name | `Nat`, `Eq`, `Ref`, `Access` and the rest are definitions of `std/`. `lus_core::library` is the one table of the 363 names of `std/` the compiler knows; the elaborator fills `Builtins` from it as the library defines each, and a rule whose name is not set does not fire. |
+| The checker knows the library by name | `Nat`, `Eq`, `Ref`, `Access` and the rest are definitions of `std/`. `lus_core::library` is the one table of the 364 names of `std/` the compiler knows; the elaborator fills `Builtins` from it as the library defines each, and a rule whose name is not set does not fire. |
 | Same input, same output | Every limit is a count, never a time. The one clock is the time `lus run` gives the program it starts, a year. Diagnostics are ordered by module and position (section 5). |
 | Targets: macOS arm64 and Linux x86-64 | One of each instruction set and of each C ABI. `musttail` works on both. A build for the other target stops at the object file. |
 | Crates from outside: `num-bigint`, and in tests `serde_json` and `libtest-mimic` | The snapshot helper, the two outputs of a diagnostic and the argument parser are each a page, which is less than the cost of a dependency whose interface moves. No parser generator, no SMT binding, no e-graph library. |
@@ -468,7 +468,7 @@ What it checks, for each definition, in this order:
 4. A declared type of class `*` or `1` is one the backend lays out (`size`,
    2.2, section 5), and no field of a type stores a mask (`formation`).
 5. The table of actions (`action`, `running`, rule 6 of 1.3).
-6. The `RootMask` of the first thread, the access to each cell of static
+6. The `Mask` of the first thread, the access to each cell of static
    memory and the `Device` of each declared value: each is bound at the
    start of `main` and mentioned nowhere else (`held`, `statics`, 2.2, 4.2).
 7. The uses of every binder against the class of its type, and the table of
@@ -837,7 +837,7 @@ A token is a value held `tracked` (`lang.md` 4.6): a local, named or not,
 or a field of a local that holds a record, at any depth. The types of
 tokens are declarations of the library: `Access`, `Alloc` and `Shell` of
 `memory.lus`, `Device` of `device.lus`, `Seen` of `atomic.lus`, `Mask`,
-`RootMask`, `Opened`, `Stake` and `Above` of `invariant.lus`, `Host` of
+`Opened` and `Stake` of `invariant.lus`, `Host` of
 `effects.lus`, and the rest. `Frozen` of `memory.lus` is a fact, held at
 `0` and copied as any fact is. The frame mark of a cell is the core form
 `Frame`. The checker reads them by the ids the library table gives
@@ -927,7 +927,7 @@ the uses of a token as they count any variable (`lus_core::check::usage`,
 `lus_kernel::marks`). Nothing of the search is trusted.
 
 `main` holds three kinds of token that no name of the program reaches: the
-`RootMask` of the first thread, the access to each cell of static memory,
+`Mask` of the first thread at `.Top`, the access to each cell of static memory,
 and the `Device` of each declared value. Each is bound at the start of
 `main` and mentioned nowhere else (`lus_kernel::held`, `statics`).
 

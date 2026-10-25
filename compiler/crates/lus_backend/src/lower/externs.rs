@@ -132,7 +132,7 @@
 //! address and the state into the block and makes a thread on an entry the
 //! table builds once for each layout of state and result: it loads the
 //! state, calls the code address with it, and stores what it gave. The
-//! thread, its `Host` and its `RootMask` are not in the program. Where
+//! thread, its `Host` and its `Mask` are not in the program. Where
 //! `malloc` gives null or no thread is made, the block is freed and the
 //! state comes back as the error. `join` waits, loads the result and frees
 //! the block. A held array of the result is written by the code address
@@ -1076,7 +1076,7 @@ impl Externs {
         let state_paths = ask.cell_paths(state_lay.as_ref())?;
         let code = ask.code_of_run()?;
         // What `run` takes in the program is the state: its thread is
-        // erased, and its `Host` and its `RootMask` are tokens.
+        // erased, and its `Host` and its `Mask` are tokens.
         if code.params != state {
             return Err(ask.internal("what a thread runs does not take its state alone"));
         }

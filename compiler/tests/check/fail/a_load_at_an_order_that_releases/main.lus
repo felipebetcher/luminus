@@ -26,7 +26,7 @@ invariant = std.invariant;
 (Name) = std.ghost;
 (Ref, Access) = std.memory;
 (Host, exit) = std.effects;
-(ThreadId, RootMask, Mask, Invariant, Stake) = std.invariant;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (Phase, Write, Cell, Seen, Turn, none) = std.atomic;
 
 // The rule of the flag.
@@ -48,8 +48,8 @@ Flag = function (at: Ref(u64), id: Name) -> tracked Type {
 start = tracked function (
     at: Ref(u64),
     thread: ThreadId,
-    bound: Nat,
-    above: Lt(1, bound),
+    bound: Bound,
+    above: Below(1, bound),
     access: Access(at, 0),
     mask: Mask(thread, bound),
 ) -> (
@@ -75,6 +75,7 @@ start = tracked function (
         Kept = (cell: Cell(at, flag_id, phase, 0, written)),
         kind = .Atomic,
         level = 1,
+        above = above,
         fill = function () { },
     );
     (id = flag_id)
@@ -99,10 +100,9 @@ Back = function (state: Setter) -> Type {
 
 // One store of 1, at .Release. The Turn is of the last write of the flag,
 // which `turn_last` says, and a write of 1 leaves no Turn: 1 is .Final.
-set = function (state: Setter, thread: ThreadId, host: Host, root: RootMask(thread))
+set = function (state: Setter, thread: ThreadId, host: Host, root: Mask(thread, .Top))
     -> (host, root, result: Back(state)) {
     (at = flag, shared = fact) = state;
-    invariant.take_mask(bound = 2);
     (saw = start_view) = atomic.in_none();
     invariant.open(handle = fact);
     (same = is_last) = atomic.turn_last(at = flag);
@@ -120,7 +120,6 @@ set = function (state: Setter, thread: ThreadId, host: Host, root: RootMask(thre
     // is a Unit.
     atomic.at_elim(kept = lent);
     atomic.at_objective(kept = spent);
-    invariant.give_mask();
 };
 
 // Loads the flag until it is not 0. The loop has no bound: it ends when the
@@ -130,9 +129,9 @@ wait = function (
     id: Name,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(name, Flag(at, id), .Atomic, 1),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, _),
     seen: Seen(at, id, _),
     mask: Mask(thread, bound),
@@ -141,7 +140,7 @@ wait = function (
     // The Stake, the Seen and the Mask are captured: each turn takes them and
     // gives them back as they were.
     loop () unbounded {
-        invariant.open(handle = shared);
+        invariant.open(handle = shared, above = above);
         // The one atomic instruction.
         (got, saw = here) = atomic.load(at, order = .Release);   //~ ERROR LUS4026
         invariant.close(handle = shared);
@@ -155,19 +154,14 @@ wait = function (
 
 main = function (host: Host) -> (host) {
     done: u64 = 0;
-    invariant.take_mask(bound = 2);
     // The access to `done` goes into the atomic cell.
     (shared = fact) = start(at = done.ref);
-    // The thread that sets the flag takes the mask itself.
-    invariant.give_mask();
     (running = setter) = threads.start(state = (at = done.ref), run = set);
-    invariant.take_mask(bound = 2);
     wait(at = done.ref);
     threads.finish(running = setter);
     // The two halves are back: the invariant ends, and the whole Seen gives
     // the access to `done` again.
     invariant.cancel(handle = fact);
     atomic.unshare(at = done.ref);
-    invariant.give_mask();
     exit(status = done);
 };

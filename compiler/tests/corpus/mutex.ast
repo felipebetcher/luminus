@@ -27,6 +27,10 @@
     (field_pat
       (name ThreadId))
     (field_pat
+      (name Bound))
+    (field_pat
+      (name Below))
+    (field_pat
       (name Mask))
     (field_pat
       (name Invariant))
@@ -376,7 +380,7 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (binder deep
         (type
           (call
@@ -397,7 +401,7 @@
       (binder above
         (type
           (call
-            (name Lt)
+            (name Below)
             (arg
               (name level))
             (arg
@@ -616,6 +620,8 @@
                               (name first)))))))))
               (arg kind
                 (ctor Atomic))
+              (arg above
+                (name above))
               (arg fill
                 (lambda
                   (body
@@ -1025,7 +1031,7 @@
         (name ThreadId)))
     (binder bound
       (type
-        (name Nat)))
+        (name Bound)))
     (binder shared
       (type
         (call
@@ -1052,7 +1058,7 @@
     (binder above
       (type
         (call
-          (name Lt)
+          (name Below)
           (arg
             (name level))
           (arg
@@ -1149,7 +1155,9 @@
                       (name invariant)
                       open)
                     (arg handle
-                      (name shared))))
+                      (name shared))
+                    (arg above
+                      (name above))))
                 (let
                   (tuple
                     (field_pat
@@ -1447,7 +1455,7 @@
         (name ThreadId)))
     (binder bound
       (type
-        (name Nat)))
+        (name Bound)))
     (binder shared
       (type
         (call
@@ -1474,7 +1482,7 @@
     (binder above
       (type
         (call
-          (name Lt)
+          (name Below)
           (arg
             (name level))
           (arg
@@ -1568,7 +1576,9 @@
               (name invariant)
               open)
             (arg handle
-              (name shared))))
+              (name shared))
+            (arg above
+              (name above))))
         (let
           (tuple
             (field_pat saw
@@ -1806,7 +1816,7 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (binder shared
         (type
           (call
@@ -1833,7 +1843,7 @@
       (binder above
         (type
           (call
-            (name Lt)
+            (name Below)
             (arg
               (name level))
             (arg
@@ -1913,7 +1923,9 @@
                 (name invariant)
                 cancel)
               (arg handle
-                (name shared))))
+                (name shared))
+              (arg above
+                (name above))))
           (let
             (tuple
               (field_pat saw

@@ -160,7 +160,7 @@ pub fn held_in(holder: Class, field: Class) -> Class {
 }
 
 /// How many uses a variable takes: the class it is held at, or at most one,
-/// which is what the `RootMask` of the first thread takes (`lang.md` 4.2).
+/// which is what the `Mask` of the first thread takes (`lang.md` 4.2).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Limit {
     /// Never used at runtime: class `0`.

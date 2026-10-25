@@ -1,7 +1,7 @@
-//! The state given to `spawn` mentions no `Mask`, `RootMask`, `Above` or
-//! `Opened`, and `spawn` owes it as `plain: NoMask(S)` (`lang.md` 4.8). A
-//! hole of it is decided at a type the checker looks at; a generic caller
-//! takes the fact as a parameter. Each program is written over `std/` as it
+//! The state given to `spawn` mentions no `Mask` or `Opened`, and `spawn`
+//! owes it as `plain: NoMask(S)` (`lang.md` 4.8). A hole of it is decided at
+//! a type the checker looks at; a generic caller takes the fact as a
+//! parameter. Each program is written over `std/` as it
 //! is, so `spawn` is the one of `std/threads.lus`.
 
 mod std_lib;
@@ -10,7 +10,7 @@ use std_lib::{Out, run};
 
 const NAMES: &str = "\
 threads = std.threads;
-(ThreadId, RootMask, Mask) = std.invariant;
+(ThreadId, Mask) = std.invariant;
 ";
 
 /// `go` hands its state to `spawn`, whatever its type, with `facts` among
@@ -23,7 +23,7 @@ fn go(facts: &str) -> String {
          \x20   R: function (state: S) -> Type,\n\
          \x20   state: S,\n\
          {facts}\
-         \x20   run: function (state: S, thread: ThreadId, host: Host, root: RootMask(thread))\n\
+         \x20   run: function (state: S, thread: ThreadId, host: Host, root: Mask(thread, .Top))\n\
          \x20       -> (host, root, result: R(state)),\n\
          ) -> Result(threads.Thread(R(state)), (back: S, same: Eq(back, state))) {{\n\
          \x20   threads.spawn(state, run)\n\
@@ -56,16 +56,16 @@ fn a_generic_state_with_its_fact_is_accepted() {
 fn a_state_that_holds_a_mask_is_refused() {
     let out = run(&format!(
         "{NAMES}\
-         Kept = function (thread: ThreadId) -> Type {{ (count: u64, mask: Mask(thread, 0)) }};\n\
+         Kept = function (thread: ThreadId) -> Type {{ (count: u64, mask: Mask(thread, .At(0))) }};\n\
          Back = function (thread: ThreadId, state: Kept(thread)) -> Type {{ u64 }};\n\
          start = function (\n\
          \x20   thread: ThreadId,\n\
          \x20   state: Kept(thread),\n\
-         \x20   run: function (state: Kept(thread), t: ThreadId, host: Host, root: RootMask(t))\n\
+         \x20   run: function (state: Kept(thread), t: ThreadId, host: Host, root: Mask(t, .Top))\n\
          \x20       -> (host, root, result: Back(thread, state)),\n\
          ) -> Result(threads.Thread(Back(thread, state)), (back: Kept(thread), same: Eq(back, state))) {{\n\
          \x20   threads.spawn(state, run)\n\
          }};\n"
     ));
-    stored(&out, &["Mask(thread, 0)"]);
+    stored(&out, &["Mask(thread, At(0))"]);
 }

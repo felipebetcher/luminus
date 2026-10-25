@@ -380,16 +380,13 @@ impl<'f> Walk<'f> {
             // A declared type holds no code address.
             Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice => return Ok(Some(true)),
             Judgment::Depth => return self.reached(kernel, cx, id, spine).map(|()| Some(true)),
-            // A `Mask`, a `RootMask`, an `Above` and an `Opened` are what it
-            // looks for. An `Invariant` reaches nothing, and the `Give` and
+            // A `Mask` and an `Opened` are what it looks for. An `Invariant` reaches nothing, and the `Give` and
             // the `Get` of a `Trade` are the binder and the result of its
             // step, which are not read. Any other reaches what its
             // parameters that are types reach (4.8, 3.6).
             Judgment::NoMask(_) | Judgment::Stored => {
                 let masks = [
                     builtins.global(Known::InvariantMask),
-                    builtins.global(Known::InvariantRootMask),
-                    builtins.global(Known::InvariantAbove),
                     builtins.global(Known::InvariantOpened),
                 ];
                 if masks.contains(&Some(id)) {
@@ -423,9 +420,26 @@ impl<'f> Walk<'f> {
         let builtins = *kernel.signature.builtins();
         match spine {
             _ if Some(id) == builtins.global(Known::InvariantInvariant) => return Ok(()),
+            // `.At(b)` reaches `b`. `.Top` is above every level and no `Nat`
+            // is, so the `Mask` is an atom of 3.1, and so is one whose bound
+            // is not computed: it may be `.Top` (3.6).
             [Elim::App(args)] if Some(id) == builtins.global(Known::InvariantMask) => {
                 if let [_, bound] = args.as_slice() {
-                    self.bounds.push((cx.clone(), bound.clone()));
+                    let bound = whnf(kernel, bound)?;
+                    match bound.kind() {
+                        ValueKind::Ctor(ctor, fields)
+                            if Some(*ctor) == builtins.ctor(Known::InvariantBoundCtorAt) =>
+                        {
+                            if let [level] = fields.as_slice() {
+                                self.bounds.push((cx.clone(), level.clone()));
+                            }
+                        }
+                        _ => {
+                            let whole =
+                                Value::new(ValueKind::Global(id, spine.iter().cloned().collect()));
+                            self.atom(kernel, cx, &whole);
+                        }
+                    }
                 }
                 return Ok(());
             }
@@ -552,6 +566,15 @@ impl<'f> Walk<'f> {
         }
     }
 
+    /// Records that `ty` reaches `depth` of itself, an atom of 3.1.
+    fn atom(&mut self, kernel: &Kernel, cx: &Context, ty: &Value) {
+        if let Some(depth) = kernel.signature.builtins().global(Known::PreludeDepth) {
+            let atom = Elim::App(few![ty.clone()]);
+            let atom = Value::new(ValueKind::Global(depth, few![atom]));
+            self.bounds.push((cx.clone(), atom));
+        }
+    }
+
     /// What the rules do not decide: a variable, an application of one, a
     /// call that does not reduce. `ty` is the type as it stands and
     /// `normal` its weak head normal form.
@@ -584,11 +607,7 @@ impl<'f> Walk<'f> {
             Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice => return Ok(true),
             // Nothing computes it: its depth is an atom of 3.1.
             Judgment::Depth => {
-                if let Some(depth) = kernel.signature.builtins().global(Known::PreludeDepth) {
-                    let atom = Elim::App(few![normal.clone()]);
-                    let atom = Value::new(ValueKind::Global(depth, few![atom]));
-                    self.bounds.push((cx.clone(), atom));
-                }
+                self.atom(kernel, cx, normal);
                 return Ok(true);
             }
         };
@@ -853,8 +872,8 @@ pub fn no_mask_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<Value>, Re
     })
 }
 
-/// True when the type `ty`, under the locals of `cx`, mentions no `Mask`,
-/// `RootMask`, `Above` or `Opened` by the judgment of `lang.md` 4.8.
+/// True when the type `ty`, under the locals of `cx`, mentions no `Mask` or
+/// `Opened` by the judgment of `lang.md` 4.8.
 /// `known` are the facts the hole reads, each the type of one: a
 /// `NoMask(X)` among them says it of `X`.
 pub fn no_mask(
@@ -867,7 +886,7 @@ pub fn no_mask(
 }
 
 /// Checks that no field of a constructor of the type former `id` stores a
-/// `Mask`, a `RootMask`, an `Above` or an `Opened` (`lang.md` 4.8, LUS4025):
+/// `Mask` or an `Opened` (`lang.md` 4.8, LUS4025):
 /// each field is read under the parameters and the fields before it.
 pub(crate) fn check_former_stored(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusal> {
     let Some(decl) = kernel.signature.type_con(id) else {

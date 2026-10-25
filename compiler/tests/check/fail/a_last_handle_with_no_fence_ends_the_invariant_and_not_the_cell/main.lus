@@ -15,7 +15,7 @@ atomic = std.atomic;
 invariant = std.invariant;
 (Name) = std.ghost;
 (Ref, Access) = std.memory;
-(ThreadId, Mask, Invariant, Stake) = std.invariant;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (Phase, Write, View, Cell, Seen, Acquires, At) = std.atomic;
 
 // The rule of the count: any thread writes it, by an add or a subtract.
@@ -39,10 +39,10 @@ last = function (
     id: Name,
     name: Name,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     v: View,
     shared: Invariant(name, Count(at, id), .Atomic, 1),
-    above: Lt(1, bound),
+    above: Below(1, bound),
     stake: Stake(name, 1/2),
     seen: Seen(at, id, 1/2),
     will: Acquires(v, thread),
@@ -53,6 +53,6 @@ last = function (
     (left = stake_given, right = seen_given) = atomic.pending_unpair(pending = given);
     // A Stake is objective: it needs no fence.
     atomic.pending_objective(pending = stake_given);
-    invariant.cancel(handle = shared);
+    invariant.cancel(handle = shared, above = above);
     atomic.unshare(at);   //~ ERROR LUS4019
 };

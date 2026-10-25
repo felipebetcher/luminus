@@ -10,7 +10,7 @@
     (field_pat
       (name ThreadId))
     (field_pat
-      (name RootMask)))
+      (name Mask)))
   (path
     (name std)
     invariant))
@@ -61,9 +61,11 @@
             (binder root
               (type
                 (call
-                  (name RootMask)
+                  (name Mask)
                   (arg
-                    (name thread)))))
+                    (name thread))
+                  (arg
+                    (ctor Top)))))
             (result
               (tuple_type
                 (given host)
@@ -168,9 +170,11 @@
           (binder root
             (type
               (call
-                (name RootMask)
+                (name Mask)
                 (arg
-                  (name thread)))))
+                  (name thread))
+                (arg
+                  (ctor Top)))))
           (result
             (tuple_type
               (given host)
@@ -190,9 +194,11 @@
     (binder root
       (type
         (call
-          (name RootMask)
+          (name Mask)
           (arg
-            (name thread)))))
+            (name thread))
+          (arg
+            (ctor Top)))))
     (result
       (tuple_type
         (given host)

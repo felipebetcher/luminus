@@ -21,7 +21,7 @@ invariant = std.invariant;
 (Prophecy) = std.prophecy;
 (Name) = std.ghost;
 (Ref, Access) = std.memory;
-(ThreadId, Mask, Invariant, Stake) = std.invariant;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 ";
 
 /// The files of the disk, and one program that is not on it.
@@ -387,8 +387,8 @@ keep = tracked function (
     seer: Name,
     values: List(u64),
     thread: ThreadId,
-    bound: Nat,
-    above: Lt(1, bound),
+    bound: Bound,
+    above: Below(1, bound),
     sight: Prophecy(seer, values),
     mask: Mask(thread, bound),
 ) -> (name: Name, shared: Invariant(name, Inside(seer, values), {kind}, 1), stake: Stake(name, 1), mask) {{
@@ -398,6 +398,7 @@ keep = tracked function (
         Kept = (sight: Prophecy(seer, values)),
         kind = {kind},
         level = 1,
+        above = above,
         fill = function () {{ }},
     );
     (name = made, shared = fact)
