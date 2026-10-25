@@ -2962,7 +2962,7 @@ pub(crate) fn other_count(
 /// Whether a goal of `lang.md` 3.1 is proved where the checker stands.
 fn proved(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<bool> {
     Ok(matches!(
-        ctx.ask(goal, origin)?,
+        ctx.ask_quietly(goal, origin)?,
         crate::holes::Asked::Proved(_)
     ))
 }
@@ -3651,7 +3651,7 @@ fn sized_cells(ctx: &mut Ctx, block: &Block, cells: &Value) -> Elab<Value> {
     }
     let nat = Value::TypeCon(nat, std::rc::Rc::from(Vec::new()));
     let goal = Value::TypeCon(eq, std::rc::Rc::from(vec![nat, long, block.count.clone()]));
-    let crate::holes::Asked::Proved(proof) = ctx.ask(&goal, Origin::CHECKER)? else {
+    let crate::holes::Asked::Proved(proof) = ctx.ask_quietly(&goal, Origin::CHECKER)? else {
         return Ok(cells.clone());
     };
     let proof = ctx.eval(proof)?;
@@ -5223,7 +5223,7 @@ fn same_cell(
         eq,
         std::rc::Rc::from(vec![nat_ty.clone(), index.clone(), asked.clone()]),
     );
-    let crate::holes::Asked::Proved(numbers) = ctx.ask(&goal, origin)? else {
+    let crate::holes::Asked::Proved(numbers) = ctx.ask_quietly(&goal, origin)? else {
         return Ok(None);
     };
     // function (j: Nat) { at_cell(T, n, base, j) }
@@ -5662,7 +5662,7 @@ fn as_bytes(
             return Err(made.error());
         };
         let goal = crate::memory::applied(ctx, former, vec![cell.clone(), item])?;
-        match ctx.ask(&goal, origin)? {
+        match ctx.ask_quietly(&goal, origin)? {
             // It is asked again where the call stands, under the binders
             // the facts below bring.
             crate::holes::Asked::Proved(_) => filled = Some(goal),
@@ -6010,7 +6010,7 @@ fn value_of_its_bytes(
         return Ok(None);
     }
     let goal = applied(ctx, filled, vec![cell.clone(), item.clone()])?;
-    let crate::holes::Asked::Proved(filled) = ctx.ask(&goal, origin)? else {
+    let crate::holes::Asked::Proved(filled) = ctx.ask_quietly(&goal, origin)? else {
         return Ok(None);
     };
     let terms = [

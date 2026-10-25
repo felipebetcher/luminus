@@ -298,6 +298,10 @@ pub struct Decide<'a> {
     /// Whether every hole is written out with its goal and its hypotheses,
     /// and not only one that is not decided.
     reporting: bool,
+    /// Whether a goal not proved is answered with its code alone: the
+    /// caller asks whether the goal holds, and shows nothing of one that
+    /// does not.
+    quiet: bool,
     /// The module each definition a goal mentions is written behind, as
     /// every message writes it (`lang.md` 2.9). With none, every name is
     /// bare.
@@ -445,6 +449,7 @@ impl<'a> Decide<'a> {
             by_origin: RefCell::new(Vec::new()),
             reads: None,
             reporting: false,
+            quiet: false,
             modules: None,
             printing: RefCell::new(None),
         }
@@ -455,6 +460,24 @@ impl<'a> Decide<'a> {
     pub fn reporting(mut self, reporting: bool) -> Decide<'a> {
         self.reporting = reporting;
         self
+    }
+
+    /// The same solver, which answers a goal not proved with its code
+    /// alone.
+    pub fn quiet(mut self, quiet: bool) -> Decide<'a> {
+        self.quiet = quiet;
+        self
+    }
+
+    /// The error of a goal not proved, with nothing but its code, for a
+    /// caller that shows none.
+    fn unshown(code: Code) -> Box<HoleError> {
+        Box::new(HoleError {
+            code,
+            message: String::new(),
+            data: Vec::new(),
+            notes: Vec::new(),
+        })
     }
 
     /// The same solver, which writes a definition of another module behind
@@ -3657,6 +3680,9 @@ impl Decide<'_> {
         if scope.unexplained.get() {
             return Ok(Box::new(unexplained()));
         }
+        if self.quiet {
+            return Ok(Self::unshown(codes::ARITHMETIC_HOLE_FAILS));
+        }
         let (shown, _) = self.shown_goal(cx, scope, goal)?;
         Ok(Box::new(HoleError {
             code: codes::ARITHMETIC_HOLE_FAILS,
@@ -4485,6 +4511,9 @@ impl Decide<'_> {
         scope: &Scope,
         goal: (&Value, &Value, &Value),
     ) -> Result<Box<HoleError>, CoreError> {
+        if self.quiet {
+            return Ok(Self::unshown(codes::EQUALITY_HOLE_FAILS));
+        }
         let (_, left, right) = goal;
         let found = self.show(cx, scope, left)?;
         let expected = self.show(cx, scope, right)?;
@@ -4563,6 +4592,9 @@ impl Decide<'_> {
         read: (&Translated, usize),
         values: &[Rational],
     ) -> Result<Box<HoleError>, CoreError> {
+        if self.quiet {
+            return Ok(Self::unshown(codes::ARITHMETIC_HOLE_FAILS));
+        }
         let (translated, held) = read;
         let (shown, as_written) = self.shown_goal(cx, scope, goal)?;
         let mut lines = Vec::new();

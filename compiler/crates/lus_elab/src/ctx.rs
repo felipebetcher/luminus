@@ -3059,7 +3059,22 @@ impl<'s> Ctx<'s> {
     /// the proof a call left out, where the result of the call was taken
     /// apart.
     pub fn ask(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
-        let key = format!(
+        self.ask_as(goal, origin, false)
+    }
+
+    /// [`Ctx::ask`], for a caller that only reads whether the goal holds: a
+    /// goal not proved comes with the code of its error and no text, which
+    /// would cost a print of the goal and of each atom of the
+    /// counterexample.
+    pub fn ask_quietly(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
+        self.ask_as(goal, origin, true)
+    }
+
+    /// [`Ctx::ask`], quiet or not. A quiet answer is remembered apart, so a
+    /// caller that shows the error never reads one; a quiet caller reads
+    /// the full answer where there is one.
+    fn ask_as(&mut self, goal: &Value, origin: Origin, quiet: bool) -> Elab<Asked> {
+        let full = format!(
             "{}|{:?}|{}|{}|{:?}|{:?}|{:?}",
             self.locals.len(),
             self.locals.last().map(|local| local.pushed),
@@ -3069,15 +3084,21 @@ impl<'s> Ctx<'s> {
             origin,
             goal
         );
+        let key = match quiet {
+            true => format!("quiet|{full}"),
+            false => full.clone(),
+        };
         self.counts.asks += 1;
-        if let Some(at) = self.asked_memo_index.get(&key)
-            && let Some((_, found)) = self.asked_memo.get(*at)
-        {
+        let remembered = [&full, &key]
+            .into_iter()
+            .find_map(|one| self.asked_memo_index.get(one))
+            .and_then(|at| self.asked_memo.get(*at));
+        if let Some((_, found)) = remembered {
             self.counts.asks_remembered += 1;
             return Ok(found.clone());
         }
         loop {
-            let asked = self.ask_once(goal, origin)?;
+            let asked = self.ask_once(goal, origin, quiet)?;
             let Asked::Waits(waits) = &asked else {
                 self.asked_memo_index
                     .insert(key.clone(), self.asked_memo.len());
@@ -3234,7 +3255,7 @@ impl<'s> Ctx<'s> {
         }
     }
 
-    fn ask_once(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
+    fn ask_once(&mut self, goal: &Value, origin: Origin, quiet: bool) -> Elab<Asked> {
         let abstraction = self.abstraction();
         let closed = self.closed_over(&abstraction, goal, origin)?;
         let site = self.site_here(&abstraction, origin, true, Some(goal));
@@ -3274,6 +3295,7 @@ impl<'s> Ctx<'s> {
             ))
             .within(*hole_budget)
             .reporting(*reports_holes)
+            .quiet(quiet)
             .keeping(hole_reads);
         let answered = holes.ask(cx, levels, closed, &site);
         self.enter_scope(here);

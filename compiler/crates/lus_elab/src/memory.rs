@@ -2407,7 +2407,7 @@ fn full_by_sides(
     let mut proofs = Vec::with_capacity(values.len());
     for value in &values {
         let asked = applied(ctx, filled, vec![ty.clone(), value.clone()])?;
-        let Asked::Proved(proof) = ctx.ask(&asked, origin)? else {
+        let Asked::Proved(proof) = ctx.ask_quietly(&asked, origin)? else {
             return Ok(None);
         };
         proofs.push(ctx.eval(proof)?);
@@ -2496,7 +2496,7 @@ fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin, wait: bool) -> Elab
     // that is found at the end does, is a hole decided at the end of the
     // definition.
     let owed = |ctx: &mut Ctx, goal: &Value| -> Elab<Option<TermId>> {
-        Ok(match ctx.ask(goal, origin)? {
+        Ok(match ctx.ask_quietly(goal, origin)? {
             Asked::Proved(proof) => Some(proof),
             Asked::Waits(_) if wait => Some(ctx.hole(goal, origin)?.0),
             Asked::Waits(_) | Asked::Refuted(_) => None,
@@ -2561,7 +2561,7 @@ pub(crate) fn opening(
         };
         if let Some(found) = found {
             let filled_goal = applied(ctx, filled, vec![found.ty.clone(), found.value.clone()])?;
-            if let Asked::Proved(filled) = ctx.ask(&filled_goal, origin)?
+            if let Asked::Proved(filled) = ctx.ask_quietly(&filled_goal, origin)?
                 && let Some(proof) = lus_decide::full::proof(ctx.cx_mut(), &found, Some(filled))?
             {
                 return Ok(Some(proof));
@@ -4374,7 +4374,7 @@ fn runs_apart(
     ] {
         let end = applied(ctx, add, vec![start.clone(), count.clone()])?;
         let before = Value::TypeCon(le, Rc::from(vec![end, next.clone()]));
-        if let Asked::Proved(_) = ctx.ask(&before, origin)? {
+        if let Asked::Proved(_) = ctx.ask_quietly(&before, origin)? {
             return Ok(Some(true));
         }
     }
@@ -4478,14 +4478,14 @@ pub fn same_address(
     let asked_inside = crate::address::written_inside(ctx, asked)?.unwrap_or_else(|| asked.clone());
     let held_inside = crate::address::written_inside(ctx, held)?.unwrap_or_else(|| held.clone());
     let goal = Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()]));
-    let failed = match ctx.ask(&goal, origin)? {
+    let failed = match ctx.ask_quietly(&goal, origin)? {
         Asked::Proved(proof) => return Ok(Same::Proved(proof)),
         Asked::Waits(_) => return Ok(Same::Waits),
         Asked::Refuted(failed) => failed,
     };
     if let Some(not) = builtins.global(Known::PreludeNot) {
         let apart = applied(ctx, not, vec![goal])?;
-        if let Asked::Proved(_) = ctx.ask(&apart, origin)? {
+        if let Asked::Proved(_) = ctx.ask_quietly(&apart, origin)? {
             return Ok(Same::Apart);
         }
     }
@@ -4817,7 +4817,7 @@ pub fn same_by_proof(
         None => (vec![ty.clone(), held.clone(), asked.clone()], false),
     };
     let goal = Value::TypeCon(eq, Rc::from(goal));
-    Ok(match ctx.ask(&goal, origin)? {
+    Ok(match ctx.ask_quietly(&goal, origin)? {
         Asked::Proved(proof) if cells => Rest4::Cast(Along::Cells(proof)),
         Asked::Proved(proof) => Rest4::Cast(Along::Argument(proof)),
         Asked::Waits(_) => Rest4::Waits,
