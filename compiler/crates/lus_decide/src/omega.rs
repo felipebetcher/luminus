@@ -46,6 +46,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef, check};
+use lus_core::arith::int::Int;
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::arith::problem::{Problem, Sort};
 use lus_core::arith::rational::Rational;
@@ -53,7 +54,8 @@ use lus_core::error::MAX_DEPTH;
 use lus_core::nat::BigUint;
 
 use crate::fourier;
-use crate::model::{Elimination, floor_div, reconstruct};
+use crate::model::{Elimination, reconstruct};
+use crate::row::Row;
 
 /// How deep the certificate may grow. It is where the checker stops reading,
 /// so a proof that leaves here is one the checker can still read.
@@ -595,13 +597,12 @@ fn number(index: usize) -> u32 {
 /// A fact in hand: its term, and the sum of named facts that makes it.
 #[derive(Clone)]
 struct Fact {
-    term: Linear,
-    parts: Vec<(FactRef, BigUint)>,
+    term: Row,
+    parts: Vec<(FactRef, Int)>,
     /// True once the common factor of the coefficients has been taken out.
     /// A fact that has not changed since is not divided again: the greatest
-    /// common divisor of big numbers is the dearest thing in a round, and a
-    /// long chain of truncated `sub`s brings the same facts round after
-    /// round.
+    /// common divisor is the dearest thing in a round, and a long chain of
+    /// truncated `sub`s brings the same facts round after round.
     whole: bool,
 }
 
@@ -613,15 +614,9 @@ enum Step {
     Divide(FactRef, BigUint),
 }
 
-/// The number one, which is what a fact that is already named is multiplied
-/// by.
-fn one() -> BigUint {
-    BigUint::from(1u32)
-}
-
 /// A fact that is named already, and nothing else.
-fn named(reference: FactRef) -> Vec<(FactRef, BigUint)> {
-    vec![(reference, one())]
+fn named(reference: FactRef) -> Vec<(FactRef, Int)> {
+    vec![(reference, Int::ONE)]
 }
 
 /// The chain of steps, with `tail` as the last step of the branch.
@@ -670,11 +665,16 @@ impl Emitter {
             return None;
         }
         if let [(reference, times)] = fact.parts.as_slice()
-            && *times == one()
+            && *times == Int::ONE
         {
             return Some(*reference);
         }
-        self.steps.push(Step::Add(fact.parts.clone()));
+        self.steps.push(Step::Add(
+            fact.parts
+                .iter()
+                .map(|(reference, times)| (*reference, times.to_magnitude()))
+                .collect(),
+        ));
         let made = FactRef::Derived(self.next);
         self.next = self.next.saturating_add(1);
         Some(made)
@@ -682,7 +682,7 @@ impl Emitter {
 
     /// The fact with every coefficient and the constant divided by `by`, the
     /// constant rounded down.
-    fn divide(&mut self, fact: &Fact, by: &BigUint) -> Option<Fact> {
+    fn divide(&mut self, fact: &Fact, by: &Int) -> Option<Fact> {
         let term = fact.term.divide(by)?;
         // What is left has no common factor above one, so it is not divided
         // again.
@@ -693,7 +693,7 @@ impl Emitter {
                 whole: true,
             });
         };
-        self.steps.push(Step::Divide(undivided, by.clone()));
+        self.steps.push(Step::Divide(undivided, by.to_magnitude()));
         let made = FactRef::Derived(self.next);
         self.next = self.next.saturating_add(1);
         Some(Fact {
@@ -705,8 +705,8 @@ impl Emitter {
 
     /// `a * by_a + b * by_b`, which is a fact again because the multipliers
     /// are natural numbers.
-    fn combine(&self, a: &Fact, by_a: &BigUint, b: &Fact, by_b: &BigUint) -> Fact {
-        let term = a.term.scale(by_a).add(&b.term.scale(by_b));
+    fn combine(&self, a: &Fact, by_a: &Int, b: &Fact, by_b: &Int) -> Fact {
+        let term = a.term.combine(by_a, &b.term, by_b);
         if !self.certify {
             return Fact {
                 term,
@@ -714,24 +714,24 @@ impl Emitter {
                 whole: false,
             };
         }
-        let mut all: Vec<(FactRef, BigUint)> = Vec::with_capacity(a.parts.len() + b.parts.len());
+        let mut all: Vec<(FactRef, Int)> = Vec::with_capacity(a.parts.len() + b.parts.len());
         for (reference, times) in &a.parts {
             let times = times * by_a;
-            if times != BigUint::ZERO {
+            if !times.is_zero() {
                 all.push((*reference, times));
             }
         }
         for (reference, times) in &b.parts {
             let times = times * by_b;
-            if times != BigUint::ZERO {
+            if !times.is_zero() {
                 all.push((*reference, times));
             }
         }
         all.sort_by_key(|(reference, _)| *reference);
-        let mut parts: Vec<(FactRef, BigUint)> = Vec::with_capacity(all.len());
+        let mut parts: Vec<(FactRef, Int)> = Vec::with_capacity(all.len());
         for (reference, times) in all {
             match parts.last_mut() {
-                Some((last, sum)) if *last == reference => *sum += times,
+                Some((last, sum)) if *last == reference => *sum = &*sum + &times,
                 _ => parts.push((reference, times)),
             }
         }
@@ -799,28 +799,28 @@ impl Search<'_> {
     /// here is that coefficient times whole numbers, and the constant moves
     /// by a multiple of `g`), and a `Split` is emitted on the written-back
     /// term, which is what `check` reads against the problem.
-    fn written(&self, term: &Linear) -> Linear {
+    fn written(&self, term: &Row) -> Linear {
         if term
             .terms
             .iter()
             .all(|(unknown, _)| unknown.0 < self.problem.unknowns)
         {
-            return term.clone();
+            return term.linear();
         }
-        let mut out = Linear::constant(term.constant.clone());
+        let mut out = Linear::constant(term.constant.to_bigint());
         for (unknown, coefficient) in &term.terms {
             let stands_for = match self.defs.get(unknown) {
                 Some(def) => def.clone(),
                 None => Linear::unknown(*unknown),
             };
-            out = out.add(&times(&stands_for, coefficient));
+            out = out.add(&times(&stands_for, &coefficient.to_bigint()));
         }
         out
     }
 
     /// A new unknown of the search, with what it stands for over the
     /// problem's own unknowns.
-    fn make(&mut self, stands_for: &Linear) -> Unknown {
+    fn make(&mut self, stands_for: &Row) -> Unknown {
         let made = Unknown(self.fresh);
         self.fresh = self.fresh.saturating_add(1);
         let written = self.written(stands_for);
@@ -834,7 +834,7 @@ impl Search<'_> {
         for index in facts {
             if let Some(term) = self.problem.facts.get(*index as usize) {
                 out.push(Fact {
-                    term: term.clone(),
+                    term: Row::of(term),
                     parts: named(FactRef::Problem(*index)),
                     whole: false,
                 });
@@ -854,9 +854,9 @@ impl Search<'_> {
         let mut named_already: BTreeSet<Unknown> = BTreeSet::new();
         let mut mentioned: BTreeSet<Unknown> = BTreeSet::new();
         for fact in &facts {
-            if fact.term.constant == BigInt::ZERO
+            if fact.term.constant.is_zero()
                 && let [(unknown, coefficient)] = fact.term.terms.as_slice()
-                && *coefficient == BigInt::from(1)
+                && *coefficient == Int::ONE
             {
                 named_already.insert(*unknown);
             }
@@ -869,7 +869,7 @@ impl Search<'_> {
         for unknown in mentioned {
             if !named_already.contains(&unknown) {
                 facts.push(Fact {
-                    term: Linear::unknown(unknown),
+                    term: Row::of(&Linear::unknown(unknown)),
                     parts: named(FactRef::NonNegative(unknown)),
                     whole: false,
                 });
@@ -901,7 +901,7 @@ impl Search<'_> {
         };
         let values = self.values(&eliminations)?;
         for fact in &facts {
-            if !holds_at(&fact.term, &values) {
+            if !fact.term.holds_at(&values) {
                 return Err("the values the search found break a fact it started from".to_owned());
             }
         }
@@ -1004,7 +1004,7 @@ impl Search<'_> {
             None => {
                 let mut low_facts = facts;
                 low_facts.push(Fact {
-                    term: mirror.clone(),
+                    term: Row::of(&mirror),
                     parts: named(FactRef::Derived(mark)),
                     whole: false,
                 });
@@ -1038,7 +1038,7 @@ impl Search<'_> {
     fn under(&self, facts: &[Fact], index: u32, guard: &Linear, mark: u32) -> (Vec<Fact>, u32) {
         let mut out = facts.to_vec();
         out.push(Fact {
-            term: guard.clone(),
+            term: Row::of(guard),
             parts: named(FactRef::Derived(mark)),
             whole: false,
         });
@@ -1046,7 +1046,7 @@ impl Search<'_> {
         if let Some(guarded) = self.problem.guarded.get(index as usize) {
             for term in &guarded.then {
                 out.push(Fact {
-                    term: term.clone(),
+                    term: Row::of(term),
                     parts: named(FactRef::Derived(next)),
                     whole: false,
                 });
@@ -1077,7 +1077,7 @@ impl Search<'_> {
 
         let mut low_facts = facts.clone();
         low_facts.push(Fact {
-            term: Linear::constant(BigInt::from(-1)).add(&term.negate()),
+            term: Row::of(&Linear::constant(BigInt::from(-1)).add(&term.negate())),
             parts: named(FactRef::Derived(mark)),
             whole: false,
         });
@@ -1088,12 +1088,12 @@ impl Search<'_> {
 
         let mut high_facts = facts;
         high_facts.push(Fact {
-            term: term.clone(),
+            term: Row::of(&term),
             parts: named(FactRef::Derived(mark)),
             whole: false,
         });
         high_facts.push(Fact {
-            term: term.add(&Linear::constant(BigInt::from(-1))),
+            term: Row::of(&term.add(&Linear::constant(BigInt::from(-1)))),
             parts: named(FactRef::Derived(above)),
             whole: false,
         });
@@ -1245,7 +1245,7 @@ impl Search<'_> {
         // Between the two: the unknown is pinned to each value that the dark
         // shadow leaves out, and what is left over is exact.
         let plan = plan(&lowers, &uppers, chosen)?;
-        let terms: Vec<Linear> = lowers.iter().map(|fact| fact.term.clone()).collect();
+        let terms: Vec<Row> = lowers.iter().map(|fact| fact.term.clone()).collect();
         let found = self.splinter(
             &rest,
             lowers,
@@ -1287,8 +1287,8 @@ impl Search<'_> {
         rest: &[Fact],
         lowers: Vec<Fact>,
         uppers: &[Fact],
-        terms: &[Linear],
-        plan: &[(usize, BigInt)],
+        terms: &[Row],
+        plan: &[(usize, Int)],
         pos: usize,
         certify: bool,
         next: u32,
@@ -1310,7 +1310,7 @@ impl Search<'_> {
         low_facts.extend(lowers.iter().cloned());
         low_facts.extend_from_slice(uppers);
         low_facts.push(Fact {
-            term: Linear::constant(value.clone()).add(&term.negate()),
+            term: Row::constant(value.clone()).add(&term.negate()),
             parts: named(FactRef::Derived(next)),
             whole: false,
         });
@@ -1331,7 +1331,7 @@ impl Search<'_> {
 
         let mut high_lowers = lowers;
         let tight = Fact {
-            term: term.add(&Linear::constant(-value - 1u32)),
+            term: term.add(&Row::constant(-&(value + &Int::ONE))),
             parts: named(FactRef::Derived(next)),
             whole: false,
         };
@@ -1369,7 +1369,7 @@ impl Search<'_> {
         Ok(Found::NoSolution(both(
             Vec::new(),
             self.written(term),
-            value.clone(),
+            value.to_bigint(),
             low,
             high,
         )))
@@ -1407,58 +1407,57 @@ impl Search<'_> {
         let (chosen, smallest) = equality
             .terms
             .iter()
-            .min_by_key(|(unknown, coefficient)| (coefficient.magnitude().clone(), *unknown))
+            .min_by_key(|(unknown, coefficient)| (coefficient.abs(), *unknown))
             .map(|(unknown, coefficient)| (*unknown, coefficient.clone()))
             .ok_or_else(|| "an equality with no unknown went to the mod hat step".to_owned())?;
-        let sign = if smallest > BigInt::ZERO {
-            BigInt::from(1)
+        let sign = if smallest.is_positive() {
+            Int::ONE
         } else {
-            BigInt::from(-1)
+            -Int::ONE
         };
-        let modulus = BigInt::from(smallest.magnitude().clone()) + 1u32;
+        let modulus = &smallest.abs() + &Int::ONE;
 
         // What `σ` stands for, and the new form of the unknown that goes.
-        let mut stands_for = Linear::constant(-quotient(&equality.constant, &modulus));
-        let mut rest: Vec<(Unknown, BigInt)> = Vec::new();
+        let mut stands_for = Row::constant(-quotient(&equality.constant, &modulus));
+        let mut rest: Vec<(Unknown, Int)> = Vec::new();
         for (unknown, coefficient) in &equality.terms {
-            stands_for = stands_for.add(&Linear::new(
-                BigInt::ZERO,
+            stands_for = stands_for.add(&Row::new(
+                Int::ZERO,
                 vec![(*unknown, -quotient(coefficient, &modulus))],
             ));
             if *unknown != chosen {
-                rest.push((*unknown, &sign * remainder(coefficient, &modulus)));
+                rest.push((*unknown, &sign * &remainder(coefficient, &modulus)));
             }
         }
         let made = self.make(&stands_for);
-        rest.push((made, -&sign * &modulus));
-        let becomes = Linear::new(&sign * remainder(&equality.constant, &modulus), rest);
+        rest.push((made, -&(&sign * &modulus)));
+        let becomes = Row::new(&sign * &remainder(&equality.constant, &modulus), rest);
 
         eliminations.push(Elimination {
             unknown: chosen,
             natural: self.natural(chosen),
             bounds: vec![
-                (BigInt::from(1), becomes.negate()),
-                (BigInt::from(-1), becomes.clone()),
+                (BigInt::from(1), becomes.negate().linear()),
+                (BigInt::from(-1), becomes.linear()),
             ],
         });
 
-        let one = one();
         let (Some(up), Some(down)) = (facts.get(plus).cloned(), facts.get(minus).cloned()) else {
             return Err("an equality the search does not have".to_owned());
         };
         let mut kept: Vec<Fact> = Vec::with_capacity(facts.len());
         let mut changed: Vec<Fact> = Vec::new();
         for fact in facts {
-            let coefficient = coefficient_of(&fact.term, chosen);
-            if coefficient == BigInt::ZERO {
+            let coefficient = fact.term.coefficient(chosen).clone();
+            if coefficient.is_zero() {
                 kept.push(fact);
                 continue;
             }
             let moved = &coefficient * &sign;
-            let half = if moved > BigInt::ZERO { &up } else { &down };
-            let carried = emitter.combine(&fact, &one, half, &moved.magnitude().clone());
+            let half = if moved.is_positive() { &up } else { &down };
+            let carried = emitter.combine(&fact, &Int::ONE, half, &moved.abs());
             changed.push(Fact {
-                term: without(&fact.term, chosen).add(&times(&becomes, &coefficient)),
+                term: fact.term.without(chosen).add(&becomes.times(&coefficient)),
                 parts: carried.parts,
                 whole: false,
             });
@@ -1512,7 +1511,7 @@ fn absorb(facts: &mut Vec<Fact>, coming: &mut Vec<Fact>, emitter: &mut Emitter) 
             let factor = fact.term.gcd();
             // Dividing by one writes a step and says nothing, so only a
             // factor that is really there is taken out.
-            if factor > one()
+            if factor > Int::ONE
                 && let Some(smaller) = emitter.divide(&fact, &factor)
             {
                 fact = smaller;
@@ -1520,7 +1519,7 @@ fn absorb(facts: &mut Vec<Fact>, coming: &mut Vec<Fact>, emitter: &mut Emitter) 
             fact.whole = true;
         }
         if fact.term.is_constant() {
-            if fact.term.constant < BigInt::ZERO {
+            if fact.term.constant.is_negative() {
                 return Some(fact);
             }
             continue;
@@ -1622,8 +1621,8 @@ fn equalities(facts: &[Fact]) -> Equalities {
             out.first = Some((index, other));
         }
         for (unknown, coefficient) in &fact.term.terms {
-            if coefficient.magnitude() == &one() {
-                out.unit = Some(if *coefficient > BigInt::ZERO {
+            if coefficient.is_unit() {
+                out.unit = Some(if coefficient.is_positive() {
                     (index, other, *unknown)
                 } else {
                     (other, index, *unknown)
@@ -1636,7 +1635,7 @@ fn equalities(facts: &[Fact]) -> Equalities {
 }
 
 /// Where a term sits among the facts, which are sorted.
-fn position(facts: &[Fact], term: &Linear) -> Option<usize> {
+fn position(facts: &[Fact], term: &Row) -> Option<usize> {
     facts
         .binary_search_by(|fact| {
             fact.term
@@ -1647,22 +1646,6 @@ fn position(facts: &[Fact], term: &Linear) -> Option<usize> {
         .ok()
 }
 
-/// The coefficient of an unknown in a term, zero when the term does not name
-/// it.
-///
-/// A term names a run of unknowns, so one look at its two ends settles most
-/// questions without a search. The facts of a long chain of truncated `sub`s
-/// name three unknowns each out of hundreds, and this is what keeps a round
-/// of the elimination from reading all of them.
-fn coefficient_of(term: &Linear, unknown: Unknown) -> BigInt {
-    match (term.terms.first(), term.terms.last()) {
-        (Some((low, _)), Some((high, _))) if *low <= unknown && unknown <= *high => {
-            term.coefficient(unknown)
-        }
-        _ => BigInt::ZERO,
-    }
-}
-
 /// The two halves of an equality, which pin the unknown to one value.
 ///
 /// Only they are written down. An equality with a coefficient of one gives
@@ -1671,9 +1654,9 @@ fn coefficient_of(term: &Linear, unknown: Unknown) -> BigInt {
 fn pinned(up: &Fact, down: &Fact, unknown: Unknown, natural: bool) -> Elimination {
     let mut bounds: Vec<(BigInt, Linear)> = Vec::with_capacity(2);
     for fact in [up, down] {
-        let coefficient = coefficient_of(&fact.term, unknown);
-        if coefficient != BigInt::ZERO {
-            bounds.push((coefficient, without(&fact.term, unknown)));
+        let coefficient = fact.term.coefficient(unknown);
+        if !coefficient.is_zero() {
+            bounds.push((coefficient.to_bigint(), fact.term.without(unknown).linear()));
         }
     }
     Elimination {
@@ -1687,9 +1670,9 @@ fn pinned(up: &Fact, down: &Fact, unknown: Unknown, natural: bool) -> Eliminatio
 fn from(lowers: &[Fact], uppers: &[Fact], unknown: Unknown, natural: bool) -> Elimination {
     let mut bounds: Vec<(BigInt, Linear)> = Vec::with_capacity(lowers.len() + uppers.len());
     for fact in lowers.iter().chain(uppers.iter()) {
-        let coefficient = coefficient_of(&fact.term, unknown);
-        if coefficient != BigInt::ZERO {
-            bounds.push((coefficient, without(&fact.term, unknown)));
+        let coefficient = fact.term.coefficient(unknown);
+        if !coefficient.is_zero() {
+            bounds.push((coefficient.to_bigint(), fact.term.without(unknown).linear()));
         }
     }
     Elimination {
@@ -1712,28 +1695,18 @@ fn times(term: &Linear, by: &BigInt) -> Linear {
 
 /// `value` taken to the nearest side of zero by `modulus`: the remainder that
 /// lies in `-modulus / 2` to `modulus / 2`. `modulus` is above zero.
-fn remainder(value: &BigInt, modulus: &BigInt) -> BigInt {
-    value - &quotient(value, modulus) * modulus
+fn remainder(value: &Int, modulus: &Int) -> Int {
+    value - &(&quotient(value, modulus) * modulus)
 }
 
 /// `value / modulus` rounded to the nearest whole number, halves up. It is
 /// the quotient that `remainder` leaves, so `value = quotient * modulus +
-/// remainder`.
-fn quotient(value: &BigInt, modulus: &BigInt) -> BigInt {
-    floor_div(&(value * 2u32 + modulus), &(modulus * 2u32))
-}
-
-/// The term with the unknown dropped.
-fn without(term: &Linear, unknown: Unknown) -> Linear {
-    Linear {
-        constant: term.constant.clone(),
-        terms: term
-            .terms
-            .iter()
-            .filter(|(at, _)| *at != unknown)
-            .cloned()
-            .collect(),
-    }
+/// remainder`. A `modulus` of zero, which no caller passes, gives zero.
+fn quotient(value: &Int, modulus: &Int) -> Int {
+    let two = Int::from(2u32);
+    (&(value * &two) + modulus)
+        .div_floor(&(modulus * &two))
+        .unwrap_or(Int::ZERO)
 }
 
 /// The facts with the unknown replaced by what the equality says it is. The
@@ -1753,23 +1726,20 @@ fn substitute(
     // is not copied: a chain of truncated `sub`s leaves most facts untouched
     // by each substitution.
     let touched: Vec<Fact> = facts
-        .extract_if(.., |fact| {
-            coefficient_of(&fact.term, unknown) != BigInt::ZERO
-        })
+        .extract_if(.., |fact| !fact.term.coefficient(unknown).is_zero())
         .collect();
     let mut changed: Vec<Fact> = Vec::with_capacity(touched.len());
     for fact in touched {
         if fact.term == up.term || fact.term == down.term {
             continue;
         }
-        let coefficient = coefficient_of(&fact.term, unknown);
-        let times = coefficient.magnitude().clone();
-        let half = if coefficient > BigInt::ZERO {
+        let coefficient = fact.term.coefficient(unknown);
+        let half = if coefficient.is_positive() {
             &down
         } else {
             &up
         };
-        changed.push(emitter.combine(&fact, &one(), half, &times));
+        changed.push(emitter.combine(&fact, &Int::ONE, half, &coefficient.abs()));
     }
     changed
 }
@@ -1784,7 +1754,7 @@ struct Sides {
     /// The largest coefficient the unknown has anywhere. Taking the smallest
     /// of those out first keeps the coefficients of what is left small, and
     /// small coefficients are few splinters.
-    most: BigInt,
+    most: Int,
 }
 
 /// The bounds of every unknown the facts name, counted in one walk over them.
@@ -1802,14 +1772,14 @@ fn tally(facts: &[Fact]) -> BTreeMap<Unknown, Sides> {
                 uppers: 0,
                 unit_low: true,
                 unit_up: true,
-                most: BigInt::ZERO,
+                most: Int::ZERO,
             });
-            let unit = coefficient.magnitude() == &one();
-            let size = BigInt::from(coefficient.magnitude().clone());
+            let unit = coefficient.is_unit();
+            let size = coefficient.abs();
             if size > sides.most {
                 sides.most = size;
             }
-            if *coefficient > BigInt::ZERO {
+            if coefficient.is_positive() {
                 sides.lowers = sides.lowers.saturating_add(1);
                 sides.unit_low &= unit;
             } else {
@@ -1824,7 +1794,7 @@ fn tally(facts: &[Fact]) -> BTreeMap<Unknown, Sides> {
 /// The unknown to take out next: the ones nothing pairs up first, then the
 /// exact eliminations, then the fewest pairs of bounds.
 fn choose(tally: &BTreeMap<Unknown, Sides>) -> Option<Unknown> {
-    let mut best: Option<(u8, usize, BigInt, Unknown)> = None;
+    let mut best: Option<(u8, usize, Int, Unknown)> = None;
     for (unknown, sides) in tally {
         let rank = if sides.lowers == 0 || sides.uppers == 0 {
             0
@@ -1850,14 +1820,12 @@ fn choose(tally: &BTreeMap<Unknown, Sides>) -> Option<Unknown> {
 /// and the rest.
 fn split_on(facts: &mut Vec<Fact>, unknown: Unknown) -> (Vec<Fact>, Vec<Fact>) {
     let touched: Vec<Fact> = facts
-        .extract_if(.., |fact| {
-            coefficient_of(&fact.term, unknown) != BigInt::ZERO
-        })
+        .extract_if(.., |fact| !fact.term.coefficient(unknown).is_zero())
         .collect();
     let mut lowers = Vec::new();
     let mut uppers = Vec::new();
     for fact in touched {
-        if coefficient_of(&fact.term, unknown) > BigInt::ZERO {
+        if fact.term.coefficient(unknown).is_positive() {
             lowers.push(fact);
         } else {
             uppers.push(fact);
@@ -1869,7 +1837,7 @@ fn split_on(facts: &mut Vec<Fact>, unknown: Unknown) -> (Vec<Fact>, Vec<Fact>) {
 /// True when every pair of a lower and an upper bound has a coefficient of one
 /// on one of its two sides. Then no solution of the shadow is lost.
 fn exact(lowers: &[Fact], uppers: &[Fact], unknown: Unknown) -> bool {
-    let unit = |fact: &Fact| coefficient_of(&fact.term, unknown).magnitude() == &one();
+    let unit = |fact: &Fact| fact.term.coefficient(unknown).is_unit();
     lowers.iter().all(unit) || uppers.iter().all(unit)
 }
 
@@ -1878,9 +1846,9 @@ fn exact(lowers: &[Fact], uppers: &[Fact], unknown: Unknown) -> bool {
 fn shadow(lowers: &[Fact], uppers: &[Fact], unknown: Unknown, emitter: &Emitter) -> Vec<Fact> {
     let mut out = Vec::with_capacity(lowers.len() * uppers.len());
     for low in lowers {
-        let a = coefficient_of(&low.term, unknown).magnitude().clone();
+        let a = low.term.coefficient(unknown).abs();
         for up in uppers {
-            let b = coefficient_of(&up.term, unknown).magnitude().clone();
+            let b = up.term.coefficient(unknown).abs();
             out.push(emitter.combine(up, &a, low, &b));
         }
     }
@@ -1894,14 +1862,14 @@ fn darken(lowers: &[Fact], uppers: &[Fact], shadow: &[Fact], unknown: Unknown) -
     let mut out = Vec::with_capacity(shadow.len());
     let mut at = 0;
     for low in lowers {
-        let a = coefficient_of(&low.term, unknown);
+        let a = low.term.coefficient(unknown);
         for up in uppers {
-            let b = -coefficient_of(&up.term, unknown);
+            let b = -up.term.coefficient(unknown);
             if let Some(fact) = shadow.get(at) {
-                let away = (&a - 1u32) * (&b - 1u32);
+                let away = &(a - &Int::ONE) * &(&b - &Int::ONE);
                 out.push(Fact {
-                    term: Linear {
-                        constant: &fact.term.constant - away,
+                    term: Row {
+                        constant: &fact.term.constant - &away,
                         terms: fact.term.terms.clone(),
                     },
                     parts: Vec::new(),
@@ -1917,26 +1885,22 @@ fn darken(lowers: &[Fact], uppers: &[Fact], shadow: &[Fact], unknown: Unknown) -
 /// The splinters: for each lower bound `a x + r >= 0` and the largest upper
 /// coefficient `b`, the values `a x + r = v` for `v` from zero to
 /// `(a b - a - b) / b`. Past them the dark shadow follows from the real one.
-fn plan(
-    lowers: &[Fact],
-    uppers: &[Fact],
-    unknown: Unknown,
-) -> Result<Vec<(usize, BigInt)>, String> {
-    let mut largest = BigInt::ZERO;
+fn plan(lowers: &[Fact], uppers: &[Fact], unknown: Unknown) -> Result<Vec<(usize, Int)>, String> {
+    let mut largest = Int::ZERO;
     for up in uppers {
-        let b = -coefficient_of(&up.term, unknown);
+        let b = -up.term.coefficient(unknown);
         if b > largest {
             largest = b;
         }
     }
-    if largest <= BigInt::ZERO {
+    if !largest.is_positive() {
         return Err("an elimination with no upper bound went to the splinters".to_owned());
     }
-    let mut out: Vec<(usize, BigInt)> = Vec::new();
+    let mut out: Vec<(usize, Int)> = Vec::new();
     for (which, low) in lowers.iter().enumerate() {
-        let a = coefficient_of(&low.term, unknown);
-        let top = floor_div(&(&a * &largest - &a - &largest), &largest);
-        let Ok(top) = i64::try_from(&top) else {
+        let a = low.term.coefficient(unknown);
+        let top = (&(&(a * &largest) - a) - &largest).div_floor(&largest);
+        let Some(Ok(top)) = top.map(|top| i64::try_from(&top.to_bigint())) else {
             return Err("a bound pinned its unknown to too many values".to_owned());
         };
         // The range belongs to this bound alone, so it is counted alone: two
@@ -1945,7 +1909,7 @@ fn plan(
             return Err("a bound pinned its unknown to too many values".to_owned());
         }
         for value in 0..=top {
-            out.push((which, BigInt::from(value)));
+            out.push((which, Int::from(value)));
         }
     }
     if out.is_empty() {

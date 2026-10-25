@@ -18,6 +18,7 @@ pub mod full;
 pub mod model;
 pub mod omega;
 pub mod proof;
+mod row;
 
 use lus_core::eval::Cx;
 use lus_core::ids::{Origin, TermId};
