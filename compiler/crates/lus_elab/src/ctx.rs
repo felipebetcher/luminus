@@ -31,7 +31,7 @@ use lus_syntax::intern::Symbol;
 
 use crate::equal_types::Settle;
 use crate::error::{CastFailure, Elab, ElabError};
-use crate::holes::{Asked, AskedBy, Decide, FoundHole};
+use crate::holes::{Asked, AskedBy, Binders, Decide, FoundHole, Stages};
 use crate::hypotheses::{Anonymous, Hypothesis, ScopeRead};
 use crate::items::ItemRef;
 use crate::measure_search::Search;
@@ -2952,18 +2952,24 @@ impl<'s> Ctx<'s> {
             read: None,
         };
         if decides {
-            let (defs_at, read, id) = self.read_scope(&site);
-            let (found, goal_reads) = read.for_goal(self, &site, goal);
-            site.defs_at = defs_at;
-            site.hypotheses = found.hypotheses;
-            site.limits = found.notes;
-            site.read = Some((id, goal_reads));
-            debug_assert!(
-                !self.tried() || self.read_again_is(&site, goal),
-                "the scope read for an earlier goal is not the scope here"
-            );
+            self.read_site(&mut site, goal);
         }
         site
+    }
+
+    /// Reads into a site what a goal made there may read: the hypotheses,
+    /// and what the branches of a `match` taught (`lang.md` 3.1).
+    fn read_site(&mut self, site: &mut HoleSite, goal: Option<&Value>) {
+        let (defs_at, read, id) = self.read_scope(site);
+        let (found, goal_reads) = read.for_goal(self, site, goal);
+        site.defs_at = defs_at;
+        site.hypotheses = found.hypotheses;
+        site.limits = found.notes;
+        site.read = Some((id, goal_reads));
+        debug_assert!(
+            !self.tried() || self.read_again_is(site, goal),
+            "the scope read for an earlier goal is not the scope here"
+        );
     }
 
     /// What the scope of a site reads, every goal aside, with the
@@ -3271,7 +3277,63 @@ impl<'s> Ctx<'s> {
     fn ask_once(&mut self, goal: &Value, origin: Origin, quiet: bool) -> Elab<Asked> {
         let abstraction = self.abstraction();
         let closed = self.closed_over(&abstraction, goal, origin)?;
-        let site = self.site_here(&abstraction, origin, true, Some(goal));
+        // The goal is decided alone first, under what the branches of a
+        // `match` define and no hypothesis: the scope is read only for a
+        // goal that this does not prove (`lang.md` 3.1).
+        let mut site = self.site_here(&abstraction, origin, false, Some(goal));
+        site.defs_at = crate::hypotheses::refinements(self, &site);
+        let (alone, binders) = self.ask_at(closed, &site, quiet, Stages::Alone, None)?;
+        let answered = match alone {
+            crate::holes::Answer::Proved(proof) => Ok(crate::holes::Answer::Proved(proof)),
+            _ => {
+                self.read_site(&mut site, Some(goal));
+                self.ask_at(closed, &site, quiet, Stages::Scope, binders)
+                    .map(|(answer, _)| answer)
+            }
+        };
+        let proof = match answered? {
+            crate::holes::Answer::Proved(proof) => proof,
+            crate::holes::Answer::Refuted(error) => {
+                // A limit says nothing of the goal, so no caller may read it
+                // as a goal that does not hold (`lang.md` section 8).
+                if crate::holes::is_a_limit(error.code) {
+                    let loc = self.loc(origin);
+                    return Err(ElabError::of(crate::holes::diagnostic(loc, &error)));
+                }
+                return Ok(Asked::Refuted(error));
+            }
+            crate::holes::Answer::Waits(waits) => return Ok(Asked::Waits(waits)),
+        };
+        // The proof is a function of the binders the goal was closed over:
+        // here it is applied to them, as the unknown of a hole is.
+        let proof = match abstraction.levels.is_empty() {
+            true => proof,
+            false => {
+                let args: Vec<Value> = abstraction
+                    .levels
+                    .iter()
+                    .map(|level| Value::var(*level))
+                    .collect();
+                lus_core::eval::apply(&self.cx, proof, args.into())?
+            }
+        };
+        let depth = self.depth;
+        let term = quote(&mut self.cx, depth, &proof, QuoteMode::Folded)?;
+        Ok(Asked::Proved(term))
+    }
+
+    /// Decides a goal asked at a site, with these stages of the decision,
+    /// under the binders the goal is closed over (see [`Ctx::ask_once`]).
+    /// The binders a first stage read of a goal it did not prove come back
+    /// with the answer.
+    fn ask_at(
+        &mut self,
+        closed: TermId,
+        site: &HoleSite,
+        quiet: bool,
+        stages: Stages,
+        binders: Option<Binders>,
+    ) -> Result<(crate::holes::Answer, Option<Binders>), CoreError> {
         // The goal is read under the binders it is closed over, as it is at
         // the end of the definition: the locals of this scope, what its
         // branches define and which of its variables run are named by
@@ -3310,38 +3372,13 @@ impl<'s> Ctx<'s> {
             .within(*hole_budget)
             .reporting(*reports_holes)
             .quiet(quiet)
-            .keeping(hole_reads);
-        let answered = holes.ask(cx, levels, closed, &site);
+            .keeping(hole_reads)
+            .staged(stages)
+            .reading_on(binders);
+        let answered = holes.ask(cx, levels, closed, site);
+        let binders = holes.take_binders();
         self.enter_scope(here);
-        let proof = match answered? {
-            crate::holes::Answer::Proved(proof) => proof,
-            crate::holes::Answer::Refuted(error) => {
-                // A limit says nothing of the goal, so no caller may read it
-                // as a goal that does not hold (`lang.md` section 8).
-                if crate::holes::is_a_limit(error.code) {
-                    let loc = self.loc(origin);
-                    return Err(ElabError::of(crate::holes::diagnostic(loc, &error)));
-                }
-                return Ok(Asked::Refuted(error));
-            }
-            crate::holes::Answer::Waits(waits) => return Ok(Asked::Waits(waits)),
-        };
-        // The proof is a function of the binders the goal was closed over:
-        // here it is applied to them, as the unknown of a hole is.
-        let proof = match abstraction.levels.is_empty() {
-            true => proof,
-            false => {
-                let args: Vec<Value> = abstraction
-                    .levels
-                    .iter()
-                    .map(|level| Value::var(*level))
-                    .collect();
-                lus_core::eval::apply(&self.cx, proof, args.into())?
-            }
-        };
-        let depth = self.depth;
-        let term = quote(&mut self.cx, depth, &proof, QuoteMode::Folded)?;
-        Ok(Asked::Proved(term))
+        Ok((answered?, binders))
     }
 
     /// Asks the goal of every hole the checker decides where the hole is

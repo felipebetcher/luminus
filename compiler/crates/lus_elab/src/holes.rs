@@ -312,6 +312,34 @@ pub struct Decide<'a> {
     /// The uses of what is kept that are tried against a new read, counted
     /// with the context's.
     tries: crate::tokens::Tries,
+    /// Which stages of a decision run: the goal alone, then its scope.
+    stages: Stages,
+    /// The binders the first stage read, which the second reads on from.
+    binders: RefCell<Option<Binders>>,
+}
+
+/// The binders of a goal with their types, as the first stage of its
+/// decision read them: the second stage reads the hypotheses into them.
+pub(crate) struct Binders {
+    scope: Scope,
+    /// The solutions and the store they were read under.
+    read: (u64, u64),
+}
+
+/// The two stages of a decision. The first reads the goal alone: its own
+/// structure, the definitions a `match` put in force at its site, and no
+/// hypothesis. A proof that reads no hypothesis is a proof under any of
+/// them, so a goal it proves has the answer the scope would give, and only
+/// a goal it does not prove reads the hypotheses (`lang.md` 3.1).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stages {
+    /// The goal alone, then the scope where that proves nothing.
+    Both,
+    /// The goal alone: a goal not proved is answered with no error text,
+    /// since the scope is read next.
+    Alone,
+    /// The scope, where the goal alone was decided already.
+    Scope,
 }
 
 /// The names a print writes its binders with (see [`Decide::print`]).
@@ -458,7 +486,27 @@ impl<'a> Decide<'a> {
             modules: None,
             printing: RefCell::new(None),
             tries,
+            stages: Stages::Both,
+            binders: RefCell::new(None),
         }
+    }
+
+    /// The binders the first stage read of a goal it did not prove.
+    pub(crate) fn take_binders(&self) -> Option<Binders> {
+        self.binders.take()
+    }
+
+    /// The same solver, which reads the hypotheses into these binders: the
+    /// first stage read them for the goal it is asked next.
+    pub(crate) fn reading_on(self, binders: Option<Binders>) -> Decide<'a> {
+        self.binders.replace(binders);
+        self
+    }
+
+    /// The same solver, which runs these stages of a decision.
+    pub(crate) fn staged(mut self, stages: Stages) -> Decide<'a> {
+        self.stages = stages;
+        self
     }
 
     /// The same solver, which writes out every hole it decides when
@@ -1087,7 +1135,41 @@ impl Decide<'_> {
         site: Option<&HoleSite>,
         shown: bool,
     ) -> Result<(Option<Value>, FoundHole), CoreError> {
-        let (mut scope, prepared) = self.prepared_scope(cx, parts, site)?;
+        let now = (cx.metas().changes(), cx.store().rewrites());
+        let binders = match self.binders.take() {
+            Some(kept) if kept.read == now && kept.scope.arity.0 as usize == parts.names.len() => {
+                kept.scope
+            }
+            _ => self.binders_of_site(cx, parts, site)?,
+        };
+        if self.stages != Stages::Scope {
+            if let Some((value, mut hole)) =
+                self.alone(cx, levels, closed, parts, site, binders.clone())?
+            {
+                if shown && self.reporting {
+                    (hole.goal, hole.hypotheses) = self.listed(cx, parts, site, binders)?;
+                }
+                return Ok((Some(value), hole));
+            }
+            if self.stages == Stages::Alone {
+                // The binders are read on from by the second stage.
+                self.binders.replace(Some(Binders {
+                    scope: binders,
+                    read: now,
+                }));
+                let hole = FoundHole {
+                    origin: Origin::CHECKER,
+                    kind: parts.kind,
+                    goal: String::new(),
+                    hypotheses: Vec::new(),
+                    asked_by: None,
+                    set_aside: Vec::new(),
+                    error: Some(Box::new(unexplained())),
+                };
+                return Ok((None, hole));
+            }
+        }
+        let (mut scope, prepared) = self.prepared_scope(cx, parts, site, binders)?;
         self.under_the_parameters(cx, &mut scope)?;
         *self.by_origin.borrow_mut() = self.origins(cx, parts, site);
         // A goal asked where its statement stands is answered with a proof
@@ -1153,6 +1235,65 @@ impl Decide<'_> {
             ready.reading = scope.reading.clone();
         }
         made
+    }
+
+    /// The first stage of a decision (see [`Stages`]): the goal under the
+    /// binders of its scope, with the definitions in force there and no
+    /// hypothesis. It gives the decision when that proves the goal, and
+    /// `None` when it does not. A goal it does not prove leaves nothing the
+    /// second stage reads: the work it spent is given back, and no error is
+    /// written for it.
+    fn alone(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        closed: TermId,
+        parts: &Parts,
+        site: Option<&HoleSite>,
+        binders: Scope,
+    ) -> Result<Option<(Value, FoundHole)>, CoreError> {
+        let left = cx.work_left();
+        let mut scope = binders;
+        self.under_the_parameters(cx, &mut scope)?;
+        *self.by_origin.borrow_mut() = self.origins(cx, parts, site);
+        scope.unexplained.set(true);
+        self.content_steps(cx, levels, &mut scope)?;
+        self.constructor_steps(cx, levels, &mut scope, false)?;
+        let made = self.run_in(
+            cx,
+            levels,
+            closed,
+            parts,
+            site,
+            (&mut scope, None, String::new(), Vec::new()),
+        );
+        match (made, cx.work_left() > 0) {
+            (Ok((Some(value), hole)), true) => Ok(Some((value, hole))),
+            _ => {
+                cx.set_work(left);
+                Ok(None)
+            }
+        }
+    }
+
+    /// The goal and the hypotheses a report writes of a hole the goal alone
+    /// proved: those of its scope, as for any hole. They are read for the
+    /// report alone, which counts none of that work.
+    fn listed(
+        &self,
+        cx: &mut Cx,
+        parts: &Parts,
+        site: Option<&HoleSite>,
+        binders: Scope,
+    ) -> Result<(String, Vec<String>), CoreError> {
+        let left = cx.work_left();
+        let mut scope = binders;
+        let read = self
+            .read_hypotheses(cx, parts, site, &mut scope)
+            .and_then(|()| self.under_the_parameters(cx, &mut scope));
+        cx.set_work(left);
+        read?;
+        self.written_out(cx, &Unshown::of(&scope, &parts.names, left))
     }
 
     /// The decision of one hole, once its scope is read and its steps
@@ -1313,6 +1454,7 @@ impl Decide<'_> {
         cx: &mut Cx,
         parts: &Parts,
         site: Option<&HoleSite>,
+        binders: Scope,
     ) -> Result<(Scope, Option<Rc<Prepared>>), CoreError> {
         let key = self.scope_key(cx, parts, site);
         let kept = match (self.reads, &key) {
@@ -1332,7 +1474,8 @@ impl Decide<'_> {
             );
             return Ok((scope, Some(kept)));
         }
-        let scope = self.scope_of_site(cx, parts, site)?;
+        let mut scope = binders;
+        self.read_hypotheses(cx, parts, site, &mut scope)?;
         // A read the limit of work cut short is not the scope.
         let prepared = match (self.reads, key) {
             (Some(reads), Some(key)) if cx.work_left() > 0 => {
@@ -1425,6 +1568,20 @@ impl Decide<'_> {
         parts: &Parts,
         site: Option<&HoleSite>,
     ) -> Result<Scope, CoreError> {
+        let mut scope = self.binders_of_site(cx, parts, site)?;
+        self.read_hypotheses(cx, parts, site, &mut scope)?;
+        Ok(scope)
+    }
+
+    /// The binders of the metavariable with their types, and the goal under
+    /// them, before any hypothesis is read: what the goal alone is decided
+    /// under, and what its scope reads the hypotheses into.
+    fn binders_of_site(
+        &self,
+        cx: &mut Cx,
+        parts: &Parts,
+        site: Option<&HoleSite>,
+    ) -> Result<Scope, CoreError> {
         let arity = Lvl(u32::try_from(parts.names.len()).unwrap_or(u32::MAX));
         let under = fresh_env(arity);
         let written = eval_at(cx, &under, parts.result, 0)?;
@@ -1458,9 +1615,7 @@ impl Decide<'_> {
             facts: Vec::new(),
             held: 0,
             set_aside: Vec::new(),
-            // What the scope of the `_` could not be read whole is a limit of
-            // this hole like any other.
-            notes: RefCell::new(site.map(|site| site.limits.clone()).unwrap_or_default()),
+            notes: RefCell::new(Vec::new()),
             differ: RefCell::new(None),
             fixed: RefCell::new(None),
             mixed: Cell::new(false),
@@ -1491,6 +1646,23 @@ impl Decide<'_> {
                     shown: self.unknown(unknown),
                 });
             }
+        }
+        Ok(scope)
+    }
+
+    /// The hypotheses of the site, read into the scope of its binders.
+    fn read_hypotheses(
+        &self,
+        cx: &mut Cx,
+        parts: &Parts,
+        site: Option<&HoleSite>,
+        scope: &mut Scope,
+    ) -> Result<(), CoreError> {
+        let arity = scope.arity;
+        // What the scope of the `_` could not be read whole is a limit of
+        // this hole like any other.
+        if let Some(site) = site {
+            scope.notes.borrow_mut().extend(site.limits.iter().cloned());
         }
         match site {
             // The hypotheses were read where the `_` was written, so they hold
@@ -1585,7 +1757,7 @@ impl Decide<'_> {
             }
         }
         scope.held = scope.facts.len();
-        Ok(scope)
+        Ok(())
     }
 
     /// The proof of a hypothesis written again with every solution, under
@@ -4600,7 +4772,7 @@ impl Decide<'_> {
         scope: &Scope,
         goal: (&Value, &Value, &Value),
     ) -> Result<Box<HoleError>, CoreError> {
-        if self.quiet {
+        if self.quiet || scope.unexplained.get() {
             return Ok(Self::unshown(codes::EQUALITY_HOLE_FAILS));
         }
         let (_, left, right) = goal;
