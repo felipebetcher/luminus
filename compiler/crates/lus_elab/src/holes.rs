@@ -6152,9 +6152,9 @@ fn named_by_defs(cx: &mut Cx, depth: Lvl) -> Result<BTreeSet<Lvl>, CoreError> {
     Ok(found)
 }
 
-/// The locals among the open ones of `read` that a term at `depth`
-/// mentions. A local is mentioned when reading the term with that one local
-/// moved out of the scope cannot be written back.
+/// The locals among the open ones of `read` that a term at `depth`, as
+/// [`unfolded`] writes it, mentions. A local is mentioned when reading the
+/// term with that one local moved out of the scope cannot be written back.
 fn mentioned(
     cx: &mut Cx,
     depth: Lvl,
@@ -6181,7 +6181,9 @@ fn mentioned(
 /// Evaluation looks a local up and computes the same on any variable that
 /// has no definition: so the term read with every local as itself and
 /// written back names a local exactly when reading it with that local moved
-/// out cannot be written back. Where the reading reaches a local a branch
+/// out cannot be written back. The term was written back from a reading
+/// already, and reads back as itself, so it is the locals it names that it
+/// mentions. Where the reading reaches a local a branch
 /// defined, the definition is read in its place, and a local the definition
 /// names shows there, though moving that local out of the scope does not
 /// move it out of the definition. So when the term names a defined local,
@@ -6202,19 +6204,10 @@ fn mentioned_at_once(
     if read.open.is_empty() {
         return Ok(Vec::new());
     }
-    let value = eval_at(cx, &fresh_env(depth), term, 0)?;
-    let written = match quote(cx, depth, &value, QuoteMode::Folded) {
-        Ok(written) => written,
-        Err(CoreError::BadId) => return mentioned_by_each(cx, depth, term, &read.open),
-        Err(error) => return Err(error),
-    };
-    let named = levels_named(cx, depth, written)?;
-    let reaches_a_def = match levels_named(cx, depth, term) {
-        Ok(in_term) => cx
-            .defs_in_force()
-            .any(|(level, _)| level.0 >= depth.0 || in_term.contains(&level)),
-        Err(_) => true,
-    };
+    let named = levels_named(cx, depth, term)?;
+    let reaches_a_def = cx
+        .defs_in_force()
+        .any(|(level, _)| level.0 >= depth.0 || named.contains(&level));
     let alone: Vec<Lvl> = match reaches_a_def {
         true => read
             .open
@@ -6448,6 +6441,9 @@ fn closing(
             Err(error) => return Err(error),
         };
         let at = if names_parameter { inner } else { depth };
+        // The type a proof is held at below is not read where the proof is,
+        // so the proof mentions what its value does.
+        let mentions = mentioned(cx, at, written, &read)?;
         // A proof that a binding of a block defined is its value, and is
         // read by the type the binding declares: the term holds the value
         // under that type (`lang.md` section 3, "The locals").
@@ -6471,7 +6467,6 @@ fn closing(
             }
             _ => written,
         };
-        let mentions = mentioned(cx, at, written, &read)?;
         waiting.extend(mentions.iter().copied());
         read.proofs
             .borrow_mut()
