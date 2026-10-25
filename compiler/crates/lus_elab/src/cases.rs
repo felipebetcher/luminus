@@ -61,7 +61,7 @@ use lus_core::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeCo
 use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
-use lus_core::value::{Elim, Env, Head, Value};
+use lus_core::value::{Elim, Env, Head, Spine, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 
@@ -913,7 +913,7 @@ fn stuck_on(ctx: &mut Ctx, value: &Value, rec: u32) -> Elab<Option<On>> {
             for (number, elim) in spine.iter().enumerate() {
                 if let Elim::Match(..) = elim {
                     let before = spine.get(..number).unwrap_or_default().to_vec();
-                    let scrutinee = Value::Rigid(head.clone(), before);
+                    let scrutinee = Value::Rigid(head.clone(), Spine::from(before));
                     if let Some(on) = stuck_on(ctx, &scrutinee, next)? {
                         return Ok(Some(on));
                     }
@@ -1498,7 +1498,9 @@ impl Shape {
         match self.head {
             ShapeHead::TypeCon(id) => Value::TypeCon(id, args.into()),
             ShapeHead::Ctor(id) => Value::Ctor(id, args.into()),
-            ShapeHead::Global(id) => Value::Rigid(Head::Global(id), vec![Elim::App(args.into())]),
+            ShapeHead::Global(id) => {
+                Value::Rigid(Head::Global(id), Spine::one(Elim::App(args.into())))
+            }
         }
     }
 }

@@ -1283,7 +1283,7 @@ mod tests {
             mode: ConvMode::Full,
             origin: Origin::CHECKER,
         };
-        let spine = vec![Elim::App(Args::from(Vec::new()))];
+        let spine = Spine::one(Elim::App(Args::from(Vec::new())));
         let answer = solver.flex(
             &mut cx,
             at,
@@ -1330,7 +1330,7 @@ mod tests {
         let cx = p.b.take_cx();
         let variables = |levels: &[u32]| -> Spine {
             let args: Vec<Value> = levels.iter().map(|&l| Value::var(Lvl(l))).collect();
-            vec![Elim::App(Args::from(args))]
+            Spine::from(vec![Elim::App(Args::from(args))])
         };
         let pattern = |levels: &[u32], called: bool| Pattern {
             levels: levels.iter().map(|&l| Lvl(l)).collect(),
@@ -1377,19 +1377,19 @@ mod tests {
         again.extend(variables(&[0]));
         assert_eq!(pattern_of(&cx, &again), Ok(None));
         // Two calls with no argument are no pattern.
-        let twice = vec![
+        let twice = Spine::from(vec![
             Elim::App(Args::from(Vec::new())),
             Elim::App(Args::from(Vec::new())),
-        ];
+        ]);
         assert_eq!(pattern_of(&cx, &twice), Ok(None));
         // A projection on a meta is no pattern.
-        let projected = vec![Elim::Proj(0, Name(0))];
+        let projected = Spine::one(Elim::Proj(0, Name(0)));
         assert_eq!(pattern_of(&cx, &projected), Ok(None));
         // An argument that is not a variable is no pattern.
-        let literal = vec![Elim::App(Args::from(vec![Value::Integer(
+        let literal = Spine::one(Elim::App(Args::from(vec![Value::Integer(
             IntegerType::U64,
             1,
-        )]))];
+        )])));
         assert_eq!(pattern_of(&cx, &literal), Ok(None));
     }
 }

@@ -23,7 +23,7 @@ use lus_core::library::{Found, Known};
 use lus_core::nat::BigUint;
 use lus_core::term::Unfold;
 use lus_core::testing::Prelude;
-use lus_core::value::{Args, Elim, Env, Head, Value};
+use lus_core::value::{Args, Elim, Env, Head, Spine, Value};
 
 // ---- the fixture ------------------------------------------------------------
 
@@ -1165,7 +1165,7 @@ fn a_term_deeper_than_the_checker_allows_is_an_error() {
     let mut deep = Value::var(Lvl(0));
     for _ in 0..(MAX_DEPTH + 16) {
         let args = Args::from(vec![Value::var(Lvl(0)), deep]);
-        deep = Value::Rigid(Head::Global(add), vec![Elim::App(args)]);
+        deep = Value::Rigid(Head::Global(add), Spine::from(vec![Elim::App(args)]));
     }
     let goal = Value::TypeCon(le_con, Args::from(vec![deep, Value::Nat(BigUint::ZERO)]));
     let answer = translate(&mut cx, &mut levels, Lvl(1), &goal, &[]);

@@ -48,7 +48,7 @@ use crate::quote::{QuoteMode, quote_at};
 use crate::term::{
     Binder, BranchData, FixKind, MatchData, PiClass, Role, SortClass, Term, Written,
 };
-use crate::value::{Args, Elim, Env, Head, Lazy, UnfoldHead, Value};
+use crate::value::{Args, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
 
 // ---- the context ------------------------------------------------------------
 
@@ -167,7 +167,7 @@ impl Locals {
             env_before: self.env.clone(),
             stamp: next_stamp(),
         });
-        let glued = Value::Unfold(UnfoldHead::Local(level), Vec::new(), Lazy::ready(value));
+        let glued = Value::Unfold(UnfoldHead::Local(level), Spine::new(), Lazy::ready(value));
         self.env = self.env.push(glued);
         level
     }

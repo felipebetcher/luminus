@@ -27,8 +27,8 @@ use crate::signature::{Computed, Signature};
 use crate::store::TermStore;
 use crate::term::{BranchData, FixKind, Form, MatchData, Range, Role, Term};
 use crate::term::{Unfold, Written};
-use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Lazy};
-use crate::value::{Spine, UnfoldHead, Value};
+use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Lazy, Spine};
+use crate::value::{UnfoldHead, Value};
 
 /// A variable that a `match` gave a definition.
 #[derive(Clone)]
@@ -959,7 +959,7 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
                 && let UnfoldHead::Global(id) = &head
                 && !arguments_are_known(cx, *id, &args, next)?
             {
-                return Ok(Value::Rigid(Head::Global(*id), vec![Elim::App(args)]));
+                return Ok(Value::Rigid(Head::Global(*id), Spine::one(Elim::App(args))));
             }
             // A local function runs its body here and not through the value it
             // was: only a call knows what to put under its binders.
@@ -1394,7 +1394,7 @@ fn numbers_now(
     let Some(value) = builtin_call(cx, id, args, depth)? else {
         return Ok(None);
     };
-    Ok(Some((value, rest.to_vec())))
+    Ok(Some((value, Spine::from(rest.to_vec()))))
 }
 
 /// The value of a call of a global the checker knows, when a rule of
@@ -1985,7 +1985,7 @@ fn decided_proof(id: Option<DecidedId>, args: &[Value]) -> Option<Value> {
     let id = id?;
     Some(Value::Rigid(
         Head::Decided(id),
-        vec![Elim::App(Args::from(args.to_vec()))],
+        Spine::one(Elim::App(Args::from(args.to_vec()))),
     ))
 }
 

@@ -80,7 +80,7 @@ use lus_core::valid::{
     Bound, Fails, Found, Leaf, Length, Placed, Valid, Why, kept, kept_goal, valid, valid_of,
 };
 use lus_core::valid_proof::{Unread, array_over_numbers, kept_proof, valid_proof};
-use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
+use lus_core::value::{Args, Elim, Env, Head, Spine, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::closure::{Closure, Node, Reason};
 use lus_decide::contents::{self, ContentNames};
@@ -6432,7 +6432,7 @@ fn applied_to_its_binders(cx: &Cx, meta: MetaId) -> Value {
     } else {
         vec![Elim::App(Args::from(args))]
     };
-    Value::Flex(meta, spine)
+    Value::Flex(meta, Spine::from(spine))
 }
 
 /// A goal taken apart: the locals it stands under, the type of each of them,

@@ -55,7 +55,7 @@ use crate::quote::{QuoteMode, quote};
 use crate::signature::{Computed, GlobalKind};
 use crate::store::TermStore;
 use crate::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
-use crate::value::{Args, Closure, Elim, Env, Head, Lazy, UnfoldHead, Value};
+use crate::value::{Args, Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
 
 mod memory;
 
@@ -1037,7 +1037,7 @@ impl<'c, 's> Run<'c, 's> {
             return Ok(value);
         }
         let decl = *self.cx.signature().global(id).ok_or(CoreError::BadId)?;
-        let name = Value::Rigid(Head::Global(id), Vec::new());
+        let name = Value::Rigid(Head::Global(id), Spine::new());
         let ty = self.global_type(id)?;
         if matches!(ty, Value::Pi(..)) {
             return Ok(name);
@@ -1294,7 +1294,7 @@ impl<'c, 's> Run<'c, 's> {
             let values = self.values(&args)?;
             return Ok(Next::Done(eval::apply(
                 self.cx,
-                Value::Rigid(Head::Global(id), Vec::new()),
+                Value::Rigid(Head::Global(id), Spine::new()),
                 values,
             )?));
         }
@@ -1602,7 +1602,7 @@ impl<'c, 's> Run<'c, 's> {
                     if spine.is_empty() {
                         return Ok(Value::Unfold(UnfoldHead::Fix(id, made_in), spine, work));
                     }
-                    let mut value = Value::Unfold(UnfoldHead::Fix(id, made_in), Vec::new(), work);
+                    let mut value = Value::Unfold(UnfoldHead::Fix(id, made_in), Spine::new(), work);
                     for elim in spine {
                         value = self.eliminate(value, elim)?;
                     }
@@ -1621,7 +1621,7 @@ impl<'c, 's> Run<'c, 's> {
                 Value::Rigid(Head::Global(id), spine) if !spine.is_empty() => {
                     // A call the lazy evaluator left stuck: the rule of a
                     // machine extern fires once its arguments are literals.
-                    let mut value = Value::Rigid(Head::Global(id), Vec::new());
+                    let mut value = Value::Rigid(Head::Global(id), Spine::new());
                     for elim in spine {
                         value = self.eliminate(value, elim)?;
                     }

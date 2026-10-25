@@ -48,7 +48,7 @@ use lus_core::print::print_term;
 use lus_core::signature::GlobalKind;
 use lus_core::store::TermStore;
 use lus_core::term::{PiClass, Term, Written};
-use lus_core::value::{Env, Head, UnfoldHead, Value};
+use lus_core::value::{Env, Head, Spine, UnfoldHead, Value};
 
 use super::erase::{Scope, core_error, global_exists, internal, is_type_or_family, origin_of};
 use super::names::rewrite;
@@ -583,7 +583,7 @@ fn takes_and_gives_host(
         return Ok(false);
     };
     let taken = taken.ty.clone();
-    let host = Value::Rigid(Head::Global(host), Vec::new());
+    let host = Value::Rigid(Head::Global(host), Spine::new());
     if !same(cx, levels, Lvl(0), &taken, &host)? {
         return Ok(false);
     }

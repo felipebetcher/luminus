@@ -57,7 +57,7 @@ use lus_core::ids::{
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote_at};
 use lus_core::term::{Binder, Term, Written};
-use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
+use lus_core::value::{Elim, Env, Head, Spine, UnfoldHead, Value};
 
 use crate::closure::{Closure, Node, Reason, Shape, Step};
 use crate::{app, apply};
@@ -516,7 +516,11 @@ impl Currying<'_> {
                 let Some((Elim::Proj(number, name), before)) = spine.split_last() else {
                     return Ok(None);
                 };
-                (number, name, Value::Rigid(head.clone(), before.to_vec()))
+                (
+                    number,
+                    name,
+                    Value::Rigid(head.clone(), Spine::from(before.to_vec())),
+                )
             }
             Value::Unfold(UnfoldHead::Global(id), spine, _) => {
                 let Some((Elim::Proj(number, name), before)) = spine.split_last() else {
@@ -524,7 +528,7 @@ impl Currying<'_> {
                 };
                 let global = self.cx.store_mut().add(Term::Global(*id), Origin::CHECKER);
                 let head = eval_at(self.cx, &Env::empty(), global, rec)?;
-                let base = apply_spine(self.cx, head, before.to_vec(), rec)?;
+                let base = apply_spine(self.cx, head, Spine::from(before.to_vec()), rec)?;
                 (number, name, base)
             }
             _ => return Ok(None),
@@ -710,7 +714,7 @@ fn split(forced: &Value) -> (Value, HeadKind, Vec<Value>) {
         // its telescope leaves free (`lang.md` 3.2).
         Value::Unfold(UnfoldHead::Global(id), spine, _) => match spine.as_slice() {
             [Elim::App(args)] => (
-                Value::Rigid(Head::Global(*id), Vec::new()),
+                Value::Rigid(Head::Global(*id), Spine::new()),
                 HeadKind::Global(*id),
                 args.to_vec(),
             ),
@@ -743,7 +747,7 @@ fn split(forced: &Value) -> (Value, HeadKind, Vec<Value>) {
                 (0, Head::Global(id)) => HeadKind::Global(*id),
                 _ => HeadKind::Opaque,
             };
-            (Value::Rigid(head.clone(), before), kind, args)
+            (Value::Rigid(head.clone(), Spine::from(before)), kind, args)
         }
         Value::Ctor(id, held) => (
             Value::Ctor(*id, Rc::from(Vec::new())),

@@ -35,7 +35,7 @@ use crate::ids::{GlobalId, Name};
 use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::objective::Part;
-use crate::value::{Args, Elim, Head, Value};
+use crate::value::{Args, Elim, Head, Spine, Value};
 use crate::walk::{Rules, SelfAt, Walk, argument_of};
 
 /// One thing a type reaches.
@@ -211,7 +211,7 @@ fn atom(walk: &mut Walk<'_, Depth>, ty: Value) -> Result<(), CoreError> {
     let depth = walk.cx.signature().builtins().global(Known::PreludeDepth);
     let depth = depth.ok_or(CoreError::Malformed)?;
     let args: Args = Rc::from(vec![ty.clone()]);
-    let bound = Value::Rigid(Head::Global(depth), vec![Elim::App(args)]);
+    let bound = Value::Rigid(Head::Global(depth), Spine::one(Elim::App(args)));
     reach(walk, bound, ty, false);
     Ok(())
 }

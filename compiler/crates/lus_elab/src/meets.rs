@@ -34,7 +34,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{Lvl, MetaId, Name, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::term::Written;
-use lus_core::value::{Elim, Head, Value};
+use lus_core::value::{Elim, Head, Spine, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
@@ -128,7 +128,7 @@ impl Leaving {
                 };
             }
         }
-        Value::Rigid(head.clone(), vec![Elim::App(args.into())])
+        Value::Rigid(head.clone(), Spine::one(Elim::App(args.into())))
     }
 }
 
@@ -663,7 +663,7 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
             }
         }
         if let Value::Rigid(head, _) = &token.ty {
-            token.ty = Value::Rigid(head.clone(), vec![Elim::App(ty_args.into())]);
+            token.ty = Value::Rigid(head.clone(), Spine::one(Elim::App(ty_args.into())));
         }
         token.open = open;
     }

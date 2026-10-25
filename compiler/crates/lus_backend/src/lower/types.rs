@@ -715,7 +715,7 @@ mod tests {
     use lus_core::signature::GlobalKind;
     use lus_core::term::Unfold;
     use lus_core::testing::Prelude;
-    use lus_core::value::Env;
+    use lus_core::value::{Env, Spine};
 
     /// The value, or a test that fails saying what the core said.
     fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -872,7 +872,7 @@ mod tests {
         let meta: MetaId = cx
             .metas_mut()
             .fresh(sort, MetaMode::Erased, Origin::CHECKER);
-        let open = Value::Flex(meta, Vec::new());
+        let open = Value::Flex(meta, Spine::new());
         assert_eq!(
             keys.key(&mut cx, &mut levels, Lvl(0), &open).err(),
             Some(CoreError::Malformed)

@@ -18,7 +18,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{FixKind, SortClass, Unfold};
 use lus_core::testing::{Arm, Builder, Memory};
-use lus_core::value::{Args, Elim, Env, Head, Value};
+use lus_core::value::{Args, Elim, Env, Head, Spine, Value};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -754,7 +754,10 @@ fn force_sees_through_a_solved_meta() {
     let meta = cx.metas_mut().fresh(ty, MetaMode::Runtime, Origin::CHECKER);
 
     // `?m(3)` is stuck while nothing has solved `?m`.
-    let value = Value::Flex(meta, vec![Elim::App(Args::from(vec![Value::Nat(big(3))]))]);
+    let value = Value::Flex(
+        meta,
+        Spine::from(vec![Elim::App(Args::from(vec![Value::Nat(big(3))]))]),
+    );
     let stuck = ok(force(&cx, value.clone()));
     assert!(matches!(stuck, Value::Flex(..)), "{stuck:?}");
     assert_eq!(p.show(&mut cx, &stuck, QuoteMode::Folded), "?0(3)");

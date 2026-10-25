@@ -1871,7 +1871,10 @@ mod tests {
         let mut cx = Cx::default();
         let mut levels = LevelGraph::new();
         let env = Env::empty().push(Value::var(Lvl(0)));
-        let stuck = Value::Rigid(Head::Var(Lvl(1)), vec![Elim::Match(MatchId::new(0), env)]);
+        let stuck = Value::Rigid(
+            Head::Var(Lvl(1)),
+            Spine::from(vec![Elim::Match(MatchId::new(0), env)]),
+        );
         cx.push_def(Lvl(0), stuck);
         let at = ConvAt {
             depth: Lvl(2),

@@ -20,7 +20,7 @@ use lus_core::meta::MetaMode;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, SortClass, Unfold, Written};
 use lus_core::testing::{Builder, Memory, Prelude};
-use lus_core::value::{Env, Head, Value};
+use lus_core::value::{Env, Head, Spine, Value};
 
 // ---- helpers ----------------------------------------------------------------
 
@@ -752,7 +752,7 @@ fn an_id_the_signature_does_not_hold_is_an_error_and_not_a_panic() {
         no_size(&mut cx, &mut levels, Lvl(0), &former, &[], &[]).err(),
         Some(CoreError::BadId)
     );
-    let declared = Value::Rigid(Head::Global(GlobalId::new(0)), Vec::new());
+    let declared = Value::Rigid(Head::Global(GlobalId::new(0)), Spine::new());
     assert_eq!(
         no_size(&mut cx, &mut levels, Lvl(0), &declared, &[], &[]).err(),
         Some(CoreError::BadId)
@@ -1212,7 +1212,7 @@ fn a_meta_in_the_type_is_refused_where_the_subject_has_a_shape() {
     let (hypothesis, head) = (at(&values, 0), at(&values, 1));
     let ty = Value::TypeCon(nat, Vec::new().into());
     let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
-    let unknown = Value::Flex(meta, Vec::new());
+    let unknown = Value::Flex(meta, Spine::new());
     let ty = ok(apply(&cx, head, vec![unknown].into()));
     assert!(!ok(covers(
         &mut cx,

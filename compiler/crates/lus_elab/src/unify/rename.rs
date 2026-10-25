@@ -289,7 +289,7 @@ impl Rename {
             | FormValue::Frozen(_)
             | FormValue::ConstantRef(_)
             | FormValue::ConstantFrozen(_) => {
-                let value = Value::Rigid(Head::Form(std::rc::Rc::new(form.clone())), Vec::new());
+                let value = Value::Rigid(Head::Form(std::rc::Rc::new(form.clone())), Spine::new());
                 return Ok(quote_at(cx, depth, &value, QuoteMode::Folded, rec)?);
             }
             FormValue::Cell(_) => Form::Cell(TermId::new(0)),

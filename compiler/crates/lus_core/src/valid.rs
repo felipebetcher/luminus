@@ -51,7 +51,7 @@ use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::nat::BigUint;
 use crate::term::{Binder, Term, Written};
-use crate::value::{Elim, Env, Head, Value};
+use crate::value::{Elim, Env, Head, Spine, Value};
 
 /// The most runs a layout or a list of bytes is read as. A type or a list
 /// past it is not decided.
@@ -1131,7 +1131,7 @@ impl Judge<'_> {
             builtins.global(Known::PreludeByte),
         ) {
             (Some(content), Some(byte)) => {
-                let byte = Value::Rigid(Head::Global(byte), Vec::new());
+                let byte = Value::Rigid(Head::Global(byte), Spine::new());
                 Some(Value::TypeCon(content, vec![byte].into()))
             }
             _ => None,

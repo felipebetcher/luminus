@@ -15,7 +15,7 @@ use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Range, SortClass, Term, Unfold};
 use lus_core::testing::{Arm, Builder};
-use lus_core::value::{Args, Elim, Env, Head, Value};
+use lus_core::value::{Args, Elim, Env, Head, Spine, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk, zonk_telescope, zonk_terms, zonk_type_con};
 
 /// The value, or a test that fails saying why.
@@ -322,7 +322,7 @@ fn a_meta_solved_by_another_solved_meta_comes_out_solved() {
     assert!(cx.metas_mut().solve(outer, solution).is_ok());
     assert!(
         cx.metas_mut()
-            .solve(inner, Value::Flex(outer, Vec::new()))
+            .solve(inner, Value::Flex(outer, Spine::new()))
             .is_ok()
     );
     assert_eq!(f.zonked(&mut cx, 0, term), "succ(zero)");
@@ -382,7 +382,7 @@ fn an_unsolved_meta_inside_a_solution_is_found_through_it() {
     // `?0 = succ(?1)` with `?1` open: the hole is still there, one step in.
     let solved = fresh_next(&mut cx, 0);
     let open = fresh_next(&mut cx, 1);
-    let inside = Value::Ctor(f.succ, Args::from(vec![Value::Flex(open, Vec::new())]));
+    let inside = Value::Ctor(f.succ, Args::from(vec![Value::Flex(open, Spine::new())]));
     assert!(cx.metas_mut().solve(solved, inside).is_ok());
     assert_eq!(has_unsolved_meta(&cx, term), Some(open));
 }
@@ -584,7 +584,7 @@ fn what_zonking_writes_where_binders_stand() {
     // 1, so this is `again(m)`.
     let itself = Value::Rigid(
         Head::Var(Lvl(1)),
-        vec![Elim::App(Args::from(vec![Value::var(Lvl(0))]))],
+        Spine::from(vec![Elim::App(Args::from(vec![Value::var(Lvl(0))]))]),
     );
     solve_next(&mut cx, 5, itself);
     solve_next(&mut cx, 6, tuple_ty);

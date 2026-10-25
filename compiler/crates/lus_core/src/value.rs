@@ -245,7 +245,7 @@ impl Former {
     /// This former applied to `args`, as it stands once forced.
     pub fn applied(self, args: Args) -> Value {
         match self {
-            Former::Global(id) => Value::Rigid(Head::Global(id), vec![Elim::App(args)]),
+            Former::Global(id) => Value::Rigid(Head::Global(id), Spine::one(Elim::App(args))),
             Former::Type(id) => Value::TypeCon(id, args),
         }
     }
@@ -277,7 +277,89 @@ pub enum Elim {
 }
 
 /// The eliminations that wait on a stuck value, the first one applied first.
-pub type Spine = Vec<Elim>;
+///
+/// A spine is shared, not copied: a copy of a stuck value counts, and a
+/// push makes a new run with one more, since every copy keeps its own.
+/// Spines are short and copies are many, so this is the cheap side.
+#[derive(Clone, Default)]
+pub struct Spine(Option<Rc<[Elim]>>);
+
+impl Spine {
+    /// No elimination.
+    pub fn new() -> Spine {
+        Spine(None)
+    }
+
+    /// One elimination.
+    pub fn one(elim: Elim) -> Spine {
+        Spine(Some(Rc::from([elim])))
+    }
+
+    /// The eliminations, the first one applied first.
+    pub fn as_slice(&self) -> &[Elim] {
+        self.0.as_deref().unwrap_or(&[])
+    }
+
+    /// The spine with one more elimination after the others.
+    pub fn push(&mut self, elim: Elim) {
+        let run: Rc<[Elim]> = self.iter().cloned().chain(std::iter::once(elim)).collect();
+        self.0 = Some(run);
+    }
+}
+
+impl std::ops::Deref for Spine {
+    type Target = [Elim];
+
+    fn deref(&self) -> &[Elim] {
+        self.as_slice()
+    }
+}
+
+impl fmt::Debug for Spine {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_slice(), out)
+    }
+}
+
+impl From<Vec<Elim>> for Spine {
+    fn from(elims: Vec<Elim>) -> Spine {
+        match elims.is_empty() {
+            true => Spine(None),
+            false => Spine(Some(Rc::from(elims))),
+        }
+    }
+}
+
+impl FromIterator<Elim> for Spine {
+    fn from_iter<I: IntoIterator<Item = Elim>>(elims: I) -> Spine {
+        Spine::from(elims.into_iter().collect::<Vec<Elim>>())
+    }
+}
+
+impl Extend<Elim> for Spine {
+    fn extend<I: IntoIterator<Item = Elim>>(&mut self, elims: I) {
+        let run: Rc<[Elim]> = self.iter().cloned().chain(elims).collect();
+        self.0 = Some(run);
+    }
+}
+
+impl<'a> IntoIterator for &'a Spine {
+    type Item = &'a Elim;
+    type IntoIter = std::slice::Iter<'a, Elim>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+impl IntoIterator for Spine {
+    type Item = Elim;
+    type IntoIter = std::vec::IntoIter<Elim>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().to_vec().into_iter()
+    }
+}
 
 /// A telescope and a body, with the environment they are read in.
 #[derive(Clone, Debug)]

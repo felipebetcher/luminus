@@ -20,7 +20,7 @@ use lus_core::ids::{GlobalId, Ix, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, Term, Written};
-use lus_core::value::{Args, Elim, Env, Head, Value};
+use lus_core::value::{Args, Elim, Env, Head, Spine, Value};
 
 use crate::ctx::{Ctx, DeferredCast};
 use crate::error::{CastFailure, Elab, ElabError};
@@ -362,10 +362,14 @@ fn formed(ctx: &Ctx, former: Former, args: Vec<Value>) -> Value {
         {
             match <[Value; 2]>::try_from(args) {
                 Ok([of, count]) => Value::Array(std::rc::Rc::new((of, count))),
-                Err(args) => Value::Rigid(Head::Global(id), vec![Elim::App(Args::from(args))]),
+                Err(args) => {
+                    Value::Rigid(Head::Global(id), Spine::one(Elim::App(Args::from(args))))
+                }
             }
         }
-        Former::Declared(id) => Value::Rigid(Head::Global(id), vec![Elim::App(Args::from(args))]),
+        Former::Declared(id) => {
+            Value::Rigid(Head::Global(id), Spine::one(Elim::App(Args::from(args))))
+        }
     }
 }
 

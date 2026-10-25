@@ -1034,7 +1034,7 @@ pub fn bound_part_use(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value
 /// of type formers, constructors, numbers, globals, and locals below `depth`
 /// and their fields only: such a value outlives the run that found it.
 pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<Option<Value>> {
-    use lus_core::value::{Elim, Head};
+    use lus_core::value::{Elim, Head, Spine};
     if rec >= lus_core::error::MAX_DEPTH {
         return Err(ElabError::Core(lus_core::error::CoreError::TooDeep));
     }
@@ -1087,7 +1087,7 @@ pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<O
                     None => return Ok(None),
                 }
             }
-            Some(Value::Rigid(head.clone(), made))
+            Some(Value::Rigid(head.clone(), Spine::from(made)))
         }
         Value::Array(parts) => {
             let elem = settled(ctx, &parts.0, depth, rec + 1)?;

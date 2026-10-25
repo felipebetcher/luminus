@@ -1389,7 +1389,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                     _ => return Ok(self.taken(Class4::One)),
                 },
                 Elim::Proj(field, _) => {
-                    let before = spine.get(..at).unwrap_or_default().to_vec();
+                    let before = Spine::from(spine.get(..at).unwrap_or_default().to_vec());
                     let base = Value::Rigid(head.clone(), before);
                     match field_type_at(self.cx, &base, &ty, *field, rec) {
                         Ok((_, found)) => found,

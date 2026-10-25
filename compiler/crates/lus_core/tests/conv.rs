@@ -1148,10 +1148,10 @@ fn a_meta_the_handler_does_not_solve_is_stuck_and_one_it_solves_is_equal() {
     // `?m(x, y)` in a context of two variables, against `x`.
     let applied = Value::Flex(
         meta,
-        vec![Elim::App(args(vec![
+        Spine::from(vec![Elim::App(args(vec![
             Value::var(Lvl(0)),
             Value::var(Lvl(1)),
-        ]))],
+        ]))]),
     );
     let target = Value::var(Lvl(0));
 
@@ -1192,8 +1192,14 @@ fn the_same_meta_with_the_same_spine_needs_no_handler() {
         .cx
         .metas_mut()
         .fresh(ty, MetaMode::Erased, Origin::CHECKER);
-    let one = Value::Flex(meta, vec![Elim::App(args(vec![Value::var(Lvl(0))]))]);
-    let other = Value::Flex(meta, vec![Elim::App(args(vec![Value::var(Lvl(1))]))]);
+    let one = Value::Flex(
+        meta,
+        Spine::from(vec![Elim::App(args(vec![Value::var(Lvl(0))]))]),
+    );
+    let other = Value::Flex(
+        meta,
+        Spine::from(vec![Elim::App(args(vec![Value::var(Lvl(1))]))]),
+    );
     assert_eq!(run.both_ways(2, &one, &one), "equal");
     // The same meta on two spines that differ is not decided here.
     assert_eq!(run.both_ways(2, &one, &other), "stuck");
@@ -1251,7 +1257,10 @@ fn two_calls_that_unfold_to_the_same_meta_compare_the_meta_with_itself() {
 /// `f(left, right)`, where `f` is the variable at level 0: a stuck call, so
 /// that the two arguments are compared one after the other.
 fn call_of(left: Value, right: Value) -> Value {
-    Value::Rigid(Head::Var(Lvl(0)), vec![Elim::App(args(vec![left, right]))])
+    Value::Rigid(
+        Head::Var(Lvl(0)),
+        Spine::from(vec![Elim::App(args(vec![left, right]))]),
+    )
 }
 
 #[test]
@@ -1308,10 +1317,10 @@ fn a_later_argument_is_solved_although_an_earlier_one_was_stuck() {
     // first, whose spine is not a list of variables, and solves the second.
     let applied = Value::Flex(
         second,
-        vec![Elim::App(args(vec![
+        Spine::from(vec![Elim::App(args(vec![
             Value::var(Lvl(0)),
             Value::var(Lvl(1)),
-        ]))],
+        ]))]),
     );
     let left = call_of(Value::Flex(first, Spine::new()), applied);
     let right = call_of(Value::var(Lvl(0)), Value::Nat(big(5)));
@@ -1358,17 +1367,17 @@ fn the_probe_of_one_meta_against_itself_commits_nothing() {
     // of the spines is a speculative attempt and nothing it does may stand.
     let left = Value::Flex(
         outer,
-        vec![Elim::App(args(vec![
+        Spine::from(vec![Elim::App(args(vec![
             Value::Flex(inner, Spine::new()),
             Value::Nat(big(1)),
-        ]))],
+        ]))]),
     );
     let right = Value::Flex(
         outer,
-        vec![Elim::App(args(vec![
+        Spine::from(vec![Elim::App(args(vec![
             Value::Nat(big(7)),
             Value::Nat(big(2)),
-        ]))],
+        ]))]),
     );
 
     let mut handler = SolveBare { calls: Vec::new() };

@@ -24,7 +24,7 @@ use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
 use crate::term::{Binder, Written};
-use crate::value::{Elim, Env, FormValue, Head, Value};
+use crate::value::{Elim, Env, FormValue, Head, Spine, Value};
 
 /// What the bits of a scalar are, as `Scalar` of the prelude names them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -512,7 +512,7 @@ impl Reps {
     }
 
     fn global(id: GlobalId, args: Vec<Value>) -> Value {
-        Value::Rigid(Head::Global(id), vec![Elim::App(Rc::from(args))])
+        Value::Rigid(Head::Global(id), Spine::one(Elim::App(Rc::from(args))))
     }
 
     /// A call of a definition, which unfolds where it is forced.
@@ -991,7 +991,7 @@ impl Writer {
     fn call(&self, of: &Value) -> Value {
         Value::Rigid(
             Head::Global(self.layout),
-            vec![Elim::App(Rc::from([of.clone()]))],
+            Spine::one(Elim::App(Rc::from([of.clone()]))),
         )
     }
 

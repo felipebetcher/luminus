@@ -106,7 +106,7 @@ impl Run {
             return Value::Flex(meta, Spine::new());
         }
         let args: Vec<Value> = levels.iter().map(|&level| Value::var(Lvl(level))).collect();
-        Value::Flex(meta, vec![Elim::App(Args::from(args))])
+        Value::Flex(meta, Spine::from(vec![Elim::App(Args::from(args))]))
     }
 
     /// Where an equation of a context of these names stands.
@@ -395,7 +395,10 @@ fn a_spine_that_is_not_distinct_variables_waits_and_another_equation_solves_it()
     let meta = run.meta(&["a"], MetaMode::Runtime);
     // ?m zero = zero: the argument is no variable, so the equation waits.
     let zero = Value::Nat(0u32.into());
-    let applied_to_zero = Value::Flex(meta, vec![Elim::App(Args::from(vec![zero.clone()]))]);
+    let applied_to_zero = Value::Flex(
+        meta,
+        Spine::from(vec![Elim::App(Args::from(vec![zero.clone()]))]),
+    );
     run.assert_unify(&["x"], &applied_to_zero, &zero);
     assert_eq!(run.unifier.postponed(), 1);
     assert!(!run.solved(meta));
@@ -463,7 +466,7 @@ fn an_equation_that_waited_is_tried_again_under_the_definitions_it_was_made_with
     let meta = run.meta(&["a"], MetaMode::Runtime);
     // ?m zero = n: the argument is no variable, so it waits.
     let zero = Value::Nat(0u32.into());
-    let applied_to_zero = Value::Flex(meta, vec![Elim::App(Args::from(vec![zero]))]);
+    let applied_to_zero = Value::Flex(meta, Spine::from(vec![Elim::App(Args::from(vec![zero]))]));
     run.assert_unify(&["n", "k"], &applied_to_zero, &Value::var(Lvl(0)));
     assert_eq!(run.unifier.postponed(), 1);
     // The branch is left, and the definition with it.
@@ -593,8 +596,8 @@ fn an_equation_that_fails_after_the_pinned_step_stands_where_it_was_written() {
     // pattern unification cannot move on either.
     let zero = Value::Nat(0u32.into());
     let numbers = Args::from(vec![zero.clone(), zero.clone()]);
-    let left_at_numbers = Value::Flex(left_meta, vec![Elim::App(numbers.clone())]);
-    let right_at_numbers = Value::Flex(right_meta, vec![Elim::App(numbers)]);
+    let left_at_numbers = Value::Flex(left_meta, Spine::from(vec![Elim::App(numbers.clone())]));
+    let right_at_numbers = Value::Flex(right_meta, Spine::from(vec![Elim::App(numbers)]));
     let one = Value::Nat(1u32.into());
     run.assert_unify_at(HOLDS, &["a", "b"], &right_at_numbers, &zero);
     run.assert_unify_at(FAILS, &["a", "b"], &left_at_numbers, &one);
@@ -696,7 +699,10 @@ fn an_equation_that_became_true_is_found_true_at_the_end() {
     let meta = run.meta(&["a"], MetaMode::Runtime);
     // ?m zero = zero waits: the argument of the spine is no variable.
     let zero = Value::Nat(0u32.into());
-    let applied_to_zero = Value::Flex(meta, vec![Elim::App(Args::from(vec![zero.clone()]))]);
+    let applied_to_zero = Value::Flex(
+        meta,
+        Spine::from(vec![Elim::App(Args::from(vec![zero.clone()]))]),
+    );
     run.assert_unify(&["x"], &applied_to_zero, &zero);
     assert_eq!(run.unifier.postponed(), 1);
     // Something outside `unify` solves the meta with the identity, so no further pass
@@ -726,7 +732,7 @@ fn a_solution_that_is_a_local_function_is_convertible_with_it() {
     let meta = run.meta(&["a"], MetaMode::Runtime);
     // ?m zero = go waits: the argument of the spine is no variable.
     let zero = Value::Nat(0u32.into());
-    let applied_to_zero = Value::Flex(meta, vec![Elim::App(Args::from(vec![zero]))]);
+    let applied_to_zero = Value::Flex(meta, Spine::from(vec![Elim::App(Args::from(vec![zero]))]));
     run.assert_unify(&["x"], &applied_to_zero, &go);
     // ?m x = go solves it. Renaming makes a new `FixId`, so the pass that
     // follows compares the solution with `go` itself.
@@ -880,7 +886,10 @@ fn an_equation_found_different_when_it_was_tried_again_is_the_mismatch() {
     let meta = run.meta(&["a"], MetaMode::Runtime);
     // ?m zero = succ(zero) waits: the argument of the spine is no variable.
     let zero = Value::Nat(0u32.into());
-    let applied_to_zero = Value::Flex(meta, vec![Elim::App(Args::from(vec![zero.clone()]))]);
+    let applied_to_zero = Value::Flex(
+        meta,
+        Spine::from(vec![Elim::App(Args::from(vec![zero.clone()]))]),
+    );
     let one = Value::Ctor(run.p.succ, Args::from(vec![zero]));
     run.assert_unify(&["x"], &applied_to_zero, &one);
     assert_eq!(run.unifier.postponed(), 1);

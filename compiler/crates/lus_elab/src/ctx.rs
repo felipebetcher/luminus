@@ -23,7 +23,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{GlobalDecl, GlobalKind, SignatureMark};
 use lus_core::store::StoreMark;
 use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
-use lus_core::value::{Args, Closure, Elim, Env, Value};
+use lus_core::value::{Args, Closure, Elim, Env, Spine, Value};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, Expr, ExprId, FunctionData, FunctionId};
 use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId, TypeDefId};
@@ -3293,7 +3293,7 @@ impl<'s> Ctx<'s> {
     fn applied(&mut self, meta: MetaId, levels: &[Lvl], origin: Origin) -> Elab<(TermId, Value)> {
         let head = self.add(Term::Meta(meta), origin);
         if levels.is_empty() {
-            return Ok((head, Value::Flex(meta, Vec::new())));
+            return Ok((head, Value::Flex(meta, Spine::new())));
         }
         let mut terms = Vec::with_capacity(levels.len());
         let mut values = Vec::with_capacity(levels.len());
@@ -3307,7 +3307,7 @@ impl<'s> Ctx<'s> {
         let range = self.cx.store_mut().add_terms(&terms);
         let term = self.add(Term::App(head, range), origin);
         let args: Args = values.into();
-        Ok((term, Value::Flex(meta, vec![Elim::App(args)])))
+        Ok((term, Value::Flex(meta, Spine::one(Elim::App(args)))))
     }
 
     /// The levels a metavariable made here is a function of, and the

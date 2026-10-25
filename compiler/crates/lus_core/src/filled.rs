@@ -38,7 +38,7 @@ use crate::library;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::GlobalKind;
 use crate::term::{Binder, PiClass, Unfold, Written};
-use crate::value::{Closure, Elim, Env, Head, Lazy, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
 use std::rc::Rc;
 
 /// The most cells one list is read as.
@@ -454,7 +454,7 @@ pub fn in_hand(
             let Some(ty) = locals.type_of(level) else {
                 return Ok(false);
             };
-            (Value::Rigid(Head::Var(level), Vec::new()), spine, ty)
+            (Value::Rigid(Head::Var(level), Spine::new()), spine, ty)
         }
         // A call of a function that runs, given values, gives values
         // (`lang.md` 2.10).
@@ -467,9 +467,13 @@ pub fn in_hand(
             let Some(ty) = given_values(cx, locals, held, id, args, rec)? else {
                 return Ok(false);
             };
-            let call = vec![Elim::App(args.clone())];
+            let call = Spine::one(Elim::App(args.clone()));
             let base = crate::eval::apply_spine(cx, crate::eval::global_value(cx, id)?, call, rec)?;
-            (base, spine.get(1..).unwrap_or_default().to_vec(), ty)
+            (
+                base,
+                spine.get(1..).unwrap_or_default().iter().cloned().collect(),
+                ty,
+            )
         }
         // A type keeps the name of a constant, and the name is a value in
         // hand that is closed (`lang.md` 2.10).
@@ -690,7 +694,7 @@ impl Steps {
     }
 
     fn call(id: GlobalId, args: Vec<Value>) -> Value {
-        Value::Rigid(Head::Global(id), vec![Elim::App(Rc::from(args))])
+        Value::Rigid(Head::Global(id), Spine::one(Elim::App(Rc::from(args))))
     }
 
     /// `.Unit`, the proof where nothing is asked.
