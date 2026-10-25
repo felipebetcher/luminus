@@ -2337,6 +2337,11 @@ impl<'a> Walk<'a> {
         known: &mut Option<Vec<Value>>,
         rec: u32,
     ) -> Result<(), CoreError> {
+        // With no variable in scope there is nothing outside to capture: the
+        // function a definition is stands under no binder (`lang.md` 2.5).
+        if here == 0 {
+            return Ok(());
+        }
         for ((ix, path), at) in mentions_outside(self.cx, body, under, &mut self.holes)? {
             let Some(ix) = ix.checked_sub(past) else {
                 continue;
