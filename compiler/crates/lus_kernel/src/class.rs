@@ -18,9 +18,10 @@
 use std::collections::BTreeMap;
 
 use lus_core::check::Kind;
-use lus_core::ids::{Class, CtorId, FixId, GlobalId, Lvl, MatchId, Origin, TelescopeId, TypeConId};
+use lus_core::ids::TypeConId;
+use lus_core::ids::{Class, CtorId, FixId, GlobalId, Lvl, MatchId, Origin, TelescopeId, TermId};
 use lus_core::library::Known;
-use lus_core::term::{Binder, PiClass, SortClass, Written};
+use lus_core::term::{Binder, PiClass, SortClass, Term, Written};
 
 use crate::eval::{binder_type, binders, enter, leave, open, whnf};
 use crate::formation::{self, Judgment};
@@ -220,6 +221,25 @@ fn of_declared_sort(sort: SortClass) -> Class4 {
         SortClass::Zero => Class4::Zero,
         SortClass::One => Class4::One,
         SortClass::Many => Class4::Many,
+    }
+}
+
+/// The class of the sort that `ty`, a closed type, ends in once it is given
+/// the calls of `spine`, when it is written so: a function type for each
+/// call, and a sort after them. A function type is one whatever its
+/// binders are given, and a sort is one under any variables. `None` for any
+/// other type or spine, which is read by evaluating it.
+fn written_sort(kernel: &Kernel, ty: TermId, spine: &[Elim]) -> Option<SortClass> {
+    let mut ty = ty;
+    for elim in spine {
+        let (Elim::App(_), Some(Term::Pi(_, result, _))) = (elim, kernel.store.term(ty)) else {
+            return None;
+        };
+        ty = result;
+    }
+    match kernel.store.term(ty) {
+        Some(Term::Sort(_, sort)) => Some(sort),
+        _ => None,
     }
 }
 
@@ -971,6 +991,14 @@ impl Walk<'_, '_> {
         let Some(decl) = self.kernel.signature.global(id).copied() else {
             return Err(self.refuse(Why::Malformed));
         };
+        // A declared type written as function types that end in a sort ends
+        // in that sort at any arguments, so it is read off the terms.
+        if let Some(sort) = written_sort(self.kernel, decl.ty, spine) {
+            return Ok(match decl.body {
+                None => of_declared_sort(sort),
+                Some(_) => of_sort(sort),
+            });
+        }
         let ty = crate::eval::declared_type(self.kernel, id, Origin::CHECKER)?;
         let head = Value::new(ValueKind::Global(id, Few::new()));
         // A projection of a declared value is read as a variable is: only
