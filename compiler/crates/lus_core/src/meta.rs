@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 
+use crate::count;
 use crate::error::CoreError;
 use crate::ids::{MetaId, Origin};
 use crate::value::Value;
@@ -217,11 +218,6 @@ impl MetaStore {
     pub fn count(&self) -> u32 {
         count(self.metas.len())
     }
-}
-
-/// A length as a `u32`. A run never makes more metas than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 //! forms keeps its arms for those and reads the rest here, so the scopes of
 //! `term.rs` are written once.
 
+use crate::count;
 use crate::error::CoreError;
 use crate::eval::Cx;
 use crate::ids::{TelescopeId, TermId};
@@ -393,7 +394,7 @@ pub fn branch_fields(
             .ctor(ctor)
             .map(|decl| store.telescope_len(decl.fields))
             .ok_or(CoreError::BadId),
-        None => Ok(u32::try_from(store.names(branch.names).len()).unwrap_or(u32::MAX)),
+        None => Ok(count(store.names(branch.names).len())),
     }
 }
 

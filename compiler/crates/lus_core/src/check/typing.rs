@@ -32,6 +32,7 @@ use num_bigint::BigUint;
 use super::count::held_in;
 use crate::class::{self, Class4, class_held_tracked, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::force_at_with;
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, open_telescope};
@@ -2585,11 +2586,6 @@ fn tuple_branch(
         Lazy::ready(subject.written.clone()),
         Args::from(fields),
     ))
-}
-
-/// A length as a `u32`. No term holds more of anything than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]

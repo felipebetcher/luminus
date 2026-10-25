@@ -34,6 +34,7 @@
 
 use crate::class::{Class4, Locals, branch_bodies, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, apply_at, close_body, eval_at, force_at, open_telescope};
 use crate::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
@@ -629,9 +630,4 @@ fn gives_a_type(cx: &Cx, ty: TermId) -> bool {
         }
     }
     false
-}
-
-/// A length as a `u32`. A program never declares more than that.
-pub(crate) fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }

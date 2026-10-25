@@ -72,6 +72,7 @@ use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, l
 use super::typing::{type_of_at, typed_against};
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
 use crate::class;
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope, project_at};
 use crate::ids::{Class, FixId, FormId, GlobalId, LetId, Lvl, Mark, MatchId, Name, Origin};
@@ -2526,7 +2527,7 @@ impl<'a> Walk<'a> {
                         // open is read with them left out.
                         Err(CoreError::Malformed) => {
                             let here = self.locals.len();
-                            let past = u32::try_from(names.len()).unwrap_or(u32::MAX);
+                            let past = count(names.len());
                             for (telescope, body, inner, at) in lambdas_in(self.cx, branch.body)? {
                                 let past = past.saturating_add(inner);
                                 self.facts_captured((telescope, body), (here, past), at, rec)?;
@@ -3272,7 +3273,7 @@ impl<'a> Walk<'a> {
             });
         }
         let written = self.cx.store().branches(data.branches).to_vec();
-        if u32::try_from(written.len()).unwrap_or(u32::MAX) != data.branches.len() {
+        if count(written.len()) != data.branches.len() {
             return Err(CoreError::BadId);
         }
         let width = self.slots.len();
@@ -3679,11 +3680,6 @@ fn keep_of(leaves: Vec<Leaf>, flow: Flow) -> Vec<Leaf> {
             .filter(|leaf| leaf.uses.count != Count::Zero)
             .collect(),
     }
-}
-
-/// A length as a `u32`. No term holds more of anything than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]

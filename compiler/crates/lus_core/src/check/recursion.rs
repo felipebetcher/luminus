@@ -31,6 +31,7 @@ use std::collections::BTreeSet;
 use super::typing::{Entered, Locals, enter_branch_at, type_of_at};
 use super::{CheckCode, CheckError, Datum};
 use crate::children::{branch_fields, children};
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, SavedDefs, eval_at};
 use crate::ids::{FixId, GlobalId, Ix, Lvl, Name, Origin, TelescopeId, TermId};
@@ -768,7 +769,7 @@ impl<'a> Walk<'a> {
 
     /// How many binders are in scope.
     fn depth(&self) -> Lvl {
-        Lvl(u32::try_from(self.ranks.len()).unwrap_or(u32::MAX))
+        Lvl(count(self.ranks.len()))
     }
 
     /// What a binder at this level is worth: one of the parameters the walk
@@ -1392,9 +1393,4 @@ impl<'a> Walk<'a> {
             locals.truncate(len);
         }
     }
-}
-
-/// A length as a `u32`. A program never writes more binders than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }

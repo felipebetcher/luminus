@@ -78,6 +78,7 @@ use super::typing::{Locals, class_above, type_of_at, typed_against};
 use super::{CheckCode, CheckError, Datum};
 use crate::class::{self, Class4, class_of, fits};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, apply_at, eval_at, force_at, form_value, global_value, project_at};
 use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Name, Origin, TermId, TypeConId};
@@ -1726,9 +1727,4 @@ pub fn names_others(
 /// it at.
 pub fn is_frame(fields: &[u32]) -> bool {
     fields.first() == Some(&CELL_FRAME)
-}
-
-/// A length as a `u32`. A record never declares more fields than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }

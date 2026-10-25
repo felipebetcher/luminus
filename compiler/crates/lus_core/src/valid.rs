@@ -42,6 +42,7 @@
 
 use crate::class::{Class4, Locals, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply, eval_at, force_at, force_at_with, global_value};
 use crate::ids::{GlobalId, Lvl, Name, Origin, TypeConId};
@@ -629,7 +630,7 @@ fn round_up(offset: u64, align: u64) -> Option<u64> {
 
 impl Walk<'_> {
     fn level(&self) -> Lvl {
-        let opened = u32::try_from(self.inner.len()).unwrap_or(u32::MAX);
+        let opened = count(self.inner.len());
         Lvl(self.outer.depth().saturating_add(opened))
     }
 

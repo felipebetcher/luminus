@@ -23,6 +23,7 @@ use std::cell::Cell;
 use std::fmt;
 use std::rc::Rc;
 
+use crate::count;
 use crate::error::CoreError;
 use crate::eval::{Cx, DefStamp};
 use crate::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, LevelId, Lvl, MatchId};
@@ -322,7 +323,7 @@ impl Held {
     fn len(&self) -> u32 {
         match self {
             Held::One(..) => 1,
-            Held::Many(values) => u32::try_from(values.len()).unwrap_or(u32::MAX),
+            Held::Many(values) => count(values.len()),
         }
     }
 

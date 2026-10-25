@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use crate::class::ClassFormula;
+use crate::count;
 use crate::error::CoreError;
 use crate::ids::TypeConId;
 use crate::ids::{Class, CtorId, DecidedId, GlobalId, LevelId, Name, TelescopeId, TermId};
@@ -956,11 +957,6 @@ impl Signature {
         self.builtins = mark.builtins;
         self.forget_class_formulas();
     }
-}
-
-/// A length as a `u32`. A program never declares more than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@
 use std::collections::VecDeque;
 
 use crate::components::components;
+use crate::count;
 use crate::error::CoreError;
 use crate::ids::{LevelId, Origin};
 
@@ -329,12 +330,6 @@ fn same_component(component: &[u32], a: LevelId, b: LevelId) -> bool {
         (Some(left), Some(right)) => left == right && *left != NONE,
         _ => false,
     }
-}
-
-/// The length of a vector as a `u32`. A run never makes `u32::MAX` levels, so
-/// the saturation below is not reachable; it only keeps this total.
-fn count(len: usize) -> u32 {
-    u32::try_from(len).unwrap_or(NONE)
 }
 
 /// Reads a slot. An index past the end is not reachable, since every index

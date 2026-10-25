@@ -4,6 +4,7 @@
 //! of this one reading (`lang.md` 1.2, 2.2 and rule 6 of 1.3).
 
 use crate::class::{self, Class4, class_of};
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, OpenBinder, close_body, force_at, open_telescope};
 use crate::ids::{Lvl, Mark, TermId};
@@ -146,9 +147,4 @@ impl<'a> Reading<'a> {
 /// The type of no variable: a closed type stands under none.
 fn no_local(_: Lvl) -> Option<Value> {
     None
-}
-
-/// A length as a `u32`. No type holds more binders than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }

@@ -44,6 +44,7 @@
 
 use crate::class::{Class4, Locals};
 use crate::conv::{Conv, ConvAt, ConvMode, NoSolving, convert_at};
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with};
 use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TelescopeId, TypeConId};
@@ -56,7 +57,7 @@ use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
 use crate::term::{Binder, Written};
 use crate::value::{Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
-use crate::walk::{Field, Rules, SelfAt, Walk, argument_of, count};
+use crate::walk::{Field, Rules, SelfAt, Walk, argument_of};
 
 /// Whether a type occupies nothing at runtime.
 #[derive(Clone, Debug)]

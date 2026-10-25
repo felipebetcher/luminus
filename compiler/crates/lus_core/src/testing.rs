@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use num_bigint::BigUint;
 
+use crate::count;
 use crate::eval::Cx;
 use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, LevelId, Mark};
 use crate::ids::{MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId};
@@ -66,7 +67,7 @@ impl Builder {
         if let Some(&name) = self.names.get(text) {
             return name;
         }
-        let name = Name(u32::try_from(self.texts.len()).unwrap_or(u32::MAX));
+        let name = Name(count(self.texts.len()));
         self.texts.push(text.to_string());
         self.names.insert(text.to_string(), name);
         name

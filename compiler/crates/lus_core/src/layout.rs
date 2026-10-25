@@ -15,6 +15,7 @@
 use std::rc::Rc;
 
 use crate::class::{Class4, Locals, class_of, needs_tag};
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at, force_at, number_of};
 use crate::ids::{CtorId, GlobalId, Lvl, TypeConId};
@@ -663,7 +664,7 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     fn level(&self) -> Lvl {
-        let opened = u32::try_from(self.inner.len()).unwrap_or(u32::MAX);
+        let opened = count(self.inner.len());
         Lvl(self.outer.depth().saturating_add(opened))
     }
 

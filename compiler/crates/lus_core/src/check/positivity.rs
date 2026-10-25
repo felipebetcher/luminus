@@ -25,6 +25,7 @@ use std::rc::Rc;
 
 use crate::check::{CheckCode, CheckError, CheckInfo, Datum};
 use crate::children::children;
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, OpenBinder, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope,
@@ -1031,9 +1032,4 @@ fn error_at(cx: &Cx, binder: &Binder, reason: Reason) -> Result<CheckError, Core
         error = error.with("parameter", Datum::Name(name));
     }
     Ok(error)
-}
-
-/// A length as a `u32`. A program never declares more than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }

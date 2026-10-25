@@ -14,6 +14,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::TypeConId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
@@ -2602,11 +2603,6 @@ pub fn close_body(
 ) -> Result<Value, CoreError> {
     let env = closure.env.extend(values.iter().cloned());
     eval_at(cx, &env, closure.body, depth)
-}
-
-/// A length as a `u32`. A run never makes more of anything than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 /// Runs every elimination of a spine on a value, the first one first.

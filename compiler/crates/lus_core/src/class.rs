@@ -59,6 +59,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::typing::field_type_at;
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with};
 use crate::ids::{Class, CtorId, GlobalId, Lvl, MatchId, Name, TermId, TypeConId};
@@ -1769,11 +1770,6 @@ fn does_not_reduce(forced: &Value) -> bool {
         }
         _ => false,
     }
-}
-
-/// A length as a `u32`. A telescope never holds more than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 /// The level of a variable with nothing applied to it, the one form the rules

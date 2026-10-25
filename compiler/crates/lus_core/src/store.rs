@@ -12,6 +12,7 @@ use num_bigint::BigUint;
 
 use crate::arith::certificate::Certificate;
 use crate::arith::problem::Problem;
+use crate::count;
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, Name, NatId, Origin};
 use crate::ids::{StrId, TelescopeId, TermId};
 use crate::term::{
@@ -581,11 +582,6 @@ impl TermStore {
             }
         }
     }
-}
-
-/// A length as a `u32`. A run never makes more nodes than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 /// Puts `items` at the end of `side` as neighbours and gives the run they now

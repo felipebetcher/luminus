@@ -28,6 +28,7 @@
 
 use crate::class::{Class4, Locals, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, eval_at, force_at, force_at_with};
 use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TypeConId};
@@ -259,7 +260,7 @@ struct Types<'a> {
 
 impl Types<'_> {
     fn level(&self) -> Lvl {
-        let opened = u32::try_from(self.inner.len()).unwrap_or(u32::MAX);
+        let opened = count(self.inner.len());
         Lvl(self.outer.depth().saturating_add(opened))
     }
 

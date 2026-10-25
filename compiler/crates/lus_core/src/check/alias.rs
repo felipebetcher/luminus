@@ -31,6 +31,7 @@
 
 use std::collections::HashMap;
 
+use crate::count;
 use crate::error::MAX_DEPTH;
 use crate::ids::{Class, FixId, GlobalId, Ix, LetId, MatchId, TermId};
 use crate::library::Known;
@@ -77,8 +78,7 @@ impl Table {
             return Vec::new();
         };
         let builtins = *signature.builtins();
-        let count = binders.len();
-        let mut told = vec![Told::default(); count];
+        let mut told = vec![Told::default(); binders.len()];
         for (place, slot) in told.iter_mut().enumerate() {
             let Some(binder) = binders.get(place) else {
                 continue;
@@ -86,7 +86,7 @@ impl Table {
             if !is_ref(store, &builtins, binder.ty) {
                 continue;
             }
-            let Some(summary) = self.summary(store, signature, global, as_u32(place), 0) else {
+            let Some(summary) = self.summary(store, signature, global, count(place), 0) else {
                 continue;
             };
             let noalias = !summary.tokens.is_empty();
@@ -135,7 +135,7 @@ impl Table {
         let (tokens, exact) = tokens_of(store, &builtins, binders, binder);
         let mut env = Vec::with_capacity(binders.len());
         for place in 0..binders.len() {
-            env.push(if as_u32(place) == binder {
+            env.push(if count(place) == binder {
                 Abs::Addr
             } else if tokens.contains(&place) {
                 Abs::Tok
@@ -373,7 +373,7 @@ fn tokens_of(
     let mut exact = false;
     for (place, one) in binders.iter().enumerate() {
         // The type of a binder is under the binders before it.
-        let Some(ix) = as_u32(place)
+        let Some(ix) = count(place)
             .checked_sub(binder)
             .and_then(|above| above.checked_sub(1))
         else {
@@ -417,11 +417,6 @@ fn same_address(store: &TermStore, left: TermId, right: TermId, shift: u32, rec:
         },
         _ => false,
     }
-}
-
-/// A count as a `u32`. No telescope is longer than that.
-fn as_u32(count: usize) -> u32 {
-    u32::try_from(count).unwrap_or(u32::MAX)
 }
 
 /// What a declaration of memory is to the walk.
@@ -718,7 +713,7 @@ impl Walk<'_> {
                     },
                     _ => None,
                 })
-                .is_some_and(|base| same_address(self.store, base, record, as_u32(place), 0));
+                .is_some_and(|base| same_address(self.store, base, record, count(place), 0));
             fields.push(if of_record { Abs::Tok } else { Abs::Mixed });
         }
         Abs::Agg(fields)
@@ -765,7 +760,7 @@ impl Walk<'_> {
                     };
                     self.store.telescope_len(decl.fields)
                 }
-                None => as_u32(self.store.names(branch.names).len()),
+                None => count(self.store.names(branch.names).len()),
             };
             let depth = self.env.len();
             for number in 0..fields {
@@ -836,8 +831,8 @@ impl Walk<'_> {
             return self.fail();
         };
         let state = self.all(args, rec);
-        let count = self.store.telescope_len(data.telescope);
-        if data.kind != FixKind::Loop || as_u32(state.len()) != count {
+        let binders = self.store.telescope_len(data.telescope);
+        if data.kind != FixKind::Loop || count(state.len()) != binders {
             if state.iter().any(|arg| *arg != Abs::Clean) {
                 return self.fail();
             }
@@ -1030,7 +1025,7 @@ impl Walk<'_> {
                 self.store,
                 self.signature,
                 id,
-                as_u32(place),
+                count(place),
                 self.nesting.saturating_add(1),
             ) else {
                 return self.fail();

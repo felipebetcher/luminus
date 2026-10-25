@@ -39,3 +39,9 @@ pub mod zonk;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+
+/// A length as a `u32`. A program never holds more of anything than that, so
+/// the saturation is not reachable; it only keeps this total.
+pub(crate) fn count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
+}

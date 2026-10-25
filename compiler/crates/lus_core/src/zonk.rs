@@ -25,6 +25,7 @@
 //! terms.
 
 use crate::children::{self, children};
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
 use crate::ids::{CtorId, DecidedId, FixId, Lvl, MatchId, MetaId, TelescopeId, TermId, TypeConId};
@@ -556,11 +557,6 @@ fn add_like(cx: &mut Cx, old: TermId, node: Term) -> Result<TermId, CoreError> {
 /// One binder more.
 fn one_more(depth: Lvl) -> Lvl {
     Lvl(depth.0.saturating_add(1))
-}
-
-/// A length as a `u32`. A pattern never names more fields than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 // ---- looking for an unsolved meta ------------------------------------------

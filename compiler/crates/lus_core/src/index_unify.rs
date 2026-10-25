@@ -21,6 +21,7 @@
 use std::collections::VecDeque;
 
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at, decided_goal};
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, Unfolding, close_body, force_at, force_at_with, force_keeping_lengths_with, open_telescope,
@@ -582,9 +583,4 @@ fn values_of(env: &Env) -> Vec<Value> {
     }
     found.reverse();
     found
-}
-
-/// A length as a `u32`. Nothing here is longer than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
