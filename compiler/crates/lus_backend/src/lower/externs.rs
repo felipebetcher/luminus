@@ -462,7 +462,7 @@ enum IntegerShape {
 }
 
 /// Each extern of the library that is not of the integers, and its row.
-const FIXED: [(Known, Row); 46] = [
+const FIXED: [(Known, Row); 44] = [
     (Known::MemoryAllocFunction, Row::Alloc),
     (Known::MemoryAllocArray, Row::AllocArray),
     (Known::MemoryResizeArray, Row::Resize),
