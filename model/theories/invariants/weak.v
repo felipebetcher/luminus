@@ -368,7 +368,7 @@ Section weak.
 
   (** A forked thread is in this logic too. It takes a key out of the pool:
       the whole family [Thread k], which no other thread holds. That is its
-      [RootMask], where its masks come from. *)
+      [Mask(thread, .Top)], where its masks come from. *)
   Lemma vlwp_fork tid E e Φ :
     ↑histN ⊆ E →
     ▷ (∀ tid' k, closed (Thread k) -∗ vlwp tid' ⊤ e (λ _, True)) -∗

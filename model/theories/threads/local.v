@@ -1,8 +1,8 @@
 (** Invariants of the kind [.Local(thread)].
 
     An invariant of this kind is in the family of one thread. Its masks are
-    held by that thread and by no other: they are cut from the [RootMask]
-    of the thread, which is the whole family of its key. So the invariant
+    held by that thread and by no other: they are cut from the [Mask] at
+    the top of the thread, which is the whole family of its key. So the invariant
     opens only with the [Mask] of its thread.
 
     Nothing of it is beside the state of the machine, so no step has to
@@ -30,20 +30,21 @@ Section local.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (k b l : nat) (c : code) (n : name).
 
-  (** [RootMask(thread)]: every level of the family of the thread, with
+  (** [Mask(thread, .Top)]: every level of the family of the thread, with
       every invariant closed. *)
   Definition root_mask k : vProp := closed (Thread k).
 
   (** [Mask(thread, bound)], for the invariants of the thread. *)
   Definition local_mask k b : vProp := mask (Thread k) b.
 
-  (** A [Mask] of any bound is taken from the [RootMask], and is owed
-      back. *)
+  (** A [Mask] of any bound is cut from the [Mask] at the top, and is
+      owed back. *)
   Lemma root_mask_mask k b :
     root_mask k ⊢ local_mask k b ∗ (local_mask k b -∗ root_mask k).
   Proof. apply closed_mask. Qed.
 
-  (** A key is the key of one thread: its [RootMask] is held once. *)
+  (** A key is the key of one thread: its [Mask] at the top is held
+      once. *)
   Lemma root_mask_once k : root_mask k -∗ root_mask k -∗ False.
   Proof. apply closed_exclusive. Qed.
 

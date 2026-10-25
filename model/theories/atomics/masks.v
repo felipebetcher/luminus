@@ -1,8 +1,9 @@
 (** [Mask(thread, bound)] of [std/invariant.lus], read over the two
     families of the model.
 
-    In the library a thread holds one token, [Mask(thread, bound)], cut
-    from its [RootMask], and opens with it the invariants of both kinds. In
+    In the library a thread holds one token, [Mask(thread, bound)], at
+    [.Top] while every invariant of the thread is closed, and opens with it
+    the invariants of both kinds. In
     the model the masks are of two families. The mask of the family of the
     thread is held by the thread. The mask of the family [Shared] is
     handed by a step of the thread, at any bound, and is owed back whole at

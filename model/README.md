@@ -69,7 +69,7 @@ read again against its extern and the file is written again with
 |---|---|---|---|---|---|---|---|
 | `memory.lus` | 56 | 7 | 1 | 48 | 48 | | |
 | `atomic.lus` | 42 | 9 | | 33 | 33 | | |
-| `invariant.lus` | 19 | 9 | | 10 | 10 | | |
+| `invariant.lus` | 15 | 7 | | 8 | 8 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
 | `threads.lus` | 3 | 1 | | 2 | 2 | | |
@@ -79,7 +79,7 @@ read again against its extern and the file is written again with
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
 | `machine.lus` | 32 | 3 | | 29 | 29 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
-| all | 209 | 48 | 1 | 160 | 160 | | |
+| all | 205 | 46 | 1 | 158 | 158 | | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -342,11 +342,11 @@ the result is whole.
 ### `invariant.lus`
 
 Names: `ThreadId` (`thread`), `first`, `Invariant`, `Stake`, `Permanent`,
-`RootMask`, `Mask`, `Above`, `Opened`.
+`Mask`, `Opened`. `Bound` and `Below` are definitions of the library, read
+as `bound` and `Below` of `std/invariant.v`.
 
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
-| `take_mask`, `give_mask` | move | the same names | `std/invariant.v` | same |
 | `split_stake`, `join_stake` | move | the same names | `std/moves.v` | same |
 | `create` | move | `create` | `std/moves.v` | same |
 | `open` | move | `open` | `std/moves.v` | same |
@@ -2025,7 +2025,7 @@ of them: a content of level `l` may speak of the masks of every family below
   and takes it back.
 - The family `Thread k` holds the invariants of kind `.Local(thread)` of the
   thread whose key is `k`. Nothing of it is beside the state: the thread
-  holds it. All of it, closed, is `RootMask(thread)`.
+  holds it. All of it, closed, is `Mask(thread, .Top)`.
 
 `Mask(thread, bound)` is `mask f bound`. `open` is a plain entailment: the
 mask is cut at the level of the invariant, the content is taken out, and
@@ -2049,8 +2049,8 @@ of Iris with one more proposition beside the state, over any language.
 |---|---|
 | `Invariant(name, P, kind, level)` | `invariant n c`, with `level n` and `fam n` |
 | `Stake(name, part)`, `Permanent(name)` | `stake n (DfracOwn part)`, `stake n DfracDiscarded` |
-| `Mask(thread, bound)`, `Opened(name, kind)` | `mask f bound`, `opened n c bound` |
-| `RootMask(thread)` | `closed (Thread k)` |
+| `Mask(thread, .At(bound))`, `Opened(name, kind)` | `mask f bound`, `opened n c bound` |
+| `Mask(thread, .Top)` | `closed (Thread k)` |
 | `Lt(depth(P), level)` | `below c (level n)` |
 | `create` | `create` |
 | `create`, where the content names its invariant | `create_named` |
@@ -2059,8 +2059,8 @@ of Iris with one more proposition beside the state, over any language.
 | `cancel`, `make_permanent` | `cancel`, `make_permanent` |
 | a `Stake` cut and joined by part | `stake_split`, `stake_whole_exclusive` |
 | the `Mask` going down and up | `mask_split`, `mask_lower`, `mask_S` |
-| a `Mask` from the `RootMask` | `closed_mask` |
-| the `RootMask` of a thread is held once | `closed_exclusive` |
+| the `Mask` at `.Top` cut at a bound | `closed_mask` |
+| the `Mask` at `.Top` of a thread is held once | `closed_exclusive` |
 | a fresh key for a new thread | `pool_take` |
 
 Over the propositions of Iris, in `plain.v`: one atomic instruction while
@@ -2087,7 +2087,7 @@ state. A proof in `vProp` uses these.
 | tracked moves with no instruction | `vlwp_tracked`, `vlwp_tracked_post` |
 | a proof of the machine is a proof here | `vlwp_base` |
 | sequencing and steps that touch no memory | `vlwp_bind`, `vlwp_pure_step`, `vlwp_value`, `vlwp_wand` |
-| `fork`, with a `RootMask` for the new thread | `vlwp_fork` |
+| `fork`, with a `Mask` at `.Top` for the new thread | `vlwp_fork` |
 | what a thread released is at a view it has seen | `vlwp_rel_revert_view_at` |
 | the invariant of the machine's memory, before any step | `vlwp_hist_inv` |
 
@@ -2161,7 +2161,7 @@ Theorem soundness_invariants (A : Type) (e : expr) (φ : val → Prop) :
 ```
 
 The premise is a proof of the program in the logic of invariants, from the
-`Heap` and the `RootMask` of the first thread, for every signature that has
+`Heap` and the `Mask` at `.Top` of the first thread, for every signature that has
 the ghost state of memory, of the atomic cells of the machine, of the cells
 of `std/atomic.lus` (`cellG`) and of the invariants. `safe` is the `safe` of
 `adequacy.v`: no thread is ever stuck, and the value of the first thread
@@ -2283,8 +2283,8 @@ The `Mutex` of `std/mutex.lus`, with one state, is in the section
 
 | Rule or extern | Lemma | File |
 |---|---|---|
-| `fork`; the new thread has a `RootMask` of its own | `vlwp_fork` | `invariants/weak.v` |
-| `RootMask(thread)` gives a `Mask` of any bound | `root_mask_mask` | `local.v` |
+| `fork`; the new thread has a `Mask` at `.Top` of its own | `vlwp_fork` | `invariants/weak.v` |
+| `Mask(thread, .Top)` gives a `Mask` of any bound | `root_mask_mask` | `local.v` |
 | a key is the key of one thread | `root_mask_once` | `local.v` |
 | `create`, kind `.Local(thread)`, any content | `create_local` | `local.v` |
 | `open`, `close`, kind `.Local(thread)`, with the `Mask` of that thread | `open_local`, `close_local` | `local.v` |
@@ -2298,11 +2298,11 @@ The `Mutex` of `std/mutex.lus`, with one state, is in the section
 
 `Print Assumptions` says "Closed under the global context" of each.
 
-**Threads and keys.** The first thread has the key 0, and its `RootMask`
-is in the premise of `soundness_invariants`. A `fork` takes a fresh key out of a pool
+**Threads and keys.** The first thread has the key 0, and its `Mask` at
+`.Top` is in the premise of `soundness_invariants`. A `fork` takes a fresh key out of a pool
 that is kept beside the state, and the new thread starts with the whole
 family of that key. Nothing ties a key to the thread but the holding: the
-`RootMask` of a key is held once.
+`Mask` at `.Top` of a key is held once.
 
 **`.Local(thread)`.** The content is kept as it is, at the view of its
 thread, so it need not be objective: the access to a cell goes in with no
@@ -2358,8 +2358,8 @@ by the new thread and 1 is `Final`.
 - What goes in comes out as the family says. `spawn_spec` takes the access
   to the words `ws` of the state at `src`, at any part, and `P`, every
   token of the state. It takes a proof that the function, given `P`, a
-  `RootMask`, a `Host`, the whole access to the copy of the state and the
-  whole access to the empty place of the result, gives the `RootMask` and
+  `Mask` at `.Top`, a `Host`, the whole access to the copy of the state and
+  the whole access to the empty place of the result, gives the `Mask` and
   the `Host` back, the cells of the state with any content, and words `rs`
   in the place of the result with `Q rs`. It gives the access at `src`
   back as it was, and the zero with `P`, or the handle. `join_spec` takes
@@ -2413,8 +2413,8 @@ by a free `tid`, and are what these stand on.
 | File | What is in it |
 |---|---|
 | `invariants/thread.v` | `running`, `thread_wp`, `instr`, and their rules. |
-| `std/invariant.v` | `RootMask`, `Mask`, `Above`, `take_mask`, `give_mask`, and soundness with the thread named. |
-| `std/moves.v` | `kind`, `Invariant`, `Stake`, `Permanent`, `Opened`, `Lent`, and one lemma for each move of `std/invariant.lus`. |
+| `std/invariant.v` | `bound`, `Below`, `Mask`, and soundness with the thread named. |
+| `std/moves.v` | `kind`, `Invariant`, `Stake`, `Permanent`, `Opened`, `shared_at`, `Lent`, and one lemma for each move of `std/invariant.lus`. |
 | `std/atomic.v` | `Pending`, `Released`, `Acquires`, `Releases`, the fences and the instructions on a cell, each with the `Mask`. |
 | `std/ghost.v` | `Algebra`, `Own`, and the moves of `std/ghost.lus`. |
 | `std/trade.v` | The code of a `Trade`, `make` and `use`, and its depth. |
@@ -2432,9 +2432,9 @@ of the thread needs the whole of it. Here it is cut in two halves.
   thread is below what the holder has seen. It is not objective.
 - `instr th E e Φ` is one instruction of the thread: the weakest
   precondition of the machine, with one half.
-- `RootMask th` is `running th` and every level of the family of the
-  thread, closed. `Mask th b` is `running th` and the mask of that family
-  at `b`. `Above th b` is the levels of the family from `b` up, closed.
+- `Mask th BTop` is `running th` and every level of the family of the
+  thread, closed: what `Mask(thread, .Top)` says. `Mask th (BAt b)` is
+  `running th` and the mask of that family at `b`.
 
 So holding the `Mask` of a thread is running as that thread:
 
@@ -2445,31 +2445,31 @@ So holding the `Mask` of a thread is running as that thread:
 - `releases_in` is a tracked move, as the library has it, and no rule
   of a step: the `Mask` says that its holder has seen what its thread
   released.
-- A new thread gets a name and a `RootMask` of its own (`thread_wp_fork`).
+- A new thread gets a name and a `Mask` at `.Top` of its own
+  (`thread_wp_fork`).
 
 | The library | The lemma | File |
 |---|---|---|
-| `Mask(thread, bound)`, `RootMask(thread)`, `Above(thread, bound)` | `Mask th b`, `RootMask th`, `Above th b` | `std/invariant.v` |
-| `take_mask`, `give_mask` | `take_mask`, `give_mask` | `std/invariant.v` |
+| `Bound`, `Below(level, bound)`, `Mask(thread, bound)` | `bound`, `Below l bd`, `Mask th bd` | `std/invariant.v` |
 | `Kind`, `Runs(kind, thread)`, `Owed(kind, Q)` | `kind`, `Runs kd th`, `Owed kd Q` | `std/moves.v` |
 | `Invariant(name, P, kind, level)`, `Stake(name, part)`, `Permanent(name)` | `Invariant n c kd l`, `Stake n q`, `Permanent n` | `std/moves.v` |
-| `Opened(name, kind, thread, bound)` | `Opened n kd th b` | `std/moves.v` |
+| `Opened(name, kind, thread, bound)` | `Opened n kd th bd` | `std/moves.v` |
 | `split_stake`, `join_stake` | `split_stake`, `join_stake` | `std/moves.v` |
 | `create`, `open`, `open_permanent`, `close`, `cancel`, `make_permanent` | the same names, each with the update `lend` | `std/moves.v` |
 | an invariant that any thread opens is closed before the step ends | `opened_not_lent` | `std/moves.v` |
 | the rule of the checker for an `Opened` of such an invariant: moves in a row, and one atomic instruction at most between them, in one step | `lend_bind`, `lend_instr`, `lend_tracked` | `std/moves.v` |
 | one token is not enough for the two families | `one_mask_twice` | `std/moves.v` |
-| an invariant that is open is not beside the `RootMask` | `opened_not_root` | `std/invariant.v` |
+| an invariant that is open is not beside the `Mask` at `.Top` | `opened_not_top` | `std/invariant.v` |
 | a rule of the machine, for the holder of the `Mask` | `instr_mask`, `thread_wp_mask` | `std/invariant.v` |
 | `releases_in` | `released_view`, `running_released_view` | `std/invariant.v`, `invariants/thread.v` |
-| `fork`, with a `RootMask` for the new thread | `thread_wp_fork` | `std/invariant.v` |
+| `fork`, with a `Mask` at `.Top` for the new thread | `thread_wp_fork` | `std/invariant.v` |
 | `Pending`, `Released`, `Acquires`, `Releases`, and their moves | `pending_tuple_thread`, `released_tuple_thread`, `acquires_join_thread`, `releases_join_thread`, `released_none_thread`, `released_objective_thread`, `releases_in_thread` | `std/atomic.v` |
 | `fence`, at each order | `fence_relaxed_thread`, `fence_acquire_thread`, `fence_release_thread`, `fence_acquire_release_thread`, `fence_sequential_thread` | `std/atomic.v` |
 | `load`, `store` | `load_thread`, `store_thread` | `std/atomic.v` |
 | `compare_exchange` | `compare_exchange_thread` | `std/atomic.v` |
 | `rmw` | `rmw_thread` | `std/atomic.v` |
 | `open`, an instruction and `close`, in one step | `load_open_thread` | `std/atomic.v` |
-| one atomic instruction while open, tracked moves, sequencing | `thread_wp_atomic`, `thread_wp_tracked`, `thread_wp_tracked_post`, `thread_wp_instr`, `thread_wp_bind`, `thread_wp_pure_step`, `thread_wp_value`, `thread_wp_wand` | `invariants/thread.v` |
+| one atomic instruction while open, tracked moves, sequencing | `thread_wp_atomic`, `thread_wp_atomic_closed`, `thread_wp_tracked`, `thread_wp_tracked_closed`, `thread_wp_tracked_post`, `thread_wp_instr`, `thread_wp_bind`, `thread_wp_pure_step`, `thread_wp_value`, `thread_wp_wand` | `invariants/thread.v` |
 | the two weakest preconditions | `thread_wp_run`, `thread_wp_vlwp` | `invariants/thread.v` |
 
 `Print Assumptions` says "Closed under the global context" of each.
@@ -2477,29 +2477,27 @@ So holding the `Mask` of a thread is running as that thread:
 **Soundness.** `soundness_threads`, in `std/invariant.v`, is
 `soundness_invariants` with the thread named: the premise is a proof of
 the program for every name `first` of the first thread, whose key is 0,
-from the `Heap` and `RootMask first`.
+from the `Heap` and `Mask first BTop`.
 
-**`take_mask` and `give_mask`.** `take_mask` cuts the `RootMask` at a
-bound: the `Mask` of that bound, and the `Above`, which is the rest.
-`give_mask` takes both at one bound. The two are entailments, so the pair
-is sound. What makes it sound is that the `Above` records the bound.
-
-A `give_mask` with no `Above`, which takes a `Mask` of any bound, is
-false. Take a `Mask` of bound 2, and open an invariant of the thread of
-level 1: the `Mask` is now at 1, and the `Opened` holds the rest. Give
-that `Mask` back for the `RootMask`. Take a `Mask` of bound 2 again, and
-open the same invariant a second time: its content is held twice.
-`give_mask_unrecorded_false` is that argument in the model, up to the
-`RootMask` held beside an invariant that is open, which is `False` here
-(`opened_not_root`).
+**The mask at the top.** `Mask th BTop` is what a thread holds with every
+invariant of its family closed, as the mask ⊤ is in Iris; no move makes
+one or ends one. `open` from `.Top` cuts the mask of the thread at the
+next level above the invariant (`mask_at_below`), opens it there, and its
+`Opened` keeps the way back to the whole family. So `close` gives back
+`Mask th BTop`, and nothing gives it back while the invariant is open:
+an invariant of the thread that is open is not beside the `Mask` at
+`.Top` (`opened_not_top`). That is what a root mask with a recorded bound
+was for, and the `Opened` records it already.
 
 **The update of a move on an invariant.** An invariant of the kind
 `.Atomic` or `.Sequential` is in the family `Shared`, whose mask is beside
-the state of the machine between two steps: a step lends it at a bound and
-takes it back at that bound (`thread_wp_atomic`, `thread_wp_tracked`). A
+the state of the machine between two steps, whole: a step lends it whole
+or at a bound and takes it back as it lent it
+(`thread_wp_atomic_closed`, `thread_wp_atomic`, `thread_wp_tracked`). A
 tracked move is an update, and the update of a move on an invariant is
-`lend kd b b' P`: it holds the lent mask at the bound `b` and gives it back
-at `b'`. That is how the update `|={E1,E2}=>` of Iris holds the
+`lend kd bd bd' P`: it holds the lent mask at the bound `bd` and gives it
+back at `bd'`; at `BTop` the lent mask is the whole family, `closed
+Shared` (`shared_at`). That is how the update `|={E1,E2}=>` of Iris holds the
 invariants of Iris, at the mask `E1`, and gives them back at `E2`. The
 bounds are those of the `Mask` the move takes and gives. `open` lowers the
 lent mask with the `Mask` to the level of the invariant. `close` raises
@@ -2518,8 +2516,8 @@ lowers and that the end of the step accepts at any bound gives a content
 twice (`one_mask_twice`). `opened_not_lent` says that the lent mask at the
 bound of an `Opened` is not held beside it, so the step cannot end while
 the invariant is open. `lend_instr` is the rule of the checker in the
-words of the moves: moves that lend the mask from the bound `b`, one
-atomic instruction, and moves that give it back at `b`, are one step of
+words of the moves: moves that lend the mask from the bound `bd`, one
+atomic instruction, and moves that give it back at `bd`, are one step of
 the thread. `lend_tracked` is the same with no instruction, and
 `lend_bind` puts moves in a row. `load_open_thread` is the reading on one
 instruction.
@@ -2811,7 +2809,7 @@ are what `std/moves.v` stands on, over the two families of masks.
 | `cancel` | `cancel_atomic`, `cancel_local_masks` | `masks.v` |
 | `make_permanent` | `make_permanent` | `invariants/world.v` |
 | a `Stake` cut and joined by part | `stake_split` | `invariants/world.v` |
-| `take_mask`, `give_mask` | `take_mask`, `give_mask`; as one wand, `root_mask_mask` | `std/invariant.v`, `threads/local.v` |
+| a `Mask` at `.Top` cut at a bound, and given back | `root_mask_mask`, `mask_at_below` | `threads/local.v`, `std/moves.v` |
 | the `Mask` of `.Atomic` invariants, lent by a step | `masks_atomic`, `masks_tracked` | `masks.v` |
 | an `.Atomic` invariant is closed before the step ends | `opened_atomic_not_whole` | `masks.v` |
 | `spawn` | `spawn_spec` | `threads/spawn.v` |
@@ -2819,7 +2817,8 @@ are what `std/moves.v` stands on, over the two families of masks.
 | a `Thread` is joined once | `thread_once` | `threads/spawn.v` |
 
 **The masks.** In the library a thread holds one token,
-`Mask(thread, bound)`, taken from its `RootMask`. In the model the masks
+`Mask(thread, bound)`, at `.Top` while every invariant of the thread is
+closed. In the model the masks
 are of two families. The thread holds the mask of its own family. A step
 of the thread lends the mask of the family `Shared`, at any bound, and
 takes it back whole at that bound when the step ends.
@@ -2846,8 +2845,8 @@ it stands at a step of its thread: before an expression that still has a
 step to take, or with one atomic instruction.
 
 `window_client_safe`, in `window.v`, is the reading on a program. A thread
-makes an invariant of each kind with the `Mask` it took from its
-`RootMask`. It opens its `.Local` invariant, and while that one is open it
+makes an invariant of each kind with the mask it cut from its mask at
+the top. It opens its `.Local` invariant, and while that one is open it
 loads a shared counter at `.Relaxed`, with `open`, `load` and `close` on
 the `.Atomic` invariant of the counter in one step, and then stores in its
 own cell, with a store that is not atomic. The proof calls `cell_load` and
