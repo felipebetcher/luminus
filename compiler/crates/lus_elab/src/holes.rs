@@ -784,6 +784,12 @@ struct Scope {
     /// change while its goal is decided, so it is read once and each goal of
     /// arithmetic starts from a copy.
     atoms: RefCell<[Option<Rc<Read>>; 2]>,
+    /// The closure over every equality in scope, read under every binder
+    /// of the goal, for a goal of 3.2, kept as `atoms` is.
+    closure: RefCell<[Option<Rc<Read>>; 2]>,
+    /// The binders of the scope written as terms, by how many of them: the
+    /// binders a decided hole is closed over.
+    binders: RefCell<BTreeMap<Lvl, Rc<[Binder]>>>,
     /// The limits that are being written down for a closure that is kept.
     noting: RefCell<Option<Vec<String>>>,
     /// What closing a goal reads of the scope, by the depth it is closed at.
@@ -974,6 +980,8 @@ impl Scope {
             fixed: RefCell::new(None),
             mixed: Cell::new(false),
             atoms: RefCell::new([None, None]),
+            closure: RefCell::new([None, None]),
+            binders: RefCell::new(BTreeMap::new()),
             noting: RefCell::new(None),
             unfolded: RefCell::new(BTreeMap::new()),
             unexplained: Cell::new(false),
@@ -1085,7 +1093,9 @@ impl Decide<'_> {
         {
             ready.differ = scope.differ.clone();
             ready.atoms = scope.atoms.clone();
+            ready.closure = scope.closure.clone();
             ready.unfolded = scope.unfolded.clone();
+            ready.binders = scope.binders.clone();
         }
         made
     }
@@ -1399,6 +1409,8 @@ impl Decide<'_> {
             fixed: RefCell::new(None),
             mixed: Cell::new(false),
             atoms: RefCell::new([None, None]),
+            closure: RefCell::new([None, None]),
+            binders: RefCell::new(BTreeMap::new()),
             noting: RefCell::new(None),
             unfolded: RefCell::new(BTreeMap::new()),
             unexplained: Cell::new(false),
@@ -2037,7 +2049,7 @@ impl Decide<'_> {
         terms: Terms,
     ) -> Result<Option<Result<TermId, Box<HoleError>>>, CoreError> {
         let (ty, left, right) = goal;
-        let mut run = self.closure_of(cx, levels, scope, true, terms)?;
+        let mut run = self.kept_closure(cx, levels, scope, true, terms)?;
         let from = self.curried(cx, levels, scope, &mut run, left)?;
         let to = self.curried(cx, levels, scope, &mut run, right)?;
         let (Some(from), Some(to)) = (from, to) else {
@@ -2676,6 +2688,8 @@ impl Decide<'_> {
             fixed: RefCell::new(None),
             mixed: Cell::new(false),
             atoms: RefCell::new([None, None]),
+            closure: RefCell::new([None, None]),
+            binders: RefCell::new(BTreeMap::new()),
             noting: RefCell::new(None),
             unfolded: RefCell::new(BTreeMap::new()),
             unexplained: Cell::new(scope.unexplained.get()),
@@ -4036,12 +4050,26 @@ impl Decide<'_> {
         scope: &Scope,
         terms: Terms,
     ) -> Result<Run, CoreError> {
+        self.kept_closure(cx, levels, scope, false, terms)
+    }
+
+    /// The closure of [`Decide::closure_of`], read once for the scope and
+    /// copied for each goal: the facts of a scope do not change while its
+    /// goals are decided.
+    fn kept_closure(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        at_nat: bool,
+        terms: Terms,
+    ) -> Result<Run, CoreError> {
+        let slots = match at_nat {
+            true => &scope.closure,
+            false => &scope.atoms,
+        };
         let reading = usize::from(terms.is_folded());
-        let kept = scope
-            .atoms
-            .borrow()
-            .get(reading)
-            .and_then(|kept| kept.clone());
+        let kept = slots.borrow().get(reading).and_then(|kept| kept.clone());
         if let Some(read) = kept {
             // The limits the reading met are limits of every goal that
             // starts from it.
@@ -4051,14 +4079,14 @@ impl Decide<'_> {
             return Ok(read.run.clone());
         }
         let outer = scope.noting.replace(Some(Vec::new()));
-        let made = self.closure_of(cx, levels, scope, false, terms);
+        let made = self.closure_of(cx, levels, scope, at_nat, terms);
         let notes = scope.noting.replace(outer).unwrap_or_default();
         let run = made?;
         let read = Rc::new(Read {
             run: run.clone(),
             notes,
         });
-        if let Some(slot) = scope.atoms.borrow_mut().get_mut(reading) {
+        if let Some(slot) = slots.borrow_mut().get_mut(reading) {
             *slot = Some(read);
         }
         Ok(run)
@@ -5796,7 +5824,20 @@ fn closed_goal(cx: &mut Cx, scope: &Scope, goal: &Value) -> Result<TermId, CoreE
 
 /// The first `count` binders of a scope, each with the type it has under the
 /// ones before it.
-fn scope_binders(cx: &mut Cx, scope: &Scope, count: Lvl) -> Result<Vec<Binder>, CoreError> {
+fn scope_binders(cx: &mut Cx, scope: &Scope, count: Lvl) -> Result<Rc<[Binder]>, CoreError> {
+    if let Some(kept) = scope.binders.borrow().get(&count) {
+        return Ok(Rc::clone(kept));
+    }
+    let binders: Rc<[Binder]> = written_binders(cx, scope, count)?.into();
+    scope
+        .binders
+        .borrow_mut()
+        .insert(count, Rc::clone(&binders));
+    Ok(binders)
+}
+
+/// The first `count` binders of a scope written as terms.
+fn written_binders(cx: &mut Cx, scope: &Scope, count: Lvl) -> Result<Vec<Binder>, CoreError> {
     let mut binders: Vec<Binder> = Vec::with_capacity(count.0 as usize);
     // A type is written under the binders before its own, so a binder it
     // opens takes the number of a later local. What a branch said of that
@@ -7241,6 +7282,7 @@ impl Scope {
     /// reading reads more, not less (`lang.md` 3.1).
     fn read_again(&self) {
         *self.atoms.borrow_mut() = [None, None];
+        *self.closure.borrow_mut() = [None, None];
         *self.differ.borrow_mut() = None;
         *self.fixed.borrow_mut() = None;
     }
