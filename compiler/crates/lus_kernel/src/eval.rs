@@ -58,16 +58,20 @@ impl Depth {
     }
 }
 
-/// What `whnf` has computed, by term and environment identity, and the
-/// counters of the limits. It lives for the check of one global, but for the
-/// count of variables of closures, and is the only cache of the kernel: a
-/// cache of conversion could close a relation that is not transitive.
+/// What `whnf` and `eval` have computed, by term and environment identity,
+/// and the counters of the limits. It lives for the check of one global, but
+/// for the count of variables of closures, and keeps no answer of
+/// conversion: a cache of conversion could close a relation that is not
+/// transitive.
 #[derive(Debug, Default)]
 pub struct Cache {
     /// The weak head normal form of a term under an environment, keyed by
     /// the term and the address of the environment. The environment is kept
     /// with the value, so the address cannot be reused while the entry lives.
     whnf: BTreeMap<(u32, usize), (Env, Value)>,
+    /// The value of a call typing checked, under the environment it was
+    /// checked in, keyed and kept as `whnf` is.
+    evals: FxMap<(u32, usize), (Env, Value)>,
     /// How deep the kernel has recursed.
     depth: u32,
     /// How many steps the outermost `eval`, `whnf` or `conv` running has
@@ -128,6 +132,7 @@ impl Cache {
     /// hold (see `placeholders`).
     pub fn clear(&mut self) {
         self.whnf.clear();
+        self.evals.clear();
         self.depth = 0;
         self.steps = 0;
         self.busy = 0;
@@ -265,6 +270,32 @@ pub fn eval(kernel: &mut Kernel, env: &Env, term: TermId) -> Result<Value, Refus
     value
 }
 
+/// How many values of calls [`eval_kept`] keeps at most.
+const KEPT_CALLS: usize = 1024;
+
+/// [`eval`], with the value of a call kept for the check of this global.
+/// Typing takes the value of each argument it checked, and an argument that
+/// is a call holds calls it took the value of already: evaluation meets them
+/// again under the same environment, which gives the same value. A value
+/// that handed out variables of closures is not kept, since evaluated again
+/// it would hand out others (see `placeholders`).
+pub(crate) fn eval_kept(kernel: &mut Kernel, env: &Env, term: TermId) -> Result<Value, Refusal> {
+    let made = kernel.cache.placeholders;
+    let value = eval(kernel, env, term)?;
+    if kernel.cache.placeholders == made && matches!(kernel.store.term(term), Some(Term::App(..))) {
+        // The calls evaluated again are those inside the argument checked
+        // last, so a short list keeps them, and is cheap to clear.
+        if kernel.cache.evals.len() >= KEPT_CALLS {
+            kernel.cache.evals.clear();
+        }
+        kernel
+            .cache
+            .evals
+            .insert((term.index(), env.address()), (env.clone(), value.clone()));
+    }
+    Ok(value)
+}
+
 /// What evaluation learned of a term of the store.
 #[derive(Clone, Debug)]
 pub(crate) struct TermFacts {
@@ -366,6 +397,13 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             },
         )),
         Term::App(fun, args) => {
+            let key = (term.index(), env.address());
+            if !kernel.cache.evals.is_empty()
+                && let Some((kept, value)) = kernel.cache.evals.get(&key)
+                && kept.same(env)
+            {
+                return Ok(value.clone());
+            }
             let fun = eval(kernel, env, fun)?;
             let mut values = Few::with_capacity(args.len() as usize);
             for &arg in store.terms(args) {

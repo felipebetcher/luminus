@@ -611,5 +611,5 @@ pub(crate) fn value_of(kernel: &mut Kernel, cx: &Context, term: TermId) -> Resul
         let at = kernel.store.origin(term).unwrap_or(Origin::CHECKER);
         return crate::eval::new_value(kernel, at);
     }
-    eval(kernel, cx.env(), term)
+    crate::eval::eval_kept(kernel, cx.env(), term)
 }
