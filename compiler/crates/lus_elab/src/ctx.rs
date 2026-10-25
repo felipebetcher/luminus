@@ -2715,30 +2715,33 @@ impl<'s> Ctx<'s> {
     ) -> Elab<TermId> {
         let arity = u32::try_from(abstraction.levels.len()).unwrap_or(u32::MAX);
         let mut binders = Vec::with_capacity(abstraction.levels.len());
-        for (at, local) in self
+        for (at, index) in self
             .binders_at(&abstraction.levels)?
             .into_iter()
             .enumerate()
         {
             let place = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
+            let local = self.locals.get(index).ok_or(CoreError::BadId)?;
+            let (pushed, name, mark) = (local.pushed, local.name, local.mark);
             // Every unknown made in a scope stands under the binders of
             // that scope, so the type of each is written once.
             let now = (self.cx.metas().changes(), self.cx.store().rewrites());
-            let ty = match self.binder_types.get(&local.pushed) {
+            let ty = match self.binder_types.get(&pushed) {
                 Some((known, ty, open)) if *known == at && open.is_none_or(|was| was == now) => *ty,
                 _ => {
-                    let ty = self.rename(&local.ty, abstraction, place)?;
+                    let ty = local.ty.clone();
+                    let ty = self.rename(&ty, abstraction, place)?;
                     // A type that holds an unknown is written again once
                     // the unknown is solved.
                     let open = lus_core::zonk::has_unsolved_meta(&self.cx, ty).map(|_| now);
-                    self.binder_types.insert(local.pushed, (at, ty, open));
+                    self.binder_types.insert(pushed, (at, ty, open));
                     ty
                 }
             };
             // The marks of the context ride along for printing. Resource checking reads
             // the term a meta was solved with, never this type.
-            let written = Written::from_mark(local.mark.unwrap_or(Mark::Many));
-            binders.push(Binder::new(local.name, ty, written, false));
+            let written = Written::from_mark(mark.unwrap_or(Mark::Many));
+            binders.push(Binder::new(name, ty, written, false));
         }
         let result = self.rename(ty, abstraction, Lvl(arity))?;
         if binders.is_empty() {
@@ -3551,17 +3554,21 @@ impl<'s> Ctx<'s> {
         Abstraction { levels, env }
     }
 
-    /// The locals that bind these levels, in their order. The levels ascend,
-    /// as the binders of the scope do, so one walk of the scope finds them
-    /// all, however many there are.
-    fn binders_at(&self, levels: &[Lvl]) -> Elab<Vec<Local>> {
+    /// The locals that bind these levels, in their order, as their places
+    /// in the scope. The levels ascend, as the binders of the scope do, so
+    /// one walk of the scope finds them all, however many there are.
+    fn binders_at(&self, levels: &[Lvl]) -> Elab<Vec<usize>> {
         let mut found = Vec::with_capacity(levels.len());
-        let mut binders = self.locals.iter().filter(|local| local.kind.binds());
+        let mut binders = self
+            .locals
+            .iter()
+            .enumerate()
+            .filter(|(_, local)| local.kind.binds());
         for level in levels {
-            let Some(local) = binders.find(|local| local.level == *level) else {
+            let Some((at, _)) = binders.find(|(_, local)| local.level == *level) else {
                 return Err(ElabError::Core(CoreError::BadId));
             };
-            found.push(local.clone());
+            found.push(at);
         }
         Ok(found)
     }
