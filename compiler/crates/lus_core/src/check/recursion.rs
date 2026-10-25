@@ -762,7 +762,62 @@ impl<'a> Walk<'a> {
         for level in 0..self.scope {
             self.push_binder(Lvl(level));
         }
+        if !self.finds_in(vec![(self.root, self.scope)], 0)? {
+            return Ok(());
+        }
         self.term(self.root, Tail::Yes, 0)
+    }
+
+    /// Whether the walk has anything to find in these terms, each with the
+    /// number of binders it stands under, read from the depth the walk
+    /// stands at: a name of the group, or a `Fix` it gathers. Every error of the pass and every call it records is at a
+    /// name of the group, and the scope and what a branch teaches are read
+    /// only to rank the arguments of those calls and to give a gathered
+    /// `Fix` the scope it stands in (`lang.md` 2.8). So a part that holds
+    /// neither is not walked, and no branch in it is replayed. A term nested
+    /// deeper than the walk goes is refused here as the walk refuses it.
+    fn finds_in(&self, roots: Vec<(TermId, u32)>, from: u32) -> Result<bool, CoreError> {
+        let mut todo: Vec<(TermId, u32, u32)> = roots
+            .into_iter()
+            .map(|(term, depth)| (term, depth, from))
+            .collect();
+        while let Some((term, depth, nested)) = todo.pop() {
+            if nested >= MAX_DEPTH {
+                return Err(CoreError::TooDeep);
+            }
+            let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
+            let found = match node {
+                Term::Var(ix) => {
+                    self.self_level.is_some() && Lvl::of_index(Lvl(depth), ix) == self.self_level
+                }
+                Term::Global(global) => self.group.globals.contains(&global),
+                Term::Fix(_) => self.gather,
+                _ => false,
+            };
+            if found {
+                return Ok(true);
+            }
+            let inner = nested.saturating_add(1);
+            for child in children(self.cx.store(), self.cx.signature(), node)? {
+                todo.push((child.term, depth.saturating_add(child.binders), inner));
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether the walk has anything to find in one branch: in the types of
+    /// its hypotheses or in its body, under its fields and hypotheses.
+    fn finds_in_branch(&self, branch: &BranchData, from: u32) -> Result<bool, CoreError> {
+        let store = self.cx.store();
+        let fields = branch_fields(store, self.cx.signature(), branch)?;
+        let base = count(self.ranks.len()).saturating_add(fields);
+        let hypotheses = store.telescope(branch.hypotheses).ok_or(CoreError::BadId)?;
+        let mut roots: Vec<(TermId, u32)> = (0u32..)
+            .zip(hypotheses)
+            .map(|(at, binder)| (binder.ty, base.saturating_add(at)))
+            .collect();
+        roots.push((branch.body, base.saturating_add(count(hypotheses.len()))));
+        self.finds_in(roots, from)
     }
 
     // ---- the scope ---------------------------------------------------------
@@ -1231,6 +1286,9 @@ impl<'a> Walk<'a> {
         // (`lang.md` 2.6 and 2.8).
         let field = self.classify(data.scrutinee, depth)?.taken_apart();
         for branch in self.cx.store().branches(data.branches).to_vec() {
+            if !self.finds_in_branch(&branch, depth)? {
+                continue;
+            }
             let outside = self.enter(&data, &branch, field, depth)?;
             self.term(branch.body, tail, depth)?;
             self.leave(outside);
