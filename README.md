@@ -96,4 +96,5 @@ target/debug/lus build --root std=../std -o hello ../examples/hello.lus
 [cargo-nextest](https://nexte.st), and runs the tests in the profile
 `checked`: `cargo nextest run --workspace --cargo-profile checked` runs
 them alone. `LUS_BLESS=1` in the environment writes the snapshot files
-again.
+again. `compiler/bench.sh` measures a check of the library: instructions,
+time and the counts of the work, against a saved baseline.

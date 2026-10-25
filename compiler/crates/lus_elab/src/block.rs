@@ -837,6 +837,7 @@ fn match_walk(
     expected: &Value,
     probes: bool,
 ) -> Elab<Walked> {
+    ctx.counts_mut().walks += 1;
     let checkpoint = ctx.checkpoint();
     let marks = ctx.changes_mark();
     let depth = ctx.depth();
@@ -867,6 +868,7 @@ fn match_walk(
         && let Ok(carried) = &carried
         && carried.is_empty()
     {
+        ctx.counts_mut().walks_kept += 1;
         return Ok(Walked {
             carried: Vec::new(),
             found: None,

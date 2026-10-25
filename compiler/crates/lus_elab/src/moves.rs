@@ -501,6 +501,7 @@ pub fn retried(ctx: &mut Ctx, expected: &Value, body: Rest<'_>) -> Elab<TermId> 
 /// A statement with no type to go by, the value of a definition at the top
 /// level, holds no token and writes no move.
 pub fn statement(ctx: &mut Ctx, expected: Option<&Value>, body: Rest<'_>) -> Elab<TermId> {
+    ctx.counts_mut().statements += 1;
     let Some(expected) = expected else {
         return retried_at(ctx, None, body, 0, Retries::Statement);
     };
@@ -652,6 +653,7 @@ fn moved(
     body: Rest<'_>,
     (moves, retries): (u32, Retries),
 ) -> Elab<TermId> {
+    ctx.counts_mut().moves += 1;
     // A token taken apart or a content forgotten is written as a pattern
     // binding or a call is, and the statement is elaborated again under
     // it as it stands.

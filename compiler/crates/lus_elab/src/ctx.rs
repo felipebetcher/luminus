@@ -275,6 +275,32 @@ pub enum InFront {
     Made(TermId, Value),
 }
 
+/// How much of each kind of work a run did: counts, so that one program
+/// gives one answer on every machine, and a change to the checker is read
+/// as fewer of something.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Counts {
+    /// Statements elaborated, each time one is.
+    pub statements: u64,
+    /// Moves written in front of a statement (`lang.md` 4.6).
+    pub moves: u64,
+    /// Walks of a `match` in front of its statement (`lang.md` 2.7).
+    pub walks: u64,
+    /// Of those, the ones kept as the elaboration of the `match`.
+    pub walks_kept: u64,
+    /// Requests for a token asked of the tokens in scope (`lang.md` 4.6).
+    pub requests: u64,
+    /// Candidates a request was compared with.
+    pub candidates: u64,
+    /// Goals asked where a statement stands (`lang.md` 3.1).
+    pub asks: u64,
+    /// Of those, the ones answered from an earlier ask of the same goal in
+    /// the same scope.
+    pub asks_remembered: u64,
+    /// Scopes read for a hole or a goal: the hypotheses gathered.
+    pub sites: u64,
+}
+
 /// One name in scope.
 #[derive(Clone, Debug)]
 pub struct Local {
@@ -793,6 +819,8 @@ pub struct Ctx<'s> {
     /// with the store. The index finds an entry by its key.
     asked_memo: Vec<(String, Asked)>,
     asked_memo_index: BTreeMap<String, usize>,
+    /// How much of each kind of work the run did so far.
+    counts: Counts,
     /// How many locals came into scope in the run.
     pushes: u64,
     /// The type of a local as a binder of a metavariable, by the number of
@@ -1023,6 +1051,7 @@ impl<'s> Ctx<'s> {
             most_work: Cell::new(0),
             asked_memo: Vec::new(),
             asked_memo_index: BTreeMap::new(),
+            counts: Counts::default(),
             pushes: 0,
             binder_types: BTreeMap::new(),
             casts: Vec::new(),
@@ -2805,6 +2834,7 @@ impl<'s> Ctx<'s> {
         decides: bool,
         goal: Option<&Value>,
     ) -> HoleSite {
+        self.counts.sites += 1;
         let mut site = HoleSite {
             meta: None,
             origin,
@@ -2864,9 +2894,11 @@ impl<'s> Ctx<'s> {
             origin,
             goal
         );
+        self.counts.asks += 1;
         if let Some(at) = self.asked_memo_index.get(&key)
             && let Some((_, found)) = self.asked_memo.get(*at)
         {
+            self.counts.asks_remembered += 1;
             return Ok(found.clone());
         }
         loop {
@@ -4115,6 +4147,16 @@ impl<'s> Ctx<'s> {
     /// one program gives one count.
     pub fn most_work(&self) -> u64 {
         self.most_work.get()
+    }
+
+    /// How much of each kind of work the run did so far.
+    pub fn counts(&self) -> Counts {
+        self.counts
+    }
+
+    /// The counts, to add to.
+    pub(crate) fn counts_mut(&mut self) -> &mut Counts {
+        &mut self.counts
     }
 
     /// Stops counting: what runs between two definitions is the compiler's

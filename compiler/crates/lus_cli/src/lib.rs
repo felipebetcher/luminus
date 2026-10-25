@@ -314,6 +314,7 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
     clock.lap("output");
     if check.timings {
         clock.write(err);
+        write_counts(err, run.ctx());
     }
     // What the command makes goes to standard output, and that is what was
     // not checked as much as the errors. Only the count is left on standard
@@ -329,6 +330,29 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
         }
     }
     status(!session.input_errors().is_empty(), diags.len())
+}
+
+/// One line for each count of the work of the elaborator, and for the
+/// unfoldings of the evaluator: counts, so that one program gives one
+/// answer on every machine, and a change to the checker is read as fewer
+/// of something.
+fn write_counts(err: &mut dyn Write, ctx: &lus_elab::ctx::Ctx) {
+    let counts = ctx.counts();
+    let lines = [
+        ("statements", counts.statements),
+        ("moves", counts.moves),
+        ("match walks", counts.walks),
+        ("match walks kept", counts.walks_kept),
+        ("token requests", counts.requests),
+        ("candidates compared", counts.candidates),
+        ("goals asked", counts.asks),
+        ("goals remembered", counts.asks_remembered),
+        ("scopes read", counts.sites),
+        ("unfoldings", ctx.cx().forces()),
+    ];
+    for (name, count) in lines {
+        let _ = writeln!(err, "count {name}: {count}");
+    }
 }
 
 /// The time each phase of a run took, in the order they ran.

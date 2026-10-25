@@ -541,7 +541,7 @@ fn check_on_files_that_read_prints_nothing_and_returns_zero() {
 }
 
 #[test]
-fn timings_prints_the_time_of_each_phase_to_standard_error() {
+fn timings_prints_the_time_of_each_phase_and_the_counts_to_standard_error() {
     let dir = scratch("timings");
     write_lib(&dir);
     write(&dir.join("a.lus"), CHECKS.as_bytes());
@@ -550,12 +550,14 @@ fn timings_prints_the_time_of_each_phase_to_standard_error() {
     assert_eq!(status, 0, "{err}");
     // What the command makes is the same with or without the times.
     assert!(out.is_empty(), "{out}");
-    let phases: Vec<&str> = err
-        .lines()
-        .filter_map(|line| line.strip_prefix("time "))
-        .filter_map(|rest| rest.split_once(':'))
-        .map(|(phase, _)| phase)
-        .collect();
+    let named = |prefix: &str| -> Vec<&str> {
+        err.lines()
+            .filter_map(|line| line.strip_prefix(prefix))
+            .filter_map(|rest| rest.split_once(':'))
+            .map(|(name, _)| name)
+            .collect()
+    };
+    let phases = named("time ");
     assert_eq!(
         phases,
         [
@@ -568,7 +570,29 @@ fn timings_prints_the_time_of_each_phase_to_standard_error() {
         ],
         "{err}"
     );
-    assert_eq!(err.lines().count(), phases.len(), "{err}");
+    // The counts come after the times, and each is a number.
+    let counts = named("count ");
+    assert_eq!(
+        counts,
+        [
+            "statements",
+            "moves",
+            "match walks",
+            "match walks kept",
+            "token requests",
+            "candidates compared",
+            "goals asked",
+            "goals remembered",
+            "scopes read",
+            "unfoldings"
+        ],
+        "{err}"
+    );
+    for line in err.lines().filter_map(|line| line.strip_prefix("count ")) {
+        let (_, count) = line.split_once(": ").unwrap_or_default();
+        assert!(count.parse::<u64>().is_ok(), "{line}");
+    }
+    assert_eq!(err.lines().count(), phases.len() + counts.len(), "{err}");
 }
 
 #[test]

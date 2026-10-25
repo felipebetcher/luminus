@@ -501,6 +501,7 @@ fn at_or_below(ctx: &mut Ctx, lower: &Value, upper: &Value) -> Elab<bool> {
 /// Asks one request of the tokens in scope. `rivals` are the other
 /// requests of its call that take a share of the token it asks.
 fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: Rivals) -> Elab<Asked> {
+    ctx.counts_mut().requests += 1;
     // A request at a step below another of its call waits for it: the one
     // above takes its share of the token first, and this one is cut from
     // what is left (`lang.md` 4.6). Where its statement ends it is asked
@@ -1956,6 +1957,7 @@ fn answers(
     last: bool,
     fit: &mut Fit,
 ) -> Elab<Answer> {
+    ctx.counts_mut().candidates += 1;
     let held = ctx.force(held)?;
     match (asked, &held) {
         (Value::TypeCon(one, left), Value::TypeCon(other, right)) => {

@@ -777,7 +777,7 @@ these ten lines on standard error and ends with status 2; there is no
 |---|---|---|
 | `--root NAME=DIR` | all but `dump tokens`, `dump ast` | A root: `NAME` is the head of every path into `DIR`. `NAME` is an identifier. A root that is no directory, or that has the name or the directory of an earlier one, is LUS1013 and status 2 |
 | `--format text\|json` | `check` | Text is the head line, the source line and the carets. JSON is one object on each line |
-| `--timings` | `check`, `build` | The time of each phase, on standard error |
+| `--timings` | `check`, `build` | The time of each phase, on standard error. For `check`, also one count for each kind of work of the checker: statements elaborated, moves, walks of a `match`, token requests and the candidates compared, goals asked and the ones remembered, scopes read, unfoldings. A count is the same on every machine, so a change to the checker is read off the counts, and the time says what they cost |
 | `--target` | `build` | The machine to build for. The default is this one when it is one of the two, else `arm64-apple` |
 | `--no-attributes` | `build` | No fact a proof gave reaches LLVM |
 | `--emit-ir` | `build` | Keeps the LLVM IR as `OUT.ll` |
@@ -1144,6 +1144,15 @@ and a write through an index, `List` for a list or array literal, and
 `cargo clippy --workspace --all-targets -- -D warnings`,
 `cargo nextest run --workspace --cargo-profile checked` and
 `cargo test --workspace --doc --profile checked`.
+
+`compiler/bench.sh` measures `lus check` of `std/` and `examples/` in the
+release profile: the instructions the run retires, read from
+`/usr/bin/time -l`, its time, and the counts of `--timings`. `bench.sh save`
+keeps a measurement as the baseline, in `compiler/target/bench/`, and
+`bench.sh` compares the next one with it, line by line. The instructions
+vary by a few tenths of a percent between runs of one binary, where the
+time varies by several percent, so a change is read off the instructions
+and the counts, and the time is what they cost.
 
 The tests run in the profile `checked` of `compiler/Cargo.toml`: level 2 of
 the optimizer, with the debug assertions, the overflow checks and the
