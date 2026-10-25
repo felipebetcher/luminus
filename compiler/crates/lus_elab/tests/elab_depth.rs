@@ -32,7 +32,8 @@ const TRADE: &str =
 const INVARIANT: &str = "(Trade) = std.trade;\n\
      pub extern ThreadId: 0 Type;\n\
      pub extern Token: tracked Type;\n\
-     pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
+     pub Bound = 0 type { pub Top, pub At(level: Nat) };\n\
+     pub extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
      pub extern Invariant: function (P: tracked Type, level: Nat) -> 0 Type;\n\
      pub extern Wrap: function (P: tracked Type) -> tracked Type;\n\
      pub Both = tracked type (t: ThreadId) {\n\
@@ -46,7 +47,7 @@ const INVARIANT: &str = "(Trade) = std.trade;\n\
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Nat, Le, Lt, depth) = std.prelude;\n\
      (u64) = std.machine;\n\
-     (ThreadId, Token, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;\n";
+     (ThreadId, Token, Bound, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;\n";
 
 /// The codes of the errors of one file over the library, and their text.
 fn run(text: &str) -> (Vec<String>, String) {
@@ -106,16 +107,16 @@ fn a_level_above_every_bound_is_decided() {
         "none = tracked function (held: Token) -> (held: Token) {\n\
          \x20   keep(level = 1, held = held)\n\
          };\n\
-         mask = tracked function (t: ThreadId, held: Mask(t, 2)) -> (held: Mask(t, 2)) {\n\
+         mask = tracked function (t: ThreadId, held: Mask(t, .At(2))) -> (held: Mask(t, .At(2))) {\n\
          \x20   keep(level = 3, held = held)\n\
          };\n\
-         former = tracked function (t: ThreadId, held: Wrap(Mask(t, 2))) -> (held: Wrap(Mask(t, 2))) {\n\
+         former = tracked function (t: ThreadId, held: Wrap(Mask(t, .At(2)))) -> (held: Wrap(Mask(t, .At(2)))) {\n\
          \x20   keep(level = 3, held = held)\n\
          };\n\
          fields = tracked function (t: ThreadId, held: Both(t)) -> (held: Both(t)) {\n\
          \x20   keep(level = 3, held = held)\n\
          };\n\
-         bound = tracked function (t: ThreadId, n: Nat, held: Mask(t, n)) -> (held: Mask(t, n)) {\n\
+         bound = tracked function (t: ThreadId, n: Nat, held: Mask(t, .At(n))) -> (held: Mask(t, .At(n))) {\n\
          \x20   keep(level = .Succ(n), held = held)\n\
          };\n",
     );
@@ -154,8 +155,8 @@ fn a_level_of_zero_fails_the_hole() {
 #[test]
 fn the_fact_of_an_invariant_reaches_nothing() {
     passes(
-        "fact = tracked function (t: ThreadId, held: Invariant(Mask(t, 9), 9))\n\
-         \x20   -> (held: Invariant(Mask(t, 9), 9)) {\n\
+        "fact = tracked function (t: ThreadId, held: Invariant(Mask(t, .At(9)), 9))\n\
+         \x20   -> (held: Invariant(Mask(t, .At(9)), 9)) {\n\
          \x20   keep(level = 1, held = held)\n\
          };\n",
     );
@@ -196,16 +197,36 @@ fn a_type_variable_is_an_atom() {
 fn a_family_is_decided_under_its_parameter() {
     passes(
         "family = tracked function (t: ThreadId, token: Token) -> (token: Token) {\n\
-         \x20   make(P = function (n) { Mask(t, 2) }, level = 3, token = token)\n\
+         \x20   make(P = function (n) { Mask(t, .At(2)) }, level = 3, token = token)\n\
          };\n",
     );
     let text = fails(
         "LUS3006",
         "family = tracked function (t: ThreadId, token: Token) -> (token: Token) {\n\
-         \x20   make(P = function (n) { Mask(t, n) }, level = 3, token = token)\n\
+         \x20   make(P = function (n) { Mask(t, .At(n)) }, level = 3, token = token)\n\
          };\n",
     );
-    assert!(text.contains("reaches: invariant.Mask(t, n)"), "{text}");
+    assert!(text.contains("reaches: invariant.Mask(t, At(n))"), "{text}");
+}
+
+/// A `Mask` at `.Top` is above every level, and so is one whose bound is
+/// not computed: each reaches `depth` of itself, and no level is decided
+/// above it (`lang.md` 3.6).
+#[test]
+fn a_mask_at_the_top_is_below_no_level() {
+    let text = fails(
+        "LUS3006",
+        "top = tracked function (t: ThreadId, held: (m: Mask(t, .Top))) -> (held: (m: Mask(t, .Top))) {\n\
+         \x20   keep(level = 9, held = held)\n\
+         };\n",
+    );
+    assert!(text.contains("reaches: invariant.Mask(t, Top)"), "{text}");
+    fails(
+        "LUS3006",
+        "any = tracked function (t: ThreadId, b: Bound, held: (m: Mask(t, b))) -> (held: (m: Mask(t, b))) {\n\
+         \x20   keep(level = 9, held = held)\n\
+         };\n",
+    );
 }
 
 /// Four `type`s that hold themselves: at the same parameters, at other
@@ -318,26 +339,26 @@ fn a_bound_that_a_field_gives_is_below_no_level() {
 #[test]
 fn depth_is_computed_in_any_goal_of_arithmetic() {
     passes(
-        "one = function (t: ThreadId) -> Le(3, depth(Mask(t, 3))) { _ };\n\
+        "one = function (t: ThreadId) -> Le(3, depth(Mask(t, .At(3)))) { _ };\n\
          none = function () -> Le(depth(Token), 0) { _ };\n\
-         most = function (t: ThreadId) -> Le(depth((a: Mask(t, 2), b: Mask(t, 5))), 5) { _ };\n\
-         least = function (t: ThreadId) -> Le(5, depth((a: Mask(t, 2), b: Mask(t, 5)))) { _ };\n\
+         most = function (t: ThreadId) -> Le(depth((a: Mask(t, .At(2)), b: Mask(t, .At(5)))), 5) { _ };\n\
+         least = function (t: ThreadId) -> Le(5, depth((a: Mask(t, .At(2)), b: Mask(t, .At(5))))) { _ };\n\
          either = function (t: ThreadId, k: Nat, m: Nat)\n\
-         \x20   -> Le(k, depth((a: Mask(t, k), b: Mask(t, m)))) { _ };\n\
+         \x20   -> Le(k, depth((a: Mask(t, .At(k)), b: Mask(t, .At(m))))) { _ };\n\
          below = function (t: ThreadId, k: Nat, m: Nat, small: Le(k, 4), smaller: Le(m, 4))\n\
-         \x20   -> Le(depth((a: Mask(t, k), b: Mask(t, m))), 4) { _ };\n",
+         \x20   -> Le(depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))), 4) { _ };\n",
     );
 }
 
 /// The larger of two bounds is no more than what the hypotheses say of
-/// each: with nothing said of `m`, `depth` of a pair that holds `Mask(t, m)`
+/// each: with nothing said of `m`, `depth` of a pair that holds `Mask(t, .At(m))`
 /// is not below 4.
 #[test]
 fn the_depth_of_two_bounds_is_their_larger() {
     fails(
         "LUS3001",
         "open = function (t: ThreadId, k: Nat, m: Nat, small: Le(k, 4))\n\
-         \x20   -> Le(depth((a: Mask(t, k), b: Mask(t, m))), 4) { _ };\n",
+         \x20   -> Le(depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))), 4) { _ };\n",
     );
 }
 

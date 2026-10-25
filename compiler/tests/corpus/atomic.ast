@@ -23,6 +23,8 @@
     (field_pat
       (name ThreadId))
     (field_pat
+      (name Bound))
+    (field_pat
       (name Mask)))
   (path
     (name std)
@@ -1811,7 +1813,7 @@
             (name ThreadId)))
         (binder bound
           (type
-            (name Nat)))
+            (name Bound)))
         (binder did
           (type
             (call
@@ -1900,7 +1902,7 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (binder released
         (type
           (call
@@ -2341,7 +2343,7 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (binder pending
         (type
           (mark tracked
@@ -3293,7 +3295,7 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (binder before
         (type
           (name View)))
@@ -3444,7 +3446,7 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (binder before
         (type
           (name View)))
@@ -3882,7 +3884,7 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (binder before
         (type
           (name View)))
@@ -4162,7 +4164,7 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (binder before
         (type
           (name View)))
@@ -4563,7 +4565,7 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (binder before
         (type
           (name View)))
@@ -4675,7 +4677,7 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (binder before
         (type
           (name View)))
@@ -4832,7 +4834,7 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (binder before
         (type
           (name View)))
@@ -4975,7 +4977,7 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (binder before
         (type
           (name View)))

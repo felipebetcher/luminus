@@ -552,7 +552,8 @@ Section world.
 
   (** Every level of a family, with every invariant closed. Of the family
       [Shared] this is what holds between two steps of the machine. Of the
-      family of a thread it is [RootMask(thread)], which the thread holds. *)
+      family of a thread it is [Mask(thread, .Top)], which the thread
+      holds. *)
   Definition closed f : PROP := ∃ N, mask f N ∗ ⎡reg_rest f N⎤.
 
   Lemma reg_rest_levs f N k : ⎡reg_rest f N⎤ ⊢ levs f N k ∗ ⎡reg_rest f (N + k)⎤.

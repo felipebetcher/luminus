@@ -20,7 +20,7 @@ use fixture::{Fx, HERE, shift, unread};
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::arith::problem::Problem;
-use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId};
+use lus_core::ids::{Class, CtorId, GlobalId, Mark, Origin, TermId};
 use lus_core::library::{Found, Known};
 use lus_core::signature::GlobalKind;
 use lus_core::store::{Evidence, Refutation};
@@ -1690,12 +1690,13 @@ fn evidence_of_objective_proves_no_other_goal() {
 
 // ---- depth ----------------------------------------------------------------------------
 
-/// The fixture with `depth` of the prelude, `ThreadId` and `Mask`.
+/// The fixture with `depth` of the prelude, `ThreadId`, `Bound` and `Mask`.
 struct Masks {
     ar: Arith,
     depth: GlobalId,
     thread: GlobalId,
     mask: GlobalId,
+    at: CtorId,
 }
 
 fn masks() -> Masks {
@@ -1712,11 +1713,20 @@ fn masks() -> Masks {
     let thread = ar
         .fx
         .declare("ThreadId", fact, None, GlobalKind::Extern, true);
-    // Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;
+    // Bound = 0 type { Top, At(level: Nat) };
+    let bound_con = ar
+        .fx
+        .b
+        .declare_type_of("Bound", &[], &[], Some(Class::Zero));
+    ar.fx.b.declare_ctor(bound_con, "Top", &[], &[]);
+    let nat = ar.fx.nat_ty();
+    let level = ar.fx.erased("level", nat);
+    let at = ar.fx.b.declare_ctor(bound_con, "At", &[level], &[]);
+    // Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;
     let thread_ty = ar.fx.b.global(thread);
     let t = ar.fx.erased("thread", thread_ty);
-    let nat = ar.fx.nat_ty();
-    let bound = ar.fx.erased("bound", nat);
+    let bound_ty = ar.fx.b.type_con(bound_con);
+    let bound = ar.fx.erased("bound", bound_ty);
     let tracked = ar.fx.b.sort_of(SortClass::Tracked);
     let mask_ty = ar.fx.b.pi(&[t, bound], tracked);
     let mask = ar
@@ -1725,24 +1735,29 @@ fn masks() -> Masks {
     let builtins = ar.fx.b.signature.builtins_mut();
     builtins.set(Known::PreludeDepth, Found::Global(depth));
     builtins.set(Known::InvariantMask, Found::Global(mask));
+    builtins.set(Known::InvariantBound, Found::Type(bound_con));
+    builtins.set(Known::InvariantBoundCtorAt, Found::Ctor(at));
     Masks {
         ar,
         depth,
         thread,
         mask,
+        at,
     }
 }
 
 impl Masks {
-    /// `Mask(t, bound)`, with `t` the variable of index `thread`.
+    /// `Mask(t, .At(bound))`, with `t` the variable of index `thread`.
     fn mask_of(&mut self, thread: u32, bound: u64) -> TermId {
         let t = self.ar.fx.var(thread);
         let bound = self.ar.fx.lit(bound);
+        let at = self.ar.fx.b.ctor(self.at);
+        let bound = self.ar.fx.b.app(at, &[bound]);
         self.ar.call(self.mask, &[t, bound])
     }
 
-    /// `(first: Mask(t, a), second: Mask(t, b))`, with `t` the variable of
-    /// index `thread` where the tuple type stands.
+    /// `(first: Mask(t, .At(a)), second: Mask(t, .At(b)))`, with `t` the
+    /// variable of index `thread` where the tuple type stands.
     fn pair(&mut self, thread: u32, a: u64, b: u64) -> TermId {
         let first = self.mask_of(thread, a);
         let first = self.ar.fx.many("first", first);
@@ -1764,7 +1779,7 @@ impl Masks {
     }
 
     /// `function (t: ThreadId, l: Nat, h: Lt(2, l)) ->
-    /// Lt(depth((first: Mask(t, a), second: Mask(t, b))), l)`.
+    /// Lt(depth((first: Mask(t, .At(a)), second: Mask(t, .At(b)))), l)`.
     fn below_a_level(&mut self, a: u64, b: u64) -> TermId {
         let thread = self.ar.fx.b.global(self.thread);
         let t = self.ar.fx.erased("t", thread);

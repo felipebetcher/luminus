@@ -397,7 +397,8 @@ fn the_kernel_checks_a_hole_on_depth() {
             "(Trade) = std.trade;\n\
              pub extern ThreadId: 0 Type;\n\
              pub extern Token: tracked Type;\n\
-             pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
+             pub Bound = 0 type { pub Top, pub At(level: Nat) };\n\
+             pub extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
              pub Both = tracked type (t: ThreadId) {\n\
              \x20   Both(token: Token, trade: Trade(Nat, Nat, 2)),\n\
              };\n\
@@ -439,7 +440,8 @@ fn the_kernel_checks_the_depth_of_a_type_that_holds_itself() {
             "invariant.lus",
             "(Trade) = std.trade;\n\
              pub extern ThreadId: 0 Type;\n\
-             pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
+             pub Bound = 0 type { pub Top, pub At(level: Nat) };\n\
+             pub extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
              pub Far = tracked type (t: ThreadId, n: Nat) {\n\
              \x20   Halt,\n\
              \x20   Step(m: Trade(Nat, Nat, n), other: Self(t, 9)),\n\
@@ -488,20 +490,21 @@ fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
              };\n\
              pub extern Token: tracked Type;\n\
              pub Held = tracked type { pub Held(token: Token) };\n\
-             pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
+             pub Bound = 0 type { pub Top, pub At(level: Nat) };\n\
+             pub extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
              pub extern Invariant: function (name: Name, kind: Kind, level: Nat) -> 0 Type;\n\
-             pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Nat)\n\
+             pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Bound)\n\
              \x20   -> tracked Type;\n\
              pub extern open: tracked function (\n\
-             \x20   name: Name, kind: Kind, level: Nat, thread: ThreadId, bound: Nat,\n\
+             \x20   name: Name, kind: Kind, level: Nat, thread: ThreadId, bound: Bound,\n\
              \x20   handle: Invariant(name, kind, level), mask: Mask(thread, bound),\n\
              ) -> (inside: Token, opened: Opened(name, kind, thread, bound),\n\
-             \x20     mask: Mask(thread, level));\n\
+             \x20     mask: Mask(thread, .At(level)));\n\
              pub extern close: tracked function (\n\
-             \x20   name: Name, kind: Kind, level: Nat, thread: ThreadId, bound: Nat,\n\
+             \x20   name: Name, kind: Kind, level: Nat, thread: ThreadId, bound: Bound,\n\
              \x20   handle: Invariant(name, kind, level),\n\
              \x20   opened: Opened(name, kind, thread, bound),\n\
-             \x20   inside: Token, mask: Mask(thread, level),\n\
+             \x20   inside: Token, mask: Mask(thread, .At(level)),\n\
              ) -> (mask: Mask(thread, bound));\n\
              pub extern step: tracked function (inside: Token) -> (inside: Token);\n\
              pub extern wrap: tracked function (inside: Token) -> (held: Held);\n",
@@ -522,14 +525,14 @@ fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
     ];
     let names = "(Nat, Eq) = std.prelude;\n\
          (u64, work) = std.machine;\n\
-         (ThreadId, Name, Token, Held, Mask, Invariant, Opened, open, close, step, wrap)\n\
+         (ThreadId, Name, Token, Held, Bound, Mask, Invariant, Opened, open, close, step, wrap)\n\
          \x20   = std.invariant;\n\
          (load, store) = std.atomic;\n\
          (Prophecy, resolve) = std.prophecy;\n";
     let read = |second: &str| {
         format!(
             "{names}\
-             read = function (cell: u64, name: Name, level: Nat, thread: ThreadId, bound: Nat,\n\
+             read = function (cell: u64, name: Name, level: Nat, thread: ThreadId, bound: Bound,\n\
              \x20   shared: Invariant(name, .Atomic, level), top: Mask(thread, bound),\n\
              \x20   same: Eq(cell, cell), prophecy: Prophecy)\n\
              \x20   -> (value: u64, told: Prophecy, mask: Mask(thread, bound)) {{\n\
@@ -571,33 +574,25 @@ const MASKS: [(&str, &str); 4] = [
         "(Nat) = std.prelude;\n\
          pub extern ThreadId: 0 Type;\n\
          pub extern first: ThreadId;\n\
-         pub extern RootMask: function (thread: ThreadId) -> tracked Type;\n\
-         pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
-         pub extern Above: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
-         pub extern take_mask: tracked function (thread: ThreadId, bound: Nat, root: RootMask(thread))\n\
-         \x20   -> (mask: Mask(thread, bound), above: Above(thread, bound));\n\
-         pub extern give_mask: tracked function (\n\
-         \x20   thread: ThreadId,\n\
-         \x20   bound: Nat,\n\
-         \x20   mask: Mask(thread, bound),\n\
-         \x20   above: Above(thread, bound),\n\
-         ) -> (root: RootMask(thread));\n",
+         pub Bound = 0 type { pub Top, pub At(level: Nat) };\n\
+         pub extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
+         pub extern pass: tracked function (thread: ThreadId, bound: Bound, mask: Mask(thread, bound))\n\
+         \x20   -> (mask);\n",
     ),
 ];
 
-/// The `RootMask` of the first thread is in scope in `main` from its first
-/// statement, and `main` may leave it (`lang.md` 4.2, 4.8): the one it was
-/// given, and the one `give_mask` gives back.
-fn the_kernel_lets_main_leave_the_root_mask_of_the_first_thread() {
+/// The `Mask` of the first thread at `.Top` is in scope in `main` from its
+/// first statement, and `main` may leave it (`lang.md` 4.2, 4.8): the one it
+/// was given, and the one a call gives back.
+fn the_kernel_lets_main_leave_the_mask_of_the_first_thread() {
     let names = "(Host) = std.effects;\n\
-         (take_mask, give_mask) = std.invariant;\n";
+         (pass) = std.invariant;\n";
     let untouched = format!("{names}main = function (host: Host) -> (host) {{\n}};\n");
     let codes = lus_testkit::with_big_stack(|| codes_of("root_left", &MASKS, &untouched));
     assert_eq!(codes, Vec::<String>::new());
     let given_back = format!(
         "{names}main = function (host: Host) -> (host) {{\n\
-         \x20   take_mask(bound = .Succ(.Zero));\n\
-         \x20   give_mask();\n\
+         \x20   pass();\n\
          }};\n"
     );
     let codes = lus_testkit::with_big_stack(|| codes_of("root_given_back", &MASKS, &given_back));
@@ -1729,8 +1724,8 @@ fn main() {
             the_kernel_admits_what_stands_while_an_atomic_invariant_is_open,
         ),
         support::plain(
-            "the_kernel_lets_main_leave_the_root_mask_of_the_first_thread",
-            the_kernel_lets_main_leave_the_root_mask_of_the_first_thread,
+            "the_kernel_lets_main_leave_the_mask_of_the_first_thread",
+            the_kernel_lets_main_leave_the_mask_of_the_first_thread,
         ),
         support::plain(
             "the_kernel_checks_three_hundred_holes_of_one_function",

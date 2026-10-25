@@ -211,7 +211,7 @@ pub enum Why {
     /// `.Sequential(cells)` invariant is held is not an instruction over a
     /// sequential cell at an address that `cells` lists (`lang.md` 4.8).
     Sequential,
-    /// The `RootMask` of the first thread is mentioned other than as the
+    /// The `Mask` of the first thread is mentioned other than as the
     /// value of the binding around the body of `main` (`lang.md` 4.2, 4.8).
     Root,
     /// A cell of static memory is not a declared address of what it holds,
@@ -227,8 +227,8 @@ pub enum Why {
     /// A declared type or former of class `*` or `1` is not one whose layout
     /// the backend's table gives (`lang.md` 2.2, section 5; LUS6009).
     Table,
-    /// A field of a `type` has a type that mentions a `Mask`, a `RootMask`,
-    /// an `Above` or an `Opened`: one is stored (`lang.md` 4.8, LUS4025).
+    /// A field of a `type` has a type that mentions a `Mask` or an
+    /// `Opened`: one is stored (`lang.md` 4.8, LUS4025).
     Stored,
     /// A lambda or a local function mentions a variable of the scope around
     /// it whose type is of class `0` or of a class not known, and is not
@@ -399,7 +399,7 @@ pub struct Kernel<'a> {
     /// made the terms knows its text.
     pub some_value: &'a dyn Fn(Name) -> bool,
     /// The globals that are `main`: one for each program among the globals,
-    /// and none for a library. `main` alone starts with the `RootMask` of the
+    /// and none for a library. `main` alone starts with the `Mask` of the
     /// first thread and the access to each cell of static memory (`lang.md`
     /// 4.2). The core carries a name as a number, and what made the terms
     /// knows which definition has that name.
@@ -512,7 +512,7 @@ impl<'a> Kernel<'a> {
 /// Each global goes through typing (with its `match`es, holes and joins, and
 /// the type former it is bound to, whose class is checked there), then
 /// positivity and ending, its entry in the table of actions, the mentions of
-/// the `RootMask` of the first thread, then the uses of
+/// the `Mask` of the first thread, then the uses of
 /// every binder by class and the rule of an atomic invariant, and stops at
 /// its first refusal. Typing runs over every global before the rest, since
 /// the rules of recursion of a cycle read what typing learned in the
@@ -528,7 +528,7 @@ impl<'a> Kernel<'a> {
 ///
 /// `mains` are the globals that are `main` (`lang.md` 4.2): the definition
 /// of that name in each program among `globals`, and none for a library.
-/// The `RootMask` of the first thread and the access to each cell of static
+/// The `Mask` of the first thread and the access to each cell of static
 /// memory are bound at the head of those globals and of no other, so a
 /// second function of the type of `main` that began with the same bindings
 /// is refused.
@@ -653,7 +653,7 @@ fn check_types(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
 }
 
 /// Positivity, recursion and ending, the table of actions, the mentions of
-/// the `RootMask` of the first thread, then marks, then
+/// the `Mask` of the first thread, then marks, then
 /// what stands while an atomic invariant is open, then the orders of the
 /// atomic instructions its calls reach, of one global that typing
 /// accepted. It stops at the first refusal.

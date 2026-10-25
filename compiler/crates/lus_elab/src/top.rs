@@ -1117,9 +1117,8 @@ pub(crate) fn marked_misfit(binder: &str, ty: &str, class: &str) -> String {
 const NEVER_STORED: &str =
     "a mask or an open invariant is a binder or a result of a function, and nothing else";
 
-/// LUS4025: a type that is kept mentions a `Mask`, a `RootMask`, an `Above`
-/// or an `Opened`, which are binders and results of functions and nothing
-/// else (`lang.md` 4.8). `scope` is the types and the names of the variables
+/// LUS4025: a type that is kept mentions a `Mask` or an `Opened`, which are
+/// binders and results of functions and nothing else (`lang.md` 4.8). `scope` is the types and the names of the variables
 /// `ty` stands under, and `kept` says where it is kept.
 pub fn never_stored(
     ctx: &mut Ctx,
@@ -1315,25 +1314,26 @@ fn zonked(ctx: &mut Ctx, term: TermId) -> Elab<TermId> {
     Ok(zonk(ctx.cx_mut(), depth, term)?)
 }
 
-/// Declares the `RootMask` of the first thread, `RootMask(invariant.first)`,
-/// once the library has declared both names. No name of a program reaches
-/// it: it is bound around the body of `main`, and nowhere else (`lang.md`
-/// 4.2 and 4.8). It is a token, so nothing of it is in the program.
-fn declare_first_root(ctx: &mut Ctx, root_mask: GlobalId) {
-    let Some(first) = ctx
-        .cx()
-        .signature()
-        .builtins()
-        .global(Known::InvariantFirst)
-    else {
+/// Declares the `Mask` of the first thread, `Mask(invariant.first, .Top)`,
+/// once the library has declared `first`, `Top` and `Mask`. No name of a
+/// program reaches it: it is bound around the body of `main`, and nowhere
+/// else (`lang.md` 4.2 and 4.8). It is a token, so nothing of it is in the
+/// program.
+fn declare_first_root(ctx: &mut Ctx, mask: GlobalId) {
+    let builtins = ctx.cx().signature().builtins();
+    let (Some(first), Some(top)) = (
+        builtins.global(Known::InvariantFirst),
+        builtins.ctor(Known::InvariantBoundCtorTop),
+    ) else {
         return;
     };
     let origin = Origin::CHECKER;
-    let former = ctx.add(Term::Global(root_mask), origin);
+    let former = ctx.add(Term::Global(mask), origin);
     let thread = ctx.add(Term::Global(first), origin);
-    let range = ctx.cx_mut().store_mut().add_terms(&[thread]);
+    let top = ctx.add(Term::Ctor(top), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&[thread, top]);
     let ty = ctx.add(Term::App(former, range), origin);
-    let name = ctx.made_name("RootMask(invariant.first)");
+    let name = ctx.made_name("Mask(invariant.first, .Top)");
     let global = ctx.declare_global(
         None,
         GlobalDecl {
@@ -1406,7 +1406,7 @@ pub fn note_known(ctx: &mut Ctx, known: Known, found: Found) -> bool {
     if let Some(answer) = known.objective() {
         ctx.cx_mut().signature_mut().set_objective(id, answer);
     }
-    if known == Known::InvariantRootMask {
+    if known == Known::InvariantMask {
         declare_first_root(ctx, id);
     }
     // A failure here leaves the proofs unset, and then the rules that need

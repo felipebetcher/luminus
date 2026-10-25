@@ -472,14 +472,14 @@ fn the_device_mentioned_in_a_type_is_refused() {
     assert_eq!(refused, vec![("Same".to_string(), Why::Device)]);
 }
 
-/// `main` binds the `RootMask` of the first thread and the `Device`s at
-/// its start in no order (`lang.md` 4.2): the `Device` bound first and the
-/// `RootMask` second is accepted as the other order is.
+/// `main` binds the `Mask` of the first thread and the `Device`s at its
+/// start in no order (`lang.md` 4.2): the `Device` bound first and the
+/// `Mask` second is accepted as the other order is.
 #[test]
 fn the_tokens_main_holds_are_bound_in_any_order() {
     let text = "\
 (Host) = std.effects;
-(RootMask) = std.invariant;
+(Mask) = std.invariant;
 (Ref) = std.memory;
 (Device) = std.device;
 pub extern UART0: Ref(u64);
@@ -526,8 +526,8 @@ pub main = function (host: Host) -> (host) {
 fn a_mask_stored_in_a_field_is_refused() {
     let text = "\
 (Host) = std.effects;
-(ThreadId) = std.invariant;
-Keep = tracked type (thread: ThreadId, bound: Nat) {
+(ThreadId, Bound) = std.invariant;
+Keep = tracked type (thread: ThreadId, bound: Bound) {
     Keep(m: Unit, t: Eq(thread, thread), b: Eq(bound, bound)),
 };
 pub main = function (host: Host) -> (host) {

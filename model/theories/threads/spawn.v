@@ -30,8 +30,8 @@
     [join] loads the flag at [.Acquire] until it reads 1, copies the result
     to the address it is given, and frees the block.
 
-    The function takes the identity of its thread, its [RootMask] and its
-    [Host], and gives the two back. [spawn] makes that [Host] from nothing,
+    The function takes the identity of its thread, its [Mask] at the top
+    and its [Host], and gives the two back. [spawn] makes that [Host] from nothing,
     as the signature of the library does. [Host] has no reading in the
     model, so the lemma holds for any reading that holds with no premise:
     [⊢ Host]. [True] is one.
@@ -323,8 +323,8 @@ Section spawn.
   (** The state is the words [ws] at [src], at any part, and [P], every
       token of it, which goes in by move. The function runs in a new
       thread, on the address of a copy of the state and the address of the
-      empty place of the result. It has a [RootMask] and a [Host] of its
-      own, which it gives back, and the state's cells with any content. It
+      empty place of the result. It has a [Mask] at the top and a [Host]
+      of its own, which it gives back, and the state's cells with any content. It
       gives the words [rs] of the result in their place, with [Q rs].
       [spawn] gives the zero and [P] back, or the handle. The words at
       [src] are as they were in both cases. The level is any level above

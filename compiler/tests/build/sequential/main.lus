@@ -26,7 +26,7 @@ ghost = std.ghost;
 (Name, Variable, Admits) = std.ghost;
 (Ref, Access) = std.memory;
 (Host, exit, abort) = std.effects;
-(ThreadId, RootMask, Mask, Kind, Invariant, Stake) = std.invariant;
+(ThreadId, Bound, Below, Mask, Kind, Invariant, Stake) = std.invariant;
 (SeqCell, Seen) = std.atomic;
 
 // ---- A mark that is held once ----------------------------------------------
@@ -192,8 +192,8 @@ finish = tracked function (
 start = tracked function (
     at: Ref(u64),
     thread: ThreadId,
-    bound: Nat,
-    above: Lt(1, bound),
+    bound: Bound,
+    above: Below(1, bound),
     access: Access(at, 0),
     mask: Mask(thread, bound),
 ) -> (
@@ -221,6 +221,7 @@ start = tracked function (
         Kept = (cell: SeqCell(at, counter_id, 0), one: Mark(receipt_1), two: Mark(receipt_2)),
         kind = Only(at),
         level = 1,
+        above = above,
         kept = (cell = made_cell, one = first_receipt, two = second_receipt),
         fill = function (kept = (cell = held, one = paid_1, two = paid_2)) {
             (
@@ -291,10 +292,9 @@ SecondBack = function (state: Second) -> Type {
 };
 
 // The first thread adds one to the counter, with one instruction.
-add_first = function (state: First, thread: ThreadId, host: Host, root: RootMask(thread))
+add_first = function (state: First, thread: ThreadId, host: Host, root: Mask(thread, .Top))
     -> (host, root, result: FirstBack(state)) {
     (at = counter, id = counter_id, shared = fact, mine = ticket) = state;
-    invariant.take_mask(bound = 2);
     (saw = start_view) = atomic.in_none();
     (inside = (a = added, b = theirs, sum = total, first = slot, second = other)) = invariant.open(
         handle = fact,
@@ -314,15 +314,13 @@ add_first = function (state: First, thread: ThreadId, host: Host, root: RootMask
     );
     // The part of the Seen is the thread's again.
     atomic.at_elim(saw = here, kept = lent);
-    invariant.give_mask();
     (result = (paid = receipt))
 };
 
 // The second thread does the same, with the second ticket.
-add_second = function (state: Second, thread: ThreadId, host: Host, root: RootMask(thread))
+add_second = function (state: Second, thread: ThreadId, host: Host, root: Mask(thread, .Top))
     -> (host, root, result: SecondBack(state)) {
     (at = counter, id = counter_id, shared = fact, mine = ticket) = state;
-    invariant.take_mask(bound = 2);
     (saw = start_view) = atomic.in_none();
     (inside = (a = theirs, b = added, sum = total, first = other, second = slot)) = invariant.open(
         handle = fact,
@@ -340,13 +338,11 @@ add_second = function (state: Second, thread: ThreadId, host: Host, root: RootMa
         inside = (a = theirs, b = 1, value = more, first = other, second = right),
     );
     atomic.at_elim(saw = here, kept = lent);
-    invariant.give_mask();
     (result = (paid = receipt))
 };
 
 main = function (host: Host) -> (host) {
     counter: u64 = 0;
-    invariant.take_mask(bound = 2);
     // The access to `counter` goes into the sequential cell.
     (shared = fact, first = ticket_1, second = ticket_2) = start(at = counter.ref);
     .Ok(value = one) = threads.spawn(
@@ -387,6 +383,5 @@ main = function (host: Host) -> (host) {
     finish(slot = end_1, paid = back_1);
     finish(slot = end_2, paid = back_2);
     atomic.seq_unshare(at = counter.ref);
-    invariant.give_mask();
     exit(status = got);
 };

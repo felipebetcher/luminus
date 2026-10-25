@@ -40,7 +40,9 @@
     (field_pat
       (name ThreadId))
     (field_pat
-      (name RootMask))
+      (name Bound))
+    (field_pat
+      (name Below))
     (field_pat
       (name Mask))
     (field_pat
@@ -147,11 +149,11 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (binder above
         (type
           (call
-            (name Lt)
+            (name Below)
             (arg
               (number 1))
             (arg
@@ -307,6 +309,8 @@
                 (ctor Atomic))
               (arg level
                 (number 1))
+              (arg above
+                (name above))
               (arg fill
                 (lambda
                   (body
@@ -434,9 +438,11 @@
     (binder root
       (type
         (call
-          (name RootMask)
+          (name Mask)
           (arg
-            (name thread)))))
+            (name thread))
+          (arg
+            (ctor Top)))))
     (result
       (tuple_type
         (given host)
@@ -456,13 +462,6 @@
             (field_pat shared
               (name fact)))
           (name state))
-        (expr
-          (call
-            (path
-              (name invariant)
-              take_mask)
-            (arg bound
-              (number 2))))
         (let
           (tuple
             (field_pat saw
@@ -533,12 +532,7 @@
               (name atomic)
               at_objective)
             (arg kept
-              (name spent))))
-        (expr
-          (call
-            (path
-              (name invariant)
-              give_mask)))))))
+              (name spent))))))))
 (def wait
   (function
     (binder at
@@ -558,7 +552,7 @@
         (name ThreadId)))
     (binder bound
       (type
-        (name Nat)))
+        (name Bound)))
     (binder shared
       (type
         (call
@@ -579,7 +573,7 @@
     (binder above
       (type
         (call
-          (name Lt)
+          (name Below)
           (arg
             (number 1))
           (arg
@@ -636,7 +630,9 @@
                       (name invariant)
                       open)
                     (arg handle
-                      (name shared))))
+                      (name shared))
+                    (arg above
+                      (name above))))
                 (let
                   (tuple
                     (field_pat
@@ -692,13 +688,6 @@
           (type
             (name u64))
           (number 0))
-        (expr
-          (call
-            (path
-              (name invariant)
-              take_mask)
-            (arg bound
-              (number 2))))
         (let
           (tuple
             (field_pat shared
@@ -708,11 +697,6 @@
             (arg at
               (address_of
                 (name done)))))
-        (expr
-          (call
-            (path
-              (name invariant)
-              give_mask)))
         (let
           (tuple
             (field_pat running
@@ -728,13 +712,6 @@
                     (name done)))))
             (arg run
               (name set))))
-        (expr
-          (call
-            (path
-              (name invariant)
-              take_mask)
-            (arg bound
-              (number 2))))
         (expr
           (call
             (name wait)
@@ -763,11 +740,6 @@
             (arg at
               (address_of
                 (name done)))))
-        (expr
-          (call
-            (path
-              (name invariant)
-              give_mask)))
         (expr
           (call
             (name exit)

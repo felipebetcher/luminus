@@ -71,8 +71,7 @@ const HEADER: &str = "\
 (Ref, Access, alloca) = std.memory;
 memory = std.memory;
 bytes = std.bytes;
-(RootMask, first) = std.invariant;
-invariant = std.invariant;
+(Mask, first) = std.invariant;
 atomic = std.atomic;
 orders = std.ord;
 Ord = std.ord.Ord;
@@ -1735,14 +1734,13 @@ impl Writer {
     /// A sequential cell: a local shared, a chain of its instructions, and
     /// the access given back with what the last one left (`lang.md` 4.10).
     /// Each instruction is the target's at `seq_cst`, with the barriers of
-    /// section 5. The case takes the `RootMask` of the first thread, for the
+    /// section 5. The case takes the `Mask` of the first thread, for the
     /// `Mask` the instructions ask, and gives it back.
     fn seq_case(&mut self) -> (String, String) {
         let cell = self.fresh("sc");
         let start = U64.value(&mut self.rng);
         let first = self.inputs(U64, &[start]);
         let _ = writeln!(self.main, "    {cell}: u64 = {};", first[0]);
-        let _ = writeln!(self.main, "    invariant.take_mask(bound = 1);");
         let _ = writeln!(self.main, "    atomic.seq_share(at = {cell}.ref);");
         // What the cell holds, and whether the checker knows it as a number,
         // which an add and a subtract owe a proof of.
@@ -1840,11 +1838,10 @@ impl Writer {
             );
         }
         let _ = writeln!(self.main, "    atomic.seq_unshare(at = {cell}.ref);");
-        let _ = writeln!(self.main, "    invariant.give_mask();");
         self.compare(&cell, U64, value);
         (
-            "root: RootMask(first)".to_string(),
-            "root: RootMask(first)".to_string(),
+            "root: Mask(first, .Top)".to_string(),
+            "root: Mask(first, .Top)".to_string(),
         )
     }
 

@@ -249,6 +249,42 @@ Section thread.
     iApply ("Hw" with "[%] Hm"). by apply cur_mono.
   Qed.
 
+  (** The same, with the whole family [Shared] lent across the step: the
+      mask at the top, every level of the family closed. *)
+  Lemma thread_wp_atomic_closed th E e Φ `{!Atomic e} :
+    to_val e = None →
+    (closed Shared ={E}=∗ instr th E e (λ v, |={E}=> closed Shared ∗ Φ v)) ⊢
+    thread_wp th E e Φ.
+  Proof.
+    intros He. iStartProof (iProp _). iIntros (V) "H".
+    iIntros (𝓥 Ext) "H𝓥 #s".
+    iApply lwp_atomic_world; [by rewrite /= /nopro_lang.to_val /= He|].
+    iIntros "[[%V0 Hw] Hp]".
+    iDestruct (objective_at _ _ 𝓥.(cur) with "Hw") as "Hw".
+    rewrite monPred_at_wand. iSpecialize ("H" $! 𝓥.(cur) with "[//] Hw").
+    rewrite monPred_at_fupd. iMod "H". iModIntro.
+    iSpecialize ("H" $! 𝓥 with "[//] H𝓥 s").
+    iApply (iwp_wand with "H"). iIntros ([v 𝓥']) "(%Le & #s' & H𝓥' & H)".
+    rewrite monPred_at_fupd monPred_at_sep. iMod "H" as "[Hw HΦ]". iModIntro.
+    iFrame "s' H𝓥' HΦ Hp". iSplitL; [|done]. by iExists 𝓥'.(cur).
+  Qed.
+
+  Lemma thread_wp_tracked_closed th E e Φ :
+    to_val e = None →
+    (closed Shared ={E}=∗ closed Shared ∗ thread_wp th E e Φ) ⊢
+    thread_wp th E e Φ.
+  Proof.
+    intros He. iStartProof (iProp _). iIntros (V) "H".
+    iIntros (𝓥 Ext) "H𝓥 #s".
+    iApply lwp_tracked_world; [by rewrite /= /nopro_lang.to_val /= He|].
+    iIntros "[[%V0 Hw] Hp]".
+    iDestruct (objective_at _ _ 𝓥.(cur) with "Hw") as "Hw".
+    rewrite monPred_at_wand. iSpecialize ("H" $! 𝓥.(cur) with "[//] Hw").
+    rewrite monPred_at_fupd monPred_at_sep. iMod "H" as "[Hw H]". iModIntro.
+    iFrame "Hp". iSplitL "Hw"; [by iExists 𝓥.(cur)|].
+    by iApply ("H" with "[//] H𝓥").
+  Qed.
+
   (** Tracked moves with no instruction, before an expression that is not
       yet a value, and after its last step. *)
   Lemma thread_wp_tracked th E e Φ b :

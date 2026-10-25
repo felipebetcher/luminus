@@ -1775,7 +1775,7 @@ impl Threads {
         //     S: Type,
         //     R: function (state: S) -> Type,
         //     state: S,
-        //     run: function (state: S, thread: ThreadId, host: Host, root: RootMask(thread))
+        //     run: function (state: S, thread: ThreadId, host: Host, root: Mask(thread, .Top))
         //         -> (host, root, result: R(state)),
         // ) -> Result(Thread(R(state)), S)
         let mut scope = Scope::new();
@@ -1858,7 +1858,7 @@ impl Hand {
     /// wait for it:
     ///
     /// ```text
-    /// work = function (state: State, thread: ThreadId, held: Host, root: RootMask(thread))
+    /// work = function (state: State, thread: ThreadId, held: Host, root: Mask(thread, .Top))
     ///     -> (host, root, result: Given) {
     ///     did = atomic.rmw(state.at, by, .Add, .Relaxed);
     ///     (host = held, root = root, result = given)
@@ -2108,7 +2108,7 @@ fn spawn_is_a_block_from_malloc_and_a_thread_on_an_entry_of_its_shape() {
         assert_eq!(called(wait), vec!["threadjoin", "free"]);
         assert_eq!(loads(wait), 1);
         // The entry takes the block, and calls the code address it holds on
-        // the state it holds: the thread, its `Host` and its `RootMask` are
+        // the state it holds: the thread, its `Host` and its `Mask` are
         // not in the program.
         let entry = program
             .functions

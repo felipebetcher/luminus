@@ -12,10 +12,9 @@
 
 arc = std.arc;
 threads = std.threads;
-invariant = std.invariant;
 (Arc) = std.arc;
 (Host, exit, abort, open_heap, close_heap) = std.effects;
-(ThreadId, RootMask) = std.invariant;
+(ThreadId, Mask) = std.invariant;
 
 Holder = (handle: Arc(7, T = u64));
 
@@ -30,14 +29,12 @@ read_and_drop = function (
     state: Holder,
     thread: ThreadId,
     host: Host,
-    root: RootMask(thread),
+    root: Mask(thread, .Top),
 ) -> (host, root, result: Read(state)) {
     (handle) = state;
     open_heap();
-    invariant.take_mask(bound = 2);
     (got) = arc.get(arc = handle.ref);
     arc.drop(arc = handle);
-    invariant.give_mask();
     close_heap();
     (result = (got))
 };
@@ -54,11 +51,12 @@ handle_or_end = function (value: 0 u64, second: Option(Arc(value)), host: Host)
 
 main = function (host: Host) -> (host) {
     open_heap();
-    invariant.take_mask(bound = 2);
+    // With no memory the program ends there, as it does where a count is
+    // full.
     .Some(value = one) = arc.new(value = 7, T = u64).made else {
         .None {
-            invariant.give_mask();
             close_heap();
+            match abort(status = 1) { }
         }
     };
     (first = two, second = spare_b) = arc.clone(arc = one);
@@ -67,8 +65,6 @@ main = function (host: Host) -> (host) {
     (handle = c) = handle_or_end(second = spare_c);
     (first = a, second = spare_d) = arc.clone(arc = three);
     (handle = d) = handle_or_end(second = spare_d);
-    // A thread that reads takes the mask itself.
-    invariant.give_mask();
     (running = first) = threads.start(state = (handle = a), run = read_and_drop);
     (running = second) = threads.start(state = (handle = b), run = read_and_drop);
     (running = third) = threads.start(state = (handle = c), run = read_and_drop);

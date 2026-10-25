@@ -1413,8 +1413,8 @@ fn a_hole_of_no_mask_is_decided_by_looking_at_the_type() {
             "(ThreadId, Mask) = std.invariant;\n\
              (Trade) = std.trade;\n\
              (Host) = std.effects;\n\
-             f = function (t: ThreadId) -> NoMask(tracked function (m: Mask(t, 1)) -> (m)) { _ };\n\
-             g = function (t: ThreadId) -> NoMask(Trade(Mask(t, 1), Unit, 1)) { _ };\n\
+             f = function (t: ThreadId) -> NoMask(tracked function (m: Mask(t, .At(1))) -> (m)) { _ };\n\
+             g = function (t: ThreadId) -> NoMask(Trade(Mask(t, .At(1)), Unit, 1)) { _ };\n\
              h = function (S: Type, plain: NoMask(S)) -> NoMask((a: u64, s: S, h: Host)) { _ };\n\
              k = function (t: ThreadId) -> NoMask(Array((a: u64, h: Host), 4)) { _ };\n",
         ),

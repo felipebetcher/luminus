@@ -83,15 +83,49 @@
       (result
         (mark 0
           (type))))))
-(extern (pub) RootMask
-  (type
-    (function
-      (binder thread
-        (type
-          (name ThreadId)))
-      (result
-        (mark tracked
-          (type))))))
+(def (pub) Bound
+  (mark 0
+    (type_def
+      (ctor_decl (pub) Top)
+      (ctor_decl (pub) At
+        (fields
+          (binder level
+            (type
+              (name Nat))))))))
+(def (pub) Below
+  (function
+    (binder level
+      (type
+        (name Nat)))
+    (binder bound
+      (type
+        (name Bound)))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (match
+            (name bound)
+            (branch
+              (ctor Top)
+              (block
+                (tail
+                  (name Unit))))
+            (branch
+              (ctor At
+                (fields
+                  (field_pat
+                    (name b))))
+              (block
+                (tail
+                  (call
+                    (name Lt)
+                    (arg
+                      (name level))
+                    (arg
+                      (name b))))))))))))
 (extern (pub) Mask
   (type
     (function
@@ -100,19 +134,7 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
-      (result
-        (mark tracked
-          (type))))))
-(extern (pub) Above
-  (type
-    (function
-      (binder thread
-        (type
-          (name ThreadId)))
-      (binder bound
-        (type
-          (name Nat)))
+          (name Bound)))
       (result
         (mark tracked
           (type))))))
@@ -130,78 +152,10 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (result
         (mark tracked
           (type))))))
-(extern (pub) take_mask
-  (type
-    (mark tracked
-      (function
-        (binder thread
-          (type
-            (name ThreadId)))
-        (binder bound
-          (type
-            (name Nat)))
-        (binder root
-          (type
-            (call
-              (name RootMask)
-              (arg
-                (name thread)))))
-        (result
-          (tuple_type
-            (binder mask
-              (type
-                (call
-                  (name Mask)
-                  (arg
-                    (name thread))
-                  (arg
-                    (name bound)))))
-            (binder above
-              (type
-                (call
-                  (name Above)
-                  (arg
-                    (name thread))
-                  (arg
-                    (name bound)))))))))))
-(extern (pub) give_mask
-  (type
-    (mark tracked
-      (function
-        (binder thread
-          (type
-            (name ThreadId)))
-        (binder bound
-          (type
-            (name Nat)))
-        (binder mask
-          (type
-            (call
-              (name Mask)
-              (arg
-                (name thread))
-              (arg
-                (name bound)))))
-        (binder above
-          (type
-            (call
-              (name Above)
-              (arg
-                (name thread))
-              (arg
-                (name bound)))))
-        (result
-          (tuple_type
-            (binder root
-              (type
-                (call
-                  (name RootMask)
-                  (arg
-                    (name thread)))))))))))
 (extern (pub) split_stake
   (type
     (mark tracked
@@ -407,7 +361,7 @@
             (name ThreadId)))
         (binder bound
           (type
-            (name Nat)))
+            (name Bound)))
         (binder deep
           (type
             (function
@@ -444,7 +398,7 @@
         (binder above
           (type
             (call
-              (name Lt)
+              (name Below)
               (arg
                 (name level))
               (arg
@@ -568,7 +522,7 @@
             (name ThreadId)))
         (binder bound
           (type
-            (name Nat)))
+            (name Bound)))
         (binder handle
           (type
             (call
@@ -584,7 +538,7 @@
         (binder above
           (type
             (call
-              (name Lt)
+              (name Below)
               (arg
                 (name level))
               (arg
@@ -638,7 +592,10 @@
                   (arg
                     (name thread))
                   (arg
-                    (name level)))))))))))
+                    (call
+                      (ctor At)
+                      (arg
+                        (name level)))))))))))))
 (extern (pub) open_permanent
   (type
     (mark tracked
@@ -661,7 +618,7 @@
             (name ThreadId)))
         (binder bound
           (type
-            (name Nat)))
+            (name Bound)))
         (binder handle
           (type
             (call
@@ -677,7 +634,7 @@
         (binder above
           (type
             (call
-              (name Lt)
+              (name Below)
               (arg
                 (name level))
               (arg
@@ -728,7 +685,10 @@
                   (arg
                     (name thread))
                   (arg
-                    (name level)))))))))))
+                    (call
+                      (ctor At)
+                      (arg
+                        (name level)))))))))))))
 (extern (pub) close
   (type
     (mark tracked
@@ -751,7 +711,7 @@
             (name ThreadId)))
         (binder bound
           (type
-            (name Nat)))
+            (name Bound)))
         (binder handle
           (type
             (call
@@ -797,7 +757,10 @@
               (arg
                 (name thread))
               (arg
-                (name level)))))
+                (call
+                  (ctor At)
+                  (arg
+                    (name level)))))))
         (result
           (tuple_type
             (binder mask
@@ -830,7 +793,7 @@
             (name ThreadId)))
         (binder bound
           (type
-            (name Nat)))
+            (name Bound)))
         (binder handle
           (type
             (call
@@ -846,7 +809,7 @@
         (binder above
           (type
             (call
-              (name Lt)
+              (name Below)
               (arg
                 (name level))
               (arg

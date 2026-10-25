@@ -6,10 +6,6 @@
   (path
     (name std)
     threads))
-(def invariant
-  (path
-    (name std)
-    invariant))
 (let
   (tuple
     (field_pat
@@ -37,7 +33,7 @@
     (field_pat
       (name ThreadId))
     (field_pat
-      (name RootMask)))
+      (name Mask)))
   (path
     (name std)
     invariant))
@@ -87,9 +83,11 @@
     (binder root
       (type
         (call
-          (name RootMask)
+          (name Mask)
           (arg
-            (name thread)))))
+            (name thread))
+          (arg
+            (ctor Top)))))
     (result
       (tuple_type
         (given host)
@@ -110,13 +108,6 @@
         (expr
           (call
             (name open_heap)))
-        (expr
-          (call
-            (path
-              (name invariant)
-              take_mask)
-            (arg bound
-              (number 2))))
         (let
           (tuple
             (field_pat
@@ -135,11 +126,6 @@
               drop)
             (arg arc
               (name handle))))
-        (expr
-          (call
-            (path
-              (name invariant)
-              give_mask)))
         (expr
           (call
             (name close_heap)))
@@ -211,13 +197,6 @@
         (expr
           (call
             (name open_heap)))
-        (expr
-          (call
-            (path
-              (name invariant)
-              take_mask)
-            (arg bound
-              (number 2))))
         (let
           (ctor Some
             (fields
@@ -239,12 +218,13 @@
               (block
                 (expr
                   (call
-                    (path
-                      (name invariant)
-                      give_mask)))
-                (expr
-                  (call
-                    (name close_heap)))))))
+                    (name close_heap)))
+                (tail
+                  (match
+                    (call
+                      (name abort)
+                      (arg status
+                        (number 1)))))))))
         (let
           (tuple
             (field_pat first
@@ -305,11 +285,6 @@
             (name handle_or_end)
             (arg second
               (name spare_d))))
-        (expr
-          (call
-            (path
-              (name invariant)
-              give_mask)))
         (let
           (tuple
             (field_pat running

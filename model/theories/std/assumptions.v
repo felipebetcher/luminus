@@ -28,10 +28,7 @@ Print Assumptions thread_wp_bind.
 Print Assumptions thread_wp_pure_step.
 
 (** The masks. *)
-Print Assumptions take_mask.
-Print Assumptions give_mask.
-Print Assumptions opened_not_root.
-Print Assumptions give_mask_unrecorded_false.
+Print Assumptions opened_not_top.
 Print Assumptions instr_mask.
 Print Assumptions thread_wp_mask.
 Print Assumptions released_view.
@@ -89,6 +86,8 @@ Print Assumptions one_mask_twice.
 Print Assumptions lend_bind.
 Print Assumptions lend_instr.
 Print Assumptions lend_tracked.
+Print Assumptions thread_wp_atomic_closed.
+Print Assumptions thread_wp_tracked_closed.
 Print Assumptions soundness_threads_program.
 
 (** Ghost state over any algebra. *)

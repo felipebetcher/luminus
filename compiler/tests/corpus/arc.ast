@@ -47,6 +47,10 @@
     (field_pat
       (name ThreadId))
     (field_pat
+      (name Bound))
+    (field_pat
+      (name Below))
+    (field_pat
       (name Mask))
     (field_pat
       (name Invariant))
@@ -3165,7 +3169,7 @@
           (name ThreadId)))
       (binder bound
         (type
-          (name Nat)))
+          (name Bound)))
       (binder shallow
         (type
           (call
@@ -3192,7 +3196,7 @@
       (binder above
         (type
           (call
-            (name Lt)
+            (name Below)
             (arg
               (number 1))
             (arg
@@ -3396,6 +3400,8 @@
                 (ctor Atomic))
               (arg level
                 (number 1))
+              (arg above
+                (name above))
               (arg fill
                 (lambda
                   (field_pat name
@@ -3454,7 +3460,7 @@
         (name ThreadId)))
     (binder bound
       (type
-        (name Nat)))
+        (name Bound)))
     (binder shallow
       (type
         (call
@@ -3481,7 +3487,7 @@
     (binder above
       (type
         (call
-          (name Lt)
+          (name Below)
           (arg
             (number 1))
           (arg
@@ -3554,7 +3560,9 @@
             (arg
               (name block))
             (arg
-              (name value))))
+              (name value))
+            (arg above
+              (name above))))
         (tail
           (tuple
             (arg made
@@ -4153,11 +4161,11 @@
         (name ThreadId)))
     (binder bound
       (type
-        (name Nat)))
+        (name Bound)))
     (binder above
       (type
         (call
-          (name Lt)
+          (name Below)
           (arg
             (number 1))
           (arg
@@ -4290,7 +4298,9 @@
                       (name invariant)
                       open)
                     (arg handle
-                      (name fact))))
+                      (name fact))
+                    (arg above
+                      (name above))))
                 (let
                   (tuple
                     (field_pat
@@ -5751,11 +5761,11 @@
         (name ThreadId)))
     (binder bound
       (type
-        (name Nat)))
+        (name Bound)))
     (binder above
       (type
         (call
-          (name Lt)
+          (name Below)
           (arg
             (number 1))
           (arg
@@ -5801,7 +5811,9 @@
               (name invariant)
               open)
             (arg handle
-              (name fact))))
+              (name fact))
+            (arg above
+              (name above))))
         (expr
           (call
             (name alive)
@@ -5945,7 +5957,9 @@
                       (name invariant)
                       cancel)
                     (arg handle
-                      (name fact))))
+                      (name fact))
+                    (arg above
+                      (name above))))
                 (expr
                   (call
                     (path

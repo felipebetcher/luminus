@@ -6,13 +6,13 @@
 
 (Host, puts) = std.effects;
 threads = std.threads;
-(ThreadId, RootMask) = std.invariant;
+(ThreadId, Mask) = std.invariant;
 
 last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
 
 Last = function (state: Array(u64, 5000)) -> Type { u64 };
 
-read = function (state: Array(u64, 5000), thread: ThreadId, host: Host, root: RootMask(thread))
+read = function (state: Array(u64, 5000), thread: ThreadId, host: Host, root: Mask(thread, .Top))
     -> (host, root, result: Last(state)) {
     (result = last(values = state))
 };

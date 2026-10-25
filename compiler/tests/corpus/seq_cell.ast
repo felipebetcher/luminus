@@ -30,6 +30,8 @@
     (field_pat
       (name ThreadId))
     (field_pat
+      (name Bound))
+    (field_pat
       (name Mask)))
   (path
     (name std)
@@ -47,10 +49,6 @@
   (path
     (name std)
     atomic))
-(def invariant
-  (path
-    (name std)
-    invariant))
 (def settle
   (function
     (binder at
@@ -85,7 +83,7 @@
         (name ThreadId)))
     (binder bound
       (type
-        (name Nat)))
+        (name Bound)))
     (binder cell
       (type
         (call
@@ -282,13 +280,6 @@
           (type
             (name u64))
           (number 0))
-        (expr
-          (call
-            (path
-              (name invariant)
-              take_mask)
-            (arg bound
-              (number 1))))
         (expr
           (call
             (path
@@ -539,11 +530,6 @@
             (arg at
               (address_of
                 (name counter)))))
-        (expr
-          (call
-            (path
-              (name invariant)
-              give_mask)))
         (expr
           (call
             (name exit)

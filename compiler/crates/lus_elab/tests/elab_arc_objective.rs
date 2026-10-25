@@ -11,20 +11,20 @@ use std_lib::run;
 fn wrap(facts: &str) -> String {
     format!(
         "arc = std.arc;\n\
-         (ThreadId, Mask) = std.invariant;\n\
+         (ThreadId, Bound, Below, Mask) = std.invariant;\n\
          wrap = function (\n\
          \x20   T: * Type,\n\
          \x20   value: T,\n\
          \x20   state: Heap,\n\
          \x20   thread: ThreadId,\n\
-         \x20   bound: Nat,\n\
+         \x20   bound: Bound,\n\
          \x20   shallow: Lt(depth(T), 1),\n\
          \x20   plain: NoMask(T),\n\
          {facts}\
-         \x20   above: Lt(1, bound),\n\
+         \x20   above: Below(1, bound),\n\
          \x20   mask: Mask(thread, bound),\n\
          ) -> (state, mask, made: Option(arc.Arc(value))) {{\n\
-         \x20   arc.new(value)\n\
+         \x20   arc.new(value, above = above)\n\
          }};\n"
     )
 }
@@ -46,10 +46,10 @@ fn a_generic_caller_that_takes_the_fact_is_accepted() {
 #[test]
 fn a_call_at_a_known_type_writes_no_fact() {
     let out = run("arc = std.arc;\n\
-         (ThreadId, Mask) = std.invariant;\n\
-         make = function (state: Heap, thread: ThreadId, bound: Nat, above: Lt(1, bound),\n\
+         (ThreadId, Bound, Below, Mask) = std.invariant;\n\
+         make = function (state: Heap, thread: ThreadId, bound: Bound, above: Below(1, bound),\n\
          \x20   mask: Mask(thread, bound)) -> (state, mask, made: Option(arc.Arc(7, T = u64))) {\n\
-         \x20   arc.new(value = 7, T = u64)\n\
+         \x20   arc.new(value = 7, T = u64, above = above)\n\
          };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);

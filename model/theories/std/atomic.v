@@ -26,7 +26,7 @@ From iris.prelude Require Import options.
 Section views.
   Context {code : Type} `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
   Local Abbreviation vProp := (vProp Σ).
-  Implicit Types (th : thread) (b : nat) (P Q : vProp) (V : view).
+  Implicit Types (th : thread) (b : bound) (P Q : vProp) (V : view).
   Implicit Types (E : coPset) (Φ : val → vProp).
 
   Definition Pending P th : vProp := ▽{thread_tid th} P.
@@ -161,7 +161,7 @@ Proof. by destruct o. Qed.
 Section instructions.
   Context `{!memG Σ, !atomicG Σ, !cellG Σ, !levGS Σ code}.
   Local Abbreviation vProp := (vProp Σ).
-  Implicit Types (th : thread) (b : nat) (l : loc) (γ : cell_name).
+  Implicit Types (th : thread) (b : bound) (l : loc) (γ : cell_name).
   Implicit Types (rule : Z → phase) (z e d k : Z) (t : time) (V : view).
   Implicit Types (q : Qp) (E : coPset) (Φ : val → vProp).
 
@@ -357,12 +357,12 @@ Section instructions.
       [open], the instruction and the [close], in one step of the thread
       of the [Mask]. The step lends the mask of the family [Shared], and
       the [Mask] of the thread is lowered to the level and put back. *)
-  Lemma load_open_thread th b n c l γ rule q dq o Φ :
+  Lemma load_open_thread th (b : nat) n c l γ rule q dq o Φ :
     fam n = Shared → level n < b → Relaxed ⊑ o →
     (interp mask c ⊣⊢ ∃ z t V, acell l γ rule z t V) →
-    Mask th b -∗ invariant n c -∗ stake n dq -∗ aseen l γ q -∗
+    Mask th (BAt b) -∗ invariant n c -∗ stake n dq -∗ aseen l γ q -∗
     (∀ (z' : Z) t' V',
-      Mask th b -∗ stake n dq -∗ aseen l γ q -∗ wrote l γ t' z' V' -∗
+      Mask th (BAt b) -∗ stake n dq -∗ aseen l γ q -∗ wrote l γ t' z' V' -∗
       Φ #z') -∗
     thread_wp th ⊤ (LoadN 8 o #l) Φ.
   Proof.
@@ -374,7 +374,7 @@ Section instructions.
     iDestruct (open_atomic with "Hi Hs [$Hm $Hl]")
       as "(Hc & Ho & Hs & [Hm Hl])"; [done|done|lia|].
     iDestruct (Hc with "Hc") as (z t V) "Hcell". iModIntro.
-    iApply (load_thread th (level n) _ _ _ _ _ _ _ _ ∅
+    iApply (load_thread th (BAt (level n)) _ _ _ _ _ _ _ _ ∅
               with "[Hrun Hm] Hcell Hsh []"); [done|done| | |].
     { rewrite /Mask. iFrame. }
     { iApply in_none. }

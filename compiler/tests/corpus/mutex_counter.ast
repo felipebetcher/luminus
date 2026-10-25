@@ -6,10 +6,6 @@
   (path
     (name std)
     threads))
-(def invariant
-  (path
-    (name std)
-    invariant))
 (let
   (tuple
     (field_pat
@@ -44,7 +40,7 @@
     (field_pat
       (name ThreadId))
     (field_pat
-      (name RootMask))
+      (name Mask))
     (field_pat
       (name Invariant))
     (field_pat
@@ -238,9 +234,11 @@
     (binder root
       (type
         (call
-          (name RootMask)
+          (name Mask)
           (arg
-            (name thread)))))
+            (name thread))
+          (arg
+            (ctor Top)))))
     (result
       (tuple_type
         (given host)
@@ -262,13 +260,6 @@
             (field_pat shared
               (name fact)))
           (name state))
-        (expr
-          (call
-            (path
-              (name invariant)
-              take_mask)
-            (arg bound
-              (number 2))))
         (expr
           (call
             (path
@@ -318,12 +309,7 @@
             (arg
               (name flag))
             (arg shared
-              (name fact))))
-        (expr
-          (call
-            (path
-              (name invariant)
-              give_mask)))))))
+              (name fact))))))))
 (def main
   (function
     (binder host
@@ -344,13 +330,6 @@
           (type
             (name u64))
           (number 0))
-        (expr
-          (call
-            (path
-              (name invariant)
-              take_mask)
-            (arg bound
-              (number 2))))
         (let
           (tuple
             (field_pat shared
@@ -402,11 +381,6 @@
               (number 1))
             (arg own
               (name both))))
-        (expr
-          (call
-            (path
-              (name invariant)
-              give_mask)))
         (let
           (tuple
             (field_pat running
@@ -467,13 +441,6 @@
               finish)
             (arg running
               (name second))))
-        (expr
-          (call
-            (path
-              (name invariant)
-              take_mask)
-            (arg bound
-              (number 2))))
         (let
           (tuple
             (field_pat own
@@ -498,11 +465,6 @@
               (name fact))
             (arg all
               (name all))))
-        (expr
-          (call
-            (path
-              (name invariant)
-              give_mask)))
         (expr
           (call
             (name exit)

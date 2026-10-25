@@ -155,15 +155,25 @@ fn code(name: &str, text: &str) -> Result<bool, Why> {
 /// The bounds of a `Mask` the type `probe` gives in `text` reaches, each a
 /// number, in order.
 fn reached(name: &str, text: &str) -> Result<Vec<u64>, Why> {
+    let bounds = reached_or_atoms(name, text)?;
+    Ok(bounds
+        .into_iter()
+        .map(|bound| bound.unwrap_or_else(|| panic!("a bound that is no number")))
+        .collect())
+}
+
+/// The bounds the type `probe` gives in `text` reaches, in order: a number,
+/// or `None` for an atom of 3.1.
+fn reached_or_atoms(name: &str, text: &str) -> Result<Vec<Option<u64>>, Why> {
     probing(name, text, |kernel, cx, ty| {
         let bounds = depth::reaches(kernel, cx, ty).map_err(|refusal| refusal.why)?;
         let mut numbers = Vec::new();
         for (_, bound) in bounds {
             let bound = whnf(kernel, &bound).map_err(|refusal| refusal.why)?;
-            let ValueKind::Nat(number) = bound.kind() else {
-                panic!("a bound that is no number: {bound:?}");
-            };
-            numbers.push(u64::try_from(number).unwrap_or(u64::MAX));
+            numbers.push(match bound.kind() {
+                ValueKind::Nat(number) => Some(u64::try_from(number).unwrap_or(u64::MAX)),
+                _ => None,
+            });
         }
         Ok(numbers)
     })
@@ -290,6 +300,21 @@ probe = function (n: Nat) -> tracked Type {{ Far(3) }};
 }
 
 #[test]
+fn depth_reads_a_mask_at_a_level_as_the_level_and_one_at_the_top_as_an_atom() {
+    // `lang.md` 3.6: `.At(b)` reaches `b`. `.Top` is above every level and
+    // no number is, so the `Mask` reaches `depth` of itself, and so does one
+    // whose bound is not computed.
+    let text = masked("tracked function (a: Mask(t, .At(3)), b: Mask(t, .Top)) -> (a, b)");
+    assert_eq!(
+        reached_or_atoms("depth-top", &text),
+        Ok(vec![Some(3), None, Some(3), None])
+    );
+    let text = masked("tracked function (b: Bound, m: Mask(t, b)) -> (m)")
+        .replace("(ThreadId, Mask,", "(ThreadId, Bound, Mask,");
+    assert_eq!(reached_or_atoms("depth-bound", &text), Ok(vec![None, None]));
+}
+
+#[test]
 fn depth_reads_a_type_that_holds_itself_at_other_parameters_there() {
     // `lang.md` 3.6: `Far(3)` reaches 3 and then 9, and `Far(9)` met
     // again is `Self`.
@@ -362,7 +387,7 @@ fn a_type_whose_arguments_grow_at_each_level_is_never_found_clear() {
 fn masked(ty: &str) -> String {
     format!(
         "\
-(ThreadId, Mask, RootMask, Above, Invariant) = std.invariant;
+(ThreadId, Mask, Opened, Invariant) = std.invariant;
 (Trade) = std.trade;
 (Name) = std.ghost;
 (Host) = std.effects;
@@ -372,13 +397,16 @@ probe = function (t: ThreadId, n: Name) -> Type {{ {ty} }};
 }
 
 #[test]
-fn no_mask_meets_a_mask_a_root_mask_and_an_above_at_any_depth() {
+fn no_mask_meets_a_mask_and_an_opened_at_any_depth() {
     // `lang.md` 4.8: the walk of 3.6, every field read, erased ones too.
     for (name, ty) in [
-        ("mask", "(m: Mask(t, 1))"),
-        ("root", "(a: u64, r: RootMask(t))"),
-        ("above", "(a: u64, inner: (h: Host, m: 0 Above(t, 2)))"),
-        ("array", "Array((a: u64, m: 0 Mask(t, 1)), 4)"),
+        ("mask", "(m: Mask(t, .At(1)))"),
+        ("top", "(a: u64, r: Mask(t, .Top))"),
+        (
+            "opened",
+            "(a: u64, inner: (h: Host, o: 0 Opened(n, .Atomic, t, .At(2))))",
+        ),
+        ("array", "Array((a: u64, m: 0 Mask(t, .At(1))), 4)"),
     ] {
         assert_eq!(no_mask(name, &masked(ty)), Ok(false), "{ty}");
     }
@@ -388,9 +416,18 @@ fn no_mask_meets_a_mask_a_root_mask_and_an_above_at_any_depth() {
 fn no_mask_reads_no_function_type_no_side_of_a_trade_and_no_invariant() {
     for (name, ty) in [
         ("plain", "(a: u64, h: Host)"),
-        ("function", "(f: tracked function (m: Mask(t, 1)) -> (m))"),
-        ("trade", "(k: Trade(Mask(t, 1), Above(t, 1), 1))"),
-        ("invariant", "(i: Invariant(n, Mask(t, 1), .Atomic, 1))"),
+        (
+            "function",
+            "(f: tracked function (m: Mask(t, .Top)) -> (m))",
+        ),
+        (
+            "trade",
+            "(k: Trade(Mask(t, .At(1)), Opened(n, .Atomic, t, .At(1)), 1))",
+        ),
+        (
+            "invariant",
+            "(i: Invariant(n, Mask(t, .At(1)), .Atomic, 1))",
+        ),
     ] {
         assert_eq!(no_mask(name, &masked(ty)), Ok(true), "{ty}");
     }

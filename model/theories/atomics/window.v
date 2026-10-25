@@ -50,7 +50,7 @@ Section window.
     wp_apply (write_integer false 8 is_align_8 _ _ _ _ 0%Z with "Hd");
       [done|by apply in_width_u64, u64_byte|].
     iIntros "Hd". vlwp_seq.
-    (* The [Mask] of the thread, at bound 2, from its [RootMask]. The two
+    (* The mask of the thread, at bound 2, from its mask at the top. The two
        invariants are made with it: the counter at level 0, the cell of
        the thread at level 1. *)
     iDestruct (root_mask_mask 0 2 with "Hroot") as "[Hl _]".

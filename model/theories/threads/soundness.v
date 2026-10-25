@@ -4,8 +4,8 @@
     safe. This file says the same of a program proved with them and with
     the invariants by level: [soundness_invariants] has the form of
     [soundness] there, with [vlwp] in the place of the weakest precondition
-    of the machine, and the [RootMask] of the first thread beside the
-    [Heap].
+    of the machine, and the [Mask] at the top of the first thread beside
+    the [Heap].
 
     A proof with no invariant is a proof here ([vlwp_base]). So
     [soundness_memory] gives the theorem of [adequacy.v] back from this
@@ -36,7 +36,7 @@ Definition model_universe (A : Type)
 
 (** A program is proved when, for every signature with the model, it has a
     weakest precondition of the logic of invariants from the [Heap] and the
-    [RootMask] of the first thread. Such a program is safe, as [safe] says
+    [Mask] at the top of the first thread. Such a program is safe, as [safe] says
     in [adequacy.v]: after any number of steps of any of its threads, in
     any order, no thread is stuck. *)
 Theorem soundness_invariants (A : Type) (e : expr) (φ : val → Prop) :

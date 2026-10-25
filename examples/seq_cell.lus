@@ -20,10 +20,9 @@
 (Host, puts, exit) = std.effects;
 (Ref, Part) = std.memory;
 (Name) = std.ghost;
-(ThreadId, Mask) = std.invariant;
+(ThreadId, Bound, Mask) = std.invariant;
 (SeqCell, Seen) = std.atomic;
 atomic = std.atomic;
-invariant = std.invariant;
 
 // A cell that holds 9 gets 3 added and 2 taken, and is loaded: the load gives
 // 10. Each step is one instruction, and its type gives what the cell holds
@@ -35,7 +34,7 @@ settle = function (
     nine: Eq(nat(value), 9),
     part: Part,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     cell: SeqCell(at, id, value),
     seen: Seen(at, id, part),
     mask: Mask(thread, bound),
@@ -69,7 +68,6 @@ settle = function (
 
 main = function (host: Host) -> (host) {
     counter: u64 = 0;
-    invariant.take_mask(bound = 1);
     // The whole access to `counter` goes into the cell.
     atomic.seq_share(at = counter.ref);
 
@@ -130,6 +128,5 @@ main = function (host: Host) -> (host) {
 
     // The whole Seen is back, so the access to `counter` is too.
     atomic.seq_unshare(at = counter.ref);
-    invariant.give_mask();
     exit(status = got);
 };
