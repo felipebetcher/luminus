@@ -619,11 +619,12 @@ pub fn member(ctx: &mut Ctx, target: ModuleId, field: Ident) -> Elab<Resolved> {
     match ctx.session().member(target, field.sym) {
         Ok(Head::Item(item)) => global_of(ctx, item),
         Ok(Head::Module(module)) => Err(module_has_no_type(ctx, field.span, module)),
-        Err(MemberError::Unknown { closest }) => {
+        Err(MemberError::Unknown) => {
             let text = ctx.text(field.sym).to_string();
             let session = ctx.session();
             let message = format!("`{}` has no `{text}`", session.short_name(target));
             let module = session.name_of(target).to_string();
+            let closest = session.near_names(target, field.sym);
             let loc = ctx.loc_of_span(field.span);
             Err(not_found(loc, message, &text, &module, closest))
         }

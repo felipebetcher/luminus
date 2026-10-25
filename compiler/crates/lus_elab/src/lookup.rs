@@ -28,12 +28,10 @@ pub enum Head {
 /// Why `module.name` reaches nothing.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum MemberError {
-    /// The module has no name of that kind, with the near names it has.
-    Unknown {
-        /// At most three `pub` names within edit distance 2, by distance and
-        /// then by bytes.
-        closest: Vec<String>,
-    },
+    /// The module has no name of that kind. The near names it has are
+    /// found where the error is written, so that a lookup that only asks
+    /// whether a name is there leaves nothing behind.
+    Unknown,
     /// The module has the name and does not export it.
     NotPub {
         /// The module that has it.
@@ -124,21 +122,18 @@ impl Session {
             }
             return Ok(found.target);
         }
-        let exported: Vec<&str> = items
-            .iter()
-            .filter(|item| item.is_pub)
-            .map(|item| item.name.sym)
-            .chain(
-                bound
-                    .iter()
-                    .filter(|found| found.is_pub)
-                    .map(|found| found.name.sym),
-            )
+        Err(MemberError::Unknown)
+    }
+
+    /// The `pub` names of a module near `name`: what an error for a name
+    /// the module does not have offers.
+    pub fn near_names(&self, module: ModuleId, name: Symbol) -> Vec<String> {
+        let exported: Vec<&str> = self
+            .pub_names(module)
+            .into_iter()
             .map(|sym| self.interner.get(sym))
             .collect();
-        Err(MemberError::Unknown {
-            closest: closest(self.interner.get(name), &exported),
-        })
+        closest(self.interner.get(name), &exported)
     }
 
     /// The `pub` names of a module, in source order, items first.

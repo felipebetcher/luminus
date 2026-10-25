@@ -403,7 +403,8 @@ impl<'a> Collector<'a> {
                         self.bind(stmt, at, bound, field.is_pub, head);
                     }
                 }
-                Err(MemberError::Unknown { closest }) => {
+                Err(MemberError::Unknown) => {
+                    let closest = self.session.near_names(target, field_name.sym);
                     self.no_such_field(site, target, field_name, closest);
                 }
                 Err(MemberError::NotPub { module, span }) => {

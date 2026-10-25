@@ -155,6 +155,13 @@ fn member(session: &mut Session, target: &str, name: &str) -> Result<String, Mem
     session.member(id, sym).map(|found| head(session, found))
 }
 
+/// The near names a module offers for one it does not have.
+fn near(session: &mut Session, target: &str, name: &str) -> Vec<String> {
+    let id = module(session, target);
+    let sym = session.interner.intern(name);
+    session.near_names(id, sym)
+}
+
 /// The names of the items of a module, in source order, each with its `pub`
 /// and the statement it is in scope after.
 fn items(session: &Session, name: &str) -> Vec<(String, bool, u32)> {
@@ -437,7 +444,7 @@ fn pub_in_a_pattern_exports_the_name_the_file_binds() {
     ));
     assert!(matches!(
         member(&mut session, "src.facade", "join"),
-        Err(MemberError::Unknown { .. })
+        Err(MemberError::Unknown)
     ));
 }
 
@@ -541,17 +548,15 @@ fn a_member_is_the_pub_name_of_that_module() {
     );
     assert_eq!(
         member(&mut session, "src.vec", "nw"),
-        Err(MemberError::Unknown {
-            closest: vec!["new".to_string()]
-        })
+        Err(MemberError::Unknown)
     );
+    assert_eq!(near(&mut session, "src.vec", "nw"), vec!["new".to_string()]);
     // A name that is not `pub` is never offered as a close one.
     assert_eq!(
         member(&mut session, "src.vec", "hidde"),
-        Err(MemberError::Unknown {
-            closest: Vec::new()
-        })
+        Err(MemberError::Unknown)
     );
+    assert!(near(&mut session, "src.vec", "hidde").is_empty());
 }
 
 #[test]
