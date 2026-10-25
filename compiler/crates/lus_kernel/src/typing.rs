@@ -1813,14 +1813,41 @@ fn path_type(
 /// The types of the locals of `cx`, and of their fields, as far as
 /// `FACT_DEPTH`: where `Objective` looks for the facts it does not decide.
 fn facts_in_scope(kernel: &mut Kernel, cx: &Context) -> Result<Vec<Value>, Refusal> {
+    if kernel.local_facts.global != Some(kernel.global) {
+        kernel.local_facts = LocalFacts {
+            global: Some(kernel.global),
+            ..LocalFacts::default()
+        };
+    }
     let mut out = Vec::new();
     for lvl in 0..cx.depth().0 {
         let Some(ty) = cx.at_level(Lvl(lvl)).map(|local| local.ty.clone()) else {
             continue;
         };
-        fields_of_local(kernel, &Value::var(Lvl(lvl)), &ty, FACT_DEPTH, &mut out)?;
+        let key = (Lvl(lvl), ty.address());
+        if let Some((_, facts)) = kernel.local_facts.by_local.get(&key) {
+            out.extend_from_slice(facts);
+            continue;
+        }
+        let mut facts = Vec::new();
+        fields_of_local(kernel, &Value::var(Lvl(lvl)), &ty, FACT_DEPTH, &mut facts)?;
+        out.extend_from_slice(&facts);
+        kernel.local_facts.by_local.insert(key, (ty, facts));
     }
     Ok(out)
+}
+
+/// The facts of each local that [`facts_in_scope`] read in the check of one
+/// global, by its level and the address of its type. They are what the
+/// variable and its type give, whichever lambda asks, and the contexts of
+/// one body share the type of a local, so the lambdas of a scope read each
+/// local once. The type is kept with its facts, so its address is not reused
+/// while the entry lives.
+#[derive(Default)]
+pub(crate) struct LocalFacts {
+    /// The global whose locals these are.
+    global: Option<GlobalId>,
+    by_local: FxMap<(Lvl, usize), (Value, Vec<Value>)>,
 }
 
 /// `ty`, the type of `value`, and the types of the fields of `value` when

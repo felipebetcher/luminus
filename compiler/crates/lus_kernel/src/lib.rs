@@ -425,6 +425,8 @@ pub struct Kernel<'a> {
     pub(crate) goals: BTreeSet<lus_core::ids::DecidedId>,
     /// The scopes of goals opened in the check of the global at hand.
     pub(crate) scopes: typing::Scopes,
+    /// The facts of the locals of the global at hand, as lambdas asked.
+    pub(crate) local_facts: typing::LocalFacts,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -475,6 +477,7 @@ impl<'a> Kernel<'a> {
             decided: BTreeSet::new(),
             goals: BTreeSet::new(),
             scopes: typing::Scopes::default(),
+            local_facts: typing::LocalFacts::default(),
         }
     }
 
