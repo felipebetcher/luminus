@@ -192,7 +192,7 @@ nat_key erased : Key(Nat)
 nat_key = Key(Nat, function (key: Nat) { positive_of_nat(key); }, function (a: Nat, b: Nat, same: Eq(Positive, positive_of_nat(a), positive_of_nat(b))) { nat_inj_positive(a, b, same); })
 integer_key erased : function (sign: Sign, width: Width) -> Key(Integer(sign, width))
 roles integer_key(sign implicit, width implicit)
-integer_key = function (sign: Sign, width: Width) { Key(Integer(sign, width), function (key: Integer(sign, width)) { positive_of_int(int(sign, width, key)); }, function (a: Integer(sign, width), b: Integer(sign, width), same: Eq(Positive, positive_of_int(int(sign, width, a)), positive_of_int(int(sign, width, b)))) { integer_inj(sign, width, a, b, int_inj_positive(int(sign, width, a), int(sign, width, b), same)); }); }
+integer_key = function (sign: Sign, width: Width) { Key(Integer(sign, width), function (key: Integer(sign, width)) { positive_of_int(int(sign, width, key)); }, function (a: Integer(sign, width), b: Integer(sign, width), same: Eq(Positive, positive_of_int(int(sign, width, a)), positive_of_int(int(sign, width, b)))) { int_inj(sign, width, a, b, int_inj_positive(int(sign, width, a), int(sign, width, b), same)); }); }
 Node erased : function (F: 0 Type) -> Type
 roles Node(F positional)
 Node = function (F: 0 Type) { Node(F); }

@@ -3787,7 +3787,7 @@ pub(crate) fn local_type(ctx: &Ctx, level: Lvl) -> Elab<Value> {
 }
 
 /// A token bound to a name the checker makes, around what `body` makes.
-fn bound_token(
+pub(crate) fn bound_token(
     ctx: &mut Ctx,
     text: &str,
     (term, ty): (TermId, Value),

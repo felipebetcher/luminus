@@ -57,9 +57,17 @@ extern:
   note says what differs.
 - **none**: no lemma.
 
+`compiler/crates/lus_cli/tests/model.rs` holds these tables against `std/`
+and `theories/` by name: every extern has a row, or a place in the names of
+its file, and every name in the column "Lemma" is a declaration of the
+model. `statements.txt` keeps a hash of the text of each of those
+declarations, so a statement that changes fails the check until its row is
+read again against its extern and the file is written again with
+`LUS_BLESS=1`. The check does not read what a statement says.
+
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
-| `memory.lus` | 58 | 7 | 1 | 50 | 50 | | |
+| `memory.lus` | 56 | 7 | 1 | 48 | 48 | | |
 | `atomic.lus` | 42 | 9 | | 33 | 33 | | |
 | `invariant.lus` | 19 | 9 | | 10 | 10 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
@@ -69,9 +77,9 @@ extern:
 | `device.lus` | 2 | | | 2 | 2 | | |
 | `effects.lus` | 4 | 2 | | 2 | 2 | | |
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
-| `machine.lus` | 34 | 3 | | 31 | 31 | | |
+| `machine.lus` | 32 | 3 | | 29 | 29 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
-| all | 213 | 48 | 1 | 164 | 164 | | |
+| all | 209 | 48 | 1 | 160 | 160 | | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -88,7 +96,8 @@ reads each tuple as gpfsl's modality, both ways (`pending_tuple_thread`,
 `le_join_right` of `atomic.lus` are proved from the
 order of `Nat`, and `open_heap`, `close_heap`, `checker_heap` and
 `close_checker_heap` build a `Heap`, which is data with one constructor.
-The model has a lemma of each still, which no extern asks. The six moves
+`nat_bound` and `nat_inj` of `machine.lus` are proved from `int_nat`,
+`int_range_high` and `int_inj`. The model has a lemma of each still, which no extern asks. The six moves
 of a `Device`, `split_device`, `join_device`, `cut_device`,
 `mend_device`, `as_cell_device` and `as_array_device`, take a `Device`
 apart and build the ones they give, as `open_heap` does a `Heap`. The
@@ -209,11 +218,9 @@ no larger than a range of one, holds (`cell_fits`).
 | `read` | instruction | `read` | `instructions.v` | same | `filled` |
 | `move_out` | instruction | `move_out` | `instructions.v` | same | `filled` |
 | `write` | instruction | `write` | `instructions.v` | same | |
-| `set` | instruction | `set` | `instructions.v` | same | `T: * Type` |
 | `read_at` | instruction | `read_at` | `instructions.v` | same | `inside`, `filled` |
 | `move_out_at` | instruction | `move_out_at` | `instructions.v` | same | `inside`, `filled` |
 | `write_at` | instruction | `write_at` | `instructions.v` | same | `empty` |
-| `set_at` | instruction | `set_at` | `instructions.v` | same | `T: * Type` |
 | `index` | instruction | `index`, with `at_cell` | `instructions.v`, `types.v` | same | `inside`, a strict bound |
 | `slice` | instruction | `slice`, with `at_offset` | `instructions.v`, `types.v` | same | `fits` |
 | `offset_of_offset` | fact | `at_offset_at_offset` | `access.v` | same | |
@@ -416,6 +423,9 @@ tokens and any masks.
 
 ### `bytes.lus`, `device.lus`, `effects.lus`
 
+Names of `device.lus`: `Device` (`device`). Of `effects.lus`: `Host`, which
+has no reading, and `Str`, read at an access as `str_access`.
+
 `puts` and `exit` are `puts_spec` and `exit_spec` of `std/effects.v`,
 which hold whatever `Host` is: `Host` has no reading. The machine has no output, so `puts` is what it does to memory:
 the loads of the bytes of its string up to the zero byte. `Access` at
@@ -482,7 +492,7 @@ gives, and `pack` and `unpack` are the identity.
 | `number` | instruction | `number` | `std/bytes.v` | same | |
 | `value` | instruction | `value`, `NumOp` | `std/bytes.v` | same | |
 | `value_number` | fact | `value_number` | `std/bytes.v` | same | |
-| `value_piece` | fact | `value_piece`: `value_of` of a piece is byte `k` of the number of its address | `std/bytes.v` | same | |
+| `value_piece` | fact | `value_piece`: `value_of` of a piece is the byte at its index of the number of its address | `std/bytes.v` | same | |
 | `nat_low_byte` | fact | `nat_low_byte` | `widths.v` | same | |
 | `bytes_from_numbers` | fact | `bytes_from_numbers` | `widths.v` | same | |
 | `address_as_number`, `address_as_pieces` | fact | the same names | `std/bytes.v` | same | |
@@ -604,10 +614,16 @@ integers of every width" lists them, and says how the functions of the
 prelude that a statement names are read.
 
 The externs of `prelude.lus` are names, but two facts, each "same":
-`held`, whose lemma is in `std/bytes.v` (above, "A value in hand"), and
-`array_len`, the length of an array, whose lemma `array_len` is in
-`access.v`: the content of an `Array(T, n)` is `n` cells long, wherever
-the former is written. The names: `Splits` (`Splits T`), `Objective` (`Objective P`, and
+`held` (above, "A value in hand"), and `array_len`, the length of an
+array: the content of an `Array(T, n)` is `n` cells long, wherever the
+former is written.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `held` | fact | `held` | `std/bytes.v` | same |
+| `array_len` | fact | `array_len` | `access.v` | same |
+
+The names: `Splits` (`Splits T`), `Objective` (`Objective P`, and
 `objective c` on a code), `NoMask` (`True`: a content of the model may
 hold a mask, and the rule that none is stored is the checker's), `depth`
 (`below c l`), `Array` (`array T n`), `Byte` (`byte_ty`), `layout`
@@ -1242,7 +1258,7 @@ byte (`store_spec`). So what a load gives is a byte, and `copy` asks
 nothing more. The words of a value are bytes too (`ty_rep_byte`, a law of
 a type): a record says it of its padding and an array of its empty
 elements, and `word` holds a byte. The store of a value is so a store of
-bytes, and `write` and `set` keep their statements. `int`, one cell of a
+bytes, and `write` keeps its statement. `int`, one cell of a
 whole word, is gone: the programs of the model that kept a number in a
 cell keep a `u8`, which is one cell, or a `u64`, and the state of a
 thread that is an address is the eight pieces of the address
@@ -1777,7 +1793,7 @@ width. `Print Assumptions` says "Closed under the global context" of each.
 | Extern | Lemma | The program |
 |---|---|---|
 | `nat`, `int` | `nat_of`, `int_of` | |
-| `int_nat`, `nat_bound`, `int_bound_low`, `int_bound_high`, `nat_inj`, `int_inj` | the same names | |
+| `int_nat`, `int_range_low`, `int_range_high`, `int_inj` | the same names | |
 | `pattern` | `pattern`, with `pattern_bound`, `pattern_unsigned` | |
 | `add_exact`, `sub_exact`, `mul_exact` | `add_exact_spec`, `sub_exact_spec`, `mul_exact_spec` | The operator. |
 | `div_exact` | `div_exact_spec`, over `udiv_spec`, `sdiv_spec` | `udiv` on an unsigned type, `sdiv` on a signed one. |

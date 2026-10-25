@@ -432,7 +432,6 @@ impl Fm {
             fm.c.read,
             fm.c.move_out,
             fm.c.write,
-            fm.c.set,
             fm.c.forget,
             fm.c.thaw,
             fm.split_part,
@@ -686,9 +685,16 @@ impl Fm {
         call(E::Global(self.c.write), &[ty, at, access, value])
     }
 
-    /// `set(ty, at, content, access, value)`, over a content of class `*`.
-    pub fn set(&self, ty: E, at: E, content: E, access: E, value: E) -> E {
-        call(E::Global(self.c.set), &[ty, at, content, access, value])
+    /// `forget(ty, at, content, access)`, of a content of class `*`. A
+    /// write over such a content is `forget` then `write` (`lang.md` 2.10).
+    pub fn forget(&self, ty: E, at: E, content: E, access: E) -> E {
+        call(E::Global(self.c.forget), &[ty, at, content, access])
+    }
+
+    /// What a `forget` gives: the access to the cell, empty.
+    pub fn forgotten(&self, ty: E, at: E) -> E {
+        let empty = self.uninit(ty.clone());
+        tuple_ty(&[("#access", self.access(ty, at, empty, whole()))])
     }
 
     /// What a write of `value` gives: the access to the cell, full.
@@ -1392,15 +1398,19 @@ pub fn point_as(part: E, how: Point, tracked: bool) -> (Fm, GlobalId) {
         Point::Written => {
             let nine = lit(9);
             bindings.push((
-                "w",
-                fm.written(u.clone(), x_at.clone(), nine.clone()),
-                fm.set(
+                "f",
+                fm.forgotten(u.clone(), x_at.clone()),
+                fm.forget(
                     u.clone(),
                     x_at.clone(),
                     fm.init(u.clone(), of("old", 0)),
                     of("c", 1),
-                    nine.clone(),
                 ),
+            ));
+            bindings.push((
+                "w",
+                fm.written(u.clone(), x_at.clone(), nine.clone()),
+                fm.write(u.clone(), x_at.clone(), of("f", 0), nine.clone()),
             ));
             let written = call(E::Ctor(fm.point_of), &[nine, of("old", 1)]);
             (fm.init(ty.clone(), written), vec![of("w", 0), of("c", 2)])
@@ -1488,8 +1498,10 @@ pub fn fill(written: bool) -> (Fm, GlobalId) {
 ///                  cap: u64, data: Rows(cap), wide: u64, rows: Rows(wide))
 ///     -> Access(p, .Buf(cap, data)) {
 ///     c = cut(access);
-///     first = set(p.cap, c.cap, cap);
-///     second = set(p.data, c.data, (cap, data));
+///     emptied = forget(p.cap, c.cap);
+///     first = write(p.cap, emptied.access, cap);
+///     cleared = forget(p.data, c.data);
+///     second = write(p.data, cleared.access, (cap, data));
 ///     mend(.Buf(cap, data), c.shell, first.access, second.access)
 /// };
 /// ```
@@ -1534,20 +1546,29 @@ pub fn grow(agree: bool) -> (Fm, GlobalId) {
     let bindings = [
         ("c", pieces, cut(v("access"))),
         (
-            "first",
-            fm.written(u.clone(), cap_at.clone(), v("cap")),
-            fm.set(
+            "emptied",
+            fm.forgotten(u.clone(), cap_at.clone()),
+            fm.forget(
                 u.clone(),
-                cap_at,
+                cap_at.clone(),
                 fm.init(u.clone(), of("old", 0)),
                 of("c", 1),
-                v("cap"),
             ),
+        ),
+        (
+            "first",
+            fm.written(u.clone(), cap_at.clone(), v("cap")),
+            fm.write(u.clone(), cap_at, of("emptied", 0), v("cap")),
+        ),
+        (
+            "cleared",
+            fm.forgotten(cell_ty.clone(), data_at.clone()),
+            fm.forget(cell_ty.clone(), data_at.clone(), held, of("c", 2)),
         ),
         (
             "second",
             fm.written(cell_ty.clone(), data_at.clone(), stored.clone()),
-            fm.set(cell_ty, data_at, held, of("c", 2), stored),
+            fm.write(cell_ty, data_at, of("cleared", 0), stored),
         ),
     ];
     let built = call(E::Ctor(fm.buf_of), &[v("cap"), v("data")]);

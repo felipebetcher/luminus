@@ -1623,11 +1623,11 @@ impl<'a> Translation<'a> {
     /// unknowns, in one pass.
     ///
     /// For an atom `nat(x)` of an `x` of `w` bits it is `Lt(nat(x), pow2(w))`,
-    /// which `machine.lus` states as `nat_bound`: the fact is `nat(x) <=
+    /// which `machine.lus` proves as `nat_bound`: the fact is `nat(x) <=
     /// 2^w - 1`. For an `int(x)` of a signed `x` of `w` bits the unknown is
-    /// `int(x) + 2^(w - 1)`. That it is at least zero is `int_bound_low`,
+    /// `int(x) + 2^(w - 1)`. That it is at least zero is `int_range_low`,
     /// and the fact stated here, the same `u <= 2^w - 1`, is
-    /// `int_bound_high`.
+    /// `int_range_high`.
     ///
     /// For a `Part` atom and for a product of two parts it is the strict fact
     /// `p > 0`: an unknown of the rational sort carries nothing, and a part is

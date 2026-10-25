@@ -1540,7 +1540,8 @@ impl<'a> Walk<'a> {
     }
 
     /// Whether a callee is one of the functions of a read or a write of
-    /// `memory.lus`.
+    /// `memory.lus`, or `forget`, which a write over a content of class `*`
+    /// is made of with `write` (`lang.md` 2.10).
     fn reads_or_writes(&self, fun: TermId) -> bool {
         let Some(Term::Global(id)) = self.cx.store().term(fun) else {
             return false;
@@ -1550,11 +1551,10 @@ impl<'a> Walk<'a> {
             builtins.global(Known::MemoryRead),
             builtins.global(Known::MemoryMoveOut),
             builtins.global(Known::MemoryWrite),
-            builtins.global(Known::MemorySet),
+            builtins.global(Known::MemoryForget),
             builtins.global(Known::MemoryReadAt),
             builtins.global(Known::MemoryMoveOutAt),
             builtins.global(Known::MemoryWriteAt),
-            builtins.global(Known::MemorySetAt),
         ]
         .contains(&Some(id))
     }

@@ -958,7 +958,7 @@ pub nat_key: Key(Nat) = .Key(
 pub integer_key = function (sign: Sign, width: Width) -> Key(Integer(sign, width)) {
     .Key(
         function (key) { positive_of_int(int(key)) },
-        function (same) { integer_inj(int_inj_positive(same)) },
+        function (same) { int_inj(int_inj_positive(same)) },
     )
 };
 

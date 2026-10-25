@@ -708,8 +708,8 @@ const ADDRESSES: &str = "pub extern Ref: function (T: Type) -> * Type;\n\
      \x20   -> tracked Type;\n\
      pub extern write: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), value: T)\n\
      \x20   -> (access: Access(at, value));\n\
-     pub extern set: function (T: * Type, at: Ref(T), content: Content(T),\n\
-     \x20   access: Access(at, content), value: T) -> (access: Access(at, value));\n\
+     pub extern forget: tracked function (T: * Type, at: Ref(T), content: Content(T),\n\
+     \x20   access: Access(at, content)) -> (access: Access(at, .Uninit));\n\
      pub extern peek: function (at: Ref(u64), held: 0 u64, part: Part,\n\
      \x20   access: Access(at, held, part)) -> (count: u64, access);\n";
 

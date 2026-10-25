@@ -1071,7 +1071,13 @@ fn a_record_is_cut_one_field_is_written_and_it_is_mended_to_the_new_constructor(
         w.field(&body, "pieces", 1),
         w.c.b.u64_lit(9),
     );
-    let wrote = w.c.call(w.c.set, &[u64_ty, at, held, piece, nine]);
+    // Over a content of class `*` a write is `forget` then `write`
+    // (`lang.md` 2.10).
+    let forgot = w.c.call(w.c.forget, &[u64_ty, at, held, piece]);
+    w.bind(&mut body, "forgot", forgot);
+    let (p, access) = (w.v(&body, "p"), w.field(&body, "forgot", 0));
+    let at = w.c.b.field_ref(p, 0, "x");
+    let wrote = w.c.call(w.c.write, &[u64_ty, at, access, nine]);
     w.bind(&mut body, "wrote", wrote);
     // The whole is the constructor applied to the fields as they are.
     let moved = after(&mut w, &body);
@@ -1365,12 +1371,18 @@ fn a_slab_grown(w: &mut World, body: &mut Body, told: fn(&mut World, &Body) -> T
     // mut s.cap = wide;
     let (s, old) = (w.v(body, "s"), w.v(body, "old"));
     let (at, cap) = (w.c.b.field_ref(s, 0, "cap"), w.c.b.proj(old, 0, "cap"));
-    let (held, piece, wide) = (
-        w.c.init_of(u64_ty, cap),
-        w.field(body, "pieces", 1),
+    let (held, piece) = (w.c.init_of(u64_ty, cap), w.field(body, "pieces", 1));
+    // Over a content of class `*` a write is `forget` then `write`
+    // (`lang.md` 2.10).
+    let forgot = w.c.call(w.c.forget, &[u64_ty, at, held, piece]);
+    w.bind(body, "uncapped", forgot);
+    let (s, access, wide) = (
+        w.v(body, "s"),
+        w.field(body, "uncapped", 0),
         w.v(body, "wide"),
     );
-    let wrote = w.c.call(w.c.set, &[u64_ty, at, held, piece, wide]);
+    let at = w.c.b.field_ref(s, 0, "cap");
+    let wrote = w.c.call(w.c.write, &[u64_ty, at, access, wide]);
     w.bind(body, "capped", wrote);
     // mut s.data = fresh;
     let (s, old) = (w.v(body, "s"), w.v(body, "old"));
@@ -1382,9 +1394,13 @@ fn a_slab_grown(w: &mut World, body: &mut Body, told: fn(&mut World, &Body) -> T
         w.field(body, "pieces", 2),
     );
     let held = w.c.init_of(cell, both);
+    let forgot = w.c.call(w.c.forget, &[cell, at, held, piece]);
+    w.bind(body, "emptied", forgot);
+    let (s, access) = (w.v(body, "s"), w.field(body, "emptied", 0));
+    let at = w.c.b.field_ref(s, 1, "data");
     let (length, fresh) = (told(w, body), w.v(body, "fresh"));
     let value = w.data_of(length, fresh);
-    let wrote = w.c.call(w.c.set, &[cell, at, held, piece, value]);
+    let wrote = w.c.call(w.c.write, &[cell, at, access, value]);
     w.bind(body, "filled", wrote);
 }
 
@@ -1543,14 +1559,17 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     let piece = w.field(&body, "pieces", 2);
     w.has_type(&body, piece, expected);
     // mut b.base = fresh: the cell takes a block of any length.
-    let (old, piece, m, fresh) = (
-        both(&mut w, &body),
-        w.field(&body, "pieces", 2),
-        w.v(&body, "m"),
-        w.v(&body, "fresh"),
-    );
-    let (held, value) = (w.c.init_of(cell, old), w.c.b.tuple(cell, &[m, fresh]));
-    let wrote = w.c.call(w.c.set, &[cell, base_at, held, piece, value]);
+    let (old, piece) = (both(&mut w, &body), w.field(&body, "pieces", 2));
+    let held = w.c.init_of(cell, old);
+    // Over a content of class `*` a write is `forget` then `write`
+    // (`lang.md` 2.10).
+    let forgot = w.c.call(w.c.forget, &[cell, base_at, held, piece]);
+    w.bind(&mut body, "forgot", forgot);
+    let (b, access) = (w.v(&body, "b"), w.field(&body, "forgot", 0));
+    let base_at = w.c.b.field_ref(b, 1, "base");
+    let (m, fresh) = (w.v(&body, "m"), w.v(&body, "fresh"));
+    let value = w.c.b.tuple(cell, &[m, fresh]);
+    let wrote = w.c.call(w.c.write, &[cell, base_at, access, value]);
     w.bind(&mut body, "wrote", wrote);
     // The whole is a buffer of another parameter: the type of the cell
     // leaves it out, and the access says which buffer the cell holds.

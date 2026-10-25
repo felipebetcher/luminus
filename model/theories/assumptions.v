@@ -8,11 +8,9 @@ From luminus Require Import instructions heap frozen builtin adequacy example.
 Print Assumptions read.
 Print Assumptions move_out.
 Print Assumptions write.
-Print Assumptions set.
 Print Assumptions read_at.
 Print Assumptions move_out_at.
 Print Assumptions write_at.
-Print Assumptions set_at.
 
 (** A value of several bytes. *)
 Print Assumptions read_integer.
@@ -251,10 +249,8 @@ Print Assumptions types.bytes_held_below.
 (** The integers of every width, and the operations of [machine.lus]. *)
 From luminus Require widths.
 Print Assumptions widths.int_nat.
-Print Assumptions widths.nat_bound.
-Print Assumptions widths.int_bound_low.
-Print Assumptions widths.int_bound_high.
-Print Assumptions widths.nat_inj.
+Print Assumptions widths.int_range_low.
+Print Assumptions widths.int_range_high.
 Print Assumptions widths.int_inj.
 Print Assumptions widths.pattern_bound.
 Print Assumptions widths.pattern_unsigned.

@@ -283,6 +283,11 @@ table! {
     /// (`lang.md` 3.1).
     PreludeContentAtUpdateSame: "prelude" "content_at_update_same" Global;
     ///
+    /// `update_update` of the prelude: two updates of one cell are the
+    /// second, which is the content a write at an index over a content of
+    /// class `*` leaves (`lang.md` 2.10).
+    PreludeUpdateUpdate: "prelude" "update_update" Global;
+    ///
     /// `content_at_update_other` of the prelude, a step of the contents.
     PreludeContentAtUpdateOther: "prelude" "content_at_update_other" Global;
     ///
@@ -502,13 +507,14 @@ table! {
     /// keys it takes the width first (`lang.md` 2.11).
     MachineNat: "machine" "nat" Global;
     ///
-    /// `nat_inj` of `machine.lus`, which reads an equality of two `u64` from
-    /// the equality of their numbers: what `Not(Eq(u64, a, b))` means to
-    /// decided arithmetic (`lang.md` 3.1).
+    /// `nat_inj` of `machine.lus`, a lemma that reads an equality of two
+    /// `u64` from the equality of their numbers: what `Not(Eq(u64, a, b))`
+    /// means to decided arithmetic (`lang.md` 3.1).
     MachineNatInj: "machine" "nat_inj" Global;
     ///
-    /// `int_inj` of `machine.lus`, the same for two integers of a signed
-    /// type, from the equality of their values as `Int`.
+    /// `int_inj` of `machine.lus`, the same for two integers of one type of
+    /// either sign, from the equality of their values as `Int`. It takes the
+    /// sign and the width before them, and a signed type cites it.
     MachineIntInj: "machine" "int_inj" Global;
     ///
     /// `int` of `machine.lus`, the value of an integer of either sign as an
@@ -652,9 +658,6 @@ table! {
     /// stands for.
     MemoryWrite: "memory" "write" Global;
     ///
-    /// `set` of `memory.lus`, a write over a content of class `*`.
-    MemorySet: "memory" "set" Global;
-    ///
     /// `read_at` of `memory.lus`, `read` at an index.
     MemoryReadAt: "memory" "read_at" Global;
     ///
@@ -663,9 +666,6 @@ table! {
     ///
     /// `write_at` of `memory.lus`, `write` at an index.
     MemoryWriteAt: "memory" "write_at" Global;
-    ///
-    /// `set_at` of `memory.lus`, `set` at an index.
-    MemorySetAt: "memory" "set_at" Global;
     ///
     /// `at_cell` of `memory.lus`, the address of one cell of an array.
     MemoryAtCell: "memory" "at_cell" Global;

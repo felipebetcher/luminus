@@ -163,7 +163,8 @@ module std.prelude
   item pub mend_update def after 157
   item pub mend_update_after def after 158
   item pub update_same def after 159
-  item pub array_eq def after 160
+  item pub update_update def after 160
+  item pub array_eq def after 161
 module std.machine
   path std/machine.lus
   state ok
@@ -187,13 +188,13 @@ module std.machine
   item pub int_high def after 16
   item pub range_low def after 17
   item pub range_high def after 18
-  item pub nat_bound extern after 19
-  item pub int_bound_low extern after 20
-  item pub int_bound_high extern after 21
-  item pub nat_inj extern after 22
-  item pub int_inj extern after 23
-  item pub nonneg_inj def after 24
-  item pub integer_inj def after 25
+  item pub int_range_low extern after 19
+  item pub int_range_high extern after 20
+  item pub int_inj extern after 21
+  item succ_of_add_one def after 22
+  item pub nat_bound def after 23
+  item pub nat_inj def after 24
+  item pub nonneg_inj def after 25
   item pub pattern def after 26
   item pub Arith def after 27
   item pub nat_op def after 28
@@ -412,73 +413,71 @@ module std.memory
   item pub read extern after 21
   item pub move_out extern after 22
   item pub write extern after 23
-  item pub set extern after 24
-  item pub read_at extern after 25
-  item pub move_out_at extern after 26
-  item pub write_at extern after 27
-  item pub set_at extern after 28
-  item pub at_offset extern after 29
-  item cell_fits def after 30
-  item pub at_cell def after 31
-  item pub index extern after 32
-  item pub slice extern after 33
-  item pub offset_of_offset extern after 34
-  item pub cell_of_offset def after 35
-  item pub offset_whole extern after 36
-  item pub address extern after 37
-  item pub address_retype extern after 38
-  item pub eq_ref extern after 39
-  item pub with_address extern after 40
-  item pub with_address_same extern after 41
-  item pub with_address_twice extern after 42
-  item pub with_address_back def after 43
-  item pub Exposed extern after 44
-  item pub expose extern after 45
-  item pub from_exposed extern after 46
-  item pub Region def after 47
-  item pub heap def after 48
-  item pub Heap def after 49
-  item pub libc def after 50
-  item pub Alloc extern after 51
-  item pub leak extern after 52
-  item pub split_alloc extern after 53
-  item pub join_alloc extern after 54
-  item pub alloc extern after 55
-  item pub alloc_array extern after 56
-  item pub resize_array extern after 57
-  item pub free extern after 58
-  item pub free_array extern after 59
-  item pub free_libc extern after 60
-  item pub move_array extern after 61
-  item pub Allocator def after 62
-  item pub malloc def after 63
-  item pub checker_heap def after 64
-  item pub close_checker_heap def after 65
-  item pub static extern after 66
-  item pub alloca extern after 67
-  item pub forget extern after 68
-  item pub spread extern after 69
-  item pub gather extern after 70
-  item pub split_part extern after 71
-  item pub join_part extern after 72
-  item pub cut extern after 73
-  item pub mend extern after 74
-  item pub as_cell extern after 75
-  item pub as_array extern after 76
-  item pub forget_at def after 77
-  item pub freeze extern after 78
-  item pub thaw extern after 79
-  item pub bounded extern after 80
-  item pub apart extern after 81
-  item le_nat def after 82
-  item meet_address def after 83
-  item apart_first def after 84
-  item meet_apart def after 85
-  item pub apart_ranges def after 86
-  item pub agree extern after 87
-  item pub below_frozen extern after 88
-  item pub Aligned def after 89
-  item pub placed extern after 90
+  item pub read_at extern after 24
+  item pub move_out_at extern after 25
+  item pub write_at extern after 26
+  item pub at_offset extern after 27
+  item cell_fits def after 28
+  item pub at_cell def after 29
+  item pub index extern after 30
+  item pub slice extern after 31
+  item pub offset_of_offset extern after 32
+  item pub cell_of_offset def after 33
+  item pub offset_whole extern after 34
+  item pub address extern after 35
+  item pub address_retype extern after 36
+  item pub eq_ref extern after 37
+  item pub with_address extern after 38
+  item pub with_address_same extern after 39
+  item pub with_address_twice extern after 40
+  item pub with_address_back def after 41
+  item pub Exposed extern after 42
+  item pub expose extern after 43
+  item pub from_exposed extern after 44
+  item pub Region def after 45
+  item pub heap def after 46
+  item pub Heap def after 47
+  item pub libc def after 48
+  item pub Alloc extern after 49
+  item pub leak extern after 50
+  item pub split_alloc extern after 51
+  item pub join_alloc extern after 52
+  item pub alloc extern after 53
+  item pub alloc_array extern after 54
+  item pub resize_array extern after 55
+  item pub free extern after 56
+  item pub free_array extern after 57
+  item pub free_libc extern after 58
+  item pub move_array extern after 59
+  item pub Allocator def after 60
+  item pub malloc def after 61
+  item pub checker_heap def after 62
+  item pub close_checker_heap def after 63
+  item pub static extern after 64
+  item pub alloca extern after 65
+  item pub forget extern after 66
+  item pub spread extern after 67
+  item pub gather extern after 68
+  item pub split_part extern after 69
+  item pub join_part extern after 70
+  item pub cut extern after 71
+  item pub mend extern after 72
+  item pub as_cell extern after 73
+  item pub as_array extern after 74
+  item pub forget_at def after 75
+  item pub freeze extern after 76
+  item pub thaw extern after 77
+  item pub bounded extern after 78
+  item pub apart extern after 79
+  item le_nat def after 80
+  item meet_address def after 81
+  item apart_first def after 82
+  item meet_apart def after 83
+  item pub apart_ranges def after 84
+  item pub agree extern after 85
+  item pub below_frozen extern after 86
+  item pub Aligned def after 87
+  item pub placed extern after 88
 module std.bytes
   path std/bytes.lus
   state ok

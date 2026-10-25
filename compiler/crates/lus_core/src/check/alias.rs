@@ -488,16 +488,12 @@ impl Walk<'_> {
             access(1, 4, None, true)
         } else if is(b.global(Known::MemoryWrite)) {
             access(1, 2, Some(3), true)
-        } else if is(b.global(Known::MemorySet)) {
-            access(1, 3, Some(4), true)
         } else if is(b.global(Known::MemoryReadAt)) {
             access(2, 8, None, false)
         } else if is(b.global(Known::MemoryMoveOutAt)) {
             access(2, 7, None, true)
         } else if is(b.global(Known::MemoryWriteAt)) {
             access(2, 7, Some(8), true)
-        } else if is(b.global(Known::MemorySetAt)) {
-            access(2, 6, Some(7), true)
         } else if is(b.global(Known::MemoryIndex)) || is(b.global(Known::MemorySlice)) {
             Some(Memory::Address(2))
         } else if is(b.global(Known::MemoryAtCell))
@@ -506,6 +502,9 @@ impl Walk<'_> {
         {
             Some(Memory::Named(2))
         } else if [
+            // `forget` empties the content and runs nothing: a write over a
+            // content of class `*` is `forget` then `write` (`lang.md` 2.10).
+            b.global(Known::MemoryForget),
             b.global(Known::MemorySpread),
             b.global(Known::MemoryGather),
             b.global(Known::MemorySplitPart),

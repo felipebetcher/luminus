@@ -116,20 +116,22 @@ Definition nat_of {w} (x : integer Unsigned w) : nat := Z.to_nat (int_of x).
 Lemma int_nat w (x : integer Unsigned w) : int_of x = Z.of_nat (nat_of x).
 Proof. pose proof (int_range x) as [? ?]. rewrite /nat_of. simpl in *. lia. Qed.
 
+Lemma int_range_low s w (x : integer s w) : range_low s w ≤ int_of x.
+Proof. by pose proof (int_range x) as [? ?]. Qed.
+
+Lemma int_range_high s w (x : integer s w) : int_of x < range_high s w.
+Proof. by pose proof (int_range x) as [? ?]. Qed.
+
+Lemma int_inj s w (a b : integer s w) : int_of a = int_of b → a = b.
+Proof. apply integer_eq. Qed.
+
+(** [nat_bound] and [nat_inj] are proved in the library from the three
+    above and [int_nat]. The model keeps them for its own proofs. *)
 Lemma nat_bound w (x : integer Unsigned w) : Z.of_nat (nat_of x) < pow2_bits w.
-Proof. rewrite -int_nat. by pose proof (int_range x) as [? ?]. Qed.
-
-Lemma int_bound_low w (x : integer Signed w) : int_low w ≤ int_of x.
-Proof. by pose proof (int_range x) as [? ?]. Qed.
-
-Lemma int_bound_high w (x : integer Signed w) : int_of x < int_high w.
-Proof. by pose proof (int_range x) as [? ?]. Qed.
+Proof. rewrite -int_nat. apply (int_range_high Unsigned). Qed.
 
 Lemma nat_inj w (a b : integer Unsigned w) : nat_of a = nat_of b → a = b.
-Proof. intros H. apply integer_eq. rewrite !int_nat. by rewrite H. Qed.
-
-Lemma int_inj w (a b : integer Signed w) : int_of a = int_of b → a = b.
-Proof. apply integer_eq. Qed.
+Proof. intros H. apply int_inj. rewrite !int_nat. by rewrite H. Qed.
 
 (** [pattern]: the bits of an integer as a number below [pow2_bits]. *)
 Definition pattern {s w} (x : integer s w) : Z := int_of x `mod` pow2_bits w.

@@ -3362,7 +3362,7 @@ impl Rows {
             "bytes.copy_bytes",
             "bytes.freeze_bytes",
             "memory.read_at",
-            "memory.set_at",
+            "memory.write_at",
             // An extern of a program, which is a C symbol.
             "hand.putc",
         ] {
@@ -3488,7 +3488,7 @@ struct BytePlans {
     number: Plan,
     value: Plan,
     read_at: Plan,
-    set_at: Plan,
+    write_at: Plan,
     copy_bytes: Plan,
     freeze_bytes: Plan,
 }
@@ -3525,7 +3525,7 @@ impl BytePlans {
             erased.clone(),
         ];
         let read_at = rows.plan("memory.read_at", &args);
-        // set_at(T, n, at, cells, i, inside, access, value)
+        // write_at(T, n, at, cells, i, inside, empty, access, value)
         let args = [
             rows.of_type("Byte"),
             erased.clone(),
@@ -3534,9 +3534,10 @@ impl BytePlans {
             word.clone(),
             erased.clone(),
             erased.clone(),
+            erased.clone(),
             byte,
         ];
-        let set_at = rows.plan("memory.set_at", &args);
+        let write_at = rows.plan("memory.write_at", &args);
         // copy_bytes(n, count, same, cells, old, part, source, target, from, to)
         let args = [
             erased.clone(),
@@ -3567,7 +3568,7 @@ impl BytePlans {
             number,
             value,
             read_at,
-            set_at,
+            write_at,
             copy_bytes,
             freeze_bytes,
         }
@@ -3705,7 +3706,7 @@ fn bytes_program() -> Program {
     );
     let (byte, _) = call(&plans.number, f, at, &[vec![narrow]]);
     let first = one(f, Op::ConstI64(0));
-    let set = |index: ValueId, raw: &[ValueId], byte: &[ValueId]| {
+    let write = |index: ValueId, raw: &[ValueId], byte: &[ValueId]| {
         [
             Vec::new(),
             Vec::new(),
@@ -3714,10 +3715,11 @@ fn bytes_program() -> Program {
             vec![index],
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             byte.to_vec(),
         ]
     };
-    call(&plans.set_at, f, at, &set(first, &raw, &byte));
+    call(&plans.write_at, f, at, &write(first, &raw, &byte));
     // held = read(value_at(raw)).
     let (back, _) = call(
         &plans.value_at,
@@ -3779,7 +3781,7 @@ fn bytes_program() -> Program {
             none.clone(),
         ];
         let (byte, _) = call(&plans.read_at, f, at, &args);
-        call(&plans.set_at, f, at, &set(index, &[landed], &byte));
+        call(&plans.write_at, f, at, &write(index, &[landed], &byte));
     }
     let address = load(f, landed, Ty::Ptr);
     let through = load(f, address, Ty::I64);
