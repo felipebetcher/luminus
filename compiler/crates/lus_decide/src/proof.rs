@@ -343,6 +343,11 @@ impl Terms {
         else {
             return Ok(false);
         };
+        if let (Some(mine), Some(theirs)) = (Bare::of(cx, value), Bare::of(cx, known))
+            && mine != theirs
+        {
+            return Ok(false);
+        }
         Ok(convert(cx, levels, at, value, known, &mut NoSolving)?.is_equal())
     }
 
@@ -359,6 +364,51 @@ impl Terms {
             && slot.is_none()
         {
             *slot = Some(known);
+        }
+    }
+}
+
+/// What a value is at its head, for a value that conversion compares by its
+/// shape and nothing else: nothing unfolds it, applies it to fresh variables
+/// or solves it on the way. Two such values of two shapes are never
+/// convertible, so the table does not ask.
+///
+/// A function and a glued call are left out: conversion applies the one and
+/// unfolds the other, and either may then meet any shape. So are a defined
+/// variable, which it unfolds, an unknown, and a number, which is equal to
+/// the constructors it stands for (`lang.md` 2.11).
+#[derive(PartialEq, Eq)]
+enum Bare {
+    Var(Lvl),
+    Global(GlobalId),
+    Decided,
+    Ctor(CtorId),
+    TypeCon(TypeConId),
+    Tuple,
+    Integer,
+    Str,
+}
+
+impl Bare {
+    fn of(cx: &Cx, value: &Value) -> Option<Bare> {
+        match value {
+            Value::Rigid(Head::Var(level), _) if cx.def(*level).is_none() => {
+                Some(Bare::Var(*level))
+            }
+            // A call of a known global, such as an operation on numbers, is
+            // computed when it is forced.
+            Value::Rigid(Head::Global(id), spine)
+                if !matches!(spine.first(), Some(Elim::App(_))) =>
+            {
+                Some(Bare::Global(*id))
+            }
+            Value::Rigid(Head::Decided(_), _) => Some(Bare::Decided),
+            Value::Ctor(id, _) => Some(Bare::Ctor(*id)),
+            Value::TypeCon(id, _) => Some(Bare::TypeCon(*id)),
+            Value::Tuple(..) => Some(Bare::Tuple),
+            Value::Integer(..) => Some(Bare::Integer),
+            Value::Str(_) => Some(Bare::Str),
+            _ => None,
         }
     }
 }
