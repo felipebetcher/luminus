@@ -1562,7 +1562,9 @@ fn objective_captures(
     node: Term,
     at: Origin,
 ) -> Result<(), Refusal> {
-    if kernel.in_evidence > 0 {
+    // With no local in `cx` there is nothing to mention: a function at the
+    // top level captures nothing, and its body is not walked for it.
+    if kernel.in_evidence > 0 || cx.depth() == Lvl(0) {
         return Ok(());
     }
     let mut named = BTreeSet::new();
