@@ -6118,7 +6118,10 @@ pub extern depth: function (P: Type) -> Nat;
 `depth(P)` is the largest bound of a `Mask` that the type `P` reaches (section
 4.8). The checker computes it by looking at `P`:
 
-- `Mask(thread, bound)` reaches `bound`;
+- `Mask(thread, .At(b))` reaches `b`. A `Mask` at `.Top` is above every
+  level, and a `Mask` whose bound does not reduce to `.At(b)` is not
+  computed: each reaches `depth` of itself, an atom (below), so no level is
+  decided above it;
 - a `type` and a tuple type reach what the types of their fields reach, and
   nothing of their parameters but through a field. An applied declared former
   reaches what its parameters that are types reach, and a parameter that is a
@@ -6151,7 +6154,8 @@ owes, a level above the depth of its content. A hole of that type is decided as
 one `Lt(bound, level)` for each bound that `P` reaches, each by 3.1, and `Lt(0,
 level)` when it reaches none. The bounds come in the order of the type: the
 fields in order, and the constructors in order. A bound that is a binder
-inside the type, the field `k` of `m: Mask(t, k)`, is never below a level.
+inside the type, the field `k` of `m: Mask(t, .At(k))`, is never below a
+level.
 Wherever else `depth(P)` stands in a goal of 3.1, it is computed: it is `0`
 when `P` reaches no bound, that bound when it reaches one, and the larger of
 the bounds when it reaches several, an unknown that two guarded facts tie to
@@ -6225,8 +6229,8 @@ class `*`, and its `.Yes` holds a fact of one thread.
   `SeqCell`, a `Wrote` and a `Prophecy` are objective. A `Prophecy` says what
   the steps to come resolve it with, and a `SeqCell` what the last write of
   its cell wrote: neither is of what one thread has seen;
-- an `Access`, a `Frozen`, an `In`, a `Seen`, a `Turn`, a `Mask` and an
-  `Above` are not: each says what its thread has seen;
+- an `Access`, a `Frozen`, an `In`, a `Seen`, a `Turn` and a `Mask` are
+  not: each says what its thread has seen;
 - an `Acquires` and a `Releases` are not: each is of one thread. So a
   `Pending` and a `Released`, tuples that hold one, are not either;
 - any other declared type of class `tracked` is not objective: a `Host`, a
@@ -6308,7 +6312,7 @@ main = function (host: Host) -> (host) { ... };
 `tracked`, so its body has no value, and the `Host` is found at each exit
 (section 2.5). `main` is the one of the root module, the file named on the
 command line (section 5), and nothing calls it, itself included: a call of it
-would get a second `RootMask(invariant.first)` and a second access to each
+would get a second `Mask(invariant.first, .Top)` and a second access to each
 cell of static memory (below). Nothing names it either but its definition: a
 call, a `self` inside it, and its name as a value or in a type are LUS2041.
 
@@ -6640,13 +6644,13 @@ is cut from the `Device` of the block.
 
 **What `main` holds.** Three kinds of token are in scope in `main` from its
 first statement, with no name: the access to each cell of static memory, the
-`Device` of each declared value, and the `RootMask` of the first thread,
-`RootMask(invariant.first)` (section 4.8).
+`Device` of each declared value, and the `Mask` of the first thread,
+`Mask(invariant.first, .Top)` (section 4.8).
 
 **What `main` may leave.** At the `}` of `main` any token at an address inside
-a cell of static memory, the `Device`s and the `RootMask` may be left in
-scope: the access to the cell, an access to a field or to a range of it, and
-its `Shell`. Those cells do not end, and the mask ends with the thread. Everything else that
+a cell of static memory, the `Device`s and the `Mask` of the first thread at
+`.Top` may be left in scope: the access to the cell, an access to a field or
+to a range of it, and its `Shell`. Those cells do not end, and the mask ends with the thread. Everything else that
 `main` took or made is given back or used. The `Host` is given back, and any
 other token left there is the usage error of 1.1 (LUS4001).
 
@@ -6661,15 +6665,15 @@ pub extern spawn: function (
     R: function (state: S) -> Type,
     state: S,
     plain: NoMask(S),
-    run: function (state: S, thread: ThreadId, host: Host, root: RootMask(thread))
+    run: function (state: S, thread: ThreadId, host: Host, root: Mask(thread, .Top))
         -> (host, root, result: R(state)),
 ) -> Result(Thread(R(state)), (back: S, same: Eq(back, state)));
 
 pub extern join: function (R: Type, thread: Thread(R)) -> R;
 ```
 
-- `plain` says that the state mentions no `Mask`, `RootMask`, `Above` or
-  `Opened` (section 4.8). A hole decides it at a type it looks at; generic
+- `plain` says that the state mentions no `Mask` or `Opened` (section
+  4.8). A hole decides it at a type it looks at; generic
   code takes it as a parameter.
 
 - `spawn` takes the state by move, tokens included, and the function to run
@@ -6691,13 +6695,13 @@ pub extern join: function (R: Type, thread: Thread(R)) -> R;
   `halves.lus` sums both halves of its array in `main` there.
 - `start` of `threads.lus` is a definition over `spawn`: where no thread
   could be made it runs `run` on the state that came back, on the thread
-  that asked, with that thread's identity, `Host` and `RootMask`, and casts
-  its result along `same`. It gives a `Running(R(state))`, `.Started` with
+  that asked, with that thread's identity, `Host` and `Mask` at `.Top`, and
+  casts its result along `same`. It gives a `Running(R(state))`, `.Started` with
   the handle or `.Done` with the result, and `finish` joins the one or gives
   the other. So the work is done either way: `mutex_counter.lus`,
   `flag.lus` and `arc_shared.lus` go on there.
-- The thread has a `Host` and a `RootMask` of its own (section 4.8), which
-  `run` takes and gives back. They end with the thread. A thread that
+- The thread has a `Host` and a `Mask` at `.Top` of its own (section 4.8),
+  which `run` takes and gives back. They end with the thread. A thread that
   allocates opens its own `Heap` from its `Host`. There is one `malloc`
   behind every `Heap`, so a cell that a thread allocated and gave back in
   its result, with its access and its `Alloc`, is freed under the `Heap` of
@@ -6707,8 +6711,7 @@ pub extern join: function (R: Type, thread: Thread(R)) -> R;
   objective too. A `Thread(R)` is of class `1`: it is joined, once, or held in
   a field that carries the obligation, and never dropped. There is no
   detached thread.
-- The type of the state mentions no `Mask`, no `RootMask`, no `Above` and no
-  `Opened` (section 4.8).
+- The type of the state mentions no `Mask` and no `Opened` (section 4.8).
 - Each `Host` is one sequence of effects, and between two there is no order
   until a `join`, a mutex or a channel gives one.
 
@@ -6728,7 +6731,7 @@ Counted = function (state: Half) -> Type {
     (count: u64, at_most: Le(nat(count), 500), read: Access(state.values, state.cells))
 };
 
-count_half = function (state: Half, thread: ThreadId, host: Host, root: RootMask(thread))
+count_half = function (state: Half, thread: ThreadId, host: Host, root: Mask(thread, .Top))
     -> (host, root, result: Counted(state)) {
     (values) = state;                  // `read` goes into scope with no name
     (count) = count_zero(values);      // `read` goes, and comes back
@@ -7716,10 +7719,21 @@ pub Kind = 0 type {
 pub extern Invariant: function (name: Name, P: tracked Type, kind: Kind, level: Nat) -> 0 Type;
 pub extern Stake:     function (name: Name, part: Part) -> tracked Type;
 pub extern Permanent: function (name: Name) -> 0 Type;
-pub extern RootMask:  function (thread: ThreadId) -> tracked Type;
-pub extern Mask:      function (thread: ThreadId, bound: Nat) -> tracked Type;
-pub extern Above:     function (thread: ThreadId, bound: Nat) -> tracked Type;
-pub extern Opened:    function (name: Name, kind: Kind, thread: ThreadId, bound: Nat) -> tracked Type;
+
+pub Bound = 0 type {
+    pub Top,
+    pub At(level: Nat),
+};
+
+pub Below = function (level: Nat, bound: Bound) -> 0 Type {
+    match bound {
+        .Top { Unit }
+        .At(b) { Lt(level, b) }
+    }
+};
+
+pub extern Mask:      function (thread: ThreadId, bound: Bound) -> tracked Type;
+pub extern Opened:    function (name: Name, kind: Kind, thread: ThreadId, bound: Bound) -> tracked Type;
 ```
 
 - `Invariant(name, P, kind, level)` is a fact: the invariant `name` holds a
@@ -7744,10 +7758,14 @@ pub extern Opened:    function (name: Name, kind: Kind, thread: ThreadId, bound:
   `join_stake`, two moves of the checker (section 4.6).
 - `Permanent(name)` is a fact: the invariant lasts for ever.
 - `Mask(thread, bound)` is the right of a thread to open the invariants
-  whose level is below `bound`. `RootMask(thread)` is where the `Mask` of a
-  thread comes from: every invariant of the thread, closed. `Above(thread,
-  bound)` is what is left of the `RootMask` while the `Mask` of `bound` is
-  out (below). A `ThreadId` is erased, and nobody builds one. `first` is the
+  whose level is below `bound`, those of the levels where
+  `Below(level, bound)` holds. A `Bound` is `.Top`, above every level, or
+  `.At(b)`. `Mask(thread, .Top)` is every invariant of the thread, closed
+  (below). Where the bound is known `Below` is `Unit`, which the checker
+  builds, or `Lt(level, b)`, which it decides (section 3.1), as `Runs` is
+  (below). Where the bound is a variable, `Below(level, bound)` does not
+  reduce, and a call writes it, `above = above`, as it writes `runs` where
+  the kind is a variable. A `ThreadId` is erased, and nobody builds one. `first` is the
   first thread, the one that runs `main`: a declared `ThreadId`.
 - `Opened(name, kind, thread, bound)` is the token of an invariant that is
   open. It records the `Mask` that its `open` took, so `close` gives that
@@ -7776,9 +7794,9 @@ pub Runs = function (kind: Kind, thread: ThreadId) -> 0 Type {
 pub extern create: tracked function (
     P: function (name: Name) -> tracked Type, Left: function (name: Name) -> tracked Type,
     Kept: tracked Type,
-    kind: Kind, level: Nat, thread: ThreadId, bound: Nat,
+    kind: Kind, level: Nat, thread: ThreadId, bound: Bound,
     deep: function (name: Name) -> Lt(depth(P(name)), level),
-    plain: function (name: Name) -> NoMask(P(name)), above: Lt(level, bound),
+    plain: function (name: Name) -> NoMask(P(name)), above: Below(level, bound),
     runs: Runs(kind, thread),
     objective: Owed(kind, function (name: Name) -> Objective(P(name))),
     kept: Kept,
@@ -7788,23 +7806,23 @@ pub extern create: tracked function (
 ) -> (name: Name, handle: Invariant(name, P(name), kind, level), left: Left(name), mask);
 
 pub extern open: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
-                                   thread: ThreadId, bound: Nat,
-                                   handle: Invariant(name, P, kind, level), above: Lt(level, bound),
+                                   thread: ThreadId, bound: Bound,
+                                   handle: Invariant(name, P, kind, level), above: Below(level, bound),
                                    runs: Runs(kind, thread),
                                    stake: Stake(name, _), mask: Mask(thread, bound))
-    -> (inside: P, opened: Opened(name, kind, thread, bound), stake, mask: Mask(thread, level));
+    -> (inside: P, opened: Opened(name, kind, thread, bound), stake, mask: Mask(thread, .At(level)));
 
 pub extern close: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
-                                    thread: ThreadId, bound: Nat,
+                                    thread: ThreadId, bound: Bound,
                                     handle: Invariant(name, P, kind, level),
                                     objective: Owed(kind, Objective(P)),
                                     opened: Opened(name, kind, thread, bound),
-                                    inside: P, mask: Mask(thread, level))
+                                    inside: P, mask: Mask(thread, .At(level)))
     -> (mask: Mask(thread, bound));
 
 pub extern cancel: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
-                                     thread: ThreadId, bound: Nat,
-                                     handle: Invariant(name, P, kind, level), above: Lt(level, bound),
+                                     thread: ThreadId, bound: Bound,
+                                     handle: Invariant(name, P, kind, level), above: Below(level, bound),
                                      runs: Runs(kind, thread),
                                      stake: Stake(name, 1), mask: Mask(thread, bound))
     -> (inside: P, mask);
@@ -7824,10 +7842,10 @@ pub extern make_permanent: tracked function (name: Name, stake: Stake(name, 1)) 
   `level` and `fill`.
 - `create` takes a `Mask` whose bound is above the level, which it gives
   back: the content goes into the part of the world that the mask owns. It
-  owes `deep`, that the level is above the depth of the content at every
-  name, and `plain`, that the content mentions no `Mask`, `RootMask`,
-  `Above` or `Opened` at any name (section 4.8). It gives a new name, the
-  fact and `left`.
+  owes `above`, `Below(level, bound)`, and `deep`, that the level is above
+  the depth of the content at every name, and `plain`, that the content
+  mentions no `Mask` or `Opened` at any name (section 4.8). It gives a new
+  name, the fact and `left`.
 - `create` and `close` owe `objective`, of the type `Owed(kind, Q)`: what is
   owed of a content, by the kind of the invariant. Where the kind is
   `.Atomic` or `.Sequential` it is `Q`, the fact `Objective(P)`, which the
@@ -7843,14 +7861,15 @@ pub extern make_permanent: tracked function (name: Name, stake: Stake(name, 1)) 
   leaves it out. `close` takes the `Opened`, which records the thread of its
   `open`.
 - `open` takes the fact, any part of the `Stake`, which it gives back, and a
-  `Mask` whose bound is above the level. It gives the content, an `Opened`
-  and the `Mask` at the level. Where no `Stake` answers, the `Permanent` of
+  `Mask` whose bound is above the level, `.Top` included. It gives the
+  content, an `Opened` and the `Mask` at the level, `.At(level)`. Where no `Stake` answers, the `Permanent` of
   that name answers the request, as a `Frozen` answers for an access
   (section 4.6): the checker writes `open_permanent`, which is `open` with
   the fact in the place of the `Stake`.
 - `close` takes the fact, which says what the content is, with the `Opened`,
   the content and the `Mask` at the level. It gives the `Mask` at the bound
-  that the `Opened` records.
+  that the `Opened` records, `.Top` where the `open` took the `Mask` at
+  `.Top`.
 - `cancel` takes the fact, the whole `Stake`, and a `Mask` whose bound is
   above the level, which it gives back. It gives the content, and nobody
   opens the invariant again. An invariant that is open is not cancelled: the
@@ -7860,11 +7879,11 @@ pub extern make_permanent: tracked function (name: Name, stake: Stake(name, 1)) 
 
 ```
 pub extern open_permanent: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
-                                             thread: ThreadId, bound: Nat,
-                                             handle: Invariant(name, P, kind, level), above: Lt(level, bound),
+                                             thread: ThreadId, bound: Bound,
+                                             handle: Invariant(name, P, kind, level), above: Below(level, bound),
                                              runs: Runs(kind, thread),
                                              permanent: Permanent(name), mask: Mask(thread, bound))
-    -> (inside: P, opened: Opened(name, kind, thread, bound), mask: Mask(thread, level));
+    -> (inside: P, opened: Opened(name, kind, thread, bound), mask: Mask(thread, .At(level)));
 
 pub extern split_stake: tracked function (name: Name, p: Part, q: Part, stake: Stake(name, part_sum(p, q)))
     -> (left: Stake(name, p), right: Stake(name, q));
@@ -7890,7 +7909,8 @@ content that `open` gives is the content, as it is.
 
 - A function kept in the content of an invariant never opens that invariant,
   nor one of its level or above: it would take a `Mask` of a bound above that
-  level, and the `create` of such a content is refused.
+  level, and the `create` of such a content is refused. A `Mask` at `.Top`
+  is above every level.
 - An invariant may hold the fact of an invariant of any level, its own
   included: an `Invariant` is a fact, and reaches no `Mask` (section 3.6).
 - `open` takes a `Mask` whose bound is above the level and gives the `Mask`
@@ -7975,13 +7995,13 @@ of instructions, and an `.Atomic` invariant of a lower level is opened and
 closed while it is open. Another thread may hold the fact, and has no `Mask`
 that opens it.
 
-**Masks.** `Mask`, `RootMask`, `Above` and `Opened` are never stored. No
+**Masks.** `Mask` and `Opened` are never stored. No
 field of a `type`, no state given to `spawn`, no content of an invariant and
 no kept part of a `Trade` has a type that mentions one (LUS4025). They are
 binders and results of functions, and nothing else: a result gives one back.
 A type mentions one when the walk of section 3.6 meets one in it, but for
 two things it does not read: a function type, whose binders and result are
-where the four stand, and the `Give` and the `Get` of a `Trade`, which are
+where the two stand, and the `Give` and the `Get` of a `Trade`, which are
 the binder and the result of its step. A field whose type is a family that calls
 itself on other terms for ever, a definition by cases on a variable as
 `Filled` is, mentions none the walk meets: the walk stops at the limit of
@@ -7989,7 +8009,7 @@ itself on other terms for ever, a definition by cases on a variable as
 
 What is stored may be of a type variable, which the walk does not read. So
 the rule is a judgment too: `NoMask(S)` of the prelude says that `S`
-mentions no `Mask`, `RootMask`, `Above` or `Opened`.
+mentions no `Mask` or `Opened`.
 
 ```
 pub extern NoMask: function (S: Type) -> 0 Type;
@@ -8004,36 +8024,21 @@ does not reduce it is not decided by looking: a hole reads the facts
 `NoMask(X)` in scope for them, so generic code takes the fact as a
 parameter, `plain: NoMask(S)`, and a call decides it at its `S`. When it
 fails the error is LUS4025.
-A thread has one `RootMask`. That of the first thread,
-`RootMask(invariant.first)`, is in scope in `main` from its first statement,
-with no name, as the access to a cell of static memory is, and `main` may
-leave it (section 4.2). `run` of `spawn` takes that of its thread and gives
-it back. The `Mask` of a thread comes from its `RootMask`, and goes back
-into it, by two tracked functions:
 
-```
-pub extern take_mask: tracked function (thread: ThreadId, bound: Nat, root: RootMask(thread))
-    -> (mask: Mask(thread, bound), above: Above(thread, bound));
+A thread has one `Mask`. That of the first thread,
+`Mask(invariant.first, .Top)`, is in scope in `main` from its first
+statement, with no name, as the access to a cell of static memory is, and
+`main` may leave it (section 4.2). `run` of `spawn` takes that of its thread
+at `.Top` and gives it back at `.Top`. No function makes a `Mask`, and none
+ends one but `main` and the end of a thread.
 
-pub extern give_mask: tracked function (thread: ThreadId, bound: Nat,
-                                        mask: Mask(thread, bound), above: Above(thread, bound))
-    -> (root: RootMask(thread));
-```
-
-- `take_mask` takes the `RootMask` and gives the `Mask` at a bound, which
-  the call writes, `invariant.take_mask(bound = 2);`. With it comes
-  `Above(thread, bound)`: what is left of the `RootMask` while that `Mask`
-  is out. It records the bound.
-- `give_mask` takes the `Mask` and the `Above` of one bound, and gives the
-  `RootMask`. So the `Mask` that goes back is the one that was taken, at the
-  bound it was taken at. A `Mask` that `open` lowered is at the level of its
-  invariant until its `close`, so no `RootMask` is made while an invariant
-  is open.
-- The `RootMask` is not in scope while its `Mask` is out, so a thread holds
-  one `Mask`: `open` gives it back at the level of the invariant, and `close`
-  at the bound it had.
-- An `Above` is of its thread, as a `Mask` is: it is not objective (section
-  3.8).
+- `open` lowers the `Mask` to `.At(level)`, and `close` gives back the one
+  that the `Opened` records. So the `Mask` that comes back is the one that
+  `open` took, at the bound it had, and a `Mask` at `.Top` is held only
+  while every invariant of its thread is closed. An invariant that is open
+  is not opened again: the `Mask` held while it is open is at its level.
+- A thread holds one `Mask`, so its invariants open from the higher level
+  to the lower, and each one once.
 
 ### 4.9 Ghost state
 
@@ -8412,9 +8417,9 @@ pub extern use: tracked function (Give: tracked Type, Get: tracked Type, bound: 
   `Get`. It gives the `Trade`. `shallow`, `Lt(depth(Kept), .Succ(bound))`,
   is how "at most `bound`" is written, and the checker decides it by
   looking at `Kept` (section 3.6). `plain`, `NoMask(Kept)`, says that the
-  kept part mentions no `Mask`, `RootMask`, `Above` or `Opened`, decided the
-  same way (section 4.8). `bound` has the default 0: a call that
-  leaves it out makes a `Trade(Give, Get)`. A call writes `Give`, `Get` and
+  kept part mentions no `Mask` or `Opened`, decided the same way (section
+  4.8). `bound` has the default 0: a call that leaves it out makes a
+  `Trade(Give, Get)`. A call writes `Give`, `Get` and
   `Kept`, which nothing else fixes, and `step`, a lambda (section 2.5). The
   kept part is found: where `Kept` is a tuple type, the search builds it
   field by field (section 4.6).
@@ -8638,13 +8643,13 @@ pub pending_unpair = tracked function (P: tracked Type, Q: tracked Type, thread:
     -> (left: Pending(P, thread), right: Pending(Q, thread)) { .. };
 
 pub extern released_none: tracked function (thread: ThreadId) -> (did: Releases(none, thread));
-pub extern releases_in: tracked function (v: View, thread: ThreadId, bound: Nat,
+pub extern releases_in: tracked function (v: View, thread: ThreadId, bound: Bound,
                                           did: Releases(v, thread), mask: Mask(thread, bound))
     -> (saw: In(v), mask);
 pub released_at = tracked function (P: tracked Type, v: View, thread: ThreadId,
                                     did: Releases(v, thread), kept: At(P, v))
     -> (released: Released(P, thread)) { .. };
-pub released_view = tracked function (P: tracked Type, thread: ThreadId, bound: Nat,
+pub released_view = tracked function (P: tracked Type, thread: ThreadId, bound: Bound,
                                       released: Released(P, thread), mask: Mask(thread, bound))
     -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask) { .. };
 pub released_objective = tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
@@ -8712,7 +8717,7 @@ thread is not turned by this one. The `Mask` is found, as any token is.
 ```
 pub extern fence: function (
     order: const Order,
-    P: tracked Type = Unit, Q: tracked Type = Unit, thread: ThreadId, bound: Nat,
+    P: tracked Type = Unit, Q: tracked Type = Unit, thread: ThreadId, bound: Bound,
     pending: tracked match Reads(order) { .Yes { Pending(P, thread) } .No { Unit } },
     held: tracked match Writes(order) { .Yes { Q } .No { Unit } },
     mask: Mask(thread, bound),
@@ -8890,7 +8895,7 @@ no mark (rule 2 of 1.3).
 pub extern load: function (
     at: Ref(u64), order: const Order,
     id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
-    part: Part, thread: ThreadId, bound: Nat, before: View,
+    part: Part, thread: ThreadId, bound: Bound, before: View,
     cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
     mask: Mask(thread, bound),
 ) -> (got: u64, r: Write, now: View,
@@ -8902,7 +8907,7 @@ pub extern load: function (
 pub extern store: function (
     at: Ref(u64), value: u64, order: const Order,
     id: Name, rule: function (value: u64) -> Phase, old: 0 u64, w: Write,
-    part: Part, thread: ThreadId, bound: Nat, before: View, released: View,
+    part: Part, thread: ThreadId, bound: Bound, before: View, released: View,
     cell: Cell(at, id, rule, old, w), seen: Seen(at, id, part), turn: Turn(at, id, w), saw: In(before),
     did: Did(order, released, thread),
     mask: Mask(thread, bound),
@@ -8938,7 +8943,7 @@ pub Exchanged = function (
 pub extern compare_exchange: function (
     at: Ref(u64), expected: u64, desired: u64, success: const Order, failure: const Order,
     id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
-    part: Part, thread: ThreadId, bound: Nat, before: View, released: View,
+    part: Part, thread: ThreadId, bound: Bound, before: View, released: View,
     open: Eq(rule(expected), .Open),
     cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
     did: Did(success, released, thread),
@@ -8959,7 +8964,7 @@ pub RmwFits = function (op: Rmw, value: Nat, by: Nat) -> 0 Type {
 pub extern rmw: function (
     at: Ref(u64), by: u64, op: const Rmw, order: const Order,
     id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
-    part: Part, thread: ThreadId, bound: Nat, before: View, released: View,
+    part: Part, thread: ThreadId, bound: Bound, before: View, released: View,
     open: Eq(rule(value), .Open),
     never_held: function (any: u64) -> Not(Eq(rule(any), .Held)),
     fits: RmwFits(op, nat(value), nat(by)),
@@ -9136,7 +9141,7 @@ atomic = std.atomic;
 invariant = std.invariant;
 (Name) = std.ghost;
 (Ref, Part) = std.memory;
-(ThreadId, Invariant, Stake, Mask) = std.invariant;
+(ThreadId, Invariant, Stake, Bound, Below, Mask) = std.invariant;
 
 any = function (value: u64) -> atomic.Phase { .Open };
 
@@ -9144,13 +9149,13 @@ Counter = function (at: Ref(u64), id: Name) -> tracked Type {
     (value: 0 u64, w: atomic.Write, cell: atomic.Cell(at, id, any, value, w))
 };
 
-peek = function (at: Ref(u64), id: Name, name: Name, level: Nat, thread: ThreadId, bound: Nat, part: Part,
+peek = function (at: Ref(u64), id: Name, name: Name, level: Nat, thread: ThreadId, bound: Bound, part: Part,
                  shared: Invariant(name, Counter(at, id), .Atomic, level),
                  stake: Stake(name, part), seen: atomic.Seen(at, id, part),
-                 mask: Mask(thread, bound), above: Lt(level, bound))
+                 mask: Mask(thread, bound), above: Below(level, bound))
     -> (got: u64, stake, seen, mask) {
     (saw = start) = atomic.in_none();      // In(none)
-    invariant.open(handle = shared);       // the content, the `Opened` and `Mask(thread, level)` are in scope
+    invariant.open(handle = shared);       // the content, the `Opened` and `Mask(thread, .At(level))` are in scope
     (got, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
                                            // the one atomic instruction: the `Cell`, the `Seen` and the `Mask` are found
     invariant.close(handle = shared);      // the content is found: the `Cell`, as the load gave it back
@@ -9210,7 +9215,7 @@ instruction of the target at `seq_cst` (section 5):
 ```
 pub extern seq_load: function (
     at: Ref(u64),
-    id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Nat, before: View,
+    id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Bound, before: View,
     cell: SeqCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
     mask: Mask(thread, bound),
 ) -> (got: u64, same: Eq(got, value), now: View,
@@ -9219,7 +9224,7 @@ pub extern seq_load: function (
 
 pub extern seq_store: function (
     at: Ref(u64), value: u64,
-    id: Name, old: 0 u64, part: Part, thread: ThreadId, bound: Nat, before: View,
+    id: Name, old: 0 u64, part: Part, thread: ThreadId, bound: Bound, before: View,
     cell: SeqCell(at, id, old), seen: Seen(at, id, part), saw: In(before),
     mask: Mask(thread, bound),
 ) -> (now: View,
@@ -9234,7 +9239,7 @@ pub swapped = function (value: u64, expected: 0 u64, desired: u64, found: 0 u64,
 
 pub extern seq_compare_exchange: function (
     at: Ref(u64), expected: u64, desired: u64,
-    id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Nat, before: View,
+    id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Bound, before: View,
     cell: SeqCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
     mask: Mask(thread, bound),
 ) -> (found: u64, ok: Dec(Eq(found, expected)), same: Eq(found, value), now: View,
@@ -9244,7 +9249,7 @@ pub extern seq_compare_exchange: function (
 
 pub extern seq_rmw: function (
     at: Ref(u64), by: u64, op: const Rmw,
-    id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Nat, before: View,
+    id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Bound, before: View,
     fits: RmwFits(op, nat(value), nat(by)),
     cell: SeqCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
     mask: Mask(thread, bound),
@@ -9295,16 +9300,16 @@ atomic = std.atomic;
 invariant = std.invariant;
 (Name) = std.ghost;
 (Ref, Part) = std.memory;
-(ThreadId, Invariant, Stake, Mask) = std.invariant;
+(ThreadId, Invariant, Stake, Bound, Below, Mask) = std.invariant;
 
 Counter = function (at: Ref(u64), id: Name) -> tracked Type {
     (value: 0 u64, cell: atomic.SeqCell(at, id, value))
 };
 
-peek = function (at: Ref(u64), id: Name, name: Name, thread: ThreadId, bound: Nat, part: Part,
+peek = function (at: Ref(u64), id: Name, name: Name, thread: ThreadId, bound: Bound, part: Part,
                  shared: Invariant(name, Counter(at, id), .Sequential(.Cons(at, .Nil)), 1),
                  stake: Stake(name, part), seen: atomic.Seen(at, id, part),
-                 mask: Mask(thread, bound), above: Lt(1, bound))
+                 mask: Mask(thread, bound), above: Below(1, bound))
     -> (got: u64, stake, seen, mask) {
     (saw = start) = atomic.in_none();
     invariant.open(handle = shared);
@@ -9797,7 +9802,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and whose constructor each function writes; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
-| `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`, `Opened`; `take_mask`, `give_mask`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
+| `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `Bound`, `Below`, `Mask`, `Opened`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
@@ -10051,7 +10056,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6), and so is a path to a field of a record in a cell outside that module. So is a cut or a mend by field of a `Device` there (section 4.6). The message names the token it is about: "the access to `p`", or "the `Device` of `p`" for a `Device`. |
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, a binding with a pattern that one constructor fits, a list literal, `x.ref` of a local and the address of a field are not refused. A machine operation in an argument of the instruction is a call that runs (section 4.8). |
-| LUS4025 | a mask or an open invariant is stored | The type of a field of a `type` that mentions a `Mask`, a `RootMask`, an `Above` or an `Opened`. A hole of `NoMask(S)` that fails, as the one `spawn` owes of its state, `invariant.create` of its content and `trade.make` of its kept part: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
+| LUS4025 | a mask or an open invariant is stored | The type of a field of a `type` that mentions a `Mask` or an `Opened`. A hole of `NoMask(S)` that fails, as the one `spawn` owes of its state, `invariant.create` of its content and `trade.make` of its kept part: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
 | LUS4026 | an order that its instruction does not admit | The instruction, the order the call gives, and the orders the instruction admits (section 4.10): a load or the `failure` of a compare and exchange at `.Release` or `.AcquireRelease`, a store at `.Acquire` or `.AcquireRelease`, a fence at `.Relaxed`. An order that is a key of the function the call stands in is judged where that function is called. |
 | LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A captured variable whose type `Objective` refutes or does not decide, of any class, is an `In`, an `Acquires`, a `Releases`, or a type that holds one in a field: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
 | LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `seq_load`, `seq_store`, `seq_compare_exchange` or `seq_rmw` at an address that `cells` lists (section 4.8). |
