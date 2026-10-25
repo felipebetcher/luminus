@@ -150,6 +150,81 @@ impl Solved {
     }
 }
 
+/// The decisions of whole problems, by what each states, the goal and the
+/// budget it was decided within. A decision is a function of these alone,
+/// so a problem asked again is answered as it was and not searched again.
+#[derive(Default)]
+pub struct Decided {
+    found: HashMap<Asked, Decision>,
+}
+
+/// A problem with its goal and its budget, as the key of its decision.
+#[derive(PartialEq, Eq, Hash)]
+struct Asked {
+    budget: u64,
+    goal: Vec<u32>,
+    unknowns: u32,
+    rational: BTreeSet<Unknown>,
+    facts: Vec<Linear>,
+    strict: BTreeSet<u32>,
+    differ: Vec<Linear>,
+    guarded: Vec<(Linear, Vec<Linear>)>,
+}
+
+impl Asked {
+    fn of(problem: &Problem, goal: &[u32], budget: u64) -> Asked {
+        Asked {
+            budget,
+            goal: goal.to_vec(),
+            unknowns: problem.unknowns,
+            rational: problem.rational.clone(),
+            facts: problem.facts.clone(),
+            strict: problem.strict.clone(),
+            differ: problem.differ.clone(),
+            guarded: problem
+                .guarded
+                .iter()
+                .map(|guarded| (guarded.guard.clone(), guarded.then.clone()))
+                .collect(),
+        }
+    }
+}
+
+impl Decided {
+    /// Forgets every decision.
+    pub fn clear(&mut self) {
+        self.found.clear();
+    }
+
+    /// How many decisions it holds.
+    pub fn len(&self) -> usize {
+        self.found.len()
+    }
+
+    /// Whether it holds no decision.
+    pub fn is_empty(&self) -> bool {
+        self.found.is_empty()
+    }
+
+    /// The decision [`decide_remembering`] gives, taken from an earlier
+    /// search of the same problem when there was one.
+    pub fn decide(
+        &mut self,
+        problem: &Problem,
+        goal: &[u32],
+        budget: u64,
+        solved: &mut Solved,
+    ) -> Decision {
+        let asked = Asked::of(problem, goal, budget);
+        if let Some(found) = self.found.get(&asked) {
+            return found.clone();
+        }
+        let decision = decide_remembering(problem, goal, budget, solved);
+        self.found.insert(asked, decision.clone());
+        decision
+    }
+}
+
 /// What one component states, unknown by unknown and statement by
 /// statement, and the budget it was searched within.
 #[derive(Clone, PartialEq, Eq, Hash)]

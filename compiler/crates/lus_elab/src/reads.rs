@@ -13,7 +13,8 @@
 //! a body stand under the same first hypotheses and more after them, so the
 //! next hole reads only what is new. And the components of those problems
 //! that a search found to have a solution, which the next hole does not
-//! search again. Only what holds no unknown is kept. It
+//! search again, and the decision of each whole problem, which a problem
+//! asked again takes. Only what holds no unknown is kept. It
 //! is right while the solutions it was read under stand, so it is dropped
 //! whole when a solution is taken back and when the context goes back to a
 //! checkpoint. What is read while a `match` branch defines a variable is
@@ -35,7 +36,7 @@ use lus_core::arith::problem::Problem;
 use lus_core::arith::translate::Kept;
 use lus_core::eval::Cx;
 use lus_core::ids::{Lvl, TermId};
-use lus_decide::omega::{Decision, Solved, decide_remembering, decide_within};
+use lus_decide::omega::{Decided, Decision, Solved, decide_within};
 
 use crate::holes::{Prepared, ScopeKey};
 use crate::tokens::FactKept;
@@ -53,6 +54,8 @@ pub struct Reads {
     /// The components of the problems of 3.1 that a search found to have a
     /// solution, by what they state.
     solved: RefCell<Solved>,
+    /// The decisions of the problems of 3.1 searched so far.
+    decided: RefCell<Decided>,
     /// What was prepared of the last scope a goal was decided in, for the
     /// next goal asked there.
     prepared: RefCell<Option<Rc<Prepared>>>,
@@ -85,16 +88,18 @@ impl Reads {
         self.facts.borrow_mut().clear();
         self.reading.replace(None);
         self.solved.borrow_mut().clear();
+        self.decided.borrow_mut().clear();
         self.prepared.replace(None);
     }
 
-    /// Decides a problem of 3.1 as [`decide_within`] does, and searches no
-    /// component that an earlier search found to have a solution
-    /// (`lang.md` 3.1: each component is decided alone).
+    /// Decides a problem of 3.1 as [`decide_within`] does. A problem
+    /// decided before is not searched again, and no component that an
+    /// earlier search found to have a solution is (`lang.md` 3.1: each
+    /// component is decided alone).
     pub(crate) fn decide(&self, problem: &Problem, goal: &[u32], budget: u64) -> Decision {
-        match self.solved.try_borrow_mut() {
-            Ok(mut solved) => decide_remembering(problem, goal, budget, &mut solved),
-            Err(_) => decide_within(problem, goal, budget),
+        match (self.decided.try_borrow_mut(), self.solved.try_borrow_mut()) {
+            (Ok(mut decided), Ok(mut solved)) => decided.decide(problem, goal, budget, &mut solved),
+            _ => decide_within(problem, goal, budget),
         }
     }
 

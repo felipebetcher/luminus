@@ -3610,6 +3610,15 @@ impl Decide<'_> {
         }))
     }
 
+    /// Decides a problem of 3.1 within a budget, with what the searches
+    /// before it kept when they are kept.
+    fn search(&self, problem: &Problem, goal: &[u32], budget: u64) -> Decision {
+        match self.reads {
+            Some(reads) => reads.decide(problem, goal, budget),
+            None => decide_within(problem, goal, budget),
+        }
+    }
+
     /// Decides a translated problem, and gives its certificate with the facts
     /// the hole holds, or the counterexample. The problem was read from those
     /// facts and then from the parameters of the goal.
@@ -3629,10 +3638,7 @@ impl Decide<'_> {
         } else {
             translated.goal.clone()
         };
-        let decision = match self.reads {
-            Some(reads) => reads.decide(&translated.problem, &hint, self.budget),
-            None => decide_within(&translated.problem, &hint, self.budget),
-        };
+        let decision = self.search(&translated.problem, &hint, self.budget);
         match decision {
             Decision::Proved(certificate) => {
                 // The checker of a certificate is the trusted side, so what is
@@ -4294,7 +4300,7 @@ impl Decide<'_> {
                 // Two leaves that a model of the scope tells apart are not
                 // proved equal: the refutation would find that model.
                 if let Some(models) = &mut models
-                    && models.tell_apart(left, right, self.budget)
+                    && models.tell_apart(self, left, right)
                 {
                     continue;
                 }
@@ -4397,7 +4403,7 @@ impl Decide<'_> {
         let Some((translated, readings)) = read(cx, levels, &facts)? else {
             return Ok(None);
         };
-        let Decision::Counterexample(values) = decide_within(&translated.problem, &[], self.budget)
+        let Decision::Counterexample(values) = self.search(&translated.problem, &[], self.budget)
         else {
             return Ok(None);
         };
@@ -5257,7 +5263,7 @@ impl Models {
     /// Whether a model gives two leaves two numbers. When none found so far
     /// does, the search is asked for one that does, and it is kept for the
     /// pairs after this one.
-    fn tell_apart(&mut self, left: usize, right: usize, budget: u64) -> bool {
+    fn tell_apart(&mut self, decide: &Decide<'_>, left: usize, right: usize) -> bool {
         let apart = |numbers: &Vec<Option<Rational>>| {
             matches!((numbers.get(left), numbers.get(right)),
                 (Some(Some(mine)), Some(Some(theirs))) if mine != theirs)
@@ -5270,7 +5276,7 @@ impl Models {
         };
         let mut problem = self.problem.clone();
         problem.differ.push(mine.minus(theirs));
-        let Decision::Counterexample(values) = decide_within(&problem, &[], budget) else {
+        let Decision::Counterexample(values) = decide.search(&problem, &[], decide.budget) else {
             return false;
         };
         self.keep(&values);

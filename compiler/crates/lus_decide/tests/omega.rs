@@ -14,7 +14,9 @@ use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::arith::problem::{Guarded, Problem};
 use lus_core::arith::rational::Rational;
 use lus_core::nat::BigUint;
-use lus_decide::omega::{BUDGET, Decision, Solved, decide, decide_remembering, decide_within};
+use lus_decide::omega::{
+    BUDGET, Decided, Decision, Solved, decide, decide_remembering, decide_within,
+};
 
 // ---- writing a problem down -------------------------------------------------
 
@@ -334,6 +336,33 @@ fn a_component_found_to_have_a_solution_is_not_searched_again() {
         other => panic!("expected a proof, found {other:?}"),
     }
     assert_eq!(solved.len(), 1);
+}
+
+#[test]
+fn a_problem_asked_again_is_answered_as_it_was() {
+    // `a <= b` does not hold, and `c <= d`, `d < c` is a contradiction. Each
+    // is asked twice; the second answer of each is the first one, and the
+    // budget is part of what is asked.
+    let open = Problem {
+        unknowns: 2,
+        facts: vec![lin(0, &[(0, -1), (1, 1)])],
+        ..Problem::new()
+    };
+    let refuted = Problem {
+        unknowns: 2,
+        facts: vec![lin(0, &[(0, -1), (1, 1)]), lin(-1, &[(0, 1), (1, -1)])],
+        ..Problem::new()
+    };
+    let mut decided = Decided::default();
+    let mut solved = Solved::default();
+    for problem in [&open, &refuted, &open, &refuted] {
+        let found = decided.decide(problem, &[0], BUDGET, &mut solved);
+        assert_eq!(found, decide(problem, &[0]));
+    }
+    assert_eq!(decided.len(), 2);
+    let small = decided.decide(&open, &[0], 1, &mut solved);
+    assert_eq!(small, decide_within(&open, &[0], 1));
+    assert_eq!(decided.len(), 3);
 }
 
 // ---- a chain of `sub` ---------------------------------------------------------
