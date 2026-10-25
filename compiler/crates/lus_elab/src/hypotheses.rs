@@ -817,7 +817,7 @@ fn moved(
         let term = written_under(ctx, site, &kept.value)?;
         let ty_term = written_under(ctx, site, &kept.ty)?;
         debug_assert!(
-            !crate::tokens::tried() || same_terms(ctx, site, (value, ty), (term, ty_term)),
+            !ctx.tried() || same_terms(ctx, site, (value, ty), (term, ty_term)),
             "what was kept of a hypothesis is not what the scope holds"
         );
         return Some(Hypothesis {
@@ -860,7 +860,7 @@ fn kept_hypothesis(
     let term = written_under(ctx, site, &kept.value)?;
     let ty = written_under(ctx, site, &kept.ty)?;
     debug_assert!(
-        !crate::tokens::tried() || {
+        !ctx.tried() || {
             let left = ctx.cx().work_left();
             let mark = ctx.cx().store().mark();
             let same = root_of(ctx, site, local)

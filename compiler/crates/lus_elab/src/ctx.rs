@@ -756,6 +756,8 @@ pub struct Checkpoint {
     /// How many values were kept past a rewind: one kept since stands on
     /// the terms made since, which then stay.
     kept_terms: u64,
+    /// The count of the uses of what is kept that were tried.
+    tries: u32,
     origins: usize,
     definitions: usize,
     definition: Option<u32>,
@@ -867,6 +869,9 @@ pub struct Ctx<'s> {
     scope_read: Option<KeptRead>,
     /// How many scopes were read in the run: the number of the next read.
     scope_reads: u64,
+    /// The uses of what is kept that are tried against a new read. A
+    /// checkpoint saves the count and going back restores it.
+    tries: crate::tokens::Tries,
     /// How many times a local in scope, or a record a rebind opened, was
     /// changed where it stands. What was read of the scope before is not
     /// read again after.
@@ -1124,6 +1129,7 @@ impl<'s> Ctx<'s> {
             hole_reads: crate::reads::Reads::default(),
             scope_read: None,
             scope_reads: 0,
+            tries: crate::tokens::Tries::default(),
             scope_edits: 0,
             holes_tried: BTreeMap::new(),
             most_work: Cell::new(0),
@@ -1949,6 +1955,12 @@ impl<'s> Ctx<'s> {
         // its level next.
         let depth = self.depth;
         self.token_uses.retain(|used| used.root < depth);
+    }
+
+    /// Whether this use of what is kept is one that is tried against a new
+    /// read (see [`crate::tokens::Tries`]).
+    pub(crate) fn tried(&self) -> bool {
+        self.tries.tried()
     }
 
     /// What the search kept of the local at a place of the scope.
@@ -2947,7 +2959,7 @@ impl<'s> Ctx<'s> {
             site.limits = found.notes;
             site.read = Some((id, goal_reads));
             debug_assert!(
-                !crate::tokens::tried() || self.read_again_is(&site, goal),
+                !self.tried() || self.read_again_is(&site, goal),
                 "the scope read for an earlier goal is not the scope here"
             );
         }
@@ -3203,6 +3215,7 @@ impl<'s> Ctx<'s> {
                 cx,
                 levels,
                 hole_sites,
+                tries,
                 found_holes,
                 hole_budget,
                 reports_holes,
@@ -3214,7 +3227,7 @@ impl<'s> Ctx<'s> {
                 types,
                 ..
             } = self;
-            let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+            let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
                 .naming(crate::print::ModulePrefixes::of(
                     session, *module, items, types,
                 ))
@@ -3278,6 +3291,7 @@ impl<'s> Ctx<'s> {
             cx,
             levels,
             hole_sites,
+            tries,
             found_holes,
             hole_budget,
             reports_holes,
@@ -3289,7 +3303,7 @@ impl<'s> Ctx<'s> {
             types,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
             .naming(crate::print::ModulePrefixes::of(
                 session, *module, items, types,
             ))
@@ -3895,6 +3909,7 @@ impl<'s> Ctx<'s> {
             cx,
             levels,
             hole_sites,
+            tries,
             found_holes,
             hole_budget,
             reports_holes,
@@ -3906,7 +3921,7 @@ impl<'s> Ctx<'s> {
             types,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
             .naming(crate::print::ModulePrefixes::of(
                 session, *module, items, types,
             ))
@@ -3980,6 +3995,7 @@ impl<'s> Ctx<'s> {
             levels,
             unifier,
             hole_sites,
+            tries,
             found_holes,
             hole_budget,
             reports_holes,
@@ -3991,7 +4007,7 @@ impl<'s> Ctx<'s> {
             types,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
             .naming(crate::print::ModulePrefixes::of(
                 session, *module, items, types,
             ))
@@ -4071,6 +4087,7 @@ impl<'s> Ctx<'s> {
             cx,
             levels,
             hole_sites,
+            tries,
             found_holes,
             hole_budget,
             reports_holes,
@@ -4082,7 +4099,7 @@ impl<'s> Ctx<'s> {
             types,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base, tries.clone())
             .naming(crate::print::ModulePrefixes::of(
                 session, *module, items, types,
             ))
@@ -4161,6 +4178,7 @@ impl<'s> Ctx<'s> {
             rebinds: self.rebinds.len(),
             stale: self.stale.len(),
             kept_terms: self.kept_terms,
+            tries: self.tries.count(),
             origins: self.origins.len(),
             definitions: self.definitions.len(),
             definition: self.definition,
@@ -4259,6 +4277,7 @@ impl<'s> Ctx<'s> {
             rebinds,
             stale,
             kept_terms: _,
+            tries,
             origins,
             definitions,
             definition,
@@ -4287,6 +4306,7 @@ impl<'s> Ctx<'s> {
             pending_units,
             memory,
         } = checkpoint;
+        self.tries.go_back(tries);
         self.requests = requests;
         self.pending_full = pending_full;
         self.pending_units = pending_units;

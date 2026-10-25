@@ -335,7 +335,7 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
     {
         let kept = Rc::clone(kept);
         debug_assert!(
-            !tried() || still_so(ctx, at, fact, &kept),
+            !ctx.tried() || still_so(ctx, at, fact, &kept),
             "what was kept of a local is not what the scope holds"
         );
         return Ok(Some(kept));
@@ -404,17 +404,32 @@ fn read_under(
     Ok(found)
 }
 
-/// Whether this use of what is kept is one that is tried against a new
-/// read: one in eight, so that a build that checks its own assertions
-/// stays about as fast as one that does not.
-pub(crate) fn tried() -> bool {
-    thread_local! {
-        static USES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+/// The uses of what is kept, counted so that one in eight is tried against
+/// a new read, and a build that checks its own assertions stays about as
+/// fast as one that does not. The count is part of the context: a
+/// checkpoint saves it and going back restores it, so a statement taken
+/// back and made again tries the uses it tried the first time, and two runs
+/// of one program try the same ones.
+#[derive(Clone, Default)]
+pub(crate) struct Tries(Rc<std::cell::Cell<u32>>);
+
+impl Tries {
+    /// Whether this use of what is kept is one that is tried.
+    pub(crate) fn tried(&self) -> bool {
+        let uses = self.0.get().wrapping_add(1);
+        self.0.set(uses);
+        uses.is_multiple_of(8)
     }
-    USES.with(|uses| {
-        uses.set(uses.get().wrapping_add(1));
-        uses.get() % 8 == 0
-    })
+
+    /// How many uses were counted.
+    pub(crate) fn count(&self) -> u32 {
+        self.0.get()
+    }
+
+    /// Goes back to a count a checkpoint saved.
+    pub(crate) fn go_back(&self, count: u32) {
+        self.0.set(count);
+    }
 }
 
 /// Whether a read of the local now finds what was kept of it: the same
@@ -518,7 +533,7 @@ fn kept_answer(
         && kept.under == now
     {
         debug_assert!(
-            !tried() || {
+            !ctx.tried() || {
                 let left = ctx.cx().work_left();
                 let mark = ctx.cx().store().mark();
                 let is = read(ctx);

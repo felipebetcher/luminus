@@ -309,6 +309,9 @@ pub struct Decide<'a> {
     /// The names of the binders the last print wrote, as the printer writes
     /// them: every value one decision shows stands under the same ones.
     printing: RefCell<Option<Printing>>,
+    /// The uses of what is kept that are tried against a new read, counted
+    /// with the context's.
+    tries: crate::tokens::Tries,
 }
 
 /// The names a print writes its binders with (see [`Decide::print`]).
@@ -433,12 +436,14 @@ impl<'a> Decide<'a> {
     /// A solver over the places the `_` of the source were written. It writes
     /// every hole it looked at into `found`. `texts` is the name table the
     /// goals are printed with, and `base` the first metavariable of the
-    /// definition, which the unknowns of a goal are numbered from.
-    pub fn new(
+    /// definition, which the unknowns of a goal are numbered from. `tries`
+    /// counts the uses of what is kept that are tried against a new read.
+    pub(crate) fn new(
         sites: &'a [HoleSite],
         found: &'a mut Vec<FoundHole>,
         texts: &'a [String],
         base: u32,
+        tries: crate::tokens::Tries,
     ) -> Decide<'a> {
         Decide {
             sites,
@@ -452,6 +457,7 @@ impl<'a> Decide<'a> {
             quiet: false,
             modules: None,
             printing: RefCell::new(None),
+            tries,
         }
     }
 
@@ -749,7 +755,7 @@ pub(crate) fn made_hypotheses(
     hypotheses: &[(TermId, Value)],
 ) -> Result<Vec<(TermId, Value)>, CoreError> {
     let mut found = Vec::new();
-    let decide = Decide::new(&[], &mut found, &[], 0);
+    let decide = Decide::new(&[], &mut found, &[], 0, crate::tokens::Tries::default());
     let scope = Scope::of_hypotheses(cx, locals, depth, goal, hypotheses)?;
     let mut made = decide.numbers_of_the_scope(cx, &scope)?;
     let mut read: Facts = hypotheses.to_vec();
@@ -1108,7 +1114,7 @@ impl Decide<'_> {
         match ready {
             Some(ready) => {
                 debug_assert!(
-                    !crate::tokens::tried() || self.steps_again_are(cx, levels, &scope, &ready),
+                    !self.tries.tried() || self.steps_again_are(cx, levels, &scope, &ready),
                     "the steps taken for another goal of the scope are not its steps"
                 );
                 scope = Scope {
@@ -1321,7 +1327,7 @@ impl Decide<'_> {
                 ..kept.base.clone()
             };
             debug_assert!(
-                !crate::tokens::tried() || self.read_again_is(cx, parts, site, &scope),
+                !self.tries.tried() || self.read_again_is(cx, parts, site, &scope),
                 "the scope prepared for another goal is not the scope of this one"
             );
             return Ok((scope, Some(kept)));
@@ -1499,7 +1505,7 @@ impl Decide<'_> {
                     let read = match held {
                         Some(held) => {
                             debug_assert!(
-                                !crate::tokens::tried()
+                                !self.tries.tried()
                                     || (same_value(cx, arity, &held.ty, hypothesis.ty)
                                         && same_value(cx, arity, &held.value, hypothesis.term)),
                                 "what was kept of a hypothesis is not what its terms say"
@@ -1604,7 +1610,7 @@ impl Decide<'_> {
             && let Some(term) = reads.proof(held, arity)
         {
             debug_assert!(
-                !crate::tokens::tried() || same_zonk(cx, arity, hypothesis.term, term),
+                !self.tries.tried() || same_zonk(cx, arity, hypothesis.term, term),
                 "what was kept of the proof of a hypothesis is not its proof"
             );
             return Ok((term, true));
@@ -1659,8 +1665,7 @@ impl Decide<'_> {
         );
         reads.keep_reading(scope.depth, keys, kept);
         debug_assert!(
-            !crate::tokens::tried()
-                || same_translation(cx, levels, scope.depth, goal, &read, &made),
+            !self.tries.tried() || same_translation(cx, levels, scope.depth, goal, &read, &made),
             "the reading gone on from a kept one is not the reading of the hypotheses"
         );
         made
@@ -1705,7 +1710,7 @@ impl Decide<'_> {
         );
         scope.reading.replace(Some(kept));
         debug_assert!(
-            !crate::tokens::tried() || same_translation(cx, levels, scope.depth, goal, read, &made),
+            !self.tries.tried() || same_translation(cx, levels, scope.depth, goal, read, &made),
             "the reading gone on from the one kept with the scope is not the reading of its facts"
         );
         made
@@ -1745,7 +1750,7 @@ impl Decide<'_> {
                 && reads.fact(local).no_read == Some(true)
             {
                 debug_assert!(
-                    !crate::tokens::tried() || {
+                    !self.tries.tried() || {
                         let left = cx.work_left();
                         let mark = cx.store().mark();
                         let mut now = Vec::new();
@@ -4212,6 +4217,7 @@ impl Decide<'_> {
             depth,
             too_deep: false,
             fault: None,
+            tries: self.tries.clone(),
         };
         for fact in scope.facts.iter().take(read) {
             let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
@@ -4866,7 +4872,7 @@ impl Decide<'_> {
                 Some((reads, local)) => match reads.fact(local).shown {
                     Some(shown) => {
                         debug_assert!(
-                            !crate::tokens::tried() || {
+                            !self.tries.tried() || {
                                 let left = cx.work_left();
                                 let mark = cx.store().mark();
                                 let now = self.show_at(cx, scope.depth, &scope.names, &ty);
@@ -5416,6 +5422,8 @@ struct Run {
     /// The fault of a search of 3.1 that two terms were asked about and
     /// that passed its budget: those terms are not known to differ.
     fault: Option<Box<HoleError>>,
+    /// The uses of what is kept that are tried, as the solver counts them.
+    tries: crate::tokens::Tries,
 }
 
 impl Run {
@@ -5956,7 +5964,7 @@ fn number_sort(
 ) -> Result<Option<(Value, Sort)>, CoreError> {
     if !may_be_a_number(cx, value) {
         debug_assert!(
-            !crate::tokens::tried() || {
+            !run.tries.tried() || {
                 let left = cx.work_left();
                 let mark = cx.store().mark();
                 let typed = typed_sort(cx, levels, scope, run, value);

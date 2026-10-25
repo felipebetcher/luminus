@@ -50,7 +50,7 @@ mod scope;
 
 use scope::Wanted;
 pub(crate) use scope::{
-    Defs, FactKept, Kept, holds_a_fact, is_goal_form, keep_fact, kept_fact, tried,
+    Defs, FactKept, Kept, Tries, holds_a_fact, is_goal_form, keep_fact, kept_fact,
 };
 
 /// How many builds one request nests (`lang.md` 4.6). More is LUS9006.
