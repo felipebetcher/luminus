@@ -24,7 +24,7 @@
 //! later in the same definition, and the checks that follow read the stored
 //! terms.
 
-use crate::children::{Child, children, map_children};
+use crate::children::{Child, each_child, map_children};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
@@ -364,10 +364,16 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         Term::Form(id) if let Some(Form::Sized(list, _)) = cx.store().form(id) => {
             unsolved_in_term(cx, list, next)
         }
-        _ => children(cx.store(), cx.signature(), node)
-            .ok()?
-            .iter()
-            .find_map(|child| unsolved_in_term(cx, child.term, next)),
+        _ => {
+            let mut found = None;
+            each_child(cx.store(), cx.signature(), node, &mut |child| {
+                if found.is_none() {
+                    found = unsolved_in_term(cx, child.term, next);
+                }
+            })
+            .ok()?;
+            found
+        }
     }
 }
 

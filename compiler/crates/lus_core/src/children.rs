@@ -67,8 +67,20 @@ pub fn push_children(
     node: Term,
     out: &mut Vec<Child>,
 ) -> Result<(), CoreError> {
-    let terms = |out: &mut Vec<Child>, range| {
-        out.extend(store.terms(range).iter().map(|&part| Child::here(part)));
+    each_child(store, signature, node, &mut |child| out.push(child))
+}
+
+/// The same, each given to `visit` in turn, for a walk that keeps no list.
+pub fn each_child(
+    store: &TermStore,
+    signature: &Signature,
+    node: Term,
+    out: &mut dyn FnMut(Child),
+) -> Result<(), CoreError> {
+    let terms = |out: &mut dyn FnMut(Child), range| {
+        for &part in store.terms(range) {
+            out(Child::here(part));
+        }
     };
     match node {
         Term::Var(_)
@@ -83,48 +95,50 @@ pub fn push_children(
         | Term::Decided(_) => {}
         Term::Pi(telescope, result, _) | Term::Lam(telescope, result) => {
             let count = telescope_children(store, telescope, 0, out)?;
-            out.push(Child::under(result, count));
+            out(Child::under(result, count));
         }
         Term::App(fun, args) => {
-            out.push(Child::here(fun));
+            out(Child::here(fun));
             terms(out, args);
         }
         Term::Let(id) => {
             let data = store.let_data(id).ok_or(CoreError::BadId)?;
-            out.push(Child::here(data.ty));
-            out.push(Child::here(data.value));
-            out.push(Child::under(data.body, 1));
+            out(Child::here(data.ty));
+            out(Child::here(data.value));
+            out(Child::under(data.body, 1));
         }
         Term::TupleTy(telescope, _) => {
             telescope_children(store, telescope, 0, out)?;
         }
         Term::Tuple(ty, fields) => {
-            out.push(Child::here(ty));
+            out(Child::here(ty));
             terms(out, fields);
         }
-        Term::Proj(base, _, _) => out.push(Child::here(base)),
+        Term::Proj(base, _, _) => out(Child::here(base)),
         Term::Match(id) => {
             let data = store.match_data(id).ok_or(CoreError::BadId)?;
-            out.push(Child::here(data.scrutinee));
-            out.push(Child::under(data.motive, 1));
+            out(Child::here(data.scrutinee));
+            out(Child::under(data.motive, 1));
             for branch in store.branches(data.branches) {
                 let fields = branch_fields(store, signature, branch)?;
                 let known = telescope_children(store, branch.hypotheses, fields, out)?;
-                out.push(Child::under(branch.body, fields.saturating_add(known)));
+                out(Child::under(branch.body, fields.saturating_add(known)));
             }
             if let Some(default) = data.default {
-                out.push(Child::here(default));
+                out(Child::here(default));
             }
         }
         Term::Fix(id) => {
             let data = store.fix_data(id).ok_or(CoreError::BadId)?;
             let count = telescope_children(store, data.telescope, 0, out)?;
-            out.push(Child::under(data.result, count));
-            out.push(Child::under(data.body, count.saturating_add(1)));
+            out(Child::under(data.result, count));
+            out(Child::under(data.body, count.saturating_add(1)));
         }
         Term::Array(..) | Term::List(..) | Term::Repeat(..) | Term::Const(..) | Term::Form(_) => {
             let parts = store.flat_parts(node).ok_or(CoreError::BadId)?;
-            out.extend(parts.into_iter().map(Child::here));
+            for part in parts {
+                out(Child::here(part));
+            }
         }
     }
     Ok(())
@@ -405,14 +419,14 @@ fn telescope_children(
     store: &TermStore,
     telescope: TelescopeId,
     under: u32,
-    out: &mut Vec<Child>,
+    out: &mut dyn FnMut(Child),
 ) -> Result<u32, CoreError> {
     let binders = store.telescope(telescope).ok_or(CoreError::BadId)?;
     let mut at = under;
     for binder in binders {
-        out.push(Child::under(binder.ty, at));
+        out(Child::under(binder.ty, at));
         if let Some(default) = binder.default {
-            out.push(Child {
+            out(Child {
                 term: default,
                 binders: at,
                 default: true,
