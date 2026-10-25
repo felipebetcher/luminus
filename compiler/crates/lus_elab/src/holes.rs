@@ -6658,7 +6658,7 @@ fn decided_closed(
     }
     let binders = scope_binders(cx, scope, scope.arity)?;
     let telescope = cx.store_mut().add_telescope(&binders);
-    let body = closed_under(cx, telescope, body);
+    let body = closed_under_scope(cx, scope, body);
     let function = cx
         .store_mut()
         .add(Term::Lam(telescope, body), Origin::CHECKER);
@@ -6788,6 +6788,17 @@ fn closed_under(cx: &mut Cx, telescope: lus_core::ids::TelescopeId, proof: TermI
     };
     let mut levels = LevelGraph::new();
     lus_decide::closed::closed_proof(cx, &mut levels, &scope, proof).unwrap_or(proof)
+}
+
+/// The same under the binders of the metavariable of a scope, whose types
+/// the scope holds at their own levels already.
+fn closed_under_scope(cx: &mut Cx, scope: &Scope, proof: TermId) -> TermId {
+    let arity = scope.arity.0 as usize;
+    let types: Vec<Value> = scope.types.iter().take(arity).cloned().collect();
+    let names: Vec<Name> = scope.names.iter().take(arity).copied().collect();
+    let closed = lus_decide::closed::Scope::of_binders(types, names, NO_NAME);
+    let mut levels = LevelGraph::new();
+    lus_decide::closed::closed_proof(cx, &mut levels, &closed, proof).unwrap_or(proof)
 }
 
 /// True when a site and a metavariable stand in one scope, so that what the
