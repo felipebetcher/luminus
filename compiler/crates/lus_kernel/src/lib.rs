@@ -430,6 +430,11 @@ pub struct Kernel<'a> {
     /// The class [`class::class_of`] found last, with the type and the
     /// context it was asked of. The values it holds keep their addresses.
     pub(crate) last_class: Option<(value::Value, typing::Context, class::Class4)>,
+    /// What evaluation learned of each term of the store it met: which
+    /// variables it names, whether it makes a closure, and the value of one
+    /// whose value is the same under any environment. Terms never change,
+    /// so it holds for the whole run.
+    pub(crate) terms: fx::FxMap<TermId, eval::TermFacts>,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -482,6 +487,7 @@ impl<'a> Kernel<'a> {
             scopes: typing::Scopes::default(),
             local_facts: typing::LocalFacts::default(),
             last_class: None,
+            terms: fx::FxMap::default(),
         }
     }
 

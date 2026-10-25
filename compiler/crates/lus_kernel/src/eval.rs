@@ -235,14 +235,57 @@ fn place(kernel: &Kernel, term: TermId) -> Origin {
 /// Evaluates `term` under `env`. A `match` with no branch for its scrutinee
 /// refuses with `Why::NoBranch`, and a term past the limits with
 /// `Why::Limit`.
+///
+/// A closed term that makes no closure reads no environment and holds
+/// none, so its value is kept for the run: one value stands for every
+/// evaluation of it. A term that makes a new value each time it is
+/// evaluated, as a call that is no term does, is evaluated each time.
 pub fn eval(kernel: &mut Kernel, env: &Env, term: TermId) -> Result<Value, Refusal> {
+    let shared = match kernel.terms.get(&term) {
+        Some(TermFacts {
+            value: Some(value), ..
+        }) if !kernel.cache.exhausted => return Ok(value.clone()),
+        Some(known) => known.shared(),
+        None => facts(kernel, term)?.shared(),
+    };
+    let made = kernel.cache.placeholders;
     let at = place(kernel, term);
     enter(kernel, at)?;
     begin(kernel);
     let value = eval_term(kernel, env, term, at);
     end(kernel);
     leave(kernel);
+    if shared
+        && kernel.cache.placeholders == made
+        && let Ok(value) = &value
+        && let Some(known) = kernel.terms.get_mut(&term)
+    {
+        known.value = Some(value.clone());
+    }
     value
+}
+
+/// What evaluation learned of a term of the store.
+#[derive(Clone, Debug)]
+pub(crate) struct TermFacts {
+    /// One past the highest de Bruijn index the term names past its own
+    /// binders: zero for a closed term.
+    loose: u32,
+    /// True when the term holds a function type, a function, a tuple type,
+    /// a local function or a `match`: its value may hold the environment
+    /// it was evaluated in.
+    closes: bool,
+    /// The value of a term that is `shared`, once it was evaluated to one
+    /// that is the same at every evaluation.
+    value: Option<Value>,
+}
+
+impl TermFacts {
+    /// True when the value of the term is the same under any environment,
+    /// and holds none.
+    fn shared(&self) -> bool {
+        self.loose == 0 && !self.closes
+    }
 }
 
 fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result<Value, Refusal> {
@@ -841,6 +884,45 @@ pub fn binder_type(
         return substitute(kernel, ty, &map);
     }
     eval(kernel, &telescope.env.extend(earlier), binder.ty)
+}
+
+/// What `term` names past its own binders, and whether it makes a
+/// closure, read off the term once for the run.
+fn facts(kernel: &mut Kernel, term: TermId) -> Result<TermFacts, Refusal> {
+    if let Some(known) = kernel.terms.get(&term) {
+        return Ok(known.clone());
+    }
+    let at = place(kernel, term);
+    let Some(node) = kernel.store.term(term) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let mut known = TermFacts {
+        loose: 0,
+        closes: matches!(
+            node,
+            Term::Pi(..) | Term::Lam(..) | Term::TupleTy(..) | Term::Fix(_) | Term::Match(_)
+        ),
+        value: None,
+    };
+    match node {
+        Term::Var(ix) => known.loose = ix.0.saturating_add(1),
+        _ => {
+            let Ok(children) = lus_core::children::children(kernel.store, kernel.signature, node)
+            else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            for child in children {
+                enter(kernel, at)?;
+                let inner = facts(kernel, child.term);
+                leave(kernel);
+                let inner = inner?;
+                known.loose = known.loose.max(inner.loose.saturating_sub(child.binders));
+                known.closes |= inner.closes;
+            }
+        }
+    }
+    kernel.terms.insert(term, known.clone());
+    Ok(known)
 }
 
 /// What a closure stands for with `args` for its binders.
