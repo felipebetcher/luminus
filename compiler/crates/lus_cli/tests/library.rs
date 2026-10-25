@@ -23,25 +23,29 @@ use std::path::{Path, PathBuf};
 
 use lus_testkit::{repo_root, snapshot};
 
-/// What `dump core` gives of one file is its snapshot.
-fn dumps_to_its_snapshot(path: PathBuf) {
-    let (_, out, _) = run(&["dump", "core"], &path);
-    snapshot(&into(&path, "core"), &out);
-}
-
-/// What `check` gives of one file is its snapshot.
-fn checks_to_its_snapshot(path: PathBuf) {
-    let (status, out, err) = run(&["check"], &path);
-    let text = format!("exit {status}\n{out}{err}");
-    snapshot(&into(&path, "check"), &text);
+/// One file, dumped once and checked once, and every check of the two.
+fn one_file(path: PathBuf) {
+    let (_, core, _) = run(&["dump", "core"], &path);
+    let checked = run(&["check"], &path);
+    support::parts(&[
+        ("every_file_of_the_library_dumps_to_its_snapshot", &|| {
+            snapshot(&into(&path, "core"), &core);
+        }),
+        ("every_file_of_the_library_checks_to_its_snapshot", &|| {
+            let (status, out, err) = &checked;
+            snapshot(&into(&path, "check"), &format!("exit {status}\n{out}{err}"));
+        }),
+        ("every_file_of_the_library_reports_no_error", &|| {
+            reports_no_error(&path, &checked);
+        }),
+    ]);
 }
 
 /// One file reports no error and exits with 0.
-fn reports_no_error(path: PathBuf) {
-    let name = support::stem(&path);
-    let (status, out, err) = run(&["check"], &path);
+fn reports_no_error(path: &Path, (status, out, err): &(u8, String, String)) {
+    let name = support::stem(path);
     assert!(
-        status == 0 && !out.lines().any(|line| line.starts_with("error[")),
+        *status == 0 && !out.lines().any(|line| line.starts_with("error[")),
         "{name}.lus exits with {status}:\n{out}{err}"
     );
 }
@@ -97,29 +101,15 @@ fn from_the_repository(text: &str) -> String {
     text.replace(&format!("{root}/"), "")
 }
 
-/// One test for each file of the library, named `<check>::<file>`.
+/// One test for each file of the library, named `<test>::<file>`.
 fn main() {
-    let mut trials = Vec::new();
-    let files = || {
-        library_files()
-            .into_iter()
-            .map(|path| (support::stem(&path), path))
-            .collect()
-    };
-    trials.extend(support::each(
-        "every_file_of_the_library_dumps_to_its_snapshot",
-        files(),
-        dumps_to_its_snapshot,
-    ));
-    trials.extend(support::each(
-        "every_file_of_the_library_checks_to_its_snapshot",
-        files(),
-        checks_to_its_snapshot,
-    ));
-    trials.extend(support::each(
-        "every_file_of_the_library_reports_no_error",
-        files(),
-        reports_no_error,
-    ));
-    support::run(trials)
+    let files = library_files()
+        .into_iter()
+        .map(|path| (support::stem(&path), path))
+        .collect();
+    support::run(support::each(
+        "every_file_of_the_library_dumps_and_checks_to_its_snapshots_with_no_error",
+        files,
+        one_file,
+    ))
 }
