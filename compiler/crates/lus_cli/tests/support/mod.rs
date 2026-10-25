@@ -1,5 +1,6 @@
 //! What the suites of `compiler/tests/` share: finding the `.lus` files,
-//! parsing one of them, and naming a path the same way on every machine.
+//! parsing one of them, naming a path the same way on every machine, and
+//! one test for each case.
 
 // Each suite is its own test binary and uses a part of this module, so what
 // one of them leaves out is not dead code: another binary calls it.
@@ -104,6 +105,24 @@ pub fn each<C: Send + 'static>(test: &str, cases: Vec<(String, C)>, check: fn(C)
             })
         })
         .collect()
+}
+
+/// Runs every part of one test, each under the name of what it checks. A part
+/// that fails does not keep the ones after it from running, and the test then
+/// fails with the name and the message of each part that failed.
+pub fn parts(parts: &[(&str, &dyn Fn())]) {
+    let mut failed = Vec::new();
+    for (name, part) in parts {
+        if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(part)) {
+            let message = match (panic.downcast_ref::<String>(), panic.downcast_ref::<&str>()) {
+                (Some(message), _) => message.clone(),
+                (None, Some(message)) => (*message).to_string(),
+                (None, None) => "a panic with no message".to_string(),
+            };
+            failed.push(format!("{name} failed:\n{message}"));
+        }
+    }
+    assert!(failed.is_empty(), "\n{}", failed.join("\n\n"));
 }
 
 /// Runs the tests of a suite and exits with their status.

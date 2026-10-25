@@ -31,30 +31,39 @@ use lus_testkit::{expectations, repo_root, snapshot};
 /// the 1-based line of its `span.start`, and its code.
 type Found = (String, u32, String);
 
+/// One case of `ok/`, checked once and its holes dumped once, and every
+/// check of the two.
+fn ok_case(case: PathBuf) {
+    let name = leaf(&case);
+    let run = check(&case, &[]);
+    let holes = dump_holes(&case);
+    support::parts(&[
+        ("every_case_of_ok_checks", &|| checks(&name, &run, &holes)),
+        (
+            "the_holes_of_every_case_of_ok_are_the_snapshot_beside_it",
+            &|| snapshot(&case.with_extension("holes"), &holes),
+        ),
+        ("every_hole_of_a_case_of_ok_is_decided", &|| {
+            every_hole_is_decided(&name, &holes);
+        }),
+    ]);
+}
+
 /// One case of `ok/` checks and has a hole. The library is read by every
 /// case and reports nothing of its own, so any error fails the case.
-fn checks(case: PathBuf) {
-    let name = leaf(&case);
-    let (status, out, err) = check(&case, &[]);
+fn checks(name: &str, (status, out, err): &(u8, String, String), holes: &str) {
     assert!(
         codes_of_text(&format!("{out}{err}")).is_empty(),
         "{name}: a case of ok/ checks, and this run exited with {status}\n{out}{err}"
     );
     assert!(
-        dump_holes(&case).contains("hole "),
+        holes.contains("hole "),
         "{name}: it has no hole, so it exercises nothing"
     );
 }
 
-/// What `dump holes` writes of one case of `ok/` is its snapshot.
-fn the_holes_are_the_snapshot_beside_it(case: PathBuf) {
-    snapshot(&case.with_extension("holes"), &dump_holes(&case));
-}
-
 /// Every hole of one case of `ok/` is decided.
-fn every_hole_is_decided(case: PathBuf) {
-    let name = leaf(&case);
-    let text = dump_holes(&case);
+fn every_hole_is_decided(name: &str, text: &str) {
     for line in text.lines() {
         let Some(rest) = line.strip_prefix("  ") else {
             continue;
@@ -66,17 +75,37 @@ fn every_hole_is_decided(case: PathBuf) {
     }
 }
 
+/// One case of `fail/`, checked once in each form, and every check of the
+/// two.
+fn fail_case(case: PathBuf) {
+    let name = leaf(&case);
+    let (_, out, err) = check(&case, &[]);
+    let text = format!("{out}{err}");
+    support::parts(&[
+        ("every_failing_case_reports_what_its_markers_say", &|| {
+            reports_what_its_markers_say(&case);
+        }),
+        (
+            "the_text_output_of_every_failing_case_is_the_snapshot_beside_it",
+            &|| snapshot(&case.with_extension("expected"), &text),
+        ),
+        ("every_failing_case_reaches_its_hole", &|| {
+            reaches_its_hole(&name, &text);
+        }),
+    ]);
+}
+
 /// One case of `fail/` exits with 1 and reports what its markers say. The
 /// library reports nothing of its own, so an error in it is one no marker
 /// expects.
-fn reports_what_its_markers_say(case: PathBuf) {
-    let name = leaf(&case);
+fn reports_what_its_markers_say(case: &Path) {
+    let name = leaf(case);
     let mut failures = Vec::new();
-    let expected = match markers_of(&case) {
+    let expected = match markers_of(case) {
         Ok(expected) => expected,
         Err(message) => panic!("{name}:\n{message}"),
     };
-    let (status, out, err) = check(&case, &["--format", "json"]);
+    let (status, out, err) = check(case, &["--format", "json"]);
     let found = match errors_of_json(&out) {
         Ok(found) => found,
         Err(message) => panic!("{name}: {message}"),
@@ -93,15 +122,8 @@ fn reports_what_its_markers_say(case: PathBuf) {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
-/// The text one case of `fail/` writes is its snapshot.
-fn the_text_output_is_the_snapshot_beside_it(case: PathBuf) {
-    let (_, out, err) = check(&case, &[]);
-    snapshot(&case.with_extension("expected"), &format!("{out}{err}"));
-}
-
 /// One case of `fail/` reports only codes about a hole.
-fn reaches_its_hole(case: PathBuf) {
-    let name = leaf(&case);
+fn reaches_its_hole(name: &str, text: &str) {
     // The program around the hole is right, so a code that is not about a
     // hole is a typo in the case: the error the case is written for would
     // never be reached. LUS2001 is about a hole too: the equation a cast
@@ -112,15 +134,14 @@ fn reaches_its_hole(case: PathBuf) {
     // (lang.md 2.14), which a hole of `decreases _` used to ask. LUS9002
     // is a hole that a limit of its reading kept from being decided
     // (lang.md 3.1).
-    let (_, out, err) = check(&case, &[]);
-    for (_, _, code) in codes_of_text(&format!("{out}{err}")) {
+    for (_, _, code) in codes_of_text(text) {
         assert!(
             code.starts_with("LUS3")
                 || code == "LUS2001"
                 || code == "LUS5005"
                 || code == "LUS6001"
                 || code == "LUS9002",
-            "{name} reports {code}, which is not about a hole:\n{out}{err}"
+            "{name} reports {code}, which is not about a hole:\n{text}"
         );
     }
 }
@@ -393,31 +414,15 @@ fn main() {
         ),
     ];
     let (ok, fail) = (|| named(&ok_dir()), || named(&fail_dir()));
-    trials.extend(support::each("every_case_of_ok_checks", ok(), checks));
     trials.extend(support::each(
-        "the_holes_of_every_case_of_ok_are_the_snapshot_beside_it",
+        "every_case_of_ok_checks_with_every_hole_decided_as_its_snapshot_says",
         ok(),
-        the_holes_are_the_snapshot_beside_it,
+        ok_case,
     ));
     trials.extend(support::each(
-        "every_hole_of_a_case_of_ok_is_decided",
-        ok(),
-        every_hole_is_decided,
-    ));
-    trials.extend(support::each(
-        "every_failing_case_reports_what_its_markers_say",
+        "every_failing_case_reports_what_its_markers_and_its_snapshot_say",
         fail(),
-        reports_what_its_markers_say,
-    ));
-    trials.extend(support::each(
-        "the_text_output_of_every_failing_case_is_the_snapshot_beside_it",
-        fail(),
-        the_text_output_is_the_snapshot_beside_it,
-    ));
-    trials.extend(support::each(
-        "every_failing_case_reaches_its_hole",
-        fail(),
-        reaches_its_hole,
+        fail_case,
     ));
     let mut both = ok();
     both.extend(fail());
