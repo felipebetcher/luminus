@@ -193,7 +193,7 @@ fn row(line: usize, columns: &[String], cells: &[String]) -> Row {
     if lemma_cell.contains("the same names") {
         lemmas.extend(externs.iter().cloned());
     }
-    let files = quoted(cell(&|column| column == "File"));
+    let files = spans(cell(&|column| column == "File"));
     Row {
         line,
         externs,
@@ -232,6 +232,22 @@ fn quoted(text: &str) -> Vec<String> {
             found.push(name.to_string());
         }
         // What follows the closing backquote is outside again.
+        parts.next();
+    }
+    found
+}
+
+/// The whole of each span in backquotes in a text: a path as it is written,
+/// `std/moves.v`, which no identifier covers.
+fn spans(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut parts = text.split('`');
+    parts.next();
+    while let Some(inside) = parts.next() {
+        let path = inside.trim();
+        if !path.is_empty() {
+            found.push(path.to_string());
+        }
         parts.next();
     }
     found
