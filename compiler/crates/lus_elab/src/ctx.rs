@@ -686,6 +686,7 @@ pub struct Checkpoint {
     first_hole_site: usize,
     found_holes: usize,
     holes_decided: bool,
+    asked_memo: usize,
     casts: usize,
     /// A call drains the casts its arguments made, so they are kept whole.
     deferred: Vec<DeferredCast>,
@@ -781,6 +782,12 @@ pub struct Ctx<'s> {
     hole_reads: crate::reads::Reads,
     /// The most calls the checking of one definition applied so far.
     most_work: Cell<u64>,
+    /// Goals asked where a statement stands, each with its answer, by the
+    /// scope and the goal, in the order they were asked. A rewind drops the
+    /// ones asked after its checkpoint, since the term of a proof is gone
+    /// with the store. The index finds an entry by its key.
+    asked_memo: Vec<(String, Asked)>,
+    asked_memo_index: BTreeMap<String, usize>,
     /// How many locals came into scope in the run.
     pushes: u64,
     /// The type of a local as a binder of a metavariable, by the number of
@@ -1009,6 +1016,8 @@ impl<'s> Ctx<'s> {
             reports_holes: false,
             hole_reads: crate::reads::Reads::default(),
             most_work: Cell::new(0),
+            asked_memo: Vec::new(),
+            asked_memo_index: BTreeMap::new(),
             pushes: 0,
             binder_types: BTreeMap::new(),
             casts: Vec::new(),
@@ -2840,9 +2849,27 @@ impl<'s> Ctx<'s> {
     /// the proof a call left out, where the result of the call was taken
     /// apart.
     pub fn ask(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
+        let key = format!(
+            "{}|{:?}|{}|{}|{:?}|{:?}|{:?}",
+            self.locals.len(),
+            self.locals.last().map(|local| local.pushed),
+            self.depth.0,
+            self.token_uses.len(),
+            self.cx.innermost_def(),
+            origin,
+            goal
+        );
+        if let Some(at) = self.asked_memo_index.get(&key)
+            && let Some((_, found)) = self.asked_memo.get(*at)
+        {
+            return Ok(found.clone());
+        }
         loop {
             let asked = self.ask_once(goal, origin)?;
             let Asked::Waits(waits) = &asked else {
+                self.asked_memo_index
+                    .insert(key.clone(), self.asked_memo.len());
+                self.asked_memo.push((key, asked.clone()));
                 return Ok(asked);
             };
             let mut decided = false;
@@ -3861,6 +3888,7 @@ impl<'s> Ctx<'s> {
             first_hole_site: self.first_hole_site,
             found_holes: self.found_holes.len(),
             holes_decided: self.holes_decided,
+            asked_memo: self.asked_memo.len(),
             casts: self.casts.len(),
             deferred: self.deferred.clone(),
             literals: self.literals.len(),
@@ -3928,6 +3956,7 @@ impl<'s> Ctx<'s> {
             first_hole_site,
             found_holes,
             holes_decided,
+            asked_memo,
             casts,
             deferred,
             literals,
@@ -3954,6 +3983,11 @@ impl<'s> Ctx<'s> {
         self.module = module;
         self.statement = statement;
         self.cx.store_mut().rewind(store);
+        while self.asked_memo.len() > asked_memo {
+            if let Some((key, _)) = self.asked_memo.pop() {
+                self.asked_memo_index.remove(&key);
+            }
+        }
         // A type written since the checkpoint is gone with the store.
         let terms = self.cx.store().term_count();
         self.binder_types.retain(|_, (_, ty)| ty.index() < terms);
@@ -4095,6 +4129,8 @@ impl<'s> Ctx<'s> {
     /// here on.
     pub fn begin_definition(&mut self, definition: Definition) {
         self.clear_locals();
+        self.asked_memo.clear();
+        self.asked_memo_index.clear();
         self.limit_work();
         self.position = Position::Runtime;
         self.body_runs = true;
