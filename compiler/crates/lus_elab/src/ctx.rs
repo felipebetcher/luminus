@@ -32,7 +32,7 @@ use lus_syntax::intern::Symbol;
 use crate::equal_types::Settle;
 use crate::error::{CastFailure, Elab, ElabError};
 use crate::holes::{Asked, AskedBy, Decide, FoundHole};
-use crate::hypotheses::{Anonymous, Hypothesis};
+use crate::hypotheses::{Anonymous, Hypothesis, ScopeRead};
 use crate::items::ItemRef;
 use crate::measure_search::Search;
 use crate::session::{ModuleId, Session};
@@ -405,7 +405,7 @@ pub struct Scope {
 /// One use of a token in scope, or of a value that holds tokens: the path
 /// that was used and where it went (`lang.md` 4.6). The search offers no
 /// path that one of these covers, and LUS4018 says where the token went.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TokenUse {
     /// The local the path starts at.
     pub root: Lvl,
@@ -620,6 +620,44 @@ pub struct HoleSite {
     /// Where each token of the scope that was used went by then
     /// (`lang.md` 4.6).
     pub uses: Vec<TokenUse>,
+    /// Which read of the scope the hypotheses come from, and which of the
+    /// facts the checker states of a token the goal read. Two sites with
+    /// the same one hold the same hypotheses, term for term.
+    pub read: Option<(u64, [bool; 2])>,
+}
+
+/// Everything the read of a scope is read from (see [`Ctx::site_here`]).
+/// Two reads at one stamp read the same scope.
+#[derive(Clone, PartialEq, Eq)]
+struct ReadStamp {
+    /// The place of the site, which the terms of the read carry.
+    origin: Origin,
+    /// The levels the metavariable of the site is a function of.
+    binders: Vec<Lvl>,
+    depth: Lvl,
+    /// How many locals are in scope, and the push of the innermost one,
+    /// which says which locals they are.
+    locals: usize,
+    last: Option<u64>,
+    /// How many times a local or an opened record was changed in place.
+    edits: u64,
+    uses: Vec<TokenUse>,
+    stood_for: Vec<Lvl>,
+    /// The innermost local definition in force.
+    def: Option<lus_core::eval::DefStamp>,
+    /// How many times a solution changed, and the store was written over.
+    changes: u64,
+    rewrites: u64,
+}
+
+/// The last read of a scope, with what it was read from.
+struct KeptRead {
+    stamp: ReadStamp,
+    /// The number of the read.
+    id: u64,
+    read: Rc<ScopeRead>,
+    /// What the branches of a `match` define each binder of the site to be.
+    defs_at: Vec<(Lvl, Value)>,
 }
 
 /// What `lus_elab` knows about one constructor that the core does not
@@ -816,6 +854,15 @@ pub struct Ctx<'s> {
     /// What the decisions of the holes read of their scopes
     /// (`lang.md` 3.1).
     hole_reads: crate::reads::Reads,
+    /// The last scope read for a hole or a goal, with what it was read
+    /// from. A hole or a goal in the same scope reads it again from here.
+    scope_read: Option<KeptRead>,
+    /// How many scopes were read in the run: the number of the next read.
+    scope_reads: u64,
+    /// How many times a local in scope, or a record a rebind opened, was
+    /// changed where it stands. What was read of the scope before is not
+    /// read again after.
+    scope_edits: u64,
     /// The most calls the checking of one definition applied so far.
     most_work: Cell<u64>,
     /// Goals asked where a statement stands, each with its answer, by the
@@ -1053,6 +1100,9 @@ impl<'s> Ctx<'s> {
             hole_budget: None,
             reports_holes: false,
             hole_reads: crate::reads::Reads::default(),
+            scope_read: None,
+            scope_reads: 0,
+            scope_edits: 0,
             most_work: Cell::new(0),
             asked_memo: Vec::new(),
             asked_memo_index: BTreeMap::new(),
@@ -1312,6 +1362,7 @@ impl<'s> Ctx<'s> {
     /// Marks the innermost local as erased: a binding written `0` holds no
     /// value of the program, so it has no cell (`lang.md` 1.2 and 2.10).
     pub fn mark_erased(&mut self) {
+        self.scope_edits += 1;
         if let Some(local) = self.locals.last_mut() {
             local.mark = Some(Mark::Erased);
         }
@@ -1320,6 +1371,7 @@ impl<'s> Ctx<'s> {
     /// Takes the innermost local out of the program and out of hand: a
     /// field of a value held at `0` (rule 5 of `lang.md` 1.3, and 2.10).
     pub fn hold_out_of_hand(&mut self) {
+        self.scope_edits += 1;
         if let Some(local) = self.locals.last_mut() {
             local.in_program = false;
             local.in_hand = false;
@@ -1329,6 +1381,7 @@ impl<'s> Ctx<'s> {
     /// Marks the innermost local as a constant of that value as written
     /// (`lang.md` 2.15).
     pub fn mark_constant(&mut self, written: Value) {
+        self.scope_edits += 1;
         if let Some(local) = self.locals.last_mut() {
             local.constant = Some(written);
         }
@@ -1739,6 +1792,7 @@ impl<'s> Ctx<'s> {
     /// Says where the innermost local comes from, when it has no name and
     /// holds a fact a hole may read (`lang.md` 3.1).
     pub fn set_anonymous(&mut self, origin: Anonymous) {
+        self.scope_edits += 1;
         if let Some(local) = self.locals.last_mut() {
             local.anonymous = Some(origin);
         }
@@ -1748,6 +1802,7 @@ impl<'s> Ctx<'s> {
     /// now holds: the source reaches it by that name from here on
     /// (`lang.md` 4.6).
     pub fn reached_by(&mut self, level: Lvl, sym: Symbol) {
+        self.scope_edits += 1;
         if let Some(local) = self
             .locals
             .iter_mut()
@@ -1761,6 +1816,7 @@ impl<'s> Ctx<'s> {
     /// Says where the local at a level comes from, as
     /// [`Ctx::set_anonymous`] says it of the innermost one.
     pub fn set_anonymous_at(&mut self, level: Lvl, origin: Anonymous) {
+        self.scope_edits += 1;
         if let Some(local) = self
             .locals
             .iter_mut()
@@ -1848,7 +1904,11 @@ impl<'s> Ctx<'s> {
         // A record opened at a depth belongs to the scope that is at that
         // depth, and leaves with the local it follows: `<=` keeps the one a
         // rebind just before this scope opened.
+        let opened = self.opened.len();
         self.opened.retain(|(outer, _)| *outer <= len);
+        if self.opened.len() != opened {
+            self.scope_edits += 1;
+        }
         if self.locals.len() <= len {
             return;
         }
@@ -1938,6 +1998,7 @@ impl<'s> Ctx<'s> {
     pub fn clear_locals(&mut self) {
         self.locals.clear();
         self.hole_reads.clear();
+        self.scope_read = None;
         // No local of the definition before this one comes back.
         self.binder_types.clear();
         self.opened.clear();
@@ -2233,6 +2294,7 @@ impl<'s> Ctx<'s> {
         let here = self.locals.len();
         self.opened_roots.push(opened.local);
         self.opened.push((here, opened));
+        self.scope_edits += 1;
     }
 
     /// How many records a rebind opened so far, as a mark for
@@ -2832,7 +2894,6 @@ impl<'s> Ctx<'s> {
         decides: bool,
         goal: Option<&Value>,
     ) -> HoleSite {
-        self.counts.sites += 1;
         let mut site = HoleSite {
             meta: None,
             origin,
@@ -2847,14 +2908,101 @@ impl<'s> Ctx<'s> {
             asked_by: None,
             limits: Vec::new(),
             uses: self.token_uses.clone(),
+            read: None,
         };
         if decides {
-            site.defs_at = crate::hypotheses::refinements(self, &site);
-            let read = crate::hypotheses::in_scope(self, &site, goal);
-            site.hypotheses = read.hypotheses;
-            site.limits = read.notes;
+            let (defs_at, read, id) = self.read_scope(&site);
+            let (found, goal_reads) = read.for_goal(self, &site, goal);
+            site.defs_at = defs_at;
+            site.hypotheses = found.hypotheses;
+            site.limits = found.notes;
+            site.read = Some((id, goal_reads));
+            debug_assert!(
+                !crate::tokens::tried() || self.read_again_is(&site, goal),
+                "the scope read for an earlier goal is not the scope here"
+            );
         }
         site
+    }
+
+    /// What the scope of a site reads, every goal aside, with the
+    /// refinements of its binders and the number of the read. It is read
+    /// again only when something it was read from changed: a local, a
+    /// record a rebind opened, a token used, a definition in force, a
+    /// solution, or the binders and the place of the site.
+    fn read_scope(&mut self, site: &HoleSite) -> (Vec<(Lvl, Value)>, Rc<ScopeRead>, u64) {
+        let stamp = ReadStamp {
+            origin: site.origin,
+            binders: site.binders.clone(),
+            depth: self.depth,
+            locals: self.locals.len(),
+            last: self.locals.last().map(|local| local.pushed),
+            edits: self.scope_edits,
+            uses: self.token_uses.clone(),
+            stood_for: self.stood_for.clone(),
+            def: self.cx.innermost_def(),
+            changes: self.cx.metas().changes(),
+            rewrites: self.cx.store().rewrites(),
+        };
+        if let Some(kept) = self.scope_read.as_ref().filter(|kept| kept.stamp == stamp) {
+            return (kept.defs_at.clone(), Rc::clone(&kept.read), kept.id);
+        }
+        self.counts.sites += 1;
+        let defs_at = crate::hypotheses::refinements(self, site);
+        let read = Rc::new(ScopeRead::of(self, site));
+        self.scope_reads += 1;
+        let id = self.scope_reads;
+        // A read the limit of work cut short is not the scope, and is read
+        // again by whoever asks.
+        self.scope_read = (self.cx.work_left() > 0).then(|| KeptRead {
+            stamp,
+            id,
+            read: Rc::clone(&read),
+            defs_at: defs_at.clone(),
+        });
+        (defs_at, read, id)
+    }
+
+    /// Whether reading the scope of a site again gives what it holds: the
+    /// same hypotheses with the same terms, the same limits and the same
+    /// refinements, as printed. The read is not counted as work of the
+    /// definition, and the terms it writes are taken back.
+    fn read_again_is(&mut self, site: &HoleSite, goal: Option<&Value>) -> bool {
+        let left = self.cx.work_left();
+        let mark = self.cx.store().mark();
+        let defs_at = crate::hypotheses::refinements(self, site);
+        let (found, _) = ScopeRead::of(self, site).for_goal(self, site, goal);
+        let names = |name: Name| name.0.to_string();
+        let printed = |cx: &Cx, term: TermId| {
+            lus_core::print::print_term(cx.store(), cx.signature(), &names, term)
+        };
+        let value = |cx: &mut Cx, value: &Value| {
+            quote(cx, site.arity, value, QuoteMode::Folded)
+                .map(|term| printed(cx, term))
+                .ok()
+        };
+        let cx = &mut self.cx;
+        let same = found.notes == site.limits
+            && found.hypotheses.len() == site.hypotheses.len()
+            && found
+                .hypotheses
+                .iter()
+                .zip(&site.hypotheses)
+                .all(|(now, kept)| {
+                    now.text == kept.text
+                        && printed(cx, now.term) == printed(cx, kept.term)
+                        && printed(cx, now.ty) == printed(cx, kept.ty)
+                })
+            && defs_at.len() == site.defs_at.len()
+            && defs_at
+                .iter()
+                .zip(&site.defs_at)
+                .all(|((at, now), (was, kept))| at == was && value(cx, now) == value(cx, kept));
+        // A read the limit of work cuts short says nothing.
+        let same = same || self.cx.work_left() == 0;
+        self.cx.set_work(left);
+        self.cx.store_mut().rewind(mark);
+        same
     }
 
     /// Decides a goal of `lang.md` 3.1 or 3.2 where the checker stands, with
@@ -4058,6 +4206,7 @@ impl<'s> Ctx<'s> {
         self.memory = memory;
         // A term or an unknown that what is kept names is handed out again.
         self.hole_reads.clear();
+        self.scope_read = None;
         self.module = module;
         self.statement = statement;
         match keep_terms {

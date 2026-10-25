@@ -27,7 +27,7 @@
 //! local of such a type is erased whatever mark the source put on it, and the
 //! marks of a context are mostly inferred and not written.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use lus_core::error::CoreError;
@@ -211,118 +211,263 @@ impl InScope {
     }
 }
 
-/// Everything in scope at a hole that a decision may read, in scope order.
+/// Everything in scope at a hole that a decision may read, before the goal
+/// is known: every hypothesis, and apart from them the facts the checker
+/// states of a token, which a goal reads or not by what it speaks of
+/// (`lang.md` 4.6). [`ScopeRead::for_goal`] gives what one goal reads.
 ///
-/// Nothing here reports: a local whose type cannot be read is passed over, as
-/// a local that says nothing about the goal is. A hole that then has too few
-/// facts is a counterexample and an error of its own (`lang.md` 3.1).
-pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope {
-    let mut found = InScope::default();
-    let mut stated = Vec::new();
-    let defs = crate::tokens::Defs::in_force(ctx);
-    for at in 0..site.locals.len() {
-        let Some(local) = site.locals.get(at).cloned() else {
-            continue;
-        };
-        // A parameter of the `type` being read stands for this local, and a
-        // hole there reads its facts through the parameter (`lang.md` 2.4).
-        if ctx.is_stood_for(local.level) {
-            continue;
-        }
-        // A fact with no name is a hypothesis as a named one is, listed by
-        // where it comes from (`lang.md` 3.1). It is read only when it is a
-        // goal form: a record with no name has no path a reader could follow
-        // to its fields.
-        // What the checker states of a token is read after the rest, where
-        // the scope speaks of what it speaks of.
-        if let Some(Anonymous::Token(spoken)) = local.anonymous {
-            stated.push((at, local, spoken));
-            continue;
-        }
-        if let Some(origin) = local.anonymous {
-            if !crate::tokens::is_goal_form(ctx, at, &local, &defs) {
-                // What a call used as a statement gives stays in scope, and
-                // each fact of it is a hypothesis (`lang.md` 2.7), listed
-                // by the call and the field.
-                if let Anonymous::Statement(loc) = origin
-                    && fields_hold_a_fact(ctx, at, &local, &defs)
-                {
-                    facts_of_a_statement(ctx, site, &mut found, &local, loc);
+/// Nothing here depends on the goal, so one read serves every goal asked
+/// in one scope. A stated fact is read the first time a goal reads it.
+pub struct ScopeRead {
+    /// The hypotheses that every goal reads, and the limits their reading
+    /// met.
+    first: InScope,
+    /// Each local the checker states a fact of, in scope order.
+    stated: Vec<Stated>,
+    /// For each of the two kinds of stated fact a goal may leave out, how
+    /// the hypotheses of `first` speak of what it speaks of, once asked.
+    spoken: [Cell<Option<Spoke>>; 2],
+}
+
+/// A local whose type is a fact the checker states of a token, and what
+/// reading it gives, once a goal read it.
+struct Stated {
+    at: usize,
+    local: Local,
+    /// Which entry of [`ScopeRead::spoken`] says whether a goal reads it.
+    /// None for a fact of a value of the program, which every goal reads.
+    slot: Option<usize>,
+    read: RefCell<Option<InScope>>,
+}
+
+/// How the hypotheses of a scope speak of the names one stated fact speaks
+/// of: one mentions one, or none does and the search read this many values
+/// to say so (`lang.md` 4.6).
+#[derive(Clone, Copy)]
+enum Spoke {
+    Mentions,
+    Walked(u32),
+}
+
+impl ScopeRead {
+    /// Reads the scope of a site.
+    ///
+    /// Nothing here reports: a local whose type cannot be read is passed
+    /// over, as a local that says nothing about the goal is. A hole that
+    /// then has too few facts is a counterexample and an error of its own
+    /// (`lang.md` 3.1).
+    pub fn of(ctx: &mut Ctx, site: &HoleSite) -> ScopeRead {
+        let mut found = InScope::default();
+        let mut stated = Vec::new();
+        let defs = crate::tokens::Defs::in_force(ctx);
+        for at in 0..site.locals.len() {
+            let Some(local) = site.locals.get(at).cloned() else {
+                continue;
+            };
+            // A parameter of the `type` being read stands for this local, and a
+            // hole there reads its facts through the parameter (`lang.md` 2.4).
+            if ctx.is_stood_for(local.level) {
+                continue;
+            }
+            // A fact with no name is a hypothesis as a named one is, listed by
+            // where it comes from (`lang.md` 3.1). It is read only when it is a
+            // goal form: a record with no name has no path a reader could follow
+            // to its fields.
+            // What the checker states of a token is read after the rest, where
+            // the scope speaks of what it speaks of.
+            if let Some(Anonymous::Token(spoken)) = local.anonymous {
+                // The tuple the call gave holds the same facts as its fields,
+                // which are locals of their own.
+                // The fact of two tokens that are apart is a function type,
+                // which a value reads as it is: it is a hypothesis all the
+                // same (`lang.md` 3.2).
+                let apart =
+                    spoken == Spoken::Value && matches!(ctx.force(&local.ty), Ok(Value::Pi(..)));
+                if !apart && !crate::tokens::is_goal_form(ctx, at, &local, &defs) {
+                    continue;
                 }
+                let slot = match spoken {
+                    Spoken::Layout => Some(0),
+                    Spoken::Part => Some(1),
+                    Spoken::Value => None,
+                };
+                stated.push(Stated {
+                    at,
+                    local,
+                    slot,
+                    read: RefCell::new(None),
+                });
+                continue;
+            }
+            if let Some(origin) = local.anonymous {
+                if !crate::tokens::is_goal_form(ctx, at, &local, &defs) {
+                    // What a call used as a statement gives stays in scope, and
+                    // each fact of it is a hypothesis (`lang.md` 2.7), listed
+                    // by the call and the field.
+                    if let Anonymous::Statement(loc) = origin
+                        && fields_hold_a_fact(ctx, at, &local, &defs)
+                    {
+                        facts_of_a_statement(ctx, site, &mut found, &local, loc);
+                    }
+                    continue;
+                }
+                let Some((term, value)) = root_of(ctx, site, &local) else {
+                    continue;
+                };
+                let text = origin_text(ctx, origin);
+                let root = Root::of(true, at, &local, &defs);
+                let at = (term, &value, &local.ty);
+                gather(ctx, site, &mut found, at, text, root);
+                continue;
+            }
+            // Any other local with no name is one the checker made, such as the
+            // tuple of an operator or the scrutinee of a `match`, and what it
+            // holds is in scope by other names already.
+            if local.name == ctx.no_name() {
+                continue;
+            }
+            let text = ctx.text_of(local.name);
+            let is = crate::tokens::is_goal_form(ctx, at, &local, &defs);
+            // A hypothesis kept with its local is written from what was kept,
+            // and the value of the local is not read again for each hole.
+            if is && let Some(hypothesis) = kept_hypothesis(ctx, site, &text, (at, &local, &defs)) {
+                found.hypotheses.push(hypothesis);
                 continue;
             }
             let Some((term, value)) = root_of(ctx, site, &local) else {
                 continue;
             };
-            let text = origin_text(ctx, origin);
-            let root = Root::of(true, at, &local, &defs);
+            let root = Root::of(is, at, &local, &defs);
             let at = (term, &value, &local.ty);
             gather(ctx, site, &mut found, at, text, root);
-            continue;
         }
-        // Any other local with no name is one the checker made, such as the
-        // tuple of an operator or the scrutinee of a `match`, and what it
-        // holds is in scope by other names already.
-        if local.name == ctx.no_name() {
-            continue;
+        ScopeRead {
+            first: found,
+            stated,
+            spoken: [Cell::new(None), Cell::new(None)],
         }
-        let text = ctx.text_of(local.name);
-        let is = crate::tokens::is_goal_form(ctx, at, &local, &defs);
-        // A hypothesis kept with its local is written from what was kept,
-        // and the value of the local is not read again for each hole.
-        if is && let Some(hypothesis) = kept_hypothesis(ctx, site, &text, (at, &local, &defs)) {
-            found.hypotheses.push(hypothesis);
-            continue;
-        }
-        let Some((term, value)) = root_of(ctx, site, &local) else {
-            continue;
-        };
-        let root = Root::of(is, at, &local, &defs);
-        let at = (term, &value, &local.ty);
-        gather(ctx, site, &mut found, at, text, root);
     }
-    // The facts read so far say what the hole speaks of: a stated fact is
-    // no part of that.
-    let read = found.hypotheses.len();
-    let mut speaks_of_it: [Option<bool>; 2] = [None, None];
-    for (at, local, spoken) in stated {
-        // The tuple the call gave holds the same facts as its fields, which
-        // are locals of their own.
-        // The fact of two tokens that are apart is a function type, which
-        // a value reads as it is: it is a hypothesis all the same
-        // (`lang.md` 3.2).
-        let apart = spoken == Spoken::Value && matches!(ctx.force(&local.ty), Ok(Value::Pi(..)));
-        if !apart && !crate::tokens::is_goal_form(ctx, at, &local, &defs) {
-            continue;
-        }
-        let slot = match spoken {
-            Spoken::Layout => Some(0),
-            Spoken::Part => Some(1),
-            Spoken::Value => None,
-        };
-        let reads = match slot.and_then(|slot| speaks_of_it.get(slot).copied()) {
-            None => true,
-            Some(Some(known)) => known,
-            Some(None) => {
-                let known = speaks(ctx, site, goal, &found, read, spoken);
-                if let Some(kept) = slot.and_then(|slot| speaks_of_it.get_mut(slot)) {
-                    *kept = Some(known);
+
+    /// What a goal reads of the scope: the hypotheses, then each stated
+    /// fact it reads, in scope order. The second answer says, for each of
+    /// the two kinds of stated fact, whether the goal reads it: two goals
+    /// that answer the same read the same hypotheses. A goal that is not
+    /// known yet may mention anything, and reads them all.
+    pub fn for_goal(
+        &self,
+        ctx: &mut Ctx,
+        site: &HoleSite,
+        goal: Option<&Value>,
+    ) -> (InScope, [bool; 2]) {
+        let mut found = self.first.clone();
+        let mut reads: [Option<bool>; 2] = [None, None];
+        let mut defs = None;
+        for stated in &self.stated {
+            let slot = stated
+                .slot
+                .and_then(|slot| self.spoken.get(slot).zip(Some(slot)));
+            if let Some((spoken, slot)) = slot {
+                let known = match reads.get(slot).copied().flatten() {
+                    Some(known) => known,
+                    None => {
+                        let kind = match slot {
+                            0 => Spoken::Layout,
+                            _ => Spoken::Part,
+                        };
+                        let known = self.speaks(ctx, site, goal, spoken, kind);
+                        if let Some(kept) = reads.get_mut(slot) {
+                            *kept = Some(known);
+                        }
+                        known
+                    }
+                };
+                if !known {
+                    continue;
                 }
-                known
+            }
+            if stated.read.borrow().is_none() {
+                let defs = defs.get_or_insert_with(|| crate::tokens::Defs::in_force(ctx));
+                let mut read = InScope::default();
+                if let Some((term, value)) = root_of(ctx, site, &stated.local) {
+                    let text = ctx.text_of(stated.local.name);
+                    let root = Root::of(true, stated.at, &stated.local, defs);
+                    let at = (term, &value, &stated.local.ty);
+                    gather(ctx, site, &mut read, at, text, root);
+                }
+                stated.read.replace(Some(read));
+            }
+            if let Some(read) = stated.read.borrow().as_ref() {
+                found.hypotheses.extend(read.hypotheses.iter().cloned());
+                for said in &read.notes {
+                    found.note(said.clone());
+                }
+            }
+        }
+        (found, reads.map(|read| read.unwrap_or(true)))
+    }
+
+    /// Whether the goal, or one of the hypotheses every goal reads,
+    /// mentions one of the names that a fact the checker states of a token
+    /// speaks of (`lang.md` 4.6). Where none does, the fact shares no
+    /// unknown with the goal and the other hypotheses, so it decides
+    /// nothing and is not read.
+    ///
+    /// The goal and the hypotheses are searched with one budget, the goal
+    /// first, and a search the budget cuts short counts as one that found a
+    /// mention. What the hypotheses give is the same for every goal: it is
+    /// kept, with how many values were read when none mentions one, and the
+    /// budget the goal left says whether that search was cut short.
+    fn speaks(
+        &self,
+        ctx: &mut Ctx,
+        site: &HoleSite,
+        goal: Option<&Value>,
+        spoken: &Cell<Option<Spoke>>,
+        kind: Spoken,
+    ) -> bool {
+        let Some(goal) = goal else {
+            return true;
+        };
+        let names = crate::facts::Declared::spoken_of(ctx.cx(), kind);
+        let types = crate::facts::Declared::types_spoken_of(ctx.cx(), kind);
+        let mut left = MAX_MENTIONS;
+        if speaks_of(ctx.cx(), goal, &names, &types, &mut left, 0).unwrap_or(true) {
+            return true;
+        }
+        let read = match spoken.get() {
+            Some(read) => read,
+            None => {
+                let read = self.hypotheses_speak(ctx, site, &names, &types);
+                spoken.set(Some(read));
+                read
             }
         };
-        if !reads {
-            continue;
+        match read {
+            Spoke::Mentions => true,
+            Spoke::Walked(walked) => walked > left,
         }
-        let Some((term, value)) = root_of(ctx, site, &local) else {
-            continue;
-        };
-        let text = ctx.text_of(local.name);
-        let root = Root::of(true, at, &local, &defs);
-        let at = (term, &value, &local.ty);
-        gather(ctx, site, &mut found, at, text, root);
     }
-    found
+
+    /// How the hypotheses every goal reads speak of some names, searched
+    /// with the whole budget.
+    fn hypotheses_speak(
+        &self,
+        ctx: &mut Ctx,
+        site: &HoleSite,
+        names: &[GlobalId],
+        types: &[TypeConId],
+    ) -> Spoke {
+        let mut left = MAX_MENTIONS;
+        for hypothesis in &self.first.hypotheses {
+            let Some(ty) = value_of(ctx.cx(), site.arity, hypothesis.ty) else {
+                return Spoke::Mentions;
+            };
+            if speaks_of(ctx.cx(), &ty, names, types, &mut left, 0).unwrap_or(true) {
+                return Spoke::Mentions;
+            }
+        }
+        Spoke::Walked(MAX_MENTIONS.saturating_sub(left))
+    }
 }
 
 /// Where a value that is gathered stands: how many fields deep, and, for a
@@ -357,39 +502,6 @@ impl<'a> Root<'a> {
 /// How many values one search for a name reads. A scope that takes more is
 /// read as one that mentions the name.
 const MAX_MENTIONS: u32 = 4096;
-
-/// Whether the goal, or one of the first `read` hypotheses, mentions one of
-/// the names that a fact the checker states of a token speaks of
-/// (`lang.md` 4.6). Where none does, the fact shares no unknown with the
-/// goal and the other hypotheses, so it decides nothing and is not read. A
-/// goal that is not known yet may mention anything.
-fn speaks(
-    ctx: &mut Ctx,
-    site: &HoleSite,
-    goal: Option<&Value>,
-    found: &InScope,
-    read: usize,
-    spoken: Spoken,
-) -> bool {
-    let names = crate::facts::Declared::spoken_of(ctx.cx(), spoken);
-    let types = crate::facts::Declared::types_spoken_of(ctx.cx(), spoken);
-    let Some(goal) = goal else {
-        return true;
-    };
-    let mut left = MAX_MENTIONS;
-    if speaks_of(ctx.cx(), goal, &names, &types, &mut left, 0).unwrap_or(true) {
-        return true;
-    }
-    for hypothesis in found.hypotheses.iter().take(read) {
-        let Some(ty) = value_of(ctx.cx(), site.arity, hypothesis.ty) else {
-            return true;
-        };
-        if speaks_of(ctx.cx(), &ty, &names, &types, &mut left, 0).unwrap_or(true) {
-            return true;
-        }
-    }
-    false
-}
 
 /// Whether a value mentions one of `names` or of the types `types`, read
 /// through what is applied and through the definitions it unfolds. A value
