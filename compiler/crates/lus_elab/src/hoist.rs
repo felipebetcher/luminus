@@ -200,34 +200,7 @@ fn once(
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
-    let mut found: Vec<ExprId> = Vec::new();
-    for root in roots {
-        operators(ctx, ast, *root, Walk::Actions, &mut found);
-    }
-    // A point around this one already bound the operators of a block with no
-    // statement that this point is the last expression of.
-    found.retain(|expr| {
-        !matches!(
-            ctx.in_front(*expr),
-            Some(InFront::Operator(..) | InFront::Part(..) | InFront::Block(..))
-        )
-    });
-    // A name or a call that runs before a block, a `match` or a loop bound
-    // in front is bound in front before it, so that it reads what was there
-    // before the construct ran (`lang.md` 2.7). Any other is read where it
-    // stands.
-    let mut later = false;
-    let mut kept: Vec<ExprId> = Vec::with_capacity(found.len());
-    for expr in found.into_iter().rev() {
-        if is_nested(ast, expr) {
-            later = true;
-        } else if is_read(ctx, ast, expr) && !later {
-            continue;
-        }
-        kept.push(expr);
-    }
-    kept.reverse();
-    let mut found = kept;
+    let mut found = bound_by(ctx, ast, roots);
     // The call the statement binds itself is in code where it stands, but
     // for `alloca`, whose cell is bound in front of it (`lang.md` 4.2).
     let own = own.filter(|own| is_a_call(ast, *own) && !crate::memory::binds(ctx, *own));
@@ -286,6 +259,48 @@ fn once(
         }
     }
     made
+}
+
+/// What the point made of `roots` binds in front of its statement, as it
+/// stands now: its operators and the reads that run before a construct.
+fn bound_by(ctx: &mut Ctx, ast: &Ast, roots: &[ExprId]) -> Vec<ExprId> {
+    let mut found: Vec<ExprId> = Vec::new();
+    for root in roots {
+        operators(ctx, ast, *root, Walk::Actions, &mut found);
+    }
+    // A point around this one already bound the operators of a block with no
+    // statement that this point is the last expression of.
+    found.retain(|expr| {
+        !matches!(
+            ctx.in_front(*expr),
+            Some(InFront::Operator(..) | InFront::Part(..) | InFront::Block(..))
+        )
+    });
+    // A name or a call that runs before a block, a `match` or a loop bound
+    // in front is bound in front before it, so that it reads what was there
+    // before the construct ran (`lang.md` 2.7). Any other is read where it
+    // stands.
+    let mut later = false;
+    let mut kept: Vec<ExprId> = Vec::with_capacity(found.len());
+    for expr in found.into_iter().rev() {
+        if is_nested(ast, expr) {
+            later = true;
+        } else if is_read(ctx, ast, expr) && !later {
+            continue;
+        }
+        kept.push(expr);
+    }
+    kept.reverse();
+    kept
+}
+
+/// Whether the point of a statement whose value is `value` binds anything
+/// in front of it, as it stands now.
+pub fn binds_before(ctx: &mut Ctx, value: ExprId) -> bool {
+    let Some(ast) = ctx.ast() else {
+        return false;
+    };
+    !bound_by(ctx, ast, &[value]).is_empty()
 }
 
 /// What a walk over a hoist point lists beside its operators.

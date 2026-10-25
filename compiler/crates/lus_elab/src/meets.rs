@@ -166,6 +166,12 @@ pub struct Probe {
     /// as the first path left it.
     ends_around: Vec<Vec<(usize, bool)>>,
     ends_left: Vec<Vec<(usize, bool)>>,
+    /// The tokens around the `match` that a path after the first one ended
+    /// holding, by their local and fields.
+    held_later: Vec<(Lvl, Vec<u32>)>,
+    /// Whether a path ended holding a token of its own whose type names
+    /// what only its branch has.
+    names_a_branch: bool,
 }
 
 /// What the first walk of a `match` found.
@@ -176,6 +182,11 @@ pub struct Found {
     pub used: Vec<Unused>,
     /// How many branches it has.
     pub branches: usize,
+    /// Whether the ends of the branches, held to what they leave, find
+    /// nothing wrong: no path ends holding a token of its own whose type
+    /// names its branch, and none after the first one ends holding a token
+    /// around the `match` that a path used.
+    pub quiet: bool,
 }
 
 /// A `match` whose branches leave the same tokens.
@@ -218,6 +229,8 @@ pub fn start_probe(ctx: &mut Ctx, bodies: Vec<ExprId>) -> Elab<()> {
         open: vec![Vec::new(); around.len()],
         ends_around: vec![Vec::new(); around.len()],
         ends_left: Vec::new(),
+        held_later: Vec::new(),
+        names_a_branch: false,
         entered: 0,
         branch: 0,
         around,
@@ -274,10 +287,16 @@ pub fn end_probe(ctx: &mut Ctx) -> Option<Found> {
         }
         used.push(token);
     }
+    let quiet = !probe.names_a_branch
+        && !probe.held_later.iter().any(|(root, fields)| {
+            used.iter()
+                .any(|one| one.root == *root && one.fields() == *fields)
+        });
     Some(Found {
         leaving,
         used,
         branches: probe.entered,
+        quiet,
     })
 }
 
@@ -483,6 +502,22 @@ fn end_of_probed_path(ctx: &mut Ctx, at: usize) -> Elab<()> {
                 }
             }
         }
+        // What [`end_of_branch`] refuses here: a token around the `match`
+        // still held that another path used, and one of the branch's own
+        // whose type names the branch. The walk notes it and goes on.
+        let mut held = Vec::new();
+        let mut names = false;
+        for token in tokens::unused(ctx)? {
+            if token.root < depth {
+                held.push((token.root, token.fields()));
+            } else if crate::block::settled(ctx, &token.ty, depth, 0)?.is_none() {
+                names = true;
+            }
+        }
+        if let Some(Meet::Probe(probe)) = ctx.meets().get_mut(at) {
+            probe.held_later.extend(held);
+            probe.names_a_branch |= names;
+        }
         return Ok(());
     }
     let used: Vec<TokenUse> = ctx
@@ -493,19 +528,24 @@ fn end_of_probed_path(ctx: &mut Ctx, at: usize) -> Elab<()> {
         .cloned()
         .collect();
     let mut left = Vec::new();
+    let mut names = false;
     for token in tokens::unused(ctx)? {
         if token.root < depth {
             continue;
         }
         // A type that names what only the branch has is no type outside
         // it: the walk that holds the branches to this says so.
-        if let Some(ty) = crate::block::settled(ctx, &token.ty, depth, 0)? {
-            let mut one = Leaving::of(ctx, &token, ty);
-            one.path = None;
-            left.push(one);
+        match crate::block::settled(ctx, &token.ty, depth, 0)? {
+            Some(ty) => {
+                let mut one = Leaving::of(ctx, &token, ty);
+                one.path = None;
+                left.push(one);
+            }
+            None => names = true,
         }
     }
     if let Some(Meet::Probe(probe)) = ctx.meets().get_mut(at) {
+        probe.names_a_branch |= names;
         probe.ends_left = vec![vec![(branch, true)]; left.len()];
         probe.first = Some((used, left));
     }

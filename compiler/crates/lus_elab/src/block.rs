@@ -825,7 +825,10 @@ struct Walked {
 /// its branches leave when `probes` asks, and whether it brought a token
 /// into scope. A walk of a `match` that changes nothing, with no token
 /// around and none brought, is the elaboration the `match` would get where
-/// it stands: it is kept, with its term.
+/// it stands: it is kept, with its term. So is a walk that probed, where
+/// the branches leave nothing beside their value, no end of a path holds
+/// what the branches, held to that, would refuse (`lang.md` 2.6), and the
+/// statement binds nothing in front of the `match`.
 fn match_walk(
     ctx: &mut Ctx,
     block: ExprId,
@@ -838,6 +841,10 @@ fn match_walk(
     let marks = ctx.changes_mark();
     let depth = ctx.depth();
     let tokens = ctx.tokens_made();
+    // What the point of the statement binds in front of it runs before the
+    // `match`, which is elaborated again under it (`lang.md` 2.7): a walk
+    // that probed stands for that elaboration only where there is none.
+    let bare = probes && !crate::hoist::binds_before(ctx, block);
     if probes {
         crate::meets::start_probe(ctx, bodies.to_vec())?;
     }
@@ -856,8 +863,11 @@ fn match_walk(
         Err(_) => Ok(Vec::new()),
     };
     let brought = ctx.tokens_made() != tokens;
-    if !probes
-        && !brought
+    let quiet = match &found {
+        Some(found) => bare && found.leaving.is_empty() && found.quiet,
+        None => !probes && !brought,
+    };
+    if quiet
         && matches!(ctx.expr(block), Expr::Match { .. })
         && let Ok(term) = made
         && let Ok(carried) = &carried
@@ -867,7 +877,7 @@ fn match_walk(
         return Ok(Walked {
             carried: Vec::new(),
             found: None,
-            brought: false,
+            brought,
             kept: Some(term),
         });
     }
