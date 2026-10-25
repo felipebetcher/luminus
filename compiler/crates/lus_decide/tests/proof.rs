@@ -313,9 +313,11 @@ impl Fixture {
     /// What decided arithmetic would hand the closure for two closed terms: a
     /// decided term whose goal is the equation itself (`lang.md` 3.1).
     fn decide(&mut self, terms: &Terms, left: Node, right: Node) -> Reason {
-        let (Some(from), Some(to), Some(ty)) =
-            (terms.term(left), terms.term(right), terms.ty(left))
-        else {
+        let (Some(from), Some(to), Some(ty)) = (
+            self.term(terms, left),
+            self.term(terms, right),
+            self.ty(terms, left),
+        ) else {
             panic!("a node of the table has no term");
         };
         let goal = self.eq_type(ty, from, to);
@@ -355,6 +357,20 @@ impl Fixture {
         self.curry(closure, terms, &value)
     }
 
+    /// The term a node of the table stands for, written as a proof reads it.
+    fn term(&mut self, terms: &Terms, node: Node) -> Option<TermId> {
+        terms
+            .term(&mut self.cx, node)
+            .expect("the term of a node is written")
+    }
+
+    /// The type of the term a node of the table stands for.
+    fn ty(&mut self, terms: &Terms, node: Node) -> Option<TermId> {
+        terms
+            .ty(&mut self.cx, &mut self.levels, &mut self.locals, node)
+            .expect("the type of a node is written")
+    }
+
     fn proof(
         &mut self,
         closure: &mut Closure,
@@ -364,7 +380,17 @@ impl Fixture {
     ) -> Result<Option<TermId>, CoreError> {
         let depth = self.depth();
         let reasons = std::mem::take(&mut self.reasons);
-        let made = proof(&mut self.cx, closure, terms, &reasons, from, to, depth);
+        let made = proof(
+            &mut self.cx,
+            &mut self.levels,
+            &mut self.locals,
+            closure,
+            terms,
+            &reasons,
+            from,
+            to,
+            depth,
+        );
         self.reasons = reasons;
         made
     }
@@ -401,8 +427,11 @@ impl Fixture {
             .proof(closure, terms, from, to)
             .expect("the proof is built")
             .expect("the two nodes are equal");
-        let (Some(start), Some(end), Some(ty)) = (terms.term(from), terms.term(to), terms.ty(from))
-        else {
+        let (Some(start), Some(end), Some(ty)) = (
+            self.term(terms, from),
+            self.term(terms, to),
+            self.ty(terms, from),
+        ) else {
             panic!("a node of the table has no term");
         };
         let goal = self.eq_type(ty, start, end);
@@ -559,6 +588,25 @@ fn call_f(b: &mut Builder, f: GlobalId, zero: CtorId, succ: CtorId, times: u32) 
 // ---- currying ----------------------------------------------------------------
 
 #[test]
+fn a_node_is_written_out_once_when_it_is_first_read() {
+    let mut fixture = Fixture::new();
+    let mut closure = Closure::new();
+    let mut terms = Terms::new();
+    let a = fixture.var(local::A);
+    let call = fixture.f_of(a);
+    let value = fixture.value(call);
+    let node = fixture.curry(&mut closure, &mut terms, &value);
+    let curried = fixture.cx.store().term_count();
+    let term = fixture.term(&terms, node);
+    let ty = fixture.ty(&terms, node);
+    let read = fixture.cx.store().term_count();
+    assert!(read > curried, "currying wrote the term of the node");
+    assert_eq!(fixture.term(&terms, node), term);
+    assert_eq!(fixture.ty(&terms, node), ty);
+    assert_eq!(fixture.cx.store().term_count(), read);
+}
+
+#[test]
 fn the_same_value_twice_is_one_node() {
     let mut fixture = Fixture::new();
     let mut closure = Closure::new();
@@ -571,8 +619,8 @@ fn the_same_value_twice_is_one_node() {
     let second = fixture.node(&mut closure, &mut terms, again);
     assert_eq!(first, second);
     assert_eq!(terms.depth(), Some(fixture.depth()));
-    assert!(terms.term(first).is_some());
-    assert!(terms.ty(first).is_some());
+    assert!(fixture.term(&terms, first).is_some());
+    assert!(fixture.ty(&terms, first).is_some());
 }
 
 #[test]
@@ -595,7 +643,7 @@ fn two_calls_of_one_function_share_the_arguments_before_the_one_that_differs() {
     assert_eq!(one, two, "`g(a)` is one node under both calls");
     // The node they share is a call short of its argument, so it has no term
     // of its own (`lang.md` 2.3).
-    assert_eq!(terms.term(one), None);
+    assert_eq!(fixture.term(&terms, one), None);
 }
 
 #[test]
@@ -1230,7 +1278,7 @@ fn many_problems_agree_with_the_slow_closure_and_every_proof_is_well_typed() {
         for one in 0..closure.count() {
             for two in 0..closure.count() {
                 let (left, right) = (Node(one), Node(two));
-                if terms.term(left).is_none() || terms.term(right).is_none() {
+                if fixture.term(&terms, left).is_none() || fixture.term(&terms, right).is_none() {
                     continue;
                 }
                 if !closure.same(left, right) {

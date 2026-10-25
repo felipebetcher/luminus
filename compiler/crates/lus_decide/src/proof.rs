@@ -41,6 +41,7 @@
 //! Nothing here is trusted. A term it builds has the type of its goal, and the
 //! checker reads it like any other term.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -129,15 +130,66 @@ impl HeadKey {
 }
 
 /// What a node of the closure stands for, when it stands for a whole term.
+///
+/// The term and the type are written the first time a proof reads them: a
+/// proof reads few of the nodes a run curries, and typing each one as it
+/// went in was a large part of the cost of currying.
 #[derive(Clone)]
 struct Known {
     /// The value, as the source wrote it.
     value: Value,
     /// That value written out in the scope the caller curried in.
-    term: TermId,
+    term: OnceCell<TermId>,
     /// Its type, in the same scope. `None` when the type could not be found,
     /// and then no proof is built about this node.
-    ty: Option<TermId>,
+    ty: OnceCell<Option<TermId>>,
+}
+
+impl Known {
+    /// A value whose term and type are not written yet.
+    fn of(value: Value) -> Known {
+        Known {
+            value,
+            term: OnceCell::new(),
+            ty: OnceCell::new(),
+        }
+    }
+
+    /// A value with the term it was evaluated from.
+    fn written(value: Value, term: TermId) -> Known {
+        Known {
+            value,
+            term: OnceCell::from(term),
+            ty: OnceCell::new(),
+        }
+    }
+
+    /// The term of the value under the `depth` binders of the table. The
+    /// value names its binders by level, so the term is the same whenever
+    /// it is written.
+    fn term(&self, cx: &mut Cx, depth: Lvl) -> Result<TermId, CoreError> {
+        if let Some(term) = self.term.get() {
+            return Ok(*term);
+        }
+        let term = quote_at(cx, depth, &self.value, QuoteMode::Folded, 0)?;
+        Ok(*self.term.get_or_init(|| term))
+    }
+
+    /// The type of the term, written under the same binders.
+    fn ty(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        locals: &mut Locals,
+        depth: Lvl,
+    ) -> Result<Option<TermId>, CoreError> {
+        if let Some(ty) = self.ty.get() {
+            return Ok(*ty);
+        }
+        let term = self.term(cx, depth)?;
+        let ty = type_term(cx, levels, locals, depth, term)?;
+        Ok(*self.ty.get_or_init(|| ty))
+    }
 }
 
 /// The table from the nodes of a [`Closure`] to the core values they stand for,
@@ -202,8 +254,11 @@ impl Terms {
 
     /// The core term a node stands for, in the scope of the table. A node that
     /// stands for a call short of its arguments has none.
-    pub fn term(&self, node: Node) -> Option<TermId> {
-        self.at(node).map(|known| known.term)
+    pub fn term(&self, cx: &mut Cx, node: Node) -> Result<Option<TermId>, CoreError> {
+        match (self.at(node), self.depth) {
+            (Some(known), Some(depth)) => known.term(cx, depth).map(Some),
+            _ => Ok(None),
+        }
     }
 
     /// The value a node stands for, as the source wrote it.
@@ -211,9 +266,19 @@ impl Terms {
         self.at(node).map(|known| &known.value)
     }
 
-    /// The type of the term a node stands for, in the scope of the table.
-    pub fn ty(&self, node: Node) -> Option<TermId> {
-        self.at(node).and_then(|known| known.ty)
+    /// The type of the term a node stands for, in the scope of the table,
+    /// typed under `locals`, which hold the binders of the table.
+    pub fn ty(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        locals: &mut Locals,
+        node: Node,
+    ) -> Result<Option<TermId>, CoreError> {
+        match (self.at(node), self.depth) {
+            (Some(known), Some(depth)) => known.ty(cx, levels, locals, depth),
+            _ => Ok(None),
+        }
     }
 
     fn at(&self, node: Node) -> Option<&Known> {
@@ -533,7 +598,7 @@ impl Currying<'_> {
                 arg,
                 congruent: true,
             });
-            return self.recorded(terms, node, forced, rec);
+            return Ok(self.recorded(terms, node, forced));
         }
         let (head, kind, args) = split(&forced);
         let leaf = terms.number(self.cx, self.levels, self.depth, &head, kind)?;
@@ -556,34 +621,16 @@ impl Currying<'_> {
                 congruent: term && terms.congruent(leaf, at),
             });
         }
-        self.recorded(terms, node, forced, rec)
+        Ok(self.recorded(terms, node, forced))
     }
 
-    /// Writes down the value a node stands for, with its term and its type,
-    /// the first time the node is seen.
-    fn recorded(
-        &mut self,
-        terms: &mut Terms,
-        node: Node,
-        forced: Value,
-        rec: u32,
-    ) -> Result<Node, CoreError> {
-        if node == Node::NONE {
-            return Ok(node);
+    /// Writes down the value a node stands for, the first time the node is
+    /// seen. Its term and its type are written when a proof reads them.
+    fn recorded(&mut self, terms: &mut Terms, node: Node, forced: Value) -> Node {
+        if node != Node::NONE && terms.at(node).is_none() {
+            terms.record(node, Known::of(forced));
         }
-        if terms.at(node).is_none() {
-            let term = quote_at(self.cx, self.depth, &forced, QuoteMode::Folded, rec)?;
-            let ty = self.type_term(term, rec)?;
-            terms.record(
-                node,
-                Known {
-                    value: forced,
-                    term,
-                    ty,
-                },
-            );
-        }
-        Ok(node)
+        node
     }
 
     /// A stuck value that is a field of another, as that other value and the
@@ -660,26 +707,32 @@ impl Currying<'_> {
         };
         Ok(convert(self.cx, self.levels, at, &here, &there, &mut NoSolving)?.is_equal())
     }
+}
 
-    /// The type of a term, written out in the scope of the table.
-    ///
-    /// A term that has no type of its own leaves the node without one, and a
-    /// proof about that node is then not built: the search answers "not
-    /// decided" rather than a term whose type nothing can state. A term the
-    /// core could not read at all is another matter, and is reported.
-    fn type_term(&mut self, term: TermId, rec: u32) -> Result<Option<TermId>, CoreError> {
-        let ty = match type_of_at(self.cx, self.levels, self.locals, term, rec) {
-            Ok(ty) => ty,
-            Err(fault @ (CoreError::TooDeep | CoreError::Malformed)) => return Err(fault),
-            // A call short of its arguments and a term the scope does not hold
-            // have no type; that is an answer, not a fault.
-            Err(_) => return Ok(None),
-        };
-        match quote_at(self.cx, self.depth, &ty, QuoteMode::Folded, rec) {
-            Ok(term) => Ok(Some(term)),
-            Err(fault @ (CoreError::TooDeep | CoreError::Malformed)) => Err(fault),
-            Err(_) => Ok(None),
-        }
+/// The type of a term, written out under the `depth` binders of a table.
+///
+/// A term that has no type of its own leaves the node without one, and a
+/// proof about that node is then not built: the search answers "not
+/// decided" rather than a term whose type nothing can state. A term the
+/// core could not read at all is another matter, and is reported.
+fn type_term(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    depth: Lvl,
+    term: TermId,
+) -> Result<Option<TermId>, CoreError> {
+    let ty = match type_of_at(cx, levels, locals, term, 0) {
+        Ok(ty) => ty,
+        Err(fault @ (CoreError::TooDeep | CoreError::Malformed)) => return Err(fault),
+        // A call short of its arguments and a term the scope does not hold
+        // have no type; that is an answer, not a fault.
+        Err(_) => return Ok(None),
+    };
+    match quote_at(cx, depth, &ty, QuoteMode::Folded, 0) {
+        Ok(term) => Ok(Some(term)),
+        Err(fault @ (CoreError::TooDeep | CoreError::Malformed)) => Err(fault),
+        Err(_) => Ok(None),
     }
 }
 
@@ -1073,8 +1126,11 @@ impl Reasons {
 /// it is walked the other way; a congruence step contributes a chain of `cong`,
 /// one argument at a time, left to right, as `lang.md` 3.4 writes it; and the
 /// pairs are joined with `trans`.
+#[allow(clippy::too_many_arguments)]
 pub fn proof(
     cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
     closure: &mut Closure,
     terms: &Terms,
     reasons: &Reasons,
@@ -1101,6 +1157,8 @@ pub fn proof(
     let refl = refl_of(cx, builtins.type_con(library::Known::PreludeEq));
     let mut run = Proofs {
         cx,
+        levels,
+        locals,
         terms,
         depth,
         sym,
@@ -1140,6 +1198,8 @@ pub fn proof(
 /// and the lemmas of the prelude it uses.
 struct Proofs<'a> {
     cx: &'a mut Cx,
+    levels: &'a mut LevelGraph,
+    locals: &'a mut Locals,
     terms: &'a Terms,
     depth: Lvl,
     sym: GlobalId,
@@ -1196,13 +1256,13 @@ impl Proofs<'_> {
     }
 
     /// The term of a node, in the scope of the table.
-    fn term(&self, node: Node) -> Option<TermId> {
-        self.terms.term(node)
+    fn term(&mut self, node: Node) -> Result<Option<TermId>, CoreError> {
+        self.terms.term(self.cx, node)
     }
 
     /// The type of the term of a node.
-    fn ty(&self, node: Node) -> Option<TermId> {
-        self.terms.ty(node)
+    fn ty(&mut self, node: Node) -> Result<Option<TermId>, CoreError> {
+        self.terms.ty(self.cx, self.levels, self.locals, node)
     }
 }
 
@@ -1416,7 +1476,7 @@ impl Read {
         from: Node,
         to: Node,
     ) -> Result<Option<TermId>, CoreError> {
-        let (Some(start), Some(ty)) = (run.term(from), run.ty(from)) else {
+        let (Some(start), Some(ty)) = (run.term(from)?, run.ty(from)?) else {
             return Ok(None);
         };
         if from == to {
@@ -1428,13 +1488,13 @@ impl Read {
         let mut held: Option<(TermId, TermId)> = None;
         for step in path {
             let (Some(left), Some(right), Some(term)) = (
-                run.term(Node(step.from)),
-                run.term(Node(step.to)),
+                run.term(Node(step.from))?,
+                run.term(Node(step.to))?,
                 step.proof,
             ) else {
                 return Ok(None);
             };
-            let Some(step_ty) = run.ty(Node(step.from)) else {
+            let Some(step_ty) = run.ty(Node(step.from))? else {
                 return Ok(None);
             };
             // A term read the other way round is turned with `sym`.
@@ -1518,10 +1578,10 @@ fn congruence(
             return Ok(None);
         }
         let (Some(a), Some(b), Some(base_ty), Some(ty)) = (
-            run.term(*base),
-            run.term(*other),
-            run.ty(*base),
-            run.ty(from),
+            run.term(*base)?,
+            run.term(*other)?,
+            run.ty(*base)?,
+            run.ty(from)?,
         ) else {
             return Ok(None);
         };
@@ -1533,7 +1593,7 @@ fn congruence(
         let family = wrap(run, body, base_ty)?;
         return Ok(Some(run.cong((base_ty, ty), family, (a, b), made)));
     }
-    let (Some(start), Some(end), Some(ty)) = (run.term(from), run.term(to), run.ty(from)) else {
+    let (Some(start), Some(end), Some(ty)) = (run.term(from)?, run.term(to)?, run.ty(from)?) else {
         return Ok(None);
     };
     // Every step but the first stands on the other side's function, so that is
@@ -1583,7 +1643,7 @@ fn congruence(
             }
         };
         let (Some(a), Some(b), Some(node_ty)) =
-            (run.term(from_node), run.term(to_node), run.ty(from_node))
+            (run.term(from_node)?, run.term(to_node)?, run.ty(from_node)?)
         else {
             return Ok(None);
         };
@@ -1979,17 +2039,12 @@ pub fn evaluate(
                 continue;
             }
             if terms.at(built).is_none() {
-                let ty = run.type_term(term, 0)?;
-                terms.record(
-                    built,
-                    Known {
-                        value: call,
-                        term,
-                        ty,
-                    },
-                );
+                terms.record(built, Known::written(call, term));
             }
-            let (Some(term), Some(ty)) = (terms.term(built), terms.ty(built)) else {
+            let (Some(term), Some(ty)) = (
+                terms.term(run.cx, built)?,
+                terms.ty(run.cx, run.levels, run.locals, built)?,
+            ) else {
                 continue;
             };
             let target = match run.node(closure, terms, &result, 0) {
@@ -2089,7 +2144,7 @@ fn call_term(
     };
     let mut given = Vec::with_capacity(args.len());
     for (arg, _) in args {
-        let Some(term) = terms.term(*arg) else {
+        let Some(term) = terms.term(cx, *arg)? else {
             return Ok(None);
         };
         given.push(term);

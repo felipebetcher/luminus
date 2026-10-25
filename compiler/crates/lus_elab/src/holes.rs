@@ -2176,6 +2176,8 @@ impl Decide<'_> {
         if run.closure.same(from, to)
             && let Some(term) = proof(
                 cx,
+                levels,
+                &mut run.locals,
                 &mut run.closure,
                 &run.terms,
                 &run.reasons,
@@ -4031,6 +4033,8 @@ impl Decide<'_> {
             let (one, two) = (*one, *two);
             let made = proof(
                 cx,
+                levels,
+                &mut run.locals,
                 &mut run.closure,
                 &run.terms,
                 &run.reasons,
@@ -4094,6 +4098,8 @@ impl Decide<'_> {
             };
             let made = proof(
                 cx,
+                levels,
+                &mut run.locals,
                 &mut run.closure,
                 &run.terms,
                 &run.reasons,
@@ -7996,7 +8002,15 @@ impl Decide<'_> {
         };
         scope.noting.replace(outer);
         let (mut run, nodes) = nodes?;
-        equal_pairs(cx, &mut run, lone, &nodes, &mut BTreeSet::new(), queue)
+        equal_pairs(
+            cx,
+            levels,
+            &mut run,
+            lone,
+            &nodes,
+            &mut BTreeSet::new(),
+            queue,
+        )
     }
 
     /// What the constructors say of the values that one closure makes
@@ -8036,7 +8050,7 @@ impl Decide<'_> {
         // steps bound the rounds.
         loop {
             let mut queue: Vec<Built> = Vec::new();
-            equal_pairs(cx, run, &lone, &nodes, &mut done, &mut queue)?;
+            equal_pairs(cx, levels, run, &lone, &nodes, &mut done, &mut queue)?;
             let mut found: Vec<(Value, TermId, String)> = Vec::new();
             while let Some(built) = queue.pop() {
                 if taken_apart(cx, levels, scope.depth, &taken, &built)? {
@@ -8114,6 +8128,7 @@ fn written_sides(cx: &mut Cx, scope: &Scope) -> Result<Vec<(TypeConId, Value, Va
 /// closure gives.
 fn equal_pairs(
     cx: &mut Cx,
+    levels: &mut LevelGraph,
     run: &mut Run,
     lone: &[(TypeConId, Value, Value)],
     nodes: &[Option<Node>],
@@ -8136,6 +8151,8 @@ fn equal_pairs(
                 done.insert((at, other));
                 let Some(term) = proof(
                     cx,
+                    levels,
+                    &mut run.locals,
                     &mut run.closure,
                     &run.terms,
                     &run.reasons,
@@ -8583,6 +8600,8 @@ impl Decide<'_> {
             }
             let Some(same) = proof(
                 cx,
+                levels,
+                &mut run.locals,
                 &mut run.closure,
                 &run.terms,
                 &run.reasons,

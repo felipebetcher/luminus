@@ -2750,7 +2750,18 @@ fn closure_init(
         let Some(v) = init_value(cx, &names, &value)? else {
             continue;
         };
-        if let Some(proved) = proof(cx, &mut closure, &terms, &reasons, target, node, depth)? {
+        let proved = proof(
+            cx,
+            scope.levels,
+            scope.locals,
+            &mut closure,
+            &terms,
+            &reasons,
+            target,
+            node,
+            depth,
+        )?;
+        if let Some(proved) = proved {
             return Ok(Some((v, value, proved)));
         }
     }
