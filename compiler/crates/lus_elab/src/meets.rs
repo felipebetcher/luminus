@@ -597,7 +597,6 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
                 break;
             };
             let checkpoint = ctx.checkpoint();
-            let marks = ctx.changes_mark();
             let init = init_of_each(ctx, open, first)?;
             let made = match (&init, refines) {
                 // Every branch left the cell full: the content is full, of
@@ -631,7 +630,6 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
                 }
                 Ok(None) | Err(_) => {
                     ctx.rewind(checkpoint);
-                    ctx.changes_back(marks);
                     // The value in a cell every branch left full is the
                     // field, and the content stays `.Init` of it.
                     let field = match init {
@@ -952,9 +950,10 @@ fn at_its_path(
     let Some(here) = here else {
         return Ok(None);
     };
-    let checkpoint = ctx.checkpoint();
-    if ctx.unify(origin, &here.ty, asked).is_err() {
-        ctx.rewind(checkpoint);
+    if ctx
+        .attempt(|ctx| ctx.unify(origin, &here.ty, asked))
+        .is_err()
+    {
         return Ok(None);
     }
     let (term, _, _) = tokens::at_path(ctx, *root, steps, origin)?;

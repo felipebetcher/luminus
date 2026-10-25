@@ -160,9 +160,8 @@ fn with_what_holes_read(
         let mut more = reads;
         if !opened {
             opened = true;
-            let checkpoint = ctx.checkpoint();
-            let read = type_def(ctx, (expr, id), data, outer, class, (&extra, Taken::Open));
-            ctx.rewind(checkpoint);
+            let read = ctx
+                .probe(|ctx| type_def(ctx, (expr, id), data, outer, class, (&extra, Taken::Open)));
             if let Ok(Former::Reads(found)) = read {
                 more.extend(found);
             }

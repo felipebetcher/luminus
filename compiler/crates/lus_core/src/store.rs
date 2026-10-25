@@ -91,6 +91,7 @@ pub struct StoreMark {
     forms: usize,
     nats: usize,
     strings: usize,
+    overwritten: usize,
 }
 
 /// Holds every term of a run and the side lists they point into.
@@ -145,6 +146,9 @@ pub struct TermStore {
     /// went back. It only goes up, so a value computed from the terms stays
     /// their value while it stays the same.
     rewrites: u64,
+    /// Each node as it was before it was overwritten, oldest first, so that
+    /// going back puts the nodes made before the mark as they were there.
+    overwritten: Vec<(TermId, Term, Origin)>,
 }
 
 /// The table of what each `match` names. It is read through a shared
@@ -195,6 +199,7 @@ impl TermStore {
         let at = id.index() as usize;
         match (self.terms.get_mut(at), self.origins.get_mut(at)) {
             (Some(node), Some(from)) => {
+                self.overwritten.push((id, *node, *from));
                 *node = term;
                 *from = origin;
                 self.named.clear();
@@ -523,16 +528,17 @@ impl TermStore {
             forms: self.forms.len(),
             nats: self.nats.len(),
             strings: self.strings.len(),
+            overwritten: self.overwritten.len(),
         }
     }
 
-    /// Takes back everything added since `mark`. Every list only grows, so
-    /// cutting each one back to its length at the mark is the store as it was
-    /// there, and the ids handed out since are handed out again.
+    /// Takes back everything added or overwritten since `mark`. Every list
+    /// only grows, so cutting each one back to its length at the mark is the
+    /// store as it was there, and the ids handed out since are handed out
+    /// again. A node from before the mark that was overwritten since is as it
+    /// was there.
     pub fn rewind(&mut self, mark: StoreMark) {
-        self.zonked.clear();
-        self.named.clear();
-        self.rewrites = self.rewrites.saturating_add(1);
+        self.rewind_overwrites(mark);
         self.terms.truncate(mark.terms);
         self.origins.truncate(mark.terms);
         self.binders.truncate(mark.binders);
@@ -551,6 +557,28 @@ impl TermStore {
             self.strings.truncate(mark.strings);
             let kept = count(mark.strings);
             self.string_ids.retain(|_, id| id.index() < kept);
+        }
+    }
+
+    /// Puts each node from before `mark` that was overwritten since as it was
+    /// there, and keeps everything added since: a value kept past a rewind
+    /// stands on the nodes added, as they stand.
+    pub fn rewind_overwrites(&mut self, mark: StoreMark) {
+        self.zonked.clear();
+        self.named.clear();
+        self.rewrites = self.rewrites.saturating_add(1);
+        let before = count(mark.terms);
+        while self.overwritten.len() > mark.overwritten {
+            let Some((id, term, origin)) = self.overwritten.pop() else {
+                break;
+            };
+            let at = id.index() as usize;
+            if id.index() < before
+                && let (Some(node), Some(from)) = (self.terms.get_mut(at), self.origins.get_mut(at))
+            {
+                *node = term;
+                *from = origin;
+            }
         }
     }
 }

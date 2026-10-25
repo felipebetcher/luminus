@@ -705,6 +705,11 @@ pub struct Checkpoint {
     /// The locals, what a rebind opened, the environment, the local
     /// definitions and the position.
     scope: Scope,
+    rebinds: usize,
+    stale: usize,
+    /// How many values were kept past a rewind: one kept since stands on
+    /// the terms made since, which then stay.
+    kept_terms: u64,
     origins: usize,
     definitions: usize,
     definition: Option<u32>,
@@ -1766,16 +1771,9 @@ impl<'s> Ctx<'s> {
         }
     }
 
-    /// How many rebinds and stale entries are noted, to go back to.
-    pub fn changes_mark(&self) -> (usize, usize) {
-        (self.rebinds.len(), self.stale.len())
-    }
-
-    /// Drops the rebinds and the stale entries noted since the mark, for an
-    /// elaboration that is undone.
-    pub fn changes_back(&mut self, (rebinds, stale): (usize, usize)) {
-        self.rebinds.truncate(rebinds);
-        self.stale.truncate(stale);
+    /// How many rebinds are noted, for [`Ctx::take_rebinds`].
+    pub fn changes_mark(&self) -> usize {
+        self.rebinds.len()
     }
 
     /// Notes what the statement being elaborated rebinds after it.
@@ -3915,6 +3913,9 @@ impl<'s> Ctx<'s> {
             levels: self.levels.mark(),
             unifier: self.unifier.clone(),
             scope: self.scope(),
+            rebinds: self.rebinds.len(),
+            stale: self.stale.len(),
+            kept_terms: self.kept_terms,
             origins: self.origins.len(),
             definitions: self.definitions.len(),
             definition: self.definition,
@@ -3960,20 +3961,47 @@ impl<'s> Ctx<'s> {
     /// a value found in the walk that is undone, and kept past it, stands on
     /// them. Those terms name no metavariable, so nothing reads what the
     /// rewind takes back through them.
-    pub fn rewind_keeping_terms(&mut self, mut checkpoint: Checkpoint) {
-        checkpoint.store = self.cx.store().mark();
-        self.rewind(checkpoint);
+    pub fn rewind_keeping_terms(&mut self, checkpoint: Checkpoint) {
+        self.go_back(checkpoint, true);
     }
 
     /// Takes the context back to a checkpoint: every term, metavariable,
     /// solution, level, equation, hole, cast, search, origin, global and type
-    /// made or changed since is as it was there, and so are the locals.
+    /// made or changed since is as it was there, and so are the locals. The
+    /// terms made since stay when a value was kept past the rewind
+    /// ([`Ctx::note_kept_terms`]).
     ///
     /// The names the run has made stay: a name is its text and nothing else,
     /// so making it again gives the same one. The count of local definitions
     /// stays too, because a cached value names a definition by it and a
     /// number handed out again could name another.
     pub fn rewind(&mut self, checkpoint: Checkpoint) {
+        let keep_terms = self.kept_terms != checkpoint.kept_terms;
+        self.go_back(checkpoint, keep_terms);
+    }
+
+    /// Runs `body` and keeps what it made when it gives `Ok`. What it made
+    /// before an `Err` is undone, and the error is given back: one that
+    /// stands on terms, such as a move, is not for this.
+    pub fn attempt<T>(&mut self, body: impl FnOnce(&mut Self) -> Elab<T>) -> Elab<T> {
+        let checkpoint = self.checkpoint();
+        let made = body(self);
+        if made.is_err() {
+            self.rewind(checkpoint);
+        }
+        made
+    }
+
+    /// Runs `body` and undoes everything it made, keeping only what it gives
+    /// back.
+    pub fn probe<T>(&mut self, body: impl FnOnce(&mut Self) -> T) -> T {
+        let checkpoint = self.checkpoint();
+        let found = body(self);
+        self.rewind(checkpoint);
+        found
+    }
+
+    fn go_back(&mut self, checkpoint: Checkpoint, keep_terms: bool) {
         let Checkpoint {
             module,
             statement,
@@ -3983,6 +4011,9 @@ impl<'s> Ctx<'s> {
             levels,
             unifier,
             scope,
+            rebinds,
+            stale,
+            kept_terms: _,
             origins,
             definitions,
             definition,
@@ -4019,7 +4050,12 @@ impl<'s> Ctx<'s> {
         self.hole_reads.clear();
         self.module = module;
         self.statement = statement;
-        self.cx.store_mut().rewind(store);
+        match keep_terms {
+            true => self.cx.store_mut().rewind_overwrites(store),
+            false => self.cx.store_mut().rewind(store),
+        }
+        self.rebinds.truncate(rebinds);
+        self.stale.truncate(stale);
         while self.asked_memo.len() > asked_memo {
             if let Some((key, _)) = self.asked_memo.pop() {
                 self.asked_memo_index.remove(&key);

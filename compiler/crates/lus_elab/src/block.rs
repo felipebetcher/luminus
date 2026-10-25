@@ -414,7 +414,6 @@ fn in_front(
         return body(ctx);
     }
     let checkpoint = ctx.checkpoint();
-    let changes = ctx.changes_mark();
     let origin = ctx.origin_of_expr(block);
     let inferred = matches!(front, Front::Inferred);
     let expected = match front {
@@ -422,7 +421,6 @@ fn in_front(
             let (ty, written) = crate::function::binding_type(ctx, declared)?;
             if written == Written::Ghost {
                 ctx.rewind(checkpoint);
-                ctx.changes_back(changes);
                 return body(ctx);
             }
             ctx.eval(ty)?
@@ -481,7 +479,6 @@ fn in_front(
                 return made;
             }
             ctx.rewind(checkpoint);
-            ctx.changes_back(changes);
             // Nothing leaves the branches beside their value: each is still
             // held to leave what the first one does. A block has one.
             let Some(found) = found.filter(|_| matches!(ctx.expr(block), Expr::Match { .. }))
@@ -514,7 +511,7 @@ fn in_front(
         }
         carried = Some(changed);
     }
-    let pending = ctx.changes_mark().0;
+    let pending = ctx.changes_mark();
     ctx.tuple_frames().push(frame);
     let made = match shape {
         Some(_) => one_branch(ctx, block, &asked),
@@ -548,7 +545,6 @@ fn in_front(
     let Some(Tupled { ty, fields }) = frame.and_then(|frame| frame.made) else {
         // Nothing leaves the block: it is elaborated again where it stands.
         ctx.rewind(checkpoint);
-        ctx.changes_back(changes);
         return body(ctx);
     };
     // Each field names only what is in scope here: the value's type is
@@ -686,7 +682,7 @@ pub fn nested(
     let made = make(ctx);
     let failed = match made {
         Ok((term, ty)) => {
-            let changed = ctx.changes_mark().0 > marks.0;
+            let changed = ctx.changes_mark() > marks;
             let used = ctx
                 .token_uses()
                 .iter()
@@ -842,7 +838,6 @@ fn match_walk(
     let marks = ctx.changes_mark();
     let depth = ctx.depth();
     let tokens = ctx.tokens_made();
-    let kept = ctx.kept_terms();
     if probes {
         crate::meets::start_probe(ctx, bodies.to_vec())?;
     }
@@ -854,7 +849,7 @@ fn match_walk(
         true => crate::meets::end_probe(ctx),
         false => None,
     };
-    let changes = ctx.take_rebinds(marks.0);
+    let changes = ctx.take_rebinds(marks);
     let carried = match made {
         Ok(_) => crate::loops::carried_changes(ctx, depth, &[], &changes)
             .and_then(|carried| left_types(ctx, block, depth, carried, &changes)),
@@ -879,11 +874,7 @@ fn match_walk(
     // A content the branches leave may be a `match` that a `match` inside
     // a branch left (`lang.md` 2.6), and the type a local leaves with may
     // be read off its term: what the walk found of them outlives the walk.
-    match ctx.kept_terms() != kept {
-        true => ctx.rewind_keeping_terms(checkpoint),
-        false => ctx.rewind(checkpoint),
-    }
-    ctx.changes_back(marks);
+    ctx.rewind(checkpoint);
     // A walk that failed says nothing: the `match` is elaborated where it
     // stands, and gives its error there.
     let found = match made.is_ok() {
@@ -916,7 +907,7 @@ fn left_types(
             continue;
         };
         // A type the write did not change stays as it was written.
-        if same_type(ctx, &rebind.ty, &one.ty)? {
+        if crate::call::converts_as_is(ctx, &rebind.ty, &one.ty)? {
             continue;
         }
         // A type that names a local of a branch that has ended is no type
@@ -934,19 +925,6 @@ fn left_types(
         }
     }
     Ok(carried)
-}
-
-/// Whether two types are one, with no unknown solved.
-fn same_type(ctx: &mut Ctx, left: &Value, right: &Value) -> Elab<bool> {
-    let at = lus_core::conv::ConvAt {
-        depth: ctx.depth(),
-        mode: lus_core::conv::ConvMode::Full,
-        origin: Origin::CHECKER,
-    };
-    let (cx, levels) = ctx.core_mut();
-    let equal =
-        lus_core::conv::convert(cx, levels, at, left, right, &mut lus_core::conv::NoSolving)?;
-    Ok(equal.is_equal())
 }
 
 /// LUS4023: a local whose type, as a branch or a block leaves it, names
@@ -1391,13 +1369,13 @@ fn written_outside(
         // A record may be invalid in the middle of a change (`lang.md` 2.7):
         // one that is not a value of a type here is not bound after the
         // block, and a read of it there is refused.
-        let checkpoint = ctx.checkpoint();
-        let whole = crate::opened::rebound_value(ctx, Origin::CHECKER, level, None)
-            .and_then(|(term, ty)| Ok((ty, ctx.eval(term)?, term)));
+        let whole = ctx.attempt(|ctx| {
+            let (term, ty) = crate::opened::rebound_value(ctx, Origin::CHECKER, level, None)?;
+            Ok((ty, ctx.eval(term)?, term))
+        });
         let (ty, value, copy) = match whole {
             Ok((ty, value, term)) => (ty, value, Some(term)),
             Err(_) => {
-                ctx.rewind(checkpoint);
                 let ty = ctx
                     .locals()
                     .iter()

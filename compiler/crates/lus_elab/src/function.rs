@@ -781,22 +781,19 @@ pub fn elab_binder_naming(
     let mut failed = None;
     for hole in &holes {
         let depth = ctx.depth();
-        let checkpoint = ctx.checkpoint();
-        let kept = ctx.kept_terms();
-        let wanted = ctx.want_types(&[*hole]);
-        let read = elab_binder_waiting(ctx, written, within);
-        let heard = ctx.heard_types(&[*hole], wanted);
-        let ty = match heard.first() {
-            Some((_, ty)) => crate::block::settled(ctx, ty, depth, 0),
-            None => Ok(None),
-        };
         // The type heard may be a `match` stuck on a local, made again from
         // its terms: `Valid(T, contents(numbers(values)))` reads `values`
         // through the `match` of `numbers`. Those terms outlive the read.
-        match ctx.kept_terms() != kept {
-            true => ctx.rewind_keeping_terms(checkpoint),
-            false => ctx.rewind(checkpoint),
-        }
+        let (read, ty) = ctx.probe(|ctx| {
+            let wanted = ctx.want_types(&[*hole]);
+            let read = elab_binder_waiting(ctx, written, within);
+            let heard = ctx.heard_types(&[*hole], wanted);
+            let ty = match heard.first() {
+                Some((_, ty)) => crate::block::settled(ctx, ty, depth, 0),
+                None => Ok(None),
+            };
+            (read, ty)
+        });
         let ty = match (read, ty) {
             (Err(error), _) | (_, Err(error)) => {
                 failed = Some(error);

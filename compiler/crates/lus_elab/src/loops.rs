@@ -534,7 +534,7 @@ fn loop_pass(
     // entered with them, in order (`lang.md` 2.14).
     let levels = push_starts(ctx, &starts);
     let at_fix = ctx.env().clone();
-    let mark = ctx.changes_mark().0;
+    let mark = ctx.changes_mark();
     // The tokens around the loop, and how many uses were noted, where the
     // body starts: what the body uses of them is what the loop captures.
     let unused = match tokens.all.is_empty() {
@@ -619,7 +619,6 @@ fn loop_term(
 ) -> Elab<(TermId, Value, bool)> {
     let depth = ctx.depth();
     let checkpoint = ctx.checkpoint();
-    let marks = ctx.changes_mark();
     let opened = ctx.opened_roots_mark();
     let none = Hidden::default();
     let first = loop_pass(ctx, expr, data, expected, (&[], true), &none)?;
@@ -663,7 +662,6 @@ fn loop_term(
         return Ok((first.term, first.ty, false));
     }
     ctx.rewind(checkpoint);
-    ctx.changes_back(marks);
     // A loop with an exit gives back each token it captured, unless the
     // value of the loop takes it; one with no exit gives nothing back,
     // since control never gets past it (`lang.md` 2.14). Which tokens the
@@ -694,7 +692,6 @@ fn loop_term(
     let wraps = !jumps_out(ctx, data, depth);
     let made = loop {
         let again = ctx.checkpoint();
-        let again_marks = ctx.changes_mark();
         let made = loop_pass(ctx, expr, data, expected, (&carried, wraps), &tokens)?;
         let mut known = true;
         for ((back, took), seen) in tokens
@@ -713,7 +710,6 @@ fn loop_term(
             break made;
         }
         ctx.rewind(again);
-        ctx.changes_back(again_marks);
     };
     let value_ty = made.value_ty.ok_or(CoreError::BadId)?;
     let given_back = tokens.given_back();

@@ -257,11 +257,9 @@ fn settle(ctx: &mut Ctx, from: usize, last: bool) -> Elab<()> {
     if !crate::call::defaults_wait(ctx, from) {
         return ask_all(ctx, from, Pass::Last);
     }
-    let checkpoint = ctx.checkpoint();
-    match ask_all(ctx, from, Pass::Last) {
+    match ctx.attempt(|ctx| ask_all(ctx, from, Pass::Last)) {
         Ok(()) => crate::call::put_in_defaults(ctx, from),
         Err(_) => {
-            ctx.rewind(checkpoint);
             crate::call::put_in_defaults(ctx, from)?;
             take_unique(ctx, from)?;
             ask_all(ctx, from, Pass::Last)
@@ -793,10 +791,8 @@ fn fact(
     // One fact that no argument rules out says what the request leaves open
     // under a constructor, when unification agrees.
     if let [only] = unknown {
-        let checkpoint = ctx.checkpoint();
-        if take(ctx, request, only, &Fit::default()).is_err() {
-            ctx.rewind(checkpoint);
-        }
+        ctx.attempt(|ctx| take(ctx, request, only, &Fit::default()))
+            .ok();
     }
     Ok(Asked::Taken)
 }
@@ -836,10 +832,10 @@ fn proposition(ctx: &mut Ctx, request: &Request, asked: &Value, pass: Pass) -> E
         }
         // A hypothesis answers when the two unify; one that only leaves an
         // equation waiting says nothing of what is asked.
-        let checkpoint = ctx.checkpoint();
-        let unifies = ctx.unify(request.origin, &held, &request.ty).is_ok()
-            && ctx.waiting_equation().is_none();
-        ctx.rewind(checkpoint);
+        let unifies = ctx.probe(|ctx| {
+            ctx.unify(request.origin, &held, &request.ty).is_ok()
+                && ctx.waiting_equation().is_none()
+        });
         if !unifies {
             continue;
         }

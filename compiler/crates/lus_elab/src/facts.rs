@@ -225,9 +225,7 @@ fn stated_but(
     let callee = pending.fact.name();
     // The call is written as a call of the source is. One that cannot be
     // written is undone, and the token keeps no fact.
-    let checkpoint = ctx.checkpoint();
-    let changes = ctx.changes_mark();
-    let called = (|ctx: &mut Ctx| {
+    let called = ctx.attempt(|ctx| {
         let (path, _, ty) = at_path(ctx, pending.root, &pending.steps, origin)?;
         let floor = ctx.request_floor();
         let mut entries: Vec<(&str, Entry)> = pending
@@ -244,12 +242,10 @@ fn stated_but(
             false => crate::tokens::used_by_kept(ctx, path, loc, callee),
         }
         Ok::<_, ElabError>(called)
-    })(ctx);
+    });
     let called = match called {
         Ok(called) => called,
         Err(_) => {
-            ctx.rewind(checkpoint);
-            ctx.changes_back(changes);
             left.push((pending.root, fields));
             return stated_but(ctx, origin, expected, follow, body, left);
         }
@@ -1010,7 +1006,6 @@ pub fn state_pair(
         return body(ctx);
     };
     let checkpoint = ctx.checkpoint();
-    let changes = ctx.changes_mark();
     let called = (|ctx: &mut Ctx| {
         let (left_path, _, left_ty) = at_path(ctx, left.root, &left.steps, origin)?;
         let (right_path, _, right_ty) = at_path(ctx, right.root, &right.steps, origin)?;
@@ -1090,7 +1085,6 @@ pub fn state_pair(
         Ok(Some(called)) => called,
         Ok(None) | Err(_) => {
             ctx.rewind(checkpoint);
-            ctx.changes_back(changes);
             decline(ctx, fact, spoken_of);
             return body(ctx);
         }

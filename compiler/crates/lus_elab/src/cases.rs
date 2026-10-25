@@ -670,14 +670,8 @@ pub fn by_case(
     }
     // The search asks goals and makes terms that nothing keeps but the
     // scrutinees it binds.
-    let checkpoint = ctx.checkpoint();
-    let kept = ctx.kept_terms();
     let mut count = 0;
-    let planned = plan(ctx, &wanted, &held, &mut count, true);
-    match ctx.kept_terms() != kept {
-        true => ctx.rewind_keeping_terms(checkpoint),
-        false => ctx.rewind(checkpoint),
-    }
+    let planned = ctx.probe(|ctx| plan(ctx, &wanted, &held, &mut count, true));
     let node = match planned? {
         Ok(node) => node,
         Err(Stop::TooMany) => return Err(too_many(ctx, made)),

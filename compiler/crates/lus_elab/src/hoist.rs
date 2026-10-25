@@ -798,10 +798,9 @@ fn reads_a_copied_field(
     let Some(InFront::Part(level, result)) = ctx.in_front(call) else {
         return Ok(false);
     };
-    let checkpoint = ctx.checkpoint();
-    let found = crate::path::field_by_name(ctx, &result, &Value::var(level), field);
+    let found =
+        ctx.attempt(|ctx| crate::path::field_by_name(ctx, &result, &Value::var(level), field));
     let Ok(found) = found else {
-        ctx.rewind(checkpoint);
         return Ok(false);
     };
     Ok(matches!(

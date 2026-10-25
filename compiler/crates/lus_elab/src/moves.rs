@@ -525,20 +525,6 @@ fn retried_at(
     }
     loop {
         let checkpoint = ctx.checkpoint();
-        let changes = ctx.changes_mark();
-        // A request that waits from the statement before is answered inside
-        // `body`: its node is written again each time `body` is.
-        let waiting: Vec<(TermId, Option<Term>, Origin)> = ctx
-            .waiting_requests()
-            .iter()
-            .map(|request| {
-                (
-                    request.node,
-                    ctx.cx().store().term(request.node),
-                    request.origin,
-                )
-            })
-            .collect();
         let mut made = match (body(ctx), expected) {
             (Err(ElabError::Move(made)), Some(_)) => made,
             (Err(ElabError::Bind(mut unbound)), _) if retries == Retries::Statement => {
@@ -549,8 +535,6 @@ fn retried_at(
                     return Err(ElabError::Bind(unbound));
                 }
                 ctx.rewind(checkpoint);
-                ctx.changes_back(changes);
-                put_back(ctx, waiting);
                 ctx.bind_first(unbound.call);
                 continue;
             }
@@ -566,9 +550,7 @@ fn retried_at(
         // move is written at the same place of the source.
         let at = ctx.loc(made.at);
         undo(ctx, checkpoint, &made);
-        ctx.changes_back(changes);
         made.at = ctx.origin_of_span(at.span);
-        put_back(ctx, waiting);
         forget_undone(ctx, &mut made)?;
         // What the move brings into scope is a candidate for a request that
         // waits, too.
@@ -628,16 +610,6 @@ fn forget_undone(ctx: &mut Ctx, made: &mut Move) -> Elab<()> {
     Ok(())
 }
 
-/// Writes again the nodes of the requests that waited, as they were before
-/// an elaboration that is undone.
-fn put_back(ctx: &mut Ctx, waiting: Vec<(TermId, Option<Term>, Origin)>) {
-    for (node, term, origin) in waiting {
-        if let Some(term) = term {
-            ctx.cx_mut().store_mut().overwrite(node, term, origin);
-        }
-    }
-}
-
 /// Writes a move around `body`, which is elaborated again under it.
 ///
 /// The mend of a record asks each `tracked` field as a request
@@ -690,7 +662,6 @@ fn moved(
         return make(ctx, &made, expected, &mut again);
     }
     let checkpoint = ctx.checkpoint();
-    let changes = ctx.changes_mark();
     let mut reached = false;
     let outcome = make(ctx, &made, expected, &mut |ctx| {
         reached = true;
@@ -702,7 +673,6 @@ fn moved(
     };
     let at = ctx.loc(first.at);
     undo(ctx, checkpoint, &first);
-    ctx.changes_back(changes);
     first.at = ctx.origin_of_span(at.span);
     moved(
         ctx,
@@ -1464,26 +1434,21 @@ fn not_held(
 /// as it stands: each field holds what the content has there (`lang.md`
 /// 2.10). Nothing is taken.
 fn holds_every_piece(ctx: &mut Ctx, made: &Move, pieces: &[CutPiece], place: &str) -> Elab<bool> {
-    let checkpoint = ctx.checkpoint();
-    let uses = ctx.token_uses().len();
-    let mut all = true;
-    for one in pieces {
-        let found = match one.cell {
-            true => matches!(
-                piece(ctx, made, (Taken::Access, one), place, false),
-                Ok(Part::Found(..))
-            ),
-            false => crate::tokens::holds(ctx, &one.ty)?,
-        };
-        if !found {
-            all = false;
-            break;
+    ctx.probe(|ctx| {
+        for one in pieces {
+            let found = match one.cell {
+                true => matches!(
+                    piece(ctx, made, (Taken::Access, one), place, false),
+                    Ok(Part::Found(..))
+                ),
+                false => crate::tokens::holds(ctx, &one.ty)?,
+            };
+            if !found {
+                return Ok(false);
+            }
         }
-    }
-    ctx.rewind(checkpoint);
-    let since = ctx.take_token_uses(uses);
-    drop(since);
-    Ok(all)
+        Ok(true)
+    })
 }
 
 /// The mend by field of a token at a record (`Form::Mend`), around what
@@ -2652,7 +2617,6 @@ fn mended_first(
         return Err(at_the_most_mends(made.error()));
     }
     let checkpoint = ctx.checkpoint();
-    let changes = ctx.changes_mark();
     let mut reached = false;
     let outcome = make(ctx, made, expected, &mut |ctx| {
         reached = true;
@@ -2664,7 +2628,6 @@ fn mended_first(
     };
     let at = ctx.loc(first.at);
     undo(ctx, checkpoint, &first);
-    ctx.changes_back(changes);
     first.at = ctx.origin_of_span(at.span);
     mended_first(ctx, &first, expected, body, nested.saturating_add(1))
 }
