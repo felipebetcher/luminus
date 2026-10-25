@@ -4263,6 +4263,7 @@ impl<'s> Ctx<'s> {
         self.holes_tried.clear();
         self.module = module;
         self.statement = statement;
+        let terms_before = self.cx.store().term_count();
         match keep_terms {
             true => self.cx.store_mut().rewind_overwrites(store),
             false => self.cx.store_mut().rewind(store),
@@ -4276,8 +4277,14 @@ impl<'s> Ctx<'s> {
         }
         // A type written since the checkpoint is gone with the store.
         let terms = self.cx.store().term_count();
-        self.binder_types.retain(|_, (_, ty, _)| ty.index() < terms);
+        if terms < terms_before {
+            self.binder_types.retain(|_, (_, ty, _)| ty.index() < terms);
+        }
+        let globals_before = self.cx.signature().global_count();
+        let type_cons_before = self.cx.signature().type_con_count();
         self.cx.signature_mut().rewind(signature);
+        let declared = self.cx.signature().global_count() < globals_before
+            || self.cx.signature().type_con_count() < type_cons_before;
         self.cx.metas_mut().rewind(metas);
         self.levels.rewind(levels);
         self.unifier = unifier;
@@ -4304,9 +4311,11 @@ impl<'s> Ctx<'s> {
         self.tell_program();
         // Origin `n` is the site at `n - 1`, so the ones kept are those up to
         // the number of sites there were.
-        self.origins.truncate(origins);
-        let kept = u32::try_from(origins).unwrap_or(u32::MAX);
-        self.origin_of.retain(|_, origin| origin.0 <= kept);
+        if self.origins.len() > origins {
+            self.origins.truncate(origins);
+            let kept = u32::try_from(origins).unwrap_or(u32::MAX);
+            self.origin_of.retain(|_, origin| origin.0 <= kept);
+        }
         self.definitions.truncate(definitions);
         self.definition = definition;
         if let Some(at) = definition
@@ -4332,26 +4341,29 @@ impl<'s> Ctx<'s> {
         drop(self.left_out.split_off(&MetaId::new(left_out)));
         self.in_front = in_front;
         self.absent = absent;
-        self.forget_side_tables(replaced);
+        self.forget_side_tables(replaced, declared);
     }
 
     /// Drops what the side tables say about a global or a type the signature
     /// no longer holds, which is one declared after the checkpoint a rewind
-    /// went back to.
-    fn forget_side_tables(&mut self, replaced: usize) {
-        let globals = self.cx.signature().global_count();
-        let type_cons = self.cx.signature().type_con_count();
-        self.globals.retain(|_, global| global.index() < globals);
-        self.items.retain(|global, _| global.index() < globals);
-        self.read_facts.retain(|global| global.index() < globals);
-        self.types
-            .retain(|type_con, _| type_con.index() < type_cons);
-        self.type_items
-            .retain(|_, type_con| type_con.index() < type_cons);
-        for found in self.ctors_by_name.values_mut() {
-            found.retain(|(type_con, _)| type_con.index() < type_cons);
+    /// went back to. The tables are walked only when one was declared since,
+    /// which a rewind within a statement never sees.
+    fn forget_side_tables(&mut self, replaced: usize, declared: bool) {
+        if declared {
+            let globals = self.cx.signature().global_count();
+            let type_cons = self.cx.signature().type_con_count();
+            self.globals.retain(|_, global| global.index() < globals);
+            self.items.retain(|global, _| global.index() < globals);
+            self.read_facts.retain(|global| global.index() < globals);
+            self.types
+                .retain(|type_con, _| type_con.index() < type_cons);
+            self.type_items
+                .retain(|_, type_con| type_con.index() < type_cons);
+            for found in self.ctors_by_name.values_mut() {
+                found.retain(|(type_con, _)| type_con.index() < type_cons);
+            }
+            self.ctors_by_name.retain(|_, found| !found.is_empty());
         }
-        self.ctors_by_name.retain(|_, found| !found.is_empty());
         // What an older entry held comes back last, the newest change first,
         // over the new entry the retain above already dropped.
         while self.replaced.len() > replaced {
