@@ -25,6 +25,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 use crate::error::MAX_DEPTH;
 use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, Mark, MatchId, MetaId, Name};
@@ -253,6 +254,62 @@ pub fn print_open_term_hooked(
     printer.out
 }
 
+/// The names of a context as a printer writes them. They are the same for
+/// every term printed in that context, so a caller that prints many of
+/// them works them out once.
+#[derive(Clone)]
+pub struct PrintScope {
+    entries: Vec<Entry>,
+}
+
+impl PrintScope {
+    /// The context `scope`, outermost first, with each name written by
+    /// `names`.
+    pub fn new(names: &dyn Fn(Name) -> String, scope: &[Name]) -> PrintScope {
+        // The whole scope is known before the walk, so it is read from the
+        // inside out and the name goes to the entry that the source would
+        // reach. Inside the term the printer cannot do this: it writes a
+        // binder before it meets what hides it, so there the inner one takes
+        // the mark.
+        let mut texts: Vec<String> = Vec::with_capacity(scope.len());
+        // The texts given so far, and for each name the first mark that may
+        // still be free: the texts only grow, so a mark that was taken stays
+        // taken, and a long scope of entries with one name is read once.
+        let mut taken: BTreeSet<String> = BTreeSet::new();
+        let mut marks: BTreeMap<String, u32> = BTreeMap::new();
+        for name in scope.iter().rev() {
+            let text = free_text(&names(*name), &taken, &mut marks);
+            taken.insert(text.clone());
+            texts.push(text);
+        }
+        texts.reverse();
+        // A context variable is not a binder of the term, so nothing is
+        // known about its parameters: a call of it shows every argument.
+        let entries = texts
+            .into_iter()
+            .map(|text| Entry::plain(text, None))
+            .collect();
+        PrintScope { entries }
+    }
+}
+
+/// [`print_open_term_hooked`] in a context whose names were written before.
+/// `names` writes the names of the binders inside the term, and is the one
+/// the scope was written with.
+pub fn print_open_term_in(
+    store: &TermStore,
+    signature: &Signature,
+    names: &dyn Fn(Name) -> String,
+    scope: &PrintScope,
+    term: TermId,
+    options: PrintOptions,
+    hooks: Hooks<'_>,
+) -> String {
+    let mut printer = Printer::within(store, signature, names, options, hooks, scope);
+    printer.term(term, Place::Top, 0);
+    printer.out
+}
+
 /// The two sides of a mismatch, `left` and `right`, as an error writes them
 /// (`lang.md` 2.3). Each is written as the source writes it. When the two
 /// would read the same, the first argument where they differ that a call
@@ -322,7 +379,7 @@ const TOO_DEEP: &str = "...";
 #[derive(Clone)]
 struct Entry {
     /// What it is written as, once the shadowing rule has had its say.
-    text: String,
+    text: Rc<str>,
     /// Its parameters, when it is known to be a function: a `Fix` calling
     /// itself, or a binder whose type is a function type. A call of it can
     /// then leave its implicit arguments out, as a call of a global does.
@@ -332,7 +389,10 @@ struct Entry {
 impl Entry {
     /// A binder, with its parameters when it is known to be a function.
     fn plain(text: String, telescope: Option<TelescopeId>) -> Self {
-        Entry { text, telescope }
+        Entry {
+            text: Rc::from(text),
+            telescope,
+        }
     }
 }
 
@@ -422,7 +482,20 @@ impl<'a> Printer<'a> {
         hooks: Hooks<'a>,
         scope: &[Name],
     ) -> Self {
-        let mut printer = Printer {
+        let scope = PrintScope::new(names, scope);
+        Printer::within(store, signature, names, options, hooks, &scope)
+    }
+
+    /// A printer whose scope is a context whose names were written before.
+    fn within(
+        store: &'a TermStore,
+        signature: &'a Signature,
+        names: &'a dyn Fn(Name) -> String,
+        options: PrintOptions,
+        hooks: Hooks<'a>,
+        scope: &PrintScope,
+    ) -> Self {
+        Printer {
             store,
             signature,
             names,
@@ -430,32 +503,9 @@ impl<'a> Printer<'a> {
             marks: hooks.marks,
             modules: hooks.modules,
             reveal: Vec::new(),
-            scope: Vec::new(),
+            scope: scope.entries.clone(),
             out: String::new(),
-        };
-        // The whole scope is known before the walk, so it is read from the
-        // inside out and the name goes to the entry that the source would
-        // reach. Inside the term the printer cannot do this: it writes a
-        // binder before it meets what hides it, so there the inner one takes
-        // the mark.
-        let mut texts: Vec<String> = Vec::with_capacity(scope.len());
-        // The texts given so far, and for each name the first mark that may
-        // still be free: the texts only grow, so a mark that was taken stays
-        // taken, and a long scope of entries with one name is read once.
-        let mut taken: BTreeSet<String> = BTreeSet::new();
-        let mut marks: BTreeMap<String, u32> = BTreeMap::new();
-        for name in scope.iter().rev() {
-            let text = free_text(&names(*name), &taken, &mut marks);
-            taken.insert(text.clone());
-            texts.push(text);
         }
-        texts.reverse();
-        for text in texts {
-            // A context variable is not a binder of the term, so nothing is
-            // known about its parameters: a call of it shows every argument.
-            printer.scope.push(Entry::plain(text, None));
-        }
-        printer
     }
 
     /// A printer with other options, another scope and nothing to reveal,
@@ -1615,7 +1665,7 @@ impl<'a> Printer<'a> {
     }
 
     fn fresh_text(&self, base: &str) -> String {
-        let taken = |text: &str| self.scope.iter().any(|entry| entry.text == text);
+        let taken = |text: &str| self.scope.iter().any(|entry| &*entry.text == text);
         if !taken(base) {
             return base.to_string();
         }

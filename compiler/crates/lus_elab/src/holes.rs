@@ -68,7 +68,7 @@ use lus_core::level::LevelGraph;
 use lus_core::library::Known;
 use lus_core::nat::BigUint;
 use lus_core::objective::{Objective, Part, objective, objective_of};
-use lus_core::print::{Hooks, PrintOptions, print_open_term_hooked};
+use lus_core::print::{Hooks, PrintOptions, PrintScope, print_open_term_in};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, Refutation};
@@ -302,6 +302,21 @@ pub struct Decide<'a> {
     /// every message writes it (`lang.md` 2.9). With none, every name is
     /// bare.
     modules: Option<crate::print::ModulePrefixes<'a>>,
+    /// The names of the binders the last print wrote, as the printer writes
+    /// them: every value one decision shows stands under the same ones.
+    printing: RefCell<Option<Printing>>,
+}
+
+/// The names a print writes its binders with (see [`Decide::print`]).
+struct Printing {
+    /// The names of the binders.
+    names: Vec<Name>,
+    /// The text that stood for each binder with no name.
+    origins: Vec<Option<String>>,
+    /// The texts written in place of those binders, by the names
+    /// [`made_name`] gives them.
+    made: Vec<String>,
+    scope: PrintScope,
 }
 
 /// What the steps of the contents read of one hypothesis, added to `read`:
@@ -431,6 +446,7 @@ impl<'a> Decide<'a> {
             reads: None,
             reporting: false,
             modules: None,
+            printing: RefCell::new(None),
         }
     }
 
@@ -4848,18 +4864,40 @@ impl Decide<'_> {
             ..PrintOptions::default()
         };
         let by_origin = self.by_origin.borrow();
-        let mut made: Vec<String> = Vec::new();
-        let mut shown = Vec::with_capacity(names.len());
-        for (position, name) in names.iter().enumerate() {
-            match by_origin.get(position).and_then(Option::as_ref) {
-                Some(origin) if *name == NO_NAME => {
-                    shown.push(made_name(made.len()));
-                    made.push(origin.clone());
+        let written = self
+            .printing
+            .borrow()
+            .as_ref()
+            .is_some_and(|kept| kept.names == names && kept.origins == *by_origin);
+        if !written {
+            let mut made: Vec<String> = Vec::new();
+            let mut shown = Vec::with_capacity(names.len());
+            for (position, name) in names.iter().enumerate() {
+                match by_origin.get(position).and_then(Option::as_ref) {
+                    Some(origin) if *name == NO_NAME => {
+                        shown.push(made_name(made.len()));
+                        made.push(origin.clone());
+                    }
+                    _ => shown.push(*name),
                 }
-                _ => shown.push(*name),
             }
+            let text = |name: Name| match made_index(name).and_then(|at| made.get(at)) {
+                Some(origin) => origin.clone(),
+                None => self.text_of(name),
+            };
+            let scope = PrintScope::new(&text, &shown);
+            self.printing.replace(Some(Printing {
+                names: names.to_vec(),
+                origins: by_origin.clone(),
+                made,
+                scope,
+            }));
         }
-        let text = |name: Name| match made_index(name).and_then(|at| made.get(at)) {
+        let printing = self.printing.borrow();
+        let Some(printing) = printing.as_ref() else {
+            return String::new();
+        };
+        let text = |name: Name| match made_index(name).and_then(|at| printing.made.get(at)) {
             Some(origin) => origin.clone(),
             None => self.text_of(name),
         };
@@ -4870,11 +4908,11 @@ impl Decide<'_> {
             },
             None => Hooks::none(),
         };
-        print_open_term_hooked(
+        print_open_term_in(
             cx.store(),
             cx.signature(),
             &text,
-            &shown,
+            &printing.scope,
             term,
             options,
             hooks,

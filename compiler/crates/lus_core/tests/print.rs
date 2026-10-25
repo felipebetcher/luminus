@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 use lus_core::ids::{Class, CtorId, GlobalId, Mark, Name, TermId, TypeConId};
 use lus_core::nat::BigUint;
-use lus_core::print::print_open_term_hooked;
 use lus_core::print::{Hooks, ModulePaths, PrintOptions, print_open_pair, print_open_term};
+use lus_core::print::{PrintScope, print_open_term_hooked, print_open_term_in};
 use lus_core::term::{Binder, FixKind, Role, Unfold};
 use lus_core::testing::{Arm, Builder, Memory};
 
@@ -1013,6 +1013,53 @@ fn a_mark_of_the_context_does_not_take_another_name() {
         print_under(b, &["world", "heap", "world"], term),
         "add(world'1, add(heap, world))"
     );
+}
+
+#[test]
+fn a_context_written_once_prints_as_one_written_each_time() {
+    // One scope written before, and every term printed in it: the context
+    // holds names that clash and a name that already carries a mark, and
+    // the term has a binder that hides one of them.
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let nat_ty = b.type_con(prelude.nat);
+    let add = b.global(prelude.add);
+    let scope: Vec<Name> = ["a", "a'1", "a", "n"]
+        .iter()
+        .map(|text| b.name(text))
+        .collect();
+    let n = b.binder(Mark::Many, "n", nat_ty);
+    let inner = b.var(0);
+    let context: Vec<TermId> = (1..5).map(|ix| b.var(ix)).collect();
+    let mut body = inner;
+    for var in &context {
+        body = b.app(add, &[*var, body]);
+    }
+    let under_binder = b.lam(&[n], body);
+    let free: Vec<TermId> = (0..4).map(|ix| b.var(ix)).collect();
+    let names = |name: Name| b.text(name);
+    let written = PrintScope::new(&names, &scope);
+    for term in free.into_iter().chain([under_binder]) {
+        let each_time = print_open_term_hooked(
+            &b.store,
+            &b.signature,
+            &names,
+            &scope,
+            term,
+            PrintOptions::default(),
+            Hooks::none(),
+        );
+        let once = print_open_term_in(
+            &b.store,
+            &b.signature,
+            &names,
+            &written,
+            term,
+            PrintOptions::default(),
+            Hooks::none(),
+        );
+        assert_eq!(once, each_time);
+    }
 }
 
 // ---- calls as the source writes them (`lang.md` 2.3) -------------------------
