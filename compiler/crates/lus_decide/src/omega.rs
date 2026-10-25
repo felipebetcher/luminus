@@ -44,6 +44,8 @@
 //!   the problem is refuted, and the splinters are what lies between the two.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Deref;
+use std::rc::Rc;
 
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef, check};
 use lus_core::arith::int::Int;
@@ -595,15 +597,41 @@ fn number(index: usize) -> u32 {
 // ---- facts and the steps that make them -------------------------------------
 
 /// A fact in hand: its term, and the sum of named facts that makes it.
+///
+/// Both sit behind one shared pointer, because a branch starts from a copy of
+/// every fact in hand and changes few of them: a fact is replaced and never
+/// changed.
 #[derive(Clone)]
 struct Fact {
-    term: Row,
-    parts: Vec<(FactRef, Int)>,
+    made: Rc<Made>,
     /// True once the common factor of the coefficients has been taken out.
     /// A fact that has not changed since is not divided again: the greatest
     /// common divisor is the dearest thing in a round, and a long chain of
     /// truncated `sub`s brings the same facts round after round.
     whole: bool,
+}
+
+/// What a fact states and what proves it.
+struct Made {
+    term: Row,
+    parts: Vec<(FactRef, Int)>,
+}
+
+impl Fact {
+    fn new(term: Row, parts: Vec<(FactRef, Int)>, whole: bool) -> Fact {
+        Fact {
+            made: Rc::new(Made { term, parts }),
+            whole,
+        }
+    }
+}
+
+impl Deref for Fact {
+    type Target = Made;
+
+    fn deref(&self) -> &Made {
+        &self.made
+    }
 }
 
 /// One step of the chain a branch writes before its last step. A `Use` is not
@@ -687,20 +715,12 @@ impl Emitter {
         // What is left has no common factor above one, so it is not divided
         // again.
         let Some(undivided) = self.emit(fact) else {
-            return Some(Fact {
-                term,
-                parts: Vec::new(),
-                whole: true,
-            });
+            return Some(Fact::new(term, Vec::new(), true));
         };
         self.steps.push(Step::Divide(undivided, by.to_magnitude()));
         let made = FactRef::Derived(self.next);
         self.next = self.next.saturating_add(1);
-        Some(Fact {
-            term,
-            parts: named(made),
-            whole: true,
-        })
+        Some(Fact::new(term, named(made), true))
     }
 
     /// `a * by_a + b * by_b`, which is a fact again because the multipliers
@@ -708,11 +728,7 @@ impl Emitter {
     fn combine(&self, a: &Fact, by_a: &Int, b: &Fact, by_b: &Int) -> Fact {
         let term = a.term.combine(by_a, &b.term, by_b);
         if !self.certify {
-            return Fact {
-                term,
-                parts: Vec::new(),
-                whole: false,
-            };
+            return Fact::new(term, Vec::new(), false);
         }
         // The parts of a fact are sorted by the fact they name, each named
         // once, so the two sums merge in one walk. The multipliers are
@@ -747,11 +763,7 @@ impl Emitter {
                 parts.push((reference, times));
             }
         }
-        Fact {
-            term,
-            parts,
-            whole: false,
-        }
+        Fact::new(term, parts, false)
     }
 
     /// The branch ends at a fact with no unknown and a constant below zero.
@@ -845,11 +857,11 @@ impl Search<'_> {
         let mut out: Vec<Fact> = Vec::with_capacity(facts.len());
         for index in facts {
             if let Some(term) = self.problem.facts.get(*index as usize) {
-                out.push(Fact {
-                    term: Row::of(term),
-                    parts: named(FactRef::Problem(*index)),
-                    whole: false,
-                });
+                out.push(Fact::new(
+                    Row::of(term),
+                    named(FactRef::Problem(*index)),
+                    false,
+                ));
             }
         }
         out
@@ -880,11 +892,11 @@ impl Search<'_> {
         }
         for unknown in mentioned {
             if !named_already.contains(&unknown) {
-                facts.push(Fact {
-                    term: Row::of(&Linear::unknown(unknown)),
-                    parts: named(FactRef::NonNegative(unknown)),
-                    whole: false,
-                });
+                facts.push(Fact::new(
+                    Row::of(&Linear::unknown(unknown)),
+                    named(FactRef::NonNegative(unknown)),
+                    false,
+                ));
             }
         }
         facts
@@ -1015,11 +1027,11 @@ impl Search<'_> {
             Some(other) => self.under(&facts, other, &mirror, mark),
             None => {
                 let mut low_facts = facts;
-                low_facts.push(Fact {
-                    term: Row::of(&mirror),
-                    parts: named(FactRef::Derived(mark)),
-                    whole: false,
-                });
+                low_facts.push(Fact::new(
+                    Row::of(&mirror),
+                    named(FactRef::Derived(mark)),
+                    false,
+                ));
                 (low_facts, mark.saturating_add(1))
             }
         };
@@ -1049,19 +1061,19 @@ impl Search<'_> {
     /// and everything the guarded fact carries under it.
     fn under(&self, facts: &[Fact], index: u32, guard: &Linear, mark: u32) -> (Vec<Fact>, u32) {
         let mut out = facts.to_vec();
-        out.push(Fact {
-            term: Row::of(guard),
-            parts: named(FactRef::Derived(mark)),
-            whole: false,
-        });
+        out.push(Fact::new(
+            Row::of(guard),
+            named(FactRef::Derived(mark)),
+            false,
+        ));
         let mut next = mark.saturating_add(1);
         if let Some(guarded) = self.problem.guarded.get(index as usize) {
             for term in &guarded.then {
-                out.push(Fact {
-                    term: Row::of(term),
-                    parts: named(FactRef::Derived(next)),
-                    whole: false,
-                });
+                out.push(Fact::new(
+                    Row::of(term),
+                    named(FactRef::Derived(next)),
+                    false,
+                ));
                 next = next.saturating_add(1);
             }
         }
@@ -1088,27 +1100,27 @@ impl Search<'_> {
         let above = mark.saturating_add(1);
 
         let mut low_facts = facts.clone();
-        low_facts.push(Fact {
-            term: Row::of(&Linear::constant(BigInt::from(-1)).add(&term.negate())),
-            parts: named(FactRef::Derived(mark)),
-            whole: false,
-        });
+        low_facts.push(Fact::new(
+            Row::of(&Linear::constant(BigInt::from(-1)).add(&term.negate())),
+            named(FactRef::Derived(mark)),
+            false,
+        ));
         let low = match self.branch(low_facts, certify, above, depth + 1)? {
             Outcome::Model(values) => return Ok(Outcome::Model(values)),
             Outcome::NoSolution(certificate) => certificate,
         };
 
         let mut high_facts = facts;
-        high_facts.push(Fact {
-            term: Row::of(&term),
-            parts: named(FactRef::Derived(mark)),
-            whole: false,
-        });
-        high_facts.push(Fact {
-            term: Row::of(&term.add(&Linear::constant(BigInt::from(-1)))),
-            parts: named(FactRef::Derived(above)),
-            whole: false,
-        });
+        high_facts.push(Fact::new(
+            Row::of(&term),
+            named(FactRef::Derived(mark)),
+            false,
+        ));
+        high_facts.push(Fact::new(
+            Row::of(&term.add(&Linear::constant(BigInt::from(-1)))),
+            named(FactRef::Derived(above)),
+            false,
+        ));
         let high = match self.branch(high_facts, certify, above.saturating_add(1), depth + 1)? {
             Outcome::Model(values) => return Ok(Outcome::Model(values)),
             Outcome::NoSolution(certificate) => certificate,
@@ -1321,11 +1333,11 @@ impl Search<'_> {
         let mut low_facts = rest.to_vec();
         low_facts.extend(lowers.iter().cloned());
         low_facts.extend_from_slice(uppers);
-        low_facts.push(Fact {
-            term: Row::constant(value.clone()).add(&term.negate()),
-            parts: named(FactRef::Derived(next)),
-            whole: false,
-        });
+        low_facts.push(Fact::new(
+            Row::constant(value.clone()).add(&term.negate()),
+            named(FactRef::Derived(next)),
+            false,
+        ));
         let low = match self.solve(low_facts, certify, above, depth + 1)? {
             Found::Model {
                 eliminations,
@@ -1342,11 +1354,11 @@ impl Search<'_> {
         };
 
         let mut high_lowers = lowers;
-        let tight = Fact {
-            term: term.add(&Row::constant(-&(value + &Int::ONE))),
-            parts: named(FactRef::Derived(next)),
-            whole: false,
-        };
+        let tight = Fact::new(
+            term.add(&Row::constant(-&(value + &Int::ONE))),
+            named(FactRef::Derived(next)),
+            false,
+        );
         match high_lowers.get_mut(*which) {
             Some(slot) => *slot = tight,
             None => return Err("a splinter of a bound the search does not have".to_owned()),
@@ -1468,11 +1480,11 @@ impl Search<'_> {
             let moved = &coefficient * &sign;
             let half = if moved.is_positive() { &up } else { &down };
             let carried = emitter.combine(&fact, &Int::ONE, half, &moved.abs());
-            changed.push(Fact {
-                term: fact.term.without(chosen).add(&becomes.times(&coefficient)),
-                parts: carried.parts,
-                whole: false,
-            });
+            changed.push(Fact::new(
+                fact.term.without(chosen).add(&becomes.times(&coefficient)),
+                carried.parts.clone(),
+                false,
+            ));
         }
         Ok((kept, changed))
     }
@@ -1875,14 +1887,14 @@ fn darken(lowers: &[Fact], uppers: &[Fact], shadow: &[Fact], unknown: Unknown) -
             let b = -up.term.coefficient(unknown);
             if let Some(fact) = shadow.get(at) {
                 let away = &(a - &Int::ONE) * &(&b - &Int::ONE);
-                out.push(Fact {
-                    term: Row {
+                out.push(Fact::new(
+                    Row {
                         constant: &fact.term.constant - &away,
                         terms: fact.term.terms.clone(),
                     },
-                    parts: Vec::new(),
-                    whole: false,
-                });
+                    Vec::new(),
+                    false,
+                ));
             }
             at += 1;
         }
