@@ -39,7 +39,7 @@ use crate::ids::{CtorId, GlobalId, Lvl, TermId};
 use crate::integer::IntegerType;
 use crate::library::Known;
 use crate::term::Written;
-use crate::value::{Args, Elim, Env, FormValue, Head, Lazy, Value};
+use crate::value::{Args, Elim, Env, FormValue, Head, Lazy, Value, Work};
 
 /// The level of the first symbol. No scope is that deep.
 pub(super) const SYMBOL_BASE: u32 = 1 << 30;
@@ -69,7 +69,7 @@ enum Record {
     /// A constructor, with the parameters of its type.
     Ctor(CtorId, Vec<Value>),
     /// A tuple, with its type.
-    Tuple(Lazy<Value>),
+    Tuple(Lazy),
 }
 
 /// One cell: the type of what it holds, and what it holds.
@@ -312,7 +312,7 @@ impl Run<'_, '_> {
         let (_, access) = self.symbol()?;
         let (frame_number, frame) = self.symbol()?;
         self.memory.frames.insert(frame_number, number);
-        let ty = Lazy::new(move |cx, depth| eval::eval_at(cx, &env, ty, depth));
+        let ty = Lazy::new(Work::Eval(env, ty));
         Ok(Value::Tuple(ty, Args::from([at, access, frame])))
     }
 
@@ -1090,16 +1090,14 @@ impl Run<'_, '_> {
 
     /// The type of the result of a call of `id`, under its arguments. Its
     /// erased fields and its tokens are names.
-    fn result_type(&mut self, id: GlobalId, args: &[Slot]) -> Result<Lazy<Value>, Stop> {
+    fn result_type(&mut self, id: GlobalId, args: &[Slot]) -> Result<Lazy, Stop> {
         let values = self.values(args)?;
         let Value::Pi(closure, _) = self.global_type(id)? else {
             return Err(Stop::Core(CoreError::Malformed));
         };
         let env = closure.env.extend(values.iter().cloned());
         let body = closure.body;
-        Ok(Lazy::new(move |cx, depth| {
-            eval::eval_at(cx, &env, body, depth)
-        }))
+        Ok(Lazy::new(Work::Eval(env, body)))
     }
 
     /// The tuple a call gives, of these fields.

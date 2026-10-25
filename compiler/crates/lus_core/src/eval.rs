@@ -25,10 +25,10 @@ use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
 use crate::signature::{Builtins, Computed, Signature};
 use crate::store::TermStore;
-use crate::term::{BranchData, FixKind, Form, MatchData, Range, Role, Term};
+use crate::term::{FixKind, Form, MatchData, Range, Role, Term};
 use crate::term::{Unfold, Written};
 use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Lazy, Spine};
-use crate::value::{UnfoldHead, Value};
+use crate::value::{UnfoldHead, Value, Work};
 
 /// A variable that a `match` gave a definition.
 #[derive(Clone)]
@@ -96,7 +96,7 @@ struct Stands {
 #[derive(Default)]
 struct Globals {
     stands: Stands,
-    values: Vec<Option<(TermId, Lazy<Value>)>>,
+    values: Vec<Option<(TermId, Lazy)>>,
 }
 
 /// The name of the table each global is, by the global.
@@ -430,7 +430,7 @@ impl Cx {
     /// cut short. A change to any of these drops every shared cell. The cell
     /// itself still knows when its value rests on a local definition, and
     /// computes it again where that one is gone.
-    fn global_work(&self, id: GlobalId, body: TermId) -> Lazy<Value> {
+    fn global_work(&self, id: GlobalId, body: TermId) -> Lazy {
         let stands = Stands {
             rewrites: self.store.rewrites(),
             changes: self.metas.changes(),
@@ -447,10 +447,7 @@ impl Cx {
         {
             return work.clone();
         }
-        let work = Lazy::new(move |cx: &Cx, depth| {
-            let value = eval_at(cx, &Env::empty(), body, depth)?;
-            crate::named::named_constant(cx, id, value, depth)
-        });
+        let work = Lazy::new(Work::Global(id, body));
         if globals.values.len() <= at {
             globals.values.resize_with(at.saturating_add(1), || None);
         }
@@ -504,7 +501,7 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         })),
         Term::App(fun, args) => {
             let head = eval_at(cx, env, fun, next)?;
-            let values = eval_list(cx, env, cx.store.terms(args).to_vec(), next)?;
+            let values = eval_list(cx, env, cx.store.terms(args), next)?;
             apply_at(cx, head, values, next)
         }
         Term::Fix(id) => fix_value(cx, id, env, next),
@@ -530,9 +527,8 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
             class,
         )),
         Term::Tuple(ty, fields) => {
-            let values = eval_list(cx, env, cx.store.terms(fields).to_vec(), next)?;
-            let ty_env = env.clone();
-            let ty = Lazy::new(move |cx, depth| eval_at(cx, &ty_env, ty, depth));
+            let values = eval_list(cx, env, cx.store.terms(fields), next)?;
+            let ty = Lazy::new(Work::Eval(env.clone(), ty));
             Ok(Value::Tuple(ty, values))
         }
         Term::Proj(base, field, name) => {
@@ -569,7 +565,7 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
                 .global(Known::PreludeReplicate)
                 .ok_or(CoreError::Malformed)?;
             let head = global_value(cx, replicate)?;
-            let args = eval_list(cx, env, vec![elem, count, item], next)?;
+            let args = eval_list(cx, env, &[elem, count, item], next)?;
             apply_at(cx, head, args, next)
         }
         Term::Form(id) => {
@@ -593,7 +589,7 @@ fn form_parts(cx: &Cx, env: &Env, form: Form, depth: u32) -> Result<FormValue, C
         Form::Cut(access) => FormValue::Cut(eval_at(cx, env, access, depth)?),
         Form::Mend(content, parts) => FormValue::Mend(
             eval_at(cx, env, content, depth)?,
-            eval_list(cx, env, cx.store.terms(parts).to_vec(), depth)?,
+            eval_list(cx, env, cx.store.terms(parts), depth)?,
         ),
         Form::Bytes(id) => FormValue::Bytes(id),
         Form::Frozen(id) => FormValue::Frozen(id),
@@ -635,7 +631,7 @@ fn list_value(
         return Err(CoreError::Malformed);
     };
     let elem = eval_at(cx, env, elem, depth)?;
-    let items = eval_list(cx, env, cx.store.terms(items).to_vec(), depth)?;
+    let items = eval_list(cx, env, cx.store.terms(items), depth)?;
     let mut list = Value::Ctor(nil, Args::from([elem.clone()]));
     for item in items.iter().rev() {
         list = Value::Ctor(cons, Args::from([elem.clone(), item.clone(), list]));
@@ -644,11 +640,11 @@ fn list_value(
 }
 
 /// Every term of a list, in order, as one shared run of values.
-fn eval_list(cx: &Cx, env: &Env, terms: Vec<TermId>, depth: u32) -> Result<Args, CoreError> {
+fn eval_list(cx: &Cx, env: &Env, terms: &[TermId], depth: u32) -> Result<Args, CoreError> {
     // A short list goes into its run straight from the stack: a `Vec` would
     // be allocated and copied into the run, which most calls do not need.
     let one = |term: TermId| eval_at(cx, env, term, depth);
-    Ok(match terms.as_slice() {
+    Ok(match terms {
         [] => no_values(),
         [a] => Args::from([one(*a)?]),
         [a, b] => Args::from([one(*a)?, one(*b)?]),
@@ -657,7 +653,7 @@ fn eval_list(cx: &Cx, env: &Env, terms: Vec<TermId>, depth: u32) -> Result<Args,
         _ => {
             let mut values = Vec::with_capacity(terms.len());
             for term in terms {
-                values.push(one(term)?);
+                values.push(one(*term)?);
             }
             Args::from(values)
         }
@@ -705,12 +701,10 @@ fn fix_value(cx: &Cx, id: FixId, env: &Env, depth: u32) -> Result<Value, CoreErr
     if data.unfold == Unfold::Opaque {
         return Ok(Value::Rigid(Head::Fix(id, env.clone()), Spine::new()));
     }
-    let made_in = env.clone();
     // A loop of no state is called as soon as it is written (`lang.md` 2.14),
     // so its work is its body. A function waits for `apply`, even one of no
     // parameter (`lang.md` 2.3), and `force` leaves it.
-    let work =
-        Lazy::new(move |cx: &Cx, depth: u32| apply_fix(cx, id, &made_in, no_values(), depth));
+    let work = Lazy::new(Work::Fix(id, env.clone(), no_values()));
     Ok(Value::Unfold(
         UnfoldHead::Fix(id, env.clone()),
         Spine::new(),
@@ -721,7 +715,7 @@ fn fix_value(cx: &Cx, id: FixId, env: &Env, depth: u32) -> Result<Value, CoreErr
 /// The body of a transparent local function with its arguments. The
 /// environment gets the binders and then the function itself, which is index
 /// zero in the body.
-fn apply_fix(
+pub(crate) fn apply_fix(
     cx: &Cx,
     id: FixId,
     made_in: &Env,
@@ -1013,18 +1007,11 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
             if spine.is_empty()
                 && let UnfoldHead::Fix(id, made_in) = &head
             {
-                let (id, made_in, waiting) = (*id, made_in.clone(), args.clone());
-                let glued = Lazy::new(move |cx: &Cx, depth: u32| {
-                    apply_fix(cx, id, &made_in, waiting.clone(), depth)
-                });
+                let glued = Lazy::new(Work::Fix(*id, made_in.clone(), args.clone()));
                 spine.push(Elim::App(args));
                 return Ok(Value::Unfold(head, spine, glued));
             }
-            let waiting = args.clone();
-            let glued = Lazy::new(move |cx: &Cx, depth: u32| {
-                let value = work.get(cx, depth)?;
-                apply_at(cx, value, waiting.clone(), depth)
-            });
+            let glued = Lazy::new(Work::Apply(work, args.clone()));
             spine.push(Elim::App(args));
             Ok(Value::Unfold(head, spine, glued))
         }
@@ -2186,10 +2173,7 @@ pub fn project_at(
             Ok(Value::Flex(meta, spine))
         }
         Value::Unfold(head, mut spine, work) => {
-            let glued = Lazy::new(move |cx: &Cx, depth: u32| {
-                let value = work.get(cx, depth)?;
-                project_at(cx, value, field, name, depth)
-            });
+            let glued = Lazy::new(Work::Project(work, field, name));
             spine.push(Elim::Proj(field, name));
             Ok(Value::Unfold(head, spine, glued))
         }
@@ -2280,11 +2264,7 @@ pub fn match_value(
             Ok(Value::Flex(meta, spine))
         }
         Value::Unfold(head, mut spine, work) => {
-            let waiting = env.clone();
-            let glued = Lazy::new(move |cx: &Cx, depth: u32| {
-                let value = work.get(cx, depth)?;
-                match_value(cx, value, id, waiting.clone(), depth)
-            });
+            let glued = Lazy::new(Work::Match(work, id, env.clone()));
             spine.push(Elim::Match(id, env));
             Ok(Value::Unfold(head, spine, glued))
         }
@@ -2304,8 +2284,12 @@ fn take_branch(
     env: &Env,
     depth: u32,
 ) -> Result<Value, CoreError> {
-    let branches: Vec<BranchData> = cx.store.branches(data.branches).to_vec();
-    match branches.iter().find(|branch| branch.ctor == ctor) {
+    match cx
+        .store
+        .branches(data.branches)
+        .iter()
+        .find(|branch| branch.ctor == ctor)
+    {
         // The body stands under the fields and then the hypotheses of its
         // branch (`lang.md` 2.6).
         Some(branch) => {
@@ -2419,12 +2403,7 @@ pub fn force_at(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
 /// What a binding glued to its level stands for where it is read: the
 /// constructor a branch gave its level, or the value it was bound to
 /// (`lang.md` 2.6, 2.7).
-pub fn local_value(
-    cx: &Cx,
-    level: Lvl,
-    value: &Lazy<Value>,
-    depth: u32,
-) -> Result<Value, CoreError> {
+pub fn local_value(cx: &Cx, level: Lvl, value: &Lazy, depth: u32) -> Result<Value, CoreError> {
     match cx.def(level) {
         Some(defined) => Ok(defined.clone()),
         None => value.get(cx, depth),
@@ -2633,14 +2612,13 @@ pub fn open_telescope(
     let binders = cx
         .store
         .telescope(closure.telescope)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
+        .ok_or(CoreError::BadId)?;
     if binders.len() != values.len() {
         return Err(CoreError::Arity);
     }
     let mut env = closure.env.clone();
     let mut open = Vec::with_capacity(binders.len());
-    for (binder, value) in binders.into_iter().zip(values.iter()) {
+    for (binder, value) in binders.iter().zip(values.iter()) {
         let ty = eval_at(cx, &env, binder.ty, depth)?;
         let default = match binder.default {
             Some(default) => Some(eval_at(cx, &env, default, depth)?),

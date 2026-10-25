@@ -1881,11 +1881,7 @@ impl<'c, 's> Run<'c, 's> {
     }
 
     /// The fields of a tuple value that run, by the type it was written with.
-    fn running_tuple_fields(
-        &mut self,
-        ty: &Lazy<Value>,
-        fields: &[Value],
-    ) -> Result<Vec<Value>, Stop> {
+    fn running_tuple_fields(&mut self, ty: &Lazy, fields: &[Value]) -> Result<Vec<Value>, Stop> {
         let ty = ty.get(self.cx, 0)?;
         let Value::TupleTy(closure, _) = force(self.cx, ty)? else {
             return Err(Stop::Core(CoreError::Malformed));

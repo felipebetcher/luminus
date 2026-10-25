@@ -25,7 +25,7 @@ use std::rc::Rc;
 
 use crate::count;
 use crate::error::CoreError;
-use crate::eval::{Cx, DefStamp};
+use crate::eval::{self, Cx, DefStamp};
 use crate::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, LevelId, Lvl, MatchId};
 use crate::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
 use crate::integer::IntegerType;
@@ -44,7 +44,7 @@ pub enum Value {
     /// Glued: the call as it was written, and what it unfolds to. Printing,
     /// and conversion in its first attempt, read the head and the spine and
     /// never force the third part.
-    Unfold(UnfoldHead, Spine, Lazy<Value>),
+    Unfold(UnfoldHead, Spine, Lazy),
     /// `Type` at a level, and the types it admits.
     Sort(LevelId, SortClass),
     /// A function type: its telescope and its result, with the environment,
@@ -57,7 +57,7 @@ pub enum Value {
     TupleTy(Closure, Option<Class>),
     /// A tuple: the type it was written with, and every field. The type is
     /// evaluated only if someone quotes the tuple; conversion ignores it.
-    Tuple(Lazy<Value>, Rc<[Value]>),
+    Tuple(Lazy, Rc<[Value]>),
     /// An inductive type former applied to its parameters and then its
     /// indices. It may hold fewer than it takes.
     TypeCon(TypeConId, Rc<[Value]>),
@@ -280,30 +280,45 @@ pub enum Elim {
 ///
 /// A spine is shared, not copied: a copy of a stuck value counts, and a
 /// push makes a new run with one more, since every copy keeps its own.
-/// Spines are short and copies are many, so this is the cheap side.
+/// Spines are short and copies are many, so this is the cheap side. Most
+/// spines hold one elimination, a call of a global, so that one is kept in
+/// place and costs no allocation of its own.
 #[derive(Clone, Default)]
-pub struct Spine(Option<Rc<[Elim]>>);
+pub struct Spine(Run);
+
+/// How a spine holds its eliminations.
+#[derive(Clone, Default)]
+enum Run {
+    #[default]
+    None,
+    One(Elim),
+    /// Two or more.
+    Many(Rc<[Elim]>),
+}
 
 impl Spine {
     /// No elimination.
     pub fn new() -> Spine {
-        Spine(None)
+        Spine(Run::None)
     }
 
     /// One elimination.
     pub fn one(elim: Elim) -> Spine {
-        Spine(Some(Rc::from([elim])))
+        Spine(Run::One(elim))
     }
 
     /// The eliminations, the first one applied first.
     pub fn as_slice(&self) -> &[Elim] {
-        self.0.as_deref().unwrap_or(&[])
+        match &self.0 {
+            Run::None => &[],
+            Run::One(elim) => std::slice::from_ref(elim),
+            Run::Many(elims) => elims,
+        }
     }
 
     /// The spine with one more elimination after the others.
     pub fn push(&mut self, elim: Elim) {
-        let run: Rc<[Elim]> = self.iter().cloned().chain(std::iter::once(elim)).collect();
-        self.0 = Some(run);
+        self.extend(std::iter::once(elim));
     }
 }
 
@@ -322,24 +337,42 @@ impl fmt::Debug for Spine {
 }
 
 impl From<Vec<Elim>> for Spine {
-    fn from(elims: Vec<Elim>) -> Spine {
-        match elims.is_empty() {
-            true => Spine(None),
-            false => Spine(Some(Rc::from(elims))),
-        }
+    fn from(mut elims: Vec<Elim>) -> Spine {
+        Spine(match elims.len() {
+            0 => Run::None,
+            1 => elims.pop().map_or(Run::None, Run::One),
+            _ => Run::Many(Rc::from(elims)),
+        })
     }
 }
 
 impl FromIterator<Elim> for Spine {
     fn from_iter<I: IntoIterator<Item = Elim>>(elims: I) -> Spine {
-        Spine::from(elims.into_iter().collect::<Vec<Elim>>())
+        let mut spine = Spine::new();
+        spine.extend(elims);
+        spine
     }
 }
 
 impl Extend<Elim> for Spine {
     fn extend<I: IntoIterator<Item = Elim>>(&mut self, elims: I) {
-        let run: Rc<[Elim]> = self.iter().cloned().chain(elims).collect();
-        self.0 = Some(run);
+        let mut elims = elims.into_iter();
+        if let Run::None = self.0 {
+            let Some(first) = elims.next() else {
+                return;
+            };
+            self.0 = Run::One(first);
+        }
+        let Some(second) = elims.next() else {
+            return;
+        };
+        let before = std::mem::take(&mut self.0);
+        let run: Rc<[Elim]> = match before {
+            Run::One(first) => [first, second].into_iter().chain(elims).collect(),
+            Run::Many(run) => run.iter().cloned().chain([second]).chain(elims).collect(),
+            Run::None => [second].into_iter().chain(elims).collect(),
+        };
+        self.0 = Run::Many(run);
     }
 }
 
@@ -354,10 +387,36 @@ impl<'a> IntoIterator for &'a Spine {
 
 impl IntoIterator for Spine {
     type Item = Elim;
-    type IntoIter = std::vec::IntoIter<Elim>;
+    type IntoIter = Elims;
 
-    fn into_iter(self) -> Self::IntoIter {
-        self.as_slice().to_vec().into_iter()
+    fn into_iter(self) -> Elims {
+        Elims { run: self.0, at: 0 }
+    }
+}
+
+/// The eliminations of a spine taken by value. A shared run is read in
+/// place, one copy of an elimination at a time, and never copied whole.
+pub struct Elims {
+    run: Run,
+    at: usize,
+}
+
+impl Iterator for Elims {
+    type Item = Elim;
+
+    fn next(&mut self) -> Option<Elim> {
+        match &self.run {
+            Run::None => None,
+            Run::One(_) => match std::mem::take(&mut self.run) {
+                Run::One(elim) => Some(elim),
+                _ => None,
+            },
+            Run::Many(run) => {
+                let elim = run.get(self.at).cloned();
+                self.at = self.at.saturating_add(1);
+                elim
+            }
+        }
     }
 }
 
@@ -614,52 +673,51 @@ impl fmt::Debug for Env {
 }
 
 /// A value that was computed, and what it rests on.
-struct Cache<T> {
-    value: T,
+struct Cache {
+    value: Value,
     /// `None`: the work read no local definition, so the value holds wherever
     /// it is used. `Some(stamp)`: it holds only while that definition is in
     /// force.
     rests_on: Option<DefStamp>,
 }
 
-/// What every copy of a `Lazy` shares: the cell, and the work that fills it
-/// when there is any. The work and the cell are one allocation, so a glued
-/// value costs one and a copy of it one count.
-trait Thunk<T> {
-    fn cell(&self) -> &Cell<Option<Cache<T>>>;
-    /// The value computed by the work, or `None` when there is no work.
-    fn run(&self, cx: &Cx, depth: u32) -> Option<Result<T, CoreError>>;
+/// The work that fills the cell of a `Lazy`: one of the steps of evaluation
+/// that may be put off. They are named here and not kept as a closure, so a
+/// `Lazy` is one thin pointer and a glued value takes no more room than one
+/// that is not. Each takes the context to read and the depth it is run at,
+/// so that a chain of unfoldings counts against `MAX_DEPTH` like any other
+/// recursion.
+pub enum Work {
+    /// None: the cell was filled when it was made.
+    Ready,
+    /// The body of a global, read in no environment.
+    Global(GlobalId, TermId),
+    /// A term read in an environment.
+    Eval(Env, TermId),
+    /// The body of a local function made in that environment, called with
+    /// those arguments.
+    Fix(FixId, Env, Args),
+    /// The value of another cell, applied to those arguments.
+    Apply(Lazy, Args),
+    /// One field of the value of another cell.
+    Project(Lazy, u32, Name),
+    /// A `match` on the value of another cell, with its environment.
+    Match(Lazy, MatchId, Env),
+    /// Any work at all, for a test that counts how often it runs.
+    #[cfg(test)]
+    Test(Box<TestWork>),
 }
 
-/// A cell with the work that fills it. The work takes the context to read
-/// and the depth it is called at, so that a chain of unfoldings counts
-/// against `MAX_DEPTH` like any other recursion.
-struct Glued<T, F> {
-    cell: Cell<Option<Cache<T>>>,
-    work: F,
-}
+/// The work of a test.
+#[cfg(test)]
+type TestWork = dyn Fn(&Cx, u32) -> Result<Value, CoreError>;
 
-impl<T, F: Fn(&Cx, u32) -> Result<T, CoreError>> Thunk<T> for Glued<T, F> {
-    fn cell(&self) -> &Cell<Option<Cache<T>>> {
-        &self.cell
-    }
-
-    fn run(&self, cx: &Cx, depth: u32) -> Option<Result<T, CoreError>> {
-        Some((self.work)(cx, depth))
-    }
-}
-
-/// A cell filled at the start, with no work.
-struct Ready<T>(Cell<Option<Cache<T>>>);
-
-impl<T> Thunk<T> for Ready<T> {
-    fn cell(&self) -> &Cell<Option<Cache<T>>> {
-        &self.0
-    }
-
-    fn run(&self, _cx: &Cx, _depth: u32) -> Option<Result<T, CoreError>> {
-        None
-    }
+/// What every copy of a `Lazy` shares: the cell, and the work that fills it.
+/// The work and the cell are one allocation, so a glued value costs one and
+/// a copy of it one count.
+struct Glued {
+    cell: Cell<Option<Cache>>,
+    work: Work,
 }
 
 /// A value that is computed the first time someone asks for it, and then kept.
@@ -671,15 +729,16 @@ impl<T> Thunk<T> for Ready<T> {
 /// work that read none is kept for good, and one that read some is kept with
 /// the stamp of the innermost definition in force and used again only while
 /// that very definition is still there.
-pub struct Lazy<T: 'static> {
-    thunk: Rc<dyn Thunk<T>>,
+#[derive(Clone)]
+pub struct Lazy {
+    glued: Rc<Glued>,
 }
 
-impl<T: Clone + 'static> Lazy<T> {
+impl Lazy {
     /// A value that `work` computes when someone first asks.
-    pub fn new(work: impl Fn(&Cx, u32) -> Result<T, CoreError> + 'static) -> Lazy<T> {
+    pub fn new(work: Work) -> Lazy {
         Lazy {
-            thunk: Rc::new(Glued {
+            glued: Rc::new(Glued {
                 cell: Cell::new(None),
                 work,
             }),
@@ -687,25 +746,26 @@ impl<T: Clone + 'static> Lazy<T> {
     }
 
     /// A value that is already there and rests on nothing.
-    pub fn ready(value: T) -> Lazy<T> {
+    pub fn ready(value: Value) -> Lazy {
         Lazy {
-            thunk: Rc::new(Ready(Cell::new(Some(Cache {
-                value,
-                rests_on: None,
-            })))),
+            glued: Rc::new(Glued {
+                cell: Cell::new(Some(Cache {
+                    value,
+                    rests_on: None,
+                })),
+                work: Work::Ready,
+            }),
         }
     }
 
     /// The value, computed now if the cell holds none that still stands. Every
     /// copy of this `Lazy` shares the answer.
-    pub fn get(&self, cx: &Cx, depth: u32) -> Result<T, CoreError> {
+    pub fn get(&self, cx: &Cx, depth: u32) -> Result<Value, CoreError> {
         if let Some(value) = self.peek(cx) {
             return Ok(value);
         }
-        // A `Lazy` with no work and an empty cell cannot be made here: `ready`
-        // fills the cell and `new` gives the work.
         let before = cx.def_reads();
-        let value = self.thunk.run(cx, depth).ok_or(CoreError::Malformed)??;
+        let value = self.run(cx, depth)?;
         let rests_on = if cx.def_reads() == before {
             None
         } else {
@@ -716,21 +776,50 @@ impl<T: Clone + 'static> Lazy<T> {
                 None => return Ok(value),
             }
         };
-        self.thunk.cell().set(Some(Cache {
+        self.glued.cell.set(Some(Cache {
             value: value.clone(),
             rests_on,
         }));
         Ok(value)
     }
 
+    /// The value the work computes.
+    fn run(&self, cx: &Cx, depth: u32) -> Result<Value, CoreError> {
+        match &self.glued.work {
+            // A `Lazy` with no work and an empty cell cannot be made: `ready`
+            // fills the cell and `new` gives the work.
+            Work::Ready => Err(CoreError::Malformed),
+            Work::Global(id, body) => {
+                let value = eval::eval_at(cx, &Env::empty(), *body, depth)?;
+                crate::named::named_constant(cx, *id, value, depth)
+            }
+            Work::Eval(env, term) => eval::eval_at(cx, env, *term, depth),
+            Work::Fix(id, made_in, args) => eval::apply_fix(cx, *id, made_in, args.clone(), depth),
+            Work::Apply(work, args) => {
+                let value = work.get(cx, depth)?;
+                eval::apply_at(cx, value, args.clone(), depth)
+            }
+            Work::Project(work, field, name) => {
+                let value = work.get(cx, depth)?;
+                eval::project_at(cx, value, *field, *name, depth)
+            }
+            Work::Match(work, id, env) => {
+                let value = work.get(cx, depth)?;
+                eval::match_value(cx, value, *id, env.clone(), depth)
+            }
+            #[cfg(test)]
+            Work::Test(work) => work(cx, depth),
+        }
+    }
+
     /// The value when it has been computed and still stands, and `None`
     /// otherwise. It is what lets a printer show a glued value without forcing
     /// it, and what says whether `get` has work to do.
-    pub fn peek(&self, cx: &Cx) -> Option<T> {
+    pub fn peek(&self, cx: &Cx) -> Option<Value> {
         // The cell is taken and put back: a `Content` gives no reference to what it holds,
         // and a `RefCell` would fail if the work asked for this very value
         // again. Here that call finds an empty cell and computes it again.
-        let cell = self.thunk.cell();
+        let cell = &self.glued.cell;
         let cache = cell.take()?;
         let value = match cache.rests_on {
             None => Some(cache.value.clone()),
@@ -748,20 +837,18 @@ impl<T: Clone + 'static> Lazy<T> {
         }
         value
     }
-}
 
-impl<T: 'static> Lazy<T> {
     /// The address of the cell every copy of this `Lazy` shares: two copies
     /// of one value have the same one. No other `Lazy` has it while a copy
     /// is alive, so whoever keys on it keeps a copy.
     pub fn address(&self) -> usize {
-        Rc::as_ptr(&self.thunk).cast::<()>().addr()
+        Rc::as_ptr(&self.glued).addr()
     }
 
     /// True when the cell holds a value, whatever it rests on. Only the
     /// `Debug` form asks.
     fn is_computed(&self) -> bool {
-        let cell = self.thunk.cell();
+        let cell = &self.glued.cell;
         let cache = cell.take();
         let held = cache.is_some();
         cell.set(cache);
@@ -769,16 +856,7 @@ impl<T: 'static> Lazy<T> {
     }
 }
 
-// The work is a closure, so neither trait can be derived.
-impl<T: 'static> Clone for Lazy<T> {
-    fn clone(&self) -> Self {
-        Lazy {
-            thunk: Rc::clone(&self.thunk),
-        }
-    }
-}
-
-impl<T: 'static> fmt::Debug for Lazy<T> {
+impl fmt::Debug for Lazy {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(if self.is_computed() {
             "<forced>"
@@ -957,10 +1035,10 @@ mod tests {
         let cx = Cx::default();
         let runs = Rc::new(std::cell::Cell::new(0u32));
         let counter = Rc::clone(&runs);
-        let lazy = Lazy::new(move |_, _| {
+        let lazy = Lazy::new(Work::Test(Box::new(move |_, _| {
             counter.set(counter.get() + 1);
             Ok(nat(4))
-        });
+        })));
         assert!(lazy.peek(&cx).is_none());
         assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(4));
         assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(4));
@@ -986,10 +1064,10 @@ mod tests {
         let mut cx = Cx::default();
         let runs = Rc::new(Cell::new(0u32));
         let counted = Rc::clone(&runs);
-        let lazy = Lazy::new(move |_: &Cx, _| {
+        let lazy = Lazy::new(Work::Test(Box::new(move |_: &Cx, _| {
             counted.set(counted.get() + 1);
             Ok(nat(4))
-        });
+        })));
         assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(4));
         // A definition comes and goes and the value stands through both.
         cx.push_def(Lvl(0), nat(9));
@@ -1003,7 +1081,7 @@ mod tests {
     fn a_value_that_read_a_definition_is_computed_again_once_it_is_gone() {
         let mut cx = Cx::default();
         let runs = Rc::new(Cell::new(0u32));
-        let lazy = Lazy::new(reading_work(&runs));
+        let lazy = Lazy::new(Work::Test(Box::new(reading_work(&runs))));
 
         cx.push_def(Lvl(0), nat(3));
         assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(3));
@@ -1033,7 +1111,7 @@ mod tests {
     fn a_definition_at_the_same_place_is_another_definition() {
         let mut cx = Cx::default();
         let runs = Rc::new(Cell::new(0u32));
-        let lazy = Lazy::new(reading_work(&runs));
+        let lazy = Lazy::new(Work::Test(Box::new(reading_work(&runs))));
         cx.push_def(Lvl(0), nat(3));
         assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(3));
         // Another branch pushes at the same place with another value: the
@@ -1049,13 +1127,13 @@ mod tests {
         let mut cx = Cx::default();
         let inner_runs = Rc::new(Cell::new(0u32));
         let outer_runs = Rc::new(Cell::new(0u32));
-        let inner = Lazy::new(reading_work(&inner_runs));
+        let inner = Lazy::new(Work::Test(Box::new(reading_work(&inner_runs))));
         let counted = Rc::clone(&outer_runs);
         let nested = inner.clone();
-        let outer = Lazy::new(move |cx: &Cx, depth: u32| {
+        let outer = Lazy::new(Work::Test(Box::new(move |cx: &Cx, depth: u32| {
             counted.set(counted.get() + 1);
             nested.get(cx, depth)
-        });
+        })));
 
         cx.push_def(Lvl(0), nat(3));
         assert_eq!(as_u64(outer.get(&cx, 0).ok().as_ref()), Some(3));
@@ -1074,7 +1152,7 @@ mod tests {
     #[test]
     fn a_lazy_that_fails_reports_and_does_not_keep_an_answer() {
         let cx = Cx::default();
-        let lazy: Lazy<Value> = Lazy::new(|_, _| Err(CoreError::BadId));
+        let lazy = Lazy::new(Work::Test(Box::new(|_, _| Err(CoreError::BadId))));
         assert_eq!(lazy.get(&cx, 0).err(), Some(CoreError::BadId));
         assert!(lazy.peek(&cx).is_none());
     }
