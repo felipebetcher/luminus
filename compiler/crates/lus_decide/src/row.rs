@@ -5,6 +5,8 @@
 //! no zero coefficient, so that a term read in and written back is the same
 //! term, and the order of two rows is the order of the two `Linear`s.
 
+use std::cmp::Ordering;
+
 use lus_core::arith::int::Int;
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::nat::BigUint;
@@ -152,6 +154,21 @@ impl Row {
         }
     }
 
+    /// How the row sorts against `-other`, by the coefficients and then by
+    /// the constant.
+    pub fn cmp_negated(&self, other: &Row) -> Ordering {
+        for ((mine, by), (theirs, other_by)) in self.terms.iter().zip(&other.terms) {
+            let order = mine.cmp(theirs).then_with(|| by.cmp_negated(other_by));
+            if order != Ordering::Equal {
+                return order;
+            }
+        }
+        self.terms
+            .len()
+            .cmp(&other.terms.len())
+            .then_with(|| self.constant.cmp_negated(&other.constant))
+    }
+
     /// `self * by`, where `by` may be negative.
     pub fn times(&self, by: &Int) -> Row {
         if by.is_zero() {
@@ -255,6 +272,30 @@ mod tests {
         let expected = a.linear().scale(&BigUint::from(2u32)).add(&b.linear());
         assert_eq!(made.linear(), expected);
         assert_eq!(made, row(-1, &[(0, 4), (1, 5)]));
+    }
+
+    #[test]
+    fn a_row_sorts_against_a_negation_as_against_the_negated_row() {
+        let rows = [
+            row(0, &[]),
+            row(1, &[]),
+            row(-1, &[(0, 1)]),
+            row(1, &[(0, -1)]),
+            row(2, &[(0, -1), (1, 3)]),
+            row(-2, &[(0, 1), (1, -3)]),
+            row(0, &[(1, 2)]),
+            row(0, &[(0, 1), (1, -2)]),
+        ];
+        for a in &rows {
+            for b in &rows {
+                let by_terms = |x: &Row, y: &Row| {
+                    x.terms
+                        .cmp(&y.terms)
+                        .then_with(|| x.constant.cmp(&y.constant))
+                };
+                assert_eq!(a.cmp_negated(b), by_terms(a, &b.negate()));
+            }
+        }
     }
 
     #[test]

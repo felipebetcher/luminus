@@ -96,6 +96,18 @@ impl Int {
         }
     }
 
+    /// How the number sorts against `-other`, without making `-other`.
+    pub fn cmp_negated(&self, other: &Int) -> Ordering {
+        if let (Repr::Small(a), Repr::Small(b)) = (&self.0, &other.0) {
+            return match b.checked_neg() {
+                Some(negated) => a.cmp(&negated),
+                // `-i128::MIN` is past every small number.
+                None => Ordering::Less,
+            };
+        }
+        self.cmp(&-other)
+    }
+
     /// `self / by` rounded towards minus infinity, or `None` when `by` is
     /// zero.
     pub fn div_floor(&self, by: &Int) -> Option<Int> {
@@ -345,6 +357,25 @@ mod tests {
         assert!(int(i128::MAX) < above);
         assert!(below < above);
         assert!(below.is_negative() && above.is_positive());
+    }
+
+    #[test]
+    fn a_number_sorts_against_a_negation_as_against_the_negated_number() {
+        let past = &int(i128::MAX) + &int(2);
+        let numbers = [
+            int(0),
+            int(3),
+            int(-3),
+            int(i128::MIN),
+            int(i128::MAX),
+            past.clone(),
+            -&past,
+        ];
+        for a in &numbers {
+            for b in &numbers {
+                assert_eq!(a.cmp_negated(b), a.cmp(&-b));
+            }
+        }
     }
 
     #[test]

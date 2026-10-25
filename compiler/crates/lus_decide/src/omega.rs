@@ -714,25 +714,37 @@ impl Emitter {
                 whole: false,
             };
         }
-        let mut all: Vec<(FactRef, Int)> = Vec::with_capacity(a.parts.len() + b.parts.len());
-        for (reference, times) in &a.parts {
-            let times = times * by_a;
+        // The parts of a fact are sorted by the fact they name, each named
+        // once, so the two sums merge in one walk. The multipliers are
+        // natural numbers, so a sum is zero only when both of its products
+        // are.
+        let mut parts: Vec<(FactRef, Int)> = Vec::with_capacity(a.parts.len() + b.parts.len());
+        let mut left = a.parts.iter().peekable();
+        let mut right = b.parts.iter().peekable();
+        loop {
+            let (reference, times) = match (left.peek(), right.peek()) {
+                (Some((x, s)), Some((y, t))) if x == y => {
+                    let sum = &(s * by_a) + &(t * by_b);
+                    left.next();
+                    right.next();
+                    (*x, sum)
+                }
+                (Some((x, s)), Some((y, _))) if x < y => {
+                    left.next();
+                    (*x, s * by_a)
+                }
+                (Some(_), Some((y, t))) | (None, Some((y, t))) => {
+                    right.next();
+                    (*y, t * by_b)
+                }
+                (Some((x, s)), None) => {
+                    left.next();
+                    (*x, s * by_a)
+                }
+                (None, None) => break,
+            };
             if !times.is_zero() {
-                all.push((*reference, times));
-            }
-        }
-        for (reference, times) in &b.parts {
-            let times = times * by_b;
-            if !times.is_zero() {
-                all.push((*reference, times));
-            }
-        }
-        all.sort_by_key(|(reference, _)| *reference);
-        let mut parts: Vec<(FactRef, Int)> = Vec::with_capacity(all.len());
-        for (reference, times) in all {
-            match parts.last_mut() {
-                Some((last, sum)) if *last == reference => *sum = &*sum + &times,
-                _ => parts.push((reference, times)),
+                parts.push((reference, times));
             }
         }
         Fact {
@@ -1610,8 +1622,7 @@ fn equalities(facts: &[Fact]) -> Equalities {
         first: None,
     };
     for (index, fact) in facts.iter().enumerate() {
-        let against = fact.term.negate();
-        let Some(other) = position(facts, &against) else {
+        let Some(other) = opposite(facts, &fact.term) else {
             continue;
         };
         if index >= other {
@@ -1634,15 +1645,12 @@ fn equalities(facts: &[Fact]) -> Equalities {
     out
 }
 
-/// Where a term sits among the facts, which are sorted.
-fn position(facts: &[Fact], term: &Row) -> Option<usize> {
+/// Where the negation of a term sits among the facts, which are sorted.
+/// Every fact of every round is looked up, so the negation is compared and
+/// never made.
+fn opposite(facts: &[Fact], term: &Row) -> Option<usize> {
     facts
-        .binary_search_by(|fact| {
-            fact.term
-                .terms
-                .cmp(&term.terms)
-                .then_with(|| fact.term.constant.cmp(&term.constant))
-        })
+        .binary_search_by(|fact| fact.term.cmp_negated(term))
         .ok()
 }
 
