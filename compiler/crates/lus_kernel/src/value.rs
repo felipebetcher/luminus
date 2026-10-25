@@ -285,9 +285,23 @@ impl Value {
         }
     }
 
-    /// The variable at level `lvl`, with nothing waiting on it.
+    /// The variable at level `lvl`, with nothing waiting on it. Such a value
+    /// is its own weak head normal form and mentions itself alone, so below
+    /// [`SHARED_VARS`] one value stands for every variable of its level: a
+    /// walk makes one at each binder it goes under, and two of one level
+    /// are then found the same without a comparison.
     pub fn var(lvl: Lvl) -> Self {
-        Value::new(ValueKind::Var(lvl, Few::new()))
+        if lvl.0 >= SHARED_VARS {
+            return Value::new(ValueKind::Var(lvl, Few::new()));
+        }
+        VARS.with(|vars| {
+            let mut vars = vars.borrow_mut();
+            while vars.len() <= lvl.0 as usize {
+                let next = Lvl(u32::try_from(vars.len()).unwrap_or(u32::MAX));
+                vars.push(Value::new(ValueKind::Var(next, Few::new())));
+            }
+            vars[lvl.0 as usize].clone()
+        })
     }
 
     /// True when the two are one value, not two equal ones.
@@ -300,6 +314,16 @@ impl Value {
     pub fn address(&self) -> usize {
         Rc::as_ptr(&self.0).addr()
     }
+}
+
+/// The levels below which [`Value::var`] gives one value for each level.
+/// A context is rarely deeper, and a deeper one makes its own.
+const SHARED_VARS: u32 = 1 << 12;
+
+thread_local! {
+    /// The variables [`Value::var`] gives, by level. A value is held by one
+    /// thread, as an `Rc` is, so the table is the thread's.
+    static VARS: std::cell::RefCell<Vec<Value>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The level of the first variable that stands for a binder inside a
