@@ -16,7 +16,7 @@ use std::rc::Rc;
 use lus_core::check::typing;
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
+use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::integer::{IntegerType, integer_type_value};
 use lus_core::library::Known;
 use lus_core::nat::BigUint;
@@ -4489,11 +4489,41 @@ pub fn same_address(
             return Ok(Same::Apart);
         }
     }
-    // The arithmetic of `lang.md` 3.1 says how the two may differ: it is
-    // asked of the innermost arguments where they do.
     let _ = failed;
-    let (inner_held, inner_asked) = innermost(ctx, &held_inside, &asked_inside, 0)?;
-    let counterexample = match type_of_value(ctx, &inner_held) {
+    // The doubt is an error only where no other candidate answers, and
+    // most often one does: its counterexample is asked where errors are
+    // built in full.
+    let counterexample = match ctx.errors_in_full() {
+        true => counterexample(ctx, &held_inside, &asked_inside, eq, origin)?,
+        false => {
+            ctx.built_short();
+            None
+        }
+    };
+    let names = ctx.names();
+    Ok(Same::NotKnown(Box::new(Doubt {
+        held: ctx.show(held, &names),
+        asked: ctx.show(asked, &names),
+        counterexample,
+        question: (
+            Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()])),
+            held.clone(),
+        ),
+    })))
+}
+
+/// The counterexample of 3.1 to two addresses being one: asked of the
+/// innermost arguments where they differ, as the arithmetic writes it.
+fn counterexample(
+    ctx: &mut Ctx,
+    held_inside: &Value,
+    asked_inside: &Value,
+    eq: TypeConId,
+    origin: Origin,
+) -> Elab<Option<String>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (inner_held, inner_asked) = innermost(ctx, held_inside, asked_inside, 0)?;
+    Ok(match type_of_value(ctx, &inner_held) {
         Some(inner) => {
             // Two unsigned integers are the same when their numbers are
             // (`lang.md` 2.11).
@@ -4532,17 +4562,7 @@ pub fn same_address(
             }
         }
         None => None,
-    };
-    let names = ctx.names();
-    Ok(Same::NotKnown(Box::new(Doubt {
-        held: ctx.show(held, &names),
-        asked: ctx.show(asked, &names),
-        counterexample,
-        question: (
-            Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()])),
-            held.clone(),
-        ),
-    })))
+    })
 }
 
 /// What an address is inside of, when it is inside static memory: a cell
