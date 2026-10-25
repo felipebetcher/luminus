@@ -175,6 +175,12 @@ After A to F: 208 externs, 156 with a statement.
 
 ## Pieces of work, in order
 
+Done on `externs`, each with `check.sh` and the model green after the
+merge: A, C and G (`externs-memory`), B and D (`externs-atomic`), F
+(`externs-device`). Counts after them: 209 externs, 160 with a
+statement. Open: E.
+
+
 Each piece is one commit series: `lang.md` and `rationale.md` in place,
 the `.lus`, the model's lemma or reading, `compiler/check.sh` green.
 
