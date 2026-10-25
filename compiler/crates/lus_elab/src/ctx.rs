@@ -19,7 +19,7 @@ use lus_core::ids::{LevelId, MetaId, Name, TelescopeId, TermId};
 use lus_core::level::{LevelGraph, LevelMark};
 use lus_core::library::Known;
 use lus_core::meta::{MetaMark, MetaMode};
-use lus_core::quote::{QuoteMode, quote};
+use lus_core::quote::{QuoteMode, quote, quote_onto};
 use lus_core::signature::{GlobalDecl, GlobalKind, SignatureMark};
 use lus_core::store::StoreMark;
 use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
@@ -3659,33 +3659,29 @@ impl<'s> Ctx<'s> {
     }
 
     /// The type of a local under the binders of a metavariable: it is written
-    /// out under the locals, moved onto the new variables, and written again
-    /// under them. It is the one renaming the elaborator does, and it is over
-    /// types of the context; a solution is renamed in `unify/rename.rs`.
+    /// out with each local moved onto its new variable as it is reached. It
+    /// is the one renaming the elaborator does, and it is over types of the
+    /// context; a solution is renamed in `unify/rename.rs`.
     fn rename(&mut self, value: &Value, abstraction: &Abstraction, depth: Lvl) -> Elab<TermId> {
         let here = self.depth;
         // The new variables are numbered from zero, and so are the locals a
         // branch defined. Under those definitions a new variable would read
         // as the local of the same number and take its value, so the type is
-        // written, moved and written again with none in force (`lang.md`
-        // 2.6). Written with them, a local a branch defined would be its
+        // written with none in force (`lang.md` 2.6). Written with them, a local a branch defined would be its
         // definition, which holds in that branch alone, and the type is kept
         // for the binder outside it too.
         let defs = self.cx.swap_defs(SavedDefs::default());
-        let written = quote(&mut self.cx, here, value, QuoteMode::Folded).and_then(|term| {
-            // Each variable goes to the binder of the abstraction that stands
-            // for its local; one of a local the abstraction leaves out has
-            // no index under the new binders.
-            let env = &abstraction.env;
-            lus_core::weaken::rename(&mut self.cx, term, &mut |ix| match env.lookup(ix) {
-                Some(Value::Rigid(lus_core::value::Head::Var(place), spine))
-                    if spine.is_empty() =>
-                {
-                    place.to_index(depth).ok_or(CoreError::BadId)
-                }
-                _ => Err(CoreError::BadId),
-            })
-        });
+        // Each variable goes to the binder of the abstraction that stands
+        // for its local; one of a local the abstraction leaves out has no
+        // index under the new binders.
+        let env = &abstraction.env;
+        let onto = |level: Lvl| match env.lookup(level.to_index(here)?) {
+            Some(Value::Rigid(lus_core::value::Head::Var(place), spine)) if spine.is_empty() => {
+                Some(*place)
+            }
+            _ => None,
+        };
+        let written = quote_onto(&mut self.cx, here, value, QuoteMode::Folded, depth, &onto);
         self.cx.swap_defs(defs);
         Ok(written?)
     }

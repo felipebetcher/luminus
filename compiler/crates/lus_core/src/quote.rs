@@ -40,12 +40,83 @@ pub enum QuoteMode {
 
 /// The term of a value, in a context of `depth` binders.
 pub fn quote(cx: &mut Cx, depth: Lvl, value: &Value, mode: QuoteMode) -> Result<TermId, CoreError> {
-    quote_at(cx, depth, value, mode, 0)
+    quote_in(cx, Here, depth, value, mode, 0)
 }
 
 /// The same, counting from a depth a caller already reached.
 pub fn quote_at(
     cx: &mut Cx,
+    depth: Lvl,
+    value: &Value,
+    mode: QuoteMode,
+    rec: u32,
+) -> Result<TermId, CoreError> {
+    quote_in(cx, Here, depth, value, mode, rec)
+}
+
+/// The term of a value of a context of `depth` binders, written under `to`
+/// other binders: `onto` gives the level among them of each variable of the
+/// context, or `None` for one that has none there. Writing the term where
+/// it stands and then moving it walks it twice, and writes again every
+/// node a variable is under.
+pub fn quote_onto(
+    cx: &mut Cx,
+    depth: Lvl,
+    value: &Value,
+    mode: QuoteMode,
+    to: Lvl,
+    onto: &dyn Fn(Lvl) -> Option<Lvl>,
+) -> Result<TermId, CoreError> {
+    let vars = Onto {
+        from: depth,
+        to,
+        onto,
+    };
+    quote_in(cx, vars, depth, value, mode, 0)
+}
+
+/// How a variable of the value is written.
+trait Vars: Copy {
+    /// The index of the variable at `level` under `depth` binders, which
+    /// are those of the context and those the term opened since.
+    fn index(self, level: Lvl, depth: Lvl) -> Option<Ix>;
+}
+
+/// Every variable is one of the context the term stands in.
+#[derive(Clone, Copy)]
+struct Here;
+
+impl Vars for Here {
+    fn index(self, level: Lvl, depth: Lvl) -> Option<Ix> {
+        level.to_index(depth)
+    }
+}
+
+/// The variables of a context of `from` binders move onto `to` others; one
+/// that a binder of the term opened stays.
+#[derive(Clone, Copy)]
+struct Onto<'a> {
+    from: Lvl,
+    to: Lvl,
+    onto: &'a dyn Fn(Lvl) -> Option<Lvl>,
+}
+
+impl Vars for Onto<'_> {
+    fn index(self, level: Lvl, depth: Lvl) -> Option<Ix> {
+        if level.0 >= self.from.0 {
+            return level.to_index(depth);
+        }
+        let inside = depth.0.checked_sub(self.from.0)?;
+        let Ix(outer) = (self.onto)(level)?.to_index(self.to)?;
+        outer.checked_add(inside).map(Ix)
+    }
+}
+
+/// The term of a value under `depth` binders, its variables written as
+/// `vars` says.
+fn quote_in<V: Vars>(
+    cx: &mut Cx,
+    vars: V,
     depth: Lvl,
     value: &Value,
     mode: QuoteMode,
@@ -66,18 +137,20 @@ pub fn quote_at(
         Value::Rigid(head, spine) => {
             let base = match head {
                 Head::Var(level) => {
-                    let ix = level.to_index(depth).ok_or(CoreError::BadId)?;
+                    let ix = vars.index(*level, depth).ok_or(CoreError::BadId)?;
                     add(cx, Term::Var(ix))
                 }
                 Head::Global(id) => add(cx, Term::Global(*id)),
-                Head::Fix(id, env) => quote_fix(cx, depth, *id, &env.clone(), mode, next)?,
+                Head::Fix(id, env) => quote_fix(cx, vars, depth, *id, &env.clone(), mode, next)?,
                 // Its goal is closed, so the term it came from stands here as
                 // it stood there and nothing is built again.
                 Head::Decided(id) => add(cx, Term::Decided(*id)),
-                Head::Bound(id, env) => quote_bound(cx, depth, *id, &env.clone(), mode, next)?,
-                Head::Form(form) => quote_form(cx, depth, form, mode, next)?,
+                Head::Bound(id, env) => {
+                    quote_bound(cx, vars, depth, *id, &env.clone(), mode, next)?
+                }
+                Head::Form(form) => quote_form(cx, vars, depth, form, mode, next)?,
             };
-            quote_spine(cx, depth, base, spine, mode, next)
+            quote_spine(cx, vars, depth, base, spine, mode, next)
         }
         // A solved meta is written as its solution in either mode: `?n` is not
         // a term anything downstream can read, and the elaborator replaces
@@ -85,61 +158,63 @@ pub fn quote_at(
         Value::Flex(meta, spine) => match cx.metas().lookup(*meta).cloned() {
             Some(solution) => {
                 let value = apply_spine(cx, solution, spine.clone(), rec)?;
-                quote_at(cx, depth, &value, mode, next)
+                quote_in(cx, vars, depth, &value, mode, next)
             }
             None => {
                 let base = add(cx, Term::Meta(*meta));
-                quote_spine(cx, depth, base, spine, mode, next)
+                quote_spine(cx, vars, depth, base, spine, mode, next)
             }
         },
         // A binding is quoted as what it stands for: no term names it.
         Value::Unfold(UnfoldHead::Local(_), _, _) => {
             let value = crate::eval::see_through_local(cx, value.clone(), rec)?;
-            quote_at(cx, depth, &value, mode, next)
+            quote_in(cx, vars, depth, &value, mode, next)
         }
         // `Unfolded` reaches this only for a local function that is waiting
         // for its arguments, which `force` leaves as it is.
         Value::Unfold(head, spine, _) => {
             let base = match head {
                 UnfoldHead::Global(id) => add(cx, Term::Global(*id)),
-                UnfoldHead::Fix(id, env) => quote_fix(cx, depth, *id, &env.clone(), mode, next)?,
+                UnfoldHead::Fix(id, env) => {
+                    quote_fix(cx, vars, depth, *id, &env.clone(), mode, next)?
+                }
                 UnfoldHead::Local(_) => return Err(CoreError::Malformed),
             };
-            quote_spine(cx, depth, base, spine, mode, next)
+            quote_spine(cx, vars, depth, base, spine, mode, next)
         }
         Value::Sort(level, class) => Ok(add(cx, Term::Sort(*level, *class))),
         Value::Pi(closure, class) => {
-            let (telescope, fresh, level) = quote_telescope(cx, depth, closure, mode, next)?;
+            let (telescope, fresh, level) = quote_telescope(cx, vars, depth, closure, mode, next)?;
             let body = close_body(cx, closure, &fresh, rec)?;
-            let body = quote_at(cx, level, &body, mode, next)?;
+            let body = quote_in(cx, vars, level, &body, mode, next)?;
             Ok(add(cx, Term::Pi(telescope, body, *class)))
         }
         Value::Lam(closure) => {
-            let (telescope, fresh, level) = quote_telescope(cx, depth, closure, mode, next)?;
+            let (telescope, fresh, level) = quote_telescope(cx, vars, depth, closure, mode, next)?;
             let body = close_body(cx, closure, &fresh, rec)?;
-            let body = quote_at(cx, level, &body, mode, next)?;
+            let body = quote_in(cx, vars, level, &body, mode, next)?;
             Ok(add(cx, Term::Lam(telescope, body)))
         }
         // A tuple type is its telescope: its closure has no body of its own.
         Value::TupleTy(closure, class) => {
-            let (telescope, _, _) = quote_telescope(cx, depth, closure, mode, next)?;
+            let (telescope, _, _) = quote_telescope(cx, vars, depth, closure, mode, next)?;
             Ok(add(cx, Term::TupleTy(telescope, *class)))
         }
         Value::Tuple(ty, fields) => {
             // Every core term has a type that can be read off it,
             // so a tuple keeps the type it was written with.
             let ty = ty.get(cx, rec)?;
-            let ty = quote_at(cx, depth, &ty, mode, next)?;
-            let range = quote_terms(cx, depth, fields, mode, next)?;
+            let ty = quote_in(cx, vars, depth, &ty, mode, next)?;
+            let range = quote_terms(cx, vars, depth, fields, mode, next)?;
             Ok(add(cx, Term::Tuple(ty, range)))
         }
         Value::TypeCon(id, args) => {
             let base = add(cx, Term::TypeCon(*id));
-            quote_call(cx, depth, base, args, mode, next)
+            quote_call(cx, vars, depth, base, args, mode, next)
         }
         Value::Ctor(id, args) => {
             let base = add(cx, Term::Ctor(*id));
-            quote_call(cx, depth, base, args, mode, next)
+            quote_call(cx, vars, depth, base, args, mode, next)
         }
         Value::Nat(number) => {
             let id = cx.store_mut().add_nat(number.clone());
@@ -148,51 +223,52 @@ pub fn quote_at(
         Value::Integer(ty, bits) => Ok(add(cx, Term::Integer(*ty, *bits))),
         Value::Str(id) => Ok(add(cx, Term::Str(*id))),
         Value::Array(parts) => {
-            let elem = quote_at(cx, depth, &parts.0, mode, next)?;
-            let len = quote_at(cx, depth, &parts.1, mode, next)?;
+            let elem = quote_in(cx, vars, depth, &parts.0, mode, next)?;
+            let len = quote_in(cx, vars, depth, &parts.1, mode, next)?;
             Ok(add(cx, Term::Array(elem, len)))
         }
     }
 }
 
 /// A built-in form of memory written back, part by part.
-fn quote_form(
+fn quote_form<V: Vars>(
     cx: &mut Cx,
+    vars: V,
     depth: Lvl,
     form: &FormValue,
     mode: QuoteMode,
     rec: u32,
 ) -> Result<TermId, CoreError> {
     let form = match form {
-        FormValue::Cell(ty) => Form::Cell(quote_at(cx, depth, ty, mode, rec)?),
-        FormValue::Frame(at) => Form::Frame(quote_at(cx, depth, at, mode, rec)?),
+        FormValue::Cell(ty) => Form::Cell(quote_in(cx, vars, depth, ty, mode, rec)?),
+        FormValue::Frame(at) => Form::Frame(quote_in(cx, vars, depth, at, mode, rec)?),
         FormValue::End(frame, access) => Form::End(
-            quote_at(cx, depth, frame, mode, rec)?,
-            quote_at(cx, depth, access, mode, rec)?,
+            quote_in(cx, vars, depth, frame, mode, rec)?,
+            quote_in(cx, vars, depth, access, mode, rec)?,
         ),
         FormValue::Field(at, field, name) => {
-            Form::Field(quote_at(cx, depth, at, mode, rec)?, *field, *name)
+            Form::Field(quote_in(cx, vars, depth, at, mode, rec)?, *field, *name)
         }
-        FormValue::Cut(access) => Form::Cut(quote_at(cx, depth, access, mode, rec)?),
+        FormValue::Cut(access) => Form::Cut(quote_in(cx, vars, depth, access, mode, rec)?),
         FormValue::Mend(content, parts) => {
-            let content = quote_at(cx, depth, content, mode, rec)?;
-            Form::Mend(content, quote_terms(cx, depth, parts, mode, rec)?)
+            let content = quote_in(cx, vars, depth, content, mode, rec)?;
+            Form::Mend(content, quote_terms(cx, vars, depth, parts, mode, rec)?)
         }
         FormValue::Bytes(id) => Form::Bytes(*id),
         FormValue::Frozen(id) => Form::Frozen(*id),
         FormValue::ConstantRef(id) => Form::ConstantRef(*id),
         FormValue::ConstantFrozen(id) => Form::ConstantFrozen(*id),
         FormValue::ValueRef(ty, value) => Form::ValueRef(
-            quote_at(cx, depth, ty, mode, rec)?,
-            quote_constant(cx, depth, ty, value, mode, rec)?,
+            quote_in(cx, vars, depth, ty, mode, rec)?,
+            constant_in(cx, vars, depth, ty, value, mode, rec)?,
         ),
         FormValue::ValueFrozen(ty, value) => Form::ValueFrozen(
-            quote_at(cx, depth, ty, mode, rec)?,
-            quote_constant(cx, depth, ty, value, mode, rec)?,
+            quote_in(cx, vars, depth, ty, mode, rec)?,
+            constant_in(cx, vars, depth, ty, value, mode, rec)?,
         ),
         FormValue::Sized(list, proof) => Form::Sized(
-            quote_at(cx, depth, list, mode, rec)?,
-            quote_at(cx, depth, proof, mode, rec)?,
+            quote_in(cx, vars, depth, list, mode, rec)?,
+            quote_in(cx, vars, depth, proof, mode, rec)?,
         ),
     };
     let id = cx.store_mut().add_form(form);
@@ -213,13 +289,26 @@ pub fn quote_constant(
     mode: QuoteMode,
     rec: u32,
 ) -> Result<TermId, CoreError> {
+    constant_in(cx, Here, depth, ty, value, mode, rec)
+}
+
+/// The same, its variables written as `vars` says.
+fn constant_in<V: Vars>(
+    cx: &mut Cx,
+    vars: V,
+    depth: Lvl,
+    ty: &Value,
+    value: &Value,
+    mode: QuoteMode,
+    rec: u32,
+) -> Result<TermId, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let next = rec.saturating_add(1);
     let parts = match force_at(cx, ty.clone(), next)? {
         Value::Array(parts) => parts,
-        other => return quote_fields(cx, depth, &other, value, mode, next),
+        other => return quote_fields(cx, vars, depth, &other, value, mode, next),
     };
     let elem = parts.0.clone();
     let builtins = *cx.signature().builtins();
@@ -228,9 +317,9 @@ pub fn quote_constant(
     if let Some((id, [_, count, item])) = seen.call()
         && builtins.global(Known::PreludeReplicate) == Some(id)
     {
-        let elem_term = quote_at(cx, depth, &elem, mode, next)?;
-        let item = quote_constant(cx, depth, &elem, item, mode, next)?;
-        let count = quote_at(cx, depth, count, mode, next)?;
+        let elem_term = quote_in(cx, vars, depth, &elem, mode, next)?;
+        let item = constant_in(cx, vars, depth, &elem, item, mode, next)?;
+        let count = quote_in(cx, vars, depth, count, mode, next)?;
         return Ok(add(cx, Term::Repeat(elem_term, item, count)));
     }
     let mut items = Vec::new();
@@ -244,19 +333,19 @@ pub fn quote_constant(
             }
             Value::Ctor(id, args) if builtins.ctor(Known::PreludeListCtorCons) == Some(*id) => {
                 let [_, head, tail] = args.as_ref() else {
-                    return quote_at(cx, depth, value, mode, rec);
+                    return quote_in(cx, vars, depth, value, mode, rec);
                 };
                 items.push(head.clone());
                 rest = force_at(cx, tail.clone(), next)?;
             }
-            _ => return quote_at(cx, depth, value, mode, rec),
+            _ => return quote_in(cx, vars, depth, value, mode, rec),
         }
     }
     let mut terms = Vec::with_capacity(items.len());
     for item in &items {
-        terms.push(quote_constant(cx, depth, &elem, item, mode, next)?);
+        terms.push(constant_in(cx, vars, depth, &elem, item, mode, next)?);
     }
-    let elem_term = quote_at(cx, depth, &elem, mode, next)?;
+    let elem_term = quote_in(cx, vars, depth, &elem, mode, next)?;
     let range = cx.store_mut().add_terms(&terms);
     Ok(add(cx, Term::List(elem_term, range)))
 }
@@ -264,8 +353,9 @@ pub fn quote_constant(
 /// [`quote_constant`] of a constructor or a tuple written out, each field at
 /// its type. Any other value is quoted as it is: the name of a constant
 /// stays its name, which is no value written out.
-fn quote_fields(
+fn quote_fields<V: Vars>(
     cx: &mut Cx,
+    vars: V,
     depth: Lvl,
     ty: &Value,
     value: &Value,
@@ -284,13 +374,14 @@ fn quote_fields(
                 .ok_or(CoreError::BadId)?
                 .to_vec();
             let (Some(at_params), Some(written)) = (given.get(..params), args.get(params..)) else {
-                return quote_at(cx, depth, value, mode, rec);
+                return quote_in(cx, vars, depth, value, mode, rec);
             };
             if written.len() != fields.len() || args.len() < params {
-                return quote_at(cx, depth, value, mode, rec);
+                return quote_in(cx, vars, depth, value, mode, rec);
             }
             let mut terms = quote_list(
                 cx,
+                vars,
                 depth,
                 args.get(..params).unwrap_or_default(),
                 mode,
@@ -299,7 +390,7 @@ fn quote_fields(
             let mut env = Env::empty().extend(at_params.iter().cloned());
             for (binder, field) in fields.iter().zip(written) {
                 let field_ty = eval_at(cx, &env, binder.ty, next)?;
-                terms.push(quote_constant(cx, depth, &field_ty, field, mode, next)?);
+                terms.push(constant_in(cx, vars, depth, &field_ty, field, mode, next)?);
                 env = env.push(field.clone());
             }
             let base = add(cx, Term::Ctor(ctor));
@@ -312,15 +403,15 @@ fn quote_fields(
         (Value::TupleTy(closure, _), Value::Tuple(written_ty, fields)) => {
             let opened = open_telescope(cx, closure, &fields, next)?;
             let tuple_ty = written_ty.get(cx, next)?;
-            let tuple_ty = quote_at(cx, depth, &tuple_ty, mode, next)?;
+            let tuple_ty = quote_in(cx, vars, depth, &tuple_ty, mode, next)?;
             let mut terms = Vec::with_capacity(fields.len());
             for (binder, field) in opened.iter().zip(fields.iter()) {
-                terms.push(quote_constant(cx, depth, &binder.ty, field, mode, next)?);
+                terms.push(constant_in(cx, vars, depth, &binder.ty, field, mode, next)?);
             }
             let range = cx.store_mut().add_terms(&terms);
             Ok(add(cx, Term::Tuple(tuple_ty, range)))
         }
-        _ => quote_at(cx, depth, value, mode, rec),
+        _ => quote_in(cx, vars, depth, value, mode, rec),
     }
 }
 
@@ -329,8 +420,9 @@ fn add(cx: &mut Cx, term: Term) -> TermId {
 }
 
 /// Every value of a list, in order.
-fn quote_list(
+fn quote_list<V: Vars>(
     cx: &mut Cx,
+    vars: V,
     depth: Lvl,
     values: &[Value],
     mode: QuoteMode,
@@ -338,15 +430,16 @@ fn quote_list(
 ) -> Result<Vec<TermId>, CoreError> {
     let mut terms = Vec::with_capacity(values.len());
     for value in values {
-        terms.push(quote_at(cx, depth, value, mode, rec)?);
+        terms.push(quote_in(cx, vars, depth, value, mode, rec)?);
     }
     Ok(terms)
 }
 
 /// Every value of a list, in order, added to the store as one list. A short
 /// list is quoted on the stack, with no vector of its own.
-fn quote_terms(
+fn quote_terms<V: Vars>(
     cx: &mut Cx,
+    vars: V,
     depth: Lvl,
     values: &[Value],
     mode: QuoteMode,
@@ -354,18 +447,19 @@ fn quote_terms(
 ) -> Result<Range<TermId>, CoreError> {
     let mut few = [TermId::new(0); 8];
     let Some(terms) = few.get_mut(..values.len()) else {
-        let terms = quote_list(cx, depth, values, mode, rec)?;
+        let terms = quote_list(cx, vars, depth, values, mode, rec)?;
         return Ok(cx.store_mut().add_terms(&terms));
     };
     for (term, value) in terms.iter_mut().zip(values) {
-        *term = quote_at(cx, depth, value, mode, rec)?;
+        *term = quote_in(cx, vars, depth, value, mode, rec)?;
     }
     Ok(cx.store_mut().add_terms(terms))
 }
 
 /// A head applied to what it holds, or the head alone when it holds nothing.
-fn quote_call(
+fn quote_call<V: Vars>(
     cx: &mut Cx,
+    vars: V,
     depth: Lvl,
     base: TermId,
     args: &[Value],
@@ -375,13 +469,14 @@ fn quote_call(
     if args.is_empty() {
         return Ok(base);
     }
-    let range = quote_terms(cx, depth, args, mode, rec)?;
+    let range = quote_terms(cx, vars, depth, args, mode, rec)?;
     Ok(add(cx, Term::App(base, range)))
 }
 
 /// Every elimination that waits on a stuck value, the first one first.
-fn quote_spine(
+fn quote_spine<V: Vars>(
     cx: &mut Cx,
+    vars: V,
     depth: Lvl,
     base: TermId,
     spine: &Spine,
@@ -392,11 +487,11 @@ fn quote_spine(
     for elim in spine {
         current = match elim {
             Elim::App(args) => {
-                let range = quote_terms(cx, depth, args, mode, rec)?;
+                let range = quote_terms(cx, vars, depth, args, mode, rec)?;
                 add(cx, Term::App(current, range))
             }
             Elim::Proj(field, name) => add(cx, Term::Proj(current, *field, *name)),
-            Elim::Match(id, env) => quote_match(cx, depth, current, *id, env, mode, rec)?,
+            Elim::Match(id, env) => quote_match(cx, vars, depth, current, *id, env, mode, rec)?,
         };
     }
     Ok(current)
@@ -405,8 +500,9 @@ fn quote_spine(
 /// The binders of a closure's telescope over fresh variables, each type under
 /// the ones before it. It gives the new telescope, the fresh variable of each
 /// binder, and the depth under all of them.
-fn quote_telescope(
+fn quote_telescope<V: Vars>(
     cx: &mut Cx,
+    vars: V,
     depth: Lvl,
     closure: &Closure,
     mode: QuoteMode,
@@ -420,9 +516,9 @@ fn quote_telescope(
     let mut out = Vec::with_capacity(open.len());
     let mut level = depth;
     for binder in open {
-        let ty = quote_at(cx, level, &binder.ty, mode, rec)?;
+        let ty = quote_in(cx, vars, level, &binder.ty, mode, rec)?;
         let default = match &binder.default {
-            Some(default) => Some(quote_at(cx, level, default, mode, rec)?),
+            Some(default) => Some(quote_in(cx, vars, level, default, mode, rec)?),
             None => None,
         };
         out.push(Binder {
@@ -448,8 +544,9 @@ fn quote_telescope(
 /// with its name as its body, `{ name = call; name }`. It is a binding of
 /// its own, so a term read back names a value of its own too, and never the
 /// one it was written from.
-fn quote_bound(
+fn quote_bound<V: Vars>(
     cx: &mut Cx,
+    vars: V,
     depth: Lvl,
     id: LetId,
     made_in: &Env,
@@ -462,9 +559,9 @@ fn quote_bound(
     let next = rec.saturating_add(1);
     let data = cx.store().let_data(id).ok_or(CoreError::BadId)?;
     let ty = eval_at(cx, made_in, data.ty, next)?;
-    let ty = quote_at(cx, depth, &ty, mode, next)?;
+    let ty = quote_in(cx, vars, depth, &ty, mode, next)?;
     let value = eval_at(cx, made_in, data.value, next)?;
-    let value = quote_at(cx, depth, &value, mode, next)?;
+    let value = quote_in(cx, vars, depth, &value, mode, next)?;
     let body = add(cx, Term::Var(Ix(0)));
     let made = cx.store_mut().add_let(LetData {
         ty,
@@ -475,8 +572,9 @@ fn quote_bound(
     Ok(add(cx, Term::Let(made)))
 }
 
-fn quote_fix(
+fn quote_fix<V: Vars>(
     cx: &mut Cx,
+    vars: V,
     depth: Lvl,
     id: FixId,
     made_in: &Env,
@@ -493,7 +591,7 @@ fn quote_fix(
         telescope: data.telescope,
         body: data.body,
     };
-    let (telescope, fresh, level) = quote_telescope(cx, depth, &closure, mode, next)?;
+    let (telescope, fresh, level) = quote_telescope(cx, vars, depth, &closure, mode, next)?;
     let result = close_body(
         cx,
         &Closure {
@@ -503,12 +601,12 @@ fn quote_fix(
         &fresh,
         rec,
     )?;
-    let result = quote_at(cx, level, &result, mode, next)?;
+    let result = quote_in(cx, vars, level, &result, mode, next)?;
     // The body sees the function itself, innermost.
     let mut under = fresh;
     under.push(Value::var(level));
     let body = close_body(cx, &closure, &under, rec)?;
-    let body = quote_at(cx, Lvl(level.0.saturating_add(1)), &body, mode, next)?;
+    let body = quote_in(cx, vars, Lvl(level.0.saturating_add(1)), &body, mode, next)?;
     let made = cx.store_mut().add_fix(FixData {
         name: data.name,
         kind: data.kind,
@@ -522,8 +620,10 @@ fn quote_fix(
 
 /// A `match` that is stuck on `scrutinee`, built again: the motive under one
 /// binder, each branch under the fields it binds, the catch-all under none.
-fn quote_match(
+#[allow(clippy::too_many_arguments)]
+fn quote_match<V: Vars>(
     cx: &mut Cx,
+    vars: V,
     depth: Lvl,
     scrutinee: TermId,
     id: MatchId,
@@ -538,7 +638,14 @@ fn quote_match(
     let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
     let under_one = made_in.push(Value::var(depth));
     let motive = eval_at(cx, &under_one, data.motive, rec)?;
-    let motive = quote_at(cx, Lvl(depth.0.saturating_add(1)), &motive, mode, next)?;
+    let motive = quote_in(
+        cx,
+        vars,
+        Lvl(depth.0.saturating_add(1)),
+        &motive,
+        mode,
+        next,
+    )?;
     let branches: Vec<BranchData> = cx.store().branches(data.branches).to_vec();
     let mut out = Vec::with_capacity(branches.len());
     for branch in branches {
@@ -556,10 +663,10 @@ fn quote_match(
             telescope: branch.hypotheses,
             body: branch.body,
         };
-        let (hypotheses, fresh, level) = quote_telescope(cx, level, &hypotheses, mode, next)?;
+        let (hypotheses, fresh, level) = quote_telescope(cx, vars, level, &hypotheses, mode, next)?;
         let env = env.extend(fresh);
         let body = eval_at(cx, &env, branch.body, rec)?;
-        let body = quote_at(cx, level, &body, mode, next)?;
+        let body = quote_in(cx, vars, level, &body, mode, next)?;
         out.push(BranchData {
             ctor: branch.ctor,
             // The names point into this same store, so they are kept as they
@@ -573,7 +680,7 @@ fn quote_match(
     let default = match data.default {
         Some(body) => {
             let value = eval_at(cx, made_in, body, rec)?;
-            Some(quote_at(cx, depth, &value, mode, next)?)
+            Some(quote_in(cx, vars, depth, &value, mode, next)?)
         }
         None => None,
     };
@@ -600,6 +707,27 @@ mod tests {
         let value = Value::var(Lvl(3));
         assert_eq!(
             quote(&mut cx, Lvl(0), &value, QuoteMode::Folded).err(),
+            Some(CoreError::BadId)
+        );
+    }
+
+    #[test]
+    fn a_variable_of_the_context_is_written_at_its_new_binder() {
+        let mut cx = Cx::default();
+        let value = Value::var(Lvl(2));
+        let onto = |level: Lvl| (level == Lvl(2)).then_some(Lvl(0));
+        let term = quote_onto(&mut cx, Lvl(3), &value, QuoteMode::Folded, Lvl(2), &onto);
+        let term = term.ok().and_then(|term| cx.store().term(term));
+        assert_eq!(term, Some(Term::Var(Ix(1))));
+    }
+
+    #[test]
+    fn a_variable_with_no_new_binder_is_an_error() {
+        let mut cx = Cx::default();
+        let value = Value::var(Lvl(1));
+        let onto = |level: Lvl| (level == Lvl(2)).then_some(Lvl(0));
+        assert_eq!(
+            quote_onto(&mut cx, Lvl(3), &value, QuoteMode::Folded, Lvl(2), &onto).err(),
             Some(CoreError::BadId)
         );
     }
