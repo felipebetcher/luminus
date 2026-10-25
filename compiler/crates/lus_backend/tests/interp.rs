@@ -3,15 +3,15 @@
 //! does, and each way a run goes wrong is an error of its own kind. A strict
 //! run checks the facts a proof gave, and one function may be run on its own.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+mod rir_lib;
 
 use lus_backend::layout::Target;
 use lus_backend::rir::interp::{
     InterpError, MOST_FRAMES, Outcome, Steps, Strict, Value, run, run_function, run_with,
 };
-use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::{FuncId, Program};
+use lus_testkit::rir;
+use lus_testkit::{read_bytes, read_text};
 
 /// The programs that call C code of their own, in a `NAME.c` beside them. The
 /// interpreter has none of that code, so each stops at the first symbol it does
@@ -32,49 +32,9 @@ const NEED_C: &[&str] = &[
 /// with zeros, as the C file does, so these run here.
 const C_DATA_ONLY: &[&str] = &["declared", "static_addresses"];
 
-/// The folder of the test programs.
-fn programs() -> PathBuf {
-    lus_testkit::repo_root().join("compiler/tests/rir")
-}
-
-/// Every `NAME.rir` of the folder, sorted by name.
-fn every_program() -> Vec<PathBuf> {
-    let dir = programs();
-    let listing = match fs::read_dir(&dir) {
-        Ok(listing) => listing,
-        Err(error) => panic!("cannot read {}: {error}", dir.display()),
-    };
-    let mut found: Vec<PathBuf> = listing
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|found| found == "rir"))
-        .collect();
-    found.sort();
-    found
-}
-
-fn name_of(path: &Path) -> String {
-    path.file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
-fn read_bytes(path: &Path) -> Vec<u8> {
-    match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) => panic!("cannot read {}: {error}", path.display()),
-    }
-}
-
 /// Reads a program in the text form, or the test fails.
 fn program(text: &str) -> Program {
-    match parse_program(text) {
-        Ok(program) => program,
-        Err(errors) => {
-            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
-            panic!("the program does not read:\n{}", lines.join("\n"));
-        }
-    }
+    rir_lib::read("the program", text)
 }
 
 /// What a `NAME.expected` file holds: everything the program printed, then a
@@ -114,12 +74,9 @@ fn failure_within(text: &str, limit: Steps) -> InterpError {
 #[test]
 fn every_program_gives_its_expected_transcript() {
     let mut ran = 0;
-    for path in every_program() {
-        let name = name_of(&path);
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) => panic!("cannot read {}: {error}", path.display()),
-        };
+    for path in rir::programs() {
+        let name = rir::name_of(&path);
+        let text = read_text(&path);
         let program = program(&text);
         let has_c = path.with_extension("c").is_file();
         let needs_c = has_c && !C_DATA_ONLY.contains(&name.as_str());
@@ -162,11 +119,7 @@ fn every_program_gives_its_expected_transcript() {
 
 #[test]
 fn a_run_is_the_same_every_time() {
-    let path = programs().join("variant_memory.rir");
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) => panic!("cannot read {}: {error}", path.display()),
-    };
+    let text = rir::text_of("variant_memory");
     assert_eq!(outcome(&text), outcome(&text));
 }
 
@@ -1007,18 +960,15 @@ fn function_id(program: &Program, name: &str) -> FuncId {
 #[test]
 fn every_program_runs_the_same_with_its_facts_checked() {
     let mut ran = 0;
-    for path in every_program() {
+    for path in rir::programs() {
         if path.with_extension("c").is_file() {
             continue;
         }
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) => panic!("cannot read {}: {error}", path.display()),
-        };
+        let text = read_text(&path);
         let program = program(&text);
         let trusted = run(&program, Target::Arm64Apple, Steps::DEFAULT);
         let checked = run_with(&program, Target::Arm64Apple, Steps::DEFAULT, Strict::Yes);
-        assert_eq!(checked, trusted, "`{}`", name_of(&path));
+        assert_eq!(checked, trusted, "`{}`", rir::name_of(&path));
         ran += 1;
     }
     assert_eq!(ran, 28);
@@ -1174,11 +1124,7 @@ b1():
 
 #[test]
 fn run_function_gives_what_add_base_of_closure_returns() {
-    let path = programs().join("closure.rir");
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) => panic!("cannot read {}: {error}", path.display()),
-    };
+    let text = rir::text_of("closure");
     let program = program(&text);
     let add_base = function_id(&program, "add_base");
     // The capture 10 first, then the argument 5, as `start` passes them.
@@ -1202,8 +1148,7 @@ fn run_function_gives_what_add_base_of_closure_returns() {
 
 #[test]
 fn run_function_refuses_values_its_parameters_do_not_take() {
-    let path = programs().join("closure.rir");
-    let text = fs::read_to_string(&path).unwrap_or_default();
+    let text = rir::text_of("closure");
     let program = program(&text);
     let add_base = function_id(&program, "add_base");
     for args in [

@@ -14,6 +14,8 @@
 //!
 //! `clang` is never skipped: a machine without one fails these tests.
 
+mod rir_lib;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -24,7 +26,6 @@ use lus_backend::abi::{AbiError, Pass, classify, crossing};
 use lus_backend::layout::{Layouts, Target};
 use lus_backend::llvm::ty::symbol_declaration;
 use lus_backend::llvm::{EmitError, EmitOptions, emit};
-use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{
     CArg, CType, Lay, LayoutId, MOST_LEAVES, Program, StructDef, Symbol, SymbolId, Ty, ValueId,
@@ -1366,13 +1367,7 @@ fn rir_program() -> Program {
     for case in CASES {
         let _ = writeln!(text, "{}", case.symbol);
     }
-    match parse_program(&text) {
-        Ok(program) => program,
-        Err(errors) => {
-            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
-            panic!("the prototypes do not read:\n{}", lines.join("\n"));
-        }
-    }
+    rir_lib::read("the prototypes", &text)
 }
 
 /// The layouts of a program on one target, or the test fails.
@@ -1542,25 +1537,9 @@ fn snapshots() -> PathBuf {
     lus_testkit::repo_root().join("compiler/crates/lus_backend/tests/snapshots/abi")
 }
 
-/// The text of a program of `compiler/tests/rir/`.
-fn test_program(name: &str) -> String {
-    let path = lus_testkit::repo_root().join(format!("compiler/tests/rir/{name}.rir"));
-    match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) => panic!("cannot read {}: {error}", path.display()),
-    }
-}
-
 /// The LLVM IR of a program of that folder, for one target.
 fn program_ir(name: &str, target: Target) -> String {
-    let text = test_program(name);
-    let program = match parse_program(&text) {
-        Ok(program) => program,
-        Err(errors) => {
-            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
-            panic!("{name} does not read:\n{}", lines.join("\n"));
-        }
-    };
+    let program = rir_lib::read(name, &lus_testkit::rir::text_of(name));
     match emit(&program, target, EmitOptions { facts: true }) {
         Ok(found) => found,
         Err(error) => panic!("{name} has no LLVM IR for {}: {error}", target.triple()),

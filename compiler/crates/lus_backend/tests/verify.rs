@@ -138,22 +138,11 @@ fn every_snapshot_of_the_text_form_verifies() {
 
 #[test]
 fn every_program_of_the_suite_verifies() {
-    let directory = lus_testkit::repo_root().join("compiler/tests/rir");
-    let listing = std::fs::read_dir(&directory).expect("the programs are there");
-    let mut names: Vec<String> = Vec::new();
-    for entry in listing {
-        let entry = entry.expect("the entry reads");
-        if let Some(name) = entry.file_name().to_str()
-            && name.ends_with(".rir")
-        {
-            names.push(name.to_string());
-        }
-    }
-    names.sort();
-    assert!(names.len() >= 10, "{names:?}");
-    for name in names {
-        let text = std::fs::read_to_string(directory.join(&name)).expect("the program reads");
-        let found = errors(&text);
+    let paths = lus_testkit::rir::programs();
+    assert!(paths.len() >= 10, "{paths:?}");
+    for path in paths {
+        let name = lus_testkit::rir::name_of(&path);
+        let found = errors(&lus_testkit::read_text(&path));
         assert!(found.is_empty(), "{name}:\n{}", shown(&found));
     }
 }

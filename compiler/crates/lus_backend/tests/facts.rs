@@ -9,6 +9,8 @@
 //! `unreachable` that `llvm.trap` does not precede. Every program of
 //! `compiler/tests/rir/` goes through it.
 
+mod rir_lib;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,67 +18,21 @@ use std::process::Command;
 
 use lus_backend::layout::Target;
 use lus_backend::llvm::{EmitError, EmitOptions, emit};
-use lus_backend::rir::parse::parse_program;
-use lus_backend::rir::verify::verify;
 use lus_backend::rir::{
     Block, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Op, ParamFacts, Program, Ty,
     ValueId, VariantDef, VariantId,
 };
+use lus_testkit::rir;
+use rir_lib::checked;
 
 /// Where the snapshots of this module live.
 fn snapshots() -> PathBuf {
     lus_testkit::repo_root().join("compiler/crates/lus_backend/tests/snapshots/facts")
 }
 
-/// The folder of the test programs.
-fn programs() -> PathBuf {
-    lus_testkit::repo_root().join("compiler/tests/rir")
-}
-
-/// The text of a file, or the test fails.
-fn read_text(path: &Path) -> String {
-    match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) => panic!("cannot read {}: {error}", path.display()),
-    }
-}
-
-/// Every `NAME.rir` of the folder of test programs, sorted by name.
-fn every_program() -> Vec<PathBuf> {
-    let dir = programs();
-    let listing = match fs::read_dir(&dir) {
-        Ok(listing) => listing,
-        Err(error) => panic!("cannot read {}: {error}", dir.display()),
-    };
-    let mut found: Vec<PathBuf> = listing
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|found| found == "rir"))
-        .collect();
-    found.sort();
-    found
-}
-
-/// Reads a program and checks that the verifier takes it: the emitter is only
-/// promised a program the verifier accepted.
-fn read(name: &str, text: &str) -> Program {
-    let program = match parse_program(text) {
-        Ok(program) => program,
-        Err(errors) => {
-            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
-            panic!("{name} does not read:\n{}", lines.join("\n"));
-        }
-    };
-    if let Err(found) = verify(&program) {
-        let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
-        panic!("{name} does not verify:\n{}", lines.join("\n"));
-    }
-    program
-}
-
 /// The LLVM IR of a program, or the test fails with what stopped the emitter.
 fn ir(name: &str, text: &str, target: Target, facts: bool) -> String {
-    let program = read(name, text);
+    let program = checked(name, text);
     match emit(&program, target, EmitOptions { facts }) {
         Ok(found) => found,
         Err(error) => panic!("{name} has no LLVM IR: {error}"),
@@ -261,13 +217,9 @@ fn no_attributes_takes_every_fact_of_every_program_away() {
     // This is the definition of `--no-attributes`: the whole folder of test
     // programs, emitted with the facts off, for both targets.
     let mut seen = 0;
-    for path in every_program() {
-        let name = path
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let text = read_text(&path);
-        let program = read(&name, &text);
+    for path in rir::programs() {
+        let name = rir::name_of(&path);
+        let program = checked(&name, &lus_testkit::read_text(&path));
         for target in [Target::Arm64Apple, Target::X8664Linux] {
             match emit(&program, target, EmitOptions { facts: false }) {
                 Ok(found) => {
@@ -286,7 +238,7 @@ fn the_facts_a_program_carries_are_there_when_they_are_on() {
     // The test above would hold of a program with no fact at all. This one
     // says that the program `facts.rir` really carries them.
     let name = "facts";
-    let text = read_text(&programs().join("facts.rir"));
+    let text = rir::text_of("facts");
     let found = ir(name, &text, Target::Arm64Apple, true);
     assert!(
         found.contains("ptr noundef noalias readonly nonnull dereferenceable(16) %v0"),
@@ -309,7 +261,7 @@ fn the_facts_a_program_carries_are_there_when_they_are_on() {
 fn the_definition_of_no_attributes_catches_a_program_that_carries_facts() {
     // The same program with the facts on has to fail the walk, or the walk
     // says nothing at all.
-    let text = read_text(&programs().join("facts.rir"));
+    let text = rir::text_of("facts");
     let found = ir("facts", &text, Target::Arm64Apple, true);
     no_attributes_holds("facts", &found);
 }
@@ -697,7 +649,7 @@ fn clang_reads_both_snapshots_for_both_targets() {
 #[test]
 fn the_program_that_carries_facts_compiles_for_both_targets() {
     let folder = temporary("facts_program");
-    let text = read_text(&programs().join("facts.rir"));
+    let text = rir::text_of("facts");
     for target in [Target::Arm64Apple, Target::X8664Linux] {
         for facts in [true, false] {
             let found = ir("facts", &text, target, facts);

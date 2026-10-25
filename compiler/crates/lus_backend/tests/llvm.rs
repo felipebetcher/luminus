@@ -6,18 +6,21 @@
 //! are the ones the compiler has to build; the small programs here are written
 //! for one rule each.
 
+mod rir_lib;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use lus_backend::layout::Target;
 use lus_backend::llvm::{EmitError, EmitOptions, emit};
-use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{
     Block, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, IntOp, Op, Program,
     Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId, Wrap,
 };
+use lus_testkit::rir;
+use rir_lib::checked;
 
 /// The programs of `compiler/tests/rir/`. Every one of them is built; nothing
 /// waits for a later implementation.
@@ -67,35 +70,9 @@ fn snapshots() -> PathBuf {
     lus_testkit::repo_root().join("compiler/crates/lus_backend/tests/snapshots/llvm")
 }
 
-/// The text of a program of `compiler/tests/rir/`.
-fn test_program(name: &str) -> String {
-    let path = lus_testkit::repo_root().join(format!("compiler/tests/rir/{name}.rir"));
-    match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) => panic!("cannot read {}: {error}", path.display()),
-    }
-}
-
-/// Reads a program and checks that the verifier takes it: the emitter is only
-/// promised a program the verifier accepted.
-fn read(name: &str, text: &str) -> Program {
-    let program = match parse_program(text) {
-        Ok(program) => program,
-        Err(errors) => {
-            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
-            panic!("{name} does not read:\n{}", lines.join("\n"));
-        }
-    };
-    if let Err(found) = verify(&program) {
-        let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
-        panic!("{name} does not verify:\n{}", lines.join("\n"));
-    }
-    program
-}
-
 /// The LLVM IR of a program, or what stopped the emitter.
 fn ir(name: &str, text: &str, target: Target, facts: bool) -> Result<String, EmitError> {
-    let program = read(name, text);
+    let program = checked(name, text);
     emit(&program, target, EmitOptions { facts })
 }
 
@@ -111,7 +88,7 @@ fn snapshot(name: &str, text: &str, target: Target, facts: bool) {
 
 /// Emits one of the programs of `compiler/tests/rir/` for the Apple target.
 fn snapshot_test_program(name: &str) {
-    snapshot(name, &test_program(name), Target::Arm64Apple, true);
+    snapshot(name, &rir::text_of(name), Target::Arm64Apple, true);
 }
 
 // The programs of `compiler/tests/rir/` this module builds.
@@ -372,7 +349,7 @@ fn without_the_facts_no_address_is_inbounds() {
         ("struct_memory", "getelementptr i8, ptr"),
         ("array_sum", "getelementptr [8 x i8], ptr"),
     ] {
-        let found = match ir(name, &test_program(name), Target::Arm64Apple, false) {
+        let found = match ir(name, &rir::text_of(name), Target::Arm64Apple, false) {
             Ok(found) => found,
             Err(error) => panic!("{name} has no LLVM IR: {error}"),
         };
@@ -388,7 +365,7 @@ fn without_the_facts_no_address_is_inbounds() {
     // With the facts on, both kinds of address are `inbounds`.
     let found = match ir(
         "struct_memory",
-        &test_program("struct_memory"),
+        &rir::text_of("struct_memory"),
         Target::Arm64Apple,
         true,
     ) {
@@ -398,7 +375,7 @@ fn without_the_facts_no_address_is_inbounds() {
     assert!(found.contains("getelementptr inbounds i8, ptr"), "{found}");
     let found = match ir(
         "array_sum",
-        &test_program("array_sum"),
+        &rir::text_of("array_sum"),
         Target::Arm64Apple,
         true,
     ) {
@@ -415,12 +392,12 @@ fn without_the_facts_no_address_is_inbounds() {
 fn a_target_is_the_triple_of_the_module() {
     snapshot(
         "hello_linux",
-        &test_program("hello"),
+        &rir::text_of("hello"),
         Target::X8664Linux,
         true,
     );
-    let apple = ir("hello", &test_program("hello"), Target::Arm64Apple, true);
-    let linux = ir("hello", &test_program("hello"), Target::X8664Linux, true);
+    let apple = ir("hello", &rir::text_of("hello"), Target::Arm64Apple, true);
+    let linux = ir("hello", &rir::text_of("hello"), Target::X8664Linux, true);
     assert_ne!(apple, linux);
 }
 
@@ -773,7 +750,7 @@ fn a_cycle_that_carries_a_variant_builds_without_the_optimiser() {
     // `-O0` for both targets, where LLVM refuses the over-threshold
     // `musttail`.
     let folder = temporary("llvm_variant_cycle");
-    let text = test_program("variant_moves");
+    let text = rir::text_of("variant_moves");
     for target in [Target::Arm64Apple, Target::X8664Linux] {
         let found = match ir("variant_moves", &text, target, true) {
             Ok(found) => found,
@@ -973,7 +950,7 @@ fn every_program_of_the_folder_is_built() {
 #[test]
 fn everything_this_module_builds_comes_out_on_both_targets() {
     for name in BUILT {
-        let text = test_program(name);
+        let text = rir::text_of(name);
         for target in [Target::Arm64Apple, Target::X8664Linux] {
             for facts in [true, false] {
                 if let Err(error) = ir(name, &text, target, facts) {
@@ -1492,7 +1469,7 @@ fn a_code_address_that_crosses_into_c_is_broken() {
 #[test]
 fn the_same_program_comes_out_the_same_twice() {
     for name in BUILT {
-        let text = test_program(name);
+        let text = rir::text_of(name);
         let once = ir(name, &text, Target::Arm64Apple, true);
         let again = ir(name, &text, Target::Arm64Apple, true);
         assert_eq!(once, again, "{name} does not come out the same twice");
@@ -1584,7 +1561,7 @@ fn clang_reads_what_comes_out_without_the_facts() {
     // other half of the suite, so what it gives goes to `clang` too.
     let folder = temporary("llvm_no_facts");
     for name in BUILT {
-        let text = match ir(name, &test_program(name), Target::Arm64Apple, false) {
+        let text = match ir(name, &rir::text_of(name), Target::Arm64Apple, false) {
             Ok(text) => text,
             Err(error) => panic!("{name} has no LLVM IR without the facts: {error}"),
         };
@@ -1699,7 +1676,7 @@ fn a_declared_value_is_an_external_symbol_read_and_written_as_written() {
 /// The IR of one of the programs of `compiler/tests/rir/` for the Apple
 /// target, or the test fails.
 fn program_ir(name: &str) -> String {
-    match ir(name, &test_program(name), Target::Arm64Apple, true) {
+    match ir(name, &rir::text_of(name), Target::Arm64Apple, true) {
         Ok(found) => found,
         Err(error) => panic!("{name} has no LLVM IR: {error}"),
     }
@@ -1846,13 +1823,7 @@ b0():
 }
 main = start
 ";
-    let program = match parse_program(text) {
-        Ok(program) => program,
-        Err(errors) => {
-            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
-            panic!("it does not read:\n{}", lines.join("\n"));
-        }
-    };
+    let program = rir_lib::read("it", text);
     let verified = verify(&program);
     assert!(verified.is_ok(), "{verified:?}");
     for target in [Target::Arm64Apple, Target::X8664Linux] {

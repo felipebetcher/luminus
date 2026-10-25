@@ -1,10 +1,12 @@
 //! Helpers for the tests of the compiler: snapshot files, the `//~` markers of
-//! a failing file, and the path of the repository.
+//! a failing file, the path of the repository and the test programs of the
+//! runtime IR.
 
 #![forbid(unsafe_code)]
 
 pub mod generate;
 pub mod memory_files;
+pub mod rir;
 
 use std::fmt::Write as _;
 use std::fs;
@@ -67,6 +69,22 @@ pub fn repo_root() -> PathBuf {
         .nth(3)
         .unwrap_or(manifest)
         .to_path_buf()
+}
+
+/// The text of a file, or the test fails.
+pub fn read_text(path: &Path) -> String {
+    match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => panic!("cannot read {}: {error}", path.display()),
+    }
+}
+
+/// The bytes of a file, or the test fails.
+pub fn read_bytes(path: &Path) -> Vec<u8> {
+    match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => panic!("cannot read {}: {error}", path.display()),
+    }
 }
 
 /// True when the run is asked to write the snapshot files.

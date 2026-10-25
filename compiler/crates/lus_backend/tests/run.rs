@@ -12,6 +12,8 @@
 //! `clang` is never skipped. A machine with no `clang` fails these tests with
 //! the driver's message, which says where to put one.
 
+mod rir_lib;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -20,9 +22,8 @@ use libtest_mimic::{Arguments, Trial};
 use lus_backend::driver::{BuildJob, Clang, DriverError, OptLevel, RunResult, Supported, run};
 use lus_backend::layout::Target;
 use lus_backend::llvm::{EmitOptions, emit};
-use lus_backend::rir::Program;
-use lus_backend::rir::parse::parse_program;
-use lus_backend::rir::verify::verify;
+use lus_testkit::rir;
+use lus_testkit::{read_bytes, read_text};
 
 /// The programs the emitter builds, which is every program of the folder. A
 /// test says so, so a program that is added and cannot be built is caught.
@@ -72,11 +73,6 @@ const RUNS: &[&str] = &[
 /// loops cannot hang the suite.
 const LIMIT: Duration = Duration::from_secs(20);
 
-/// The folder of the test programs.
-fn programs() -> PathBuf {
-    lus_testkit::repo_root().join("compiler/tests/rir")
-}
-
 /// The folder of the LLVM IR written by hand for this test.
 fn by_hand() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/run")
@@ -117,22 +113,6 @@ fn work(parts: &[&str]) -> PathBuf {
         panic!("cannot make {}: {error}", dir.display());
     }
     dir
-}
-
-/// The bytes of a file, or the test fails.
-fn read_bytes(path: &Path) -> Vec<u8> {
-    match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) => panic!("cannot read {}: {error}", path.display()),
-    }
-}
-
-/// The text of a file, or the test fails.
-fn read_text(path: &Path) -> String {
-    match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) => panic!("cannot read {}: {error}", path.display()),
-    }
 }
 
 /// LLVM IR in, what the program printed and the status it ended with out.
@@ -194,46 +174,6 @@ fn shown(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// Every `NAME.rir` of the folder, sorted by name.
-fn every_program() -> Vec<PathBuf> {
-    let dir = programs();
-    let listing = match fs::read_dir(&dir) {
-        Ok(listing) => listing,
-        Err(error) => panic!("cannot read {}: {error}", dir.display()),
-    };
-    let mut found: Vec<PathBuf> = listing
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|found| found == "rir"))
-        .collect();
-    found.sort();
-    found
-}
-
-/// The name of a program, from its path.
-fn name_of(path: &Path) -> String {
-    path.file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
-/// Reads a program and verifies it, or the test fails.
-fn checked_program(path: &Path) -> Program {
-    let text = read_text(path);
-    let program = match parse_program(&text) {
-        Ok(program) => program,
-        Err(errors) => {
-            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
-            panic!("{} does not read:\n{}", path.display(), lines.join("\n"));
-        }
-    };
-    if let Err(found) = verify(&program) {
-        let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
-        panic!("{} does not verify:\n{}", path.display(), lines.join("\n"));
-    }
-    program
-}
-
 fn the_list_is_the_programs_of_the_folder() {
     let mut listed: Vec<&str> = RUNS.to_vec();
     let before = listed.len();
@@ -241,14 +181,17 @@ fn the_list_is_the_programs_of_the_folder() {
     listed.dedup();
     assert_eq!(before, listed.len(), "a name is listed twice: {listed:?}");
 
-    let mut names: Vec<String> = every_program().iter().map(|path| name_of(path)).collect();
+    let mut names: Vec<String> = rir::programs()
+        .iter()
+        .map(|path| rir::name_of(path))
+        .collect();
     names.sort();
     let listed: Vec<String> = listed.iter().map(|name| (*name).to_string()).collect();
     assert_eq!(
         listed,
         names,
         "the list of this file and {} have drifted apart",
-        programs().display()
+        rir::folder().display()
     );
 }
 
@@ -306,8 +249,8 @@ fn this_machine_has_a_clang_the_driver_can_use() {
 /// the other first target.
 fn is_on_the_list_that_fits_it(path: &Path) {
     let clang = clang();
-    let name = name_of(path);
-    let program = checked_program(path);
+    let name = rir::name_of(path);
+    let program = rir_lib::checked(&name, &read_text(path));
     let expected = read_bytes(&path.with_extension("expected"));
     let c_file = path.with_extension("c");
     let extra_c: Vec<PathBuf> = if c_file.is_file() {
@@ -532,8 +475,8 @@ fn main() {
         ),
     ];
     for (test, check) in cases {
-        for path in every_program() {
-            let name = format!("{test}::{}", name_of(&path));
+        for path in rir::programs() {
+            let name = format!("{test}::{}", rir::name_of(&path));
             trials.push(Trial::test(name, move || {
                 check(&path);
                 Ok(())
