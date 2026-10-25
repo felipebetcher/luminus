@@ -122,6 +122,17 @@ fn compare_values(
     if left.same(right) {
         return Ok(Answer::Equal);
     }
+    // Only a call of a global or of a local function unfolds, and a list
+    // kept as calls is a call of a global. Two values whose heads are
+    // neither are compared by their shapes, and once they are nothing is
+    // left that only unfolding could tell.
+    if !is_call(left) && !is_call(right) {
+        let found = structural(kernel, depth, left, right, mode)?;
+        return Ok(match (found, mode) {
+            (Answer::Unknown, Mode::Unfold) => Answer::Different,
+            (found, _) => found,
+        });
+    }
     // Two closed repeats, or writes at closed indices over them, are
     // compared by their calls in either mode: their types, copies and
     // contents written are compared in full, which costs what they are and
@@ -162,6 +173,11 @@ fn compare_values(
             answer
         }
     }
+}
+
+/// True when the head of `value` is a global or a local function.
+fn is_call(value: &Value) -> bool {
+    matches!(value.kind(), ValueKind::Global(..) | ValueKind::Fix(..))
 }
 
 /// Two values, their heads unfolded one step at a time until they are found
