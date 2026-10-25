@@ -13,7 +13,7 @@
 //! Three things could change what a second read finds, and each is checked:
 //!
 //! - An unknown that is solved. Only a local whose type and value mention
-//!   no unsolved unknown is kept.
+//!   no unsolved unknown is kept so.
 //! - A solution that is taken back. What is kept says how many were taken
 //!   back when it was read, and is read again when the count moved.
 //! - What a branch says of a variable. The type and the value of a local
@@ -21,7 +21,13 @@
 //!   or below the level of the local was the innermost one, and is read
 //!   again under any other. A definition that the read went through names
 //!   variables past the local, the fields of a pattern, and may hold an
-//!   unknown: a read that went through one is not kept.
+//!   unknown: a read that went through one is not kept so.
+//!
+//! A read that is not kept so, one through a definition or of a type or a
+//! value that holds an unknown, is kept with what it stood on: the
+//! definitions in force, the solutions and the store, each by a stamp that
+//! moves when it changes. It is read again once one moved. A read that made
+//! an unknown or changed a solution or the store is not kept.
 //!
 //! Whether the type of a local is a goal form (`lang.md` 3.1) is kept the
 //! same way: each hole asks it of each local in scope. So is the hypothesis
@@ -53,6 +59,39 @@ pub(crate) struct Walked {
     cut: bool,
     /// Under what it was read.
     under: Under,
+    /// For a read that stood on more than the local, what it stood on.
+    exactly: Option<Exactly>,
+}
+
+impl Walked {
+    /// Whether a read now finds what this one found.
+    fn holds(&self, ctx: &Ctx, now: Under) -> bool {
+        match self.exactly {
+            Some(exactly) => exactly == Exactly::now(ctx),
+            None => self.under == now,
+        }
+    }
+}
+
+/// What a read of a local that stood on more than the local stood on: the
+/// stack of definitions in force, and how many times a solution and a node
+/// of the store changed. A second read where none of the three moved finds
+/// the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Exactly {
+    defs: Option<lus_core::eval::DefStamp>,
+    solutions: u64,
+    store: u64,
+}
+
+impl Exactly {
+    fn now(ctx: &Ctx) -> Exactly {
+        Exactly {
+            defs: ctx.cx().innermost_def(),
+            solutions: ctx.cx().metas().changes(),
+            store: ctx.cx().store().rewrites(),
+        }
+    }
 }
 
 /// What a read of a local stands under: a second read under the same finds
@@ -292,7 +331,7 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
     }
     let now = Under::at(ctx, defs, local.level);
     if let Some(kept) = ctx.kept(at).and_then(|kept| kept.of(fact))
-        && kept.under == now
+        && kept.holds(ctx, now)
     {
         let kept = Rc::clone(kept);
         debug_assert!(
@@ -320,21 +359,25 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
     let pushed = local.pushed();
     let ty = local.ty.clone();
     let reads = ctx.cx().def_reads();
+    let before = (Exactly::now(ctx), ctx.cx().metas().count());
     let found = read_under(ctx, local.level, &value, &ty, held)?;
+    let through = ctx.cx().def_reads() != reads;
+    // An unknown that is solved later may give the type a former, or a
+    // field a class: what mentions none is kept under `now`. Anything else,
+    // and a type too deep to write out, is kept under what it stood on,
+    // where the read left that as it found it.
+    let known = !through
+        && crate::equal_types::is_known(ctx, &ty).unwrap_or(false)
+        && (!defined || crate::equal_types::is_known(ctx, &value).unwrap_or(false));
+    let left_as_found = (Exactly::now(ctx), ctx.cx().metas().count()) == before;
     let walked = Rc::new(Walked {
         candidates: found.candidates,
         wholes: found.wholes,
         cut: found.cut,
         under: now,
+        exactly: (!known).then_some(before.0),
     });
-    let through = ctx.cx().def_reads() != reads;
-    // An unknown that is solved later may give the type a former, or a
-    // field a class: only what mentions none is kept. A type too deep to
-    // write out is read again each time.
-    let known = !through
-        && crate::equal_types::is_known(ctx, &ty).unwrap_or(false)
-        && (!defined || crate::equal_types::is_known(ctx, &value).unwrap_or(false));
-    if known {
+    if known || left_as_found {
         ctx.keep(at, pushed, |kept| kept.set(fact, Rc::clone(&walked)));
     }
     Ok(Some(walked))
