@@ -177,8 +177,8 @@ After A to F: 208 externs, 156 with a statement.
 
 Done on `externs`, each with `check.sh` and the model green after the
 merge: A, C and G (`externs-memory`), B and D (`externs-atomic`), F
-(`externs-device`). Counts after them: 209 externs, 160 with a
-statement. Open: E.
+(`externs-device`), E (`externs-masks`). Counts after them: 205 externs,
+46 names, 158 with a statement.
 
 
 Each piece is one commit series: `lang.md` and `rationale.md` in place,
@@ -254,6 +254,24 @@ core; the full `check.sh` is about 8,000 tests, 25 minutes on four cores
   built by the search (4.6, "Building"): with `Device` a type, the search
   built one from its constructor inside `device.lus`, and outside it
   reported LUS4022 for what was LUS4018.
+
+- **E.** Where the bound is a variable, `Below(level, bound)` does not
+  reduce and no rule reads it off the facts in scope as 3.1 read
+  `Lt(level, bound)`, so generic code writes `above = above`, as it
+  already wrote `runs = runs` for a variable kind. One rule would take
+  both away: a hole whose goal is a stuck definition is answered by a
+  hypothesis of that type in scope, by conversion. It is a rule of 2.3
+  and a change in both checkers, for a round of its own.
+- **E.** A token `main` may leave, used on one branch and left on the
+  other, is refused at the join (`arc_shared.lus` now aborts where
+  `arc.new` finds no memory). Whether such a token may be left on one
+  branch is a rule of 1.1 and 4.2 to decide.
+- **E.** `depth` (3.6) read the bound of a `Mask` as a `Nat`; at `.Top`
+  or at a bound that does not reduce it is an atom, so no level is
+  decided above it. Written in 3.6.
+- **G.** The check read the `File` column of a row with `qualified`,
+  which cut `std/moves.v` to `std`, so five moves of invariants were
+  hashed from `invariants/world.v`. Fixed; the hashes are re-recorded.
 
 ## Under discussion
 
