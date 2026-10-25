@@ -22,7 +22,6 @@ mod rename;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use lus_core::children::children;
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, SavedDefs, Unfolding, close_body, force, force_at_with};
@@ -965,10 +964,12 @@ fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
         // on too (`lang.md` 2.6). A default is not: conversion does not read
         // it.
         _ => {
-            let parts = children(cx.store(), cx.signature(), node).unwrap_or_default();
-            for child in parts.into_iter().filter(|child| !child.default) {
-                collect_metas(cx, child.term, next, found);
-            }
+            let _ =
+                lus_core::children::each_child(cx.store(), cx.signature(), node, &mut |child| {
+                    if !child.default {
+                        collect_metas(cx, child.term, next, found);
+                    }
+                });
         }
     }
 }
