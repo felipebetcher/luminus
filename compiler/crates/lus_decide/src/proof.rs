@@ -57,7 +57,7 @@ use lus_core::ids::{
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote_at};
 use lus_core::term::{Binder, Term, Written};
-use lus_core::value::{Elim, Env, Head, Spine, UnfoldHead, Value};
+use lus_core::value::{Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 use crate::closure::{Closure, Node, Reason, Shape, Step};
 use crate::{app, apply};
@@ -291,6 +291,15 @@ impl Terms {
             origin: Origin::CHECKER,
         };
         let key = HeadKey::of(kind, value);
+        // A global, a constructor and a type former head is the bare
+        // constant, so the head filed under its key is this very value.
+        if matches!(
+            key,
+            HeadKey::Global(_) | HeadKey::Ctor(_) | HeadKey::TypeCon(_)
+        ) && let Some(&number) = self.index.get(&key).and_then(|numbers| numbers.first())
+        {
+            return Ok(number);
+        }
         let own = self.index.get(&key).map_or(0, Vec::len);
         for place in 0..own {
             let number = self
@@ -344,7 +353,7 @@ impl Terms {
             return Ok(false);
         };
         if let (Some(mine), Some(theirs)) = (Bare::of(cx, value), Bare::of(cx, known))
-            && mine != theirs
+            && !mine.meets(&theirs)
         {
             return Ok(false);
         }
@@ -375,18 +384,24 @@ impl Terms {
 ///
 /// A function and a glued call are left out: conversion applies the one and
 /// unfolds the other, and either may then meet any shape. So are a defined
-/// variable, which it unfolds, an unknown, and a number, which is equal to
-/// the constructors it stands for (`lang.md` 2.11).
+/// variable, which it unfolds, an unknown, and a list given for an array,
+/// which it reads as the list.
 #[derive(PartialEq, Eq)]
 enum Bare {
     Var(Lvl),
     Global(GlobalId),
     Decided,
+    Form,
     Ctor(CtorId),
     TypeCon(TypeConId),
-    Tuple,
+    Nat,
     Integer,
     Str,
+    Tuple,
+    TupleTy,
+    Array,
+    Pi,
+    Sort,
 }
 
 impl Bare {
@@ -403,12 +418,29 @@ impl Bare {
                 Some(Bare::Global(*id))
             }
             Value::Rigid(Head::Decided(_), _) => Some(Bare::Decided),
+            Value::Rigid(Head::Form(form), _) if !matches!(**form, FormValue::Sized(..)) => {
+                Some(Bare::Form)
+            }
             Value::Ctor(id, _) => Some(Bare::Ctor(*id)),
             Value::TypeCon(id, _) => Some(Bare::TypeCon(*id)),
-            Value::Tuple(..) => Some(Bare::Tuple),
+            Value::Nat(_) => Some(Bare::Nat),
             Value::Integer(..) => Some(Bare::Integer),
             Value::Str(_) => Some(Bare::Str),
+            Value::Tuple(..) => Some(Bare::Tuple),
+            Value::TupleTy(..) => Some(Bare::TupleTy),
+            Value::Array(_) => Some(Bare::Array),
+            Value::Pi(..) => Some(Bare::Pi),
+            Value::Sort(..) => Some(Bare::Sort),
             _ => None,
+        }
+    }
+
+    /// Whether conversion may find two values of these shapes equal. A
+    /// number is equal to the constructors it stands for (`lang.md` 2.11).
+    fn meets(&self, other: &Bare) -> bool {
+        match (self, other) {
+            (Bare::Nat, Bare::Ctor(_)) | (Bare::Ctor(_), Bare::Nat) => true,
+            _ => self == other,
         }
     }
 }
