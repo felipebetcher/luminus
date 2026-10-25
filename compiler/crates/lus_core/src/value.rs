@@ -593,12 +593,23 @@ impl Env {
     }
 
     /// The environment with every value of `values`, the first one outermost.
+    /// Two or more go in as one block, so the push costs the run and one
+    /// node, however many values there are.
     pub fn extend(&self, values: impl IntoIterator<Item = Value>) -> Env {
-        let mut env = self.clone();
-        for value in values {
-            env = env.push(value);
+        let mut values = values.into_iter();
+        match values.size_hint() {
+            (0, Some(0)) => return self.clone(),
+            (1, Some(1)) => {
+                return match values.next() {
+                    Some(value) => self.push(value),
+                    None => self.clone(),
+                };
+            }
+            _ => {}
         }
-        env
+        // A run of known length is collected straight into its allocation.
+        let run: Args = values.collect();
+        self.extend_shared(&run)
     }
 
     /// The same for a shared run of values, which goes in as one block: one

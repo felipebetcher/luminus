@@ -6417,9 +6417,7 @@ fn read_as_written(cx: &mut Cx, depth: Lvl, defined: &[Lvl], current: &[Value]) 
 
 /// An environment of these values, the first at level 0.
 fn env_of(values: &[Value]) -> Env {
-    values
-        .iter()
-        .fold(Env::empty(), |env, value| env.push(value.clone()))
+    Env::empty().extend(values.iter().cloned())
 }
 
 /// The levels a term at `depth` names, from the indices it names them by.

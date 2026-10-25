@@ -1695,7 +1695,7 @@ fn at_declared(
     (node_ty, declared): (TermId, TermId),
     made: TermId,
 ) -> Result<Option<(TermId, TermId)>, CoreError> {
-    let env = (0..run.depth.0).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))));
+    let env = Env::empty().extend((0..run.depth.0).map(|level| Value::var(Lvl(level))));
     let want = eval_at(run.cx, &env, declared, 0)?;
     let Value::Array(array) = force_at(run.cx, want, 0)? else {
         return Ok(Some((node_ty, made)));
@@ -2146,11 +2146,7 @@ fn closed_value(cx: &mut Cx, value: &Value) -> Result<Option<Value>, CoreError> 
 
 /// An environment of one variable for each of `depth` binders.
 fn fresh_env(depth: Lvl) -> Env {
-    let mut env = Env::empty();
-    for at in 0..depth.0 {
-        env = env.push(Value::var(Lvl(at)));
-    }
-    env
+    Env::empty().extend((0..depth.0).map(|at| Value::var(Lvl(at))))
 }
 
 #[cfg(test)]

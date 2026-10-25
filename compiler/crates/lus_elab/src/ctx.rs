@@ -3557,7 +3557,7 @@ impl<'s> Ctx<'s> {
 
     fn abstraction_of(&self, with_defined: bool) -> Abstraction {
         let mut levels = Vec::new();
-        let mut env = Env::empty();
+        let mut values = Vec::with_capacity(self.locals.len());
         for local in &self.locals {
             if !local.kind.binds() {
                 continue;
@@ -3578,12 +3578,13 @@ impl<'s> Ctx<'s> {
                 )
             {
                 let place = Lvl(u32::try_from(levels.len()).unwrap_or(u32::MAX));
-                env = env.push(Value::var(place));
+                values.push(Value::var(place));
                 levels.push(local.level);
             } else {
-                env = env.push(Value::var(OUT_OF_SCOPE));
+                values.push(Value::var(OUT_OF_SCOPE));
             }
         }
+        let env = Env::empty().extend(values);
         Abstraction { levels, env }
     }
 

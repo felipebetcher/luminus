@@ -315,7 +315,7 @@ fn solution_of(cx: &mut Cx, depth: Lvl, node: TermId, rec: u32) -> Result<TermId
 
 /// An environment of `depth` fresh variables: the context the term stands in.
 fn fresh_env(depth: Lvl) -> Env {
-    (0..depth.0).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))))
+    Env::empty().extend((0..depth.0).map(|level| Value::var(Lvl(level))))
 }
 
 /// Adds a node in the place of another one, with the origin that one had. A

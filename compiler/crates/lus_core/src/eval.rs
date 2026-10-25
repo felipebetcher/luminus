@@ -2618,7 +2618,7 @@ pub fn open_telescope(
     }
     let mut env = closure.env.clone();
     let mut open = Vec::with_capacity(binders.len());
-    for (binder, value) in binders.iter().zip(values.iter()) {
+    for (at, (binder, value)) in binders.iter().zip(values.iter()).enumerate() {
         let ty = eval_at(cx, &env, binder.ty, depth)?;
         let default = match binder.default {
             Some(default) => Some(eval_at(cx, &env, default, depth)?),
@@ -2634,7 +2634,10 @@ pub fn open_telescope(
             default,
             ty,
         });
-        env = env.push(value.clone());
+        // No binder stands under the last value.
+        if at.saturating_add(1) < binders.len() {
+            env = env.push(value.clone());
+        }
     }
     Ok(open)
 }
