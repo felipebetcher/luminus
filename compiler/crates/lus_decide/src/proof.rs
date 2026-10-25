@@ -166,6 +166,11 @@ pub struct Terms {
     /// what it computes to. One table is read one way throughout, so that two
     /// values of one run are never cut at different places.
     folded: bool,
+    /// Whether congruence may be taken at a field of a variable, by the level
+    /// of the variable and the numbers of the fields read on the way to it.
+    /// The type of a variable is the same throughout the scope of the table,
+    /// so the answer is read once.
+    free_fields: BTreeMap<(Lvl, Vec<u32>), bool>,
 }
 
 impl Terms {
@@ -516,7 +521,7 @@ impl Currying<'_> {
         };
         // A field of a value is the field applied to the value, so two
         // fields of two equal values are equal (`lang.md` 3.2).
-        if let Some((base, number, name)) = self.field(&forced, rec)? {
+        if let Some((base, number, name)) = self.field(terms, &forced, rec)? {
             let leaf = terms.field(number, name)?;
             let head = closure.node(Shape::Const(leaf));
             let arg = self.node(closure, terms, &base, next)?;
@@ -592,7 +597,12 @@ impl Currying<'_> {
     /// A field of a call of a definition that does not compute is read the
     /// same way: the base is the call as it is written, glued again to what
     /// it unfolds to, so that the closure reads it as any other call.
-    fn field(&mut self, forced: &Value, rec: u32) -> Result<Option<(Value, u32, Name)>, CoreError> {
+    fn field(
+        &mut self,
+        terms: &mut Terms,
+        forced: &Value,
+        rec: u32,
+    ) -> Result<Option<(Value, u32, Name)>, CoreError> {
         let (number, name, base) = match forced {
             Value::Rigid(head, spine) => {
                 let Some((Elim::Proj(number, name), before)) = spine.split_last() else {
@@ -615,26 +625,40 @@ impl Currying<'_> {
             }
             _ => return Ok(None),
         };
-        let Ok(term) = quote_at(self.cx, self.depth, &base, QuoteMode::Folded, rec) else {
-            return Ok(None);
+        let path = fields_of_a_variable(forced);
+        if let Some(path) = &path
+            && let Some(&free) = terms.free_fields.get(path)
+        {
+            return Ok(free.then_some((base, *number, *name)));
+        }
+        let free = self.free_field(&base, *number, rec)?;
+        if let Some(path) = path {
+            terms.free_fields.insert(path, free);
+        }
+        Ok(free.then_some((base, *number, *name)))
+    }
+
+    /// Whether the type of a field of a base does not depend on the base.
+    fn free_field(&mut self, base: &Value, number: u32, rec: u32) -> Result<bool, CoreError> {
+        let Ok(term) = quote_at(self.cx, self.depth, base, QuoteMode::Folded, rec) else {
+            return Ok(false);
         };
         let Ok(base_ty) = type_of_at(self.cx, self.levels, self.locals, term, rec) else {
-            return Ok(None);
+            return Ok(false);
         };
         let fresh = Value::var(self.depth);
         let (Ok((_, here)), Ok((_, there))) = (
-            field_type_at(self.cx, &base, &base_ty, *number, rec),
-            field_type_at(self.cx, &fresh, &base_ty, *number, rec),
+            field_type_at(self.cx, base, &base_ty, number, rec),
+            field_type_at(self.cx, &fresh, &base_ty, number, rec),
         ) else {
-            return Ok(None);
+            return Ok(false);
         };
         let at = ConvAt {
             depth: Lvl(self.depth.0.saturating_add(1)),
             mode: ConvMode::Full,
             origin: Origin::CHECKER,
         };
-        let same = convert(self.cx, self.levels, at, &here, &there, &mut NoSolving)?.is_equal();
-        Ok(same.then_some((base, *number, *name)))
+        Ok(convert(self.cx, self.levels, at, &here, &there, &mut NoSolving)?.is_equal())
     }
 
     /// The type of a term, written out in the scope of the table.
@@ -657,6 +681,22 @@ impl Currying<'_> {
             Err(_) => Ok(None),
         }
     }
+}
+
+/// A value that is fields of a variable, as the level of the variable and the
+/// number of each field, the outermost last.
+fn fields_of_a_variable(value: &Value) -> Option<(Lvl, Vec<u32>)> {
+    let Value::Rigid(Head::Var(level), spine) = value else {
+        return None;
+    };
+    let mut numbers = Vec::with_capacity(spine.len());
+    for elim in spine.iter() {
+        let Elim::Proj(number, _) = elim else {
+            return None;
+        };
+        numbers.push(*number);
+    }
+    Some((*level, numbers))
 }
 
 /// How many unfoldings one value may take on its way to a constructor. A chain
