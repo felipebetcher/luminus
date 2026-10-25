@@ -671,13 +671,13 @@ fn type_of_term(
             // kind is read before the binders are typed. A type that cannot
             // be read is refused where its parts are typed, so here it only
             // counts as one that runs.
-            let kind = eval(kernel, cx.env(), term)
+            let read = eval(kernel, cx.env(), term)
                 .and_then(|ty| class::kind_of_function(kernel, cx, &ty))
-                .unwrap_or(None)
-                .unwrap_or(Kind::Runs);
+                .unwrap_or(None);
+            let kind = read.unwrap_or(Kind::Runs);
             let (inner, mut levels) =
                 open_telescope(kernel, cx, telescope, kind, Binds::Function, at)?;
-            let inner = held_by_kind(kernel, cx, &inner, term)?;
+            let inner = held_by_kind(kernel, cx, &inner, read)?;
             levels.push((is_type(kernel, &inner.erased(), body)?, place(kernel, body)));
             if !gives_const(kernel, telescope) {
                 let result = eval(kernel, inner.env(), body)?;
@@ -1066,24 +1066,19 @@ fn zero_function(
     Ok(())
 }
 
-/// The context `inner`, which stands under the binders of the function type
-/// `term` of `cx`, with each binder standing to the rule of closed terms as
-/// the kind of the function type holds it (`lang.md` 1.2): every binder of an
-/// erased function is held at `0`, and so is a binder of a tracked function
+/// The context `inner`, which stands under the binders of a function type of
+/// `cx` of the kind `kind`, with each binder standing to the rule of closed
+/// terms as that kind holds it (`lang.md` 1.2): every binder of an erased
+/// function is held at `0`, and so is a binder of a tracked function
 /// declared `*`. A binder held at `0` is closed, so a call through it is a
-/// term (rule 6 of 1.3).
+/// term (rule 6 of 1.3). A type whose kind could not be read is `None`: it
+/// is refused where its result is typed, so here it holds as one that runs.
 fn held_by_kind(
     kernel: &mut Kernel,
     cx: &Context,
     inner: &Context,
-    term: TermId,
+    kind: Option<Kind>,
 ) -> Result<Context, Refusal> {
-    // The result of the type is not typed yet. A type that cannot be read is
-    // refused where its result is typed, so here it only counts as one that
-    // runs.
-    let kind = eval(kernel, cx.env(), term)
-        .and_then(|ty| class::kind_of_function(kernel, cx, &ty))
-        .unwrap_or(None);
     let mut held = inner.clone();
     for level in cx.depth().0..inner.depth().0 {
         let lvl = Lvl(level);
