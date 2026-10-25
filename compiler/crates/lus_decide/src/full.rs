@@ -16,6 +16,7 @@ use lus_core::quote::{QuoteMode, quote_at};
 use lus_core::term::{Binder, Term, Written};
 use lus_core::value::Value;
 
+use crate::app;
 use crate::contents::{self, Scope};
 
 /// The type `T` and the content `c` of a goal `Full(T, c)`, or `None` when
@@ -197,11 +198,4 @@ pub fn by_sides(
         };
         self::proof(cx, &found, Some(filled))
     })
-}
-
-/// A head applied to every argument.
-fn app(cx: &mut Cx, head: Term, args: &[TermId]) -> TermId {
-    let head = cx.store_mut().add(head, Origin::CHECKER);
-    let range = cx.store_mut().add_terms(args);
-    cx.store_mut().add(Term::App(head, range), Origin::CHECKER)
 }

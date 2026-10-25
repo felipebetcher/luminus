@@ -60,6 +60,7 @@ use lus_core::term::{Binder, Term, Written};
 use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
 
 use crate::closure::{Closure, Node, Reason, Shape, Step};
+use crate::{app, apply};
 use lus_core::library;
 
 // ---- the table between the closure and the core ------------------------------
@@ -1029,16 +1030,9 @@ impl Proofs<'_> {
         self.cx.store_mut().add(term, Origin::CHECKER)
     }
 
-    /// A call with every argument (`lang.md` 2.3).
-    fn call(&mut self, head: Term, args: &[TermId]) -> TermId {
-        let head = self.add(head);
-        let range = self.cx.store_mut().add_terms(args);
-        self.add(Term::App(head, range))
-    }
-
     /// `sym(T, a, b, eq)`: the equality the other way round.
     fn sym(&mut self, ty: TermId, a: TermId, b: TermId, eq: TermId) -> TermId {
-        self.call(Term::Global(self.sym), &[ty, a, b, eq])
+        app(self.cx, Term::Global(self.sym), &[ty, a, b, eq])
     }
 
     /// `trans(T, a, b, c, ab, bc)`: two equalities joined at `b`.
@@ -1050,7 +1044,7 @@ impl Proofs<'_> {
         bc: TermId,
     ) -> TermId {
         let (a, b, c) = ends;
-        self.call(Term::Global(self.trans), &[ty, a, b, c, ab, bc])
+        app(self.cx, Term::Global(self.trans), &[ty, a, b, c, ab, bc])
     }
 
     /// `cong(A, B, f, a, b, eq)`: the same function on both sides.
@@ -1063,19 +1057,16 @@ impl Proofs<'_> {
     ) -> TermId {
         let (from_ty, to_ty) = types;
         let (a, b) = sides;
-        self.call(Term::Global(self.cong), &[from_ty, to_ty, family, a, b, eq])
+        app(
+            self.cx,
+            Term::Global(self.cong),
+            &[from_ty, to_ty, family, a, b, eq],
+        )
     }
 
     /// `refl` at a term, which proves it equal to itself.
     fn refl(&mut self, ty: TermId, term: TermId) -> Option<TermId> {
-        let (ctor, arity) = self.refl?;
-        // `Eq(T, left, right)` keeps the type and the left side as parameters,
-        // and `refl` has no field: every argument but the first is that side.
-        let mut args = vec![ty];
-        for _ in 1..arity {
-            args.push(term);
-        }
-        Some(self.call(Term::Ctor(ctor), &args))
+        Some(refl_at(self.cx, self.refl?, ty, term))
     }
 
     /// The term of a node, in the scope of the table.
@@ -1091,7 +1082,7 @@ impl Proofs<'_> {
 
 /// The constructor of `Eq` and how many arguments it takes, when the checker
 /// knows `Eq` and that constructor has no field.
-fn refl_of(cx: &Cx, eq: Option<TypeConId>) -> Option<(CtorId, u32)> {
+pub(crate) fn refl_of(cx: &Cx, eq: Option<TypeConId>) -> Option<(CtorId, u32)> {
     let decl = cx.signature().type_con(eq?)?;
     let params = cx.store().telescope_len(decl.params);
     let ctor = *decl.ctors.first()?;
@@ -1100,6 +1091,23 @@ fn refl_of(cx: &Cx, eq: Option<TypeConId>) -> Option<(CtorId, u32)> {
         return None;
     }
     Some((ctor, params))
+}
+
+/// `refl` at a term, which proves it equal to itself, from what
+/// [`refl_of`] found. `Eq(T, left, right)` keeps the type and the left side
+/// as parameters, and `refl` has no field: every argument but the first is
+/// that side.
+pub(crate) fn refl_at(
+    cx: &mut Cx,
+    (ctor, arity): (CtorId, u32),
+    ty: TermId,
+    term: TermId,
+) -> TermId {
+    let mut args = vec![ty];
+    for _ in 1..arity {
+        args.push(term);
+    }
+    app(cx, Term::Ctor(ctor), &args)
 }
 
 // ---- the union-find that carries a proof -------------------------------------
@@ -1576,7 +1584,7 @@ fn at_declared(
             };
             let elem = quote_at(run.cx, run.depth, &array.0, QuoteMode::Folded, 0)?;
             let count = quote_at(run.cx, run.depth, &array.1, QuoteMode::Folded, 0)?;
-            let cast = run.call(Term::Global(array_eq), &[elem, count, a, b, made]);
+            let cast = app(run.cx, Term::Global(array_eq), &[elem, count, a, b, made]);
             Ok(Some((declared, cast)))
         }
         _ => Ok(None),
@@ -1610,8 +1618,7 @@ fn mixed(
     let depth = run.depth;
     let head = quote_at(run.cx, depth, head, QuoteMode::Folded, 0)?;
     let args = arguments(run, sides, depth, |_| None, swapped)?;
-    let range = run.cx.store_mut().add_terms(&args);
-    Ok(run.add(Term::App(head, range)))
+    Ok(apply(run.cx, head, &args))
 }
 
 /// The family `cong` is taken at for one argument position: the arguments
@@ -1637,8 +1644,7 @@ fn argument_family(
         |step| if step == at { Some(bound) } else { None },
         at,
     )?;
-    let range = run.cx.store_mut().add_terms(&args);
-    let body = run.add(Term::App(head_term, range));
+    let body = apply(run.cx, head_term, &args);
     wrap(run, body, binder_ty)
 }
 
@@ -1652,8 +1658,7 @@ fn head_family(
     let under = Lvl(run.depth.0.saturating_add(1));
     let bound = run.add(Term::Var(Ix(0)));
     let args = arguments(run, sides, under, |_| None, 0)?;
-    let range = run.cx.store_mut().add_terms(&args);
-    let body = run.add(Term::App(bound, range));
+    let body = apply(run.cx, bound, &args);
     wrap(run, body, binder_ty)
 }
 
@@ -1763,7 +1768,7 @@ pub fn evaluate(
         .signature()
         .builtins()
         .type_con(library::Known::PreludeEq);
-    let Some((refl, arity)) = refl_of(cx, eq) else {
+    let Some(refl) = refl_of(cx, eq) else {
         return Ok(deep);
     };
     // Only the calls the table holds now are computed. A node this reading
@@ -1870,16 +1875,7 @@ pub fn evaluate(
                 continue;
             }
             // `refl` of the call proves it equal to what it computes to.
-            let mut given = vec![ty];
-            for _ in 1..arity {
-                given.push(term);
-            }
-            let head = run.cx.store_mut().add(Term::Ctor(refl), Origin::CHECKER);
-            let given = run.cx.store_mut().add_terms(&given);
-            let same = run
-                .cx
-                .store_mut()
-                .add(Term::App(head, given), Origin::CHECKER);
+            let same = refl_at(run.cx, refl, ty, term);
             let reason = u32::try_from(reasons.hypotheses.len()).unwrap_or(u32::MAX);
             reasons.hypotheses.push(same);
             closure.merge(built, target, Reason::Hypothesis(reason));
@@ -1986,10 +1982,7 @@ fn call_term(
     };
     let value = value.clone();
     let head = quote_at(cx, depth, &value, QuoteMode::Folded, 0)?;
-    let given = cx.store_mut().add_terms(&given);
-    Ok(Some(
-        cx.store_mut().add(Term::App(head, given), Origin::CHECKER),
-    ))
+    Ok(Some(apply(cx, head, &given)))
 }
 
 /// What a value computes to, when that is a closed value: its full normal

@@ -43,7 +43,8 @@ use lus_core::value::{Elim, Head, UnfoldHead, Value};
 
 use crate::closure::{Closure, Node, Reason};
 use crate::omega::{Decision, decide};
-use crate::proof::{Reasons, Terms, computed, curry, proof};
+use crate::proof::{Reasons, Terms, computed, curry, proof, refl_at, refl_of};
+use crate::{app, apply};
 
 /// The most splits on an undecided equality one question may take
 /// (`lang.md` 3.1). Past it the answer is [`Reach::Limit`].
@@ -1528,12 +1529,6 @@ impl Run<'_, '_> {
 
 // ---- helpers over the scope ------------------------------------------------------
 
-fn app(cx: &mut Cx, head: Term, args: &[TermId]) -> TermId {
-    let head = cx.store_mut().add(head, Origin::CHECKER);
-    let range = cx.store_mut().add_terms(args);
-    cx.store_mut().add(Term::App(head, range), Origin::CHECKER)
-}
-
 fn quote(cx: &mut Cx, scope: &Scope<'_>, value: &Value) -> Result<TermId, CoreError> {
     quote_at(cx, scope.depth(), value, QuoteMode::Folded, 0)
 }
@@ -1589,26 +1584,13 @@ fn refl(
     ty: &Value,
     value: &Value,
 ) -> Result<Option<TermId>, CoreError> {
-    let Some(eq) = cx.signature().builtins().type_con(Known::PreludeEq) else {
+    let eq = cx.signature().builtins().type_con(Known::PreludeEq);
+    let Some(refl) = refl_of(cx, eq) else {
         return Ok(None);
     };
-    let Some(decl) = cx.signature().type_con(eq) else {
-        return Ok(None);
-    };
-    let Some(&ctor) = decl.ctors.first() else {
-        return Ok(None);
-    };
-    let params = cx.store().telescope_len(decl.params);
-    if params == 0 {
-        return Ok(None);
-    }
     let ty = quote(cx, scope, ty)?;
     let term = quote(cx, scope, value)?;
-    let mut args = vec![ty];
-    for _ in 1..params {
-        args.push(term);
-    }
-    Ok(Some(app(cx, Term::Ctor(ctor), &args)))
+    Ok(Some(refl_at(cx, refl, ty, term)))
 }
 
 /// `function (x: A) { term with x at path }`, where `path` counts every
@@ -1861,8 +1843,7 @@ fn decided(
         let ix = Lvl(*at).to_index(scope).ok_or(CoreError::BadId)?;
         args.push(cx.store_mut().add(Term::Var(ix), Origin::CHECKER));
     }
-    let range = cx.store_mut().add_terms(&args);
-    Ok(cx.store_mut().add(Term::App(head, range), Origin::CHECKER))
+    Ok(apply(cx, head, &args))
 }
 
 /// Marks the binders a term under `under` of them names.
