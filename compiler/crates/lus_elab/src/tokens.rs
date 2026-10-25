@@ -2779,8 +2779,15 @@ fn went_text(ctx: &Ctx, candidate: &Candidate, used: &TokenUse) -> String {
 /// LUS4018: no candidate answers a request, with where each token that
 /// would have answered it went (`lang.md` 4.6).
 fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: bool) -> ElabError {
+    // Where the tokens went, a cell that ended and a count written apart are
+    // asked of the decider, and most such errors are only carried by a move
+    // that succeeds. Built short, the message names the request alone.
+    let full = ctx.errors_in_full();
+    if !full {
+        ctx.built_short();
+    }
     let mut went = Vec::new();
-    for candidate in &scan.candidates {
+    for candidate in scan.candidates.iter().filter(|_| full) {
         let Some(used) = &candidate.used else {
             continue;
         };
@@ -2813,14 +2820,14 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
     };
     // A cell ends before a call in tail position, and its accesses with
     // it (`lang.md` 2.10).
-    let ended = match went.is_empty() {
+    let ended = match full && went.is_empty() {
         true => crate::memory::ended_at(ctx, asked).ok().flatten(),
         false => None,
     };
     // A range is named with the count its cut left (`lang.md` 3.2): a piece
     // at the address asked with another count is no other address, and the
     // error says which count to write.
-    let recount = match (went.is_empty(), &ended) {
+    let recount = match (full && went.is_empty(), &ended) {
         (true, None) => scan
             .candidates
             .iter()

@@ -884,6 +884,15 @@ pub struct Ctx<'s> {
     asked_memo_index: BTreeMap<String, usize>,
     /// How much of each kind of work the run did so far.
     counts: Counts,
+    /// Whether an error says all it can. Where it is false, the error of a
+    /// request that no token answers is built short, with none of the
+    /// questions its message asks of the decider: most such errors ride on
+    /// a move that succeeds and are never shown. A definition that fails
+    /// after one was built is elaborated again in full, so the error it
+    /// reports is the full one.
+    errors_in_full: bool,
+    /// How many errors were built short so far.
+    errors_short: u64,
     /// How many locals came into scope in the run.
     pushes: u64,
     /// The type of a local as a binder of a metavariable, by the number of
@@ -1121,6 +1130,8 @@ impl<'s> Ctx<'s> {
             asked_memo: Vec::new(),
             asked_memo_index: BTreeMap::new(),
             counts: Counts::default(),
+            errors_in_full: true,
+            errors_short: 0,
             pushes: 0,
             binder_types: BTreeMap::new(),
             casts: Vec::new(),
@@ -4418,6 +4429,26 @@ impl<'s> Ctx<'s> {
     /// The counts, to add to.
     pub(crate) fn counts_mut(&mut self) -> &mut Counts {
         &mut self.counts
+    }
+
+    /// Whether an error is built with all its message says.
+    pub(crate) fn errors_in_full(&self) -> bool {
+        self.errors_in_full
+    }
+
+    /// Sets whether errors are built in full, and gives what it was.
+    pub(crate) fn set_errors_in_full(&mut self, full: bool) -> bool {
+        std::mem::replace(&mut self.errors_in_full, full)
+    }
+
+    /// Notes an error built short.
+    pub(crate) fn built_short(&mut self) {
+        self.errors_short = self.errors_short.saturating_add(1);
+    }
+
+    /// How many errors were built short so far.
+    pub(crate) fn errors_short(&self) -> u64 {
+        self.errors_short
     }
 
     /// Stops counting: what runs between two definitions is the compiler's

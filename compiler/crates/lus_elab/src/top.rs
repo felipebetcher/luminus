@@ -478,10 +478,26 @@ fn until_it_ends(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
 /// The attempts at one statement, from the fuels it starts with. `fuelled`
 /// ends as the fuels of the last one.
 fn attempts(run: &mut Elaboration, attempt: &Attempt, fuelled: &mut Vec<SourceExpr>) -> Elab<()> {
+    // An error that most often rides on a move that succeeds is built
+    // short, and a statement that fails after one was built is elaborated
+    // again in full, so the error it reports says all it can.
+    let was = run.ctx.set_errors_in_full(false);
+    let outcome = attempts_short(run, attempt, fuelled);
+    run.ctx.set_errors_in_full(was);
+    outcome
+}
+
+/// [`attempts`], with the errors built short until one fails.
+fn attempts_short(
+    run: &mut Elaboration,
+    attempt: &Attempt,
+    fuelled: &mut Vec<SourceExpr>,
+) -> Elab<()> {
     // Nothing of the statement is made yet, so going back here leaves no
     // trace of an attempt.
     let mut start = run.ctx.checkpoint();
     loop {
+        let short = run.ctx.errors_short();
         run.ctx.set_fuelled(fuelled);
         let first_term = run.ctx.cx().store().term_count();
         let outcome = once(run, attempt);
@@ -503,7 +519,16 @@ fn attempts(run: &mut Elaboration, attempt: &Attempt, fuelled: &mut Vec<SourceEx
             Err(_) => Vec::new(),
         };
         if wanted.is_empty() {
-            return outcome;
+            let again =
+                outcome.is_err() && !run.ctx.errors_in_full() && run.ctx.errors_short() > short;
+            if !again {
+                return outcome;
+            }
+            run.ctx.rewind(start);
+            run.closed.clear();
+            start = run.ctx.checkpoint();
+            run.ctx.set_errors_in_full(true);
+            continue;
         }
         run.ctx.rewind(start);
         run.rewinds = run.rewinds.saturating_add(1);
