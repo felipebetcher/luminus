@@ -268,6 +268,11 @@ pub enum InFront {
     /// through an address, a part read before a block that changes it, an
     /// `_` of a written type. Its value is the local, of this type.
     Part(Lvl, Value),
+    /// A `match` elaborated in front of its statement that changes no local
+    /// from outside and leaves no token: the walk that found so is its
+    /// elaboration, kept, and this is its term, of this type (`lang.md`
+    /// 2.7).
+    Made(TermId, Value),
 }
 
 /// One name in scope.

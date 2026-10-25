@@ -460,7 +460,12 @@ fn in_front(
         _ => None,
     };
     if let Some(bodies) = bodies {
-        let (changed, mut found) = match_changes(ctx, block, &bodies, &expected)?;
+        let Walked {
+            carried: changed,
+            mut found,
+            kept,
+            ..
+        } = match_changes(ctx, block, &bodies, &expected)?;
         if let Some(found) = found.as_mut() {
             crate::meets::contents_by_branch(ctx, block, found)?;
         }
@@ -468,6 +473,13 @@ fn in_front(
             .as_ref()
             .map_or(Vec::new(), |found| found.leaving.clone());
         if changed.is_empty() && leaving.is_empty() {
+            // The walk is the elaboration: the statement reads its term.
+            if let Some(term) = kept {
+                ctx.set_in_front(block, Some(InFront::Made(term, expected.clone())));
+                let made = body(ctx);
+                ctx.set_in_front(block, None);
+                return made;
+            }
             ctx.rewind(checkpoint);
             ctx.changes_back(changes);
             // Nothing leaves the branches beside their value: each is still
@@ -792,29 +804,39 @@ fn match_changes(
     block: ExprId,
     bodies: &[ExprId],
     expected: &Value,
-) -> Elab<(Vec<crate::loops::Carried>, Option<crate::meets::Found>)> {
+) -> Elab<Walked> {
     let around = crate::meets::tokens_around(ctx)?;
-    let (carried, found, made) = match_walk(ctx, block, bodies, expected, around)?;
-    if around || !made {
-        return Ok((carried, found));
+    let walked = match_walk(ctx, block, bodies, expected, around)?;
+    if walked.kept.is_some() || around || !walked.brought {
+        return Ok(walked);
     }
-    let (carried, found, _) = match_walk(ctx, block, bodies, expected, true)?;
-    Ok((carried, found))
+    match_walk(ctx, block, bodies, expected, true)
 }
 
-/// One walk of a `match` that is then undone: the locals it changes, what its branches leave when `probes` asks, and whether it
-/// brought a token into scope.
+/// What one walk of a `match` found.
+struct Walked {
+    /// The locals from outside that the branches change.
+    carried: Vec<crate::loops::Carried>,
+    /// What the branches leave, when the walk probed.
+    found: Option<crate::meets::Found>,
+    /// Whether the walk brought a token into scope.
+    brought: bool,
+    /// The term of the `match`, when the walk was kept as its elaboration.
+    kept: Option<TermId>,
+}
+
+/// One walk of a `match` that is then undone: the locals it changes, what
+/// its branches leave when `probes` asks, and whether it brought a token
+/// into scope. A walk of a `match` that changes nothing, with no token
+/// around and none brought, is the elaboration the `match` would get where
+/// it stands: it is kept, with its term.
 fn match_walk(
     ctx: &mut Ctx,
     block: ExprId,
     bodies: &[ExprId],
     expected: &Value,
     probes: bool,
-) -> Elab<(
-    Vec<crate::loops::Carried>,
-    Option<crate::meets::Found>,
-    bool,
-)> {
+) -> Elab<Walked> {
     let checkpoint = ctx.checkpoint();
     let marks = ctx.changes_mark();
     let depth = ctx.depth();
@@ -838,6 +860,20 @@ fn match_walk(
         Err(_) => Ok(Vec::new()),
     };
     let brought = ctx.tokens_made() != tokens;
+    if !probes
+        && !brought
+        && matches!(ctx.expr(block), Expr::Match { .. })
+        && let Ok(term) = made
+        && let Ok(carried) = &carried
+        && carried.is_empty()
+    {
+        return Ok(Walked {
+            carried: Vec::new(),
+            found: None,
+            brought: false,
+            kept: Some(term),
+        });
+    }
     // A content the branches leave may be a `match` that a `match` inside
     // a branch left (`lang.md` 2.6), and the type a local leaves with may
     // be read off its term: what the walk found of them outlives the walk.
@@ -852,7 +888,12 @@ fn match_walk(
         true => found,
         false => None,
     };
-    Ok((carried?, found, brought))
+    Ok(Walked {
+        carried: carried?,
+        found,
+        brought,
+        kept: None,
+    })
 }
 
 /// Each local the branches change, with the type a branch leaves it with:
@@ -976,8 +1017,10 @@ pub fn leave_branch(ctx: &mut Ctx) {
 /// The use of a block or a loop that was elaborated in front of its
 /// statement: the first field of its hidden tuple, and its type.
 pub fn in_front_value(ctx: &mut Ctx, block: ExprId) -> Elab<Option<(TermId, Value)>> {
-    let Some(InFront::Block(level, ty)) = ctx.in_front(block) else {
-        return Ok(None);
+    let (level, ty) = match ctx.in_front(block) {
+        Some(InFront::Block(level, ty)) => (level, ty),
+        Some(InFront::Made(term, ty)) => return Ok(Some((term, ty))),
+        _ => return Ok(None),
     };
     let origin = ctx.origin_of_expr(block);
     let ix = level
