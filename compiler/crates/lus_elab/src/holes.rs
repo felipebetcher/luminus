@@ -755,6 +755,10 @@ struct Scope {
     program: Vec<bool>,
     /// The type of each one, at its own level.
     types: Vec<Value>,
+    /// The type of each one as the telescope of the metavariable wrote it,
+    /// under the ones before it, when it was written with no unknown in it;
+    /// the binders are written out from these terms and not quoted again.
+    terms: Vec<Option<TermId>>,
     /// What is to be proved, under all of them.
     goal: Value,
     /// The type the `_` was written at, under the binders of the
@@ -987,6 +991,7 @@ impl Scope {
             marks: vec![Mark::Erased; count],
             program: vec![false; count],
             types,
+            terms: Vec::new(),
             goal: goal.clone(),
             written: goal.clone(),
             arity: depth,
@@ -1416,6 +1421,7 @@ impl Decide<'_> {
             marks: parts.marks.clone(),
             program,
             types: Vec::with_capacity(parts.types.len()),
+            terms: Vec::with_capacity(parts.types.len()),
             goal: written.clone(),
             written,
             arity,
@@ -1446,7 +1452,9 @@ impl Decide<'_> {
             before = before.push(Value::var(Lvl(here)));
             // A binder whose type is not known yet may state a fact once it
             // is: a goal not proved without it waits for it.
-            if let Some(unknown) = has_unsolved_meta(cx, *ty) {
+            let unknown = has_unsolved_meta(cx, *ty);
+            scope.terms.push(unknown.is_none().then_some(*ty));
+            if let Some(unknown) = unknown {
                 let name = parts.names.get(at).copied().unwrap_or(NO_NAME);
                 scope.set_aside.push(SetAside {
                     hypothesis: self.text_of(name),
@@ -2725,6 +2733,7 @@ impl Decide<'_> {
             marks: scope.marks.clone(),
             program: scope.program.clone(),
             types: scope.types.clone(),
+            terms: scope.terms.clone(),
             goal: plain.clone(),
             written: plain.clone(),
             arity: scope.arity,
@@ -5959,7 +5968,11 @@ fn written_binders(cx: &mut Cx, scope: &Scope, count: Lvl) -> Result<Vec<Binder>
             written = Err(CoreError::BadId);
             break;
         };
-        match quote(cx, Lvl(at), &ty, QuoteMode::Folded) {
+        let term = match scope.terms.get(at as usize).copied().flatten() {
+            Some(term) => Ok(term),
+            None => quote(cx, Lvl(at), &ty, QuoteMode::Folded),
+        };
+        match term {
             Ok(ty) => binders.push(binder_of(scope, at, ty)),
             Err(error) => {
                 written = Err(error);
