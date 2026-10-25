@@ -5649,7 +5649,10 @@ not overlap; or when they are the names of two cells of static memory (section
 2.2), or addresses inside two of them, which the checker states of the two
 names with no token asked; or when one is inside a cell of static memory and
 the other is the address of a constant or inside one, since read-only static
-data is no cell. A candidate proved at the address asked answers. Where none is
+data is no cell; or when one is written as `x.ref` of a local with an address
+(section 2.10), or as an address inside it, and the other is inside a cell of
+static memory or a constant, since the cell of a local lives in the frame and
+static data is no frame. A candidate proved at the address asked answers. Where none is
 proved the same, a candidate whose address is not proved apart is LUS4008,
 with the counterexample of 3.1: "I do not know that `p` is `q`: `p = 16`, `q
 = 24`". Nothing is guessed either way.
@@ -6564,8 +6567,9 @@ starts with, and with no name: with `pub counter = memory.static(value =
 takes the access as it takes any other, `read: Access(counter, value, part =
 _)`, and `main` or what `main` called passes it on. Where no access to the
 cell is in scope, a read or a write of it is LUS4018. Two cells of static
-memory are apart (section 3.2), so a read of one where only the access to
-another is in scope is LUS4018 too, and never LUS4008. A constant has no
+memory are apart, and so are such a cell and the cell of a local (section
+3.2), so a read of one where only the access to another is in scope is
+LUS4018 too, and never LUS4008. A constant has no
 access: it gives its `Frozen` wherever its address is made (section 2.15).
 
 **Devices.** The right to use a register of the hardware is a token of
