@@ -368,7 +368,7 @@ pub struct Signature {
     checker_runs: BTreeSet<GlobalId>,
     /// The actions: a call of one is no term, so evaluation never unfolds
     /// it (rule 6 of `lang.md` 1.3).
-    actions: BTreeSet<GlobalId>,
+    actions: Vec<bool>,
     /// The cells of static memory, each with what its definition gave
     /// (`lang.md` 2.2).
     statics: BTreeMap<GlobalId, StaticCell>,
@@ -661,16 +661,22 @@ impl Signature {
     /// and no table of a pass. A rewind to before the declaration takes it
     /// back with the global.
     pub fn set_action(&mut self, id: GlobalId) -> Result<(), CoreError> {
-        if self.globals.get(id.index() as usize).is_none() {
+        let at = id.index() as usize;
+        if self.globals.get(at).is_none() {
             return Err(CoreError::BadId);
         }
-        self.actions.insert(id);
+        if self.actions.len() <= at {
+            self.actions.resize(at.saturating_add(1), false);
+        }
+        self.actions[at] = true;
         Ok(())
     }
 
     /// Takes the global `id` out of the table of actions.
     pub fn unset_action(&mut self, id: GlobalId) {
-        self.actions.remove(&id);
+        if let Some(slot) = self.actions.get_mut(id.index() as usize) {
+            *slot = false;
+        }
     }
 
     /// Says whether a declared type of the library is objective, where its
@@ -687,13 +693,16 @@ impl Signature {
 
     /// True when the global is an action.
     pub fn is_action(&self, id: GlobalId) -> bool {
-        self.actions.contains(&id)
+        self.actions
+            .get(id.index() as usize)
+            .copied()
+            .unwrap_or(false)
     }
 
     /// True when the signature holds an action. With none, every call of a
     /// definition whose arguments are closed is a term.
     pub fn has_actions(&self) -> bool {
-        !self.actions.is_empty()
+        self.actions.contains(&true)
     }
 
     /// Which binders of a global may hold a code address, when a call asked
@@ -954,8 +963,7 @@ impl Signature {
             .retain(|id, _| (id.index() as usize) < mark.globals);
         self.checker_runs
             .retain(|id| (id.index() as usize) < mark.globals);
-        self.actions
-            .retain(|id| (id.index() as usize) < mark.globals);
+        self.actions.truncate(mark.globals);
         self.objective
             .retain(|id, _| (id.index() as usize) < mark.globals);
         self.statics
