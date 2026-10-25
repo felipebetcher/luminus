@@ -531,11 +531,6 @@ impl fmt::Debug for Env {
     }
 }
 
-/// What a `Lazy` runs to get its value: the context to read, and the depth it
-/// is called at, so that a chain of unfoldings counts against `MAX_DEPTH` like
-/// any other recursion.
-type Work<T> = Rc<dyn Fn(&Cx, u32) -> Result<T, CoreError>>;
-
 /// A value that was computed, and what it rests on.
 struct Cache<T> {
     value: T,
@@ -543,6 +538,46 @@ struct Cache<T> {
     /// it is used. `Some(stamp)`: it holds only while that definition is in
     /// force.
     rests_on: Option<DefStamp>,
+}
+
+/// What every copy of a `Lazy` shares: the cell, and the work that fills it
+/// when there is any. The work and the cell are one allocation, so a glued
+/// value costs one and a copy of it one count.
+trait Thunk<T> {
+    fn cell(&self) -> &Cell<Option<Cache<T>>>;
+    /// The value computed by the work, or `None` when there is no work.
+    fn run(&self, cx: &Cx, depth: u32) -> Option<Result<T, CoreError>>;
+}
+
+/// A cell with the work that fills it. The work takes the context to read
+/// and the depth it is called at, so that a chain of unfoldings counts
+/// against `MAX_DEPTH` like any other recursion.
+struct Glued<T, F> {
+    cell: Cell<Option<Cache<T>>>,
+    work: F,
+}
+
+impl<T, F: Fn(&Cx, u32) -> Result<T, CoreError>> Thunk<T> for Glued<T, F> {
+    fn cell(&self) -> &Cell<Option<Cache<T>>> {
+        &self.cell
+    }
+
+    fn run(&self, cx: &Cx, depth: u32) -> Option<Result<T, CoreError>> {
+        Some((self.work)(cx, depth))
+    }
+}
+
+/// A cell filled at the start, with no work.
+struct Ready<T>(Cell<Option<Cache<T>>>);
+
+impl<T> Thunk<T> for Ready<T> {
+    fn cell(&self) -> &Cell<Option<Cache<T>>> {
+        &self.0
+    }
+
+    fn run(&self, _cx: &Cx, _depth: u32) -> Option<Result<T, CoreError>> {
+        None
+    }
 }
 
 /// A value that is computed the first time someone asks for it, and then kept.
@@ -555,28 +590,27 @@ struct Cache<T> {
 /// the stamp of the innermost definition in force and used again only while
 /// that very definition is still there.
 pub struct Lazy<T: 'static> {
-    cell: Rc<Cell<Option<Cache<T>>>>,
-    /// `None` when the cell was filled at the start.
-    work: Option<Work<T>>,
+    thunk: Rc<dyn Thunk<T>>,
 }
 
 impl<T: Clone + 'static> Lazy<T> {
     /// A value that `work` computes when someone first asks.
     pub fn new(work: impl Fn(&Cx, u32) -> Result<T, CoreError> + 'static) -> Lazy<T> {
         Lazy {
-            cell: Rc::new(Cell::new(None)),
-            work: Some(Rc::new(work)),
+            thunk: Rc::new(Glued {
+                cell: Cell::new(None),
+                work,
+            }),
         }
     }
 
     /// A value that is already there and rests on nothing.
     pub fn ready(value: T) -> Lazy<T> {
         Lazy {
-            cell: Rc::new(Cell::new(Some(Cache {
+            thunk: Rc::new(Ready(Cell::new(Some(Cache {
                 value,
                 rests_on: None,
-            }))),
-            work: None,
+            })))),
         }
     }
 
@@ -588,9 +622,8 @@ impl<T: Clone + 'static> Lazy<T> {
         }
         // A `Lazy` with no work and an empty cell cannot be made here: `ready`
         // fills the cell and `new` gives the work.
-        let work = self.work.as_ref().ok_or(CoreError::Malformed)?;
         let before = cx.def_reads();
-        let value = work(cx, depth)?;
+        let value = self.thunk.run(cx, depth).ok_or(CoreError::Malformed)??;
         let rests_on = if cx.def_reads() == before {
             None
         } else {
@@ -601,7 +634,7 @@ impl<T: Clone + 'static> Lazy<T> {
                 None => return Ok(value),
             }
         };
-        self.cell.set(Some(Cache {
+        self.thunk.cell().set(Some(Cache {
             value: value.clone(),
             rests_on,
         }));
@@ -615,7 +648,8 @@ impl<T: Clone + 'static> Lazy<T> {
         // The cell is taken and put back: a `Content` gives no reference to what it holds,
         // and a `RefCell` would fail if the work asked for this very value
         // again. Here that call finds an empty cell and computes it again.
-        let cache = self.cell.take()?;
+        let cell = self.thunk.cell();
+        let cache = cell.take()?;
         let value = match cache.rests_on {
             None => Some(cache.value.clone()),
             // Reading a value that rests on a definition is a read of that
@@ -628,7 +662,7 @@ impl<T: Clone + 'static> Lazy<T> {
             Some(_) => None,
         };
         if value.is_some() {
-            self.cell.set(Some(cache));
+            cell.set(Some(cache));
         }
         value
     }
@@ -639,15 +673,16 @@ impl<T: 'static> Lazy<T> {
     /// of one value have the same one. No other `Lazy` has it while a copy
     /// is alive, so whoever keys on it keeps a copy.
     pub fn address(&self) -> usize {
-        Rc::as_ptr(&self.cell).addr()
+        Rc::as_ptr(&self.thunk).cast::<()>().addr()
     }
 
     /// True when the cell holds a value, whatever it rests on. Only the
     /// `Debug` form asks.
     fn is_computed(&self) -> bool {
-        let cache = self.cell.take();
+        let cell = self.thunk.cell();
+        let cache = cell.take();
         let held = cache.is_some();
-        self.cell.set(cache);
+        cell.set(cache);
         held
     }
 }
@@ -656,8 +691,7 @@ impl<T: 'static> Lazy<T> {
 impl<T: 'static> Clone for Lazy<T> {
     fn clone(&self) -> Self {
         Lazy {
-            cell: Rc::clone(&self.cell),
-            work: self.work.clone(),
+            thunk: Rc::clone(&self.thunk),
         }
     }
 }
