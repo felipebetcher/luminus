@@ -421,7 +421,7 @@ fn sized_type(
     let env = locals.env().clone();
     let items = eval_at(cx, &env, list, rec)?;
     let head = global_value(cx, length)?;
-    let measured = apply(cx, head, Args::from(vec![cell, items]))?;
+    let measured = apply(cx, head, Args::from([cell, items]))?;
     if !same(cx, levels, locals.depth(), &measured, long, rec)? {
         return Err(CoreError::Malformed);
     }
@@ -768,7 +768,7 @@ pub fn has_length(
         return Ok(false);
     };
     let length = global_value(cx, length)?;
-    let plain = apply(cx, length, Args::from(vec![item.clone(), list.clone()]))?;
+    let plain = apply(cx, length, Args::from([item.clone(), list.clone()]))?;
     decided_equal(cx, levels, locals, &plain, len, rec)
 }
 
@@ -1018,7 +1018,7 @@ fn list_of(cx: &Cx, elem: Value) -> Result<Value, CoreError> {
         .builtins()
         .type_con(Known::PreludeList)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::TypeCon(list, Args::from(vec![elem])))
+    Ok(Value::TypeCon(list, Args::from([elem])))
 }
 
 /// `Content(elem)`, the prelude's content of one cell.
@@ -1028,7 +1028,7 @@ fn cell_of(cx: &Cx, elem: Value) -> Result<Value, CoreError> {
         .builtins()
         .type_con(Known::PreludeContent)
         .ok_or(CoreError::BadId)?;
-    Ok(Value::TypeCon(cell, Args::from(vec![elem])))
+    Ok(Value::TypeCon(cell, Args::from([elem])))
 }
 
 /// The type `[T; n]` is a type when `T` is a type of class `1` or `*` and `n`

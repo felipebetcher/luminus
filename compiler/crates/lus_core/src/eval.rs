@@ -604,25 +604,40 @@ fn list_value(
     };
     let elem = eval_at(cx, env, elem, depth)?;
     let items = eval_list(cx, env, cx.store.terms(items).to_vec(), depth)?;
-    let mut list = Value::Ctor(nil, Args::from(vec![elem.clone()]));
+    let mut list = Value::Ctor(nil, Args::from([elem.clone()]));
     for item in items.iter().rev() {
-        list = Value::Ctor(cons, Args::from(vec![elem.clone(), item.clone(), list]));
+        list = Value::Ctor(cons, Args::from([elem.clone(), item.clone(), list]));
     }
     Ok(list)
 }
 
 /// Every term of a list, in order, as one shared run of values.
 fn eval_list(cx: &Cx, env: &Env, terms: Vec<TermId>, depth: u32) -> Result<Args, CoreError> {
-    let mut values = Vec::with_capacity(terms.len());
-    for term in terms {
-        values.push(eval_at(cx, env, term, depth)?);
-    }
-    Ok(Args::from(values))
+    // A short list goes into its run straight from the stack: a `Vec` would
+    // be allocated and copied into the run, which most calls do not need.
+    let one = |term: TermId| eval_at(cx, env, term, depth);
+    Ok(match terms.as_slice() {
+        [] => no_values(),
+        [a] => Args::from([one(*a)?]),
+        [a, b] => Args::from([one(*a)?, one(*b)?]),
+        [a, b, c] => Args::from([one(*a)?, one(*b)?, one(*c)?]),
+        [a, b, c, d] => Args::from([one(*a)?, one(*b)?, one(*c)?, one(*d)?]),
+        _ => {
+            let mut values = Vec::with_capacity(terms.len());
+            for term in terms {
+                values.push(one(term)?);
+            }
+            Args::from(values)
+        }
+    })
 }
 
 /// A shared run of no values.
 fn no_values() -> Args {
-    Args::from(Vec::new())
+    thread_local! {
+        static NONE: Args = Args::from([]);
+    }
+    NONE.with(Args::clone)
 }
 
 /// A global: glued when it has a body and may be unfolded, stuck otherwise.
@@ -1501,7 +1516,7 @@ fn builtin_call(
         };
         return Ok(Some(match cells.at(&index) {
             Some(content) => content,
-            None => Value::Ctor(uninit, Args::from(vec![elem.clone()])),
+            None => Value::Ctor(uninit, Args::from([elem.clone()])),
         }));
     }
     if builtins.global(Known::PreludeContents) == Some(id) {
@@ -1516,16 +1531,10 @@ fn builtin_call(
         let Some((_, count, item)) = repeat_of(cx, items, depth)? else {
             return Ok(None);
         };
-        let cell = Value::TypeCon(content, Args::from(vec![elem.clone()]));
-        let full = Value::Ctor(init, Args::from(vec![elem.clone(), item]));
+        let cell = Value::TypeCon(content, Args::from([elem.clone()]));
+        let full = Value::Ctor(init, Args::from([elem.clone(), item]));
         let head = global_value(cx, replicate)?;
-        return apply_at(
-            cx,
-            head,
-            Args::from(vec![cell, Value::Nat(count), full]),
-            depth,
-        )
-        .map(Some);
+        return apply_at(cx, head, Args::from([cell, Value::Nat(count), full]), depth).map(Some);
     }
     // `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as
     // an `Int` (`lang.md` 2.11). The literal is the last argument: the keys
@@ -1597,7 +1606,7 @@ fn builtin_call(
             false => (non_neg, magnitude),
         };
         let field = Value::Nat(BigUint::from(field));
-        return Ok(Some(Value::Ctor(ctor, Args::from(vec![field]))));
+        return Ok(Some(Value::Ctor(ctor, Args::from([field]))));
     }
     machine_call(cx, id, args, depth)
 }
@@ -1859,7 +1868,7 @@ fn checked_call(
     };
     Ok(Some(Value::Ctor(
         ctor,
-        Args::from(vec![held.clone(), reason.clone(), field]),
+        Args::from([held.clone(), reason.clone(), field]),
     )))
 }
 
@@ -1929,12 +1938,9 @@ fn conversion_call(
                     else {
                         return Ok(None);
                     };
-                    Ok(Some(Value::Ctor(
-                        some,
-                        Args::from(vec![held.clone(), pair]),
-                    )))
+                    Ok(Some(Value::Ctor(some, Args::from([held.clone(), pair]))))
                 }
-                None => Ok(Some(Value::Ctor(none, Args::from(vec![held.clone()])))),
+                None => Ok(Some(Value::Ctor(none, Args::from([held.clone()])))),
             }
         }
         _ => {
@@ -2053,7 +2059,7 @@ fn pair_with_refl(
                     .collect::<Result<Vec<_>, _>>()?;
                 return Ok(Some(Value::Tuple(
                     Lazy::ready(ty.clone()),
-                    Args::from(vec![value, Value::Ctor(refl, Args::from(held))]),
+                    Args::from([value, Value::Ctor(refl, Args::from(held))]),
                 )));
             }
         }
@@ -2073,7 +2079,7 @@ fn pair_with_refl(
     };
     Ok(Some(Value::Tuple(
         Lazy::ready(ty.clone()),
-        Args::from(vec![value, refl]),
+        Args::from([value, refl]),
     )))
 }
 
@@ -2113,10 +2119,7 @@ fn decision(
     let Some(field) = field else {
         return Ok(None);
     };
-    Ok(Some(Value::Ctor(
-        ctor,
-        Args::from(vec![proposition, field]),
-    )))
+    Ok(Some(Value::Ctor(ctor, Args::from([proposition, field]))))
 }
 
 /// One field of a tuple or of a one-constructor value, by its number. The name
@@ -2187,10 +2190,7 @@ fn at(values: &[Value], place: usize) -> Result<Value, CoreError> {
 
 /// Two runs of values, one after the other.
 fn joined(first: &[Value], second: &[Value]) -> Args {
-    let mut all = Vec::with_capacity(first.len().saturating_add(second.len()));
-    all.extend(first.iter().cloned());
-    all.extend(second.iter().cloned());
-    Args::from(all)
+    first.iter().chain(second).cloned().collect()
 }
 
 /// What a `match` does when its scrutinee arrives. A scrutinee that is stuck
@@ -2840,7 +2840,7 @@ mod tests {
             apply(
                 &cx,
                 Value::Integer(IntegerType::U64, 1),
-                Args::from(vec![Value::Integer(IntegerType::U64, 2)])
+                Args::from([Value::Integer(IntegerType::U64, 2)])
             )
             .err(),
             Some(CoreError::Arity)

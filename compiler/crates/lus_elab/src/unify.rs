@@ -1386,10 +1386,7 @@ mod tests {
         let projected = Spine::one(Elim::Proj(0, Name(0)));
         assert_eq!(pattern_of(&cx, &projected), Ok(None));
         // An argument that is not a variable is no pattern.
-        let literal = Spine::one(Elim::App(Args::from(vec![Value::Integer(
-            IntegerType::U64,
-            1,
-        )])));
+        let literal = Spine::one(Elim::App(Args::from([Value::Integer(IntegerType::U64, 1)])));
         assert_eq!(pattern_of(&cx, &literal), Ok(None));
     }
 }

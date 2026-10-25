@@ -1699,7 +1699,7 @@ pub fn full_cells(cx: &Cx, list: &Value, rec: u32) -> Result<Option<Value>, Core
                 if Some(former) != builtins.type_con(Known::PreludeContent) {
                     return Ok(None);
                 }
-                break Value::Ctor(nil, Args::from(vec![elem.clone()]));
+                break Value::Ctor(nil, Args::from([elem.clone()]));
             }
             Value::Ctor(id, args) if id == cons => {
                 let [_, head, tail] = args.as_ref() else {
@@ -1721,7 +1721,7 @@ pub fn full_cells(cx: &Cx, list: &Value, rec: u32) -> Result<Option<Value>, Core
         }
     };
     for (elem, value) in heads.into_iter().rev() {
-        end = Value::Ctor(cons, Args::from(vec![elem, value, end]));
+        end = Value::Ctor(cons, Args::from([elem, value, end]));
     }
     Ok(Some(end))
 }

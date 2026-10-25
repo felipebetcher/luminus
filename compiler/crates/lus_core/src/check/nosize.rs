@@ -599,7 +599,7 @@ pub fn by_computation(cx: &Cx, ty: &Value) -> Result<Option<Value>, CoreError> {
         return Ok(None);
     };
     let head = crate::eval::global_value(cx, no_size)?;
-    let goal = crate::eval::apply(cx, head, crate::value::Args::from(vec![ty.clone()]))?;
+    let goal = crate::eval::apply(cx, head, crate::value::Args::from([ty.clone()]))?;
     let Value::TypeCon(_, args) = force_at(cx, goal.clone(), 0)? else {
         return Ok(None);
     };

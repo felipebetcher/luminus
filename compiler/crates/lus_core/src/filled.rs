@@ -211,7 +211,7 @@ fn by_computation(cx: &Cx, ty: &Value, value: &Value) -> Result<Option<Value>, C
     let goal = crate::eval::apply(
         cx,
         head,
-        crate::value::Args::from(vec![ty.clone(), value.clone()]),
+        crate::value::Args::from([ty.clone(), value.clone()]),
     )?;
     let Value::TypeCon(id, args) = force_at(cx, goal, 0)? else {
         return Ok(None);
@@ -706,7 +706,7 @@ impl Steps {
     fn has_array(&self, cx: &Cx, ty: &Value) -> Result<Value, CoreError> {
         let layout = Steps::call(self.layout, vec![ty.clone()]);
         let has_array = crate::eval::global_value(cx, self.has_array)?;
-        crate::eval::apply(cx, has_array, crate::value::Args::from(vec![layout]))
+        crate::eval::apply(cx, has_array, crate::value::Args::from([layout]))
     }
 }
 
@@ -751,7 +751,7 @@ impl Read<'_> {
                 }
                 Known::Every(of, proof) => {
                     if self.same(of, ty)? {
-                        let args = crate::value::Args::from(vec![value.clone()]);
+                        let args = crate::value::Args::from([value.clone()]);
                         return Ok(Some(crate::eval::apply(self.cx, proof.clone(), args)?));
                     }
                 }

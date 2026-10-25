@@ -122,7 +122,7 @@ impl Leaving {
                 *slot = match &open.init {
                     Some((init, elem)) => Value::Ctor(
                         *init,
-                        lus_core::value::Args::from(vec![elem.clone(), content.clone()]),
+                        lus_core::value::Args::from([elem.clone(), content.clone()]),
                     ),
                     None => content.clone(),
                 };
@@ -612,7 +612,7 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
                     ) {
                         Ok(Some(inner)) => Ok(Some(Value::Ctor(
                             *init,
-                            lus_core::value::Args::from(vec![elem.clone(), inner]),
+                            lus_core::value::Args::from([elem.clone(), inner]),
                         ))),
                         other => other,
                     }

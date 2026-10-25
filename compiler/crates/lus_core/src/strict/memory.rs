@@ -313,7 +313,7 @@ impl Run<'_, '_> {
         let (frame_number, frame) = self.symbol()?;
         self.memory.frames.insert(frame_number, number);
         let ty = Lazy::new(move |cx, depth| eval::eval_at(cx, &env, ty, depth));
-        Ok(Value::Tuple(ty, Args::from(vec![at, access, frame])))
+        Ok(Value::Tuple(ty, Args::from([at, access, frame])))
     }
 
     /// The end of the cell of a local, by its frame mark (`lang.md` 2.10).
@@ -1219,7 +1219,7 @@ impl Run<'_, '_> {
         }
         let head = eval::global_value(self.cx, at_cell)?;
         let element = Value::Nat(BigUint::from(element));
-        let cell = eval::apply(self.cx, head, Args::from(vec![elem, count, at, element]))?;
+        let cell = eval::apply(self.cx, head, Args::from([elem, count, at, element]))?;
         self.step()?;
         let same = self.refl(id, args, &cell)?;
         Ok(vec![cell, same])
@@ -1401,9 +1401,9 @@ impl Run<'_, '_> {
         ) else {
             return Err(Stop::Core(CoreError::Malformed));
         };
-        let mut list = Value::Ctor(nil, Args::from(vec![elem.clone()]));
+        let mut list = Value::Ctor(nil, Args::from([elem.clone()]));
         for item in items.into_iter().rev() {
-            list = Value::Ctor(cons, Args::from(vec![elem.clone(), item, list]));
+            list = Value::Ctor(cons, Args::from([elem.clone(), item, list]));
         }
         Ok(list)
     }

@@ -1103,8 +1103,7 @@ impl<'a> Translation<'a> {
                             .builtins
                             .global(Known::MemorySize)
                             .ok_or(CoreError::Malformed)?;
-                        let of_one =
-                            apply_at(cx, global_value(cx, size)?, Args::from(vec![elem]), 0)?;
+                        let of_one = apply_at(cx, global_value(cx, size)?, Args::from([elem]), 0)?;
                         jobs.push(Job::Sized(call));
                         jobs.push(Job::Read(length));
                         jobs.push(Job::Read(of_one));
@@ -2403,7 +2402,7 @@ fn nat_of_unsigned(
     let Some(nat) = builtins.global(Known::MachineNat) else {
         return Ok(None);
     };
-    let args = Args::from(vec![width.clone(), of.clone()]);
+    let args = Args::from([width.clone(), of.clone()]);
     Ok(Some(apply_at(cx, global_value(cx, nat)?, args, 0)?))
 }
 

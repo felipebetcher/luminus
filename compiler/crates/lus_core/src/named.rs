@@ -98,7 +98,7 @@ fn named_cells(
         let cell = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
         let full = Value::Ctor(init, Rc::from(vec![elem.clone(), item]));
         let head = global_value(cx, replicate)?;
-        let args = Args::from(vec![cell, count.clone(), full]);
+        let args = Args::from([cell, count.clone(), full]);
         return Ok(Some(apply_at(cx, head, args, depth)?));
     }
     let list = force_at(cx, value.clone(), depth)?;
@@ -122,7 +122,7 @@ fn named_cells(
     Ok(Some(apply_at(
         cx,
         head,
-        Args::from(vec![elem.clone(), items]),
+        Args::from([elem.clone(), items]),
         depth,
     )?))
 }

@@ -47,7 +47,7 @@ pub fn nat_type(ctx: &Ctx) -> Elab<Value> {
 /// `List(T)`.
 pub fn list_type(ctx: &Ctx, elem: Value) -> Elab<Value> {
     let list = builtin(ctx.cx().signature().builtins().type_con(Known::PreludeList))?;
-    Ok(Value::TypeCon(list, Args::from(vec![elem])))
+    Ok(Value::TypeCon(list, Args::from([elem])))
 }
 
 /// `contents(T, items)`: a list of values as a list of full contents.
