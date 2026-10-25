@@ -626,6 +626,9 @@ pub struct HoleSite {
     pub read: Option<(u64, [bool; 2])>,
 }
 
+/// What deciding a hole reads besides its site (see [`Ctx::hole_stamp`]).
+type HoleStamp = (usize, u64, u64, u32);
+
 /// Everything the read of a scope is read from (see [`Ctx::site_here`]).
 /// Two reads at one stamp read the same scope.
 #[derive(Clone, PartialEq, Eq)]
@@ -863,6 +866,9 @@ pub struct Ctx<'s> {
     /// changed where it stands. What was read of the scope before is not
     /// read again after.
     scope_edits: u64,
+    /// Each hole tried before its definition ends and not decided, with
+    /// what it read then and how many turns deep it was tried.
+    holes_tried: BTreeMap<MetaId, (HoleStamp, u32)>,
     /// The most calls the checking of one definition applied so far.
     most_work: Cell<u64>,
     /// Goals asked where a statement stands, each with its answer, by the
@@ -1103,6 +1109,7 @@ impl<'s> Ctx<'s> {
             scope_read: None,
             scope_reads: 0,
             scope_edits: 0,
+            holes_tried: BTreeMap::new(),
             most_work: Cell::new(0),
             asked_memo: Vec::new(),
             asked_memo_index: BTreeMap::new(),
@@ -1999,6 +2006,7 @@ impl<'s> Ctx<'s> {
         self.locals.clear();
         self.hole_reads.clear();
         self.scope_read = None;
+        self.holes_tried.clear();
         // No local of the definition before this one comes back.
         self.binder_types.clear();
         self.opened.clear();
@@ -3097,6 +3105,37 @@ impl<'s> Ctx<'s> {
     }
 
     fn decide_hole_within(&mut self, meta: MetaId, rec: u32) -> Elab<bool> {
+        // A hole not decided before, with nothing changed that it reads, is
+        // not decided now: its site, the solutions, the store and the
+        // levels are the same. One tried with fewer turns left than now may
+        // have stopped short.
+        let before = self.hole_stamp();
+        if self
+            .holes_tried
+            .get(&meta)
+            .is_some_and(|(stamp, turns)| *stamp == before && *turns <= rec)
+        {
+            return Ok(false);
+        }
+        let decided = self.decide_hole_turns(meta, rec)?;
+        if !decided && self.cx.work_left() > 0 && self.hole_stamp() == before {
+            self.holes_tried.insert(meta, (before, rec));
+        }
+        Ok(decided)
+    }
+
+    /// What deciding a hole reads besides its site: how many sites there
+    /// are, the solutions, the rewrites of the store and the levels.
+    fn hole_stamp(&self) -> HoleStamp {
+        (
+            self.hole_sites.len(),
+            self.cx.metas().changes(),
+            self.cx.store().rewrites(),
+            self.levels.edge_count(),
+        )
+    }
+
+    fn decide_hole_turns(&mut self, meta: MetaId, rec: u32) -> Elab<bool> {
         loop {
             if self.cx.metas().is_solved(meta)
                 || self.cx.metas().mode(meta) != Some(MetaMode::Erased)
@@ -4207,6 +4246,7 @@ impl<'s> Ctx<'s> {
         // A term or an unknown that what is kept names is handed out again.
         self.hole_reads.clear();
         self.scope_read = None;
+        self.holes_tried.clear();
         self.module = module;
         self.statement = statement;
         match keep_terms {
