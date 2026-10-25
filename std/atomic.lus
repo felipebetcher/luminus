@@ -31,7 +31,7 @@
 
 (Name) = std.ghost;
 (Ref, Part, part_sum, Access) = std.memory;
-(ThreadId, Mask) = std.invariant;
+(ThreadId, Bound, Mask) = std.invariant;
 
 // ---- Orders ----------------------------------------------------------------
 // The orders of C11: .AcquireRelease is acq_rel and .Sequential is seq_cst.
@@ -366,7 +366,7 @@ pub extern released_none: tracked function (thread: ThreadId) -> (did: Releases(
 pub extern releases_in: tracked function (
     v: View,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     did: Releases(v, thread),
     mask: Mask(thread, bound),
 ) -> (saw: In(v), mask);
@@ -384,7 +384,7 @@ pub released_at = tracked function (
 pub released_view = tracked function (
     P: tracked Type,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     released: Released(P, thread),
     mask: Mask(thread, bound),
 ) -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask) {
@@ -450,7 +450,7 @@ pub extern fence: function (
     P: tracked Type = Unit,
     Q: tracked Type = Unit,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     pending: tracked match Reads(order) { .Yes { Pending(P, thread) } .No { Unit } },
     held: tracked match Writes(order) { .Yes { Q } .No { Unit } },
     mask: Mask(thread, bound),
@@ -674,7 +674,7 @@ pub extern load: function (
     w: Write,
     part: Part,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     before: View,
     cell: Cell(at, id, rule, value, w),
     seen: Seen(at, id, part),
@@ -706,7 +706,7 @@ pub extern store: function (
     w: Write,
     part: Part,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     before: View,
     released: View,
     cell: Cell(at, id, rule, old, w),
@@ -793,7 +793,7 @@ pub extern compare_exchange: function (
     w: Write,
     part: Part,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     before: View,
     released: View,
     open: Eq(rule(expected), .Open),
@@ -873,7 +873,7 @@ pub extern rmw: function (
     w: Write,
     part: Part,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     before: View,
     released: View,
     open: Eq(rule(value), .Open),
@@ -969,7 +969,7 @@ pub extern seq_load: function (
     value: 0 u64,
     part: Part,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     before: View,
     cell: SeqCell(at, id, value),
     seen: Seen(at, id, part),
@@ -995,7 +995,7 @@ pub extern seq_store: function (
     old: 0 u64,
     part: Part,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     before: View,
     cell: SeqCell(at, id, old),
     seen: Seen(at, id, part),
@@ -1035,7 +1035,7 @@ pub extern seq_compare_exchange: function (
     value: 0 u64,
     part: Part,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     before: View,
     cell: SeqCell(at, id, value),
     seen: Seen(at, id, part),
@@ -1065,7 +1065,7 @@ pub extern seq_rmw: function (
     value: 0 u64,
     part: Part,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     before: View,
     fits: RmwFits(op, nat(value), nat(by)),
     cell: SeqCell(at, id, value),

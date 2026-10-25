@@ -182,8 +182,8 @@ pub extern Splits: function (T: Type) -> 0 Type;
 // too (lang.md 2.5).
 pub extern Objective: function (P: Type) -> 0 Type;
 
-// NoMask(S) says that S mentions no Mask, RootMask, Above or Opened, which are
-// never stored (lang.md 4.8). It is what the state given to a thread, the
+// NoMask(S) says that S mentions no Mask or Opened, which are never stored
+// (lang.md 4.8). It is what the state given to a thread, the
 // content of an invariant and the kept part of a trade have to be. A hole fills
 // it by looking at S, as it fills Splits.
 pub extern NoMask: function (S: Type) -> 0 Type;

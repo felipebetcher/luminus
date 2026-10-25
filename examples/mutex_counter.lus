@@ -15,12 +15,11 @@
 
 mutex = std.mutex;
 threads = std.threads;
-invariant = std.invariant;
 (Name) = std.ghost;
 (Ref, Access) = std.memory;
 ghost = std.ghost;
 (Host, exit) = std.effects;
-(ThreadId, RootMask, Invariant, Stake) = std.invariant;
+(ThreadId, Mask, Invariant, Stake) = std.invariant;
 (Seen) = std.atomic;
 
 // What the mutex protects.
@@ -52,10 +51,9 @@ Back = function (state: Worker) -> Type {
 
 // A lock, a load, a checked add, a store and an unlock. A counter that is full
 // stays as it is.
-add_one = function (state: Worker, thread: ThreadId, host: Host, root: RootMask(thread))
+add_one = function (state: Worker, thread: ThreadId, host: Host, root: Mask(thread, .Top))
     -> (host, root, result: Back(state)) {
     (flag, counter, shared = fact) = state;
-    invariant.take_mask(bound = 2);
     // The ticket goes into the mutex, and the access to the counter and the
     // guard are in scope, with no name.
     mutex.lock(flag);
@@ -68,13 +66,11 @@ add_one = function (state: Worker, thread: ThreadId, host: Host, root: RootMask(
     // What the mutex protects is built from the access as the write left it,
     // and the ticket comes back.
     mutex.unlock(flag, shared = fact);
-    invariant.give_mask();
 };
 
 main = function (host: Host) -> (host) {
     flag: u64 = 0;
     counter: u64 = 0;
-    invariant.take_mask(bound = 2);
     // The accesses to the two locals go into the mutex, which has a ticket for
     // each thread.
     (shared = fact, all = both) = mutex.make(
@@ -89,8 +85,6 @@ main = function (host: Host) -> (host) {
         b = 1,
         own = both,
     );
-    // A thread that adds takes the mask itself.
-    invariant.give_mask();
     (running = first) = threads.start(
         state = (flag = flag.ref, counter = counter.ref, ticket = one),
         run = add_one,
@@ -101,12 +95,10 @@ main = function (host: Host) -> (host) {
     );
     (ticket = one_back) = threads.finish(running = first);
     (ticket = other_back) = threads.finish(running = second);
-    invariant.take_mask(bound = 2);
     // The two halves and the two tickets are back. With every ticket no thread
     // holds the mutex: the flag is a plain cell again, and what the mutex
     // protected is main's.
     (own = all) = ghost.join(left = one_back, right = other_back);
     mutex.cancel(flag = flag.ref, shared = fact, all = all);
-    invariant.give_mask();
     exit(status = counter);
 };

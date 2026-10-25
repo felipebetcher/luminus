@@ -34,7 +34,7 @@ ghost = std.ghost;
 (Name) = std.ghost;
 (Ref, Access) = std.memory;
 invariant = std.invariant;
-(ThreadId, Mask, Invariant, Stake) = std.invariant;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 atomic = std.atomic;
 (Phase, Write, View, Cell, Seen, Turn, At, In, Exchanged, view, none) = std.atomic;
 
@@ -120,10 +120,10 @@ pub make = tracked function (
     flag: Ref(u64),
     level: Nat,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     deep: Lt(depth(P), level),
     plain: NoMask(P),
-    above: Lt(level, bound),
+    above: Below(level, bound),
     tickets: Nat,
     some: Lt(0, tickets),
     access: Access(flag, 0),
@@ -160,6 +160,7 @@ pub make = tracked function (
             held: At(Guarded(P, issue, tickets, 0), view(first)),
         ),
         kind = .Atomic,
+        above = above,
         fill = function () { },
     );
     (id = flag_id, book = issue, all = whole)
@@ -269,9 +270,9 @@ pub lock = function (
     tickets: Nat,
     level: Nat,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(name, Inside(P, flag, id, book, tickets), .Atomic, level),
-    above: Lt(level, bound),
+    above: Below(level, bound),
     stake: Stake(name, _),
     seen: Seen(flag, id, _),
     ticket: Tickets(book, tickets, 1),
@@ -287,7 +288,7 @@ pub lock = function (
     // loop found it (lang.md 2.14).
     loop (ticket: Tickets(book, tickets, 1)) unbounded {
         // The Cell and the Mask at the level are in scope with no name.
-        (inside = (w = last)) = invariant.open(handle = shared);
+        (inside = (w = last)) = invariant.open(handle = shared, above = above);
         // The one atomic instruction.
         (ok, saw = seen_here) = atomic.compare_exchange(
             at = flag,
@@ -372,9 +373,9 @@ pub unlock = function (
     tickets: Nat,
     level: Nat,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(name, Inside(P, flag, id, book, tickets), .Atomic, level),
-    above: Lt(level, bound),
+    above: Below(level, bound),
     stake: Stake(name, _),
     seen: Seen(flag, id, _),
     guard: Guard(flag, id),
@@ -385,7 +386,7 @@ pub unlock = function (
     // The `P` goes under a view that the thread has seen, which the store
     // takes as the view before it.
     (saw = seen_shown) = atomic.at_intro(P = Guarded(P, book, tickets, 0), held = .Free);
-    (inside = (held = stale)) = invariant.open(handle = shared);
+    (inside = (held = stale)) = invariant.open(handle = shared, above = above);
     (saw = seen_last, busy = held_flag) = own_turn(flag);
     // The one atomic instruction. A write of 0 leaves no Turn.
     (
@@ -456,15 +457,15 @@ pub cancel = tracked function (
     tickets: Nat,
     level: Nat,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     shared: Invariant(name, Inside(P, flag, id, book, tickets), .Atomic, level),
-    above: Lt(level, bound),
+    above: Below(level, bound),
     stake: Stake(name, 1),
     seen: Seen(flag, id, 1),
     all: Tickets(book, tickets, tickets),
     mask: Mask(thread, bound),
 ) -> (state: 0 u64, access: Access(flag, state), zero: Eq(state, 0), inner: P, mask) {
-    (inside = (w = last)) = invariant.cancel(handle = shared);
+    (inside = (w = last)) = invariant.cancel(handle = shared, above = above);
     (saw = seen_last) = atomic.whole_seen(at = flag);
     (held = guarded) = atomic.at_elim();
     atomic.unshare(at = flag);

@@ -17,7 +17,8 @@
 // `bound`. `open` takes it and gives it back at the level of the invariant, so
 // the invariants of a thread open from the higher level to the lower, and two
 // of one level are never open together. `close` gives the mask back at the
-// bound it had.
+// bound it had. A thread holds one Mask, at .Top while every invariant of the
+// thread is closed.
 
 (Name) = std.ghost;
 (Ref, Part, part_sum) = std.memory;
@@ -56,49 +57,40 @@ pub extern Stake: function (name: Name, part: Part) -> tracked Type;
 // does.
 pub extern Permanent: function (name: Name) -> 0 Type;
 
-// RootMask(thread) is where the masks of a thread come from: every invariant
-// of the thread, closed. A thread has one. That of the first thread is in
-// scope in main from its first statement, with no name, and main may leave it
-// (lang.md 4.2). The function a thread runs takes that of its thread and
-// gives it back.
-pub extern RootMask: function (thread: ThreadId) -> tracked Type;
+// The bound of a Mask: .Top, above every level, or .At(level).
+pub Bound = 0 type {
+    pub Top,
+    pub At(level: Nat),
+};
+
+// A level below a bound. Where the bound is known the type is Unit, which the
+// checker builds, or `Lt(level, b)`, which it decides: a call leaves `above`
+// out at .Top.
+pub Below = function (level: Nat, bound: Bound) -> 0 Type {
+    match bound {
+        .Top { Unit }
+        .At(b) { Lt(level, b) }
+    }
+};
 
 // The right of a thread to open the invariants whose level is below `bound`.
-// A thread holds one.
-pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;
-
-// What is left of the RootMask of a thread while its Mask of `bound` is out:
-// the invariants of the thread at the levels from `bound` up, closed. It says
-// which Mask goes back into the RootMask.
-pub extern Above: function (thread: ThreadId, bound: Nat) -> tracked Type;
+// A thread holds one. That of the first thread, Mask(first, .Top), is in scope
+// in main from its first statement, with no name, and main may leave it
+// (lang.md 4.2). The function a thread runs takes that of its thread at .Top
+// and gives it back at .Top. No function makes a Mask: `open` lowers it and
+// `close` gives it back.
+pub extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;
 
 // The token of an invariant that is open. It records the Mask that its `open`
-// took, so `close` gives that one back and no other.
-pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Nat)
+// took, so `close` gives that one back and no other. So a Mask is at .Top
+// again only when every invariant of its thread is closed.
+pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Bound)
     -> tracked Type;
 
-// Mask, RootMask, Above and Opened are never stored: no field of a `type`, no
-// state given to `spawn`, no content of an invariant and no kept part of a
-// Trade has a type that mentions one. They are binders and results of
-// functions, and nothing else.
-
-// ---- Masks -----------------------------------------------------------------
-// A Mask of any bound comes from the RootMask of its thread, and goes back
-// into it. The RootMask is not in scope while its Mask is out, so a thread
-// holds one Mask. The Mask that goes back is the one that was taken, at the
-// bound it was taken at: the Above says which. A Mask that `open` lowered is
-// at another bound until its `close`, so the RootMask is whole again only
-// with every invariant closed.
-
-pub extern take_mask: tracked function (thread: ThreadId, bound: Nat, root: RootMask(thread))
-    -> (mask: Mask(thread, bound), above: Above(thread, bound));
-
-pub extern give_mask: tracked function (
-    thread: ThreadId,
-    bound: Nat,
-    mask: Mask(thread, bound),
-    above: Above(thread, bound),
-) -> (root: RootMask(thread));
+// Mask and Opened are never stored: no field of a `type`, no state given to
+// `spawn`, no content of an invariant and no kept part of a Trade has a type
+// that mentions one. They are binders and results of functions, and nothing
+// else.
 
 // ---- Stakes ----------------------------------------------------------------
 // By part, as an access is: a Stake is split into two of the same invariant
@@ -172,8 +164,8 @@ pub Runs = function (kind: Kind, thread: ThreadId) -> 0 Type {
 // takes a Mask whose bound is above the level, and gives it back. `deep` says
 // that the level is above the depth of the content at every name, and the
 // checker decides it by looking at `P` (lang.md 3.6). `plain` says that the
-// content mentions no Mask, RootMask, Above or Opened at any name, decided the
-// same way (lang.md 4.8). `objective` says that a content that any thread
+// content mentions no Mask or Opened at any name, decided the same way
+// (lang.md 4.8). `objective` says that a content that any thread
 // opens does not depend on what a thread has seen (lang.md 3.8); where the
 // kind is .Local nothing is owed.
 pub extern create: tracked function (
@@ -183,10 +175,10 @@ pub extern create: tracked function (
     kind: Kind,
     level: Nat,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     deep: function (name: Name) -> Lt(depth(P(name)), level),
     plain: function (name: Name) -> NoMask(P(name)),
-    above: Lt(level, bound),
+    above: Below(level, bound),
     runs: Runs(kind, thread),
     objective: Owed(kind, function (name: Name) -> Objective(P(name))),
     kept: Kept,
@@ -197,8 +189,8 @@ pub extern create: tracked function (
 
 // Opens an invariant. It takes the fact, any part of the Stake, which it gives
 // back, and a Mask whose bound is above the level. It gives the content, an
-// Opened and the Mask at the level. The content is the content, as it is:
-// there is no later.
+// Opened and the Mask at the level, .At(level). The content is the content,
+// as it is: there is no later.
 //
 // While the Opened of an .Atomic or of a .Sequential invariant is held, the
 // code admits calls of tracked functions and at most one atomic instruction,
@@ -213,13 +205,13 @@ pub extern open: tracked function (
     kind: Kind,
     level: Nat,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     handle: Invariant(name, P, kind, level),
-    above: Lt(level, bound),
+    above: Below(level, bound),
     runs: Runs(kind, thread),
     stake: Stake(name, _),
     mask: Mask(thread, bound),
-) -> (inside: P, opened: Opened(name, kind, thread, bound), stake, mask: Mask(thread, level));
+) -> (inside: P, opened: Opened(name, kind, thread, bound), stake, mask: Mask(thread, .At(level)));
 
 // The same, of an invariant that lasts for ever: the fact Permanent opens it,
 // and no Stake is taken. Where no Stake answers the request of `open`, the
@@ -230,13 +222,13 @@ pub extern open_permanent: tracked function (
     kind: Kind,
     level: Nat,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     handle: Invariant(name, P, kind, level),
-    above: Lt(level, bound),
+    above: Below(level, bound),
     runs: Runs(kind, thread),
     permanent: Permanent(name),
     mask: Mask(thread, bound),
-) -> (inside: P, opened: Opened(name, kind, thread, bound), mask: Mask(thread, level));
+) -> (inside: P, opened: Opened(name, kind, thread, bound), mask: Mask(thread, .At(level)));
 
 // Closes an invariant. It takes the fact, which says what the content is, with
 // the Opened, a content of that type and the Mask at the level. It gives the
@@ -247,12 +239,12 @@ pub extern close: tracked function (
     kind: Kind,
     level: Nat,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     handle: Invariant(name, P, kind, level),
     objective: Owed(kind, Objective(P)),
     opened: Opened(name, kind, thread, bound),
     inside: P,
-    mask: Mask(thread, level),
+    mask: Mask(thread, .At(level)),
 ) -> (mask: Mask(thread, bound));
 
 // Ends an invariant. It takes the fact, the whole Stake, and a Mask whose
@@ -265,9 +257,9 @@ pub extern cancel: tracked function (
     kind: Kind,
     level: Nat,
     thread: ThreadId,
-    bound: Nat,
+    bound: Bound,
     handle: Invariant(name, P, kind, level),
-    above: Lt(level, bound),
+    above: Below(level, bound),
     runs: Runs(kind, thread),
     stake: Stake(name, 1),
     mask: Mask(thread, bound),
