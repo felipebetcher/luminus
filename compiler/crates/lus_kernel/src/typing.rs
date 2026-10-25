@@ -108,17 +108,18 @@ struct Entry {
 }
 
 /// How many entries a chunk of [`Entries`] holds.
-const CHUNK: usize = 16;
+const CHUNK: usize = 8;
 
 /// The entries of a context, the first bound first, in chunks that the
 /// contexts made from one another share. A context is pushed once for each
 /// binder it goes under, and the walk changes its position at every erased
 /// argument, so a copy of the whole list there would make a body of `n`
 /// bindings cost `n` squared. A push copies the last chunk and the list of
-/// chunks; a change of one entry copies its chunk.
+/// chunks; a change of one entry copies its chunk and the list. A context
+/// that only changes its position shares the list.
 #[derive(Clone, Debug, Default)]
 struct Entries {
-    chunks: Vec<Rc<Vec<Entry>>>,
+    chunks: Rc<Vec<Rc<Vec<Entry>>>>,
     len: usize,
 }
 
@@ -129,7 +130,8 @@ impl Entries {
 
     /// The entry at `at`, to change in this list alone.
     fn get_mut(&mut self, at: usize) -> Option<&mut Entry> {
-        Rc::make_mut(self.chunks.get_mut(at / CHUNK)?).get_mut(at % CHUNK)
+        let chunks = Rc::make_mut(&mut self.chunks);
+        Rc::make_mut(chunks.get_mut(at / CHUNK)?).get_mut(at % CHUNK)
     }
 
     fn last_mut(&mut self) -> Option<&mut Entry> {
@@ -153,7 +155,7 @@ impl Entries {
         fresh.push(entry);
         chunks.push(Rc::new(fresh));
         Entries {
-            chunks,
+            chunks: Rc::new(chunks),
             len: self.len.saturating_add(1),
         }
     }
