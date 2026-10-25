@@ -1803,8 +1803,9 @@ stuck on a variable.
 **The hypothesis of a branch.** Every branch has a hypothesis with no name,
 `Eq(e, .C(fields))`, between the scrutinee and the constructor it matched:
 `Eq(length(items), .Succ(n))` in the branch `.Succ(n)` of
-`match length(items)`. It is an erased binder of the branch, read by 3.1,
-3.2 and the casts of 3.4. A field matched by `_`, or left out, is given a
+`match length(items)`. It is an erased binder of the branch, read by 3.1
+and 3.2, except where the body has the scrutinee as the constructor
+(section 3.1, "Hypotheses"), and by the casts of 3.4. A field matched by `_`, or left out, is given a
 name the program cannot write, so that the hypothesis can mention it. A
 binding with a pattern (section 2.7) gets the same hypothesis. The
 hypothesis speaks of the value the scrutinee had: a write inside the
@@ -4883,6 +4884,13 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   4.6); and the hypotheses of each branch: its `Eq(e, .C(fields))` and the
   index equations that unification left open (section 2.6).
 
+  The `Eq(e, .C(fields))` of a branch is not read, by 3.1 nor by 3.2, where
+  the body has the scrutinee as the constructor: where the scrutinee is a
+  name the branch refines that no binding gave a value, or a binding whose
+  value computes to the constructor (section 2.6). There it is
+  `Eq(.C(fields), .C(fields))`, an equation of a value with itself, which
+  decides nothing.
+
   Every hypothesis in scope is read, however many there are: a hole sets
   no bound on them. The compiler has two limits here, limits of the
   compiler and not of the language. It reads the fields of a record at most
@@ -5509,7 +5517,8 @@ A hole whose expected type is `Eq(a, b)`, at any type, is decided by congruence
 closure over the `Eq` hypotheses in scope. They come from where the ones of 3.1
 do: erased variables, the facts `_` kept, erased fields of records in scope,
 equations left by operators, the facts the checker states of the tokens in
-scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
+scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6),
+where 3.1 reads it.
 A lemma is no hypothesis: what it states is one only where the program calls
 it, and the closure instantiates no lemma on the terms of the goal.
 
