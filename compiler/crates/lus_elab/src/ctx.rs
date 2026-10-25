@@ -626,6 +626,11 @@ pub struct HoleSite {
     pub read: Option<(u64, [bool; 2])>,
 }
 
+/// The type of a local written as the binder at one place, with the counts
+/// of changed solutions and of rewrites when it holds an unknown (see
+/// `Ctx::binder_types`).
+type BinderType = (usize, TermId, Option<(u64, u64)>);
+
 /// What deciding a hole reads besides its site (see [`Ctx::hole_stamp`]).
 type HoleStamp = (usize, u64, u64, u32);
 
@@ -885,8 +890,10 @@ pub struct Ctx<'s> {
     /// the local: the place it took among the binders, and the type written
     /// there. The locals are a stack, so one local at one place stands under
     /// the same binders every time, and a type that holds no unknown is
-    /// written the same way every time.
-    binder_types: BTreeMap<u64, (usize, TermId)>,
+    /// written the same way every time. One that holds an unknown is
+    /// written the same way while no solution changes and the store is not
+    /// written over: it comes with the counts of both when it was written.
+    binder_types: BTreeMap<u64, BinderType>,
     /// The first hole site of the definition being elaborated. The sites are
     /// those of the whole run, and only its own are a definition's business.
     first_hole_site: usize,
@@ -2716,15 +2723,15 @@ impl<'s> Ctx<'s> {
             let place = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
             // Every unknown made in a scope stands under the binders of
             // that scope, so the type of each is written once.
+            let now = (self.cx.metas().changes(), self.cx.store().rewrites());
             let ty = match self.binder_types.get(&local.pushed) {
-                Some((known, ty)) if *known == at => *ty,
+                Some((known, ty, open)) if *known == at && open.is_none_or(|was| was == now) => *ty,
                 _ => {
                     let ty = self.rename(&local.ty, abstraction, place)?;
                     // A type that holds an unknown is written again once
                     // the unknown is solved.
-                    if lus_core::zonk::has_unsolved_meta(&self.cx, ty).is_none() {
-                        self.binder_types.insert(local.pushed, (at, ty));
-                    }
+                    let open = lus_core::zonk::has_unsolved_meta(&self.cx, ty).map(|_| now);
+                    self.binder_types.insert(local.pushed, (at, ty, open));
                     ty
                 }
             };
@@ -4262,7 +4269,7 @@ impl<'s> Ctx<'s> {
         }
         // A type written since the checkpoint is gone with the store.
         let terms = self.cx.store().term_count();
-        self.binder_types.retain(|_, (_, ty)| ty.index() < terms);
+        self.binder_types.retain(|_, (_, ty, _)| ty.index() < terms);
         self.cx.signature_mut().rewind(signature);
         self.cx.metas_mut().rewind(metas);
         self.levels.rewind(levels);
