@@ -6038,8 +6038,12 @@ pub fn binder_order(mentions: &BTreeMap<Lvl, Vec<Lvl>>) -> Option<Vec<Lvl>> {
 /// with each definition itself read the same way. One round reads one more
 /// layer of definitions.
 fn unfolding_env(cx: &mut Cx, depth: Lvl) -> Result<Env, CoreError> {
+    let defined: Vec<Lvl> = (0..depth.0)
+        .map(Lvl)
+        .filter(|level| cx.def(*level).is_some())
+        .collect();
     // With no definition every local reads as itself.
-    if !(0..depth.0).any(|at| cx.def(Lvl(at)).is_some()) {
+    if defined.is_empty() {
         return Ok(fresh_env(depth));
     }
     let mut current: Vec<Value> = (0..depth.0)
@@ -6050,27 +6054,74 @@ fn unfolding_env(cx: &mut Cx, depth: Lvl) -> Result<Env, CoreError> {
         })
         .collect();
     // A definition does not mention what it defines (`lang.md` 2.6), so a
-    // chain of them is no longer than their number: one round for each
-    // reads every layer.
-    let defined = (0..depth.0).filter(|at| cx.def(Lvl(*at)).is_some()).count();
-    for _ in 0..defined {
-        let env = env_of(&current);
-        for at in 0..current.len() {
-            let level = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
-            if cx.def(level).is_none() {
-                continue;
-            }
-            let Some(value) = current.get(at).cloned() else {
+    // chain of them is no longer than their number: that many rounds read
+    // every layer. Once no definition names a defined local, a round reads
+    // each one where every local it names is itself, and writes it back
+    // as it was, so the rounds stop there.
+    for _ in 0..defined.len() {
+        let mut written = Vec::with_capacity(defined.len());
+        let mut deeper = false;
+        for &level in &defined {
+            let Some(value) = current.get(level.0 as usize) else {
                 continue;
             };
-            let term = quote(cx, depth, &value, QuoteMode::Folded)?;
+            let term = quote(cx, depth, value, QuoteMode::Folded)?;
+            if !deeper {
+                deeper = levels_named(cx, depth, term)?
+                    .iter()
+                    .any(|named| defined.contains(named));
+            }
+            written.push((level, term));
+        }
+        if !deeper {
+            break;
+        }
+        let env = env_of(&current);
+        for (level, term) in written {
             let read = eval_at(cx, &env, term, 0)?;
-            if let Some(slot) = current.get_mut(at) {
+            if let Some(slot) = current.get_mut(level.0 as usize) {
                 *slot = read;
             }
         }
     }
+    debug_assert!(
+        read_as_written(cx, depth, &defined, &current),
+        "a round past the last layer of definitions changed one"
+    );
     Ok(env_of(&current))
+}
+
+/// Whether one more round of [`unfolding_env`] writes every definition as
+/// it is written now. The read is not counted as work of the definition,
+/// and the terms it writes are taken back.
+fn read_as_written(cx: &mut Cx, depth: Lvl, defined: &[Lvl], current: &[Value]) -> bool {
+    let left = cx.work_left();
+    let mark = cx.store().mark();
+    let printed = |cx: &Cx, term: TermId| {
+        let names = |name: Name| name.0.to_string();
+        lus_core::print::print_term(cx.store(), cx.signature(), &names, term)
+    };
+    let env = env_of(current);
+    let mut same = true;
+    for level in defined {
+        let Some(value) = current.get(level.0 as usize) else {
+            continue;
+        };
+        let again = quote(cx, depth, value, QuoteMode::Folded).and_then(|term| {
+            let read = eval_at(cx, &env, term, 0)?;
+            Ok((term, quote(cx, depth, &read, QuoteMode::Folded)?))
+        });
+        // A read the limit of work cuts short says nothing.
+        if let Ok((term, again)) = again
+            && printed(cx, term) != printed(cx, again)
+        {
+            same = false;
+            break;
+        }
+    }
+    cx.set_work(left);
+    cx.store_mut().rewind(mark);
+    same
 }
 
 /// An environment of these values, the first at level 0.
