@@ -5713,6 +5713,56 @@ fn number_sort(
     run: &mut Run,
     value: &Value,
 ) -> Result<Option<(Value, Sort)>, CoreError> {
+    if !may_be_a_number(cx, value) {
+        debug_assert!(
+            !crate::tokens::tried() || {
+                let left = cx.work_left();
+                let mark = cx.store().mark();
+                let typed = typed_sort(cx, levels, scope, run, value);
+                cx.set_work(left);
+                cx.store_mut().rewind(mark);
+                !matches!(typed, Ok(Some(_)))
+            },
+            "a value whose form is no number has a type of numbers"
+        );
+        return Ok(None);
+    }
+    typed_sort(cx, levels, scope, run, value)
+}
+
+/// Whether the form of a value leaves its type open to be `Nat`, `Int` or
+/// `Part`, each a type with no argument. A type, a function and a tuple
+/// are none, and neither is a value of a constructor of another type or a
+/// literal of a machine integer, whose type is `Integer` at its keys.
+fn may_be_a_number(cx: &Cx, value: &Value) -> bool {
+    match value {
+        Value::Sort(..)
+        | Value::Pi(..)
+        | Value::TupleTy(..)
+        | Value::TypeCon(..)
+        | Value::Lam(..)
+        | Value::Tuple(..)
+        | Value::Integer(..) => false,
+        Value::Ctor(id, _) => {
+            let builtins = cx.signature().builtins();
+            cx.signature().ctor(*id).is_none_or(|decl| {
+                [Known::PreludeNat, Known::PreludeInt, Known::MemoryPart]
+                    .into_iter()
+                    .any(|known| builtins.type_con(known) == Some(decl.type_con))
+            })
+        }
+        _ => true,
+    }
+}
+
+/// [`number_sort`], from the type the core reads of the value.
+fn typed_sort(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    scope: &Scope,
+    run: &mut Run,
+    value: &Value,
+) -> Result<Option<(Value, Sort)>, CoreError> {
     let builtins = *cx.signature().builtins();
     let Ok(term) = quote(cx, scope.depth, value, QuoteMode::Folded) else {
         return Ok(None);
