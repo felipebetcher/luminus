@@ -353,9 +353,20 @@ pub fn check_written(
 }
 
 /// The class of the type `ty`, whose variables are the locals of `cx`
-/// (`lang.md` 1.3, rule 2).
+/// (`lang.md` 1.3, rule 2). The class of a type reads the types of the
+/// locals and nothing else of `cx`, so the last answer is kept with the type
+/// and the context it was found for: a call asks it of the type of an
+/// argument to count the argument, and again to read the value given.
 pub fn class_of(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Class4, Refusal> {
-    Walk::new(kernel, false).class_of(cx, ty)
+    if let Some((was, under, class)) = &kernel.last_class
+        && was.same(ty)
+        && under.same_locals(cx)
+    {
+        return Ok(*class);
+    }
+    let class = Walk::new(kernel, false).class_of(cx, ty)?;
+    kernel.last_class = Some((ty.clone(), cx.clone(), class));
+    Ok(class)
 }
 
 /// The class of the type `ty` as a value held `tracked` reads it (`lang.md`

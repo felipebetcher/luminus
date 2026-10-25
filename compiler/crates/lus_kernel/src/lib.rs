@@ -427,6 +427,9 @@ pub struct Kernel<'a> {
     pub(crate) scopes: typing::Scopes,
     /// The facts of the locals of the global at hand, as lambdas asked.
     pub(crate) local_facts: typing::LocalFacts,
+    /// The class [`class::class_of`] found last, with the type and the
+    /// context it was asked of. The values it holds keep their addresses.
+    pub(crate) last_class: Option<(value::Value, typing::Context, class::Class4)>,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -478,6 +481,7 @@ impl<'a> Kernel<'a> {
             goals: BTreeSet::new(),
             scopes: typing::Scopes::default(),
             local_facts: typing::LocalFacts::default(),
+            last_class: None,
         }
     }
 

@@ -217,6 +217,13 @@ impl Context {
         }
     }
 
+    /// True when the two contexts hold one list of locals: the same entries,
+    /// not equal ones. One made from the other by a change of position does.
+    pub(crate) fn same_locals(&self, other: &Context) -> bool {
+        self.entries.len == other.entries.len
+            && Rc::ptr_eq(&self.entries.chunks, &other.entries.chunks)
+    }
+
     /// The locals in scope, the first bound first.
     pub fn locals(&self) -> impl Iterator<Item = &Local> {
         self.entries.iter().map(|entry| &entry.local)
