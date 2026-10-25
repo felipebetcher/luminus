@@ -979,6 +979,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         let store = self.kernel.store;
         let mut todo = vec![term];
         let mut seen = BTreeSet::new();
+        let mut parts = Vec::new();
         while let Some(at) = todo.pop() {
             if !seen.insert(at) {
                 continue;
@@ -995,9 +996,9 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                 }
                 _ => {}
             }
-            let Some(parts) = crate::ending::parts(store, self.kernel.signature, node) else {
+            if crate::ending::parts_into(store, self.kernel.signature, node, &mut parts).is_none() {
                 return Some(Stuck::Other);
-            };
+            }
             // The first part written is taken up first.
             todo.extend(parts.iter().rev().map(|part| part.term));
         }

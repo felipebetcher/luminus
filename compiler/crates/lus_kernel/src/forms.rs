@@ -1606,6 +1606,7 @@ pub(crate) fn frame_mark_ends(kernel: &Kernel, body: TermId) -> Result<(), Refus
     // Each entry is a term and the index the binder has there.
     let mut todo: Vec<(TermId, u32)> = vec![(body, 0)];
     let mut seen: BTreeSet<(TermId, u32)> = BTreeSet::new();
+    let mut parts = Vec::new();
     while let Some((term, binder)) = todo.pop() {
         if !seen.insert((term, binder)) {
             continue;
@@ -1646,10 +1647,10 @@ pub(crate) fn frame_mark_ends(kernel: &Kernel, body: TermId) -> Result<(), Refus
             }
             _ => {}
         }
-        let Some(parts) = ending::parts(store, kernel.signature, node) else {
+        if ending::parts_into(store, kernel.signature, node, &mut parts).is_none() {
             return Err(kernel.refuse_at(term, Why::Malformed));
-        };
-        for part in parts {
+        }
+        for part in &parts {
             if part.edge != ending::Edge::Closed {
                 todo.push((part.term, binder.saturating_add(part.under)));
             }

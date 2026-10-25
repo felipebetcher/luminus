@@ -154,6 +154,20 @@ pub(crate) fn former_terms(
 /// binders it stands under. `None` when an id of the term is not in the store
 /// or the signature, or the term is none of the language.
 pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Option<Vec<Part>> {
+    let mut out = Vec::new();
+    parts_into(store, signature, term, &mut out)?;
+    Some(out)
+}
+
+/// [`parts`], in `out` in place of what it held: a walk that reads one node
+/// at a time fills one list for all of them.
+pub(crate) fn parts_into(
+    store: &TermStore,
+    signature: &Signature,
+    term: Term,
+    out: &mut Vec<Part>,
+) -> Option<()> {
+    out.clear();
     let plain = |term: TermId, under: u32| Part {
         term,
         under,
@@ -168,7 +182,6 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
         }
         Some(under)
     };
-    let mut out = Vec::new();
     match term {
         // An array type, a list, a built-in form of memory or a `const`
         // binds nothing, so each of its parts stands under no binder of it.
@@ -190,11 +203,11 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
         | Term::Integer(..)
         | Term::Str(_) => {}
         Term::Pi(id, body, _) | Term::Lam(id, body) => {
-            let under = telescope(id, &mut out)?;
+            let under = telescope(id, out)?;
             out.push(plain(body, under));
         }
         Term::TupleTy(id, _) => {
-            telescope(id, &mut out)?;
+            telescope(id, out)?;
         }
         Term::App(head, args) => {
             out.push(plain(head, 0));
@@ -245,7 +258,7 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
         }
         Term::Fix(id) => {
             let data = store.fix_data(id)?;
-            let under = telescope(data.telescope, &mut out)?;
+            let under = telescope(data.telescope, out)?;
             out.push(plain(data.result, under));
             out.push(Part {
                 term: data.body,
@@ -283,7 +296,7 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
             }
         }
     }
-    Some(out)
+    Some(())
 }
 
 /// The parts of a term as `parts` gives them, and the default of every binder
@@ -295,7 +308,19 @@ pub(crate) fn parts_and_defaults(
     signature: &Signature,
     term: Term,
 ) -> Option<Vec<Part>> {
-    let mut out = parts(store, signature, term)?;
+    let mut out = Vec::new();
+    parts_and_defaults_into(store, signature, term, &mut out)?;
+    Some(out)
+}
+
+/// [`parts_and_defaults`], in `out` in place of what it held.
+pub(crate) fn parts_and_defaults_into(
+    store: &TermStore,
+    signature: &Signature,
+    term: Term,
+    out: &mut Vec<Part>,
+) -> Option<()> {
+    parts_into(store, signature, term, out)?;
     let telescope = match term {
         Term::Pi(id, ..) | Term::Lam(id, _) | Term::TupleTy(id, _) => Some(id),
         Term::Fix(id) => Some(store.fix_data(id)?.telescope),
@@ -312,7 +337,7 @@ pub(crate) fn parts_and_defaults(
             }
         }
     }
-    Some(out)
+    Some(())
 }
 
 /// True when `arg` is a variable handed to a decided hole `head` as part of
@@ -368,6 +393,7 @@ fn facts_of(store: &TermStore, signature: &Signature, body: TermId) -> Option<Fa
     let mut seen_globals: FxSet<GlobalId> = FxSet::default();
     let mut seen_terms: FxSet<TermId> = FxSet::default();
     let mut stack = vec![body];
+    let mut parts = Vec::new();
     while let Some(at) = stack.pop() {
         if !seen_terms.insert(at) {
             continue;
@@ -388,7 +414,7 @@ fn facts_of(store: &TermStore, signature: &Signature, body: TermId) -> Option<Fa
             }
             _ => {}
         }
-        let parts = parts(store, signature, term)?;
+        parts_into(store, signature, term, &mut parts)?;
         stack.extend(parts.iter().rev().map(|part| part.term));
     }
     Some(facts)

@@ -2405,6 +2405,7 @@ pub(crate) fn may_not_end(kernel: &Kernel, term: TermId) -> bool {
     let table = &kernel.info.may_not_end;
     let mut todo = vec![term];
     let mut seen: FxSet<TermId> = FxSet::default();
+    let mut parts = Vec::new();
     while let Some(at) = todo.pop() {
         if !seen.insert(at) {
             continue;
@@ -2421,8 +2422,8 @@ pub(crate) fn may_not_end(kernel: &Kernel, term: TermId) -> bool {
             }
             _ => {}
         }
-        match ending::parts(store, kernel.signature, node) {
-            Some(parts) => todo.extend(parts.iter().map(|part| part.term)),
+        match ending::parts_into(store, kernel.signature, node, &mut parts) {
+            Some(()) => todo.extend(parts.iter().map(|part| part.term)),
             None => return true,
         }
     }
@@ -2442,6 +2443,7 @@ pub fn is_closed(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool
     // a deep term costs no stack.
     let mut todo: Vec<(TermId, Lvl, u32)> = vec![(term, cx.depth(), 0)];
     let mut read: std::collections::BTreeSet<Lvl> = std::collections::BTreeSet::new();
+    let mut parts = Vec::new();
     while let Some((at, depth, under)) = todo.pop() {
         let Some(node) = store.term(at) else {
             return Ok(false);
@@ -2487,10 +2489,10 @@ pub fn is_closed(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool
         {
             continue;
         }
-        let Some(parts) = ending::parts(store, signature, node) else {
+        if ending::parts_into(store, signature, node, &mut parts).is_none() {
             return Ok(false);
-        };
-        for part in parts {
+        }
+        for part in &parts {
             if part.edge != ending::Edge::Closed {
                 todo.push((part.term, depth, under.saturating_add(part.under)));
             }
@@ -2509,6 +2511,7 @@ fn is_over_keys(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool,
     let signature = kernel.signature;
     let mut todo: Vec<(TermId, Lvl, u32)> = vec![(term, cx.depth(), 0)];
     let mut read: std::collections::BTreeSet<Lvl> = std::collections::BTreeSet::new();
+    let mut parts = Vec::new();
     while let Some((at, depth, under)) = todo.pop() {
         let Some(node) = store.term(at) else {
             return Ok(false);
@@ -2535,10 +2538,10 @@ fn is_over_keys(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool,
         {
             continue;
         }
-        let Some(parts) = ending::parts(store, signature, node) else {
+        if ending::parts_into(store, signature, node, &mut parts).is_none() {
             return Ok(false);
-        };
-        for part in parts {
+        }
+        for part in &parts {
             if part.edge != ending::Edge::Closed {
                 todo.push((part.term, depth, under.saturating_add(part.under)));
             }

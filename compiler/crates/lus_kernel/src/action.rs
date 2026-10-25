@@ -153,6 +153,7 @@ fn binds_cell_in(kernel: &Kernel, body: TermId) -> Result<bool, Refusal> {
     let store = kernel.store;
     let mut seen: BTreeSet<TermId> = BTreeSet::new();
     let mut todo = vec![body];
+    let mut parts = Vec::new();
     while let Some(at) = todo.pop() {
         if !seen.insert(at) {
             continue;
@@ -169,9 +170,9 @@ fn binds_cell_in(kernel: &Kernel, body: TermId) -> Result<bool, Refusal> {
             todo.push(form);
             continue;
         }
-        let Some(parts) = ending::parts(store, kernel.signature, term) else {
+        if ending::parts_into(store, kernel.signature, term, &mut parts).is_none() {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-        };
+        }
         todo.extend(
             parts
                 .iter()
@@ -211,6 +212,7 @@ fn holds_action(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool,
     // many binders of its own are around it.
     let mut todo: Vec<(TermId, Lvl, u32)> = vec![(term, cx.depth(), 0)];
     let mut seen: BTreeSet<(TermId, Lvl, u32)> = BTreeSet::new();
+    let mut parts = Vec::new();
     while let Some((at, depth, under)) = todo.pop() {
         if !seen.insert((at, depth, under)) {
             continue;
@@ -279,8 +281,8 @@ fn holds_action(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool,
             }
             _ => {}
         }
-        match ending::parts(store, signature, node) {
-            Some(parts) => todo.extend(
+        match ending::parts_into(store, signature, node, &mut parts) {
+            Some(()) => todo.extend(
                 parts
                     .iter()
                     .filter(|part| part.edge != ending::Edge::Closed)

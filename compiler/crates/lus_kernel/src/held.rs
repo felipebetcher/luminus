@@ -23,7 +23,7 @@ use lus_core::signature::{GlobalKind, Signature};
 use lus_core::term::Term;
 
 use crate::conv::conv;
-use crate::ending::{FormerTerm, former_terms, parts_and_defaults};
+use crate::ending::{FormerTerm, former_terms, parts_and_defaults_into};
 use crate::eval::{eval, whnf};
 use crate::fx::FxSet;
 use crate::statics::{check_cell, points_to};
@@ -324,6 +324,7 @@ fn only_bound(
     let mut bound: BTreeSet<GlobalId> = BTreeSet::new();
     let mut seen: FxSet<TermId> = FxSet::default();
     let mut todo = terms;
+    let mut parts = Vec::new();
     while let Some(holder) = todo.pop() {
         if !seen.insert(holder) {
             continue;
@@ -331,11 +332,11 @@ fn only_bound(
         let Some(term) = store.term(holder) else {
             continue;
         };
-        let Some(parts) = parts_and_defaults(store, signature, term) else {
+        if parts_and_defaults_into(store, signature, term, &mut parts).is_none() {
             continue;
-        };
+        }
         let mut value_taken = false;
-        for part in parts {
+        for part in &parts {
             let Some(found) = mention(term, part.term) else {
                 todo.push(part.term);
                 continue;

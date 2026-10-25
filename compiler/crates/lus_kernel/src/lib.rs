@@ -808,6 +808,7 @@ fn mentions_of(store: &TermStore, signature: &Signature, terms: Vec<TermId>) -> 
     let mut found = Mentions::default();
     let mut seen: BTreeSet<TermId> = BTreeSet::new();
     let mut todo = terms;
+    let mut parts = Vec::new();
     while let Some(at) = todo.pop() {
         if !seen.insert(at) {
             continue;
@@ -829,7 +830,7 @@ fn mentions_of(store: &TermStore, signature: &Signature, terms: Vec<TermId>) -> 
             }
             _ => {}
         }
-        if let Some(parts) = ending::parts(store, signature, term) {
+        if ending::parts_into(store, signature, term, &mut parts).is_some() {
             todo.extend(parts.iter().map(|part| part.term));
         }
     }

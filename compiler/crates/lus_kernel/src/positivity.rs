@@ -17,7 +17,7 @@ use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::{Binder, Term};
 
-use crate::ending::{Edge, FormerTerm, Place, branch_fields, former_terms, parts};
+use crate::ending::{Edge, FormerTerm, Place, branch_fields, former_terms, parts, parts_into};
 use crate::eval::{Depth, binders, eval, open, whnf};
 use crate::fx::FxSet;
 use crate::level::strong_components;
@@ -96,6 +96,7 @@ fn mentions(
 ) -> Option<()> {
     let mut seen: FxSet<TermId> = FxSet::default();
     let mut stack = vec![term];
+    let mut parts = Vec::new();
     while let Some(at) = stack.pop() {
         if !seen.insert(at) {
             continue;
@@ -106,7 +107,7 @@ fn mentions(
             Term::Global(id) => out.push(Node::Global(id)),
             _ => {}
         }
-        let parts = parts(store, signature, node)?;
+        parts_into(store, signature, node, &mut parts)?;
         stack.extend(parts.iter().rev().map(|part| part.term));
     }
     Some(())
