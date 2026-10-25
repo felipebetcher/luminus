@@ -20,6 +20,12 @@
 //! read under that definition, and is not kept. The value of a hypothesis
 //! under the binders of a hole is kept with its local
 //! ([`crate::tokens::FactKept`]).
+//!
+//! Last, the scope of the last goal as the decision prepared it: its facts,
+//! the steps taken on them, and what the decision read of them. It is known
+//! by the read of its site, which holds the definitions of the branches
+//! there, and by the solutions and the store, so it serves the next goal
+//! asked in the same scope and no other.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -31,6 +37,7 @@ use lus_core::eval::Cx;
 use lus_core::ids::{Lvl, TermId};
 use lus_decide::omega::{Decision, Solved, decide_remembering, decide_within};
 
+use crate::holes::{Prepared, ScopeKey};
 use crate::tokens::FactKept;
 
 /// What was read of the scope of the holes decided so far.
@@ -46,6 +53,9 @@ pub struct Reads {
     /// The components of the problems of 3.1 that a search found to have a
     /// solution, by what they state.
     solved: RefCell<Solved>,
+    /// What was prepared of the last scope a goal was decided in, for the
+    /// next goal asked there.
+    prepared: RefCell<Option<Rc<Prepared>>>,
 }
 
 /// The reading of the first hypotheses of a hole as a problem of 3.1.
@@ -75,6 +85,7 @@ impl Reads {
         self.facts.borrow_mut().clear();
         self.reading.replace(None);
         self.solved.borrow_mut().clear();
+        self.prepared.replace(None);
     }
 
     /// Decides a problem of 3.1 as [`decide_within`] does, and searches no
@@ -91,12 +102,34 @@ impl Reads {
     /// stands: no local definition is in force. What was read before a
     /// solution was taken back is dropped here.
     pub(crate) fn stands(&self, cx: &Cx) -> bool {
+        self.forget_taken_back(cx);
+        cx.def_count() == 0
+    }
+
+    /// Drops what was read before a solution was taken back.
+    fn forget_taken_back(&self, cx: &Cx) {
         let taken_back = cx.metas().taken_back();
         if self.taken_back.get() != taken_back {
             self.clear();
             self.taken_back.set(taken_back);
         }
-        cx.def_count() == 0
+    }
+
+    /// What was prepared of a scope, when it is the last one a goal was
+    /// decided in. It is read under the definitions of the branches of
+    /// its site, which its key says.
+    pub(crate) fn prepared(&self, cx: &Cx, key: &ScopeKey) -> Option<Rc<Prepared>> {
+        self.forget_taken_back(cx);
+        self.prepared
+            .borrow()
+            .as_ref()
+            .filter(|prepared| prepared.key() == key)
+            .cloned()
+    }
+
+    /// Keeps what was prepared of a scope for the next goal.
+    pub(crate) fn keep_prepared(&self, prepared: Rc<Prepared>) {
+        self.prepared.replace(Some(prepared));
     }
 
     /// What was read of the hypothesis a local is.

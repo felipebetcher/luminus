@@ -724,6 +724,7 @@ pub(crate) fn made_hypotheses(
 
 /// What the goal of one hole is made of, once the binders of the
 /// metavariable and the parameters of the written type are peeled.
+#[derive(Clone)]
 struct Scope {
     /// How many binders the goal stands under: those of the metavariable and
     /// those of the written function type.
@@ -859,6 +860,75 @@ struct Read {
     notes: Vec<String>,
 }
 
+/// What a scope is known by (see [`Decide::scope_key`]).
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ScopeKey {
+    read: (u64, [bool; 2]),
+    names: Vec<Name>,
+    changes: u64,
+    rewrites: u64,
+    budget: u64,
+}
+
+/// What the decision prepares of a scope once for every goal asked in it.
+pub(crate) struct Prepared {
+    key: ScopeKey,
+    /// The scope as the site reads it, before any goal is in it.
+    base: Scope,
+    /// The scope once the steps of the contents and of the constructors
+    /// are taken, for a goal that adds nothing to them, with what the
+    /// decisions of such goals read of its facts.
+    ready: RefCell<Option<Scope>>,
+}
+
+impl Prepared {
+    pub(crate) fn key(&self) -> &ScopeKey {
+        &self.key
+    }
+}
+
+/// Whether two scopes have the same binders, facts, limits and hypotheses
+/// set aside, as printed.
+fn same_facts(cx: &mut Cx, one: &Scope, other: &Scope) -> bool {
+    let names = |name: Name| name.0.to_string();
+    let printed = |cx: &Cx, term: TermId| {
+        lus_core::print::print_term(cx.store(), cx.signature(), &names, term)
+    };
+    let value = |cx: &mut Cx, depth: Lvl, value: &Value| {
+        quote(cx, depth, value, QuoteMode::Folded)
+            .map(|term| printed(cx, term))
+            .ok()
+    };
+    if one.depth != other.depth
+        || one.arity != other.arity
+        || one.held != other.held
+        || one.names != other.names
+        || one.set_aside != other.set_aside
+        || *one.notes.borrow() != *other.notes.borrow()
+        || one.facts.len() != other.facts.len()
+        || one.types.len() != other.types.len()
+    {
+        return false;
+    }
+    let types = one.types.iter().zip(&other.types).zip(0u32..);
+    for ((now, kept), at) in types {
+        if value(cx, Lvl(at), now) != value(cx, Lvl(at), kept) {
+            return false;
+        }
+    }
+    for (now, kept) in one.facts.iter().zip(&other.facts) {
+        if now.text != kept.text
+            || now.local != kept.local
+            || now.once != kept.once
+            || printed(cx, now.term) != printed(cx, kept.term)
+            || value(cx, one.depth, &now.ty) != value(cx, one.depth, &kept.ty)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 impl Scope {
     /// The scope of a goal that is no hole: the first `depth` binders of
     /// `locals`, every one of them in scope at the goal, and `hypotheses`
@@ -926,6 +996,7 @@ impl Scope {
 /// One hypothesis as the decision uses it: how a reader names it, its proof
 /// term at the depth of the goal, the value of that term, and the type it
 /// proves.
+#[derive(Clone)]
 struct Fact {
     text: String,
     term: TermId,
@@ -954,7 +1025,8 @@ impl Decide<'_> {
         site: Option<&HoleSite>,
         shown: bool,
     ) -> Result<(Option<Value>, FoundHole), CoreError> {
-        let mut scope = self.scope(cx, parts, site)?;
+        let (mut scope, prepared) = self.prepared_scope(cx, parts, site)?;
+        self.under_the_parameters(cx, &mut scope)?;
         *self.by_origin.borrow_mut() = self.origins(cx, parts, site);
         // A goal asked where its statement stands is answered with a proof
         // or an error, and the text of the hole is read by nobody. Another
@@ -966,9 +1038,69 @@ impl Decide<'_> {
             None => (String::new(), Vec::new()),
         };
         // The hypotheses a report lists are those of the scope. What the
-        // steps of the contents make of them comes after.
-        self.content_steps(cx, levels, &mut scope)?;
-        self.constructor_steps(cx, levels, &mut scope, false)?;
+        // steps of the contents make of them comes after. A goal that reads
+        // no content and has no parameter of its own adds nothing to them,
+        // so the steps are taken once for every such goal of the scope.
+        let plain = match &prepared {
+            Some(_) => scope.depth == scope.arity && self.reads_no_content(cx, &scope.goal)?,
+            None => false,
+        };
+        let ready = prepared
+            .as_ref()
+            .filter(|_| plain)
+            .and_then(|prepared| prepared.ready.borrow().clone());
+        match ready {
+            Some(ready) => {
+                debug_assert!(
+                    !crate::tokens::tried() || self.steps_again_are(cx, levels, &scope, &ready),
+                    "the steps taken for another goal of the scope are not its steps"
+                );
+                scope = Scope {
+                    goal: scope.goal,
+                    written: scope.written,
+                    ..ready
+                };
+            }
+            None => {
+                self.content_steps(cx, levels, &mut scope)?;
+                self.constructor_steps(cx, levels, &mut scope, false)?;
+                if let Some(prepared) = prepared.as_ref().filter(|_| plain) {
+                    prepared.ready.replace(Some(scope.clone()));
+                }
+            }
+        }
+        let made = self.run_in(
+            cx,
+            levels,
+            closed,
+            parts,
+            site,
+            (&mut scope, unshown, goal, hypotheses),
+        );
+        // What the decision read of the facts once is kept for the next goal,
+        // while the facts are the ones the steps gave.
+        if let Some(prepared) = prepared.as_ref().filter(|_| plain)
+            && let Some(ready) = prepared.ready.borrow_mut().as_mut()
+            && ready.facts.len() == scope.facts.len()
+        {
+            ready.differ = scope.differ.clone();
+            ready.atoms = scope.atoms.clone();
+            ready.unfolded = scope.unfolded.clone();
+        }
+        made
+    }
+
+    /// The decision of one hole, once its scope is read and its steps
+    /// taken.
+    fn run_in(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        closed: TermId,
+        parts: &Parts,
+        site: Option<&HoleSite>,
+        (scope, unshown, goal, hypotheses): (&mut Scope, Option<Unshown>, String, Vec<String>),
+    ) -> Result<(Option<Value>, FoundHole), CoreError> {
         let mut hole = FoundHole {
             origin: Origin::CHECKER,
             kind: parts.kind,
@@ -984,18 +1116,18 @@ impl Decide<'_> {
         }
         let made = match shape {
             Some(Shape::Arithmetic) => {
-                let mut made = self.arithmetic_goal(cx, levels, &scope, closed, parts)?;
-                if made.is_err() && self.constructor_steps(cx, levels, &mut scope, true)? {
+                let mut made = self.arithmetic_goal(cx, levels, scope, closed, parts)?;
+                if made.is_err() && self.constructor_steps(cx, levels, scope, true)? {
                     scope.read_again();
-                    made = self.arithmetic_goal(cx, levels, &scope, closed, parts)?;
+                    made = self.arithmetic_goal(cx, levels, scope, closed, parts)?;
                 }
                 made
             }
             Some(Shape::Equality { ty, left, right }) => {
-                self.equality_hole(cx, levels, &scope, (&ty, &left, &right), parts)?
+                self.equality_hole(cx, levels, scope, (&ty, &left, &right), parts)?
             }
             Some(Shape::NotEquality) => {
-                match self.not_equality_hole(cx, levels, &scope, parts, site)? {
+                match self.not_equality_hole(cx, levels, scope, parts, site)? {
                     Some(value) => Ok(value),
                     None => Err(Box::new(HoleError {
                         code: codes::EQUALITY_HOLE_FAILS,
@@ -1011,22 +1143,22 @@ impl Decide<'_> {
                     })),
                 }
             }
-            Some(Shape::NoSize(ty)) => self.no_size_hole(cx, levels, &scope, &ty, closed)?,
-            Some(Shape::Splits(ty)) => self.splits_hole(cx, levels, &scope, &ty, closed)?,
-            Some(Shape::Lex(args)) => self.lex_hole(cx, levels, &scope, &args)?,
-            Some(Shape::Objective(ty)) => self.objective_hole(cx, levels, &scope, &ty, closed)?,
-            Some(Shape::NoMask(ty)) => self.no_mask_hole(cx, levels, &scope, &ty, closed)?,
+            Some(Shape::NoSize(ty)) => self.no_size_hole(cx, levels, scope, &ty, closed)?,
+            Some(Shape::Splits(ty)) => self.splits_hole(cx, levels, scope, &ty, closed)?,
+            Some(Shape::Lex(args)) => self.lex_hole(cx, levels, scope, &args)?,
+            Some(Shape::Objective(ty)) => self.objective_hole(cx, levels, scope, &ty, closed)?,
+            Some(Shape::NoMask(ty)) => self.no_mask_hole(cx, levels, scope, &ty, closed)?,
             Some(Shape::Depth { of, level }) => {
-                self.depth_hole(cx, levels, &scope, (&of, &level), closed)?
+                self.depth_hole(cx, levels, scope, (&of, &level), closed)?
             }
             Some(Shape::Valid(ty, bytes)) => {
-                self.valid_hole(cx, levels, &scope, (&ty, &bytes), closed)?
+                self.valid_hole(cx, levels, scope, (&ty, &bytes), closed)?
             }
             Some(Shape::Kept(ty, bytes, part)) => {
-                self.kept_hole(cx, levels, &scope, (&ty, &bytes, &part), closed)?
+                self.kept_hole(cx, levels, scope, (&ty, &bytes, &part), closed)?
             }
             Some(Shape::Filled(ty, value)) => {
-                self.filled_hole(cx, levels, &scope, (&ty, &value), closed)?
+                self.filled_hole(cx, levels, scope, (&ty, &value), closed)?
             }
             // The type is no goal form after all: nothing here decides it, and
             // the unknown is reported as the unknown it is (`lang.md` 2.2).
@@ -1096,6 +1228,133 @@ impl Decide<'_> {
     /// The scope of a goal: the binders of the metavariable, then those of the
     /// written function type, with every fact that stands under them.
     fn scope(
+        &self,
+        cx: &mut Cx,
+        parts: &Parts,
+        site: Option<&HoleSite>,
+    ) -> Result<Scope, CoreError> {
+        let mut scope = self.scope_of_site(cx, parts, site)?;
+        self.under_the_parameters(cx, &mut scope)?;
+        Ok(scope)
+    }
+
+    /// The scope of a goal under the binders of the metavariable, with
+    /// what was prepared of it for every goal asked there. A goal of a
+    /// scope that was read for an earlier goal is given what was read then:
+    /// the binders, the facts and the hypotheses set aside are those of the
+    /// site, and the goal is the only part of the scope that is its own.
+    fn prepared_scope(
+        &self,
+        cx: &mut Cx,
+        parts: &Parts,
+        site: Option<&HoleSite>,
+    ) -> Result<(Scope, Option<Rc<Prepared>>), CoreError> {
+        let key = self.scope_key(cx, parts, site);
+        let kept = match (self.reads, &key) {
+            (Some(reads), Some(key)) => reads.prepared(cx, key),
+            _ => None,
+        };
+        if let Some(kept) = kept {
+            let written = eval_at(cx, &fresh_env(kept.base.arity), parts.result, 0)?;
+            let scope = Scope {
+                goal: written.clone(),
+                written,
+                ..kept.base.clone()
+            };
+            debug_assert!(
+                !crate::tokens::tried() || self.read_again_is(cx, parts, site, &scope),
+                "the scope prepared for another goal is not the scope of this one"
+            );
+            return Ok((scope, Some(kept)));
+        }
+        let scope = self.scope_of_site(cx, parts, site)?;
+        // A read the limit of work cut short is not the scope.
+        let prepared = match (self.reads, key) {
+            (Some(reads), Some(key)) if cx.work_left() > 0 => {
+                let prepared = Rc::new(Prepared {
+                    key,
+                    base: scope.clone(),
+                    ready: RefCell::new(None),
+                });
+                reads.keep_prepared(Rc::clone(&prepared));
+                Some(prepared)
+            }
+            _ => None,
+        };
+        Ok((scope, prepared))
+    }
+
+    /// What a scope is known by: the read of the site, the binders of the
+    /// goal, and what the decision reads under it, which is the solutions,
+    /// the store, and its own budget. A scope under a definition of the
+    /// caller's, past those of the site, is known by none.
+    fn scope_key(&self, cx: &Cx, parts: &Parts, site: Option<&HoleSite>) -> Option<ScopeKey> {
+        let site = site?;
+        if usize::try_from(cx.def_count()).ok() != Some(site.defs_at.len()) {
+            return None;
+        }
+        Some(ScopeKey {
+            read: site.read?,
+            names: parts.names.clone(),
+            changes: cx.metas().changes(),
+            rewrites: cx.store().rewrites(),
+            budget: self.budget,
+        })
+    }
+
+    /// Whether the goal reads no content: the steps of the contents then
+    /// prove only what they prove of the hypotheses (`lang.md` 3.1,
+    /// "Contents").
+    fn reads_no_content(&self, cx: &Cx, goal: &Value) -> Result<bool, CoreError> {
+        let builtins = *cx.signature().builtins();
+        let Some(names) = ContentNames::from_builtins(&builtins) else {
+            return Ok(true);
+        };
+        contents::reads_none(cx, &names, std::slice::from_ref(goal))
+    }
+
+    /// Whether reading the scope of the site again gives the scope that was
+    /// prepared, as printed. The read is not counted as work.
+    fn read_again_is(
+        &self,
+        cx: &mut Cx,
+        parts: &Parts,
+        site: Option<&HoleSite>,
+        kept: &Scope,
+    ) -> bool {
+        let left = cx.work_left();
+        let same = match self.scope_of_site(cx, parts, site) {
+            Ok(now) => same_facts(cx, &now, kept) || cx.work_left() == 0,
+            Err(_) => true,
+        };
+        cx.set_work(left);
+        same
+    }
+
+    /// Whether taking the steps again on a scope gives the scope they gave
+    /// another goal of it, as printed. The steps are not counted as work.
+    fn steps_again_are(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        kept: &Scope,
+    ) -> bool {
+        let left = cx.work_left();
+        let mut now = scope.clone();
+        let taken = self
+            .content_steps(cx, levels, &mut now)
+            .and_then(|()| self.constructor_steps(cx, levels, &mut now, false));
+        let same = match taken {
+            Ok(_) => same_facts(cx, &now, kept) || cx.work_left() == 0,
+            Err(_) => true,
+        };
+        cx.set_work(left);
+        same
+    }
+
+    /// The scope of a goal under the binders of the metavariable alone.
+    fn scope_of_site(
         &self,
         cx: &mut Cx,
         parts: &Parts,
@@ -1255,10 +1514,6 @@ impl Decide<'_> {
             }
         }
         scope.held = scope.facts.len();
-        // A `_` of a function type to a proposition is decided under its own
-        // parameters, and they are hypotheses too, read after the others
-        // (`lang.md` 3.1, "Numbering").
-        self.under_the_parameters(cx, &mut scope)?;
         Ok(scope)
     }
 
@@ -1505,7 +1760,10 @@ impl Decide<'_> {
     }
 
     /// Peels the parameters of a goal that is a function type to a
-    /// proposition, bringing each one into the scope.
+    /// proposition, bringing each one into the scope. A `_` of a function
+    /// type to a proposition is decided under its own parameters, and they
+    /// are hypotheses too, read after the others (`lang.md` 3.1,
+    /// "Numbering").
     fn under_the_parameters(&self, cx: &mut Cx, scope: &mut Scope) -> Result<(), CoreError> {
         for _ in 0..MAX_TELESCOPES {
             if shape_of(cx, &scope.goal, 0)?.is_some() || !self.under_one_telescope(cx, scope)? {
