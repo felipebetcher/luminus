@@ -24,15 +24,34 @@ pub fn weaken(cx: &mut Cx, term: TermId, by: u32) -> Result<TermId, CoreError> {
     if by == 0 {
         return Ok(term);
     }
-    weaken_at(cx, term, (0, by), 0)
+    rename_at(
+        cx,
+        term,
+        0,
+        &mut |Ix(ix)| ix.checked_add(by).map(Ix).ok_or(CoreError::TooDeep),
+        0,
+    )
+}
+
+/// A copy of `term` with each variable of the scope it was written in
+/// renamed as `map` says, by its index as the term sees it. A variable of a
+/// binder inside the term stays. It is what moving a term onto other
+/// binders comes to, with nothing evaluated on the way.
+pub fn rename(
+    cx: &mut Cx,
+    term: TermId,
+    map: &mut dyn FnMut(Ix) -> Result<Ix, CoreError>,
+) -> Result<TermId, CoreError> {
+    rename_at(cx, term, 0, map, 0)
 }
 
 /// The same for a term under `inside` binders of its own: a variable below
 /// `inside` names one of them and stays.
-fn weaken_at(
+fn rename_at(
     cx: &mut Cx,
     term: TermId,
-    (inside, by): (u32, u32),
+    inside: u32,
+    map: &mut dyn FnMut(Ix) -> Result<Ix, CoreError>,
     rec: u32,
 ) -> Result<TermId, CoreError> {
     if rec >= MAX_DEPTH {
@@ -41,11 +60,18 @@ fn weaken_at(
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     let moved = match node {
         Term::Var(Ix(ix)) if ix < inside => return Ok(term),
-        Term::Var(Ix(ix)) => Term::Var(Ix(ix.checked_add(by).ok_or(CoreError::TooDeep)?)),
+        Term::Var(Ix(ix)) => {
+            let Ix(outer) = map(Ix(ix.saturating_sub(inside)))?;
+            let renamed = Term::Var(Ix(outer.checked_add(inside).ok_or(CoreError::TooDeep)?));
+            if renamed == node {
+                return Ok(term);
+            }
+            renamed
+        }
         _ => {
             let mut one = |cx: &mut Cx, child: Child| {
                 let under = inside.saturating_add(child.binders);
-                weaken_at(cx, child.term, (under, by), rec.saturating_add(1))
+                rename_at(cx, child.term, under, map, rec.saturating_add(1))
             };
             match map_children(cx, node, &mut one)? {
                 Some(moved) => moved,

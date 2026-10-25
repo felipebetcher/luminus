@@ -3387,8 +3387,18 @@ impl<'s> Ctx<'s> {
         // for the binder outside it too.
         let defs = self.cx.swap_defs(SavedDefs::default());
         let written = quote(&mut self.cx, here, value, QuoteMode::Folded).and_then(|term| {
-            let moved = eval(&self.cx, &abstraction.env, term)?;
-            quote(&mut self.cx, depth, &moved, QuoteMode::Folded)
+            // Each variable goes to the binder of the abstraction that stands
+            // for its local; one of a local the abstraction leaves out has
+            // no index under the new binders.
+            let env = &abstraction.env;
+            lus_core::weaken::rename(&mut self.cx, term, &mut |ix| match env.lookup(ix) {
+                Some(Value::Rigid(lus_core::value::Head::Var(place), spine))
+                    if spine.is_empty() =>
+                {
+                    place.to_index(depth).ok_or(CoreError::BadId)
+                }
+                _ => Err(CoreError::BadId),
+            })
         });
         self.cx.swap_defs(defs);
         Ok(written?)
