@@ -1,0 +1,8 @@
+hole compiler/tests/holes/ok/a_branch_on_a_call_reads_its_equation/main.lus:8:17
+  goal Empty
+  hypothesis the hypothesis of the branch `.Zero` at line 8: Eq(add(n, 1), 0)
+  decided
+hole compiler/tests/holes/ok/a_branch_on_a_call_reads_its_equation/main.lus:10:30
+  goal Eq(k, n)
+  hypothesis the hypothesis of the branch `.Succ(k)` at line 9: Eq(add(n, 1), Succ(k))
+  decided

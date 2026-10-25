@@ -1,8 +1,6 @@
 hole compiler/tests/holes/ok/a_hole_under_a_motive_that_names_the_scrutinee/main.lus:11:17
   goal Le(0, length(Nil))
-  hypothesis the hypothesis of the branch `.Nil` at line 11: Eq(Nil, Nil)
   decided
 hole compiler/tests/holes/ok/a_hole_under_a_motive_that_names_the_scrutinee/main.lus:12:30
   goal Le(length(tail), length(Cons(head, tail)))
-  hypothesis the hypothesis of the branch `.Cons(head, tail)` at line 12: Eq(Cons(head, tail), Cons(head, tail))
   decided

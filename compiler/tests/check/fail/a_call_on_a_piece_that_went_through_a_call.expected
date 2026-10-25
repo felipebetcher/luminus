@@ -4,8 +4,8 @@ error[LUS5005]: cannot prove that it ends: no parameter of this function goes do
 13 |         .Succ(n1) { self(same(n1)) }   //~ ERROR LUS5005
    |                     ^^^^^^^^^^^^^^
    = structural: n
-   = tried: measure = n, goal = Lt(same(n1), Succ(n1)), counterexample = n1 = 0, same(n1) = 1
-note: with `n` this call owes `Lt(same(n1), Succ(n1))`: n1 = 0, same(n1) = 1 breaks it
+   = tried: measure = n, goal = Lt(same(n1), Succ(n1)), counterexample = same(n1) = 1, n1 = 0
+note: with `n` this call owes `Lt(same(n1), Succ(n1))`: same(n1) = 1, n1 = 0 breaks it
   --> compiler/tests/check/fail/a_call_on_a_piece_that_went_through_a_call/main.lus:13:21
 note: write a `fuel`, or `unbounded` on a loop
   --> compiler/tests/check/fail/a_call_on_a_piece_that_went_through_a_call/main.lus:13:21

@@ -1,5 +1,4 @@
 hole compiler/tests/holes/ok/a_dead_branch_under_a_refined_name/main.lus:14:24
   goal Empty
   hypothesis zero: Eq(Succ(v.k), 0)
-  hypothesis the hypothesis of the branch `.VCons(x, t)` at line 14: Eq(VCons(x, t), VCons(x, t))
   decided

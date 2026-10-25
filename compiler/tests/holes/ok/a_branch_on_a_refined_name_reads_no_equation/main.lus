@@ -1,0 +1,14 @@
+// A `match` on a parameter: the branch refines `n` to `.Succ(k)`, so its
+// `Eq(n, .Succ(k))` is `Eq(.Succ(k), .Succ(k))` in the body and no hole
+// reads it (lang.md 3.1, "Hypotheses"). The hole is decided from `below`,
+// which the refinement reads as `Lt(.Succ(k), 5)`.
+
+f = function (n: Nat, below: Lt(n, 5)) -> Nat {
+    match n {
+        .Zero { 0 }
+        .Succ(k) {
+            fact: Lt(k, 4) = _;
+            k
+        }
+    }
+};

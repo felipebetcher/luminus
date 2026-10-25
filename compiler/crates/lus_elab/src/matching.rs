@@ -1691,9 +1691,10 @@ fn branch(
         whole.extend(params.iter().cloned());
         whole.extend(opened.values.iter().cloned());
         let applied = Value::Ctor(ctor, whole.into());
-        let (known, owed) = match answer {
+        let (known, owed, refined) = match answer {
             Answer::Yes => {
-                fields_of_the_value(ctx, shape, Some(ctor), &opened.values)?;
+                let computed = fields_of_the_value(ctx, shape, Some(ctor), &opened.values)?;
+                let refines = refines_the_name(ctx, shape);
                 let known = define_scrutinee(ctx, shape, applied.clone());
                 let owed = Owed {
                     ty: shape.subject.ty.clone(),
@@ -1701,7 +1702,7 @@ fn branch(
                     written: Some((shape.scrutinee, shape.depth_match)),
                     right: applied.clone(),
                 };
-                (known, vec![owed])
+                (known, vec![owed], refines || computed)
             }
             // The probe asked the same question, and its answer was that the
             // constructor fits.
@@ -1720,11 +1721,11 @@ fn branch(
                         right: equation.ctor,
                     })
                     .collect();
-                (shape.inner_value.clone(), owed)
+                (shape.inner_value.clone(), owed, false)
             }
         };
         let expected = shape.expected(ctx, &known)?;
-        let hypotheses = push_hypotheses(ctx, &owed, case.pat)?;
+        let hypotheses = push_hypotheses(ctx, &owed, case.pat, refined)?;
         let body = with_as(ctx, as_name, (&shape.subject.ty, &applied), &mut |ctx| {
             open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
                 body_of(ctx, shape, (case, here), &expected, &mut *rest)
@@ -1849,12 +1850,14 @@ pub(crate) fn open_token(
         whole.extend(params.iter().cloned());
         whole.extend(values.iter().cloned());
         let applied = Value::Ctor(ctor, whole.into());
+        let mut refined = false;
         let owed = match answer {
             Answer::Yes => {
                 if let Some(level) = learns
                     && ctx.cx().def(level).is_none()
                 {
                     ctx.cx_mut().push_def(level, applied.clone());
+                    refined = true;
                 }
                 vec![Owed {
                     ty: ty.clone(),
@@ -1875,7 +1878,7 @@ pub(crate) fn open_token(
                 })
                 .collect(),
         };
-        let hypotheses = hypotheses_at(ctx, &owed, loc)?;
+        let hypotheses = hypotheses_at(ctx, &owed, loc, refined)?;
         let body = body(ctx)?;
         Ok((names, hypotheses, body))
     })(ctx);
@@ -1993,10 +1996,12 @@ pub(crate) fn checker_branch_of<T>(
         whole.extend(params.iter().cloned());
         whole.extend(values.iter().cloned());
         let applied = Value::Ctor(ctor, whole.into());
+        let mut refined = false;
         let owed = match answer {
             Answer::Yes => {
                 if ctx.cx().def(level).is_none() {
                     ctx.cx_mut().push_def(level, applied.clone());
+                    refined = true;
                 }
                 vec![Owed {
                     ty: ty.clone(),
@@ -2016,7 +2021,7 @@ pub(crate) fn checker_branch_of<T>(
                 })
                 .collect(),
         };
-        let hypotheses = hypotheses_at(ctx, &owed, loc)?;
+        let hypotheses = hypotheses_at(ctx, &owed, loc, refined)?;
         let made = inside(ctx)?;
         Ok(Some(CheckerBranch {
             names,
@@ -2224,15 +2229,17 @@ fn with_left_out(
 /// above zero counts as `.Succ` of the number before it (`lang.md` 2.6).
 /// A value that is no such application defines nothing, and neither does a
 /// scrutinee that is no binding: there the fields are known by the
-/// hypothesis of the branch alone.
+/// hypothesis of the branch alone. The answer says whether the value was
+/// the constructor, where the hypothesis of the branch says a value is
+/// itself (`lang.md` 3.1, "Hypotheses").
 fn fields_of_the_value(
     ctx: &mut Ctx,
     shape: &Shape<'_>,
     ctor: Option<CtorId>,
     fields: &[Value],
-) -> Elab<()> {
+) -> Elab<bool> {
     if !shape.binding {
-        return Ok(());
+        return Ok(false);
     }
     let succ = ctx
         .cx()
@@ -2248,13 +2255,13 @@ fn fields_of_the_value(
         (Value::Nat(number), Some(ctor)) if succ == Some(ctor) => {
             match lus_core::nat::pred(&number) {
                 Some(before) => vec![Value::Nat(before)],
-                None => return Ok(()),
+                None => return Ok(false),
             }
         }
-        _ => return Ok(()),
+        _ => return Ok(false),
     };
     if given.len() != fields.len() {
-        return Ok(());
+        return Ok(false);
     }
     for (field, value) in fields.iter().zip(given) {
         if let Value::Rigid(Head::Var(level), spine) = field
@@ -2264,7 +2271,7 @@ fn fields_of_the_value(
             ctx.cx_mut().push_def(*level, value);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// A `Bound` scrutinee that nothing has defined learns what this branch says
@@ -2278,6 +2285,16 @@ fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Value {
         ctx.cx_mut().push_def(level, applied);
     }
     Value::var(level)
+}
+
+/// Whether the branch defines the scrutinee, a name no binding gave a value,
+/// as its constructor: [`define_scrutinee`] does where nothing defined it
+/// before. The binding the checker makes of any other scrutinee is not that
+/// name, and the hypothesis speaks of the value it holds (`lang.md` 2.6).
+fn refines_the_name(ctx: &Ctx, shape: &Shape<'_>) -> bool {
+    shape
+        .learns
+        .is_some_and(|level| ctx.cx().def(level).is_none())
 }
 
 /// One hypothesis a branch has: `Eq(ty, left, right)`.
@@ -2311,15 +2328,21 @@ struct Owed {
 /// the branch refines it. In the body that name is the constructor, so the
 /// hypothesis is read there as `Eq(.C(fields), .C(fields))`, and the local
 /// has that type too (`lang.md` 2.6).
-fn push_hypotheses(ctx: &mut Ctx, owed: &[Owed], pat: PatId) -> Elab<Vec<Binder>> {
+///
+/// Where the body has the scrutinee as the constructor, a variable the
+/// branch refines or a binding whose value computes to the constructor,
+/// `Eq(e, .C(fields))` reads `Eq(.C(fields), .C(fields))`: the binder stays
+/// in the branch and no hole reads it (`lang.md` 3.1, "Hypotheses").
+fn push_hypotheses(ctx: &mut Ctx, owed: &[Owed], pat: PatId, refined: bool) -> Elab<Vec<Binder>> {
     let origin = ctx.origin_of_pat(pat);
     let at = ctx.loc(origin);
-    hypotheses_at(ctx, owed, at)
+    hypotheses_at(ctx, owed, at, refined)
 }
 
 /// The same, for a branch that stands at a place of the source and has no
-/// pattern there.
-fn hypotheses_at(ctx: &mut Ctx, owed: &[Owed], at: Loc) -> Elab<Vec<Binder>> {
+/// pattern there. `refined` says the body has the scrutinee as the
+/// constructor.
+fn hypotheses_at(ctx: &mut Ctx, owed: &[Owed], at: Loc, refined: bool) -> Elab<Vec<Binder>> {
     let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
         return Ok(Vec::new());
     };
@@ -2342,7 +2365,13 @@ fn hypotheses_at(ctx: &mut Ctx, owed: &[Owed], at: Loc) -> Elab<Vec<Binder>> {
         };
         let name = ctx.no_name();
         ctx.push_bound(None, name, ty, Some(Mark::Erased));
-        ctx.set_anonymous(Anonymous::Branch(at));
+        // Only the `Eq(e, .C(fields))` of the branch has a path: an index
+        // equation left open is read wherever it stands.
+        ctx.set_anonymous(if refined && one.written.is_some() {
+            Anonymous::Refined(at)
+        } else {
+            Anonymous::Branch(at)
+        });
         binders.push(Binder::new(name, term, Written::Ghost, false));
     }
     Ok(binders)
@@ -3254,7 +3283,8 @@ fn tuple_branch(
         let ty = shape.subject.ty.clone();
         let fields: Rc<[Value]> = opened.values.clone().into();
         let applied = Value::Tuple(Lazy::ready(ty), fields);
-        fields_of_the_value(ctx, shape, None, &opened.values)?;
+        let computed = fields_of_the_value(ctx, shape, None, &opened.values)?;
+        let refines = refines_the_name(ctx, shape);
         let known = define_scrutinee(ctx, shape, applied.clone());
         let expected = shape.expected(ctx, &known)?;
         let owed = Owed {
@@ -3263,7 +3293,7 @@ fn tuple_branch(
             written: Some((shape.scrutinee, shape.depth_match)),
             right: applied.clone(),
         };
-        let hypotheses = push_hypotheses(ctx, &[owed], case.pat)?;
+        let hypotheses = push_hypotheses(ctx, &[owed], case.pat, refines || computed)?;
         let body = with_as(ctx, as_name, (&shape.subject.ty, &applied), &mut |ctx| {
             open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
                 body_of(ctx, shape, (case, here), &expected, &mut *rest)

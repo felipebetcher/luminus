@@ -3,6 +3,4 @@ hole compiler/tests/holes/ok/an_equality_over_fields_that_are_numbers/main.lus:3
   decided
 hole compiler/tests/holes/ok/an_equality_over_fields_that_are_numbers/main.lus:45:35
   goal Eq(join(Units(m, x, p), Units(n, y, q)), join(Units(n, y, q), Units(m, x, p)))
-  hypothesis the hypothesis of the branch `.Units(m, x, p)` at line 42: Eq(Units(m, x, p), Units(m, x, p))
-  hypothesis the hypothesis of the branch `.Units(n, y, q)` at line 45: Eq(Units(n, y, q), Units(n, y, q))
   decided

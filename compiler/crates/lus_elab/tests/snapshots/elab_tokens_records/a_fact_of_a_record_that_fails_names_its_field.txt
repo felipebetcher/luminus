@@ -5,6 +5,6 @@ error[LUS3002]: an equality hole fails: the field `ok` of `c` does not hold wher
   |                                                     ^
   = left: old.held
   = right: other
-  = hypotheses: old.ok, the `ok` that `mut c.count = other;` leaves out at line 10, the hypothesis of the branch `mut c.count = other;` at line 10
+  = hypotheses: old.ok, the `ok` that `mut c.count = other;` leaves out at line 10
   = difference: at = the whole type, left = old.held, right = other
   = field: ok

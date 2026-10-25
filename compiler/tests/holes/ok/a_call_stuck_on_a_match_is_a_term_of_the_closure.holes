@@ -2,13 +2,11 @@ hole compiler/tests/holes/ok/a_call_stuck_on_a_match_is_a_term_of_the_closure/ma
   goal Eq(first_or(nodes, None), None)
   hypothesis at.next.same: Eq(at.next.got, first_or(nodes, None))
   hypothesis the `same` of `at.next` at line 25: Eq(first_or(nodes, None), first_or(nodes, None))
-  hypothesis the hypothesis of the branch `at.next` at line 25: Eq(Refl, Refl)
   hypothesis the hypothesis of the branch `.None` at line 27: Eq(first_or(nodes, None), None)
   decided
 hole compiler/tests/holes/ok/a_call_stuck_on_a_match_is_a_term_of_the_closure/main.lus:52:54
   goal Eq(last_or(None, nodes), None)
   hypothesis at.next.same: Eq(at.next.got, last_or(None, nodes))
   hypothesis the `same` of `at.next` at line 49: Eq(last_or(None, nodes), last_or(None, nodes))
-  hypothesis the hypothesis of the branch `at.next` at line 49: Eq(Refl, Refl)
   hypothesis the hypothesis of the branch `.None` at line 51: Eq(last_or(None, nodes), None)
   decided

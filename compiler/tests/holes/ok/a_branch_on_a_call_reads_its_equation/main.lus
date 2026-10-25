@@ -1,0 +1,14 @@
+// A `match` on a call: no refinement reaches `add(n, 1)`, so the
+// `Eq(add(n, 1), .C(fields))` of each branch is read (lang.md 3.1,
+// "Hypotheses"). It refutes the branch `.Zero`, and it alone proves that the
+// field of `.Succ` is `n`.
+
+f = function (n: Nat) -> Nat {
+    match add(n, 1) {
+        .Zero { absurd() }
+        .Succ(k) {
+            same: Eq(k, n) = _;
+            k
+        }
+    }
+};

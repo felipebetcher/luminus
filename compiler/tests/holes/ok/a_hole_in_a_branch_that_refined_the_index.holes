@@ -2,5 +2,4 @@ hole compiler/tests/holes/ok/a_hole_in_a_branch_that_refined_the_index/main.lus:
   goal Lt(k, Succ(k))
   hypothesis le: Le(m, Succ(k))
   hypothesis rest: Le(m, k)
-  hypothesis the hypothesis of the branch `.LeStep(rest, k = k)` at line 9: Eq(LeStep(rest), LeStep(rest))
   decided

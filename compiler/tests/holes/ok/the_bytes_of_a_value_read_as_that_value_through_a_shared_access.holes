@@ -1,7 +1,6 @@
 hole compiler/tests/holes/ok/the_bytes_of_a_value_read_as_that_value_through_a_shared_access/main.lus:23:14
   goal Eq(length(bytes.content_bytes(w)), memory.size(u64))
   hypothesis aligned: memory.Aligned(u64, at)
-  hypothesis the hypothesis of the branch `(bytes = held)` at line 22: Eq((held'1), (held'1))
   hypothesis placed(access).aligned: memory.Aligned(u64, at)
   hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at)), 0))
   hypothesis placed(access).inside: Lt(add(nat(memory.address(at)), memory.size(u64)), 18446744073709551616)
@@ -13,7 +12,6 @@ hole compiler/tests/holes/ok/the_bytes_of_a_value_read_as_that_value_through_a_s
 hole compiler/tests/holes/ok/the_bytes_of_a_value_read_as_that_value_through_a_shared_access/main.lus:23:14
   goal bytes.Valid(u64, bytes.content_bytes(w))
   hypothesis aligned: memory.Aligned(u64, at)
-  hypothesis the hypothesis of the branch `(bytes = held)` at line 22: Eq((held'1), (held'1))
   hypothesis placed(access).aligned: memory.Aligned(u64, at)
   hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at)), 0))
   hypothesis placed(access).inside: Lt(add(nat(memory.address(at)), memory.size(u64)), 18446744073709551616)
@@ -24,7 +22,6 @@ hole compiler/tests/holes/ok/the_bytes_of_a_value_read_as_that_value_through_a_s
 hole compiler/tests/holes/ok/the_bytes_of_a_value_read_as_that_value_through_a_shared_access/main.lus:23:14
   goal bytes.Kept(u64, bytes.content_bytes(w), p)
   hypothesis aligned: memory.Aligned(u64, at)
-  hypothesis the hypothesis of the branch `(bytes = held)` at line 22: Eq((held'1), (held'1))
   hypothesis placed(access).aligned: memory.Aligned(u64, at)
   hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at)), 0))
   hypothesis placed(access).inside: Lt(add(nat(memory.address(at)), memory.size(u64)), 18446744073709551616)

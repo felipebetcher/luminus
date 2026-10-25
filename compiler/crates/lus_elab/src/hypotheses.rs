@@ -87,6 +87,10 @@ pub enum Anonymous {
     /// A hypothesis of a `match` branch (`lang.md` 2.6), at the place its
     /// pattern is written.
     Branch(Loc),
+    /// The `Eq(e, .C(fields))` of a branch whose body has the scrutinee as
+    /// the constructor, at the place its pattern is written. It says a value
+    /// is itself, and no hole reads it (`lang.md` 3.1, "Hypotheses").
+    Refined(Loc),
     /// What the checker states of a token in scope (`lang.md` 4.6), with
     /// what it speaks of. The local carries the name it is listed by: the
     /// call and the field.
@@ -150,7 +154,7 @@ pub fn origin_text(ctx: &Ctx, origin: Anonymous) -> String {
         }
         // The caller lists it by the name of its local.
         Anonymous::Token(_) => String::new(),
-        Anonymous::Branch(at) => {
+        Anonymous::Branch(at) | Anonymous::Refined(at) => {
             let line = line_of(ctx, at);
             match quoted(ctx, at) {
                 Some(text) => format!("the hypothesis of the branch `{text}` at line {line}"),
@@ -267,6 +271,12 @@ impl ScopeRead {
             // A parameter of the `type` being read stands for this local, and a
             // hole there reads its facts through the parameter (`lang.md` 2.4).
             if ctx.is_stood_for(local.level) {
+                continue;
+            }
+            // The equation of a branch whose body has the scrutinee as the
+            // constructor says a value is itself, and decides nothing
+            // (`lang.md` 3.1, "Hypotheses").
+            if let Some(Anonymous::Refined(_)) = local.anonymous {
                 continue;
             }
             // A fact with no name is a hypothesis as a named one is, listed by

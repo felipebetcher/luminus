@@ -1,0 +1,4 @@
+hole compiler/tests/holes/ok/a_branch_on_a_refined_name_reads_no_equation/main.lus:10:30
+  goal Lt(k, 4)
+  hypothesis below: Lt(Succ(k), 5)
+  decided
