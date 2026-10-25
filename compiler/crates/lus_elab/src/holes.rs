@@ -790,6 +790,9 @@ struct Scope {
     /// The binders of the scope written as terms, by how many of them: the
     /// binders a decided hole is closed over.
     binders: RefCell<BTreeMap<Lvl, Rc<[Binder]>>>,
+    /// The reading of its facts and of the numbers that differ made of
+    /// them, which every problem of 3.1 a goal of it reads first.
+    reading: RefCell<Option<translate::Kept>>,
     /// The limits that are being written down for a closure that is kept.
     noting: RefCell<Option<Vec<String>>>,
     /// What closing a goal reads of the scope, by the depth it is closed at.
@@ -982,6 +985,7 @@ impl Scope {
             atoms: RefCell::new([None, None]),
             closure: RefCell::new([None, None]),
             binders: RefCell::new(BTreeMap::new()),
+            reading: RefCell::new(None),
             noting: RefCell::new(None),
             unfolded: RefCell::new(BTreeMap::new()),
             unexplained: Cell::new(false),
@@ -1096,6 +1100,7 @@ impl Decide<'_> {
             ready.closure = scope.closure.clone();
             ready.unfolded = scope.unfolded.clone();
             ready.binders = scope.binders.clone();
+            ready.reading = scope.reading.clone();
         }
         made
     }
@@ -1411,6 +1416,7 @@ impl Decide<'_> {
             atoms: RefCell::new([None, None]),
             closure: RefCell::new([None, None]),
             binders: RefCell::new(BTreeMap::new()),
+            reading: RefCell::new(None),
             noting: RefCell::new(None),
             unfolded: RefCell::new(BTreeMap::new()),
             unexplained: Cell::new(false),
@@ -1581,7 +1587,7 @@ impl Decide<'_> {
     ) -> Result<Result<Translated, NotInFragment>, CoreError> {
         let read = read_of(scope, facts);
         let Some(reads) = self.kept(cx) else {
-            return translate_goal(cx, levels, scope.depth, goal, &read, None);
+            return self.translate_in_scope(cx, levels, scope, goal, &read);
         };
         // A hypothesis is known by its local and by the term of its proof,
         // which is written once for the values kept with that local.
@@ -1606,27 +1612,54 @@ impl Decide<'_> {
         );
         reads.keep_reading(scope.depth, keys, kept);
         debug_assert!(
-            !crate::tokens::tried() || {
-                let left = cx.work_left();
-                let mark = cx.store().mark();
-                let again = translate_goal(cx, levels, scope.depth, goal, &read, None);
-                cx.set_work(left);
-                cx.store_mut().rewind(mark);
-                match (&made, &again) {
-                    (Ok(Ok(one)), Ok(Ok(other))) => {
-                        one.problem == other.problem
-                            && one.facts == other.facts
-                            && one.differ_from == other.differ_from
-                            && one.guarded_from == other.guarded_from
-                            && one.goal == other.goal
-                            && one.kinds == other.kinds
-                    }
-                    (Ok(Err(_)), Ok(Err(_))) => true,
-                    // A read the limit of work cuts short says nothing.
-                    _ => true,
-                }
-            },
+            !crate::tokens::tried()
+                || same_translation(cx, levels, scope.depth, goal, &read, &made),
             "the reading gone on from a kept one is not the reading of the hypotheses"
+        );
+        made
+    }
+
+    /// The problem of a goal under these facts, where nothing is kept from
+    /// one scope to the next. The facts of the scope and the numbers that
+    /// differ made of them come first in every problem a goal of the scope
+    /// reads, and their reading is kept with the scope.
+    fn translate_in_scope(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        goal: &Value,
+        read: &Facts,
+    ) -> Result<Result<Translated, NotInFragment>, CoreError> {
+        let differ = scope.differ.borrow().clone().unwrap_or_default();
+        let first: Vec<TermId> = scope
+            .facts
+            .iter()
+            .take(scope.held)
+            .map(|fact| fact.term)
+            .chain(differ.iter().map(|(term, _)| *term))
+            .collect();
+        let shared = read
+            .iter()
+            .zip(&first)
+            .take_while(|((term, _), kept)| term == *kept)
+            .count();
+        if shared < first.len() {
+            return translate_goal(cx, levels, scope.depth, goal, read, None);
+        }
+        let mut kept = scope.reading.take().unwrap_or_default();
+        let made = translate_goal(
+            cx,
+            levels,
+            scope.depth,
+            goal,
+            read,
+            Some((&mut kept, first.len())),
+        );
+        scope.reading.replace(Some(kept));
+        debug_assert!(
+            !crate::tokens::tried() || same_translation(cx, levels, scope.depth, goal, read, &made),
+            "the reading gone on from the one kept with the scope is not the reading of its facts"
         );
         made
     }
@@ -2690,6 +2723,7 @@ impl Decide<'_> {
             atoms: RefCell::new([None, None]),
             closure: RefCell::new([None, None]),
             binders: RefCell::new(BTreeMap::new()),
+            reading: RefCell::new(None),
             noting: RefCell::new(None),
             unfolded: RefCell::new(BTreeMap::new()),
             unexplained: Cell::new(scope.unexplained.get()),
@@ -5086,6 +5120,37 @@ fn read_of(scope: &Scope, held: &Facts) -> Facts {
     read
 }
 
+/// Whether a problem read on from a kept reading is the one a reading of
+/// all the facts gives. The read is not counted as work, and the terms it
+/// writes are taken back.
+fn same_translation(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    goal: &Value,
+    read: &Facts,
+    made: &Result<Result<Translated, NotInFragment>, CoreError>,
+) -> bool {
+    let left = cx.work_left();
+    let mark = cx.store().mark();
+    let again = translate_goal(cx, levels, depth, goal, read, None);
+    cx.set_work(left);
+    cx.store_mut().rewind(mark);
+    match (made, &again) {
+        (Ok(Ok(one)), Ok(Ok(other))) => {
+            one.problem == other.problem
+                && one.facts == other.facts
+                && one.differ_from == other.differ_from
+                && one.guarded_from == other.guarded_from
+                && one.goal == other.goal
+                && one.kinds == other.kinds
+        }
+        (Ok(Err(_)), Ok(Err(_))) => true,
+        // A read the limit of work cuts short says nothing.
+        _ => true,
+    }
+}
+
 /// The proof terms of some facts, in order.
 fn terms_of(facts: &Facts) -> Vec<TermId> {
     facts.iter().map(|(term, _)| *term).collect()
@@ -7289,6 +7354,7 @@ impl Scope {
     fn read_again(&self) {
         *self.atoms.borrow_mut() = [None, None];
         *self.closure.borrow_mut() = [None, None];
+        *self.reading.borrow_mut() = None;
         *self.differ.borrow_mut() = None;
         *self.fixed.borrow_mut() = None;
     }
