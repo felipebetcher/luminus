@@ -689,7 +689,7 @@ fn apply_fix(
         return Err(CoreError::Arity);
     }
     let itself = fix_value(cx, id, made_in, next)?;
-    let env = made_in.extend(args.iter().cloned()).push(itself);
+    let env = made_in.extend_shared(&args).push(itself);
     eval_at(cx, &env, data.body, next)
 }
 
@@ -918,7 +918,7 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
             if binders != args.len() {
                 return Err(CoreError::Arity);
             }
-            let env = closure.env.extend(args.iter().cloned());
+            let env = closure.env.extend_shared(&args);
             eval_at(cx, &env, closure.body, next)
         }
         Value::Rigid(head, mut spine) => {
