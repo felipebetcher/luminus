@@ -49,8 +49,8 @@ use std::fmt;
 use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
-    Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with,
-    force_keeping_lengths_with, repeat_of,
+    Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with, force_borrowed,
+    repeat_of,
 };
 use crate::eval::{OpenBinder, open_telescope};
 use crate::ids::{
@@ -335,33 +335,35 @@ impl Conversion<'_> {
         if same_variable(left, right) {
             return Ok(Conv::Equal);
         }
-        let left = force_keeping_lengths_with(self.cx, left.clone(), at.rec, Unfolding::No)?;
-        let right = force_keeping_lengths_with(self.cx, right.clone(), at.rec, Unfolding::No)?;
+        let left = force_borrowed(self.cx, left, at.rec, Unfolding::No, false)?;
+        let right = force_borrowed(self.cx, right, at.rec, Unfolding::No, false)?;
+        let (left, right): (&Value, &Value) = (&left, &right);
 
         // A meta is asked about before anything is unfolded, so that a handler
         // solves it with the call as it was written and not with its value:
         // a list given for an array with the proof of its length, which the
         // types that name the meta name too (`lang.md` 2.10).
         if matches!(left, Value::Flex(..)) || matches!(right, Value::Flex(..)) {
-            return self.flex_values(at, &left, &right);
+            return self.flex_values(at, left, right);
         }
-        let left = force_at_with(self.cx, left, at.rec, Unfolding::No)?;
-        let right = force_at_with(self.cx, right, at.rec, Unfolding::No)?;
+        let left = force_borrowed(self.cx, left, at.rec, Unfolding::No, true)?;
+        let right = force_borrowed(self.cx, right, at.rec, Unfolding::No, true)?;
+        let (left, right): (&Value, &Value) = (&left, &right);
         if matches!(left, Value::Flex(..)) || matches!(right, Value::Flex(..)) {
-            return self.flex_values(at, &left, &right);
+            return self.flex_values(at, left, right);
         }
         // Two lambdas are compared by their binders and then their bodies
         // (`lang.md` 2.3): a binder carries its mark (1.1), so the lambdas of
         // `1 x: Nat` and of `* x: Nat` are two functions, which eta alone
         // would not see.
-        if let (Value::Lam(left_closure), Value::Lam(right_closure)) = (&left, &right) {
-            return self.closures(at, (&left, &right), left_closure, right_closure);
+        if let (Value::Lam(left_closure), Value::Lam(right_closure)) = (left, right) {
+            return self.closures(at, (left, right), left_closure, right_closure);
         }
         // Eta for functions. It comes before the glued rules because an
         // unapplied local function is a value that forcing leaves as it is:
         // only applying it makes the comparison move.
-        if self.is_function(&left) || self.is_function(&right) {
-            return self.eta(at, &left, &right);
+        if self.is_function(left) || self.is_function(right) {
+            return self.eta(at, left, right);
         }
         // `contents` of the prelude is injective, so two calls of it are the
         // same list exactly when their arguments are the same (`lang.md`
@@ -370,7 +372,7 @@ impl Conversion<'_> {
         if let (
             Value::Unfold(UnfoldHead::Global(left_id), left_spine, _),
             Value::Unfold(UnfoldHead::Global(right_id), right_spine, _),
-        ) = (&left, &right)
+        ) = (left, right)
             && left_id == right_id
             && Some(*left_id)
                 == self
@@ -379,7 +381,7 @@ impl Conversion<'_> {
                     .builtins()
                     .global(Known::PreludeContents)
         {
-            return self.spines(at, (&left, &right), left_spine, right_spine);
+            return self.spines(at, (left, right), left_spine, right_spine);
         }
         // Two calls of `Filled` with an unknown among their arguments are
         // compared by their arguments, as the declaration of `Filled` was:
@@ -388,49 +390,49 @@ impl Conversion<'_> {
         if let (
             Value::Unfold(UnfoldHead::Global(left_id), left_spine, _),
             Value::Unfold(UnfoldHead::Global(right_id), right_spine, _),
-        ) = (&left, &right)
+        ) = (left, right)
             && left_id == right_id
             && Some(*left_id) == self.cx.signature().builtins().global(Known::PreludeFilled)
-            && (holds_unknown(self.cx, &left, 0)? || holds_unknown(self.cx, &right, 0)?)
+            && (holds_unknown(self.cx, left, 0)? || holds_unknown(self.cx, right, 0)?)
         {
-            return self.spines(at, (&left, &right), left_spine, right_spine);
+            return self.spines(at, (left, right), left_spine, right_spine);
         }
         // Two repeats of closed counts are the same list when their counts
         // are, and then their type and, past a count of zero, their copy:
         // what `.Nil` and `.Cons` would compare, read off the calls with
         // nothing unfolded (`lang.md` 2.11).
-        if let Some((left_elem, left_count, left_item)) = repeat_of(self.cx, &left, at.rec)?
-            && let Some((right_elem, right_count, right_item)) = repeat_of(self.cx, &right, at.rec)?
+        if let Some((left_elem, left_count, left_item)) = repeat_of(self.cx, left, at.rec)?
+            && let Some((right_elem, right_count, right_item)) = repeat_of(self.cx, right, at.rec)?
         {
             if left_count != right_count {
-                return Ok(self.different(&left, &right));
+                return Ok(self.different(left, right));
             }
             let (mine, theirs) = match left_count == BigUint::ZERO {
                 true => (vec![left_elem], vec![right_elem]),
                 false => (vec![left_elem, left_item], vec![right_elem, right_item]),
             };
-            return self.list(at, (&left, &right), (&mine, &theirs), Step::Argument);
+            return self.list(at, (left, right), (&mine, &theirs), Step::Argument);
         }
         // `contents(x)`, with `x` unknown, against a list whose cells are
         // all `.Init` gives `x` as the list of their values (`lang.md` 2.3).
-        if let Some(items) = self.contents_of_an_unknown(at, &left)?
-            && let Some(values) = self.full_cells(at, &right)?
+        if let Some(items) = self.contents_of_an_unknown(at, left)?
+            && let Some(values) = self.full_cells(at, right)?
         {
             return self.values(at, &items, &values);
         }
-        if let Some(items) = self.contents_of_an_unknown(at, &right)?
-            && let Some(values) = self.full_cells(at, &left)?
+        if let Some(items) = self.contents_of_an_unknown(at, right)?
+            && let Some(values) = self.full_cells(at, left)?
         {
             return self.values(at, &values, &items);
         }
         if let (Value::Unfold(left_head, left_spine, _), Value::Unfold(right_head, right_spine, _)) =
-            (&left, &right)
+            (left, right)
             && same_head(left_head, right_head)
         {
             let attempt = self.attempt(at, |run, at| {
                 run.glued(
                     at,
-                    (&left, &right),
+                    (left, right),
                     (left_head, left_spine),
                     (right_head, right_spine),
                 )
@@ -450,11 +452,11 @@ impl Conversion<'_> {
             // Where an unknown stands in them the arguments are not compared
             // so, since an equation solved there would hold whether the
             // calls are the same or not.
-            if !holds_unknown(self.cx, &left, at.rec)? && !holds_unknown(self.cx, &right, at.rec)? {
+            if !holds_unknown(self.cx, left, at.rec)? && !holds_unknown(self.cx, right, at.rec)? {
                 let mark = self.pending.len();
                 let full = self.glued(
                     at,
-                    (&left, &right),
+                    (left, right),
                     (left_head, left_spine),
                     (right_head, right_spine),
                 )?;
@@ -463,15 +465,15 @@ impl Conversion<'_> {
                 }
                 self.pending.truncate(mark);
             }
-            return self.unfolded(at, &left, &right);
+            return self.unfolded(at, left, right);
         }
         if matches!(left, Value::Unfold(..)) || matches!(right, Value::Unfold(..)) {
             if at.mode == ConvMode::Rigid {
-                return Ok(self.different(&left, &right));
+                return Ok(self.different(left, right));
             }
-            return self.unfolded(at, &left, &right);
+            return self.unfolded(at, left, right);
         }
-        self.shapes(at, &left, &right)
+        self.shapes(at, left, right)
     }
 
     /// The list `contents` is called with, when the value is that call and

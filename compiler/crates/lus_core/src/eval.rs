@@ -2471,6 +2471,49 @@ pub fn force_keeping_lengths_with(
     force_loop(cx, value, depth, unfolding, false)
 }
 
+/// [`force_loop`] on a borrowed value: the value itself when forcing would
+/// give it back as it is, which is most of the time, and the forced copy
+/// otherwise. What is read to tell is what the first turn of the loop
+/// reads.
+pub fn force_borrowed<'a>(
+    cx: &Cx,
+    value: &'a Value,
+    depth: u32,
+    unfolding: Unfolding,
+    through_lengths: bool,
+) -> Result<std::borrow::Cow<'a, Value>, CoreError> {
+    if depth >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let forced = match value {
+        Value::Unfold(UnfoldHead::Local(_), _, _) => false,
+        Value::Unfold(head, spine, _) => {
+            let waiting = match head {
+                UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, spine),
+                UnfoldHead::Global(_) | UnfoldHead::Local(_) => false,
+            };
+            let written = unfolding == Unfolding::Yes
+                && matches!(head, UnfoldHead::Global(id)
+                    if cx.signature().builtins().global(Known::BytesToBytes) == Some(*id));
+            waiting || written || unfolding == Unfolding::No
+        }
+        Value::Flex(meta, _) => cx.metas.lookup(*meta).is_none(),
+        Value::Rigid(Head::Var(level), _) => cx.def(*level).is_none(),
+        Value::Rigid(Head::Global(id), spine) => {
+            cx.known_of(*id).is_none() || !matches!(spine.first(), Some(Elim::App(_)))
+        }
+        Value::Rigid(Head::Form(form), _) => {
+            !(through_lengths && matches!(&**form, FormValue::Sized(..)))
+        }
+        _ => true,
+    };
+    if forced {
+        return Ok(std::borrow::Cow::Borrowed(value));
+    }
+    let forced = force_loop(cx, value.clone(), depth, unfolding, through_lengths)?;
+    Ok(std::borrow::Cow::Owned(forced))
+}
+
 fn force_loop(
     cx: &Cx,
     value: Value,
