@@ -2144,7 +2144,7 @@ impl Decide<'_> {
             )?)));
         };
         if !run.closure.same(from, to) {
-            self.arithmetic_leaves(cx, levels, scope, &mut run, (left, right))?;
+            self.arithmetic_leaves(cx, levels, scope, &mut run, (left, right), (from, to))?;
         }
         // The constructors that this closure makes equal say what a
         // hypothesis between them would (`lang.md` 3.2).
@@ -4339,11 +4339,20 @@ impl Decide<'_> {
     /// arithmetic proves equal (`lang.md` 3.2: it is asked, it never asks
     /// back).
     ///
-    /// Every such term of the two sides is asked about, not only the atoms:
-    /// an argument may be a call of its own, and `nat(x)` against `nat(y)` is
+    /// Every such term of the two sides is a leaf, not only the atoms: an
+    /// argument may be a call of its own, and `nat(x)` against `nat(y)` is
     /// what 3.1 decides from the bounds in scope. The terms of the equalities
     /// in scope come too, so that a congruence step over them closes as well.
-    /// Two terms are asked about only when they are of one type.
+    ///
+    /// Two leaves are asked about only when they are of one type and stand
+    /// in the same position (`lang.md` 3.2): arguments of two functions the
+    /// closure makes equal, where congruence is taken, in calls that reach
+    /// a pair of values the closure asks to be equal: the two sides of the
+    /// goal, of a hypothesis that two values differ, and two values written
+    /// with constructors of one type. Two leaves anywhere else merge no call
+    /// such a pair depends on. Two leaves in the two classes of such a pair
+    /// are asked about too. A merge may make two more functions equal, so
+    /// the positions are read again after each one, until no merge is left.
     fn arithmetic_leaves(
         &self,
         cx: &mut Cx,
@@ -4351,6 +4360,7 @@ impl Decide<'_> {
         scope: &Scope,
         run: &mut Run,
         sides: (&Value, &Value),
+        ends: (Node, Node),
     ) -> Result<(), CoreError> {
         // Under the parameters of a function type no term is written for the
         // goal, so nothing is asked.
@@ -4372,60 +4382,127 @@ impl Decide<'_> {
             number_terms(cx, levels, scope, run, (&one, &mut leaves), 0)?;
             number_terms(cx, levels, scope, run, (&two, &mut leaves), 0)?;
         }
-        let mut models = self.model_of_leaves(cx, levels, scope, &leaves)?;
-        for left in 0..leaves.len() {
-            for right in (left + 1)..leaves.len() {
-                let (Some(a), Some(b)) = (leaves.get(left), leaves.get(right)) else {
-                    continue;
-                };
-                let (one, two) = (a.node, b.node);
-                if a.sort != b.sort || run.closure.same(one, two) {
-                    continue;
-                }
-                // Two leaves that a model of the scope tells apart are not
-                // proved equal: the refutation would find that model.
-                if let Some(models) = &mut models
-                    && models.tell_apart(self, left, right)
-                {
-                    continue;
-                }
-                let goal = equation(cx, &a.ty, &a.value, &b.value);
-                // Two leaves that arithmetic does not prove equal are left
-                // apart, and nothing is said of why.
-                let was = scope.unexplained.replace(true);
-                let refuted = self.refute(cx, levels, scope, &goal);
-                scope.unexplained.set(was);
-                let (found, facts) = match refuted? {
-                    Refuted::Proved(found, facts) => (found, facts),
-                    // A search that stopped short says nothing of the two
-                    // terms: the limit is the compiler's (`lang.md` 3.1).
-                    Refuted::Failed(error) if error.code == codes::INTERNAL_ERROR => {
-                        run.fault.get_or_insert(error);
-                        continue;
-                    }
-                    Refuted::Failed(_) => continue,
-                };
-                let terms = terms_of(&facts);
-                let evidence = Evidence::Refuted(found);
-                let term = match closing(cx, scope, scope.depth, &goal, &terms, &[])? {
-                    Some(closing) => decided_kept(cx, &closing, evidence, scope.depth)?,
-                    None => {
-                        let closed = closed_goal(cx, scope, &goal)?;
-                        decided_term(cx, closed, &terms, evidence, scope.depth)?
-                    }
-                };
-                let at = u32::try_from(run.reasons.arithmetic.len()).unwrap_or(u32::MAX);
-                run.reasons.arithmetic.push(term);
-                run.closure.merge(one, two, Reason::Arithmetic(at));
+        if leaves.len() < 2 {
+            return Ok(());
+        }
+        // The pairs of values the closure asks to be equal once the leaves
+        // are merged: the two sides of the goal, those of each hypothesis
+        // that two values differ, and two values written with constructors
+        // of one type that the hypotheses equate. Those are read there only
+        // where the goal is not decided yet, so a value too deep here is a
+        // limit there alone.
+        let deep = run.too_deep;
+        let mut read = vec![ends];
+        for fact in &scope.facts {
+            if let Some((_, one, two)) = differing(cx, &fact.ty)? {
+                let one = run.add(cx, levels, run.depth, &one)?;
+                let two = run.add(cx, levels, run.depth, &two)?;
+                read.extend(one.zip(two));
             }
         }
-        Ok(())
+        let mut written = Vec::new();
+        for (former, _, side) in written_sides(cx, scope)? {
+            written.push((former, run.add(cx, levels, run.depth, &side)?));
+        }
+        run.too_deep = deep;
+        for (at, (former, one)) in written.iter().enumerate() {
+            for (theirs, two) in written.iter().skip(at.saturating_add(1)) {
+                if former == theirs
+                    && let (Some(one), Some(two)) = (one, two)
+                {
+                    read.push((*one, *two));
+                }
+            }
+        }
+        let mut places = Places::of(&mut run.closure, &leaves, &read);
+        let mut asked: BTreeSet<(usize, usize)> = BTreeSet::new();
+        // The model is read when a pair first needs it, with the leaves that
+        // meet another: a leaf that meets none is never asked about. A leaf
+        // that meets one only after a merge has no reading in it, and its
+        // pairs are refuted.
+        let mut models: Option<(Option<Models>, Vec<Option<usize>>)> = None;
+        loop {
+            let mut merged = false;
+            for left in 0..leaves.len() {
+                for right in (left + 1)..leaves.len() {
+                    let (Some(a), Some(b)) = (leaves.get(left), leaves.get(right)) else {
+                        continue;
+                    };
+                    let (one, two) = (a.node, b.node);
+                    if a.sort != b.sort
+                        || asked.contains(&(left, right))
+                        || run.closure.same(one, two)
+                        || !places.meet(left, right)
+                    {
+                        continue;
+                    }
+                    asked.insert((left, right));
+                    let (models, kept) = match &mut models {
+                        Some(read) => read,
+                        None => {
+                            let meeting = places.meeting(&mut run.closure, &leaves);
+                            let chosen: Vec<&NumberTerm> =
+                                meeting.iter().filter_map(|at| leaves.get(*at)).collect();
+                            let mut kept = vec![None; leaves.len()];
+                            for (number, at) in meeting.iter().enumerate() {
+                                if let Some(slot) = kept.get_mut(*at) {
+                                    *slot = Some(number);
+                                }
+                            }
+                            let found = self.model_of_leaves(cx, levels, scope, &chosen)?;
+                            models.insert((found, kept))
+                        }
+                    };
+                    // Two leaves that a model of the scope tells apart are
+                    // not proved equal: the refutation would find that model.
+                    if let (Some(models), Some(Some(mine)), Some(Some(theirs))) =
+                        (models.as_mut(), kept.get(left), kept.get(right))
+                        && models.tell_apart(self, *mine, *theirs)
+                    {
+                        continue;
+                    }
+                    let goal = equation(cx, &a.ty, &a.value, &b.value);
+                    // Two leaves that arithmetic does not prove equal are left
+                    // apart, and nothing is said of why.
+                    let was = scope.unexplained.replace(true);
+                    let refuted = self.refute(cx, levels, scope, &goal);
+                    scope.unexplained.set(was);
+                    let (found, facts) = match refuted? {
+                        Refuted::Proved(found, facts) => (found, facts),
+                        // A search that stopped short says nothing of the two
+                        // terms: the limit is the compiler's (`lang.md` 3.1).
+                        Refuted::Failed(error) if error.code == codes::INTERNAL_ERROR => {
+                            run.fault.get_or_insert(error);
+                            continue;
+                        }
+                        Refuted::Failed(_) => continue,
+                    };
+                    let terms = terms_of(&facts);
+                    let evidence = Evidence::Refuted(found);
+                    let term = match closing(cx, scope, scope.depth, &goal, &terms, &[])? {
+                        Some(closing) => decided_kept(cx, &closing, evidence, scope.depth)?,
+                        None => {
+                            let closed = closed_goal(cx, scope, &goal)?;
+                            decided_term(cx, closed, &terms, evidence, scope.depth)?
+                        }
+                    };
+                    let at = u32::try_from(run.reasons.arithmetic.len()).unwrap_or(u32::MAX);
+                    run.reasons.arithmetic.push(term);
+                    run.closure.merge(one, two, Reason::Arithmetic(at));
+                    merged = true;
+                    places = Places::of(&mut run.closure, &leaves, &read);
+                }
+            }
+            if !merged {
+                return Ok(());
+            }
+        }
     }
 
-    /// The problem of the scope read with every leaf, and a first model of
-    /// it, when that problem stands for every goal between two leaves: only
-    /// leaves that every model makes equal can be proved equal, which is
-    /// model-based theory combination as Z3 does it.
+    /// The problem of the scope read with the leaves given, and a first
+    /// model of it, when that problem stands for every goal between two of
+    /// them: only leaves that every model makes equal can be proved equal,
+    /// which is model-based theory combination as Z3 does it.
     ///
     /// A goal between two leaves is refuted under the facts the hole holds,
     /// with the equalities the closure finds between the atoms of that goal
@@ -4443,7 +4520,7 @@ impl Decide<'_> {
         cx: &mut Cx,
         levels: &mut LevelGraph,
         scope: &Scope,
-        leaves: &[NumberTerm],
+        leaves: &[&NumberTerm],
     ) -> Result<Option<Models>, CoreError> {
         if leaves.len() < 2 || scope.fixed.borrow().is_some() || scope.noting.borrow().is_some() {
             return Ok(None);
@@ -4463,7 +4540,7 @@ impl Decide<'_> {
         cx: &mut Cx,
         levels: &mut LevelGraph,
         scope: &Scope,
-        leaves: &[NumberTerm],
+        leaves: &[&NumberTerm],
     ) -> Result<Option<Models>, CoreError> {
         let terms: Vec<Value> = leaves
             .iter()
@@ -5677,6 +5754,138 @@ struct NumberTerm {
     /// Its type.
     ty: Value,
     sort: Sort,
+}
+
+/// Where the leaves of an equality goal stand in its closure (`lang.md`
+/// 3.2), for [`Decide::arithmetic_leaves`].
+struct Places {
+    /// For each leaf, the classes of the functions it is an argument of at
+    /// a position where congruence is taken, sorted.
+    under: Vec<Vec<Node>>,
+    /// The class of each leaf.
+    classes: Vec<Option<Node>>,
+    /// The pairs of classes the closure asks to be one, the lower first.
+    wanted: BTreeSet<(Node, Node)>,
+}
+
+impl Places {
+    /// Reads the places of the leaves off the closure as it stands.
+    ///
+    /// A call counts only when its class reaches a value the closure asks
+    /// about: that value, or a call whose function or argument it is, and
+    /// so on down. Two calls of no such class may be merged and nothing the
+    /// closure asks about changes.
+    fn of(closure: &mut Closure, leaves: &[NumberTerm], read: &[(Node, Node)]) -> Places {
+        let count = closure.count() as usize;
+        let classes: Vec<Option<Node>> =
+            leaves.iter().map(|leaf| closure.class(leaf.node)).collect();
+        // Each call by its class: its function and argument, by their own.
+        let mut calls: Vec<Vec<(Node, Node, bool)>> = vec![Vec::new(); count];
+        for number in 0..closure.count() {
+            let Some(lus_decide::closure::Shape::Apply {
+                fun,
+                arg,
+                congruent,
+            }) = closure.shape(Node(number))
+            else {
+                continue;
+            };
+            if let (Some(class), Some(fun), Some(arg)) = (
+                closure.class(Node(number)),
+                closure.class(fun),
+                closure.class(arg),
+            ) && let Some(here) = calls.get_mut(class.0 as usize)
+            {
+                here.push((fun, arg, congruent));
+            }
+        }
+        let mut reached = vec![false; count];
+        let mut next: Vec<Node> = Vec::new();
+        let mut reach = |class: Node, next: &mut Vec<Node>| {
+            if let Some(seen) = reached.get_mut(class.0 as usize)
+                && !*seen
+            {
+                *seen = true;
+                next.push(class);
+            }
+        };
+        let mut wanted = BTreeSet::new();
+        for (one, two) in read {
+            if let (Some(one), Some(two)) = (closure.class(*one), closure.class(*two)) {
+                wanted.insert((one.min(two), one.max(two)));
+                reach(one, &mut next);
+                reach(two, &mut next);
+            }
+        }
+        let mut under: Vec<Vec<Node>> = vec![Vec::new(); count];
+        while let Some(class) = next.pop() {
+            for (fun, arg, congruent) in calls.get(class.0 as usize).into_iter().flatten() {
+                reach(*fun, &mut next);
+                if *congruent {
+                    reach(*arg, &mut next);
+                    if let Some(funs) = under.get_mut(arg.0 as usize) {
+                        funs.push(*fun);
+                    }
+                }
+            }
+        }
+        Places {
+            under: classes
+                .iter()
+                .map(|class| {
+                    let mut funs = class
+                        .and_then(|class| under.get(class.0 as usize).cloned())
+                        .unwrap_or_default();
+                    funs.sort_unstable();
+                    funs.dedup();
+                    funs
+                })
+                .collect(),
+            classes,
+            wanted,
+        }
+    }
+
+    /// Whether two leaves stand in the same position, or in two classes
+    /// the closure asks to be one.
+    fn meet(&self, left: usize, right: usize) -> bool {
+        if let (Some(Some(one)), Some(Some(two))) =
+            (self.classes.get(left), self.classes.get(right))
+            && self.wanted.contains(&(*one.min(two), *one.max(two)))
+        {
+            return true;
+        }
+        let (Some(mine), Some(theirs)) = (self.under.get(left), self.under.get(right)) else {
+            return false;
+        };
+        let (mut one, mut two) = (mine.iter().peekable(), theirs.iter().peekable());
+        while let (Some(a), Some(b)) = (one.peek(), two.peek()) {
+            match a.cmp(b) {
+                std::cmp::Ordering::Less => _ = one.next(),
+                std::cmp::Ordering::Greater => _ = two.next(),
+                std::cmp::Ordering::Equal => return true,
+            }
+        }
+        false
+    }
+
+    /// The leaves that meet another of their type that the closure does not
+    /// make equal to them, in order.
+    fn meeting(&self, closure: &mut Closure, leaves: &[NumberTerm]) -> Vec<usize> {
+        let mut found = Vec::new();
+        for (at, leaf) in leaves.iter().enumerate() {
+            let met = leaves.iter().enumerate().any(|(other, theirs)| {
+                other != at
+                    && theirs.sort == leaf.sort
+                    && !closure.same(leaf.node, theirs.node)
+                    && self.meet(at, other)
+            });
+            if met {
+                found.push(at);
+            }
+        }
+        found
+    }
 }
 
 /// Every term of type `Nat`, `Int` or `Part` inside a value, with the node
@@ -7801,28 +8010,7 @@ impl Decide<'_> {
         {
             return Ok(None);
         }
-        let mut lone: Vec<(TypeConId, Value, Value)> = Vec::new();
-        for fact in &scope.facts {
-            let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
-                continue;
-            };
-            let written = |cx: &mut Cx, side: &Value| {
-                force_at_with(cx, side.clone(), 0, Unfolding::No)
-                    .map(|side| matches!(side, Value::Ctor(..)))
-            };
-            if !written(cx, &left)? && !written(cx, &right)? {
-                continue;
-            }
-            let Some(former) = constructed_type(cx, &builtins, &ty)? else {
-                continue;
-            };
-            for side in [left, right] {
-                let side = force_at_with(cx, side, 0, Unfolding::Yes)?;
-                if matches!(side, Value::Ctor(..)) {
-                    lone.push((former, ty.clone(), side));
-                }
-            }
-        }
+        let lone = written_sides(cx, scope)?;
         let pairs = lone.iter().enumerate().any(|(at, (former, _, _))| {
             lone.iter()
                 .skip(at.saturating_add(1))
@@ -7882,6 +8070,37 @@ impl Decide<'_> {
         }
         Ok(None)
     }
+}
+
+/// The sides of the equations in scope that are values written with a
+/// constructor of a `type` with no index, each with that type and the type
+/// the equation is at, where one side of the equation is written so
+/// (`lang.md` 3.2).
+fn written_sides(cx: &mut Cx, scope: &Scope) -> Result<Vec<(TypeConId, Value, Value)>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let mut lone = Vec::new();
+    for fact in &scope.facts {
+        let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
+            continue;
+        };
+        let written = |cx: &mut Cx, side: &Value| {
+            force_at_with(cx, side.clone(), 0, Unfolding::No)
+                .map(|side| matches!(side, Value::Ctor(..)))
+        };
+        if !written(cx, &left)? && !written(cx, &right)? {
+            continue;
+        }
+        let Some(former) = constructed_type(cx, &builtins, &ty)? else {
+            continue;
+        };
+        for side in [left, right] {
+            let side = force_at_with(cx, side, 0, Unfolding::Yes)?;
+            if matches!(side, Value::Ctor(..)) {
+                lone.push((former, ty.clone(), side));
+            }
+        }
+    }
+    Ok(lone)
 }
 
 /// The pairs of values written with a constructor that a closure makes
