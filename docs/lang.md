@@ -9155,7 +9155,7 @@ peek = function (at: Ref(u64), id: Name, name: Name, level: Nat, thread: ThreadI
                  mask: Mask(thread, bound), above: Below(level, bound))
     -> (got: u64, stake, seen, mask) {
     (saw = start) = atomic.in_none();      // In(none)
-    invariant.open(handle = shared);       // the content, the `Opened` and `Mask(thread, .At(level))` are in scope
+    invariant.open(handle = shared, above = above);   // the content, the `Opened` and `Mask(thread, .At(level))` are in scope
     (got, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
                                            // the one atomic instruction: the `Cell`, the `Seen` and the `Mask` are found
     invariant.close(handle = shared);      // the content is found: the `Cell`, as the load gave it back
@@ -9312,7 +9312,7 @@ peek = function (at: Ref(u64), id: Name, name: Name, thread: ThreadId, bound: Bo
                  mask: Mask(thread, bound), above: Below(1, bound))
     -> (got: u64, stake, seen, mask) {
     (saw = start) = atomic.in_none();
-    invariant.open(handle = shared);
+    invariant.open(handle = shared, above = above);
     (got, saw = here) = atomic.seq_load(at, saw = start);   // the one instruction, at an address of `cells`
     invariant.close(handle = shared);
     atomic.at_elim(saw = here);
