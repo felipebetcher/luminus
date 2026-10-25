@@ -22,14 +22,10 @@
 mod support;
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use lus_testkit::{expectations, repo_root, snapshot};
-
-/// One error as the harness compares it: the file as the repository writes it,
-/// the 1-based line of its `span.start`, and its code.
-type Found = (String, u32, String);
+use lus_testkit::{repo_root, snapshot};
+use support::{Found, cases, compare, errors_of_json, leaf, markers_of, on_case};
 
 /// One case of `ok/`, checked once and its holes dumped once, and every
 /// check of the two.
@@ -217,124 +213,17 @@ fn fail_dir() -> PathBuf {
     repo_root().join("compiler/tests/holes/fail")
 }
 
-/// The folders of one of those directories, in the order of their names.
-fn cases(dir: &Path) -> Vec<PathBuf> {
-    let entries = std::fs::read_dir(dir)
-        .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));
-    let mut found: Vec<PathBuf> = entries
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.is_dir())
-        .collect();
-    found.sort();
-    assert!(!found.is_empty(), "no case under {}", dir.display());
-    found
-}
-
-/// The name a case is reported by: the last part of its path.
-fn leaf(case: &Path) -> String {
-    case.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| case.to_string_lossy().into_owned())
-}
-
 /// Runs one case with the arguments in front of the roots, and gives the exit
 /// status, standard output and standard error, all written the way the
 /// repository writes its paths.
 fn check(case: &Path, before: &[&str]) -> (u8, String, String) {
-    run(case, "check", before)
+    on_case(case, "check", before)
 }
 
 /// The holes of a case as `lus dump holes` writes them.
 fn dump_holes(case: &Path) -> String {
-    let (_, out, _) = run(case, "dump", &["holes"]);
+    let (_, out, _) = on_case(case, "dump", &["holes"]);
     out
-}
-
-/// One command over one case, with the case and the real `std/` as the
-/// roots.
-fn run(case: &Path, command: &str, before: &[&str]) -> (u8, String, String) {
-    let library = repo_root().join("std");
-    let mut args = vec![command.to_string()];
-    args.extend(before.iter().map(|arg| (*arg).to_string()));
-    args.push("--root".to_string());
-    args.push(format!("case={}", case.to_string_lossy()));
-    args.push("--root".to_string());
-    args.push(format!("std={}", library.to_string_lossy()));
-    args.push(case.join("main.lus").to_string_lossy().into_owned());
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let status = lus_cli::run_with(&args, lus_cli::Settings::default(), &mut out, &mut err);
-    (
-        status,
-        from_the_repository(&String::from_utf8_lossy(&out)),
-        from_the_repository(&String::from_utf8_lossy(&err)),
-    )
-}
-
-/// The text with every path of this machine written from the repository root,
-/// so that what a snapshot holds is what a run from there prints.
-fn from_the_repository(text: &str) -> String {
-    let root = repo_root().to_string_lossy().into_owned();
-    text.replace(&format!("{root}/"), "")
-}
-
-/// What the `//~` markers of every `.lus` file of a case expect. A marker that
-/// could not be read is a typo, so the count of `//~` has to be the number of
-/// expectations.
-fn markers_of(case: &Path) -> Result<Vec<Found>, String> {
-    let mut found = Vec::new();
-    for path in support::lus_files(case) {
-        let text = support::read_text(&path);
-        let expected = expectations(&text);
-        let markers = text.matches("//~").count();
-        if markers != expected.len() {
-            return Err(format!(
-                "  {} has {markers} markers and {} of them could be read",
-                support::relative(&path),
-                expected.len()
-            ));
-        }
-        for (line, code) in expected {
-            found.push((support::relative(&path), line, code));
-        }
-    }
-    found.sort();
-    Ok(found)
-}
-
-/// The file, the line and the code of each error of a run in JSON form,
-/// sorted. Each line of standard output is one object.
-fn errors_of_json(out: &str) -> Result<Vec<Found>, String> {
-    let mut found = Vec::new();
-    for line in out.lines() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let value: serde_json::Value = serde_json::from_str(line).map_err(|error| {
-            format!("this line of standard output is no JSON object: {error}\n{line}")
-        })?;
-        // What was not checked is an object of its own, after the errors, and
-        // carries no code.
-        if value.get("not_checked").is_some() {
-            continue;
-        }
-        let code = value.get("code").and_then(serde_json::Value::as_str);
-        let file = value.get("file").and_then(serde_json::Value::as_str);
-        let number = value
-            .get("start")
-            .and_then(|start| start.get("line"))
-            .and_then(serde_json::Value::as_u64);
-        let (Some(code), Some(file), Some(number)) = (code, file, number) else {
-            return Err(format!("a JSON object without a code and a place: {line}"));
-        };
-        found.push((
-            file.to_string(),
-            u32::try_from(number).unwrap_or(u32::MAX),
-            code.to_string(),
-        ));
-    }
-    found.sort();
-    Ok(found)
 }
 
 /// The code and the place of every error in the text of a run, in order. An
@@ -364,30 +253,6 @@ fn codes_of_text(text: &str) -> Vec<Found> {
         found.push((file, number, code.to_string()));
     }
     found
-}
-
-/// Compares the set the markers expect with the set the run reported. They
-/// have to be equal, so each side lists what the other does not have.
-fn compare(expected: &[Found], found: &[Found]) -> Result<(), String> {
-    let expected: BTreeSet<Found> = expected.iter().cloned().collect();
-    let found: BTreeSet<Found> = found.iter().cloned().collect();
-    if expected == found {
-        return Ok(());
-    }
-    let mut message = String::new();
-    for (file, line, code) in expected.difference(&found) {
-        let _ = writeln!(
-            message,
-            "  {file}:{line}: {code} is expected and did not come"
-        );
-    }
-    for (file, line, code) in found.difference(&expected) {
-        let _ = writeln!(
-            message,
-            "  {file}:{line}: {code} came and no marker expects it"
-        );
-    }
-    Err(message)
 }
 
 /// The cases of a directory, each under the name of its folder, after the

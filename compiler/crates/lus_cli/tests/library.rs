@@ -22,6 +22,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use lus_testkit::{repo_root, snapshot};
+use support::from_the_repository;
 
 /// One file, dumped once and checked once, and every check of the two.
 fn one_file(path: PathBuf) {
@@ -92,13 +93,6 @@ fn run(command: &[&str], file: &Path) -> (u8, String, String) {
         from_the_repository(&String::from_utf8_lossy(&out)),
         from_the_repository(&String::from_utf8_lossy(&err)),
     )
-}
-
-/// The text with every path of this machine written from the repository root,
-/// so that what a snapshot holds is what a run from there prints.
-fn from_the_repository(text: &str) -> String {
-    let root = repo_root().to_string_lossy().into_owned();
-    text.replace(&format!("{root}/"), "")
 }
 
 /// One test for each file of the library, named `<test>::<file>`.

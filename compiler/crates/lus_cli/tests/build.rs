@@ -32,6 +32,7 @@ use lus_backend::layout::Target;
 use lus_backend::rir::interp::{Steps, Strict, run_with, run_with_threads};
 use lus_backend::rir::parse::parse_program;
 use lus_testkit::{expectations, repo_root, snapshot};
+use support::{Found, from_the_repository};
 
 mod support;
 
@@ -528,17 +529,6 @@ fn fail_cases() -> Vec<String> {
     found.sort();
     found
 }
-
-/// The text with every path of this machine written from the repository
-/// root, so that a snapshot holds what a run from there prints.
-fn from_the_repository(text: &str) -> String {
-    let root = repo_root().to_string_lossy().into_owned();
-    text.replace(&format!("{root}/"), "")
-}
-
-/// One error as the harness compares it: the file as the repository writes
-/// it, the 1-based line it points at, and its code.
-type Found = (String, u32, String);
 
 /// The file, the line and the code of every error in the text a build wrote.
 /// An error writes `error[CODE]: ...` and the place it points at on the next

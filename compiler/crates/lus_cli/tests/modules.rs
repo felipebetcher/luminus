@@ -16,14 +16,10 @@
 mod support;
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use lus_testkit::{expectations, repo_root, snapshot};
-
-/// One error as the harness compares it: the file as the repository writes it,
-/// the 1-based line of its `span.start`, and its code.
-type Found = (String, u32, String);
+use lus_testkit::{repo_root, snapshot};
+use support::{compare, errors_of_json, from_the_repository, markers_of};
 
 /// The shared root every case gets, which holds an empty `prelude.lus` and an
 /// empty `machine.lus`.
@@ -308,96 +304,6 @@ fn call(args: &[&str]) -> (u8, String, String) {
         from_the_repository(&String::from_utf8_lossy(&out)),
         from_the_repository(&String::from_utf8_lossy(&err)),
     )
-}
-
-/// The text with every path of this machine written from the repository root,
-/// so that what a snapshot holds is what a run from there prints.
-fn from_the_repository(text: &str) -> String {
-    let root = repo_root().to_string_lossy().into_owned();
-    text.replace(&format!("{root}/"), "")
-}
-
-/// What the `//~` markers of every `.lus` file of a case expect. A marker that
-/// could not be read is a typo, so the count of `//~` has to be the number of
-/// expectations.
-fn markers_of(case: &Path) -> Result<Vec<Found>, String> {
-    let mut found = Vec::new();
-    for path in support::lus_files(case) {
-        let text = support::read_text(&path);
-        let expected = expectations(&text);
-        let markers = text.matches("//~").count();
-        if markers != expected.len() {
-            return Err(format!(
-                "  {} has {markers} markers and {} of them could be read",
-                support::relative(&path),
-                expected.len()
-            ));
-        }
-        for (line, code) in expected {
-            found.push((support::relative(&path), line, code));
-        }
-    }
-    found.sort();
-    Ok(found)
-}
-
-/// The file, the line and the code of each error of a run in JSON form,
-/// sorted. Each line of standard output is one object.
-fn errors_of_json(out: &str) -> Result<Vec<Found>, String> {
-    let mut found = Vec::new();
-    for line in out.lines() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let value: serde_json::Value = serde_json::from_str(line).map_err(|error| {
-            format!("this line of standard output is no JSON object: {error}\n{line}")
-        })?;
-        // A module that was not checked is an object of its own, after the
-        // errors, and carries no code.
-        if value.get("not_checked").is_some() {
-            continue;
-        }
-        let code = value.get("code").and_then(serde_json::Value::as_str);
-        let file = value.get("file").and_then(serde_json::Value::as_str);
-        let number = value
-            .get("start")
-            .and_then(|start| start.get("line"))
-            .and_then(serde_json::Value::as_u64);
-        let (Some(code), Some(file), Some(number)) = (code, file, number) else {
-            return Err(format!("a JSON object without a code and a place: {line}"));
-        };
-        found.push((
-            file.to_string(),
-            u32::try_from(number).unwrap_or(u32::MAX),
-            code.to_string(),
-        ));
-    }
-    found.sort();
-    Ok(found)
-}
-
-/// Compares the set the markers expect with the set the run reported. They
-/// have to be equal, so each side lists what the other does not have.
-fn compare(expected: &[Found], found: &[Found]) -> Result<(), String> {
-    let expected: BTreeSet<Found> = expected.iter().cloned().collect();
-    let found: BTreeSet<Found> = found.iter().cloned().collect();
-    if expected == found {
-        return Ok(());
-    }
-    let mut message = String::new();
-    for (file, line, code) in expected.difference(&found) {
-        let _ = writeln!(
-            message,
-            "  {file}:{line}: {code} is expected and did not come"
-        );
-    }
-    for (file, line, code) in found.difference(&expected) {
-        let _ = writeln!(
-            message,
-            "  {file}:{line}: {code} came and no marker expects it"
-        );
-    }
-    Err(message)
 }
 
 // ---- The logic above, on texts made by hand -------------------------------
