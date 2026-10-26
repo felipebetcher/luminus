@@ -756,12 +756,13 @@ fn shown(ctx: &mut Ctx, datum: &Datum, names: &[Name]) -> String {
 /// Nothing when the error shows no term, or when the term is not found, and
 /// the term then prints its variables by number.
 ///
-/// The term is looked for by the identity of its node, so a node that stands
-/// in two places is met at the first of them in the order of the walk. The
-/// names are the same either way in what an error shows: the terms one error
-/// holds are nested in one another, so they stand under one scope.
+/// The term is looked for by the identity of its node, and one node may
+/// stand in two places under other binders. The terms one error holds are
+/// nested in one another, so they stand under one scope, and the error says
+/// how deep it is when the pass knows: the place at that depth is taken,
+/// and else the first place in the order of the walk.
 fn names_around(ctx: &Ctx, error: &CheckError) -> Vec<Name> {
-    let wanted: Vec<TermId> = error
+    let terms: Vec<TermId> = error
         .data
         .iter()
         .filter_map(|(_, datum)| match datum {
@@ -769,9 +770,13 @@ fn names_around(ctx: &Ctx, error: &CheckError) -> Vec<Name> {
             _ => None,
         })
         .collect();
-    if wanted.is_empty() {
+    if terms.is_empty() {
         return Vec::new();
     }
+    let wanted = Wanted {
+        terms: &terms,
+        under: error.under,
+    };
     // An error that stands at the name of a declaration has no node of its
     // own, and the places it points at say which definition it is about.
     let origins = std::iter::once(error.origin).chain(error.related.iter().map(|(at, _)| *at));
@@ -787,14 +792,29 @@ fn names_around(ctx: &Ctx, error: &CheckError) -> Vec<Name> {
     // A term of the declared type stands under the binders before it, as a
     // parameter of an `axiom` does, and the type is walked for it the same
     // way as the body.
+    let mut found = Place::default();
     for root in [decl.body, Some(decl.ty)].into_iter().flatten() {
         let mut scope = Vec::new();
-        let mut found = Vec::new();
         if in_scope(ctx, root, &wanted, &mut scope, &mut found, 0) {
-            return found;
+            return found.exact;
         }
     }
-    Vec::new()
+    found.first.unwrap_or_default()
+}
+
+/// The terms an error shows, and how many binders they stand under when
+/// the pass knows.
+struct Wanted<'a> {
+    terms: &'a [TermId],
+    under: Option<u32>,
+}
+
+/// The scope of the place a term an error shows was found at: the place at
+/// the depth the error gives, and the first place met at any depth.
+#[derive(Default)]
+struct Place {
+    exact: Vec<Name>,
+    first: Option<Vec<Name>>,
 }
 
 /// Walks a term for one of `wanted`, carrying the names of the binders it
@@ -802,17 +822,25 @@ fn names_around(ctx: &Ctx, error: &CheckError) -> Vec<Name> {
 fn in_scope(
     ctx: &Ctx,
     term: TermId,
-    wanted: &[TermId],
+    wanted: &Wanted<'_>,
     scope: &mut Vec<Name>,
-    found: &mut Vec<Name>,
+    found: &mut Place,
     depth: u32,
 ) -> bool {
     if depth >= lus_core::error::MAX_DEPTH {
         return false;
     }
-    if wanted.contains(&term) {
-        found.clone_from(scope);
-        return true;
+    if wanted.terms.contains(&term) {
+        if wanted
+            .under
+            .is_none_or(|depth| depth as usize == scope.len())
+        {
+            found.exact.clone_from(scope);
+            return true;
+        }
+        if found.first.is_none() {
+            found.first = Some(scope.clone());
+        }
     }
     let next = depth.saturating_add(1);
     let store = ctx.cx().store();
@@ -876,9 +904,9 @@ fn telescope_scope(
     ctx: &Ctx,
     telescope: TelescopeId,
     body: Option<TermId>,
-    wanted: &[TermId],
+    wanted: &Wanted<'_>,
     scope: &mut Vec<Name>,
-    found: &mut Vec<Name>,
+    found: &mut Place,
     depth: u32,
 ) -> bool {
     let mark = scope.len();
@@ -905,9 +933,9 @@ fn telescope_scope(
 fn match_scope(
     ctx: &Ctx,
     id: lus_core::ids::MatchId,
-    wanted: &[TermId],
+    wanted: &Wanted<'_>,
     scope: &mut Vec<Name>,
-    found: &mut Vec<Name>,
+    found: &mut Place,
     depth: u32,
 ) -> bool {
     let Some(data) = ctx.cx().store().match_data(id) else {

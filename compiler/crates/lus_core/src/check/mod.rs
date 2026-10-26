@@ -230,6 +230,10 @@ pub struct CheckError {
     /// meets that when it leaves the term the value is in scope over
     /// (`lang.md` section 8).
     pub scope: Option<TermId>,
+    /// How many binders the terms it shows stand under, from the root of
+    /// the definition, when the pass knows. One node may stand in two
+    /// places, and this says which of them the error is about.
+    pub under: Option<u32>,
 }
 
 impl CheckError {
@@ -242,7 +246,14 @@ impl CheckError {
             related: Vec::new(),
             notes: Vec::new(),
             scope: None,
+            under: None,
         }
+    }
+
+    /// Says how many binders the terms it shows stand under.
+    pub fn under(mut self, depth: u32) -> CheckError {
+        self.under = Some(depth);
+        self
     }
 
     /// Says which scope the error is met at the end of.

@@ -598,6 +598,8 @@ struct Sized {
     cause: Cause,
     parameter: Option<Name>,
     ty: TermId,
+    /// How many binders `ty` stands under in the declared type.
+    depth: u32,
     reason: SizeReason,
 }
 
@@ -611,6 +613,7 @@ fn handles_a_size(sized: Sized) -> CheckError {
     }
     error
         .with("type", Datum::Term(sized.ty))
+        .under(sized.depth)
         .with("reason", Datum::Size(Box::new(sized.reason)))
         .at(sized.cause.at, sized.cause.what)
         .note(HANDLES_A_SIZE)
@@ -669,12 +672,14 @@ fn declared_size(
                     },
                     parameter: None,
                     ty: result,
+                    depth: reading.level().0,
                     reason,
                 }));
             }
         };
         // Forced, so that a type written under another name is the type it
         // stands for and not a name the answer does not know.
+        let first = reading.level().0;
         let mut list = Vec::with_capacity(open.len());
         for binder in &open {
             let ty = force_at(cx, binder.ty.clone(), depth)?;
@@ -688,7 +693,7 @@ fn declared_size(
         // Every binder is asked under the whole list. The type of one never
         // mentions a later one, so it reads the same there, and a hypothesis
         // after it may speak of it.
-        for (binder, ty) in binders.iter().zip(list.iter()) {
+        for (place, (binder, ty)) in binders.iter().zip(list.iter()).enumerate() {
             if binder.written == Written::Ghost || reading.class_of(cx, ty)? == Class4::Zero {
                 continue;
             }
@@ -704,6 +709,7 @@ fn declared_size(
                     },
                     parameter: Some(binder.name),
                     ty: binder.ty,
+                    depth: first.saturating_add(crate::count(place)),
                     reason,
                 }));
             }

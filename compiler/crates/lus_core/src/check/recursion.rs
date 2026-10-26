@@ -467,6 +467,8 @@ struct Call {
     term: TermId,
     /// Where it stands.
     origin: Origin,
+    /// How many binders it stands under.
+    depth: u32,
     /// Each argument, and the parameters the walk tried that it is a piece
     /// of, one bit for each.
     args: Vec<(TermId, u64)>,
@@ -593,7 +595,8 @@ fn first_failure(group: &Group, tables: &[Vec<Choice>], choice: &[usize]) -> Opt
                 continue;
             }
             let mut error = CheckError::new(call.origin, CheckCode::NotStructural)
-                .with("call", Datum::Term(call.term));
+                .with("call", Datum::Term(call.term))
+                .under(call.depth);
             if let Some(member) = group.members.get(call.callee) {
                 error = error.with("name", Datum::Name(member.name));
             }
@@ -995,7 +998,9 @@ impl<'a> Walk<'a> {
         if !self.report {
             return;
         }
-        let mut error = CheckError::new(origin, self.code()).with("occurrence", Datum::Term(id));
+        let mut error = CheckError::new(origin, self.code())
+            .with("occurrence", Datum::Term(id))
+            .under(self.depth().0);
         if let Some(name) = self.name_of(member) {
             error = error.with("name", Datum::Name(name));
         }
@@ -1009,7 +1014,9 @@ impl<'a> Walk<'a> {
         if !self.report {
             return;
         }
-        let mut error = CheckError::new(origin, self.code()).with("call", Datum::Term(id));
+        let mut error = CheckError::new(origin, self.code())
+            .with("call", Datum::Term(id))
+            .under(self.depth().0);
         if let Some(name) = self.name_of(member) {
             error = error.with("name", Datum::Name(name));
         }
@@ -1049,6 +1056,7 @@ impl<'a> Walk<'a> {
             callee: member,
             term: id,
             origin,
+            depth: self.depth().0,
             args,
         });
     }
@@ -1058,8 +1066,9 @@ impl<'a> Walk<'a> {
         if !self.report {
             return;
         }
-        let mut error =
-            CheckError::new(origin, CheckCode::NotInTailPosition).with("call", Datum::Term(id));
+        let mut error = CheckError::new(origin, CheckCode::NotInTailPosition)
+            .with("call", Datum::Term(id))
+            .under(self.depth().0);
         if let Some(name) = self.name_of(member) {
             error = error.with("name", Datum::Name(name));
         }

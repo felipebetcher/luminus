@@ -2913,7 +2913,7 @@ impl<'a> Walk<'a> {
             if let Some(what) = chosen(self.cx, binder, &ty, past, rec)? {
                 let stands = self.binder_origin(binder.ty, origin);
                 self.push_error(UsageError {
-                    error: on_no_definition(stands, binder, what),
+                    error: on_no_definition(stands, binder, what).under(count(at)),
                     kind: None,
                 });
             }
@@ -2976,8 +2976,9 @@ impl<'a> Walk<'a> {
             return Ok(());
         };
         let inner = self.origin_of(held.binder_type());
+        let depth = count(self.locals.len());
         self.push_error(UsageError {
-            error: in_the_program(at, written, &held, inner),
+            error: in_the_program(at, written, &held, inner).under(depth),
             kind: None,
         });
         Ok(())
