@@ -990,11 +990,23 @@ impl Value {
 
 // The default `Drop` of a value or an environment drops what it holds
 // recursively: one frame of stack for each level of a deep value, such as a
-// long `.Cons` chain, a long spine or a long environment. So a value or an
-// environment held by nothing else is taken apart here instead, its parts
-// kept on a list of the drop's own, and each part dropped with nothing left
-// in it. A part still shared elsewhere, or one that holds nothing, is dropped
-// in place: that costs one count and no frame.
+// long `.Cons` chain, a long spine or a long environment. So a drop that
+// runs inside [`NESTED_DROPS`] others takes the value or the environment
+// apart instead, its parts kept on a list of the drop's own, and each part
+// dropped with nothing left in it. A shallower one drops its parts in
+// place, as the default would, which most drops are: a part still shared
+// elsewhere, or one that holds nothing, costs one count and no frame.
+
+/// How many drops of values and environments may run one inside the other
+/// before the next takes its value apart on a list: a few tens of
+/// kilobytes of stack at most.
+const NESTED_DROPS: u32 = 64;
+
+thread_local! {
+    /// How many drops of values and environments run one inside the other
+    /// on this thread. A value is held by one thread, as an `Rc` is.
+    static NESTED: Cell<u32> = const { Cell::new(0) };
+}
 
 /// A value or an environment held by nothing else, whose parts are still to
 /// be taken out before it is dropped.
@@ -1178,11 +1190,31 @@ fn holds_parts(kind: &ValueKind) -> bool {
 }
 
 impl Drop for Value {
+    #[inline]
     fn drop(&mut self) {
+        // Most values dropped are held elsewhere too, and lose a count.
+        if Rc::strong_count(&self.0) == 1 {
+            self.drop_held_alone();
+        }
+    }
+}
+
+impl Value {
+    /// The drop of a value nothing else holds.
+    #[inline(never)]
+    fn drop_held_alone(&mut self) {
         let Some(node) = Rc::get_mut(&mut self.0) else {
             return;
         };
         if !node_holds_parts(node) {
+            return;
+        }
+        let nested = NESTED.get();
+        if nested < NESTED_DROPS {
+            NESTED.set(nested.saturating_add(1));
+            drop(std::mem::replace(&mut node.kind, EMPTIED));
+            drop(node.normal.take());
+            NESTED.set(nested);
             return;
         }
         let mut dismantle = Dismantle::default();
@@ -1192,10 +1224,33 @@ impl Drop for Value {
 }
 
 impl Drop for Env {
+    #[inline]
     fn drop(&mut self) {
+        // A cell held elsewhere too only loses a count.
+        if self
+            .0
+            .as_ref()
+            .is_some_and(|cell| Rc::strong_count(cell) == 1)
+        {
+            self.drop_held_alone();
+        }
+    }
+}
+
+impl Env {
+    /// The drop of an environment whose last cell nothing else holds.
+    #[inline(never)]
+    fn drop_held_alone(&mut self) {
         let Some(cell) = self.0.take() else {
             return;
         };
+        let nested = NESTED.get();
+        if nested < NESTED_DROPS {
+            NESTED.set(nested.saturating_add(1));
+            drop(cell);
+            NESTED.set(nested);
+            return;
+        }
         let mut dismantle = Dismantle::default();
         dismantle.cell(Some(cell));
         dismantle.run();
