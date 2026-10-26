@@ -47,19 +47,14 @@ instructions and time of each program, built with its facts and with
    `Result(T, Exited)` on every function that may stop and `.Error`
    passed up to `main`; rejected by the owner, since every caller then
    reads a line that never runs, against the first rule of lang.md 0.
-   Now: a definition that may stop says so on its signature, as a third
-   form of function type beside `function` and `tracked function`, and
-   the checker refuses a call of `exit`, or of a marked definition, from
-   one that is not marked. The mark is written, never inferred (Dafny
-   `decreases *`, F* `Dv`); it is part of the function type, so a value
-   that may stop is not passed where a `function` is expected. In a
-   marked definition `exit(status)` is accepted at the end of any path
-   with any expected type, and the tokens and values used once of that
-   path are excused there, as at a `match` with no branches. A marked
-   definition is never unfolded, never erased, never in a type, never a
-   proof, as 2.8 does for what may not end. Two marks, apart: a server
-   may not end and does not stop; "may not end" stays inferred from the
-   written `unbounded`. `abort` goes; a thread
+   Now: `exit(status)` is accepted at the end of any path with any
+   expected type, and the tokens and values used once of that path are
+   excused there, as at a `match` with no branches. A definition that
+   calls `exit` or mentions one that may stop may stop: never unfolded,
+   never erased, never in a type, never a proof, as 2.8 does for what may
+   not end, with its own error. Two marks, apart: a server may not end
+   and does not stop. A writer may state on a signature that a definition
+   never stops, and the checker holds it to that. `abort` goes; a thread
    calls `exit` like any function. The layout rule stays: a constructor
    that holds a type of no constructor is never built.
 4. **C stays private.** The raw declarations of the system live in one
