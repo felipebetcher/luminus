@@ -42,21 +42,16 @@ instructions and time of each program, built with its facts and with
    fast-math. In a proof a finite float reads as a rational, `m * 2^e`,
    and `round` is a function, so exactness, order and a single rounding
    error are provable; compound error bounds are out.
-3. **`exit` ends the program, and "may stop" is a mark the checker
-   infers.** First landed as a type `Exited` that only `exit` gives, with
-   `Result(T, Exited)` on every function that may stop and `.Error`
-   passed up to `main`; rejected by the owner, since every caller then
-   reads a line that never runs, against the first rule of lang.md 0.
-   Now: `exit(status)` is accepted at the end of any path with any
-   expected type, and the tokens and values used once of that path are
-   excused there, as at a `match` with no branches. A definition that
-   calls `exit` or mentions one that may stop may stop: never unfolded,
-   never erased, never in a type, never a proof, as 2.8 does for what may
-   not end, with its own error. Two marks, apart: a server may not end
-   and does not stop. A writer may state on a signature that a definition
-   never stops, and the checker holds it to that. `abort` goes; a thread
-   calls `exit` like any function. The layout rule stays: a constructor
-   that holds a type of no constructor is never built.
+3. **`exit` gives a type that only it gives.** Working name `Exited`: no
+   constructor in the program, no `match` on it, so it proves nothing;
+   the one thing done with it is to give it back. `exit: function (host:
+   Host, status: u64) -> Exited`. A function that may stop the program
+   says so in its result, `Result(T, Exited)` or `Exited`, and its caller
+   passes the `.Error` up, to `main` if need be. At run time `exit` never
+   returns, so no `.Error(Exited)` is built: `Result(T, Exited)` has the
+   layout of `T` and the `.Error` branch is `unreachable`. A path that
+   gives an `Exited` leaves what it holds, as a `match` with no branches
+   does today. `abort` goes. "May not end" stays as it is, for servers.
 4. **C stays private.** The raw declarations of the system live in one
    file of the library and are not `pub`; what is `pub` is an API of the
    library, typed with tokens, as `Allocator` hides `malloc` and `spawn`
