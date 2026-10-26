@@ -271,10 +271,10 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
 fn env_values(env: &Env, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) {
     let mut at = env.clone();
     while !at.is_empty() && envs.insert(at.address()) {
-        let Some((value, rest)) = at.split() else {
+        let Some((values, rest)) = at.split() else {
             break;
         };
-        out.push(value.clone());
+        out.extend(values.iter().rev().cloned());
         let rest = rest.clone();
         at = rest;
     }

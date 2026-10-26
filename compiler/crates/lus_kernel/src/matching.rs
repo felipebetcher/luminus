@@ -1609,11 +1609,11 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
         match item {
             Item::Env(env) => {
                 let mut at = env;
-                while let Some((value, rest)) = at.split() {
+                while let Some((values, rest)) = at.split() {
                     if !at.reach().may_mention(lvl) || !seen.insert(at.address()) {
                         break;
                     }
-                    stack.push(Item::Value(value.clone()));
+                    stack.extend(values.iter().cloned().map(Item::Value));
                     let rest = rest.clone();
                     at = rest;
                 }

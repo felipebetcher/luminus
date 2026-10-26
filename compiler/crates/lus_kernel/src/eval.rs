@@ -1383,8 +1383,8 @@ fn subst_closure<S: Terms>(
 
 /// The environment with every value substituted. It is rebuilt from the
 /// bottom in a loop, sharing the part below a cell already rebuilt, so a long
-/// environment costs no stack. A cell whose value and whose cells below are
-/// what they were is kept as it is.
+/// environment costs no stack. A cell whose values and whose cells below
+/// are what they were is kept as it is.
 fn subst_env<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     work: &mut Substitution<'_>,
@@ -1410,12 +1410,19 @@ fn subst_env<S: Terms>(
         }
     };
     for cell in cells.into_iter().rev() {
-        if let Some((value, rest)) = cell.split() {
-            let made = subst_value(kernel, work, value)?;
-            rebuilt = if made.same(value) && rebuilt.same(rest) {
+        if let Some((values, rest)) = cell.split() {
+            let made = values
+                .iter()
+                .map(|value| subst_value(kernel, work, value))
+                .collect::<Result<Few<Value>, Refusal>>()?;
+            let kept = made
+                .iter()
+                .zip(values)
+                .all(|(made, value)| made.same(value));
+            rebuilt = if kept && rebuilt.same(rest) {
                 cell.clone()
             } else {
-                rebuilt.push(made)
+                rebuilt.extend(&made)
             };
             work.envs
                 .insert(cell.address(), (cell.clone(), rebuilt.clone()));

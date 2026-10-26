@@ -229,7 +229,9 @@ fn find_reach<'v>(part: Part<'v>) -> Reach {
             }
             Part::Env(env) => {
                 if let Some(cell) = &env.0 {
-                    visit(Part::Value(&cell.value));
+                    for value in cell.values.as_slice() {
+                        visit(Part::Value(value));
+                    }
                     visit(Part::Env(&cell.rest));
                     if missing.is_empty() {
                         cell.reach.set(Some(reach));
@@ -744,19 +746,74 @@ impl Telescope {
 
 /// An environment: the value of each variable in scope, the last bound first.
 /// It is a shared list, so extending one keeps the other and two closures
-/// made in one scope share it.
+/// made in one scope share it. A call binds every argument at once, so the
+/// variables bound together are one cell of the list.
 #[derive(Clone, Debug, Default)]
 pub struct Env(Option<Rc<EnvCell>>);
 
-/// One variable of an environment and the ones bound before it.
+/// The variables bound last at once, and the ones bound before them.
 #[derive(Debug)]
 struct EnvCell {
-    value: Value,
+    values: Block,
     rest: Env,
+    /// A cell further down `rest`, chosen as Myers' jump pointers are, so
+    /// that a variable bound long before is found in a number of steps
+    /// that grows as the logarithm of its distance: a body of many
+    /// bindings reads its parameters at every mention.
+    jump: Env,
     len: u32,
+    /// How many cells the environment has, this one included.
+    cells: u32,
     /// Which variables the values of this environment may mention, once
     /// that was asked.
     reach: Cell<Option<Reach>>,
+}
+
+/// The values of one cell, the first bound first: up to four in place, as
+/// most calls take, and more in a vector.
+#[derive(Debug)]
+enum Block {
+    One([Value; 1]),
+    Two([Value; 2]),
+    Three([Value; 3]),
+    Four([Value; 4]),
+    Many(Vec<Value>),
+}
+
+impl Block {
+    /// The block of `values`, of which there is one at least.
+    fn of(values: &[Value]) -> Self {
+        match values {
+            [one] => Block::One([one.clone()]),
+            [one, two] => Block::Two([one.clone(), two.clone()]),
+            [one, two, three] => Block::Three([one.clone(), two.clone(), three.clone()]),
+            [one, two, three, four] => {
+                Block::Four([one.clone(), two.clone(), three.clone(), four.clone()])
+            }
+            _ => Block::Many(values.to_vec()),
+        }
+    }
+
+    fn as_slice(&self) -> &[Value] {
+        match self {
+            Block::One(values) => values,
+            Block::Two(values) => values,
+            Block::Three(values) => values,
+            Block::Four(values) => values,
+            Block::Many(values) => values,
+        }
+    }
+
+    /// Gives `take` each value, the block left holding none.
+    fn take_each(self, mut take: impl FnMut(Value)) {
+        match self {
+            Block::One(values) => values.into_iter().for_each(&mut take),
+            Block::Two(values) => values.into_iter().for_each(&mut take),
+            Block::Three(values) => values.into_iter().for_each(&mut take),
+            Block::Four(values) => values.into_iter().for_each(&mut take),
+            Block::Many(values) => values.into_iter().for_each(&mut take),
+        }
+    }
 }
 
 impl Env {
@@ -767,11 +824,34 @@ impl Env {
 
     /// This environment with one more variable, bound last.
     pub fn push(&self, value: Value) -> Self {
-        let len = self.len().saturating_add(1);
+        self.cell(Block::One([value]), 1)
+    }
+
+    /// This environment with the variables of `values` bound after it.
+    fn cell(&self, values: Block, count: u32) -> Self {
+        // The jump of a cell skips as far as the jump of the cell before it
+        // and that one's jump together, when the two skip the same distance;
+        // otherwise it is the cell before.
+        let jump = match self.0.as_deref() {
+            Some(before) => {
+                let once = &before.jump;
+                match once.0.as_deref() {
+                    Some(skipped)
+                        if before.cells - skipped.cells == skipped.cells - skipped.jump.cells() =>
+                    {
+                        skipped.jump.clone()
+                    }
+                    _ => self.clone(),
+                }
+            }
+            None => Env::new(),
+        };
         Env(Some(Rc::new(EnvCell {
-            value,
+            values,
             rest: self.clone(),
-            len,
+            jump,
+            len: self.len().saturating_add(count),
+            cells: self.cells().saturating_add(1),
             reach: Cell::new(None),
         })))
     }
@@ -782,6 +862,11 @@ impl Env {
             Some(known) => known,
             None => find_reach(Part::Env(self)),
         }
+    }
+
+    /// How many cells the environment has.
+    fn cells(&self) -> u32 {
+        self.0.as_ref().map_or(0, |cell| cell.cells)
     }
 
     /// How many variables are in scope.
@@ -797,34 +882,73 @@ impl Env {
     /// The value of the variable that the index `ix` means, or `None` when it
     /// reaches past the environment.
     pub fn get(&self, ix: Ix) -> Option<&Value> {
-        let mut at = self.0.as_deref()?;
-        for _ in 0..ix.0 {
-            at = at.rest.0.as_deref()?;
+        let lvl = self.len().checked_sub(ix.0.checked_add(1)?)?;
+        let at = self.holding(lvl).0.as_deref()?;
+        at.values
+            .as_slice()
+            .get(lvl.checked_sub(at.rest.len())? as usize)
+    }
+
+    /// The environment down to the cell that binds the variable of level
+    /// `lvl`; the empty one when that variable is not in scope.
+    fn holding(&self, lvl: u32) -> &Env {
+        let mut at = self;
+        while let Some(cell) = at.0.as_deref()
+            && cell.rest.len() > lvl
+        {
+            at = if cell.jump.len() > lvl {
+                &cell.jump
+            } else {
+                &cell.rest
+            };
         }
-        Some(&at.value)
+        at
     }
 
     /// This environment with `values` bound after it, the first one first.
     pub fn extend(&self, values: &[Value]) -> Self {
-        let mut env = self.clone();
-        for value in values {
-            env = env.push(value.clone());
+        if values.is_empty() {
+            return self.clone();
         }
-        env
+        let count = u32::try_from(values.len()).unwrap_or(u32::MAX);
+        self.cell(Block::of(values), count)
     }
 
-    /// The variable bound last and the environment before it, or `None` when
-    /// no variable is in scope.
-    pub fn split(&self) -> Option<(&Value, &Env)> {
-        self.0.as_deref().map(|cell| (&cell.value, &cell.rest))
+    /// The variables bound last at once, the first one first, and the
+    /// environment before them; `None` when no variable is in scope.
+    pub fn split(&self) -> Option<(&[Value], &Env)> {
+        self.0
+            .as_deref()
+            .map(|cell| (cell.values.as_slice(), &cell.rest))
+    }
+
+    /// The environment of the first `len` variables of this one.
+    pub fn first(&self, len: u32) -> Env {
+        let Some(last) = len.checked_sub(1) else {
+            return Env::new();
+        };
+        if self.len() <= len {
+            return self.clone();
+        }
+        let at = self.holding(last);
+        let Some(cell) = at.0.as_deref() else {
+            return Env::new();
+        };
+        if cell.len == len {
+            return at.clone();
+        }
+        // The cell binds the variable at `len - 1` with some after it.
+        let kept = len.saturating_sub(cell.rest.len()) as usize;
+        cell.rest
+            .extend(cell.values.as_slice().get(..kept).unwrap_or_default())
     }
 
     /// The value of every variable, the last bound first.
     pub fn values(&self) -> Vec<Value> {
         let mut out = Vec::with_capacity(self.len() as usize);
         let mut at = self;
-        while let Some((value, rest)) = at.split() {
-            out.push(value.clone());
+        while let Some((values, rest)) = at.split() {
+            out.extend(values.iter().rev().cloned());
             at = rest;
         }
         out
@@ -896,13 +1020,13 @@ impl Dismantle {
         }
     }
 
-    /// Keeps the first variable of `env` to take apart when nothing else
-    /// holds it; drops it otherwise.
+    /// Keeps the last cell of `env` to take apart when nothing else holds
+    /// it; drops it otherwise.
     fn env(&mut self, mut env: Env) {
         self.cell(env.0.take());
     }
 
-    /// The same for a variable taken out of an environment. The cell, not an
+    /// The same for a cell taken out of an environment. The cell, not an
     /// `Env`, is dropped when it is shared, so this drop does not call itself.
     fn cell(&mut self, cell: Option<Rc<EnvCell>>) {
         if let Some(cell) = cell.filter(|cell| Rc::strong_count(cell) == 1) {
@@ -997,8 +1121,14 @@ impl Dismantle {
                     }
                 }
                 Unique::Env(cell) => {
-                    if let Ok(EnvCell { value, rest, .. }) = Rc::try_unwrap(cell) {
-                        self.value(value);
+                    if let Ok(EnvCell {
+                        values, rest, jump, ..
+                    }) = Rc::try_unwrap(cell)
+                    {
+                        values.take_each(|value| self.value(value));
+                        // The cell `jump` names is held by `rest` too, so
+                        // dropping it here frees nothing.
+                        self.env(jump);
                         self.env(rest);
                     }
                 }
@@ -1127,8 +1257,12 @@ mod tests {
         assert_eq!(found, vec![Some(3), Some(2), Some(1)]);
         let (last, rest) = env
             .split()
-            .map_or((None, 0), |(v, r)| (read(Some(v)), r.len()));
-        assert_eq!((last, rest), (Some(3), 2));
+            .map_or((None, 0), |(v, r)| (read(v.last()), r.len()));
+        assert_eq!((last, rest), (Some(3), 1));
+        assert_eq!(read(env.first(2).get(Ix(0))), Some(2));
+        assert_eq!(env.first(2).len(), 2);
+        assert!(env.first(3).same(&env));
+        assert!(env.first(1).same(&base));
         assert!(Env::new().split().is_none());
         assert_eq!(env.address(), env.clone().address());
         assert_ne!(env.address(), base.address());
@@ -1197,6 +1331,41 @@ mod tests {
         }
         assert!(env.reach().may_mention(Lvl(3)));
         assert!(!env.reach().may_mention(Lvl(4)));
+    }
+
+    /// Variables bound one at a time and in blocks of every size are each
+    /// found by their index, and the environment of the first ones is the
+    /// one that was extended, or its prefix.
+    #[test]
+    fn every_variable_of_an_environment_of_blocks_is_found() {
+        let mut env = Env::new();
+        let mut kept = vec![Env::new()];
+        let mut next = 0u64;
+        for size in (0..120).map(|step| step % 7) {
+            let values: Vec<Value> = (next..next + size).map(number).collect();
+            next += size;
+            env = env.extend(&values);
+            kept.push(env.clone());
+        }
+        assert_eq!(u64::from(env.len()), next);
+        for ix in 0..next {
+            let found = read(env.get(Ix(u32::try_from(ix).unwrap_or(u32::MAX))));
+            assert_eq!(found, Some(next - 1 - ix));
+        }
+        assert!(
+            env.get(Ix(u32::try_from(next).unwrap_or(u32::MAX)))
+                .is_none()
+        );
+        for len in 0..=env.len() {
+            let first = env.first(len);
+            assert_eq!(first.len(), len);
+            if let Some(last) = len.checked_sub(1) {
+                assert_eq!(read(first.get(Ix(0))), Some(u64::from(last)));
+            }
+            if let Some(same) = kept.iter().find(|kept| kept.len() == len) {
+                assert!(first.same(same));
+            }
+        }
     }
 
     #[test]

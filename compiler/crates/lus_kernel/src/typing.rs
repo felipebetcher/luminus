@@ -2935,17 +2935,7 @@ pub(crate) fn ctor_telescope<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> 
 /// The environment of the first `depth` locals of `cx`: the one a term that
 /// stands among them evaluates in.
 fn env_below(cx: &Context, depth: Lvl) -> Env {
-    let mut env = cx.env().clone();
-    let mut extra = cx.depth().0.saturating_sub(depth.0);
-    while extra > 0 {
-        let Some((_, rest)) = env.split() else {
-            break;
-        };
-        let rest = rest.clone();
-        env = rest;
-        extra -= 1;
-    }
-    env
+    cx.env().first(depth.0)
 }
 
 /// The arguments of `args`, given in `env` to the binders of `telescope`,
