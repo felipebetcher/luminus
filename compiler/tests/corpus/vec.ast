@@ -64,10 +64,10 @@
       (fields
         (binder len
           (type
-            (name u64)))
+            (name usize)))
         (binder cap
           (type
-            (name u64)))
+            (name usize)))
         (binder buf
           (type
             (call
@@ -174,7 +174,7 @@
           State)))
     (binder cap
       (type
-        (name u64)))
+        (name usize)))
     (result
       (tuple_type
         (given state)
@@ -280,7 +280,7 @@
       (tuple_type
         (binder count
           (type
-            (name u64)))
+            (name usize)))
         (binder same
           (type
             (call
@@ -354,7 +354,7 @@
             (hole)))))
     (binder index
       (type
-        (name u64)))
+        (name usize)))
     (binder in_bounds
       (type
         (call
@@ -476,7 +476,7 @@
             (name held)))))
     (binder index
       (type
-        (name u64)))
+        (name usize)))
     (binder value
       (type
         (name T)))
@@ -1594,7 +1594,7 @@
             (name held)))))
     (binder index
       (type
-        (name u64)))
+        (name usize)))
     (binder in_bounds
       (type
         (call

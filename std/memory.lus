@@ -276,7 +276,7 @@ pub extern read_at: function (
     at: Ref(Array(T, n)),
     cells: 0 Array(T, n),
     part: Part,
-    i: u64,
+    i: usize,
     inside: Lt(nat(i), n),
     full: Full(content_at(cells, nat(i))),
     access: Access(at, cells, part),
@@ -287,7 +287,7 @@ pub extern move_out_at: function (
     n: Nat,
     at: Ref(Array(T, n)),
     cells: 0 Array(T, n),
-    i: u64,
+    i: usize,
     inside: Lt(nat(i), n),
     full: Full(content_at(cells, nat(i))),
     access: Access(at, cells),
@@ -304,7 +304,7 @@ pub extern write_at: function (
     n: Nat,
     at: Ref(Array(T, n)),
     cells: 0 Array(T, n),
-    i: u64,
+    i: usize,
     inside: Lt(nat(i), n),
     empty: Eq(content_at(cells, nat(i)), .Uninit),
     access: Access(at, cells),
@@ -343,15 +343,15 @@ pub at_cell = 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat) -> Re
     retype(at = at_offset(at, i, count = 1), U = T, fits = cell_fits(T))
 };
 
-pub extern index: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: u64, inside: Lt(nat(i), n))
+pub extern index: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: usize, inside: Lt(nat(i), n))
     -> (cell: Ref(T), same: Eq(cell, at_cell(at, nat(i))));
 
 pub extern slice: function (
     T: 1 Type,
     n: Nat,
     at: Ref(Array(T, n)),
-    from: u64,
-    count: u64,
+    from: usize,
+    count: usize,
     fits: Le(add(nat(from), nat(count)), n),
 ) -> (
     piece: Ref(Array(T, nat(count))),
@@ -595,7 +595,7 @@ pub extern join_alloc: tracked function (
 pub extern alloc: function (T: 1 Type, state: Heap)
     -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at))));
 
-pub extern alloc_array: function (T: 1 Type, state: Heap, count: u64)
+pub extern alloc_array: function (T: 1 Type, state: Heap, count: usize)
     -> (
         state,
         made: Option((
@@ -615,7 +615,7 @@ pub extern resize_array: function (
     state: Heap,
     at: Ref(Array(T, n)),
     cells: 0 Array(T, n),
-    count: u64,
+    count: usize,
     spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
     access: Access(at, cells),
     alloc: Alloc(at),
@@ -671,7 +671,7 @@ pub extern free_libc: function (
 pub extern move_array: function (
     T: 1 Type,
     n: Nat,
-    count: u64,
+    count: usize,
     same: Eq(nat(count), n),
     cells: 0 Array(T, n),
     source: Ref(Array(T, n)),
@@ -700,7 +700,7 @@ pub Allocator = * type (id: Region) {
                 state,
                 made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at, id))),
             ),
-        alloc_array: function (T: 1 Type, state: State, count: u64)
+        alloc_array: function (T: 1 Type, state: State, count: usize)
             -> (
                 state,
                 made: Option((
@@ -715,7 +715,7 @@ pub Allocator = * type (id: Region) {
             state: State,
             at: Ref(Array(T, n)),
             cells: 0 Array(T, n),
-            count: u64,
+            count: usize,
             spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
             access: Access(at, cells),
             alloc: Alloc(at, id),
@@ -790,7 +790,7 @@ pub extern static: function (T: 1 Type, value: const T) -> const Ref(T);
 // the block that called alloca, where the access has to be whole and in scope
 // (lang.md 4.2). In a loop body it ends at the end of each turn.
 
-pub extern alloca: function (T: 1 Type, count: u64)
+pub extern alloca: function (T: 1 Type, count: usize)
     -> (at: Ref(Array(T, nat(count))), access: Access(at, .Uninit));
 
 // ---- The moves of the checker ----------------------------------------------

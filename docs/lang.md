@@ -96,7 +96,7 @@ a signature say what exists when the program runs:
 
 ```
 function (T: * Type, vector: Ref(Vec(T = T)), held: 0 Vec(T = T),
-          read: Access(vector, held, part = _), index: u64)
+          read: Access(vector, held, part = _), index: usize)
 ```
 
 takes two things at runtime, `vector` and `index`, and one token, `read`.
@@ -972,7 +972,7 @@ pub get = function (
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     read: Access(vector, held, part = _),
-    index: u64,
+    index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
     solid: Solid(T),
 ) -> (got: T, same: Eq(got, nth(held.items, nat(index), in_bounds)), read) { ... };
@@ -2573,7 +2573,7 @@ too stands on a place only: `f(x)[i]` is the same error. `p.deref.ref` is `p`.
   nothing" (LUS2011). `pp.deref` is the address `pp` points to, and
   `pp.deref.deref` the point. `p` alone is the word, and `p` where a `T` is
   expected is a type error, never a coercion.
-- `x[i]` with `i: u64` owes `Lt(nat(i), n)`, a hole of 3.1. `x[i].ref` owes
+- `x[i]` with `i: usize` owes `Lt(nat(i), n)`, a hole of 3.1. `x[i].ref` owes
   the same: the address of an element is the address of a cell inside the
   array. The address one past the end is `memory.slice(at, from = n, count =
   0).piece`, the address of an array of no cell, and no access is at it.
@@ -2990,18 +2990,18 @@ the content. `cells` is the content of the array, an erased array:
 
 ```
 pub extern read_at: function (T: * Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n),
-                              part: Part, i: u64, inside: Lt(nat(i), n),
+                              part: Part, i: usize, inside: Lt(nat(i), n),
                               full: Full(content_at(cells, nat(i))), access: Access(at, cells, part))
     -> (got: T, same: Eq(.Init(got), content_at(cells, nat(i))), access);
 
 pub extern move_out_at: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n),
-                                  i: u64, inside: Lt(nat(i), n),
+                                  i: usize, inside: Lt(nat(i), n),
                                   full: Full(content_at(cells, nat(i))), access: Access(at, cells))
     -> (got: T, same: Eq(.Init(got), content_at(cells, nat(i))),
         access: Access(at, update(cells, nat(i), .Uninit)));
 
 pub extern write_at: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n),
-                               i: u64, inside: Lt(nat(i), n),
+                               i: usize, inside: Lt(nat(i), n),
                                empty: Eq(content_at(cells, nat(i)), .Uninit),
                                access: Access(at, cells), value: T)
     -> (access: Access(at, update(cells, nat(i), value)));
@@ -3039,10 +3039,10 @@ pub at_cell = 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat) -> Re
     retype(at = at_offset(at, i, count = 1), U = T, fits = cell_fits(T))
 };
 
-pub extern index: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: u64, inside: Lt(nat(i), n))
+pub extern index: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: usize, inside: Lt(nat(i), n))
     -> (cell: Ref(T), same: Eq(cell, at_cell(at, nat(i))));
 
-pub extern slice: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), from: u64, count: u64,
+pub extern slice: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), from: usize, count: usize,
                             fits: Le(add(nat(from), nat(count)), n))
     -> (piece: Ref(Array(T, nat(count))), same: Eq(piece, at_offset(at, nat(from), count = nat(count))));
 ```
@@ -3544,7 +3544,10 @@ pub i64 = Integer(.Signed, .W64);
 ```
 
 `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64` are its eight
-definitions. `Integer` is injective, as `Ref` is (section 3.4): two integer
+definitions. `usize` is the integer of a count of cells and of an index,
+`pub usize = u64;`: every target of section 5 is of 64 bits. It is a name of
+`u64` and no ninth definition, so a value of one is a value of the other.
+The library takes and gives `usize` where it counts or indexes cells. `Integer` is injective, as `Ref` is (section 3.4): two integer
 types are the same when their signs and their widths are, and unification finds
 a sign and a width from the type of a value. `bits(width)` is the number of bits
 of a width, a `Nat`.
@@ -6495,7 +6498,7 @@ externs of `memory.lus` over `Heap`:
 pub extern alloc: function (T: 1 Type, state: Heap)
     -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at))));
 
-pub extern alloc_array: function (T: 1 Type, state: Heap, count: u64)
+pub extern alloc_array: function (T: 1 Type, state: Heap, count: usize)
     -> (
         state,
         made: Option((
@@ -6511,7 +6514,7 @@ pub extern resize_array: function (
     state: Heap,
     at: Ref(Array(T, n)),
     cells: 0 Array(T, n),
-    count: u64,
+    count: usize,
     spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
     access: Access(at, cells),
     alloc: Alloc(at),
@@ -6538,7 +6541,7 @@ pub extern free_array: function (T: 1 Type, n: Nat, state: Heap, at: Ref(Array(T
 pub extern move_array: function (
     T: 1 Type,
     n: Nat,
-    count: u64,
+    count: usize,
     same: Eq(nat(count), n),
     cells: 0 Array(T, n),
     source: Ref(Array(T, n)),
@@ -6594,7 +6597,7 @@ the source: an `unbounded` loop that never leaves, and a path that gives an
 runs is C99's variable-length array:
 
 ```
-pub extern alloca: function (T: 1 Type, count: u64)
+pub extern alloca: function (T: 1 Type, count: usize)
     -> (at: Ref(Array(T, nat(count))), access: Access(at, .Uninit));
 ```
 
@@ -6872,7 +6875,7 @@ Unit`, where `const` says only that the checker runs it.
 Machine integers are plain data, and so is every type of class `*`: an
 integer type, a function type that runs, a `Ref(T)`, and a `type` whose
 fields in the program are all `*` and that holds no token. A `Vec` declares
-`len: u64, cap: u64, buf: Ref(Array(T, nat(cap)))`, so taking a `Vec` apart
+`len: usize, cap: usize, buf: Ref(Array(T, nat(cap)))`, so taking a `Vec` apart
 yields three copyable words, beside the access and the `Alloc` of its
 buffer, which are used once.
 
@@ -7751,8 +7754,8 @@ nothing:
 ```
 pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory.malloc) {
     Vec(
-        len: u64,
-        cap: u64,
+        len: usize,
+        cap: usize,
         buf: Ref(Array(T, nat(cap))),
         len_ok: Eq(nat(len), length(items)),
         cap_ok: Le(nat(len), nat(cap)),
@@ -7784,7 +7787,7 @@ pub new = function (
     id: Region,
     A: const Allocator(id) = memory.malloc,
     state: A.State,
-    cap: u64,
+    cap: usize,
 ) -> (state, made: Option(Vec(.Nil, T = T, A = A))) { ... };
 
 .Some(value = numbers) = vec.new(cap = 16, T = u64).made else {
@@ -8549,7 +8552,7 @@ pub lend = function (
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     access: Access(vector, held),
-    index: u64,
+    index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
     plain: NoMask(T),
     objective: Objective(T),
@@ -9915,7 +9918,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | File | Contents |
 |---|---|
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
-| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
+| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `Exited`, `exit`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |

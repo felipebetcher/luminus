@@ -23,6 +23,8 @@ i32 erased : * Type
 i32 = Integer(Signed, W32)
 i64 erased : * Type
 i64 = Integer(Signed, W64)
+usize erased : * Type
+usize = u64
 extern nat erased : function (width: Width, x: Integer(Unsigned, width)) -> Nat
 roles nat(width implicit, x positional)
 extern int erased : function (sign: Sign, width: Width, x: Integer(sign, width)) -> Int

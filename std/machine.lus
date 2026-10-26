@@ -63,6 +63,12 @@ pub i16 = Integer(.Signed, .W16);
 pub i32 = Integer(.Signed, .W32);
 pub i64 = Integer(.Signed, .W64);
 
+// The integer of a count of cells and of an index: `u64`, since every target
+// of the backend is of 64 bits (lang.md 2.11). It is a name of `u64` and no
+// ninth type, so a value of one is a value of the other, and a target of 32
+// bits changes this line.
+pub usize = u64;
+
 // ---- Values ----------------------------------------------------------------
 // nat(x) is the value of an unsigned integer, a Nat. int(x) is the value of an
 // integer of either sign, an Int: a conversion between two signs speaks of it.

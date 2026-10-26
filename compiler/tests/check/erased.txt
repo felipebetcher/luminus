@@ -186,6 +186,7 @@ std/machine.lus
   i16: erased
   i32: erased
   i64: erased
+  usize: erased
   nat: erased
   int: erased
   int_nat: erased

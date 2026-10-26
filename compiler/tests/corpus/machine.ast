@@ -110,6 +110,8 @@
       (ctor Signed))
     (arg
       (ctor W64))))
+(def (pub) usize
+  (name u64))
 (extern (pub) nat
   (type
     (function

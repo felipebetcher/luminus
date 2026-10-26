@@ -56,8 +56,8 @@ trade = std.trade;
 
 pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory.malloc) {
     Vec(
-        len: u64,
-        cap: u64,
+        len: usize,
+        cap: usize,
         buf: Ref(Array(T, nat(cap))),
         len_ok: Eq(nat(len), length(items)),
         cap_ok: Le(nat(len), nat(cap)),
@@ -75,7 +75,7 @@ pub new = function (
     id: Region,
     A: const Allocator(id) = memory.malloc,
     state: A.State,
-    cap: u64,
+    cap: usize,
 ) -> (state, made: Option(Vec(.Nil, T = T, A = A))) {
     .Some(value = (at = buf)) = A.alloc_array(count = cap, T = T).made else {
         .None { (made = .None) }
@@ -97,7 +97,7 @@ pub size = function (
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     read: Access(vector, held),
-) -> (count: u64, same: Eq(nat(count), length(held.items)), read) {
+) -> (count: usize, same: Eq(nat(count), length(held.items)), read) {
     (count = vector.len)
 };
 
@@ -117,7 +117,7 @@ pub get = function (
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     read: Access(vector, held, part = _),
-    index: u64,
+    index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
     solid: Solid(T),
 ) -> (got: T, same: Eq(got, nth(held.items, nat(index), in_bounds)), read) {
@@ -139,7 +139,7 @@ pub set = function (
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     access: Access(vector, held),
-    index: u64,
+    index: usize,
     value: T,
     in_bounds: Lt(nat(index), length(held.items)),
 ) -> (
@@ -394,7 +394,7 @@ pub lend = function (
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     access: Access(vector, held),
-    index: u64,
+    index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
     plain: NoMask(T),
     objective: Objective(T),

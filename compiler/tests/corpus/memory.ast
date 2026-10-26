@@ -1013,7 +1013,7 @@
           (name Part)))
       (binder i
         (type
-          (name u64)))
+          (name usize)))
       (binder inside
         (type
           (call
@@ -1106,7 +1106,7 @@
                 (name n))))))
       (binder i
         (type
-          (name u64)))
+          (name usize)))
       (binder inside
         (type
           (call
@@ -1214,7 +1214,7 @@
                 (name n))))))
       (binder i
         (type
-          (name u64)))
+          (name usize)))
       (binder inside
         (type
           (call
@@ -1412,7 +1412,7 @@
                   (name n)))))))
       (binder i
         (type
-          (name u64)))
+          (name usize)))
       (binder inside
         (type
           (call
@@ -1471,10 +1471,10 @@
                   (name n)))))))
       (binder from
         (type
-          (name u64)))
+          (name usize)))
       (binder count
         (type
-          (name u64)))
+          (name usize)))
       (binder fits
         (type
           (call
@@ -2672,7 +2672,7 @@
           (name Heap)))
       (binder count
         (type
-          (name u64)))
+          (name usize)))
       (result
         (tuple_type
           (given state)
@@ -2750,7 +2750,7 @@
                 (name n))))))
       (binder count
         (type
-          (name u64)))
+          (name usize)))
       (binder spare
         (type
           (call
@@ -2984,7 +2984,7 @@
           (name Nat)))
       (binder count
         (type
-          (name u64)))
+          (name usize)))
       (binder same
         (type
           (call
@@ -3131,7 +3131,7 @@
                     (name State)))
                 (binder count
                   (type
-                    (name u64)))
+                    (name usize)))
                 (result
                   (tuple_type
                     (given state)
@@ -3211,7 +3211,7 @@
                           (name n))))))
                 (binder count
                   (type
-                    (name u64)))
+                    (name usize)))
                 (binder spare
                   (type
                     (call
@@ -3482,7 +3482,7 @@
             (type))))
       (binder count
         (type
-          (name u64)))
+          (name usize)))
       (result
         (tuple_type
           (binder at
