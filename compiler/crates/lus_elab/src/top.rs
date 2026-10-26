@@ -184,6 +184,10 @@ impl<'s> Elaboration<'s> {
     }
 }
 
+/// What [`elaborate_each`] hands the run to: the run, the module so far, and
+/// whether the module is whole.
+pub type Left<'a, 's> = dyn FnMut(&mut Elaboration<'s>, &Declared, bool) + 'a;
+
 /// Elaborates every module of a session that is checked.
 pub fn elaborate(session: &Session) -> Elaboration<'_> {
     elaborate_with(session, |_| {})
@@ -196,18 +200,18 @@ pub fn elaborate(session: &Session) -> Elaboration<'_> {
 /// still checks what the source says about the item and keeps the global that
 /// is there.
 pub fn elaborate_with(session: &Session, prepare: impl Fn(&mut Ctx)) -> Elaboration<'_> {
-    elaborate_all(session, Fuels::default(), prepare, &mut |_| {})
+    elaborate_all(session, Fuels::default(), prepare, &mut |_, _, _| {})
 }
 
-/// [`elaborate`], handing the run to `left` each time a module is left. A
-/// module's terms and its part of the signature are final there: a statement
-/// rewinds and overwrites only what it made itself, and an import is never
-/// elaborated after its importer. A run made again from the start (see
-/// [`elaborate_all`]) hands its first module again.
-pub fn elaborate_each<'s>(
-    session: &'s Session,
-    left: &mut dyn FnMut(&mut Elaboration<'s>),
-) -> Elaboration<'s> {
+/// [`elaborate`], handing the run to `left` each time a top-level statement
+/// is left, with the module so far, and each time a module is left, with
+/// the whole module and `true`. What a statement made is final once it is
+/// left: a statement rewinds and overwrites only what it made itself, and an
+/// import is never elaborated after its importer. Only a forward
+/// declaration waits: its body comes with a later statement of its module,
+/// which may change the signature until then. A run made again from the
+/// start (see [`elaborate_all`]) hands its first module again.
+pub fn elaborate_each<'s>(session: &'s Session, left: &mut Left<'_, 's>) -> Elaboration<'s> {
     elaborate_all(session, Fuels::default(), |_| {}, left)
 }
 
@@ -216,7 +220,7 @@ pub fn elaborate_each<'s>(
 /// more has nothing to take back, and makes what a run that took its
 /// attempts back made.
 pub fn elaborate_from<'s>(session: &'s Session, fuels: &Fuels) -> Elaboration<'s> {
-    elaborate_all(session, fuels.clone(), |_| {}, &mut |_| {})
+    elaborate_all(session, fuels.clone(), |_| {}, &mut |_, _, _| {})
 }
 
 /// [`elaborate_from`], with the context set up by `prepare` first, as
@@ -226,7 +230,7 @@ pub fn elaborate_from_with<'s>(
     fuels: &Fuels,
     prepare: impl Fn(&mut Ctx),
 ) -> Elaboration<'s> {
-    elaborate_all(session, fuels.clone(), prepare, &mut |_| {})
+    elaborate_all(session, fuels.clone(), prepare, &mut |_, _, _| {})
 }
 
 /// The run itself. In a cycle of forward declarations a definition may call
@@ -238,7 +242,7 @@ fn elaborate_all<'s>(
     session: &'s Session,
     given: Fuels,
     prepare: impl Fn(&mut Ctx),
-    left: &mut dyn FnMut(&mut Elaboration<'s>),
+    left: &mut Left<'_, 's>,
 ) -> Elaboration<'s> {
     let mut given = given;
     let mut actions = BTreeSet::new();
@@ -258,7 +262,7 @@ fn elaborate_once<'s>(
     given: Fuels,
     given_actions: BTreeSet<ItemRef>,
     prepare: &impl Fn(&mut Ctx),
-    left: &mut dyn FnMut(&mut Elaboration<'s>),
+    left: &mut Left<'_, 's>,
 ) -> Elaboration<'s> {
     let mut run = Elaboration {
         ctx: Ctx::new(session),
@@ -282,15 +286,17 @@ fn elaborate_once<'s>(
         }
         let first_global = run.ctx.cx().signature().global_count();
         let first_type_con = run.ctx.cx().signature().type_con_count();
-        module_items(&mut run, module.id);
+        let first = (first_global, first_type_con);
+        module_items(&mut run, module.id, first, left);
         let last_global = run.ctx.cx().signature().global_count();
         let last_type_con = run.ctx.cx().signature().type_con_count();
-        run.declared.push(Declared {
+        let whole = Declared {
             module: module.id,
             globals: (first_global, last_global),
             type_cons: (first_type_con, last_type_con),
-        });
-        left(&mut run);
+        };
+        run.declared.push(whole);
+        left(&mut run, &whole, true);
     }
     universe_cycle(&mut run);
     // A `pub` signature names `pub` things, which only the whole run can say
@@ -305,8 +311,15 @@ fn elaborate_once<'s>(
     run
 }
 
-/// Every item of one module, in source order.
-fn module_items(run: &mut Elaboration, module: ModuleId) {
+/// Every item of one module, in source order. `first` is the first global
+/// and the first type former of the module; each statement left is handed
+/// to `left` with the module so far.
+fn module_items<'s>(
+    run: &mut Elaboration<'s>,
+    module: ModuleId,
+    first: (u32, u32),
+    left: &mut Left<'_, 's>,
+) {
     run.ctx.set_module(module);
     let top = match run.ctx.session().module(module) {
         Some(found) => found.ast.top,
@@ -322,6 +335,12 @@ fn module_items(run: &mut Elaboration, module: ModuleId) {
             continue;
         };
         item_statement(run, item, stmt);
+        let so_far = Declared {
+            module,
+            globals: (first.0, run.ctx.cx().signature().global_count()),
+            type_cons: (first.1, run.ctx.cx().signature().type_con_count()),
+        };
+        left(run, &so_far, false);
     }
 }
 

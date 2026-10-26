@@ -33,6 +33,7 @@ use lus_core::eval::Cx;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::print::PrintOptions;
+use lus_core::signature::GlobalKind;
 use lus_core::term::{BranchData, Term};
 use lus_core::value::Value;
 use lus_diag::codes::{self, Code};
@@ -51,53 +52,92 @@ pub fn run(run: &mut Elaboration) -> Vec<Diagnostic> {
     finish(run, Passed::default())
 }
 
-/// What the passes found in the modules they ran over so far.
+/// What the passes found in the parts of the run they ran over so far.
 #[derive(Default)]
 pub struct Passed {
-    /// How many modules of the run the passes ran over, in the order the
-    /// modules resolved in.
-    modules: usize,
-    /// What they refused there. It is reported when the run ends, since
+    /// Where the run stood at the last call: the modules it had left and
+    /// the globals it held. A run made again from the start stands before.
+    at: (usize, u32),
+    /// Every global and every type former below these was passed.
+    globals: u32,
+    type_cons: u32,
+    /// What the passes refused. It is reported when the run ends, since
     /// only then is it known which definitions failed.
     found: Vec<Found>,
 }
 
-/// Runs the passes over each module the run declared since the last call,
-/// as soon as the elaborator leaves it. A module mentions only itself and
-/// the modules before it, so its passes read what they would read at the
-/// end of the run; the one thing that moves is the count of unfoldings,
-/// since elaboration in between empties the shared values of the globals
-/// the passes would reuse. A run made again from the start is passed again
-/// from its first module.
+/// Runs the passes over what `part`, a module so far, holds that they have
+/// not run over, as soon as the elaborator leaves a statement or the
+/// module, and gives that piece. A part is passed once it is closed: the
+/// module is `whole`, or no definition in it waits for the body a forward
+/// declaration promised. Then nothing in it mentions what is not final,
+/// and a cycle of definitions stays inside it, so its passes read what
+/// they would read at the end of the run. The one thing that moves is the
+/// count of unfoldings, since elaboration in between empties the shared
+/// values of the globals the passes would reuse. A run made again from the
+/// start is passed again from its first statement.
 ///
 /// What the passes constrain between universe levels is taken back: the
 /// elaborator judges its levels before the passes, and only the kernel
 /// judges them after, on a graph of its own (`lang.md` 1.4).
-pub fn module(run: &mut Elaboration, passed: &mut Passed) {
-    if run.declared().len() < passed.modules {
+pub fn part(
+    run: &mut Elaboration,
+    passed: &mut Passed,
+    part: &Declared,
+    whole: bool,
+) -> Option<Declared> {
+    let at = (run.declared().len(), part.globals.1);
+    if at < passed.at {
         *passed = Passed::default();
     }
-    let declared: Vec<Declared> = run
-        .declared()
-        .get(passed.modules..)
-        .unwrap_or_default()
-        .to_vec();
-    let levels = run.ctx().levels().mark();
-    for module in &declared {
-        types_of(run, module, &mut passed.found);
-        globals_of(run, module, &mut passed.found);
+    passed.at = at;
+    if !whole && waits(run, part) {
+        return None;
     }
-    run.ctx_mut().levels_mut().rewind(levels);
-    passed.modules = run.declared().len();
-    run.ctx().free_work();
+    piece(run, passed, part)
 }
 
 /// Runs the passes over the modules left, and gives every error they found
 /// in the order a run reports them.
 pub fn finish(run: &mut Elaboration, passed: Passed) -> Vec<Diagnostic> {
     let mut passed = passed;
-    module(run, &mut passed);
+    let declared: Vec<Declared> = run.declared().to_vec();
+    for module in &declared {
+        let _ = piece(run, &mut passed, module);
+    }
     reported(run, passed.found)
+}
+
+/// Whether a definition of `part` waits for its body: a forward declaration
+/// whose definition comes later.
+fn waits(run: &Elaboration, part: &Declared) -> bool {
+    let signature = run.ctx().cx().signature();
+    (part.globals.0..part.globals.1).any(|at| {
+        signature
+            .global(GlobalId::new(at))
+            .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.body.is_none())
+    })
+}
+
+/// The passes over what `part` holds below its ends and above what was
+/// passed, and that piece, or `None` when it holds nothing new.
+fn piece(run: &mut Elaboration, passed: &mut Passed, part: &Declared) -> Option<Declared> {
+    let piece = Declared {
+        module: part.module,
+        globals: (passed.globals.max(part.globals.0), part.globals.1),
+        type_cons: (passed.type_cons.max(part.type_cons.0), part.type_cons.1),
+    };
+    if piece.globals.0 >= piece.globals.1 && piece.type_cons.0 >= piece.type_cons.1 {
+        return None;
+    }
+    let levels = run.ctx().levels().mark();
+    types_of(run, &piece, &mut passed.found);
+    globals_of(run, &piece, &mut passed.found);
+    run.ctx_mut().levels_mut().rewind(levels);
+    run.ctx().free_work();
+    passed.globals = piece.globals.1;
+    passed.type_cons = piece.type_cons.1;
+    Some(piece)
 }
 
 /// One thing a pass refused, with the definition it belongs to and the place
